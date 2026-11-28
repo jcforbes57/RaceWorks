@@ -1,0 +1,179 @@
+<?php
+/**
+ * tests/run.php — integration tests against a real MySQL/MariaDB database.
+ *
+ *     php tests/run.php
+ *
+ * Like ShopWorks' tests, it creates a scratch database, runs every migration
+ * into it, exercises the code, then drops it. It never touches the app's own
+ * database. Connection details come from RW_TEST_DB_HOST / RW_TEST_DB_USER /
+ * RW_TEST_DB_PASS (defaults: 127.0.0.1, root, no password). Without a
+ * database it prints SKIP and exits 0.
+ *
+ * What it guards, most important first:
+ *   - one team can never read or attach another team's records
+ *   - part mileage is derived correctly from installs x sessions
+ *   - private data is encrypted and tamper-evident
+ *   - time zone, unit and duration conversions round-trip
+ */
+
+declare(strict_types=1);
+
+require __DIR__ . '/../src/bootstrap.php';
+
+use RaceWorks\Controllers\ImportController;
+use RaceWorks\Controllers\SetupController;
+use RaceWorks\Core\Auth;
+use RaceWorks\Core\Config;
+use RaceWorks\Core\Crypto;
+use RaceWorks\Core\Db;
+use RaceWorks\Core\Form;
+use RaceWorks\Core\Migrator;
+use RaceWorks\Core\Scope;
+use RaceWorks\Core\Time;
+use RaceWorks\Core\Units;
+use RaceWorks\Core\Uuid;
+use RaceWorks\Garage;
+
+$host = getenv('RW_TEST_DB_HOST') ?: '127.0.0.1';
+$user = getenv('RW_TEST_DB_USER') ?: 'root';
+$pass = getenv('RW_TEST_DB_PASS') ?: '';
+$name = 'rw_test_' . getmypid();
+
+try {
+	$server = new PDO("mysql:host={$host}", $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+	$server->exec("CREATE DATABASE `{$name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+} catch (PDOException $e) {
+	echo "SKIP: no test database reachable ({$host} as {$user}): {$e->getMessage()}\n";
+	exit(0);
+}
+register_shutdown_function(fn () => $server->exec("DROP DATABASE IF EXISTS `{$name}`"));
+
+Config::set([
+	'db' => ['host' => $host, 'port' => 3306, 'name' => $name, 'user' => $user, 'pass' => $pass],
+	'app_key' => str_repeat('ab', 32),
+	'base_path' => '',
+]);
+
+$passed = 0;
+$failed = 0;
+function check(bool $ok, string $label): void {
+	global $passed, $failed;
+	if ($ok) {
+		$passed++;
+	} else {
+		$failed++;
+		echo "FAIL: {$label}\n";
+	}
+}
+function throws(callable $fn): bool {
+	try {
+		$fn();
+	} catch (Throwable) {
+		return true;
+	}
+	return false;
+}
+
+// ── Schema ───────────────────────────────────────────────────────────────────
+$migrator = new Migrator(db(), RW_ROOT . '/migrations');
+$applied = $migrator->migrate();
+check(count($applied) >= 4, 'all migrations apply to an empty database');
+check($migrator->pending() === [], 'nothing pending after migrating');
+check($migrator->migrate() === [], 'running migrations again does nothing');
+
+// ── Two teams ────────────────────────────────────────────────────────────────
+$teamA = SetupController::createTeam('Team A', 'America/New_York', 'mi');
+$teamB = SetupController::createTeam('Team B', 'Europe/London', 'km');
+$a = new Scope(db(), $teamA, null);
+$b = new Scope(db(), $teamB, null);
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+check(count($a->all('SELECT * FROM part_types WHERE team_id = :team_id')) === 3, 'new team gets three standard part types');
+
+// ── Isolation ────────────────────────────────────────────────────────────────
+$trackB = $b->insert('tracks', ['name' => 'Team B secret track', 'timezone' => 'Europe/London']);
+check($a->find('tracks', $trackB) === null, 'team A cannot find team B\'s track by id');
+check(throws(fn () => $a->findOrFail('tracks', $trackB)), 'findOrFail on another team\'s id is a 404');
+check(throws(fn () => $a->update('tracks', $trackB, ['name' => 'hijacked'])), 'team A cannot update team B\'s track');
+check(throws(fn () => $a->delete('tracks', $trackB)), 'team A cannot delete team B\'s track');
+check($b->find('tracks', $trackB)['name'] === 'Team B secret track', 'team B\'s track is untouched');
+check(throws(fn () => $a->all('SELECT * FROM tracks')), 'scope refuses SQL without :team_id');
+check(count($a->all('SELECT * FROM tracks WHERE team_id = :team_id', ['team_id' => $teamB])) === 0, 'a passed-in team_id is overwritten with the scope\'s own');
+
+// Forms only accept offered options, and options come from team-scoped queries.
+$errors = [];
+$fields = ['track_id' => ['label' => 'Track', 'type' => 'select', 'options' => options($a->all('SELECT id, name FROM tracks WHERE team_id = :team_id'), 'name')]];
+Form::parse($fields, ['track_id' => $trackB], form_ctx(), $errors);
+check(isset($errors['track_id']), 'a form rejects another team\'s id in a select');
+
+// ── Audit log ────────────────────────────────────────────────────────────────
+$trackA = $a->insert('tracks', ['name' => 'VIR', 'timezone' => 'America/New_York']);
+$a->update('tracks', $trackA, ['city' => 'Alton']);
+$a->update('tracks', $trackA, ['city' => 'Alton']);   // no change → no log line
+$log = $a->all("SELECT action, changes FROM audit_log WHERE team_id = :team_id AND entity_id = :id ORDER BY created_at, id", ['id' => $trackA]);
+check(count($log) === 2 && $log[1]['action'] === 'update', 'create and one real update are logged; a no-op update is not');
+check(str_contains((string) $log[1]['changes'], 'Alton'), 'the update log holds old and new values');
+
+// ── Garage: usage derived from installs x sessions ───────────────────────────
+$layout = $a->insert('track_layouts', ['track_id' => $trackA, 'name' => 'Full course', 'length_km' => 5.2627, 'is_default' => 1]);
+$car = $a->insert('assets', ['kind' => 'car', 'nickname' => '979', 'base_km' => 0]);
+$tireType = $a->value("SELECT id FROM part_types WHERE team_id = :team_id AND category = 'tire'");
+$padType = $a->value("SELECT id FROM part_types WHERE team_id = :team_id AND category = 'brake_pad'");
+$tire = $a->insert('parts', ['part_type_id' => $tireType, 'serial' => 'T-1', 'initial_km' => 10]);
+$pad = $a->insert('parts', ['part_type_id' => $padType, 'serial' => 'P-1', 'initial_km' => 0]);
+
+$a->insert('track_sessions', ['asset_id' => $car, 'layout_id' => $layout, 'starts_at' => '2026-06-01 14:00:00', 'laps' => 5]);       // before install
+$a->insert('installations', ['part_id' => $tire, 'asset_id' => $car, 'position' => 'FL', 'installed_at' => '2026-06-02 12:00:00']);
+$a->insert('installations', ['part_id' => $pad, 'asset_id' => $car, 'position' => 'FL', 'installed_at' => '2026-06-02 12:00:00']);
+$a->insert('track_sessions', ['asset_id' => $car, 'layout_id' => $layout, 'starts_at' => '2026-06-03 14:00:00', 'laps' => 10]);
+$a->insert('track_sessions', ['asset_id' => $car, 'layout_id' => $layout, 'starts_at' => '2026-06-04 14:00:00', 'laps' => 20, 'distance_km_override' => 100]);
+
+$garage = new Garage($a);
+$usage = $garage->usage([$tire, $pad]);
+check($usage[$tire]['sessions'] === 2, 'sessions before the install don\'t count');
+check(abs($usage[$tire]['km'] - (10 * 5.2627 + 100)) < 0.001, 'distance = laps x layout length, or the manual override');
+check($usage[$pad]['sessions'] === 2, 'a pad and a tire can share a position');
+
+$a->execute("UPDATE installations SET removed_at = '2026-06-03 20:00:00' WHERE team_id = :team_id AND part_id = :part", ['part' => $tire]);
+$usage = $garage->usage([$tire]);
+check($usage[$tire]['sessions'] === 1, 'sessions after removal don\'t count');
+$decorated = $garage->parts('AND p.id = :id', ['id' => $tire])[0];
+check(abs($decorated['total_km'] - (10 + 10 * 5.2627)) < 0.001, 'total includes distance the part had when entered');
+check($decorated['status'] === 'spare', 'a removed part is a spare');
+
+// Correcting a layout length fixes every total, because nothing is stored.
+$a->update('track_layouts', $layout, ['length_km' => 5.0]);
+check(abs($garage->usage([$tire])[$tire]['km'] - 50.0) < 0.001, 'changing a layout length updates derived mileage');
+
+// Team B's sessions on a car id they don't own can't leak into team A's usage.
+$b->insert('assets', ['kind' => 'car', 'nickname' => 'B car', 'base_km' => 0]);
+check($garage->usage([$tire])[$tire]['sessions'] === 1, 'usage is unaffected by another team\'s data');
+
+// ── Encryption ───────────────────────────────────────────────────────────────
+$secret = Crypto::encrypt('TT1274B76');
+check(str_starts_with((string) $secret, 'v1:') && !str_contains((string) $secret, 'TT1274'), 'encrypted value hides the plain text');
+check(Crypto::decrypt($secret) === 'TT1274B76', 'decrypts back to the original');
+$tampered = substr((string) $secret, 0, -2) . (substr((string) $secret, -2) === 'AA' ? 'BB' : 'AA');
+check(Crypto::decrypt($tampered) === null, 'a tampered value fails to decrypt instead of returning garbage');
+check(Crypto::mask('TT1274B76') === '••••B76', 'masking shows only the tail');
+
+// ── Time, units, durations ───────────────────────────────────────────────────
+check(Time::toUtc('2026-12-05T10:00', 'America/Chicago') === '2026-12-05 16:00:00', 'track local time → UTC (CST)');
+check(Time::toUtc('2026-07-05T10:00', 'America/Chicago') === '2026-07-05 15:00:00', 'track local time → UTC (CDT)');
+check(Time::inputValue('2026-12-05 16:00:00', 'America/Chicago') === '2026-12-05T10:00', 'UTC → form value in track time');
+check(Time::parseDuration('1:35.5') === 95500 && Time::parseDuration('2:00:00') === 7200000, 'durations parse');
+check(Time::duration(95500) === '1:35.500' && Time::duration(7200000, true, 0) === '2:00:00', 'durations format');
+check(abs(Units::toKm(2.279, 'mi') - 3.66766) < 0.0001, 'miles → km');
+check(abs(Units::mmTo(Units::toMm(10.0, '32nds'), '32nds') - 10.0) < 1e-9, 'tread 32nds round-trip');
+check(Uuid::valid(Uuid::v7()) && Uuid::v7() !== Uuid::v7(), 'UUIDv7 ids are valid and unique');
+
+// ── Migrations splitter, CSV import parsing ──────────────────────────────────
+check(count(Migrator::split("-- comment; with a semicolon\nCREATE TABLE a (x INT);\nCREATE TABLE b (y INT);")) === 2, 'migration splitter ignores comment lines');
+[$headers, $rows] = ImportController::parseCsv("\xEF\xBB\xBFTrack Name,City,Length (Miles)\nCMP,Kershaw,2.279\n,,\nVIR,Alton,3.27\n");
+check($headers[0] === 'Track Name' && count($rows) === 2, 'CSV parser drops the BOM and blank rows');
+check(ImportController::mapHeaders('tracks', $headers) === [0 => 'name', 1 => 'city', 2 => 'length'], 'sheet headings map to fields');
+check(ImportController::mapHeaders('people', ['Name', 'Alergies', 'Coffee Drinker?', 'AAdvantage #'])[3] === 'loyalty:American AAdvantage', 'loyalty columns are recognised');
+
+echo "{$passed} passed, {$failed} failed\n";
+exit($failed > 0 ? 1 : 0);

@@ -9,7 +9,7 @@
 </div>
 
 <?php if (!$tracks): ?>
-	<p class="empty">No tracks yet. Add them one at a time, or <a href="<?= e(url('/import')) ?>">import your tracks spreadsheet</a>.</p>
+	<p class="empty">No tracks yet.<?php if (can('import.run')): ?> Add them one at a time, or <a href="<?= e(url('/import', ['type' => 'tracks'])) ?>">import your tracks spreadsheet</a>.<?php endif; ?></p>
 <?php else: ?>
 	<div class="table-scroll">
 	<table class="grid">

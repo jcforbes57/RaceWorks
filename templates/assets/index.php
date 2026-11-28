@@ -17,7 +17,7 @@ $kinds['inactive'] = 'Inactive';
 </div>
 
 <?php if (!$assets): ?>
-	<p class="empty">Nothing here yet. Add a car, or <a href="<?= e(url('/import')) ?>">import your cars spreadsheet</a>.</p>
+	<p class="empty">Nothing here yet.<?php if (can('import.run')): ?> Add a car, or <a href="<?= e(url('/import', ['type' => 'assets'])) ?>">import your cars spreadsheet</a>.<?php endif; ?></p>
 <?php endif; ?>
 
 <?php foreach ($kinds as $kind => $label): ?>

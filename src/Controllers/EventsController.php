@@ -235,9 +235,11 @@ final class EventsController {
 		$s = scope();
 		$p = ['event' => $event['id']];
 		$base = '/events/' . $event['id'];
+		// Link straight to the edit form only for people who may use it.
+		$editOr = fn (string $editHref, string $perm, string $fallback) => can($perm) ? $editHref : $fallback;
 		$items = [];
 		if (empty($event['track_id'])) {
-			$items[] = ['text' => 'No track chosen', 'href' => '/events/' . $event['id'] . '/edit'];
+			$items[] = ['text' => 'No track chosen', 'href' => $editOr($base . '/edit', 'core.edit', $base)];
 		}
 		$entries = (int) $s->value('SELECT COUNT(*) FROM event_entries WHERE team_id = :team_id AND event_id = :event', $p);
 		if ($entries === 0) {
@@ -256,7 +258,7 @@ final class EventsController {
 			$items[] = ['text' => plural($noDuty, 'person', 'people') . ' without a pit duty', 'href' => $base . '/roster'];
 		}
 		foreach ($s->all('SELECT id, title FROM travel_legs WHERE team_id = :team_id AND event_id = :event AND is_tbd = 1', $p) as $leg) {
-			$items[] = ['text' => 'Travel TBD: ' . $leg['title'], 'href' => '/travel/' . $leg['id'] . '/edit'];
+			$items[] = ['text' => 'Travel TBD: ' . $leg['title'], 'href' => $editOr('/travel/' . $leg['id'] . '/edit', 'logistics.edit', $base . '/logistics')];
 		}
 		$lodgings = $s->all('SELECT id, name, is_tbd FROM lodgings WHERE team_id = :team_id AND event_id = :event', $p);
 		if (!$lodgings) {
@@ -264,7 +266,7 @@ final class EventsController {
 		}
 		foreach ($lodgings as $l) {
 			if ($l['is_tbd']) {
-				$items[] = ['text' => 'Lodging TBD: ' . $l['name'], 'href' => '/lodging/' . $l['id'] . '/edit'];
+				$items[] = ['text' => 'Lodging TBD: ' . $l['name'], 'href' => $editOr('/lodging/' . $l['id'] . '/edit', 'logistics.edit', $base . '/logistics')];
 			}
 		}
 		$meals = (int) $s->value("SELECT COUNT(*) FROM meals WHERE team_id = :team_id AND event_id = :event AND (is_tbd = 1 OR description IS NULL OR description = '')", $p);

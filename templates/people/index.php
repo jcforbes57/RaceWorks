@@ -15,7 +15,7 @@
 </nav>
 
 <?php if (!$people): ?>
-	<p class="empty">Nobody here yet. Add people one by one, or <a href="<?= e(url('/import')) ?>">import your crew spreadsheet</a>.</p>
+	<p class="empty">Nobody here yet.<?php if (can('import.run')): ?> Add people one by one, or <a href="<?= e(url('/import', ['type' => 'people'])) ?>">import your crew spreadsheet</a>.<?php endif; ?></p>
 <?php else: ?>
 	<div class="table-scroll">
 	<table class="grid">

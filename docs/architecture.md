@@ -1,0 +1,116 @@
+# Architecture
+
+This explains why RaceWorks is built the way it is. The README says where things are; this says why.
+
+## Goals that shaped it
+
+1. **Runs on shared cPanel hosting** (HostGator, next to ShopWorks): PHP and MySQL only, no long-running processes, no Node on the server, no build step.
+2. **Readable by its owner.** A small, explicit framework instead of Laravel or Symfony, so following a request means reading a handful of files.
+3. **Sellable to other teams later.** Multi-tenancy is built into the data access layer from the first table.
+4. **Usable in a paddock.** Works on a phone, and the race-day screen (strategy) keeps working through bad signal.
+5. **Correct by construction.** Totals are derived rather than stored, so they can't drift.
+
+## The request pipeline
+
+`public/index.php` is the only PHP file the web server runs directly. Everything else sits outside the web root or behind `Require all denied`. `App::handle()` (`src/Core/App.php`) does the checks in order:
+
+```
+config + app key? ─no→ setup instructions (shows a generated key)
+database reachable? ─no→ connection help
+any users yet? ─no→ first-run setup (protected by the setup code)
+route matches? ─no→ 404
+signed in? (unless the route is public) ─no→ sign-in page
+POST has a valid form token? ─no→ 419 "form expired"
+migrations pending? ─yes→ maintenance page / "Apply updates" for admins
+role allows this route? ─no→ 403
+→ controller → Response
+```
+
+ShopWorks pages each `require("security.php")` at the top. Here it happens once, so a new page can't forget it.
+
+## Multi-tenancy: `scope()`
+
+Every team-owned table has a `team_id`. All access to them goes through `Scope` (`src/Core/Scope.php`):
+
+- `scope()->all/one/value/column($sql)` **throws if the SQL doesn't contain `:team_id`**, and always binds it to the signed-in user's current team. Even a `team_id` passed in by mistake is overwritten.
+- `find()`, `update()`, `delete()` include `AND team_id = :team_id`, so another team's id behaves like a missing record (404).
+- Select boxes are built from team-scoped queries, and `Form::parse()` only accepts values that were offered, so a crafted form can't attach another team's record.
+
+`tests/run.php` checks each of these against a real database.
+
+Accounts (`users`) are global and memberships (`team_members`) carry the role, so one login can be an owner on one team and a viewer on another.
+
+## Signing in, sessions, CSRF
+
+- On sign-in a random 256-bit token goes into the `rw_session` cookie (HttpOnly, SameSite=Lax, Secure on HTTPS). Only its SHA-256 hash is stored in `user_sessions`. This is the same scheme as ShopWorks.
+- PHP's native sessions aren't used. On shared hosts their files can be garbage-collected by other sites' settings.
+- **ShopWorks #418 lesson:** browsers can send several cookies with the same name. `Auth::cookieValues()` tries all of them, and the cookie is scoped to the app's own path so it never collides with ShopWorks' `sw_session`.
+- **ShopWorks #434 lesson:** PHP and MySQL disagreed about the time zone on this host. Every connection runs `SET time_zone = '+00:00'`, and PHP's default zone is UTC, so the database clock never matters.
+- Sign-in attempts are rate-limited (8 failures per email or 40 per address in 15 minutes).
+- The form token is an HMAC of the session hash with the app key. It needs no storage, changes when the session does, and covers JSON requests via the `X-CSRF-Token` header.
+- Passwords use `password_hash()`, and old hashes are upgraded automatically on sign-in.
+
+## Roles
+
+Defined in code (`src/Core/Perm.php`). The Settings → Members page shows the full matrix.
+
+| Role | Typical person |
+|---|---|
+| Owner / Admin | You; can do everything, including members and settings |
+| Team manager | Logistics, private crew data, imports |
+| Engineer | Events, garage, strategy control |
+| Crew | Garage work: installs, tread readings, sessions |
+| Viewer | Read-only; watches the live strategy sheet |
+
+## Forms: `Resources.php` + `Form`
+
+Most screens edit one row of one table. Rather than hand-write 20 nearly identical forms, `src/Resources.php` lists each record type's fields once, and `ResourceController` handles add/edit/delete for all of them. A field definition says what it is (`distance`, `datetime`, `duration`, `select`...), and `Form` handles the rest:
+
+- **display → database:** "2.279" miles becomes 3.6677 km; "10:00" at COTA becomes 16:00 UTC; "1:35.5" becomes 95500 ms
+- **database → display** for editing
+- validation messages, and only accepting offered select values
+
+Adding a column to a form is one migration plus one line in `Resources.php`.
+
+## Derived, not stored
+
+The most important design rule:
+
+- **Part mileage** = sessions on the same car between the part's install and removal times (`src/Garage.php`). Fix a session's lap count or a layout's length and every car, part and set total updates.
+- **Session distance** = `distance_km_override`, or laps × the layout's length.
+- **Where a part is** = its open installation. There is no `status` column to fall out of sync.
+- **Strategy numbers** = computed in the browser from the plan inputs and the raw lap rows (`public/js/strategy-engine.js`). Viewers can't see different numbers than the editor.
+
+## Time zones
+
+The database stores UTC. Times are converted when shown or typed:
+
+- anything at an event uses the **track's** zone (session start, schedule, travel, lodging)
+- everything else uses the **team's** zone (installs at the shop, change log)
+
+That's what lets a tire installed in North Carolina on Tuesday and run in Texas on Saturday sort correctly.
+
+## The strategy sheet and offline use
+
+`public/js/strategy.js` keeps two sets of laps: `server` (confirmed) and `outbox` (typed here, not yet confirmed). The outbox is mirrored to `localStorage`, so it survives a reload or a dead battery. Every 5 seconds the outbox is sent.
+
+The browser creates each lap's id (UUIDv7), so sending the same lap twice updates the same row instead of duplicating it. That is why UUIDs were chosen over auto-increment.
+
+**One editor, many viewers:** the plan row holds `editor_user_id` + `editor_seen_at`. The editor's page renews the lock every 20 s, and a lock not renewed for 60 s is free. Anyone with `strategy.edit` can deliberately take over. Viewers poll `/state?rev=N` every 4 s; each save bumps `revision`, so an unchanged poll costs almost nothing. Polling instead of websockets is intentional, because shared hosting can't hold open connections.
+
+## Security notes
+
+- All output goes through `e()` (HTML escaping). The strategy page builds its table with `textContent`, never `innerHTML`.
+- All SQL uses prepared statements. Table and column names (which can't be parameters) are checked against `^[a-z_][a-z0-9_]*$`.
+- `safe_next()` blocks open redirects after sign-in.
+- Private data (TSA and loyalty numbers) is AES-256-GCM encrypted with a key derived from `app_key`, masked by default, and every "Show numbers" click is logged.
+- The shared doc link is a 128-bit random token. It can be turned off (which kills the old link) and never includes private data.
+- Setup can only be completed by someone who can read `config.php` (the setup code).
+- `.cpanel.yml` deploys named folders only, so `.git` never lands in `public_html`. The root `.htaccess` also refuses any dotfile path.
+
+## What's deliberately not here (yet)
+
+- **Setup sheets and job lists:** planned. They'll follow the same patterns (Resources for forms, snapshots for setups).
+- **Photo uploads:** images are URLs for now. `storage/uploads` exists for later.
+- **Email:** not needed yet. Temporary passwords are shown once on screen.
+- **Offline for the whole app:** only the strategy sheet has an outbox. The Garage forms are the next candidate.

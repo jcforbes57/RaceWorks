@@ -1,5 +1,98 @@
 # RaceWorks
 
-Race team data management: events, mileage, serialized consumables, logistics and race strategy.
+Race team data management for people who'd rather be at the track than in a spreadsheet: events and mileage, serialized consumables (tires, brake discs, pads), crew logistics with a printable team doc, and a live fuel/stint strategy sheet. It works on a phone in the paddock as well as on the laptop in the trailer.
 
-Work in progress — see the feature branches.
+Plain PHP 8 and MySQL, no framework and no build step, so it runs on the same cPanel hosting as ShopWorks and every line is readable.
+
+**Version 0.1.0** · see [CHANGELOG.md](CHANGELOG.md)
+
+## What's in it
+
+| Area | What it does |
+|---|---|
+| **Events** | Dates, track and layout, series, cars entered (class, number, garage), roster with positions and pit duties, track sessions, open-items ("TBD") list |
+| **Garage** | Serial-numbered parts and sets; install/swap by corner; mileage, laps and heat cycles worked out from sessions; tread readings (inside/center/outside) with a wear chart and wear rate; flags for parts near end of life or worn to the limit |
+| **Logistics** | Links, travel legs, lodging and room assignments, day-by-day schedule, meal plan, reusable doc text (attire, safety gear), and the **team doc**: print to PDF, or share by unlisted link |
+| **Strategy** | Fuel/stint plan plus live lap log. One person types laps, everyone else watches. Laps typed with no signal are kept on the device and sent later. It also logs the race as a session so the laps count toward mileage |
+| **People** | Crew, drivers, clients. Allergies, TSA number and loyalty numbers live in a separate, encrypted, permission-gated area |
+| **Teams** | Multi-team from day one: each team's data is walled off, and users can belong to several teams with a different role on each |
+| **Import** | CSV import of your existing tracks, crew and cars sheets, matched by column heading |
+
+## Running it on your own computer
+
+You need PHP 8.1+ with `pdo_mysql`, and MySQL or MariaDB.
+
+1. Create a database and a user (any name), for example in MySQL:
+   ```sql
+   CREATE DATABASE raceworks CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE USER 'rw'@'localhost' IDENTIFIED BY 'choose-a-password';
+   GRANT ALL ON raceworks.* TO 'rw'@'localhost';
+   ```
+2. Copy `config/config.example.php` to `config/config.php` and fill in the database details. Set `'debug' => true` on your own machine.
+3. Start PHP's built-in server from the project folder:
+   ```bash
+   php -S localhost:8000 bin/dev-router.php
+   ```
+4. Open http://localhost:8000. With no `app_key` yet, the page shows a freshly generated one to paste into `config.php`. Reload, then the setup page creates the tables, your team and your owner account. The **setup code** it asks for is the last 6 characters of that `app_key`.
+
+To put it on HostGator next to ShopWorks, see [docs/deploy.md](docs/deploy.md).
+
+## Tests
+
+```bash
+php tests/run.php
+```
+```bash
+node tests/strategy-engine.test.js
+```
+
+`run.php` needs a MySQL user that can create and drop a scratch database (`RW_TEST_DB_HOST`, `RW_TEST_DB_USER`, `RW_TEST_DB_PASS`; it skips cleanly without one). It checks team isolation, derived mileage, encryption, and time/unit conversions. The Node test checks the strategy math against the numbers in the IMS strategy spreadsheet.
+
+## How the code is laid out
+
+```
+public/            the only folder a browser can reach
+	index.php      front controller: every page request starts here
+	css/rw.css     the one stylesheet (same rule as ShopWorks' sw.css)
+	js/            rw.js (small helpers), strategy-engine.js (math), strategy.js (live sheet)
+src/
+	bootstrap.php  loads config, autoloader, helpers
+	routes.php     every URL → which controller method runs it
+	Resources.php  every add/edit form, defined as a list of fields
+	helpers.php    e(), url(), scope(), dist(), fmt_dt()... used in templates
+	Garage.php     mileage/location/wear calculations for parts
+	Core/          the small framework: App, Router, Db, Scope, Auth, Csrf, Form, Time, Units...
+	Controllers/   one class per area (Events, Garage, Strategy, Doc, Import, Settings...)
+templates/         HTML (plain PHP), one folder per area; layout.php is the page frame
+migrations/        numbered .sql files that build and change the database
+config/            config.example.php (your real config.php is never committed)
+storage/           logs and uploads (not web-reachable)
+bin/               dev-router.php for local use, migrate.php for the command line
+docs/              architecture, data model, deploy steps, strategy formulas
+tests/             run.php (PHP + database), strategy-engine.test.js (Node)
+```
+
+### Following one request
+
+A visit to `/events/abc...` goes like this:
+
+1. `public/.htaccess` sends it to `public/index.php`, which calls `App::run()` (`src/Core/App.php`).
+2. `App` checks config, database and sign-in, verifies the form token on POSTs, and checks the user's role.
+3. `Router` matches the path against `src/routes.php` and calls `EventsController::show()`.
+4. The controller queries through `scope()`, which adds the team filter automatically, and returns `view('events/page', [...])`.
+5. `View` renders `templates/events/page.php` inside `templates/layout.php`.
+
+### Where to start reading
+
+If you want to understand the whole thing, read in this order: `src/Core/App.php` → `src/routes.php` → `src/Core/Scope.php` → `src/Resources.php` with `src/Core/Form.php` → `src/Garage.php` → `public/js/strategy-engine.js`. [docs/architecture.md](docs/architecture.md) explains the reasoning behind each piece.
+
+## Conventions
+
+- **Single tab indents** everywhere except YAML (enforced by `.editorconfig`).
+- **All CSS in `public/css/rw.css`**: no per-page styles unless there's a specific reason (the only inline style is a percentage bar width that comes from data).
+- **Team data goes through `scope()`**, which refuses SQL without `:team_id`. That one rule keeps teams' data apart.
+- **Ids are UUIDv7** (`CHAR(36)`), readable in phpMyAdmin and safe to create on a phone while offline.
+- **The database stores one unit per quantity**: km, litres, millimetres, milliseconds, UTC times. Teams choose display units in Settings.
+- **Derived numbers are never stored.** Mileage, a part's location and fuel remaining are all calculated from the records they come from, so fixing a record fixes every total.
+- **Database changes are new migration files**, never edits to applied ones.
+- **Every change is logged.** Inserts, updates and deletes through `scope()` land in `audit_log` (Settings → Change log).
