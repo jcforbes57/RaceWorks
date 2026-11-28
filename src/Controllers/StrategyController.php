@@ -1,0 +1,305 @@
+<?php
+declare(strict_types=1);
+
+namespace RaceWorks\Controllers;
+
+use RaceWorks\Core\Auth;
+use RaceWorks\Core\HttpException;
+use RaceWorks\Core\Request;
+use RaceWorks\Core\Response;
+use RaceWorks\Core\Time;
+use RaceWorks\Core\Units;
+use RaceWorks\Core\Uuid;
+use RaceWorks\Lookup;
+
+/**
+ * The live strategy sheet.
+ *
+ * One person at a time is "in control" and types laps; everyone else views.
+ * Control is a lock on the plan row (editor_user_id + editor_seen_at): the
+ * editor's browser renews it every 20 seconds, and a lock not renewed for
+ * 60 seconds is free for someone else to take. Anyone with strategy.edit can
+ * also take over on purpose (the engineer hands off at a driver change).
+ *
+ * Viewers poll /state every few seconds. Each save bumps the plan's revision
+ * number, so a poll that finds the same revision returns almost nothing.
+ *
+ * Laps carry ids made in the browser (UUIDv7). Saving the same lap twice
+ * updates the same row, which is what makes the offline outbox in
+ * strategy.js safe: anything not confirmed is simply sent again.
+ */
+final class StrategyController {
+	private const LOCK_SECONDS = 60;
+	private const FLAGS = ['P', 'G', 'Y', 'GY', 'YG'];
+
+	public function show(Request $request, string $id): string {
+		$plan = $this->plan($id);
+		$event = scope()->findOrFail('events', $plan['event_id']);
+		$entry = $plan['entry_id'] ? scope()->one(
+			'SELECT en.*, a.nickname FROM event_entries en JOIN assets a ON a.id = en.asset_id WHERE en.id = :id AND en.team_id = :team_id',
+			['id' => $plan['entry_id']],
+		) : null;
+		return view('strategy/show', [
+			'title' => $plan['name'] . ' · Strategy',
+			'nav' => 'events',
+			'wide' => true,
+			'plan' => $plan,
+			'event' => $event,
+			'entry' => $entry,
+			'zone' => Lookup::eventZone($event),
+			'boot' => [
+				'planId' => $plan['id'],
+				'me' => Auth::userId(),
+				'canEdit' => can('strategy.edit'),
+				'revision' => (int) $plan['revision'],
+				'plan' => $this->planPayload($plan),
+				'laps' => $this->laps($plan['id']),
+				'editor' => $this->editorInfo($plan),
+				'drivers' => $this->drivers($event['id']),
+				'units' => [
+					'fuel' => fuel_unit(),
+					'litresPerUnit' => fuel_unit() === 'gal' ? Units::LITRES_PER_GALLON : 1,
+					'distance' => distance_unit(),
+					'kmPerUnit' => distance_unit() === 'mi' ? Units::KM_PER_MILE : 1,
+				],
+			],
+		]);
+	}
+
+	/** Polled by every open sheet. Returns laps only when the revision moved. */
+	public function state(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$payload = ['revision' => (int) $plan['revision'], 'editor' => $this->editorInfo($plan)];
+		if ((int) $request->query('rev', -1) !== (int) $plan['revision']) {
+			$payload['plan'] = $this->planPayload($plan);
+			$payload['laps'] = $this->laps($plan['id']);
+		}
+		return Response::json($payload);
+	}
+
+	/** take | heartbeat | release */
+	public function control(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$body = $request->json();
+		$action = (string) ($body['action'] ?? $request->post('action', ''));
+		$me = Auth::userId();
+		$editor = $this->editorInfo($plan);
+		$now = Time::nowUtc();
+
+		switch ($action) {
+			case 'take':
+				if ($editor['active'] && !$editor['is_me'] && empty($body['force'])) {
+					return Response::json(['error' => 'held', 'editor' => $editor], 409);
+				}
+				scope()->update('strategy_plans', $id, ['editor_user_id' => $me, 'editor_seen_at' => $now], false);
+				if (!$editor['is_me']) {
+					scope()->audit('strategy_plans', $id, 'update', ['control' => 'taken' . ($editor['active'] ? ' from ' . $editor['name'] : '')]);
+				}
+				break;
+			case 'heartbeat':
+				if (!$editor['is_me']) {
+					return Response::json(['error' => 'not_editor', 'editor' => $editor], 409);
+				}
+				scope()->update('strategy_plans', $id, ['editor_seen_at' => $now], false);
+				break;
+			case 'release':
+				if ($editor['is_me']) {
+					scope()->update('strategy_plans', $id, ['editor_user_id' => null, 'editor_seen_at' => null], false);
+				}
+				break;
+			default:
+				return Response::json(['error' => 'unknown action'], 400);
+		}
+		return Response::json(['ok' => true, 'editor' => $this->editorInfo($this->plan($id))]);
+	}
+
+	/** Save a batch of new or changed laps from the editor's outbox. */
+	public function saveLaps(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$editor = $this->editorInfo($plan);
+		if (!$editor['is_me']) {
+			return Response::json(['error' => 'not_editor', 'editor' => $editor], 409);
+		}
+		$incoming = $request->json()['laps'] ?? null;
+		if (!is_array($incoming) || count($incoming) > 500) {
+			return Response::json(['error' => 'Send laps as a list (at most 500 at a time).'], 400);
+		}
+		$people = array_flip(scope()->column('SELECT id FROM people WHERE team_id = :team_id'));
+		$saved = [];
+		$rejected = [];
+
+		scope()->transaction(function ($s) use ($incoming, $plan, $people, &$saved, &$rejected) {
+			foreach ($incoming as $lap) {
+				$row = is_array($lap) ? $this->cleanLap($lap, $people) : null;
+				if ($row === null) {
+					$rejected[] = is_array($lap) ? ($lap['id'] ?? null) : null;
+					continue;
+				}
+				$existing = $s->find('strategy_laps', $row['id']);
+				if ($existing !== null && $existing['plan_id'] !== $plan['id']) {
+					$rejected[] = $row['id'];
+					continue;
+				}
+				if ($existing !== null) {
+					$s->update('strategy_laps', $row['id'], array_diff_key($row, ['id' => 1]), false);
+				} else {
+					$s->insert('strategy_laps', $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()], false);
+				}
+				$saved[] = $row['id'];
+			}
+			$s->execute(
+				'UPDATE strategy_plans SET revision = revision + 1, editor_seen_at = :now WHERE id = :id AND team_id = :team_id',
+				['id' => $plan['id'], 'now' => Time::nowUtc()],
+			);
+		});
+		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+		return Response::json(['ok' => true, 'revision' => $revision, 'saved' => $saved, 'rejected' => array_values(array_filter($rejected))]);
+	}
+
+	/**
+	 * Turn the lap log into a track session, so race laps count toward the
+	 * car's and every installed part's mileage. Run it again later and the
+	 * same session is updated rather than duplicated.
+	 */
+	public function logSession(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$event = scope()->findOrFail('events', $plan['event_id']);
+		$assetId = $plan['entry_id'] ? scope()->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
+		if (!$assetId) {
+			flash('Choose the car for this plan first (plan settings).', 'error');
+			return redirect('/strategy/' . $id);
+		}
+		$laps = (int) scope()->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL', ['plan' => $id]);
+		$data = [
+			'event_id' => $event['id'],
+			'asset_id' => $assetId,
+			'layout_id' => $event['layout_id'],
+			'kind' => 'race',
+			'name' => $plan['name'],
+			'starts_at' => $plan['race_start_at'] ?? Time::nowUtc(),
+			'laps' => $laps,
+		];
+		if ($plan['session_id'] && scope()->find('track_sessions', $plan['session_id'])) {
+			scope()->update('track_sessions', $plan['session_id'], $data);
+			flash("Session updated: {$laps} laps (pace laps included).");
+		} else {
+			$sessionId = scope()->insert('track_sessions', $data + ['notes' => 'From the strategy lap log']);
+			scope()->update('strategy_plans', $id, ['session_id' => $sessionId], false);
+			flash("Logged as a session: {$laps} laps (pace laps included). Car and part mileage now include it.");
+		}
+		return redirect('/strategy/' . $id);
+	}
+
+	/** Raw lap log as CSV (the sheet page can also download the calculated columns). */
+	public function export(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$names = [];
+		foreach (scope()->all('SELECT id, first_name, last_name, nickname FROM people WHERE team_id = :team_id') as $p) {
+			$names[$p['id']] = $p['nickname'] ?: person_name($p);
+		}
+		$out = fopen('php://temp', 'r+');
+		fputcsv($out, ['seq', 'flag', 'driver', 'lap_time', 'lap_ms', 'pit', 'fuel_in_car_l', 'fuel_added_l', 'seconds_plugged', 'dash_fuel_used_l', 'notes']);
+		foreach ($this->laps($id) as $l) {
+			fputcsv($out, [
+				$l['seq'], $l['flag'], $names[$l['driver_person_id']] ?? '', Time::duration($l['lap_ms']), $l['lap_ms'],
+				$l['is_pit'] ? 'yes' : '', $l['fuel_in_car_l'], $l['fuel_added_l'], $l['seconds_plugged'], $l['dash_fuel_used_l'], $l['notes'],
+			]);
+		}
+		rewind($out);
+		return Response::download((string) stream_get_contents($out), $plan['name'] . '-laps.csv');
+	}
+
+	// ── Helpers ───────────────────────────────────────────────────────────────
+
+	private function plan(string $id): array {
+		return scope()->findOrFail('strategy_plans', $id);
+	}
+
+	private function planPayload(array $plan): array {
+		$keys = ['id', 'name', 'race_start_at', 'race_length_ms', 'track_length_km', 'tank_capacity_l', 'reserve_l', 'start_fuel_l',
+			'fuel_per_lap_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'target_lap_ms', 'full_fill_seconds', 'required_stops',
+			'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'stint_rule_text', 'session_id'];
+		return array_intersect_key($plan, array_flip($keys));
+	}
+
+	private function laps(string $planId): array {
+		return scope()->all(
+			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, notes
+			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
+			['plan' => $planId],
+		);
+	}
+
+	/** @return array{user_id: ?string, name: ?string, active: bool, is_me: bool, seen_at: ?string} */
+	private function editorInfo(array $plan): array {
+		$active = $plan['editor_user_id'] !== null && $plan['editor_seen_at'] !== null
+			&& strtotime($plan['editor_seen_at']) >= time() - self::LOCK_SECONDS;
+		$name = $plan['editor_user_id'] ? db()->value('SELECT name FROM users WHERE id = :id', ['id' => $plan['editor_user_id']]) : null;
+		return [
+			'user_id' => $active ? $plan['editor_user_id'] : null,
+			'name' => $active ? $name : null,
+			'active' => $active,
+			'is_me' => $active && $plan['editor_user_id'] === Auth::userId(),
+			'seen_at' => $plan['editor_seen_at'],
+		];
+	}
+
+	/** Drivers to offer: the event's roster drivers first, then other drivers. */
+	private function drivers(string $eventId): array {
+		$rows = scope()->all(
+			'SELECT p.id, p.first_name, p.last_name, p.nickname,
+				MAX(CASE WHEN ea.is_driver = 1 THEN 1 ELSE 0 END) AS on_roster
+			 FROM people p
+			 LEFT JOIN event_assignments ea ON ea.person_id = p.id AND ea.event_id = :event
+			 WHERE p.team_id = :team_id AND p.is_active = 1 AND (p.is_driver = 1 OR ea.is_driver = 1)
+			 GROUP BY p.id, p.first_name, p.last_name, p.nickname
+			 ORDER BY on_roster DESC, p.first_name',
+			['event' => $eventId],
+		);
+		return array_map(fn ($p) => [
+			'id' => $p['id'],
+			'name' => $p['nickname'] ?: $p['first_name'],
+			'full' => person_name($p),
+			'roster' => (bool) $p['on_roster'],
+		], $rows);
+	}
+
+	/** Validate one lap from the browser; null if it can't be trusted. */
+	private function cleanLap(array $lap, array $people): ?array {
+		if (!Uuid::valid($lap['id'] ?? null)) {
+			return null;
+		}
+		$seq = filter_var($lap['seq'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 100000]]);
+		$flag = (string) ($lap['flag'] ?? 'G');
+		if ($seq === false || !in_array($flag, self::FLAGS, true)) {
+			return null;
+		}
+		$driver = $lap['driver_person_id'] ?? null;
+		if ($driver !== null && $driver !== '' && !isset($people[$driver])) {
+			return null;
+		}
+		$number = function (string $key, float $max) use ($lap): ?float {
+			$v = $lap[$key] ?? null;
+			if ($v === null || $v === '') {
+				return null;
+			}
+			return is_numeric($v) && (float) $v >= 0 && (float) $v <= $max ? round((float) $v, 2) : null;
+		};
+		$lapMs = $lap['lap_ms'] ?? null;
+		$lapMs = ($lapMs === null || $lapMs === '') ? null : filter_var($lapMs, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 86_400_000]]);
+		return [
+			'id' => $lap['id'],
+			'seq' => $seq,
+			'flag' => $flag,
+			'driver_person_id' => ($driver === '' ? null : $driver),
+			'lap_ms' => $lapMs === false ? null : $lapMs,
+			'is_pit' => empty($lap['is_pit']) ? 0 : 1,
+			'fuel_in_car_l' => $number('fuel_in_car_l', 500),
+			'fuel_added_l' => $number('fuel_added_l', 500),
+			'seconds_plugged' => $number('seconds_plugged', 3600),
+			'dash_fuel_used_l' => $number('dash_fuel_used_l', 500),
+			'notes' => mb_substr(trim((string) ($lap['notes'] ?? '')), 0, 255) ?: null,
+			'deleted_at' => empty($lap['deleted']) ? null : Time::nowUtc(),
+		];
+	}
+}

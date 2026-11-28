@@ -267,8 +267,9 @@ function fmt_dt(?string $utc, ?string $zone = null, string $format = 'M j, Y g:i
 	return Time::local($utc, $zone ?? tz(), $format);
 }
 
-function fmt_ms(?int $ms, bool $withHours = false): string {
-	return Time::duration($ms, $withHours);
+/** Milliseconds → "1:35.500". Pass $decimals = 0 for clock-style "2:00:00". */
+function fmt_ms(?int $ms, bool $withHours = false, int $decimals = 3): string {
+	return Time::duration($ms, $withHours, $decimals);
 }
 
 function fmt_num(mixed $value, int $decimals = 0): string {

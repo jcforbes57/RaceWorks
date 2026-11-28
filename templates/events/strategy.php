@@ -16,7 +16,7 @@
 				<td><a href="<?= e(url('/strategy/' . $p['id'])) ?>"><?= e($p['name']) ?></a></td>
 				<td><?= $p['nickname'] ? e(($p['race_number'] ? '#' . $p['race_number'] . ' · ' : '') . $p['nickname']) : '' ?></td>
 				<td class="nowrap"><?= e(fmt_dt($p['race_start_at'], $event['zone'], 'D M j g:i A')) ?></td>
-				<td class="num"><?= e(fmt_ms((int) $p['race_length_ms'], true)) ?></td>
+				<td class="num"><?= e(fmt_ms((int) $p['race_length_ms'], true, 0)) ?></td>
 				<td class="num"><?= e($p['lap_rows']) ?></td>
 				<td class="act"><?php if (can('strategy.edit')): ?><a href="<?= e(url('/plans/' . $p['id'] . '/edit')) ?>">Settings</a><?php endif; ?></td>
 			</tr>

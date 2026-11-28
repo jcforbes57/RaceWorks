@@ -107,6 +107,7 @@ return function (Router $r): void {
 	$r->post('/strategy/{id}/laps', [StrategyController::class, 'saveLaps'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/control', [StrategyController::class, 'control'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/export', [StrategyController::class, 'export']);
+	$r->post('/strategy/{id}/session', [StrategyController::class, 'logSession'], ['perm' => 'strategy.edit']);
 
 	// ── Import ────────────────────────────────────────────────────────────────
 	$r->get('/import', [ImportController::class, 'index'], ['perm' => 'import.run']);

@@ -99,8 +99,8 @@ final class Scope {
 		return $id;
 	}
 
-	/** Update one of this team's rows. Only columns whose value changed are logged. */
-	public function update(string $table, string $id, array $data): void {
+	/** Update one of this team's rows. Only columns whose value changed are logged ($audit = false skips the log). */
+	public function update(string $table, string $id, array $data, bool $audit = true): void {
 		$before = $this->findOrFail($table, $id);
 		unset($data['id'], $data['team_id']);
 		$changes = [];
@@ -117,7 +117,9 @@ final class Scope {
 		}
 		$data['updated_at'] = gmdate('Y-m-d H:i:s');
 		$this->db->update($table, $data, ['id' => $id, 'team_id' => $this->teamId]);
-		$this->audit($table, $id, 'update', $this->redact($table, $changes));
+		if ($audit) {
+			$this->audit($table, $id, 'update', $this->redact($table, $changes));
+		}
 	}
 
 	public function delete(string $table, string $id): void {

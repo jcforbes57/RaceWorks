@@ -1,0 +1,96 @@
+<?php
+/**
+ * The live strategy sheet. The page is a shell: public/js/strategy.js draws
+ * the read-out and the lap table from the JSON in #strategy-boot, then keeps
+ * them current by polling.
+ */
+$fuel = fuel_unit();
+?>
+<div class="strat-head">
+	<div>
+		<div class="crumbs"><a href="<?= e(url('/events')) ?>">Events</a> / <a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>"><?= e($event['name']) ?></a></div>
+		<h1><?= e($plan['name']) ?></h1>
+		<div class="meta">
+			<?= $entry ? e(($entry['race_number'] ? '#' . $entry['race_number'] . ' · ' : '') . $entry['nickname']) . '<span class="sep">/</span>' : '' ?>
+			<?= e(fmt_ms((int) $plan['race_length_ms'], true, 0)) ?> race
+			<?php if ($plan['race_start_at']): ?><span class="sep">/</span>green <?= e(fmt_dt($plan['race_start_at'], $zone, 'D g:i A T')) ?><?php endif; ?>
+			<?php if ($plan['stint_rule_text']): ?><span class="sep">/</span>stints <?= e($plan['stint_rule_text']) ?><?php endif; ?>
+		</div>
+	</div>
+	<div class="actions">
+		<?php if (can('strategy.edit')): ?><a class="btn" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Plan settings</a><?php endif; ?>
+		<button type="button" class="btn" id="download-csv">Download CSV</button>
+		<?php if (can('strategy.edit')): ?>
+			<?= post_button('/strategy/' . $plan['id'] . '/session', $plan['session_id'] ? 'Update session laps' : 'Log as session', 'btn', 'Count these laps toward the car and its parts as a race session?') ?>
+		<?php endif; ?>
+	</div>
+</div>
+
+<div class="control-state" id="control" aria-live="polite"></div>
+
+<div class="readout" id="readout" aria-live="polite"></div>
+
+<form class="lap-entry" id="lap-entry" hidden autocomplete="off">
+	<div class="field">
+		<label>Flag</label>
+		<div class="flag-picker" role="group" aria-label="Flag">
+			<?php foreach (['G' => 'Green', 'Y' => 'Yellow', 'GY' => 'Green, then yellow', 'YG' => 'Yellow, then green', 'P' => 'Pace lap'] as $flag => $title): ?>
+				<button type="button" data-flag="<?= e($flag) ?>" title="<?= e($title) ?>" aria-pressed="<?= $flag === 'G' ? 'true' : 'false' ?>"><?= e($flag) ?></button>
+			<?php endforeach; ?>
+		</div>
+	</div>
+	<div class="field">
+		<label for="f-driver">Driver</label>
+		<select id="f-driver" name="driver"></select>
+	</div>
+	<div class="field f-time">
+		<label for="f-lap">Lap time</label>
+		<input id="f-lap" name="lap" inputmode="decimal" placeholder="1:35.500" title="Type g, y or p here to switch the flag">
+	</div>
+	<div class="field">
+		<label class="check"><input type="checkbox" id="f-pit" name="pit"> Pit stop</label>
+	</div>
+	<div class="field f-num pit-only" hidden>
+		<label for="f-incar">In car after (<?= e($fuel) ?>)</label>
+		<input id="f-incar" name="incar" inputmode="decimal">
+	</div>
+	<div class="field f-num pit-only" hidden>
+		<label for="f-added">Added (<?= e($fuel) ?>)</label>
+		<input id="f-added" name="added" inputmode="decimal">
+	</div>
+	<div class="field f-num pit-only" hidden>
+		<label for="f-plugged">Plugged (s)</label>
+		<input id="f-plugged" name="plugged" inputmode="decimal">
+	</div>
+	<div class="field f-num">
+		<label for="f-dash">Dash used (<?= e($fuel) ?>)</label>
+		<input id="f-dash" name="dash" inputmode="decimal">
+	</div>
+	<div class="field f-notes">
+		<label for="f-notes">Notes</label>
+		<input id="f-notes" name="notes" maxlength="255">
+	</div>
+	<div class="field">
+		<button type="submit" class="btn btn-primary" id="f-submit">Add lap</button>
+		<button type="button" class="btn btn-danger" id="f-delete" hidden>Delete</button>
+		<button type="button" class="btn" id="f-cancel" hidden>Cancel</button>
+	</div>
+	<p class="field-error" id="f-error" hidden></p>
+</form>
+
+<div class="sheet-wrap">
+	<table class="sheet" id="sheet">
+		<thead><tr id="sheet-head"></tr></thead>
+		<tbody id="sheet-body"></tbody>
+	</table>
+</div>
+<p class="hint">Newest lap first. Fuel figures are estimates from the per-lap rates in the plan until a fuel reading or a dash number corrects them. <span id="sheet-count"></span></p>
+
+<details class="plan-details">
+	<summary>Plan numbers (before the race)</summary>
+	<div class="readout" id="plan-summary"></div>
+</details>
+
+<script type="application/json" id="strategy-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
+<script src="<?= e(asset('js/strategy-engine.js')) ?>" defer></script>
+<script src="<?= e(asset('js/strategy.js')) ?>" defer></script>

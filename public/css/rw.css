@@ -54,6 +54,9 @@
 /* 2. Base -------------------------------------------------------------- */
 *, *::before, *::after { box-sizing: border-box; }
 
+/* The hidden attribute must win over any display rule below (e.g. .lap-entry is flex). */
+[hidden] { display: none !important; }
+
 html { -webkit-text-size-adjust: 100%; }
 
 body {
@@ -612,6 +615,16 @@ table.sheet td.notes { text-align: left; white-space: normal; min-width: 180px; 
 table.sheet td.edit-cell { cursor: pointer; }
 table.sheet td.edit-cell:hover { outline: 1px solid var(--line-strong); }
 .sheet-wrap { overflow: auto; max-height: 70vh; border-top: 1px solid var(--line); }
+.plan-details { margin-top: 18px; }
+.plan-details summary {
+	cursor: pointer;
+	font-size: 0.75rem;
+	text-transform: uppercase;
+	letter-spacing: 0.12em;
+	color: var(--text-2);
+	padding: 8px 0;
+}
+.plan-details .readout { margin-top: 6px; }
 
 /* 13. Event doc & print ------------------------------------------------ */
 .doc-toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
