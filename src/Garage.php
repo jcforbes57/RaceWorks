@@ -1,0 +1,203 @@
+<?php
+declare(strict_types=1);
+
+namespace RaceWorks;
+
+use RaceWorks\Core\Scope;
+
+/**
+ * Garage calculations: how far parts have run, where they are, how worn.
+ *
+ * None of this is stored. Usage comes from installations × track sessions:
+ * a session counts toward a part when it ran on the same car while the part
+ * was installed:
+ *
+ *     session.asset_id = installation.asset_id
+ *     AND session.starts_at >= installation.installed_at
+ *     AND (installation.removed_at IS NULL OR session.starts_at < installation.removed_at)
+ *
+ * Every method takes a list of part ids and answers for all of them in one
+ * query, so a list of 200 tires costs a handful of queries, not 200 each.
+ */
+final class Garage {
+	public function __construct(private Scope $scope) {
+	}
+
+	public static function make(): self {
+		return new self(scope());
+	}
+
+	/** Builds ":p0, :p1, ..." and the matching params for an IN (...) list. */
+	private static function in(array $ids, string $prefix = 'p'): array {
+		$ids = array_values(array_unique($ids));
+		if (!$ids) {
+			return ['NULL', []];
+		}
+		$params = [];
+		foreach ($ids as $i => $id) {
+			$params[$prefix . $i] = $id;
+		}
+		return [':' . implode(', :', array_keys($params)), $params];
+	}
+
+	/** @return array<string, array{km: float, laps: int, sessions: int}> keyed by part id (usage since install, excludes initial_km) */
+	public function usage(array $partIds): array {
+		[$in, $params] = self::in($partIds);
+		$rows = $this->scope->all(
+			"SELECT i.part_id,
+				COUNT(s.id) AS sessions,
+				COALESCE(SUM(s.laps), 0) AS laps,
+				COALESCE(SUM(" . session_km_sql('s', 'l') . "), 0) AS km
+			 FROM installations i
+			 JOIN track_sessions s
+				ON s.asset_id = i.asset_id
+				AND s.team_id = i.team_id
+				AND s.starts_at >= i.installed_at
+				AND (i.removed_at IS NULL OR s.starts_at < i.removed_at)
+			 LEFT JOIN track_layouts l ON l.id = s.layout_id
+			 WHERE i.team_id = :team_id AND i.part_id IN ({$in})
+			 GROUP BY i.part_id",
+			$params,
+		);
+		$out = [];
+		foreach ($partIds as $id) {
+			$out[$id] = ['km' => 0.0, 'laps' => 0, 'sessions' => 0];
+		}
+		foreach ($rows as $r) {
+			$out[$r['part_id']] = ['km' => (float) $r['km'], 'laps' => (int) $r['laps'], 'sessions' => (int) $r['sessions']];
+		}
+		return $out;
+	}
+
+	/** Open installations: where each part is right now. */
+	public function locations(array $partIds): array {
+		[$in, $params] = self::in($partIds);
+		$rows = $this->scope->all(
+			"SELECT i.id, i.part_id, i.asset_id, i.position, i.installed_at, a.nickname
+			 FROM installations i JOIN assets a ON a.id = i.asset_id
+			 WHERE i.team_id = :team_id AND i.removed_at IS NULL AND i.part_id IN ({$in})",
+			$params,
+		);
+		return array_column($rows, null, 'part_id');
+	}
+
+	/** Current set membership for each part. */
+	public function sets(array $partIds): array {
+		[$in, $params] = self::in($partIds);
+		$rows = $this->scope->all(
+			"SELECT m.id AS member_id, m.part_id, m.set_id, m.slot, ps.name
+			 FROM part_set_members m JOIN part_sets ps ON ps.id = m.set_id
+			 WHERE m.team_id = :team_id AND m.left_at IS NULL AND m.part_id IN ({$in})",
+			$params,
+		);
+		return array_column($rows, null, 'part_id');
+	}
+
+	/** Most recent wear reading for each part. */
+	public function latestWear(array $partIds): array {
+		[$in, $params] = self::in($partIds);
+		// Newest reading per part without window functions (older MySQL has none):
+		// join each reading to the part's latest measured_at.
+		$rows = $this->scope->all(
+			"SELECT w.* FROM wear_readings w
+			 JOIN (
+				SELECT part_id, MAX(measured_at) AS latest FROM wear_readings
+				WHERE team_id = :team_id AND part_id IN ({$in}) GROUP BY part_id
+			 ) newest ON newest.part_id = w.part_id AND newest.latest = w.measured_at
+			 WHERE w.team_id = :team_id",
+			$params,
+		);
+		return array_column($rows, null, 'part_id');
+	}
+
+	/** Lowest of a reading's measurements (the number that decides if it's worn out). */
+	public static function minReading(?array $reading): ?float {
+		if ($reading === null) {
+			return null;
+		}
+		$values = array_filter([$reading['inside_mm'], $reading['center_mm'], $reading['outside_mm']], fn ($v) => $v !== null);
+		return $values ? (float) min($values) : null;
+	}
+
+	/**
+	 * Parts with everything a list needs: type, total distance, location, set,
+	 * latest wear and a status label. $where/$params narrow the parts query.
+	 */
+	public function parts(string $where = '', array $params = [], string $order = 'pt.sort_order, p.serial'): array {
+		$parts = $this->scope->all(
+			"SELECT p.*, pt.name AS type_name, pt.category, pt.life_km AS type_life_km, pt.min_wear_mm, pt.positions
+			 FROM parts p JOIN part_types pt ON pt.id = p.part_type_id
+			 WHERE p.team_id = :team_id {$where}
+			 ORDER BY {$order}",
+			$params,
+		);
+		return $this->decorate($parts);
+	}
+
+	/** Add usage, location, set, wear and status to rows from the parts table. */
+	public function decorate(array $parts): array {
+		$ids = array_column($parts, 'id');
+		if (!$ids) {
+			return [];
+		}
+		$usage = $this->usage($ids);
+		$locations = $this->locations($ids);
+		$sets = $this->sets($ids);
+		$wear = $this->latestWear($ids);
+
+		foreach ($parts as &$p) {
+			$id = $p['id'];
+			$p['usage'] = $usage[$id];
+			$p['total_km'] = (float) $p['initial_km'] + $usage[$id]['km'];
+			$p['location'] = $locations[$id] ?? null;
+			$p['set'] = $sets[$id] ?? null;
+			$p['wear'] = $wear[$id] ?? null;
+			$p['wear_min'] = self::minReading($p['wear']);
+			$life = $p['life_km'] ?? $p['type_life_km'] ?? null;
+			$p['life'] = $life !== null ? (float) $life : null;
+			$p['life_pct'] = $p['life'] ? $p['total_km'] / $p['life'] : null;
+			$p['flags'] = [];
+			if ($p['life_pct'] !== null && $p['life_pct'] >= 1) {
+				$p['flags'][] = 'Past expected life';
+			} elseif ($p['life_pct'] !== null && $p['life_pct'] >= 0.9) {
+				$p['flags'][] = 'Near expected life';
+			}
+			if ($p['wear_min'] !== null && $p['min_wear_mm'] !== null && $p['wear_min'] <= (float) $p['min_wear_mm']) {
+				$p['flags'][] = 'Worn to limit';
+			}
+			$p['status'] = match (true) {
+				$p['retired_on'] !== null => 'retired',
+				$p['location'] !== null => 'installed',
+				default => 'spare',
+			};
+		}
+		return $parts;
+	}
+
+	/** Parts currently on a car, grouped by part type then position. */
+	public function onAsset(string $assetId): array {
+		$parts = $this->parts(
+			'AND p.id IN (SELECT part_id FROM installations WHERE team_id = :team_id AND asset_id = :asset AND removed_at IS NULL)',
+			['asset' => $assetId],
+		);
+		$out = [];
+		foreach ($parts as $p) {
+			$out[$p['part_type_id']][$p['location']['position']] = $p;
+		}
+		return $out;
+	}
+
+	/** Total track distance for cars: base + every session. */
+	public function assetDistances(array $assetIds): array {
+		[$in, $params] = self::in($assetIds);
+		$rows = $this->scope->all(
+			"SELECT s.asset_id, COUNT(s.id) AS sessions, COALESCE(SUM(s.laps), 0) AS laps,
+				COALESCE(SUM(" . session_km_sql('s', 'l') . "), 0) AS km, MAX(s.starts_at) AS last_run
+			 FROM track_sessions s LEFT JOIN track_layouts l ON l.id = s.layout_id
+			 WHERE s.team_id = :team_id AND s.asset_id IN ({$in})
+			 GROUP BY s.asset_id",
+			$params,
+		);
+		return array_column($rows, null, 'asset_id');
+	}
+}

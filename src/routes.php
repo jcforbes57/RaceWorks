@@ -1,0 +1,126 @@
+<?php
+/**
+ * routes.php — every URL RaceWorks answers, in one list.
+ *
+ * Read a line as: "a GET to /tracks runs TracksController::index()".
+ * {id} in a path is passed to the method as an argument.
+ *
+ * Options (third argument):
+ *   'public' => true  no sign-in needed
+ *   'perm' => '...'   permission required (default 'view'; see Core/Perm.php)
+ */
+
+declare(strict_types=1);
+
+use RaceWorks\Controllers\AssetsController;
+use RaceWorks\Controllers\AuthController;
+use RaceWorks\Controllers\DashboardController;
+use RaceWorks\Controllers\DocController;
+use RaceWorks\Controllers\EventsController;
+use RaceWorks\Controllers\GarageController;
+use RaceWorks\Controllers\ImportController;
+use RaceWorks\Controllers\PeopleController;
+use RaceWorks\Controllers\ResourceController;
+use RaceWorks\Controllers\SettingsController;
+use RaceWorks\Controllers\SetupController;
+use RaceWorks\Controllers\StrategyController;
+use RaceWorks\Controllers\TracksController;
+use RaceWorks\Core\Router;
+use RaceWorks\Resources;
+
+return function (Router $r): void {
+	// ── Signing in ────────────────────────────────────────────────────────────
+	$r->get('/login', [AuthController::class, 'loginForm'], ['public' => true]);
+	$r->post('/login', [AuthController::class, 'login'], ['public' => true]);
+	$r->post('/logout', [AuthController::class, 'logout']);
+	$r->get('/account', [AuthController::class, 'account']);
+	$r->post('/account', [AuthController::class, 'accountSave']);
+	$r->post('/team/switch', [AuthController::class, 'switchTeam']);
+
+	// Event doc shared by unlisted link — no account needed.
+	$r->get('/d/{token}', [DocController::class, 'shared'], ['public' => true]);
+
+	// Database updates after a deploy
+	$r->get('/setup/migrate', [SetupController::class, 'migrateForm'], ['perm' => 'team.manage']);
+	$r->post('/setup/migrate', [SetupController::class, 'migrate'], ['perm' => 'team.manage']);
+
+	$r->get('/', [DashboardController::class, 'index']);
+
+	// ── Add / edit / delete for everything in src/Resources.php ───────────────
+	// Registered before the detail pages below so "/tracks/new" is never
+	// mistaken for a track whose id is "new".
+	foreach (Resources::names() as $name) {
+		$r->get("/{$name}/new", fn ($req) => (new ResourceController())->create($req, $name));
+		$r->post("/{$name}/new", fn ($req) => (new ResourceController())->create($req, $name));
+		$r->get("/{$name}/{id}/edit", fn ($req, $id) => (new ResourceController())->edit($req, $name, $id));
+		$r->post("/{$name}/{id}/edit", fn ($req, $id) => (new ResourceController())->edit($req, $name, $id));
+		$r->post("/{$name}/{id}/delete", fn ($req, $id) => (new ResourceController())->delete($req, $name, $id));
+	}
+
+	// ── Core records ──────────────────────────────────────────────────────────
+	$r->get('/tracks', [TracksController::class, 'index']);
+	$r->get('/tracks/{id}', [TracksController::class, 'show']);
+	$r->get('/series', [TracksController::class, 'series']);
+
+	$r->get('/people', [PeopleController::class, 'index']);
+	$r->get('/people/{id}', [PeopleController::class, 'show']);
+	$r->post('/people/{id}/private', [PeopleController::class, 'savePrivate'], ['perm' => 'people.private']);
+	$r->post('/people/{id}/loyalty', [PeopleController::class, 'addLoyalty'], ['perm' => 'people.private']);
+	$r->post('/people/{id}/loyalty/{loyaltyId}/delete', [PeopleController::class, 'deleteLoyalty'], ['perm' => 'people.private']);
+
+	$r->get('/assets', [AssetsController::class, 'index']);
+	$r->get('/assets/{id}', [AssetsController::class, 'show']);
+
+	// ── Events ────────────────────────────────────────────────────────────────
+	$r->get('/events', [EventsController::class, 'index']);
+	$r->get('/events/{id}', [EventsController::class, 'show']);
+	$r->get('/events/{id}/roster', [EventsController::class, 'roster']);
+	$r->get('/events/{id}/sessions', [EventsController::class, 'sessions']);
+	$r->get('/events/{id}/logistics', [EventsController::class, 'logistics']);
+	$r->get('/events/{id}/strategy', [EventsController::class, 'strategy']);
+	$r->post('/events/{id}/roster/quick', [EventsController::class, 'quickRoster'], ['perm' => 'logistics.edit']);
+	$r->post('/events/{id}/meals/fill', [EventsController::class, 'fillMeals'], ['perm' => 'logistics.edit']);
+	$r->get('/events/{id}/doc', [DocController::class, 'preview']);
+	$r->get('/events/{id}/print', [DocController::class, 'print']);
+	$r->post('/events/{id}/share', [DocController::class, 'share'], ['perm' => 'logistics.edit']);
+
+	// ── Garage ────────────────────────────────────────────────────────────────
+	$r->get('/garage', [GarageController::class, 'index']);
+	$r->get('/garage/sets', [GarageController::class, 'sets']);
+	$r->get('/garage/types', [GarageController::class, 'types']);
+	$r->get('/garage/bulk', [GarageController::class, 'bulkForm'], ['perm' => 'garage.edit']);
+	$r->post('/garage/bulk', [GarageController::class, 'bulkSave'], ['perm' => 'garage.edit']);
+	$r->get('/garage/install', [GarageController::class, 'installForm'], ['perm' => 'garage.edit']);
+	$r->post('/garage/install', [GarageController::class, 'install'], ['perm' => 'garage.edit']);
+	$r->post('/installations/{id}/remove', [GarageController::class, 'remove'], ['perm' => 'garage.edit']);
+	$r->get('/garage/wear', [GarageController::class, 'wearForm'], ['perm' => 'garage.edit']);
+	$r->post('/garage/wear', [GarageController::class, 'wearSave'], ['perm' => 'garage.edit']);
+	$r->post('/wear/{id}/delete', [GarageController::class, 'wearDelete'], ['perm' => 'garage.edit']);
+	$r->get('/parts/{id}', [GarageController::class, 'part']);
+	$r->get('/sets/{id}', [GarageController::class, 'set']);
+	$r->post('/sets/{id}/members', [GarageController::class, 'addMember'], ['perm' => 'garage.edit']);
+	$r->post('/sets/{id}/members/{memberId}/remove', [GarageController::class, 'removeMember'], ['perm' => 'garage.edit']);
+
+	// ── Strategy ──────────────────────────────────────────────────────────────
+	$r->get('/strategy/{id}', [StrategyController::class, 'show']);
+	$r->get('/strategy/{id}/state', [StrategyController::class, 'state']);
+	$r->post('/strategy/{id}/laps', [StrategyController::class, 'saveLaps'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/control', [StrategyController::class, 'control'], ['perm' => 'strategy.edit']);
+	$r->get('/strategy/{id}/export', [StrategyController::class, 'export']);
+
+	// ── Import ────────────────────────────────────────────────────────────────
+	$r->get('/import', [ImportController::class, 'index'], ['perm' => 'import.run']);
+	$r->post('/import', [ImportController::class, 'preview'], ['perm' => 'import.run']);
+	$r->post('/import/run', [ImportController::class, 'run'], ['perm' => 'import.run']);
+
+	// ── Settings ──────────────────────────────────────────────────────────────
+	$r->get('/settings', [SettingsController::class, 'team'], ['perm' => 'team.manage']);
+	$r->post('/settings', [SettingsController::class, 'saveTeam'], ['perm' => 'team.manage']);
+	$r->get('/settings/members', [SettingsController::class, 'members'], ['perm' => 'team.manage']);
+	$r->post('/settings/members', [SettingsController::class, 'addMember'], ['perm' => 'team.manage']);
+	$r->post('/settings/members/{id}', [SettingsController::class, 'updateMember'], ['perm' => 'team.manage']);
+	$r->post('/settings/members/{id}/reset', [SettingsController::class, 'resetPassword'], ['perm' => 'team.manage']);
+	$r->post('/settings/members/{id}/remove', [SettingsController::class, 'removeMember'], ['perm' => 'team.manage']);
+	$r->get('/settings/blocks', [SettingsController::class, 'blocks'], ['perm' => 'logistics.edit']);
+	$r->get('/settings/history', [SettingsController::class, 'history']);
+};

@@ -1,0 +1,163 @@
+<?php
+declare(strict_types=1);
+
+namespace RaceWorks\Controllers;
+
+use RaceWorks\Core\Form;
+use RaceWorks\Core\HttpException;
+use RaceWorks\Core\Request;
+use RaceWorks\Core\Response;
+use RaceWorks\Resources;
+
+/**
+ * Add / edit / delete for every resource defined in src/Resources.php.
+ *
+ * The flow for a form, which every hand-written form in the app follows too:
+ *   GET  → load the row (or defaults), convert for display, render the form
+ *   POST → Form::parse() validates and converts; on errors, re-render with the
+ *          typed values and messages; otherwise save and redirect (303) so a
+ *          browser refresh can't submit twice.
+ */
+final class ResourceController {
+	public function create(Request $request, string $name): Response|string {
+		$def = Resources::get($name);
+		require_can($def['perm']);
+		$parent = $this->parent($def, (string) $request->input($def['parent']['key'] ?? '_none', ''));
+		$fields = ($def['fields'])(null, $parent);
+		$ctx = form_ctx(isset($def['zone']) ? ($def['zone'])($parent, null) : null);
+		$errors = [];
+
+		if ($request->isPost()) {
+			[$data, $extra] = $this->parse($def, $fields, $request, $ctx, null, $parent, $errors);
+			if (!$errors) {
+				$scope = scope();
+				$id = $scope->transaction(function () use ($def, $data, $extra, $parent, $scope) {
+					$id = $scope->insert($def['table'], $data);
+					if (isset($def['after_save'])) {
+						($def['after_save'])($id, $data, null, $parent, $extra);
+					}
+					return $id;
+				});
+				flash(ucfirst($def['label']) . ' added.');
+				$row = $scope->find($def['table'], $id);
+				return redirect(($def['back'])($row, $parent));
+			}
+			$values = $request->allPost();
+		} else {
+			$defaults = isset($def['defaults']) ? ($def['defaults'])($parent, $request) : [];
+			$values = Form::fromRow($fields, $defaults, $ctx);
+		}
+
+		return view('resource/form', [
+			'title' => 'Add ' . $def['label'],
+			'def' => $def,
+			'row' => null,
+			'parent' => $parent,
+			'fields' => $fields,
+			'values' => $values,
+			'errors' => $errors,
+			'ctx' => $ctx,
+			'action' => '/' . $name . '/new',
+			'cancel' => ($def['back'])(null, $parent),
+		]);
+	}
+
+	public function edit(Request $request, string $name, string $id): Response|string {
+		$def = Resources::get($name);
+		require_can($def['perm']);
+		$row = scope()->findOrFail($def['table'], $id);
+		$parentKey = $def['parent']['key'] ?? null;
+		$parent = $parentKey ? $this->parent($def, (string) ($row[$parentKey] ?? '')) : null;
+		$fields = ($def['fields'])($row, $parent);
+		$ctx = form_ctx(isset($def['zone']) ? ($def['zone'])($parent, $row) : null);
+		$errors = [];
+
+		if ($request->isPost()) {
+			[$data, $extra] = $this->parse($def, $fields, $request, $ctx, $row, $parent, $errors);
+			if (!$errors) {
+				$scope = scope();
+				$scope->transaction(function () use ($def, $id, $data, $extra, $row, $parent, $scope) {
+					$scope->update($def['table'], $id, $data);
+					if (isset($def['after_save'])) {
+						($def['after_save'])($id, $data, $row, $parent, $extra);
+					}
+				});
+				flash(ucfirst($def['label']) . ' saved.');
+				return redirect(($def['back'])($scope->find($def['table'], $id), $parent));
+			}
+			$values = $request->allPost();
+		} else {
+			$values = Form::fromRow($fields, $row, $ctx);
+		}
+
+		$deleteBlocked = isset($def['delete_check']) ? ($def['delete_check'])($row) : null;
+		return view('resource/form', [
+			'title' => 'Edit ' . $def['label'],
+			'def' => $def,
+			'row' => $row,
+			'parent' => $parent,
+			'fields' => $fields,
+			'values' => $values,
+			'errors' => $errors,
+			'ctx' => $ctx,
+			'action' => '/' . $name . '/' . $id . '/edit',
+			'cancel' => ($def['back'])($row, $parent),
+			'deleteAction' => '/' . $name . '/' . $id . '/delete',
+			'deleteBlocked' => $deleteBlocked,
+		]);
+	}
+
+	public function delete(Request $request, string $name, string $id): Response {
+		$def = Resources::get($name);
+		require_can($def['perm']);
+		$row = scope()->findOrFail($def['table'], $id);
+		$parentKey = $def['parent']['key'] ?? null;
+		$parent = $parentKey ? $this->parent($def, (string) ($row[$parentKey] ?? '')) : null;
+		$blocked = isset($def['delete_check']) ? ($def['delete_check'])($row) : null;
+		if ($blocked !== null) {
+			flash($blocked, 'error');
+			return redirect('/' . $name . '/' . $id . '/edit');
+		}
+		scope()->delete($def['table'], $id);
+		flash(ucfirst($def['label']) . ' deleted.');
+		$to = isset($def['after_delete']) ? ($def['after_delete'])($row) : ($def['back'])(null, $parent);
+		return redirect($to);
+	}
+
+	/**
+	 * Child records arrive with their parent's id (?event_id=...). Check it
+	 * belongs to this team before anything else touches it.
+	 */
+	private function parent(array $def, string $parentId): ?array {
+		if (!isset($def['parent'])) {
+			return null;
+		}
+		if ($parentId === '' && !empty($def['parent']['optional'])) {
+			return null;
+		}
+		$parent = scope()->find($def['parent']['table'], $parentId);
+		if ($parent === null) {
+			throw new HttpException(404, 'The record this belongs to was not found.');
+		}
+		return $parent;
+	}
+
+	/** @return array{0: array, 1: array} [columns to save, virtual field values] */
+	private function parse(array $def, array $fields, Request $request, array $ctx, ?array $row, ?array $parent, array &$errors): array {
+		$data = Form::parse($fields, $request->allPost(), $ctx, $errors);
+		$extra = [];
+		foreach ($fields as $name => $field) {
+			if (!empty($field['virtual'])) {
+				$extra[$name] = $data[$name] ?? null;
+				unset($data[$name]);
+			}
+		}
+		if ($row === null && isset($def['parent']) && $parent !== null) {
+			$data[$def['parent']['key']] = $parent['id'];
+		}
+		if (isset($def['prepare'])) {
+			$data = ($def['prepare'])($data, $row, $parent, $errors);
+		}
+		return [$data, $extra];
+	}
+}

@@ -1,0 +1,107 @@
+/*
+ * rw.js — small behaviours used across the app. No framework, no build step.
+ *
+ *   data-confirm="..."   on a <form>: ask before submitting (Delete buttons)
+ *   data-autosubmit      on a <select>: submit its form when changed
+ *   data-select-all      on an element: select its text when clicked
+ *
+ * Also exposes window.RW with helpers other scripts use (uuid, postJSON).
+ */
+(function () {
+	'use strict';
+
+	function meta(name) {
+		var el = document.querySelector('meta[name="' + name + '"]');
+		return el ? el.getAttribute('content') : '';
+	}
+
+	// UUIDv7: same layout as src/Core/Uuid.php. Lets the browser create ids
+	// itself (needed for laps typed while offline).
+	function uuid() {
+		var bytes = new Uint8Array(16);
+		crypto.getRandomValues(bytes);
+		var ms = Date.now();
+		for (var i = 5; i >= 0; i--) {
+			bytes[i] = ms % 256;
+			ms = Math.floor(ms / 256);
+		}
+		bytes[6] = (bytes[6] & 0x0f) | 0x70;
+		bytes[8] = (bytes[8] & 0x3f) | 0x80;
+		var hex = Array.prototype.map.call(bytes, function (b) {
+			return (b < 16 ? '0' : '') + b.toString(16);
+		}).join('');
+		return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+	}
+
+	function url(path) {
+		return (meta('rw-base') || '') + path;
+	}
+
+	// POST JSON with the form token in a header (the server checks it like a
+	// hidden form field). Resolves with the parsed reply; rejects on network
+	// errors and non-2xx replies so callers can retry.
+	function postJSON(path, body) {
+		return fetch(url(path), {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: {
+				'Content-Type': 'application/json',
+				'Accept': 'application/json',
+				'X-CSRF-Token': meta('csrf-token')
+			},
+			body: JSON.stringify(body || {})
+		}).then(function (res) {
+			return res.json().catch(function () { return {}; }).then(function (data) {
+				if (!res.ok) {
+					var err = new Error(data.error || ('HTTP ' + res.status));
+					err.status = res.status;
+					err.data = data;
+					throw err;
+				}
+				return data;
+			});
+		});
+	}
+
+	function getJSON(path) {
+		return fetch(url(path), {
+			credentials: 'same-origin',
+			headers: { 'Accept': 'application/json' },
+			cache: 'no-store'
+		}).then(function (res) {
+			if (!res.ok) {
+				var err = new Error('HTTP ' + res.status);
+				err.status = res.status;
+				throw err;
+			}
+			return res.json();
+		});
+	}
+
+	window.RW = { uuid: uuid, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta };
+
+	document.addEventListener('submit', function (e) {
+		var form = e.target;
+		var message = form.getAttribute && form.getAttribute('data-confirm');
+		if (message && !window.confirm(message)) {
+			e.preventDefault();
+		}
+	});
+
+	document.addEventListener('change', function (e) {
+		if (e.target.matches && e.target.matches('select[data-autosubmit]')) {
+			e.target.form.submit();
+		}
+	});
+
+	document.addEventListener('click', function (e) {
+		var el = e.target.closest && e.target.closest('[data-select-all]');
+		if (el) {
+			var range = document.createRange();
+			range.selectNodeContents(el);
+			var sel = window.getSelection();
+			sel.removeAllRanges();
+			sel.addRange(range);
+		}
+	});
+})();

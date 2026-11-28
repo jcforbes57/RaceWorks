@@ -1,0 +1,26 @@
+<div class="section-head">
+	<h2>Strategy plans</h2>
+	<div class="actions">
+		<?php if (can('strategy.edit')): ?><a href="<?= e(url('/plans/new', ['event_id' => $event['id']])) ?>">+ New plan</a><?php endif; ?>
+	</div>
+</div>
+<p class="hint">One plan per race or long session: fuel, stint and pit numbers, and the live lap log. One person drives the log; everyone else watches it update.</p>
+<?php if (!$plans): ?>
+	<p class="empty">No plans yet.</p>
+<?php else: ?>
+	<table class="grid">
+		<thead><tr><th>Plan</th><th>Car</th><th>Green flag</th><th class="num">Length</th><th class="num">Laps logged</th><th class="act"></th></tr></thead>
+		<tbody>
+		<?php foreach ($plans as $p): ?>
+			<tr>
+				<td><a href="<?= e(url('/strategy/' . $p['id'])) ?>"><?= e($p['name']) ?></a></td>
+				<td><?= $p['nickname'] ? e(($p['race_number'] ? '#' . $p['race_number'] . ' · ' : '') . $p['nickname']) : '' ?></td>
+				<td class="nowrap"><?= e(fmt_dt($p['race_start_at'], $event['zone'], 'D M j g:i A')) ?></td>
+				<td class="num"><?= e(fmt_ms((int) $p['race_length_ms'], true)) ?></td>
+				<td class="num"><?= e($p['lap_rows']) ?></td>
+				<td class="act"><?php if (can('strategy.edit')): ?><a href="<?= e(url('/plans/' . $p['id'] . '/edit')) ?>">Settings</a><?php endif; ?></td>
+			</tr>
+		<?php endforeach; ?>
+		</tbody>
+	</table>
+<?php endif; ?>
