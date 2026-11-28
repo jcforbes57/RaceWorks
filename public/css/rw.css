@@ -590,6 +590,26 @@ table.grid tr.current td { background: var(--bg-hover); }
 .setup-paper table.grid tr.group td { color: #111; border-bottom-color: #111; }
 .setup-paper table.setup-sheet .setup-label, .setup-paper table.setup-sheet .unit { color: #333; }
 
+/* 11d. Fuel jugs ------------------------------------------------------ */
+.fuel-stop { margin-bottom: 26px; }
+table.jug-grid td input { width: 6.5rem; text-align: right; font-family: var(--mono); padding: 6px 8px; }
+table.jug-grid td input.is-changed { border-color: var(--orange); }
+table.jug-grid tfoot td { border-top: 1px solid var(--line-strong); font-weight: 650; padding-top: 9px; }
+table.jug-grid tr.jug-unweighed td { color: var(--text-3); }
+table.jug-grid tr.jug-missing_after td, table.jug-grid tr.jug-heavier td { background: var(--orange-tint); }
+.fuel-added { margin: 12px 0 6px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.fuel-added .val { display: block; font: 700 1.6rem/1.1 var(--mono); color: var(--text-2); }
+.fuel-added.is-complete .val { color: var(--green-hi); }
+.fuel-added .lbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-3); }
+.stop-delete { margin-top: 6px; }
+.flag-picker button.fs-toggle { min-width: 46px; }
+.flag-picker button.fs-toggle[aria-pressed="true"] { background: var(--cyan); color: #000; border-color: transparent; }
+table.sheet td.assumed { color: var(--text-3); }
+table.sheet td.jugs { color: var(--cyan); }
+table.sheet td.over { color: var(--orange); font-weight: 700; }
+table.rates-grid { max-width: 560px; }
+table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(--mono); padding: 5px 7px; }
+
 /* 12. Strategy sheet --------------------------------------------------- */
 .strat-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
 .control-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }

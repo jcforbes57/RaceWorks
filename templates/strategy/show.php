@@ -19,6 +19,7 @@ $fuel = fuel_unit();
 	</div>
 	<div class="actions">
 		<?php if (can('strategy.edit')): ?><a class="btn" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Plan settings</a><?php endif; ?>
+		<?php if ($event['fueling'] === 'jugs'): ?><a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a><?php endif; ?>
 		<button type="button" class="btn" id="download-csv">Download CSV</button>
 		<?php if (can('strategy.edit')): ?>
 			<?= post_button('/strategy/' . $plan['id'] . '/session', $plan['session_id'] ? 'Update session laps' : 'Log as session', 'btn', 'Count these laps toward the car and its parts as a race session?') ?>
@@ -37,6 +38,12 @@ $fuel = fuel_unit();
 			<?php foreach (['G' => 'Green', 'Y' => 'Yellow', 'GY' => 'Green, then yellow', 'YG' => 'Yellow, then green', 'P' => 'Pace lap'] as $flag => $title): ?>
 				<button type="button" data-flag="<?= e($flag) ?>" title="<?= e($title) ?>" aria-pressed="<?= $flag === 'G' ? 'true' : 'false' ?>"><?= e($flag) ?></button>
 			<?php endforeach; ?>
+		</div>
+	</div>
+	<div class="field">
+		<label>Mode</label>
+		<div class="flag-picker">
+			<button type="button" id="f-fs" class="fs-toggle" aria-pressed="false" title="Fuel save: uses the driver's fuel-save rate. Stays on until switched off. Key: f">FS</button>
 		</div>
 	</div>
 	<div class="field">
@@ -84,11 +91,44 @@ $fuel = fuel_unit();
 		<tbody id="sheet-body"></tbody>
 	</table>
 </div>
-<p class="hint">Newest lap first. Fuel figures are estimates from the per-lap rates in the plan until a fuel reading or a dash number corrects them. <span id="sheet-count"></span></p>
+<p class="hint">Newest lap first. Fuel figures are estimates from the per-lap rates until a fuel reading corrects them. Added: J = from jug weights, s = from seconds plugged, ? = assumed filled up, ! = more went in than the estimate said would fit (the car used more than its per-lap rate). <span id="sheet-count"></span></p>
 
 <details class="plan-details">
 	<summary>Plan numbers (before the race)</summary>
 	<div class="readout" id="plan-summary"></div>
+</details>
+
+<details class="plan-details" id="driver-rates"<?= $rateRows && array_filter($rateRows, fn ($r) => $r['fuel_green_l'] !== null) ? '' : ' open' ?>>
+	<summary>Driver fuel rates (<?= e(fuel_unit()) ?>/lap)</summary>
+	<p class="hint">Like the driver table at the bottom of the spreadsheet (Lance / LanceY / LanceFS). Blank uses the plan's rate. Pace laps use the yellow rate. Drivers come from the event roster (marked as driving).</p>
+	<?php if (!$rateRows): ?>
+		<p class="empty">No drivers on this event's roster yet. Add them on the Roster tab with "Driving at this event" ticked.</p>
+	<?php else: ?>
+		<form method="post" action="<?= e(url('/strategy/' . $plan['id'] . '/drivers')) ?>">
+			<?= csrf_field() ?>
+			<table class="grid rates-grid">
+				<thead><tr><th>Driver</th><th class="num">Green</th><th class="num">Yellow</th><th class="num">Fuel save</th></tr></thead>
+				<tbody>
+				<?php foreach ($rateRows as $r): ?>
+					<tr>
+						<td><?= e(person_name($r, true)) ?></td>
+						<?php foreach (['green', 'caution', 'save'] as $k): ?>
+							<?php $v = $r['fuel_' . $k . '_l'] !== null ? rtrim(rtrim(number_format((float) \RaceWorks\Core\Units::litresTo((float) $r['fuel_' . $k . '_l'], fuel_unit()), 3, '.', ''), '0'), '.') : ''; ?>
+							<td class="num">
+								<?php if (can('strategy.edit')): ?>
+									<input name="rate[<?= e($r['id']) ?>][<?= $k ?>]" value="<?= e($v) ?>" inputmode="decimal" autocomplete="off" aria-label="<?= e(person_name($r) . ' ' . $k) ?>">
+								<?php else: ?>
+									<?= e($v) ?>
+								<?php endif; ?>
+							</td>
+						<?php endforeach; ?>
+					</tr>
+				<?php endforeach; ?>
+				</tbody>
+			</table>
+			<?php if (can('strategy.edit')): ?><div class="form-actions"><button type="submit" class="btn">Save rates</button></div><?php endif; ?>
+		</form>
+	<?php endif; ?>
 </details>
 
 <script type="application/json" id="strategy-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>

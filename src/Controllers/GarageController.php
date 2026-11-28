@@ -69,6 +69,18 @@ final class GarageController {
 		]);
 	}
 
+	/** The fuel jug register: number, size, dry weight. */
+	public function jugs(Request $request): string {
+		return view('garage/jugs', [
+			'title' => 'Fuel jugs',
+			'nav' => 'garage',
+			'jugs' => scope()->all(
+				'SELECT j.*, (SELECT COUNT(*) FROM fuel_stop_jugs w WHERE w.jug_id = j.id) AS weighings
+				 FROM fuel_jugs j WHERE j.team_id = :team_id ORDER BY j.is_active DESC, j.sort_order, j.label + 0, j.label'
+			),
+		]);
+	}
+
 	public function sets(Request $request): string {
 		$sets = scope()->all(
 			'SELECT ps.*, pt.name AS type_name FROM part_sets ps JOIN part_types pt ON pt.id = ps.part_type_id

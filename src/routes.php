@@ -17,6 +17,7 @@ use RaceWorks\Controllers\AuthController;
 use RaceWorks\Controllers\DashboardController;
 use RaceWorks\Controllers\DocController;
 use RaceWorks\Controllers\EventsController;
+use RaceWorks\Controllers\FuelController;
 use RaceWorks\Controllers\GarageController;
 use RaceWorks\Controllers\ImportController;
 use RaceWorks\Controllers\JobsController;
@@ -90,6 +91,7 @@ return function (Router $r): void {
 	$r->get('/garage', [GarageController::class, 'index']);
 	$r->get('/garage/sets', [GarageController::class, 'sets']);
 	$r->get('/garage/types', [GarageController::class, 'types']);
+	$r->get('/garage/jugs', [GarageController::class, 'jugs']);
 	$r->get('/garage/bulk', [GarageController::class, 'bulkForm'], ['perm' => 'garage.edit']);
 	$r->post('/garage/bulk', [GarageController::class, 'bulkSave'], ['perm' => 'garage.edit']);
 	$r->get('/garage/install', [GarageController::class, 'installForm'], ['perm' => 'garage.edit']);
@@ -127,6 +129,13 @@ return function (Router $r): void {
 	$r->post('/strategy/{id}/control', [StrategyController::class, 'control'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/export', [StrategyController::class, 'export']);
 	$r->post('/strategy/{id}/session', [StrategyController::class, 'logSession'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/drivers', [StrategyController::class, 'saveDrivers'], ['perm' => 'strategy.edit']);
+
+	// Jug weights (crew can enter these without control of the lap log)
+	$r->get('/strategy/{id}/fuel', [FuelController::class, 'index']);
+	$r->post('/strategy/{id}/fuel/new', [FuelController::class, 'addStop'], ['perm' => 'garage.edit']);
+	$r->post('/strategy/{id}/fuel/{stopId}', [FuelController::class, 'save'], ['perm' => 'garage.edit']);
+	$r->post('/strategy/{id}/fuel/{stopId}/delete', [FuelController::class, 'deleteStop'], ['perm' => 'garage.edit']);
 
 	// ── Import ────────────────────────────────────────────────────────────────
 	$r->get('/import', [ImportController::class, 'index'], ['perm' => 'import.run']);

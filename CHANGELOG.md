@@ -2,6 +2,19 @@
 
 Version numbers follow [semantic versioning](https://semver.org): 0.x while things are still moving. The number shown in the footer comes from the `VERSION` file.
 
+## 0.2.0 — 2026-11-28
+
+Fuel jugs, and the strategy sheet lined up with the real race engineering workbooks.
+
+- **Fueling per event:** fuel rig or fuel jugs (Edit event), with a fuel density per event (team default 6.05 lb/gal).
+- **Fuel jug register** (Garage → Fuel jugs): number, serial, size and dry weight for each jug.
+- **Jug weights** per stop (strategy page): before/after weights, fuel in each jug and fuel used, totals, flags for a missing after weight or an after heavier than before, "Unused" button, values kept on the device until saved. Stop N feeds the Nth pit lap automatically. Crew with garage access can weigh without taking control of the lap log.
+- **Jugs to full, jugs to end, jugs to finish** on jug events; fuel per jug from the plan, else measured at the latest stop, else 22 L.
+- **Measured L/lap** from the fuel that went in at a stop, and a "!" when more went in than the estimate said would fit.
+- **Per-driver fuel rates** (green / yellow / fuel save) and a **Fuel save** toggle on laps (key f), replacing the sheet's "LanceY" / "LanceFS" rows.
+- Strategy formulas now follow the latest sheet: fuel-in-car readings set that row's fuel, laps to go includes the lap in progress (+1), max laps, fuel to end includes one more lap, stint time resets at every stop. See docs/strategy-formulas.md for each column, including the spreadsheet bugs not copied.
+- Fix: routes with camelCase parameters (removing a loyalty number, taking a part out of a set) never matched.
+
 ## 0.1.0 — 2026-11-28
 
 First build.

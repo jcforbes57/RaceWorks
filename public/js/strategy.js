@@ -49,7 +49,7 @@
 	var form = $('lap-entry');
 	var f = {
 		driver: $('f-driver'), lap: $('f-lap'), pit: $('f-pit'), incar: $('f-incar'), added: $('f-added'),
-		plugged: $('f-plugged'), dash: $('f-dash'), notes: $('f-notes'), submit: $('f-submit'),
+		plugged: $('f-plugged'), dash: $('f-dash'), notes: $('f-notes'), submit: $('f-submit'), fs: $('f-fs'),
 		del: $('f-delete'), cancel: $('f-cancel'), error: $('f-error')
 	};
 
@@ -99,27 +99,39 @@
 
 	// ── Columns of the lap table ────────────────────────────────────────────
 	// [heading, value(row), class(row)]. Mirrors the spreadsheet's columns;
-	// see docs/strategy-formulas.md for each formula.
-	var COLS = [
-		['Lap', function (r) { return r.label; }, function () { return 'l lapno'; }],
-		['Driver', function (r) { return driverNames[r.driver_person_id] || ''; }, function () { return 'l'; }],
-		['Flag', function (r) { return r.flag; }, function (r) { return 'flag flag-' + r.flag; }],
-		['Lap time', function (r) { return fmt(r.lap_ms); }],
-		['Since stop', function (r) { return r.isPit ? 'PIT' : r.sinceStop; }],
-		['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function (r) { return r.lowFuel ? 'low' : 'calc'; }],
-		['Used stint', function (r) { return fuel(r.usedThisStint); }, function () { return 'calc'; }],
-		['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function (r) { return r.lowFuel ? 'low' : 'calc'; }],
-		['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
-		['Secs to full', function (r) { return n1(r.secsToFull); }, function () { return 'calc'; }],
-		['Dash laps', function (r) { return n1(r.dashLapsLeft); }, function () { return 'calc'; }],
-		['Avg green', function (r) { return fmt(r.avgGreenMs); }, function () { return 'calc'; }],
-		['Elapsed', function (r) { return fmtClock(r.elapsedMs); }, function () { return 'calc'; }],
-		['Time left', function (r) { return fmtClock(r.timeLeftMs); }, function () { return 'calc'; }],
-		['Laps left', function (r) { return n1(r.lapsLeftAvg); }, function () { return 'calc'; }],
-		['Stops left', function (r) { return r.tanksLeft === null ? '' : r.stopsLeft + ' (' + r.tanksLeft.toFixed(1) + ')'; }, function () { return 'calc'; }],
-		['Stint', function (r) { return fmtClock(r.stintMs); }, function (r) { return 'stint-' + r.stintState; }],
-		['Notes', function (r) { return r.notes || ''; }, function () { return 'notes'; }]
-	];
+	// see docs/strategy-formulas.md for each formula. Jug events swap
+	// "Secs to full" for "Jugs to full" and add "Jugs to end".
+	var SOURCE_MARK = { jugs: ' J', typed: '', reading: '', plugged: ' s', assumed: ' ?' };
+	function jugs(x) { return x === null || x === undefined ? '' : Math.ceil(x - 1e-9) + ' (' + x.toFixed(1) + ')'; }
+	function buildCols(jugMode) {
+		return [
+			['Lap', function (r) { return r.label; }, function () { return 'l lapno'; }],
+			['Driver', function (r) { return driverNames[r.driver_person_id] || ''; }, function () { return 'l'; }],
+			['Flag', function (r) { return r.flag + (r.fuelSave ? '·FS' : ''); }, function (r) { return 'flag flag-' + r.flag; }],
+			['Lap time', function (r) { return fmt(r.lap_ms); }],
+			['Since stop', function (r) { return r.isPit ? 'PIT' : r.sinceStop; }],
+			['Added ' + U.fuel, function (r) { return r.isPit ? fuel(r.fuelAdded) + (SOURCE_MARK[r.fuelSource] || '') + (r.fuelOver > 1 ? ' !' : '') : ''; },
+				function (r) { return r.fuelOver > 1 ? 'calc over' : (r.fuelSource === 'assumed' ? 'calc assumed' : (r.fuelSource === 'jugs' ? 'calc jugs' : 'calc')); }],
+			['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function (r) { return r.lowFuel ? 'low' : 'calc'; }],
+			['Used stint', function (r) { return fuel(r.usedThisStint); }, function () { return 'calc'; }],
+			['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function (r) { return r.lowFuel ? 'low' : 'calc'; }],
+			['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
+			jugMode
+				? ['Jugs to full', function (r) { return jugs(r.jugsToFull); }, function () { return 'calc jugs'; }]
+				: ['Secs to full', function (r) { return n1(r.secsToFull); }, function () { return 'calc'; }],
+			['Dash laps', function (r) { return n1(r.dashLapsLeft); }, function () { return 'calc'; }],
+			['Avg green', function (r) { return fmt(r.avgGreenMs); }, function () { return 'calc'; }],
+			['Elapsed', function (r) { return fmtClock(r.elapsedMs); }, function () { return 'calc'; }],
+			['Time left', function (r) { return fmtClock(r.timeLeftMs); }, function () { return 'calc'; }],
+			['Laps to go', function (r) { return n1(r.lapsLeftAvg); }, function () { return 'calc'; }],
+			['Max laps', function (r) { return n1(r.lapsLeftGreen); }, function () { return 'calc'; }],
+			['Stops left', function (r) { return r.tanksLeft === null ? '' : r.stopsLeft + ' (' + r.tanksLeft.toFixed(1) + ')'; }, function () { return 'calc'; }]
+		].concat(jugMode ? [['Jugs to end', function (r) { return n1(r.jugsToEnd); }, function () { return 'calc'; }]] : []).concat([
+			['Stint', function (r) { return fmtClock(r.stintMs); }, function (r) { return 'stint-' + r.stintState; }],
+			['Notes', function (r) { return r.notes || ''; }, function () { return 'notes'; }]
+		]);
+	}
+	var COLS = buildCols(state.plan.fueling === 'jugs');
 
 	function cell(tag, text, cls) {
 		var el = document.createElement(tag);
@@ -130,8 +142,11 @@
 
 	// ── Rendering ───────────────────────────────────────────────────────────
 
+	var lastSummary = null;
+
 	function render() {
 		var result = S.compute(state.plan, merged());
+		lastSummary = result.summary;
 		renderControl();
 		renderReadout(result.summary);
 		renderTable(result.rows);
@@ -140,8 +155,10 @@
 	}
 
 	function renderTable(rows) {
+		COLS = buildCols(state.plan.fueling === 'jugs');
 		var head = $('sheet-head');
-		if (!head.childElementCount) {
+		if (head.childElementCount !== COLS.length) {
+			head.textContent = '';
 			COLS.forEach(function (c, i) { head.appendChild(cell('th', c[0], i < 2 ? 'l' : (i === COLS.length - 1 ? 'l' : ''))); });
 		}
 		var body = $('sheet-body');
@@ -202,12 +219,22 @@
 		readoutCell(box, 'Avg green', fmt(s.avgGreenMs));
 		readoutCell(box, 'Best lap', fmt(s.bestMs));
 		readoutCell(box, 'Last lap', fmt(s.lastMs));
+		var jugMode = s.fueling === 'jugs';
+		if (jugMode) {
+			readoutCell(box, 'Jugs to full', jugs(s.jugsToFull));
+			readoutCell(box, 'Jugs to end', n1(s.jugsToEnd));
+		}
 		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
 			var finishClass = s.canFinishOnNextFill ? 'good' : '';
 			readoutCell(box, 'Add now to finish ' + U.fuel, fuel(s.fuelToAddToFinish), finishClass);
-			if (s.secondsToAddToFinish !== null) {
+			if (jugMode && s.jugsToFinish !== null) {
+				readoutCell(box, 'Jugs to finish', jugs(s.jugsToFinish), finishClass);
+			} else if (s.secondsToAddToFinish !== null) {
 				readoutCell(box, 'Fill time (s)', n1(s.secondsToAddToFinish), finishClass);
 			}
+		}
+		if (s.measuredRate !== null) {
+			readoutCell(box, 'Measured ' + U.fuel + '/lap', (s.measuredRate / U.litresPerUnit).toFixed(2));
 		}
 		if (s.dashRate !== null) {
 			readoutCell(box, 'Dash ' + U.fuel + '/lap', (s.dashRate / U.litresPerUnit).toFixed(2));
@@ -226,6 +253,10 @@
 		readoutCell(box, 'Fuel stops', p.fuelStops === null ? '' : p.fuelStops + ' (' + n1(p.extraTanks) + ' tanks)');
 		readoutCell(box, 'Planned stops', p.plannedStops);
 		readoutCell(box, 'Full fill', p.fullFillMs === null ? '' : n1(p.fullFillMs / 1000) + 's');
+		if (state.plan.fueling === 'jugs' && lastSummary) {
+			var src = { plan: 'plan setting', measured: 'measured at the latest stop', 'default': 'default, until a stop is weighed' }[lastSummary.jugFillSource];
+			readoutCell(box, 'Fuel per jug ' + U.fuel + ' · ' + src, fuel(lastSummary.jugFill));
+		}
 	}
 
 	function renderControl() {
@@ -342,6 +373,7 @@
 			driver_person_id: f.driver.value || null,
 			lap_ms: lapMs,
 			is_pit: f.pit.checked ? 1 : 0,
+			fuel_save: f.fs.getAttribute('aria-pressed') === 'true' ? 1 : 0,
 			notes: f.notes.value.trim() || null
 		}, values);
 	}
@@ -374,6 +406,7 @@
 		f.driver.value = lap.driver_person_id || '';
 		f.lap.value = lap.lap_ms === null || lap.lap_ms === undefined ? '' : S.fmtMs(lap.lap_ms, false, 3);
 		f.pit.checked = !!Number(lap.is_pit);
+		f.fs.setAttribute('aria-pressed', Number(lap.fuel_save) ? 'true' : 'false');
 		showPitFields(f.pit.checked);
 		f.incar.value = lap.fuel_in_car_l === null || lap.fuel_in_car_l === undefined ? '' : fuel(Number(lap.fuel_in_car_l));
 		f.added.value = lap.fuel_added_l === null || lap.fuel_added_l === undefined ? '' : fuel(Number(lap.fuel_added_l));
@@ -403,18 +436,29 @@
 	});
 
 	f.cancel.addEventListener('click', resetForm);
+	// Fuel save stays on lap after lap until it's switched off, like the flag.
+	f.fs.addEventListener('click', function () {
+		f.fs.setAttribute('aria-pressed', f.fs.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+		f.lap.focus();
+	});
 	f.pit.addEventListener('change', function () { showPitFields(f.pit.checked); });
 	form.querySelectorAll('[data-flag]').forEach(function (b) {
 		b.addEventListener('click', function () { setFlag(b.getAttribute('data-flag')); f.lap.focus(); });
 	});
 
-	// Speed keys while typing a lap time: g / y / p switch the flag.
+	// Speed keys while typing a lap time: g / y / p switch the flag, f toggles fuel save.
 	f.lap.addEventListener('keydown', function (e) {
+		var key = (e.key || '').toLowerCase();
+		if (e.ctrlKey || e.metaKey) {
+			return;
+		}
 		var map = { g: 'G', y: 'Y', p: 'P' };
-		var flag = map[(e.key || '').toLowerCase()];
-		if (flag && !e.ctrlKey && !e.metaKey) {
+		if (map[key]) {
 			e.preventDefault();
-			setFlag(flag);
+			setFlag(map[key]);
+		} else if (key === 'f') {
+			e.preventDefault();
+			f.fs.click();
 		}
 	});
 

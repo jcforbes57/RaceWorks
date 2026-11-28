@@ -225,6 +225,27 @@ function fuel_unit(): string {
 	return team_pref('fuel_unit', 'L');
 }
 
+function weight_unit(): string {
+	return team_pref('weight_unit', 'lb');
+}
+
+/** kg → number in the team's weight unit (2 decimals, no label). */
+function weight(mixed $kg, int $decimals = 2): string {
+	if ($kg === null || $kg === '') {
+		return '';
+	}
+	return number_format((float) Units::kgTo((float) $kg, weight_unit()), $decimals);
+}
+
+/** The fuel density for an event in kg/L: the event's own, else the team default (6.05 lb/gal). */
+function fuel_density(?array $event = null): float {
+	$density = $event['fuel_density_kg_l'] ?? null;
+	if ($density === null || (float) $density <= 0) {
+		$density = Auth::team()['fuel_density_kg_l'] ?? 0.72495;
+	}
+	return (float) $density;
+}
+
 /** km → "123.4 mi" in the team's unit */
 function dist(mixed $km, int $decimals = 1): string {
 	return Units::distance($km, distance_unit(), $decimals);
@@ -330,6 +351,7 @@ function form_ctx(?string $zone = null): array {
 		'distance_unit' => distance_unit(),
 		'tread_unit' => tread_unit(),
 		'fuel_unit' => fuel_unit(),
+		'weight_unit' => weight_unit(),
 		'tz' => $zone ?? tz(),
 	];
 }

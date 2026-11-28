@@ -21,6 +21,7 @@ $tabs = [
 				<?php if ($event['layout']): ?><span class="muted"> · <?= e($event['layout']['name']) ?> <?= e(dist($event['layout']['length_km'], 3)) ?></span><?php endif; ?>
 			<?php endif; ?>
 			<?php if ($event['series']): ?><span class="sep">/</span><?= e($event['series']['short_name'] ?: $event['series']['name']) ?><?php endif; ?>
+			<?php if (($event['fueling'] ?? 'rig') === 'jugs'): ?><span class="sep">/</span>fuel jugs<?php endif; ?>
 			<span class="sep">/</span><span class="st st-<?= e($event['status']) ?>"><?= e($event['status']) ?></span>
 		</div>
 	</div>

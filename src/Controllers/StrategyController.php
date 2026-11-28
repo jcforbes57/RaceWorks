@@ -10,6 +10,7 @@ use RaceWorks\Core\Response;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
+use RaceWorks\FuelJugs;
 use RaceWorks\Lookup;
 
 /**
@@ -47,6 +48,12 @@ final class StrategyController {
 			'event' => $event,
 			'entry' => $entry,
 			'zone' => Lookup::eventZone($event),
+			'rateRows' => scope()->all(
+				'SELECT ea.id, ea.fuel_green_l, ea.fuel_caution_l, ea.fuel_save_l, p.first_name, p.last_name, p.nickname
+				 FROM event_assignments ea JOIN people p ON p.id = ea.person_id
+				 WHERE ea.team_id = :team_id AND ea.event_id = :event AND ea.is_driver = 1 ORDER BY ea.sort_order, p.first_name',
+				['event' => $event['id']],
+			),
 			'boot' => [
 				'planId' => $plan['id'],
 				'me' => Auth::userId(),
@@ -56,6 +63,7 @@ final class StrategyController {
 				'laps' => $this->laps($plan['id']),
 				'editor' => $this->editorInfo($plan),
 				'drivers' => $this->drivers($event['id']),
+				'fueling' => $event['fueling'],
 				'units' => [
 					'fuel' => fuel_unit(),
 					'litresPerUnit' => fuel_unit() === 'gal' ? Units::LITRES_PER_GALLON : 1,
@@ -215,16 +223,73 @@ final class StrategyController {
 		return scope()->findOrFail('strategy_plans', $id);
 	}
 
+	/**
+	 * Everything the browser's engine needs about the plan: the plan's inputs,
+	 * plus the event's fueling mode, each driver's fuel rates and the fuel
+	 * measured by jug weighing at each stop.
+	 */
 	private function planPayload(array $plan): array {
 		$keys = ['id', 'name', 'race_start_at', 'race_length_ms', 'track_length_km', 'tank_capacity_l', 'reserve_l', 'start_fuel_l',
-			'fuel_per_lap_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'target_lap_ms', 'full_fill_seconds', 'required_stops',
-			'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'stint_rule_text', 'session_id'];
-		return array_intersect_key($plan, array_flip($keys));
+			'fuel_per_lap_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l', 'target_lap_ms', 'full_fill_seconds',
+			'jug_fill_l', 'required_stops', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'stint_rule_text', 'session_id'];
+		$payload = array_intersect_key($plan, array_flip($keys));
+		$event = scope()->find('events', $plan['event_id']);
+		$payload['fueling'] = $event['fueling'] ?? 'rig';
+		$payload['driver_rates'] = (object) $this->driverRates($plan['event_id']);
+		if ($payload['fueling'] === 'jugs') {
+			$jugs = FuelJugs::forStrategy(scope(), $plan['id'], fuel_density($event));
+			$payload['fuel_stops'] = $jugs['stops'];
+			$payload['measured_jug_fill_l'] = $jugs['avg_fill_l'];
+		} else {
+			$payload['fuel_stops'] = [];
+			$payload['measured_jug_fill_l'] = null;
+		}
+		return $payload;
+	}
+
+	/** [person_id => [green_l, caution_l, save_l]] for drivers with their own rates at this event. */
+	private function driverRates(string $eventId): array {
+		$rates = [];
+		foreach (scope()->all(
+			'SELECT person_id, fuel_green_l, fuel_caution_l, fuel_save_l FROM event_assignments
+			 WHERE team_id = :team_id AND event_id = :event
+			 AND (fuel_green_l IS NOT NULL OR fuel_caution_l IS NOT NULL OR fuel_save_l IS NOT NULL)',
+			['event' => $eventId],
+		) as $r) {
+			$rates[$r['person_id']] = ['green_l' => $r['fuel_green_l'], 'caution_l' => $r['fuel_caution_l'], 'save_l' => $r['fuel_save_l']];
+		}
+		return $rates;
+	}
+
+	/**
+	 * Save the driver fuel table (strategy page → "Driver fuel rates").
+	 * Rates live on the driver's roster entry, so every plan at the event uses them.
+	 */
+	public function saveDrivers(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$unit = fuel_unit();
+		foreach ((array) $request->post('rate', []) as $assignmentId => $values) {
+			$assignment = scope()->find('event_assignments', (string) $assignmentId);
+			if ($assignment === null || $assignment['event_id'] !== $plan['event_id'] || !is_array($values)) {
+				continue;
+			}
+			$data = [];
+			foreach (['green', 'caution', 'save'] as $k) {
+				$raw = str_replace(',', '.', trim((string) ($values[$k] ?? '')));
+				$data['fuel_' . $k . '_l'] = (is_numeric($raw) && (float) $raw > 0 && (float) $raw < 50)
+					? round((float) Units::toLitres((float) $raw, $unit), 3)
+					: null;
+			}
+			scope()->update('event_assignments', $assignment['id'], $data);
+		}
+		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE team_id = :team_id AND event_id = :event', ['event' => $plan['event_id']]);
+		flash('Driver fuel rates saved. Every plan at this event uses them.');
+		return redirect('/strategy/' . $id . '#driver-rates');
 	}
 
 	private function laps(string $planId): array {
 		return scope()->all(
-			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, notes
+			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, fuel_save, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, notes
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
 		);
@@ -294,6 +359,7 @@ final class StrategyController {
 			'driver_person_id' => ($driver === '' ? null : $driver),
 			'lap_ms' => $lapMs === false ? null : $lapMs,
 			'is_pit' => empty($lap['is_pit']) ? 0 : 1,
+			'fuel_save' => empty($lap['fuel_save']) ? 0 : 1,
 			'fuel_in_car_l' => $number('fuel_in_car_l', 500),
 			'fuel_added_l' => $number('fuel_added_l', 500),
 			'seconds_plugged' => $number('seconds_plugged', 3600),

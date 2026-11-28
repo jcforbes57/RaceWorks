@@ -19,7 +19,7 @@ namespace RaceWorks\Core;
  *   label       text shown above the input
  *   type        text | textarea | email | tel | url | int | decimal | date |
  *               datetime | select | checkbox | distance | tread | fuel |
- *               duration | hidden
+ *               weight | density | volume | duration | hidden
  *   required    true to refuse empty values
  *   max         maximum length for text
  *   options     [value => label] for selects
@@ -132,6 +132,9 @@ final class Form {
 				case 'distance':
 				case 'tread':
 				case 'fuel':
+				case 'weight':
+				case 'density':
+				case 'volume':
 					$number = str_replace(',', '', $raw);
 					if (!is_numeric($number)) {
 						$errors[$name] = "{$label} must be a number.";
@@ -142,6 +145,9 @@ final class Form {
 						'distance' => Units::toKm($n, $ctx['distance_unit'] ?? 'km'),
 						'tread' => Units::toMm($n, $ctx['tread_unit'] ?? 'mm'),
 						'fuel' => Units::toLitres($n, $ctx['fuel_unit'] ?? 'L'),
+						'weight' => Units::toKg($n, $ctx['weight_unit'] ?? 'kg'),
+						'density' => Units::toDensity($n, $ctx['weight_unit'] ?? 'kg'),
+						'volume' => Units::toLitres($n, self::volumeUnit($f, $ctx)),
 						default => $n,
 					};
 					if (isset($f['min']) && $n < $f['min']) {
@@ -232,6 +238,9 @@ final class Form {
 				'distance' => self::trim(Units::kmTo((float) $v, $ctx['distance_unit'] ?? 'km'), $decimals ?? 3),
 				'tread' => self::trim(Units::mmTo((float) $v, $ctx['tread_unit'] ?? 'mm'), $decimals ?? 3),
 				'fuel' => self::trim(Units::litresTo((float) $v, $ctx['fuel_unit'] ?? 'L'), $decimals ?? 2),
+				'weight' => self::trim(Units::kgTo((float) $v, $ctx['weight_unit'] ?? 'kg'), $decimals ?? 2),
+				'density' => self::trim(Units::densityTo((float) $v, $ctx['weight_unit'] ?? 'kg'), $decimals ?? 3),
+				'volume' => self::trim(Units::litresTo((float) $v, self::volumeUnit($f, $ctx)), $decimals ?? 2),
 				'decimal' => self::trim((float) $v, $decimals ?? 4),
 				'duration' => Time::duration((int) $v, (bool) ($f['hours'] ?? false)),
 				'datetime' => Time::inputValue((string) $v, $f['tz'] ?? $ctx['tz'] ?? 'UTC'),
@@ -268,7 +277,7 @@ final class Form {
 			'url' => 'url',
 			'date' => 'date',
 			'datetime' => 'datetime-local',
-			'int', 'decimal', 'distance', 'tread', 'fuel' => 'text',
+			'int', 'decimal', 'distance', 'tread', 'fuel', 'weight', 'density', 'volume' => 'text',
 			default => 'text',
 		};
 	}
@@ -280,7 +289,7 @@ final class Form {
 	 */
 	private static function extraAttrs(string $type, array $f): string {
 		$attrs = '';
-		if (in_array($type, ['int', 'decimal', 'distance', 'tread', 'fuel'], true)) {
+		if (in_array($type, ['int', 'decimal', 'distance', 'tread', 'fuel', 'weight', 'density', 'volume'], true)) {
 			$attrs .= ' inputmode="' . ($type === 'int' ? 'numeric' : 'decimal') . '" autocomplete="off"';
 		}
 		if ($type === 'duration') {
@@ -297,7 +306,15 @@ final class Form {
 			'distance' => '(' . ($ctx['distance_unit'] ?? 'km') . ')',
 			'tread' => '(' . Units::treadLabel($ctx['tread_unit'] ?? 'mm') . ')',
 			'fuel' => '(' . ($ctx['fuel_unit'] ?? 'L') . ')',
+			'weight' => '(' . ($ctx['weight_unit'] ?? 'kg') . ')',
+			'density' => '(' . Units::densityLabel($ctx['weight_unit'] ?? 'kg') . ')',
+			'volume' => '(' . self::volumeUnit($f, $ctx) . ')',
 			default => isset($f['unit']) ? '(' . $f['unit'] . ')' : '',
 		};
+	}
+
+	/** Display unit for a 'volume' field: the field's own, else gallons with lb / litres with kg. */
+	private static function volumeUnit(array $f, array $ctx): string {
+		return $f['volume'] ?? Units::jugVolumeUnit($ctx['weight_unit'] ?? 'kg');
 	}
 }

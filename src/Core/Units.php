@@ -22,6 +22,8 @@ final class Units {
 	public const DISTANCE = ['mi' => 'Miles', 'km' => 'Kilometres'];
 	public const TREAD = ['mm' => 'Millimetres', '32nds' => '32nds of an inch', 'in' => 'Inches'];
 	public const FUEL = ['L' => 'Litres', 'gal' => 'US gallons'];
+	public const WEIGHT = ['lb' => 'Pounds', 'kg' => 'Kilograms'];
+	public const KG_PER_LB = 0.45359237;
 
 	// ── Distance ────────────────────────────────────────────────────────────
 
@@ -105,5 +107,49 @@ final class Units {
 			return null;
 		}
 		return $unit === 'gal' ? $value * self::LITRES_PER_GALLON : $value;
+	}
+
+	// ── Weight and fuel density (fuel jugs) ──────────────────────────────────
+	//
+	// Jugs are weighed, so fuel used = weight lost ÷ density. Teams weighing in
+	// pounds think of density in lb/gal and jug sizes in gallons; teams in kg
+	// use kg/L and litres. So the weight unit also picks those two.
+
+	public static function kgTo(?float $kg, string $unit): ?float {
+		if ($kg === null) {
+			return null;
+		}
+		return $unit === 'lb' ? $kg / self::KG_PER_LB : $kg;
+	}
+
+	public static function toKg(?float $value, string $unit): ?float {
+		if ($value === null) {
+			return null;
+		}
+		return $unit === 'lb' ? $value * self::KG_PER_LB : $value;
+	}
+
+	/** kg/L → lb/gal (weight unit lb) or kg/L (weight unit kg). */
+	public static function densityTo(?float $kgPerLitre, string $weightUnit): ?float {
+		if ($kgPerLitre === null) {
+			return null;
+		}
+		return $weightUnit === 'lb' ? $kgPerLitre / self::KG_PER_LB * self::LITRES_PER_GALLON : $kgPerLitre;
+	}
+
+	public static function toDensity(?float $value, string $weightUnit): ?float {
+		if ($value === null) {
+			return null;
+		}
+		return $weightUnit === 'lb' ? $value * self::KG_PER_LB / self::LITRES_PER_GALLON : $value;
+	}
+
+	public static function densityLabel(string $weightUnit): string {
+		return $weightUnit === 'lb' ? 'lb/gal' : 'kg/L';
+	}
+
+	/** Jug sizes follow the weight unit: gallons with pounds, litres with kilograms. */
+	public static function jugVolumeUnit(string $weightUnit): string {
+		return $weightUnit === 'lb' ? 'gal' : 'L';
 	}
 }

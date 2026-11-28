@@ -3,6 +3,7 @@ $items = [
 	'parts' => ['/garage', 'Parts'],
 	'sets' => ['/garage/sets', 'Sets'],
 	'types' => ['/garage/types', 'Part types'],
+	'jugs' => ['/garage/jugs', 'Fuel jugs'],
 ];
 ?>
 <nav class="tabs" aria-label="Garage">

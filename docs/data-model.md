@@ -91,6 +91,22 @@ track_sessions.setup_id → setups
 - Setups are immutable. A change is a new row with `based_on_id`, so the version tree is the history.
 - `values_json` is keyed by field (`section.label`), with corner fields as `{FL, FR, RL, RR}` and axle fields as `{F, R}`.
 
+## Fuel jugs and driver fuel (007, 008)
+
+```
+teams.weight_unit, teams.fuel_density_kg_l (default 0.72495 = 6.05 lb/gal)
+events.fueling (rig | jugs), events.fuel_density_kg_l (NULL = team default)
+fuel_jugs (label, serial, capacity_l, empty_kg)
+strategy_plans ── fuel_stops (stop_no) ── fuel_stop_jugs (jug, before_kg, after_kg)
+event_assignments.fuel_green_l / fuel_caution_l / fuel_save_l   (driver rates at this event)
+strategy_plans.fuel_per_lap_save_l, strategy_plans.jug_fill_l
+strategy_laps.fuel_save
+```
+
+- Fuel used at a stop = Σ (before − after) ÷ density. Nothing is stored except the weights.
+- Fuel stop N applies to the Nth pit lap in the lap log, so weights can be entered before the car pits. Deleting a stop renumbers the later ones.
+- Weights are kg and density kg/L in the database. The team's weight unit picks lb + gal + lb/gal or kg + L + kg/L for display.
+
 ## Where the spreadsheets went
 
 | Spreadsheet column | Now |
@@ -106,4 +122,6 @@ track_sessions.setup_id → setups
 | Team doc: Position / Pit Duty | `event_assignments.position`, `pit_duty` |
 | Team doc: Class / Number / Garage | `event_entries` |
 | Strategy sheet: white input cells | `strategy_plans` and `strategy_laps` |
+| Strategy sheet: driver table (Lance / LanceY / LanceFS) | `event_assignments.fuel_*_l`, plus `strategy_laps.fuel_save` |
+| Fuel Jug Weights sheet | `fuel_jugs`, `fuel_stops`, `fuel_stop_jugs` |
 | Strategy sheet: grey calculated cells | `public/js/strategy-engine.js` (never stored) |

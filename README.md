@@ -4,7 +4,7 @@ Race team data management for people who'd rather be at the track than in a spre
 
 Plain PHP 8 and MySQL, no framework and no build step, so it runs on the same cPanel hosting as ShopWorks and every line is readable.
 
-**Version 0.1.0** · see [CHANGELOG.md](CHANGELOG.md)
+**Version 0.2.0** · see [CHANGELOG.md](CHANGELOG.md)
 
 ## What's in it
 
@@ -15,7 +15,7 @@ Plain PHP 8 and MySQL, no framework and no build step, so it runs on the same cP
 | **Setups** | Setup sheets laid out by corner, built from a plain-text template you can edit. Every save is a new version, so **changes** (with deltas) are kept forever and any two versions can be compared; sessions record which setup they ran |
 | **Jobs** | Job lists per event or car, reusable templates (pre-race prep, teardown), one-tap check-off with who and when, assignees, "my jobs" |
 | **Logistics** | Links, travel legs, lodging and room assignments, day-by-day schedule, meal plan, reusable doc text (attire, safety gear), and the **team doc**: print to PDF, or share by unlisted link |
-| **Strategy** | Fuel/stint plan plus live lap log. One person types laps, everyone else watches. Laps typed with no signal are kept on the device and sent later. It also logs the race as a session so the laps count toward mileage |
+| **Strategy** | Fuel/stint plan plus live lap log, matching the race engineering spreadsheet. One person types laps, everyone else watches. Laps typed with no signal are kept on the device and sent later. Per-driver fuel rates with fuel-save laps. On jug events: jug weights per stop, jugs to full/end, and measured fuel per lap. It also logs the race as a session so the laps count toward mileage |
 | **People** | Crew, drivers, clients. Allergies, TSA number and loyalty numbers live in a separate, encrypted, permission-gated area |
 | **Teams** | Multi-team from day one: each team's data is walled off, and users can belong to several teams with a different role on each |
 | **Import** | CSV import of your existing tracks, crew and cars sheets, matched by column heading |

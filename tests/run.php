@@ -182,6 +182,37 @@ check(count($diff) === 2, 'diff finds exactly the changed values');
 check($diff[0]['slot'] === 'FL' && abs($diff[0]['delta'] + 0.2) < 1e-9, 'diff reports the corner and the numeric change');
 check(\RaceWorks\SetupSheet::formatDelta(-0.2) === '−0.2' && \RaceWorks\SetupSheet::formatDelta(1.0) === '+1', 'deltas read like a setup sheet');
 
+// ── Fuel jugs (the "Pit stop gas jug weights" sheet's own numbers) ───────────
+$lb = fn (float $v) => Units::toKg($v, 'lb');
+$density = Units::toDensity(6.05, 'lb');
+check(abs($density - 0.72495) < 0.00001, '6.05 lb/gal is 0.72495 kg/L');
+check(abs(Units::densityTo($density, 'lb') - 6.05) < 1e-9, 'density round-trips');
+$sheetJugs = [];
+foreach ([['1', 8, 14.65], ['2', 8, 14.65], ['3', 8, 14.65], ['4', 8, 14.65], ['5', 5, 15.55], ['6', 5, null]] as [$label, $gal, $dry]) {
+	$sheetJugs[] = ['id' => 'jug' . $label, 'label' => $label, 'capacity_l' => Units::toLitres($gal, 'gal'), 'empty_kg' => $dry === null ? null : $lb($dry)];
+}
+$weights = [
+	'jug1' => ['before_kg' => $lb(51.35), 'after_kg' => $lb(14.75)],
+	'jug2' => ['before_kg' => $lb(50.65), 'after_kg' => $lb(18.65)],
+	'jug3' => ['before_kg' => $lb(51.1), 'after_kg' => $lb(51.1)],
+	'jug4' => ['before_kg' => $lb(51.3), 'after_kg' => $lb(14.85)],
+];
+$calc = \RaceWorks\FuelJugs::stop($sheetJugs, $weights, $density);
+check(abs($calc['used_l'] - 65.73) < 0.01, 'sample stop: 105.05 lb used = 65.73 L (sheet shows 65.74 from rounding each jug)');
+check($calc['complete'] && $calc['rows'][2]['state'] === 'unused', 'a jug with before = after is unused and the stop is complete');
+check(abs($calc['rows'][0]['fuel_before_l'] - (36.70 / 6.05 * 3.785411784)) < 0.001, 'fuel in the jug before = (before - dry) / density');
+check($calc['rows'][5]['state'] === 'unweighed', 'jugs with no weights are ignored');
+$missing = \RaceWorks\FuelJugs::stop($sheetJugs, $weights + ['jug5' => ['before_kg' => $lb(40.1), 'after_kg' => null]], $density);
+check(!$missing['complete'] && abs($missing['used_l'] - $calc['used_l']) < 1e-9, 'a jug weighed before but not after holds the stop back instead of counting as emptied');
+$heavier = \RaceWorks\FuelJugs::stop($sheetJugs, ['jug1' => ['before_kg' => $lb(20), 'after_kg' => $lb(30)]], $density);
+check(!$heavier['complete'] && $heavier['rows'][0]['state'] === 'heavier', 'after heavier than before is flagged');
+
+// ── Router ───────────────────────────────────────────────────────────────────
+$router = new \RaceWorks\Core\Router();
+$router->post('/strategy/{id}/fuel/{stopId}', fn () => 'ok');
+$match = $router->match(new \RaceWorks\Core\Request('POST', '/strategy/abc/fuel/def'));
+check($match !== null && $match['params'] === ['id' => 'abc', 'stopId' => 'def'], 'camelCase route parameters match');
+
 // ── Migrations splitter, CSV import parsing ──────────────────────────────────
 check(count(Migrator::split("-- comment; with a semicolon\nCREATE TABLE a (x INT);\nCREATE TABLE b (y INT);")) === 2, 'migration splitter ignores comment lines');
 [$headers, $rows] = ImportController::parseCsv("\xEF\xBB\xBFTrack Name,City,Length (Miles)\nCMP,Kershaw,2.279\n,,\nVIR,Alton,3.27\n");

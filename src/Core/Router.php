@@ -29,7 +29,9 @@ final class Router {
 	 *   'csrf'   => false  skip the form-token check (only for token-protected public endpoints)
 	 */
 	public function add(string $method, string $pattern, array|callable $handler, array $options = []): void {
-		$regex = preg_replace('#\{([a-z_]+)\}#', '(?P<$1>[^/]+)', $pattern);
+		// {id}, {stopId}... become named groups. (An earlier [a-z_]+ here
+		// silently skipped camelCase names, leaving routes that never matched.)
+		$regex = preg_replace('#\{([A-Za-z_][A-Za-z0-9_]*)\}#', '(?P<$1>[^/]+)', $pattern);
 		$this->routes[] = [
 			'method' => $method,
 			'regex' => '#^' . $regex . '$#',

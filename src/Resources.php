@@ -219,10 +219,14 @@ final class Resources {
 					'start_date' => ['label' => 'First day', 'type' => 'date', 'required' => true, 'help' => 'Include travel days'],
 					'end_date' => ['label' => 'Last day', 'type' => 'date', 'required' => true],
 					'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['planned' => 'Planned', 'confirmed' => 'Confirmed', 'completed' => 'Completed', 'cancelled' => 'Cancelled']],
+					'fueling' => ['label' => 'Fueling', 'type' => 'select', 'options' => ['rig' => 'Fuel rig', 'jugs' => 'Fuel jugs'],
+						'help' => 'Jugs adds jugs-to-full on the strategy sheet and jug weighing per stop'],
+					'fuel_density_kg_l' => ['label' => 'Fuel density', 'type' => 'density', 'decimals' => 3,
+						'help' => 'Blank = team default. Used to turn jug weights into fuel.'],
 					'highlights' => ['label' => 'Highlights', 'type' => 'textarea', 'wide' => true, 'help' => 'Opening paragraph of the event doc'],
 					'notes' => ['label' => 'Internal notes', 'type' => 'textarea', 'wide' => true],
 				],
-				'defaults' => fn () => ['status' => 'planned'],
+				'defaults' => fn () => ['status' => 'planned', 'fueling' => 'rig'],
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
 					if (!empty($data['start_date']) && !empty($data['end_date']) && $data['end_date'] < $data['start_date']) {
 						$errors['end_date'] = 'The last day is before the first day.';
@@ -427,6 +431,32 @@ final class Resources {
 				],
 				'back' => fn (?array $row) => $row ? '/sets/' . $row['id'] : '/garage/sets',
 				'after_delete' => fn () => '/garage/sets',
+			],
+
+			'fuel-jugs' => [
+				'table' => 'fuel_jugs',
+				'label' => 'fuel jug',
+				'perm' => 'garage.edit',
+				'fields' => fn (?array $row) => [
+					'label' => ['label' => 'Jug number', 'required' => true, 'max' => 20, 'placeholder' => '1', 'help' => 'The number painted on the jug'],
+					'serial' => ['label' => 'Serial number', 'max' => 60],
+					'capacity_l' => ['label' => 'Size', 'type' => 'volume', 'required' => true, 'placeholder' => '8'],
+					'empty_kg' => ['label' => 'Dry weight', 'type' => 'weight', 'help' => 'Weight of the empty jug. Needed to show how full it was; fuel used works without it.'],
+					'sort_order' => ['label' => 'Order', 'type' => 'int', 'help' => 'Order on the weighing sheet'],
+					'notes' => ['label' => 'Notes', 'max' => 255, 'wide' => true],
+				] + ($row !== null ? ['is_active' => ['label' => 'In use', 'type' => 'checkbox', 'check_label' => 'Show on weighing sheets']] : []),
+				'defaults' => fn () => ['sort_order' => ((int) scope()->value('SELECT COALESCE(MAX(sort_order), 0) FROM fuel_jugs WHERE team_id = :team_id')) + 10],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					$dupe = scope()->value('SELECT id FROM fuel_jugs WHERE team_id = :team_id AND label = :label', ['label' => $data['label'] ?? '']);
+					if ($dupe && $dupe !== ($row['id'] ?? null)) {
+						$errors['label'] = 'Another jug already has that number.';
+					}
+					$data['sort_order'] ??= 0;
+					return $data;
+				},
+				'back' => fn () => '/garage/jugs',
+				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM fuel_stop_jugs WHERE team_id = :team_id AND jug_id = :id', ['id' => $row['id']]) > 0
+					? 'This jug has been weighed at a stop, so it is kept for that record. Untick "In use" to hide it.' : null,
 			],
 
 			// ── Jobs ───────────────────────────────────────────────────────────
@@ -694,7 +724,12 @@ final class Resources {
 					'fuel_per_lap_l' => ['label' => 'Fuel per green lap', 'type' => 'fuel', 'required' => true, 'decimals' => 3],
 					'fuel_per_lap_caution_l' => ['label' => 'Fuel per yellow lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green'],
 					'fuel_per_lap_pace_l' => ['label' => 'Fuel per pace lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as yellow'],
+					'fuel_per_lap_save_l' => ['label' => 'Fuel per fuel-save lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green. Drivers can have their own rates (strategy page).'],
 					'full_fill_seconds' => ['label' => 'Time to fill an empty tank', 'type' => 'decimal', 'unit' => 'seconds', 'help' => 'The BOP fuel time. Sets the refuel rate.'],
+				] + (($parent['fueling'] ?? 'rig') === 'jugs' ? [
+					'jug_fill_l' => ['label' => 'Fuel per jug', 'type' => 'fuel', 'decimals' => 2,
+						'help' => 'What a prepared jug holds, for jugs-to-full. Blank = average measured at the latest weighed stop (22 L until then).'],
+				] : []) + [
 					'required_stops' => ['label' => 'Required pit stops', 'type' => 'int'],
 					'min_stop_ms' => ['label' => 'Minimum stop time', 'type' => 'duration', 'placeholder' => '2:30'],
 					'pit_lane_ms' => ['label' => 'Pit lane time loss', 'type' => 'duration', 'placeholder' => '0:35'],
