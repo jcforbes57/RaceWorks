@@ -12,6 +12,8 @@ Plain PHP 8 and MySQL, no framework and no build step, so it runs on the same cP
 |---|---|
 | **Events** | Dates, track and layout, series, cars entered (class, number, garage), roster with positions and pit duties, track sessions, open-items ("TBD") list |
 | **Garage** | Serial-numbered parts and sets; install/swap by corner; mileage, laps and heat cycles worked out from sessions; tread readings (inside/center/outside) with a wear chart and wear rate; flags for parts near end of life or worn to the limit |
+| **Setups** | Setup sheets laid out by corner, built from a plain-text template you can edit. Every save is a new version, so **changes** (with deltas) are kept forever and any two versions can be compared; sessions record which setup they ran |
+| **Jobs** | Job lists per event or car, reusable templates (pre-race prep, teardown), one-tap check-off with who and when, assignees, "my jobs" |
 | **Logistics** | Links, travel legs, lodging and room assignments, day-by-day schedule, meal plan, reusable doc text (attire, safety gear), and the **team doc**: print to PDF, or share by unlisted link |
 | **Strategy** | Fuel/stint plan plus live lap log. One person types laps, everyone else watches. Laps typed with no signal are kept on the device and sent later. It also logs the race as a session so the laps count toward mileage |
 | **People** | Crew, drivers, clients. Allergies, TSA number and loyalty numbers live in a separate, encrypted, permission-gated area |
@@ -61,6 +63,7 @@ src/
 	Resources.php  every add/edit form, defined as a list of fields
 	helpers.php    e(), url(), scope(), dist(), fmt_dt()... used in templates
 	Garage.php     mileage/location/wear calculations for parts
+	SetupSheet.php setup template format, and comparing two setups
 	Core/          the small framework: App, Router, Db, Scope, Auth, Csrf, Form, Time, Units...
 	Controllers/   one class per area (Events, Garage, Strategy, Doc, Import, Settings...)
 templates/         HTML (plain PHP), one folder per area; layout.php is the page frame

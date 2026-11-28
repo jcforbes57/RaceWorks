@@ -108,9 +108,14 @@ The browser creates each lap's id (UUIDv7), so sending the same lap twice update
 - Setup can only be completed by someone who can read `config.php` (the setup code).
 - `.cpanel.yml` deploys named folders only, so `.git` never lands in `public_html`. The root `.htaccess` also refuses any dotfile path.
 
+## Setups: immutable versions
+
+A setup is never edited. "Make a change" saves a new row pointing at the one it came from (`based_on_id`). That makes history free and trustworthy: what ran in Saturday's race can't be changed by Sunday's tweaks, and "what did we change?" is just a comparison of two rows (`SetupSheet::diff()`).
+
+The sheet's fields come from a plain-text template (`## Section`, then `Label | unit | corners/axle`), stored in `setup_templates.definition`. Values are saved as JSON keyed by field (`alignment.camber` → `{FL, FR, RL, RR}`), so editing the template never needs a database migration. If a field is renamed, old setups keep their values and show them under "values no longer on the sheet".
+
 ## What's deliberately not here (yet)
 
-- **Setup sheets and job lists:** planned. They'll follow the same patterns (Resources for forms, snapshots for setups).
 - **Photo uploads:** images are URLs for now. `storage/uploads` exists for later.
 - **Email:** not needed yet. Temporary passwords are shown once on screen.
 - **Offline for the whole app:** only the strategy sheet has an outbox. The Garage forms are the next candidate.

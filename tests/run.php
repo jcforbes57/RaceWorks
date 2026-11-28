@@ -168,6 +168,20 @@ check(abs(Units::toKm(2.279, 'mi') - 3.66766) < 0.0001, 'miles → km');
 check(abs(Units::mmTo(Units::toMm(10.0, '32nds'), '32nds') - 10.0) < 1e-9, 'tread 32nds round-trip');
 check(Uuid::valid(Uuid::v7()) && Uuid::v7() !== Uuid::v7(), 'UUIDv7 ids are valid and unique');
 
+// ── Setup sheets ─────────────────────────────────────────────────────────────
+$sheet = \RaceWorks\SetupSheet::parse("# comment\n## Alignment\nCamber | deg | corners\nCaster | deg | axle\n## Aero\nRear wing | deg\nRear wing | deg");
+check(count($sheet) === 2 && count($sheet[0]['fields']) === 2, 'template text parses into sections and fields');
+check($sheet[0]['fields'][0]['key'] === 'alignment.camber' && $sheet[0]['fields'][0]['layout'] === 'corners', 'field keys and layouts');
+check($sheet[1]['fields'][0]['key'] !== $sheet[1]['fields'][1]['key'], 'two fields with the same label still get different keys');
+check(count(\RaceWorks\SetupSheet::parse(\RaceWorks\SetupSheet::DEFAULT_TEMPLATE)) >= 6, 'the standard sheet parses');
+$before = \RaceWorks\SetupSheet::collect($sheet, ['alignment.camber' => ['FL' => '-3.2', 'FR' => '-3.2'], 'alignment.caster' => ['F' => '7'], 'aero.rear-wing' => ['_' => ' 6 ']]);
+$after = \RaceWorks\SetupSheet::collect($sheet, ['alignment.camber' => ['FL' => '-3.4', 'FR' => '-3.2'], 'alignment.caster' => ['F' => '7'], 'aero.rear-wing' => ['_' => '7']]);
+check(($before['aero.rear-wing'] ?? null) === '6', 'single values are trimmed and stored as text');
+$diff = \RaceWorks\SetupSheet::diff($sheet, $before, $after);
+check(count($diff) === 2, 'diff finds exactly the changed values');
+check($diff[0]['slot'] === 'FL' && abs($diff[0]['delta'] + 0.2) < 1e-9, 'diff reports the corner and the numeric change');
+check(\RaceWorks\SetupSheet::formatDelta(-0.2) === '−0.2' && \RaceWorks\SetupSheet::formatDelta(1.0) === '+1', 'deltas read like a setup sheet');
+
 // ── Migrations splitter, CSV import parsing ──────────────────────────────────
 check(count(Migrator::split("-- comment; with a semicolon\nCREATE TABLE a (x INT);\nCREATE TABLE b (y INT);")) === 2, 'migration splitter ignores comment lines');
 [$headers, $rows] = ImportController::parseCsv("\xEF\xBB\xBFTrack Name,City,Length (Miles)\nCMP,Kershaw,2.279\n,,\nVIR,Alton,3.27\n");

@@ -73,6 +73,24 @@ events ── strategy_plans (inputs + editor lock + revision) ── strategy_l
 - `revision` increments on every save; viewers poll with the last revision they saw.
 - `session_id` links the plan to the track session created by "Log as session".
 
+## Jobs (005)
+
+```
+job_lists (event_id?, asset_id?, is_template) ── jobs (status, assignee, due, done_at, done_by)
+```
+
+Templates are job lists with `is_template = 1`. "Use template" copies the list and its jobs. Ticking a job records `done_at` and `done_by`.
+
+## Setups (006)
+
+```
+setup_templates (definition: plain text) ── setups (asset, values_json, based_on_id → setups)
+track_sessions.setup_id → setups
+```
+
+- Setups are immutable. A change is a new row with `based_on_id`, so the version tree is the history.
+- `values_json` is keyed by field (`section.label`), with corner fields as `{FL, FR, RL, RR}` and axle fields as `{F, R}`.
+
 ## Where the spreadsheets went
 
 | Spreadsheet column | Now |
