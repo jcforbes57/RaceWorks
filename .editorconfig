@@ -1,0 +1,21 @@
+# EditorConfig keeps indentation consistent no matter which editor opens a file.
+# Most editors (VS Code, PhpStorm, Sublime, Notepad++) honour it automatically
+# or with a small plugin. https://editorconfig.org
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = tab
+indent_size = 4
+
+[*.md]
+trim_trailing_whitespace = false
+
+# YAML forbids tab indentation, so .cpanel.yml is the one place spaces are required.
+[*.{yml,yaml}]
+indent_style = space
+indent_size = 2

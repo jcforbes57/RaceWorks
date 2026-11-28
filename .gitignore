@@ -1,0 +1,30 @@
+# =========================
+#  LOCAL CONFIG — database credentials and the app key. Never commit.
+# =========================
+config/config.php
+
+# =========================
+#  RUNTIME DATA
+# =========================
+storage/logs/*
+!storage/logs/.gitkeep
+storage/uploads/*
+!storage/uploads/.gitkeep
+
+# =========================
+#  OS / EDITOR JUNK
+# =========================
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+error_log
+*.log
+
+# =========================
+#  CLAUDE CODE LOCAL SETTINGS
+# =========================
+.claude/
