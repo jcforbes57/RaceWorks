@@ -56,6 +56,27 @@
 			</ul>
 		<?php endif; ?>
 
+		<div class="section-head">
+			<h2>Job lists</h2>
+			<div class="actions"><?php if (can('jobs.edit')): ?><a href="<?= e(url('/job-lists/new', ['event_id' => $event['id']])) ?>">+ New list</a><?php endif; ?></div>
+		</div>
+		<?php if (!$jobLists): ?>
+			<p class="empty">No job lists for this event.</p>
+		<?php else: ?>
+			<ul class="plain open-items">
+				<?php foreach ($jobLists as $l): ?>
+					<li><a href="<?= e(url('/job-lists/' . $l['id'])) ?>"><?= e($l['title']) ?></a> <span class="muted small"><?= e($l['done']) ?>/<?= e($l['total']) ?> done</span></li>
+				<?php endforeach; ?>
+			</ul>
+		<?php endif; ?>
+		<?php if ($jobTemplates && can('jobs.edit')): ?>
+			<p class="small muted">From a template:
+				<?php foreach ($jobTemplates as $i => $t): ?>
+					<?= post_button('/job-lists/' . $t['id'] . '/copy', $t['title'], 'linkish', null, ['event_id' => $event['id']]) ?><?= $i < count($jobTemplates) - 1 ? ' · ' : '' ?>
+				<?php endforeach; ?>
+			</p>
+		<?php endif; ?>
+
 		<div class="section-head"><h2>Quick links</h2></div>
 		<ul class="plain">
 			<li><a href="<?= e(url('/events/' . $event['id'] . '/doc')) ?>">Team doc</a> <span class="muted">— printable itinerary</span></li>

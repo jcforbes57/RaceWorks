@@ -26,6 +26,8 @@ final class Perm {
 		'core.edit' => 'Edit events, cars, tracks, series and people',
 		'people.private' => 'See and edit private person data (allergies, travel ID and loyalty numbers)',
 		'garage.edit' => 'Add parts, install and remove them, enter tread readings and sessions',
+		'setups.edit' => 'Record setups and setup changes, edit setup sheet templates',
+		'jobs.edit' => 'Create job lists, add jobs and check them off',
 		'logistics.edit' => 'Edit rosters, travel, lodging, schedule, meals and the event doc',
 		'strategy.edit' => 'Create strategy plans and take control of the live lap log',
 		'import.run' => 'Import CSV files',
@@ -35,9 +37,9 @@ final class Perm {
 	private const GRANTS = [
 		'owner' => ['*'],
 		'admin' => ['*'],
-		'manager' => ['view', 'core.edit', 'people.private', 'logistics.edit', 'garage.edit', 'import.run'],
-		'engineer' => ['view', 'core.edit', 'garage.edit', 'logistics.edit', 'strategy.edit', 'import.run'],
-		'crew' => ['view', 'garage.edit'],
+		'manager' => ['view', 'core.edit', 'people.private', 'logistics.edit', 'garage.edit', 'jobs.edit', 'import.run'],
+		'engineer' => ['view', 'core.edit', 'garage.edit', 'setups.edit', 'jobs.edit', 'logistics.edit', 'strategy.edit', 'import.run'],
+		'crew' => ['view', 'garage.edit', 'setups.edit', 'jobs.edit'],
 		'viewer' => ['view'],
 	];
 

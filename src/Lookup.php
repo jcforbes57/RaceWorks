@@ -109,6 +109,31 @@ final class Lookup {
 		return $out;
 	}
 
+	/** Current and upcoming events (plus the last month), for "which event is this for?" selects. */
+	public static function upcomingEvents(): array {
+		$since = date('Y-m-d', strtotime('-30 days'));
+		$rows = scope()->all(
+			'SELECT id, name, start_date FROM events WHERE team_id = :team_id AND end_date >= :since ORDER BY start_date',
+			['since' => $since],
+		);
+		return options($rows, fn ($e) => $e['name'] . ' (' . fmt_date($e['start_date'], 'M j') . ')');
+	}
+
+	public static function setupTemplates(): array {
+		return options(scope()->all('SELECT id, name FROM setup_templates WHERE team_id = :team_id ORDER BY name'), 'name');
+	}
+
+	/** Setups for the cars entered in an event: "979 · Quali (Dec 4)". */
+	public static function eventSetups(string $eventId): array {
+		$rows = scope()->all(
+			'SELECT s.id, s.name, s.created_at, a.nickname FROM setups s JOIN assets a ON a.id = s.asset_id
+			 WHERE s.team_id = :team_id AND s.asset_id IN (SELECT asset_id FROM event_entries WHERE team_id = :team_id AND event_id = :event)
+			 ORDER BY a.nickname, s.created_at DESC',
+			['event' => $eventId],
+		);
+		return options($rows, fn ($s) => $s['nickname'] . ' · ' . $s['name'] . ' (' . fmt_dt($s['created_at'], null, 'M j g:i A') . ')');
+	}
+
 	/** The time zone of an event's track, or the team's zone if it has none. */
 	public static function eventZone(?array $event): string {
 		if ($event !== null && !empty($event['track_id'])) {

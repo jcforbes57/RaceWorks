@@ -52,6 +52,39 @@
 	<?php endforeach; ?>
 <?php endif; ?>
 
+<?php if ($asset['kind'] === 'car'): ?>
+	<div class="cols">
+		<div>
+			<div class="section-head">
+				<h2>Current setup</h2>
+				<div class="actions">
+					<?php if (can('setups.edit')): ?>
+						<?php if ($latestSetup): ?><a href="<?= e(url('/setups/new', ['based_on' => $latestSetup['id']])) ?>">Make a change</a><?php else: ?><a href="<?= e(url('/setups/new', ['asset_id' => $asset['id']])) ?>">Record baseline</a><?php endif; ?>
+					<?php endif; ?>
+				</div>
+			</div>
+			<?php if ($latestSetup): ?>
+				<p><a href="<?= e(url('/setups/' . $latestSetup['id'])) ?>"><?= e($latestSetup['name']) ?></a> <span class="muted small"><?= e(fmt_dt($latestSetup['created_at'], null, 'M j, g:i A')) ?><?= $latestSetup['author'] ? ' · ' . e($latestSetup['author']) : '' ?></span></p>
+			<?php else: ?>
+				<p class="empty">No setup recorded yet.</p>
+			<?php endif; ?>
+		</div>
+		<div>
+			<div class="section-head">
+				<h2>Open jobs</h2>
+				<div class="actions"><?php if (can('jobs.edit')): ?><a href="<?= e(url('/job-lists/new', ['asset_id' => $asset['id']])) ?>">+ New list</a><?php endif; ?></div>
+			</div>
+			<?php if (!$jobLists): ?>
+				<p class="empty">No open job lists for this car.</p>
+			<?php else: ?>
+				<ul class="plain open-items">
+					<?php foreach ($jobLists as $l): ?><li><a href="<?= e(url('/job-lists/' . $l['id'])) ?>"><?= e($l['title']) ?></a> <span class="muted small"><?= e($l['done']) ?>/<?= e($l['total']) ?> done</span></li><?php endforeach; ?>
+				</ul>
+			<?php endif; ?>
+		</div>
+	</div>
+<?php endif; ?>
+
 <div class="cols">
 	<div>
 		<h2>Details</h2>

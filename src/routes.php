@@ -19,6 +19,8 @@ use RaceWorks\Controllers\DocController;
 use RaceWorks\Controllers\EventsController;
 use RaceWorks\Controllers\GarageController;
 use RaceWorks\Controllers\ImportController;
+use RaceWorks\Controllers\JobsController;
+use RaceWorks\Controllers\SetupsController;
 use RaceWorks\Controllers\PeopleController;
 use RaceWorks\Controllers\ResourceController;
 use RaceWorks\Controllers\SettingsController;
@@ -100,6 +102,23 @@ return function (Router $r): void {
 	$r->get('/sets/{id}', [GarageController::class, 'set']);
 	$r->post('/sets/{id}/members', [GarageController::class, 'addMember'], ['perm' => 'garage.edit']);
 	$r->post('/sets/{id}/members/{memberId}/remove', [GarageController::class, 'removeMember'], ['perm' => 'garage.edit']);
+
+	// ── Setups ────────────────────────────────────────────────────────────────
+	$r->get('/setups', [SetupsController::class, 'index']);
+	$r->get('/setups/new', [SetupsController::class, 'create'], ['perm' => 'setups.edit']);
+	$r->post('/setups/new', [SetupsController::class, 'create'], ['perm' => 'setups.edit']);
+	$r->get('/setups/templates', [SetupsController::class, 'templates']);
+	$r->get('/setups/{id}', [SetupsController::class, 'show']);
+	$r->get('/setups/{id}/compare', [SetupsController::class, 'compare']);
+	$r->get('/setups/{id}/print', [SetupsController::class, 'print']);
+
+	// ── Jobs ──────────────────────────────────────────────────────────────────
+	$r->get('/jobs', [JobsController::class, 'index']);
+	$r->get('/job-lists/{id}', [JobsController::class, 'show']);
+	$r->post('/job-lists/{id}/add', [JobsController::class, 'quickAdd'], ['perm' => 'jobs.edit']);
+	$r->post('/job-lists/{id}/copy', [JobsController::class, 'copy'], ['perm' => 'jobs.edit']);
+	$r->post('/job-lists/{id}/archive', [JobsController::class, 'archive'], ['perm' => 'jobs.edit']);
+	$r->post('/jobs/{id}/toggle', [JobsController::class, 'toggle'], ['perm' => 'jobs.edit']);
 
 	// ── Strategy ──────────────────────────────────────────────────────────────
 	$r->get('/strategy/{id}', [StrategyController::class, 'show']);

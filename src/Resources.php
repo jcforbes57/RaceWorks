@@ -326,11 +326,22 @@ final class Resources {
 					'name' => ['label' => 'Name', 'max' => 80, 'placeholder' => 'Race 1'],
 					'starts_at' => ['label' => 'Started', 'type' => 'datetime', 'required' => true, 'help' => 'Track local time'],
 					'layout_id' => ['label' => 'Layout', 'type' => 'select', 'required' => true, 'options' => Lookup::layouts($parent['track_id'] ?? null)],
+					'setup_id' => ['label' => 'Setup used', 'type' => 'select', 'blank' => '—', 'options' => Lookup::eventSetups($parent['id']),
+						'help' => 'Links this session to a setup version'],
 					'laps' => ['label' => 'Laps', 'type' => 'int', 'required' => true],
 					'distance_km_override' => ['label' => 'Distance override', 'type' => 'distance',
 						'help' => 'Leave blank to use laps × layout length'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					if (!empty($data['setup_id'])) {
+						$setupAsset = scope()->value('SELECT asset_id FROM setups WHERE id = :id AND team_id = :team_id', ['id' => $data['setup_id']]);
+						if ($setupAsset !== ($data['asset_id'] ?? null)) {
+							$errors['setup_id'] = 'That setup belongs to a different car.';
+						}
+					}
+					return $data;
+				},
 				'defaults' => function (?array $parent, $request) {
 					$assets = Lookup::eventAssets($parent['id']);
 					return [
@@ -416,6 +427,78 @@ final class Resources {
 				],
 				'back' => fn (?array $row) => $row ? '/sets/' . $row['id'] : '/garage/sets',
 				'after_delete' => fn () => '/garage/sets',
+			],
+
+			// ── Jobs ───────────────────────────────────────────────────────────
+			'job-lists' => [
+				'table' => 'job_lists',
+				'label' => 'job list',
+				'perm' => 'jobs.edit',
+				'fields' => fn () => [
+					'title' => ['label' => 'Title', 'required' => true, 'max' => 160, 'placeholder' => 'Pre-event prep'],
+					'event_id' => ['label' => 'Event', 'type' => 'select', 'blank' => '—', 'options' => Lookup::upcomingEvents()],
+					'asset_id' => ['label' => 'Car', 'type' => 'select', 'blank' => '—', 'options' => Lookup::assets()],
+					'is_template' => ['label' => 'Template', 'type' => 'checkbox', 'check_label' => 'Reusable template (copied, never checked off)'],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+				],
+				'defaults' => fn ($parent, $request) => [
+					'event_id' => $request->query('event_id'),
+					'asset_id' => $request->query('asset_id'),
+					'is_template' => $request->query('template') ? 1 : 0,
+				],
+				'back' => fn (?array $row) => $row ? '/job-lists/' . $row['id'] : '/jobs',
+				'after_delete' => fn () => '/jobs',
+			],
+
+			'jobs' => [
+				'table' => 'jobs',
+				'label' => 'job',
+				'perm' => 'jobs.edit',
+				'parent' => ['key' => 'list_id', 'table' => 'job_lists'],
+				'fields' => fn () => [
+					'title' => ['label' => 'Job', 'required' => true, 'max' => 200, 'wide' => true],
+					'details' => ['label' => 'Details', 'type' => 'textarea', 'wide' => true],
+					'assignee_person_id' => ['label' => 'Assigned to', 'type' => 'select', 'blank' => 'Anyone', 'options' => Lookup::people()],
+					'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['todo' => 'To do', 'doing' => 'In progress', 'done' => 'Done']],
+					'due_date' => ['label' => 'Due', 'type' => 'date'],
+					'sort_order' => ['label' => 'Order', 'type' => 'int', 'help' => 'Lower numbers list first'],
+				],
+				'defaults' => fn () => ['status' => 'todo', 'sort_order' => 100],
+				'prepare' => function (array $data, ?array $row): array {
+					$data['sort_order'] ??= 100;
+					// Keep "who finished it and when" in step with the status.
+					if (($data['status'] ?? '') === 'done' && ($row === null || $row['status'] !== 'done')) {
+						$data['done_at'] = gmdate('Y-m-d H:i:s');
+						$data['done_by'] = \RaceWorks\Core\Auth::userId();
+					} elseif (($data['status'] ?? '') !== 'done') {
+						$data['done_at'] = null;
+						$data['done_by'] = null;
+					}
+					return $data;
+				},
+				'back' => fn (?array $row, ?array $parent) => '/job-lists/' . ($parent['id'] ?? $row['list_id'] ?? ''),
+			],
+
+			// ── Setups ─────────────────────────────────────────────────────────
+			'setup-templates' => [
+				'table' => 'setup_templates',
+				'label' => 'setup sheet template',
+				'perm' => 'setups.edit',
+				'fields' => fn () => [
+					'name' => ['label' => 'Name', 'required' => true, 'max' => 120, 'placeholder' => 'GT4 Clubsport sheet'],
+					'definition' => ['label' => 'Fields', 'type' => 'textarea', 'required' => true, 'wide' => true, 'rows' => 26,
+						'help' => '"## Section" starts a section. Then one field per line:  Label | unit | corners  (or axle, or leave blank for one value). Renaming a field starts a new history for it.'],
+				],
+				'defaults' => fn () => ['name' => 'Standard sheet', 'definition' => \RaceWorks\SetupSheet::DEFAULT_TEMPLATE],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					if (!empty($data['definition']) && \RaceWorks\SetupSheet::parse($data['definition']) === []) {
+						$errors['definition'] = 'No fields found. Put one field per line, like "Camber | deg | corners".';
+					}
+					return $data;
+				},
+				'back' => fn () => '/setups/templates',
+				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM setups WHERE team_id = :team_id AND template_id = :id', ['id' => $row['id']]) > 0
+					? 'Setups were recorded with this template, so it is kept for their history.' : null,
 			],
 
 			// ── Logistics ──────────────────────────────────────────────────────

@@ -525,6 +525,71 @@ textarea { line-height: 1.45; resize: vertical; }
 .wear-grid td input { width: 5.5rem; text-align: right; }
 .wear-grid td .prev { display: block; color: var(--text-3); font-size: 0.74rem; text-align: right; margin-top: 2px; }
 
+/* 11b. Jobs ------------------------------------------------------------ */
+.job-list { margin: 4px 0 18px; }
+.job { display: flex; align-items: flex-start; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.job .job-text { flex: 1; min-width: 0; }
+.job .job-edit { color: var(--text-3); }
+.job .sub { display: block; color: var(--text-3); font-size: 0.8rem; }
+.job.is-done .job-text { color: var(--text-3); }
+/* Strike only the title: a line-through on the parent would carry into the "done by" line. */
+.job.is-done .job-title { text-decoration: line-through; text-decoration-color: var(--line-strong); }
+.quick-add .field-who { flex: 0 1 160px; }
+.tick {
+	flex: none;
+	width: 26px;
+	height: 26px;
+	border: 1px solid var(--line-strong);
+	border-radius: var(--radius);
+	background: var(--bg-field);
+	cursor: pointer;
+	position: relative;
+	margin-top: -1px;
+}
+.tick:hover { border-color: var(--green); }
+.tick.on { background: var(--green-deep); border-color: var(--green-deep); }
+.tick.on::after {
+	content: "";
+	position: absolute;
+	left: 8px;
+	top: 3px;
+	width: 7px;
+	height: 13px;
+	border: solid #fff;
+	border-width: 0 2px 2px 0;
+	transform: rotate(45deg);
+}
+.quick-add textarea { min-height: 2.6rem; }
+.use-template { padding: 10px 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+
+/* 11c. Setup sheets ---------------------------------------------------- */
+table.setup-sheet { max-width: 880px; }
+table.setup-sheet tr.corner-head td {
+	font-size: 0.66rem;
+	letter-spacing: 0.12em;
+	color: var(--text-3);
+	font-weight: 700;
+	padding-top: 2px;
+	padding-bottom: 2px;
+	background: none;
+}
+table.setup-sheet .setup-label { width: 30%; color: var(--text-2); }
+table.setup-sheet .setup-val { font-family: var(--mono); width: 14%; }
+table.setup-sheet .unit { color: var(--text-3); font-size: 0.78rem; white-space: nowrap; }
+table.setup-sheet .axle { color: var(--text-3); font-size: 0.7rem; margin-right: 4px; }
+table.setup-sheet .changed { color: var(--orange); font-weight: 700; }
+table.setup-sheet .delta { display: block; color: var(--text-3); font-size: 0.72rem; }
+table.setup-form .setup-val input { width: 100%; min-width: 64px; padding: 5px 7px; font-family: var(--mono); font-size: 0.95rem; }
+table.setup-form td[colspan] input { width: calc(100% - 18px); }
+table.setup-form input.is-changed { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
+.setup-entry .field.wide { margin-top: 16px; }
+table.changes .delta-cell { color: var(--orange); }
+table.grid tr.current td { background: var(--bg-hover); }
+.setup-paper table.setup-sheet { max-width: none; color: #111; }
+.setup-paper table.grid td { border-bottom-color: #ccc; background: none !important; }
+.setup-paper table.grid tr.group td { color: #111; border-bottom-color: #111; }
+.setup-paper table.setup-sheet .setup-label, .setup-paper table.setup-sheet .unit { color: #333; }
+
 /* 12. Strategy sheet --------------------------------------------------- */
 .strat-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
 .control-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }

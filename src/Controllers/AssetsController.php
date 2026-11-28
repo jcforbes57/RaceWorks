@@ -58,6 +58,8 @@ final class AssetsController {
 			'mounted' => $garage->onAsset($id),
 			'people' => $people,
 			'events' => $events,
+			'latestSetup' => $asset['kind'] === 'car' ? SetupsController::latestFor($id) : null,
+			'jobLists' => JobsController::openFor('asset_id', $id),
 		]);
 	}
 }

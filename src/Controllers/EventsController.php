@@ -55,6 +55,8 @@ final class EventsController {
 			'entries' => $entries,
 			'counts' => $counts,
 			'openItems' => self::openItems($event),
+			'jobLists' => JobsController::openFor('event_id', $id),
+			'jobTemplates' => scope()->all('SELECT id, title FROM job_lists WHERE team_id = :team_id AND is_template = 1 ORDER BY title'),
 		]);
 	}
 

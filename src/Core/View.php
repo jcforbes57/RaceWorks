@@ -21,13 +21,20 @@ final class View {
 		return self::partial($layout, array_merge($data, ['content' => $content]));
 	}
 
-	/** Render one template file and return its HTML. */
-	public static function partial(string $template, array $data = []): string {
-		$__file = RW_ROOT . '/templates/' . $template . '.php';
-		if (!preg_match('#^[a-z0-9_/-]+$#', $template) || !is_file($__file)) {
-			throw new \RuntimeException("Template not found: {$template}");
+	/**
+	 * Render one template file and return its HTML.
+	 *
+	 * The parameters are named $__name and $__data on purpose: extract() turns
+	 * each data key into a variable but skips names that already exist, so a
+	 * parameter called $template would silently hide a page's own $template
+	 * value (the setup form found this one).
+	 */
+	public static function partial(string $__name, array $__data = []): string {
+		$__file = RW_ROOT . '/templates/' . $__name . '.php';
+		if (!preg_match('#^[a-z0-9_/-]+$#', $__name) || !is_file($__file)) {
+			throw new \RuntimeException("Template not found: {$__name}");
 		}
-		extract($data, EXTR_SKIP);
+		extract($__data, EXTR_SKIP);
 		ob_start();
 		try {
 			include $__file;
