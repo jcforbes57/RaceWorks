@@ -199,6 +199,7 @@
 			var inCar = num(lap.fuel_in_car_l);
 			var rates = ratesFor(lap, p);
 			lastRates = rates;
+			var excluded = !!Number(lap.excluded);
 			var row = Object.assign({}, lap);
 			row.fuelSource = null;
 
@@ -243,8 +244,9 @@
 				if (lapMs !== null) {
 					elapsed += lapMs;
 					// Gap to the best lap before this one; a new best is flagged.
+					// Laps with "Include" off never set the best.
 					row.deltaBestMs = bestMs !== null ? lapMs - bestMs : null;
-					if (bestMs === null || lapMs < bestMs) {
+					if (!excluded && (bestMs === null || lapMs < bestMs)) {
 						bestMs = lapMs;
 						row.isBest = true;
 					}
@@ -267,7 +269,7 @@
 
 			// Average green lap leaves out pit (in) laps and out laps, which
 			// would drag the average and every "laps left" figure off.
-			if (flag === 'G' && !isPit && !prevPit && lapMs !== null) {
+			if (flag === 'G' && !isPit && !prevPit && lapMs !== null && !excluded) {
 				greenSum += lapMs;
 				greenCount += 1;
 			}
@@ -397,6 +399,7 @@
 			row.tanksLeft = tanksNeeded(p, raceLap, fuel, rates.racing,
 				raceLap + finishLaps(p, raceLap, fuel, rates.racing, timeLeft, avgGreen));
 			row.stopsLeft = row.tanksLeft !== null ? Math.ceil(row.tanksLeft - 1e-9) : null;
+			row.excluded = excluded;
 			row.stintMs = stintMs;
 			row.stintState = stintState(stintMs, p);
 			row.lowFuel = lapsToReserve !== null && lapsToReserve < 2;
@@ -474,7 +477,53 @@
 		summary.finishLap = raceLap + summary.lapsToFinish;
 		summary.pitLaps = rows.filter(function (r) { return r.isPit; }).map(function (r) { return r.raceLap; });
 		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap);
+		summary.runs = runsOf(rows, p);
 		return { rows: rows, summary: summary };
+	}
+
+	/**
+	 * Practice runs: the laps from the out-lap to the next in-lap. Run 1
+	 * starts with the first lap; each pit lap ends a run and the next lap
+	 * starts another. Each run is keyed by the pit lap before it (null for
+	 * run 1), which is how its start/end record is stored. Sets row.runNo.
+	 */
+	function runsOf(rows, p) {
+		var runs = [];
+		var run = null;
+		var fuelAtStart = p.startFuel;
+		rows.forEach(function (r, i) {
+			if (!run) {
+				run = { no: runs.length + 1, afterLapId: i > 0 ? rows[i - 1].id : null, first: i, last: i, laps: 0,
+					driverId: r.driver_person_id || null, tires: r.tires, tireSetId: r.tireSetId,
+					bestMs: null, greenSum: 0, greenCount: 0, fuelStart: fuelAtStart, firstLabel: r.label };
+				runs.push(run);
+			}
+			r.runNo = run.no;
+			run.last = i;
+			run.lastLabel = r.label;
+			if (!r.isPace) { run.laps += 1; }
+			var ms = num(r.lap_ms);
+			var outLap = i === run.first && i > 0;
+			if (ms !== null && !r.isPace && !r.excluded && !r.isPit && !outLap) {
+				if (run.bestMs === null || ms < run.bestMs) { run.bestMs = ms; }
+				if (r.flag === 'G') { run.greenSum += ms; run.greenCount += 1; }
+			}
+			if (r.isPit) {
+				run.fuelEnd = r.fuelBeforeStop;
+				run.endLapId = r.id;
+				fuelAtStart = r.fuelLeft;
+				run = null;
+			} else {
+				run.fuelEnd = r.fuelLeft;
+				fuelAtStart = r.fuelLeft;
+			}
+		});
+		runs.forEach(function (x) {
+			x.avgGreenMs = x.greenCount ? x.greenSum / x.greenCount : null;
+			x.fuelUsed = x.fuelStart !== null && x.fuelEnd !== null && x.fuelEnd !== undefined ? x.fuelStart - x.fuelEnd : null;
+			x.open = !x.endLapId;
+		});
+		return runs;
 	}
 
 	/**
@@ -638,10 +687,12 @@
 					// Drive time is race time: pace laps don't count, as for min drive rules.
 					b.driveMs += ms;
 					overall.driveMs += ms;
+				}
+				if (ms !== null && !r.excluded) {
 					if (b.bestMs === null || ms < b.bestMs) { b.bestMs = ms; }
 					if (overall.bestMs === null || ms < overall.bestMs) { overall.bestMs = ms; }
 				}
-				if (r.flag === 'G' && !r.isPit && !prevPit && ms !== null) {
+				if (r.flag === 'G' && !r.isPit && !prevPit && ms !== null && !r.excluded) {
 					b.greenSum += ms; b.greenCount += 1;
 					overall.greenSum += ms; overall.greenCount += 1;
 				}

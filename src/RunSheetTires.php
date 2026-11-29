@@ -149,4 +149,136 @@ final class RunSheetTires {
 			);
 		}
 	}
+
+	/**
+	 * Every practice run with a pressure record on any of these tires, newest
+	 * first: which tire was where, cold and hot pressure (kPa), the gain, and
+	 * the weather. Runs are worked out from the pit stops the same way the
+	 * run sheet does (see runsOf in strategy-engine.js).
+	 *
+	 * @param string[] $partIds
+	 * @return list<array{plan_id: string, plan: string, event: string, when: ?string, run: int, laps: int, tires: array<string, string>, cold: array, hot: array, gain: array<string, float>, air_c: ?float, track_c: ?float, driver: ?string}>
+	 */
+	public static function pressureHistory(Scope $s, array $partIds): array {
+		if (!$partIds) {
+			return [];
+		}
+		$want = array_flip($partIds);
+		$params = [];
+		foreach (array_values($partIds) as $i => $id) {
+			$params['p' . $i] = $id;
+		}
+		$planIds = $s->column(
+			'SELECT DISTINCT plan_id FROM strategy_tire_laps WHERE team_id = :team_id AND part_id IN (:' . implode(', :', array_keys($params)) . ')',
+			$params,
+		);
+		$out = [];
+		foreach ($planIds as $planId) {
+			$plan = $s->one(
+				'SELECT sp.id, sp.name, sp.start_tires, sp.race_start_at, sp.created_at, e.name AS event_name
+				 FROM strategy_plans sp JOIN events e ON e.id = sp.event_id WHERE sp.team_id = :team_id AND sp.id = :id',
+				['id' => $planId],
+			);
+			if (!$plan) {
+				continue;
+			}
+			$records = [];
+			foreach ($s->all('SELECT after_lap_id, data FROM strategy_runs WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $planId]) as $r) {
+				$records[$r['after_lap_id'] ?? ''] = json_decode($r['data'], true) ?: [];
+			}
+			if (!$records) {
+				continue;
+			}
+			$start = json_decode((string) $plan['start_tires'], true);
+			$tires = is_array($start['tires'] ?? null) ? $start['tires'] : [];
+			$runs = [];
+			$run = null;
+			$after = '';
+			foreach ($s->all(
+				"SELECT id, flag, is_pit, stop_data FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq",
+				['plan' => $planId],
+			) as $lap) {
+				if ($run === null) {
+					$run = ['no' => count($runs) + 1, 'after' => $after, 'tires' => $tires, 'laps' => 0];
+				}
+				if ($lap['flag'] !== 'P') {
+					$run['laps']++;
+				}
+				if ($lap['is_pit']) {
+					$runs[] = $run;
+					$run = null;
+					$after = $lap['id'];
+					$stop = json_decode((string) $lap['stop_data'], true);
+					if (is_array($stop['tires'] ?? null)) {
+						$tires = array_merge($tires, $stop['tires']);
+					}
+				}
+			}
+			if ($run !== null) {
+				$runs[] = $run;
+			}
+			foreach ($runs as $run) {
+				$rec = $records[$run['after']] ?? null;
+				$mine = array_filter($run['tires'], fn ($id) => isset($want[$id]));
+				if (!$rec || !$mine) {
+					continue;
+				}
+				$cold = [];
+				$hot = [];
+				$gain = [];
+				foreach ($mine as $pos => $partId) {
+					$c = $rec['start']['cold'][$pos] ?? null;
+					$h = $rec['end']['hot'][$pos]['kpa'] ?? null;
+					$cold[$pos] = $c;
+					$hot[$pos] = $rec['end']['hot'][$pos] ?? null;
+					if ($c !== null && $h !== null) {
+						$gain[$pos] = (float) $h - (float) $c;
+					}
+				}
+				if (!array_filter($cold, fn ($v) => $v !== null) && !array_filter($hot)) {
+					continue;
+				}
+				$out[] = [
+					'plan_id' => $planId,
+					'plan' => $plan['name'],
+					'event' => $plan['event_name'],
+					'when' => $plan['race_start_at'] ?? $plan['created_at'],
+					'run' => $run['no'],
+					'laps' => $run['laps'],
+					'tires' => $mine,
+					'cold' => $cold,
+					'hot' => $hot,
+					'gain' => $gain,
+					'air_c' => $rec['start']['weather']['air_c'] ?? null,
+					'track_c' => $rec['start']['weather']['track_c'] ?? null,
+					'driver' => $rec['end']['driver'] ?? null,
+				];
+			}
+		}
+		usort($out, fn ($a, $b) => [$b['when'], $b['run']] <=> [$a['when'], $a['run']]);
+		return $out;
+	}
+
+	/**
+	 * Average cold-to-hot gain (kPa) per tire, from its pressure history: the
+	 * run sheet's cold-pressure suggestion falls back on this when the sheet
+	 * has no earlier run with both readings.
+	 *
+	 * @return array<string, array{gain: float, runs: int}>
+	 */
+	public static function gainsByTire(Scope $s, array $partIds): array {
+		$sum = [];
+		foreach (self::pressureHistory($s, $partIds) as $row) {
+			foreach ($row['gain'] as $pos => $g) {
+				$id = $row['tires'][$pos];
+				$sum[$id]['total'] = ($sum[$id]['total'] ?? 0) + $g;
+				$sum[$id]['runs'] = ($sum[$id]['runs'] ?? 0) + 1;
+			}
+		}
+		$out = [];
+		foreach ($sum as $id => $x) {
+			$out[$id] = ['gain' => round($x['total'] / $x['runs'], 2), 'runs' => $x['runs']];
+		}
+		return $out;
+	}
 }

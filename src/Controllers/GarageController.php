@@ -231,6 +231,8 @@ final class GarageController {
 			'candidates' => $candidates,
 			'freeSlots' => array_values(array_diff($positions, $used)),
 			'positions' => $positions,
+			// Pressure history: practice runs on any tire now in this set.
+			'pressureRuns' => $type['category'] === 'tire' ? \RaceWorks\RunSheetTires::pressureHistory(scope(), array_column($members, 'part_id')) : [],
 		]);
 	}
 

@@ -93,10 +93,15 @@ final class StrategyController {
 				'revision' => (int) $plan['revision'],
 				'plan' => $this->planPayload($plan),
 				'laps' => $this->laps($plan['id']),
+				'runs' => $this->runs($plan['id']),
+				'nowMs' => self::nowMs(),
+				'canRuns' => can('strategy.edit') || can('garage.edit'),
 				'editor' => $this->editorInfo($plan),
 				'drivers' => $this->drivers($event['id']),
 				'fueling' => $event['fueling'],
-				'tires' => RunSheetTires::inventory(scope()),
+				'tires' => ($tireInventory = RunSheetTires::inventory(scope())),
+				// Each tire's average cold-to-hot gain from earlier run sheets (kPa).
+				'tireGains' => (object) RunSheetTires::gainsByTire(scope(), array_column($tireInventory['tires'], 'id')),
 				'units' => [
 					'pressure' => pressure_unit(),
 					'kpaPerUnit' => Units::KPA_PER[pressure_unit()] ?? 1,
@@ -113,10 +118,11 @@ final class StrategyController {
 	/** Polled by every open sheet. Returns laps only when the revision moved. */
 	public function state(Request $request, string $id): Response {
 		$plan = $this->plan($id);
-		$payload = ['revision' => (int) $plan['revision'], 'editor' => $this->editorInfo($plan)];
+		$payload = ['revision' => (int) $plan['revision'], 'editor' => $this->editorInfo($plan), 'nowMs' => self::nowMs()];
 		if ((int) $request->query('rev', -1) !== (int) $plan['revision']) {
 			$payload['plan'] = $this->planPayload($plan);
 			$payload['laps'] = $this->laps($plan['id']);
+			$payload['runs'] = $this->runs($plan['id']);
 		}
 		return Response::json($payload);
 	}
@@ -326,14 +332,119 @@ final class StrategyController {
 		return redirect('/strategy/' . $id . '#driver-rates');
 	}
 
+	/** The server's clock in ms, so every browser can line up the lap clock. */
+	private static function nowMs(): int {
+		return (int) round(microtime(true) * 1000);
+	}
+
+	/** What's recorded about each practice run, keyed by the pit lap that started it. */
+	private function runs(string $planId): array {
+		$out = [];
+		foreach (scope()->all('SELECT id, after_lap_id, data FROM strategy_runs WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $planId]) as $r) {
+			$out[] = ['id' => $r['id'], 'after_lap_id' => $r['after_lap_id'], 'data' => json_decode($r['data'], true) ?: []];
+		}
+		return $out;
+	}
+
+	/**
+	 * Save one run's start / end record (practice). Anyone who can edit the
+	 * run sheet or the garage can do this without control of the lap log, so
+	 * the crew can type pressures while the engineer types laps.
+	 */
+	public function saveRun(Request $request, string $id): Response {
+		if (!can('strategy.edit') && !can('garage.edit')) {
+			return Response::json(['error' => 'forbidden'], 403);
+		}
+		$plan = $this->plan($id);
+		$body = $request->json();
+		$after = $body['after_lap_id'] ?? null;
+		if ($after !== null) {
+			$lap = scope()->find('strategy_laps', (string) $after);
+			if ($lap === null || $lap['plan_id'] !== $plan['id'] || !$lap['is_pit']) {
+				return Response::json(['error' => 'That run does not start after a pit stop on this sheet.'], 400);
+			}
+		}
+		$data = $this->cleanRun(is_array($body['data'] ?? null) ? $body['data'] : []);
+		$existing = scope()->one(
+			'SELECT id FROM strategy_runs WHERE team_id = :team_id AND plan_id = :plan AND ' . ($after === null ? 'after_lap_id IS NULL' : 'after_lap_id = :after'),
+			['plan' => $plan['id']] + ($after === null ? [] : ['after' => $after]),
+		);
+		$json = json_encode($data, JSON_UNESCAPED_UNICODE);
+		if ($existing) {
+			scope()->update('strategy_runs', $existing['id'], ['data' => $json]);
+		} else {
+			scope()->insert('strategy_runs', ['plan_id' => $plan['id'], 'after_lap_id' => $after, 'data' => $json]);
+		}
+		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+		return Response::json(['ok' => true, 'revision' => $revision, 'runs' => $this->runs($plan['id'])]);
+	}
+
+	/**
+	 * Keep only known fields in range. Readings arrive as kPa and °C.
+	 *   start: cold {pos: kpa}, target {pos: kpa}, weather {air_c, track_c, humidity, sky}, setup
+	 *   end:   hot {pos: {kpa, in_c, mid_c, out_c}}, brakes {pos: {disc_c, caliper_c}}, driver, engineer
+	 */
+	private function cleanRun(array $d): array {
+		$positions = RunSheetTires::positions(scope());
+		$num = fn ($v, float $min, float $max) => is_numeric($v) && (float) $v >= $min && (float) $v <= $max ? round((float) $v, 2) : null;
+		$text = fn ($v, int $max) => ($t = trim(mb_substr((string) ($v ?? ''), 0, $max))) === '' ? null : $t;
+		$perPos = function ($src, array $ranges) use ($positions, $num) {
+			$out = [];
+			foreach ((array) $src as $pos => $vals) {
+				$pos = strtoupper((string) $pos);
+				if (!in_array($pos, $positions, true)) {
+					continue;
+				}
+				if (!is_array($ranges[0] ?? null)) {
+					// single value per position
+					if (($v = $num($vals, $ranges[0], $ranges[1])) !== null) {
+						$out[$pos] = $v;
+					}
+					continue;
+				}
+				foreach ($ranges as [$key, $min, $max]) {
+					if (is_array($vals) && ($v = $num($vals[$key] ?? null, $min, $max)) !== null) {
+						$out[$pos][$key] = $v;
+					}
+				}
+			}
+			return $out ?: null;
+		};
+		$start = $d['start'] ?? [];
+		$end = $d['end'] ?? [];
+		$weather = array_filter([
+			'air_c' => $num($start['weather']['air_c'] ?? null, -40, 70),
+			'track_c' => $num($start['weather']['track_c'] ?? null, -40, 90),
+			'humidity' => $num($start['weather']['humidity'] ?? null, 0, 100),
+			'sky' => $text($start['weather']['sky'] ?? null, 40),
+		], fn ($v) => $v !== null);
+		$out = [
+			'start' => array_filter([
+				'cold' => $perPos($start['cold'] ?? [], [0, 1000]),
+				'target' => $perPos($start['target'] ?? [], [0, 1000]),
+				'weather' => $weather ?: null,
+				'setup' => $text($start['setup'] ?? null, 2000),
+			], fn ($v) => $v !== null),
+			'end' => array_filter([
+				'hot' => $perPos($end['hot'] ?? [], [['kpa', 0, 1000], ['in_c', -50, 300], ['mid_c', -50, 300], ['out_c', -50, 300]]),
+				'brakes' => $perPos($end['brakes'] ?? [], [['disc_c', -50, 1500], ['caliper_c', -50, 600]]),
+				'driver' => $text($end['driver'] ?? null, 4000),
+				'engineer' => $text($end['engineer'] ?? null, 4000),
+			], fn ($v) => $v !== null),
+		];
+		return $out;
+	}
+
 	private function laps(string $planId): array {
 		$rows = scope()->all(
-			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, stop_data, notes
+			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, excluded, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, stop_data, notes, entered_ms
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
 		);
 		foreach ($rows as &$row) {
 			$row['stop_data'] = $row['stop_data'] ? json_decode($row['stop_data'], true) : null;
+			$row['entered_ms'] = $row['entered_ms'] === null ? null : (int) $row['entered_ms'];
 		}
 		return $rows;
 	}
@@ -452,6 +563,9 @@ final class StrategyController {
 			'is_pit' => empty($lap['is_pit']) ? 0 : 1,
 			'full_tank' => empty($lap['is_pit']) || empty($lap['full_tank']) ? 0 : 1,
 			'fuel_save' => empty($lap['fuel_save']) ? 0 : 1,
+			'excluded' => empty($lap['excluded']) ? 0 : 1,
+			// Browser time the lap was typed (already on the server's clock, see strategy.js).
+			'entered_ms' => is_numeric($lap['entered_ms'] ?? null) && (int) $lap['entered_ms'] > 1_500_000_000_000 ? (int) $lap['entered_ms'] : null,
 			'fuel_in_car_l' => $number('fuel_in_car_l', 500),
 			'fuel_added_l' => $number('fuel_added_l', 500),
 			'seconds_plugged' => $number('seconds_plugged', 3600),

@@ -235,6 +235,23 @@ function temp_unit(): string {
 	return team_pref('temp_unit', 'F');
 }
 
+/** kPa → the team's pressure unit, as text (blank for no reading). */
+function pressure(mixed $kpa): string {
+	if ($kpa === null || $kpa === '') {
+		return '';
+	}
+	$unit = pressure_unit();
+	return number_format((float) $kpa / (\RaceWorks\Core\Units::KPA_PER[$unit] ?? 1), $unit === 'bar' ? 2 : 1);
+}
+
+/** °C → the team's temperature unit, as text. */
+function temperature(mixed $c): string {
+	if ($c === null || $c === '') {
+		return '';
+	}
+	return (string) round(temp_unit() === 'F' ? (float) $c * 9 / 5 + 32 : (float) $c);
+}
+
 function weight_unit(): string {
 	return team_pref('weight_unit', 'lb');
 }

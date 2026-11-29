@@ -38,8 +38,14 @@
 		flag: 'G',
 		syncing: false,
 		problem: null,
-		offline: false
+		offline: false,
+		runs: boot.runs || [],
+		// Server clock minus this device's clock, so every screen's lap clock agrees.
+		clockOffset: boot.nowMs ? boot.nowMs - Date.now() : 0,
+		collapsedRuns: {},
+		selectedRun: null
 	};
+	function serverNow() { return Date.now() + state.clockOffset; }
 	boot.laps.forEach(function (l) { state.server[l.id] = l; });
 
 	// practice | qualifying | race (older run sheets have no mode: race).
@@ -54,7 +60,7 @@
 		driver: $('f-driver'), lap: $('f-lap'), pit: $('f-pit'), full: $('f-full'), incar: $('f-incar'), added: $('f-added'),
 		plugged: $('f-plugged'), dash: $('f-dash'), notes: $('f-notes'), submit: $('f-submit'), fs: $('f-fs'),
 		del: $('f-delete'), cancel: $('f-cancel'), error: $('f-error'),
-		tireset: $('f-tireset'), corners: $('f-corners'), readings: $('f-readings'), setup: $('f-setup')
+		tireset: $('f-tireset'), corners: $('f-corners')
 	};
 
 	// ── Tires: inventory from the garage ────────────────────────────────────
@@ -196,6 +202,7 @@
 	}
 	var COL = {
 		lap: ['Lap', function (r) { return r.label; }, function () { return 'l lapno'; }],
+		incl: ['Incl.', function () { return ''; }, function (r) { return 'incl' + (r.excluded ? ' is-excluded' : ''); }],
 		driver: ['Driver', function (r) { return driverNames[r.driver_person_id] || ''; }, function () { return 'l'; }],
 		flag: ['Flag', function (r) { return r.flag + (r.fuelSave ? '·FS' : ''); }, function (r) { return 'flag flag-' + r.flag; }],
 		lapTime: ['Lap time', function (r) { return fmt(r.lap_ms); }, function (r) { return r.isBest ? 'best-lap' : ''; }],
@@ -229,12 +236,12 @@
 	function buildCols(jugMode) {
 		var names;
 		if (mode() === 'qualifying') {
-			names = ['lap', 'driver', 'flag', 'lapTime', 'deltaBest', 'fuelLeft', 'lapsToRes', 'elapsed', 'timeLeft', 'tires', 'notes'];
+			names = ['lap', 'incl', 'driver', 'flag', 'lapTime', 'deltaBest', 'fuelLeft', 'lapsToRes', 'elapsed', 'timeLeft', 'tires', 'notes'];
 		} else if (mode() === 'practice') {
-			names = ['lap', 'driver', 'flag', 'lapTime', 'deltaBest', 'sinceStop', 'added', 'fuelLeft', 'usedEst', 'usedDash', 'lapsToRes',
+			names = ['lap', 'incl', 'driver', 'flag', 'lapTime', 'deltaBest', 'sinceStop', 'added', 'fuelLeft', 'usedEst', 'usedDash', 'lapsToRes',
 				'elapsed', 'timeLeft', 'stint', 'tires', 'stop', 'notes'];
 		} else {
-			names = ['lap', 'driver', 'flag', 'lapTime', 'sinceStop', 'added', 'fuelLeft', 'usedEst', 'usedDash', 'lapsToRes', 'timeToRes',
+			names = ['lap', 'incl', 'driver', 'flag', 'lapTime', 'sinceStop', 'added', 'fuelLeft', 'usedEst', 'usedDash', 'lapsToRes', 'timeToRes',
 				jugMode ? 'jugsToFull' : 'secsToFull', 'avgGreen', 'elapsed', 'timeLeft', 'lapsToGo', 'maxLaps', 'stopsLeft']
 				.concat(jugMode ? ['jugsToEnd'] : []).concat(['stint', 'tires', 'notes']);
 		}
@@ -288,6 +295,8 @@
 		safely('stats', function () { renderStats(S.stats(state.plan, merged())); });
 		safely('tires', function () { renderTires(result.summary); });
 		safely('stops', function () { renderStops(result.rows); });
+		safely('runs', function () { renderRunPanel(result.rows); });
+		safely('lap clock', function () { renderLapClock(result.rows); });
 		safely('plan', function () { renderPlan(result.summary.plan); });
 		return result;
 	}
@@ -303,9 +312,20 @@
 		var frag = document.createDocumentFragment();
 		var editable = state.editor.is_me;
 		var lastReal = null;
+		var runsByNo = {};
+		if (mode() === 'practice' && lastSummary && lastSummary.runs) {
+			lastSummary.runs.forEach(function (run) { runsByNo[run.no] = run; });
+		}
+		var shownRun = null;
 		rows.forEach(function (r) {
+			if (runsByNo[r.runNo] && r.runNo !== shownRun) {
+				shownRun = r.runNo;
+				frag.appendChild(runHeadRow(runsByNo[r.runNo]));
+			}
 			var tr = document.createElement('tr');
 			var classes = [];
+			if (r.runNo && state.collapsedRuns[runKey(runsByNo[r.runNo])]) { classes.push('run-collapsed'); }
+			if (r.excluded) { classes.push('excluded'); }
 			if (r.isPit) { classes.push('pit'); }
 			if (r.predicted) { classes.push('predicted'); }
 			if (state.outbox[r.id]) { classes.push('pending'); }
@@ -319,6 +339,20 @@
 					// Data-driven colour, so it can't live in rw.css.
 					td.style.background = b.bg;
 					td.style.color = b.fg;
+				}
+				if (c === COL.incl && !r.predicted) {
+					// Include tick: the one thing that changes straight from the table.
+					var box = document.createElement('input');
+					box.type = 'checkbox';
+					box.checked = !r.excluded;
+					box.disabled = !editable;
+					box.title = 'Include in best and average lap times';
+					box.addEventListener('click', function (e) { e.stopPropagation(); });
+					box.addEventListener('change', function () {
+						var lap = find(r.id);
+						if (lap) { queue(Object.assign({}, lap, { excluded: box.checked ? 0 : 1 })); }
+					});
+					td.appendChild(box);
 				}
 				if (editable && !r.predicted) { td.className += ' edit-cell'; }
 				tr.appendChild(td);
@@ -349,7 +383,7 @@
 			}
 		}
 		rows = rows.filter(function (r) { return !r.predicted; });
-		$('sheet-count').textContent = rows.length ? rows.length + ' rows.' : 'No laps yet.';
+		if ($('sheet-count')) { $('sheet-count').textContent = rows.length ? rows.length + ' rows.' : 'No laps yet.'; }
 	}
 
 	function readoutCell(container, label, value, cls, bg) {
@@ -659,6 +693,330 @@
 		return out;
 	}
 
+	// ── Practice runs ───────────────────────────────────────────────────────
+	// A run is worked out from the pit stops (see runsOf in the engine); what's
+	// recorded about it lives in state.runs, keyed by the pit lap before it.
+	function runKey(run) { return run ? (run.afterLapId || 'first') : ''; }
+	function runRecord(run) {
+		var key = run.afterLapId || null;
+		for (var i = 0; i < state.runs.length; i++) {
+			if ((state.runs[i].after_lap_id || null) === key) { return state.runs[i].data || {}; }
+		}
+		return null;
+	}
+	function runHeadRow(run) {
+		var tr = document.createElement('tr');
+		tr.className = 'run-head' + (state.selectedRun === runKey(run) ? ' selected' : '');
+		var td = document.createElement('td');
+		td.colSpan = COLS.length;
+		var collapsed = !!state.collapsedRuns[runKey(run)];
+		td.appendChild(cell('span', (collapsed ? '▸ ' : '▾ ') + 'Run ' + run.no, 'run-no'));
+		var bits = ['laps ' + run.firstLabel + '–' + run.lastLabel + (run.open ? ' (out now)' : '')];
+		if (driverNames[run.driverId]) { bits.push(driverNames[run.driverId]); }
+		if (run.tires && Object.keys(run.tires).length) { bits.push(setLabel(run.tireSetId, run.tires)); }
+		if (run.bestMs !== null) { bits.push('best ' + fmt(run.bestMs)); }
+		if (run.avgGreenMs !== null) { bits.push('avg ' + fmt(run.avgGreenMs)); }
+		if (run.fuelUsed !== null) { bits.push(fuel(run.fuelUsed) + ' ' + U.fuel + ' used'); }
+		var rec = runRecord(run);
+		if (rec && ((rec.start && Object.keys(rec.start).length) || (rec.end && Object.keys(rec.end).length))) { bits.push('notes ✓'); }
+		td.appendChild(cell('span', bits.join(' · '), 'run-info'));
+		var btn = cell('button', state.selectedRun === runKey(run) ? 'Showing' : 'Details', 'btn btn-small');
+		btn.type = 'button';
+		btn.addEventListener('click', function (e) {
+			e.stopPropagation();
+			state.selectedRun = runKey(run);
+			render();
+			var panel = $('run-panel');
+			if (panel) { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+		});
+		td.appendChild(btn);
+		tr.appendChild(td);
+		tr.addEventListener('click', function () {
+			state.collapsedRuns[runKey(run)] = !state.collapsedRuns[runKey(run)];
+			render();
+		});
+		return tr;
+	}
+
+	// Older practice sheets kept hot readings and setup changes on the pit lap;
+	// show those until the run gets its own record.
+	function legacyRun(run, rows) {
+		var out = { start: {}, end: {} };
+		rows.forEach(function (r) {
+			var st = r.stop_data;
+			if (!st) { return; }
+			if (r.id === run.endLapId && st.readings) { out.end.hot = st.readings; }
+			if (r.id === run.afterLapId && st.setup) { out.start.setup = st.setup; }
+		});
+		return out;
+	}
+
+	// Cold pressure suggestion: target hot − the gain seen on the latest earlier
+	// run of this sheet that has both a cold and a hot reading for that corner.
+	function pressureGain(runNo, pos) {
+		var runs = (lastSummary && lastSummary.runs) || [];
+		for (var i = runNo - 2; i >= 0; i--) {
+			var rec = runRecord(runs[i]);
+			var cold = rec && rec.start && rec.start.cold && rec.start.cold[pos];
+			var hot = rec && rec.end && rec.end.hot && rec.end.hot[pos] && rec.end.hot[pos].kpa;
+			if (cold && hot) { return { gain: hot - cold, run: runs[i].no }; }
+		}
+		// Nothing earlier on this sheet: the tire's average gain from past run sheets.
+		var run = runs[runNo - 1];
+		var tireId = run && run.tires && run.tires[pos];
+		var hist = tireId && boot.tireGains ? boot.tireGains[tireId] : null;
+		return hist ? { gain: hist.gain, history: hist.runs } : null;
+	}
+
+	function renderRunPanel(rows) {
+		var box = $('run-panel');
+		if (!box) { return; }
+		var runs = (lastSummary && lastSummary.runs) || [];
+		if (!runs.length) { box.hidden = true; return; }
+		box.hidden = false;
+		var run = null;
+		runs.forEach(function (x) { if (runKey(x) === state.selectedRun) { run = x; } });
+		run = run || runs[runs.length - 1];
+		var rec = runRecord(run) || legacyRun(run, rows);
+		// Don't redraw under someone typing, or when nothing it shows has changed.
+		var sig = JSON.stringify([runKey(run), run.lastLabel, run.open, rec, run.tires]);
+		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+		box.dataset.sig = sig;
+		box.textContent = '';
+		var canEdit = !!boot.canRuns;
+		var start = rec.start || {};
+		var end = rec.end || {};
+
+		var head = document.createElement('div');
+		head.className = 'run-panel-head';
+		head.appendChild(cell('h2', 'Run ' + run.no + ' · laps ' + run.firstLabel + '–' + run.lastLabel));
+		head.appendChild(cell('span', [driverNames[run.driverId] || '', run.tires && Object.keys(run.tires).length ? setLabel(run.tireSetId, run.tires) + ' (' + tiresTitle(run.tires) + ')' : ''].filter(Boolean).join(' · '), 'muted'));
+		box.appendChild(head);
+
+		var cols = document.createElement('div');
+		cols.className = 'run-cols';
+		var inputs = [];
+		function input(path, value, kind, label) {
+			var el = document.createElement('input');
+			el.inputMode = kind === 'text' ? 'text' : 'decimal';
+			el.value = value === undefined || value === null ? '' : (kind === 'p' ? pOut(value) : kind === 't' ? tOut(value) : value);
+			el.disabled = !canEdit;
+			el.dataset.path = path;
+			el.dataset.kind = kind;
+			if (label) { el.setAttribute('aria-label', label); }
+			inputs.push(el);
+			return el;
+		}
+		function grid(title, heads, rowsFn) {
+			var t = document.createElement('table');
+			t.className = 'readings-grid';
+			var h = document.createElement('tr');
+			[''].concat(heads).forEach(function (x) { h.appendChild(cell('th', x)); });
+			t.appendChild(h);
+			TI.positions.forEach(function (pos) {
+				var tr = document.createElement('tr');
+				tr.appendChild(cell('th', pos));
+				rowsFn(pos).forEach(function (el) { var td = document.createElement('td'); td.appendChild(el); tr.appendChild(td); });
+				t.appendChild(tr);
+			});
+			var wrap = document.createElement('div');
+			wrap.appendChild(cell('h3', title));
+			wrap.appendChild(t);
+			return wrap;
+		}
+		function area(path, value, label, rowsN) {
+			var wrap = document.createElement('label');
+			wrap.className = 'run-text';
+			wrap.appendChild(cell('span', label));
+			var ta = document.createElement('textarea');
+			ta.rows = rowsN || 3;
+			ta.value = value || '';
+			ta.disabled = !canEdit;
+			ta.dataset.path = path;
+			ta.dataset.kind = 'text';
+			inputs.push(ta);
+			wrap.appendChild(ta);
+			return wrap;
+		}
+
+		// Start of run
+		var startCol = document.createElement('section');
+		startCol.appendChild(cell('h3', 'Start of run', 'run-col-head'));
+		var suggestCells = {};
+		startCol.appendChild(grid('Cold pressures (' + U.pressure + ')', ['Cold', 'Hot target', 'Suggested'], function (pos) {
+			var cold = input('start.cold.' + pos, start.cold && start.cold[pos], 'p', pos + ' cold');
+			var target = input('start.target.' + pos, start.target && start.target[pos], 'p', pos + ' hot target');
+			var sug = document.createElement('button');
+			sug.type = 'button';
+			sug.className = 'linkish suggest';
+			sug.disabled = !canEdit;
+			suggestCells[pos] = { btn: sug, target: target, cold: cold };
+			return [cold, target, sug];
+		}));
+		function refreshSuggestions() {
+			TI.positions.forEach(function (pos) {
+				var c = suggestCells[pos];
+				var g = pressureGain(run.no, pos);
+				var t = pIn(c.target.value);
+				if (g && t) {
+					var cold = t - g.gain;
+					c.btn.textContent = pOut(cold);
+					c.btn.title = 'Hot target − the ' + pOut(g.gain) + ' ' + U.pressure + ' gain ' + (g.run ? 'seen on run ' + g.run : 'this tire averaged over ' + g.history + ' earlier run(s)') + '. Click to use it.';
+					c.btn.onclick = function () { c.cold.value = pOut(cold); };
+				} else {
+					c.btn.textContent = g ? '' : '—';
+					c.btn.title = g ? 'Enter a hot target' : 'Needs an earlier run with cold and hot pressures for ' + pos;
+					c.btn.onclick = null;
+				}
+			});
+		}
+		TI.positions.forEach(function (pos) { suggestCells[pos].target.addEventListener('input', refreshSuggestions); });
+		refreshSuggestions();
+		var w = start.weather || {};
+		var wx = document.createElement('div');
+		wx.className = 'run-weather';
+		wx.appendChild(cell('h3', 'Weather'));
+		[['Air °' + U.temp, 'start.weather.air_c', w.air_c, 't'], ['Track °' + U.temp, 'start.weather.track_c', w.track_c, 't'],
+			['Humidity %', 'start.weather.humidity', w.humidity, 'n'], ['Sky', 'start.weather.sky', w.sky, 'text']].forEach(function (x) {
+			var l = document.createElement('label');
+			l.appendChild(cell('span', x[0]));
+			l.appendChild(input(x[1], x[2], x[3]));
+			wx.appendChild(l);
+		});
+		startCol.appendChild(wx);
+		startCol.appendChild(area('start.setup', start.setup, 'Setup changes before this run (one per line)'));
+		cols.appendChild(startCol);
+
+		// End of run
+		var endCol = document.createElement('section');
+		endCol.appendChild(cell('h3', 'End of run' + (run.open ? ' (still out)' : ''), 'run-col-head'));
+		var hot = end.hot || {};
+		endCol.appendChild(grid('Hot pressures (' + U.pressure + ') and tire temps (°' + U.temp + ')', ['Hot', 'In', 'Mid', 'Out'], function (pos) {
+			var x = hot[pos] || {};
+			return [input('end.hot.' + pos + '.kpa', x.kpa, 'p'), input('end.hot.' + pos + '.in_c', x.in_c, 't'),
+				input('end.hot.' + pos + '.mid_c', x.mid_c, 't'), input('end.hot.' + pos + '.out_c', x.out_c, 't')];
+		}));
+		var br = end.brakes || {};
+		endCol.appendChild(grid('Brake temps (°' + U.temp + ')', ['Disc', 'Caliper'], function (pos) {
+			var x = br[pos] || {};
+			return [input('end.brakes.' + pos + '.disc_c', x.disc_c, 't'), input('end.brakes.' + pos + '.caliper_c', x.caliper_c, 't')];
+		}));
+		endCol.appendChild(area('end.driver', end.driver, 'Driver comments', 3));
+		endCol.appendChild(area('end.engineer', end.engineer, 'Engineer comments', 3));
+		cols.appendChild(endCol);
+		box.appendChild(cols);
+
+		if (!canEdit) { return; }
+		var actions = document.createElement('div');
+		actions.className = 'form-actions';
+		var save = cell('button', 'Save run ' + run.no, 'btn btn-primary');
+		save.type = 'button';
+		var msg = cell('span', '', 'muted');
+		save.addEventListener('click', function () {
+			var data = { start: {}, end: {} };
+			var bad = false;
+			inputs.forEach(function (el) {
+				var v;
+				if (el.dataset.kind === 'text') { v = el.value.trim() || null; }
+				else if (el.dataset.kind === 'p') { v = pIn(el.value); }
+				else if (el.dataset.kind === 't') { v = tIn(el.value); }
+				else { v = numOrNull(el.value); }
+				if (Number.isNaN(v)) { bad = true; el.setAttribute('aria-invalid', 'true'); return; }
+				el.removeAttribute('aria-invalid');
+				if (v === null) { return; }
+				var parts = el.dataset.path.split('.');
+				var node = data;
+				for (var i = 0; i < parts.length - 1; i++) { node = node[parts[i]] = node[parts[i]] || {}; }
+				node[parts[parts.length - 1]] = v;
+			});
+			if (bad) { msg.textContent = 'Readings must be numbers.'; return; }
+			save.disabled = true;
+			msg.textContent = 'Saving…';
+			RW.postJSON('/strategy/' + planId + '/runs', { after_lap_id: run.afterLapId || null, data: data })
+				.then(function (res) {
+					state.runs = res.runs;
+					if (res.revision > state.revision) { state.revision = res.revision; }
+					save.blur();
+					box.dataset.sig = '';
+					render();
+				})
+				.catch(function () { save.disabled = false; msg.textContent = 'Could not save. Check the connection.'; });
+		});
+		actions.appendChild(save);
+		actions.appendChild(msg);
+		box.appendChild(actions);
+	}
+
+	// ── Lap clock ───────────────────────────────────────────────────────────
+	// A dot running along a thin line: where the car should be on the lap it's
+	// on now, from when the last lap ended and the expected lap time for the
+	// current flag (weighted toward the latest laps).
+	var FLAG_GROUP = { G: 'green', Y: 'yellow', GY: 'yellow', YG: 'yellow', P: 'pace' };
+	function expectedLapMs(rows, flag) {
+		var group = FLAG_GROUP[flag] || 'green';
+		var picks = [];
+		for (var i = rows.length - 1; i >= 0 && picks.length < 3; i--) {
+			var r = rows[i];
+			var outLap = i > 0 && rows[i - 1].isPit;
+			if (r.predicted || r.isPit || outLap || r.excluded || !r.lap_ms) { continue; }
+			if ((FLAG_GROUP[r.flag] || 'green') === group) { picks.push(Number(r.lap_ms)); }
+		}
+		if (!picks.length) {
+			var s = lastSummary;
+			return s && s.avgGreenMs ? s.avgGreenMs : (s && s.plan && s.plan.targetMs) || null;
+		}
+		// Newest counts most: weights 3, 2, 1.
+		var weights = [3, 2, 1];
+		var sum = 0, wsum = 0;
+		picks.forEach(function (ms, k) { sum += ms * weights[k]; wsum += weights[k]; });
+		return sum / wsum;
+	}
+	// When the last lap ended. If the green flag time is set and the lap times
+	// add up to within a minute of when the last lap was typed, that's exact;
+	// otherwise use when it was typed (a few seconds late, but always there).
+	function lastCrossingMs(rows) {
+		var real = rows.filter(function (r) { return !r.predicted; });
+		if (!real.length) { return null; }
+		var last = real[real.length - 1];
+		var typed = last.entered_ms ? Number(last.entered_ms) : null;
+		var start = state.plan.race_start_at ? Date.parse(String(state.plan.race_start_at).replace(' ', 'T') + 'Z') : null;
+		if (start && !last.isPace) {
+			var byTimes = start + last.elapsedMs;
+			if (!typed || Math.abs(byTimes - typed) < 60000) { return byTimes; }
+		}
+		return typed;
+	}
+	var clockRows = [];
+	function renderLapClock(rows) { clockRows = rows; tickLapClock(); }
+	function tickLapClock() {
+		var box = $('lap-clock');
+		if (!box) { return; }
+		var real = clockRows.filter(function (r) { return !r.predicted; });
+		var flag = state.editor.is_me ? state.flag : (real.length ? real[real.length - 1].flag : 'G');
+		var expected = expectedLapMs(clockRows, flag);
+		var from = lastCrossingMs(clockRows);
+		var over = lastSummary && lastSummary.timeLeftMs <= 0 && real.length;
+		if (!box.firstChild) {
+			box.innerHTML = '<div class="lap-clock-line"><div class="lap-clock-dot"></div></div><div class="lap-clock-text"></div>';
+		}
+		var dot = box.querySelector('.lap-clock-dot');
+		var text = box.querySelector('.lap-clock-text');
+		if (!expected || !from || over) {
+			dot.style.left = '0%';
+			box.classList.remove('due');
+			text.textContent = over ? 'Session over' : 'Lap clock starts when the next lap is entered';
+			return;
+		}
+		var since = serverNow() - from;
+		var frac = since / expected;
+		dot.style.left = Math.max(0, Math.min(1, frac)) * 100 + '%';
+		box.classList.toggle('due', frac >= 1);
+		var lapNo = (lastSummary ? lastSummary.lap : 0) + (flag === 'P' ? 0 : 1);
+		var left = expected - since;
+		text.textContent = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + (left >= 0 ? ' due in ' + Math.ceil(left / 1000) + 's' : ' overdue +' + Math.floor(-left / 1000) + 's')
+			+ ' · expecting ' + fmt(expected) + ' (' + (FLAG_GROUP[flag] || 'green') + ')';
+	}
+
 	// Stats at the bottom: per driver and overall, from laps actually run.
 	function renderStats(st) {
 		var body = $('stats-body');
@@ -790,28 +1148,6 @@
 		});
 	}
 	function cornersVisible() { return f.pit.checked && f.tireset && f.tireset.value !== ''; }
-	function buildReadings() {
-		if (!f.readings) { return; }
-		f.readings.textContent = '';
-		var h = document.createElement('tr');
-		['', U.pressure, 'In', 'Mid', 'Out'].forEach(function (x) { h.appendChild(cell('th', x)); });
-		f.readings.appendChild(h);
-		TI.positions.forEach(function (pos) {
-			var tr = document.createElement('tr');
-			tr.appendChild(cell('th', pos));
-			['kpa', 'in_c', 'mid_c', 'out_c'].forEach(function (k) {
-				var td = document.createElement('td');
-				var input = document.createElement('input');
-				input.inputMode = 'decimal';
-				input.dataset.pos = pos;
-				input.dataset.key = k;
-				input.setAttribute('aria-label', pos + ' ' + k);
-				td.appendChild(input);
-				tr.appendChild(td);
-			});
-			f.readings.appendChild(tr);
-		});
-	}
 	function readStop(existing) {
 		var stop = Object.assign({}, existing || {});
 		delete stop.tires;
@@ -827,19 +1163,6 @@
 				stop.tires = f.tireset.value === '_each' ? changed : tires;
 				stop.tire_set_id = f.tireset.value === '_each' ? (lastSummary && lastSummary.tireSetId) || null : f.tireset.value;
 			}
-		}
-		if (mode() === 'practice' && f.readings) {
-			var readings = {};
-			var bad = false;
-			f.readings.querySelectorAll('input').forEach(function (input) {
-				var v = input.dataset.key === 'kpa' ? pIn(input.value) : tIn(input.value);
-				if (Number.isNaN(v)) { bad = true; return; }
-				if (v !== null) { (readings[input.dataset.pos] = readings[input.dataset.pos] || {})[input.dataset.key] = v; }
-			});
-			if (bad) { return null; }
-			if (Object.keys(readings).length) { stop.readings = readings; } else { delete stop.readings; }
-			var setup = f.setup.value.trim();
-			if (setup) { stop.setup = setup; } else { delete stop.setup; }
 		}
 		return Object.keys(stop).length ? stop : null;
 	}
@@ -863,19 +1186,10 @@
 				f.corners.textContent = '';
 			}
 		}
-		if (f.readings) {
-			f.readings.querySelectorAll('input').forEach(function (input) {
-				var x = st && st.readings && st.readings[input.dataset.pos];
-				var v = x ? x[input.dataset.key] : null;
-				input.value = v === null || v === undefined ? '' : (input.dataset.key === 'kpa' ? pOut(v) : tOut(v));
-			});
-		}
-		if (f.setup) { f.setup.value = st && st.setup ? st.setup : ''; }
 	}
 
 	function showPitFields(on) {
 		form.querySelectorAll('.pit-only').forEach(function (el) { el.hidden = !on; });
-		form.querySelectorAll('.practice-only').forEach(function (el) { el.hidden = !on || mode() !== 'practice'; });
 		if (f.tireset) {
 			f.tireset.closest('.field').hidden = !on || !TI.tires.length;
 			f.corners.hidden = !cornersVisible();
@@ -915,14 +1229,6 @@
 		};
 		var editingLap = state.editingId ? find(state.editingId) : null;
 		var stop = f.pit.checked ? readStop(editingLap && editingLap.stop_data) : null;
-		if (stop === null && f.pit.checked && f.readings && mode() === 'practice') {
-			var anyBad = false;
-			f.readings.querySelectorAll('input').forEach(function (input) { if (Number.isNaN(numOrNull(input.value))) { anyBad = true; } });
-			if (anyBad) {
-				error('Tire readings must be numbers.');
-				return null;
-			}
-		}
 		values.stop_data = stop;
 		for (var k in values) {
 			if (Number.isNaN(values[k])) {
@@ -940,6 +1246,9 @@
 			is_pit: f.pit.checked ? 1 : 0,
 			full_tank: f.pit.checked && f.full.checked ? 1 : 0,
 			fuel_save: f.fs.getAttribute('aria-pressed') === 'true' ? 1 : 0,
+			excluded: editing ? (editing.excluded || 0) : 0,
+			// When it was typed, on the server's clock: the lap clock starts here.
+			entered_ms: editing && editing.entered_ms ? editing.entered_ms : serverNow(),
 			notes: f.notes.value.trim() || null
 		}, values);
 	}
@@ -1098,8 +1407,14 @@
 	}
 
 	function poll() {
+		var asked = Date.now();
 		RW.getJSON('/strategy/' + planId + '/state?rev=' + state.revision)
 			.then(function (res) {
+				if (res.nowMs) {
+					// Assume the server read its clock halfway through the round trip.
+					state.clockOffset = res.nowMs - (asked + Date.now()) / 2;
+				}
+				if (res.runs) { state.runs = res.runs; }
 				var wasMe = state.editor.is_me;
 				state.editor = res.editor;
 				if (res.laps && res.revision >= state.revision) {
@@ -1189,7 +1504,6 @@
 
 	fillDrivers();
 	fillTireSet();
-	buildReadings();
 	render();
 	sync();
 	(function loop() {
@@ -1197,6 +1511,7 @@
 		setTimeout(loop, state.editor.is_me ? POLL_EDIT_MS : POLL_VIEW_MS);
 	})();
 	setInterval(heartbeat, HEARTBEAT_MS);
+	setInterval(function () { safely('lap clock', tickLapClock); }, 250);
 	setInterval(sync, 5000);
 	window.addEventListener('online', sync);
 })();

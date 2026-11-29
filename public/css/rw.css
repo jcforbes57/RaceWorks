@@ -754,6 +754,46 @@ table.sheet td.tire-change { color: var(--cyan); }
 .readings-view { max-width: 420px; margin: 4px 0; }
 .setup-changes { margin: 4px 0 0 18px; padding: 0; font-size: 0.82rem; }
 
+/* Lap clock: a thin line under the progress bar with a dot where the car
+   should be on the current lap. Orange once the lap is due. */
+.lap-clock { display: flex; align-items: center; gap: 12px; margin: -4px 2.2rem 12px; }
+.lap-clock-line { position: relative; flex: 1; height: 10px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: 5px; }
+.lap-clock-dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--green-hi); box-shadow: 0 0 0 2px var(--bg); transition: left 0.25s linear; }
+.lap-clock-text { flex: 0 0 auto; min-width: 21rem; font: 0.75rem var(--mono); color: var(--text-2); text-align: right; }
+.lap-clock.due .lap-clock-dot { background: var(--orange); }
+.lap-clock.due .lap-clock-text { color: var(--orange); }
+@media (max-width: 700px) {
+	.lap-clock { flex-wrap: wrap; margin-left: 0; margin-right: 0; }
+	.lap-clock-text { min-width: 0; text-align: left; }
+}
+
+/* Include tick, and laps left out of best/average times. */
+table.sheet td.incl input { margin: 0; }
+table.sheet tr.excluded td { text-decoration: line-through; text-decoration-color: var(--text-3); }
+table.sheet tr.excluded td.incl, table.sheet tr.excluded td.banded { text-decoration: none; }
+
+/* Practice runs: a header row per run; a collapsed run hides its laps. */
+table.sheet tr.run-head td { background: var(--bg-raise); border-top: 2px solid var(--line-strong); text-align: left; font-family: var(--font); cursor: pointer; padding: 6px 8px; }
+table.sheet tr.run-head.selected td { border-top-color: var(--cyan); }
+table.sheet tr.run-head .run-no { font-weight: 700; color: var(--cyan); margin-right: 12px; }
+table.sheet tr.run-head .run-info { color: var(--text-2); margin-right: 12px; }
+table.sheet tr.run-collapsed { display: none; }
+
+/* Run panel: start / end of the selected run. */
+.run-panel { margin: 18px 0; padding: 12px 0; border-top: 2px solid var(--cyan); }
+.run-panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.run-panel-head h2 { margin: 0; }
+.run-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px 32px; margin-top: 10px; }
+.run-col-head { margin: 0 0 6px; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--cyan); }
+.run-cols h3 { font-size: 0.78rem; margin: 10px 0 4px; }
+.run-weather { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.run-weather h3 { flex: 1 1 100%; }
+.run-weather label { display: flex; flex-direction: column; gap: 2px; font-size: 0.7rem; color: var(--text-3); }
+.run-weather input { width: 6rem; padding: 5px 6px; font-family: var(--mono); }
+.run-text { display: flex; flex-direction: column; gap: 3px; margin-top: 10px; font-size: 0.78rem; color: var(--text-2); }
+.run-text textarea { width: 100%; }
+.readings-grid button.suggest { font: 0.8rem var(--mono); color: var(--green-hi); min-width: 4rem; }
+
 /* Stats under the sheet. */
 .race-stats { margin: 22px 0 10px; max-width: 760px; }
 .stats-grid td.num { font-family: var(--mono); }

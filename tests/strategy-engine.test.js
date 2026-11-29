@@ -429,4 +429,35 @@ test('qualifying helpers: delta to best and new-best flag', () => {
 	assert.ok(!r[2].isBest);
 });
 
+test('include off: the lap leaves best, average and stats but still counts for fuel and time', () => {
+	const spec = [['G', '1:36'], ['G', '1:30', null, { excluded: 1 }], ['G', '1:35']];
+	const r = S.compute(imsPlan, laps(spec));
+	assert.strictEqual(r.summary.bestMs, S.parseMs('1:35'), 'a cut lap cannot be the best');
+	assert.strictEqual(r.summary.avgGreenMs, (S.parseMs('1:36') + S.parseMs('1:35')) / 2);
+	assert.strictEqual(r.summary.elapsedMs, S.parseMs('1:36') + S.parseMs('1:30') + S.parseMs('1:35'), 'race time still counts it');
+	near(r.summary.fuelLeft, 79.5 - 3 * 1.95, 0.001, 'fuel still counts it');
+	const st = S.stats(imsPlan, laps(spec));
+	assert.strictEqual(st.overall.bestMs, S.parseMs('1:35'));
+	assert.strictEqual(st.overall.laps, 3, 'still a lap driven');
+});
+
+test('runs: split at pit laps, keyed by the pit lap before them', () => {
+	const spec = [
+		['G', '1:40'], ['G', '1:35'], ['G', '1:34'], ['G', '2:20', null, { is_pit: 1, full_tank: 1 }],
+		['G', '1:50'], ['G', '1:33'], ['G', '1:36']
+	];
+	const r = S.compute(imsPlan, laps(spec));
+	const runs = r.summary.runs;
+	assert.strictEqual(runs.length, 2);
+	assert.strictEqual(runs[0].afterLapId, null);
+	assert.strictEqual(runs[0].laps, 4, 'run 1 includes its in-lap');
+	assert.strictEqual(runs[0].endLapId, 'lap-3');
+	assert.strictEqual(runs[1].afterLapId, 'lap-3', 'run 2 is keyed by the stop before it');
+	assert.strictEqual(runs[1].bestMs, S.parseMs('1:33'), 'out-lap is not a run best');
+	assert.strictEqual(runs[1].avgGreenMs, (S.parseMs('1:33') + S.parseMs('1:36')) / 2);
+	near(runs[0].fuelUsed, 4 * 1.95, 0.001, 'run fuel used, up to the stop');
+	assert.ok(runs[1].open, 'the run still going has no end lap');
+	assert.strictEqual(r.rows[4].runNo, 2);
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

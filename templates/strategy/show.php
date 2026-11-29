@@ -33,6 +33,7 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 <p class="field-error" id="sheet-error" hidden></p>
 
 <div class="race-bar" id="race-bar" aria-label="Race progress and fuel stop windows"></div>
+<div class="lap-clock" id="lap-clock" aria-label="Where the car should be on this lap"></div>
 
 <div class="readout mode-<?= e($mode) ?>" id="readout" aria-live="polite"></div>
 
@@ -91,14 +92,6 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 		<select id="f-tireset"></select>
 	</div>
 	<div class="field pit-only f-corners" id="f-corners" hidden></div>
-	<div class="field pit-only practice-only f-readings" hidden>
-		<label>Tire readings (<?= e(pressure_unit()) ?>, °<?= e(temp_unit()) ?>)</label>
-		<table class="readings-grid" id="f-readings"></table>
-	</div>
-	<div class="field pit-only practice-only f-setup" hidden>
-		<label for="f-setup">Setup changes</label>
-		<textarea id="f-setup" rows="3" maxlength="2000" placeholder="One change per line, e.g. Rear bar +1"></textarea>
-	</div>
 	<div class="field f-num">
 		<label for="f-dash">Dash used (<?= e($fuel) ?>)</label>
 		<input id="f-dash" name="dash" inputmode="decimal">
@@ -115,15 +108,19 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 	<p class="field-error" id="f-error" hidden></p>
 </form>
 
+<?php if ($mode === 'practice'): ?>
+<section class="run-panel" id="run-panel" aria-live="polite"></section>
+<?php endif; ?>
+
 <section class="stops-log" id="stops-log" hidden>
 	<h2>Stops</h2>
 	<div id="stops-list"></div>
 </section>
 
 <?php if ($mode === 'race'): ?>
-<p class="hint">Laps run top to bottom; new laps go at the bottom. Rows in italics on grey are the forecast to the flag at the current burn rate and average green lap, with stops at the latest lap of each window. Each stop window runs from the earliest lap that still lets us reach the flag on the remaining stops to the last lap before we reach reserve. Fuel figures are estimates from the per-lap rates until a reading corrects them. A dash reading (litres used since the last fill) is taken as fact: Used est shows what the rates said, Used dash the reading (orange when they differ by 1 L or more), and fuel left, laps to reserve and the forecast count down from the dash figure. Added: F = full tank ticked (the added figure is for information), J = from jug weights, s = from seconds plugged, ? = assumed filled up, ! = more went in than the estimate said would fit (the car used more than its per-lap rate). <span id="sheet-count"></span></p>
+<p class="hint">Laps run top to bottom; new laps go at the bottom. Rows in italics on grey are the forecast to the flag at the current burn rate and average green lap, with stops at the latest lap of each window. Each stop window runs from the earliest lap that still lets us reach the flag on the remaining stops to the last lap before we reach reserve. Fuel figures are estimates from the per-lap rates until a reading corrects them. A dash reading (litres used since the last fill) is taken as fact: Used est shows what the rates said, Used dash the reading (orange when they differ by 1 L or more), and fuel left, laps to reserve and the forecast count down from the dash figure. Added: F = full tank ticked (the added figure is for information), J = from jug weights, s = from seconds plugged, ? = assumed filled up, ! = more went in than the estimate said would fit (the car used more than its per-lap rate). Untick Incl. to leave a lap out of best and average lap times. The thin line under the progress bar is the lap clock: the dot is where the car should be on this lap, from the last lap entered and the average of the last three laps under the same flag. <span id="sheet-count"></span></p>
 <?php else: ?>
-<p class="hint">Laps run top to bottom; new laps go at the bottom. Fuel figures are estimates from the per-lap rates until a reading corrects them (a dash reading is taken as fact). Tires fitted at a stop count from the next lap.<?= $mode === 'practice' ? ' Tick Pit stop to record tire changes, readings and setup changes.' : '' ?> <span id="sheet-count"></span></p>
+<p class="hint">Laps run top to bottom; new laps go at the bottom. Fuel figures are estimates from the per-lap rates until a reading corrects them (a dash reading is taken as fact). Tires fitted at a stop count from the next lap.<?= $mode === 'practice' ? ' Laps are grouped into runs (a pit stop ends a run). Click a run to collapse it; Details opens its start and end record: cold and hot pressures, tire and brake temperatures, weather, setup changes and comments.' : '' ?> Untick Incl. to leave a lap out of best and average lap times. <span id="sheet-count"></span></p>
 <?php endif; ?>
 
 <section class="race-stats">
