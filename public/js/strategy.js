@@ -48,7 +48,7 @@
 	var $ = function (id) { return document.getElementById(id); };
 	var form = $('lap-entry');
 	var f = {
-		driver: $('f-driver'), lap: $('f-lap'), pit: $('f-pit'), incar: $('f-incar'), added: $('f-added'),
+		driver: $('f-driver'), lap: $('f-lap'), pit: $('f-pit'), full: $('f-full'), incar: $('f-incar'), added: $('f-added'),
 		plugged: $('f-plugged'), dash: $('f-dash'), notes: $('f-notes'), submit: $('f-submit'), fs: $('f-fs'),
 		del: $('f-delete'), cancel: $('f-cancel'), error: $('f-error')
 	};
@@ -126,7 +126,7 @@
 	function fuelBand(litres) { return band(litres, th().fuelWarn, th().fuelDanger); }
 	function lapsBand(laps) { return band(laps, th().lapsWarn, th().lapsDanger); }
 
-	var SOURCE_MARK = { jugs: ' J', typed: '', reading: '', plugged: ' s', assumed: ' ?' };
+	var SOURCE_MARK = { full: ' F', jugs: ' J', typed: '', reading: '', plugged: ' s', assumed: ' ?' };
 	function jugs(x) { return x === null || x === undefined ? '' : Math.ceil(x - 1e-9) + ' (' + x.toFixed(1) + ')'; }
 	function buildCols(jugMode) {
 		return [
@@ -320,6 +320,8 @@
 			win.style.width = 'calc(' + pct(w.latest - w.earliest + 1) + ' + 2px)';
 			win.title = 'Stop ' + w.stop + ': any lap from ' + w.earliest + ' to ' + w.latest;
 			win.appendChild(cell('span', String(w.stop), 'race-window-no'));
+			win.appendChild(cell('span', String(w.earliest), 'race-window-from'));
+			win.appendChild(cell('span', String(w.latest), 'race-window-to'));
 			track.appendChild(win);
 		});
 		s.pitLaps.forEach(function (lap) {
@@ -432,6 +434,8 @@
 
 	function showPitFields(on) {
 		form.querySelectorAll('.pit-only').forEach(function (el) { el.hidden = !on; });
+		// With a full tank the fuel in the car is known, so there's nothing to type.
+		f.incar.closest('.field').hidden = !on || f.full.checked;
 	}
 
 	function error(message) {
@@ -458,7 +462,7 @@
 			return null;
 		}
 		var values = {
-			fuel_in_car_l: f.pit.checked ? toLitres(f.incar.value) : null,
+			fuel_in_car_l: f.pit.checked && !f.full.checked ? toLitres(f.incar.value) : null,
 			fuel_added_l: f.pit.checked ? toLitres(f.added.value) : null,
 			seconds_plugged: f.pit.checked ? numOrNull(f.plugged.value) : null,
 			dash_fuel_used_l: toLitres(f.dash.value)
@@ -477,6 +481,7 @@
 			driver_person_id: f.driver.value || null,
 			lap_ms: lapMs,
 			is_pit: f.pit.checked ? 1 : 0,
+			full_tank: f.pit.checked && f.full.checked ? 1 : 0,
 			fuel_save: f.fs.getAttribute('aria-pressed') === 'true' ? 1 : 0,
 			notes: f.notes.value.trim() || null
 		}, values);
@@ -494,6 +499,7 @@
 		state.editingId = null;
 		f.lap.value = '';
 		f.pit.checked = false;
+		f.full.checked = true;
 		f.incar.value = f.added.value = f.plugged.value = f.dash.value = f.notes.value = '';
 		showPitFields(false);
 		f.submit.textContent = 'Add lap';
@@ -510,6 +516,7 @@
 		f.driver.value = lap.driver_person_id || '';
 		f.lap.value = lap.lap_ms === null || lap.lap_ms === undefined ? '' : S.fmtMs(lap.lap_ms, false, 3);
 		f.pit.checked = !!Number(lap.is_pit);
+		f.full.checked = !Number(lap.is_pit) || !!Number(lap.full_tank);
 		f.fs.setAttribute('aria-pressed', Number(lap.fuel_save) ? 'true' : 'false');
 		showPitFields(f.pit.checked);
 		f.incar.value = lap.fuel_in_car_l === null || lap.fuel_in_car_l === undefined ? '' : fuel(Number(lap.fuel_in_car_l));
@@ -546,6 +553,7 @@
 		f.lap.focus();
 	});
 	f.pit.addEventListener('change', function () { showPitFields(f.pit.checked); });
+	f.full.addEventListener('change', function () { showPitFields(f.pit.checked); });
 	form.querySelectorAll('[data-flag]').forEach(function (b) {
 		b.addEventListener('click', function () { setFlag(b.getAttribute('data-flag')); f.lap.focus(); });
 	});

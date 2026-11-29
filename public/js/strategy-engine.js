@@ -266,10 +266,18 @@
 				var addedL = num(lap.fuel_added_l);
 				var plugged = num(lap.seconds_plugged);
 				var jugs = p.jugStops[stops];
-				// Most direct measurement wins: fuel in the car, then litres
-				// typed in, then the jugs weighed for this stop, then seconds
-				// plugged in, and only then "assume it was filled up".
-				if (inCar !== null) {
+				var fullTank = !!Number(lap.full_tank);
+				// "Full tank" ticked: the car leaves with the usable capacity, full
+				// stop. Litres added (typed or weighed) are kept for information
+				// and to measure the stint's real L/lap below.
+				// Otherwise the most direct measurement wins: fuel in the car,
+				// then remaining + litres typed in, then the jugs weighed for this
+				// stop, then seconds plugged in, and only then "assume it was filled up".
+				if (fullTank) {
+					fuel = p.capacity;
+					measured = addedL !== null ? addedL : (jugs !== undefined ? jugs : null);
+					row.fuelSource = 'full';
+				} else if (inCar !== null) {
 					fuel = inCar;
 					row.fuelSource = 'reading';
 				} else if (addedL !== null) {
@@ -503,6 +511,7 @@
 				driver_person_id: last ? last.driver_person_id : null,
 				fuel_save: last ? last.fuel_save : 0,
 				is_pit: isPit ? 1 : 0,
+				full_tank: isPit ? 1 : 0,
 				predicted: true
 			});
 		}

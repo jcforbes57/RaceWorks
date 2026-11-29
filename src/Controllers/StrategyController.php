@@ -236,11 +236,11 @@ final class StrategyController {
 			$names[$p['id']] = $p['nickname'] ?: person_name($p);
 		}
 		$out = fopen('php://temp', 'r+');
-		fputcsv($out, ['seq', 'flag', 'driver', 'lap_time', 'lap_ms', 'pit', 'fuel_in_car_l', 'fuel_added_l', 'seconds_plugged', 'dash_fuel_used_l', 'notes']);
+		fputcsv($out, ['seq', 'flag', 'driver', 'lap_time', 'lap_ms', 'pit', 'full_tank', 'fuel_in_car_l', 'fuel_added_l', 'seconds_plugged', 'dash_fuel_used_l', 'notes']);
 		foreach ($this->laps($id) as $l) {
 			fputcsv($out, [
 				$l['seq'], $l['flag'], $names[$l['driver_person_id']] ?? '', Time::duration($l['lap_ms']), $l['lap_ms'],
-				$l['is_pit'] ? 'yes' : '', $l['fuel_in_car_l'], $l['fuel_added_l'], $l['seconds_plugged'], $l['dash_fuel_used_l'], $l['notes'],
+				$l['is_pit'] ? 'yes' : '', $l['full_tank'] ? 'yes' : '', $l['fuel_in_car_l'], $l['fuel_added_l'], $l['seconds_plugged'], $l['dash_fuel_used_l'], $l['notes'],
 			]);
 		}
 		rewind($out);
@@ -320,7 +320,7 @@ final class StrategyController {
 
 	private function laps(string $planId): array {
 		return scope()->all(
-			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, fuel_save, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, notes
+			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, notes
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
 		);
@@ -390,6 +390,7 @@ final class StrategyController {
 			'driver_person_id' => ($driver === '' ? null : $driver),
 			'lap_ms' => $lapMs === false ? null : $lapMs,
 			'is_pit' => empty($lap['is_pit']) ? 0 : 1,
+			'full_tank' => empty($lap['is_pit']) || empty($lap['full_tank']) ? 0 : 1,
 			'fuel_save' => empty($lap['fuel_save']) ? 0 : 1,
 			'fuel_in_car_l' => $number('fuel_in_car_l', 500),
 			'fuel_added_l' => $number('fuel_added_l', 500),

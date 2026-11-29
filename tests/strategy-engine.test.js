@@ -317,4 +317,24 @@ test('a dash reading replaces the estimate and everything after counts down from
 	near(pit.fuelLeft, 79.5, 0.001, 'and the 20 L added fills it back up');
 });
 
+test('full tank: fuel comes from capacity, litres added are information only', () => {
+	const spec = [];
+	for (let i = 0; i < 10; i++) {
+		spec.push(['G', '1:36']);
+	}
+	// 10 laps at 1.95 = 19.5 used; 25 L "added" (more than fits) on a full fill.
+	spec.push(['G', '2:10', null, { is_pit: 1, full_tank: 1, fuel_added_l: 25.0 }]);
+	spec.push(['G', '1:36']);
+	const rows = S.compute(imsPlan, laps(spec)).rows;
+	near(rows[10].fuelLeft, 79.5, 0.001, 'full tank leaves with the usable capacity');
+	assert.strictEqual(rows[10].fuelSource, 'full');
+	assert.strictEqual(rows[10].fuelAdded, 25.0, 'added is shown as typed');
+	near(rows[10].measuredRate, 25.0 / 11, 0.001, 'and still measures the stint');
+	near(rows[11].fuelLeft, 79.5 - 1.95, 0.001, 'next lap counts down from full');
+	// Not ticked: remaining + added (a short fill on purpose).
+	spec[10] = ['G', '2:10', null, { is_pit: 1, full_tank: 0, fuel_added_l: 10.0 }];
+	const short = S.compute(imsPlan, laps(spec)).rows;
+	near(short[10].fuelLeft, 79.5 - 11 * 1.95 + 10.0, 0.001, 'short fill: remaining + added');
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
