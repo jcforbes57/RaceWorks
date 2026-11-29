@@ -839,6 +839,8 @@ table.sheet tr.run-collapsed { display: none; }
 	.ck-comment { border: 0; }
 }
 
+.weekend-grid input, .weekend-grid select { width: 100%; min-width: 6rem; padding: 6px 7px; }
+
 /* Fuel plan panel (no fuel stops). */
 .fuel-plan { margin: 18px 0; padding: 12px 0; border-top: 2px solid var(--green); }
 .fuel-plan .carry { margin: 8px 0; font-size: 0.82rem; color: var(--green-hi); }

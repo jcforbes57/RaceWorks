@@ -81,6 +81,8 @@ return function (Router $r): void {
 	$r->get('/events/{id}/sessions', [EventsController::class, 'sessions']);
 	$r->get('/events/{id}/logistics', [EventsController::class, 'logistics']);
 	$r->get('/events/{id}/strategy', [EventsController::class, 'strategy']);
+	$r->get('/events/{eventId}/weekend', [StrategyController::class, 'weekend'], ['perm' => 'strategy.edit']);
+	$r->post('/events/{eventId}/weekend', [StrategyController::class, 'weekend'], ['perm' => 'strategy.edit']);
 	$r->post('/events/{id}/roster/quick', [EventsController::class, 'quickRoster'], ['perm' => 'logistics.edit']);
 	$r->post('/events/{id}/meals/fill', [EventsController::class, 'fillMeals'], ['perm' => 'logistics.edit']);
 	$r->get('/events/{id}/doc', [DocController::class, 'preview']);

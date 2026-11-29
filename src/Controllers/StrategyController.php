@@ -35,6 +35,122 @@ final class StrategyController {
 	private const LOCK_SECONDS = 60;
 	private const FLAGS = ['P', 'G', 'Y', 'GY', 'YG'];
 
+	private const MODES = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', 'race' => 'Race'];
+
+	/**
+	 * Plan the weekend: one row per session (P1, P2, Q, R1…) makes all the
+	 * run sheets at once, with the car's basics copied from the event's latest
+	 * run sheet, and puts each session on the event schedule. Like the run
+	 * sheet workbook's session list on the Data tab.
+	 */
+	public function weekend(Request $request, string $eventId): Response|string {
+		require_can('strategy.edit');
+		$event = scope()->findOrFail('events', $eventId);
+		$zone = Lookup::eventZone($event);
+		$entries = Lookup::entries($eventId);
+		$prev = scope()->one('SELECT * FROM strategy_plans WHERE team_id = :team_id AND event_id = :event ORDER BY created_at DESC LIMIT 1', ['event' => $eventId]);
+		$sets = array_column(RunSheetTires::inventory(scope())['sets'], 'name', 'id');
+		$errors = [];
+		$basics = [
+			'entry_id' => $request->str('entry_id') ?: ($prev['entry_id'] ?? array_key_first($entries)),
+			'tank' => $request->str('tank') ?: ($prev ? rtrim(rtrim(number_format((float) Units::litresTo((float) $prev['tank_capacity_l'], fuel_unit()), 2, '.', ''), '0'), '.') : ''),
+			'rate' => $request->str('rate') ?: ($prev ? rtrim(rtrim(number_format((float) Units::litresTo((float) $prev['fuel_per_lap_l'], fuel_unit()), 3, '.', ''), '0'), '.') : ''),
+			'lap' => $request->str('lap') ?: ($prev ? Time::duration((int) $prev['target_lap_ms']) : ''),
+		];
+		$rows = $request->isPost() ? (array) $request->post('s', []) : [];
+		if ($request->isPost()) {
+			$tank = Units::toLitres(is_numeric($basics['tank']) ? (float) $basics['tank'] : null, fuel_unit());
+			$rate = Units::toLitres(is_numeric($basics['rate']) ? (float) $basics['rate'] : null, fuel_unit());
+			$lapMs = Time::parseDuration($basics['lap']);
+			if (!$tank || !$rate || !$lapMs) {
+				$errors['basics'] = 'Fill in the tank, fuel per lap and regular lap time.';
+			}
+			$sessions = [];
+			foreach ($rows as $i => $r) {
+				$name = trim(mb_substr((string) ($r['name'] ?? ''), 0, 80));
+				if ($name === '') {
+					continue;
+				}
+				$length = Time::parseDuration((string) ($r['length'] ?? ''));
+				$date = (string) ($r['date'] ?? '');
+				$start = $date !== '' && ($r['start'] ?? '') !== '' ? Time::toUtc($date . 'T' . $r['start'], $zone) : null;
+				$pregrid = $date !== '' && ($r['pregrid'] ?? '') !== '' ? Time::toUtc($date . 'T' . $r['pregrid'], $zone) : null;
+				if (!$length) {
+					$errors['row' . $i] = $name . ': enter the session length (e.g. 0:30:00).';
+					continue;
+				}
+				$sessions[] = ['name' => $name, 'mode' => isset(self::MODES[$r['mode'] ?? '']) ? $r['mode'] : 'practice', 'length' => $length,
+					'start' => $start, 'pregrid' => $pregrid, 'set' => isset($sets[$r['set'] ?? '']) ? $r['set'] : null];
+			}
+			if (!$errors && !$sessions) {
+				$errors['basics'] = 'Add at least one session.';
+			}
+			if (!$errors) {
+				$inventory = RunSheetTires::inventory(scope());
+				$setTires = array_column($inventory['sets'], 'tires', 'id');
+				$entry = $basics['entry_id'] && isset($entries[$basics['entry_id']]) ? $basics['entry_id'] : null;
+				$number = $entry ? scope()->value('SELECT race_number FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $entry]) : null;
+				$copy = $prev ? array_intersect_key($prev, array_flip(['reserve_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l',
+					'full_fill_seconds', 'jug_fill_l', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'stint_rule_text', 'track_length_km',
+					'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa',
+					'cold_min_rear_kpa', 'hot_min_kpa', 'transit_fuel_l'])) : ['reserve_l' => 0];
+				$made = scope()->transaction(function ($s) use ($sessions, $eventId, $entry, $number, $tank, $rate, $lapMs, $copy, $setTires, $zone) {
+					$made = 0;
+					foreach ($sessions as $x) {
+						$planId = $s->insert('strategy_plans', $copy + [
+							'event_id' => $eventId,
+							'entry_id' => $entry,
+							'name' => $x['name'],
+							'mode' => $x['mode'],
+							'race_start_at' => $x['start'],
+							'pregrid_at' => $x['pregrid'],
+							'race_length_ms' => $x['length'],
+							'tank_capacity_l' => $tank,
+							'fuel_per_lap_l' => $rate,
+							'target_lap_ms' => $lapMs,
+							'required_stops' => 0,
+							'start_tires' => $x['set'] ? json_encode(['set_id' => $x['set'], 'tires' => $setTires[$x['set']] ?? []]) : null,
+						]);
+						if ($x['start']) {
+							$s->insert('schedule_items', [
+								'event_id' => $eventId,
+								'starts_at' => $x['start'],
+								'ends_at' => gmdate('Y-m-d H:i:s', strtotime($x['start'] . ' UTC') + intdiv($x['length'], 1000)),
+								'title' => ($number ? '#' . $number . ' ' : '') . $x['name'],
+								'is_internal' => 0,
+								'notes' => $x['pregrid'] ? 'Pre-grid closes ' . Time::local($x['pregrid'], $zone, 'g:i A') : null,
+							]);
+						}
+						$made++;
+					}
+					return $made;
+				});
+				flash(plural($made, 'run sheet') . ' made' . ($made ? ' and added to the schedule where they have a start time' : '') . '.');
+				return redirect('/events/' . $eventId . '/strategy');
+			}
+		}
+		if (!$rows) {
+			$dates = array_keys(Lookup::eventDates($event));
+			foreach ([['P1', 'practice'], ['P2', 'practice'], ['Q', 'qualifying'], ['R1', 'race'], ['R2', 'race'], ['', 'practice'], ['', 'practice'], ['', 'practice']] as $i => [$n, $m]) {
+				$rows[] = ['name' => $n, 'mode' => $m, 'date' => $dates[min($i < 2 ? 0 : ($i < 4 ? 1 : 2), count($dates) - 1)] ?? '', 'start' => '', 'pregrid' => '', 'length' => '', 'set' => ''];
+			}
+		}
+		return view('strategy/weekend', [
+			'title' => 'Plan the weekend · ' . $event['name'],
+			'nav' => 'strategy',
+			'event' => $event,
+			'entries' => $entries,
+			'sets' => $sets,
+			'dates' => Lookup::eventDates($event),
+			'modes' => self::MODES,
+			'basics' => $basics,
+			'rows' => $rows,
+			'errors' => $errors,
+			'existing' => scope()->all('SELECT name, mode, race_start_at FROM strategy_plans WHERE team_id = :team_id AND event_id = :event ORDER BY race_start_at, name', ['event' => $eventId]),
+			'zone' => $zone,
+		]);
+	}
+
 	/** Every strategy plan, grouped by event, upcoming events first. */
 	public function index(Request $request): string {
 		$today = Time::local(Time::nowUtc(), tz(), 'Y-m-d');

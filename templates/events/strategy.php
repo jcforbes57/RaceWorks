@@ -1,7 +1,7 @@
 <div class="section-head">
 	<h2>Run sheets</h2>
 	<div class="actions">
-		<?php if (can('strategy.edit')): ?><a href="<?= e(url('/plans/new', ['event_id' => $event['id']])) ?>">+ New run sheet</a><?php endif; ?>
+		<?php if (can('strategy.edit')): ?><a href="<?= e(url('/events/' . $event['id'] . '/weekend')) ?>">Plan the weekend</a> · <a href="<?= e(url('/plans/new', ['event_id' => $event['id']])) ?>">+ New run sheet</a><?php endif; ?>
 	</div>
 </div>
 <p class="hint">One run sheet per session: practice/testing, qualifying or race. Each is a live lap log with fuel, and in race mode the stint and pit strategy. One person enters laps; everyone else watches it update.</p>
