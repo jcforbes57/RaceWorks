@@ -174,6 +174,13 @@ check($u[$t2]['laps'] === 2, 'run sheet: the new tire counts from the lap after 
 check(abs($u[$t2]['km'] - 2 * 5.0) < 0.001, 'run sheet tire distance uses the session layout length');
 check($u[$t1]['sessions'] === 1, 'the logged session is not counted again through the installation');
 
+// Bulk naming: "18-R08-{S}{P}" in sets of four gives 18-R08-11..14, 21..24.
+[$names, $groups] = \RaceWorks\Controllers\GarageController::fromPattern('18-R08-{S}{P}', 2, 1, true, ['FL', 'FR', 'RL', 'RR']);
+check($names === ['18-R08-11', '18-R08-12', '18-R08-13', '18-R08-14', '18-R08-21', '18-R08-22', '18-R08-23', '18-R08-24'], 'tire names from a set/position pattern');
+check($groups['18-R08-23'] === [2, 2], 'each name knows its set and position');
+[$names] = \RaceWorks\Controllers\GarageController::fromPattern('P-{NNN}', 3, 9, false, ['FL']);
+check($names === ['P-009', 'P-010', 'P-011'], 'running numbers pad to the number of Ns');
+
 // ── Encryption ───────────────────────────────────────────────────────────────
 $secret = Crypto::encrypt('TT1274B76');
 check(str_starts_with((string) $secret, 'v1:') && !str_contains((string) $secret, 'TT1274'), 'encrypted value hides the plain text');

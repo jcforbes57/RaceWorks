@@ -279,7 +279,13 @@ final class GarageController {
 			'cost' => ['label' => 'Cost each', 'type' => 'decimal', 'unit' => '$'],
 			'vendor' => ['label' => 'Vendor', 'max' => 80],
 			'set_name' => ['label' => 'Also make a set named', 'max' => 60, 'placeholder' => 'Set 12', 'help' => 'Optional. Parts fill the set\'s positions in the order listed.'],
-			'serials' => ['label' => 'Serial numbers', 'type' => 'textarea', 'required' => true, 'wide' => true, 'rows' => 6, 'help' => 'One per line (or separated by commas).'],
+			'serials' => ['label' => 'Serial numbers', 'type' => 'textarea', 'wide' => true, 'rows' => 6, 'help' => 'One per line (or separated by commas). Or leave empty and name them from a pattern below.'],
+			'pattern' => ['label' => 'Or name from a pattern', 'max' => 60, 'placeholder' => '18-R08-{S}{P}',
+				'help' => '{N} running number ({NN} pads to 2 digits), {S} set number, {P} position number in the set (1–4), {POS} position (FL…).'],
+			'make_sets' => ['label' => 'Group into sets (one per position)', 'type' => 'checkbox'],
+			'set_pattern' => ['label' => 'Set names', 'max' => 60, 'placeholder' => '18-R08-S{S}', 'help' => 'With sets: how each set is named ({S} = set number).'],
+			'how_many' => ['label' => 'How many', 'type' => 'int', 'help' => 'Sets when grouping into sets, otherwise parts.'],
+			'first_no' => ['label' => 'First number', 'type' => 'int', 'placeholder' => '1', 'help' => 'Where {N} and {S} start.'],
 		];
 	}
 
@@ -299,8 +305,17 @@ final class GarageController {
 		$errors = [];
 		$data = Form::parse($fields, $request->allPost(), form_ctx(), $errors);
 		$serials = array_values(array_unique(array_filter(array_map('trim', preg_split('/[\r\n,]+/', (string) ($data['serials'] ?? ''))))));
+		$groups = [];   // serial => [set number, position index] when named from a pattern
+		if (!$errors && !$serials && !empty($data['pattern'])) {
+			$type = scope()->find('part_types', (string) ($data['part_type_id'] ?? ''));
+			$positions = $type ? array_values(array_filter(explode(',', $type['positions']))) : ['FL', 'FR', 'RL', 'RR'];
+			[$serials, $groups] = self::fromPattern((string) $data['pattern'], (int) ($data['how_many'] ?? 0), (int) ($data['first_no'] ?? 1) ?: 1, !empty($data['make_sets']), $positions);
+			if (!$serials) {
+				$errors['how_many'] = 'How many to add (1 to 200 parts).';
+			}
+		}
 		if (!$errors && !$serials) {
-			$errors['serials'] = 'Enter at least one serial number.';
+			$errors['serials'] = 'Enter at least one serial number, or a pattern.';
 		}
 		$taken = [];
 		foreach ($serials as $serial) {
@@ -324,11 +339,12 @@ final class GarageController {
 
 		$type = scope()->findOrFail('part_types', $data['part_type_id']);
 		$positions = array_values(array_filter(explode(',', $type['positions'])));
-		$setId = scope()->transaction(function ($s) use ($data, $serials, $positions) {
+		$setId = scope()->transaction(function ($s) use ($data, $serials, $positions, $groups) {
 			$setId = null;
-			if (!empty($data['set_name'])) {
+			if (!empty($data['set_name']) && !$groups) {
 				$setId = $s->insert('part_sets', ['part_type_id' => $data['part_type_id'], 'name' => $data['set_name']]);
 			}
+			$patternSets = [];
 			foreach ($serials as $i => $serial) {
 				$partId = $s->insert('parts', [
 					'part_type_id' => $data['part_type_id'],
@@ -341,7 +357,20 @@ final class GarageController {
 					'vendor' => $data['vendor'],
 					'initial_km' => 0,
 				]);
-				if ($setId !== null) {
+				if ($groups && !empty($data['make_sets'])) {
+					// Named from a pattern, grouped into sets: one set per {S}.
+					[$setNo, $posIndex] = $groups[$serial];
+					if (!isset($patternSets[$setNo])) {
+						$name = strtr((string) ($data['set_pattern'] ?: 'Set {S}'), ['{S}' => (string) $setNo]);
+						$patternSets[$setNo] = $s->insert('part_sets', ['part_type_id' => $data['part_type_id'], 'name' => mb_substr($name, 0, 60)]);
+					}
+					$s->insert('part_set_members', [
+						'set_id' => $patternSets[$setNo],
+						'part_id' => $partId,
+						'slot' => $positions[$posIndex] ?? null,
+						'joined_at' => Time::nowUtc(),
+					]);
+				} elseif ($setId !== null) {
 					$s->insert('part_set_members', [
 						'set_id' => $setId,
 						'part_id' => $partId,
@@ -352,8 +381,34 @@ final class GarageController {
 			}
 			return $setId;
 		});
-		flash(plural(count($serials), 'part') . ' added' . ($setId ? ' as ' . $data['set_name'] : '') . '.');
-		return redirect($setId ? '/sets/' . $setId : '/garage?type=' . $data['part_type_id']);
+		flash(plural(count($serials), 'part') . ' added' . ($setId ? ' as ' . $data['set_name'] : ($groups && !empty($data['make_sets']) ? ' in ' . plural((int) ceil(count($serials) / max(count($positions), 1)), 'set') : '')) . '.');
+		return redirect($setId ? '/sets/' . $setId : ($groups && !empty($data['make_sets']) ? '/garage/sets' : '/garage?type=' . $data['part_type_id']));
+	}
+
+	/**
+	 * Serials from a naming pattern, like the "18-R08-{S}{P}" tires of a
+	 * round: {N} running number ({NN}… pads), {S} set number, {P} position
+	 * number within the set (1-based), {POS} position code.
+	 *
+	 * @return array{0: string[], 1: array<string, array{0: int, 1: int}>}
+	 */
+	public static function fromPattern(string $pattern, int $howMany, int $first, bool $sets, array $positions): array {
+		$per = $sets ? max(count($positions), 1) : 1;
+		$total = $howMany * $per;
+		if ($howMany < 1 || $total > 200) {
+			return [[], []];
+		}
+		$serials = [];
+		$groups = [];
+		for ($i = 0; $i < $total; $i++) {
+			$setNo = $first + intdiv($i, $per);
+			$posIndex = $sets ? $i % $per : 0;
+			$serial = preg_replace_callback('/\{(N+)\}/', fn ($m) => str_pad((string) ($first + $i), strlen($m[1]), '0', STR_PAD_LEFT), $pattern);
+			$serial = strtr($serial, ['{S}' => (string) $setNo, '{P}' => (string) ($posIndex + 1), '{POS}' => (string) ($positions[$posIndex] ?? '')]);
+			$serials[] = $serial;
+			$groups[$serial] = [$setNo, $posIndex];
+		}
+		return [array_values(array_unique($serials)), $groups];
 	}
 
 	// ── Install / remove ──────────────────────────────────────────────────────

@@ -120,6 +120,13 @@ strategy_tire_laps             (plan_id, part_id, position, laps), rebuilt from 
 teams.pressure_unit, temp_unit tire readings are stored as kPa and °C
 ```
 
+strategy_laps.excluded         "Include" off: out of best / average times and stats
+strategy_laps.entered_ms       when the lap was typed (server clock, ms): starts the lap clock
+strategy_runs                  practice run records, keyed by the pit lap before the run (NULL = run 1):
+                               start {cold, target, weather, setup}, end {hot, brakes, driver, engineer}
+
+Runs are not stored: they're the laps between pit stops (engine `runsOf`, PHP `RunSheetTires::pressureHistory`).
+
 Tires fitted at a stop run from the next lap. Garage mileage (`Garage::usage`) counts a tire's laps on a run sheet from `strategy_tire_laps` once the sheet is logged as a session, and leaves that session out of the installation-based count for tires, so nothing is counted twice. Discs and pads still use installations.
 
 ## Where the spreadsheets went
