@@ -736,6 +736,10 @@ final class Resources {
 					'min_drive_ms' => ['label' => 'Minimum drive time per stint', 'type' => 'duration', 'hours' => true, 'placeholder' => '0:40:00'],
 					'max_stint_ms' => ['label' => 'Maximum stint length', 'type' => 'duration', 'hours' => true, 'placeholder' => '1:00:00'],
 					'stint_rule_text' => ['label' => 'Stint rule (note)', 'max' => 80, 'placeholder' => '40–60 min'],
+					'fuel_warn_l' => ['label' => 'Fuel left: yellow below', 'type' => 'fuel', 'placeholder' => '20', 'help' => 'Green above this. Blank = 20 L'],
+					'fuel_danger_l' => ['label' => 'Fuel left: red from', 'type' => 'fuel', 'placeholder' => '10', 'help' => 'Shades from yellow to red between this and 0. Blank = 10 L'],
+					'laps_warn' => ['label' => 'Laps to reserve: yellow below', 'type' => 'decimal', 'placeholder' => '10', 'help' => 'Blank = 10 laps'],
+					'laps_danger' => ['label' => 'Laps to reserve: red from', 'type' => 'decimal', 'placeholder' => '5', 'help' => 'Blank = 5 laps'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
 				'defaults' => function (?array $parent) {

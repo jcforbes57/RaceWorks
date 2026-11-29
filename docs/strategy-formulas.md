@@ -96,3 +96,16 @@ Density is a team setting (6.05 lb/gal) with a per-event override, since it depe
 | Dash L/lap | dash fuel used ÷ laps since the stop |
 
 Stint colors: orange within 5 minutes of the minimum drive time, green once met, red past the maximum stint.
+
+## Forecast and stop windows (0.3.0)
+
+Not in the workbooks; added so the sheet shows the whole race.
+
+- **Finish lap:** current lap + ceil(time left ÷ average green lap).
+- **Per tank:** (tank capacity − reserve) ÷ current burn rate, i.e. laps one fill covers before reserve.
+- **Stops needed (S):** laps from now to the finish not covered by the fuel aboard (laps to reserve), divided by per tank, rounded up.
+- **Stop k latest:** floor(lap + laps to reserve + (k − 1) × per tank). Leave it later and we hit reserve.
+- **Stop k earliest:** ceil(finish lap − (S − k + 1) × per tank), never before the next lap. Stop earlier and the remaining stops can't cover the distance to the flag.
+- **Forecast rows:** one row per lap to the finish at the average green lap and the current burn rate (driver and fuel-save mode carried forward). A predicted stop is placed on each window's latest lap, filling to full, with pit lane time and the minimum stop time added to that lap.
+- **Colour bands:** green above the warn value, yellow down to the danger value, then a straight blend from yellow to red at 0. Defaults: fuel 20 / 10 L, laps to reserve 10 / 5. Set per plan in Plan settings.
+

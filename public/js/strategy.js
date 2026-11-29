@@ -101,6 +101,25 @@
 	// [heading, value(row), class(row)]. Mirrors the spreadsheet's columns;
 	// see docs/strategy-formulas.md for each formula. Jug events swap
 	// "Secs to full" for "Jugs to full" and add "Jugs to end".
+	// Green above "warn", yellow down to "danger", then shading to red at 0.
+	function band(value, warn, danger) {
+		if (value === null || value === undefined || !isFinite(value)) {
+			return null;
+		}
+		if (value > warn) {
+			return 'rgb(76, 175, 80)';
+		}
+		if (value > danger) {
+			return 'rgb(242, 196, 24)';
+		}
+		var t = danger > 0 ? Math.max(0, Math.min(1, value / danger)) : 0;
+		var mix = function (from, to) { return Math.round(to + (from - to) * t); };
+		return 'rgb(' + mix(242, 229) + ', ' + mix(196, 57) + ', ' + mix(24, 53) + ')';
+	}
+	function th() { return (lastSummary && lastSummary.thresholds) || { fuelWarn: 20, fuelDanger: 10, lapsWarn: 10, lapsDanger: 5 }; }
+	function fuelBand(litres) { return band(litres, th().fuelWarn, th().fuelDanger); }
+	function lapsBand(laps) { return band(laps, th().lapsWarn, th().lapsDanger); }
+
 	var SOURCE_MARK = { jugs: ' J', typed: '', reading: '', plugged: ' s', assumed: ' ?' };
 	function jugs(x) { return x === null || x === undefined ? '' : Math.ceil(x - 1e-9) + ' (' + x.toFixed(1) + ')'; }
 	function buildCols(jugMode) {
@@ -112,9 +131,9 @@
 			['Since stop', function (r) { return r.isPit ? 'PIT' : r.sinceStop; }],
 			['Added ' + U.fuel, function (r) { return r.isPit ? fuel(r.fuelAdded) + (SOURCE_MARK[r.fuelSource] || '') + (r.fuelOver > 1 ? ' !' : '') : ''; },
 				function (r) { return r.fuelOver > 1 ? 'calc over' : (r.fuelSource === 'assumed' ? 'calc assumed' : (r.fuelSource === 'jugs' ? 'calc jugs' : 'calc')); }],
-			['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function (r) { return r.lowFuel ? 'low' : 'calc'; }],
+			['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function () { return 'calc banded'; }, function (r) { return fuelBand(r.fuelLeft); }],
 			['Used stint', function (r) { return fuel(r.usedThisStint); }, function () { return 'calc'; }],
-			['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function (r) { return r.lowFuel ? 'low' : 'calc'; }],
+			['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
 			['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
 			jugMode
 				? ['Jugs to full', function (r) { return jugs(r.jugsToFull); }, function () { return 'calc jugs'; }]
@@ -145,9 +164,10 @@
 	var lastSummary = null;
 
 	function render() {
-		var result = S.compute(state.plan, merged());
+		var result = S.forecast(state.plan, merged());
 		lastSummary = result.summary;
 		renderControl();
+		renderBar(result.summary);
 		renderReadout(result.summary);
 		renderTable(result.rows);
 		renderPlan(result.summary.plan);
@@ -164,29 +184,56 @@
 		var body = $('sheet-body');
 		var frag = document.createDocumentFragment();
 		var editable = state.editor.is_me;
-		rows.slice().reverse().forEach(function (r) {
+		var lastReal = null;
+		rows.forEach(function (r) {
 			var tr = document.createElement('tr');
-			if (r.isPit) { tr.className = 'pit'; }
-			if (state.outbox[r.id]) { tr.className += ' pending'; }
+			var classes = [];
+			if (r.isPit) { classes.push('pit'); }
+			if (r.predicted) { classes.push('predicted'); }
+			if (state.outbox[r.id]) { classes.push('pending'); }
+			tr.className = classes.join(' ');
 			COLS.forEach(function (c) {
 				var td = cell('td', c[1](r), c[2] ? c[2](r) : '');
-				if (editable) { td.className += ' edit-cell'; }
+				var bg = c[3] ? c[3](r) : null;
+				if (bg) {
+					td.style.background = bg;   // data-driven colour, so it can't live in rw.css
+				}
+				if (editable && !r.predicted) { td.className += ' edit-cell'; }
 				tr.appendChild(td);
 			});
-			if (editable) {
+			if (editable && !r.predicted) {
 				tr.addEventListener('click', function () { startEdit(r.id); });
 				tr.title = 'Click to edit';
 			}
+			if (!r.predicted) { lastReal = tr; }
 			frag.appendChild(tr);
 		});
 		body.textContent = '';
 		body.appendChild(frag);
+		// New laps go at the bottom of the real laps; keep that point in view
+		// (only when a lap is added, so we don't fight someone scrolling).
+		var realCount = rows.filter(function (r) { return !r.predicted; }).length;
+		if (realCount !== state.shownRealCount) {
+			state.shownRealCount = realCount;
+			var wrap = body.closest('.sheet-wrap');
+			if (wrap) {
+				if (lastReal) {
+					var rowBox = lastReal.getBoundingClientRect();
+					var wrapBox = wrap.getBoundingClientRect();
+					wrap.scrollTop += rowBox.top - wrapBox.top - wrap.clientHeight * 0.6;
+				} else {
+					wrap.scrollTop = 0;
+				}
+			}
+		}
+		rows = rows.filter(function (r) { return !r.predicted; });
 		$('sheet-count').textContent = rows.length ? rows.length + ' rows.' : 'No laps yet.';
 	}
 
-	function readoutCell(container, label, value, cls) {
+	function readoutCell(container, label, value, cls, bg) {
 		var div = document.createElement('div');
 		if (cls) { div.className = cls; }
+		if (bg) { div.style.background = bg; }
 		div.appendChild(cell('span', value === '' || value === null || value === undefined ? '—' : value, 'val'));
 		div.appendChild(cell('span', label, 'lbl'));
 		container.appendChild(div);
@@ -196,16 +243,18 @@
 		var box = $('readout');
 		box.textContent = '';
 		var p = s.plan;
-		readoutCell(box, 'Lap', s.lap + (p.totalLaps ? ' / ~' + Math.round(p.totalLaps) : ''));
+		// Live projection once laps are in (same figure as the progress bar),
+		// the plan's estimate before that.
+		var ofLaps = s.lap > 0 && s.finishLap ? s.finishLap : (p.totalLaps ? Math.round(p.totalLaps) : null);
+		readoutCell(box, 'Lap', s.lap + (ofLaps ? ' / ~' + ofLaps : ''));
 		readoutCell(box, 'Time left', fmtClock(s.timeLeftMs));
 		readoutCell(box, 'Laps left', n1(s.lapsLeftAvg));
-		var toReserve = s.lapsToReserve;
-		var fuelClass = toReserve === null ? '' : (toReserve < 3 ? 'bad' : (toReserve < 6 ? 'warn' : ''));
-		readoutCell(box, 'Fuel left ' + U.fuel, fuel(s.fuelLeft), fuelClass === 'bad' ? 'bad' : '');
-		readoutCell(box, 'Laps to reserve', n1(toReserve), fuelClass);
+		readoutCell(box, 'Fuel left ' + U.fuel, fuel(s.fuelLeft), 'banded', fuelBand(s.fuelLeft));
+		readoutCell(box, 'Laps to reserve', n1(s.lapsToReserve), 'banded', lapsBand(s.lapsToReserve));
 		readoutCell(box, 'Pit by lap', s.pitByLap);
-		if (s.windowOpensLap !== null) {
-			readoutCell(box, 'Window opens lap', s.windowOpensLap, s.windowOpensLap <= s.lap ? 'good' : '');
+		if (s.windows.length) {
+			var w = s.windows[0];
+			readoutCell(box, 'Next stop window', w.earliest === w.latest ? 'lap ' + w.latest : w.earliest + '–' + w.latest, w.earliest <= s.lap + 1 ? 'good' : '');
 		}
 		var stopsText = s.stopsLeft === null ? '' : String(s.stopsLeft);
 		if (s.requiredStopsLeft > (s.stopsLeft || 0)) {
@@ -239,6 +288,52 @@
 		if (s.dashRate !== null) {
 			readoutCell(box, 'Dash ' + U.fuel + '/lap', (s.dashRate / U.litresPerUnit).toFixed(2));
 		}
+	}
+
+	// Race progress: laps from the start to the projected flag, where we are,
+	// stops already made, and the window for each stop still to make.
+	function renderBar(s) {
+		var box = $('race-bar');
+		if (!box) { return; }
+		box.textContent = '';
+		var total = Math.max(s.finishLap || 0, s.lap, 1);
+		var pct = function (lap) { return Math.max(0, Math.min(100, lap / total * 100)) + '%'; };
+		var track = document.createElement('div');
+		track.className = 'race-track';
+		var fill = document.createElement('div');
+		fill.className = 'race-fill';
+		fill.style.width = pct(s.lap);
+		track.appendChild(fill);
+		s.windows.forEach(function (w) {
+			var win = document.createElement('div');
+			win.className = 'race-window';
+			win.style.left = pct(w.earliest - 1);
+			win.style.width = 'calc(' + pct(w.latest - w.earliest + 1) + ' + 2px)';
+			win.title = 'Stop ' + w.stop + ': any lap from ' + w.earliest + ' to ' + w.latest;
+			win.appendChild(cell('span', String(w.stop), 'race-window-no'));
+			track.appendChild(win);
+		});
+		s.pitLaps.forEach(function (lap) {
+			var mark = document.createElement('div');
+			mark.className = 'race-pit';
+			mark.style.left = pct(lap - 0.5);
+			mark.title = 'Stopped on lap ' + lap;
+			track.appendChild(mark);
+		});
+		var now = document.createElement('div');
+		now.className = 'race-now';
+		now.style.left = pct(s.lap);
+		track.appendChild(now);
+		box.appendChild(track);
+
+		var legend = document.createElement('div');
+		legend.className = 'race-legend';
+		legend.appendChild(cell('span', 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run, ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
+		var winText = s.windows.length
+			? s.windows.map(function (w) { return 'Stop ' + w.stop + ': laps ' + w.earliest + '–' + w.latest; }).join(' · ')
+			: (s.timeLeftMs > 0 ? 'Enough fuel to the flag' : 'Race over');
+		legend.appendChild(cell('span', winText + ' (at ' + (s.burnRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap)', 'race-windows'));
+		box.appendChild(legend);
 	}
 
 	function renderPlan(p) {

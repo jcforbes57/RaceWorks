@@ -2,6 +2,17 @@
 
 Version numbers follow [semantic versioning](https://semver.org): 0.x while things are still moving. The number shown in the footer comes from the `VERSION` file.
 
+## 0.3.0 — 2026-11-29
+
+The strategy sheet now forecasts the rest of the race.
+
+- **Race progress bar** at the top: laps run against the projected finish lap, stops already made, and an orange window for each stop still to make.
+- **Stop windows** are worked both ways: the latest lap for each stop comes forward from now (before reaching reserve), the earliest comes back from the flag (the latest lap that still lets the remaining stops reach the end). The read-out shows "Next stop window" in place of "Window opens lap".
+- **Whole race in the table:** laps run oldest first, new laps at the bottom, and the rest of the race filled in as a forecast (italics on grey) at the current burn rate and average green lap, with stops placed at the latest lap of each window. The lap entry form sits below the table.
+- **Colour bands:** every read-out cell has a coloured 3px border; Fuel left and Laps to reserve (in the read-out and the table) go green, then yellow, then shade to red towards 0. Thresholds are in Plan settings (defaults 20 / 10 L and 10 / 5 laps).
+- Read-out "Lap / ~N" uses the live projection once laps are in, so it matches the bar.
+- Migration 009 adds the threshold columns: run "Apply updates" after deploying.
+
 ## 0.2.1 — 2026-11-29
 
 - **Strategy** is in the main menu: every race engineering sheet by event, with "New plan" per event.

@@ -83,6 +83,13 @@
 			minDriveMs: num(p.min_drive_ms),
 			maxStintMs: num(p.max_stint_ms),
 			fueling: p.fueling === 'jugs' ? 'jugs' : 'rig',
+			// Colour bands for fuel left and laps to reserve (plan settings).
+			thresholds: {
+				fuelWarn: num(p.fuel_warn_l) !== null ? num(p.fuel_warn_l) : 20,
+				fuelDanger: num(p.fuel_danger_l) !== null ? num(p.fuel_danger_l) : 10,
+				lapsWarn: num(p.laps_warn) !== null ? num(p.laps_warn) : 10,
+				lapsDanger: num(p.laps_danger) !== null ? num(p.laps_danger) : 5
+			},
 			jugFill: jugFill,
 			jugFillSource: jugFillSource,
 			jugStops: stops
@@ -398,7 +405,92 @@
 				summary.windowOpensLap = raceLap + Math.max(0, Math.ceil(lapsUntilRoom - 1e-9));
 			}
 		}
+		// Where the race ends and where the stops have to go, at the current
+		// burn rate (the latest lap's driver and mode).
+		var avgG = summary.avgGreenMs || p.targetMs;
+		summary.thresholds = p.thresholds;
+		summary.burnRate = lastRates.racing;
+		summary.lapsToFinish = summary.timeLeftMs > 0 && avgG ? Math.ceil(summary.timeLeftMs / avgG - 1e-9) : 0;
+		summary.finishLap = raceLap + summary.lapsToFinish;
+		summary.pitLaps = rows.filter(function (r) { return r.isPit; }).map(function (r) { return r.raceLap; });
+		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap);
 		return { rows: rows, summary: summary };
+	}
+
+	/**
+	 * Fuel stop windows for the rest of the race.
+	 *
+	 * latest   (forward from now): run to reserve, then a full tank per stop
+	 *          → lap + laps to reserve + (k − 1) × laps per tank
+	 * earliest (backward from the flag): every later stint is a full tank
+	 *          → finish lap − (stops still to make from this one) × laps per tank
+	 *
+	 * Stop k can be made anywhere from earliest to latest and still reach the
+	 * flag on the fuel stops that are left.
+	 */
+	function stopWindows(p, lap, fuel, rate, finishLap) {
+		var usable = Math.max(p.capacity - p.reserve, 0);
+		if (!(rate > 0) || usable <= 0) {
+			return [];
+		}
+		var perTank = usable / rate;
+		var toReserve = (fuel - p.reserve) / rate;
+		var uncovered = (finishLap - lap) - toReserve;   // laps the fuel aboard won't cover
+		if (uncovered <= 1e-9) {
+			return [];
+		}
+		var stops = Math.ceil(uncovered / perTank - 1e-9);
+		var out = [];
+		for (var k = 1; k <= stops; k++) {
+			var latest = Math.floor(lap + toReserve + (k - 1) * perTank + 1e-9);
+			var earliest = Math.ceil(finishLap - (stops - k + 1) * perTank - 1e-9);
+			earliest = Math.max(earliest, lap + 1);
+			latest = Math.max(latest, lap + 1);
+			if (earliest > latest) {
+				earliest = latest;
+			}
+			out.push({ stop: k, earliest: earliest, latest: latest });
+		}
+		return out;
+	}
+
+	/**
+	 * The whole race: the laps typed so far, then predicted laps to the flag
+	 * at the average green lap, with a stop at the latest lap of each window.
+	 * Predicted rows carry predicted: true. The summary is from real laps only.
+	 */
+	function forecast(plan, laps) {
+		var actual = compute(plan, laps);
+		var s = actual.summary;
+		var p = normalisePlan(plan);
+		var real = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
+			.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+		var last = real.length ? real[real.length - 1] : null;
+		var avgG = Math.round(s.avgGreenMs || p.targetMs || 0);
+		var n = Math.min(s.lapsToFinish, 1000);
+		if (!avgG || n <= 0) {
+			return actual;
+		}
+		var pits = {};
+		s.windows.forEach(function (w) { pits[w.latest] = true; });
+		var maxSeq = real.reduce(function (m, l) { return Math.max(m, l.seq || 0); }, 0);
+		var pitExtra = (p.pitLaneMs || 0) + (p.minStopMs || 0);
+		var synth = [];
+		for (var i = 1; i <= n; i++) {
+			var isPit = !!pits[s.lap + i];
+			synth.push({
+				id: 'forecast-' + i,
+				seq: maxSeq + i,
+				flag: 'G',
+				lap_ms: avgG + (isPit ? pitExtra : 0),
+				driver_person_id: last ? last.driver_person_id : null,
+				fuel_save: last ? last.fuel_save : 0,
+				is_pit: isPit ? 1 : 0,
+				predicted: true
+			});
+		}
+		var full = compute(plan, real.concat(synth));
+		return { rows: full.rows, summary: s };
 	}
 
 	/** 'none' | 'short' (well under min drive) | 'near' (within 5 min) | 'ok' (min met) | 'over' (past max stint) */
@@ -463,6 +555,8 @@
 
 	return {
 		compute: compute,
+		forecast: forecast,
+		stopWindows: stopWindows,
 		planSummary: planSummary,
 		normalisePlan: normalisePlan,
 		ratesFor: ratesFor,

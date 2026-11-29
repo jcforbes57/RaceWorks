@@ -255,4 +255,47 @@ test('deleted laps are ignored and rows follow seq, not array order', () => {
 	assert.deepStrictEqual(r.rows.map(x => x.lap_ms), [95000, 97000]);
 });
 
+test('stop windows: latest forward from now, earliest backward from the flag', () => {
+	const spec = [];
+	for (let i = 0; i < 30; i++) {
+		spec.push(['G', '1:36']);
+	}
+	const s = S.compute(imsPlan, laps(spec)).summary;
+	// 72 min left at 1:36 = 45 laps → flag at lap 75. Fuel 21 L, reserve 2, 1.95 L/lap.
+	assert.strictEqual(s.finishLap, 75);
+	assert.strictEqual(s.windows.length, 1);
+	assert.strictEqual(s.windows[0].latest, 30 + Math.floor(19 / 1.95), 'latest = lap + laps to reserve');
+	assert.strictEqual(s.windows[0].earliest, Math.ceil(75 - 77.5 / 1.95), 'earliest = flag - one full tank');
+});
+
+test('two-stop race: windows chain one full tank apart', () => {
+	const plan = Object.assign({}, imsPlan, { race_length_ms: 3 * 3600000 });
+	const s = S.compute(plan, []).summary;
+	// 3 h at 1:35.5 → 114 laps to the flag; 39.7 laps per tank, 39.7 to reserve from the start.
+	assert.strictEqual(s.finishLap, 114);
+	assert.strictEqual(s.windows.length, 2);
+	const perTank = 77.5 / 1.95;
+	assert.strictEqual(s.windows[0].latest, Math.floor(perTank));
+	assert.strictEqual(s.windows[1].latest, Math.floor(2 * perTank));
+	assert.strictEqual(s.windows[1].earliest, Math.ceil(114 - perTank));
+	assert.ok(s.windows[0].earliest <= s.windows[0].latest && s.windows[1].earliest <= s.windows[1].latest);
+});
+
+test('forecast fills the race with predicted laps and stops that reach the flag', () => {
+	const spec = [];
+	for (let i = 0; i < 30; i++) {
+		spec.push(['G', '1:36']);
+	}
+	const f = S.forecast(imsPlan, laps(spec));
+	const predicted = f.rows.filter(r => r.predicted);
+	assert.strictEqual(f.rows.length - predicted.length, 30, 'real laps first');
+	assert.strictEqual(predicted.length, 45, 'predicted to the flag');
+	const pit = predicted.find(r => r.isPit);
+	assert.strictEqual(pit.raceLap, f.summary.windows[0].latest, 'predicted stop at the latest lap of the window');
+	assert.ok(f.rows[f.rows.length - 1].fuelLeft >= 2, 'still above reserve at the flag');
+	assert.strictEqual(f.summary.lap, 30, 'summary is from real laps only');
+	const before = S.forecast(imsPlan, []);
+	assert.ok(before.rows.length >= 75 && before.rows.every(r => r.predicted), 'before the start, the whole race is predicted');
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

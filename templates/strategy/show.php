@@ -29,8 +29,17 @@ $fuel = fuel_unit();
 
 <div class="control-state" id="control" aria-live="polite"></div>
 
+<div class="race-bar" id="race-bar" aria-label="Race progress and fuel stop windows"></div>
+
 <div class="readout" id="readout" aria-live="polite"></div>
 
+
+<div class="sheet-wrap">
+	<table class="sheet" id="sheet">
+		<thead><tr id="sheet-head"></tr></thead>
+		<tbody id="sheet-body"></tbody>
+	</table>
+</div>
 <form class="lap-entry" id="lap-entry" hidden autocomplete="off">
 	<div class="field">
 		<label>Flag</label>
@@ -85,13 +94,7 @@ $fuel = fuel_unit();
 	<p class="field-error" id="f-error" hidden></p>
 </form>
 
-<div class="sheet-wrap">
-	<table class="sheet" id="sheet">
-		<thead><tr id="sheet-head"></tr></thead>
-		<tbody id="sheet-body"></tbody>
-	</table>
-</div>
-<p class="hint">Newest lap first. Fuel figures are estimates from the per-lap rates until a fuel reading corrects them. Added: J = from jug weights, s = from seconds plugged, ? = assumed filled up, ! = more went in than the estimate said would fit (the car used more than its per-lap rate). <span id="sheet-count"></span></p>
+<p class="hint">Laps run top to bottom; new laps go at the bottom. Rows in italics on grey are the forecast to the flag at the current burn rate and average green lap, with stops at the latest lap of each window. Each stop window runs from the earliest lap that still lets us reach the flag on the remaining stops to the last lap before we reach reserve. Fuel figures are estimates from the per-lap rates until a fuel reading corrects them. Added: J = from jug weights, s = from seconds plugged, ? = assumed filled up, ! = more went in than the estimate said would fit (the car used more than its per-lap rate). <span id="sheet-count"></span></p>
 
 <details class="plan-details">
 	<summary>Plan numbers (before the race)</summary>

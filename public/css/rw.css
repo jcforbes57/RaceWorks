@@ -618,16 +618,27 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .sync-state.pending { color: var(--orange); }
 .sync-state.ok { color: var(--green-hi); }
 
+/* Read-out: each cell gets its own 3px coloured border so the numbers
+   separate at a glance; the colours cycle across the row. */
 .readout {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
-	border-top: 1px solid var(--line-strong);
-	border-left: 1px solid var(--line);
+	gap: 6px;
 	margin-bottom: 14px;
 }
-.readout > div { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 8px 10px; }
-.readout .val { display: block; font-family: var(--mono); font-size: 1.25rem; font-weight: 600; }
+.readout > div { border: 3px solid var(--line-strong); border-radius: var(--radius); background: var(--bg-raise); padding: 6px 9px; }
+.readout .val { display: block; font-family: var(--mono); font-size: 1.25rem; font-weight: 600; white-space: nowrap; }
 .readout .lbl { display: block; font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-3); }
+.readout > div:nth-child(6n+1) { border-color: var(--green-hi); }
+.readout > div:nth-child(6n+2) { border-color: var(--orange); }
+.readout > div:nth-child(6n+3) { border-color: var(--cyan); }
+.readout > div:nth-child(6n+4) { border-color: var(--yellow); }
+.readout > div:nth-child(6n+5) { border-color: #9575cd; }
+.readout > div:nth-child(6n+6) { border-color: #e57373; }
+/* Fuel left / laps to reserve: background is set from the plan's thresholds
+   in strategy.js (green, yellow, then shading to red), so use dark text. */
+.readout > div.banded .val, .readout > div.banded .lbl { color: #111; }
+table.sheet td.banded { color: #111; font-weight: 600; }
 .readout .warn .val { color: var(--orange); }
 .readout .good .val { color: var(--green-hi); }
 .readout .bad .val { color: var(--red); }
@@ -693,6 +704,22 @@ table.sheet tr.pit td { background: var(--orange-tint); }
 table.sheet tr.pit td.lapno { color: var(--orange); font-weight: 700; }
 table.sheet tr.pending td { color: var(--text-3); font-style: italic; }
 table.sheet td.calc { color: var(--text-2); }
+/* Forecast rows: what the rest of the race looks like if nothing changes. */
+table.sheet tr.predicted td { background: var(--bg-field); color: var(--text-3); font-style: italic; }
+table.sheet tr.predicted.pit td { background: #24180f; }
+table.sheet tr.predicted td.banded { opacity: 0.55; color: #111; }
+
+/* Race progress bar: laps to the flag, where we are, stops made and the
+   window for each stop still to come. */
+.race-bar { margin: 10px 0 12px; }
+.race-track { position: relative; height: 26px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; }
+.race-fill { position: absolute; inset: 0 auto 0 0; background: var(--green); opacity: 0.55; }
+.race-window { position: absolute; top: 3px; bottom: 3px; background: rgba(255, 107, 53, 0.25); border: 1px solid var(--orange); border-radius: 2px; min-width: 4px; }
+.race-window-no { position: absolute; left: 3px; top: 50%; transform: translateY(-50%); font: 700 0.7rem var(--mono); color: var(--orange); }
+.race-pit { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--orange); }
+.race-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; }
+.race-legend { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 4px; font: 0.75rem var(--mono); color: var(--text-2); }
+.race-legend .race-windows { color: var(--orange); }
 table.sheet td.stint-near { color: var(--orange); }
 table.sheet td.stint-ok { color: var(--green-hi); }
 table.sheet td.low { color: var(--red); }
