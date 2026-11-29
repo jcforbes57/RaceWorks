@@ -25,6 +25,7 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 		<?php if (can('strategy.edit')): ?><a class="btn" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Settings</a><?php endif; ?>
 		<?php if ($event['fueling'] === 'jugs'): ?><a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a><?php endif; ?>
 		<a class="btn" href="<?= e(url('/checklists', ['plan_id' => $plan['id']])) ?>">Checklists</a>
+		<a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/logger')) ?>">Logger data</a>
 		<button type="button" class="btn" id="download-csv">Download CSV</button>
 		<?php if (can('strategy.edit')): ?>
 			<?= post_button('/strategy/' . $plan['id'] . '/session', $plan['session_id'] ? 'Update session laps' : 'Log as session', 'btn', 'Count these laps toward the car and its parts as a session?') ?>

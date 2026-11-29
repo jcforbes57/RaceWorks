@@ -190,6 +190,12 @@ check($ck[3]['spec']['choice'] === ['Save', 'Discard'] && $ck[4]['spec'] === ['t
 check(!isset($ck[5]['spec']['link']), 'checklist: unknown links are ignored');
 check(count(\RaceWorks\Checklist::parse(\RaceWorks\Checklist::WORK_LIST_718)) === 22, 'the 718 work list template parses to 22 items');
 
+// ── Logger CSV ───────────────────────────────────────────────────────────────
+$lg = \RaceWorks\LoggerImport::parse("Lap number;Laps;Oil (°C);Lap time;Lap number\n;1 (Out Lap);88,5;02:54.368;1\n;2;94;02:12.821;2\n;6 (In Lap);98;00:43.598;6\n;0 (Prac 2);89;04:21.452;0\n;1;90;02:10.000;1");
+check($lg['lapColumn'] === 'Laps' && $lg['columns'] === ['Oil (°C)', 'Lap time'], 'logger: lap column found, repeated lap columns skipped, semicolons');
+check(count($lg['blocks']) === 2 && $lg['blocks'][0][0]['lap'] === 1 && $lg['blocks'][1][0]['lap'] === 0, 'logger: a restart in lap numbers starts a new session');
+check($lg['blocks'][0][0]['values']['Oil (°C)'] === 88.5 && abs($lg['blocks'][0][1]['values']['Lap time'] - 132.821) < 1e-9, 'logger: decimal commas and mm:ss lap times');
+
 // ── Encryption ───────────────────────────────────────────────────────────────
 $secret = Crypto::encrypt('TT1274B76');
 check(str_starts_with((string) $secret, 'v1:') && !str_contains((string) $secret, 'TT1274'), 'encrypted value hides the plain text');

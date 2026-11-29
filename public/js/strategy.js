@@ -247,7 +247,17 @@
 				jugMode ? 'jugsToFull' : 'secsToFull', 'avgGreen', 'elapsed', 'timeLeft', 'lapsToGo', 'maxLaps', 'stopsLeft']
 				.concat(jugMode ? ['jugsToEnd'] : []).concat(['stint', 'tires', 'notes']);
 		}
-		return names.map(function (n) { return COL[n]; });
+		var cols = names.map(function (n) { return COL[n]; });
+		// Logger channels chosen on the Logger data page, before Notes.
+		var lg = state.plan.logger;
+		var extra = (state.plan.data_columns || []).filter(function () { return lg; }).map(function (name) {
+			return [name, function (r) {
+				var v = !r.isPace && !r.predicted && lg.laps[String(r.raceLap)] ? lg.laps[String(r.raceLap)][name] : undefined;
+				return v === undefined ? '' : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2));
+			}, function () { return 'calc logger'; }];
+		});
+		if (extra.length) { Array.prototype.splice.apply(cols, [cols.length - 1, 0].concat(extra)); }
+		return cols;
 	}
 	var COLS = buildCols(state.plan.fueling === 'jugs');
 
@@ -951,7 +961,7 @@
 		var box = $('fuel-plan');
 		if (!box) { return; }
 		var p = state.plan;
-		var sig = JSON.stringify([p.race_length_ms, p.target_lap_ms, p.fuel_per_lap_l, p.reserve_l, p.transit_fuel_l, p.intended_laps, p.tank_capacity_l,
+		var sig = JSON.stringify([p.logger ? Object.keys(p.logger.laps).length : 0, p.race_length_ms, p.target_lap_ms, p.fuel_per_lap_l, p.reserve_l, p.transit_fuel_l, p.intended_laps, p.tank_capacity_l,
 			p.start_fuel_l, p.pumpout_l, p.dash_start_l, p.dash_end_l, p.density, s.lap, s.dashRate, p.previous_fuel]);
 		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
@@ -1088,6 +1098,17 @@
 		after.appendChild(dashRow);
 		after.appendChild(result('dashUsed', 'Dash used'));
 		after.appendChild(result('dashRate', 'Dash ' + U.fuel + '/lap'));
+		// From the logger, when its export has a fuel-per-lap channel.
+		var lgr = state.plan.logger;
+		var fuelCol = lgr ? lgr.columns.filter(function (c) { return /fuel.?lap|fuellap|fuel.?per.?lap/i.test(c); })[0] : null;
+		if (fuelCol) {
+			var vals = Object.keys(lgr.laps).map(function (k) { return lgr.laps[k][fuelCol]; }).filter(function (v) { return typeof v === 'number' && v > 0; });
+			if (vals.length) {
+				var lr = result('loggerRate', 'Logger ' + U.fuel + '/lap (' + fuelCol + ')');
+				outs.loggerRate.textContent = toUnit(vals.reduce(function (a, b) { return a + b; }, 0) / vals.length) + ' avg of ' + vals.length + ' laps';
+				after.appendChild(lr);
+			}
+		}
 		if (s.dashRate !== null) {
 			var lg = result('logDash', 'Lap log dash ' + U.fuel + '/lap');
 			outs.logDash.textContent = toUnit(s.dashRate);

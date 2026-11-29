@@ -144,6 +144,8 @@ return function (Router $r): void {
 	$r->post('/strategy/{id}/drivers', [StrategyController::class, 'saveDrivers'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/tires', [StrategyController::class, 'saveTires'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/fuel-plan', [StrategyController::class, 'saveFuelPlan'], ['perm' => 'strategy.edit']);
+	$r->get('/strategy/{id}/logger', [StrategyController::class, 'logger']);
+	$r->post('/strategy/{id}/logger', [StrategyController::class, 'logger'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/runs', [StrategyController::class, 'saveRun']);   // strategy.edit or garage.edit, checked inside
 
 	// Jug weights (crew can enter these without control of the lap log)

@@ -37,6 +37,86 @@ final class StrategyController {
 
 	private const MODES = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', 'race' => 'Race'];
 
+	// ── Logger data ─────────────────────────────────────────────────────────
+
+	/** The import page: upload, pick the session block, pick the columns to show. */
+	public function logger(Request $request, string $id): Response|string {
+		$plan = $this->plan($id);
+		$row = scope()->one('SELECT * FROM strategy_logger WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $id]);
+		$error = null;
+		if ($request->isPost()) {
+			require_can('strategy.edit');
+			$file = $request->file('csv');
+			if ($file !== null) {
+				$text = ($file['error'] ?? 1) === UPLOAD_ERR_OK && $file['size'] <= 4_000_000 ? (string) file_get_contents($file['tmp_name']) : '';
+				if (!mb_check_encoding($text, 'UTF-8')) {
+					$text = mb_convert_encoding($text, 'UTF-8', 'Windows-1252');
+				}
+				$parsed = \RaceWorks\LoggerImport::parse($text);
+				if (!$parsed['columns'] || !$parsed['blocks']) {
+					$error = 'No laps found. Export lap statistics as CSV: one row per lap, a lap number column, one column per channel.';
+				} else {
+					$data = [
+						'source_name' => mb_substr((string) ($file['name'] ?? 'logger.csv'), 0, 160),
+						'columns_json' => json_encode(['columns' => $parsed['columns'], 'block' => count($parsed['blocks']) - 1, 'lap_column' => $parsed['lapColumn']], JSON_UNESCAPED_UNICODE),
+						'rows_json' => json_encode($parsed['blocks'], JSON_UNESCAPED_UNICODE),
+					];
+					if ($row) {
+						scope()->update('strategy_logger', $row['id'], $data);
+					} else {
+						scope()->insert('strategy_logger', $data + ['plan_id' => $id]);
+					}
+					$this->bumpPlan($id);
+					flash(count($parsed['blocks']) > 1 ? 'Imported. The file has ' . count($parsed['blocks']) . ' sessions: check the right one is chosen.' : 'Imported.');
+					return redirect('/strategy/' . $id . '/logger');
+				}
+			} elseif ($row) {
+				$meta = json_decode($row['columns_json'], true);
+				$blocks = json_decode($row['rows_json'], true);
+				$meta['block'] = max(0, min(count($blocks) - 1, (int) $request->post('block', $meta['block'])));
+				$show = array_values(array_intersect((array) $request->post('show', []), $meta['columns']));
+				scope()->update('strategy_logger', $row['id'], ['columns_json' => json_encode($meta, JSON_UNESCAPED_UNICODE)]);
+				scope()->update('strategy_plans', $id, ['data_columns' => json_encode(array_slice($show, 0, 12), JSON_UNESCAPED_UNICODE)]);
+				$this->bumpPlan($id);
+				flash('Saved.');
+				return redirect('/strategy/' . $id);
+			}
+		}
+		$meta = $row ? json_decode($row['columns_json'], true) : null;
+		$blocks = $row ? json_decode($row['rows_json'], true) : [];
+		return view('strategy/logger', [
+			'title' => 'Logger data · ' . $plan['name'],
+			'nav' => 'strategy',
+			'plan' => $plan,
+			'row' => $row,
+			'meta' => $meta,
+			'blocks' => $blocks,
+			'shown' => json_decode((string) $plan['data_columns'], true) ?: [],
+			'error' => $error,
+		]);
+	}
+
+	private function bumpPlan(string $id): void {
+		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+	}
+
+	/** Logger values for the chosen session block, keyed by lap number, for the page. */
+	private function loggerPayload(string $planId): ?array {
+		$row = scope()->one('SELECT columns_json, rows_json FROM strategy_logger WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $planId]);
+		if (!$row) {
+			return null;
+		}
+		$meta = json_decode($row['columns_json'], true);
+		$blocks = json_decode($row['rows_json'], true);
+		$laps = [];
+		foreach ($blocks[$meta['block']] ?? [] as $r) {
+			if ($r['lap'] !== null && !isset($laps[$r['lap']])) {
+				$laps[(string) $r['lap']] = $r['values'];
+			}
+		}
+		return ['columns' => $meta['columns'], 'laps' => (object) $laps];
+	}
+
 	/**
 	 * Plan the weekend: one row per session (P1, P2, Q, R1…) makes all the
 	 * run sheets at once, with the car's basics copied from the event's latest
@@ -401,6 +481,8 @@ final class StrategyController {
 		$event = scope()->find('events', $plan['event_id']);
 		$payload['fueling'] = $event['fueling'] ?? 'rig';
 		$payload['density'] = fuel_density($event);
+		$payload['data_columns'] = json_decode((string) ($plan['data_columns'] ?? ''), true) ?: [];
+		$payload['logger'] = $this->loggerPayload($plan['id']);
 		// Legal tire minimums: the run sheet's own, else the series rules.
 		$rules = !empty($event['series_id']) ? scope()->one(
 			'SELECT short_name, cold_min_front_kpa, cold_min_rear_kpa, hot_min_kpa, tire_rules FROM series WHERE team_id = :team_id AND id = :id',
