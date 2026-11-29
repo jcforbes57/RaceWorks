@@ -271,13 +271,14 @@ test('stop windows: latest forward from now, earliest backward from the flag', (
 test('two-stop race: windows chain one full tank apart', () => {
 	const plan = Object.assign({}, imsPlan, { race_length_ms: 3 * 3600000 });
 	const s = S.compute(plan, []).summary;
-	// 3 h at 1:35.5 → 114 laps to the flag; 39.7 laps per tank, 39.7 to reserve from the start.
-	assert.strictEqual(s.finishLap, 114);
+	// 3 h at 1:35.5 → 114 laps, less two stops' fill time (2 × 52 s) → 112 laps
+	// to the flag; 39.7 laps per tank, 39.7 to reserve from the start.
+	assert.strictEqual(s.finishLap, 112);
 	assert.strictEqual(s.windows.length, 2);
 	const perTank = 77.5 / 1.95;
 	assert.strictEqual(s.windows[0].latest, Math.floor(perTank));
 	assert.strictEqual(s.windows[1].latest, Math.floor(2 * perTank));
-	assert.strictEqual(s.windows[1].earliest, Math.ceil(114 - perTank));
+	assert.strictEqual(s.windows[1].earliest, Math.ceil(112 - perTank));
 	assert.ok(s.windows[0].earliest <= s.windows[0].latest && s.windows[1].earliest <= s.windows[1].latest);
 });
 
@@ -352,6 +353,18 @@ test('dash rows carry the average L/lap since the fill', () => {
 	const r = S.compute(imsPlan, laps(spec)).rows[2];
 	near(r.dashRate, 2.1, 0.001, 'dash L/lap');
 	assert.strictEqual(r.dashLaps, 3);
+});
+
+test('your 8 h sheet: a 4-lap swing in the finish flips 10 stops to 11', () => {
+	// 80 L tank, 2 L reserve, 2.5 L/lap → 31.2 laps per tank; no stop time set.
+	const plan = Object.assign({}, imsPlan, { race_length_ms: 8 * 3600000, tank_capacity_l: 80, fuel_per_lap_l: 2.5, full_fill_seconds: null });
+	const w = (lap, finish) => S.stopWindows(S.normalisePlan(plan), lap, 70.5, 2.5, finish);
+	const green = w(4, 342);
+	assert.strictEqual(green.length, 10);
+	assert.ok(green[0].latest - green[0].earliest <= 1, 'needs 9.96 tanks: 1 spare lap, narrow windows');
+	const pace = w(3, 346);
+	assert.strictEqual(pace.length, 11);
+	assert.ok(pace[0].latest - pace[0].earliest >= 25, 'needs 10.1 tanks: the 11th stop leaves ~27 spare laps');
 });
 
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

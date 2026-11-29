@@ -101,7 +101,7 @@ Stint colors: orange within 5 minutes of the minimum drive time, green once met,
 
 Not in the workbooks; added so the sheet shows the whole race.
 
-- **Finish lap:** current lap + ceil(time left ÷ average green lap).
+- **Finish lap:** current lap + ceil((time left − stops still to make × stop cost) ÷ average green lap). Stop cost = pit lane time + the longer of the minimum stop time and a full fill. The stop count depends on the finish lap, so this is settled in a few passes.
 - **Per tank:** (tank capacity − reserve) ÷ current burn rate, i.e. laps one fill covers before reserve.
 - **Stops needed (S):** laps from now to the finish not covered by the fuel aboard (laps to reserve), divided by per tank, rounded up.
 - **Stop k latest:** floor(lap + laps to reserve + (k − 1) × per tank). Leave it later and we hit reserve.

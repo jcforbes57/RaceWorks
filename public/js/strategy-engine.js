@@ -80,6 +80,9 @@
 			requiredStops: num(p.required_stops) || 0,
 			minStopMs: num(p.min_stop_ms),
 			pitLaneMs: num(p.pit_lane_ms),
+			// Time a stop costs over a green lap: pit lane plus the stop itself
+			// (the longer of the minimum stop time and a full fill).
+			stopCostMs: (num(p.pit_lane_ms) || 0) + Math.max(num(p.min_stop_ms) || 0, fill && fill > 0 ? fill * 1000 : 0),
 			minDriveMs: num(p.min_drive_ms),
 			maxStintMs: num(p.max_stint_ms),
 			fueling: p.fueling === 'jugs' ? 'jugs' : 'rig',
@@ -437,11 +440,35 @@
 		var avgG = summary.avgGreenMs || p.targetMs;
 		summary.thresholds = p.thresholds;
 		summary.burnRate = lastRates.racing;
-		summary.lapsToFinish = summary.timeLeftMs > 0 && avgG ? Math.ceil(summary.timeLeftMs / avgG - 1e-9) : 0;
+		summary.lapsToFinish = finishLaps(p, raceLap, fuel, lastRates.racing, summary.timeLeftMs, avgG);
 		summary.finishLap = raceLap + summary.lapsToFinish;
 		summary.pitLaps = rows.filter(function (r) { return r.isPit; }).map(function (r) { return r.raceLap; });
 		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap);
 		return { rows: rows, summary: summary };
+	}
+
+	/**
+	 * Laps still to run before the flag: time left at the average green lap,
+	 * less the time the fuel stops still to make will cost. The stop count
+	 * depends on the lap count, so settle it in a few passes.
+	 */
+	function finishLaps(p, lap, fuel, rate, timeLeftMs, avgG) {
+		if (!(timeLeftMs > 0) || !avgG) {
+			return 0;
+		}
+		var n = Math.ceil(timeLeftMs / avgG - 1e-9);
+		if (!p.stopCostMs) {
+			return n;
+		}
+		for (var i = 0; i < 4; i++) {
+			var stops = stopWindows(p, lap, fuel, rate, lap + n).length;
+			var next = Math.max(Math.ceil((timeLeftMs - stops * p.stopCostMs) / avgG - 1e-9), 0);
+			if (next === n) {
+				break;
+			}
+			n = next;
+		}
+		return n;
 	}
 
 	/**
@@ -501,7 +528,7 @@
 		var pits = {};
 		s.windows.forEach(function (w) { pits[w.latest] = true; });
 		var maxSeq = real.reduce(function (m, l) { return Math.max(m, l.seq || 0); }, 0);
-		var pitExtra = (p.pitLaneMs || 0) + (p.minStopMs || 0);
+		var pitExtra = p.stopCostMs || 0;
 		var synth = [];
 		for (var i = 1; i <= n; i++) {
 			var isPit = !!pits[s.lap + i];
