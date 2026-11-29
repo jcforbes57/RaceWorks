@@ -717,14 +717,21 @@ table.sheet tr.predicted td.banded { opacity: 0.7; }
    window for each stop still to come. */
 .race-bar { margin: 10px 0 12px; }
 /* Side margins leave room for the window lap numbers at either end. */
-.race-track { position: relative; height: 26px; margin: 0 2.2rem; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); }
+.race-track { position: relative; height: 34px; margin: 0 2.2rem; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); }
 .race-fill { position: absolute; inset: 0 auto 0 0; background: var(--green); opacity: 0.55; }
-.race-window { position: absolute; top: 3px; bottom: 3px; background: rgba(255, 107, 53, 0.25); border: 1px solid var(--orange); border-radius: 2px; min-width: 4px; }
-.race-window-no { position: absolute; left: 3px; top: 50%; transform: translateY(-50%); font: 700 0.7rem var(--mono); color: var(--orange); }
+.race-window { position: absolute; height: 14px; background: rgba(255, 107, 53, 0.15); border: 1px solid var(--orange); border-radius: 2px; min-width: 4px; }
+.race-window.lane-a { top: 2px; }
+.race-window.lane-b { bottom: 2px; }
+.race-window.next { background: rgba(255, 107, 53, 0.4); }
+.race-window-no { position: absolute; left: 3px; top: 50%; transform: translateY(-50%); font: 700 0.62rem var(--mono); color: var(--orange); }
 /* Earliest lap just left of each window, latest just right of it. */
-.race-window-from, .race-window-to { position: absolute; top: 50%; transform: translateY(-50%); font: 700 0.72rem var(--mono); color: var(--orange); white-space: nowrap; }
+.race-window-from, .race-window-to { position: absolute; top: 50%; transform: translateY(-50%); font: 700 0.66rem var(--mono); color: var(--orange); white-space: nowrap; }
 .race-window-from { right: calc(100% + 4px); }
 .race-window-to { left: calc(100% + 4px); }
+/* Phones: no room for every window's numbers, so label only the next stop. */
+@media (max-width: 700px) {
+	.race-window:not(.next) .race-window-from, .race-window:not(.next) .race-window-to { display: none; }
+}
 .race-pit { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--orange); }
 .race-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; }
 .race-legend { margin-left: 2.2rem; margin-right: 2.2rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 4px; font: 0.75rem var(--mono); color: var(--text-2); }

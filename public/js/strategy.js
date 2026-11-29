@@ -140,7 +140,8 @@
 			['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function () { return 'calc banded'; }, function (r) { return fuelBand(r.fuelLeft); }],
 			['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
 			['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
-				function (r) { return 'dash' + (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1 ? ' dash-off' : ''); }],
+				function (r) { return 'dash' + (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1 ? ' dash-off' : ''); }, null,
+				function (r) { return r.dashRate ? (r.dashRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill' : ''; }],
 			['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
 			['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
 			jugMode
@@ -201,6 +202,8 @@
 			tr.className = classes.join(' ');
 			COLS.forEach(function (c) {
 				var td = cell('td', c[1](r), c[2] ? c[2](r) : '');
+				var tip = c[4] ? c[4](r) : '';
+				if (tip) { td.title = tip; }
 				var b = c[3] ? c[3](r) : null;
 				if (b) {
 					// Data-driven colour, so it can't live in rw.css.
@@ -315,7 +318,9 @@
 		track.appendChild(fill);
 		s.windows.forEach(function (w) {
 			var win = document.createElement('div');
-			win.className = 'race-window';
+			// Odd stops in the top lane, even in the bottom, so neighbouring
+			// windows (which overlap on long races) and their lap numbers stay apart.
+			win.className = 'race-window ' + (w.stop % 2 ? 'lane-a' : 'lane-b') + (w.stop === 1 ? ' next' : '');
 			win.style.left = pct(w.earliest - 1);
 			win.style.width = 'calc(' + pct(w.latest - w.earliest + 1) + ' + 2px)';
 			win.title = 'Stop ' + w.stop + ': any lap from ' + w.earliest + ' to ' + w.latest;
@@ -341,7 +346,8 @@
 		legend.className = 'race-legend';
 		legend.appendChild(cell('span', 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run, ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
 		var winText = s.windows.length
-			? s.windows.map(function (w) { return 'Stop ' + w.stop + ': laps ' + w.earliest + '–' + w.latest; }).join(' · ')
+			? s.windows.slice(0, 3).map(function (w) { return 'Stop ' + w.stop + ': laps ' + w.earliest + '–' + w.latest; }).join(' · ')
+				+ (s.windows.length > 3 ? ' · +' + (s.windows.length - 3) + ' more' : '')
 			: (s.timeLeftMs > 0 ? 'Enough fuel to the flag' : 'Race over');
 		legend.appendChild(cell('span', winText + ' (at ' + (s.burnRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap)', 'race-windows'));
 		box.appendChild(legend);

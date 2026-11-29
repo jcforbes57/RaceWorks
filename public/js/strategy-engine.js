@@ -218,6 +218,8 @@
 				fuel = dashLeft;
 				usedThisStint = dashUsed;
 				dashRate = dashUsed / (sinceStop + 1);
+				row.dashRate = dashRate;
+				row.dashLaps = sinceStop + 1;
 				if (!isPit) {
 					row.fuelSource = 'dash';
 				}

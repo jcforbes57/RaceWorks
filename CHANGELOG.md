@@ -12,6 +12,8 @@ The strategy sheet now forecasts the rest of the race.
 - **Colour bands:** every read-out cell has a coloured 3px border; Fuel left and Laps to reserve (in the read-out and the table) go green, then yellow, then shade to red towards 0. Thresholds are in Plan settings (defaults 20 / 10 L and 10 / 5 laps).
 - **Full tank** tick on pit stops (on by default): the car leaves with the plan's usable capacity and the litres added are kept for information (marked F) and for the measured L/lap, like typing the full-tank value into the old sheet's "Fuel in car" column. Untick it for a short fill: fuel in car if typed, else remaining + added. Migration 010: run "Apply updates" after deploying.
 - Progress bar shows each window's earliest lap to its left and latest lap to its right.
+- Progress bar on long races: odd stops in a top lane and even stops in a bottom lane so overlapping windows and their lap numbers stay readable; the next stop's window is highlighted; the summary line lists the next three windows. On phones only the next window is numbered.
+- Used dash cells have a tooltip with the average L/lap since the fill.
 - Lap table headers and values are centred (notes stay left-aligned).
 - **Dash readings are fact:** a "Dash used" value replaces the estimated fuel used for the stint, so fuel left, laps to reserve, stops, windows and the forecast all follow it. On a pit lap it sets the fuel before the fill.
 - "Used stint" is split into **Used est** (what the per-lap rates say) and **Used dash** (the reading, orange when 1 L or more off the estimate). The "Dash laps" column is gone; Laps to res. now covers it.

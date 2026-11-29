@@ -337,4 +337,21 @@ test('full tank: fuel comes from capacity, litres added are information only', (
 	near(short[10].fuelLeft, 79.5 - 11 * 1.95 + 10.0, 0.001, 'short fill: remaining + added');
 });
 
+test('pace laps never count toward lap averages or race time, however long', () => {
+	const green = [['G', '1:36'], ['G', '1:35'], ['G', '1:37']];
+	const base = S.compute(imsPlan, laps(green)).summary;
+	const withPace = S.compute(imsPlan, laps([['P', '5:00'], ['P', '9:59']].concat(green))).summary;
+	assert.strictEqual(withPace.avgGreenMs, base.avgGreenMs, 'avg green');
+	assert.strictEqual(withPace.elapsedMs, base.elapsedMs, 'race time');
+	assert.strictEqual(withPace.lap, base.lap, 'race lap count');
+	assert.strictEqual(withPace.finishLap, base.finishLap, 'projected finish');
+});
+
+test('dash rows carry the average L/lap since the fill', () => {
+	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.3 }]];
+	const r = S.compute(imsPlan, laps(spec)).rows[2];
+	near(r.dashRate, 2.1, 0.001, 'dash L/lap');
+	assert.strictEqual(r.dashLaps, 3);
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
