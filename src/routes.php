@@ -116,6 +116,15 @@ return function (Router $r): void {
 
 	// ── Jobs ──────────────────────────────────────────────────────────────────
 	$r->get('/jobs', [JobsController::class, 'index']);
+
+	// ── Checklists ────────────────────────────────────────────────────────────
+	$r->get('/checklists', [\RaceWorks\Controllers\ChecklistsController::class, 'index']);
+	$r->post('/checklists', [\RaceWorks\Controllers\ChecklistsController::class, 'start'], ['perm' => 'jobs.edit']);
+	$r->get('/checklists/{id}', [\RaceWorks\Controllers\ChecklistsController::class, 'show']);
+	$r->get('/checklists/{id}/state', [\RaceWorks\Controllers\ChecklistsController::class, 'state']);
+	$r->post('/checklists/{id}/items/{itemId}', [\RaceWorks\Controllers\ChecklistsController::class, 'saveItem'], ['perm' => 'jobs.edit']);
+	$r->post('/checklists/{id}/items/{itemId}/job', [\RaceWorks\Controllers\ChecklistsController::class, 'makeJob'], ['perm' => 'jobs.edit']);
+	$r->post('/checklists/{id}/archive', [\RaceWorks\Controllers\ChecklistsController::class, 'archive'], ['perm' => 'jobs.edit']);
 	$r->get('/job-lists/{id}', [JobsController::class, 'show']);
 	$r->post('/job-lists/{id}/add', [JobsController::class, 'quickAdd'], ['perm' => 'jobs.edit']);
 	$r->post('/job-lists/{id}/copy', [JobsController::class, 'copy'], ['perm' => 'jobs.edit']);

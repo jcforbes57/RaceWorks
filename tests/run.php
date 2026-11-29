@@ -181,6 +181,15 @@ check($groups['18-R08-23'] === [2, 2], 'each name knows its set and position');
 [$names] = \RaceWorks\Controllers\GarageController::fromPattern('P-{NNN}', 3, 9, false, ['FL']);
 check($names === ['P-009', 'P-010', 'P-011'], 'running numbers pad to the number of Ns');
 
+// ── Checklist templates ─────────────────────────────────────────────────────
+$ck = \RaceWorks\Checklist::parse("# comment\n## After\nClean car\nPads | input: mm | fields: FA 1, FA 2\nPump out fuel | link: pumpout | note: litres\nTires off | choice: Save, Discard\nNotes | text\nOdd | link: nonsense");
+check(count($ck) === 6 && $ck[0]['section'] === 'After' && $ck[0]['spec'] === [], 'checklist: sections and plain items');
+check($ck[1]['spec'] === ['input' => 'mm', 'fields' => ['FA 1', 'FA 2']], 'checklist: several numbers with a unit');
+check($ck[2]['spec'] === ['link' => 'pumpout', 'note' => 'litres'], 'checklist: run sheet links and notes');
+check($ck[3]['spec']['choice'] === ['Save', 'Discard'] && $ck[4]['spec'] === ['text' => true], 'checklist: choices and text');
+check(!isset($ck[5]['spec']['link']), 'checklist: unknown links are ignored');
+check(count(\RaceWorks\Checklist::parse(\RaceWorks\Checklist::WORK_LIST_718)) === 22, 'the 718 work list template parses to 22 items');
+
 // ── Encryption ───────────────────────────────────────────────────────────────
 $secret = Crypto::encrypt('TT1274B76');
 check(str_starts_with((string) $secret, 'v1:') && !str_contains((string) $secret, 'TT1274'), 'encrypted value hides the plain text');
