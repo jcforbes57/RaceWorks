@@ -16,6 +16,10 @@ The strategy sheet now forecasts the rest of the race.
 - **Projected finish lap counts pit time:** each stop still to make costs pit lane time plus the longer of the minimum stop time and a full fill, so long races no longer over-project laps (and stops). The forecast now ends at the flag.
 - **Stops left** (table column and read-out) now uses the same sum as the progress bar's windows (burn rate, finish net of pit time) instead of the spreadsheet's plan-rate formula, so the three always agree.
 - **Stats** under the sheet: per driver and overall laps, best lap, average green lap, and measured L/lap (full-to-full stops and dash readings only, credited to whoever drove each lap).
+- **Strategy is now Run Sheets** in the menu, event tabs and page titles (links under /strategy still work).
+- Progress bar: windows share one lane and only split into two offset lanes when neighbours would touch; a thin line marks every hour of the race clock.
+- Stats: total drive time per driver (race laps, pace laps not counted).
+- The page draws each part separately, so one part failing can't hide the lap entry form; a message says what failed.
 - Used dash cells have a tooltip with the average L/lap since the fill.
 - Lap table headers and values are centred (notes stay left-aligned).
 - **Dash readings are fact:** a "Dash used" value replaces the estimated fuel used for the stint, so fuel left, laps to reserve, stops, windows and the forecast all follow it. On a pit lap it sets the fuel before the fill.

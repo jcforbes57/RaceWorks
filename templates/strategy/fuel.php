@@ -84,7 +84,7 @@ $ordinal = fn (int $n) => $n . ([1 => 'st', 2 => 'nd', 3 => 'rd'][$n % 100 >= 11
 
 			<div class="fuel-added<?= $c['complete'] ? ' is-complete' : '' ?>">
 				<span class="val"><?= e($vol($c['used_l'], $fu)) ?> <?= e($fu) ?></span>
-				<span class="lbl"><?= $c['complete'] ? 'Fuel added: used for this stop on the strategy sheet' : ($c['weighed'] ? 'Not used yet: finish the after weights' : 'Nothing weighed yet') ?></span>
+				<span class="lbl"><?= $c['complete'] ? 'Fuel added: used for this stop on the run sheet' : ($c['weighed'] ? 'Not used yet: finish the after weights' : 'Nothing weighed yet') ?></span>
 			</div>
 			<?php foreach ($c['problems'] as $problem): ?><p class="flag-note"><?= e($problem) ?></p><?php endforeach; ?>
 

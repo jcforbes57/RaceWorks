@@ -575,11 +575,11 @@
 	function stats(plan, laps) {
 		var rows = compute(plan, laps).rows;
 		var by = {};
-		var overall = { laps: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
+		var overall = { laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
 		function bucket(id) {
 			var key = id || '';
 			if (!by[key]) {
-				by[key] = { driverId: id || null, laps: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
+				by[key] = { driverId: id || null, laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
 			}
 			return by[key];
 		}
@@ -607,6 +607,9 @@
 				b.laps += 1;
 				overall.laps += 1;
 				if (ms !== null) {
+					// Drive time is race time: pace laps don't count, as for min drive rules.
+					b.driveMs += ms;
+					overall.driveMs += ms;
 					if (b.bestMs === null || ms < b.bestMs) { b.bestMs = ms; }
 					if (overall.bestMs === null || ms < overall.bestMs) { overall.bestMs = ms; }
 				}

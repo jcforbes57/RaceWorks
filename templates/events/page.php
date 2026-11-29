@@ -7,7 +7,7 @@ $tabs = [
 	'sessions' => [$base . '/sessions', 'Sessions'],
 	'logistics' => [$base . '/logistics', 'Logistics'],
 	'doc' => [$base . '/doc', 'Team doc'],
-	'strategy' => [$base . '/strategy', 'Strategy'],
+	'strategy' => [$base . '/strategy', 'Run sheets'],
 ];
 ?>
 <div class="page-head">

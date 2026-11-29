@@ -42,6 +42,9 @@
 	};
 	boot.laps.forEach(function (l) { state.server[l.id] = l; });
 
+	// practice | qualifying | race (older run sheets have no mode: race).
+	function mode() { return state.plan.mode || 'race'; }
+
 	var driverNames = {};
 	boot.drivers.forEach(function (d) { driverNames[d.id] = d.name; });
 
@@ -171,15 +174,39 @@
 
 	var lastSummary = null;
 
+	// Each part of the page draws on its own: if one hits a problem (odd data,
+	// a stale cached file), the others, and above all the lap entry form,
+	// still work, and the problem is shown instead of failing silently.
+	var failed = {};
+	function safely(name, fn) {
+		try {
+			fn();
+			delete failed[name];
+		} catch (e) {
+			failed[name] = e && e.message ? e.message : String(e);
+			if (window.console) { console.error('Run sheet: ' + name, e); }
+		}
+		var box = $('sheet-error');
+		if (box) {
+			var keys = Object.keys(failed);
+			box.hidden = !keys.length;
+			box.textContent = keys.length ? 'Part of this page could not be drawn (' + keys.map(function (k) { return k + ': ' + failed[k]; }).join('; ') + '). Laps can still be entered; try reloading.' : '';
+		}
+	}
+
 	function render() {
-		var result = S.forecast(state.plan, merged());
-		lastSummary = result.summary;
-		renderControl();
-		renderBar(result.summary);
-		renderReadout(result.summary);
-		renderStats(S.stats(state.plan, merged()));
-		renderTable(result.rows);
-		renderPlan(result.summary.plan);
+		safely('control', renderControl);
+		var result = null;
+		safely('sheet', function () {
+			result = S.forecast(state.plan, merged());
+			lastSummary = result.summary;
+		});
+		if (!result) { return null; }
+		safely('progress bar', function () { renderBar(result.summary, result.rows); });
+		safely('read-out', function () { renderReadout(result.summary); });
+		safely('table', function () { renderTable(result.rows); });
+		safely('stats', function () { renderStats(S.stats(state.plan, merged())); });
+		safely('plan', function () { renderPlan(result.summary.plan); });
 		return result;
 	}
 
@@ -303,9 +330,10 @@
 		}
 	}
 
-	// Race progress: laps from the start to the projected flag, where we are,
-	// stops already made, and the window for each stop still to make.
-	function renderBar(s) {
+	// Progress: laps from the start to the projected flag, where we are, a
+	// thin line on every hour of the race clock, stops already made and
+	// (race mode) the window for each stop still to make.
+	function renderBar(s, rows) {
 		var box = $('race-bar');
 		if (!box) { return; }
 		box.textContent = '';
@@ -313,20 +341,39 @@
 		var pct = function (lap) { return Math.max(0, Math.min(100, lap / total * 100)) + '%'; };
 		var track = document.createElement('div');
 		track.className = 'race-track';
+		box.appendChild(track);   // in the page first, so its width can be measured
+
 		var fill = document.createElement('div');
 		fill.className = 'race-fill';
 		fill.style.width = pct(s.lap);
 		track.appendChild(fill);
-		s.windows.forEach(function (w) {
+
+		hourMarks(s, rows, total).forEach(function (h) {
+			var line = document.createElement('div');
+			line.className = 'race-hour';
+			line.style.left = pct(h.lap);
+			line.title = h.hour + 'h at about lap ' + Math.round(h.lap);
+			line.appendChild(cell('span', h.hour + 'h', 'race-hour-lbl'));
+			track.appendChild(line);
+		});
+
+		// Windows share one lane unless neighbours (or their lap numbers) would
+		// touch; then odd stops go in a top lane and even stops below.
+		var windows = s.windows || [];
+		var pxPerLap = track.clientWidth / total;
+		var labelPx = 30;
+		var crowded = windows.some(function (w, i) {
+			var next = windows[i + 1];
+			return next && (next.earliest - 1 - w.latest) * pxPerLap < labelPx * 2;
+		});
+		windows.forEach(function (w) {
 			var win = document.createElement('div');
-			// Odd stops in the top lane, even in the bottom, so neighbouring
-			// windows (which overlap on long races) and their lap numbers stay apart.
-			win.className = 'race-window ' + (w.stop % 2 ? 'lane-a' : 'lane-b') + (w.stop === 1 ? ' next' : '');
+			win.className = 'race-window ' + (crowded ? (w.stop % 2 ? 'lane-a' : 'lane-b') : 'lane-one') + (w.stop === 1 ? ' next' : '');
 			win.style.left = pct(w.earliest - 1);
 			win.style.width = 'calc(' + pct(w.latest - w.earliest + 1) + ' + 2px)';
 			win.title = 'Stop ' + w.stop + ': any lap from ' + w.earliest + ' to ' + w.latest;
 			win.appendChild(cell('span', String(w.stop), 'race-window-no'));
-			win.appendChild(cell('span', String(w.earliest), 'race-window-from'));
+			if (w.earliest !== w.latest) { win.appendChild(cell('span', String(w.earliest), 'race-window-from')); }
 			win.appendChild(cell('span', String(w.latest), 'race-window-to'));
 			track.appendChild(win);
 		});
@@ -341,17 +388,46 @@
 		now.className = 'race-now';
 		now.style.left = pct(s.lap);
 		track.appendChild(now);
-		box.appendChild(track);
 
 		var legend = document.createElement('div');
 		legend.className = 'race-legend';
 		legend.appendChild(cell('span', 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run, ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
-		var winText = s.windows.length
-			? s.windows.slice(0, 3).map(function (w) { return 'Stop ' + w.stop + ': laps ' + w.earliest + '–' + w.latest; }).join(' · ')
-				+ (s.windows.length > 3 ? ' · +' + (s.windows.length - 3) + ' more' : '')
-			: (s.timeLeftMs > 0 ? 'Enough fuel to the flag' : 'Race over');
-		legend.appendChild(cell('span', winText + ' (at ' + (s.burnRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap)', 'race-windows'));
+		if (mode() === 'race') {
+			var winText = windows.length
+				? windows.slice(0, 3).map(function (w) { return 'Stop ' + w.stop + ': laps ' + w.earliest + '–' + w.latest; }).join(' · ')
+					+ (windows.length > 3 ? ' · +' + (windows.length - 3) + ' more' : '')
+				: (s.timeLeftMs > 0 ? 'Enough fuel to the flag' : 'Race over');
+			legend.appendChild(cell('span', winText + ' (at ' + (s.burnRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap)', 'race-windows'));
+		}
 		box.appendChild(legend);
+	}
+
+	// Where each whole hour of the clock falls, in laps: from the laps run
+	// (and forecast rows), then at the average green lap past the last row.
+	function hourMarks(s, rows, total) {
+		var out = [];
+		var lengthMs = s.elapsedMs + Math.max(s.timeLeftMs, 0);
+		var racing = (rows || []).filter(function (r) { return !r.isPace && r.lap_ms; });
+		var avg = s.avgGreenMs || (s.plan && s.plan.targetMs) || null;
+		for (var h = 1; h * 3600000 < lengthMs; h++) {
+			var at = h * 3600000;
+			var lap = null;
+			var prevElapsed = 0;
+			for (var i = 0; i < racing.length; i++) {
+				var r = racing[i];
+				if (r.elapsedMs >= at) {
+					lap = r.raceLap - 1 + (at - prevElapsed) / Math.max(r.elapsedMs - prevElapsed, 1);
+					break;
+				}
+				prevElapsed = r.elapsedMs;
+			}
+			if (lap === null && avg) {
+				var lastLap = racing.length ? racing[racing.length - 1].raceLap : 0;
+				lap = lastLap + (at - prevElapsed) / avg;
+			}
+			if (lap !== null && lap < total) { out.push({ hour: h, lap: lap }); }
+		}
+		return out;
 	}
 
 	// Stats at the bottom: per driver and overall, from laps actually run.
@@ -365,6 +441,7 @@
 			[
 				[name, ''],
 				[d.laps, 'num'],
+				[fmtClock(d.driveMs), 'num'],
 				[fmt(d.bestMs), 'num'],
 				[fmt(d.avgGreenMs), 'num'],
 				[d.fuelPerLap === null ? '' : (d.fuelPerLap / U.litresPerUnit).toFixed(2), 'num'],
@@ -467,7 +544,7 @@
 	function showPitFields(on) {
 		form.querySelectorAll('.pit-only').forEach(function (el) { el.hidden = !on; });
 		// With a full tank the fuel in the car is known, so there's nothing to type.
-		f.incar.closest('.field').hidden = !on || f.full.checked;
+		if (f.incar && f.full) { f.incar.closest('.field').hidden = !on || f.full.checked; }
 	}
 
 	function error(message) {
@@ -585,7 +662,7 @@
 		f.lap.focus();
 	});
 	f.pit.addEventListener('change', function () { showPitFields(f.pit.checked); });
-	f.full.addEventListener('change', function () { showPitFields(f.pit.checked); });
+	if (f.full) { f.full.addEventListener('change', function () { showPitFields(f.pit.checked); }); }
 	form.querySelectorAll('[data-flag]').forEach(function (b) {
 		b.addEventListener('click', function () { setFlag(b.getAttribute('data-flag')); f.lap.focus(); });
 	});

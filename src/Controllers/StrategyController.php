@@ -14,7 +14,8 @@ use RaceWorks\FuelJugs;
 use RaceWorks\Lookup;
 
 /**
- * The live strategy sheet.
+ * Run sheets (formerly "strategy"): the live lap log, in practice,
+ * qualifying or race mode. URLs and code keep the strategy name.
  *
  * One person at a time is "in control" and types laps; everyone else views.
  * Control is a lock on the plan row (editor_user_id + editor_seen_at): the
@@ -55,7 +56,7 @@ final class StrategyController {
 			$plans[$p['event_id']][] = $p;
 		}
 		return view('strategy/index', [
-			'title' => 'Strategy',
+			'title' => 'Run Sheets',
 			'nav' => 'strategy',
 			'events' => $events,
 			'plans' => $plans,
@@ -71,7 +72,7 @@ final class StrategyController {
 			['id' => $plan['entry_id']],
 		) : null;
 		return view('strategy/show', [
-			'title' => $plan['name'] . ' · Strategy',
+			'title' => $plan['name'] . ' · Run sheet',
 			'nav' => 'strategy',
 			'wide' => true,
 			'plan' => $plan,
@@ -204,7 +205,7 @@ final class StrategyController {
 		$event = scope()->findOrFail('events', $plan['event_id']);
 		$assetId = $plan['entry_id'] ? scope()->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
 		if (!$assetId) {
-			flash('Choose the car for this plan first (plan settings).', 'error');
+			flash('Choose the car for this run sheet first (Settings).', 'error');
 			return redirect('/strategy/' . $id);
 		}
 		$laps = (int) scope()->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL', ['plan' => $id]);
@@ -221,7 +222,7 @@ final class StrategyController {
 			scope()->update('track_sessions', $plan['session_id'], $data);
 			flash("Session updated: {$laps} laps (pace laps included).");
 		} else {
-			$sessionId = scope()->insert('track_sessions', $data + ['notes' => 'From the strategy lap log']);
+			$sessionId = scope()->insert('track_sessions', $data + ['notes' => 'From the run sheet']);
 			scope()->update('strategy_plans', $id, ['session_id' => $sessionId], false);
 			flash("Logged as a session: {$laps} laps (pace laps included). Car and part mileage now include it.");
 		}

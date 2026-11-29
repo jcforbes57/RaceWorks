@@ -8,7 +8,7 @@ $fuel = fuel_unit();
 ?>
 <div class="strat-head">
 	<div>
-		<div class="crumbs"><a href="<?= e(url('/events')) ?>">Events</a> / <a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>"><?= e($event['name']) ?></a></div>
+		<div class="crumbs"><a href="<?= e(url('/events')) ?>">Events</a> / <a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>"><?= e($event['name']) ?></a> / Run sheets</div>
 		<h1><?= e($plan['name']) ?></h1>
 		<div class="meta">
 			<?= $entry ? e(($entry['race_number'] ? '#' . $entry['race_number'] . ' · ' : '') . $entry['nickname']) . '<span class="sep">/</span>' : '' ?>
@@ -18,7 +18,7 @@ $fuel = fuel_unit();
 		</div>
 	</div>
 	<div class="actions">
-		<?php if (can('strategy.edit')): ?><a class="btn" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Plan settings</a><?php endif; ?>
+		<?php if (can('strategy.edit')): ?><a class="btn" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Settings</a><?php endif; ?>
 		<?php if ($event['fueling'] === 'jugs'): ?><a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a><?php endif; ?>
 		<button type="button" class="btn" id="download-csv">Download CSV</button>
 		<?php if (can('strategy.edit')): ?>
@@ -28,6 +28,7 @@ $fuel = fuel_unit();
 </div>
 
 <div class="control-state" id="control" aria-live="polite"></div>
+<p class="field-error" id="sheet-error" hidden></p>
 
 <div class="race-bar" id="race-bar" aria-label="Race progress and fuel stop windows"></div>
 
@@ -102,11 +103,11 @@ $fuel = fuel_unit();
 <section class="race-stats">
 	<h2>Stats</h2>
 	<table class="grid stats-grid">
-		<thead><tr><th>Driver</th><th class="num">Laps</th><th class="num">Best lap</th><th class="num">Avg green</th><th class="num"><?= e($fuel) ?>/lap</th><th class="num">Laps measured</th></tr></thead>
+		<thead><tr><th>Driver</th><th class="num">Laps</th><th class="num">Drive time</th><th class="num">Best lap</th><th class="num">Avg green</th><th class="num"><?= e($fuel) ?>/lap</th><th class="num">Laps measured</th></tr></thead>
 		<tbody id="stats-body"></tbody>
 	</table>
 	<p class="empty" id="stats-empty">No laps yet.</p>
-	<p class="hint">Avg green leaves out yellow, pace, in- and out-laps. <?= e($fuel) ?>/lap is measured, never the planned rate: from fuel put back in at a full-to-full stop, or the latest dash reading in a stint, shared across the laps driven in it (pace laps included, since they burn fuel). Laps measured is how many laps that covers.</p>
+	<p class="hint">Drive time is the driver's race lap times added up (pace laps not counted). Avg green leaves out yellow, pace, in- and out-laps. <?= e($fuel) ?>/lap is measured, never the planned rate: from fuel put back in at a full-to-full stop, or the latest dash reading in a stint, shared across the laps driven in it (pace laps included, since they burn fuel). Laps measured is how many laps that covers.</p>
 </section>
 
 <details class="plan-details">

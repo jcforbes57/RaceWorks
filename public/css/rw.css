@@ -725,6 +725,7 @@ table.sheet tr.predicted td.banded { opacity: 0.7; }
 .race-track { position: relative; height: 34px; margin: 0 2.2rem; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); }
 .race-fill { position: absolute; inset: 0 auto 0 0; background: var(--green); opacity: 0.55; }
 .race-window { position: absolute; height: 14px; background: rgba(255, 107, 53, 0.15); border: 1px solid var(--orange); border-radius: 2px; min-width: 4px; }
+.race-window.lane-one { top: 6px; bottom: 6px; height: auto; }
 .race-window.lane-a { top: 2px; }
 .race-window.lane-b { bottom: 2px; }
 .race-window.next { background: rgba(255, 107, 53, 0.4); }
@@ -737,6 +738,9 @@ table.sheet tr.predicted td.banded { opacity: 0.7; }
 @media (max-width: 700px) {
 	.race-window:not(.next) .race-window-from, .race-window:not(.next) .race-window-to { display: none; }
 }
+/* A thin line on every hour of the race clock, labelled at the top. */
+.race-hour { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, 0.28); pointer-events: none; }
+.race-hour-lbl { position: absolute; top: 1px; left: 3px; font: 0.56rem var(--mono); color: var(--text-3); }
 .race-pit { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--orange); }
 .race-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; }
 .race-legend { margin-left: 2.2rem; margin-right: 2.2rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 4px; font: 0.75rem var(--mono); color: var(--text-2); }

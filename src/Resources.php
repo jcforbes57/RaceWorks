@@ -220,7 +220,7 @@ final class Resources {
 					'end_date' => ['label' => 'Last day', 'type' => 'date', 'required' => true],
 					'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['planned' => 'Planned', 'confirmed' => 'Confirmed', 'completed' => 'Completed', 'cancelled' => 'Cancelled']],
 					'fueling' => ['label' => 'Fueling', 'type' => 'select', 'options' => ['rig' => 'Fuel rig', 'jugs' => 'Fuel jugs'],
-						'help' => 'Jugs adds jugs-to-full on the strategy sheet and jug weighing per stop'],
+						'help' => 'Jugs adds jugs-to-full on the run sheet and jug weighing per stop'],
 					'fuel_density_kg_l' => ['label' => 'Fuel density', 'type' => 'density', 'decimals' => 3,
 						'help' => 'Blank = team default. Used to turn jug weights into fuel.'],
 					'highlights' => ['label' => 'Highlights', 'type' => 'textarea', 'wide' => true, 'help' => 'Opening paragraph of the event doc'],
@@ -707,7 +707,7 @@ final class Resources {
 			// ── Strategy ───────────────────────────────────────────────────────
 			'plans' => [
 				'table' => 'strategy_plans',
-				'label' => 'strategy plan',
+				'label' => 'run sheet',
 				'perm' => 'strategy.edit',
 				'parent' => ['key' => 'event_id', 'table' => 'events'],
 				'zone' => $eventZone,

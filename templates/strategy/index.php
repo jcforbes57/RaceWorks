@@ -1,12 +1,12 @@
 <div class="page-head">
 	<div>
-		<h1>Strategy</h1>
-		<div class="meta">Race engineering sheets: fuel, stints and the live lap log, one per race</div>
+		<h1>Run Sheets</h1>
+		<div class="meta">Live lap logs with fuel for practice/testing, qualifying and races (with stint and pit strategy)</div>
 	</div>
 </div>
 
 <?php if (!$events): ?>
-	<p class="empty">Strategy plans belong to an event. <?php if (can('core.edit')): ?><a href="<?= e(url('/events/new')) ?>">Add an event</a> first.<?php endif; ?></p>
+	<p class="empty">Run sheets belong to an event. <?php if (can('core.edit')): ?><a href="<?= e(url('/events/new')) ?>">Add an event</a> first.<?php endif; ?></p>
 <?php endif; ?>
 
 <?php $shownPast = false; foreach ($events as $ev): ?>
@@ -23,10 +23,10 @@
 	?>
 	<div class="section-head">
 		<h2><a href="<?= e(url('/events/' . $ev['id'])) ?>"><?= e($ev['name']) ?></a> <span class="muted small"><?= e(fmt_date_range($ev['start_date'], $ev['end_date'])) ?><?= $ev['track_name'] ? ' · ' . e($ev['track_name']) : '' ?><?= $ev['fueling'] === 'jugs' ? ' · fuel jugs' : '' ?></span></h2>
-		<div class="actions"><?php if (can('strategy.edit')): ?><a href="<?= e(url('/plans/new', ['event_id' => $ev['id']])) ?>">+ New plan</a><?php endif; ?></div>
+		<div class="actions"><?php if (can('strategy.edit')): ?><a href="<?= e(url('/plans/new', ['event_id' => $ev['id']])) ?>">+ New run sheet</a><?php endif; ?></div>
 	</div>
 	<?php if (!$list): ?>
-		<p class="empty">No plans yet.</p>
+		<p class="empty">No run sheets yet.</p>
 	<?php else: ?>
 		<table class="grid">
 			<tbody>

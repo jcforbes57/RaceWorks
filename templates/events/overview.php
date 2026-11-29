@@ -34,7 +34,7 @@
 		<div class="figures">
 			<div class="figure"><span class="val"><?= e($counts['crew']) ?></span><span class="lbl">On roster</span></div>
 			<div class="figure"><span class="val"><?= e($counts['sessions']) ?></span><span class="lbl">Sessions</span></div>
-			<div class="figure"><span class="val"><?= e($counts['plans']) ?></span><span class="lbl">Strategy plans</span></div>
+			<div class="figure"><span class="val"><?= e($counts['plans']) ?></span><span class="lbl">Run sheets</span></div>
 			<div class="figure<?= $openItems ? ' warn' : ' good' ?>"><span class="val"><?= e(count($openItems)) ?></span><span class="lbl">Open items</span></div>
 		</div>
 
