@@ -17,6 +17,8 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 			<?= e(fmt_ms((int) $plan['race_length_ms'], true, 0)) ?> <?= $mode === 'race' ? 'race' : 'session' ?>
 			<?php if ($plan['race_start_at']): ?><span class="sep">/</span>green <?= e(fmt_dt($plan['race_start_at'], $zone, 'D g:i A T')) ?><?php endif; ?>
 			<?php if ($plan['stint_rule_text']): ?><span class="sep">/</span>stints <?= e($plan['stint_rule_text']) ?><?php endif; ?>
+			<?php if (!empty($plan['pregrid_at'])): ?><span class="sep">/</span>pre-grid closes <?= e(fmt_dt($plan['pregrid_at'], $zone, 'g:i A')) ?><?php endif; ?>
+			<?php foreach (entry_crew($plan['entry_id']) as $role => $who): ?><span class="sep">/</span><?= e($role) ?> <?= e($who) ?><?php endforeach; ?>
 		</div>
 	</div>
 	<div class="actions">

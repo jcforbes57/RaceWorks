@@ -32,6 +32,14 @@
 			<?php if (isset($errors['name'])): ?><div class="field-error"><?= e($errors['name']) ?></div><?php endif; ?>
 		</div>
 		<div class="field">
+			<label for="kind">Kind</label>
+			<select id="kind" name="kind"><?php foreach (\RaceWorks\Controllers\SetupsController::KIND_LABELS as $k => $label): ?><option value="<?= e($k) ?>"<?= $kind === $k ? ' selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
+		</div>
+		<div class="field wide">
+			<label for="conditions">Measured with</label>
+			<input id="conditions" name="conditions" maxlength="255" value="<?= e($conditions) ?>" placeholder="No fuel, ARBs disconnected, driver weight in">
+		</div>
+		<div class="field">
 			<label for="event_id">Event</label>
 			<select id="event_id" name="event_id"><option value="">—</option><?php foreach ($events as $id => $label): ?><option value="<?= e($id) ?>"<?= $eventId === $id ? ' selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
 		</div>

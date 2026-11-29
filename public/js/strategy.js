@@ -1260,6 +1260,7 @@
 		if (mins.length) { basis.push('legal min ' + mins.join(' · ')); }
 		head.appendChild(cell('span', basis.length ? basis.join(' · ') + ' (' + U.pressure + ')' : 'Set the baseline temperatures and legal minimums in Settings.', 'muted'));
 		box.appendChild(head);
+		if (p.tire_rules) { box.appendChild(cell('p', p.tire_rules, 'muted small pre-line')); }
 
 		// Carry-forward from the previous session for this car.
 		var from = boot.baselineFrom;

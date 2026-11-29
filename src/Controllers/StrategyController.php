@@ -285,6 +285,17 @@ final class StrategyController {
 		$event = scope()->find('events', $plan['event_id']);
 		$payload['fueling'] = $event['fueling'] ?? 'rig';
 		$payload['density'] = fuel_density($event);
+		// Legal tire minimums: the run sheet's own, else the series rules.
+		$rules = !empty($event['series_id']) ? scope()->one(
+			'SELECT short_name, cold_min_front_kpa, cold_min_rear_kpa, hot_min_kpa, tire_rules FROM series WHERE team_id = :team_id AND id = :id',
+			['id' => $event['series_id']],
+		) : null;
+		foreach (['cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa'] as $k) {
+			if (($payload[$k] ?? null) === null && ($rules[$k] ?? null) !== null) {
+				$payload[$k] = $rules[$k];
+			}
+		}
+		$payload['tire_rules'] = $rules['tire_rules'] ?? null;
 		$payload['previous_fuel'] = $this->previousFuelRate($plan);
 		$payload['driver_rates'] = (object) $this->driverRates($plan['event_id']);
 		if ($payload['fueling'] === 'jugs') {

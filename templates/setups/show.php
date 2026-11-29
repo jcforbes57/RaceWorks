@@ -4,7 +4,7 @@ use RaceWorks\SetupSheet;
 <div class="page-head">
 	<div>
 		<div class="crumbs"><a href="<?= e(url('/setups')) ?>">Setups</a> / <a href="<?= e(url('/assets/' . $setup['asset_id'])) ?>"><?= e($setup['nickname']) ?></a></div>
-		<h1><?= e($setup['name']) ?></h1>
+		<h1><?= e($setup['name']) ?> <span class="mode-tag kind-<?= e($setup['kind']) ?>"><?= e(\RaceWorks\Controllers\SetupsController::KIND_LABELS[$setup['kind']] ?? $setup['kind']) ?></span></h1>
 		<div class="meta">
 			<?= e(fmt_dt($setup['created_at'], null, 'D M j, Y g:i A')) ?><?= $setup['author'] ? ' by ' . e($setup['author']) : '' ?>
 			<?php if ($setup['event_name']): ?><span class="sep">/</span><a href="<?= e(url('/events/' . $setup['event_id'])) ?>"><?= e($setup['event_name']) ?></a><?php endif; ?>
@@ -16,6 +16,13 @@ use RaceWorks\SetupSheet;
 		<?php if (can('setups.edit')): ?><a class="btn btn-primary" href="<?= e(url('/setups/new', ['based_on' => $setup['id']])) ?>">Make a change</a><?php endif; ?>
 	</div>
 </div>
+
+<?php if ($setup['conditions']): ?><p class="conditions"><strong>Measured with:</strong> <?= e($setup['conditions']) ?></p><?php endif; ?>
+<?php if ($ruleIssues): ?>
+	<div class="notice notice-error" role="alert"><strong>Outside the series rules:</strong>
+		<ul class="plain"><?php foreach ($ruleIssues as $issue): ?><li><?= e($issue) ?></li><?php endforeach; ?></ul>
+	</div>
+<?php endif; ?>
 
 <?php if ($parent): ?>
 	<div class="section-head">
@@ -79,7 +86,7 @@ use RaceWorks\SetupSheet;
 			<?php foreach ($history as $h): ?>
 				<tr<?= $h['id'] === $setup['id'] ? ' class="current"' : '' ?>>
 					<td class="nowrap small"><?= e(fmt_dt($h['created_at'], null, 'M j g:i A')) ?></td>
-					<td><?= $h['id'] === $setup['id'] ? '<strong>' . e($h['name']) . '</strong>' : '<a href="' . e(url('/setups/' . $h['id'])) . '">' . e($h['name']) . '</a>' ?><span class="sub"><?= e($h['author']) ?></span></td>
+					<td><?= $h['id'] === $setup['id'] ? '<strong>' . e($h['name']) . '</strong>' : '<a href="' . e(url('/setups/' . $h['id'])) . '">' . e($h['name']) . '</a>' ?><?= $h['kind'] !== 'setup' ? ' <span class="muted small">' . e(\RaceWorks\Controllers\SetupsController::KIND_LABELS[$h['kind']] ?? '') . '</span>' : '' ?><span class="sub"><?= e($h['author']) ?></span></td>
 					<td class="act"><?php if ($h['id'] !== $setup['id']): ?><a href="<?= e(url('/setups/' . $setup['id'] . '/compare', ['with' => $h['id']])) ?>">Compare</a><?php endif; ?></td>
 				</tr>
 			<?php endforeach; ?>

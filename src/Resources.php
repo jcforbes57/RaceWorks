@@ -138,6 +138,18 @@ final class Resources {
 					'rulebook_url' => ['label' => 'Rule book URL', 'type' => 'url', 'max' => 255],
 					'logo_url' => ['label' => 'Logo image URL', 'type' => 'url', 'max' => 255],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+					// Rules: run sheets and setups are checked against these.
+					'min_weight_kg' => ['label' => 'Rules: minimum car weight', 'type' => 'weight', 'help' => 'Without driver'],
+					'min_weight_driver_kg' => ['label' => 'Rules: minimum weight with driver', 'type' => 'weight'],
+					'camber_front_min' => ['label' => 'Rules: front camber limit (°)', 'type' => 'decimal', 'placeholder' => '-4.5', 'help' => 'Most negative allowed'],
+					'camber_rear_min' => ['label' => 'Rules: rear camber limit (°)', 'type' => 'decimal', 'placeholder' => '-3.5'],
+					'rh_front_min_mm' => ['label' => 'Rules: front ride height minimum (mm)', 'type' => 'decimal'],
+					'rh_rear_min_mm' => ['label' => 'Rules: rear ride height minimum (mm)', 'type' => 'decimal'],
+					'cold_min_front_kpa' => ['label' => 'Rules: tire cold minimum, front', 'type' => 'pressure'],
+					'cold_min_rear_kpa' => ['label' => 'Rules: tire cold minimum, rear', 'type' => 'pressure'],
+					'hot_min_kpa' => ['label' => 'Rules: tire hot minimum', 'type' => 'pressure', 'help' => 'Track exceptions (e.g. 29 psi at Road America) go in the tire rules below or the run sheet'],
+					'tire_rules' => ['label' => 'Rules: tire allocation and notes', 'type' => 'textarea', 'wide' => true, 'rows' => 5,
+						'placeholder' => "Dry practice: 12 registered sets + joker\nDry Q+R: 3 sets + joker; R1 tire must be the Q tire"],
 				],
 				'back' => fn () => '/series',
 			],
@@ -263,6 +275,9 @@ final class Resources {
 					'class_name' => ['label' => 'Class', 'max' => 40, 'placeholder' => 'GTO'],
 					'race_number' => ['label' => 'Race number', 'max' => 10, 'placeholder' => '979'],
 					'garage' => ['label' => 'Garage / paddock spot', 'max' => 40],
+					'engineer_person_id' => ['label' => 'Engineer', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
+					'data_engineer_person_id' => ['label' => 'Data engineer', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
+					'mechanic_person_id' => ['label' => '#1 mechanic', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
@@ -516,6 +531,8 @@ final class Resources {
 				'perm' => 'setups.edit',
 				'fields' => fn () => [
 					'name' => ['label' => 'Name', 'required' => true, 'max' => 120, 'placeholder' => 'GT4 Clubsport sheet'],
+					'conditions' => ['label' => 'Measured with', 'max' => 255, 'wide' => true, 'placeholder' => 'No fuel (tank and pot drained), ARBs disconnected, driver weight in',
+						'help' => 'Shown on every setup from this sheet, and the default for new ones.'],
 					'definition' => ['label' => 'Fields', 'type' => 'textarea', 'required' => true, 'wide' => true, 'rows' => 26,
 						'help' => '"## Section" starts a section. Then one field per line:  Label | unit | corners  (or axle, or leave blank for one value). Renaming a field starts a new history for it.'],
 				],
@@ -761,12 +778,22 @@ final class Resources {
 						? scope()->value('SELECT length_km FROM track_layouts WHERE id = :id AND team_id = :team_id', ['id' => $parent['layout_id']])
 						: null;
 					$entries = Lookup::entries($parent['id']);
-					// Tire method settings carry over from this event's latest run sheet.
+					// Tire method settings carry over from this event's latest run sheet;
+					// legal minimums otherwise come from the event's series rules.
 					$prev = scope()->one(
 						'SELECT tire_base_tire_c, tire_base_track_c, cold_min_front_kpa, cold_min_rear_kpa, hot_min_kpa FROM strategy_plans
 						 WHERE team_id = :team_id AND event_id = :event ORDER BY created_at DESC LIMIT 1',
 						['event' => $parent['id']],
 					) ?: [];
+					$rules = $parent['series_id'] ? scope()->one(
+						'SELECT cold_min_front_kpa, cold_min_rear_kpa, hot_min_kpa FROM series WHERE team_id = :team_id AND id = :id',
+						['id' => $parent['series_id']],
+					) : null;
+					foreach (['cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa'] as $k) {
+						if (($prev[$k] ?? null) === null && ($rules[$k] ?? null) !== null) {
+							$prev[$k] = $rules[$k];
+						}
+					}
 					return $prev + [
 						'mode' => in_array($mode, ['practice', 'qualifying', 'race'], true) ? $mode : 'race',
 						'entry_id' => array_key_first($entries),

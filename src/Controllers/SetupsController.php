@@ -70,11 +70,17 @@ final class SetupsController {
 		$errors = [];
 		$name = $basedOn ? $basedOn['name'] : 'Baseline';
 		$notes = '';
+		// What this snapshot is (a setup, a tech check, a setdown after a
+		// session, a baseline) and the conditions it was measured in.
+		$kind = in_array($request->str('kind'), self::KINDS, true) ? $request->str('kind') : 'setup';
+		$conditions = $basedOn['conditions'] ?? $template['conditions'] ?? '';
 		$eventId = $basedOn['event_id'] ?? $request->str('event_id');
 		$values = $base;
 		if ($request->isPost()) {
 			$name = mb_substr($request->str('name'), 0, 120);
 			$notes = mb_substr($request->str('notes'), 0, 5000);
+			$kind = in_array($request->str('kind'), self::KINDS, true) ? $request->str('kind') : 'setup';
+			$conditions = mb_substr($request->str('conditions'), 0, 255);
 			$eventId = $request->str('event_id');
 			$values = SetupSheet::collect($sections, (array) $request->post('v', []));
 			if ($name === '') {
@@ -84,7 +90,7 @@ final class SetupsController {
 				$eventId = '';
 			}
 			$changes = $basedOn ? SetupSheet::diff($sections, $base, $values) : [];
-			if ($basedOn && !$changes && $name === $basedOn['name'] && $notes === '') {
+			if ($basedOn && !$changes && $name === $basedOn['name'] && $notes === '' && $kind === $basedOn['kind']) {
 				$errors['_form'] = 'Nothing changed. Edit a value (or the name or notes) to save a new version.';
 			}
 			if (!$errors) {
@@ -93,6 +99,8 @@ final class SetupsController {
 					'template_id' => $template['id'],
 					'event_id' => $eventId !== '' ? $eventId : null,
 					'name' => $name,
+					'kind' => $kind,
+					'conditions' => $conditions !== '' ? $conditions : null,
 					'values_json' => json_encode((object) $values, JSON_UNESCAPED_UNICODE),
 					'notes' => $notes !== '' ? $notes : null,
 					'based_on_id' => $basedOn['id'] ?? null,
@@ -115,10 +123,61 @@ final class SetupsController {
 			'basedOn' => $basedOn,
 			'name' => $name,
 			'notes' => $notes,
+			'kind' => $kind,
+			'conditions' => $conditions,
 			'eventId' => $eventId,
 			'events' => Lookup::upcomingEvents(),
 			'errors' => $errors,
 		]);
+	}
+
+	public const KINDS = ['setup', 'tech', 'setdown', 'baseline'];
+	public const KIND_LABELS = ['setup' => 'Setup', 'tech' => 'Tech check', 'setdown' => 'Setdown', 'baseline' => 'Baseline'];
+
+	/**
+	 * Values outside the series rules of the setup's event: camber more
+	 * negative than allowed, ride height under the minimum. Fields are found
+	 * by name ("camber", "ride height" / "RH"), front and rear by slot.
+	 *
+	 * @return list<string>
+	 */
+	public static function ruleIssues(array $setup, array $sections, array $values): array {
+		if (!$setup['event_id']) {
+			return [];
+		}
+		$rules = scope()->one(
+			'SELECT sr.* FROM events e JOIN series sr ON sr.id = e.series_id WHERE e.team_id = :team_id AND e.id = :id',
+			['id' => $setup['event_id']],
+		);
+		if (!$rules) {
+			return [];
+		}
+		$checks = [
+			['/camber/i', 'camber_front_min', 'camber_rear_min', 'below', '°'],
+			['/ride\s*height|\bRH\b/i', 'rh_front_min_mm', 'rh_rear_min_mm', 'below', ' mm'],
+		];
+		$issues = [];
+		foreach ($sections as $section) {
+			foreach ($section['fields'] as $field) {
+				foreach ($checks as [$pattern, $frontKey, $rearKey, , $unit]) {
+					if (!preg_match($pattern, $field['label'])) {
+						continue;
+					}
+					foreach (SetupSheet::slots($field) as $slot) {
+						$v = SetupSheet::value($values, $field, $slot);
+						if (!is_numeric($v)) {
+							continue;
+						}
+						$front = $slot === '' || $slot[0] === 'F';
+						$limit = $rules[$front ? $frontKey : $rearKey];
+						if ($limit !== null && (float) $v < (float) $limit - 1e-9) {
+							$issues[] = $field['label'] . ($slot !== '' ? ' ' . $slot : '') . ' ' . $v . $unit . ' is under the ' . $rules['short_name'] . ' limit of ' . rtrim(rtrim((string) $limit, '0'), '.') . $unit;
+						}
+					}
+				}
+			}
+		}
+		return $issues;
 	}
 
 	public function show(Request $request, string $id): string {
@@ -128,7 +187,7 @@ final class SetupsController {
 		$parent = $setup['based_on_id'] ? scope()->find('setups', $setup['based_on_id']) : null;
 		$changes = $parent ? SetupSheet::diff($sections, self::values($parent), $values) : [];
 		$history = scope()->all(
-			'SELECT s.id, s.name, s.created_at, s.based_on_id, s.event_id, u.name AS author FROM setups s
+			'SELECT s.id, s.name, s.kind, s.created_at, s.based_on_id, s.event_id, u.name AS author FROM setups s
 			 LEFT JOIN users u ON u.id = s.created_by
 			 WHERE s.team_id = :team_id AND s.asset_id = :asset ORDER BY s.created_at DESC LIMIT 60',
 			['asset' => $setup['asset_id']],
@@ -150,6 +209,7 @@ final class SetupsController {
 			'history' => $history,
 			'sessions' => $sessions,
 			'orphans' => self::orphans($sections, $values),
+			'ruleIssues' => self::ruleIssues($setup, $sections, $values),
 		]);
 	}
 

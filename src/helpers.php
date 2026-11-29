@@ -235,6 +235,37 @@ function temp_unit(): string {
 	return team_pref('temp_unit', 'F');
 }
 
+/**
+ * The crew for a car at an event (engineer, data engineer, #1 mechanic), by
+ * the entry id or by event + car. Empty roles are left out.
+ *
+ * @return array<string, string> role => name
+ */
+function entry_crew(?string $entryId, ?string $eventId = null, ?string $assetId = null): array {
+	$where = $entryId ? 'en.id = :id' : 'en.event_id = :event AND en.asset_id = :asset';
+	$params = $entryId ? ['id' => $entryId] : ['event' => (string) $eventId, 'asset' => (string) $assetId];
+	if (!$entryId && (!$eventId || !$assetId)) {
+		return [];
+	}
+	$row = scope()->one(
+		"SELECT e1.first_name AS e_first, e1.last_name AS e_last, e2.first_name AS d_first, e2.last_name AS d_last, e3.first_name AS m_first, e3.last_name AS m_last
+		 FROM event_entries en
+		 LEFT JOIN people e1 ON e1.id = en.engineer_person_id
+		 LEFT JOIN people e2 ON e2.id = en.data_engineer_person_id
+		 LEFT JOIN people e3 ON e3.id = en.mechanic_person_id
+		 WHERE en.team_id = :team_id AND {$where}",
+		$params,
+	);
+	if (!$row) {
+		return [];
+	}
+	return array_filter([
+		'Engineer' => trim(($row['e_first'] ?? '') . ' ' . ($row['e_last'] ?? '')),
+		'Data engineer' => trim(($row['d_first'] ?? '') . ' ' . ($row['d_last'] ?? '')),
+		'#1 mechanic' => trim(($row['m_first'] ?? '') . ' ' . ($row['m_last'] ?? '')),
+	]);
+}
+
 /** kPa → the team's pressure unit, as text (blank for no reading). */
 function pressure(mixed $kpa): string {
 	if ($kpa === null || $kpa === '') {
