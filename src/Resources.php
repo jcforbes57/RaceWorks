@@ -1,0 +1,797 @@
+<?php
+declare(strict_types=1);
+
+namespace RaceWorks;
+
+use RaceWorks\Core\Perm;
+use RaceWorks\Core\Time;
+use RaceWorks\Core\Units;
+
+/**
+ * Every add/edit form in the app, defined in one place.
+ *
+ * ResourceController reads these definitions to build the "Add ..." and
+ * "Edit ..." pages, validate them, save them through scope() and redirect.
+ * To add a field to a form: add the column in a new migration, then add a
+ * line to that resource's 'fields' here. No other file has to change.
+ *
+ * Keys in each definition:
+ *   table       database table
+ *   label       singular name for headings and messages
+ *   perm        permission needed to add/edit/delete (see Core/Perm.php)
+ *   parent      ['key' => column, 'table' => parent table] for child records
+ *               (a layout belongs to a track); the parent id arrives as
+ *               ?track_id=... and is checked to belong to the team
+ *   fields      fn(?array $row, ?array $parent): field definitions (Core/Form.php)
+ *   defaults    fn(?array $parent, Request): starting values for a new record
+ *   zone        fn(?array $parent, ?array $row): time zone for datetime fields
+ *   prepare     fn(array $data, ?array $row, ?array $parent, array &$errors): array
+ *               last chance to adjust or reject data before saving
+ *   after_save  fn(string $id, array $data, ?array $row, ?array $parent, array $extra)
+ *   back        fn(?array $row, ?array $parent): where to go after saving/cancelling
+ *   after_delete fn(array $row): where to go after deleting
+ *   delete_check fn(array $row): ?string  reason the record can't be deleted
+ *
+ * Fields marked 'virtual' => true aren't columns; their values are passed to
+ * after_save in $extra (e.g. a new track's first layout length).
+ */
+final class Resources {
+	public static function names(): array {
+		return array_keys(self::all());
+	}
+
+	public static function get(string $name): array {
+		$all = self::all();
+		if (!isset($all[$name])) {
+			throw new \RaceWorks\Core\HttpException(404);
+		}
+		return $all[$name] + ['name' => $name];
+	}
+
+	private static function all(): array {
+		static $defs = null;
+		return $defs ??= self::define();
+	}
+
+	private static function define(): array {
+		$eventZone = fn (?array $parent, ?array $row = null) => Lookup::eventZone($parent);
+		$eventBack = fn (string $tab) => fn (?array $row, ?array $parent) => '/events/' . ($parent['id'] ?? $row['event_id'] ?? '') . ($tab !== '' ? '/' . $tab : '');
+
+		return [
+			// ── Core ───────────────────────────────────────────────────────────
+			'tracks' => [
+				'table' => 'tracks',
+				'label' => 'track',
+				'perm' => 'core.edit',
+				'fields' => fn (?array $row) => [
+					'name' => ['label' => 'Track name', 'required' => true, 'max' => 120],
+					'short_name' => ['label' => 'Short name', 'max' => 20, 'help' => 'Used where space is tight, e.g. CMP or VIR'],
+					'city' => ['label' => 'City', 'max' => 80],
+					'state' => ['label' => 'State / region', 'max' => 40],
+					'address' => ['label' => 'Street address', 'max' => 255],
+					'postal_code' => ['label' => 'ZIP / postal code', 'max' => 20],
+					'timezone' => ['label' => 'Time zone', 'type' => 'select', 'options' => Time::zoneOptions(), 'required' => true,
+						'help' => 'Session and schedule times at this track are shown in this zone'],
+					'distance_from_base_km' => ['label' => 'Distance from shop', 'type' => 'distance'],
+					'drive_minutes_from_base' => ['label' => 'Drive time from shop', 'type' => 'int', 'unit' => 'minutes'],
+					'website_url' => ['label' => 'Website', 'type' => 'url', 'max' => 255],
+					'logo_url' => ['label' => 'Logo image URL', 'type' => 'url', 'max' => 255],
+					'map_url' => ['label' => 'Track map image URL', 'type' => 'url', 'max' => 255],
+					'paddock_map_url' => ['label' => 'Paddock map image URL', 'type' => 'url', 'max' => 255],
+				] + ($row === null ? [
+					'first_layout_length' => ['label' => 'Track length', 'type' => 'distance', 'virtual' => true,
+						'help' => 'Creates the "Full course" layout. Add more layouts on the track page.'],
+				] : []) + [
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+				],
+				'defaults' => fn () => ['timezone' => tz()],
+				'after_save' => function (string $id, array $data, ?array $row, ?array $parent, array $extra): void {
+					if ($row === null && !empty($extra['first_layout_length'])) {
+						scope()->insert('track_layouts', [
+							'track_id' => $id,
+							'name' => 'Full course',
+							'length_km' => $extra['first_layout_length'],
+							'is_default' => 1,
+						]);
+					}
+				},
+				'back' => fn (?array $row) => $row ? '/tracks/' . $row['id'] : '/tracks',
+				'after_delete' => fn () => '/tracks',
+				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM events WHERE team_id = :team_id AND track_id = :id', ['id' => $row['id']]) > 0
+					? 'Events use this track. Change or delete those events first.' : null,
+			],
+
+			'layouts' => [
+				'table' => 'track_layouts',
+				'label' => 'layout',
+				'perm' => 'core.edit',
+				'parent' => ['key' => 'track_id', 'table' => 'tracks'],
+				'fields' => fn () => [
+					'name' => ['label' => 'Layout name', 'required' => true, 'max' => 80, 'placeholder' => 'Full course'],
+					'length_km' => ['label' => 'Length', 'type' => 'distance', 'required' => true, 'decimals' => 3],
+					'turns' => ['label' => 'Turns', 'type' => 'int'],
+					'direction' => ['label' => 'Direction', 'type' => 'select', 'blank' => '—', 'options' => ['cw' => 'Clockwise', 'ccw' => 'Counter-clockwise']],
+					'is_default' => ['label' => 'Default layout', 'type' => 'checkbox', 'check_label' => 'Use for new events at this track'],
+					'map_url' => ['label' => 'Map image URL', 'type' => 'url', 'max' => 255],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+				],
+				'defaults' => fn () => ['name' => 'Full course'],
+				'after_save' => function (string $id, array $data, ?array $row, ?array $parent): void {
+					if (!empty($data['is_default'])) {
+						scope()->execute(
+							'UPDATE track_layouts SET is_default = 0 WHERE team_id = :team_id AND track_id = :track AND id <> :id',
+							['track' => $parent['id'], 'id' => $id],
+						);
+					}
+				},
+				'back' => fn (?array $row, ?array $parent) => '/tracks/' . ($parent['id'] ?? ''),
+			],
+
+			'series' => [
+				'table' => 'series',
+				'label' => 'series',
+				'perm' => 'core.edit',
+				'fields' => fn () => [
+					'name' => ['label' => 'Series name', 'required' => true, 'max' => 120, 'placeholder' => 'World Racing League'],
+					'short_name' => ['label' => 'Short name', 'max' => 20, 'placeholder' => 'WRL'],
+					'website_url' => ['label' => 'Website', 'type' => 'url', 'max' => 255],
+					'rulebook_url' => ['label' => 'Rule book URL', 'type' => 'url', 'max' => 255],
+					'logo_url' => ['label' => 'Logo image URL', 'type' => 'url', 'max' => 255],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+				],
+				'back' => fn () => '/series',
+			],
+
+			'people' => [
+				'table' => 'people',
+				'label' => 'person',
+				'perm' => 'core.edit',
+				'fields' => function (?array $row) {
+					$others = Lookup::people();
+					if ($row !== null) {
+						unset($others[$row['id']]);
+					}
+					return [
+						'first_name' => ['label' => 'First name', 'required' => true, 'max' => 80],
+						'last_name' => ['label' => 'Last name', 'max' => 80],
+						'nickname' => ['label' => 'Goes by', 'max' => 60, 'help' => 'Shown on the lap log and roster when set'],
+						'email' => ['label' => 'Email', 'type' => 'email', 'max' => 190],
+						'phone' => ['label' => 'Phone', 'type' => 'tel', 'max' => 40],
+						'primary_role' => ['label' => 'Primary role', 'max' => 80, 'placeholder' => 'Mechanic'],
+						'secondary_role' => ['label' => 'Secondary role', 'max' => 80],
+						'is_crew' => ['label' => 'Crew', 'type' => 'checkbox', 'check_label' => 'Works events as crew'],
+						'is_driver' => ['label' => 'Driver', 'type' => 'checkbox', 'check_label' => 'Drives'],
+						'is_client' => ['label' => 'Client', 'type' => 'checkbox', 'check_label' => 'Owns or rents a car'],
+						'shirt_size' => ['label' => 'Shirt size', 'max' => 10],
+						'fav_snacks' => ['label' => 'Favorite snacks', 'max' => 255],
+						'fav_drinks' => ['label' => 'Favorite drinks', 'max' => 255],
+						'coffee' => ['label' => 'Coffee drinker', 'type' => 'select', 'blank' => '—', 'options' => ['yes' => 'Yes', 'no' => 'No']],
+						'fav_driver_id' => ['label' => 'Favorite driver', 'type' => 'select', 'blank' => '—', 'options' => Lookup::drivers()],
+						'roommate_id' => ['label' => 'Hotel roommate preference', 'type' => 'select', 'blank' => '—', 'options' => $others],
+						'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+					] + ($row !== null ? ['is_active' => ['label' => 'Active', 'type' => 'checkbox', 'check_label' => 'Show in pick lists']] : []);
+				},
+				'defaults' => fn () => ['is_crew' => 1],
+				'back' => fn (?array $row) => $row ? '/people/' . $row['id'] : '/people',
+				'after_delete' => fn () => '/people',
+			],
+
+			'assets' => [
+				'table' => 'assets',
+				'label' => 'vehicle',
+				'perm' => 'core.edit',
+				'fields' => fn (?array $row) => [
+					'kind' => ['label' => 'Type', 'type' => 'select', 'required' => true, 'options' => ['car' => 'Race car', 'truck' => 'Truck', 'trailer' => 'Trailer', 'other' => 'Other']],
+					'nickname' => ['label' => 'Nickname', 'required' => true, 'max' => 60, 'help' => 'What the team calls it, e.g. 965'],
+					'default_number' => ['label' => 'Usual race number', 'max' => 10],
+					'year' => ['label' => 'Year', 'type' => 'int'],
+					'make' => ['label' => 'Make', 'max' => 60],
+					'model' => ['label' => 'Model', 'max' => 80],
+					'color' => ['label' => 'Color', 'max' => 40],
+					'vin' => ['label' => 'VIN / chassis #', 'max' => 40],
+					'fuel_type' => ['label' => 'Fuel type', 'max' => 40],
+					'owner_person_id' => ['label' => 'Owner', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
+					'owner_text' => ['label' => 'Owner (if not in People)', 'max' => 120],
+					'preferred_mechanic_id' => ['label' => 'Preferred mechanic', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
+					'preferred_engineer_id' => ['label' => 'Preferred engineer', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
+					'base_km' => ['label' => 'Track distance before RaceWorks', 'type' => 'distance', 'help' => 'Distance already on the car when you started tracking it here'],
+					'photo_url' => ['label' => 'Photo URL', 'type' => 'url', 'max' => 255],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+				] + ($row !== null ? ['is_active' => ['label' => 'Active', 'type' => 'checkbox', 'check_label' => 'Show in pick lists']] : []),
+				'defaults' => fn () => ['kind' => 'car', 'base_km' => 0],
+				'prepare' => function (array $data): array {
+					$data['base_km'] ??= 0;
+					return $data;
+				},
+				'back' => fn (?array $row) => $row ? '/assets/' . $row['id'] : '/assets',
+				'after_delete' => fn () => '/assets',
+			],
+
+			'events' => [
+				'table' => 'events',
+				'label' => 'event',
+				'perm' => 'core.edit',
+				'fields' => fn () => [
+					'name' => ['label' => 'Event name', 'required' => true, 'max' => 160, 'placeholder' => 'WRL @ COTA 2026'],
+					'series_id' => ['label' => 'Series', 'type' => 'select', 'blank' => '—', 'options' => Lookup::series()],
+					'track_id' => ['label' => 'Track', 'type' => 'select', 'blank' => '—', 'options' => Lookup::tracks()],
+					'layout_id' => ['label' => 'Layout', 'type' => 'select', 'blank' => 'Track default', 'options' => Lookup::layouts()],
+					'start_date' => ['label' => 'First day', 'type' => 'date', 'required' => true, 'help' => 'Include travel days'],
+					'end_date' => ['label' => 'Last day', 'type' => 'date', 'required' => true],
+					'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['planned' => 'Planned', 'confirmed' => 'Confirmed', 'completed' => 'Completed', 'cancelled' => 'Cancelled']],
+					'fueling' => ['label' => 'Fueling', 'type' => 'select', 'options' => ['rig' => 'Fuel rig', 'jugs' => 'Fuel jugs'],
+						'help' => 'Jugs adds jugs-to-full on the strategy sheet and jug weighing per stop'],
+					'fuel_density_kg_l' => ['label' => 'Fuel density', 'type' => 'density', 'decimals' => 3,
+						'help' => 'Blank = team default. Used to turn jug weights into fuel.'],
+					'highlights' => ['label' => 'Highlights', 'type' => 'textarea', 'wide' => true, 'help' => 'Opening paragraph of the event doc'],
+					'notes' => ['label' => 'Internal notes', 'type' => 'textarea', 'wide' => true],
+				],
+				'defaults' => fn () => ['status' => 'planned', 'fueling' => 'rig'],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					if (!empty($data['start_date']) && !empty($data['end_date']) && $data['end_date'] < $data['start_date']) {
+						$errors['end_date'] = 'The last day is before the first day.';
+					}
+					if (!empty($data['layout_id'])) {
+						$layoutTrack = scope()->value('SELECT track_id FROM track_layouts WHERE id = :id AND team_id = :team_id', ['id' => $data['layout_id']]);
+						if (empty($data['track_id'])) {
+							$data['track_id'] = $layoutTrack;
+						} elseif ($layoutTrack !== $data['track_id']) {
+							$errors['layout_id'] = 'That layout belongs to a different track.';
+						}
+					} elseif (!empty($data['track_id'])) {
+						$data['layout_id'] = scope()->value(
+							'SELECT id FROM track_layouts WHERE team_id = :team_id AND track_id = :track ORDER BY is_default DESC, created_at LIMIT 1',
+							['track' => $data['track_id']],
+						);
+					}
+					return $data;
+				},
+				'after_save' => function (string $id): void {
+					\RaceWorks\Controllers\EventsController::ensureDays($id);
+				},
+				'back' => fn (?array $row) => $row ? '/events/' . $row['id'] : '/events',
+				'after_delete' => fn () => '/events',
+			],
+
+			'entries' => [
+				'table' => 'event_entries',
+				'label' => 'car entry',
+				'perm' => 'core.edit',
+				'parent' => ['key' => 'event_id', 'table' => 'events'],
+				'fields' => fn () => [
+					'asset_id' => ['label' => 'Car', 'type' => 'select', 'required' => true, 'blank' => 'Choose a car', 'options' => Lookup::assets(['car'])],
+					'class_name' => ['label' => 'Class', 'max' => 40, 'placeholder' => 'GTO'],
+					'race_number' => ['label' => 'Race number', 'max' => 10, 'placeholder' => '979'],
+					'garage' => ['label' => 'Garage / paddock spot', 'max' => 40],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+				],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					$exists = scope()->value(
+						'SELECT id FROM event_entries WHERE team_id = :team_id AND event_id = :event AND asset_id = :asset',
+						['event' => $parent['id'], 'asset' => $data['asset_id'] ?? ''],
+					);
+					if ($exists && $exists !== ($row['id'] ?? null)) {
+						$errors['asset_id'] = 'That car is already entered in this event.';
+					}
+					if (empty($data['race_number']) && !empty($data['asset_id'])) {
+						$data['race_number'] = scope()->value('SELECT default_number FROM assets WHERE id = :id AND team_id = :team_id', ['id' => $data['asset_id']]);
+					}
+					return $data;
+				},
+				'back' => $eventBack(''),
+			],
+
+			'assignments' => [
+				'table' => 'event_assignments',
+				'label' => 'roster spot',
+				'perm' => 'logistics.edit',
+				'parent' => ['key' => 'event_id', 'table' => 'events'],
+				'fields' => fn (?array $row, ?array $parent) => [
+					'person_id' => ['label' => 'Person', 'type' => 'select', 'required' => true, 'blank' => 'Choose a person', 'options' => Lookup::people()],
+					'entry_id' => ['label' => 'Car', 'type' => 'select', 'blank' => 'Whole team', 'options' => Lookup::entries($parent['id'])],
+					'position' => ['label' => 'Position', 'max' => 80, 'placeholder' => '#1 Mechanic & Crew Chief'],
+					'pit_duty' => ['label' => 'Pit duty', 'max' => 80, 'placeholder' => 'Fire bottle'],
+					'is_driver' => ['label' => 'Driver', 'type' => 'checkbox', 'check_label' => 'Driving at this event'],
+					'sort_order' => ['label' => 'Order on roster', 'type' => 'int', 'help' => 'Lower numbers list first'],
+					'notes' => ['label' => 'Notes', 'max' => 255, 'wide' => true],
+				],
+				'defaults' => fn () => ['sort_order' => 10],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					$exists = scope()->value(
+						'SELECT id FROM event_assignments WHERE team_id = :team_id AND event_id = :event AND person_id = :person',
+						['event' => $parent['id'], 'person' => $data['person_id'] ?? ''],
+					);
+					if ($exists && $exists !== ($row['id'] ?? null)) {
+						$errors['person_id'] = 'That person is already on this roster.';
+					}
+					$person = scope()->find('people', $data['person_id'] ?? null);
+					if ($row === null && $person !== null) {
+						$data['position'] ??= $person['primary_role'];
+						if (empty($data['is_driver']) && $person['is_driver']) {
+							$data['is_driver'] = 1;
+						}
+					}
+					$data['sort_order'] ??= 10;
+					return $data;
+				},
+				'back' => $eventBack('roster'),
+			],
+
+			'sessions' => [
+				'table' => 'track_sessions',
+				'label' => 'session',
+				'perm' => 'garage.edit',
+				'parent' => ['key' => 'event_id', 'table' => 'events'],
+				'zone' => $eventZone,
+				'fields' => fn (?array $row, ?array $parent) => [
+					'asset_id' => ['label' => 'Car', 'type' => 'select', 'required' => true, 'options' => Lookup::eventAssets($parent['id']),
+						'help' => 'Cars entered in this event'],
+					'kind' => ['label' => 'Type', 'type' => 'select', 'options' => ['test' => 'Test', 'practice' => 'Practice', 'qualifying' => 'Qualifying', 'race' => 'Race', 'warmup' => 'Warm-up', 'other' => 'Other']],
+					'name' => ['label' => 'Name', 'max' => 80, 'placeholder' => 'Race 1'],
+					'starts_at' => ['label' => 'Started', 'type' => 'datetime', 'required' => true, 'help' => 'Track local time'],
+					'layout_id' => ['label' => 'Layout', 'type' => 'select', 'required' => true, 'options' => Lookup::layouts($parent['track_id'] ?? null)],
+					'setup_id' => ['label' => 'Setup used', 'type' => 'select', 'blank' => '—', 'options' => Lookup::eventSetups($parent['id']),
+						'help' => 'Links this session to a setup version'],
+					'laps' => ['label' => 'Laps', 'type' => 'int', 'required' => true],
+					'distance_km_override' => ['label' => 'Distance override', 'type' => 'distance',
+						'help' => 'Leave blank to use laps × layout length'],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+				],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					if (!empty($data['setup_id'])) {
+						$setupAsset = scope()->value('SELECT asset_id FROM setups WHERE id = :id AND team_id = :team_id', ['id' => $data['setup_id']]);
+						if ($setupAsset !== ($data['asset_id'] ?? null)) {
+							$errors['setup_id'] = 'That setup belongs to a different car.';
+						}
+					}
+					return $data;
+				},
+				'defaults' => function (?array $parent, $request) {
+					$assets = Lookup::eventAssets($parent['id']);
+					return [
+						'asset_id' => $request->query('asset_id') ?? array_key_first($assets),
+						'layout_id' => $parent['layout_id'],
+						'kind' => 'practice',
+						'starts_at' => gmdate('Y-m-d H:i:s'),
+						'laps' => 0,
+					];
+				},
+				'back' => $eventBack('sessions'),
+			],
+
+			// ── Garage ─────────────────────────────────────────────────────────
+			'part-types' => [
+				'table' => 'part_types',
+				'label' => 'part type',
+				'perm' => 'garage.edit',
+				'fields' => fn () => [
+					'name' => ['label' => 'Name', 'required' => true, 'max' => 60, 'placeholder' => 'Tire'],
+					'category' => ['label' => 'Kind', 'type' => 'select', 'options' => ['tire' => 'Tire (inside / center / outside tread)', 'brake_disc' => 'Brake disc (thickness)', 'brake_pad' => 'Brake pad (thickness)', 'other' => 'Other']],
+					'positions' => ['label' => 'Positions', 'required' => true, 'max' => 120, 'help' => 'Comma-separated, e.g. FL,FR,RL,RR'],
+					'life_km' => ['label' => 'Expected life', 'type' => 'distance', 'help' => 'Parts past this distance are flagged'],
+					'min_wear_mm' => ['label' => 'Minimum tread / thickness', 'type' => 'tread', 'help' => 'Readings below this are flagged'],
+					'sort_order' => ['label' => 'Order', 'type' => 'int'],
+				],
+				'defaults' => fn () => ['positions' => 'FL,FR,RL,RR', 'category' => 'tire', 'sort_order' => 10],
+				'prepare' => function (array $data): array {
+					$positions = array_filter(array_map(fn ($p) => strtoupper(trim($p)), explode(',', (string) ($data['positions'] ?? ''))));
+					$data['positions'] = implode(',', array_unique($positions));
+					$data['sort_order'] ??= 10;
+					return $data;
+				},
+				'back' => fn () => '/garage/types',
+				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM parts WHERE team_id = :team_id AND part_type_id = :id', ['id' => $row['id']]) > 0
+					? 'Parts of this type exist. Retire or delete them first.' : null,
+			],
+
+			'parts' => [
+				'table' => 'parts',
+				'label' => 'part',
+				'perm' => 'garage.edit',
+				'fields' => fn () => [
+					'part_type_id' => ['label' => 'Type', 'type' => 'select', 'required' => true, 'options' => Lookup::partTypes()],
+					'serial' => ['label' => 'Serial number', 'required' => true, 'max' => 60],
+					'brand' => ['label' => 'Brand', 'max' => 60],
+					'model' => ['label' => 'Model / compound', 'max' => 80],
+					'size' => ['label' => 'Size', 'max' => 60],
+					'purchased_on' => ['label' => 'Purchased', 'type' => 'date'],
+					'cost' => ['label' => 'Cost', 'type' => 'decimal', 'unit' => '$'],
+					'vendor' => ['label' => 'Vendor', 'max' => 80],
+					'initial_km' => ['label' => 'Distance already on it', 'type' => 'distance', 'help' => 'For used parts entered part-way through their life'],
+					'life_km' => ['label' => 'Expected life', 'type' => 'distance', 'help' => 'Leave blank to use the part type\'s value'],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+					'retired_on' => ['label' => 'Retired on', 'type' => 'date', 'help' => 'Set when the part is scrapped or sold'],
+					'retired_reason' => ['label' => 'Retired because', 'max' => 255],
+				],
+				'defaults' => fn ($parent, $request) => ['part_type_id' => $request->query('type'), 'initial_km' => 0],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					$dupe = scope()->value(
+						'SELECT id FROM parts WHERE team_id = :team_id AND part_type_id = :type AND serial = :serial',
+						['type' => $data['part_type_id'] ?? '', 'serial' => $data['serial'] ?? ''],
+					);
+					if ($dupe && $dupe !== ($row['id'] ?? null)) {
+						$errors['serial'] = 'A part of this type already has that serial number.';
+					}
+					$data['initial_km'] ??= 0;
+					return $data;
+				},
+				'back' => fn (?array $row) => $row ? '/parts/' . $row['id'] : '/garage',
+				'after_delete' => fn () => '/garage',
+			],
+
+			'sets' => [
+				'table' => 'part_sets',
+				'label' => 'set',
+				'perm' => 'garage.edit',
+				'fields' => fn () => [
+					'part_type_id' => ['label' => 'Part type', 'type' => 'select', 'required' => true, 'options' => Lookup::partTypes()],
+					'name' => ['label' => 'Set name', 'required' => true, 'max' => 60, 'placeholder' => 'Set 12'],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+					'retired_on' => ['label' => 'Retired on', 'type' => 'date'],
+				],
+				'back' => fn (?array $row) => $row ? '/sets/' . $row['id'] : '/garage/sets',
+				'after_delete' => fn () => '/garage/sets',
+			],
+
+			'fuel-jugs' => [
+				'table' => 'fuel_jugs',
+				'label' => 'fuel jug',
+				'perm' => 'garage.edit',
+				'fields' => fn (?array $row) => [
+					'label' => ['label' => 'Jug number', 'required' => true, 'max' => 20, 'placeholder' => '1', 'help' => 'The number painted on the jug'],
+					'serial' => ['label' => 'Serial number', 'max' => 60],
+					'capacity_l' => ['label' => 'Size', 'type' => 'volume', 'required' => true, 'placeholder' => '8'],
+					'empty_kg' => ['label' => 'Dry weight', 'type' => 'weight', 'help' => 'Weight of the empty jug. Needed to show how full it was; fuel used works without it.'],
+					'sort_order' => ['label' => 'Order', 'type' => 'int', 'help' => 'Order on the weighing sheet'],
+					'notes' => ['label' => 'Notes', 'max' => 255, 'wide' => true],
+				] + ($row !== null ? ['is_active' => ['label' => 'In use', 'type' => 'checkbox', 'check_label' => 'Show on weighing sheets']] : []),
+				'defaults' => fn () => ['sort_order' => ((int) scope()->value('SELECT COALESCE(MAX(sort_order), 0) FROM fuel_jugs WHERE team_id = :team_id')) + 10],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					$dupe = scope()->value('SELECT id FROM fuel_jugs WHERE team_id = :team_id AND label = :label', ['label' => $data['label'] ?? '']);
+					if ($dupe && $dupe !== ($row['id'] ?? null)) {
+						$errors['label'] = 'Another jug already has that number.';
+					}
+					$data['sort_order'] ??= 0;
+					return $data;
+				},
+				'back' => fn () => '/garage/jugs',
+				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM fuel_stop_jugs WHERE team_id = :team_id AND jug_id = :id', ['id' => $row['id']]) > 0
+					? 'This jug has been weighed at a stop, so it is kept for that record. Untick "In use" to hide it.' : null,
+			],
+
+			// ── Jobs ───────────────────────────────────────────────────────────
+			'job-lists' => [
+				'table' => 'job_lists',
+				'label' => 'job list',
+				'perm' => 'jobs.edit',
+				'fields' => fn () => [
+					'title' => ['label' => 'Title', 'required' => true, 'max' => 160, 'placeholder' => 'Pre-event prep'],
+					'event_id' => ['label' => 'Event', 'type' => 'select', 'blank' => '—', 'options' => Lookup::upcomingEvents()],
+					'asset_id' => ['label' => 'Car', 'type' => 'select', 'blank' => '—', 'options' => Lookup::assets()],
+					'is_template' => ['label' => 'Template', 'type' => 'checkbox', 'check_label' => 'Reusable template (copied, never checked off)'],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+				],
+				'defaults' => fn ($parent, $request) => [
+					'event_id' => $request->query('event_id'),
+					'asset_id' => $request->query('asset_id'),
+					'is_template' => $request->query('template') ? 1 : 0,
+				],
+				'back' => fn (?array $row) => $row ? '/job-lists/' . $row['id'] : '/jobs',
+				'after_delete' => fn () => '/jobs',
+			],
+
+			'jobs' => [
+				'table' => 'jobs',
+				'label' => 'job',
+				'perm' => 'jobs.edit',
+				'parent' => ['key' => 'list_id', 'table' => 'job_lists'],
+				'fields' => fn () => [
+					'title' => ['label' => 'Job', 'required' => true, 'max' => 200, 'wide' => true],
+					'details' => ['label' => 'Details', 'type' => 'textarea', 'wide' => true],
+					'assignee_person_id' => ['label' => 'Assigned to', 'type' => 'select', 'blank' => 'Anyone', 'options' => Lookup::people()],
+					'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['todo' => 'To do', 'doing' => 'In progress', 'done' => 'Done']],
+					'due_date' => ['label' => 'Due', 'type' => 'date'],
+					'sort_order' => ['label' => 'Order', 'type' => 'int', 'help' => 'Lower numbers list first'],
+				],
+				'defaults' => fn () => ['status' => 'todo', 'sort_order' => 100],
+				'prepare' => function (array $data, ?array $row): array {
+					$data['sort_order'] ??= 100;
+					// Keep "who finished it and when" in step with the status.
+					if (($data['status'] ?? '') === 'done' && ($row === null || $row['status'] !== 'done')) {
+						$data['done_at'] = gmdate('Y-m-d H:i:s');
+						$data['done_by'] = \RaceWorks\Core\Auth::userId();
+					} elseif (($data['status'] ?? '') !== 'done') {
+						$data['done_at'] = null;
+						$data['done_by'] = null;
+					}
+					return $data;
+				},
+				'back' => fn (?array $row, ?array $parent) => '/job-lists/' . ($parent['id'] ?? $row['list_id'] ?? ''),
+			],
+
+			// ── Setups ─────────────────────────────────────────────────────────
+			'setup-templates' => [
+				'table' => 'setup_templates',
+				'label' => 'setup sheet template',
+				'perm' => 'setups.edit',
+				'fields' => fn () => [
+					'name' => ['label' => 'Name', 'required' => true, 'max' => 120, 'placeholder' => 'GT4 Clubsport sheet'],
+					'definition' => ['label' => 'Fields', 'type' => 'textarea', 'required' => true, 'wide' => true, 'rows' => 26,
+						'help' => '"## Section" starts a section. Then one field per line:  Label | unit | corners  (or axle, or leave blank for one value). Renaming a field starts a new history for it.'],
+				],
+				'defaults' => fn () => ['name' => 'Standard sheet', 'definition' => \RaceWorks\SetupSheet::DEFAULT_TEMPLATE],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					if (!empty($data['definition']) && \RaceWorks\SetupSheet::parse($data['definition']) === []) {
+						$errors['definition'] = 'No fields found. Put one field per line, like "Camber | deg | corners".';
+					}
+					return $data;
+				},
+				'back' => fn () => '/setups/templates',
+				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM setups WHERE team_id = :team_id AND template_id = :id', ['id' => $row['id']]) > 0
+					? 'Setups were recorded with this template, so it is kept for their history.' : null,
+			],
+
+			// ── Logistics ──────────────────────────────────────────────────────
+			'links' => [
+				'table' => 'event_links',
+				'label' => 'link',
+				'perm' => 'logistics.edit',
+				'parent' => ['key' => 'event_id', 'table' => 'events'],
+				'fields' => fn () => [
+					'label' => ['label' => 'Label', 'required' => true, 'max' => 120, 'placeholder' => 'Series Rule Book'],
+					'link_text' => ['label' => 'Link text', 'max' => 160, 'placeholder' => '2026 WRL Rule Book'],
+					'url' => ['label' => 'URL', 'type' => 'url', 'required' => true, 'max' => 500],
+					'sort_order' => ['label' => 'Order', 'type' => 'int'],
+				],
+				'defaults' => fn () => ['sort_order' => 10],
+				'prepare' => function (array $data): array {
+					$data['sort_order'] ??= 10;
+					return $data;
+				},
+				'back' => $eventBack('logistics'),
+			],
+
+			'blocks' => [
+				'table' => 'text_blocks',
+				'label' => 'text block',
+				'perm' => 'logistics.edit',
+				'parent' => ['key' => 'event_id', 'table' => 'events', 'optional' => true],
+				'fields' => fn () => [
+					'block_key' => ['label' => 'Section', 'type' => 'select', 'required' => true, 'options' => self::blockKeys()],
+					'title' => ['label' => 'Heading', 'required' => true, 'max' => 120],
+					'body' => ['label' => 'Text', 'type' => 'textarea', 'required' => true, 'wide' => true, 'rows' => 10,
+						'help' => 'Blank line = new paragraph. Lines starting with "- " become bullets. **bold**'],
+					'sort_order' => ['label' => 'Order', 'type' => 'int'],
+				],
+				'defaults' => fn ($parent, $request) => [
+					'block_key' => $request->query('key') ?? 'attire',
+					'title' => self::blockKeys()[$request->query('key') ?? 'attire'] ?? '',
+					'sort_order' => 10,
+				],
+				'prepare' => function (array $data): array {
+					$data['sort_order'] ??= 10;
+					return $data;
+				},
+				'back' => fn (?array $row, ?array $parent) => $parent ? '/events/' . $parent['id'] . '/logistics' : '/settings/blocks',
+			],
+
+			'travel' => [
+				'table' => 'travel_legs',
+				'label' => 'travel leg',
+				'perm' => 'logistics.edit',
+				'parent' => ['key' => 'event_id', 'table' => 'events'],
+				'zone' => $eventZone,
+				'fields' => fn () => [
+					'mode' => ['label' => 'How', 'type' => 'select', 'options' => ['tow' => 'Truck & trailer', 'drive' => 'Drive', 'fly' => 'Flight', 'rental' => 'Rental car', 'shuttle' => 'Shuttle', 'other' => 'Other']],
+					'title' => ['label' => 'Title', 'required' => true, 'max' => 160, 'placeholder' => 'Stacker truck & trailer to COTA'],
+					'asset_id' => ['label' => 'Vehicle', 'type' => 'select', 'blank' => '—', 'options' => Lookup::assets(['truck', 'trailer', 'other'])],
+					'people_text' => ['label' => 'Who', 'max' => 255, 'placeholder' => 'Randy, Samuel'],
+					'from_place' => ['label' => 'From', 'max' => 160],
+					'to_place' => ['label' => 'To', 'max' => 160],
+					'depart_at' => ['label' => 'Departs', 'type' => 'datetime', 'help' => 'Track local time'],
+					'arrive_at' => ['label' => 'Arrives', 'type' => 'datetime'],
+					'carrier' => ['label' => 'Airline / company', 'max' => 80],
+					'reference' => ['label' => 'Flight / confirmation #', 'max' => 80],
+					'distance_km' => ['label' => 'Distance', 'type' => 'distance'],
+					'is_tbd' => ['label' => 'Status', 'type' => 'checkbox', 'check_label' => 'Still to be decided (TBD)'],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+				],
+				'defaults' => fn () => ['mode' => 'tow'],
+				'back' => $eventBack('logistics'),
+			],
+
+			'lodging' => [
+				'table' => 'lodgings',
+				'label' => 'lodging',
+				'perm' => 'logistics.edit',
+				'parent' => ['key' => 'event_id', 'table' => 'events'],
+				'zone' => $eventZone,
+				'fields' => fn () => [
+					'kind' => ['label' => 'Type', 'type' => 'select', 'options' => ['hotel' => 'Hotel', 'rental' => 'Rental house (Airbnb, VRBO)', 'camping' => 'Camping / RV', 'other' => 'Other']],
+					'name' => ['label' => 'Name', 'required' => true, 'max' => 160],
+					'address' => ['label' => 'Address', 'max' => 255, 'wide' => true],
+					'check_in_at' => ['label' => 'Check-in', 'type' => 'datetime'],
+					'check_out_at' => ['label' => 'Check-out', 'type' => 'datetime'],
+					'drive_minutes_to_track' => ['label' => 'Drive to track', 'type' => 'int', 'unit' => 'minutes'],
+					'confirmation' => ['label' => 'Confirmation #', 'max' => 80],
+					'url' => ['label' => 'Listing / booking URL', 'type' => 'url', 'max' => 500],
+					'photo_url' => ['label' => 'Photo URL', 'type' => 'url', 'max' => 500],
+					'is_tbd' => ['label' => 'Status', 'type' => 'checkbox', 'check_label' => 'Still to be decided (TBD)'],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true, 'help' => 'Shown in the event doc, e.g. "Everyone has their own bedroom"'],
+				],
+				'defaults' => fn () => ['kind' => 'hotel'],
+				'back' => $eventBack('logistics'),
+			],
+
+			'guests' => [
+				'table' => 'lodging_guests',
+				'label' => 'room assignment',
+				'perm' => 'logistics.edit',
+				'parent' => ['key' => 'lodging_id', 'table' => 'lodgings'],
+				'fields' => fn (?array $row, ?array $parent) => [
+					'person_id' => ['label' => 'Person', 'type' => 'select', 'required' => true, 'blank' => 'Choose a person',
+						'options' => Lookup::eventPeople($parent['event_id']) ?: Lookup::people()],
+					'room' => ['label' => 'Room', 'max' => 60, 'placeholder' => 'Bedroom 2'],
+				],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					$exists = scope()->value(
+						'SELECT id FROM lodging_guests WHERE team_id = :team_id AND lodging_id = :lodging AND person_id = :person',
+						['lodging' => $parent['id'], 'person' => $data['person_id'] ?? ''],
+					);
+					if ($exists && $exists !== ($row['id'] ?? null)) {
+						$errors['person_id'] = 'That person already has a room here.';
+					}
+					return $data;
+				},
+				'back' => fn (?array $row, ?array $parent) => '/events/' . ($parent['event_id'] ?? '') . '/logistics',
+			],
+
+			'days' => [
+				'table' => 'event_days',
+				'label' => 'day',
+				'perm' => 'logistics.edit',
+				'parent' => ['key' => 'event_id', 'table' => 'events'],
+				'fields' => fn (?array $row, ?array $parent) => [
+					'day_date' => ['label' => 'Date', 'type' => 'select', 'required' => true, 'options' => Lookup::eventDates($parent)],
+					'title' => ['label' => 'Title', 'required' => true, 'max' => 160, 'placeholder' => 'Max Track Time, Load-in, Tech & Registration'],
+				],
+				'back' => $eventBack('logistics'),
+			],
+
+			'schedule' => [
+				'table' => 'schedule_items',
+				'label' => 'schedule item',
+				'perm' => 'logistics.edit',
+				'parent' => ['key' => 'event_id', 'table' => 'events'],
+				'zone' => $eventZone,
+				'fields' => fn () => [
+					'starts_at' => ['label' => 'Starts', 'type' => 'datetime', 'required' => true, 'help' => 'Track local time'],
+					'ends_at' => ['label' => 'Ends', 'type' => 'datetime'],
+					'title' => ['label' => 'What', 'required' => true, 'max' => 200, 'placeholder' => 'Mandatory drivers & managers meeting'],
+					'location' => ['label' => 'Where', 'max' => 120, 'placeholder' => 'Suite 205'],
+					'is_internal' => ['label' => 'Internal', 'type' => 'checkbox', 'check_label' => 'Team-internal (not the series schedule)'],
+					'is_highlight' => ['label' => 'Highlight', 'type' => 'checkbox', 'check_label' => 'Bold in the event doc'],
+					'notes' => ['label' => 'Notes', 'max' => 255, 'wide' => true],
+				],
+				'defaults' => fn (?array $parent) => ['is_internal' => 1, 'starts_at' => Time::toUtc(($parent['start_date'] ?? date('Y-m-d')) . 'T08:00', Lookup::eventZone($parent))],
+				'back' => $eventBack('logistics'),
+			],
+
+			'meals' => [
+				'table' => 'meals',
+				'label' => 'meal',
+				'perm' => 'logistics.edit',
+				'parent' => ['key' => 'event_id', 'table' => 'events'],
+				'fields' => fn (?array $row, ?array $parent) => [
+					'day_date' => ['label' => 'Day', 'type' => 'select', 'required' => true, 'options' => Lookup::eventDates($parent)],
+					'slot' => ['label' => 'Meal', 'type' => 'select', 'required' => true, 'options' => ['breakfast' => 'Breakfast', 'lunch' => 'Lunch', 'dinner' => 'Dinner', 'snacks' => 'Snacks']],
+					'time_text' => ['label' => 'Time', 'max' => 40, 'placeholder' => '12:00 PM – 1:00 PM'],
+					'description' => ['label' => 'What / where', 'max' => 255, 'placeholder' => 'Catered lunch'],
+					'location' => ['label' => 'Location', 'max' => 120, 'placeholder' => 'Suite 205'],
+					'is_tbd' => ['label' => 'Status', 'type' => 'checkbox', 'check_label' => 'Still to be decided (TBD)'],
+				],
+				'defaults' => fn (?array $parent, $request) => ['day_date' => $request->query('day'), 'slot' => $request->query('slot') ?? 'lunch'],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					$exists = scope()->value(
+						'SELECT id FROM meals WHERE team_id = :team_id AND event_id = :event AND day_date = :day AND slot = :slot',
+						['event' => $parent['id'], 'day' => $data['day_date'] ?? '', 'slot' => $data['slot'] ?? ''],
+					);
+					if ($exists && $exists !== ($row['id'] ?? null)) {
+						$errors['slot'] = 'That meal already exists for this day — edit it instead.';
+					}
+					return $data;
+				},
+				'back' => $eventBack('logistics'),
+			],
+
+			// ── Strategy ───────────────────────────────────────────────────────
+			'plans' => [
+				'table' => 'strategy_plans',
+				'label' => 'strategy plan',
+				'perm' => 'strategy.edit',
+				'parent' => ['key' => 'event_id', 'table' => 'events'],
+				'zone' => $eventZone,
+				'fields' => fn (?array $row, ?array $parent) => [
+					'name' => ['label' => 'Name', 'required' => true, 'max' => 80, 'placeholder' => 'Race 1'],
+					'entry_id' => ['label' => 'Car', 'type' => 'select', 'blank' => '—', 'options' => Lookup::entries($parent['id'])],
+					'race_start_at' => ['label' => 'Green flag', 'type' => 'datetime', 'help' => 'Track local time'],
+					'race_length_ms' => ['label' => 'Race length', 'type' => 'duration', 'required' => true, 'hours' => true, 'placeholder' => '8:00:00'],
+					'track_length_km' => ['label' => 'Track length', 'type' => 'distance', 'decimals' => 3],
+					'target_lap_ms' => ['label' => 'Target lap time', 'type' => 'duration', 'required' => true, 'placeholder' => '1:35.500'],
+					'tank_capacity_l' => ['label' => 'Usable fuel capacity', 'type' => 'fuel', 'required' => true],
+					'reserve_l' => ['label' => 'Reserve', 'type' => 'fuel', 'help' => 'Fuel you never plan to use'],
+					'start_fuel_l' => ['label' => 'Fuel in car at start', 'type' => 'fuel', 'help' => 'Blank = full tank'],
+					'fuel_per_lap_l' => ['label' => 'Fuel per green lap', 'type' => 'fuel', 'required' => true, 'decimals' => 3],
+					'fuel_per_lap_caution_l' => ['label' => 'Fuel per yellow lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green'],
+					'fuel_per_lap_pace_l' => ['label' => 'Fuel per pace lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as yellow'],
+					'fuel_per_lap_save_l' => ['label' => 'Fuel per fuel-save lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green. Drivers can have their own rates (strategy page).'],
+					'full_fill_seconds' => ['label' => 'Time to fill an empty tank', 'type' => 'decimal', 'unit' => 'seconds', 'help' => 'The BOP fuel time. Sets the refuel rate.'],
+				] + (($parent['fueling'] ?? 'rig') === 'jugs' ? [
+					'jug_fill_l' => ['label' => 'Fuel per jug', 'type' => 'fuel', 'decimals' => 2,
+						'help' => 'What a prepared jug holds, for jugs-to-full. Blank = average measured at the latest weighed stop (22 L until then).'],
+				] : []) + [
+					'required_stops' => ['label' => 'Required pit stops', 'type' => 'int'],
+					'min_stop_ms' => ['label' => 'Minimum stop time', 'type' => 'duration', 'placeholder' => '2:30'],
+					'pit_lane_ms' => ['label' => 'Pit lane time loss', 'type' => 'duration', 'placeholder' => '0:35'],
+					'min_drive_ms' => ['label' => 'Minimum drive time per stint', 'type' => 'duration', 'hours' => true, 'placeholder' => '0:40:00'],
+					'max_stint_ms' => ['label' => 'Maximum stint length', 'type' => 'duration', 'hours' => true, 'placeholder' => '1:00:00'],
+					'stint_rule_text' => ['label' => 'Stint rule (note)', 'max' => 80, 'placeholder' => '40–60 min'],
+					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+				],
+				'defaults' => function (?array $parent) {
+					$length = $parent['layout_id']
+						? scope()->value('SELECT length_km FROM track_layouts WHERE id = :id AND team_id = :team_id', ['id' => $parent['layout_id']])
+						: null;
+					$entries = Lookup::entries($parent['id']);
+					return [
+						'entry_id' => array_key_first($entries),
+						'track_length_km' => $length,
+						'race_length_ms' => 7_200_000,
+						'required_stops' => 0,
+					];
+				},
+				'prepare' => function (array $data): array {
+					$data['reserve_l'] ??= 0;
+					$data['required_stops'] ??= 0;
+					return $data;
+				},
+				'after_save' => function (string $id, array $data, ?array $row): void {
+					if ($row !== null) {
+						scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+					}
+				},
+				'back' => fn (?array $row, ?array $parent) => $row ? '/strategy/' . $row['id'] : '/events/' . ($parent['id'] ?? '') . '/strategy',
+				'after_delete' => fn (array $row) => '/events/' . $row['event_id'] . '/strategy',
+			],
+		];
+	}
+
+	/** Sections a text block can fill in the event doc. */
+	public static function blockKeys(): array {
+		return [
+			'attire' => 'Attire',
+			'safety' => 'Personal safety gear',
+			'weather' => 'Weather',
+			'travel' => 'Travel notes',
+			'food' => 'Food & drinks',
+			'general' => 'Other notes',
+		];
+	}
+
+	/** Helpful for tests and docs: which permission a resource needs. */
+	public static function permFor(string $name): string {
+		return self::get($name)['perm'] ?? 'core.edit';
+	}
+
+	public static function permissionLabel(string $name): string {
+		return Perm::DESCRIPTIONS[self::permFor($name)] ?? '';
+	}
+
+	/** Unit helper used by templates showing plan values. */
+	public static function fuel(?float $litres): string {
+		if ($litres === null) {
+			return '';
+		}
+		return number_format((float) Units::litresTo($litres, fuel_unit()), 2) . ' ' . fuel_unit();
+	}
+}

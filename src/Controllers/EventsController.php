@@ -1,0 +1,299 @@
+<?php
+declare(strict_types=1);
+
+namespace RaceWorks\Controllers;
+
+use RaceWorks\Core\Request;
+use RaceWorks\Core\Response;
+use RaceWorks\Core\Time;
+use RaceWorks\Lookup;
+use RaceWorks\Resources;
+
+/**
+ * Event pages. Each tab is its own URL (/events/{id}/roster etc.) so tabs can
+ * be bookmarked and the back button works.
+ */
+final class EventsController {
+	public function index(Request $request): string {
+		$today = Time::local(Time::nowUtc(), tz(), 'Y-m-d');
+		$rows = scope()->all(
+			"SELECT e.*, t.name AS track_name, sr.short_name AS series_short, sr.name AS series_name,
+				(SELECT COUNT(*) FROM event_entries x WHERE x.event_id = e.id) AS entry_count,
+				(SELECT COUNT(*) FROM event_assignments x WHERE x.event_id = e.id) AS crew_count
+			 FROM events e
+			 LEFT JOIN tracks t ON t.id = e.track_id
+			 LEFT JOIN series sr ON sr.id = e.series_id
+			 WHERE e.team_id = :team_id
+			 ORDER BY e.start_date DESC"
+		);
+		$upcoming = array_reverse(array_values(array_filter($rows, fn ($e) => $e['end_date'] >= $today)));
+		$past = array_values(array_filter($rows, fn ($e) => $e['end_date'] < $today));
+		return view('events/index', [
+			'title' => 'Events',
+			'nav' => 'events',
+			'upcoming' => $upcoming,
+			'past' => $past,
+		]);
+	}
+
+	public function show(Request $request, string $id): string {
+		$event = $this->load($id);
+		$entries = scope()->all(
+			'SELECT e.*, a.nickname, a.year, a.make, a.model
+			 FROM event_entries e JOIN assets a ON a.id = e.asset_id
+			 WHERE e.team_id = :team_id AND e.event_id = :event ORDER BY a.nickname',
+			['event' => $id],
+		);
+		$counts = scope()->one(
+			'SELECT
+				(SELECT COUNT(*) FROM event_assignments WHERE team_id = :team_id AND event_id = :event) AS crew,
+				(SELECT COUNT(*) FROM track_sessions WHERE team_id = :team_id AND event_id = :event) AS sessions,
+				(SELECT COUNT(*) FROM strategy_plans WHERE team_id = :team_id AND event_id = :event) AS plans',
+			['event' => $id],
+		);
+		return $this->page($event, 'overview', 'events/overview', [
+			'entries' => $entries,
+			'counts' => $counts,
+			'openItems' => self::openItems($event),
+			'jobLists' => JobsController::openFor('event_id', $id),
+			'jobTemplates' => scope()->all('SELECT id, title FROM job_lists WHERE team_id = :team_id AND is_template = 1 ORDER BY title'),
+		]);
+	}
+
+	public function roster(Request $request, string $id): string {
+		$event = $this->load($id);
+		$rows = scope()->all(
+			'SELECT ea.*, p.first_name, p.last_name, p.nickname, p.phone, p.email, en.race_number, a.nickname AS car
+			 FROM event_assignments ea
+			 JOIN people p ON p.id = ea.person_id
+			 LEFT JOIN event_entries en ON en.id = ea.entry_id
+			 LEFT JOIN assets a ON a.id = en.asset_id
+			 WHERE ea.team_id = :team_id AND ea.event_id = :event
+			 ORDER BY a.nickname IS NULL, a.nickname, ea.sort_order, p.first_name',
+			['event' => $id],
+		);
+		$onRoster = array_column($rows, 'person_id');
+		$available = array_values(array_filter(
+			scope()->all("SELECT id, first_name, last_name, primary_role, is_driver FROM people WHERE team_id = :team_id AND is_active = 1 AND is_crew + is_driver > 0 ORDER BY first_name"),
+			fn ($p) => !in_array($p['id'], $onRoster, true),
+		));
+		return $this->page($event, 'roster', 'events/roster', [
+			'rows' => $rows,
+			'available' => $available,
+		]);
+	}
+
+	/** Add several people to the roster at once (checkbox list). */
+	public function quickRoster(Request $request, string $id): Response {
+		$event = $this->load($id);
+		$ids = (array) $request->post('people', []);
+		$added = 0;
+		foreach ($ids as $personId) {
+			$person = scope()->find('people', (string) $personId);
+			if ($person === null) {
+				continue;
+			}
+			$exists = scope()->value(
+				'SELECT id FROM event_assignments WHERE team_id = :team_id AND event_id = :event AND person_id = :person',
+				['event' => $event['id'], 'person' => $person['id']],
+			);
+			if ($exists) {
+				continue;
+			}
+			scope()->insert('event_assignments', [
+				'event_id' => $event['id'],
+				'person_id' => $person['id'],
+				'position' => $person['primary_role'],
+				'is_driver' => $person['is_driver'],
+				'sort_order' => $person['is_driver'] ? 90 : 10,
+			]);
+			$added++;
+		}
+		flash($added ? plural($added, 'person', 'people') . ' added to the roster.' : 'Nobody was added.');
+		return redirect('/events/' . $event['id'] . '/roster');
+	}
+
+	public function sessions(Request $request, string $id): string {
+		$event = $this->load($id);
+		$rows = scope()->all(
+			'SELECT s.*, a.nickname, l.name AS layout_name, l.length_km, ' . session_km_sql('s', 'l') . ' AS km
+			 FROM track_sessions s
+			 JOIN assets a ON a.id = s.asset_id
+			 LEFT JOIN track_layouts l ON l.id = s.layout_id
+			 WHERE s.team_id = :team_id AND s.event_id = :event
+			 ORDER BY s.starts_at, a.nickname',
+			['event' => $id],
+		);
+		$totals = [];
+		foreach ($rows as $r) {
+			$totals[$r['asset_id']] ??= ['nickname' => $r['nickname'], 'laps' => 0, 'km' => 0.0, 'sessions' => 0];
+			$totals[$r['asset_id']]['laps'] += (int) $r['laps'];
+			$totals[$r['asset_id']]['km'] += (float) $r['km'];
+			$totals[$r['asset_id']]['sessions']++;
+		}
+		return $this->page($event, 'sessions', 'events/sessions', [
+			'rows' => $rows,
+			'totals' => $totals,
+			'hasEntries' => (bool) Lookup::eventAssets($id),
+		]);
+	}
+
+	public function logistics(Request $request, string $id): string {
+		$event = $this->load($id);
+		$s = scope();
+		$p = ['event' => $id];
+		$lodgings = $s->all('SELECT * FROM lodgings WHERE team_id = :team_id AND event_id = :event ORDER BY check_in_at, name', $p);
+		$guests = $s->all(
+			'SELECT g.*, p.first_name, p.last_name FROM lodging_guests g JOIN people p ON p.id = g.person_id
+			 JOIN lodgings l ON l.id = g.lodging_id
+			 WHERE g.team_id = :team_id AND l.event_id = :event ORDER BY g.room, p.first_name',
+			$p,
+		);
+		$guestsBy = [];
+		foreach ($guests as $g) {
+			$guestsBy[$g['lodging_id']][] = $g;
+		}
+		$meals = $s->all('SELECT * FROM meals WHERE team_id = :team_id AND event_id = :event', $p);
+		$mealGrid = [];
+		foreach ($meals as $m) {
+			$mealGrid[$m['day_date']][$m['slot']] = $m;
+		}
+		return $this->page($event, 'logistics', 'events/logistics', [
+			'links' => $s->all('SELECT * FROM event_links WHERE team_id = :team_id AND event_id = :event ORDER BY sort_order, label', $p),
+			'travel' => $s->all('SELECT t.*, a.nickname FROM travel_legs t LEFT JOIN assets a ON a.id = t.asset_id WHERE t.team_id = :team_id AND t.event_id = :event ORDER BY t.depart_at IS NULL, t.depart_at, t.title', $p),
+			'lodgings' => $lodgings,
+			'guestsBy' => $guestsBy,
+			'days' => $s->all('SELECT * FROM event_days WHERE team_id = :team_id AND event_id = :event ORDER BY day_date', $p),
+			'schedule' => $s->all('SELECT * FROM schedule_items WHERE team_id = :team_id AND event_id = :event ORDER BY starts_at', $p),
+			'mealGrid' => $mealGrid,
+			'dates' => Lookup::eventDates($event),
+			'blocks' => DocController::blocks($event),
+			'blockKeys' => Resources::blockKeys(),
+		]);
+	}
+
+	/** Create TBD breakfast/lunch/dinner rows for every day that doesn't have them. */
+	public function fillMeals(Request $request, string $id): Response {
+		$event = $this->load($id);
+		$existing = scope()->all('SELECT day_date, slot FROM meals WHERE team_id = :team_id AND event_id = :event', ['event' => $id]);
+		$have = [];
+		foreach ($existing as $m) {
+			$have[$m['day_date'] . '|' . $m['slot']] = true;
+		}
+		$added = 0;
+		foreach (array_keys(Lookup::eventDates($event)) as $date) {
+			foreach (['breakfast', 'lunch', 'dinner'] as $slot) {
+				if (!isset($have[$date . '|' . $slot])) {
+					scope()->insert('meals', ['event_id' => $id, 'day_date' => $date, 'slot' => $slot, 'is_tbd' => 1], false);
+					$added++;
+				}
+			}
+		}
+		if ($added) {
+			// One log line for the batch instead of one per meal.
+			scope()->audit('meals', $id, 'create', ['name' => "{$added} TBD meal slots"]);
+		}
+		flash($added ? "Added {$added} meal slots marked TBD." : 'Every day already has breakfast, lunch and dinner.');
+		return redirect('/events/' . $id . '/logistics');
+	}
+
+	public function strategy(Request $request, string $id): string {
+		$event = $this->load($id);
+		$plans = scope()->all(
+			'SELECT sp.*, en.race_number, a.nickname,
+				(SELECT COUNT(*) FROM strategy_laps l WHERE l.plan_id = sp.id AND l.deleted_at IS NULL) AS lap_rows
+			 FROM strategy_plans sp
+			 LEFT JOIN event_entries en ON en.id = sp.entry_id
+			 LEFT JOIN assets a ON a.id = en.asset_id
+			 WHERE sp.team_id = :team_id AND sp.event_id = :event ORDER BY sp.race_start_at, sp.name',
+			['event' => $id],
+		);
+		return $this->page($event, 'strategy', 'events/strategy', ['plans' => $plans]);
+	}
+
+	/**
+	 * Make sure there's an event_days row for each date of the event, so the
+	 * schedule and food plan have a heading for every day.
+	 */
+	public static function ensureDays(string $eventId): void {
+		$event = scope()->find('events', $eventId);
+		if ($event === null) {
+			return;
+		}
+		$have = scope()->column('SELECT day_date FROM event_days WHERE team_id = :team_id AND event_id = :event', ['event' => $eventId]);
+		foreach (array_keys(Lookup::eventDates($event)) as $date) {
+			if (!in_array($date, $have, true)) {
+				scope()->insert('event_days', ['event_id' => $eventId, 'day_date' => $date, 'title' => ''], false);
+			}
+		}
+	}
+
+	/**
+	 * Things still to sort out before the event: the app's version of the
+	 * cyan "TBD" highlights in the team doc.
+	 * @return array<int, array{text: string, href: string}>
+	 */
+	public static function openItems(array $event): array {
+		$s = scope();
+		$p = ['event' => $event['id']];
+		$base = '/events/' . $event['id'];
+		// Link straight to the edit form only for people who may use it.
+		$editOr = fn (string $editHref, string $perm, string $fallback) => can($perm) ? $editHref : $fallback;
+		$items = [];
+		if (empty($event['track_id'])) {
+			$items[] = ['text' => 'No track chosen', 'href' => $editOr($base . '/edit', 'core.edit', $base)];
+		}
+		$entries = (int) $s->value('SELECT COUNT(*) FROM event_entries WHERE team_id = :team_id AND event_id = :event', $p);
+		if ($entries === 0) {
+			$items[] = ['text' => 'No car entered', 'href' => $base];
+		}
+		$noNumber = (int) $s->value("SELECT COUNT(*) FROM event_entries WHERE team_id = :team_id AND event_id = :event AND (race_number IS NULL OR race_number = '')", $p);
+		if ($noNumber > 0) {
+			$items[] = ['text' => plural($noNumber, 'entry', 'entries') . ' without a race number', 'href' => $base];
+		}
+		$crew = (int) $s->value('SELECT COUNT(*) FROM event_assignments WHERE team_id = :team_id AND event_id = :event', $p);
+		if ($crew === 0) {
+			$items[] = ['text' => 'Roster is empty', 'href' => $base . '/roster'];
+		}
+		$noDuty = (int) $s->value("SELECT COUNT(*) FROM event_assignments WHERE team_id = :team_id AND event_id = :event AND (pit_duty IS NULL OR pit_duty = '')", $p);
+		if ($noDuty > 0) {
+			$items[] = ['text' => plural($noDuty, 'person', 'people') . ' without a pit duty', 'href' => $base . '/roster'];
+		}
+		foreach ($s->all('SELECT id, title FROM travel_legs WHERE team_id = :team_id AND event_id = :event AND is_tbd = 1', $p) as $leg) {
+			$items[] = ['text' => 'Travel TBD: ' . $leg['title'], 'href' => $editOr('/travel/' . $leg['id'] . '/edit', 'logistics.edit', $base . '/logistics')];
+		}
+		$lodgings = $s->all('SELECT id, name, is_tbd FROM lodgings WHERE team_id = :team_id AND event_id = :event', $p);
+		if (!$lodgings) {
+			$items[] = ['text' => 'No lodging booked', 'href' => $base . '/logistics'];
+		}
+		foreach ($lodgings as $l) {
+			if ($l['is_tbd']) {
+				$items[] = ['text' => 'Lodging TBD: ' . $l['name'], 'href' => $editOr('/lodging/' . $l['id'] . '/edit', 'logistics.edit', $base . '/logistics')];
+			}
+		}
+		$meals = (int) $s->value("SELECT COUNT(*) FROM meals WHERE team_id = :team_id AND event_id = :event AND (is_tbd = 1 OR description IS NULL OR description = '')", $p);
+		if ($meals > 0) {
+			$items[] = ['text' => plural($meals, 'meal') . ' TBD', 'href' => $base . '/logistics#food'];
+		}
+		return $items;
+	}
+
+	private function load(string $id): array {
+		$event = scope()->findOrFail('events', $id);
+		$event['track'] = $event['track_id'] ? scope()->find('tracks', $event['track_id']) : null;
+		$event['layout'] = $event['layout_id'] ? scope()->find('track_layouts', $event['layout_id']) : null;
+		$event['series'] = $event['series_id'] ? scope()->find('series', $event['series_id']) : null;
+		$event['zone'] = $event['track']['timezone'] ?? tz();
+		return $event;
+	}
+
+	private function page(array $event, string $tab, string $template, array $data): string {
+		return view('events/page', [
+			'title' => $event['name'],
+			'nav' => 'events',
+			'event' => $event,
+			'tab' => $tab,
+			'body' => partial($template, $data + ['event' => $event]),
+		]);
+	}
+}

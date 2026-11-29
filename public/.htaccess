@@ -1,0 +1,24 @@
+# RaceWorks — public/.htaccess
+# Real files (CSS, JS, images) are served as-is. Every other URL goes to
+# index.php, which looks the path up in src/routes.php.
+
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+	RewriteEngine On
+
+	RewriteCond %{REQUEST_FILENAME} -f
+	RewriteRule ^ - [L]
+
+	RewriteRule ^ index.php [L]
+</IfModule>
+
+# CSS/JS/images carry ?v=<file time> in their URLs, so browsers may cache them
+# for a long time: a deploy changes the URL and forces a fresh download.
+<IfModule mod_expires.c>
+	ExpiresActive On
+	ExpiresByType text/css "access plus 30 days"
+	ExpiresByType application/javascript "access plus 30 days"
+	ExpiresByType text/javascript "access plus 30 days"
+	ExpiresByType image/svg+xml "access plus 30 days"
+</IfModule>

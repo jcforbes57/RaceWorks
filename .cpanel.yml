@@ -1,0 +1,18 @@
+# cPanel Git Version Control deploy ("Deploy HEAD Commit").
+#
+# Copies the app into the web folder. Unlike ShopWorks' "cp -R ." this names
+# each folder, so the .git directory (the whole repository history) is never
+# copied into public_html where a browser could reach it.
+#
+# config/config.php and storage/ contents on the server are never touched:
+# config.php isn't in the repository, and cp only adds or replaces files.
+# Files deleted from the repository are NOT deleted on the server; remove
+# them by hand in File Manager if that ever matters.
+#
+# YAML must be indented with spaces, not tabs.
+---
+deployment:
+  tasks:
+    - export DEPLOYPATH=/home4/jcforbes/public_html/raceworks
+    - /bin/mkdir -p $DEPLOYPATH
+    - /bin/cp -R .htaccess VERSION bin config docs migrations public src storage templates $DEPLOYPATH

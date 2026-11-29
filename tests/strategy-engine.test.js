@@ -1,0 +1,258 @@
+/*
+ * Tests for public/js/strategy-engine.js. Run with:
+ *
+ *     node tests/strategy-engine.test.js
+ *
+ * The plan below is the one from the IMS strategy spreadsheet (2 hour race,
+ * 79.5 L usable, 2.0 L reserve, 1.95 L/lap, 1:35.500 target, 52 s fill),
+ * so the "before the race" numbers can be checked against the sheet's
+ * top rows directly.
+ */
+'use strict';
+
+const assert = require('assert');
+const S = require('../public/js/strategy-engine.js');
+
+let passed = 0;
+function test(name, fn) {
+	try {
+		fn();
+		passed++;
+	} catch (e) {
+		console.error('FAIL: ' + name);
+		console.error(e.message);
+		process.exitCode = 1;
+	}
+}
+const near = (actual, expected, tolerance, label) =>
+	assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: expected ${expected}, got ${actual}`);
+
+const imsPlan = {
+	race_length_ms: 7200000,
+	track_length_km: 3.925,
+	tank_capacity_l: 79.5,
+	reserve_l: 2.0,
+	start_fuel_l: null,
+	fuel_per_lap_l: 1.95,
+	fuel_per_lap_caution_l: null,
+	fuel_per_lap_pace_l: 1.6,
+	target_lap_ms: 95500,
+	full_fill_seconds: 52,
+	required_stops: 0,
+	min_drive_ms: 40 * 60000,
+	max_stint_ms: 60 * 60000,
+};
+
+// Build lap rows: [flag, lap time "1:35.2", options]
+function laps(spec) {
+	return spec.map((s, i) => Object.assign({
+		id: 'lap-' + i,
+		seq: i + 1,
+		flag: s[0],
+		lap_ms: S.parseMs(s[1]),
+		driver_person_id: s[2] || 'lance',
+		is_pit: 0,
+	}, s[3] || {}));
+}
+
+test('plan summary matches the spreadsheet header', () => {
+	const p = S.planSummary(imsPlan);
+	near(p.lapsPerTank, 39.7, 0.05, 'Est. laps/tank');
+	near(p.timePerTankMs / 1000, 3795.6, 0.5, 'Est. time/tank (1:03:15.6)');
+	near(p.totalLaps, 75.4, 0.05, 'Est. total green laps');
+	near(p.totalFuel, 147.0, 0.05, 'Est. total fuel');
+	near(p.totalKm, 295.9, 0.05, 'Est. total distance');
+	near(p.refuelRate, 1.53, 0.002, 'Refuel L/s (sheet shows 79.5 / 52 rounded)');
+	assert.strictEqual(p.fuelStops, 1, 'one fuel stop needed for 147 L with a 79.5 L tank');
+});
+
+test('durations parse and format both ways', () => {
+	assert.strictEqual(S.parseMs('1:35.5'), 95500);
+	assert.strictEqual(S.parseMs('95.5'), 95500);
+	assert.strictEqual(S.parseMs('2:00:00'), 7200000);
+	assert.strictEqual(S.parseMs('0:40:00.000'), 2400000);
+	assert.strictEqual(S.parseMs('nonsense'), null);
+	assert.strictEqual(S.fmtMs(95500), '1:35.500');
+	assert.strictEqual(S.fmtMs(7200000, true), '2:00:00.000');
+	assert.strictEqual(S.fmtMs(65432, false, 1), '1:05.4');
+});
+
+test('fuel burns at the flag rate and pace laps are numbered separately', () => {
+	const r = S.compute(imsPlan, laps([['P', '0'], ['P', '0'], ['G', '2:07.434'], ['Y', '1:44.354']]));
+	assert.deepStrictEqual(r.rows.map(x => x.label), ['P1', 'P2', '1', '2']);
+	near(r.rows[1].fuelLeft, 79.5 - 1.6 * 2, 1e-9, 'after two pace laps');
+	near(r.rows[3].fuelLeft, 79.5 - 3.2 - 1.95 * 2, 1e-9, 'yellow uses the green rate when no caution rate is set');
+	assert.strictEqual(r.summary.lap, 2);
+	assert.strictEqual(r.summary.elapsedMs, 127434 + 104354, 'pace laps do not count toward race time');
+});
+
+test('a fuel reading is the fuel at the end of that lap, as in the sheet (F = M)', () => {
+	const r = S.compute(imsPlan, laps([['P', '0', 'lance', { fuel_in_car_l: 80.26 }], ['G', '1:35']]));
+	near(r.rows[0].fuelLeft, 80.26, 1e-9, 'row with the reading');
+	near(r.rows[1].fuelLeft, 80.26 - 1.95, 1e-9, 'continues from the reading');
+});
+
+test('replays the IMS sheet rows 6-9 with the driver table (Lance 1.95, LanceY 1.6)', () => {
+	const plan = Object.assign({}, imsPlan, { fuel_per_lap_pace_l: null, driver_rates: { lance: { green_l: 1.95, caution_l: 1.6 } } });
+	const r = S.compute(plan, laps([
+		['P', '0:01', 'lance', { fuel_in_car_l: 80.26 }],   // F6 = M6
+		['P', '0', 'lance'],                                // F7 = F6 - LanceY
+		['G', '2:07.434', 'lance'],                         // F8 = F7 - Lance
+		['G', '1:34.729', 'lance'],                         // F9
+	]));
+	near(r.rows[1].fuelLeft, 78.66, 0.005, 'F7 (sheet 78.7)');
+	near(r.rows[2].fuelLeft, 76.71, 0.005, 'F8 (sheet 76.7)');
+	near(r.rows[3].fuelLeft, 74.76, 0.005, 'F9 (sheet 74.8)');
+	near(r.rows[3].lapsToReserve, (74.76 - 2) / 1.95, 0.01, 'I9 Fuel Laps 2go (sheet 37.3)');
+	near(r.rows[3].secsToFull, (79.5 - 74.76) / (79.5 / 52), 0.01, 'H9 Secs2Full (sheet 3.1)');
+});
+
+test('pit stop refuels from fuel in car, litres added, seconds plugged or a full fill', () => {
+	const base = [['G', '1:35'], ['G', '1:35']];
+	const inCar = S.compute(imsPlan, laps(base.concat([['G', '3:12', 'harry', { is_pit: 1, fuel_in_car_l: 79 }]])));
+	near(inCar.summary.fuelLeft, 79, 1e-9, 'fuel in car wins');
+	near(inCar.rows[2].fuelBeforeStop, 79.5 - 1.95 * 3, 1e-9, 'fuel before the stop is kept for reference');
+
+	const added = S.compute(imsPlan, laps(base.concat([['G', '3:12', 'harry', { is_pit: 1, fuel_added_l: 3 }]])));
+	near(added.summary.fuelLeft, 79.5 - 1.95 * 3 + 3, 1e-9, 'litres added');
+
+	const plugged = S.compute(imsPlan, laps(base.concat([['G', '3:12', 'harry', { is_pit: 1, seconds_plugged: 2 }]])));
+	near(plugged.summary.fuelLeft, 79.5 - 1.95 * 3 + 2 * (79.5 / 52), 1e-9, 'seconds plugged x refuel rate');
+
+	const full = S.compute(imsPlan, laps(base.concat([['G', '3:12', 'harry', { is_pit: 1 }]])));
+	near(full.summary.fuelLeft, 79.5, 1e-9, 'no detail means filled up');
+	assert.strictEqual(full.rows[2].sinceStop, 0, 'laps since stop resets on the pit lap');
+	assert.strictEqual(full.summary.stops, 1);
+});
+
+test('average green lap skips pit laps and out laps', () => {
+	const r = S.compute(imsPlan, laps([
+		['G', '1:35'], ['G', '1:37'],
+		['G', '3:12', 'harry', { is_pit: 1 }],   // in lap
+		['G', '2:15', 'harry'],                  // out lap
+		['G', '1:36', 'harry'],
+	]));
+	near(r.summary.avgGreenMs, (95000 + 97000 + 96000) / 3, 1e-6, 'avg green');
+});
+
+test('driver stint time resets at a driver change in the pits', () => {
+	const r = S.compute(imsPlan, laps([
+		['G', '20:00', 'lance'], ['G', '20:00', 'lance'],
+		['G', '3:00', 'harry', { is_pit: 1 }],
+		['G', '2:00', 'harry'],
+	]));
+	assert.strictEqual(r.rows[1].stintMs, 40 * 60000);
+	assert.strictEqual(r.rows[1].stintState, 'ok', '40:00 meets the 40 min minimum');
+	assert.strictEqual(r.rows[2].stintMs, 0, 'pit lap counts for nobody');
+	assert.strictEqual(r.rows[3].stintMs, 2 * 60000);
+	assert.strictEqual(r.rows[3].stintState, 'short');
+});
+
+test('stint warnings: near the minimum, and past the maximum', () => {
+	const near35 = S.compute(imsPlan, laps([['G', '36:00']]));
+	assert.strictEqual(near35.summary.stintState, 'near', 'within 5 min of the minimum');
+	const over = S.compute(imsPlan, laps([['G', '61:00']]));
+	assert.strictEqual(over.summary.stintState, 'over');
+});
+
+test('laps left, stops left and the pit window', () => {
+	// 30 green laps at 1:36: 48 minutes gone, 72 left.
+	const spec = [];
+	for (let i = 0; i < 30; i++) {
+		spec.push(['G', '1:36']);
+	}
+	const r = S.compute(imsPlan, laps(spec));
+	const s = r.summary;
+	near(s.timeLeftMs, 7200000 - 30 * 96000, 1e-6, 'time left');
+	near(s.lapsLeftGreen, (7200000 - 30 * 96000) / 96000, 1e-6, 'laps left at green pace');
+	near(s.fuelLeft, 79.5 - 30 * 1.95, 1e-9, 'fuel left');
+	near(s.lapsToReserve, (79.5 - 58.5 - 2) / 1.95, 1e-9, 'laps to reserve');
+	assert.strictEqual(s.pitByLap, 30 + Math.floor((79.5 - 58.5 - 2) / 1.95), 'pit by lap');
+	assert.strictEqual(s.stopsLeft, 1, 'one more stop');
+	// Sheet FuelLiters2End: ((max laps x L/lap + one more lap) - fuel) + reserve
+	// = (45 + 1) x 1.95 - 21 + 2 = 70.7 L. The tank only has room for 58.5 L now.
+	near(s.fuelToAddToFinish, 46 * 1.95 - 21 + 2, 1e-6, 'litres to add at the stop');
+	near(s.secondsToAddToFinish, 70.7 / (79.5 / 52), 1e-6, 'sheet FuelS2End');
+	assert.strictEqual(s.canFinishOnNextFill, false, 'stopping now is too early to finish on one fill');
+	// Room grows 1.95 L a lap: (70.7 - 58.5) / 1.95 = 6.3 → window opens lap 37.
+	assert.strictEqual(s.windowOpensLap, 37, 'pit window opens');
+	near(s.lapsLeftAvg, 45 + 1, 1e-6, 'laps to go includes the lap in progress at the flag (sheet Lap2Go +1)');
+	near(s.lapsLeftGreen, 45, 1e-6, 'max laps (sheet MaxL2Go) has no +1');
+
+	const later = S.compute(imsPlan, laps(spec.concat(Array(7).fill(['G', '1:36']))));
+	assert.strictEqual(later.summary.canFinishOnNextFill, true, 'by lap 37 one fill reaches the flag');
+	near(later.summary.fuelToAddToFinish, 70.7, 1e-6, 'need stays constant at a steady pace');
+});
+
+test('after the flag, nothing is left to run', () => {
+	const spec = [];
+	for (let i = 0; i < 80; i++) {
+		spec.push(['G', '1:36']);
+	}
+	const r = S.compute(imsPlan, laps(spec));
+	assert.strictEqual(r.summary.lapsLeftAvg, 0);
+	assert.strictEqual(r.summary.lapsLeftGreen, 0);
+	assert.strictEqual(r.summary.fuelToAddToFinish, 0);
+});
+
+test('driver rates and fuel-save laps (Harry 1.95 / HarryY 1.6 / HarryFS 1.75)', () => {
+	const plan = Object.assign({}, imsPlan, { driver_rates: { harry: { green_l: 1.95, caution_l: 1.6, save_l: 1.75 } }, fuel_per_lap_pace_l: null });
+	const r = S.compute(plan, laps([
+		['G', '1:35', 'harry'],
+		['G', '1:36', 'harry', { fuel_save: 1 }],
+		['Y', '2:50', 'harry'],
+		['G', '1:35', 'other'],   // no own rates → the plan's 1.95
+	]));
+	assert.deepStrictEqual(r.rows.map(x => Math.round(x.burn * 100) / 100), [1.95, 1.75, 1.6, 1.95]);
+	near(r.rows[1].lapsToReserve, r.rows[1].fuelLeft / 1.75 - 2 / 1.75, 1e-9, 'laps to reserve at the fuel-save rate while saving');
+});
+
+test('jugs: weighed fuel goes to the matching pit stop; typed litres and fuel readings still win', () => {
+	const plan = Object.assign({}, imsPlan, { fueling: 'jugs', fuel_stops: [{ stop_no: 1, litres: 65.74 }, { stop_no: 2, litres: 50 }] });
+	const base = [['G', '1:35'], ['G', '1:35']];
+	const r = S.compute(plan, laps(base.concat([
+		['G', '3:12', 'harry', { is_pit: 1 }],
+		['G', '1:35'],
+		['G', '3:12', 'harry', { is_pit: 1, fuel_added_l: 40 }],
+	])));
+	const before1 = 79.5 - 3 * 1.95;
+	near(r.rows[2].fuelLeft, Math.min(79.5, before1 + 65.74), 1e-9, 'stop 1 from the jugs');
+	assert.strictEqual(r.rows[2].fuelSource, 'jugs');
+	near(r.rows[2].fuelAdded, 65.74, 1e-9, 'the weighed litres are shown as measured, not capped');
+	near(r.rows[2].fuelOver, 65.74 - (79.5 - before1), 1e-9, 'how far the estimate under-counted');
+	near(r.rows[2].measuredRate, 65.74 / 3, 1e-9, 'measured L/lap for the stint (full tank at the start)');
+	assert.strictEqual(r.rows[4].fuelSource, 'typed', 'typed litres beat the weighed number');
+});
+
+test('jugs to full and jugs to end use the fuel per jug (22 L unless set or measured)', () => {
+	const spec = [];
+	for (let i = 0; i < 10; i++) {
+		spec.push(['G', '1:36']);
+	}
+	const def = S.compute(Object.assign({}, imsPlan, { fueling: 'jugs' }), laps(spec));
+	near(def.summary.jugsToFull, (10 * 1.95) / 22, 1e-9, 'default 22 L per jug, as the sheet');
+	assert.strictEqual(def.summary.jugFillSource, 'default');
+	const measured = S.compute(Object.assign({}, imsPlan, { fueling: 'jugs', measured_jug_fill_l: 22.8 }), laps(spec));
+	near(measured.summary.jugsToFull, 19.5 / 22.8, 1e-9, 'measured average fill');
+	const set = S.compute(Object.assign({}, imsPlan, { fueling: 'jugs', jug_fill_l: 20, measured_jug_fill_l: 22.8 }), laps(spec));
+	near(set.summary.jugsToFull, 19.5 / 20, 1e-9, 'the plan\'s value wins');
+	near(set.summary.jugsToEnd, set.summary.lapsLeftAvg * 1.95 / 20, 1e-9, 'sheet jugs2End = laps to go x L/lap / jug');
+});
+
+test('stint time resets at every pit stop, even without a driver change', () => {
+	const r = S.compute(imsPlan, laps([
+		['G', '20:00', 'lance'], ['G', '3:00', 'lance', { is_pit: 1 }], ['G', '2:00', 'lance'],
+	]));
+	assert.strictEqual(r.rows[1].stintMs, 0);
+	assert.strictEqual(r.rows[2].stintMs, 2 * 60000);
+});
+
+test('deleted laps are ignored and rows follow seq, not array order', () => {
+	const rows = laps([['G', '1:35'], ['G', '1:36'], ['G', '1:37']]);
+	rows[1].deleted_at = '2026-12-05 12:00:00';
+	rows.reverse();
+	const r = S.compute(imsPlan, rows);
+	assert.deepStrictEqual(r.rows.map(x => x.lap_ms), [95000, 97000]);
+});
+
+console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

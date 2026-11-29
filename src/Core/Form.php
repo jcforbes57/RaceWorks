@@ -1,0 +1,320 @@
+<?php
+declare(strict_types=1);
+
+namespace RaceWorks\Core;
+
+/**
+ * Builds and reads forms from a list of field definitions.
+ *
+ * Most RaceWorks forms (tracks, cars, events, travel legs...) are "a list of
+ * fields saved into one table row". Instead of hand-writing each form, a
+ * resource lists its fields once (see src/Resources.php) and this class:
+ *
+ *   render() — draws the inputs, labels, help text and error messages
+ *   parse()  — validates the POST and converts it for the database
+ *              (miles → km, local time → UTC, "1:35.5" → 95500 ms)
+ *   fromRow()— converts a database row back for editing
+ *
+ * Field definition keys:
+ *   label       text shown above the input
+ *   type        text | textarea | email | tel | url | int | decimal | date |
+ *               datetime | select | checkbox | distance | tread | fuel |
+ *               weight | density | volume | duration | hidden
+ *   required    true to refuse empty values
+ *   max         maximum length for text
+ *   options     [value => label] for selects
+ *   blank       label for the empty choice of a select (omit for none)
+ *   help        small hint under the input
+ *   wide        true to span the full form width
+ *   placeholder, step, decimals, tz (datetime fields: zone override)
+ */
+final class Form {
+	public static function render(array $fields, array $values, array $errors = [], array $ctx = []): string {
+		$html = '<div class="form-grid">';
+		foreach ($fields as $name => $field) {
+			$html .= self::field((string) $name, $field, $values[$name] ?? null, $errors[$name] ?? null, $ctx);
+		}
+		return $html . '</div>';
+	}
+
+	public static function field(string $name, array $f, mixed $value, ?string $error, array $ctx): string {
+		$type = $f['type'] ?? 'text';
+		$id = 'f_' . $name;
+		$value = $value === null ? '' : (string) $value;
+
+		if ($type === 'hidden') {
+			return '<input type="hidden" name="' . e($name) . '" value="' . e($value) . '">';
+		}
+
+		$attrs = ' id="' . e($id) . '" name="' . e($name) . '"';
+		if (!empty($f['required']) && $type !== 'checkbox') {
+			$attrs .= ' required';
+		}
+		if (!empty($f['placeholder'])) {
+			$attrs .= ' placeholder="' . e($f['placeholder']) . '"';
+		}
+		if ($error !== null) {
+			$attrs .= ' aria-invalid="true"';
+		}
+
+		$label = e($f['label'] ?? $name);
+		$suffix = self::unitSuffix($type, $ctx, $f);
+		if ($suffix !== '') {
+			$label .= ' <span class="unit">' . e($suffix) . '</span>';
+		}
+		if (!empty($f['required'])) {
+			$label .= ' <span class="req" title="Required">*</span>';
+		}
+
+		$input = match ($type) {
+			'textarea' => '<textarea' . $attrs . ' rows="' . (int) ($f['rows'] ?? 4) . '"'
+				. (isset($f['max']) ? ' maxlength="' . (int) $f['max'] . '"' : '') . '>' . e($value) . '</textarea>',
+			'select' => self::select($attrs, $f, $value),
+			'checkbox' => '<label class="check"><input type="checkbox" id="' . e($id) . '" name="' . e($name) . '" value="1"'
+				. ($value !== '' && $value !== '0' ? ' checked' : '') . '> ' . e($f['check_label'] ?? 'Yes') . '</label>',
+			default => '<input type="' . self::htmlType($type) . '"' . $attrs . ' value="' . e($value) . '"'
+				. self::extraAttrs($type, $f) . '>',
+		};
+
+		$classes = 'field field-' . $type . (!empty($f['wide']) ? ' wide' : '') . ($error !== null ? ' has-error' : '');
+		$html = '<div class="' . $classes . '">';
+		$html .= '<label for="' . e($id) . '">' . $label . '</label>' . $input;
+		if (!empty($f['help'])) {
+			$html .= '<div class="help">' . e($f['help']) . '</div>';
+		}
+		if ($error !== null) {
+			$html .= '<div class="field-error">' . e($error) . '</div>';
+		}
+		return $html . '</div>';
+	}
+
+	/**
+	 * Validate and convert submitted values. Returns [column => value] ready
+	 * for the database; problems are written into $errors[field] = message.
+	 */
+	public static function parse(array $fields, array $input, array $ctx, array &$errors): array {
+		$data = [];
+		foreach ($fields as $name => $f) {
+			$type = $f['type'] ?? 'text';
+			if (!empty($f['readonly'])) {
+				continue;
+			}
+			$raw = $input[$name] ?? null;
+			$raw = is_string($raw) ? trim($raw) : $raw;
+			$label = $f['label'] ?? $name;
+
+			if ($type === 'checkbox') {
+				$data[$name] = ($raw !== null && $raw !== '' && $raw !== '0') ? 1 : 0;
+				continue;
+			}
+			if ($raw === null || $raw === '') {
+				if (!empty($f['required'])) {
+					$errors[$name] = "{$label} is required.";
+				}
+				$data[$name] = $f['empty'] ?? null;
+				continue;
+			}
+			if (!is_string($raw)) {
+				$errors[$name] = "{$label} is not valid.";
+				continue;
+			}
+
+			switch ($type) {
+				case 'int':
+					if (!preg_match('/^-?\d+$/', str_replace(',', '', $raw))) {
+						$errors[$name] = "{$label} must be a whole number.";
+						break;
+					}
+					$data[$name] = (int) str_replace(',', '', $raw);
+					break;
+
+				case 'decimal':
+				case 'distance':
+				case 'tread':
+				case 'fuel':
+				case 'weight':
+				case 'density':
+				case 'volume':
+					$number = str_replace(',', '', $raw);
+					if (!is_numeric($number)) {
+						$errors[$name] = "{$label} must be a number.";
+						break;
+					}
+					$n = (float) $number;
+					$data[$name] = match ($type) {
+						'distance' => Units::toKm($n, $ctx['distance_unit'] ?? 'km'),
+						'tread' => Units::toMm($n, $ctx['tread_unit'] ?? 'mm'),
+						'fuel' => Units::toLitres($n, $ctx['fuel_unit'] ?? 'L'),
+						'weight' => Units::toKg($n, $ctx['weight_unit'] ?? 'kg'),
+						'density' => Units::toDensity($n, $ctx['weight_unit'] ?? 'kg'),
+						'volume' => Units::toLitres($n, self::volumeUnit($f, $ctx)),
+						default => $n,
+					};
+					if (isset($f['min']) && $n < $f['min']) {
+						$errors[$name] = "{$label} must be at least {$f['min']}.";
+					}
+					break;
+
+				case 'duration':
+					$ms = Time::parseDuration($raw);
+					if ($ms === null) {
+						$errors[$name] = "{$label} should look like 1:35.500 or 2:00:00.";
+						break;
+					}
+					$data[$name] = $ms;
+					break;
+
+				case 'date':
+					$d = \DateTimeImmutable::createFromFormat('!Y-m-d', $raw);
+					if (!$d || $d->format('Y-m-d') !== $raw) {
+						$errors[$name] = "{$label} must be a date.";
+						break;
+					}
+					$data[$name] = $raw;
+					break;
+
+				case 'datetime':
+					$utc = Time::toUtc($raw, $f['tz'] ?? $ctx['tz'] ?? 'UTC');
+					if ($utc === null) {
+						$errors[$name] = "{$label} must be a date and time.";
+						break;
+					}
+					$data[$name] = $utc;
+					break;
+
+				case 'email':
+					if (!filter_var($raw, FILTER_VALIDATE_EMAIL)) {
+						$errors[$name] = "{$label} must be an email address.";
+						break;
+					}
+					$data[$name] = strtolower($raw);
+					break;
+
+				case 'url':
+					if (!preg_match('#^https?://#i', $raw)) {
+						$raw = 'https://' . $raw;
+					}
+					if (!filter_var($raw, FILTER_VALIDATE_URL)) {
+						$errors[$name] = "{$label} must be a web address.";
+						break;
+					}
+					$data[$name] = $raw;
+					break;
+
+				case 'select':
+					// Only accept a value that was actually offered. For selects of
+					// team records (people, cars) the options came from a
+					// team-scoped query, so this also blocks another team's ids.
+					if (!array_key_exists($raw, $f['options'] ?? [])) {
+						$errors[$name] = "Choose a valid {$label}.";
+						break;
+					}
+					$data[$name] = $raw;
+					break;
+
+				default:
+					$data[$name] = $raw;
+			}
+
+			if (isset($f['max']) && is_string($data[$name] ?? null) && mb_strlen($data[$name]) > $f['max']) {
+				$errors[$name] = "{$label} can be at most {$f['max']} characters.";
+			}
+		}
+		return $data;
+	}
+
+	/** Database row → values for render() (units and time zones converted for display). */
+	public static function fromRow(array $fields, array $row, array $ctx): array {
+		$values = [];
+		foreach ($fields as $name => $f) {
+			$v = $row[$name] ?? null;
+			$type = $f['type'] ?? 'text';
+			if ($v === null) {
+				$values[$name] = null;
+				continue;
+			}
+			$decimals = $f['decimals'] ?? null;
+			$values[$name] = match ($type) {
+				'distance' => self::trim(Units::kmTo((float) $v, $ctx['distance_unit'] ?? 'km'), $decimals ?? 3),
+				'tread' => self::trim(Units::mmTo((float) $v, $ctx['tread_unit'] ?? 'mm'), $decimals ?? 3),
+				'fuel' => self::trim(Units::litresTo((float) $v, $ctx['fuel_unit'] ?? 'L'), $decimals ?? 2),
+				'weight' => self::trim(Units::kgTo((float) $v, $ctx['weight_unit'] ?? 'kg'), $decimals ?? 2),
+				'density' => self::trim(Units::densityTo((float) $v, $ctx['weight_unit'] ?? 'kg'), $decimals ?? 3),
+				'volume' => self::trim(Units::litresTo((float) $v, self::volumeUnit($f, $ctx)), $decimals ?? 2),
+				'decimal' => self::trim((float) $v, $decimals ?? 4),
+				'duration' => Time::duration((int) $v, (bool) ($f['hours'] ?? false)),
+				'datetime' => Time::inputValue((string) $v, $f['tz'] ?? $ctx['tz'] ?? 'UTC'),
+				default => (string) $v,
+			};
+		}
+		return $values;
+	}
+
+	/** 2.27900 → "2.279" */
+	private static function trim(?float $n, int $decimals): string {
+		if ($n === null) {
+			return '';
+		}
+		$s = number_format($n, $decimals, '.', '');
+		return str_contains($s, '.') ? rtrim(rtrim($s, '0'), '.') : $s;
+	}
+
+	private static function select(string $attrs, array $f, string $value): string {
+		$html = '<select' . $attrs . '>';
+		if (array_key_exists('blank', $f)) {
+			$html .= '<option value="">' . e($f['blank']) . '</option>';
+		}
+		foreach ($f['options'] ?? [] as $key => $label) {
+			$html .= '<option value="' . e($key) . '"' . ((string) $key === $value ? ' selected' : '') . '>' . e($label) . '</option>';
+		}
+		return $html . '</select>';
+	}
+
+	private static function htmlType(string $type): string {
+		return match ($type) {
+			'email' => 'email',
+			'tel' => 'tel',
+			'url' => 'url',
+			'date' => 'date',
+			'datetime' => 'datetime-local',
+			'int', 'decimal', 'distance', 'tread', 'fuel', 'weight', 'density', 'volume' => 'text',
+			default => 'text',
+		};
+	}
+
+	/**
+	 * Numbers use type="text" with inputmode="decimal": phones show a number
+	 * pad, but people can still type "1,234.5" or a leading minus without the
+	 * browser rejecting it.
+	 */
+	private static function extraAttrs(string $type, array $f): string {
+		$attrs = '';
+		if (in_array($type, ['int', 'decimal', 'distance', 'tread', 'fuel', 'weight', 'density', 'volume'], true)) {
+			$attrs .= ' inputmode="' . ($type === 'int' ? 'numeric' : 'decimal') . '" autocomplete="off"';
+		}
+		if ($type === 'duration') {
+			$attrs .= ' inputmode="decimal" autocomplete="off" placeholder="' . e($f['placeholder'] ?? '1:35.500') . '"';
+		}
+		if (isset($f['max']) && !in_array($type, ['int', 'decimal'], true)) {
+			$attrs .= ' maxlength="' . (int) $f['max'] . '"';
+		}
+		return $attrs;
+	}
+
+	private static function unitSuffix(string $type, array $ctx, array $f): string {
+		return match ($type) {
+			'distance' => '(' . ($ctx['distance_unit'] ?? 'km') . ')',
+			'tread' => '(' . Units::treadLabel($ctx['tread_unit'] ?? 'mm') . ')',
+			'fuel' => '(' . ($ctx['fuel_unit'] ?? 'L') . ')',
+			'weight' => '(' . ($ctx['weight_unit'] ?? 'kg') . ')',
+			'density' => '(' . Units::densityLabel($ctx['weight_unit'] ?? 'kg') . ')',
+			'volume' => '(' . self::volumeUnit($f, $ctx) . ')',
+			default => isset($f['unit']) ? '(' . $f['unit'] . ')' : '',
+		};
+	}
+
+	/** Display unit for a 'volume' field: the field's own, else gallons with lb / litres with kg. */
+	private static function volumeUnit(array $f, array $ctx): string {
+		return $f['volume'] ?? Units::jugVolumeUnit($ctx['weight_unit'] ?? 'kg');
+	}
+}

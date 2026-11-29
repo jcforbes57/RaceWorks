@@ -1,0 +1,26 @@
+# RaceWorks — root .htaccess
+#
+# Used when the whole repository sits inside the web root, e.g.
+# public_html/raceworks for https://blackforestracing.com/raceworks, or when
+# a subdomain's document root points at this folder. Only public/ is meant to
+# be reachable: source code, config and migrations are blocked, and every
+# request is forwarded into public/.
+#
+# (If a subdomain's document root points straight at public/, this file is
+# never used. That is the tidiest setup; see docs/deploy.md.)
+
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+	RewriteEngine On
+
+	# Never serve dotfiles or dot-folders (.git, .env, .cpanel.yml).
+	# .well-known stays open for SSL certificate checks (AutoSSL).
+	RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
+	# Already inside public/: let public/.htaccess handle it.
+	RewriteRule ^public/ - [L]
+
+	# Everything else is served from public/.
+	RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>

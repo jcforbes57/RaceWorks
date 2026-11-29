@@ -1,0 +1,127 @@
+# Data model
+
+Tables by area, with the relationships that matter. Column-level comments live in the migration files (`migrations/*.sql`), which are the source of truth.
+
+## Conventions
+
+| Rule | Why |
+|---|---|
+| `id CHAR(36)` UUIDv7 | readable in phpMyAdmin, sortable by age, can be created offline |
+| `team_id` on every team-owned table | multi-tenancy; enforced by `scope()` |
+| `DATETIME` = UTC, `DATE` = calendar date | events cross time zones |
+| km, litres, mm, ms | one unit per quantity; teams pick display units |
+| `created_at`, `updated_at` | set by `scope()` |
+| no stored totals | mileage, location and fuel are always derived |
+
+## Core (001)
+
+```
+teams ─┬─ team_members ── users ── user_sessions
+       │        └── people (optional link: a login ↔ a person record)
+       ├─ people ── person_private (1:1, encrypted travel ID)
+       │        └── person_loyalty (1:many, encrypted numbers)
+       ├─ tracks ── track_layouts (length lives here)
+       ├─ assets (car | truck | trailer | other)
+       ├─ series
+       ├─ events ── event_entries (car in event: class, number, garage)
+       │        ├── event_assignments (person in event: position, pit duty, driver)
+       │        └── track_sessions (car on track: laps, layout, start time)
+       └─ audit_log (every change made through scope())
+```
+
+- **People ≠ users.** A person is a record; a user is a login. Crew who never sign in are still people.
+- **Event entries** hold what changes per event (class, number, garage); the car keeps its usual number as a default.
+- **Assignments** hold what someone does *at this event* ("Lollipop"); their usual role stays on the person.
+- **Track sessions**: `distance = COALESCE(distance_km_override, laps × layout.length_km)`.
+
+## Garage (002)
+
+```
+part_types ── parts ─┬─ installations (part on asset at position, installed_at → removed_at)
+         │           ├─ part_set_members (part in set, joined_at → left_at)
+         │           └─ wear_readings (inside_mm, center_mm, outside_mm)
+         └── part_sets
+```
+
+- A part's **usage** = sessions where `session.asset = install.asset AND install.installed_at ≤ session.starts_at < install.removed_at` (open-ended while installed). It's calculated in `src/Garage.php`.
+- **Heat cycles** = number of those sessions.
+- **Location** = the open installation (`removed_at IS NULL`). **Set** = the open membership.
+- Tires use all three wear columns. Discs and pads use `center_mm` as their thickness.
+- Positions are free text from the part type (`FL,FR,RL,RR` by default), so a part type for something else (a gearbox, say) can use other positions.
+
+## Logistics (003)
+
+```
+events ─┬─ event_links
+        ├─ text_blocks (team default ← series ← event override, by block_key)
+        ├─ travel_legs (is_tbd)
+        ├─ lodgings (is_tbd) ── lodging_guests (person, room)
+        ├─ event_days (one per date; title like "Race 1")
+        ├─ schedule_items (starts_at UTC, is_internal, is_highlight)
+        └─ meals (day_date, slot, is_tbd)
+```
+
+Text blocks resolve per section key: the event's own block if it has one, else the series' block, else the team default (`DocController::blocks()`).
+
+## Strategy (004)
+
+```
+events ── strategy_plans (inputs + editor lock + revision) ── strategy_laps (seq, flag, lap_ms, pit fields)
+```
+
+- Laps have browser-made ids. Saving is an upsert by id, and `deleted_at` is a soft delete so offline devices can sync deletions.
+- `revision` increments on every save; viewers poll with the last revision they saw.
+- `session_id` links the plan to the track session created by "Log as session".
+
+## Jobs (005)
+
+```
+job_lists (event_id?, asset_id?, is_template) ── jobs (status, assignee, due, done_at, done_by)
+```
+
+Templates are job lists with `is_template = 1`. "Use template" copies the list and its jobs. Ticking a job records `done_at` and `done_by`.
+
+## Setups (006)
+
+```
+setup_templates (definition: plain text) ── setups (asset, values_json, based_on_id → setups)
+track_sessions.setup_id → setups
+```
+
+- Setups are immutable. A change is a new row with `based_on_id`, so the version tree is the history.
+- `values_json` is keyed by field (`section.label`), with corner fields as `{FL, FR, RL, RR}` and axle fields as `{F, R}`.
+
+## Fuel jugs and driver fuel (007, 008)
+
+```
+teams.weight_unit, teams.fuel_density_kg_l (default 0.72495 = 6.05 lb/gal)
+events.fueling (rig | jugs), events.fuel_density_kg_l (NULL = team default)
+fuel_jugs (label, serial, capacity_l, empty_kg)
+strategy_plans ── fuel_stops (stop_no) ── fuel_stop_jugs (jug, before_kg, after_kg)
+event_assignments.fuel_green_l / fuel_caution_l / fuel_save_l   (driver rates at this event)
+strategy_plans.fuel_per_lap_save_l, strategy_plans.jug_fill_l
+strategy_laps.fuel_save
+```
+
+- Fuel used at a stop = Σ (before − after) ÷ density. Nothing is stored except the weights.
+- Fuel stop N applies to the Nth pit lap in the lap log, so weights can be entered before the car pits. Deleting a stop renumbers the later ones.
+- Weights are kg and density kg/L in the database. The team's weight unit picks lb + gal + lb/gal or kg + L + kg/L for display.
+
+## Where the spreadsheets went
+
+| Spreadsheet column | Now |
+|---|---|
+| Tracks: Length (Miles) | `track_layouts.length_km` (one per layout) |
+| Tracks: G.Maps Dist. BFR | `tracks.distance_from_base_km` |
+| Crew: Primary / Secondary Role | `people.primary_role`, `secondary_role` |
+| Crew: Fav Driver, Hotel Roommate | `people.fav_driver_id`, `roommate_id` (links to people) |
+| Crew: Alergies, Dietary | `person_private` |
+| Crew: TSA #, AAdvantage #, Delta #… | `person_private.known_traveler_enc`, `person_loyalty` rows (encrypted) |
+| Cars: Number | `assets.default_number`; per event `event_entries.race_number` |
+| Cars: Owner, Preferred Mech/Engineer | `assets.owner_person_id` / `owner_text`, `preferred_*_id` |
+| Team doc: Position / Pit Duty | `event_assignments.position`, `pit_duty` |
+| Team doc: Class / Number / Garage | `event_entries` |
+| Strategy sheet: white input cells | `strategy_plans` and `strategy_laps` |
+| Strategy sheet: driver table (Lance / LanceY / LanceFS) | `event_assignments.fuel_*_l`, plus `strategy_laps.fuel_save` |
+| Fuel Jug Weights sheet | `fuel_jugs`, `fuel_stops`, `fuel_stop_jugs` |
+| Strategy sheet: grey calculated cells | `public/js/strategy-engine.js` (never stored) |

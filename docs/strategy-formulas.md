@@ -1,0 +1,98 @@
+# Strategy formulas
+
+How the race engineering spreadsheet maps to `public/js/strategy-engine.js`, checked against the real workbooks:
+
+- **Latest:** `BHA_BFR_Race_Engineering_Sheet.xlsx`, sheet *2026 IMPC IMS* (per-driver fuel table, no jugs)
+- **Jug era:** `BFR_WRL_Race_Engineering_2023.xlsx`, sheets *IMPC VIR* and *Fuel Jug Weights*
+
+Each row is marked **Same** (identical formula), **Fixed** (the sheet has a bug, the app does the intended thing) or **Changed** (deliberately different, with the reason). `tests/strategy-engine.test.js` replays IMS rows 6–9 and the jug sheet's weights to keep this honest.
+
+Units inside the engine are litres, milliseconds and km. Pages convert to the team's units.
+
+## Plan inputs (the white cells at the top)
+
+| Sheet | App | |
+|---|---|---|
+| I1 Usable Capacity L | `tank_capacity_l` | Same |
+| I2 Reserve L | `reserve_l` | Same |
+| I3 Expected L/lap | `fuel_per_lap_l` (green) | Same |
+| K1 Target Lap | `target_lap_ms` | Same |
+| F2 Race Length | `race_length_ms` | Same |
+| F1 Track Length | `track_length_km` (defaults from the layout) | Same |
+| M1 BOP Fuel Time | `full_fill_seconds` | Same |
+| M4 Refuel l:s (typed 1.53) | capacity ÷ BOP fuel time = 1.529 | Changed: worked out, so it can't drift from the BOP time |
+| B3 Req Stops, D3 Stop time, D4 MinDrvTm, B4 Stint | `required_stops`, `min_stop_ms`, `min_drive_ms`, `stint_rule_text` + `max_stint_ms` | Same |
+| Driver table A191:C201 (Lance 1.95, LanceY 1.6, LanceFS 1.8…) | Strategy page → **Driver fuel rates**: green, yellow, fuel save per driver (stored on the driver's roster entry, shared by every plan at the event) | Changed: the "Y" and "FS" rows become the lap's flag and a **Fuel save** toggle instead of separate driver names |
+| Blank driver → I3 | Driver without rates → the plan's rates | Same |
+
+## Per-lap columns (2026 IMS layout)
+
+| Col | Sheet | App | |
+|---|---|---|---|
+| C | L Since Stop: 0 typed on the pit row, then +1 | `sinceStop`; the pit row is the row with **Pit stop** ticked | Same |
+| F | Est Fuel Remain = M if typed, else F(prev) − driver L/lap | Same, with the lap's flag and fuel-save mode choosing which of the driver's rates | Same (rate choice Changed as above) |
+| G | Est Fuel Used: running total, reset by typing 0 | Used stint: resets itself at every stop | Changed |
+| H | Secs2Full = (I1 − F) ÷ M4 | Secs to full | Same |
+| I | Fuel Laps 2go = (F − I2) ÷ driver L/lap | Laps to res. | Same (uses the driver's racing rate: green, or fuel save when on) |
+| J | Dash FUsed (typed) | Dash used | Same |
+| K | Dash Laps 2go = (I1 − I2 − J) ÷ L/lap | Dash laps = (fuel at the last fill − dash used − reserve) ÷ L/lap | Changed: uses the fuel actually put in at the last stop, not a full tank |
+| L | Est Time2Res = K × 100 ÷ 60 (minutes) | Time to res. = laps to reserve × average green lap | **Fixed**: the sheet assumes every lap takes exactly 100 s |
+| M | Fuel In Car (typed; rows 136+: full tank if N is typed) | Fuel in car: fuel left at the end of that row, no burn (F = M) | Same |
+| N | Fuel Added (typed) | Added: typed, or the weighed jug total for that stop | Same, plus jugs |
+| O, P | SecondsPlugged, EstLAdded = M4 × O | Seconds plugged → litres | Same |
+| Q | Avg Green Lap = AVERAGEIF(flag = "G") | Avg green, leaving out pit laps and out laps | Changed: in/out laps drag the average and every projection |
+| R | Avg Lap = AVERAGE(E7:E…) | elapsed ÷ race laps | **Fixed**: E7 is the second pace row (0:00), so every average was too low and Lap2Go too high |
+| S | Elapsed = Σ lap times | Elapsed | Same |
+| T | MaxL2Go = time left ÷ avg green | Max laps | Same |
+| U | Lap2Go = time left ÷ avg lap **+ 1** | Laps to go (+1 for the lap in progress when the clock runs out) | Same (U8 in the sheet points at E7 instead of E8, harmless) |
+| V | Stops2Go = Lap2Go ÷ laps per tank | Stops left = whole stops still needed after the fuel aboard; tanks in brackets | Changed: the sheet's figure ignores the fuel already in the car |
+| W | Green Est ET = race length − elapsed | Time left | Same |
+| X | StintDriveTime: resets when Since Stop = 0 | Stint: resets at every pit stop | Same |
+| Y | jugs2End = Lap2Go × I3 ÷ 22 | Jugs to end = laps to go × L/lap ÷ fuel per jug | Same, with the 22 L made a setting |
+| AA | S2Full-EstRem | same number as Secs to full | Same |
+| AB | EstS2Full-Dash = J × 0.66 | not shown | the 0.66 s/L is a fixed guess at 1 ÷ refuel rate |
+| AC | FuelLiters2End = (T × I3 + I3) − F + I2 | Add now to finish | Same |
+| AD | FuelS2End = AC ÷ M4 | Fill time (rig) / Jugs to finish (jugs) | Same |
+
+## Plan numbers (grey cells at the top)
+
+| Sheet | Formula | |
+|---|---|---|
+| K2 Est. Laps/Tank | (I1 − I2) ÷ I3 | Same |
+| M2 Est Time/Tank | K2 × K1 | Same |
+| K3 Est Tot G Laps | F2 ÷ K1 | Same |
+| M3 Est TotFuel | I3 × K3 | Same |
+| K4 Est Tot G Dist | K3 × F1 | Same |
+| I4 Min # of stops | M3 ÷ I1 − 1 | Changed: the app subtracts the reserve and the starting fuel and rounds up to whole stops (shown with the fraction) |
+
+## Fuel jugs
+
+The 2023 *Fuel Jug Weights* sheet, replaced by **Jug weights** on the strategy page (events set to *Fuel jugs*):
+
+| Sheet | App | |
+|---|---|---|
+| Jug #, Empty Jug, Jug Size | Garage → **Fuel jugs**: number, serial, size, dry weight | Same, kept once instead of per sheet |
+| Before Gal = (Before − Empty) ÷ 6 | In jug = (before − dry weight) ÷ density | **Fixed**: the sheet uses 6.0 here but 6.05 below |
+| Gal Used = (Before − After) ÷ 6.05 | Used = (before − after) ÷ density | **Fixed**: jug 1 divides by 6 instead of 6.05 |
+| L Used = (Before − After) ÷ 1.598 | the same, in litres | Same (1.598 lb/L = 6.05 lb/gal) |
+| Totals = SUM(C:J) | every jug | **Fixed**: jug 9 (column K) was left out of every total except Before |
+| "All jugs need a before AND after" | A jug with no after weight is flagged and keeps the stop off the sheet until it's weighed; **Unused** copies before into after | Changed: a missing number can't silently count as an empty jug |
+| "Copy the green number into Fuel Added at the last pit stop" | Automatic: stop 1 applies to the 1st pit lap, stop 2 to the 2nd… | Changed |
+| VIR H Jugs2Full = fuel used since the stop ÷ 22 | Jugs to full = (capacity − fuel left) ÷ fuel per jug | Changed: same answer after a full fill, right after a partial one |
+| 22 L per jug (constant) | Plan → *Fuel per jug*, else the average measured at the latest weighed stop, else 22 | Changed |
+| — | **Measured L/lap**: litres put in at a stop ÷ laps since the last full fill | Added: what weighing the jugs was for |
+
+When the weighed litres are more than the estimate said would fit, the sheet shows them as measured and marks the stop **!**: the car used more than its per-lap rate, and the measured L/lap shows by how much.
+
+Density is a team setting (6.05 lb/gal) with a per-event override, since it depends on the fuel.
+
+## Added by the app
+
+| Read-out | Meaning |
+|---|---|
+| Pit by lap | current lap + whole laps to reserve: the latest lap to stop |
+| Window opens lap | for the final stop, the first lap where the tank has room for all the fuel to finish |
+| Min drive left | minimum drive time − current stint ("met" once done) |
+| Dash L/lap | dash fuel used ÷ laps since the stop |
+
+Stint colors: orange within 5 minutes of the minimum drive time, green once met, red past the maximum stint.
