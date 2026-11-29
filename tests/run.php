@@ -112,8 +112,11 @@ $trackA = $a->insert('tracks', ['name' => 'VIR', 'timezone' => 'America/New_York
 $a->update('tracks', $trackA, ['city' => 'Alton']);
 $a->update('tracks', $trackA, ['city' => 'Alton']);   // no change → no log line
 $log = $a->all("SELECT action, changes FROM audit_log WHERE team_id = :team_id AND entity_id = :id ORDER BY created_at, id", ['id' => $trackA]);
-check(count($log) === 2 && $log[1]['action'] === 'update', 'create and one real update are logged; a no-op update is not');
-check(str_contains((string) $log[1]['changes'], 'Alton'), 'the update log holds old and new values');
+// Ids are time-ordered only to the millisecond, so a create and an update in
+// the same millisecond can sort either way: look rows up by action, not position.
+$byAction = array_column($log, null, 'action');
+check(count($log) === 2 && isset($byAction['create'], $byAction['update']), 'create and one real update are logged; a no-op update is not');
+check(str_contains((string) ($byAction['update']['changes'] ?? ''), 'Alton'), 'the update log holds old and new values');
 
 // ── Garage: usage derived from installs x sessions ───────────────────────────
 $layout = $a->insert('track_layouts', ['track_id' => $trackA, 'name' => 'Full course', 'length_km' => 5.2627, 'is_default' => 1]);
@@ -149,6 +152,27 @@ check(abs($garage->usage([$tire])[$tire]['km'] - 50.0) < 0.001, 'changing a layo
 // Team B's sessions on a car id they don't own can't leak into team A's usage.
 $b->insert('assets', ['kind' => 'car', 'nickname' => 'B car', 'base_km' => 0]);
 check($garage->usage([$tire])[$tire]['sessions'] === 1, 'usage is unaffected by another team\'s data');
+
+// ── Run sheet tires: laps per tire, and no double counting in Garage ─────────
+// The car has tire $t1 installed through the garage. A run sheet logged as a
+// session starts on $t1 at FL and swaps to $t2 at a pit stop on lap 3.
+$t1 = $a->insert('parts', ['part_type_id' => $tireType, 'serial' => 'RS-1', 'initial_km' => 0]);
+$t2 = $a->insert('parts', ['part_type_id' => $tireType, 'serial' => 'RS-2', 'initial_km' => 0]);
+$a->insert('installations', ['part_id' => $t1, 'asset_id' => $car, 'position' => 'FL', 'installed_at' => '2026-07-01 00:00:00']);
+$ev = $a->insert('events', ['name' => 'Test day', 'start_date' => '2026-07-02', 'end_date' => '2026-07-02', 'layout_id' => $layout]);
+$sess = $a->insert('track_sessions', ['asset_id' => $car, 'layout_id' => $layout, 'starts_at' => '2026-07-02 15:00:00', 'laps' => 5, 'kind' => 'practice']);
+$sheet = $a->insert('strategy_plans', ['event_id' => $ev, 'name' => 'FP1', 'mode' => 'practice', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80,
+	'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000, 'session_id' => $sess, 'start_tires' => json_encode(['set_id' => null, 'tires' => ['FL' => $t1]])]);
+foreach ([1, 2, 3, 4, 5] as $n) {
+	$a->insert('strategy_laps', ['plan_id' => $sheet, 'seq' => $n, 'flag' => 'G', 'lap_ms' => 95000, 'is_pit' => $n === 3 ? 1 : 0,
+		'stop_data' => $n === 3 ? json_encode(['tires' => ['FL' => $t2]]) : null]);
+}
+\RaceWorks\RunSheetTires::rebuild($a, $sheet);
+$u = $garage->usage([$t1, $t2]);
+check($u[$t1]['laps'] === 3, 'run sheet: the old tire gets laps 1-3 (the in-lap included), not the whole session');
+check($u[$t2]['laps'] === 2, 'run sheet: the new tire counts from the lap after the stop');
+check(abs($u[$t2]['km'] - 2 * 5.0) < 0.001, 'run sheet tire distance uses the session layout length');
+check($u[$t1]['sessions'] === 1, 'the logged session is not counted again through the installation');
 
 // ── Encryption ───────────────────────────────────────────────────────────────
 $secret = Crypto::encrypt('TT1274B76');
