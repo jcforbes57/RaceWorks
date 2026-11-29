@@ -102,19 +102,25 @@
 	// see docs/strategy-formulas.md for each formula. Jug events swap
 	// "Secs to full" for "Jugs to full" and add "Jugs to end".
 	// Green above "warn", yellow down to "danger", then shading to red at 0.
+	// Returns the fill and a text colour that stays readable on it: white on
+	// the deep green and red, near-black on yellow (picked by brightness).
+	var BAND_GREEN = [46, 125, 50], BAND_YELLOW = [242, 196, 24], BAND_RED = [198, 40, 40];
 	function band(value, warn, danger) {
 		if (value === null || value === undefined || !isFinite(value)) {
 			return null;
 		}
+		var c;
 		if (value > warn) {
-			return 'rgb(76, 175, 80)';
+			c = BAND_GREEN;
+		} else if (value > danger) {
+			c = BAND_YELLOW;
+		} else {
+			var t = danger > 0 ? Math.max(0, Math.min(1, value / danger)) : 0;
+			c = BAND_RED.map(function (to, i) { return Math.round(to + (BAND_YELLOW[i] - to) * t); });
 		}
-		if (value > danger) {
-			return 'rgb(242, 196, 24)';
-		}
-		var t = danger > 0 ? Math.max(0, Math.min(1, value / danger)) : 0;
-		var mix = function (from, to) { return Math.round(to + (from - to) * t); };
-		return 'rgb(' + mix(242, 229) + ', ' + mix(196, 57) + ', ' + mix(24, 53) + ')';
+		// Perceived brightness (Rec. 601 weights), 0–255.
+		var bright = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+		return { bg: 'rgb(' + c.join(', ') + ')', fg: bright > 140 ? '#111' : '#fff' };
 	}
 	function th() { return (lastSummary && lastSummary.thresholds) || { fuelWarn: 20, fuelDanger: 10, lapsWarn: 10, lapsDanger: 5 }; }
 	function fuelBand(litres) { return band(litres, th().fuelWarn, th().fuelDanger); }
@@ -132,13 +138,14 @@
 			['Added ' + U.fuel, function (r) { return r.isPit ? fuel(r.fuelAdded) + (SOURCE_MARK[r.fuelSource] || '') + (r.fuelOver > 1 ? ' !' : '') : ''; },
 				function (r) { return r.fuelOver > 1 ? 'calc over' : (r.fuelSource === 'assumed' ? 'calc assumed' : (r.fuelSource === 'jugs' ? 'calc jugs' : 'calc')); }],
 			['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function () { return 'calc banded'; }, function (r) { return fuelBand(r.fuelLeft); }],
-			['Used stint', function (r) { return fuel(r.usedThisStint); }, function () { return 'calc'; }],
+			['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
+			['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
+				function (r) { return 'dash' + (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1 ? ' dash-off' : ''); }],
 			['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
 			['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
 			jugMode
 				? ['Jugs to full', function (r) { return jugs(r.jugsToFull); }, function () { return 'calc jugs'; }]
 				: ['Secs to full', function (r) { return n1(r.secsToFull); }, function () { return 'calc'; }],
-			['Dash laps', function (r) { return n1(r.dashLapsLeft); }, function () { return 'calc'; }],
 			['Avg green', function (r) { return fmt(r.avgGreenMs); }, function () { return 'calc'; }],
 			['Elapsed', function (r) { return fmtClock(r.elapsedMs); }, function () { return 'calc'; }],
 			['Time left', function (r) { return fmtClock(r.timeLeftMs); }, function () { return 'calc'; }],
@@ -194,9 +201,11 @@
 			tr.className = classes.join(' ');
 			COLS.forEach(function (c) {
 				var td = cell('td', c[1](r), c[2] ? c[2](r) : '');
-				var bg = c[3] ? c[3](r) : null;
-				if (bg) {
-					td.style.background = bg;   // data-driven colour, so it can't live in rw.css
+				var b = c[3] ? c[3](r) : null;
+				if (b) {
+					// Data-driven colour, so it can't live in rw.css.
+					td.style.background = b.bg;
+					td.style.color = b.fg;
 				}
 				if (editable && !r.predicted) { td.className += ' edit-cell'; }
 				tr.appendChild(td);
@@ -233,7 +242,7 @@
 	function readoutCell(container, label, value, cls, bg) {
 		var div = document.createElement('div');
 		if (cls) { div.className = cls; }
-		if (bg) { div.style.background = bg; }
+		if (bg) { div.style.background = bg.bg; div.style.color = bg.fg; }
 		div.appendChild(cell('span', value === '' || value === null || value === undefined ? '—' : value, 'val'));
 		div.appendChild(cell('span', label, 'lbl'));
 		container.appendChild(div);

@@ -637,8 +637,8 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .readout > div:nth-child(6n+6) { border-color: #e57373; }
 /* Fuel left / laps to reserve: background is set from the plan's thresholds
    in strategy.js (green, yellow, then shading to red), so use dark text. */
-.readout > div.banded .val, .readout > div.banded .lbl { color: #111; }
-table.sheet td.banded { color: #111; font-weight: 600; }
+.readout > div.banded .val, .readout > div.banded .lbl { color: inherit; }
+table.sheet td.banded { font-weight: 600; }
 .readout .warn .val { color: var(--orange); }
 .readout .good .val { color: var(--green-hi); }
 .readout .bad .val { color: var(--red); }
@@ -704,10 +704,14 @@ table.sheet tr.pit td { background: var(--orange-tint); }
 table.sheet tr.pit td.lapno { color: var(--orange); font-weight: 700; }
 table.sheet tr.pending td { color: var(--text-3); font-style: italic; }
 table.sheet td.calc { color: var(--text-2); }
+/* Dash readings are measurements: shown bright, orange when they differ
+   from the estimate by a litre or more. */
+table.sheet td.dash { color: var(--text); font-weight: 600; }
+table.sheet td.dash-off { color: var(--orange); }
 /* Forecast rows: what the rest of the race looks like if nothing changes. */
 table.sheet tr.predicted td { background: var(--bg-field); color: var(--text-3); font-style: italic; }
 table.sheet tr.predicted.pit td { background: #24180f; }
-table.sheet tr.predicted td.banded { opacity: 0.55; color: #111; }
+table.sheet tr.predicted td.banded { opacity: 0.7; }
 
 /* Race progress bar: laps to the flag, where we are, stops made and the
    window for each stop still to come. */

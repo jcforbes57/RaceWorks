@@ -107,5 +107,6 @@ Not in the workbooks; added so the sheet shows the whole race.
 - **Stop k latest:** floor(lap + laps to reserve + (k − 1) × per tank). Leave it later and we hit reserve.
 - **Stop k earliest:** ceil(finish lap − (S − k + 1) × per tank), never before the next lap. Stop earlier and the remaining stops can't cover the distance to the flag.
 - **Forecast rows:** one row per lap to the finish at the average green lap and the current burn rate (driver and fuel-save mode carried forward). A predicted stop is placed on each window's latest lap, filling to full, with pit lane time and the minimum stop time added to that lap.
+- **Dash readings:** "Dash used" is litres used since the last fill. When entered, fuel left = fuel at the last fill − dash, and used this stint = dash; later laps subtract the per-lap rate from there. A "fuel in car" reading on the same (non-pit) lap wins. On a pit lap the dash is read on the in-lap, so it sets the fuel before the stop. Used est keeps showing the rate estimate so the two can be compared.
 - **Colour bands:** green above the warn value, yellow down to the danger value, then a straight blend from yellow to red at 0. Defaults: fuel 20 / 10 L, laps to reserve 10 / 5. Set per plan in Plan settings.
 

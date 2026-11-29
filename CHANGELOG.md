@@ -10,6 +10,9 @@ The strategy sheet now forecasts the rest of the race.
 - **Stop windows** are worked both ways: the latest lap for each stop comes forward from now (before reaching reserve), the earliest comes back from the flag (the latest lap that still lets the remaining stops reach the end). The read-out shows "Next stop window" in place of "Window opens lap".
 - **Whole race in the table:** laps run oldest first, new laps at the bottom, and the rest of the race filled in as a forecast (italics on grey) at the current burn rate and average green lap, with stops placed at the latest lap of each window. The lap entry form sits below the table.
 - **Colour bands:** every read-out cell has a coloured 3px border; Fuel left and Laps to reserve (in the read-out and the table) go green, then yellow, then shade to red towards 0. Thresholds are in Plan settings (defaults 20 / 10 L and 10 / 5 laps).
+- **Dash readings are fact:** a "Dash used" value replaces the estimated fuel used for the stint, so fuel left, laps to reserve, stops, windows and the forecast all follow it. On a pit lap it sets the fuel before the fill.
+- "Used stint" is split into **Used est** (what the per-lap rates say) and **Used dash** (the reading, orange when 1 L or more off the estimate). The "Dash laps" column is gone; Laps to res. now covers it.
+- Fuel left / Laps to reserve colours are darker (deep green and red with white text, yellow with dark text) so the numbers stay readable.
 - Read-out "Lap / ~N" uses the live projection once laps are in, so it matches the bar.
 - Migration 009 adds the threshold columns: run "Apply updates" after deploying.
 

@@ -298,4 +298,23 @@ test('forecast fills the race with predicted laps and stops that reach the flag'
 	assert.ok(before.rows.length >= 75 && before.rows.every(r => r.predicted), 'before the start, the whole race is predicted');
 });
 
+test('a dash reading replaces the estimate and everything after counts down from it', () => {
+	const spec = [];
+	for (let i = 0; i < 8; i++) {
+		spec.push(['G', '1:36', null, i === 4 ? { dash_fuel_used_l: 12.0 } : {}]);
+	}
+	const rows = S.compute(imsPlan, laps(spec)).rows;
+	near(rows[4].usedEst, 5 * 1.95, 0.001, 'Used est on the dash lap is what the rates said');
+	assert.strictEqual(rows[4].usedDash, 12.0);
+	near(rows[4].fuelLeft, 79.5 - 12.0, 0.001, 'fuel left comes from the dash');
+	near(rows[4].lapsToReserve, (79.5 - 12.0 - 2.0) / 1.95, 0.001, 'laps to reserve follows');
+	near(rows[5].fuelLeft, 79.5 - 12.0 - 1.95, 0.001, 'next lap counts down from the dash figure');
+	near(rows[5].usedEst, 12.0 + 1.95, 0.001, 'and the estimate carries on from it');
+	// A pit-lap dash reading sets the fuel before the fill.
+	const pitSpec = spec.slice(0, 7).concat([['G', '2:10', null, { is_pit: 1, dash_fuel_used_l: 20.0, fuel_added_l: 20.0 }]]);
+	const pit = S.compute(imsPlan, laps(pitSpec)).rows[7];
+	near(pit.fuelBeforeStop, 79.5 - 20.0, 0.001, 'in-lap dash sets the fuel before the stop');
+	near(pit.fuelLeft, 79.5, 0.001, 'and the 20 L added fills it back up');
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

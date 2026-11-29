@@ -205,6 +205,24 @@
 				usedThisStint += rates.burn;
 			}
 
+			// Dash reading: litres the car says it has used since the last fill.
+			// It's a measurement, so it replaces the per-lap estimate: fuel left
+			// becomes (fuel at the fill − dash), and every later lap counts down
+			// from there. On a pit lap it's read on the in-lap, before the fill.
+			// A "fuel in car" reading on the same lap is more direct and wins.
+			var dashUsed = num(lap.dash_fuel_used_l);
+			var estUsed = usedThisStint;    // what the rates alone said
+			var dashLeft = null;
+			if (dashUsed !== null && !(inCar !== null && !isPit)) {
+				dashLeft = stintStartFuel - dashUsed;
+				fuel = dashLeft;
+				usedThisStint = dashUsed;
+				dashRate = dashUsed / (sinceStop + 1);
+				if (!isPit) {
+					row.fuelSource = 'dash';
+				}
+			}
+
 			if (isPace) {
 				paceLap += 1;
 				row.label = 'P' + paceLap;
@@ -238,15 +256,8 @@
 			}
 			stintDriver = driver;
 
-			// Dash reading: actual litres used since the last fill.
-			var dashUsed = num(lap.dash_fuel_used_l);
-			var dashLeft = null;
-			if (dashUsed !== null) {
-				dashLeft = stintStartFuel - dashUsed;
-				dashRate = dashUsed / (sinceStop + 1);
-			}
-
 			var fuelBeforeStop = fuel;
+			var usedBeforeStop = usedThisStint;
 			var added = null;
 			var measured = null;     // litres measured going in (typed or weighed), uncapped
 			if (isPit) {
@@ -324,6 +335,12 @@
 			row.fuelBeforeStop = isPit ? fuelBeforeStop : null;
 			row.fuelAdded = added;
 			row.usedThisStint = usedThisStint;
+			// "Used est" column: the rate estimate for the stint so far (on a pit
+			// lap, the stint's total before the fill). On a dash row it's the
+			// estimate the dash replaced, so the two sit side by side.
+			row.usedEst = isPit ? (dashUsed !== null ? estUsed : usedBeforeStop) : estUsed;
+			row.usedDash = dashUsed;
+			row.dashDelta = dashUsed !== null ? dashUsed - estUsed : null;
 			row.lapsToReserve = lapsToReserve;
 			row.timeToReserveMs = lapsToReserve !== null && avgGreen ? lapsToReserve * avgGreen : null;
 			row.secsToFull = p.refuelRate ? Math.max(p.capacity - fuel, 0) / p.refuelRate : null;
