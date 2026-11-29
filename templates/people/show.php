@@ -19,6 +19,36 @@
 			<?php if ($account): ?><dt>RaceWorks login</dt><dd><?= e($account['email']) ?> <span class="muted">· <?= e($account['role']) ?></span></dd><?php endif; ?>
 		</dl>
 
+		<?php if (can('team.manage')): ?>
+			<h2>RaceWorks login</h2>
+			<?php if ($account): ?>
+				<p><?= e($account['email']) ?> · <?= e(\RaceWorks\Core\Perm::ROLES[$account['role']] ?? $account['role']) ?>
+					<span class="muted small"> · last sign-in <?= e($account['last_login_at'] ? fmt_dt($account['last_login_at'], null, 'M j') : 'never') ?></span></p>
+				<p class="small"><a href="<?= e(url('/settings/members')) ?>">Change role or reset password</a></p>
+			<?php else: ?>
+				<p class="hint">Give <?= e($person['first_name']) ?> a login so they can sign in. They'll get a temporary password to change on first sign-in. Engineer or Team manager can edit events, cars and people; Crew can do garage work; Viewer can only look.</p>
+				<form method="post" action="<?= e(url('/settings/members')) ?>" class="inline-fields">
+					<?= csrf_field() ?>
+					<input type="hidden" name="person_id" value="<?= e($person['id']) ?>">
+					<input type="hidden" name="name" value="<?= e(person_name($person)) ?>">
+					<div class="field">
+						<label for="login-email">Email</label>
+						<input id="login-email" name="email" type="email" required maxlength="190" value="<?= e($person['email']) ?>">
+					</div>
+					<div class="field tiny">
+						<label for="login-role">Role</label>
+						<select id="login-role" name="role">
+							<?php foreach (\RaceWorks\Core\Perm::ROLES as $key => $label): ?>
+								<?php if ($key === 'owner' && \RaceWorks\Core\Auth::role() !== 'owner') { continue; } ?>
+								<option value="<?= e($key) ?>"<?= $key === ($person['is_crew'] ? 'crew' : 'viewer') ? ' selected' : '' ?>><?= e($label) ?></option>
+							<?php endforeach; ?>
+						</select>
+					</div>
+					<div class="field tiny"><button type="submit" class="btn btn-primary">Create login</button></div>
+				</form>
+			<?php endif; ?>
+		<?php endif; ?>
+
 		<h2>Preferences</h2>
 		<dl class="kv">
 			<dt>Snacks</dt><dd><?= e($person['fav_snacks'] ?: '—') ?></dd>

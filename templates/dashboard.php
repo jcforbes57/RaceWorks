@@ -4,7 +4,6 @@
 		<h1><?= e(team()['name'] ?? 'RaceWorks') ?></h1>
 	</div>
 	<div class="actions">
-		<?php if (can('garage.edit')): ?><a class="btn" href="<?= e(url('/garage/wear')) ?>">Enter tread</a><?php endif; ?>
 		<?php if (can('core.edit')): ?><a class="btn btn-primary" href="<?= e(url('/events/new')) ?>">Add event</a><?php endif; ?>
 	</div>
 </div>

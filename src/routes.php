@@ -123,6 +123,7 @@ return function (Router $r): void {
 	$r->post('/jobs/{id}/toggle', [JobsController::class, 'toggle'], ['perm' => 'jobs.edit']);
 
 	// ── Strategy ──────────────────────────────────────────────────────────────
+	$r->get('/strategy', [StrategyController::class, 'index']);
 	$r->get('/strategy/{id}', [StrategyController::class, 'show']);
 	$r->get('/strategy/{id}/state', [StrategyController::class, 'state']);
 	$r->post('/strategy/{id}/laps', [StrategyController::class, 'saveLaps'], ['perm' => 'strategy.edit']);

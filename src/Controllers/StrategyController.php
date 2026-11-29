@@ -33,6 +33,36 @@ final class StrategyController {
 	private const LOCK_SECONDS = 60;
 	private const FLAGS = ['P', 'G', 'Y', 'GY', 'YG'];
 
+	/** Every strategy plan, grouped by event, upcoming events first. */
+	public function index(Request $request): string {
+		$today = Time::local(Time::nowUtc(), tz(), 'Y-m-d');
+		$events = scope()->all(
+			"SELECT e.id, e.name, e.start_date, e.end_date, e.fueling, t.name AS track_name
+			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id
+			 WHERE e.team_id = :team_id AND e.status <> 'cancelled'
+			 ORDER BY e.end_date < :today, CASE WHEN e.end_date >= :today THEN e.start_date END, e.start_date DESC",
+			['today' => $today],
+		);
+		$plans = [];
+		foreach (scope()->all(
+			'SELECT sp.id, sp.event_id, sp.name, sp.race_start_at, sp.race_length_ms, en.race_number, a.nickname,
+				(SELECT COUNT(*) FROM strategy_laps l WHERE l.plan_id = sp.id AND l.deleted_at IS NULL) AS lap_rows
+			 FROM strategy_plans sp
+			 LEFT JOIN event_entries en ON en.id = sp.entry_id
+			 LEFT JOIN assets a ON a.id = en.asset_id
+			 WHERE sp.team_id = :team_id ORDER BY sp.race_start_at, sp.name'
+		) as $p) {
+			$plans[$p['event_id']][] = $p;
+		}
+		return view('strategy/index', [
+			'title' => 'Strategy',
+			'nav' => 'strategy',
+			'events' => $events,
+			'plans' => $plans,
+			'today' => $today,
+		]);
+	}
+
 	public function show(Request $request, string $id): string {
 		$plan = $this->plan($id);
 		$event = scope()->findOrFail('events', $plan['event_id']);
@@ -42,7 +72,7 @@ final class StrategyController {
 		) : null;
 		return view('strategy/show', [
 			'title' => $plan['name'] . ' · Strategy',
-			'nav' => 'events',
+			'nav' => 'strategy',
 			'wide' => true,
 			'plan' => $plan,
 			'event' => $event,
