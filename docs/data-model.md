@@ -129,6 +129,21 @@ Runs are not stored: they're the laps between pit stops (engine `runsOf`, PHP `R
 
 Tires fitted at a stop run from the next lap. Garage mileage (`Garage::usage`) counts a tire's laps on a run sheet from `strategy_tire_laps` once the sheet is logged as a session, and leaves that session out of the installation-based count for tires, so nothing is counted twice. Discs and pads still use installations.
 
+## Rules, checklists, logger data (015)
+
+```
+series.min_weight_kg, min_weight_driver_kg, camber_front_min, camber_rear_min,
+       rh_front_min_mm, rh_rear_min_mm, cold_min_front_kpa, cold_min_rear_kpa, hot_min_kpa, tire_rules
+event_entries.engineer_person_id, data_engineer_person_id, mechanic_person_id
+setups.kind (setup | tech | setdown | baseline), setups.conditions, setup_templates.conditions
+strategy_plans.pregrid_at, strategy_plans.data_columns (logger channels shown)
+strategy_logger   one per run sheet: columns_json {columns, block, lap_column}, rows_json [blocks of {lap, label, values}]
+checklists        is_template + definition (text, see src/Checklist.php), or an instance for event / entry / plan
+checklist_items   section, label, spec (JSON), status ok | not_ok | na, value_json, comment, checked_by (user), checked_at, job_id
+```
+
+Checklist links write into run sheets: pumpout → previous run sheet of the same car (`pumpout_l`), fuel_next → this run sheet's `start_fuel_l`, tires_next → `start_tires`, pressures_next → run 1's `start.cold` in `strategy_runs`.
+
 ## Where the spreadsheets went
 
 | Spreadsheet column | Now |
