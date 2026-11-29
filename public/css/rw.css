@@ -794,6 +794,17 @@ table.sheet tr.run-collapsed { display: none; }
 .run-text textarea { width: 100%; }
 .readings-grid button.suggest { font: 0.8rem var(--mono); color: var(--green-hi); min-width: 4rem; }
 
+/* Fuel plan panel (no fuel stops). */
+.fuel-plan { margin: 18px 0; padding: 12px 0; border-top: 2px solid var(--green); }
+.fuel-plan .carry { margin: 8px 0; font-size: 0.82rem; color: var(--green-hi); }
+.fp-row, .fp-pair { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 6px 0; }
+.fp-field { display: flex; flex-direction: column; gap: 2px; font-size: 0.7rem; color: var(--text-3); }
+.fp-field input { width: 7rem; padding: 5px 6px; font-family: var(--mono); }
+.fp-out { display: flex; justify-content: space-between; gap: 12px; max-width: 420px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 0.82rem; }
+.fp-out .lbl { color: var(--text-2); }
+.fp-out .val { font-family: var(--mono); }
+.fp-out.bad .val { color: var(--red); font-weight: 700; }
+
 /* Tire pressures panel (baseline method). */
 .tire-pressures { margin: 18px 0; padding: 12px 0; border-top: 2px solid var(--orange); }
 .tire-pressures .carry { margin: 8px 0; font-size: 0.82rem; color: var(--green-hi); }

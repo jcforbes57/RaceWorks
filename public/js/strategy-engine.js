@@ -810,6 +810,54 @@
 		return out;
 	}
 
+	/**
+	 * Fuel for a session without fuel stops (sprint race, practice,
+	 * qualifying): the team workbook's Fuel tab.
+	 *
+	 * Before the session:
+	 *   est. max laps   = session length ÷ regular lap time
+	 *   max required    = L/lap × max laps + reserve + transit/warm-up
+	 *   required        = L/lap × intended laps + reserve + transit/warm-up
+	 * After it (laps from the lap log, pace laps not counted):
+	 *   pump used = installed − pumped out          → ÷ laps = pump L/lap
+	 *   dash used = dash level start − dash level end → ÷ laps = dash L/lap
+	 * All litres; the page shows kg with the event's fuel density.
+	 *
+	 * inp: { sessionMs, lapMs, rate, reserve, transit, intendedLaps, capacity,
+	 *        installed, pumpout, dashStart, dashEnd, lapsRun }
+	 */
+	function fuelPlan(inp) {
+		var rate = num(inp.rate);
+		var extra = (num(inp.reserve) || 0) + (num(inp.transit) || 0);
+		var out = { maxLaps: null, maxReq: null, req: null, overCapacity: false, intendedOver: false,
+			pumpUsed: null, pumpRate: null, dashUsed: null, dashRate: null };
+		var lapMs = num(inp.lapMs);
+		if (num(inp.sessionMs) > 0 && lapMs > 0) {
+			out.maxLaps = num(inp.sessionMs) / lapMs;
+			if (rate !== null) { out.maxReq = rate * out.maxLaps + extra; }
+		}
+		var intended = num(inp.intendedLaps);
+		if (rate !== null && intended !== null) {
+			out.req = rate * intended + extra;
+			out.intendedOver = out.maxLaps !== null && intended > out.maxLaps + 1e-9;
+		}
+		var cap = num(inp.capacity);
+		if (cap) {
+			out.overCapacity = out.req !== null && out.req > cap + 1e-9;
+			out.maxOverCapacity = out.maxReq !== null && out.maxReq > cap + 1e-9;
+		}
+		var laps = num(inp.lapsRun);
+		if (num(inp.installed) !== null && num(inp.pumpout) !== null) {
+			out.pumpUsed = num(inp.installed) - num(inp.pumpout);
+			out.pumpRate = laps ? out.pumpUsed / laps : null;
+		}
+		if (num(inp.dashStart) !== null && num(inp.dashEnd) !== null) {
+			out.dashUsed = num(inp.dashStart) - num(inp.dashEnd);
+			out.dashRate = laps ? out.dashUsed / laps : null;
+		}
+		return out;
+	}
+
 	/** 'none' | 'short' (well under min drive) | 'near' (within 5 min) | 'ok' (min met) | 'over' (past max stint) */
 	function stintState(ms, p) {
 		if (p.maxStintMs && ms > p.maxStintMs) {
@@ -875,6 +923,7 @@
 		forecast: forecast,
 		stats: stats,
 		pressureMethod: pressureMethod,
+		fuelPlan: fuelPlan,
 		stopWindows: stopWindows,
 		planSummary: planSummary,
 		normalisePlan: normalisePlan,

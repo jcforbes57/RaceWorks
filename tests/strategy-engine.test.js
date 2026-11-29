@@ -524,4 +524,21 @@ test('tire method: a tire change starts that corner over; legal minimums warn', 
 	assert.ok(r.FL.warnings.includes('hot'), 'hots under 28 warn');
 });
 
+test('sprint fuel plan: the workbook Fuel tab (P1)', () => {
+	// P1: 30 min, regular lap 133 s, 3.0 L/lap, 14 laps intended, reserve 10 L, transit 4 L.
+	const density = 0.7614;
+	const f = S.fuelPlan({ sessionMs: 30 * 60000, lapMs: 133000, rate: 3.0, reserve: 10, transit: 4, intendedLaps: 14, capacity: 110,
+		installed: 45 / density, pumpout: 10 / density, dashStart: 59, dashEnd: 15, lapsRun: 14 });
+	near(f.maxLaps, 30 / (133 / 60), 1e-9, 'est max laps = session ÷ lap');
+	near(f.maxReq, 3.0 * (30 / (133 / 60)) + 10 + 4, 1e-9, 'max required L');
+	near(f.req, 3.0 * 14 + 10 + 4, 1e-9, 'required L for the laps intended = 56');
+	near(f.req * density, 56 * density, 1e-9, 'and in kg');
+	assert.strictEqual(f.overCapacity, false);
+	near(f.pumpUsed * density, 35, 1e-9, 'pump used = installed − pumped out (kg)');
+	near(f.pumpRate, (35 / density) / 14, 1e-9, 'pump L/lap');
+	near(f.dashRate, 44 / 14, 1e-9, 'dash L/lap');
+	assert.strictEqual(S.fuelPlan({ sessionMs: 3600000, lapMs: 90000, rate: 3, reserve: 10, transit: 4, capacity: 100 }).maxOverCapacity, true, '40 laps × 3 + 14 > 100 L tank');
+	assert.strictEqual(S.fuelPlan({ sessionMs: 3600000, lapMs: 90000, rate: 3, reserve: 10, transit: 4, capacity: 100, intendedLaps: 20 }).overCapacity, false, '20 laps fit');
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

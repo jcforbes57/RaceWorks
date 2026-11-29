@@ -112,6 +112,8 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 <section class="run-panel" id="run-panel" aria-live="polite"></section>
 <?php endif; ?>
 
+<section class="fuel-plan" id="fuel-plan" aria-label="Fuel plan"></section>
+
 <section class="tire-pressures" id="tire-pressures" aria-label="Tire pressures"></section>
 
 <section class="stops-log" id="stops-log" hidden>

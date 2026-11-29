@@ -299,6 +299,7 @@
 		safely('stops', function () { renderStops(result.rows); });
 		safely('runs', function () { renderRunPanel(result.rows); });
 		safely('tire pressures', function () { renderPressures(result.rows); });
+		safely('fuel plan', function () { renderFuelPlan(result.summary); });
 		safely('lap clock', function () { renderLapClock(result.rows); });
 		safely('plan', function () { renderPlan(result.summary.plan); });
 		return result;
@@ -936,6 +937,192 @@
 					save.disabled = false;
 					msg.textContent = err === 'numbers' ? 'Readings must be numbers.' : 'Could not save. Check the connection.';
 				});
+		});
+		actions.appendChild(save);
+		actions.appendChild(msg);
+		box.appendChild(actions);
+	}
+
+	// ── Fuel plan (no fuel stops: sprint, practice, qualifying) ─────────────
+	// Formulas in the engine (fuelPlan). Litres are stored; the page shows the
+	// team's fuel unit and, by weight, the team's weight unit at the event's
+	// fuel density, since fuel is often filled and pumped out by weight.
+	function renderFuelPlan(s) {
+		var box = $('fuel-plan');
+		if (!box) { return; }
+		var p = state.plan;
+		var sig = JSON.stringify([p.race_length_ms, p.target_lap_ms, p.fuel_per_lap_l, p.reserve_l, p.transit_fuel_l, p.intended_laps, p.tank_capacity_l,
+			p.start_fuel_l, p.pumpout_l, p.dash_start_l, p.dash_end_l, p.density, s.lap, s.dashRate, p.previous_fuel]);
+		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+		box.dataset.sig = sig;
+		box.textContent = '';
+		var canEdit = !!boot.canEdit;
+		var density = pnum(p.density) || 0.725;
+		function toUnit(l) { return l === null || l === undefined || !isFinite(l) ? '' : (l / U.litresPerUnit).toFixed(2); }
+		function toWeight(l) { return l === null || l === undefined || !isFinite(l) ? '' : (l * density / U.kgPerUnit).toFixed(2); }
+		var fields = {};
+		function field(key, label, value, kind) {
+			var wrap = document.createElement('label');
+			wrap.className = 'fp-field';
+			wrap.appendChild(cell('span', label));
+			var el = document.createElement('input');
+			el.inputMode = 'decimal';
+			el.disabled = !canEdit;
+			el.value = kind === 'int' ? (value === null || value === undefined ? '' : value) : toUnit(pnum(value));
+			el.addEventListener('input', refresh);
+			fields[key] = { el: el, kind: kind || 'fuel' };
+			wrap.appendChild(el);
+			return wrap;
+		}
+		// Fuel and weight side by side: typing either one fills the other.
+		function pair(key, label, value) {
+			var row = document.createElement('div');
+			row.className = 'fp-pair';
+			var l = field(key, label + ' ' + U.fuel, value);
+			var w = document.createElement('label');
+			w.className = 'fp-field';
+			w.appendChild(cell('span', U.weight));
+			var we = document.createElement('input');
+			we.inputMode = 'decimal';
+			we.disabled = !canEdit;
+			we.value = toWeight(pnum(value));
+			we.addEventListener('input', function () {
+				var kg = numOrNull(we.value);
+				fields[key].el.value = kg === null || Number.isNaN(kg) ? '' : toUnit(kg * U.kgPerUnit / density);
+				refresh();
+			});
+			fields[key].el.addEventListener('input', function () {
+				var v = numOrNull(fields[key].el.value);
+				we.value = v === null || Number.isNaN(v) ? '' : toWeight(v * U.litresPerUnit);
+			});
+			w.appendChild(we);
+			row.appendChild(l);
+			row.appendChild(w);
+			return row;
+		}
+		function value(key) {
+			var f = fields[key];
+			var v = numOrNull(f.el.value);
+			if (v === null || Number.isNaN(v)) { return null; }
+			return f.kind === 'int' ? Math.round(v) : v * U.litresPerUnit;
+		}
+		var outs = {};
+		function result(key, label) {
+			var d = document.createElement('div');
+			d.className = 'fp-out';
+			d.appendChild(cell('span', label, 'lbl'));
+			outs[key] = cell('span', '', 'val');
+			d.appendChild(outs[key]);
+			return d;
+		}
+		function refresh() {
+			var r = S.fuelPlan({
+				sessionMs: pnum(p.race_length_ms), lapMs: pnum(p.target_lap_ms), rate: value('fuel_per_lap_l'),
+				reserve: pnum(p.reserve_l), transit: value('transit_fuel_l'), intendedLaps: value('intended_laps'),
+				capacity: pnum(p.tank_capacity_l), installed: value('start_fuel_l'), pumpout: value('pumpout_l'),
+				dashStart: value('dash_start_l'), dashEnd: value('dash_end_l'), lapsRun: s.lap
+			});
+			var both = function (l) { return l === null ? '—' : toUnit(l) + ' ' + U.fuel + ' · ' + toWeight(l) + ' ' + U.weight; };
+			outs.maxLaps.textContent = r.maxLaps === null ? '—' : r.maxLaps.toFixed(1);
+			outs.maxReq.textContent = both(r.maxReq);
+			outs.req.textContent = both(r.req);
+			outs.req.parentNode.classList.toggle('bad', r.overCapacity);
+			outs.maxReq.parentNode.classList.toggle('bad', !!r.maxOverCapacity);
+			outs.maxReq.parentNode.title = r.maxOverCapacity ? 'A full session needs more than the tank holds: plan a stop or fewer laps' : '';
+			outs.req.parentNode.title = r.overCapacity ? 'More than the tank holds (' + toUnit(pnum(p.tank_capacity_l)) + ' ' + U.fuel + ')' : '';
+			outs.intended.textContent = r.intendedOver ? 'More laps than fit in the session' : '';
+			var est = value('fuel_per_lap_l');
+			var vs = function (rate) { return rate === null ? '—' : toUnit(rate) + ' ' + U.fuel + '/lap' + (est ? ' (' + (rate >= est ? '+' : '') + ((rate / est - 1) * 100).toFixed(0) + '% vs est.)' : ''); };
+			outs.pumpUsed.textContent = both(r.pumpUsed);
+			outs.pumpRate.textContent = vs(r.pumpRate);
+			outs.dashUsed.textContent = r.dashUsed === null ? '—' : toUnit(r.dashUsed) + ' ' + U.fuel;
+			outs.dashRate.textContent = vs(r.dashRate);
+		}
+
+		var head = document.createElement('div');
+		head.className = 'run-panel-head';
+		head.appendChild(cell('h2', mode() === 'race' ? 'Fuel plan (start fill)' : 'Fuel plan'));
+		head.appendChild(cell('span', fmtClock(pnum(p.race_length_ms)) + ' session · regular lap ' + fmt(pnum(p.target_lap_ms)) + ' · reserve ' + toUnit(pnum(p.reserve_l)) + ' ' + U.fuel
+			+ ' · tank ' + toUnit(pnum(p.tank_capacity_l)) + ' ' + U.fuel + ' · ' + (density / U.kgPerUnit * U.litresPerUnit).toFixed(4) + ' ' + U.weight + '/' + U.fuel
+			+ (pnum(p.fuel_per_lap_caution_l) !== null ? ' · FCY ' + toUnit(pnum(p.fuel_per_lap_caution_l)) + ' ' + U.fuel + '/lap' : ''), 'muted'));
+		box.appendChild(head);
+		var prev = p.previous_fuel;
+		if (prev && canEdit) {
+			var note = document.createElement('p');
+			note.className = 'carry';
+			note.appendChild(document.createTextNode(prev.plan + ' measured ' + toUnit(prev.rate) + ' ' + U.fuel + '/lap (' + (prev.how === 'pump' ? 'pumped out' : 'dash') + ') '));
+			var use = cell('button', 'Use as est. ' + U.fuel + '/lap', 'btn btn-small');
+			use.type = 'button';
+			use.addEventListener('click', function () { fields.fuel_per_lap_l.el.value = toUnit(prev.rate); refresh(); });
+			note.appendChild(use);
+			box.appendChild(note);
+		}
+
+		var cols = document.createElement('div');
+		cols.className = 'run-cols';
+		var before = document.createElement('section');
+		before.appendChild(cell('h3', 'Before', 'run-col-head'));
+		var inRow = document.createElement('div');
+		inRow.className = 'fp-row';
+		inRow.appendChild(field('fuel_per_lap_l', 'Est. ' + U.fuel + '/lap', p.fuel_per_lap_l));
+		inRow.appendChild(field('transit_fuel_l', 'Transit + warm-up ' + U.fuel, p.transit_fuel_l));
+		inRow.appendChild(field('intended_laps', 'Intended laps', p.intended_laps, 'int'));
+		before.appendChild(inRow);
+		before.appendChild(result('maxLaps', 'Est. max laps'));
+		before.appendChild(result('maxReq', 'Max required'));
+		before.appendChild(result('req', 'Required for intended laps'));
+		outs.intended = cell('p', '', 'warn-text');
+		before.appendChild(outs.intended);
+		before.appendChild(pair('start_fuel_l', 'Installed', p.start_fuel_l));
+		cols.appendChild(before);
+
+		var after = document.createElement('section');
+		after.appendChild(cell('h3', 'After · ' + s.lap + ' laps run', 'run-col-head'));
+		after.appendChild(pair('pumpout_l', 'Pumped out', p.pumpout_l));
+		after.appendChild(result('pumpUsed', 'Pump used'));
+		after.appendChild(result('pumpRate', 'Pump ' + U.fuel + '/lap'));
+		var dashRow = document.createElement('div');
+		dashRow.className = 'fp-row';
+		dashRow.appendChild(field('dash_start_l', 'Dash level start ' + U.fuel, p.dash_start_l));
+		dashRow.appendChild(field('dash_end_l', 'Dash level end ' + U.fuel, p.dash_end_l));
+		after.appendChild(dashRow);
+		after.appendChild(result('dashUsed', 'Dash used'));
+		after.appendChild(result('dashRate', 'Dash ' + U.fuel + '/lap'));
+		if (s.dashRate !== null) {
+			var lg = result('logDash', 'Lap log dash ' + U.fuel + '/lap');
+			outs.logDash.textContent = toUnit(s.dashRate);
+			after.appendChild(lg);
+		}
+		cols.appendChild(after);
+		box.appendChild(cols);
+		refresh();
+
+		if (!canEdit) { return; }
+		var actions = document.createElement('div');
+		actions.className = 'form-actions';
+		var save = cell('button', 'Save fuel plan', 'btn btn-primary');
+		save.type = 'button';
+		var msg = cell('span', '', 'muted');
+		save.addEventListener('click', function () {
+			var body = {};
+			var bad = false;
+			Object.keys(fields).forEach(function (k) {
+				var raw = numOrNull(fields[k].el.value);
+				if (Number.isNaN(raw)) { bad = true; return; }
+				body[k] = value(k);
+			});
+			if (bad) { msg.textContent = 'Numbers only.'; return; }
+			save.disabled = true;
+			msg.textContent = 'Saving…';
+			RW.postJSON('/strategy/' + planId + '/fuel-plan', body)
+				.then(function (res) {
+					state.plan = res.plan;
+					if (res.revision > state.revision) { state.revision = res.revision; }
+					save.blur();
+					box.dataset.sig = '';
+					render();
+				})
+				.catch(function () { save.disabled = false; msg.textContent = 'Could not save. Check the connection.'; });
 		});
 		actions.appendChild(save);
 		actions.appendChild(msg);

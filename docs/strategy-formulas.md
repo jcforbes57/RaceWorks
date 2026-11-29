@@ -135,3 +135,19 @@ Checked against the workbook: R02 UMC T1 (FL baseline 18.18, hot 25.37, target 2
 
 Where it's stored: start values on run 1's record (start.baseline, start.cold = actual start, start.target, start.weather.tire_c / track_c); each stop on that run's end (end.hot.{pos}.kpa, end.bled, end.hot.{pos}.avg_c, end.weather). The results are saved on the plan (tire_summary) for the next sheet and the tire set page.
 
+## Fuel plan: sessions without fuel stops (0.3.0)
+
+From the run sheet workbook's Fuel tab (and Data tab: regular lap, desired reserve, fuel kg/L). Engine `fuelPlan`.
+
+| Name | Formula |
+|---|---|
+| Est. max laps | session length ÷ regular lap (plan target lap) |
+| Max required | est. L/lap × est. max laps + desired reserve + transit/warm-up |
+| Required | est. L/lap × intended laps + desired reserve + transit/warm-up |
+| By weight | litres × fuel density (event, else team) |
+| Pump used | installed (fuel in car at start) − pumped out |
+| Pump L/lap | pump used ÷ laps run (pace laps not counted) |
+| Dash used / L/lap | dash level at start − at end; ÷ laps run |
+
+"Max required" and "Required" turn red above the tank capacity. The next run sheet for the same car offers the previous session's measured L/lap (pumped out, else dash) as its estimate. As in the workbook, the per-lap figures include the transit fuel spread over the laps.
+
