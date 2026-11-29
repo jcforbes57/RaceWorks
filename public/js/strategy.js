@@ -96,7 +96,9 @@
 	}
 
 	// Pressure and temperature: stored as kPa and °C, shown in the team's units.
-	function pOut(kpa) { return kpa === undefined || kpa === null ? '' : (kpa / U.kpaPerUnit).toFixed(U.pressure === 'bar' ? 2 : 1); }
+	// Pressures to the gauge's resolution: psi 0.01 (the baseline method works in hundredths), bar 0.001, kPa 0.1.
+	var P_DECIMALS = { psi: 2, bar: 3, kPa: 1 };
+	function pOut(kpa) { return kpa === undefined || kpa === null ? '' : (kpa / U.kpaPerUnit).toFixed(P_DECIMALS[U.pressure] === undefined ? 2 : P_DECIMALS[U.pressure]); }
 	function pIn(text) { var v = numOrNull(text); return v === null || Number.isNaN(v) ? v : Math.round(v * U.kpaPerUnit * 100) / 100; }
 	function tOut(c) { return c === undefined || c === null ? '' : (U.temp === 'F' ? c * 9 / 5 + 32 : c).toFixed(0); }
 	function tIn(text) { var v = numOrNull(text); return v === null || Number.isNaN(v) ? v : Math.round((U.temp === 'F' ? (v - 32) * 5 / 9 : v) * 100) / 100; }
@@ -296,6 +298,7 @@
 		safely('tires', function () { renderTires(result.summary); });
 		safely('stops', function () { renderStops(result.rows); });
 		safely('runs', function () { renderRunPanel(result.rows); });
+		safely('tire pressures', function () { renderPressures(result.rows); });
 		safely('lap clock', function () { renderLapClock(result.rows); });
 		safely('plan', function () { renderPlan(result.summary.plan); });
 		return result;
@@ -751,21 +754,61 @@
 		return out;
 	}
 
-	// Cold pressure suggestion: target hot − the gain seen on the latest earlier
-	// run of this sheet that has both a cold and a hot reading for that corner.
-	function pressureGain(runNo, pos) {
-		var runs = (lastSummary && lastSummary.runs) || [];
-		for (var i = runNo - 2; i >= 0; i--) {
-			var rec = runRecord(runs[i]);
-			var cold = rec && rec.start && rec.start.cold && rec.start.cold[pos];
-			var hot = rec && rec.end && rec.end.hot && rec.end.hot[pos] && rec.end.hot[pos].kpa;
-			if (cold && hot) { return { gain: hot - cold, run: runs[i].no }; }
-		}
-		// Nothing earlier on this sheet: the tire's average gain from past run sheets.
-		var run = runs[runNo - 1];
-		var tireId = run && run.tires && run.tires[pos];
-		var hist = tireId && boot.tireGains ? boot.tireGains[tireId] : null;
-		return hist ? { gain: hist.gain, history: hist.runs } : null;
+	// ── Saving run records ──────────────────────────────────────────────────
+	// The run panel and the tire pressure panel each edit some fields of the
+	// same records, so a save starts from the record as it is and changes
+	// only the fields that form shows: an emptied field is removed, the rest
+	// are kept.
+	function readInput(el) {
+		if (el.dataset.kind === 'text') { return el.value.trim() || null; }
+		if (el.dataset.kind === 'p') { return pIn(el.value); }
+		if (el.dataset.kind === 't') { return tIn(el.value); }
+		return numOrNull(el.value);
+	}
+	function setPath(obj, path, v) {
+		var parts = path.split('.');
+		var node = obj;
+		for (var i = 0; i < parts.length - 1; i++) { node = node[parts[i]] = node[parts[i]] && typeof node[parts[i]] === 'object' ? node[parts[i]] : {}; }
+		if (v === null) { delete node[parts[parts.length - 1]]; } else { node[parts[parts.length - 1]] = v; }
+	}
+	// inputs: elements with data-run (pit lap id, or '' for run 1) and data-path.
+	// Returns a promise; rejects with 'numbers' when a reading isn't a number.
+	function saveRunInputs(inputs, withSummary) {
+		var byRun = {};
+		var bad = false;
+		inputs.forEach(function (el) {
+			var v = readInput(el);
+			if (Number.isNaN(v)) { bad = true; el.setAttribute('aria-invalid', 'true'); return; }
+			el.removeAttribute('aria-invalid');
+			var key = el.dataset.run || '';
+			if (!byRun[key]) {
+				var existing = null;
+				state.runs.forEach(function (r) { if ((r.after_lap_id || '') === key) { existing = r.data; } });
+				byRun[key] = JSON.parse(JSON.stringify(existing || { start: {}, end: {} }));
+			}
+			setPath(byRun[key], el.dataset.path, v);
+		});
+		if (bad) { return Promise.reject('numbers'); }
+		var keys = Object.keys(byRun);
+		// Put the edited records in place first, so the results below use them.
+		keys.forEach(function (k) {
+			state.runs = state.runs.filter(function (r) { return (r.after_lap_id || '') !== k; })
+				.concat([{ after_lap_id: k || null, data: byRun[k] }]);
+		});
+		var summary = withSummary ? pressureSnapshot() : null;
+		var chain = Promise.resolve(null);
+		keys.forEach(function (key, i) {
+			chain = chain.then(function () {
+				var payload = { after_lap_id: key || null, data: byRun[key] };
+				if (summary && i === keys.length - 1) { payload.summary = summary; }
+				return RW.postJSON('/strategy/' + planId + '/runs', payload);
+			}).then(function (res) {
+				state.runs = res.runs;
+				if (res.revision > state.revision) { state.revision = res.revision; }
+				return res;
+			});
+		});
+		return chain;
 	}
 
 	function renderRunPanel(rows) {
@@ -802,6 +845,7 @@
 			el.value = value === undefined || value === null ? '' : (kind === 'p' ? pOut(value) : kind === 't' ? tOut(value) : value);
 			el.disabled = !canEdit;
 			el.dataset.path = path;
+			el.dataset.run = run.afterLapId || '';
 			el.dataset.kind = kind;
 			if (label) { el.setAttribute('aria-label', label); }
 			inputs.push(el);
@@ -833,6 +877,7 @@
 			ta.value = value || '';
 			ta.disabled = !canEdit;
 			ta.dataset.path = path;
+			ta.dataset.run = run.afterLapId || '';
 			ta.dataset.kind = 'text';
 			inputs.push(ta);
 			wrap.appendChild(ta);
@@ -842,41 +887,12 @@
 		// Start of run
 		var startCol = document.createElement('section');
 		startCol.appendChild(cell('h3', 'Start of run', 'run-col-head'));
-		var suggestCells = {};
-		startCol.appendChild(grid('Cold pressures (' + U.pressure + ')', ['Cold', 'Hot target', 'Suggested'], function (pos) {
-			var cold = input('start.cold.' + pos, start.cold && start.cold[pos], 'p', pos + ' cold');
-			var target = input('start.target.' + pos, start.target && start.target[pos], 'p', pos + ' hot target');
-			var sug = document.createElement('button');
-			sug.type = 'button';
-			sug.className = 'linkish suggest';
-			sug.disabled = !canEdit;
-			suggestCells[pos] = { btn: sug, target: target, cold: cold };
-			return [cold, target, sug];
-		}));
-		function refreshSuggestions() {
-			TI.positions.forEach(function (pos) {
-				var c = suggestCells[pos];
-				var g = pressureGain(run.no, pos);
-				var t = pIn(c.target.value);
-				if (g && t) {
-					var cold = t - g.gain;
-					c.btn.textContent = pOut(cold);
-					c.btn.title = 'Hot target − the ' + pOut(g.gain) + ' ' + U.pressure + ' gain ' + (g.run ? 'seen on run ' + g.run : 'this tire averaged over ' + g.history + ' earlier run(s)') + '. Click to use it.';
-					c.btn.onclick = function () { c.cold.value = pOut(cold); };
-				} else {
-					c.btn.textContent = g ? '' : '—';
-					c.btn.title = g ? 'Enter a hot target' : 'Needs an earlier run with cold and hot pressures for ' + pos;
-					c.btn.onclick = null;
-				}
-			});
-		}
-		TI.positions.forEach(function (pos) { suggestCells[pos].target.addEventListener('input', refreshSuggestions); });
-		refreshSuggestions();
+		startCol.appendChild(cell('p', 'Pressures for this run are in Tire pressures below.', 'muted small'));
 		var w = start.weather || {};
 		var wx = document.createElement('div');
 		wx.className = 'run-weather';
 		wx.appendChild(cell('h3', 'Weather'));
-		[['Air °' + U.temp, 'start.weather.air_c', w.air_c, 't'], ['Track °' + U.temp, 'start.weather.track_c', w.track_c, 't'],
+		[['Air °' + U.temp, 'start.weather.air_c', w.air_c, 't'], ['Track °' + U.temp, 'start.weather.track_c', w.track_c, 't'], ['Tires °' + U.temp, 'start.weather.tire_c', w.tire_c, 't'],
 			['Humidity %', 'start.weather.humidity', w.humidity, 'n'], ['Sky', 'start.weather.sky', w.sky, 'text']].forEach(function (x) {
 			var l = document.createElement('label');
 			l.appendChild(cell('span', x[0]));
@@ -891,10 +907,9 @@
 		var endCol = document.createElement('section');
 		endCol.appendChild(cell('h3', 'End of run' + (run.open ? ' (still out)' : ''), 'run-col-head'));
 		var hot = end.hot || {};
-		endCol.appendChild(grid('Hot pressures (' + U.pressure + ') and tire temps (°' + U.temp + ')', ['Hot', 'In', 'Mid', 'Out'], function (pos) {
+		endCol.appendChild(grid('Tire temps (°' + U.temp + ')', ['In', 'Mid', 'Out'], function (pos) {
 			var x = hot[pos] || {};
-			return [input('end.hot.' + pos + '.kpa', x.kpa, 'p'), input('end.hot.' + pos + '.in_c', x.in_c, 't'),
-				input('end.hot.' + pos + '.mid_c', x.mid_c, 't'), input('end.hot.' + pos + '.out_c', x.out_c, 't')];
+			return [input('end.hot.' + pos + '.in_c', x.in_c, 't'), input('end.hot.' + pos + '.mid_c', x.mid_c, 't'), input('end.hot.' + pos + '.out_c', x.out_c, 't')];
 		}));
 		var br = end.brakes || {};
 		endCol.appendChild(grid('Brake temps (°' + U.temp + ')', ['Disc', 'Caliper'], function (pos) {
@@ -913,34 +928,286 @@
 		save.type = 'button';
 		var msg = cell('span', '', 'muted');
 		save.addEventListener('click', function () {
-			var data = { start: {}, end: {} };
-			var bad = false;
-			inputs.forEach(function (el) {
-				var v;
-				if (el.dataset.kind === 'text') { v = el.value.trim() || null; }
-				else if (el.dataset.kind === 'p') { v = pIn(el.value); }
-				else if (el.dataset.kind === 't') { v = tIn(el.value); }
-				else { v = numOrNull(el.value); }
-				if (Number.isNaN(v)) { bad = true; el.setAttribute('aria-invalid', 'true'); return; }
-				el.removeAttribute('aria-invalid');
-				if (v === null) { return; }
-				var parts = el.dataset.path.split('.');
-				var node = data;
-				for (var i = 0; i < parts.length - 1; i++) { node = node[parts[i]] = node[parts[i]] || {}; }
-				node[parts[parts.length - 1]] = v;
-			});
-			if (bad) { msg.textContent = 'Readings must be numbers.'; return; }
 			save.disabled = true;
 			msg.textContent = 'Saving…';
-			RW.postJSON('/strategy/' + planId + '/runs', { after_lap_id: run.afterLapId || null, data: data })
-				.then(function (res) {
-					state.runs = res.runs;
-					if (res.revision > state.revision) { state.revision = res.revision; }
-					save.blur();
-					box.dataset.sig = '';
-					render();
+			saveRunInputs(inputs, false)
+				.then(function () { save.blur(); box.dataset.sig = ''; render(); })
+				.catch(function (err) {
+					save.disabled = false;
+					msg.textContent = err === 'numbers' ? 'Readings must be numbers.' : 'Could not save. Check the connection.';
+				});
+		});
+		actions.appendChild(save);
+		actions.appendChild(msg);
+		box.appendChild(actions);
+	}
+
+	// ── Tire pressures (the baseline method; formulas in the engine) ────────
+	var lastRows = [];
+	function pnum(v) { return v === null || v === undefined || v === '' ? null : Number(v); }
+	// The runs to show: from the sheet, or a first run waiting for its first lap.
+	function pressureRuns() {
+		var runs = (lastSummary && lastSummary.runs) || [];
+		return runs.length ? runs : [{ no: 1, afterLapId: null, open: true, lastLabel: '' }];
+	}
+	// recOf(run) → that run's record ({start, end}); the saved ones by default.
+	function pressureOpts(recOf) {
+		recOf = recOf || function (run) { return runRecord(run) || {}; };
+		var runs = pressureRuns();
+		var first = recOf(runs[0]) || {};
+		var st = first.start || {};
+		var w = st.weather || {};
+		var changedAt = {};
+		lastRows.forEach(function (r) { if (r.isPit && r.stop_data && r.stop_data.tires) { changedAt[r.id] = r.stop_data.tires; } });
+		var p = state.plan;
+		return {
+			positions: TI.positions,
+			baseTireC: pnum(p.tire_base_tire_c), baseTrackC: pnum(p.tire_base_track_c),
+			coldMinFront: pnum(p.cold_min_front_kpa), coldMinRear: pnum(p.cold_min_rear_kpa), hotMin: pnum(p.hot_min_kpa),
+			start: { baseline: st.baseline || {}, target: st.target || {}, actual: st.cold || {}, tire_c: w.tire_c, track_c: w.track_c },
+			stops: runs.map(function (run) {
+				var end = (recOf(run) || {}).end || {};
+				var hot = {};
+				Object.keys(end.hot || {}).forEach(function (pos) { if (end.hot[pos].kpa !== undefined) { hot[pos] = end.hot[pos].kpa; } });
+				var changed = {};
+				Object.keys((run.endLapId && changedAt[run.endLapId]) || {}).forEach(function (pos) { changed[pos] = true; });
+				return { hot: hot, bled: end.bled || {}, changed: changed };
+			})
+		};
+	}
+	// What gets saved on the plan: the next run sheet starts from "suggested",
+	// and the tire set page lists these.
+	function pressureSnapshot() {
+		var opts = pressureOpts();
+		var res = S.pressureMethod(opts);
+		var corners = {};
+		TI.positions.forEach(function (pos) {
+			var c = res[pos];
+			corners[pos] = { baseline: c.baseline, corrected: c.corrected, actual: c.actual, target: c.target,
+				last_hot: c.lastHot, hot_eq: c.hotEq, bleed: c.bleed, growth: c.growth, suggested: c.suggested };
+		});
+		return { at: new Date(serverNow()).toISOString(), tires: (lastSummary && lastSummary.tires) || state.plan.start_tires && state.plan.start_tires.tires || {},
+			conditions: { tire_c: opts.start.tire_c, track_c: opts.start.track_c }, corners: corners };
+	}
+
+	function renderPressures(rows) {
+		var box = $('tire-pressures');
+		if (!box) { return; }
+		lastRows = rows.filter(function (r) { return !r.predicted; });
+		var runs = pressureRuns();
+		var sig = JSON.stringify([runs.map(function (r) { return [runKey(r), r.endLapId, r.lastLabel]; }), state.runs, state.plan.tire_base_tire_c,
+			state.plan.tire_base_track_c, state.plan.cold_min_front_kpa, state.plan.cold_min_rear_kpa, state.plan.hot_min_kpa]);
+		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+		box.dataset.sig = sig;
+		box.textContent = '';
+		var canEdit = !!boot.canRuns;
+		var inputs = [];
+		var calc = [];   // functions that refresh calculated cells from the inputs
+		function input(run, path, value, kind, label) {
+			var el = document.createElement('input');
+			el.inputMode = 'decimal';
+			el.value = value === undefined || value === null ? '' : (kind === 'p' ? pOut(value) : tOut(value));
+			el.disabled = !canEdit;
+			el.dataset.run = run.afterLapId || '';
+			el.dataset.path = path;
+			el.dataset.kind = kind;
+			if (label) { el.setAttribute('aria-label', label); }
+			el.addEventListener('input', refresh);
+			inputs.push(el);
+			return el;
+		}
+		function out(fn) {
+			var span = cell('span', '', 'calc-val');
+			calc.push(function (res) { fn(span, res); });
+			return span;
+		}
+		function table(heads, rowFn) {
+			var t = document.createElement('table');
+			t.className = 'readings-grid pressure-grid';
+			var h = document.createElement('tr');
+			[''].concat(heads).forEach(function (x) { h.appendChild(cell('th', x)); });
+			t.appendChild(h);
+			TI.positions.forEach(function (pos) {
+				var tr = document.createElement('tr');
+				tr.appendChild(cell('th', pos));
+				rowFn(pos).forEach(function (el) { var td = document.createElement('td'); td.appendChild(el); tr.appendChild(td); });
+				t.appendChild(tr);
+			});
+			return t;
+		}
+		// Current inputs as records, for live results before saving.
+		function liveRecOf() {
+			var byRun = {};
+			inputs.forEach(function (el) {
+				var key = el.dataset.run || '';
+				if (!byRun[key]) {
+					var existing = null;
+					state.runs.forEach(function (r) { if ((r.after_lap_id || '') === key) { existing = r.data; } });
+					byRun[key] = JSON.parse(JSON.stringify(existing || { start: {}, end: {} }));
+				}
+				var v = readInput(el);
+				setPath(byRun[key], el.dataset.path, Number.isNaN(v) ? null : v);
+			});
+			return function (run) { return byRun[run.afterLapId || ''] || runRecord(run) || {}; };
+		}
+		function refresh() {
+			var res = S.pressureMethod(pressureOpts(liveRecOf()));
+			calc.forEach(function (fn) { fn(res); });
+		}
+
+		var first = runs[0];
+		var rec1 = runRecord(first) || {};
+		var st = rec1.start || {};
+		var w = st.weather || {};
+		var p = state.plan;
+
+		var head = document.createElement('div');
+		head.className = 'run-panel-head';
+		head.appendChild(cell('h2', 'Tire pressures'));
+		var basis = [];
+		if (pnum(p.tire_base_tire_c) !== null) { basis.push('baseline at ' + tOut(pnum(p.tire_base_tire_c)) + '°' + U.temp + ' tires / ' + (pnum(p.tire_base_track_c) !== null ? tOut(pnum(p.tire_base_track_c)) + '°' + U.temp : '—') + ' track'); }
+		var mins = [];
+		if (pnum(p.cold_min_front_kpa) !== null) { mins.push('cold F ' + pOut(pnum(p.cold_min_front_kpa))); }
+		if (pnum(p.cold_min_rear_kpa) !== null) { mins.push('R ' + pOut(pnum(p.cold_min_rear_kpa))); }
+		if (pnum(p.hot_min_kpa) !== null) { mins.push('hot ' + pOut(pnum(p.hot_min_kpa))); }
+		if (mins.length) { basis.push('legal min ' + mins.join(' · ')); }
+		head.appendChild(cell('span', basis.length ? basis.join(' · ') + ' (' + U.pressure + ')' : 'Set the baseline temperatures and legal minimums in Settings.', 'muted'));
+		box.appendChild(head);
+
+		// Carry-forward from the previous session for this car.
+		var from = boot.baselineFrom;
+		if (from && canEdit) {
+			var note = document.createElement('p');
+			note.className = 'carry';
+			note.appendChild(document.createTextNode(from.plan + ' suggested a new baseline: ' + TI.positions.map(function (pos) { return pos + ' ' + pOut(from.baseline[pos]); }).join(' · ') + ' '));
+			var use = cell('button', 'Use it', 'btn btn-small');
+			use.type = 'button';
+			use.addEventListener('click', function () {
+				inputs.forEach(function (el) {
+					var m = el.dataset.run === '' && el.dataset.path.match(/^start\.(baseline|target)\.(\w+)$/);
+					if (!m) { return; }
+					var v = m[1] === 'baseline' ? from.baseline[m[2]] : from.target[m[2]];
+					if (v !== undefined && (m[1] === 'baseline' || el.value === '')) { el.value = pOut(v); }
+				});
+				refresh();
+			});
+			note.appendChild(use);
+			box.appendChild(note);
+		}
+
+		var cols = document.createElement('div');
+		cols.className = 'run-cols';
+
+		// Start of session
+		var startCol = document.createElement('section');
+		startCol.appendChild(cell('h3', 'Start', 'run-col-head'));
+		var cond = document.createElement('div');
+		cond.className = 'run-weather';
+		[['Tires °' + U.temp, 'start.weather.tire_c', w.tire_c], ['Track °' + U.temp, 'start.weather.track_c', w.track_c], ['Air °' + U.temp, 'start.weather.air_c', w.air_c]].forEach(function (x) {
+			var l = document.createElement('label');
+			l.appendChild(cell('span', x[0]));
+			l.appendChild(input(first, x[1], x[2], 't'));
+			cond.appendChild(l);
+		});
+		startCol.appendChild(cond);
+		startCol.appendChild(table(['Baseline', 'Corrected start', 'Actual start', 'Hot target'], function (pos) {
+			var corrected = out(function (span, res) {
+				var c = res[pos];
+				span.textContent = c.corrected === null ? '—' : pOut(c.corrected);
+				span.title = 'Baseline corrected for the tire and track temperature';
+			});
+			var actual = input(first, 'start.cold.' + pos, st.cold && st.cold[pos], 'p', pos + ' actual start');
+			calc.push(function (res) { actual.classList.toggle('under-min', res[pos].warnings.indexOf('cold') >= 0); });
+			return [input(first, 'start.baseline.' + pos, st.baseline && st.baseline[pos], 'p', pos + ' baseline'), corrected, actual,
+				input(first, 'start.target.' + pos, st.target && st.target[pos], 'p', pos + ' hot target')];
+		}));
+		cols.appendChild(startCol);
+
+		// Stops, then end of session
+		var stopsCol = document.createElement('section');
+		stopsCol.appendChild(cell('h3', 'Stops', 'run-col-head'));
+		runs.forEach(function (run, i) {
+			var end = (runRecord(run) || {}).end || {};
+			var ew = end.weather || {};
+			var block = document.createElement('div');
+			block.className = 'pressure-stop';
+			var title = run.endLapId ? 'Stop ' + run.no + ' · lap ' + run.lastLabel : (run.lastLabel ? 'End of session (lap ' + run.lastLabel + ' so far)' : 'End of session');
+			var changedRow = lastRows.filter(function (r) { return r.id === run.endLapId; })[0];
+			if (changedRow && changedRow.stop_data && changedRow.stop_data.tires) { title += ' · tires changed: ' + Object.keys(changedRow.stop_data.tires).join(', '); }
+			block.appendChild(cell('h4', title));
+			var wx = document.createElement('div');
+			wx.className = 'run-weather';
+			[['Air °' + U.temp, 'end.weather.air_c', ew.air_c], ['Track °' + U.temp, 'end.weather.track_c', ew.track_c]].forEach(function (x) {
+				var l = document.createElement('label');
+				l.appendChild(cell('span', x[0]));
+				l.appendChild(input(run, x[1], x[2], 't'));
+				wx.appendChild(l);
+			});
+			block.appendChild(wx);
+			block.appendChild(table(['Hot', 'Bled to', 'Δ', 'Avg °' + U.temp], function (pos) {
+				var h = (end.hot && end.hot[pos]) || {};
+				var hotIn = input(run, 'end.hot.' + pos + '.kpa', h.kpa, 'p', pos + ' hot');
+				calc.push(function (res) {
+					var x = res[pos].stops[i];
+					hotIn.classList.toggle('under-min', !!(x && x.hot !== null && pnum(p.hot_min_kpa) !== null && x.hot < pnum(p.hot_min_kpa)));
+				});
+				var delta = out(function (span, res) {
+					var x = res[pos].stops[i];
+					span.textContent = x && x.delta !== null ? (x.delta > 0 ? '+' : '') + pOut(x.delta) : '';
+				});
+				var avg = input(run, 'end.hot.' + pos + '.avg_c', h.avg_c, 't', pos + ' average temperature');
+				// From inside / middle / outside, when those were entered in the run panel.
+				var imo = [h.in_c, h.mid_c, h.out_c].filter(function (v) { return v !== undefined && v !== null; });
+				if (imo.length === 3) { avg.placeholder = tOut((imo[0] + imo[1] + imo[2]) / 3); }
+				return [hotIn, input(run, 'end.bled.' + pos, end.bled && end.bled[pos], 'p', pos + ' bled to'), delta, avg];
+			}));
+			stopsCol.appendChild(block);
+		});
+		cols.appendChild(stopsCol);
+		box.appendChild(cols);
+
+		// Results
+		var resBox = document.createElement('section');
+		resBox.className = 'pressure-results';
+		resBox.appendChild(cell('h3', 'Results', 'run-col-head'));
+		resBox.appendChild(table(['Hot (bleeds added back)', 'Growth', 'Total bleed', 'Suggested new baseline', ''], function (pos) {
+			return [
+				out(function (span, res) { span.textContent = res[pos].hotEq === null ? '—' : pOut(res[pos].hotEq); }),
+				out(function (span, res) { span.textContent = res[pos].growth === null ? '—' : '+' + pOut(res[pos].growth); }),
+				out(function (span, res) { span.textContent = res[pos].bleed ? pOut(res[pos].bleed) : '—'; }),
+				out(function (span, res) {
+					var c = res[pos];
+					span.textContent = c.suggested === null ? '—' : pOut(c.suggested);
+					span.className = 'calc-val suggested' + (c.warnings.indexOf('suggested') >= 0 ? ' under-min' : '');
+				}),
+				out(function (span, res) {
+					var wv = res[pos].warnings;
+					span.textContent = wv.map(function (x) { return { cold: 'start under legal min', hot: 'hot under legal min', suggested: 'suggestion under legal min' }[x]; }).join(', ');
+					span.className = 'calc-val warn-text';
 				})
-				.catch(function () { save.disabled = false; msg.textContent = 'Could not save. Check the connection.'; });
+			];
+		}));
+		box.appendChild(resBox);
+		refresh();
+
+		if (!canEdit) {
+			inputs.forEach(function (el) { el.disabled = true; });
+			return;
+		}
+		var actions = document.createElement('div');
+		actions.className = 'form-actions';
+		var save = cell('button', 'Save tire pressures', 'btn btn-primary');
+		save.type = 'button';
+		var msg = cell('span', '', 'muted');
+		save.addEventListener('click', function () {
+			save.disabled = true;
+			msg.textContent = 'Saving…';
+			saveRunInputs(inputs, true)
+				.then(function () { save.blur(); box.dataset.sig = ''; render(); })
+				.catch(function (err) {
+					save.disabled = false;
+					msg.textContent = err === 'numbers' ? 'Pressures and temperatures must be numbers.' : 'Could not save. Check the connection.';
+				});
 		});
 		actions.appendChild(save);
 		actions.appendChild(msg);

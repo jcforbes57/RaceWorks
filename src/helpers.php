@@ -241,7 +241,7 @@ function pressure(mixed $kpa): string {
 		return '';
 	}
 	$unit = pressure_unit();
-	return number_format((float) $kpa / (\RaceWorks\Core\Units::KPA_PER[$unit] ?? 1), $unit === 'bar' ? 2 : 1);
+	return number_format((float) $kpa / (\RaceWorks\Core\Units::KPA_PER[$unit] ?? 1), ['psi' => 2, 'bar' => 3, 'kPa' => 1][$unit] ?? 2);
 }
 
 /** °C → the team's temperature unit, as text. */
@@ -379,6 +379,8 @@ function form_ctx(?string $zone = null): array {
 		'tread_unit' => tread_unit(),
 		'fuel_unit' => fuel_unit(),
 		'weight_unit' => weight_unit(),
+		'pressure_unit' => pressure_unit(),
+		'temp_unit' => temp_unit(),
 		'tz' => $zone ?? tz(),
 	];
 }

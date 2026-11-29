@@ -460,4 +460,68 @@ test('runs: split at pit laps, keyed by the pit lap before them', () => {
 	assert.strictEqual(r.rows[4].runNo, 2);
 });
 
+// The tire workbook (2024 GMG PSCNA, R02 UMC, T1 → T2), in psi and °F.
+const PSI = 6.894757293;
+const fToC = f => (f - 32) * 5 / 9;
+const kpa = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v * PSI]));
+const T1 = {
+	positions: ['FL', 'FR', 'RL', 'RR'],
+	baseTireC: fToC(87), baseTrackC: fToC(87),
+	coldMinFront: 18 * PSI, coldMinRear: 17 * PSI, hotMin: 28 * PSI,
+	start: { baseline: kpa({ FL: 18.18, FR: 17.9, RL: 17.11, RR: 16.55 }), target: kpa({ FL: 26, FR: 26, RL: 26, RR: 26 }),
+		tire_c: fToC(56), track_c: fToC(60) },
+	stops: [{ hot: kpa({ FL: 25.37, FR: 25.51, RL: 26.17, RR: 25.41 }) }]
+};
+
+test('tire method: suggested new baseline matches the workbook (T1 → T2)', () => {
+	const r = S.pressureMethod(T1);
+	// The workbook's T2 baselines were these suggestions.
+	near(r.FL.suggested / PSI, 18.631454473787937, 1e-9, 'FL');
+	near(r.FR.suggested / PSI, 18.2438259506076, 1e-9, 'FR');
+	near(r.RL.suggested / PSI, 16.99885364921666, 1e-9, 'RL');
+	near(r.RR.suggested / PSI, 16.934277843368754, 1e-9, 'RR');
+	near(r.FL.growth / PSI, 25.37 - 18.18, 1e-9, 'growth = hot − baseline with no bleeds');
+});
+
+test('tire method: corrected start for tire and track temperature', () => {
+	const r = S.pressureMethod(T1);
+	// 18.18 + (56 − 87) × 0.06 − (60 − 87) / 20 = 17.67
+	near(r.FL.corrected / PSI, 17.67, 1e-9, 'FL corrected start');
+});
+
+test('tire method: bleeds before the last hot reading are added back (workbook formula)', () => {
+	const opts = Object.assign({}, T1, {
+		start: Object.assign({}, T1.start, { baseline: kpa({ FL: 18 }) }),
+		positions: ['FL'],
+		stops: [
+			{ hot: kpa({ FL: 27 }), bled: kpa({ FL: 26 }) },
+			{ hot: kpa({ FL: 27.5 }), bled: kpa({ FL: 26.5 }) },
+			{ hot: kpa({ FL: 28 }), bled: kpa({ FL: 26 }) }      // end of session: bled after the reading
+		]
+	});
+	const r = S.pressureMethod(opts).FL;
+	// Workbook: growth = (27 + 27.5 + 28) − (26 + 26.5) − 18 = 12; the EOS bleed doesn't count.
+	near(r.growth / PSI, 12, 1e-9, 'growth');
+	near(r.hotEq / PSI, 30, 1e-9, 'hot equivalent');
+	near(r.bleed / PSI, 1 + 1 + 2, 1e-9, 'total bleed counts every stop');
+	near(r.suggested / PSI, 18 + (26 - 30) * 18 / 30, 1e-9, 'suggested');
+});
+
+test('tire method: a tire change starts that corner over; legal minimums warn', () => {
+	const opts = Object.assign({}, T1, {
+		stops: [
+			{ hot: kpa({ FL: 25.4, FR: 25.5, RL: 26.2, RR: 25.4 }), changed: { FL: true } },
+			{ hot: kpa({ FL: 27.0, FR: 25.9, RL: 26.4, RR: 25.6 }) }
+		]
+	});
+	opts.start = Object.assign({}, T1.start, { actual: kpa({ FL: 17.5, FR: 18.2, RL: 16.9, RR: 17.2 }) });
+	const r = S.pressureMethod(opts);
+	near(r.FL.lastHot / PSI, 27.0, 1e-9, 'FL uses the new tire only');
+	near(r.FR.lastHot / PSI, 25.9, 1e-9);
+	assert.ok(r.FL.warnings.includes('cold'), 'FL actual start 17.5 < 18 front minimum');
+	assert.ok(r.RL.warnings.includes('cold'), 'RL 16.9 < 17 rear minimum');
+	assert.ok(!r.FR.warnings.includes('cold'));
+	assert.ok(r.FL.warnings.includes('hot'), 'hots under 28 warn');
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

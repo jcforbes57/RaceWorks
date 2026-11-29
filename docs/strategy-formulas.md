@@ -117,3 +117,21 @@ Not in the workbooks; added so the sheet shows the whole race.
 - **Laps:** race laps per driver (pace laps not counted).
 - **Best lap / Avg green:** avg green uses the same rule as the sheet: green flag, not an in-lap or out-lap.
 - **L/lap:** measurements only. Per stint, the most complete measurement wins: litres put back in at a full-to-full stop (covers the whole stint), else the latest dash reading (covers the laps up to it). That litres-per-lap is credited to whoever drove each covered lap, pace laps included since they burn fuel. Overall = all measured litres ÷ all measured laps.
+
+## Tire pressures: the baseline method (0.3.0)
+
+From the team's tire workbooks (2024 GMG PSCNA Tire Data, 32 Kyle COTA Runsheet V7, Tires sheet). Constants are psi and °F; RaceWorks stores kPa and °C and converts.
+
+| Name | Formula |
+|---|---|
+| Corrected start | baseline + (tire temp − baseline tire temp) × 0.06 − (track temp − base track temp) / 20 |
+| Δ at a stop | bled to − hot |
+| Hot equivalent | last hot reading + (hot − bled to) at every stop before it |
+| Total growth | hot equivalent − baseline. The workbook's sum(hots) − sum(bled-to, stops 1–4) − baseline, which is the same thing when every stop has a hot reading; it ignores a bleed after the last reading (end of session) |
+| Total bleed | sum of (hot − bled to) at every stop, end of session included |
+| Suggested new baseline | ((target − growth) − baseline) × baseline / (baseline + growth) + baseline, i.e. baseline + (target − hot equivalent) × baseline / hot equivalent ("adjust baselines by the ratio of base:hot instead of 1:1") |
+
+Checked against the workbook: R02 UMC T1 (FL baseline 18.18, hot 25.37, target 26) gives 18.6315, the baseline T2 starts from. The next run sheet for the same car offers the previous sheet's suggestion as its baseline. A corner whose tire is changed at a stop starts over from the run after it. Legal minimums: actual start under the cold minimum (front / rear), any hot under the hot minimum, or a suggestion under the cold minimum show red.
+
+Where it's stored: start values on run 1's record (start.baseline, start.cold = actual start, start.target, start.weather.tire_c / track_c); each stop on that run's end (end.hot.{pos}.kpa, end.bled, end.hot.{pos}.avg_c, end.weather). The results are saved on the plan (tire_summary) for the next sheet and the tire set page.
+

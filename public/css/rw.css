@@ -794,6 +794,17 @@ table.sheet tr.run-collapsed { display: none; }
 .run-text textarea { width: 100%; }
 .readings-grid button.suggest { font: 0.8rem var(--mono); color: var(--green-hi); min-width: 4rem; }
 
+/* Tire pressures panel (baseline method). */
+.tire-pressures { margin: 18px 0; padding: 12px 0; border-top: 2px solid var(--orange); }
+.tire-pressures .carry { margin: 8px 0; font-size: 0.82rem; color: var(--green-hi); }
+.pressure-stop { margin-bottom: 12px; }
+.pressure-stop h4 { margin: 6px 0 2px; font-size: 0.78rem; }
+.pressure-grid .calc-val { display: inline-block; min-width: 4rem; font-family: var(--mono); text-align: center; color: var(--text-2); }
+.pressure-grid .calc-val.suggested { color: var(--green-hi); font-weight: 700; }
+.pressure-results { margin-top: 10px; }
+input.under-min, .calc-val.under-min { color: var(--red) !important; border-color: var(--red); }
+.calc-val.warn-text { color: var(--red); font-family: var(--font); font-size: 0.72rem; text-align: left; min-width: 0; }
+
 /* Stats under the sheet. */
 .race-stats { margin: 22px 0 10px; max-width: 760px; }
 .stats-grid td.num { font-family: var(--mono); }

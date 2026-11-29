@@ -29,6 +29,22 @@ final class Units {
 	/** kPa per unit; tire pressures are stored in kPa. */
 	public const KPA_PER = ['psi' => 6.894757293, 'kPa' => 1.0, 'bar' => 100.0];
 
+	public static function kpaTo(?float $kpa, string $unit): ?float {
+		return $kpa === null ? null : $kpa / (self::KPA_PER[$unit] ?? 1.0);
+	}
+
+	public static function toKpa(?float $value, string $unit): ?float {
+		return $value === null ? null : $value * (self::KPA_PER[$unit] ?? 1.0);
+	}
+
+	public static function cTo(?float $c, string $unit): ?float {
+		return $c === null ? null : ($unit === 'F' ? $c * 9 / 5 + 32 : $c);
+	}
+
+	public static function toC(?float $value, string $unit): ?float {
+		return $value === null ? null : ($unit === 'F' ? ($value - 32) * 5 / 9 : $value);
+	}
+
 	// ── Distance ────────────────────────────────────────────────────────────
 
 	public static function kmTo(?float $km, string $unit): ?float {

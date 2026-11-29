@@ -743,6 +743,13 @@ final class Resources {
 					'fuel_danger_l' => ['label' => 'Fuel left: red from', 'type' => 'fuel', 'placeholder' => '10', 'help' => 'Shades from yellow to red between this and 0. Blank = 10 L'],
 					'laps_warn' => ['label' => 'Laps to reserve: yellow below', 'type' => 'decimal', 'placeholder' => '10', 'help' => 'Blank = 10 laps'],
 					'laps_danger' => ['label' => 'Laps to reserve: red from', 'type' => 'decimal', 'placeholder' => '5', 'help' => 'Blank = 5 laps'],
+					'tire_base_tire_c' => ['label' => 'Tires: baseline tire temp', 'type' => 'temp', 'placeholder' => '87',
+						'help' => 'The tire temperature the baseline pressures are defined at. The tire pressure panel corrects the start pressure by 0.06 psi per °F away from it.'],
+					'tire_base_track_c' => ['label' => 'Tires: base track temp', 'type' => 'temp', 'placeholder' => '87',
+						'help' => 'Track temperature the baseline is defined at: 1 psi lower start per 20 °F hotter track.'],
+					'cold_min_front_kpa' => ['label' => 'Legal min cold, front', 'type' => 'pressure'],
+					'cold_min_rear_kpa' => ['label' => 'Legal min cold, rear', 'type' => 'pressure'],
+					'hot_min_kpa' => ['label' => 'Legal min hot', 'type' => 'pressure'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
 				'defaults' => function (?array $parent, $request = null) {
@@ -752,7 +759,13 @@ final class Resources {
 						? scope()->value('SELECT length_km FROM track_layouts WHERE id = :id AND team_id = :team_id', ['id' => $parent['layout_id']])
 						: null;
 					$entries = Lookup::entries($parent['id']);
-					return [
+					// Tire method settings carry over from this event's latest run sheet.
+					$prev = scope()->one(
+						'SELECT tire_base_tire_c, tire_base_track_c, cold_min_front_kpa, cold_min_rear_kpa, hot_min_kpa FROM strategy_plans
+						 WHERE team_id = :team_id AND event_id = :event ORDER BY created_at DESC LIMIT 1',
+						['event' => $parent['id']],
+					) ?: [];
+					return $prev + [
 						'mode' => in_array($mode, ['practice', 'qualifying', 'race'], true) ? $mode : 'race',
 						'entry_id' => array_key_first($entries),
 						'track_length_km' => $length,

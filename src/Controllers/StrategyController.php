@@ -99,9 +99,9 @@ final class StrategyController {
 				'editor' => $this->editorInfo($plan),
 				'drivers' => $this->drivers($event['id']),
 				'fueling' => $event['fueling'],
-				'tires' => ($tireInventory = RunSheetTires::inventory(scope())),
-				// Each tire's average cold-to-hot gain from earlier run sheets (kPa).
-				'tireGains' => (object) RunSheetTires::gainsByTire(scope(), array_column($tireInventory['tires'], 'id')),
+				'tires' => RunSheetTires::inventory(scope()),
+				// The previous session's suggested baseline for this car.
+				'baselineFrom' => RunSheetTires::previousBaseline(scope(), $plan),
 				'units' => [
 					'pressure' => pressure_unit(),
 					'kpaPerUnit' => Units::KPA_PER[pressure_unit()] ?? 1,
@@ -275,7 +275,8 @@ final class StrategyController {
 		$keys = ['id', 'name', 'mode', 'race_start_at', 'race_length_ms', 'track_length_km', 'tank_capacity_l', 'reserve_l', 'start_fuel_l',
 			'fuel_per_lap_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l', 'target_lap_ms', 'full_fill_seconds',
 			'jug_fill_l', 'required_stops', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'stint_rule_text', 'session_id',
-			'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger'];
+			'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger',
+			'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa'];
 		$payload = array_intersect_key($plan, array_flip($keys));
 		$payload['start_tires'] = $plan['start_tires'] ? json_decode($plan['start_tires'], true) : null;
 		$event = scope()->find('events', $plan['event_id']);
@@ -375,6 +376,14 @@ final class StrategyController {
 		} else {
 			scope()->insert('strategy_runs', ['plan_id' => $plan['id'], 'after_lap_id' => $after, 'data' => $json]);
 		}
+		// The pressure method's results, as worked out on the sheet: the next
+		// run sheet's baseline and the tire set history read this.
+		if (is_array($body['summary'] ?? null)) {
+			$summary = json_encode($body['summary'], JSON_UNESCAPED_UNICODE);
+			if (strlen($summary) < 20000) {
+				scope()->update('strategy_plans', $plan['id'], ['tire_summary' => $summary], false);
+			}
+		}
 		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
 		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
 		return Response::json(['ok' => true, 'revision' => $revision, 'runs' => $this->runs($plan['id'])]);
@@ -416,18 +425,26 @@ final class StrategyController {
 		$weather = array_filter([
 			'air_c' => $num($start['weather']['air_c'] ?? null, -40, 70),
 			'track_c' => $num($start['weather']['track_c'] ?? null, -40, 90),
+			'tire_c' => $num($start['weather']['tire_c'] ?? null, -40, 150),
 			'humidity' => $num($start['weather']['humidity'] ?? null, 0, 100),
 			'sky' => $text($start['weather']['sky'] ?? null, 40),
 		], fn ($v) => $v !== null);
+		$endWeather = array_filter([
+			'air_c' => $num($end['weather']['air_c'] ?? null, -40, 70),
+			'track_c' => $num($end['weather']['track_c'] ?? null, -40, 90),
+		], fn ($v) => $v !== null);
 		$out = [
 			'start' => array_filter([
+				'baseline' => $perPos($start['baseline'] ?? [], [0, 1000]),
 				'cold' => $perPos($start['cold'] ?? [], [0, 1000]),
 				'target' => $perPos($start['target'] ?? [], [0, 1000]),
 				'weather' => $weather ?: null,
 				'setup' => $text($start['setup'] ?? null, 2000),
 			], fn ($v) => $v !== null),
 			'end' => array_filter([
-				'hot' => $perPos($end['hot'] ?? [], [['kpa', 0, 1000], ['in_c', -50, 300], ['mid_c', -50, 300], ['out_c', -50, 300]]),
+				'hot' => $perPos($end['hot'] ?? [], [['kpa', 0, 1000], ['in_c', -50, 300], ['mid_c', -50, 300], ['out_c', -50, 300], ['avg_c', -50, 300]]),
+				'bled' => $perPos($end['bled'] ?? [], [0, 1000]),
+				'weather' => $endWeather ?: null,
 				'brakes' => $perPos($end['brakes'] ?? [], [['disc_c', -50, 1500], ['caliper_c', -50, 600]]),
 				'driver' => $text($end['driver'] ?? null, 4000),
 				'engineer' => $text($end['engineer'] ?? null, 4000),
