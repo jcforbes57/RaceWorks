@@ -2,6 +2,12 @@
 
 Version numbers follow [semantic versioning](https://semver.org): 0.x while things are still moving. The number shown in the footer comes from the `VERSION` file.
 
+## 0.2.1 — 2026-11-29
+
+- **Strategy** is in the main menu: every race engineering sheet by event, with "New plan" per event.
+- **Logins:** a person's page has "Create login" (role and email, temporary password shown once); a Settings link sits in the top bar for owners and admins.
+- Removed the "Enter tread" button from the dashboard.
+
 ## 0.2.0 — 2026-11-28
 
 Fuel jugs, and the strategy sheet lined up with the real race engineering workbooks.

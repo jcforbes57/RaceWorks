@@ -14,6 +14,7 @@ $flashMessage = Flash::take();
 $menu = [
 	'dashboard' => ['/', 'Dashboard'],
 	'events' => ['/events', 'Events'],
+	'strategy' => ['/strategy', 'Strategy'],
 	'garage' => ['/garage', 'Garage'],
 	'setups' => ['/setups', 'Setups'],
 	'jobs' => ['/jobs', 'Jobs'],
@@ -60,6 +61,7 @@ $menu = [
 				<span class="team-name"><?= e($currentTeam['short_name'] ?: $currentTeam['name']) ?></span>
 			<?php endif; ?>
 			<?php if ($user): ?>
+				<?php if ($currentTeam && can('team.manage')): ?><a href="<?= e(url('/settings/members')) ?>" class="user-link">Settings</a><?php endif; ?>
 				<a href="<?= e(url('/account')) ?>" class="user-link"><?= e($user['name']) ?></a>
 				<form method="post" action="<?= e(url('/logout')) ?>" class="inline-form">
 					<?= csrf_field() ?>
