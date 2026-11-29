@@ -110,4 +110,10 @@ Not in the workbooks; added so the sheet shows the whole race.
 - **Full tank (pit stops):** ticked, fuel after the stop = usable capacity from the plan; litres added (typed or from jug weights) are information only, but still give the measured L/lap. Unticked, the old order applies: fuel in car if typed, else remaining + litres added (typed, jugs, or seconds plugged × fill rate), else assumed full (?). This is the old sheet's "Fuel in car" column, typed as the full value or as remaining + added. Forecast stops are full fills.
 - **Dash readings:** "Dash used" is litres used since the last fill. When entered, fuel left = fuel at the last fill − dash, and used this stint = dash; later laps subtract the per-lap rate from there. A "fuel in car" reading on the same (non-pit) lap wins. On a pit lap the dash is read on the in-lap, so it sets the fuel before the stop. Used est keeps showing the rate estimate so the two can be compared.
 - **Colour bands:** green above the warn value, yellow down to the danger value, then a straight blend from yellow to red at 0. Defaults: fuel 20 / 10 L, laps to reserve 10 / 5. Set per plan in Plan settings.
+- **Stops left (table and read-out):** ceil of the full tanks still needed, the same sum as the windows: ((finish lap − lap) − laps to reserve) ÷ laps per tank, at the current burn rate. This replaces the sheet's FuelLiters2End-based count (plan rate, max laps + 1, no pit time), which could show one stop more than the bar.
 
+## Stats (0.3.0)
+
+- **Laps:** race laps per driver (pace laps not counted).
+- **Best lap / Avg green:** avg green uses the same rule as the sheet: green flag, not an in-lap or out-lap.
+- **L/lap:** measurements only. Per stint, the most complete measurement wins: litres put back in at a full-to-full stop (covers the whole stint), else the latest dash reading (covers the laps up to it). That litres-per-lap is credited to whoever drove each covered lap, pace laps included since they burn fuel. Overall = all measured litres ÷ all measured laps.

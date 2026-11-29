@@ -177,6 +177,7 @@
 		renderControl();
 		renderBar(result.summary);
 		renderReadout(result.summary);
+		renderStats(S.stats(state.plan, merged()));
 		renderTable(result.rows);
 		renderPlan(result.summary.plan);
 		return result;
@@ -351,6 +352,31 @@
 			: (s.timeLeftMs > 0 ? 'Enough fuel to the flag' : 'Race over');
 		legend.appendChild(cell('span', winText + ' (at ' + (s.burnRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap)', 'race-windows'));
 		box.appendChild(legend);
+	}
+
+	// Stats at the bottom: per driver and overall, from laps actually run.
+	function renderStats(st) {
+		var body = $('stats-body');
+		if (!body) { return; }
+		body.textContent = '';
+		var line = function (name, d, cls) {
+			var tr = document.createElement('tr');
+			if (cls) { tr.className = cls; }
+			[
+				[name, ''],
+				[d.laps, 'num'],
+				[fmt(d.bestMs), 'num'],
+				[fmt(d.avgGreenMs), 'num'],
+				[d.fuelPerLap === null ? '' : (d.fuelPerLap / U.litresPerUnit).toFixed(2), 'num'],
+				[d.fuelLaps || '', 'num']
+			].forEach(function (c) { tr.appendChild(cell('td', c[0], c[1])); });
+			body.appendChild(tr);
+		};
+		st.drivers.forEach(function (d) { line(d.driverId ? (driverNames[d.driverId] || 'Driver') : 'No driver', d); });
+		if (st.drivers.length) {
+			line('All drivers', st.overall, 'total');
+		}
+		$('stats-empty').hidden = st.drivers.length > 0;
 	}
 
 	function renderPlan(p) {

@@ -99,6 +99,16 @@ $fuel = fuel_unit();
 
 <p class="hint">Laps run top to bottom; new laps go at the bottom. Rows in italics on grey are the forecast to the flag at the current burn rate and average green lap, with stops at the latest lap of each window. Each stop window runs from the earliest lap that still lets us reach the flag on the remaining stops to the last lap before we reach reserve. Fuel figures are estimates from the per-lap rates until a reading corrects them. A dash reading (litres used since the last fill) is taken as fact: Used est shows what the rates said, Used dash the reading (orange when they differ by 1 L or more), and fuel left, laps to reserve and the forecast count down from the dash figure. Added: F = full tank ticked (the added figure is for information), J = from jug weights, s = from seconds plugged, ? = assumed filled up, ! = more went in than the estimate said would fit (the car used more than its per-lap rate). <span id="sheet-count"></span></p>
 
+<section class="race-stats">
+	<h2>Stats</h2>
+	<table class="grid stats-grid">
+		<thead><tr><th>Driver</th><th class="num">Laps</th><th class="num">Best lap</th><th class="num">Avg green</th><th class="num"><?= e($fuel) ?>/lap</th><th class="num">Laps measured</th></tr></thead>
+		<tbody id="stats-body"></tbody>
+	</table>
+	<p class="empty" id="stats-empty">No laps yet.</p>
+	<p class="hint">Avg green leaves out yellow, pace, in- and out-laps. <?= e($fuel) ?>/lap is measured, never the planned rate: from fuel put back in at a full-to-full stop, or the latest dash reading in a stint, shared across the laps driven in it (pace laps included, since they burn fuel). Laps measured is how many laps that covers.</p>
+</section>
+
 <details class="plan-details">
 	<summary>Plan numbers (before the race)</summary>
 	<div class="readout" id="plan-summary"></div>

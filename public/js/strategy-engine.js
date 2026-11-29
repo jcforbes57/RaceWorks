@@ -161,7 +161,6 @@
 	 */
 	function compute(plan, laps) {
 		var p = normalisePlan(plan);
-		var usable = Math.max(p.capacity - p.reserve, 0);
 		var rows = [];
 
 		var fuel = p.startFuel;          // estimated litres in the tank at the end of the latest lap
@@ -335,7 +334,6 @@
 			var lapsToReserve = rates.racing > 0 ? (fuel - p.reserve) / rates.racing : null;
 			// Fuel for the rest of the race (sheet FuelLiters2End): max laps plus one, at the plan rate.
 			var fuelToEnd = lapsLeftGreen !== null ? (running ? (lapsLeftGreen + 1) * p.green : 0) : null;
-			var shortfall = fuelToEnd !== null ? fuelToEnd - (fuel - p.reserve) : null;
 
 			row.flag = flag;
 			row.isPace = isPace;
@@ -369,7 +367,11 @@
 			row.lapsLeftAvg = lapsLeftAvg;
 			row.fuelToEnd = fuelToEnd;
 			// Fractional tanks still needed after this one, and the whole stops that means.
-			row.tanksLeft = shortfall !== null && usable > 0 ? Math.max(shortfall, 0) / usable : null;
+			// Stops still to make: the same sum as the progress bar's windows
+			// (current burn rate, finish lap net of the time the stops cost),
+			// so the column, the read-out and the bar always agree.
+			row.tanksLeft = tanksNeeded(p, raceLap, fuel, rates.racing,
+				raceLap + finishLaps(p, raceLap, fuel, rates.racing, timeLeft, avgGreen));
 			row.stopsLeft = row.tanksLeft !== null ? Math.ceil(row.tanksLeft - 1e-9) : null;
 			row.stintMs = stintMs;
 			row.stintState = stintState(stintMs, p);
@@ -472,6 +474,20 @@
 	}
 
 	/**
+	 * Full tanks still needed to reach the flag: laps the fuel aboard won't
+	 * cover (down to reserve) ÷ laps per tank. 0 when it'll make it; null
+	 * when there's no rate or tank to work from.
+	 */
+	function tanksNeeded(p, lap, fuel, rate, finishLap) {
+		var usable = Math.max(p.capacity - p.reserve, 0);
+		if (!(rate > 0) || usable <= 0) {
+			return null;
+		}
+		var uncovered = (finishLap - lap) - (fuel - p.reserve) / rate;
+		return uncovered > 1e-9 ? uncovered / (usable / rate) : 0;
+	}
+
+	/**
 	 * Fuel stop windows for the rest of the race.
 	 *
 	 * latest   (forward from now): run to reserve, then a full tank per stop
@@ -483,17 +499,13 @@
 	 * flag on the fuel stops that are left.
 	 */
 	function stopWindows(p, lap, fuel, rate, finishLap) {
-		var usable = Math.max(p.capacity - p.reserve, 0);
-		if (!(rate > 0) || usable <= 0) {
+		var tanks = tanksNeeded(p, lap, fuel, rate, finishLap);
+		if (!tanks) {
 			return [];
 		}
-		var perTank = usable / rate;
+		var perTank = Math.max(p.capacity - p.reserve, 0) / rate;
 		var toReserve = (fuel - p.reserve) / rate;
-		var uncovered = (finishLap - lap) - toReserve;   // laps the fuel aboard won't cover
-		if (uncovered <= 1e-9) {
-			return [];
-		}
-		var stops = Math.ceil(uncovered / perTank - 1e-9);
+		var stops = Math.ceil(tanks - 1e-9);
 		var out = [];
 		for (var k = 1; k <= stops; k++) {
 			var latest = Math.floor(lap + toReserve + (k - 1) * perTank + 1e-9);
@@ -546,6 +558,89 @@
 		}
 		var full = compute(plan, real.concat(synth));
 		return { rows: full.rows, summary: s };
+	}
+
+	/**
+	 * Race stats per driver and overall, from the laps actually run.
+	 *
+	 * Lap times: best and average green lap, with the same rule as the sheet's
+	 * average (green flag, not an in-lap or out-lap; pace laps never count).
+	 *
+	 * Fuel per lap uses measurements only, never the rates typed into the
+	 * plan: for each stint, the most complete measurement wins (litres put
+	 * back in at a full-to-full stop over the whole stint, else the latest
+	 * dash reading over the laps up to it). That stint's litres per lap is
+	 * credited to whoever drove each of those laps.
+	 */
+	function stats(plan, laps) {
+		var rows = compute(plan, laps).rows;
+		var by = {};
+		var overall = { laps: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
+		function bucket(id) {
+			var key = id || '';
+			if (!by[key]) {
+				by[key] = { driverId: id || null, laps: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
+			}
+			return by[key];
+		}
+		function credit(stint, upTo, litres) {
+			var covered = stint.slice(0, upTo);
+			if (!covered.length || !(litres > 0)) {
+				return;
+			}
+			var rate = litres / covered.length;
+			covered.forEach(function (r) {
+				var b = bucket(r.driver_person_id);
+				b.fuelL += rate;
+				b.fuelLaps += 1;
+				overall.fuelL += rate;
+				overall.fuelLaps += 1;
+			});
+		}
+		var stint = [];
+		var best = null;          // { upTo, litres } for the current stint
+		var prevPit = false;
+		rows.forEach(function (r) {
+			var b = bucket(r.driver_person_id);
+			var ms = num(r.lap_ms);
+			if (!r.isPace) {
+				b.laps += 1;
+				overall.laps += 1;
+				if (ms !== null) {
+					if (b.bestMs === null || ms < b.bestMs) { b.bestMs = ms; }
+					if (overall.bestMs === null || ms < overall.bestMs) { overall.bestMs = ms; }
+				}
+				if (r.flag === 'G' && !r.isPit && !prevPit && ms !== null) {
+					b.greenSum += ms; b.greenCount += 1;
+					overall.greenSum += ms; overall.greenCount += 1;
+				}
+			}
+			prevPit = r.isPit;
+			stint.push(r);
+			if (r.usedDash !== null && r.usedDash !== undefined) {
+				best = { upTo: stint.length, litres: r.usedDash };
+			}
+			if (r.isPit) {
+				if (r.measuredRate) {
+					best = { upTo: stint.length, litres: r.measuredRate * stint.length };
+				}
+				if (best) { credit(stint, best.upTo, best.litres); }
+				stint = [];
+				best = null;
+			}
+		});
+		if (best) { credit(stint, best.upTo, best.litres); }
+		function finish(b) {
+			b.avgGreenMs = b.greenCount ? b.greenSum / b.greenCount : null;
+			b.fuelPerLap = b.fuelLaps ? b.fuelL / b.fuelLaps : null;
+			return b;
+		}
+		return {
+			drivers: Object.keys(by).map(function (k) { return finish(by[k]); })
+				.filter(function (d) { return d.laps > 0 || d.fuelLaps > 0; })
+				.sort(function (a, b) { return b.laps - a.laps; }),
+			overall: finish(overall)
+		};
 	}
 
 	/** 'none' | 'short' (well under min drive) | 'near' (within 5 min) | 'ok' (min met) | 'over' (past max stint) */
@@ -611,6 +706,7 @@
 	return {
 		compute: compute,
 		forecast: forecast,
+		stats: stats,
 		stopWindows: stopWindows,
 		planSummary: planSummary,
 		normalisePlan: normalisePlan,

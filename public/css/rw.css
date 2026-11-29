@@ -713,6 +713,11 @@ table.sheet tr.predicted td { background: var(--bg-field); color: var(--text-3);
 table.sheet tr.predicted.pit td { background: #24180f; }
 table.sheet tr.predicted td.banded { opacity: 0.7; }
 
+/* Stats under the sheet. */
+.race-stats { margin: 22px 0 10px; max-width: 760px; }
+.stats-grid td.num { font-family: var(--mono); }
+.stats-grid tr.total td { border-top: 1px solid var(--line-strong); font-weight: 700; color: var(--text); }
+
 /* Race progress bar: laps to the flag, where we are, stops made and the
    window for each stop still to come. */
 .race-bar { margin: 10px 0 12px; }

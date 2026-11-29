@@ -367,4 +367,39 @@ test('your 8 h sheet: a 4-lap swing in the finish flips 10 stops to 11', () => {
 	assert.ok(pace[0].latest - pace[0].earliest >= 25, 'needs 10.1 tanks: the 11th stop leaves ~27 spare laps');
 });
 
+test('stats: best and average green per driver, measured fuel credited to who drove', () => {
+	const spec = [
+		['P', '3:00', 'lance'],
+		['G', '1:36', 'lance'],
+		['G', '1:34', 'lance'],
+		['Y', '2:10', 'lance'],
+		['G', '2:20', 'lance', { is_pit: 1, full_tank: 1, fuel_added_l: 10.0 }],   // 5 laps in the stint → 2.0 L/lap
+		['G', '1:50', 'pat'],                                                       // out-lap: not in avg green
+		['G', '1:38', 'pat'],
+		['G', '1:36', 'pat', { dash_fuel_used_l: 6.6 }],                            // 3 laps → 2.2 L/lap
+		['G', '1:37', 'pat']                                                        // after the last reading: unmeasured
+	];
+	const st = S.stats(imsPlan, laps(spec));
+	const lance = st.drivers.find(d => d.driverId === 'lance');
+	const pat = st.drivers.find(d => d.driverId === 'pat');
+	assert.strictEqual(lance.laps, 4, 'pace lap not counted as a lap');
+	assert.strictEqual(lance.bestMs, S.parseMs('1:34'));
+	assert.strictEqual(lance.avgGreenMs, (S.parseMs('1:36') + S.parseMs('1:34')) / 2, 'green, no yellow, no in-lap');
+	near(lance.fuelPerLap, 2.0, 0.001, 'Lance L/lap from the full-to-full stop');
+	assert.strictEqual(lance.fuelLaps, 5, 'pace lap burned fuel, so it is in the stint');
+	assert.strictEqual(pat.avgGreenMs, (S.parseMs('1:38') + S.parseMs('1:36')) / 2, 'out-lap left out');
+	near(pat.fuelPerLap, 2.2, 0.001, 'Pat L/lap from the dash');
+	assert.strictEqual(pat.fuelLaps, 3);
+	near(st.overall.fuelPerLap, (10 + 6.6) / 8, 0.001, 'overall');
+	assert.strictEqual(st.overall.bestMs, S.parseMs('1:34'));
+});
+
+test('stops left in the table matches the windows on the bar', () => {
+	const spec = [];
+	for (let i = 0; i < 6; i++) { spec.push(['G', '1:36']); }
+	const plan = Object.assign({}, imsPlan, { race_length_ms: 8 * 3600000 });
+	const r = S.compute(plan, laps(spec));
+	assert.strictEqual(r.summary.stopsLeft, r.summary.windows.length);
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
