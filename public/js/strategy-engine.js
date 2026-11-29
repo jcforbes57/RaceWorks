@@ -69,6 +69,9 @@
 			capacity: capacity,
 			reserve: num(p.reserve_l) || 0,
 			startFuel: num(p.start_fuel_l) !== null ? num(p.start_fuel_l) : capacity,
+			mode: p.mode || 'race',
+			// Tires at the start: { set_id, tires: { FL: partId, ... } }
+			startTires: p.start_tires && p.start_tires.tires ? p.start_tires : null,
 			green: green,
 			caution: caution,
 			cautionExplicit: cautionExplicit,
@@ -173,6 +176,10 @@
 		var greenSum = 0;
 		var greenCount = 0;
 		var bestMs = null;
+		// Tires on the car now, and laps run on them since they went on.
+		var tires = p.startTires ? Object.assign({}, p.startTires.tires) : {};
+		var tireSetId = p.startTires ? p.startTires.set_id || null : null;
+		var lapsOnTires = 0;
 		var stintMs = 0;
 		var stintDriver = null;
 		var stops = 0;
@@ -235,10 +242,27 @@
 				row.label = String(raceLap);
 				if (lapMs !== null) {
 					elapsed += lapMs;
+					// Gap to the best lap before this one; a new best is flagged.
+					row.deltaBestMs = bestMs !== null ? lapMs - bestMs : null;
 					if (bestMs === null || lapMs < bestMs) {
 						bestMs = lapMs;
+						row.isBest = true;
 					}
 				}
+			}
+			row.bestSoFarMs = bestMs;
+
+			// Tires this lap ran on. Tires fitted at a stop run from the next lap.
+			lapsOnTires += 1;
+			row.tires = Object.assign({}, tires);
+			row.tireSetId = tireSetId;
+			row.lapsOnTires = lapsOnTires;
+			var stop = lap.stop_data || null;
+			if (isPit && stop && stop.tires) {
+				tires = Object.assign({}, tires, stop.tires);
+				tireSetId = stop.tire_set_id || null;
+				lapsOnTires = 0;
+				row.tireChange = true;
 			}
 
 			// Average green lap leaves out pit (in) laps and out laps, which
@@ -384,6 +408,10 @@
 		var pre = planSummary(plan);
 		var summary = {
 			plan: pre,
+			mode: p.mode,
+			tires: tires,
+			tireSetId: tireSetId,
+			lapsOnTires: lapsOnTires,
 			fueling: p.fueling,
 			jugFill: p.jugFill,
 			jugFillSource: p.jugFillSource,

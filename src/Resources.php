@@ -712,10 +712,13 @@ final class Resources {
 				'parent' => ['key' => 'event_id', 'table' => 'events'],
 				'zone' => $eventZone,
 				'fields' => fn (?array $row, ?array $parent) => [
+					'mode' => ['label' => 'Mode', 'type' => 'select', 'required' => true,
+						'options' => ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', 'race' => 'Race'],
+						'help' => 'Practice: laps and fuel burn, stops record setup changes and tire readings. Qualifying: fuel left, time left and best lap up front. Race: stints, stop windows and the forecast.'],
 					'name' => ['label' => 'Name', 'required' => true, 'max' => 80, 'placeholder' => 'Race 1'],
 					'entry_id' => ['label' => 'Car', 'type' => 'select', 'blank' => '—', 'options' => Lookup::entries($parent['id'])],
-					'race_start_at' => ['label' => 'Green flag', 'type' => 'datetime', 'help' => 'Track local time'],
-					'race_length_ms' => ['label' => 'Race length', 'type' => 'duration', 'required' => true, 'hours' => true, 'placeholder' => '8:00:00'],
+					'race_start_at' => ['label' => 'Start (green flag)', 'type' => 'datetime', 'help' => 'Track local time'],
+					'race_length_ms' => ['label' => 'Session length', 'type' => 'duration', 'required' => true, 'hours' => true, 'placeholder' => '8:00:00'],
 					'track_length_km' => ['label' => 'Track length', 'type' => 'distance', 'decimals' => 3],
 					'target_lap_ms' => ['label' => 'Target lap time', 'type' => 'duration', 'required' => true, 'placeholder' => '1:35.500'],
 					'tank_capacity_l' => ['label' => 'Usable fuel capacity', 'type' => 'fuel', 'required' => true],
@@ -742,12 +745,15 @@ final class Resources {
 					'laps_danger' => ['label' => 'Laps to reserve: red from', 'type' => 'decimal', 'placeholder' => '5', 'help' => 'Blank = 5 laps'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
-				'defaults' => function (?array $parent) {
+				'defaults' => function (?array $parent, $request = null) {
+					// Mode from ?mode= (the "New run sheet" links can pass it), else race.
+					$mode = $request ? (string) $request->query('mode', '') : '';
 					$length = $parent['layout_id']
 						? scope()->value('SELECT length_km FROM track_layouts WHERE id = :id AND team_id = :team_id', ['id' => $parent['layout_id']])
 						: null;
 					$entries = Lookup::entries($parent['id']);
 					return [
+						'mode' => in_array($mode, ['practice', 'qualifying', 'race'], true) ? $mode : 'race',
 						'entry_id' => array_key_first($entries),
 						'track_length_km' => $length,
 						'race_length_ms' => 7_200_000,

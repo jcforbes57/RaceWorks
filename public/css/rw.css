@@ -713,6 +713,47 @@ table.sheet tr.predicted td { background: var(--bg-field); color: var(--text-3);
 table.sheet tr.predicted.pit td { background: #24180f; }
 table.sheet tr.predicted td.banded { opacity: 0.7; }
 
+/* Run sheet mode tag next to the name. */
+.mode-tag { display: inline-block; vertical-align: middle; margin-left: 8px; padding: 2px 7px; border: 1px solid var(--line-strong); border-radius: var(--radius); font: 600 0.62rem/1.4 var(--font); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-2); }
+.mode-tag.mode-race { border-color: var(--orange); color: var(--orange); }
+.mode-tag.mode-qualifying { border-color: #9575cd; color: #b39ddb; }
+.mode-tag.mode-practice { border-color: var(--cyan); color: var(--cyan); }
+
+/* Qualifying read-out: best lap first and biggest, then fuel and clock. */
+.readout > div.hero { grid-column: span 2; }
+.readout > div.hero .val { font-size: 2.4rem; color: #b39ddb; }
+.readout > div.big .val { font-size: 1.7rem; }
+table.sheet td.best-lap { color: #b39ddb; font-weight: 700; }
+
+/* Tires panel under the read-out. */
+.tires-panel { margin: -4px 0 12px; font-size: 0.82rem; }
+.tires-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.tires-now .lbl { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-3); }
+.tires-now .tire-serial { font-family: var(--mono); color: var(--text-2); }
+.readout > div.tires-cell .val { font-size: 1.05rem; }
+.tires-start { margin-top: 6px; }
+.tires-start summary { cursor: pointer; color: var(--green-hi); font-size: 0.78rem; }
+.tire-pick, .f-corners { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 6px; }
+.tire-corner { display: flex; flex-direction: column; gap: 2px; font-size: 0.7rem; color: var(--text-3); }
+.tire-corner select { min-width: 9rem; padding: 6px 7px; }
+table.sheet td.tire-change { color: var(--cyan); }
+
+/* Practice stop fields in the lap form take a full row each. */
+.lap-entry .f-corners, .lap-entry .f-readings, .lap-entry .f-setup { flex: 1 1 100%; }
+.readings-grid { border-collapse: collapse; }
+.readings-grid th { font: 600 0.66rem var(--font); color: var(--text-3); padding: 2px 6px; text-align: center; }
+.readings-grid td { padding: 2px 3px; }
+.readings-grid input { width: 4.5rem; padding: 5px 6px; font-family: var(--mono); text-align: center; }
+.lap-entry .f-setup textarea { width: 100%; max-width: 640px; }
+
+/* Stops log (practice especially): what was done at each stop. */
+.stops-log { margin: 22px 0 10px; }
+.stop-item { border-top: 1px solid var(--line); padding: 8px 0 10px; }
+.stop-item h3 { margin: 0 0 4px; font-size: 0.82rem; }
+.stop-item p { margin: 2px 0; font: 0.78rem var(--mono); color: var(--text-2); }
+.readings-view { max-width: 420px; margin: 4px 0; }
+.setup-changes { margin: 4px 0 0 18px; padding: 0; font-size: 0.82rem; }
+
 /* Stats under the sheet. */
 .race-stats { margin: 22px 0 10px; max-width: 760px; }
 .stats-grid td.num { font-family: var(--mono); }

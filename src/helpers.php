@@ -225,6 +225,16 @@ function fuel_unit(): string {
 	return team_pref('fuel_unit', 'L');
 }
 
+/** Tire pressures: psi, kPa or bar (stored as kPa). */
+function pressure_unit(): string {
+	return team_pref('pressure_unit', 'psi');
+}
+
+/** Tire temperatures: F or C (stored as °C). */
+function temp_unit(): string {
+	return team_pref('temp_unit', 'F');
+}
+
 function weight_unit(): string {
 	return team_pref('weight_unit', 'lb');
 }

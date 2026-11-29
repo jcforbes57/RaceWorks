@@ -5,14 +5,16 @@
  * them current by polling.
  */
 $fuel = fuel_unit();
+$mode = $plan['mode'] ?? 'race';
+$modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', 'race' => 'Race'][$mode];
 ?>
 <div class="strat-head">
 	<div>
 		<div class="crumbs"><a href="<?= e(url('/events')) ?>">Events</a> / <a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>"><?= e($event['name']) ?></a> / Run sheets</div>
-		<h1><?= e($plan['name']) ?></h1>
+		<h1><?= e($plan['name']) ?> <span class="mode-tag mode-<?= e($mode) ?>"><?= e($modeName) ?></span></h1>
 		<div class="meta">
 			<?= $entry ? e(($entry['race_number'] ? '#' . $entry['race_number'] . ' · ' : '') . $entry['nickname']) . '<span class="sep">/</span>' : '' ?>
-			<?= e(fmt_ms((int) $plan['race_length_ms'], true, 0)) ?> race
+			<?= e(fmt_ms((int) $plan['race_length_ms'], true, 0)) ?> <?= $mode === 'race' ? 'race' : 'session' ?>
 			<?php if ($plan['race_start_at']): ?><span class="sep">/</span>green <?= e(fmt_dt($plan['race_start_at'], $zone, 'D g:i A T')) ?><?php endif; ?>
 			<?php if ($plan['stint_rule_text']): ?><span class="sep">/</span>stints <?= e($plan['stint_rule_text']) ?><?php endif; ?>
 		</div>
@@ -22,7 +24,7 @@ $fuel = fuel_unit();
 		<?php if ($event['fueling'] === 'jugs'): ?><a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a><?php endif; ?>
 		<button type="button" class="btn" id="download-csv">Download CSV</button>
 		<?php if (can('strategy.edit')): ?>
-			<?= post_button('/strategy/' . $plan['id'] . '/session', $plan['session_id'] ? 'Update session laps' : 'Log as session', 'btn', 'Count these laps toward the car and its parts as a race session?') ?>
+			<?= post_button('/strategy/' . $plan['id'] . '/session', $plan['session_id'] ? 'Update session laps' : 'Log as session', 'btn', 'Count these laps toward the car and its parts as a session?') ?>
 		<?php endif; ?>
 	</div>
 </div>
@@ -32,7 +34,9 @@ $fuel = fuel_unit();
 
 <div class="race-bar" id="race-bar" aria-label="Race progress and fuel stop windows"></div>
 
-<div class="readout" id="readout" aria-live="polite"></div>
+<div class="readout mode-<?= e($mode) ?>" id="readout" aria-live="polite"></div>
+
+<section class="tires-panel" id="tires-panel" aria-label="Tires"></section>
 
 
 <div class="sheet-wrap">
@@ -82,6 +86,19 @@ $fuel = fuel_unit();
 		<label for="f-plugged">Plugged (s)</label>
 		<input id="f-plugged" name="plugged" inputmode="decimal">
 	</div>
+	<div class="field pit-only f-tireset" hidden>
+		<label for="f-tireset">Tires</label>
+		<select id="f-tireset"></select>
+	</div>
+	<div class="field pit-only f-corners" id="f-corners" hidden></div>
+	<div class="field pit-only practice-only f-readings" hidden>
+		<label>Tire readings (<?= e(pressure_unit()) ?>, °<?= e(temp_unit()) ?>)</label>
+		<table class="readings-grid" id="f-readings"></table>
+	</div>
+	<div class="field pit-only practice-only f-setup" hidden>
+		<label for="f-setup">Setup changes</label>
+		<textarea id="f-setup" rows="3" maxlength="2000" placeholder="One change per line, e.g. Rear bar +1"></textarea>
+	</div>
 	<div class="field f-num">
 		<label for="f-dash">Dash used (<?= e($fuel) ?>)</label>
 		<input id="f-dash" name="dash" inputmode="decimal">
@@ -98,7 +115,16 @@ $fuel = fuel_unit();
 	<p class="field-error" id="f-error" hidden></p>
 </form>
 
+<section class="stops-log" id="stops-log" hidden>
+	<h2>Stops</h2>
+	<div id="stops-list"></div>
+</section>
+
+<?php if ($mode === 'race'): ?>
 <p class="hint">Laps run top to bottom; new laps go at the bottom. Rows in italics on grey are the forecast to the flag at the current burn rate and average green lap, with stops at the latest lap of each window. Each stop window runs from the earliest lap that still lets us reach the flag on the remaining stops to the last lap before we reach reserve. Fuel figures are estimates from the per-lap rates until a reading corrects them. A dash reading (litres used since the last fill) is taken as fact: Used est shows what the rates said, Used dash the reading (orange when they differ by 1 L or more), and fuel left, laps to reserve and the forecast count down from the dash figure. Added: F = full tank ticked (the added figure is for information), J = from jug weights, s = from seconds plugged, ? = assumed filled up, ! = more went in than the estimate said would fit (the car used more than its per-lap rate). <span id="sheet-count"></span></p>
+<?php else: ?>
+<p class="hint">Laps run top to bottom; new laps go at the bottom. Fuel figures are estimates from the per-lap rates until a reading corrects them (a dash reading is taken as fact). Tires fitted at a stop count from the next lap.<?= $mode === 'practice' ? ' Tick Pit stop to record tire changes, readings and setup changes.' : '' ?> <span id="sheet-count"></span></p>
+<?php endif; ?>
 
 <section class="race-stats">
 	<h2>Stats</h2>
@@ -110,10 +136,12 @@ $fuel = fuel_unit();
 	<p class="hint">Drive time is the driver's race lap times added up (pace laps not counted). Avg green leaves out yellow, pace, in- and out-laps. <?= e($fuel) ?>/lap is measured, never the planned rate: from fuel put back in at a full-to-full stop, or the latest dash reading in a stint, shared across the laps driven in it (pace laps included, since they burn fuel). Laps measured is how many laps that covers.</p>
 </section>
 
+<?php if ($mode === 'race'): ?>
 <details class="plan-details">
 	<summary>Plan numbers (before the race)</summary>
 	<div class="readout" id="plan-summary"></div>
 </details>
+<?php endif; ?>
 
 <details class="plan-details" id="driver-rates"<?= $rateRows && array_filter($rateRows, fn ($r) => $r['fuel_green_l'] !== null) ? '' : ' open' ?>>
 	<summary>Driver fuel rates (<?= e(fuel_unit()) ?>/lap)</summary>

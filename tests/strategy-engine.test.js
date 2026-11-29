@@ -402,4 +402,31 @@ test('stops left in the table matches the windows on the bar', () => {
 	assert.strictEqual(r.summary.stopsLeft, r.summary.windows.length);
 });
 
+test('tires: start set, change at a stop from the next lap, single tire swap', () => {
+	const plan = Object.assign({}, imsPlan, { start_tires: { set_id: 'set1', tires: { FL: 'a1', FR: 'a2', RL: 'a3', RR: 'a4' } } });
+	const spec = [
+		['G', '1:36'],
+		['G', '2:10', null, { is_pit: 1, stop_data: { tire_set_id: 'set2', tires: { FL: 'b1', FR: 'b2', RL: 'b3', RR: 'b4' } } }],
+		['G', '1:37'],
+		['G', '2:05', null, { is_pit: 1, stop_data: { tire_set_id: 'set2', tires: { FR: 'x9' } } }],   // failed tire replaced
+		['G', '1:36']
+	];
+	const r = S.compute(plan, laps(spec));
+	assert.strictEqual(r.rows[1].tires.FL, 'a1', 'in-lap still on the old set');
+	assert.strictEqual(r.rows[1].tireChange, true);
+	assert.strictEqual(r.rows[2].tires.FL, 'b1', 'new set from the next lap');
+	assert.strictEqual(r.rows[2].tireSetId, 'set2');
+	assert.strictEqual(r.rows[4].tires.FR, 'x9', 'single swap');
+	assert.strictEqual(r.rows[4].tires.FL, 'b1', 'the other three stay');
+	assert.strictEqual(r.summary.lapsOnTires, 1);
+});
+
+test('qualifying helpers: delta to best and new-best flag', () => {
+	const r = S.compute(imsPlan, laps([['G', '1:36'], ['G', '1:35'], ['G', '1:35.5']])).rows;
+	assert.strictEqual(r[1].isBest, true);
+	assert.strictEqual(r[1].deltaBestMs, -1000);
+	assert.strictEqual(r[2].deltaBestMs, 500);
+	assert.ok(!r[2].isBest);
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

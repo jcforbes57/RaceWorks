@@ -12,6 +12,7 @@ use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\FuelJugs;
 use RaceWorks\Lookup;
+use RaceWorks\RunSheetTires;
 
 /**
  * Run sheets (formerly "strategy"): the live lap log, in practice,
@@ -46,7 +47,7 @@ final class StrategyController {
 		);
 		$plans = [];
 		foreach (scope()->all(
-			'SELECT sp.id, sp.event_id, sp.name, sp.race_start_at, sp.race_length_ms, en.race_number, a.nickname,
+			'SELECT sp.id, sp.event_id, sp.name, sp.mode, sp.race_start_at, sp.race_length_ms, en.race_number, a.nickname,
 				(SELECT COUNT(*) FROM strategy_laps l WHERE l.plan_id = sp.id AND l.deleted_at IS NULL) AS lap_rows
 			 FROM strategy_plans sp
 			 LEFT JOIN event_entries en ON en.id = sp.entry_id
@@ -95,7 +96,11 @@ final class StrategyController {
 				'editor' => $this->editorInfo($plan),
 				'drivers' => $this->drivers($event['id']),
 				'fueling' => $event['fueling'],
+				'tires' => RunSheetTires::inventory(scope()),
 				'units' => [
+					'pressure' => pressure_unit(),
+					'kpaPerUnit' => Units::KPA_PER[pressure_unit()] ?? 1,
+					'temp' => temp_unit(),
 					'fuel' => fuel_unit(),
 					'litresPerUnit' => fuel_unit() === 'gal' ? Units::LITRES_PER_GALLON : 1,
 					'distance' => distance_unit(),
@@ -191,6 +196,7 @@ final class StrategyController {
 				['id' => $plan['id'], 'now' => Time::nowUtc()],
 			);
 		});
+		RunSheetTires::rebuild(scope(), $plan['id']);
 		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
 		return Response::json(['ok' => true, 'revision' => $revision, 'saved' => $saved, 'rejected' => array_values(array_filter($rejected))]);
 	}
@@ -213,7 +219,7 @@ final class StrategyController {
 			'event_id' => $event['id'],
 			'asset_id' => $assetId,
 			'layout_id' => $event['layout_id'],
-			'kind' => 'race',
+			'kind' => $plan['mode'] ?? 'race',
 			'name' => $plan['name'],
 			'starts_at' => $plan['race_start_at'] ?? Time::nowUtc(),
 			'laps' => $laps,
@@ -260,11 +266,12 @@ final class StrategyController {
 	 * measured by jug weighing at each stop.
 	 */
 	private function planPayload(array $plan): array {
-		$keys = ['id', 'name', 'race_start_at', 'race_length_ms', 'track_length_km', 'tank_capacity_l', 'reserve_l', 'start_fuel_l',
+		$keys = ['id', 'name', 'mode', 'race_start_at', 'race_length_ms', 'track_length_km', 'tank_capacity_l', 'reserve_l', 'start_fuel_l',
 			'fuel_per_lap_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l', 'target_lap_ms', 'full_fill_seconds',
 			'jug_fill_l', 'required_stops', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'stint_rule_text', 'session_id',
 			'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger'];
 		$payload = array_intersect_key($plan, array_flip($keys));
+		$payload['start_tires'] = $plan['start_tires'] ? json_decode($plan['start_tires'], true) : null;
 		$event = scope()->find('events', $plan['event_id']);
 		$payload['fueling'] = $event['fueling'] ?? 'rig';
 		$payload['driver_rates'] = (object) $this->driverRates($plan['event_id']);
@@ -320,11 +327,63 @@ final class StrategyController {
 	}
 
 	private function laps(string $planId): array {
-		return scope()->all(
-			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, notes
+		$rows = scope()->all(
+			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, stop_data, notes
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
 		);
+		foreach ($rows as &$row) {
+			$row['stop_data'] = $row['stop_data'] ? json_decode($row['stop_data'], true) : null;
+		}
+		return $rows;
+	}
+
+	/**
+	 * What was done at a stop, as sent by the sheet: tires fitted, tire
+	 * readings, setup changes. Anything unknown or out of range is dropped.
+	 * Readings arrive already converted to kPa and °C.
+	 */
+	private function cleanStop(mixed $stop): ?string {
+		if (!is_array($stop)) {
+			return null;
+		}
+		$out = [];
+		$tires = RunSheetTires::clean(scope(), $stop['tire_set_id'] ?? null, $stop['tires'] ?? null);
+		if ($tires) {
+			$out['tire_set_id'] = $tires['set_id'];
+			$out['tires'] = $tires['tires'];
+		}
+		$positions = RunSheetTires::positions(scope());
+		$ranges = ['kpa' => [0, 1000], 'in_c' => [-50, 300], 'mid_c' => [-50, 300], 'out_c' => [-50, 300]];
+		foreach ((array) ($stop['readings'] ?? []) as $pos => $reading) {
+			$pos = strtoupper((string) $pos);
+			if (!in_array($pos, $positions, true) || !is_array($reading)) {
+				continue;
+			}
+			foreach ($ranges as $key => [$min, $max]) {
+				$v = $reading[$key] ?? null;
+				if (is_numeric($v) && (float) $v >= $min && (float) $v <= $max) {
+					$out['readings'][$pos][$key] = round((float) $v, 2);
+				}
+			}
+		}
+		$setup = trim(mb_substr((string) ($stop['setup'] ?? ''), 0, 2000));
+		if ($setup !== '') {
+			$out['setup'] = $setup;
+		}
+		return $out ? json_encode($out, JSON_UNESCAPED_UNICODE) : null;
+	}
+
+	/** The tires the sheet starts on (Tires panel). */
+	public function saveTires(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$body = $request->json();
+		$tires = RunSheetTires::clean(scope(), $body['set_id'] ?? null, $body['tires'] ?? null);
+		scope()->update('strategy_plans', $id, ['start_tires' => $tires ? json_encode($tires) : null]);
+		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+		RunSheetTires::rebuild(scope(), $id);
+		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+		return Response::json(['ok' => true, 'revision' => $revision, 'plan' => $this->planPayload($this->plan($id))]);
 	}
 
 	/** @return array{user_id: ?string, name: ?string, active: bool, is_me: bool, seen_at: ?string} */
@@ -397,6 +456,7 @@ final class StrategyController {
 			'fuel_added_l' => $number('fuel_added_l', 500),
 			'seconds_plugged' => $number('seconds_plugged', 3600),
 			'dash_fuel_used_l' => $number('dash_fuel_used_l', 500),
+			'stop_data' => empty($lap['is_pit']) ? null : $this->cleanStop($lap['stop_data'] ?? null),
 			'notes' => mb_substr(trim((string) ($lap['notes'] ?? '')), 0, 255) ?: null,
 			'deleted_at' => empty($lap['deleted']) ? null : Time::nowUtc(),
 		];

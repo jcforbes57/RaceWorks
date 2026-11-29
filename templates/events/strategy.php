@@ -13,7 +13,7 @@
 		<tbody>
 		<?php foreach ($plans as $p): ?>
 			<tr>
-				<td><a href="<?= e(url('/strategy/' . $p['id'])) ?>"><?= e($p['name']) ?></a></td>
+				<td><a href="<?= e(url('/strategy/' . $p['id'])) ?>"><?= e($p['name']) ?></a><?php $m = $p['mode'] ?? 'race'; ?> <span class="mode-tag mode-<?= e($m) ?>"><?= e(['practice' => 'Practice', 'qualifying' => 'Qualifying', 'race' => 'Race'][$m]) ?></span></td>
 				<td><?= $p['nickname'] ? e(($p['race_number'] ? '#' . $p['race_number'] . ' · ' : '') . $p['nickname']) : '' ?></td>
 				<td class="nowrap"><?= e(fmt_dt($p['race_start_at'], $event['zone'], 'D M j g:i A')) ?></td>
 				<td class="num"><?= e(fmt_ms((int) $p['race_length_ms'], true, 0)) ?></td>

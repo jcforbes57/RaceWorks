@@ -32,7 +32,7 @@
 			<tbody>
 			<?php foreach ($list as $p): ?>
 				<tr>
-					<td><a href="<?= e(url('/strategy/' . $p['id'])) ?>"><strong><?= e($p['name']) ?></strong></a><?= $p['nickname'] ? '<span class="sub">' . e(($p['race_number'] ? '#' . $p['race_number'] . ' · ' : '') . $p['nickname']) . '</span>' : '' ?></td>
+					<td><a href="<?= e(url('/strategy/' . $p['id'])) ?>"><strong><?= e($p['name']) ?></strong></a><?php $m = $p['mode'] ?? 'race'; ?> <span class="mode-tag mode-<?= e($m) ?>"><?= e(['practice' => 'Practice', 'qualifying' => 'Qualifying', 'race' => 'Race'][$m]) ?></span><?= $p['nickname'] ? '<span class="sub">' . e(($p['race_number'] ? '#' . $p['race_number'] . ' · ' : '') . $p['nickname']) . '</span>' : '' ?></td>
 					<td class="num"><?= e(fmt_ms((int) $p['race_length_ms'], true, 0)) ?></td>
 					<td class="num"><?= e(plural((int) $p['lap_rows'], 'row')) ?></td>
 					<td class="act"><a href="<?= e(url('/strategy/' . $p['id'])) ?>">Open sheet</a></td>

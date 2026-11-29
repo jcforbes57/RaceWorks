@@ -131,6 +131,7 @@ return function (Router $r): void {
 	$r->get('/strategy/{id}/export', [StrategyController::class, 'export']);
 	$r->post('/strategy/{id}/session', [StrategyController::class, 'logSession'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/drivers', [StrategyController::class, 'saveDrivers'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/tires', [StrategyController::class, 'saveTires'], ['perm' => 'strategy.edit']);
 
 	// Jug weights (crew can enter these without control of the lap log)
 	$r->get('/strategy/{id}/fuel', [FuelController::class, 'index']);

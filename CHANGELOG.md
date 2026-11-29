@@ -16,6 +16,10 @@ The strategy sheet now forecasts the rest of the race.
 - **Projected finish lap counts pit time:** each stop still to make costs pit lane time plus the longer of the minimum stop time and a full fill, so long races no longer over-project laps (and stops). The forecast now ends at the flag.
 - **Stops left** (table column and read-out) now uses the same sum as the progress bar's windows (burn rate, finish net of pit time) instead of the spreadsheet's plan-rate formula, so the three always agree.
 - **Stats** under the sheet: per driver and overall laps, best lap, average green lap, and measured L/lap (full-to-full stops and dash readings only, credited to whoever drove each lap).
+- **Run sheet modes** (Settings → Mode, or chosen when creating one): *Practice / testing* logs laps and fuel burn without the race strategy; pit stops record setup changes (one per line) and tire pressures and temperatures (inside / middle / outside) per corner, listed under Stops. *Qualifying* puts the best lap first and biggest, with fuel left, laps of fuel and session time left, and Δ to best per lap. *Race* is the full strategy sheet. Existing sheets are race.
+- **Tires on run sheets** (every mode): choose the starting set in the Tires panel (any corner can be changed to any tire), and change tires at a pit stop (a whole set, or single tires, e.g. a failed tire). Tires fitted at a stop count from the next lap. The Tires column shows the set each lap ran on (* = a tire from outside the set). Once logged as a session, those laps count toward each tire's mileage in Garage.
+- Team settings: tire pressure (psi / kPa / bar) and temperature (°F / °C) units.
+- Migration 011: run "Apply updates" after deploying.
 - **Strategy is now Run Sheets** in the menu, event tabs and page titles (links under /strategy still work).
 - Progress bar: windows share one lane and only split into two offset lanes when neighbours would touch; a thin line marks every hour of the race clock.
 - Stats: total drive time per driver (race laps, pace laps not counted).

@@ -107,6 +107,21 @@ strategy_laps.fuel_save
 - Fuel stop N applies to the Nth pit lap in the lap log, so weights can be entered before the car pits. Deleting a stop renumbers the later ones.
 - Weights are kg and density kg/L in the database. The team's weight unit picks lb + gal + lb/gal or kg + L + kg/L for display.
 
+## Run sheets: modes, tires, stops (009–011)
+
+Strategy plans are shown as **run sheets** (URLs and tables keep the strategy name).
+
+```
+strategy_plans.mode            practice | qualifying | race
+strategy_plans.start_tires     JSON {set_id, tires: {FL: part id, ...}}
+strategy_laps.full_tank        pit stop: car left full (added litres are information)
+strategy_laps.stop_data        JSON on a pit lap: {tire_set_id, tires, readings {pos: {kpa, in_c, mid_c, out_c}}, setup}
+strategy_tire_laps             (plan_id, part_id, position, laps), rebuilt from the laps on every save
+teams.pressure_unit, temp_unit tire readings are stored as kPa and °C
+```
+
+Tires fitted at a stop run from the next lap. Garage mileage (`Garage::usage`) counts a tire's laps on a run sheet from `strategy_tire_laps` once the sheet is logged as a session, and leaves that session out of the installation-based count for tires, so nothing is counted twice. Discs and pads still use installations.
+
 ## Where the spreadsheets went
 
 | Spreadsheet column | Now |

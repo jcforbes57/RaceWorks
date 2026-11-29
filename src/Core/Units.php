@@ -24,6 +24,10 @@ final class Units {
 	public const FUEL = ['L' => 'Litres', 'gal' => 'US gallons'];
 	public const WEIGHT = ['lb' => 'Pounds', 'kg' => 'Kilograms'];
 	public const KG_PER_LB = 0.45359237;
+	public const PRESSURE = ['psi' => 'psi', 'kPa' => 'kPa', 'bar' => 'bar'];
+	public const TEMPERATURE = ['F' => 'Fahrenheit', 'C' => 'Celsius'];
+	/** kPa per unit; tire pressures are stored in kPa. */
+	public const KPA_PER = ['psi' => 6.894757293, 'kPa' => 1.0, 'bar' => 100.0];
 
 	// ── Distance ────────────────────────────────────────────────────────────
 

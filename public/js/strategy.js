@@ -53,8 +53,47 @@
 	var f = {
 		driver: $('f-driver'), lap: $('f-lap'), pit: $('f-pit'), full: $('f-full'), incar: $('f-incar'), added: $('f-added'),
 		plugged: $('f-plugged'), dash: $('f-dash'), notes: $('f-notes'), submit: $('f-submit'), fs: $('f-fs'),
-		del: $('f-delete'), cancel: $('f-cancel'), error: $('f-error')
+		del: $('f-delete'), cancel: $('f-cancel'), error: $('f-error'),
+		tireset: $('f-tireset'), corners: $('f-corners'), readings: $('f-readings'), setup: $('f-setup')
 	};
+
+	// ── Tires: inventory from the garage ────────────────────────────────────
+	var TI = boot.tires || { positions: ['FL', 'FR', 'RL', 'RR'], sets: [], tires: [] };
+	var tireLabel = {};
+	TI.tires.forEach(function (t) { tireLabel[t.id] = t.label; });
+	var setById = {};
+	TI.sets.forEach(function (st) { setById[st.id] = st; });
+	function serialOf(id) { return id ? (tireLabel[id] || '?').replace(/ \(.*\)$/, '') : '—'; }
+	// "Set 3", "Set 3*" (a tire swapped from another set) or "Mixed".
+	function setLabel(setId, tires) {
+		if (!tires || !Object.keys(tires).length) { return ''; }
+		var st = setId ? setById[setId] : null;
+		if (!st) { return 'Mixed'; }
+		var same = TI.positions.every(function (pos) { return !st.tires[pos] || tires[pos] === st.tires[pos]; });
+		return st.name + (same ? '' : '*');
+	}
+	function tiresTitle(tires) {
+		return TI.positions.map(function (pos) { return pos + ' ' + serialOf(tires && tires[pos]); }).join(' · ');
+	}
+	function tireSelect(value, cls) {
+		var sel = document.createElement('select');
+		if (cls) { sel.className = cls; }
+		sel.appendChild(cell('option', '—'));
+		sel.lastChild.value = '';
+		TI.tires.forEach(function (t) {
+			var o = cell('option', t.label);
+			o.value = t.id;
+			sel.appendChild(o);
+		});
+		sel.value = value || '';
+		return sel;
+	}
+
+	// Pressure and temperature: stored as kPa and °C, shown in the team's units.
+	function pOut(kpa) { return kpa === undefined || kpa === null ? '' : (kpa / U.kpaPerUnit).toFixed(U.pressure === 'bar' ? 2 : 1); }
+	function pIn(text) { var v = numOrNull(text); return v === null || Number.isNaN(v) ? v : Math.round(v * U.kpaPerUnit * 100) / 100; }
+	function tOut(c) { return c === undefined || c === null ? '' : (U.temp === 'F' ? c * 9 / 5 + 32 : c).toFixed(0); }
+	function tIn(text) { var v = numOrNull(text); return v === null || Number.isNaN(v) ? v : Math.round((U.temp === 'F' ? (v - 32) * 5 / 9 : v) * 100) / 100; }
 
 	// ── Storage ─────────────────────────────────────────────────────────────
 
@@ -131,35 +170,75 @@
 
 	var SOURCE_MARK = { full: ' F', jugs: ' J', typed: '', reading: '', plugged: ' s', assumed: ' ?' };
 	function jugs(x) { return x === null || x === undefined ? '' : Math.ceil(x - 1e-9) + ' (' + x.toFixed(1) + ')'; }
+	function delta(ms) { return ms === null || ms === undefined ? '' : (ms > 0 ? '+' : ms < 0 ? '−' : '±') + (Math.abs(ms) / 1000).toFixed(3); }
+	function stopSummary(r) {
+		var st = r.stop_data;
+		if (!r.isPit || !st) { return ''; }
+		var bits = [];
+		if (st.tires) { bits.push('tires'); }
+		if (st.readings) { bits.push('readings'); }
+		if (st.setup) { bits.push('setup'); }
+		return bits.join(', ');
+	}
+	function stopTitle(r) {
+		var st = r.stop_data;
+		if (!r.isPit || !st) { return ''; }
+		var lines = [];
+		if (st.tires) { lines.push('Fitted: ' + setLabel(st.tire_set_id, st.tires) + ' (' + tiresTitle(Object.assign({}, r.tires, st.tires)) + ')'); }
+		if (st.readings) {
+			TI.positions.forEach(function (pos) {
+				var x = st.readings[pos];
+				if (x) { lines.push(pos + ': ' + pOut(x.kpa) + ' ' + U.pressure + ', ' + [tOut(x.in_c), tOut(x.mid_c), tOut(x.out_c)].join('/') + ' °' + U.temp); }
+			});
+		}
+		if (st.setup) { lines.push('Setup: ' + st.setup.replace(/\n/g, '; ')); }
+		return lines.join('\n');
+	}
+	var COL = {
+		lap: ['Lap', function (r) { return r.label; }, function () { return 'l lapno'; }],
+		driver: ['Driver', function (r) { return driverNames[r.driver_person_id] || ''; }, function () { return 'l'; }],
+		flag: ['Flag', function (r) { return r.flag + (r.fuelSave ? '·FS' : ''); }, function (r) { return 'flag flag-' + r.flag; }],
+		lapTime: ['Lap time', function (r) { return fmt(r.lap_ms); }, function (r) { return r.isBest ? 'best-lap' : ''; }],
+		// Blank on pit laps: an in-lap's gap to the best says nothing.
+		deltaBest: ['Δ best', function (r) { return r.isPit ? '' : (r.isBest && r.deltaBestMs !== null ? 'best' : delta(r.deltaBestMs)); }, function (r) { return r.isBest ? 'calc best-lap' : 'calc'; }],
+		sinceStop: ['Since stop', function (r) { return r.isPit ? 'PIT' : r.sinceStop; }],
+		added: ['Added ' + U.fuel, function (r) { return r.isPit ? fuel(r.fuelAdded) + (SOURCE_MARK[r.fuelSource] || '') + (r.fuelOver > 1 ? ' !' : '') : ''; },
+			function (r) { return r.fuelOver > 1 ? 'calc over' : (r.fuelSource === 'assumed' ? 'calc assumed' : (r.fuelSource === 'jugs' ? 'calc jugs' : 'calc')); }],
+		fuelLeft: ['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function () { return 'calc banded'; }, function (r) { return fuelBand(r.fuelLeft); }],
+		usedEst: ['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
+		usedDash: ['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
+			function (r) { return 'dash' + (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1 ? ' dash-off' : ''); }, null,
+			function (r) { return r.dashRate ? (r.dashRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill' : ''; }],
+		lapsToRes: ['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
+		timeToRes: ['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
+		jugsToFull: ['Jugs to full', function (r) { return jugs(r.jugsToFull); }, function () { return 'calc jugs'; }],
+		secsToFull: ['Secs to full', function (r) { return n1(r.secsToFull); }, function () { return 'calc'; }],
+		avgGreen: ['Avg green', function (r) { return fmt(r.avgGreenMs); }, function () { return 'calc'; }],
+		elapsed: ['Elapsed', function (r) { return fmtClock(r.elapsedMs); }, function () { return 'calc'; }],
+		timeLeft: ['Time left', function (r) { return fmtClock(r.timeLeftMs); }, function () { return 'calc'; }],
+		lapsToGo: ['Laps to go', function (r) { return n1(r.lapsLeftAvg); }, function () { return 'calc'; }],
+		maxLaps: ['Max laps', function (r) { return n1(r.lapsLeftGreen); }, function () { return 'calc'; }],
+		stopsLeft: ['Stops left', function (r) { return r.tanksLeft === null ? '' : r.stopsLeft + ' (' + r.tanksLeft.toFixed(1) + ')'; }, function () { return 'calc'; }],
+		jugsToEnd: ['Jugs to end', function (r) { return n1(r.jugsToEnd); }, function () { return 'calc'; }],
+		stint: ['Stint', function (r) { return fmtClock(r.stintMs); }, function (r) { return 'stint-' + r.stintState; }],
+		tires: ['Tires', function (r) { return setLabel(r.tireSetId, r.tires); }, function (r) { return 'calc tires' + (r.tireChange ? ' tire-change' : ''); }, null,
+			function (r) { return r.tires && Object.keys(r.tires).length ? tiresTitle(r.tires) + ' · lap ' + r.lapsOnTires + ' on these' : ''; }],
+		stop: ['Stop', function (r) { return stopSummary(r); }, function () { return 'calc stop-cell'; }, null, function (r) { return stopTitle(r); }],
+		notes: ['Notes', function (r) { return r.notes || ''; }, function () { return 'notes'; }]
+	};
 	function buildCols(jugMode) {
-		return [
-			['Lap', function (r) { return r.label; }, function () { return 'l lapno'; }],
-			['Driver', function (r) { return driverNames[r.driver_person_id] || ''; }, function () { return 'l'; }],
-			['Flag', function (r) { return r.flag + (r.fuelSave ? '·FS' : ''); }, function (r) { return 'flag flag-' + r.flag; }],
-			['Lap time', function (r) { return fmt(r.lap_ms); }],
-			['Since stop', function (r) { return r.isPit ? 'PIT' : r.sinceStop; }],
-			['Added ' + U.fuel, function (r) { return r.isPit ? fuel(r.fuelAdded) + (SOURCE_MARK[r.fuelSource] || '') + (r.fuelOver > 1 ? ' !' : '') : ''; },
-				function (r) { return r.fuelOver > 1 ? 'calc over' : (r.fuelSource === 'assumed' ? 'calc assumed' : (r.fuelSource === 'jugs' ? 'calc jugs' : 'calc')); }],
-			['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function () { return 'calc banded'; }, function (r) { return fuelBand(r.fuelLeft); }],
-			['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
-			['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
-				function (r) { return 'dash' + (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1 ? ' dash-off' : ''); }, null,
-				function (r) { return r.dashRate ? (r.dashRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill' : ''; }],
-			['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
-			['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
-			jugMode
-				? ['Jugs to full', function (r) { return jugs(r.jugsToFull); }, function () { return 'calc jugs'; }]
-				: ['Secs to full', function (r) { return n1(r.secsToFull); }, function () { return 'calc'; }],
-			['Avg green', function (r) { return fmt(r.avgGreenMs); }, function () { return 'calc'; }],
-			['Elapsed', function (r) { return fmtClock(r.elapsedMs); }, function () { return 'calc'; }],
-			['Time left', function (r) { return fmtClock(r.timeLeftMs); }, function () { return 'calc'; }],
-			['Laps to go', function (r) { return n1(r.lapsLeftAvg); }, function () { return 'calc'; }],
-			['Max laps', function (r) { return n1(r.lapsLeftGreen); }, function () { return 'calc'; }],
-			['Stops left', function (r) { return r.tanksLeft === null ? '' : r.stopsLeft + ' (' + r.tanksLeft.toFixed(1) + ')'; }, function () { return 'calc'; }]
-		].concat(jugMode ? [['Jugs to end', function (r) { return n1(r.jugsToEnd); }, function () { return 'calc'; }]] : []).concat([
-			['Stint', function (r) { return fmtClock(r.stintMs); }, function (r) { return 'stint-' + r.stintState; }],
-			['Notes', function (r) { return r.notes || ''; }, function () { return 'notes'; }]
-		]);
+		var names;
+		if (mode() === 'qualifying') {
+			names = ['lap', 'driver', 'flag', 'lapTime', 'deltaBest', 'fuelLeft', 'lapsToRes', 'elapsed', 'timeLeft', 'tires', 'notes'];
+		} else if (mode() === 'practice') {
+			names = ['lap', 'driver', 'flag', 'lapTime', 'deltaBest', 'sinceStop', 'added', 'fuelLeft', 'usedEst', 'usedDash', 'lapsToRes',
+				'elapsed', 'timeLeft', 'stint', 'tires', 'stop', 'notes'];
+		} else {
+			names = ['lap', 'driver', 'flag', 'lapTime', 'sinceStop', 'added', 'fuelLeft', 'usedEst', 'usedDash', 'lapsToRes', 'timeToRes',
+				jugMode ? 'jugsToFull' : 'secsToFull', 'avgGreen', 'elapsed', 'timeLeft', 'lapsToGo', 'maxLaps', 'stopsLeft']
+				.concat(jugMode ? ['jugsToEnd'] : []).concat(['stint', 'tires', 'notes']);
+		}
+		return names.map(function (n) { return COL[n]; });
 	}
 	var COLS = buildCols(state.plan.fueling === 'jugs');
 
@@ -198,7 +277,8 @@
 		safely('control', renderControl);
 		var result = null;
 		safely('sheet', function () {
-			result = S.forecast(state.plan, merged());
+			// Race mode fills in the rest of the race; the others show laps run only.
+			result = mode() === 'race' ? S.forecast(state.plan, merged()) : S.compute(state.plan, merged());
 			lastSummary = result.summary;
 		});
 		if (!result) { return null; }
@@ -206,6 +286,8 @@
 		safely('read-out', function () { renderReadout(result.summary); });
 		safely('table', function () { renderTable(result.rows); });
 		safely('stats', function () { renderStats(S.stats(state.plan, merged())); });
+		safely('tires', function () { renderTires(result.summary); });
+		safely('stops', function () { renderStops(result.rows); });
 		safely('plan', function () { renderPlan(result.summary.plan); });
 		return result;
 	}
@@ -215,7 +297,7 @@
 		var head = $('sheet-head');
 		if (head.childElementCount !== COLS.length) {
 			head.textContent = '';
-			COLS.forEach(function (c, i) { head.appendChild(cell('th', c[0], i < 2 ? 'l' : (i === COLS.length - 1 ? 'l' : ''))); });
+			COLS.forEach(function (c) { head.appendChild(cell('th', c[0], c === COL.notes ? 'l' : '')); });
 		}
 		var body = $('sheet-body');
 		var frag = document.createDocumentFragment();
@@ -279,10 +361,43 @@
 		container.appendChild(div);
 	}
 
+	function tiresReadout(box, s) {
+		if (s.tires && Object.keys(s.tires).length) {
+			readoutCell(box, 'Tires · laps on them', setLabel(s.tireSetId, s.tires) + ' · ' + s.lapsOnTires, 'tires-cell');
+		}
+	}
+
 	function renderReadout(s) {
 		var box = $('readout');
 		box.textContent = '';
 		var p = s.plan;
+		if (mode() === 'qualifying') {
+			// Best lap first and biggest; then the two things that end a run: fuel and the clock.
+			readoutCell(box, 'Best lap', fmt(s.bestMs), 'hero');
+			readoutCell(box, 'Time left', fmtClock(Math.max(s.timeLeftMs, 0)), 'big');
+			readoutCell(box, 'Fuel left ' + U.fuel, fuel(s.fuelLeft), 'banded big', fuelBand(s.fuelLeft));
+			readoutCell(box, 'Laps of fuel', n1(s.lapsToReserve), 'banded big', lapsBand(s.lapsToReserve));
+			readoutCell(box, 'Last lap', fmt(s.lastMs));
+			var lastRow = s.lastMs !== null && s.bestMs !== null ? s.lastMs - s.bestMs : null;
+			readoutCell(box, 'Last vs best', lastRow === null ? '' : (lastRow === 0 ? 'best' : delta(lastRow)), lastRow === 0 ? 'good' : '');
+			readoutCell(box, 'Laps', s.lap);
+			tiresReadout(box, s);
+			return;
+		}
+		if (mode() === 'practice') {
+			readoutCell(box, 'Laps', s.lap);
+			readoutCell(box, 'Time left', fmtClock(Math.max(s.timeLeftMs, 0)));
+			readoutCell(box, 'Last lap', fmt(s.lastMs));
+			readoutCell(box, 'Best lap', fmt(s.bestMs));
+			readoutCell(box, 'Avg green', fmt(s.avgGreenMs));
+			readoutCell(box, 'Fuel left ' + U.fuel, fuel(s.fuelLeft), 'banded', fuelBand(s.fuelLeft));
+			readoutCell(box, 'Laps to reserve', n1(s.lapsToReserve), 'banded', lapsBand(s.lapsToReserve));
+			readoutCell(box, 'Stint', fmtClock(s.stintMs));
+			if (s.measuredRate !== null) { readoutCell(box, 'Measured ' + U.fuel + '/lap', (s.measuredRate / U.litresPerUnit).toFixed(2)); }
+			if (s.dashRate !== null) { readoutCell(box, 'Dash ' + U.fuel + '/lap', (s.dashRate / U.litresPerUnit).toFixed(2)); }
+			tiresReadout(box, s);
+			return;
+		}
 		// Live projection once laps are in (same figure as the progress bar),
 		// the plan's estimate before that.
 		var ofLaps = s.lap > 0 && s.finishLap ? s.finishLap : (p.totalLaps ? Math.round(p.totalLaps) : null);
@@ -328,6 +443,120 @@
 		if (s.dashRate !== null) {
 			readoutCell(box, 'Dash ' + U.fuel + '/lap', (s.dashRate / U.litresPerUnit).toFixed(2));
 		}
+		tiresReadout(box, s);
+	}
+
+	// Tires panel: what's on the car now; starting tires can be set here.
+	function renderTires(s) {
+		var box = $('tires-panel');
+		if (!box || box.contains(document.activeElement)) { return; }   // don't redraw under someone choosing
+		box.textContent = '';
+		var head = document.createElement('div');
+		head.className = 'tires-now';
+		head.appendChild(cell('span', 'Tires', 'lbl'));
+		if (s.tires && Object.keys(s.tires).length) {
+			head.appendChild(cell('strong', setLabel(s.tireSetId, s.tires)));
+			TI.positions.forEach(function (pos) { head.appendChild(cell('span', pos + ' ' + serialOf(s.tires[pos]), 'tire-serial')); });
+			head.appendChild(cell('span', s.lapsOnTires + (s.lapsOnTires === 1 ? ' lap' : ' laps') + ' on these', 'muted'));
+		} else {
+			head.appendChild(cell('span', TI.tires.length ? 'None chosen: set the starting tires to count laps against them.' : 'No tires in the garage yet. Add tires (Garage) to record laps against them.', 'muted'));
+		}
+		box.appendChild(head);
+		if (!boot.canEdit || !TI.tires.length) { return; }
+
+		var start = state.plan.start_tires || { set_id: null, tires: {} };
+		var det = document.createElement('details');
+		det.className = 'tires-start';
+		if (state.tiresOpen) { det.open = true; }
+		det.addEventListener('toggle', function () { state.tiresOpen = det.open; });
+		det.appendChild(cell('summary', 'Starting tires'));
+		var row = document.createElement('div');
+		row.className = 'tire-pick';
+		var setSel = document.createElement('select');
+		setSel.appendChild(cell('option', 'Choose a set…'));
+		setSel.lastChild.value = '';
+		TI.sets.forEach(function (st) { var o = cell('option', st.name); o.value = st.id; setSel.appendChild(o); });
+		setSel.value = start.set_id || '';
+		row.appendChild(labelled('Set', setSel));
+		var corners = {};
+		TI.positions.forEach(function (pos) {
+			corners[pos] = tireSelect(start.tires[pos]);
+			row.appendChild(labelled(pos, corners[pos]));
+		});
+		// Choosing a set fills the four corners; any corner can then be changed.
+		setSel.addEventListener('change', function () {
+			var st = setById[setSel.value];
+			if (st) { TI.positions.forEach(function (pos) { corners[pos].value = st.tires[pos] || ''; }); }
+		});
+		var save = cell('button', 'Save starting tires', 'btn btn-small');
+		save.type = 'button';
+		save.addEventListener('click', function () {
+			var tires = {};
+			TI.positions.forEach(function (pos) { if (corners[pos].value) { tires[pos] = corners[pos].value; } });
+			save.disabled = true;
+			RW.postJSON('/strategy/' + planId + '/tires', { set_id: setSel.value || null, tires: tires })
+				.then(function (res) {
+					state.plan = res.plan;
+					if (res.revision > state.revision) { state.revision = res.revision; }
+					state.tiresOpen = false;
+					save.blur();
+					render();
+				})
+				.catch(function () { save.disabled = false; window.alert('Could not save the tires. Check the connection.'); });
+		});
+		row.appendChild(save);
+		det.appendChild(row);
+		box.appendChild(det);
+	}
+	function labelled(text, control) {
+		var wrap = document.createElement('label');
+		wrap.className = 'tire-corner';
+		wrap.appendChild(cell('span', text));
+		wrap.appendChild(control);
+		return wrap;
+	}
+
+	// Stops log: every stop with something recorded (tires, readings, setup).
+	function renderStops(rows) {
+		var box = $('stops-list');
+		if (!box) { return; }
+		box.textContent = '';
+		var n = 0;
+		rows.forEach(function (r) {
+			if (!r.isPit || r.predicted) { return; }
+			n += 1;
+			var st = r.stop_data;
+			if (!st) { return; }
+			var item = document.createElement('div');
+			item.className = 'stop-item';
+			item.appendChild(cell('h3', 'Stop ' + n + ' · lap ' + r.label + (driverNames[r.driver_person_id] ? ' · ' + driverNames[r.driver_person_id] : '')));
+			if (st.tires) {
+				item.appendChild(cell('p', 'Fitted ' + setLabel(st.tire_set_id, Object.assign({}, r.tires, st.tires)) + ': ' + tiresTitle(Object.assign({}, r.tires, st.tires))));
+			}
+			if (st.readings) {
+				var t = document.createElement('table');
+				t.className = 'grid readings-view';
+				var h = document.createElement('tr');
+				['', U.pressure, 'In °' + U.temp, 'Mid °' + U.temp, 'Out °' + U.temp].forEach(function (x) { h.appendChild(cell('th', x)); });
+				t.appendChild(h);
+				TI.positions.forEach(function (pos) {
+					var x = st.readings[pos];
+					if (!x) { return; }
+					var tr = document.createElement('tr');
+					[pos, pOut(x.kpa), tOut(x.in_c), tOut(x.mid_c), tOut(x.out_c)].forEach(function (v, i) { tr.appendChild(cell('td', v, i ? 'num' : '')); });
+					t.appendChild(tr);
+				});
+				item.appendChild(t);
+			}
+			if (st.setup) {
+				var ul = document.createElement('ul');
+				ul.className = 'setup-changes';
+				st.setup.split('\n').forEach(function (line) { if (line.trim()) { ul.appendChild(cell('li', line.trim())); } });
+				item.appendChild(ul);
+			}
+			box.appendChild(item);
+		});
+		$('stops-log').hidden = !box.childElementCount;
 	}
 
 	// Progress: laps from the start to the projected flag, where we are, a
@@ -359,7 +588,7 @@
 
 		// Windows share one lane unless neighbours (or their lap numbers) would
 		// touch; then odd stops go in a top lane and even stops below.
-		var windows = s.windows || [];
+		var windows = mode() === 'race' ? (s.windows || []) : [];
 		var pxPerLap = track.clientWidth / total;
 		var labelPx = 30;
 		var crowded = windows.some(function (w, i) {
@@ -458,6 +687,7 @@
 
 	function renderPlan(p) {
 		var box = $('plan-summary');
+		if (!box) { return; }
 		box.textContent = '';
 		readoutCell(box, 'Laps per tank', n1(p.lapsPerTank));
 		readoutCell(box, 'Time per tank', fmtClock(p.timePerTankMs));
@@ -541,8 +771,115 @@
 		});
 	}
 
+	// Pit stop tires: "No change", "Change single tires…" or a set. A set
+	// fills all four corners; any corner can then be swapped for any tire.
+	function fillTireSet() {
+		if (!f.tireset) { return; }
+		f.tireset.textContent = '';
+		[['', 'No change'], ['_each', 'Change single tires…']].concat(TI.sets.map(function (st) { return [st.id, st.name]; }))
+			.forEach(function (o) { var opt = cell('option', o[1]); opt.value = o[0]; f.tireset.appendChild(opt); });
+		f.tireset.closest('.field').dataset.empty = TI.tires.length ? '' : '1';
+	}
+	function currentTires() { return (lastSummary && lastSummary.tires) || {}; }
+	function showCorners(tires) {
+		f.corners.textContent = '';
+		TI.positions.forEach(function (pos) {
+			var sel = tireSelect(tires[pos], 'corner-' + pos);
+			sel.dataset.pos = pos;
+			f.corners.appendChild(labelled(pos, sel));
+		});
+	}
+	function cornersVisible() { return f.pit.checked && f.tireset && f.tireset.value !== ''; }
+	function buildReadings() {
+		if (!f.readings) { return; }
+		f.readings.textContent = '';
+		var h = document.createElement('tr');
+		['', U.pressure, 'In', 'Mid', 'Out'].forEach(function (x) { h.appendChild(cell('th', x)); });
+		f.readings.appendChild(h);
+		TI.positions.forEach(function (pos) {
+			var tr = document.createElement('tr');
+			tr.appendChild(cell('th', pos));
+			['kpa', 'in_c', 'mid_c', 'out_c'].forEach(function (k) {
+				var td = document.createElement('td');
+				var input = document.createElement('input');
+				input.inputMode = 'decimal';
+				input.dataset.pos = pos;
+				input.dataset.key = k;
+				input.setAttribute('aria-label', pos + ' ' + k);
+				td.appendChild(input);
+				tr.appendChild(td);
+			});
+			f.readings.appendChild(tr);
+		});
+	}
+	function readStop(existing) {
+		var stop = Object.assign({}, existing || {});
+		delete stop.tires;
+		delete stop.tire_set_id;
+		if (cornersVisible()) {
+			var tires = {};
+			f.corners.querySelectorAll('select').forEach(function (sel) { if (sel.value) { tires[sel.dataset.pos] = sel.value; } });
+			// Only the corners that actually change are a change.
+			var now = currentTiresAt(state.editingId);
+			var changed = {};
+			Object.keys(tires).forEach(function (pos) { if (tires[pos] !== now[pos]) { changed[pos] = tires[pos]; } });
+			if (Object.keys(changed).length) {
+				stop.tires = f.tireset.value === '_each' ? changed : tires;
+				stop.tire_set_id = f.tireset.value === '_each' ? (lastSummary && lastSummary.tireSetId) || null : f.tireset.value;
+			}
+		}
+		if (mode() === 'practice' && f.readings) {
+			var readings = {};
+			var bad = false;
+			f.readings.querySelectorAll('input').forEach(function (input) {
+				var v = input.dataset.key === 'kpa' ? pIn(input.value) : tIn(input.value);
+				if (Number.isNaN(v)) { bad = true; return; }
+				if (v !== null) { (readings[input.dataset.pos] = readings[input.dataset.pos] || {})[input.dataset.key] = v; }
+			});
+			if (bad) { return null; }
+			if (Object.keys(readings).length) { stop.readings = readings; } else { delete stop.readings; }
+			var setup = f.setup.value.trim();
+			if (setup) { stop.setup = setup; } else { delete stop.setup; }
+		}
+		return Object.keys(stop).length ? stop : null;
+	}
+	// Tires on the car going into a given lap (the latest, for a new lap).
+	function currentTiresAt(lapId) {
+		if (!lapId) { return currentTires(); }
+		var rows = S.compute(state.plan, merged()).rows;
+		for (var i = 0; i < rows.length; i++) { if (rows[i].id === lapId) { return rows[i].tires || {}; } }
+		return currentTires();
+	}
+	function fillStop(lap) {
+		var st = lap && lap.stop_data;
+		if (f.tireset) {
+			if (st && st.tires) {
+				var set = st.tire_set_id && setById[st.tire_set_id];
+				var full = TI.positions.every(function (pos) { return st.tires[pos]; });
+				f.tireset.value = set && full ? st.tire_set_id : '_each';
+				showCorners(Object.assign({}, currentTiresAt(lap.id), st.tires));
+			} else {
+				f.tireset.value = '';
+				f.corners.textContent = '';
+			}
+		}
+		if (f.readings) {
+			f.readings.querySelectorAll('input').forEach(function (input) {
+				var x = st && st.readings && st.readings[input.dataset.pos];
+				var v = x ? x[input.dataset.key] : null;
+				input.value = v === null || v === undefined ? '' : (input.dataset.key === 'kpa' ? pOut(v) : tOut(v));
+			});
+		}
+		if (f.setup) { f.setup.value = st && st.setup ? st.setup : ''; }
+	}
+
 	function showPitFields(on) {
 		form.querySelectorAll('.pit-only').forEach(function (el) { el.hidden = !on; });
+		form.querySelectorAll('.practice-only').forEach(function (el) { el.hidden = !on || mode() !== 'practice'; });
+		if (f.tireset) {
+			f.tireset.closest('.field').hidden = !on || !TI.tires.length;
+			f.corners.hidden = !cornersVisible();
+		}
 		// With a full tank the fuel in the car is known, so there's nothing to type.
 		if (f.incar && f.full) { f.incar.closest('.field').hidden = !on || f.full.checked; }
 	}
@@ -576,6 +913,17 @@
 			seconds_plugged: f.pit.checked ? numOrNull(f.plugged.value) : null,
 			dash_fuel_used_l: toLitres(f.dash.value)
 		};
+		var editingLap = state.editingId ? find(state.editingId) : null;
+		var stop = f.pit.checked ? readStop(editingLap && editingLap.stop_data) : null;
+		if (stop === null && f.pit.checked && f.readings && mode() === 'practice') {
+			var anyBad = false;
+			f.readings.querySelectorAll('input').forEach(function (input) { if (Number.isNaN(numOrNull(input.value))) { anyBad = true; } });
+			if (anyBad) {
+				error('Tire readings must be numbers.');
+				return null;
+			}
+		}
+		values.stop_data = stop;
 		for (var k in values) {
 			if (Number.isNaN(values[k])) {
 				error('Fuel and seconds must be numbers.');
@@ -610,6 +958,7 @@
 		f.pit.checked = false;
 		f.full.checked = true;
 		f.incar.value = f.added.value = f.plugged.value = f.dash.value = f.notes.value = '';
+		fillStop(null);
 		showPitFields(false);
 		f.submit.textContent = 'Add lap';
 		f.del.hidden = f.cancel.hidden = true;
@@ -633,6 +982,8 @@
 		f.plugged.value = lap.seconds_plugged === null || lap.seconds_plugged === undefined ? '' : lap.seconds_plugged;
 		f.dash.value = lap.dash_fuel_used_l === null || lap.dash_fuel_used_l === undefined ? '' : fuel(Number(lap.dash_fuel_used_l));
 		f.notes.value = lap.notes || '';
+		fillStop(lap);
+		showPitFields(f.pit.checked);
 		f.submit.textContent = 'Update lap';
 		f.del.hidden = f.cancel.hidden = false;
 		form.scrollIntoView({ block: 'nearest' });
@@ -663,6 +1014,13 @@
 	});
 	f.pit.addEventListener('change', function () { showPitFields(f.pit.checked); });
 	if (f.full) { f.full.addEventListener('change', function () { showPitFields(f.pit.checked); }); }
+	if (f.tireset) {
+		f.tireset.addEventListener('change', function () {
+			var st = setById[f.tireset.value];
+			showCorners(st ? Object.assign({}, currentTiresAt(state.editingId), st.tires) : currentTiresAt(state.editingId));
+			showPitFields(f.pit.checked);
+		});
+	}
 	form.querySelectorAll('[data-flag]').forEach(function (b) {
 		b.addEventListener('click', function () { setFlag(b.getAttribute('data-flag')); f.lap.focus(); });
 	});
@@ -830,6 +1188,8 @@
 	// ── Start ───────────────────────────────────────────────────────────────
 
 	fillDrivers();
+	fillTireSet();
+	buildReadings();
 	render();
 	sync();
 	(function loop() {
