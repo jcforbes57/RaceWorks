@@ -28,10 +28,7 @@ $boot = ['dataUrl' => $dataUrl, 'zone' => $zone];
 				<span class="clock-team"><?= e($team['name'] ?? '') ?></span>
 			<?php endif; ?>
 		</div>
-		<div class="clock-cols">
-			<section class="clock-col" id="clock-left" aria-label="Sessions"></section>
-			<section class="clock-col" id="clock-right" aria-label="Deadlines"></section>
-		</div>
+		<div class="clock-cols" id="clock-cols"></div>
 		<footer class="clock-foot">
 			<span><?= e($event['name']) ?></span>
 			<span class="clock-status" id="clock-status"></span>

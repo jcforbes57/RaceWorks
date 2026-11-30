@@ -702,21 +702,19 @@ final class Resources {
 				'perm' => 'logistics.edit',
 				'parent' => ['key' => 'event_id', 'table' => 'events'],
 				'zone' => $eventZone,
-				'fields' => fn () => [
+				'fields' => fn (?array $row, ?array $parent) => [
 					'starts_at' => ['label' => 'Starts', 'type' => 'datetime', 'required' => true, 'help' => 'Track local time'],
 					'ends_at' => ['label' => 'Ends', 'type' => 'datetime'],
 					'title' => ['label' => 'What', 'required' => true, 'max' => 200, 'placeholder' => 'Mandatory drivers & managers meeting'],
 					'location' => ['label' => 'Where', 'max' => 120, 'placeholder' => 'Suite 205'],
 					'is_internal' => ['label' => 'Internal', 'type' => 'checkbox', 'check_label' => 'Team-internal (not the series schedule)'],
 					'is_highlight' => ['label' => 'Highlight', 'type' => 'checkbox', 'check_label' => 'Bold in the event doc'],
-					'clock_side' => ['label' => 'Pit clock', 'type' => 'select', 'required' => true, 'options' => [
-						'left' => 'Sessions: count down to the start, then the end',
-						'right' => 'Deadlines: grid closed, tugger transit…',
-						'hide' => 'Not on the clock',
-					], 'help' => 'The pit clock shows the next item in each column'],
+					'entry_id' => ['label' => 'Car', 'type' => 'select', 'blank' => 'All cars', 'options' => $parent ? Lookup::entries($parent['id']) : [],
+						'help' => "For a car's own sessions when cars run in different classes or times"],
+					'on_clock' => ['label' => 'Pit clock', 'type' => 'checkbox', 'check_label' => 'Count down to this on the pit clock (and to its end, if it has one)'],
 					'notes' => ['label' => 'Notes', 'max' => 255, 'wide' => true],
 				],
-				'defaults' => fn (?array $parent) => ['clock_side' => 'hide', 'is_internal' => 1, 'starts_at' => Time::toUtc(($parent['start_date'] ?? date('Y-m-d')) . 'T08:00', Lookup::eventZone($parent))],
+				'defaults' => fn (?array $parent) => ['on_clock' => 0, 'is_internal' => 1, 'starts_at' => Time::toUtc(($parent['start_date'] ?? date('Y-m-d')) . 'T08:00', Lookup::eventZone($parent))],
 				'back' => $eventBack('logistics'),
 			],
 

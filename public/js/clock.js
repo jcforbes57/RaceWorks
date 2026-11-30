@@ -1,6 +1,7 @@
 /*
- * Pit clock. Time of day in track time and a countdown in each column to
- * the next item of the event schedule.
+ * Pit clock. Time of day in track time and a countdown to the next item of
+ * the event schedule that's on the clock: one countdown for one car, or for
+ * cars on the same schedule; one per car when their schedules differ.
  *
  * Every screen counts on the server's clock: each data fetch returns the
  * server's time, and offset = server time − this device's time (allowing
@@ -14,13 +15,13 @@
 (function () {
 	'use strict';
 	var boot = JSON.parse(document.getElementById('clock-boot').textContent);
-	var items = [];
+	var cars = [];           // [{label, items: [{at_ms, label}]}]
 	var offset = 0;          // server ms − device ms
 	var lastOk = 0;
 
 	var $ = function (id) { return document.getElementById(id); };
 	var timeEl = $('clock-time');
-	var cols = { left: $('clock-left'), right: $('clock-right') };
+	var colsEl = $('clock-cols');
 
 	// Track-time formatters (the browser does the time zone and daylight saving).
 	var timeFmt = new Intl.DateTimeFormat('en-US', { timeZone: boot.zone, hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true });
@@ -51,50 +52,78 @@
 		return e;
 	}
 
-	// Build each column once per item change; the tick only rewrites numbers.
-	var shown = { left: null, right: null };
-	function renderCol(side, now) {
-		var upcoming = items.filter(function (i) { return i.side === side && i.at_ms > now; });
-		var hadAny = items.some(function (i) { return i.side === side; });
-		var next = upcoming[0] || null;
-		var key = next ? next.at_ms + '|' + next.label + '|' + (upcoming[1] ? upcoming[1].at_ms + upcoming[1].label : '') : (hadAny ? 'done' : 'none');
-		var col = cols[side];
-		if (shown[side] !== key) {
-			shown[side] = key;
-			col.textContent = '';
-			col.classList.toggle('clock-col-idle', !next);
-			if (next) {
-				col.appendChild(el('div', 'clock-label', 'Time to ' + next.label));
-				col.appendChild(el('div', 'clock-days'));
-				col.appendChild(el('div', 'clock-count'));
-				col.appendChild(el('div', 'clock-at', shortFmt.format(new Date(next.at_ms))));
-				if (upcoming[1]) {
-					col.appendChild(el('div', 'clock-then', 'Then ' + upcoming[1].label + ' · ' + shortFmt.format(new Date(upcoming[1].at_ms))));
-				}
-			} else if (hadAny && side === 'left') {
-				col.appendChild(el('div', 'clock-label', 'Time to pack up!'));
-			} else if (!items.length && side === 'left') {
-				col.appendChild(el('div', 'clock-label', 'Nothing on the clock yet: set schedule items to show on it.'));
+	/*
+	 * Cars whose upcoming items match share a column. Comparing only what's
+	 * still to come means a session one car ran alone (a Friday test) splits
+	 * the clock until it's over, then the columns join again.
+	 */
+	function groups(now) {
+		var out = [];
+		var byKey = {};
+		// A car with nothing on the clock (its schedule not in yet) gets no
+		// column of its own while another car has countdowns.
+		var some = cars.filter(function (car) { return car.items.length > 0; });
+		(some.length ? some : cars.slice(0, 1)).forEach(function (car) {
+			var upcoming = car.items.filter(function (i) { return i.at_ms > now; });
+			var key = JSON.stringify(upcoming);
+			if (!byKey[key]) {
+				byKey[key] = { labels: [], upcoming: upcoming, hadAny: car.items.length > 0 };
+				out.push(byKey[key]);
 			}
+			byKey[key].labels.push(car.label);
+		});
+		return out;
+	}
+
+	// Rebuild the columns when what they show changes; the tick only rewrites numbers.
+	var shownKey = null;
+	function render(now) {
+		var gs = groups(now);
+		var key = JSON.stringify(gs.map(function (g) { return [g.labels, g.upcoming.slice(0, 2), g.hadAny]; }));
+		if (key !== shownKey) {
+			shownKey = key;
+			colsEl.textContent = '';
+			colsEl.className = 'clock-cols clock-cols-' + Math.min(gs.length, 4);
+			gs.forEach(function (g) {
+				var col = el('section', 'clock-col');
+				var next = g.upcoming[0] || null;
+				col.classList.toggle('clock-col-idle', !next);
+				// Name the car only when there's more than one countdown.
+				if (gs.length > 1) { col.appendChild(el('div', 'clock-car', g.labels.join(' / '))); }
+				if (next) {
+					col.appendChild(el('div', 'clock-label', 'Time to ' + next.label));
+					col.appendChild(el('div', 'clock-days'));
+					col.appendChild(el('div', 'clock-count'));
+					col.appendChild(el('div', 'clock-at', shortFmt.format(new Date(next.at_ms))));
+					if (g.upcoming[1]) {
+						col.appendChild(el('div', 'clock-then', 'Then ' + g.upcoming[1].label + ' · ' + shortFmt.format(new Date(g.upcoming[1].at_ms))));
+					}
+					col.dataset.at = next.at_ms;
+				} else if (g.hadAny) {
+					col.appendChild(el('div', 'clock-label', 'Time to pack up!'));
+				} else {
+					col.appendChild(el('div', 'clock-label', 'Nothing on the clock yet: tick "Pit clock" on schedule items.'));
+				}
+				colsEl.appendChild(col);
+			});
 		}
-		if (next) {
-			var left = next.at_ms - now;
-			var count = col.querySelector('.clock-count');
+		colsEl.querySelectorAll('.clock-col[data-at]').forEach(function (col) {
+			var left = Number(col.dataset.at) - now;
 			var c = countdown(left);
+			var count = col.querySelector('.clock-count');
 			count.textContent = c.hms;
 			col.querySelector('.clock-days').textContent = c.days;
-			// Last 5 minutes in amber, last minute in red.
+			// Last 5 minutes in yellow, last minute in red.
 			count.classList.toggle('soon', left <= 300000 && left > 60000);
 			count.classList.toggle('now', left <= 60000);
-		}
+		});
 	}
 
 	function tick() {
 		var now = serverNow();
 		timeEl.textContent = timeFmt.format(new Date(now)).toLowerCase().replace(' ', '');
 		$('clock-zone').textContent = zoneName(now);
-		renderCol('left', now);
-		renderCol('right', now);
+		render(now);
 		// No data for over 2 minutes: say so, but keep counting on what we have.
 		$('clock-status').textContent = lastOk && Date.now() - lastOk > 120000 ? 'Offline: schedule may be out of date' : '';
 		// Next tick just after the next whole second, so the seconds change together.
@@ -108,8 +137,8 @@
 			.then(function (data) {
 				var got = Date.now();
 				offset = data.now_ms - (sent + got) / 2;
-				items = data.items || [];
-				shown.left = shown.right = null;
+				cars = data.cars || [];
+				shownKey = null;
 				lastOk = got;
 			})
 			.catch(function () { /* keep the last schedule; the status line says when it's stale */ });

@@ -197,8 +197,9 @@ final class StrategyController {
 								'starts_at' => $x['start'],
 								'ends_at' => gmdate('Y-m-d H:i:s', strtotime($x['start'] . ' UTC') + intdiv($x['length'], 1000)),
 								'title' => ($number ? '#' . $number . ' ' : '') . $x['name'],
+								'entry_id' => $entry,
 								'is_internal' => 0,
-								'clock_side' => 'left',
+								'on_clock' => 1,
 								'notes' => $x['pregrid'] ? 'Pre-grid closes ' . Time::local($x['pregrid'], $zone, 'g:i A') : null,
 							]);
 						}
@@ -208,8 +209,9 @@ final class StrategyController {
 								'event_id' => $eventId,
 								'starts_at' => $x['pregrid'],
 								'title' => ($number ? '#' . $number . ' ' : '') . $x['name'] . ' grid closed',
+								'entry_id' => $entry,
 								'is_internal' => 1,
-								'clock_side' => 'right',
+								'on_clock' => 1,
 								'notes' => 'From the run sheet',
 							]);
 						}

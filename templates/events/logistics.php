@@ -100,7 +100,7 @@ foreach ($schedule as $item) {
 	</div>
 </div>
 <?php $clockUrl = $event['clock_token'] ? \RaceWorks\Controllers\DocController::absoluteUrl('/c/' . $event['clock_token']) : null; ?>
-<p class="hint">The pit clock counts down to the next item marked <span class="tag">Sessions</span> and the next marked <span class="tag">Deadlines</span> (set on each item).
+<p class="hint">The pit clock counts down to the next item marked <span class="tag">Clock</span>, and to its end if it has one. Items for one car (set on the item) give that car its own countdown when the cars' schedules differ.
 	<?php if ($clockUrl): ?>
 		Screens without an account (a TV in the pit box) can show it at <code data-select-all><?= e($clockUrl) ?></code>
 		<?php if ($edit): ?><?= post_button('/events/' . $event['id'] . '/clock/share', 'Turn off', 'linkish', 'Turn off the pit clock link? Screens using it stop updating.', ['enable' => '0']) ?><?php endif; ?>
@@ -123,7 +123,7 @@ foreach ($schedule as $item) {
 						<td class="nowrap col-time"><?= e(fmt_dt($item['starts_at'], $z, 'g:i A')) ?><?= $item['ends_at'] ? ' – ' . e(fmt_dt($item['ends_at'], $z, 'g:i A')) : '' ?></td>
 						<td><?= $item['is_highlight'] ? '<strong>' . e($item['title']) . '</strong>' : e($item['title']) ?><?= $item['location'] ? ' <span class="muted">· ' . e($item['location']) . '</span>' : '' ?>
 							<?php if (!$item['is_internal']): ?><span class="sub">Series schedule</span><?php endif; ?>
-							<?php if (($item['clock_side'] ?? 'hide') !== 'hide'): ?><span class="tag" title="On the pit clock"><?= $item['clock_side'] === 'right' ? 'Deadlines' : 'Sessions' ?></span><?php endif; ?></td>
+							<?php if (!empty($item['on_clock'])): ?><span class="tag" title="On the pit clock">Clock</span><?php endif; ?></td>
 						<td class="act"><?php if ($edit): ?><a href="<?= e(url('/schedule/' . $item['id'] . '/edit')) ?>">Edit</a><?php endif; ?></td>
 					</tr>
 				<?php endforeach; ?>
