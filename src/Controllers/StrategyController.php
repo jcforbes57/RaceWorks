@@ -211,9 +211,8 @@ final class StrategyController {
 		}
 		if (!$rows) {
 			$dates = array_keys(Lookup::eventDates($event));
-			foreach ([['P1', 'practice'], ['P2', 'practice'], ['Q', 'qualifying'], ['R1', 'race'], ['R2', 'race'], ['', 'practice'], ['', 'practice'], ['', 'practice']] as $i => [$n, $m]) {
-				$rows[] = ['name' => $n, 'mode' => $m, 'date' => $dates[min($i < 2 ? 0 : ($i < 4 ? 1 : 2), count($dates) - 1)] ?? '', 'start' => '', 'pregrid' => '', 'length' => '', 'set' => ''];
-			}
+			// One blank row; the page adds another as each one is filled in.
+			$rows[] = ['name' => '', 'mode' => 'practice', 'date' => $dates[0] ?? '', 'start' => '', 'pregrid' => '', 'length' => '', 'set' => ''];
 		}
 		return view('strategy/weekend', [
 			'title' => 'Plan the weekend · ' . $event['name'],

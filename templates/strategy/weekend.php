@@ -5,7 +5,7 @@
 	<div>
 		<div class="crumbs"><a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>"><?= e($event['name']) ?></a> / Run sheets</div>
 		<h1>Plan the weekend</h1>
-		<div class="meta">One row per session. Times are track time (<?= e($zone) ?>).</div>
+		<div class="meta">One row per session; a new row appears as you name each one. Times are track time (<?= e($zone) ?>).</div>
 	</div>
 </div>
 <?php if ($errors): ?><div class="notice notice-error" role="alert"><?php foreach ($errors as $m): ?><div><?= e($m) ?></div><?php endforeach; ?></div><?php endif; ?>
@@ -28,8 +28,8 @@
 
 	<div class="table-scroll">
 	<table class="grid weekend-grid">
-		<thead><tr><th>Session</th><th>Mode</th><th>Day</th><th>Start</th><th>Pre-grid closes</th><th>Length</th><th>Tire set</th></tr></thead>
-		<tbody>
+		<thead><tr><th>Session</th><th>Mode</th><th>Day</th><th>Start</th><th>Pre-grid closes</th><th>Length</th><th>Tire set</th><th class="act"></th></tr></thead>
+		<tbody id="weekend-rows">
 		<?php foreach ($rows as $i => $r): ?>
 			<tr>
 				<td><input name="s[<?= $i ?>][name]" maxlength="80" value="<?= e($r['name'] ?? '') ?>" placeholder="FP3" aria-label="Session name"></td>
@@ -39,13 +39,16 @@
 				<td><input type="time" name="s[<?= $i ?>][pregrid]" value="<?= e($r['pregrid'] ?? '') ?>" aria-label="Pre-grid closes"></td>
 				<td><input name="s[<?= $i ?>][length]" inputmode="decimal" placeholder="0:30:00" value="<?= e($r['length'] ?? '') ?>" aria-label="Length"></td>
 				<td><select name="s[<?= $i ?>][set]" aria-label="Tire set"><option value="">—</option><?php foreach ($sets as $id => $name): ?><option value="<?= e($id) ?>"<?= ($r['set'] ?? '') === $id ? ' selected' : '' ?>><?= e($name) ?></option><?php endforeach; ?></select></td>
+				<td class="act"><button type="button" class="linkish danger weekend-remove" aria-label="Remove this session" title="Remove">×</button></td>
 			</tr>
 		<?php endforeach; ?>
 		</tbody>
 	</table>
 	</div>
+	<p><button type="button" class="btn" id="weekend-add">+ Add session</button></p>
 	<div class="form-actions">
 		<button type="submit" class="btn btn-primary">Make run sheets</button>
 		<a class="btn" href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>">Cancel</a>
 	</div>
 </form>
+<script src="<?= e(asset('js/weekend.js')) ?>" defer></script>
