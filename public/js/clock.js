@@ -1,7 +1,7 @@
 /*
- * Pit clock. Time of day in track time and a countdown to the next item of
- * the event schedule that's on the clock: one countdown for one car, or for
- * cars on the same schedule; one per car when their schedules differ.
+ * Pit clock. Time of day in track time and countdowns to the next items of
+ * the event schedule that are on the clock: the series schedule beside the
+ * team's own items, each split per car only when the cars' schedules differ.
  *
  * Every screen counts on the server's clock: each data fetch returns the
  * server's time, and offset = server time − this device's time (allowing
@@ -15,7 +15,7 @@
 (function () {
 	'use strict';
 	var boot = JSON.parse(document.getElementById('clock-boot').textContent);
-	var cars = [];           // [{label, items: [{at_ms, label}]}]
+	var cars = [];           // [{label, items: [{at_ms, label, side}]}]
 	var offset = 0;          // server ms − device ms
 	var lastOk = 0;
 
@@ -53,24 +53,30 @@
 	}
 
 	/*
-	 * Cars whose upcoming items match share a column. Comparing only what's
+	 * Two sides, as on the old pit box clock: the series schedule, then the
+	 * team's own items (grid closed, tugger transit, lunch). Within a side,
+	 * cars whose upcoming items match share a column. Comparing only what's
 	 * still to come means a session one car ran alone (a Friday test) splits
 	 * the clock until it's over, then the columns join again.
 	 */
 	function groups(now) {
 		var out = [];
-		var byKey = {};
-		// A car with nothing on the clock (its schedule not in yet) gets no
-		// column of its own while another car has countdowns.
-		var some = cars.filter(function (car) { return car.items.length > 0; });
-		(some.length ? some : cars.slice(0, 1)).forEach(function (car) {
-			var upcoming = car.items.filter(function (i) { return i.at_ms > now; });
-			var key = JSON.stringify(upcoming);
-			if (!byKey[key]) {
-				byKey[key] = { labels: [], upcoming: upcoming, hadAny: car.items.length > 0 };
-				out.push(byKey[key]);
-			}
-			byKey[key].labels.push(car.label);
+		['series', 'team'].forEach(function (side) {
+			var byKey = {};
+			var mine = cars.map(function (car) {
+				return { label: car.label, items: car.items.filter(function (i) { return i.side === side; }) };
+			});
+			// A car with nothing on this side (its schedule not in yet) gets no
+			// column while another car has countdowns there.
+			mine.filter(function (car) { return car.items.length > 0; }).forEach(function (car) {
+				var upcoming = car.items.filter(function (i) { return i.at_ms > now; });
+				var key = JSON.stringify(upcoming);
+				if (!byKey[key]) {
+					byKey[key] = { side: side, labels: [], upcoming: upcoming };
+					out.push(byKey[key]);
+				}
+				byKey[key].labels.push(car.label);
+			});
 		});
 		return out;
 	}
@@ -79,19 +85,25 @@
 	var shownKey = null;
 	function render(now) {
 		var gs = groups(now);
-		var key = JSON.stringify(gs.map(function (g) { return [g.labels, g.upcoming.slice(0, 2), g.hadAny]; }));
+		var key = JSON.stringify(gs.map(function (g) { return [g.side, g.labels, g.upcoming.slice(0, 2)]; }));
 		if (key !== shownKey) {
 			shownKey = key;
 			colsEl.textContent = '';
-			colsEl.className = 'clock-cols clock-cols-' + Math.min(gs.length, 4);
+			colsEl.className = 'clock-cols clock-cols-' + Math.max(1, Math.min(gs.length, 4));
+			// Name the car when a side has more than one countdown.
+			var perSide = { series: 0, team: 0 };
+			gs.forEach(function (g) { perSide[g.side]++; });
+			if (!gs.length) {
+				colsEl.appendChild(el('section', 'clock-col clock-col-idle'))
+					.appendChild(el('div', 'clock-label', 'Nothing on the clock yet: tick "Pit clock" on schedule items.'));
+			}
 			gs.forEach(function (g) {
-				var col = el('section', 'clock-col');
+				var col = el('section', 'clock-col clock-col-' + g.side);
 				var next = g.upcoming[0] || null;
 				col.classList.toggle('clock-col-idle', !next);
-				// Name the car only when there's more than one countdown.
-				if (gs.length > 1) { col.appendChild(el('div', 'clock-car', g.labels.join(' / '))); }
+				if (perSide[g.side] > 1) { col.appendChild(el('div', 'clock-car', g.labels.join(' / '))); }
 				if (next) {
-					col.appendChild(el('div', 'clock-label', 'Time to ' + next.label));
+					col.appendChild(el('div', 'clock-label', next.label));
 					col.appendChild(el('div', 'clock-days'));
 					col.appendChild(el('div', 'clock-count'));
 					col.appendChild(el('div', 'clock-at', shortFmt.format(new Date(next.at_ms))));
@@ -99,10 +111,8 @@
 						col.appendChild(el('div', 'clock-then', 'Then ' + g.upcoming[1].label + ' · ' + shortFmt.format(new Date(g.upcoming[1].at_ms))));
 					}
 					col.dataset.at = next.at_ms;
-				} else if (g.hadAny) {
-					col.appendChild(el('div', 'clock-label', 'Time to pack up!'));
 				} else {
-					col.appendChild(el('div', 'clock-label', 'Nothing on the clock yet: tick "Pit clock" on schedule items.'));
+					col.appendChild(el('div', 'clock-label', g.side === 'series' ? 'Pack up!' : 'Nothing more today'));
 				}
 				colsEl.appendChild(col);
 			});

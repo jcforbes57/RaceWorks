@@ -196,15 +196,16 @@ check(array_keys($pads) === ['FL', 'FR', 'RL'] && $pads['RL']['inside_mm'] === 1
 // ── Pit clock ────────────────────────────────────────────────────────────────
 $entries = [['id' => 'e1', 'race_number' => '979', 'nickname' => 'Cayman'], ['id' => 'e2', 'race_number' => '980', 'nickname' => 'Cayman 2']];
 $items = [
-	['starts_at' => '2026-12-05 09:00:00', 'ends_at' => null, 'title' => 'Driver meeting', 'entry_id' => null],
-	['starts_at' => '2026-12-05 14:30:00', 'ends_at' => null, 'title' => '#979 R1 grid closed', 'entry_id' => 'e1'],
-	['starts_at' => '2026-12-05 15:00:00', 'ends_at' => '2026-12-05 15:40:00', 'title' => '#979 R1', 'entry_id' => 'e1'],
-	['starts_at' => '2026-12-05 15:00:00', 'ends_at' => '2026-12-05 15:40:00', 'title' => '#980 R1', 'entry_id' => 'e2'],
+	['starts_at' => '2026-12-05 09:00:00', 'ends_at' => null, 'title' => 'Driver meeting', 'entry_id' => null, 'is_internal' => 0],
+	['starts_at' => '2026-12-05 14:30:00', 'ends_at' => null, 'title' => '#979 R1 grid closed', 'entry_id' => 'e1', 'is_internal' => 1],
+	['starts_at' => '2026-12-05 15:00:00', 'ends_at' => '2026-12-05 15:40:00', 'title' => '#979 R1', 'entry_id' => 'e1', 'is_internal' => 0],
+	['starts_at' => '2026-12-05 15:00:00', 'ends_at' => '2026-12-05 15:40:00', 'title' => '#980 R1', 'entry_id' => 'e2', 'is_internal' => 0],
 ];
 $cars = \RaceWorks\Controllers\ClockController::cars($items, $entries);
 check(array_column($cars[0]['items'], 'label') === ['Driver meeting', 'R1 grid closed', 'R1 start', 'R1 end'], 'pit clock: a car gets all-car items and its own, in order, with start and end, its number left off');
 check(array_column($cars[1]['items'], 'label') === ['Driver meeting', 'R1 start', 'R1 end'] && $cars[1]['label'] === '#980', "pit clock: another car doesn't get the first car's items");
 check(count(\RaceWorks\Controllers\ClockController::cars($items, [])) === 1, 'pit clock: no cars entered, one countdown with everything');
+check(array_column($cars[0]['items'], 'side') === ['series', 'team', 'series', 'series'], "pit clock: the series schedule and the team's own items are told apart");
 
 // ── Logger CSV ───────────────────────────────────────────────────────────────
 $lg = \RaceWorks\LoggerImport::parse("Lap number;Laps;Oil (°C);Lap time;Lap number\n;1 (Out Lap);88,5;02:54.368;1\n;2;94;02:12.821;2\n;6 (In Lap);98;00:43.598;6\n;0 (Prac 2);89;04:21.452;0\n;1;90;02:10.000;1");

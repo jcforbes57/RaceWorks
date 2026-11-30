@@ -13,10 +13,11 @@ use RaceWorks\Lookup;
 
 /**
  * Pit clock: a full-screen page for the pit box TV. The time of day in
- * track time, the team logo and a countdown to the next schedule item that
- * is on the clock. With one car, or cars on the same schedule, that's one
- * countdown; cars on different schedules (two classes running at different
- * times) get one countdown each. The schedule item says whether it's on the
+ * track time, the team logo and countdowns to the next schedule items on
+ * the clock: the series schedule on one side, the team's own items (grid
+ * closed, tugger transit, lunch) on the other. Within a side, cars on the
+ * same schedule share a countdown; cars on different schedules (two
+ * classes running at different times) get one each. The schedule item says whether it's on the
  * clock and which car it's for, so the clock follows the event schedule and
  * can be adjusted item by item.
  *
@@ -93,7 +94,7 @@ final class ClockController {
 	 */
 	public static function payload(Scope $scope, array $event): array {
 		$items = $scope->all(
-			'SELECT starts_at, ends_at, title, entry_id FROM schedule_items
+			'SELECT starts_at, ends_at, title, entry_id, is_internal FROM schedule_items
 			 WHERE team_id = :team_id AND event_id = :event AND on_clock = 1 ORDER BY starts_at, title',
 			['event' => $event['id']],
 		);
@@ -110,12 +111,14 @@ final class ClockController {
 	}
 
 	/**
-	 * Schedule rows → [{label, items: [{at_ms, label}]}], one per car (or a
+	 * Schedule rows → [{label, items: [{at_ms, label, side}]}], one per car (or a
 	 * single unnamed one when the event has no cars entered). A car gets the
 	 * items for every car plus its own. Each item counts down to its start,
 	 * and to its end when it has one ("R1 start", "R1 end"); one without an
 	 * end ("R1 grid closed") keeps its title. In a car's own list its number
 	 * is left off ("#979 R1" → "R1"), so cars on the same schedule match.
+	 * side: "series" for the series schedule, "team" for the team's own
+	 * items (Internal ticked): the clock shows them side by side.
 	 */
 	public static function cars(array $items, array $entries): array {
 		$cars = $entries ?: [['id' => null, 'race_number' => null, 'nickname' => '']];
@@ -131,7 +134,8 @@ final class ClockController {
 				$marks = $it['ends_at'] ? [[$it['starts_at'], $title . ' start'], [$it['ends_at'], $title . ' end']] : [[$it['starts_at'], $title]];
 				foreach ($marks as [$at, $label]) {
 					$ms = strtotime($at . ' UTC') * 1000;
-					$list[$ms . '|' . $label] = ['at_ms' => $ms, 'label' => $label];
+					$side = $it['is_internal'] ? 'team' : 'series';
+					$list[$side . '|' . $ms . '|' . $label] = ['at_ms' => $ms, 'label' => $label, 'side' => $side];
 				}
 			}
 			$list = array_values($list);
