@@ -541,4 +541,16 @@ test('sprint fuel plan: the workbook Fuel tab (P1)', () => {
 	assert.strictEqual(S.fuelPlan({ sessionMs: 3600000, lapMs: 90000, rate: 3, reserve: 10, transit: 4, capacity: 100, intendedLaps: 20 }).overCapacity, false, '20 laps fit');
 });
 
+test('sprint fuel plan: blank intended laps use the session maximum, rounded up', () => {
+	const f = S.fuelPlan({ sessionMs: 30 * 60000, lapMs: 133000, rate: 3.0, reserve: 10, transit: 4 });
+	assert.strictEqual(f.intended, 14, '30:00 ÷ 2:13 = 13.5 → 14 (the lap under way at the flag is run)');
+	assert.strictEqual(f.intendedDefault, true);
+	near(f.req, 3.0 * 14 + 14, 1e-9, 'required for 14 laps');
+	const exact = S.fuelPlan({ sessionMs: 3600000, lapMs: 90000, rate: 3 });
+	assert.strictEqual(exact.intended, 40, 'an exact fit is not rounded up a lap');
+	const typed = S.fuelPlan({ sessionMs: 30 * 60000, lapMs: 133000, rate: 3.0, intendedLaps: 10 });
+	assert.strictEqual(typed.intended, 10);
+	assert.strictEqual(typed.intendedDefault, false, 'a typed value wins');
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

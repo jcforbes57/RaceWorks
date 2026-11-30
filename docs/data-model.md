@@ -67,6 +67,8 @@ Text blocks resolve per section key: the event's own block if it has one, else t
 
 ```
 events ── strategy_plans (inputs + editor lock + revision) ── strategy_laps (seq, flag, lap_ms, pit fields)
+           strategy_plans.session_id ── track_sessions (kept in step with the lap count on every lap save)
+           strategy_plans.summary_best_ms / summary_fuel_per_lap_l / summary_fuel_laps (from the page's Stats, for the car's history)
 ```
 
 - Laps have browser-made ids. Saving is an upsert by id, and `deleted_at` is a soft delete so offline devices can sync deletions.

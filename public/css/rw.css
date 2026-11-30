@@ -786,6 +786,18 @@ table.sheet tr.run-collapsed { display: none; }
 .run-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px 32px; margin-top: 10px; }
 .run-col-head { margin: 0 0 6px; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--cyan); }
 .run-cols h3 { font-size: 0.78rem; margin: 10px 0 4px; }
+/* Practice run panel: start | end-of-run readings | comments. The middle
+   column is as wide as its table needs; the others share what's left. */
+.run-cols-practice { grid-template-columns: minmax(240px, 1fr) auto minmax(240px, 1fr); align-items: start; }
+@media (max-width: 1100px) { .run-cols-practice { grid-template-columns: 1fr 1fr; } .run-cols-practice > section:nth-child(2) { grid-column: 1 / -1; grid-row: 1; } }
+@media (max-width: 700px) { .run-cols-practice { grid-template-columns: 1fr; } .run-cols-practice > section:nth-child(2) { grid-row: auto; } }
+/* Grid items won't shrink below their content by default; this lets the
+   readings table scroll inside its box instead of widening the page. */
+.run-cols-practice > section { min-width: 0; }
+.run-end-grid input { width: 4.6rem; }
+.run-end-grid th.grp { text-align: center; font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); border-bottom: 1px solid var(--line-strong); }
+.run-end-grid .grp-start { padding-left: 14px; }
+.run-cols-practice .run-text textarea { width: 100%; }
 .run-weather { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .run-weather h3 { flex: 1 1 100%; }
 .run-weather label { display: flex; flex-direction: column; gap: 2px; font-size: 0.7rem; color: var(--text-3); }

@@ -305,6 +305,7 @@
 		safely('read-out', function () { renderReadout(result.summary); });
 		safely('table', function () { renderTable(result.rows); });
 		safely('stats', function () { renderStats(S.stats(state.plan, merged())); });
+		safely('summary', checkSummary);
 		safely('tires', function () { renderTires(result.summary); });
 		safely('stops', function () { renderStops(result.rows); });
 		safely('runs', function () { renderRunPanel(result.rows); });
@@ -779,7 +780,12 @@
 	function setPath(obj, path, v) {
 		var parts = path.split('.');
 		var node = obj;
-		for (var i = 0; i < parts.length - 1; i++) { node = node[parts[i]] = node[parts[i]] && typeof node[parts[i]] === 'object' ? node[parts[i]] : {}; }
+		// An empty PHP map arrives as [] — named keys set on an array are lost
+		// by JSON.stringify, so anything that isn't a plain object is replaced.
+		for (var i = 0; i < parts.length - 1; i++) {
+			var next = node[parts[i]];
+			node = node[parts[i]] = next && typeof next === 'object' && !Array.isArray(next) ? next : {};
+		}
 		if (v === null) { delete node[parts[parts.length - 1]]; } else { node[parts[parts.length - 1]] = v; }
 	}
 	// inputs: elements with data-run (pit lap id, or '' for run 1) and data-path.
@@ -862,23 +868,6 @@
 			inputs.push(el);
 			return el;
 		}
-		function grid(title, heads, rowsFn) {
-			var t = document.createElement('table');
-			t.className = 'readings-grid';
-			var h = document.createElement('tr');
-			[''].concat(heads).forEach(function (x) { h.appendChild(cell('th', x)); });
-			t.appendChild(h);
-			TI.positions.forEach(function (pos) {
-				var tr = document.createElement('tr');
-				tr.appendChild(cell('th', pos));
-				rowsFn(pos).forEach(function (el) { var td = document.createElement('td'); td.appendChild(el); tr.appendChild(td); });
-				t.appendChild(tr);
-			});
-			var wrap = document.createElement('div');
-			wrap.appendChild(cell('h3', title));
-			wrap.appendChild(t);
-			return wrap;
-		}
 		function area(path, value, label, rowsN) {
 			var wrap = document.createElement('label');
 			wrap.className = 'run-text';
@@ -895,14 +884,16 @@
 			return wrap;
 		}
 
+		// Three columns: start conditions, one end-of-run table (pressures,
+		// tire temps, brake temps on one row per corner), then comments.
+		cols.className = 'run-cols run-cols-practice';
+
 		// Start of run
 		var startCol = document.createElement('section');
 		startCol.appendChild(cell('h3', 'Start of run', 'run-col-head'));
-		startCol.appendChild(cell('p', 'Pressures for this run are in Tire pressures below.', 'muted small'));
 		var w = start.weather || {};
 		var wx = document.createElement('div');
 		wx.className = 'run-weather';
-		wx.appendChild(cell('h3', 'Weather'));
 		[['Air °' + U.temp, 'start.weather.air_c', w.air_c, 't'], ['Track °' + U.temp, 'start.weather.track_c', w.track_c, 't'], ['Tires °' + U.temp, 'start.weather.tire_c', w.tire_c, 't'],
 			['Humidity %', 'start.weather.humidity', w.humidity, 'n'], ['Sky', 'start.weather.sky', w.sky, 'text']].forEach(function (x) {
 			var l = document.createElement('label');
@@ -911,25 +902,60 @@
 			wx.appendChild(l);
 		});
 		startCol.appendChild(wx);
-		startCol.appendChild(area('start.setup', start.setup, 'Setup changes before this run (one per line)'));
+		startCol.appendChild(area('start.setup', start.setup, 'Setup changes before this run (one per line)', 4));
+		startCol.appendChild(cell('p', 'Cold pressures and the baseline method are in Tire pressures below.', 'muted small'));
 		cols.appendChild(startCol);
 
-		// End of run
+		// End of run: everything read off the car, corner by corner. Hot and
+		// bled-to are the same fields as in Tire pressures below.
 		var endCol = document.createElement('section');
 		endCol.appendChild(cell('h3', 'End of run' + (run.open ? ' (still out)' : ''), 'run-col-head'));
 		var hot = end.hot || {};
-		endCol.appendChild(grid('Tire temps (°' + U.temp + ')', ['In', 'Mid', 'Out'], function (pos) {
-			var x = hot[pos] || {};
-			return [input('end.hot.' + pos + '.in_c', x.in_c, 't'), input('end.hot.' + pos + '.mid_c', x.mid_c, 't'), input('end.hot.' + pos + '.out_c', x.out_c, 't')];
-		}));
+		var bled = end.bled || {};
 		var br = end.brakes || {};
-		endCol.appendChild(grid('Brake temps (°' + U.temp + ')', ['Disc', 'Caliper'], function (pos) {
-			var x = br[pos] || {};
-			return [input('end.brakes.' + pos + '.disc_c', x.disc_c, 't'), input('end.brakes.' + pos + '.caliper_c', x.caliper_c, 't')];
-		}));
-		endCol.appendChild(area('end.driver', end.driver, 'Driver comments', 3));
-		endCol.appendChild(area('end.engineer', end.engineer, 'Engineer comments', 3));
+		var t = document.createElement('table');
+		t.className = 'readings-grid run-end-grid';
+		var groups = document.createElement('tr');
+		[['', 1], ['Pressure (' + U.pressure + ')', 2], ['Tire °' + U.temp, 3], ['Brake °' + U.temp, 2]].forEach(function (g) {
+			var th = cell('th', g[0], g[0] ? 'grp' : '');
+			th.colSpan = g[1];
+			groups.appendChild(th);
+		});
+		t.appendChild(groups);
+		var heads = document.createElement('tr');
+		['', 'Hot', 'Bled to', 'In', 'Mid', 'Out', 'Disc', 'Caliper'].forEach(function (x, i) {
+			heads.appendChild(cell('th', x, i === 1 || i === 3 || i === 6 ? 'grp-start' : ''));
+		});
+		t.appendChild(heads);
+		TI.positions.forEach(function (pos) {
+			var x = hot[pos] || {};
+			var b = br[pos] || {};
+			var tr = document.createElement('tr');
+			tr.appendChild(cell('th', pos));
+			[input('end.hot.' + pos + '.kpa', x.kpa, 'p', pos + ' hot pressure'), input('end.bled.' + pos, bled[pos], 'p', pos + ' bled to'),
+				input('end.hot.' + pos + '.in_c', x.in_c, 't', pos + ' tire inside'), input('end.hot.' + pos + '.mid_c', x.mid_c, 't', pos + ' tire middle'),
+				input('end.hot.' + pos + '.out_c', x.out_c, 't', pos + ' tire outside'),
+				input('end.brakes.' + pos + '.disc_c', b.disc_c, 't', pos + ' disc'), input('end.brakes.' + pos + '.caliper_c', b.caliper_c, 't', pos + ' caliper')
+			].forEach(function (el, i) {
+				var td = document.createElement('td');
+				if (i === 0 || i === 2 || i === 5) { td.className = 'grp-start'; }
+				td.appendChild(el);
+				tr.appendChild(td);
+			});
+			t.appendChild(tr);
+		});
+		var scroll = document.createElement('div');
+		scroll.className = 'table-scroll';
+		scroll.appendChild(t);
+		endCol.appendChild(scroll);
 		cols.appendChild(endCol);
+
+		// Comments
+		var notesCol = document.createElement('section');
+		notesCol.appendChild(cell('h3', 'Comments', 'run-col-head'));
+		notesCol.appendChild(area('end.driver', end.driver, 'Driver', 3));
+		notesCol.appendChild(area('end.engineer', end.engineer, 'Engineer', 3));
+		cols.appendChild(notesCol);
 		box.appendChild(cols);
 
 		if (!canEdit) { return; }
@@ -941,7 +967,7 @@
 		save.addEventListener('click', function () {
 			save.disabled = true;
 			msg.textContent = 'Saving…';
-			saveRunInputs(inputs, false)
+			saveRunInputs(inputs, true)
 				.then(function () { save.blur(); box.dataset.sig = ''; render(); })
 				.catch(function (err) {
 					save.disabled = false;
@@ -1041,6 +1067,9 @@
 			outs.maxReq.parentNode.title = r.maxOverCapacity ? 'A full session needs more than the tank holds: plan a stop or fewer laps' : '';
 			outs.req.parentNode.title = r.overCapacity ? 'More than the tank holds (' + toUnit(pnum(p.tank_capacity_l)) + ' ' + U.fuel + ')' : '';
 			outs.intended.textContent = r.intendedOver ? 'More laps than fit in the session' : '';
+			// Blank intended laps: the session maximum, shown as the field's placeholder.
+			fields.intended_laps.el.placeholder = r.intendedDefault ? String(r.intended) + ' (max)' : '';
+			outs.req.parentNode.firstChild.textContent = r.intendedDefault ? 'Required for ' + r.intended + ' laps (session max)' : 'Required for intended laps';
 			var est = value('fuel_per_lap_l');
 			var vs = function (rate) { return rate === null ? '—' : toUnit(rate) + ' ' + U.fuel + '/lap' + (est ? ' (' + (rate >= est ? '+' : '') + ((rate / est - 1) * 100).toFixed(0) + '% vs est.)' : ''); };
 			outs.pumpUsed.textContent = both(r.pumpUsed);
@@ -1834,6 +1863,37 @@
 		return copy;
 	}
 
+	// Best lap and measured fuel per lap, as in the Stats table, sent with each
+	// lap save so the car's history can show them.
+	function summary() {
+		try {
+			var o = S.stats(state.plan, merged()).overall;
+			return { best_ms: o.bestMs, fuel_per_lap_l: o.fuelPerLap, fuel_laps: o.fuelLaps };
+		} catch (e) {
+			return null;
+		}
+	}
+
+	// Stored summary out of date (sheet made before it was kept, or settings
+	// changed the fuel sums)? Send it once; lap saves keep it current after that.
+	var summarySent = null;
+	function checkSummary() {
+		if (!boot.canEdit || Object.keys(state.outbox).length) { return; }
+		var now = summary();
+		if (!now) { return; }
+		var p = state.plan;
+		var same = function (a, b, tol) { return (a === null || a === undefined) ? (b === null || b === undefined) : (b !== null && b !== undefined && Math.abs(a - b) <= tol); };
+		var stored = function (v) { return v === null || v === undefined || v === '' ? null : Number(v); };
+		if (same(now.best_ms, stored(p.summary_best_ms), 0.5) && same(now.fuel_per_lap_l, stored(p.summary_fuel_per_lap_l), 0.0001)) { return; }
+		var key = JSON.stringify(now);
+		if (summarySent === key) { return; }
+		summarySent = key;
+		RW.postJSON('/strategy/' + planId + '/summary', { summary: now }).then(function () {
+			p.summary_best_ms = now.best_ms;
+			p.summary_fuel_per_lap_l = now.fuel_per_lap_l;
+		}).catch(function () { summarySent = null; });
+	}
+
 	function sync() {
 		var ids = Object.keys(state.outbox);
 		if (!ids.length || state.syncing || !state.editor.is_me) {
@@ -1843,7 +1903,7 @@
 		state.syncing = true;
 		var sent = {};
 		ids.forEach(function (id) { sent[id] = state.outbox[id]._v; });
-		RW.postJSON('/strategy/' + planId + '/laps', { laps: ids.map(function (id) { return strip(state.outbox[id]); }) })
+		RW.postJSON('/strategy/' + planId + '/laps', { laps: ids.map(function (id) { return strip(state.outbox[id]); }), summary: summary() })
 			.then(function (res) {
 				(res.saved || []).forEach(function (id) {
 					var lap = state.outbox[id];

@@ -4,7 +4,7 @@
 		<?php if (can('garage.edit') && $hasEntries): ?><a href="<?= e(url('/sessions/new', ['event_id' => $event['id']])) ?>">+ Log a session</a><?php endif; ?>
 	</div>
 </div>
-<p class="hint">Every session adds distance to the car and to each part installed on it at the time. Times are <?= e($event['zone']) ?>.</p>
+<p class="hint">Every session adds distance to the car and to each part installed on it at the time. Run sheets add theirs here as laps are entered; log other running (a shakedown, a test day without a run sheet) by hand. Times are <?= e($event['zone']) ?>.</p>
 
 <?php if (!$hasEntries): ?>
 	<p class="empty">Enter a car in this event (Overview tab) before logging sessions.</p>
@@ -19,7 +19,7 @@
 			<tr>
 				<td class="nowrap"><?= e(fmt_dt($r['starts_at'], $event['zone'], 'D M j g:i A')) ?></td>
 				<td><a href="<?= e(url('/assets/' . $r['asset_id'])) ?>"><?= e($r['nickname']) ?></a></td>
-				<td><?= e(ucfirst($r['kind'])) ?><?= $r['name'] ? ' · ' . e($r['name']) : '' ?></td>
+				<td><?= e(ucfirst($r['kind'])) ?><?= $r['name'] ? ' · ' . e($r['name']) : '' ?><?php if (($r['notes'] ?? '') === 'From the run sheet'): ?><span class="sub">from the run sheet</span><?php endif; ?></td>
 				<td class="hide-sm"><?= e($r['layout_name']) ?></td>
 				<td class="num"><?= e($r['laps']) ?></td>
 				<td class="num"><?= e(dist($r['km'])) ?><?php if ($r['distance_km_override'] !== null): ?><span class="sub">manual</span><?php endif; ?></td>

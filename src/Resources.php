@@ -763,8 +763,8 @@ final class Resources {
 					'reserve_l' => ['label' => 'Reserve', 'type' => 'fuel', 'help' => 'Fuel you never plan to use'],
 					'start_fuel_l' => ['label' => 'Fuel in car at start', 'type' => 'fuel', 'help' => 'Blank = full tank'],
 					'transit_fuel_l' => ['label' => 'Transit + warm-up fuel', 'type' => 'fuel', 'help' => 'Out lap, grid and formation: added to the fuel plan before the laps. Practice / qualifying / sprint.'],
-					'intended_laps' => ['label' => 'Intended laps', 'type' => 'int', 'help' => 'Laps you plan to run; the fuel plan works out the fuel for them.'],
-					'fuel_per_lap_l' => ['label' => 'Fuel per green lap', 'type' => 'fuel', 'required' => true, 'decimals' => 3],
+					'intended_laps' => ['label' => 'Intended laps', 'type' => 'int', 'help' => 'Laps you plan to run; the fuel plan works out the fuel for them. Leave blank for the most the session allows (length ÷ regular lap, rounded up).'],
+					'fuel_per_lap_l' => ['label' => 'Fuel per green lap', 'type' => 'fuel', 'required' => true, 'decimals' => 3, 'help' => "At a new event this starts from the car's last fuel per distance × this track's length."],
 					'fuel_per_lap_caution_l' => ['label' => 'Fuel per yellow lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green'],
 					'fuel_per_lap_pace_l' => ['label' => 'Fuel per pace lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as yellow'],
 					'fuel_per_lap_save_l' => ['label' => 'Fuel per fuel-save lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green. Drivers can have their own rates (strategy page).'],
@@ -815,7 +815,24 @@ final class Resources {
 							$prev[$k] = $rules[$k];
 						}
 					}
-					return $prev + [
+					// First run sheet of the event: start fuel per lap from the car's
+					// most recent fuel per km elsewhere × this track's length.
+					$fuelEstimate = [];
+					$hasSheet = scope()->value('SELECT 1 FROM strategy_plans WHERE team_id = :team_id AND event_id = :event LIMIT 1', ['event' => $parent['id']]);
+					$entryId = array_key_first($entries);
+					if (!$hasSheet && $entryId && $length) {
+						$assetId = scope()->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $entryId]);
+						$history = $assetId ? \RaceWorks\Controllers\StrategyController::carHistory((string) $assetId) : [];
+						unset($history[$parent['id']]);
+						$perKm = null;
+						foreach ($history as $h) {
+							$perKm = $h['fuel_per_km_l'] ?? $perKm;   // in event order: the latest wins
+						}
+						if ($perKm) {
+							$fuelEstimate['fuel_per_lap_l'] = round($perKm * (float) $length, 3);
+						}
+					}
+					return $prev + $fuelEstimate + [
 						'mode' => in_array($mode, ['practice', 'qualifying', 'race'], true) ? $mode : 'race',
 						'entry_id' => array_key_first($entries),
 						'track_length_km' => $length,
@@ -831,6 +848,8 @@ final class Resources {
 				'after_save' => function (string $id, array $data, ?array $row): void {
 					if ($row !== null) {
 						scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+						// Name, mode, start or car changed: its session follows.
+						\RaceWorks\Controllers\StrategyController::syncTrackSession(scope()->find('strategy_plans', $id));
 					}
 				},
 				'back' => fn (?array $row, ?array $parent) => $row ? '/strategy/' . $row['id'] : '/events/' . ($parent['id'] ?? '') . '/strategy',

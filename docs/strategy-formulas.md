@@ -144,6 +144,8 @@ From the run sheet workbook's Fuel tab (and Data tab: regular lap, desired reser
 | Est. max laps | session length ÷ regular lap (plan target lap) |
 | Max required | est. L/lap × est. max laps + desired reserve + transit/warm-up |
 | Required | est. L/lap × intended laps + desired reserve + transit/warm-up |
+| Intended laps, blank | the session maximum, rounded up (session ÷ regular lap → 13.5 becomes 14): the lap under way when time runs out is still run, and rounding up errs toward carrying fuel |
+| Fuel per distance (car history) | final session's measured L/lap ÷ that run sheet's track length; a new event's first run sheet starts its fuel per green lap from the car's latest figure × the new track's length |
 | By weight | litres × fuel density (event, else team) |
 | Pump used | installed (fuel in car at start) − pumped out |
 | Pump L/lap | pump used ÷ laps run (pace laps not counted) |

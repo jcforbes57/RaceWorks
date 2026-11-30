@@ -818,6 +818,8 @@
 	 *   est. max laps   = session length ÷ regular lap time
 	 *   max required    = L/lap × max laps + reserve + transit/warm-up
 	 *   required        = L/lap × intended laps + reserve + transit/warm-up
+	 *   intended laps left blank → the most the session allows: max laps
+	 *     rounded up, as the lap under way when time runs out is still run
 	 * After it (laps from the lap log, pace laps not counted):
 	 *   pump used = installed − pumped out          → ÷ laps = pump L/lap
 	 *   dash used = dash level start − dash level end → ÷ laps = dash L/lap
@@ -837,6 +839,12 @@
 			if (rate !== null) { out.maxReq = rate * out.maxLaps + extra; }
 		}
 		var intended = num(inp.intendedLaps);
+		out.intendedDefault = false;
+		if (intended === null && out.maxLaps !== null) {
+			intended = Math.ceil(out.maxLaps - 1e-9);
+			out.intendedDefault = true;
+		}
+		out.intended = intended;
 		if (rate !== null && intended !== null) {
 			out.req = rate * intended + extra;
 			out.intendedOver = out.maxLaps !== null && intended > out.maxLaps + 1e-9;
