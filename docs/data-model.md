@@ -39,7 +39,7 @@ teams ─┬─ team_members ── users ── user_sessions
 ```
 part_types ── parts ─┬─ installations (part on asset at position, installed_at → removed_at)
          │           ├─ part_set_members (part in set, joined_at → left_at)
-         │           └─ wear_readings (inside_mm, center_mm, outside_mm)
+         │           └─ wear_readings (inside_mm, center_mm, outside_mm; pads: inner, single, outer; checklist_item_id)
          └── part_sets
 ```
 

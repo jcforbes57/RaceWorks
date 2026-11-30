@@ -149,7 +149,7 @@ final class ChecklistsController {
 			'checked_at' => Time::nowUtc(),
 		];
 		scope()->update('checklist_items', $itemId, $data);
-		$linked = $value !== null && isset($spec['link']) ? $this->applyLink($list, $spec['link'], $value) : null;
+		$linked = $value !== null && isset($spec['link']) ? $this->applyLink($list, $spec['link'], $value, $itemId) : null;
 		scope()->update('checklists', $list['id'], ['updated_at' => Time::nowUtc()], false);
 		$fresh = array_values(array_filter($this->items($id), fn ($i) => $i['id'] === $itemId))[0];
 		return Response::json(['ok' => true, 'item' => $fresh, 'linked' => $linked]);
@@ -272,7 +272,7 @@ final class ChecklistsController {
 	 * for the page ("Saved to FP1's fuel plan"), or null when there's no run
 	 * sheet to write to.
 	 */
-	private function applyLink(array $list, string $link, array $value): ?string {
+	private function applyLink(array $list, string $link, array $value, string $itemId): ?string {
 		$plan = $list['plan_id'] ? scope()->find('strategy_plans', $list['plan_id']) : null;
 		switch ($link) {
 			case 'pumpout':
@@ -319,8 +319,92 @@ final class ChecklistsController {
 				}
 				$this->bump($plan['id']);
 				return 'Saved as ' . $plan['name'] . "'s actual start pressures.";
+			case 'pads':
+				return $this->savePadWear($list, $plan, $value['f'] ?? [], $itemId);
 		}
 		return null;
+	}
+
+	/**
+	 * The 8 pad fields, read across each axle from left to right as the crew
+	 * stands at the car: FA 1 is the LF outer pad, FA 2 LF inner, FA 3 RF
+	 * inner, FA 4 RF outer, and the same for RA on the rear.
+	 */
+	public const PAD_FIELDS = [
+		'FA 1' => ['FL', 'outside_mm'], 'FA 2' => ['FL', 'inside_mm'], 'FA 3' => ['FR', 'inside_mm'], 'FA 4' => ['FR', 'outside_mm'],
+		'RA 1' => ['RL', 'outside_mm'], 'RA 2' => ['RL', 'inside_mm'], 'RA 3' => ['RR', 'inside_mm'], 'RA 4' => ['RR', 'outside_mm'],
+	];
+
+	/**
+	 * Pad thicknesses → one wear reading per corner on the pads fitted to the
+	 * car (inner pad in inside_mm, outer in outside_mm). Readings belong to the
+	 * session the pads just ran: the previous run sheet's session. Saving the
+	 * item again updates the same readings.
+	 */
+	private function savePadWear(array $list, ?array $plan, array $fields, string $itemId): ?string {
+		$entryId = $list['entry_id'] ?: ($plan['entry_id'] ?? null);
+		$assetId = $entryId ? scope()->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $entryId]) : null;
+		if (!$assetId) {
+			return null;
+		}
+		$byCorner = self::padsByCorner($fields);
+		if (!$byCorner) {
+			return null;
+		}
+		$pads = [];
+		foreach (scope()->all(
+			"SELECT i.position, i.part_id FROM installations i JOIN parts p ON p.id = i.part_id JOIN part_types pt ON pt.id = p.part_type_id
+			 WHERE i.team_id = :team_id AND i.asset_id = :asset AND i.removed_at IS NULL AND pt.category = 'brake_pad'",
+			['asset' => $assetId],
+		) as $row) {
+			$pads[$row['position']] = $row['part_id'];
+		}
+		$prev = $plan ? $this->previousPlan($plan) : null;
+		$sessionId = $prev && $prev['session_id'] && scope()->find('track_sessions', $prev['session_id']) ? $prev['session_id'] : null;
+		$saved = [];
+		$missing = [];
+		foreach ($byCorner as $pos => $mm) {
+			if (!isset($pads[$pos])) {
+				$missing[] = $pos;
+				continue;
+			}
+			$data = $mm + [
+				'measured_at' => Time::nowUtc(),
+				'session_id' => $sessionId,
+				'notes' => mb_substr('Checklist: ' . $list['title'], 0, 255),
+				'created_by' => Auth::userId(),
+			];
+			$existing = scope()->value(
+				'SELECT id FROM wear_readings WHERE team_id = :team_id AND checklist_item_id = :item AND part_id = :part',
+				['item' => $itemId, 'part' => $pads[$pos]],
+			);
+			if ($existing) {
+				scope()->update('wear_readings', $existing, $data);
+			} else {
+				scope()->insert('wear_readings', $data + ['part_id' => $pads[$pos], 'checklist_item_id' => $itemId]);
+			}
+			$saved[] = $pos;
+		}
+		$note = $saved ? 'Pad wear saved to the garage for ' . implode(', ', $saved) . ($prev ? ' (after ' . $prev['name'] . ')' : '') . '.' : '';
+		if ($missing) {
+			$note .= ($note ? ' ' : '') . 'No pads fitted at ' . implode(', ', $missing) . ' in the garage, so not saved there.';
+		}
+		return $note;
+	}
+
+	/**
+	 * {"FA 1": 14, "FA 2": 13.5, …} → ["FL" => ["inside_mm" => 13.5, "outside_mm" => 14, "center_mm" => null], …].
+	 * A corner with neither pad entered is left out.
+	 */
+	public static function padsByCorner(array $fields): array {
+		$out = [];
+		foreach (self::PAD_FIELDS as $name => [$pos, $col]) {
+			if (isset($fields[$name]) && is_numeric($fields[$name])) {
+				$out[$pos] ??= ['inside_mm' => null, 'center_mm' => null, 'outside_mm' => null];
+				$out[$pos][$col] = round((float) $fields[$name], 2);
+			}
+		}
+		return $out;
 	}
 
 	/** Open run sheets pick up the change on their next poll. */

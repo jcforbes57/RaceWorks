@@ -4,6 +4,11 @@ use RaceWorks\Core\Units;
 $unit = distance_unit();
 $tu = tread_unit();
 $isTire = $part['category'] === 'tire';
+// Pads read from a checklist carry the inner pad (inside_mm) and the outer
+// pad (outside_mm) of the corner; the garage wear form gives one thickness.
+$padSides = $part['category'] === 'brake_pad'
+	&& array_filter($readings, fn ($r) => $r['inside_mm'] !== null || $r['outside_mm'] !== null);
+$hasCenter = (bool) array_filter($readings, fn ($r) => $r['center_mm'] !== null);
 
 /*
  * Wear chart: tread depth (up) against distance run (across), drawn as an
@@ -27,13 +32,19 @@ if (count($points) >= 2) {
 	$minY = min(0, min($vals)); $maxY = max($vals) * 1.1; $spanY = max($maxY - $minY, 0.1);
 	$px = fn ($x) => $pad + ($x - $minX) / $spanX * ($w - $pad * 2);
 	$py = fn ($y) => $h - $pad + 10 - ($y - $minY) / $spanY * ($h - $pad - 10);
-	$series = $isTire ? ['inside_mm' => 'Inside', 'center_mm' => 'Center', 'outside_mm' => 'Outside'] : ['center_mm' => 'Thickness'];
+	$series = $isTire ? ['inside_mm' => 'Inside', 'center_mm' => 'Center', 'outside_mm' => 'Outside']
+		: ($padSides ? ['inside_mm' => 'Inner pad', 'outside_mm' => 'Outer pad'] : ['center_mm' => 'Thickness']);
 	$lines = [];
 	foreach ($series as $k => $label) {
 		$pts = [];
 		foreach ($points as $i => $r) {
-			if ($r[$k] !== null) {
-				$pts[] = round($px($xs[$i]), 1) . ',' . round($py((float) Units::mmTo((float) $r[$k], $tu)), 1);
+			$v = $r[$k];
+			// An older single-thickness pad reading stands for both pads, so the lines join up.
+			if ($v === null && $padSides && $r['inside_mm'] === null && $r['outside_mm'] === null) {
+				$v = $r['center_mm'];
+			}
+			if ($v !== null) {
+				$pts[] = round($px($xs[$i]), 1) . ',' . round($py((float) Units::mmTo((float) $v, $tu)), 1);
 			}
 		}
 		$lines[$k] = ['label' => $label, 'points' => implode(' ', $pts)];
@@ -109,7 +120,9 @@ if (count($points) >= 2) {
 	<div class="table-scroll">
 	<table class="grid">
 		<thead><tr><th>Measured</th><th class="num">At distance</th>
-			<?php if ($isTire): ?><th class="num">Inside</th><th class="num">Center</th><th class="num">Outside</th><?php else: ?><th class="num">Thickness</th><?php endif; ?>
+			<?php if ($isTire): ?><th class="num">Inside</th><th class="num">Center</th><th class="num">Outside</th>
+			<?php elseif ($padSides): ?><th class="num">Inner pad</th><th class="num">Outer pad</th><?php if ($hasCenter): ?><th class="num">Thickness</th><?php endif; ?>
+			<?php else: ?><th class="num">Thickness</th><?php endif; ?>
 			<th class="hide-sm">After</th><th class="act"></th></tr></thead>
 		<tbody>
 		<?php foreach (array_reverse($readings) as $r): ?>
@@ -118,6 +131,8 @@ if (count($points) >= 2) {
 				<td class="num"><?= e(fmt_num(Units::kmTo($r['km_at'], $unit), 1)) ?></td>
 				<?php if ($isTire): ?>
 					<td class="num"><?= e(tread($r['inside_mm'])) ?></td><td class="num"><?= e(tread($r['center_mm'])) ?></td><td class="num"><?= e(tread($r['outside_mm'])) ?></td>
+				<?php elseif ($padSides): ?>
+					<td class="num"><?= e(tread($r['inside_mm'])) ?></td><td class="num"><?= e(tread($r['outside_mm'])) ?></td><?php if ($hasCenter): ?><td class="num"><?= e(tread($r['center_mm'])) ?></td><?php endif; ?>
 				<?php else: ?>
 					<td class="num"><?= e(tread($r['center_mm'])) ?></td>
 				<?php endif; ?>
@@ -135,6 +150,15 @@ if (count($points) >= 2) {
 		?>
 		<?php if ($skew !== null && abs($skew) >= 0.5): ?>
 			<p class="hint">Latest reading: the <?= $skew < 0 ? 'inside' : 'outside' ?> edge is <?= e(number_format(abs((float) Units::mmTo($skew, $tu)), Units::treadDecimals($tu))) ?> <?= e(Units::treadLabel($tu)) ?> more worn than the <?= $skew < 0 ? 'outside' : 'inside' ?>. Worth a look at camber and pressures.</p>
+		<?php endif; ?>
+	<?php endif; ?>
+	<?php if ($padSides && $part['wear']): ?>
+		<?php
+		$w = $part['wear'];
+		$taper = ($w['inside_mm'] !== null && $w['outside_mm'] !== null) ? (float) $w['inside_mm'] - (float) $w['outside_mm'] : null;
+		?>
+		<?php if ($taper !== null && abs($taper) >= 1.0): ?>
+			<p class="hint">Latest reading: the <?= $taper < 0 ? 'inner' : 'outer' ?> pad is <?= e(number_format(abs((float) Units::mmTo($taper, $tu)), Units::treadDecimals($tu))) ?> <?= e(Units::treadLabel($tu)) ?> thinner than the <?= $taper < 0 ? 'outer' : 'inner' ?>. Worth checking the caliper pistons for sticking and the pads for knock-back.</p>
 		<?php endif; ?>
 	<?php endif; ?>
 <?php endif; ?>

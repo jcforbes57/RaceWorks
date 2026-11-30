@@ -57,9 +57,10 @@ $label = Units::treadLabel($tu);
 				$pos = $p['location']['position'] ?? ($p['set']['slot'] ?? '');
 				$prev = $p['wear'];
 				$isTire = $p['category'] === 'tire';
+				$isPad = $p['category'] === 'brake_pad';
 			?>
 				<?php if ($p['type_name'] !== $lastType): $lastType = $p['type_name']; ?>
-					<tr class="group"><td colspan="5"><?= e($p['type_name']) ?><?= $isTire ? '' : ' — one thickness reading' ?></td></tr>
+					<tr class="group"><td colspan="5"><?= e($p['type_name']) ?><?= $isTire ? '' : ($isPad ? ' — inner pad under Inside, outer pad under Outside' : ' — one thickness reading') ?></td></tr>
 				<?php endif; ?>
 				<tr>
 					<td class="mono"><?= e($pos) ?></td>
@@ -70,6 +71,14 @@ $label = Units::treadLabel($tu);
 								<input name="wear[<?= e($p['id']) ?>][<?= $k ?>]" inputmode="decimal" autocomplete="off" aria-label="<?= e($pos . ' ' . $k) ?>">
 								<?php if ($prev && $prev[$k . '_mm'] !== null): ?><span class="prev">was <?= e(tread($prev[$k . '_mm'])) ?></span><?php endif; ?>
 							</td>
+						<?php endforeach; ?>
+					<?php elseif ($isPad): ?>
+						<?php foreach (['inside' => 'inner', 'center' => null, 'outside' => 'outer'] as $k => $side): ?>
+							<td class="num"><?php if ($side): ?>
+								<input name="wear[<?= e($p['id']) ?>][<?= $k ?>]" inputmode="decimal" autocomplete="off" aria-label="<?= e($pos . ' ' . $side . ' pad') ?>">
+								<?php if ($prev && $prev[$k . '_mm'] !== null): ?><span class="prev">was <?= e(tread($prev[$k . '_mm'])) ?></span>
+								<?php elseif ($prev && $prev['center_mm'] !== null): ?><span class="prev">was <?= e(tread($prev['center_mm'])) ?></span><?php endif; ?>
+							<?php endif; ?></td>
 						<?php endforeach; ?>
 					<?php else: ?>
 						<td></td>

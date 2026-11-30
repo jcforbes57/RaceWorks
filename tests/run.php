@@ -189,6 +189,9 @@ check($ck[2]['spec'] === ['link' => 'pumpout', 'note' => 'litres'], 'checklist: 
 check($ck[3]['spec']['choice'] === ['Save', 'Discard'] && $ck[4]['spec'] === ['text' => true], 'checklist: choices and text');
 check(!isset($ck[5]['spec']['link']), 'checklist: unknown links are ignored');
 check(count(\RaceWorks\Checklist::parse(\RaceWorks\Checklist::WORK_LIST_718)) === 22, 'the 718 work list template parses to 22 items');
+$pads = \RaceWorks\Controllers\ChecklistsController::padsByCorner(['FA 1' => 14, 'FA 2' => 13.5, 'FA 3' => 13, 'FA 4' => 12.5, 'RA 2' => 11, 'RA 4' => 'x']);
+check($pads['FL'] === ['inside_mm' => 13.5, 'center_mm' => null, 'outside_mm' => 14.0] && $pads['FR'] === ['inside_mm' => 13.0, 'center_mm' => null, 'outside_mm' => 12.5], 'pads: FA 1-4 read LF outer, LF inner, RF inner, RF outer');
+check(array_keys($pads) === ['FL', 'FR', 'RL'] && $pads['RL']['inside_mm'] === 11.0 && $pads['RL']['outside_mm'] === null, 'pads: rear the same way, blank and bad corners left out');
 
 // ── Logger CSV ───────────────────────────────────────────────────────────────
 $lg = \RaceWorks\LoggerImport::parse("Lap number;Laps;Oil (°C);Lap time;Lap number\n;1 (Out Lap);88,5;02:54.368;1\n;2;94;02:12.821;2\n;6 (In Lap);98;00:43.598;6\n;0 (Prac 2);89;04:21.452;0\n;1;90;02:10.000;1");

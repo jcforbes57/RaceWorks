@@ -10,7 +10,7 @@ namespace RaceWorks;
  *     ## Between sessions
  *     Clean inside and out
  *     Pump out fuel | link: pumpout
- *     Record pad thickness | input: mm | fields: FA 1, FA 2, FA 3, FA 4, RA 1, RA 2, RA 3, RA 4
+ *     Record pad thickness | input: mm | fields: FA 1, FA 2, FA 3, FA 4, RA 1, RA 2, RA 3, RA 4 | link: pads | note: Across each axle left to right: LF outer, LF inner, RF inner, RF outer
  *     Wheels torqued | note: 140 Nm
  *     Setup changes before next session | text
  *     Tires coming off | choice: Save, Discard
@@ -27,11 +27,12 @@ namespace RaceWorks;
  *       tires_next       tire set for the next session → its starting tires
  *       pressures_next   cold pressures for the next session → its actual start
  *       pitlane          tire set (and pressures) taken to pit lane: recorded only
+ *       pads             8 pad thicknesses → wear readings on the car's pads in the garage
  *
  * Each line becomes a checklist item; its options are kept as JSON (spec).
  */
 final class Checklist {
-	public const LINKS = ['pumpout', 'fuel_next', 'tires_next', 'pressures_next', 'pitlane'];
+	public const LINKS = ['pumpout', 'fuel_next', 'tires_next', 'pressures_next', 'pitlane', 'pads'];
 
 	/** @return list<array{section: ?string, label: string, spec: array}> */
 	public static function parse(string $definition): array {
@@ -97,7 +98,7 @@ Clean inside and out
 Clean intakes and side scoops
 Visual check of engine compartment fans
 Brake inspection
-Record pad thickness | input: mm | fields: FA 1, FA 2, FA 3, FA 4, RA 1, RA 2, RA 3, RA 4
+Record pad thickness | input: mm | fields: FA 1, FA 2, FA 3, FA 4, RA 1, RA 2, RA 3, RA 4 | link: pads | note: Across each axle left to right: LF outer, LF inner, RF inner, RF outer
 Suspension inspection
 Drive line inspection
 Tires coming off | choice: Save, Discard
