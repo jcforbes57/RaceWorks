@@ -15,6 +15,7 @@ declare(strict_types=1);
 use RaceWorks\Controllers\AssetsController;
 use RaceWorks\Controllers\AuthController;
 use RaceWorks\Controllers\DashboardController;
+use RaceWorks\Controllers\ClockController;
 use RaceWorks\Controllers\DocController;
 use RaceWorks\Controllers\EventsController;
 use RaceWorks\Controllers\FuelController;
@@ -42,6 +43,9 @@ return function (Router $r): void {
 
 	// Event doc shared by unlisted link — no account needed.
 	$r->get('/d/{token}', [DocController::class, 'shared'], ['public' => true]);
+	// Pit clock by unlisted link, for a screen in the pit box without an account.
+	$r->get('/c/{token}', [ClockController::class, 'shared'], ['public' => true]);
+	$r->get('/c/{token}/data', [ClockController::class, 'sharedData'], ['public' => true]);
 
 	// Database updates after a deploy
 	$r->get('/setup/migrate', [SetupController::class, 'migrateForm'], ['perm' => 'team.manage']);
@@ -88,6 +92,9 @@ return function (Router $r): void {
 	$r->get('/events/{id}/doc', [DocController::class, 'preview']);
 	$r->get('/events/{id}/print', [DocController::class, 'print']);
 	$r->post('/events/{id}/share', [DocController::class, 'share'], ['perm' => 'logistics.edit']);
+	$r->get('/events/{id}/clock', [ClockController::class, 'show']);
+	$r->get('/events/{id}/clock/data', [ClockController::class, 'data']);
+	$r->post('/events/{id}/clock/share', [ClockController::class, 'share'], ['perm' => 'logistics.edit']);
 
 	// ── Garage ────────────────────────────────────────────────────────────────
 	$r->get('/garage', [GarageController::class, 'index']);

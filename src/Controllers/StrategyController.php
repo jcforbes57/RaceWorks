@@ -198,7 +198,19 @@ final class StrategyController {
 								'ends_at' => gmdate('Y-m-d H:i:s', strtotime($x['start'] . ' UTC') + intdiv($x['length'], 1000)),
 								'title' => ($number ? '#' . $number . ' ' : '') . $x['name'],
 								'is_internal' => 0,
+								'clock_side' => 'left',
 								'notes' => $x['pregrid'] ? 'Pre-grid closes ' . Time::local($x['pregrid'], $zone, 'g:i A') : null,
+							]);
+						}
+						if ($x['pregrid']) {
+							// A deadline on the pit clock.
+							$s->insert('schedule_items', [
+								'event_id' => $eventId,
+								'starts_at' => $x['pregrid'],
+								'title' => ($number ? '#' . $number . ' ' : '') . $x['name'] . ' grid closed',
+								'is_internal' => 1,
+								'clock_side' => 'right',
+								'notes' => 'From the run sheet',
 							]);
 						}
 						$made++;

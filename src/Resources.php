@@ -709,9 +709,14 @@ final class Resources {
 					'location' => ['label' => 'Where', 'max' => 120, 'placeholder' => 'Suite 205'],
 					'is_internal' => ['label' => 'Internal', 'type' => 'checkbox', 'check_label' => 'Team-internal (not the series schedule)'],
 					'is_highlight' => ['label' => 'Highlight', 'type' => 'checkbox', 'check_label' => 'Bold in the event doc'],
+					'clock_side' => ['label' => 'Pit clock', 'type' => 'select', 'required' => true, 'options' => [
+						'left' => 'Sessions: count down to the start, then the end',
+						'right' => 'Deadlines: grid closed, tugger transit…',
+						'hide' => 'Not on the clock',
+					], 'help' => 'The pit clock shows the next item in each column'],
 					'notes' => ['label' => 'Notes', 'max' => 255, 'wide' => true],
 				],
-				'defaults' => fn (?array $parent) => ['is_internal' => 1, 'starts_at' => Time::toUtc(($parent['start_date'] ?? date('Y-m-d')) . 'T08:00', Lookup::eventZone($parent))],
+				'defaults' => fn (?array $parent) => ['clock_side' => 'hide', 'is_internal' => 1, 'starts_at' => Time::toUtc(($parent['start_date'] ?? date('Y-m-d')) . 'T08:00', Lookup::eventZone($parent))],
 				'back' => $eventBack('logistics'),
 			],
 

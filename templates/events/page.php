@@ -26,6 +26,7 @@ $tabs = [
 		</div>
 	</div>
 	<div class="actions">
+		<a class="btn" href="<?= e(url('/events/' . $event['id'] . '/clock')) ?>" target="_blank" rel="noopener">Pit clock</a>
 		<?php if (can('core.edit')): ?><a class="btn" href="<?= e(url('/events/' . $event['id'] . '/edit')) ?>">Edit event</a><?php endif; ?>
 	</div>
 </div>

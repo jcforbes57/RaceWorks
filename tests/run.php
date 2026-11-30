@@ -193,6 +193,16 @@ $pads = \RaceWorks\Controllers\ChecklistsController::padsByCorner(['FA 1' => 14,
 check($pads['FL'] === ['inside_mm' => 13.5, 'center_mm' => null, 'outside_mm' => 14.0] && $pads['FR'] === ['inside_mm' => 13.0, 'center_mm' => null, 'outside_mm' => 12.5], 'pads: FA 1-4 read LF outer, LF inner, RF inner, RF outer');
 check(array_keys($pads) === ['FL', 'FR', 'RL'] && $pads['RL']['inside_mm'] === 11.0 && $pads['RL']['outside_mm'] === null, 'pads: rear the same way, blank and bad corners left out');
 
+// ── Pit clock ────────────────────────────────────────────────────────────────
+$cd = \RaceWorks\Controllers\ClockController::countdowns([
+	['starts_at' => '2026-12-05 15:00:00', 'ends_at' => '2026-12-05 15:40:00', 'title' => '#979 R1', 'clock_side' => 'left'],
+	['starts_at' => '2026-12-05 15:00:00', 'ends_at' => '2026-12-05 15:40:00', 'title' => '#980 R1', 'clock_side' => 'left'],
+	['starts_at' => '2026-12-05 14:30:00', 'ends_at' => null, 'title' => 'R1 grid closed', 'clock_side' => 'right'],
+	['starts_at' => '2026-12-05 09:00:00', 'ends_at' => null, 'title' => 'Driver meeting', 'clock_side' => 'left'],
+]);
+check(array_column($cd, 'label') === ['Driver meeting start', 'R1 grid closed', '#979 R1 / #980 R1 start', '#979 R1 / #980 R1 end'], 'pit clock: in time order, sessions give start and end, two cars at once merge');
+check($cd[1]['side'] === 'right' && $cd[2]['at_ms'] === strtotime('2026-12-05 15:00:00 UTC') * 1000, 'pit clock: deadlines on the right, times in UTC ms');
+
 // ── Logger CSV ───────────────────────────────────────────────────────────────
 $lg = \RaceWorks\LoggerImport::parse("Lap number;Laps;Oil (°C);Lap time;Lap number\n;1 (Out Lap);88,5;02:54.368;1\n;2;94;02:12.821;2\n;6 (In Lap);98;00:43.598;6\n;0 (Prac 2);89;04:21.452;0\n;1;90;02:10.000;1");
 check($lg['lapColumn'] === 'Laps' && $lg['columns'] === ['Oil (°C)', 'Lap time'], 'logger: lap column found, repeated lap columns skipped, semicolons');

@@ -1033,3 +1033,38 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 	.lap-entry .f-notes { flex-basis: 100%; }
 	.sheet-wrap { max-height: none; }
 }
+
+/* Small label next to a title, e.g. a schedule item's pit clock column. */
+.tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 3px; font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); vertical-align: 1px; }
+
+/* Pit clock (templates/clock/show.php) ---------------------------------- */
+/* Sized off the viewport so it fills any TV; the time is the biggest thing
+   on the screen, the countdowns next, everything else small. */
+.clock-body { background: var(--bg); color: var(--text); margin: 0; min-height: 100vh; overflow: hidden; }
+.clock-body.clock-idle { cursor: none; }
+.clock { min-height: 100vh; display: grid; grid-template-rows: auto auto 1fr auto; justify-items: center; padding: 2vh 3vw; box-sizing: border-box; text-align: center; }
+.clock-now { display: flex; align-items: baseline; gap: 1.5vw; }
+.clock-time { font: 600 clamp(48px, 13vw, 30vh) var(--mono); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1; }
+.clock-zone { font-size: clamp(14px, 2vw, 4vh); color: var(--text-3); }
+.clock-logo { margin: 1vh 0 2vh; }
+.clock-logo img { max-height: 18vh; max-width: 60vw; }
+.clock-team { font-size: clamp(18px, 4vw, 7vh); letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-2); }
+.clock-cols { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 3vw; align-items: start; align-self: end; }
+.clock-days { font: 600 clamp(14px, 2.2vw, 4.5vh) var(--mono); color: var(--text-2); min-height: 1.2em; }
+.clock-col { display: flex; flex-direction: column; align-items: center; gap: 0.6vh; min-width: 0; }
+.clock-label { font-size: clamp(16px, 3vw, 6vh); color: var(--text-2); }
+.clock-count { font: 600 clamp(32px, 6.5vw, 14vh) var(--mono); font-variant-numeric: tabular-nums; line-height: 1.05; }
+.clock-count.soon { color: var(--yellow); }
+.clock-count.now { color: var(--red); }
+.clock-at { font-size: clamp(13px, 1.6vw, 3.2vh); color: var(--text-3); }
+.clock-then { font-size: clamp(12px, 1.4vw, 2.8vh); color: var(--text-3); margin-top: 1vh; }
+.clock-col-idle .clock-label { color: var(--text-3); }
+.clock-foot { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12px; color: var(--text-3); margin-top: 2vh; }
+.clock-status { color: var(--yellow); }
+.clock-full { background: none; border: 1px solid var(--line-strong); color: var(--text-3); padding: 4px 10px; cursor: pointer; }
+.clock-idle .clock-full { visibility: hidden; }
+@media (max-width: 700px), (orientation: portrait) {
+	.clock-cols { grid-template-columns: 1fr; gap: 4vh; }
+	.clock-time { font-size: clamp(40px, 16vw, 20vh); }
+	.clock-count { font-size: clamp(30px, 11vw, 10vh); }
+}
