@@ -35,6 +35,30 @@
 	</div>
 <?php endif; ?>
 
+<?php if (!empty($pressureRuns)): ?>
+	<h2>Pressure history</h2>
+	<p class="hint">Sessions on these tires (newest first), from each run sheet's tire pressures: baseline → hot (bleeds added back), and the suggested new baseline, in <?= e(pressure_unit()) ?>.</p>
+	<div class="table-scroll">
+	<table class="grid pressure-history">
+		<thead><tr><th>Run sheet</th><?php foreach ($positions as $pos): ?><th class="num"><?= e($pos) ?></th><?php endforeach; ?><th class="num">Tire / track °<?= e(temp_unit()) ?></th></tr></thead>
+		<tbody>
+		<?php foreach ($pressureRuns as $r): ?>
+			<tr>
+				<td><a href="<?= e(url('/strategy/' . $r['plan_id'])) ?>"><?= e($r['plan']) ?></a><span class="sub"><?= e($r['event']) ?></span></td>
+				<?php foreach ($positions as $pos): $c = $r['corners'][$pos] ?? null; ?>
+					<td class="num mono nowrap"><?php if (isset($r['tires'][$pos]) && $c): ?>
+						<?= e(pressure($c['baseline'] ?? null) ?: '—') ?> → <?= e(pressure($c['hot_eq'] ?? null) ?: '—') ?>
+						<?php if (isset($c['suggested'])): ?><span class="sub">next <?= e(pressure($c['suggested'])) ?></span><?php endif; ?>
+					<?php endif; ?></td>
+				<?php endforeach; ?>
+				<td class="num nowrap"><?= e(temperature($r['conditions']['tire_c'] ?? null) ?: '—') ?> / <?= e(temperature($r['conditions']['track_c'] ?? null) ?: '—') ?></td>
+			</tr>
+		<?php endforeach; ?>
+		</tbody>
+	</table>
+	</div>
+<?php endif; ?>
+
 <?php if (can('garage.edit') && $candidates): ?>
 	<h2>Add a part</h2>
 	<form method="post" action="<?= e(url('/sets/' . $set['id'] . '/members')) ?>" class="inline-fields">

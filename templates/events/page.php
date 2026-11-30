@@ -7,7 +7,7 @@ $tabs = [
 	'sessions' => [$base . '/sessions', 'Sessions'],
 	'logistics' => [$base . '/logistics', 'Logistics'],
 	'doc' => [$base . '/doc', 'Team doc'],
-	'strategy' => [$base . '/strategy', 'Strategy'],
+	'strategy' => [$base . '/strategy', 'Run sheets'],
 ];
 ?>
 <div class="page-head">
@@ -26,6 +26,7 @@ $tabs = [
 		</div>
 	</div>
 	<div class="actions">
+		<a class="btn" href="<?= e(url('/events/' . $event['id'] . '/clock')) ?>" target="_blank" rel="noopener">Pit clock</a>
 		<?php if (can('core.edit')): ?><a class="btn" href="<?= e(url('/events/' . $event['id'] . '/edit')) ?>">Edit event</a><?php endif; ?>
 	</div>
 </div>

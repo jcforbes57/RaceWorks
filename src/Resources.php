@@ -138,6 +138,18 @@ final class Resources {
 					'rulebook_url' => ['label' => 'Rule book URL', 'type' => 'url', 'max' => 255],
 					'logo_url' => ['label' => 'Logo image URL', 'type' => 'url', 'max' => 255],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
+					// Rules: run sheets and setups are checked against these.
+					'min_weight_kg' => ['label' => 'Rules: minimum car weight', 'type' => 'weight', 'help' => 'Without driver'],
+					'min_weight_driver_kg' => ['label' => 'Rules: minimum weight with driver', 'type' => 'weight'],
+					'camber_front_min' => ['label' => 'Rules: front camber limit (°)', 'type' => 'decimal', 'placeholder' => '-4.5', 'help' => 'Most negative allowed'],
+					'camber_rear_min' => ['label' => 'Rules: rear camber limit (°)', 'type' => 'decimal', 'placeholder' => '-3.5'],
+					'rh_front_min_mm' => ['label' => 'Rules: front ride height minimum (mm)', 'type' => 'decimal'],
+					'rh_rear_min_mm' => ['label' => 'Rules: rear ride height minimum (mm)', 'type' => 'decimal'],
+					'cold_min_front_kpa' => ['label' => 'Rules: tire cold minimum, front', 'type' => 'pressure'],
+					'cold_min_rear_kpa' => ['label' => 'Rules: tire cold minimum, rear', 'type' => 'pressure'],
+					'hot_min_kpa' => ['label' => 'Rules: tire hot minimum', 'type' => 'pressure', 'help' => 'Track exceptions (e.g. 29 psi at Road America) go in the tire rules below or the run sheet'],
+					'tire_rules' => ['label' => 'Rules: tire allocation and notes', 'type' => 'textarea', 'wide' => true, 'rows' => 5,
+						'placeholder' => "Dry practice: 12 registered sets + joker\nDry Q+R: 3 sets + joker; R1 tire must be the Q tire"],
 				],
 				'back' => fn () => '/series',
 			],
@@ -220,7 +232,7 @@ final class Resources {
 					'end_date' => ['label' => 'Last day', 'type' => 'date', 'required' => true],
 					'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['planned' => 'Planned', 'confirmed' => 'Confirmed', 'completed' => 'Completed', 'cancelled' => 'Cancelled']],
 					'fueling' => ['label' => 'Fueling', 'type' => 'select', 'options' => ['rig' => 'Fuel rig', 'jugs' => 'Fuel jugs'],
-						'help' => 'Jugs adds jugs-to-full on the strategy sheet and jug weighing per stop'],
+						'help' => 'Jugs adds jugs-to-full on the run sheet and jug weighing per stop'],
 					'fuel_density_kg_l' => ['label' => 'Fuel density', 'type' => 'density', 'decimals' => 3,
 						'help' => 'Blank = team default. Used to turn jug weights into fuel.'],
 					'highlights' => ['label' => 'Highlights', 'type' => 'textarea', 'wide' => true, 'help' => 'Opening paragraph of the event doc'],
@@ -263,6 +275,9 @@ final class Resources {
 					'class_name' => ['label' => 'Class', 'max' => 40, 'placeholder' => 'GTO'],
 					'race_number' => ['label' => 'Race number', 'max' => 10, 'placeholder' => '979'],
 					'garage' => ['label' => 'Garage / paddock spot', 'max' => 40],
+					'engineer_person_id' => ['label' => 'Engineer', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
+					'data_engineer_person_id' => ['label' => 'Data engineer', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
+					'mechanic_person_id' => ['label' => '#1 mechanic', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
@@ -509,6 +524,27 @@ final class Resources {
 				'back' => fn (?array $row, ?array $parent) => '/job-lists/' . ($parent['id'] ?? $row['list_id'] ?? ''),
 			],
 
+			// ── Checklist templates ────────────────────────────────────────────
+			'checklist-templates' => [
+				'table' => 'checklists',
+				'label' => 'checklist template',
+				'perm' => 'jobs.edit',
+				'fields' => fn () => [
+					'title' => ['label' => 'Name', 'required' => true, 'max' => 160, 'placeholder' => 'Between sessions — 718 Cayman'],
+					'definition' => ['label' => 'Items', 'type' => 'textarea', 'required' => true, 'wide' => true, 'rows' => 30,
+						'help' => '"## Section" starts a section; then one item per line. Add options after a bar: | note: 140 Nm   | input: mm   | input: mm | fields: FA 1, FA 2   | text   | choice: Save, Discard   | link: pumpout / fuel_next / tires_next / pressures_next / pitlane (these fill in the run sheets).'],
+				],
+				'defaults' => fn () => ['definition' => \RaceWorks\Checklist::WORK_LIST_718],
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					if (!empty($data['definition']) && \RaceWorks\Checklist::parse($data['definition']) === []) {
+						$errors['definition'] = 'No items found. Put one item per line.';
+					}
+					$data['is_template'] = 1;
+					return $data;
+				},
+				'back' => fn () => '/checklists',
+			],
+
 			// ── Setups ─────────────────────────────────────────────────────────
 			'setup-templates' => [
 				'table' => 'setup_templates',
@@ -516,6 +552,8 @@ final class Resources {
 				'perm' => 'setups.edit',
 				'fields' => fn () => [
 					'name' => ['label' => 'Name', 'required' => true, 'max' => 120, 'placeholder' => 'GT4 Clubsport sheet'],
+					'conditions' => ['label' => 'Measured with', 'max' => 255, 'wide' => true, 'placeholder' => 'No fuel (tank and pot drained), ARBs disconnected, driver weight in',
+						'help' => 'Shown on every setup from this sheet, and the default for new ones.'],
 					'definition' => ['label' => 'Fields', 'type' => 'textarea', 'required' => true, 'wide' => true, 'rows' => 26,
 						'help' => '"## Section" starts a section. Then one field per line:  Label | unit | corners  (or axle, or leave blank for one value). Renaming a field starts a new history for it.'],
 				],
@@ -664,16 +702,19 @@ final class Resources {
 				'perm' => 'logistics.edit',
 				'parent' => ['key' => 'event_id', 'table' => 'events'],
 				'zone' => $eventZone,
-				'fields' => fn () => [
+				'fields' => fn (?array $row, ?array $parent) => [
 					'starts_at' => ['label' => 'Starts', 'type' => 'datetime', 'required' => true, 'help' => 'Track local time'],
 					'ends_at' => ['label' => 'Ends', 'type' => 'datetime'],
 					'title' => ['label' => 'What', 'required' => true, 'max' => 200, 'placeholder' => 'Mandatory drivers & managers meeting'],
 					'location' => ['label' => 'Where', 'max' => 120, 'placeholder' => 'Suite 205'],
 					'is_internal' => ['label' => 'Internal', 'type' => 'checkbox', 'check_label' => 'Team-internal (not the series schedule)'],
 					'is_highlight' => ['label' => 'Highlight', 'type' => 'checkbox', 'check_label' => 'Bold in the event doc'],
+					'entry_id' => ['label' => 'Car', 'type' => 'select', 'blank' => 'All cars', 'options' => $parent ? Lookup::entries($parent['id']) : [],
+						'help' => "For a car's own sessions when cars run in different classes or times"],
+					'on_clock' => ['label' => 'Pit clock', 'type' => 'checkbox', 'check_label' => 'Count down to this on the pit clock (and to its end, if it has one)'],
 					'notes' => ['label' => 'Notes', 'max' => 255, 'wide' => true],
 				],
-				'defaults' => fn (?array $parent) => ['is_internal' => 1, 'starts_at' => Time::toUtc(($parent['start_date'] ?? date('Y-m-d')) . 'T08:00', Lookup::eventZone($parent))],
+				'defaults' => fn (?array $parent) => ['on_clock' => 0, 'is_internal' => 1, 'starts_at' => Time::toUtc(($parent['start_date'] ?? date('Y-m-d')) . 'T08:00', Lookup::eventZone($parent))],
 				'back' => $eventBack('logistics'),
 			],
 
@@ -707,21 +748,26 @@ final class Resources {
 			// ── Strategy ───────────────────────────────────────────────────────
 			'plans' => [
 				'table' => 'strategy_plans',
-				'label' => 'strategy plan',
+				'label' => 'run sheet',
 				'perm' => 'strategy.edit',
 				'parent' => ['key' => 'event_id', 'table' => 'events'],
 				'zone' => $eventZone,
 				'fields' => fn (?array $row, ?array $parent) => [
+					'mode' => ['label' => 'Mode', 'type' => 'select', 'required' => true,
+						'options' => ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', 'race' => 'Race'],
+						'help' => 'Practice: laps and fuel burn, stops record setup changes and tire readings. Qualifying: fuel left, time left and best lap up front. Race: stints, stop windows and the forecast.'],
 					'name' => ['label' => 'Name', 'required' => true, 'max' => 80, 'placeholder' => 'Race 1'],
 					'entry_id' => ['label' => 'Car', 'type' => 'select', 'blank' => '—', 'options' => Lookup::entries($parent['id'])],
-					'race_start_at' => ['label' => 'Green flag', 'type' => 'datetime', 'help' => 'Track local time'],
-					'race_length_ms' => ['label' => 'Race length', 'type' => 'duration', 'required' => true, 'hours' => true, 'placeholder' => '8:00:00'],
+					'race_start_at' => ['label' => 'Start (green flag)', 'type' => 'datetime', 'help' => 'Track local time'],
+					'race_length_ms' => ['label' => 'Session length', 'type' => 'duration', 'required' => true, 'hours' => true, 'placeholder' => '8:00:00'],
 					'track_length_km' => ['label' => 'Track length', 'type' => 'distance', 'decimals' => 3],
 					'target_lap_ms' => ['label' => 'Target lap time', 'type' => 'duration', 'required' => true, 'placeholder' => '1:35.500'],
 					'tank_capacity_l' => ['label' => 'Usable fuel capacity', 'type' => 'fuel', 'required' => true],
 					'reserve_l' => ['label' => 'Reserve', 'type' => 'fuel', 'help' => 'Fuel you never plan to use'],
 					'start_fuel_l' => ['label' => 'Fuel in car at start', 'type' => 'fuel', 'help' => 'Blank = full tank'],
-					'fuel_per_lap_l' => ['label' => 'Fuel per green lap', 'type' => 'fuel', 'required' => true, 'decimals' => 3],
+					'transit_fuel_l' => ['label' => 'Transit + warm-up fuel', 'type' => 'fuel', 'help' => 'Out lap, grid and formation: added to the fuel plan before the laps. Practice / qualifying / sprint.'],
+					'intended_laps' => ['label' => 'Intended laps', 'type' => 'int', 'help' => 'Laps you plan to run; the fuel plan works out the fuel for them. Leave blank for the most the session allows (length ÷ regular lap, rounded up).'],
+					'fuel_per_lap_l' => ['label' => 'Fuel per green lap', 'type' => 'fuel', 'required' => true, 'decimals' => 3, 'help' => "At a new event this starts from the car's last fuel per distance × this track's length."],
 					'fuel_per_lap_caution_l' => ['label' => 'Fuel per yellow lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green'],
 					'fuel_per_lap_pace_l' => ['label' => 'Fuel per pace lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as yellow'],
 					'fuel_per_lap_save_l' => ['label' => 'Fuel per fuel-save lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green. Drivers can have their own rates (strategy page).'],
@@ -736,14 +782,61 @@ final class Resources {
 					'min_drive_ms' => ['label' => 'Minimum drive time per stint', 'type' => 'duration', 'hours' => true, 'placeholder' => '0:40:00'],
 					'max_stint_ms' => ['label' => 'Maximum stint length', 'type' => 'duration', 'hours' => true, 'placeholder' => '1:00:00'],
 					'stint_rule_text' => ['label' => 'Stint rule (note)', 'max' => 80, 'placeholder' => '40–60 min'],
+					'fuel_warn_l' => ['label' => 'Fuel left: yellow below', 'type' => 'fuel', 'placeholder' => '20', 'help' => 'Green above this. Blank = 20 L'],
+					'fuel_danger_l' => ['label' => 'Fuel left: red from', 'type' => 'fuel', 'placeholder' => '10', 'help' => 'Shades from yellow to red between this and 0. Blank = 10 L'],
+					'laps_warn' => ['label' => 'Laps to reserve: yellow below', 'type' => 'decimal', 'placeholder' => '10', 'help' => 'Blank = 10 laps'],
+					'laps_danger' => ['label' => 'Laps to reserve: red from', 'type' => 'decimal', 'placeholder' => '5', 'help' => 'Blank = 5 laps'],
+					'tire_base_tire_c' => ['label' => 'Tires: baseline tire temp', 'type' => 'temp', 'placeholder' => '87',
+						'help' => 'The tire temperature the baseline pressures are defined at. The tire pressure panel corrects the start pressure by 0.06 psi per °F away from it.'],
+					'tire_base_track_c' => ['label' => 'Tires: base track temp', 'type' => 'temp', 'placeholder' => '87',
+						'help' => 'Track temperature the baseline is defined at: 1 psi lower start per 20 °F hotter track.'],
+					'cold_min_front_kpa' => ['label' => 'Legal min cold, front', 'type' => 'pressure'],
+					'cold_min_rear_kpa' => ['label' => 'Legal min cold, rear', 'type' => 'pressure'],
+					'hot_min_kpa' => ['label' => 'Legal min hot', 'type' => 'pressure'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
-				'defaults' => function (?array $parent) {
+				'defaults' => function (?array $parent, $request = null) {
+					// Mode from ?mode= (the "New run sheet" links can pass it), else race.
+					$mode = $request ? (string) $request->query('mode', '') : '';
 					$length = $parent['layout_id']
 						? scope()->value('SELECT length_km FROM track_layouts WHERE id = :id AND team_id = :team_id', ['id' => $parent['layout_id']])
 						: null;
 					$entries = Lookup::entries($parent['id']);
-					return [
+					// Tire method settings carry over from this event's latest run sheet;
+					// legal minimums otherwise come from the event's series rules.
+					$prev = scope()->one(
+						'SELECT tire_base_tire_c, tire_base_track_c, cold_min_front_kpa, cold_min_rear_kpa, hot_min_kpa FROM strategy_plans
+						 WHERE team_id = :team_id AND event_id = :event ORDER BY created_at DESC LIMIT 1',
+						['event' => $parent['id']],
+					) ?: [];
+					$rules = $parent['series_id'] ? scope()->one(
+						'SELECT cold_min_front_kpa, cold_min_rear_kpa, hot_min_kpa FROM series WHERE team_id = :team_id AND id = :id',
+						['id' => $parent['series_id']],
+					) : null;
+					foreach (['cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa'] as $k) {
+						if (($prev[$k] ?? null) === null && ($rules[$k] ?? null) !== null) {
+							$prev[$k] = $rules[$k];
+						}
+					}
+					// First run sheet of the event: start fuel per lap from the car's
+					// most recent fuel per km elsewhere × this track's length.
+					$fuelEstimate = [];
+					$hasSheet = scope()->value('SELECT 1 FROM strategy_plans WHERE team_id = :team_id AND event_id = :event LIMIT 1', ['event' => $parent['id']]);
+					$entryId = array_key_first($entries);
+					if (!$hasSheet && $entryId && $length) {
+						$assetId = scope()->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $entryId]);
+						$history = $assetId ? \RaceWorks\Controllers\StrategyController::carHistory((string) $assetId) : [];
+						unset($history[$parent['id']]);
+						$perKm = null;
+						foreach ($history as $h) {
+							$perKm = $h['fuel_per_km_l'] ?? $perKm;   // in event order: the latest wins
+						}
+						if ($perKm) {
+							$fuelEstimate['fuel_per_lap_l'] = round($perKm * (float) $length, 3);
+						}
+					}
+					return $prev + $fuelEstimate + [
+						'mode' => in_array($mode, ['practice', 'qualifying', 'race'], true) ? $mode : 'race',
 						'entry_id' => array_key_first($entries),
 						'track_length_km' => $length,
 						'race_length_ms' => 7_200_000,
@@ -758,6 +851,8 @@ final class Resources {
 				'after_save' => function (string $id, array $data, ?array $row): void {
 					if ($row !== null) {
 						scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+						// Name, mode, start or car changed: its session follows.
+						\RaceWorks\Controllers\StrategyController::syncTrackSession(scope()->find('strategy_plans', $id));
 					}
 				},
 				'back' => fn (?array $row, ?array $parent) => $row ? '/strategy/' . $row['id'] : '/events/' . ($parent['id'] ?? '') . '/strategy',

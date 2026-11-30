@@ -20,6 +20,7 @@ $row = function (array $l) {
 		<div class="meta">Prep lists, between-session work, teardown</div>
 	</div>
 	<div class="actions">
+		<a class="btn" href="<?= e(url('/checklists')) ?>">Checklists</a>
 		<?php if (can('jobs.edit')): ?>
 			<a class="btn" href="<?= e(url('/job-lists/new', ['template' => 1])) ?>">New template</a>
 			<a class="btn btn-primary" href="<?= e(url('/job-lists/new')) ?>">New list</a>

@@ -40,7 +40,18 @@ final class Garage {
 		return [':' . implode(', :', array_keys($params)), $params];
 	}
 
-	/** @return array<string, array{km: float, laps: int, sessions: int}> keyed by part id (usage since install, excludes initial_km) */
+	/**
+	 * Usage since install (excludes initial_km), keyed by part id.
+	 *
+	 * Normally: every session the part's car ran while the part was on it
+	 * (installations × track_sessions). Exception: a session logged from a run
+	 * sheet that records tires. For tires, that session's laps come from the
+	 * run sheet itself (strategy_tire_laps), because tires can change mid-
+	 * session and the run sheet knows which laps each tire did. Discs, pads
+	 * and other parts still use the installation history for every session.
+	 *
+	 * @return array<string, array{km: float, laps: int, sessions: int}>
+	 */
 	public function usage(array $partIds): array {
 		[$in, $params] = self::in($partIds);
 		$rows = $this->scope->all(
@@ -49,6 +60,8 @@ final class Garage {
 				COALESCE(SUM(s.laps), 0) AS laps,
 				COALESCE(SUM(" . session_km_sql('s', 'l') . "), 0) AS km
 			 FROM installations i
+			 JOIN parts p ON p.id = i.part_id
+			 JOIN part_types pt ON pt.id = p.part_type_id
 			 JOIN track_sessions s
 				ON s.asset_id = i.asset_id
 				AND s.team_id = i.team_id
@@ -56,15 +69,37 @@ final class Garage {
 				AND (i.removed_at IS NULL OR s.starts_at < i.removed_at)
 			 LEFT JOIN track_layouts l ON l.id = s.layout_id
 			 WHERE i.team_id = :team_id AND i.part_id IN ({$in})
+				AND NOT (pt.category = 'tire' AND EXISTS (
+					SELECT 1 FROM strategy_plans sp
+					WHERE sp.session_id = s.id AND sp.team_id = s.team_id
+					AND EXISTS (SELECT 1 FROM strategy_tire_laps tl WHERE tl.plan_id = sp.id)
+				))
 			 GROUP BY i.part_id",
+			$params,
+		);
+		// Run-sheet tire laps, for sheets logged as a session. Distance uses the
+		// session's layout length, like every other session.
+		$sheetRows = $this->scope->all(
+			"SELECT tl.part_id,
+				COUNT(DISTINCT s.id) AS sessions,
+				SUM(tl.laps) AS laps,
+				SUM(tl.laps * COALESCE(l.length_km, 0)) AS km
+			 FROM strategy_tire_laps tl
+			 JOIN strategy_plans sp ON sp.id = tl.plan_id
+			 JOIN track_sessions s ON s.id = sp.session_id
+			 LEFT JOIN track_layouts l ON l.id = s.layout_id
+			 WHERE tl.team_id = :team_id AND tl.part_id IN ({$in})
+			 GROUP BY tl.part_id",
 			$params,
 		);
 		$out = [];
 		foreach ($partIds as $id) {
 			$out[$id] = ['km' => 0.0, 'laps' => 0, 'sessions' => 0];
 		}
-		foreach ($rows as $r) {
-			$out[$r['part_id']] = ['km' => (float) $r['km'], 'laps' => (int) $r['laps'], 'sessions' => (int) $r['sessions']];
+		foreach (array_merge($rows, $sheetRows) as $r) {
+			$out[$r['part_id']]['km'] += (float) $r['km'];
+			$out[$r['part_id']]['laps'] += (int) $r['laps'];
+			$out[$r['part_id']]['sessions'] += (int) $r['sessions'];
 		}
 		return $out;
 	}

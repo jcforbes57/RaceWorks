@@ -1,3 +1,7 @@
+<?php
+use RaceWorks\Core\Time;
+use RaceWorks\Core\Units;
+?>
 <div class="page-head">
 	<div>
 		<div class="crumbs"><a href="<?= e(url('/assets')) ?>">Fleet</a></div>
@@ -104,13 +108,27 @@
 		<?php if (!$events): ?>
 			<p class="empty">Not entered in any events yet.</p>
 		<?php else: ?>
-			<table class="grid">
+			<?php
+			// Fuel per distance in the team's units, e.g. L/mi: per lap ÷ lap length.
+			$fu = fuel_unit();
+			$du = distance_unit();
+			$perDist = fn (?float $perKm) => $perKm === null ? null : (float) Units::litresTo($perKm, $fu) / (float) Units::kmTo(1, $du);
+			?>
+			<div class="table-scroll">
+			<table class="grid car-history">
+				<?php if ($history): ?><thead><tr><th>When</th><th>Event</th><th class="num">Best lap</th><th class="num" title="Measured in the final session with a fuel figure">Fuel / lap</th><th class="num" title="Fuel per lap ÷ lap length: multiply by a new track's length for a starting fuel per lap">Fuel / <?= e($du) ?></th></tr></thead><?php endif; ?>
 				<tbody>
-				<?php foreach ($events as $ev): ?>
-					<tr><td class="nowrap"><?= e(fmt_date_range($ev['start_date'], $ev['end_date'])) ?></td><td><a href="<?= e(url('/events/' . $ev['id'])) ?>"><?= e($ev['name']) ?></a><span class="sub"><?= e(trim(($ev['race_number'] ? '#' . $ev['race_number'] : '') . ' ' . ($ev['class_name'] ?? ''))) ?></span></td></tr>
+				<?php foreach ($events as $ev): $h = $history[$ev['id']] ?? null; ?>
+					<tr><td class="nowrap"><?= e(fmt_date_range($ev['start_date'], $ev['end_date'])) ?></td><td><a href="<?= e(url('/events/' . $ev['id'])) ?>"><?= e($ev['name']) ?></a><span class="sub"><?= e(trim(($ev['race_number'] ? '#' . $ev['race_number'] : '') . ' ' . ($ev['class_name'] ?? ''))) ?></span></td>
+					<?php if ($history): ?>
+						<td class="num mono"><?= $h && $h['best_ms'] !== null ? e(Time::duration($h['best_ms'], false, 3)) : '' ?></td>
+						<td class="num"><?php if ($h && $h['fuel_per_lap_l'] !== null): ?><?= e(number_format((float) Units::litresTo($h['fuel_per_lap_l'], $fu), 3)) ?> <span class="muted"><?= e($fu) ?></span><span class="sub"><?= e($h['from']) ?></span><?php endif; ?></td>
+						<td class="num"><?php if ($h && $h['fuel_per_km_l'] !== null): ?><?= e(number_format($perDist($h['fuel_per_km_l']), 3)) ?> <span class="muted"><?= e($fu) ?></span><?php endif; ?></td>
+					<?php endif; ?></tr>
 				<?php endforeach; ?>
 				</tbody>
 			</table>
+			</div>
 		<?php endif; ?>
 	</div>
 	<div>

@@ -96,3 +96,60 @@ Density is a team setting (6.05 lb/gal) with a per-event override, since it depe
 | Dash L/lap | dash fuel used ÷ laps since the stop |
 
 Stint colors: orange within 5 minutes of the minimum drive time, green once met, red past the maximum stint.
+
+## Forecast and stop windows (0.3.0)
+
+Not in the workbooks; added so the sheet shows the whole race.
+
+- **Finish lap:** current lap + ceil((time left − stops still to make × stop cost) ÷ average green lap). Stop cost = pit lane time + the longer of the minimum stop time and a full fill. The stop count depends on the finish lap, so this is settled in a few passes.
+- **Per tank:** (tank capacity − reserve) ÷ current burn rate, i.e. laps one fill covers before reserve.
+- **Stops needed (S):** laps from now to the finish not covered by the fuel aboard (laps to reserve), divided by per tank, rounded up.
+- **Stop k latest:** floor(lap + laps to reserve + (k − 1) × per tank). Leave it later and we hit reserve.
+- **Stop k earliest:** ceil(finish lap − (S − k + 1) × per tank), never before the next lap. Stop earlier and the remaining stops can't cover the distance to the flag.
+- **Forecast rows:** one row per lap to the finish at the average green lap and the current burn rate (driver and fuel-save mode carried forward). A predicted stop is placed on each window's latest lap, filling to full, with pit lane time and the minimum stop time added to that lap.
+- **Full tank (pit stops):** ticked, fuel after the stop = usable capacity from the plan; litres added (typed or from jug weights) are information only, but still give the measured L/lap. Unticked, the old order applies: fuel in car if typed, else remaining + litres added (typed, jugs, or seconds plugged × fill rate), else assumed full (?). This is the old sheet's "Fuel in car" column, typed as the full value or as remaining + added. Forecast stops are full fills.
+- **Dash readings:** "Dash used" is litres used since the last fill. When entered, fuel left = fuel at the last fill − dash, and used this stint = dash; later laps subtract the per-lap rate from there. A "fuel in car" reading on the same (non-pit) lap wins. On a pit lap the dash is read on the in-lap, so it sets the fuel before the stop. Used est keeps showing the rate estimate so the two can be compared.
+- **Colour bands:** green above the warn value, yellow down to the danger value, then a straight blend from yellow to red at 0. Defaults: fuel 20 / 10 L, laps to reserve 10 / 5. Set per plan in Plan settings.
+- **Stops left (table and read-out):** ceil of the full tanks still needed, the same sum as the windows: ((finish lap − lap) − laps to reserve) ÷ laps per tank, at the current burn rate. This replaces the sheet's FuelLiters2End-based count (plan rate, max laps + 1, no pit time), which could show one stop more than the bar.
+
+## Stats (0.3.0)
+
+- **Laps:** race laps per driver (pace laps not counted).
+- **Best lap / Avg green:** avg green uses the same rule as the sheet: green flag, not an in-lap or out-lap.
+- **L/lap:** measurements only. Per stint, the most complete measurement wins: litres put back in at a full-to-full stop (covers the whole stint), else the latest dash reading (covers the laps up to it). That litres-per-lap is credited to whoever drove each covered lap, pace laps included since they burn fuel. Overall = all measured litres ÷ all measured laps.
+
+## Tire pressures: the baseline method (0.3.0)
+
+From the team's tire workbooks (2024 GMG PSCNA Tire Data, 32 Kyle COTA Runsheet V7, Tires sheet). Constants are psi and °F; RaceWorks stores kPa and °C and converts.
+
+| Name | Formula |
+|---|---|
+| Corrected start | baseline + (tire temp − baseline tire temp) × 0.06 − (track temp − base track temp) / 20 |
+| Δ at a stop | bled to − hot |
+| Hot equivalent | last hot reading + (hot − bled to) at every stop before it |
+| Total growth | hot equivalent − baseline. The workbook's sum(hots) − sum(bled-to, stops 1–4) − baseline, which is the same thing when every stop has a hot reading; it ignores a bleed after the last reading (end of session) |
+| Total bleed | sum of (hot − bled to) at every stop, end of session included |
+| Suggested new baseline | ((target − growth) − baseline) × baseline / (baseline + growth) + baseline, i.e. baseline + (target − hot equivalent) × baseline / hot equivalent ("adjust baselines by the ratio of base:hot instead of 1:1") |
+
+Checked against the workbook: R02 UMC T1 (FL baseline 18.18, hot 25.37, target 26) gives 18.6315, the baseline T2 starts from. The next run sheet for the same car offers the previous sheet's suggestion as its baseline. A corner whose tire is changed at a stop starts over from the run after it. Legal minimums: actual start under the cold minimum (front / rear), any hot under the hot minimum, or a suggestion under the cold minimum show red.
+
+Where it's stored: start values on run 1's record (start.baseline, start.cold = actual start, start.target, start.weather.tire_c / track_c); each stop on that run's end (end.hot.{pos}.kpa, end.bled, end.hot.{pos}.avg_c, end.weather). The results are saved on the plan (tire_summary) for the next sheet and the tire set page.
+
+## Fuel plan: sessions without fuel stops (0.3.0)
+
+From the run sheet workbook's Fuel tab (and Data tab: regular lap, desired reserve, fuel kg/L). Engine `fuelPlan`.
+
+| Name | Formula |
+|---|---|
+| Est. max laps | session length ÷ regular lap (plan target lap) |
+| Max required | est. L/lap × est. max laps + desired reserve + transit/warm-up |
+| Required | est. L/lap × intended laps + desired reserve + transit/warm-up |
+| Intended laps, blank | the session maximum, rounded up (session ÷ regular lap → 13.5 becomes 14): the lap under way when time runs out is still run, and rounding up errs toward carrying fuel |
+| Fuel per distance (car history) | final session's measured L/lap ÷ that run sheet's track length; a new event's first run sheet starts its fuel per green lap from the car's latest figure × the new track's length |
+| By weight | litres × fuel density (event, else team) |
+| Pump used | installed (fuel in car at start) − pumped out |
+| Pump L/lap | pump used ÷ laps run (pace laps not counted) |
+| Dash used / L/lap | dash level at start − at end; ÷ laps run |
+
+"Max required" and "Required" turn red above the tank capacity. The next run sheet for the same car offers the previous session's measured L/lap (pumped out, else dash) as its estimate. As in the workbook, the per-lap figures include the transit fuel spread over the laps.
+

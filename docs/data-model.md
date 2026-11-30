@@ -39,7 +39,7 @@ teams ─┬─ team_members ── users ── user_sessions
 ```
 part_types ── parts ─┬─ installations (part on asset at position, installed_at → removed_at)
          │           ├─ part_set_members (part in set, joined_at → left_at)
-         │           └─ wear_readings (inside_mm, center_mm, outside_mm)
+         │           └─ wear_readings (inside_mm, center_mm, outside_mm; pads: inner, single, outer; checklist_item_id)
          └── part_sets
 ```
 
@@ -67,6 +67,9 @@ Text blocks resolve per section key: the event's own block if it has one, else t
 
 ```
 events ── strategy_plans (inputs + editor lock + revision) ── strategy_laps (seq, flag, lap_ms, pit fields)
+           schedule_items.entry_id (blank = all cars), schedule_items.on_clock (pit clock); events.clock_token (unlisted pit clock link)
+           strategy_plans.session_id ── track_sessions (kept in step with the lap count on every lap save)
+           strategy_plans.summary_best_ms / summary_fuel_per_lap_l / summary_fuel_laps (from the page's Stats, for the car's history)
 ```
 
 - Laps have browser-made ids. Saving is an upsert by id, and `deleted_at` is a soft delete so offline devices can sync deletions.
@@ -106,6 +109,43 @@ strategy_laps.fuel_save
 - Fuel used at a stop = Σ (before − after) ÷ density. Nothing is stored except the weights.
 - Fuel stop N applies to the Nth pit lap in the lap log, so weights can be entered before the car pits. Deleting a stop renumbers the later ones.
 - Weights are kg and density kg/L in the database. The team's weight unit picks lb + gal + lb/gal or kg + L + kg/L for display.
+
+## Run sheets: modes, tires, stops (009–011)
+
+Strategy plans are shown as **run sheets** (URLs and tables keep the strategy name).
+
+```
+strategy_plans.mode            practice | qualifying | race
+strategy_plans.start_tires     JSON {set_id, tires: {FL: part id, ...}}
+strategy_laps.full_tank        pit stop: car left full (added litres are information)
+strategy_laps.stop_data        JSON on a pit lap: {tire_set_id, tires, readings {pos: {kpa, in_c, mid_c, out_c}}, setup}
+strategy_tire_laps             (plan_id, part_id, position, laps), rebuilt from the laps on every save
+teams.pressure_unit, temp_unit tire readings are stored as kPa and °C
+```
+
+strategy_laps.excluded         "Include" off: out of best / average times and stats
+strategy_laps.entered_ms       when the lap was typed (server clock, ms): starts the lap clock
+strategy_runs                  practice run records, keyed by the pit lap before the run (NULL = run 1):
+                               start {cold, target, weather, setup}, end {hot, brakes, driver, engineer}
+
+Runs are not stored: they're the laps between pit stops (engine `runsOf`, PHP `RunSheetTires::pressureHistory`).
+
+Tires fitted at a stop run from the next lap. Garage mileage (`Garage::usage`) counts a tire's laps on a run sheet from `strategy_tire_laps` once the sheet is logged as a session, and leaves that session out of the installation-based count for tires, so nothing is counted twice. Discs and pads still use installations.
+
+## Rules, checklists, logger data (015)
+
+```
+series.min_weight_kg, min_weight_driver_kg, camber_front_min, camber_rear_min,
+       rh_front_min_mm, rh_rear_min_mm, cold_min_front_kpa, cold_min_rear_kpa, hot_min_kpa, tire_rules
+event_entries.engineer_person_id, data_engineer_person_id, mechanic_person_id
+setups.kind (setup | tech | setdown | baseline), setups.conditions, setup_templates.conditions
+strategy_plans.pregrid_at, strategy_plans.data_columns (logger channels shown)
+strategy_logger   one per run sheet: columns_json {columns, block, lap_column}, rows_json [blocks of {lap, label, values}]
+checklists        is_template + definition (text, see src/Checklist.php), or an instance for event / entry / plan
+checklist_items   section, label, spec (JSON), status ok | not_ok | na, value_json, comment, checked_by (user), checked_at, job_id
+```
+
+Checklist links write into run sheets: pumpout → previous run sheet of the same car (`pumpout_l`), fuel_next → this run sheet's `start_fuel_l`, tires_next → `start_tires`, pressures_next → run 1's `start.cold` in `strategy_runs`.
 
 ## Where the spreadsheets went
 

@@ -135,6 +135,8 @@ final class Form {
 				case 'weight':
 				case 'density':
 				case 'volume':
+				case 'pressure':
+				case 'temp':
 					$number = str_replace(',', '', $raw);
 					if (!is_numeric($number)) {
 						$errors[$name] = "{$label} must be a number.";
@@ -148,6 +150,8 @@ final class Form {
 						'weight' => Units::toKg($n, $ctx['weight_unit'] ?? 'kg'),
 						'density' => Units::toDensity($n, $ctx['weight_unit'] ?? 'kg'),
 						'volume' => Units::toLitres($n, self::volumeUnit($f, $ctx)),
+						'pressure' => Units::toKpa($n, $ctx['pressure_unit'] ?? 'kPa'),
+						'temp' => Units::toC($n, $ctx['temp_unit'] ?? 'C'),
 						default => $n,
 					};
 					if (isset($f['min']) && $n < $f['min']) {
@@ -241,6 +245,8 @@ final class Form {
 				'weight' => self::trim(Units::kgTo((float) $v, $ctx['weight_unit'] ?? 'kg'), $decimals ?? 2),
 				'density' => self::trim(Units::densityTo((float) $v, $ctx['weight_unit'] ?? 'kg'), $decimals ?? 3),
 				'volume' => self::trim(Units::litresTo((float) $v, self::volumeUnit($f, $ctx)), $decimals ?? 2),
+				'pressure' => self::trim(Units::kpaTo((float) $v, $ctx['pressure_unit'] ?? 'kPa'), $decimals ?? 2),
+				'temp' => self::trim(Units::cTo((float) $v, $ctx['temp_unit'] ?? 'C'), $decimals ?? 1),
 				'decimal' => self::trim((float) $v, $decimals ?? 4),
 				'duration' => Time::duration((int) $v, (bool) ($f['hours'] ?? false)),
 				'datetime' => Time::inputValue((string) $v, $f['tz'] ?? $ctx['tz'] ?? 'UTC'),
@@ -277,7 +283,7 @@ final class Form {
 			'url' => 'url',
 			'date' => 'date',
 			'datetime' => 'datetime-local',
-			'int', 'decimal', 'distance', 'tread', 'fuel', 'weight', 'density', 'volume' => 'text',
+			'int', 'decimal', 'distance', 'tread', 'fuel', 'weight', 'density', 'volume', 'pressure', 'temp' => 'text',
 			default => 'text',
 		};
 	}
@@ -289,7 +295,7 @@ final class Form {
 	 */
 	private static function extraAttrs(string $type, array $f): string {
 		$attrs = '';
-		if (in_array($type, ['int', 'decimal', 'distance', 'tread', 'fuel', 'weight', 'density', 'volume'], true)) {
+		if (in_array($type, ['int', 'decimal', 'distance', 'tread', 'fuel', 'weight', 'density', 'volume', 'pressure', 'temp'], true)) {
 			$attrs .= ' inputmode="' . ($type === 'int' ? 'numeric' : 'decimal') . '" autocomplete="off"';
 		}
 		if ($type === 'duration') {
@@ -307,6 +313,8 @@ final class Form {
 			'tread' => '(' . Units::treadLabel($ctx['tread_unit'] ?? 'mm') . ')',
 			'fuel' => '(' . ($ctx['fuel_unit'] ?? 'L') . ')',
 			'weight' => '(' . ($ctx['weight_unit'] ?? 'kg') . ')',
+			'pressure' => '(' . ($ctx['pressure_unit'] ?? 'kPa') . ')',
+			'temp' => '(°' . ($ctx['temp_unit'] ?? 'C') . ')',
 			'density' => '(' . Units::densityLabel($ctx['weight_unit'] ?? 'kg') . ')',
 			'volume' => '(' . self::volumeUnit($f, $ctx) . ')',
 			default => isset($f['unit']) ? '(' . $f['unit'] . ')' : '',

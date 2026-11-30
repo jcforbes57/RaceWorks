@@ -1,0 +1,43 @@
+<?php
+/** Logger data for a run sheet: upload a per-lap CSV, pick the session and the columns to show. */
+?>
+<div class="page-head">
+	<div>
+		<div class="crumbs"><a href="<?= e(url('/strategy/' . $plan['id'])) ?>"><?= e($plan['name']) ?></a></div>
+		<h1>Logger data</h1>
+		<div class="meta">Lap statistics from the data system, one row per lap</div>
+	</div>
+</div>
+<?php if ($error): ?><p class="notice notice-error" role="alert"><?= e($error) ?></p><?php endif; ?>
+
+<?php if (can('strategy.edit')): ?>
+	<form method="post" enctype="multipart/form-data" class="inline-fields">
+		<?= csrf_field() ?>
+		<div class="field"><label for="csv"><?= $row ? 'Replace with a new export' : 'Logger CSV' ?></label><input type="file" id="csv" name="csv" accept=".csv,.txt,text/csv" required></div>
+		<div class="field tiny"><button type="submit" class="btn btn-primary">Import</button></div>
+	</form>
+	<p class="hint">Export lap statistics (WinDarab, MoTeC i2, AiM …) as CSV: a lap number column such as "1 (Out Lap)" or "7", then one column per channel. Lap numbers match the run sheet's laps. A file with several sessions is split where the lap numbers start again.</p>
+<?php endif; ?>
+
+<?php if ($row): ?>
+	<h2><?= e($row['source_name']) ?></h2>
+	<form method="post">
+		<?= csrf_field() ?>
+		<?php if (count($blocks) > 1): ?>
+			<fieldset class="logger-blocks">
+				<legend>Which session is this run sheet?</legend>
+				<?php foreach ($blocks as $i => $b): $laps = array_filter(array_column($b, 'lap'), fn ($x) => $x !== null); ?>
+					<label class="check"><input type="radio" name="block" value="<?= $i ?>"<?= (int) $meta['block'] === $i ? ' checked' : '' ?>>
+						Session <?= $i + 1 ?>: <?= e(count($b)) ?> rows, laps <?= e($laps ? min($laps) . '–' . max($laps) : '—') ?><?= $b[0]['label'] !== '' ? ' (starts "' . e($b[0]['label']) . '")' : '' ?></label>
+				<?php endforeach; ?>
+			</fieldset>
+		<?php endif; ?>
+		<fieldset class="logger-columns">
+			<legend>Show as lap table columns (up to 12)</legend>
+			<?php foreach ($meta['columns'] as $c): ?>
+				<label class="check"><input type="checkbox" name="show[]" value="<?= e($c) ?>"<?= in_array($c, $shown, true) ? ' checked' : '' ?>> <?= e($c) ?></label>
+			<?php endforeach; ?>
+		</fieldset>
+		<?php if (can('strategy.edit')): ?><div class="form-actions"><button type="submit" class="btn btn-primary">Save</button></div><?php endif; ?>
+	</form>
+<?php endif; ?>

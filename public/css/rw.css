@@ -618,16 +618,27 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .sync-state.pending { color: var(--orange); }
 .sync-state.ok { color: var(--green-hi); }
 
+/* Read-out: each cell gets its own 3px coloured border so the numbers
+   separate at a glance; the colours cycle across the row. */
 .readout {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
-	border-top: 1px solid var(--line-strong);
-	border-left: 1px solid var(--line);
+	gap: 6px;
 	margin-bottom: 14px;
 }
-.readout > div { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 8px 10px; }
-.readout .val { display: block; font-family: var(--mono); font-size: 1.25rem; font-weight: 600; }
+.readout > div { border: 3px solid var(--line-strong); border-radius: var(--radius); background: var(--bg-raise); padding: 6px 9px; }
+.readout .val { display: block; font-family: var(--mono); font-size: 1.25rem; font-weight: 600; white-space: nowrap; }
 .readout .lbl { display: block; font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-3); }
+.readout > div:nth-child(6n+1) { border-color: var(--green-hi); }
+.readout > div:nth-child(6n+2) { border-color: var(--orange); }
+.readout > div:nth-child(6n+3) { border-color: var(--cyan); }
+.readout > div:nth-child(6n+4) { border-color: var(--yellow); }
+.readout > div:nth-child(6n+5) { border-color: #9575cd; }
+.readout > div:nth-child(6n+6) { border-color: #e57373; }
+/* Fuel left / laps to reserve: background is set from the plan's thresholds
+   in strategy.js (green, yellow, then shading to red), so use dark text. */
+.readout > div.banded .val, .readout > div.banded .lbl { color: inherit; }
+table.sheet td.banded { font-weight: 600; }
 .readout .warn .val { color: var(--orange); }
 .readout .good .val { color: var(--green-hi); }
 .readout .bad .val { color: var(--red); }
@@ -675,14 +686,14 @@ table.sheet th {
 	font: 600 0.62rem/1.2 var(--font);
 	text-transform: uppercase;
 	letter-spacing: 0.06em;
-	text-align: right;
+	text-align: center;
 	padding: 6px 7px;
 	border-bottom: 1px solid var(--line-strong);
 	white-space: nowrap;
 	z-index: 1;
 }
-table.sheet th.l, table.sheet td.l { text-align: left; }
-table.sheet td { padding: 4px 7px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+table.sheet th.l, table.sheet td.l { text-align: center; }
+table.sheet td { padding: 4px 7px; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
 table.sheet tbody tr:hover td { background: var(--bg-hover); }
 table.sheet td.flag { text-align: center; font-weight: 700; }
 table.sheet td.flag-G { color: var(--green-hi); }
@@ -693,6 +704,212 @@ table.sheet tr.pit td { background: var(--orange-tint); }
 table.sheet tr.pit td.lapno { color: var(--orange); font-weight: 700; }
 table.sheet tr.pending td { color: var(--text-3); font-style: italic; }
 table.sheet td.calc { color: var(--text-2); }
+/* Dash readings are measurements: shown bright, orange when they differ
+   from the estimate by a litre or more. */
+table.sheet td.dash { color: var(--text); font-weight: 600; }
+table.sheet td.dash-off { color: var(--orange); }
+/* Forecast rows: what the rest of the race looks like if nothing changes. */
+table.sheet tr.predicted td { background: var(--bg-field); color: var(--text-3); font-style: italic; }
+table.sheet tr.predicted.pit td { background: #24180f; }
+table.sheet tr.predicted td.banded { opacity: 0.7; }
+
+/* Run sheet mode tag next to the name. */
+.mode-tag { display: inline-block; vertical-align: middle; margin-left: 8px; padding: 2px 7px; border: 1px solid var(--line-strong); border-radius: var(--radius); font: 600 0.62rem/1.4 var(--font); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-2); }
+.mode-tag.mode-race { border-color: var(--orange); color: var(--orange); }
+.mode-tag.mode-qualifying { border-color: #9575cd; color: #b39ddb; }
+.mode-tag.mode-practice { border-color: var(--cyan); color: var(--cyan); }
+
+/* Qualifying read-out: best lap first and biggest, then fuel and clock. */
+.readout > div.hero { grid-column: span 2; }
+.readout > div.hero .val { font-size: 2.4rem; color: #b39ddb; }
+.readout > div.big .val { font-size: 1.7rem; }
+table.sheet td.best-lap { color: #b39ddb; font-weight: 700; }
+
+/* Tires panel under the read-out. */
+.tires-panel { margin: -4px 0 12px; font-size: 0.82rem; }
+.tires-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.tires-now .lbl { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-3); }
+.tires-now .tire-serial { font-family: var(--mono); color: var(--text-2); }
+.readout > div.tires-cell .val { font-size: 1.05rem; }
+.tires-start { margin-top: 6px; }
+.tires-start summary { cursor: pointer; color: var(--green-hi); font-size: 0.78rem; }
+.tire-pick, .f-corners { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 6px; }
+.tire-corner { display: flex; flex-direction: column; gap: 2px; font-size: 0.7rem; color: var(--text-3); }
+.tire-corner select { min-width: 9rem; padding: 6px 7px; }
+table.sheet td.tire-change { color: var(--cyan); }
+
+/* Practice stop fields in the lap form take a full row each. */
+.lap-entry .f-corners, .lap-entry .f-readings, .lap-entry .f-setup { flex: 1 1 100%; }
+.readings-grid { border-collapse: collapse; }
+.readings-grid th { font: 600 0.66rem var(--font); color: var(--text-3); padding: 2px 6px; text-align: center; }
+.readings-grid td { padding: 2px 3px; }
+.readings-grid input { width: 4.5rem; padding: 5px 6px; font-family: var(--mono); text-align: center; }
+.lap-entry .f-setup textarea { width: 100%; max-width: 640px; }
+
+/* Stops log (practice especially): what was done at each stop. */
+.stops-log { margin: 22px 0 10px; }
+.stop-item { border-top: 1px solid var(--line); padding: 8px 0 10px; }
+.stop-item h3 { margin: 0 0 4px; font-size: 0.82rem; }
+.stop-item p { margin: 2px 0; font: 0.78rem var(--mono); color: var(--text-2); }
+.readings-view { max-width: 420px; margin: 4px 0; }
+.setup-changes { margin: 4px 0 0 18px; padding: 0; font-size: 0.82rem; }
+
+/* Lap clock: a thin line under the progress bar with a dot where the car
+   should be on the current lap. Orange once the lap is due. */
+.lap-clock { display: flex; align-items: center; gap: 12px; margin: -4px 2.2rem 12px; }
+.lap-clock-line { position: relative; flex: 1; height: 10px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: 5px; }
+.lap-clock-dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--green-hi); box-shadow: 0 0 0 2px var(--bg); transition: left 0.25s linear; }
+.lap-clock-text { flex: 0 0 auto; min-width: 21rem; font: 0.75rem var(--mono); color: var(--text-2); text-align: right; }
+.lap-clock.due .lap-clock-dot { background: var(--orange); }
+.lap-clock.due .lap-clock-text { color: var(--orange); }
+@media (max-width: 700px) {
+	.lap-clock { flex-wrap: wrap; margin-left: 0; margin-right: 0; }
+	.lap-clock-text { min-width: 0; text-align: left; }
+}
+
+/* Include tick, and laps left out of best/average times. */
+table.sheet td.incl input { margin: 0; }
+table.sheet tr.excluded td { text-decoration: line-through; text-decoration-color: var(--text-3); }
+table.sheet tr.excluded td.incl, table.sheet tr.excluded td.banded { text-decoration: none; }
+
+/* Practice runs: a header row per run; a collapsed run hides its laps. */
+table.sheet tr.run-head td { background: var(--bg-raise); border-top: 2px solid var(--line-strong); text-align: left; font-family: var(--font); cursor: pointer; padding: 6px 8px; }
+table.sheet tr.run-head.selected td { border-top-color: var(--cyan); }
+table.sheet tr.run-head .run-no { font-weight: 700; color: var(--cyan); margin-right: 12px; }
+table.sheet tr.run-head .run-info { color: var(--text-2); margin-right: 12px; }
+table.sheet tr.run-collapsed { display: none; }
+
+/* Run panel: start / end of the selected run. */
+.run-panel { margin: 18px 0; padding: 12px 0; border-top: 2px solid var(--cyan); }
+.run-panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.run-panel-head h2 { margin: 0; }
+.run-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px 32px; margin-top: 10px; }
+.run-col-head { margin: 0 0 6px; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--cyan); }
+.run-cols h3 { font-size: 0.78rem; margin: 10px 0 4px; }
+/* Practice run panel: start | end-of-run readings | comments. The middle
+   column is as wide as its table needs; the others share what's left. */
+.run-cols-practice { grid-template-columns: minmax(240px, 1fr) auto minmax(240px, 1fr); align-items: start; }
+@media (max-width: 1100px) { .run-cols-practice { grid-template-columns: 1fr 1fr; } .run-cols-practice > section:nth-child(2) { grid-column: 1 / -1; grid-row: 1; } }
+@media (max-width: 700px) { .run-cols-practice { grid-template-columns: 1fr; } .run-cols-practice > section:nth-child(2) { grid-row: auto; } }
+/* Grid items won't shrink below their content by default; this lets the
+   readings table scroll inside its box instead of widening the page. */
+.run-cols-practice > section { min-width: 0; }
+.run-end-grid input { width: 4.6rem; }
+.run-end-grid th.grp { text-align: center; font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); border-bottom: 1px solid var(--line-strong); }
+.run-end-grid .grp-start { padding-left: 14px; }
+.run-cols-practice .run-text textarea { width: 100%; }
+.run-weather { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.run-weather h3 { flex: 1 1 100%; }
+.run-weather label { display: flex; flex-direction: column; gap: 2px; font-size: 0.7rem; color: var(--text-3); }
+.run-weather input { width: 6rem; padding: 5px 6px; font-family: var(--mono); }
+.run-text { display: flex; flex-direction: column; gap: 3px; margin-top: 10px; font-size: 0.78rem; color: var(--text-2); }
+.run-text textarea { width: 100%; }
+.readings-grid button.suggest { font: 0.8rem var(--mono); color: var(--green-hi); min-width: 4rem; }
+
+.pre-line { white-space: pre-line; }
+.conditions { font-size: 0.85rem; color: var(--text-2); }
+
+/* Checklists: one row per item, big buttons for phones. */
+.checklist-head { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 12px; font-size: 0.85rem; }
+.checklist-head dt { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-3); }
+.checklist-head dd { margin: 0; }
+.checklist-progress { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 0.82rem; color: var(--text-2); }
+.ck-bar { flex: 1; max-width: 420px; height: 8px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: 4px; overflow: hidden; }
+.ck-bar-fill { height: 100%; background: var(--green); }
+.ck-section h2 { margin-top: 18px; }
+.ck-item { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ck-item.is-ok { border-left: 3px solid var(--green); padding-left: 8px; }
+.ck-item.is-not_ok { border-left: 3px solid var(--red); padding-left: 8px; background: var(--red-tint); }
+.ck-item.is-na { border-left: 3px solid var(--line-strong); padding-left: 8px; opacity: 0.75; }
+.ck-item.has-error { outline: 1px solid var(--red); }
+.ck-item.saving { opacity: 0.6; }
+.ck-label { font-weight: 600; }
+.ck-note { font-size: 0.78rem; color: var(--text-3); }
+.ck-values { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; margin-top: 6px; }
+.ck-field { display: flex; flex-direction: column; gap: 2px; font-size: 0.68rem; color: var(--text-3); }
+.ck-field input, .ck-field select { width: 6.5rem; padding: 6px 7px; font-family: var(--mono); }
+.ck-values textarea { width: 100%; min-width: 260px; }
+.ck-unit { font-size: 0.75rem; color: var(--text-3); padding-bottom: 8px; }
+.ck-choice button[aria-pressed="true"] { background: var(--orange); color: #111; }
+.ck-buttons { display: flex; gap: 4px; align-items: flex-start; }
+.ck-btn { min-width: 4.2rem; padding: 9px 8px; font: 700 0.72rem var(--font); letter-spacing: 0.06em; background: var(--bg-raise); color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; }
+.ck-btn.ck-ok[aria-pressed="true"] { background: var(--green-deep); border-color: var(--green); color: #fff; }
+.ck-btn.ck-not_ok[aria-pressed="true"] { background: #8e1d1d; border-color: var(--red); color: #fff; }
+.ck-btn.ck-na[aria-pressed="true"] { background: var(--line-strong); color: var(--text); }
+.ck-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 0.75rem; color: var(--text-3); }
+.ck-who { color: var(--text-2); }
+.ck-comment { flex: 1 1 220px; max-width: 520px; padding: 5px 7px; font-size: 0.8rem; }
+.ck-linked { color: var(--green-hi); }
+.ck-job { color: var(--orange); }
+@media (max-width: 700px) {
+	.ck-item { grid-template-columns: 1fr; }
+	.ck-btn { flex: 1; padding: 12px 6px; }
+	.ck-buttons { width: 100%; }
+}
+@media print {
+	.ck-buttons button[aria-pressed="false"] { display: none; }
+	.ck-comment { border: 0; }
+}
+
+.logger-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; }
+.logger-blocks label { display: block; margin: 4px 0; }
+table.sheet td.logger { color: var(--cyan); }
+.weekend-grid input, .weekend-grid select { width: 100%; min-width: 6rem; padding: 6px 7px; }
+
+/* Fuel plan panel (no fuel stops). */
+.fuel-plan { margin: 18px 0; padding: 12px 0; border-top: 2px solid var(--green); }
+.fuel-plan .carry { margin: 8px 0; font-size: 0.82rem; color: var(--green-hi); }
+.fp-row, .fp-pair { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 6px 0; }
+.fp-field { display: flex; flex-direction: column; gap: 2px; font-size: 0.7rem; color: var(--text-3); }
+.fp-field input { width: 7rem; padding: 5px 6px; font-family: var(--mono); }
+.fp-out { display: flex; justify-content: space-between; gap: 12px; max-width: 420px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 0.82rem; }
+.fp-out .lbl { color: var(--text-2); }
+.fp-out .val { font-family: var(--mono); }
+.fp-out.bad .val { color: var(--red); font-weight: 700; }
+
+/* Tire pressures panel (baseline method). */
+.tire-pressures { margin: 18px 0; padding: 12px 0; border-top: 2px solid var(--orange); }
+.tire-pressures .carry { margin: 8px 0; font-size: 0.82rem; color: var(--green-hi); }
+.pressure-stop { margin-bottom: 12px; }
+.pressure-stop h4 { margin: 6px 0 2px; font-size: 0.78rem; }
+.pressure-grid .calc-val { display: inline-block; min-width: 4rem; font-family: var(--mono); text-align: center; color: var(--text-2); }
+.pressure-grid .calc-val.suggested { color: var(--green-hi); font-weight: 700; }
+.pressure-results { margin-top: 10px; }
+input.under-min, .calc-val.under-min { color: var(--red) !important; border-color: var(--red); }
+.calc-val.warn-text { color: var(--red); font-family: var(--font); font-size: 0.72rem; text-align: left; min-width: 0; }
+
+/* Stats under the sheet. */
+.race-stats { margin: 22px 0 10px; max-width: 760px; }
+.stats-grid td.num { font-family: var(--mono); }
+.stats-grid tr.total td { border-top: 1px solid var(--line-strong); font-weight: 700; color: var(--text); }
+
+/* Race progress bar: laps to the flag, where we are, stops made and the
+   window for each stop still to come. */
+.race-bar { margin: 10px 0 12px; }
+/* Side margins leave room for the window lap numbers at either end. */
+.race-track { position: relative; height: 34px; margin: 0 2.2rem; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); }
+.race-fill { position: absolute; inset: 0 auto 0 0; background: var(--green); opacity: 0.55; }
+.race-window { position: absolute; height: 14px; background: rgba(255, 107, 53, 0.15); border: 1px solid var(--orange); border-radius: 2px; min-width: 4px; }
+.race-window.lane-one { top: 6px; bottom: 6px; height: auto; }
+.race-window.lane-a { top: 2px; }
+.race-window.lane-b { bottom: 2px; }
+.race-window.next { background: rgba(255, 107, 53, 0.4); }
+.race-window-no { position: absolute; left: 3px; top: 50%; transform: translateY(-50%); font: 700 0.62rem var(--mono); color: var(--orange); }
+/* Earliest lap just left of each window, latest just right of it. */
+.race-window-from, .race-window-to { position: absolute; top: 50%; transform: translateY(-50%); font: 700 0.66rem var(--mono); color: var(--orange); white-space: nowrap; }
+.race-window-from { right: calc(100% + 4px); }
+.race-window-to { left: calc(100% + 4px); }
+/* Phones: no room for every window's numbers, so label only the next stop. */
+@media (max-width: 700px) {
+	.race-window:not(.next) .race-window-from, .race-window:not(.next) .race-window-to { display: none; }
+}
+/* A thin line on every hour of the race clock, labelled at the top. */
+.race-hour { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, 0.28); pointer-events: none; }
+.race-hour-lbl { position: absolute; top: 1px; left: 3px; font: 0.56rem var(--mono); color: var(--text-3); }
+.race-pit { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--orange); }
+.race-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; }
+.race-legend { margin-left: 2.2rem; margin-right: 2.2rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 4px; font: 0.75rem var(--mono); color: var(--text-2); }
+.race-legend .race-windows { color: var(--orange); }
 table.sheet td.stint-near { color: var(--orange); }
 table.sheet td.stint-ok { color: var(--green-hi); }
 table.sheet td.low { color: var(--red); }
@@ -815,4 +1032,52 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 	.page-head .actions .btn { padding: 8px 12px; }
 	.lap-entry .f-notes { flex-basis: 100%; }
 	.sheet-wrap { max-height: none; }
+}
+
+/* Small label next to a title, e.g. a schedule item's pit clock column. */
+.tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 3px; font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); vertical-align: 1px; }
+
+/* Pit clock (templates/clock/show.php) ---------------------------------- */
+/* Sized off the viewport so it fills any TV; the time is the biggest thing
+   on the screen, the countdowns next, everything else small. */
+.clock-body { background: var(--bg); color: var(--text); margin: 0; min-height: 100vh; overflow: hidden; }
+.clock-body.clock-idle { cursor: none; }
+.clock { min-height: 100vh; display: grid; grid-template-rows: auto auto 1fr auto; justify-items: center; padding: 2vh 3vw; box-sizing: border-box; text-align: center; }
+.clock-now { display: flex; align-items: baseline; gap: 1.5vw; }
+.clock-time { font: 600 clamp(48px, 13vw, 30vh) var(--mono); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1; }
+.clock-zone { font-size: clamp(14px, 2vw, 4vh); color: var(--text-3); }
+.clock-logo { margin: 1vh 0 2vh; }
+.clock-logo img { max-height: 18vh; max-width: 60vw; }
+.clock-team { font-size: clamp(18px, 4vw, 7vh); letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-2); }
+/* One column per countdown: series schedule, then the team's own items,
+   each split per car only when the cars' schedules differ. */
+.clock-cols { width: 100%; display: grid; grid-template-columns: 1fr; gap: 3vw; align-items: start; align-self: end; }
+.clock-cols-2 { grid-template-columns: 1fr 1fr; }
+.clock-cols-3 { grid-template-columns: repeat(3, 1fr); }
+.clock-cols-4 { grid-template-columns: repeat(4, 1fr); }
+.clock-cols-1 .clock-count { font-size: clamp(40px, 10vw, 20vh); }
+.clock-cols-4 .clock-count { font-size: clamp(28px, 4.4vw, 10vh); }
+.clock-cols-4 .clock-label { font-size: clamp(14px, 2vw, 4.5vh); }
+/* A thin rule where the series schedule ends and the team's items begin. */
+.clock-col-series + .clock-col-team { border-left: 1px solid var(--line-strong); }
+.clock-car { font: 600 clamp(16px, 2.4vw, 5vh) var(--mono); letter-spacing: 0.06em; color: var(--green-hi); }
+.clock-days { font: 600 clamp(14px, 2.2vw, 4.5vh) var(--mono); color: var(--text-2); min-height: 1.2em; }
+.clock-col { display: flex; flex-direction: column; align-items: center; gap: 0.6vh; min-width: 0; }
+.clock-label { font-size: clamp(16px, 3vw, 6vh); color: var(--text-2); }
+.clock-count { font: 600 clamp(32px, 6.5vw, 14vh) var(--mono); font-variant-numeric: tabular-nums; line-height: 1.05; }
+.clock-count.soon { color: var(--yellow); }
+.clock-count.now { color: var(--red); }
+.clock-at { font-size: clamp(13px, 1.6vw, 3.2vh); color: var(--text-3); }
+.clock-then { font-size: clamp(12px, 1.4vw, 2.8vh); color: var(--text-3); margin-top: 1vh; }
+.clock-col-idle .clock-label { color: var(--text-3); }
+.clock-foot { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12px; color: var(--text-3); margin-top: 2vh; }
+.clock-status { color: var(--yellow); }
+.clock-full { background: none; border: 1px solid var(--line-strong); color: var(--text-3); padding: 4px 10px; cursor: pointer; }
+.clock-idle .clock-full { visibility: hidden; }
+@media (max-width: 700px), (orientation: portrait) {
+	.clock-cols, .clock-cols-2, .clock-cols-3, .clock-cols-4 { grid-template-columns: 1fr; gap: 4vh; }
+	.clock-col-series + .clock-col-team { border-left: 0; border-top: 1px solid var(--line-strong); padding-top: 3vh; }
+	.clock-cols-1 .clock-count { font-size: clamp(36px, 16vw, 14vh); }
+	.clock-time { font-size: clamp(40px, 16vw, 20vh); }
+	.clock-count { font-size: clamp(30px, 11vw, 10vh); }
 }

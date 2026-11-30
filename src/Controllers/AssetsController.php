@@ -58,6 +58,7 @@ final class AssetsController {
 			'mounted' => $garage->onAsset($id),
 			'people' => $people,
 			'events' => $events,
+			'history' => $asset['kind'] === 'car' ? StrategyController::carHistory($id) : [],
 			'latestSetup' => $asset['kind'] === 'car' ? SetupsController::latestFor($id) : null,
 			'jobLists' => JobsController::openFor('asset_id', $id),
 		]);

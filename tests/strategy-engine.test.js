@@ -255,4 +255,302 @@ test('deleted laps are ignored and rows follow seq, not array order', () => {
 	assert.deepStrictEqual(r.rows.map(x => x.lap_ms), [95000, 97000]);
 });
 
+test('stop windows: latest forward from now, earliest backward from the flag', () => {
+	const spec = [];
+	for (let i = 0; i < 30; i++) {
+		spec.push(['G', '1:36']);
+	}
+	const s = S.compute(imsPlan, laps(spec)).summary;
+	// 72 min left at 1:36 = 45 laps → flag at lap 75. Fuel 21 L, reserve 2, 1.95 L/lap.
+	assert.strictEqual(s.finishLap, 75);
+	assert.strictEqual(s.windows.length, 1);
+	assert.strictEqual(s.windows[0].latest, 30 + Math.floor(19 / 1.95), 'latest = lap + laps to reserve');
+	assert.strictEqual(s.windows[0].earliest, Math.ceil(75 - 77.5 / 1.95), 'earliest = flag - one full tank');
+});
+
+test('two-stop race: windows chain one full tank apart', () => {
+	const plan = Object.assign({}, imsPlan, { race_length_ms: 3 * 3600000 });
+	const s = S.compute(plan, []).summary;
+	// 3 h at 1:35.5 → 114 laps, less two stops' fill time (2 × 52 s) → 112 laps
+	// to the flag; 39.7 laps per tank, 39.7 to reserve from the start.
+	assert.strictEqual(s.finishLap, 112);
+	assert.strictEqual(s.windows.length, 2);
+	const perTank = 77.5 / 1.95;
+	assert.strictEqual(s.windows[0].latest, Math.floor(perTank));
+	assert.strictEqual(s.windows[1].latest, Math.floor(2 * perTank));
+	assert.strictEqual(s.windows[1].earliest, Math.ceil(112 - perTank));
+	assert.ok(s.windows[0].earliest <= s.windows[0].latest && s.windows[1].earliest <= s.windows[1].latest);
+});
+
+test('forecast fills the race with predicted laps and stops that reach the flag', () => {
+	const spec = [];
+	for (let i = 0; i < 30; i++) {
+		spec.push(['G', '1:36']);
+	}
+	const f = S.forecast(imsPlan, laps(spec));
+	const predicted = f.rows.filter(r => r.predicted);
+	assert.strictEqual(f.rows.length - predicted.length, 30, 'real laps first');
+	assert.strictEqual(predicted.length, 45, 'predicted to the flag');
+	const pit = predicted.find(r => r.isPit);
+	assert.strictEqual(pit.raceLap, f.summary.windows[0].latest, 'predicted stop at the latest lap of the window');
+	assert.ok(f.rows[f.rows.length - 1].fuelLeft >= 2, 'still above reserve at the flag');
+	assert.strictEqual(f.summary.lap, 30, 'summary is from real laps only');
+	const before = S.forecast(imsPlan, []);
+	assert.ok(before.rows.length >= 75 && before.rows.every(r => r.predicted), 'before the start, the whole race is predicted');
+});
+
+test('a dash reading replaces the estimate and everything after counts down from it', () => {
+	const spec = [];
+	for (let i = 0; i < 8; i++) {
+		spec.push(['G', '1:36', null, i === 4 ? { dash_fuel_used_l: 12.0 } : {}]);
+	}
+	const rows = S.compute(imsPlan, laps(spec)).rows;
+	near(rows[4].usedEst, 5 * 1.95, 0.001, 'Used est on the dash lap is what the rates said');
+	assert.strictEqual(rows[4].usedDash, 12.0);
+	near(rows[4].fuelLeft, 79.5 - 12.0, 0.001, 'fuel left comes from the dash');
+	near(rows[4].lapsToReserve, (79.5 - 12.0 - 2.0) / 1.95, 0.001, 'laps to reserve follows');
+	near(rows[5].fuelLeft, 79.5 - 12.0 - 1.95, 0.001, 'next lap counts down from the dash figure');
+	near(rows[5].usedEst, 12.0 + 1.95, 0.001, 'and the estimate carries on from it');
+	// A pit-lap dash reading sets the fuel before the fill.
+	const pitSpec = spec.slice(0, 7).concat([['G', '2:10', null, { is_pit: 1, dash_fuel_used_l: 20.0, fuel_added_l: 20.0 }]]);
+	const pit = S.compute(imsPlan, laps(pitSpec)).rows[7];
+	near(pit.fuelBeforeStop, 79.5 - 20.0, 0.001, 'in-lap dash sets the fuel before the stop');
+	near(pit.fuelLeft, 79.5, 0.001, 'and the 20 L added fills it back up');
+});
+
+test('full tank: fuel comes from capacity, litres added are information only', () => {
+	const spec = [];
+	for (let i = 0; i < 10; i++) {
+		spec.push(['G', '1:36']);
+	}
+	// 10 laps at 1.95 = 19.5 used; 25 L "added" (more than fits) on a full fill.
+	spec.push(['G', '2:10', null, { is_pit: 1, full_tank: 1, fuel_added_l: 25.0 }]);
+	spec.push(['G', '1:36']);
+	const rows = S.compute(imsPlan, laps(spec)).rows;
+	near(rows[10].fuelLeft, 79.5, 0.001, 'full tank leaves with the usable capacity');
+	assert.strictEqual(rows[10].fuelSource, 'full');
+	assert.strictEqual(rows[10].fuelAdded, 25.0, 'added is shown as typed');
+	near(rows[10].measuredRate, 25.0 / 11, 0.001, 'and still measures the stint');
+	near(rows[11].fuelLeft, 79.5 - 1.95, 0.001, 'next lap counts down from full');
+	// Not ticked: remaining + added (a short fill on purpose).
+	spec[10] = ['G', '2:10', null, { is_pit: 1, full_tank: 0, fuel_added_l: 10.0 }];
+	const short = S.compute(imsPlan, laps(spec)).rows;
+	near(short[10].fuelLeft, 79.5 - 11 * 1.95 + 10.0, 0.001, 'short fill: remaining + added');
+});
+
+test('pace laps never count toward lap averages or race time, however long', () => {
+	const green = [['G', '1:36'], ['G', '1:35'], ['G', '1:37']];
+	const base = S.compute(imsPlan, laps(green)).summary;
+	const withPace = S.compute(imsPlan, laps([['P', '5:00'], ['P', '9:59']].concat(green))).summary;
+	assert.strictEqual(withPace.avgGreenMs, base.avgGreenMs, 'avg green');
+	assert.strictEqual(withPace.elapsedMs, base.elapsedMs, 'race time');
+	assert.strictEqual(withPace.lap, base.lap, 'race lap count');
+	assert.strictEqual(withPace.finishLap, base.finishLap, 'projected finish');
+});
+
+test('dash rows carry the average L/lap since the fill', () => {
+	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.3 }]];
+	const r = S.compute(imsPlan, laps(spec)).rows[2];
+	near(r.dashRate, 2.1, 0.001, 'dash L/lap');
+	assert.strictEqual(r.dashLaps, 3);
+});
+
+test('your 8 h sheet: a 4-lap swing in the finish flips 10 stops to 11', () => {
+	// 80 L tank, 2 L reserve, 2.5 L/lap → 31.2 laps per tank; no stop time set.
+	const plan = Object.assign({}, imsPlan, { race_length_ms: 8 * 3600000, tank_capacity_l: 80, fuel_per_lap_l: 2.5, full_fill_seconds: null });
+	const w = (lap, finish) => S.stopWindows(S.normalisePlan(plan), lap, 70.5, 2.5, finish);
+	const green = w(4, 342);
+	assert.strictEqual(green.length, 10);
+	assert.ok(green[0].latest - green[0].earliest <= 1, 'needs 9.96 tanks: 1 spare lap, narrow windows');
+	const pace = w(3, 346);
+	assert.strictEqual(pace.length, 11);
+	assert.ok(pace[0].latest - pace[0].earliest >= 25, 'needs 10.1 tanks: the 11th stop leaves ~27 spare laps');
+});
+
+test('stats: best and average green per driver, measured fuel credited to who drove', () => {
+	const spec = [
+		['P', '3:00', 'lance'],
+		['G', '1:36', 'lance'],
+		['G', '1:34', 'lance'],
+		['Y', '2:10', 'lance'],
+		['G', '2:20', 'lance', { is_pit: 1, full_tank: 1, fuel_added_l: 10.0 }],   // 5 laps in the stint → 2.0 L/lap
+		['G', '1:50', 'pat'],                                                       // out-lap: not in avg green
+		['G', '1:38', 'pat'],
+		['G', '1:36', 'pat', { dash_fuel_used_l: 6.6 }],                            // 3 laps → 2.2 L/lap
+		['G', '1:37', 'pat']                                                        // after the last reading: unmeasured
+	];
+	const st = S.stats(imsPlan, laps(spec));
+	const lance = st.drivers.find(d => d.driverId === 'lance');
+	const pat = st.drivers.find(d => d.driverId === 'pat');
+	assert.strictEqual(lance.laps, 4, 'pace lap not counted as a lap');
+	assert.strictEqual(lance.bestMs, S.parseMs('1:34'));
+	assert.strictEqual(lance.avgGreenMs, (S.parseMs('1:36') + S.parseMs('1:34')) / 2, 'green, no yellow, no in-lap');
+	near(lance.fuelPerLap, 2.0, 0.001, 'Lance L/lap from the full-to-full stop');
+	assert.strictEqual(lance.fuelLaps, 5, 'pace lap burned fuel, so it is in the stint');
+	assert.strictEqual(pat.avgGreenMs, (S.parseMs('1:38') + S.parseMs('1:36')) / 2, 'out-lap left out');
+	near(pat.fuelPerLap, 2.2, 0.001, 'Pat L/lap from the dash');
+	assert.strictEqual(pat.fuelLaps, 3);
+	near(st.overall.fuelPerLap, (10 + 6.6) / 8, 0.001, 'overall');
+	assert.strictEqual(st.overall.bestMs, S.parseMs('1:34'));
+});
+
+test('stops left in the table matches the windows on the bar', () => {
+	const spec = [];
+	for (let i = 0; i < 6; i++) { spec.push(['G', '1:36']); }
+	const plan = Object.assign({}, imsPlan, { race_length_ms: 8 * 3600000 });
+	const r = S.compute(plan, laps(spec));
+	assert.strictEqual(r.summary.stopsLeft, r.summary.windows.length);
+});
+
+test('tires: start set, change at a stop from the next lap, single tire swap', () => {
+	const plan = Object.assign({}, imsPlan, { start_tires: { set_id: 'set1', tires: { FL: 'a1', FR: 'a2', RL: 'a3', RR: 'a4' } } });
+	const spec = [
+		['G', '1:36'],
+		['G', '2:10', null, { is_pit: 1, stop_data: { tire_set_id: 'set2', tires: { FL: 'b1', FR: 'b2', RL: 'b3', RR: 'b4' } } }],
+		['G', '1:37'],
+		['G', '2:05', null, { is_pit: 1, stop_data: { tire_set_id: 'set2', tires: { FR: 'x9' } } }],   // failed tire replaced
+		['G', '1:36']
+	];
+	const r = S.compute(plan, laps(spec));
+	assert.strictEqual(r.rows[1].tires.FL, 'a1', 'in-lap still on the old set');
+	assert.strictEqual(r.rows[1].tireChange, true);
+	assert.strictEqual(r.rows[2].tires.FL, 'b1', 'new set from the next lap');
+	assert.strictEqual(r.rows[2].tireSetId, 'set2');
+	assert.strictEqual(r.rows[4].tires.FR, 'x9', 'single swap');
+	assert.strictEqual(r.rows[4].tires.FL, 'b1', 'the other three stay');
+	assert.strictEqual(r.summary.lapsOnTires, 1);
+});
+
+test('qualifying helpers: delta to best and new-best flag', () => {
+	const r = S.compute(imsPlan, laps([['G', '1:36'], ['G', '1:35'], ['G', '1:35.5']])).rows;
+	assert.strictEqual(r[1].isBest, true);
+	assert.strictEqual(r[1].deltaBestMs, -1000);
+	assert.strictEqual(r[2].deltaBestMs, 500);
+	assert.ok(!r[2].isBest);
+});
+
+test('include off: the lap leaves best, average and stats but still counts for fuel and time', () => {
+	const spec = [['G', '1:36'], ['G', '1:30', null, { excluded: 1 }], ['G', '1:35']];
+	const r = S.compute(imsPlan, laps(spec));
+	assert.strictEqual(r.summary.bestMs, S.parseMs('1:35'), 'a cut lap cannot be the best');
+	assert.strictEqual(r.summary.avgGreenMs, (S.parseMs('1:36') + S.parseMs('1:35')) / 2);
+	assert.strictEqual(r.summary.elapsedMs, S.parseMs('1:36') + S.parseMs('1:30') + S.parseMs('1:35'), 'race time still counts it');
+	near(r.summary.fuelLeft, 79.5 - 3 * 1.95, 0.001, 'fuel still counts it');
+	const st = S.stats(imsPlan, laps(spec));
+	assert.strictEqual(st.overall.bestMs, S.parseMs('1:35'));
+	assert.strictEqual(st.overall.laps, 3, 'still a lap driven');
+});
+
+test('runs: split at pit laps, keyed by the pit lap before them', () => {
+	const spec = [
+		['G', '1:40'], ['G', '1:35'], ['G', '1:34'], ['G', '2:20', null, { is_pit: 1, full_tank: 1 }],
+		['G', '1:50'], ['G', '1:33'], ['G', '1:36']
+	];
+	const r = S.compute(imsPlan, laps(spec));
+	const runs = r.summary.runs;
+	assert.strictEqual(runs.length, 2);
+	assert.strictEqual(runs[0].afterLapId, null);
+	assert.strictEqual(runs[0].laps, 4, 'run 1 includes its in-lap');
+	assert.strictEqual(runs[0].endLapId, 'lap-3');
+	assert.strictEqual(runs[1].afterLapId, 'lap-3', 'run 2 is keyed by the stop before it');
+	assert.strictEqual(runs[1].bestMs, S.parseMs('1:33'), 'out-lap is not a run best');
+	assert.strictEqual(runs[1].avgGreenMs, (S.parseMs('1:33') + S.parseMs('1:36')) / 2);
+	near(runs[0].fuelUsed, 4 * 1.95, 0.001, 'run fuel used, up to the stop');
+	assert.ok(runs[1].open, 'the run still going has no end lap');
+	assert.strictEqual(r.rows[4].runNo, 2);
+});
+
+// The tire workbook (2024 GMG PSCNA, R02 UMC, T1 → T2), in psi and °F.
+const PSI = 6.894757293;
+const fToC = f => (f - 32) * 5 / 9;
+const kpa = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v * PSI]));
+const T1 = {
+	positions: ['FL', 'FR', 'RL', 'RR'],
+	baseTireC: fToC(87), baseTrackC: fToC(87),
+	coldMinFront: 18 * PSI, coldMinRear: 17 * PSI, hotMin: 28 * PSI,
+	start: { baseline: kpa({ FL: 18.18, FR: 17.9, RL: 17.11, RR: 16.55 }), target: kpa({ FL: 26, FR: 26, RL: 26, RR: 26 }),
+		tire_c: fToC(56), track_c: fToC(60) },
+	stops: [{ hot: kpa({ FL: 25.37, FR: 25.51, RL: 26.17, RR: 25.41 }) }]
+};
+
+test('tire method: suggested new baseline matches the workbook (T1 → T2)', () => {
+	const r = S.pressureMethod(T1);
+	// The workbook's T2 baselines were these suggestions.
+	near(r.FL.suggested / PSI, 18.631454473787937, 1e-9, 'FL');
+	near(r.FR.suggested / PSI, 18.2438259506076, 1e-9, 'FR');
+	near(r.RL.suggested / PSI, 16.99885364921666, 1e-9, 'RL');
+	near(r.RR.suggested / PSI, 16.934277843368754, 1e-9, 'RR');
+	near(r.FL.growth / PSI, 25.37 - 18.18, 1e-9, 'growth = hot − baseline with no bleeds');
+});
+
+test('tire method: corrected start for tire and track temperature', () => {
+	const r = S.pressureMethod(T1);
+	// 18.18 + (56 − 87) × 0.06 − (60 − 87) / 20 = 17.67
+	near(r.FL.corrected / PSI, 17.67, 1e-9, 'FL corrected start');
+});
+
+test('tire method: bleeds before the last hot reading are added back (workbook formula)', () => {
+	const opts = Object.assign({}, T1, {
+		start: Object.assign({}, T1.start, { baseline: kpa({ FL: 18 }) }),
+		positions: ['FL'],
+		stops: [
+			{ hot: kpa({ FL: 27 }), bled: kpa({ FL: 26 }) },
+			{ hot: kpa({ FL: 27.5 }), bled: kpa({ FL: 26.5 }) },
+			{ hot: kpa({ FL: 28 }), bled: kpa({ FL: 26 }) }      // end of session: bled after the reading
+		]
+	});
+	const r = S.pressureMethod(opts).FL;
+	// Workbook: growth = (27 + 27.5 + 28) − (26 + 26.5) − 18 = 12; the EOS bleed doesn't count.
+	near(r.growth / PSI, 12, 1e-9, 'growth');
+	near(r.hotEq / PSI, 30, 1e-9, 'hot equivalent');
+	near(r.bleed / PSI, 1 + 1 + 2, 1e-9, 'total bleed counts every stop');
+	near(r.suggested / PSI, 18 + (26 - 30) * 18 / 30, 1e-9, 'suggested');
+});
+
+test('tire method: a tire change starts that corner over; legal minimums warn', () => {
+	const opts = Object.assign({}, T1, {
+		stops: [
+			{ hot: kpa({ FL: 25.4, FR: 25.5, RL: 26.2, RR: 25.4 }), changed: { FL: true } },
+			{ hot: kpa({ FL: 27.0, FR: 25.9, RL: 26.4, RR: 25.6 }) }
+		]
+	});
+	opts.start = Object.assign({}, T1.start, { actual: kpa({ FL: 17.5, FR: 18.2, RL: 16.9, RR: 17.2 }) });
+	const r = S.pressureMethod(opts);
+	near(r.FL.lastHot / PSI, 27.0, 1e-9, 'FL uses the new tire only');
+	near(r.FR.lastHot / PSI, 25.9, 1e-9);
+	assert.ok(r.FL.warnings.includes('cold'), 'FL actual start 17.5 < 18 front minimum');
+	assert.ok(r.RL.warnings.includes('cold'), 'RL 16.9 < 17 rear minimum');
+	assert.ok(!r.FR.warnings.includes('cold'));
+	assert.ok(r.FL.warnings.includes('hot'), 'hots under 28 warn');
+});
+
+test('sprint fuel plan: the workbook Fuel tab (P1)', () => {
+	// P1: 30 min, regular lap 133 s, 3.0 L/lap, 14 laps intended, reserve 10 L, transit 4 L.
+	const density = 0.7614;
+	const f = S.fuelPlan({ sessionMs: 30 * 60000, lapMs: 133000, rate: 3.0, reserve: 10, transit: 4, intendedLaps: 14, capacity: 110,
+		installed: 45 / density, pumpout: 10 / density, dashStart: 59, dashEnd: 15, lapsRun: 14 });
+	near(f.maxLaps, 30 / (133 / 60), 1e-9, 'est max laps = session ÷ lap');
+	near(f.maxReq, 3.0 * (30 / (133 / 60)) + 10 + 4, 1e-9, 'max required L');
+	near(f.req, 3.0 * 14 + 10 + 4, 1e-9, 'required L for the laps intended = 56');
+	near(f.req * density, 56 * density, 1e-9, 'and in kg');
+	assert.strictEqual(f.overCapacity, false);
+	near(f.pumpUsed * density, 35, 1e-9, 'pump used = installed − pumped out (kg)');
+	near(f.pumpRate, (35 / density) / 14, 1e-9, 'pump L/lap');
+	near(f.dashRate, 44 / 14, 1e-9, 'dash L/lap');
+	assert.strictEqual(S.fuelPlan({ sessionMs: 3600000, lapMs: 90000, rate: 3, reserve: 10, transit: 4, capacity: 100 }).maxOverCapacity, true, '40 laps × 3 + 14 > 100 L tank');
+	assert.strictEqual(S.fuelPlan({ sessionMs: 3600000, lapMs: 90000, rate: 3, reserve: 10, transit: 4, capacity: 100, intendedLaps: 20 }).overCapacity, false, '20 laps fit');
+});
+
+test('sprint fuel plan: blank intended laps use the session maximum, rounded up', () => {
+	const f = S.fuelPlan({ sessionMs: 30 * 60000, lapMs: 133000, rate: 3.0, reserve: 10, transit: 4 });
+	assert.strictEqual(f.intended, 14, '30:00 ÷ 2:13 = 13.5 → 14 (the lap under way at the flag is run)');
+	assert.strictEqual(f.intendedDefault, true);
+	near(f.req, 3.0 * 14 + 14, 1e-9, 'required for 14 laps');
+	const exact = S.fuelPlan({ sessionMs: 3600000, lapMs: 90000, rate: 3 });
+	assert.strictEqual(exact.intended, 40, 'an exact fit is not rounded up a lap');
+	const typed = S.fuelPlan({ sessionMs: 30 * 60000, lapMs: 133000, rate: 3.0, intendedLaps: 10 });
+	assert.strictEqual(typed.intended, 10);
+	assert.strictEqual(typed.intendedDefault, false, 'a typed value wins');
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

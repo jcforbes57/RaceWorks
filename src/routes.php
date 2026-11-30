@@ -15,6 +15,7 @@ declare(strict_types=1);
 use RaceWorks\Controllers\AssetsController;
 use RaceWorks\Controllers\AuthController;
 use RaceWorks\Controllers\DashboardController;
+use RaceWorks\Controllers\ClockController;
 use RaceWorks\Controllers\DocController;
 use RaceWorks\Controllers\EventsController;
 use RaceWorks\Controllers\FuelController;
@@ -42,6 +43,9 @@ return function (Router $r): void {
 
 	// Event doc shared by unlisted link — no account needed.
 	$r->get('/d/{token}', [DocController::class, 'shared'], ['public' => true]);
+	// Pit clock by unlisted link, for a screen in the pit box without an account.
+	$r->get('/c/{token}', [ClockController::class, 'shared'], ['public' => true]);
+	$r->get('/c/{token}/data', [ClockController::class, 'sharedData'], ['public' => true]);
 
 	// Database updates after a deploy
 	$r->get('/setup/migrate', [SetupController::class, 'migrateForm'], ['perm' => 'team.manage']);
@@ -81,11 +85,16 @@ return function (Router $r): void {
 	$r->get('/events/{id}/sessions', [EventsController::class, 'sessions']);
 	$r->get('/events/{id}/logistics', [EventsController::class, 'logistics']);
 	$r->get('/events/{id}/strategy', [EventsController::class, 'strategy']);
+	$r->get('/events/{eventId}/weekend', [StrategyController::class, 'weekend'], ['perm' => 'strategy.edit']);
+	$r->post('/events/{eventId}/weekend', [StrategyController::class, 'weekend'], ['perm' => 'strategy.edit']);
 	$r->post('/events/{id}/roster/quick', [EventsController::class, 'quickRoster'], ['perm' => 'logistics.edit']);
 	$r->post('/events/{id}/meals/fill', [EventsController::class, 'fillMeals'], ['perm' => 'logistics.edit']);
 	$r->get('/events/{id}/doc', [DocController::class, 'preview']);
 	$r->get('/events/{id}/print', [DocController::class, 'print']);
 	$r->post('/events/{id}/share', [DocController::class, 'share'], ['perm' => 'logistics.edit']);
+	$r->get('/events/{id}/clock', [ClockController::class, 'show']);
+	$r->get('/events/{id}/clock/data', [ClockController::class, 'data']);
+	$r->post('/events/{id}/clock/share', [ClockController::class, 'share'], ['perm' => 'logistics.edit']);
 
 	// ── Garage ────────────────────────────────────────────────────────────────
 	$r->get('/garage', [GarageController::class, 'index']);
@@ -116,6 +125,15 @@ return function (Router $r): void {
 
 	// ── Jobs ──────────────────────────────────────────────────────────────────
 	$r->get('/jobs', [JobsController::class, 'index']);
+
+	// ── Checklists ────────────────────────────────────────────────────────────
+	$r->get('/checklists', [\RaceWorks\Controllers\ChecklistsController::class, 'index']);
+	$r->post('/checklists', [\RaceWorks\Controllers\ChecklistsController::class, 'start'], ['perm' => 'jobs.edit']);
+	$r->get('/checklists/{id}', [\RaceWorks\Controllers\ChecklistsController::class, 'show']);
+	$r->get('/checklists/{id}/state', [\RaceWorks\Controllers\ChecklistsController::class, 'state']);
+	$r->post('/checklists/{id}/items/{itemId}', [\RaceWorks\Controllers\ChecklistsController::class, 'saveItem'], ['perm' => 'jobs.edit']);
+	$r->post('/checklists/{id}/items/{itemId}/job', [\RaceWorks\Controllers\ChecklistsController::class, 'makeJob'], ['perm' => 'jobs.edit']);
+	$r->post('/checklists/{id}/archive', [\RaceWorks\Controllers\ChecklistsController::class, 'archive'], ['perm' => 'jobs.edit']);
 	$r->get('/job-lists/{id}', [JobsController::class, 'show']);
 	$r->post('/job-lists/{id}/add', [JobsController::class, 'quickAdd'], ['perm' => 'jobs.edit']);
 	$r->post('/job-lists/{id}/copy', [JobsController::class, 'copy'], ['perm' => 'jobs.edit']);
@@ -127,10 +145,16 @@ return function (Router $r): void {
 	$r->get('/strategy/{id}', [StrategyController::class, 'show']);
 	$r->get('/strategy/{id}/state', [StrategyController::class, 'state']);
 	$r->post('/strategy/{id}/laps', [StrategyController::class, 'saveLaps'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/summary', [StrategyController::class, 'summary'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/control', [StrategyController::class, 'control'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/export', [StrategyController::class, 'export']);
 	$r->post('/strategy/{id}/session', [StrategyController::class, 'logSession'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/drivers', [StrategyController::class, 'saveDrivers'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/tires', [StrategyController::class, 'saveTires'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/fuel-plan', [StrategyController::class, 'saveFuelPlan'], ['perm' => 'strategy.edit']);
+	$r->get('/strategy/{id}/logger', [StrategyController::class, 'logger']);
+	$r->post('/strategy/{id}/logger', [StrategyController::class, 'logger'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/runs', [StrategyController::class, 'saveRun']);   // strategy.edit or garage.edit, checked inside
 
 	// Jug weights (crew can enter these without control of the lap log)
 	$r->get('/strategy/{id}/fuel', [FuelController::class, 'index']);

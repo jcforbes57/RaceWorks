@@ -69,6 +69,9 @@
 			capacity: capacity,
 			reserve: num(p.reserve_l) || 0,
 			startFuel: num(p.start_fuel_l) !== null ? num(p.start_fuel_l) : capacity,
+			mode: p.mode || 'race',
+			// Tires at the start: { set_id, tires: { FL: partId, ... } }
+			startTires: p.start_tires && p.start_tires.tires ? p.start_tires : null,
 			green: green,
 			caution: caution,
 			cautionExplicit: cautionExplicit,
@@ -80,9 +83,19 @@
 			requiredStops: num(p.required_stops) || 0,
 			minStopMs: num(p.min_stop_ms),
 			pitLaneMs: num(p.pit_lane_ms),
+			// Time a stop costs over a green lap: pit lane plus the stop itself
+			// (the longer of the minimum stop time and a full fill).
+			stopCostMs: (num(p.pit_lane_ms) || 0) + Math.max(num(p.min_stop_ms) || 0, fill && fill > 0 ? fill * 1000 : 0),
 			minDriveMs: num(p.min_drive_ms),
 			maxStintMs: num(p.max_stint_ms),
 			fueling: p.fueling === 'jugs' ? 'jugs' : 'rig',
+			// Colour bands for fuel left and laps to reserve (plan settings).
+			thresholds: {
+				fuelWarn: num(p.fuel_warn_l) !== null ? num(p.fuel_warn_l) : 20,
+				fuelDanger: num(p.fuel_danger_l) !== null ? num(p.fuel_danger_l) : 10,
+				lapsWarn: num(p.laps_warn) !== null ? num(p.laps_warn) : 10,
+				lapsDanger: num(p.laps_danger) !== null ? num(p.laps_danger) : 5
+			},
 			jugFill: jugFill,
 			jugFillSource: jugFillSource,
 			jugStops: stops
@@ -151,7 +164,6 @@
 	 */
 	function compute(plan, laps) {
 		var p = normalisePlan(plan);
-		var usable = Math.max(p.capacity - p.reserve, 0);
 		var rows = [];
 
 		var fuel = p.startFuel;          // estimated litres in the tank at the end of the latest lap
@@ -164,6 +176,10 @@
 		var greenSum = 0;
 		var greenCount = 0;
 		var bestMs = null;
+		// Tires on the car now, and laps run on them since they went on.
+		var tires = p.startTires ? Object.assign({}, p.startTires.tires) : {};
+		var tireSetId = p.startTires ? p.startTires.set_id || null : null;
+		var lapsOnTires = 0;
 		var stintMs = 0;
 		var stintDriver = null;
 		var stops = 0;
@@ -183,6 +199,7 @@
 			var inCar = num(lap.fuel_in_car_l);
 			var rates = ratesFor(lap, p);
 			lastRates = rates;
+			var excluded = !!Number(lap.excluded);
 			var row = Object.assign({}, lap);
 			row.fuelSource = null;
 
@@ -198,6 +215,26 @@
 				usedThisStint += rates.burn;
 			}
 
+			// Dash reading: litres the car says it has used since the last fill.
+			// It's a measurement, so it replaces the per-lap estimate: fuel left
+			// becomes (fuel at the fill − dash), and every later lap counts down
+			// from there. On a pit lap it's read on the in-lap, before the fill.
+			// A "fuel in car" reading on the same lap is more direct and wins.
+			var dashUsed = num(lap.dash_fuel_used_l);
+			var estUsed = usedThisStint;    // what the rates alone said
+			var dashLeft = null;
+			if (dashUsed !== null && !(inCar !== null && !isPit)) {
+				dashLeft = stintStartFuel - dashUsed;
+				fuel = dashLeft;
+				usedThisStint = dashUsed;
+				dashRate = dashUsed / (sinceStop + 1);
+				row.dashRate = dashRate;
+				row.dashLaps = sinceStop + 1;
+				if (!isPit) {
+					row.fuelSource = 'dash';
+				}
+			}
+
 			if (isPace) {
 				paceLap += 1;
 				row.label = 'P' + paceLap;
@@ -206,15 +243,33 @@
 				row.label = String(raceLap);
 				if (lapMs !== null) {
 					elapsed += lapMs;
-					if (bestMs === null || lapMs < bestMs) {
+					// Gap to the best lap before this one; a new best is flagged.
+					// Laps with "Include" off never set the best.
+					row.deltaBestMs = bestMs !== null ? lapMs - bestMs : null;
+					if (!excluded && (bestMs === null || lapMs < bestMs)) {
 						bestMs = lapMs;
+						row.isBest = true;
 					}
 				}
+			}
+			row.bestSoFarMs = bestMs;
+
+			// Tires this lap ran on. Tires fitted at a stop run from the next lap.
+			lapsOnTires += 1;
+			row.tires = Object.assign({}, tires);
+			row.tireSetId = tireSetId;
+			row.lapsOnTires = lapsOnTires;
+			var stop = lap.stop_data || null;
+			if (isPit && stop && stop.tires) {
+				tires = Object.assign({}, tires, stop.tires);
+				tireSetId = stop.tire_set_id || null;
+				lapsOnTires = 0;
+				row.tireChange = true;
 			}
 
 			// Average green lap leaves out pit (in) laps and out laps, which
 			// would drag the average and every "laps left" figure off.
-			if (flag === 'G' && !isPit && !prevPit && lapMs !== null) {
+			if (flag === 'G' && !isPit && !prevPit && lapMs !== null && !excluded) {
 				greenSum += lapMs;
 				greenCount += 1;
 			}
@@ -231,15 +286,8 @@
 			}
 			stintDriver = driver;
 
-			// Dash reading: actual litres used since the last fill.
-			var dashUsed = num(lap.dash_fuel_used_l);
-			var dashLeft = null;
-			if (dashUsed !== null) {
-				dashLeft = stintStartFuel - dashUsed;
-				dashRate = dashUsed / (sinceStop + 1);
-			}
-
 			var fuelBeforeStop = fuel;
+			var usedBeforeStop = usedThisStint;
 			var added = null;
 			var measured = null;     // litres measured going in (typed or weighed), uncapped
 			if (isPit) {
@@ -248,10 +296,18 @@
 				var addedL = num(lap.fuel_added_l);
 				var plugged = num(lap.seconds_plugged);
 				var jugs = p.jugStops[stops];
-				// Most direct measurement wins: fuel in the car, then litres
-				// typed in, then the jugs weighed for this stop, then seconds
-				// plugged in, and only then "assume it was filled up".
-				if (inCar !== null) {
+				var fullTank = !!Number(lap.full_tank);
+				// "Full tank" ticked: the car leaves with the usable capacity, full
+				// stop. Litres added (typed or weighed) are kept for information
+				// and to measure the stint's real L/lap below.
+				// Otherwise the most direct measurement wins: fuel in the car,
+				// then remaining + litres typed in, then the jugs weighed for this
+				// stop, then seconds plugged in, and only then "assume it was filled up".
+				if (fullTank) {
+					fuel = p.capacity;
+					measured = addedL !== null ? addedL : (jugs !== undefined ? jugs : null);
+					row.fuelSource = 'full';
+				} else if (inCar !== null) {
 					fuel = inCar;
 					row.fuelSource = 'reading';
 				} else if (addedL !== null) {
@@ -304,7 +360,6 @@
 			var lapsToReserve = rates.racing > 0 ? (fuel - p.reserve) / rates.racing : null;
 			// Fuel for the rest of the race (sheet FuelLiters2End): max laps plus one, at the plan rate.
 			var fuelToEnd = lapsLeftGreen !== null ? (running ? (lapsLeftGreen + 1) * p.green : 0) : null;
-			var shortfall = fuelToEnd !== null ? fuelToEnd - (fuel - p.reserve) : null;
 
 			row.flag = flag;
 			row.isPace = isPace;
@@ -317,6 +372,12 @@
 			row.fuelBeforeStop = isPit ? fuelBeforeStop : null;
 			row.fuelAdded = added;
 			row.usedThisStint = usedThisStint;
+			// "Used est" column: the rate estimate for the stint so far (on a pit
+			// lap, the stint's total before the fill). On a dash row it's the
+			// estimate the dash replaced, so the two sit side by side.
+			row.usedEst = isPit ? (dashUsed !== null ? estUsed : usedBeforeStop) : estUsed;
+			row.usedDash = dashUsed;
+			row.dashDelta = dashUsed !== null ? dashUsed - estUsed : null;
 			row.lapsToReserve = lapsToReserve;
 			row.timeToReserveMs = lapsToReserve !== null && avgGreen ? lapsToReserve * avgGreen : null;
 			row.secsToFull = p.refuelRate ? Math.max(p.capacity - fuel, 0) / p.refuelRate : null;
@@ -332,8 +393,13 @@
 			row.lapsLeftAvg = lapsLeftAvg;
 			row.fuelToEnd = fuelToEnd;
 			// Fractional tanks still needed after this one, and the whole stops that means.
-			row.tanksLeft = shortfall !== null && usable > 0 ? Math.max(shortfall, 0) / usable : null;
+			// Stops still to make: the same sum as the progress bar's windows
+			// (current burn rate, finish lap net of the time the stops cost),
+			// so the column, the read-out and the bar always agree.
+			row.tanksLeft = tanksNeeded(p, raceLap, fuel, rates.racing,
+				raceLap + finishLaps(p, raceLap, fuel, rates.racing, timeLeft, avgGreen));
 			row.stopsLeft = row.tanksLeft !== null ? Math.ceil(row.tanksLeft - 1e-9) : null;
+			row.excluded = excluded;
 			row.stintMs = stintMs;
 			row.stintState = stintState(stintMs, p);
 			row.lowFuel = lapsToReserve !== null && lapsToReserve < 2;
@@ -345,6 +411,10 @@
 		var pre = planSummary(plan);
 		var summary = {
 			plan: pre,
+			mode: p.mode,
+			tires: tires,
+			tireSetId: tireSetId,
+			lapsOnTires: lapsOnTires,
 			fueling: p.fueling,
 			jugFill: p.jugFill,
 			jugFillSource: p.jugFillSource,
@@ -398,7 +468,402 @@
 				summary.windowOpensLap = raceLap + Math.max(0, Math.ceil(lapsUntilRoom - 1e-9));
 			}
 		}
+		// Where the race ends and where the stops have to go, at the current
+		// burn rate (the latest lap's driver and mode).
+		var avgG = summary.avgGreenMs || p.targetMs;
+		summary.thresholds = p.thresholds;
+		summary.burnRate = lastRates.racing;
+		summary.lapsToFinish = finishLaps(p, raceLap, fuel, lastRates.racing, summary.timeLeftMs, avgG);
+		summary.finishLap = raceLap + summary.lapsToFinish;
+		summary.pitLaps = rows.filter(function (r) { return r.isPit; }).map(function (r) { return r.raceLap; });
+		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap);
+		summary.runs = runsOf(rows, p);
 		return { rows: rows, summary: summary };
+	}
+
+	/**
+	 * Practice runs: the laps from the out-lap to the next in-lap. Run 1
+	 * starts with the first lap; each pit lap ends a run and the next lap
+	 * starts another. Each run is keyed by the pit lap before it (null for
+	 * run 1), which is how its start/end record is stored. Sets row.runNo.
+	 */
+	function runsOf(rows, p) {
+		var runs = [];
+		var run = null;
+		var fuelAtStart = p.startFuel;
+		rows.forEach(function (r, i) {
+			if (!run) {
+				run = { no: runs.length + 1, afterLapId: i > 0 ? rows[i - 1].id : null, first: i, last: i, laps: 0,
+					driverId: r.driver_person_id || null, tires: r.tires, tireSetId: r.tireSetId,
+					bestMs: null, greenSum: 0, greenCount: 0, fuelStart: fuelAtStart, firstLabel: r.label };
+				runs.push(run);
+			}
+			r.runNo = run.no;
+			run.last = i;
+			run.lastLabel = r.label;
+			if (!r.isPace) { run.laps += 1; }
+			var ms = num(r.lap_ms);
+			var outLap = i === run.first && i > 0;
+			if (ms !== null && !r.isPace && !r.excluded && !r.isPit && !outLap) {
+				if (run.bestMs === null || ms < run.bestMs) { run.bestMs = ms; }
+				if (r.flag === 'G') { run.greenSum += ms; run.greenCount += 1; }
+			}
+			if (r.isPit) {
+				run.fuelEnd = r.fuelBeforeStop;
+				run.endLapId = r.id;
+				fuelAtStart = r.fuelLeft;
+				run = null;
+			} else {
+				run.fuelEnd = r.fuelLeft;
+				fuelAtStart = r.fuelLeft;
+			}
+		});
+		runs.forEach(function (x) {
+			x.avgGreenMs = x.greenCount ? x.greenSum / x.greenCount : null;
+			x.fuelUsed = x.fuelStart !== null && x.fuelEnd !== null && x.fuelEnd !== undefined ? x.fuelStart - x.fuelEnd : null;
+			x.open = !x.endLapId;
+		});
+		return runs;
+	}
+
+	/**
+	 * Laps still to run before the flag: time left at the average green lap,
+	 * less the time the fuel stops still to make will cost. The stop count
+	 * depends on the lap count, so settle it in a few passes.
+	 */
+	function finishLaps(p, lap, fuel, rate, timeLeftMs, avgG) {
+		if (!(timeLeftMs > 0) || !avgG) {
+			return 0;
+		}
+		var n = Math.ceil(timeLeftMs / avgG - 1e-9);
+		if (!p.stopCostMs) {
+			return n;
+		}
+		for (var i = 0; i < 4; i++) {
+			var stops = stopWindows(p, lap, fuel, rate, lap + n).length;
+			var next = Math.max(Math.ceil((timeLeftMs - stops * p.stopCostMs) / avgG - 1e-9), 0);
+			if (next === n) {
+				break;
+			}
+			n = next;
+		}
+		return n;
+	}
+
+	/**
+	 * Full tanks still needed to reach the flag: laps the fuel aboard won't
+	 * cover (down to reserve) ÷ laps per tank. 0 when it'll make it; null
+	 * when there's no rate or tank to work from.
+	 */
+	function tanksNeeded(p, lap, fuel, rate, finishLap) {
+		var usable = Math.max(p.capacity - p.reserve, 0);
+		if (!(rate > 0) || usable <= 0) {
+			return null;
+		}
+		var uncovered = (finishLap - lap) - (fuel - p.reserve) / rate;
+		return uncovered > 1e-9 ? uncovered / (usable / rate) : 0;
+	}
+
+	/**
+	 * Fuel stop windows for the rest of the race.
+	 *
+	 * latest   (forward from now): run to reserve, then a full tank per stop
+	 *          → lap + laps to reserve + (k − 1) × laps per tank
+	 * earliest (backward from the flag): every later stint is a full tank
+	 *          → finish lap − (stops still to make from this one) × laps per tank
+	 *
+	 * Stop k can be made anywhere from earliest to latest and still reach the
+	 * flag on the fuel stops that are left.
+	 */
+	function stopWindows(p, lap, fuel, rate, finishLap) {
+		var tanks = tanksNeeded(p, lap, fuel, rate, finishLap);
+		if (!tanks) {
+			return [];
+		}
+		var perTank = Math.max(p.capacity - p.reserve, 0) / rate;
+		var toReserve = (fuel - p.reserve) / rate;
+		var stops = Math.ceil(tanks - 1e-9);
+		var out = [];
+		for (var k = 1; k <= stops; k++) {
+			var latest = Math.floor(lap + toReserve + (k - 1) * perTank + 1e-9);
+			var earliest = Math.ceil(finishLap - (stops - k + 1) * perTank - 1e-9);
+			earliest = Math.max(earliest, lap + 1);
+			latest = Math.max(latest, lap + 1);
+			if (earliest > latest) {
+				earliest = latest;
+			}
+			out.push({ stop: k, earliest: earliest, latest: latest });
+		}
+		return out;
+	}
+
+	/**
+	 * The whole race: the laps typed so far, then predicted laps to the flag
+	 * at the average green lap, with a stop at the latest lap of each window.
+	 * Predicted rows carry predicted: true. The summary is from real laps only.
+	 */
+	function forecast(plan, laps) {
+		var actual = compute(plan, laps);
+		var s = actual.summary;
+		var p = normalisePlan(plan);
+		var real = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
+			.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+		var last = real.length ? real[real.length - 1] : null;
+		var avgG = Math.round(s.avgGreenMs || p.targetMs || 0);
+		var n = Math.min(s.lapsToFinish, 1000);
+		if (!avgG || n <= 0) {
+			return actual;
+		}
+		var pits = {};
+		s.windows.forEach(function (w) { pits[w.latest] = true; });
+		var maxSeq = real.reduce(function (m, l) { return Math.max(m, l.seq || 0); }, 0);
+		var pitExtra = p.stopCostMs || 0;
+		var synth = [];
+		for (var i = 1; i <= n; i++) {
+			var isPit = !!pits[s.lap + i];
+			synth.push({
+				id: 'forecast-' + i,
+				seq: maxSeq + i,
+				flag: 'G',
+				lap_ms: avgG + (isPit ? pitExtra : 0),
+				driver_person_id: last ? last.driver_person_id : null,
+				fuel_save: last ? last.fuel_save : 0,
+				is_pit: isPit ? 1 : 0,
+				full_tank: isPit ? 1 : 0,
+				predicted: true
+			});
+		}
+		var full = compute(plan, real.concat(synth));
+		return { rows: full.rows, summary: s };
+	}
+
+	/**
+	 * Race stats per driver and overall, from the laps actually run.
+	 *
+	 * Lap times: best and average green lap, with the same rule as the sheet's
+	 * average (green flag, not an in-lap or out-lap; pace laps never count).
+	 *
+	 * Fuel per lap uses measurements only, never the rates typed into the
+	 * plan: for each stint, the most complete measurement wins (litres put
+	 * back in at a full-to-full stop over the whole stint, else the latest
+	 * dash reading over the laps up to it). That stint's litres per lap is
+	 * credited to whoever drove each of those laps.
+	 */
+	function stats(plan, laps) {
+		var rows = compute(plan, laps).rows;
+		var by = {};
+		var overall = { laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
+		function bucket(id) {
+			var key = id || '';
+			if (!by[key]) {
+				by[key] = { driverId: id || null, laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
+			}
+			return by[key];
+		}
+		function credit(stint, upTo, litres) {
+			var covered = stint.slice(0, upTo);
+			if (!covered.length || !(litres > 0)) {
+				return;
+			}
+			var rate = litres / covered.length;
+			covered.forEach(function (r) {
+				var b = bucket(r.driver_person_id);
+				b.fuelL += rate;
+				b.fuelLaps += 1;
+				overall.fuelL += rate;
+				overall.fuelLaps += 1;
+			});
+		}
+		var stint = [];
+		var best = null;          // { upTo, litres } for the current stint
+		var prevPit = false;
+		rows.forEach(function (r) {
+			var b = bucket(r.driver_person_id);
+			var ms = num(r.lap_ms);
+			if (!r.isPace) {
+				b.laps += 1;
+				overall.laps += 1;
+				if (ms !== null) {
+					// Drive time is race time: pace laps don't count, as for min drive rules.
+					b.driveMs += ms;
+					overall.driveMs += ms;
+				}
+				if (ms !== null && !r.excluded) {
+					if (b.bestMs === null || ms < b.bestMs) { b.bestMs = ms; }
+					if (overall.bestMs === null || ms < overall.bestMs) { overall.bestMs = ms; }
+				}
+				if (r.flag === 'G' && !r.isPit && !prevPit && ms !== null && !r.excluded) {
+					b.greenSum += ms; b.greenCount += 1;
+					overall.greenSum += ms; overall.greenCount += 1;
+				}
+			}
+			prevPit = r.isPit;
+			stint.push(r);
+			if (r.usedDash !== null && r.usedDash !== undefined) {
+				best = { upTo: stint.length, litres: r.usedDash };
+			}
+			if (r.isPit) {
+				if (r.measuredRate) {
+					best = { upTo: stint.length, litres: r.measuredRate * stint.length };
+				}
+				if (best) { credit(stint, best.upTo, best.litres); }
+				stint = [];
+				best = null;
+			}
+		});
+		if (best) { credit(stint, best.upTo, best.litres); }
+		function finish(b) {
+			b.avgGreenMs = b.greenCount ? b.greenSum / b.greenCount : null;
+			b.fuelPerLap = b.fuelLaps ? b.fuelL / b.fuelLaps : null;
+			return b;
+		}
+		return {
+			drivers: Object.keys(by).map(function (k) { return finish(by[k]); })
+				.filter(function (d) { return d.laps > 0 || d.fuelLaps > 0; })
+				.sort(function (a, b) { return b.laps - a.laps; }),
+			overall: finish(overall)
+		};
+	}
+
+	/**
+	 * The baseline tire pressure method (from the team's tire workbooks).
+	 *
+	 * Pressures in kPa, temperatures in °C; the method's two constants are
+	 * defined in psi and °F and converted here:
+	 *   0.06 psi per °F of tire temperature   (tires warmer than the baseline
+	 *                                          tire temp need more pressure)
+	 *   1 psi per 20 °F of track temperature  (a hotter track adds growth,
+	 *                                          so start lower)
+	 *
+	 * corrected start = baseline + 0.06 × (tire − base tire) − (track − base track) / 20
+	 * hot equivalent  = last hot reading + every bleed before it (the air let
+	 *                   out at earlier stops is added back)
+	 * growth          = hot equivalent − baseline
+	 * suggested new baseline
+	 *                 = baseline + (hot target − hot equivalent) × baseline / hot equivalent
+	 *                   (the workbook's ((target − growth) − baseline) × baseline / (baseline + growth) + baseline:
+	 *                   the error scaled by base:hot instead of 1:1)
+	 *
+	 * A corner whose tire is changed at a stop starts over from the next run:
+	 * readings before the change were on the old tire.
+	 *
+	 * opts: { positions, baseTireC, baseTrackC, coldMinFront, coldMinRear, hotMin,
+	 *         start: { baseline, target, actual: {pos: kPa}, tire_c, track_c },
+	 *         stops: [{ label, hot: {pos: kPa}, bled: {pos: kPa}, changed: {pos: true} }] }
+	 */
+	var KPA_PER_PSI = 6.894757293;
+	var TIRE_KPA_PER_C = 0.06 * KPA_PER_PSI * 9 / 5;
+	var TRACK_KPA_PER_C = KPA_PER_PSI * 9 / 5 / 20;
+	function pressureMethod(opts) {
+		var st = opts.start || {};
+		var out = {};
+		(opts.positions || []).forEach(function (pos) {
+			var front = pos.charAt(0) === 'F';
+			var baseline = num(st.baseline && st.baseline[pos]);
+			var target = num(st.target && st.target[pos]);
+			var actual = num(st.actual && st.actual[pos]);
+			var c = { baseline: baseline, target: target, actual: actual, corrected: null, stops: [],
+				lastHot: null, bleed: 0, hotEq: null, growth: null, suggested: null, warnings: [] };
+			if (baseline !== null) {
+				var corr = baseline;
+				if (num(st.tire_c) !== null && num(opts.baseTireC) !== null) { corr += TIRE_KPA_PER_C * (num(st.tire_c) - num(opts.baseTireC)); }
+				if (num(st.track_c) !== null && num(opts.baseTrackC) !== null) { corr -= TRACK_KPA_PER_C * (num(st.track_c) - num(opts.baseTrackC)); }
+				c.corrected = corr;
+			}
+			// Walk the stops: only those since this corner's last tire change count.
+			var chain = [];
+			(opts.stops || []).forEach(function (stop, i) {
+				var hot = num(stop.hot && stop.hot[pos]);
+				var bled = num(stop.bled && stop.bled[pos]);
+				c.stops.push({ hot: hot, bled: bled, delta: hot !== null && bled !== null ? bled - hot : null });
+				chain.push({ hot: hot, bled: bled });
+				if (stop.changed && stop.changed[pos]) {
+					chain = [];   // a new tire from here on
+					c.restartedAfter = i;
+				}
+			});
+			var lastIdx = -1;
+			chain.forEach(function (x, i) { if (x.hot !== null) { lastIdx = i; } });
+			if (lastIdx >= 0) {
+				var addedBack = 0;
+				chain.forEach(function (x, i) {
+					var d = x.hot !== null && x.bled !== null ? x.hot - x.bled : 0;
+					if (i < lastIdx) { addedBack += d; }
+					c.bleed += d;
+				});
+				c.lastHot = chain[lastIdx].hot;
+				c.hotEq = c.lastHot + addedBack;
+				if (baseline !== null) {
+					c.growth = c.hotEq - baseline;
+					if (target !== null && c.hotEq > 0) {
+						c.suggested = baseline + (target - c.hotEq) * baseline / c.hotEq;
+					}
+				}
+			}
+			var coldMin = num(front ? opts.coldMinFront : opts.coldMinRear);
+			if (coldMin !== null && actual !== null && actual < coldMin - 1e-9) { c.warnings.push('cold'); }
+			if (coldMin !== null && c.suggested !== null && c.suggested < coldMin - 1e-9) { c.warnings.push('suggested'); }
+			var hotMin = num(opts.hotMin);
+			if (hotMin !== null && c.stops.some(function (x) { return x.hot !== null && x.hot < hotMin - 1e-9; })) { c.warnings.push('hot'); }
+			out[pos] = c;
+		});
+		return out;
+	}
+
+	/**
+	 * Fuel for a session without fuel stops (sprint race, practice,
+	 * qualifying): the team workbook's Fuel tab.
+	 *
+	 * Before the session:
+	 *   est. max laps   = session length ÷ regular lap time
+	 *   max required    = L/lap × max laps + reserve + transit/warm-up
+	 *   required        = L/lap × intended laps + reserve + transit/warm-up
+	 *   intended laps left blank → the most the session allows: max laps
+	 *     rounded up, as the lap under way when time runs out is still run
+	 * After it (laps from the lap log, pace laps not counted):
+	 *   pump used = installed − pumped out          → ÷ laps = pump L/lap
+	 *   dash used = dash level start − dash level end → ÷ laps = dash L/lap
+	 * All litres; the page shows kg with the event's fuel density.
+	 *
+	 * inp: { sessionMs, lapMs, rate, reserve, transit, intendedLaps, capacity,
+	 *        installed, pumpout, dashStart, dashEnd, lapsRun }
+	 */
+	function fuelPlan(inp) {
+		var rate = num(inp.rate);
+		var extra = (num(inp.reserve) || 0) + (num(inp.transit) || 0);
+		var out = { maxLaps: null, maxReq: null, req: null, overCapacity: false, intendedOver: false,
+			pumpUsed: null, pumpRate: null, dashUsed: null, dashRate: null };
+		var lapMs = num(inp.lapMs);
+		if (num(inp.sessionMs) > 0 && lapMs > 0) {
+			out.maxLaps = num(inp.sessionMs) / lapMs;
+			if (rate !== null) { out.maxReq = rate * out.maxLaps + extra; }
+		}
+		var intended = num(inp.intendedLaps);
+		out.intendedDefault = false;
+		if (intended === null && out.maxLaps !== null) {
+			intended = Math.ceil(out.maxLaps - 1e-9);
+			out.intendedDefault = true;
+		}
+		out.intended = intended;
+		if (rate !== null && intended !== null) {
+			out.req = rate * intended + extra;
+			out.intendedOver = out.maxLaps !== null && intended > out.maxLaps + 1e-9;
+		}
+		var cap = num(inp.capacity);
+		if (cap) {
+			out.overCapacity = out.req !== null && out.req > cap + 1e-9;
+			out.maxOverCapacity = out.maxReq !== null && out.maxReq > cap + 1e-9;
+		}
+		var laps = num(inp.lapsRun);
+		if (num(inp.installed) !== null && num(inp.pumpout) !== null) {
+			out.pumpUsed = num(inp.installed) - num(inp.pumpout);
+			out.pumpRate = laps ? out.pumpUsed / laps : null;
+		}
+		if (num(inp.dashStart) !== null && num(inp.dashEnd) !== null) {
+			out.dashUsed = num(inp.dashStart) - num(inp.dashEnd);
+			out.dashRate = laps ? out.dashUsed / laps : null;
+		}
+		return out;
 	}
 
 	/** 'none' | 'short' (well under min drive) | 'near' (within 5 min) | 'ok' (min met) | 'over' (past max stint) */
@@ -463,6 +928,11 @@
 
 	return {
 		compute: compute,
+		forecast: forecast,
+		stats: stats,
+		pressureMethod: pressureMethod,
+		fuelPlan: fuelPlan,
+		stopWindows: stopWindows,
 		planSummary: planSummary,
 		normalisePlan: normalisePlan,
 		ratesFor: ratesFor,
