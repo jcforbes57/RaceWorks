@@ -3,6 +3,7 @@ $tabs = [];
 if (can('team.manage')) {
 	$tabs['team'] = ['/settings', 'Team'];
 	$tabs['members'] = ['/settings/members', 'Members'];
+	$tabs['telemetry'] = ['/settings/telemetry', 'Telemetry'];
 }
 if (can('logistics.edit')) {
 	$tabs['blocks'] = ['/settings/blocks', 'Doc text'];

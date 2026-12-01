@@ -19,8 +19,13 @@
 	<p class="hint">Export lap statistics (WinDarab, MoTeC i2, AiM …) as CSV: a lap number column such as "1 (Out Lap)" or "7", then one column per channel. Lap numbers match the run sheet's laps. A file with several sessions is split where the lap numbers start again.</p>
 <?php endif; ?>
 
-<?php if ($row): ?>
-	<h2><?= e($row['source_name']) ?></h2>
+<?php if ($row || $live): ?>
+	<h2><?= e($row ? $row['source_name'] : \RaceWorks\Telemetry::LOGGER_SOURCE) ?></h2>
+	<?php if ($row && can('strategy.edit')): ?>
+		<p class="hint">This import is what the lap table shows. <?= post_button('/strategy/' . $plan['id'] . '/logger/delete', 'Delete the import', 'linkish danger', 'Delete this import? Live telemetry channels (if the car sends any) take its place.') ?></p>
+	<?php elseif (!$row): ?>
+		<p class="hint">Channels from the car's live telemetry: each lap's average, minimum and maximum.</p>
+	<?php endif; ?>
 	<form method="post">
 		<?= csrf_field() ?>
 		<?php if (count($blocks) > 1): ?>

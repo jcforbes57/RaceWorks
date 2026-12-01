@@ -34,6 +34,7 @@ use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\Garage;
+use RaceWorks\Telemetry;
 
 $host = getenv('RW_TEST_DB_HOST') ?: '127.0.0.1';
 $user = getenv('RW_TEST_DB_USER') ?: 'root';
@@ -282,6 +283,412 @@ check(count(Migrator::split("-- comment; with a semicolon\nCREATE TABLE a (x INT
 check($headers[0] === 'Track Name' && count($rows) === 2, 'CSV parser drops the BOM and blank rows');
 check(ImportController::mapHeaders('tracks', $headers) === [0 => 'name', 1 => 'city', 2 => 'length'], 'sheet headings map to fields');
 check(ImportController::mapHeaders('people', ['Name', 'Alergies', 'Coffee Drinker?', 'AAdvantage #'])[3] === 'loyalty:American AAdvantage', 'loyalty columns are recognised');
+
+// ── Telemetry ────────────────────────────────────────────────────────────────
+
+$rawKeyA = Telemetry::newKey();
+$keyIdA = $a->insert('telemetry_keys', ['name' => 'Pit laptop', 'key_hash' => Telemetry::keyHash($rawKeyA)], false);
+$rawKeyOld = Telemetry::newKey();
+$a->insert('telemetry_keys', ['name' => 'Old', 'key_hash' => Telemetry::keyHash($rawKeyOld), 'revoked_at' => '2026-01-01 00:00:00'], false);
+check((Telemetry::keyFor(db(), $rawKeyA)['team_id'] ?? null) === $teamA, 'a telemetry key names its team');
+check(Telemetry::keyFor(db(), $rawKeyOld) === null, 'a revoked key is refused');
+check(Telemetry::keyFor(db(), 'rwt_' . str_repeat('0', 48)) === null && Telemetry::keyFor(db(), '') === null, 'an unknown or empty key is refused');
+check($a->value('SELECT last_used_at FROM telemetry_keys WHERE id = :id AND team_id = :team_id', ['id' => $keyIdA]) !== null, 'using a key records when');
+
+$gz = gzencode('{"event_device_id":"ed-1","items":[]}');
+check((Telemetry::decodeBody($gz, 'gzip')['event_device_id'] ?? null) === 'ed-1', 'gzip bodies decode');
+check(Telemetry::decodeBody('{"x":1}', null) === ['x' => 1] && Telemetry::decodeBody('not json', null) === null, 'plain JSON decodes; junk does not');
+
+$tA = new Telemetry($a);
+check(throws(fn () => $tA->ingest(['items' => []])), 'a batch without event_device_id is refused');
+check(throws(fn () => $tA->ingest(['event_device_id' => 'ed-1', 'items' => 'x'])), 'a batch whose items are not a list is refused');
+
+// Car 979 carries the Podium logger with streaming key TEST0KEY.
+$a->update('assets', $car, ['podium_device' => 'TEST0KEY']);
+$t0 = 1796080000000;   // 2026-11-30, ms
+$session = ['kind' => 'session', 'event_device_id' => 'ed-1', 'device' => ['id' => 'dev-uuid', 'name' => 'GT4', 'streamingKey' => 'TEST0KEY'],
+	'event' => ['id' => 'ev', 'name' => 'Ad-hoc'], 'start_time' => '2026-11-30T18:21:04+00:00', 'channels' => [['name' => 'dash_fuel_l', 'units' => '']]];
+$samples = [];
+for ($i = 0; $i < 30; $i++) {   // 3 s at 10 Hz: kept at 0, 0.9, 1.8, 2.7 s
+	$samples[] = ['kind' => 'sample', 'utc' => $t0 + $i * 100, 'data' => ['Utc' => $t0 + $i * 100, 'dash_fuel_l' => 44]];
+}
+$batch = ['v' => 1, 'batch_id' => 'b1', 'event_device_id' => 'ed-1', 'items' => array_merge([$session], $samples, [['kind' => 'mystery']])];
+$first = $tA->ingest($batch);
+check($first['samples'] === 4 && $first['samples_dropped'] === 26, '10 Hz samples are thinned to about 1 Hz');
+check($first['ignored'] === 1, 'unknown item kinds are ignored, not refused');
+$again = $tA->ingest($batch);
+$sessionRow = $a->one("SELECT * FROM telemetry_sessions WHERE team_id = :team_id AND podium_event_device_id = 'ed-1'");
+check((int) $a->value('SELECT COUNT(*) FROM telemetry_samples WHERE team_id = :team_id') === 4 && $again['samples'] === 0, 'sending the same batch again stores nothing new');
+check((int) $a->value('SELECT COUNT(*) FROM telemetry_sessions WHERE team_id = :team_id') === 1, 'one session per Podium event device');
+check($sessionRow['asset_id'] === $car, 'the session is matched to the car by streaming key');
+check($sessionRow['device_name'] === 'GT4' && str_contains((string) $sessionRow['channels_json'], 'dash_fuel_l'), 'session details are kept');
+
+$car2 = $a->insert('assets', ['kind' => 'car', 'nickname' => '980', 'base_km' => 0, 'podium_device' => 'dev-2']);
+$tA->ingest(['event_device_id' => 'ed-2', 'items' => [['kind' => 'session', 'device' => ['id' => 'dev-2', 'streamingKey' => 'ZZZ']]]]);
+check($a->value("SELECT asset_id FROM telemetry_sessions WHERE team_id = :team_id AND podium_event_device_id = 'ed-2'") === $car2, 'the session is matched to the car by Podium device id');
+
+$tB = new Telemetry($b);
+$tB->ingest(['event_device_id' => 'ed-1', 'items' => [$session]]);
+check($b->value("SELECT asset_id FROM telemetry_sessions WHERE team_id = :team_id AND podium_event_device_id = 'ed-1'") === null, 'another team\'s data never links to this team\'s car');
+check((int) $a->value('SELECT COUNT(*) FROM telemetry_sessions WHERE team_id = :team_id') === 2, 'another team\'s batch adds nothing to this team');
+
+// A run sheet for car 979 at an event covering the laps.
+$editor = Uuid::v7();
+$event = $a->insert('events', ['name' => 'IMS', 'start_date' => '2026-11-29', 'end_date' => '2026-12-01']);
+$entry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $car]);
+$plan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'Race', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+// calc_fuel_used_l counts up 2.6 L a lap from the last fill.
+$lapItem = fn (int $n, int $endMs, array $extra = []) => array_merge(['kind' => 'lap', 'lap' => $n, 'lap_time_s' => 100.5,
+	'lap_time_source' => 'logger', 'start_utc' => $endMs - 100500, 'end_utc' => $endMs, 'partial' => false, 'laps_skipped' => 0,
+	'fuel' => ['dash_fuel_l' => ['at_line' => 50, 'used' => 2]],
+	'stats' => ['Utc' => ['min' => $endMs - 100500, 'max' => $endMs, 'avg' => $endMs - 50000, 'first' => $endMs - 100500, 'last' => $endMs, 'n' => 1000],
+		'ecu_toil' => ['min' => 100, 'max' => 110, 'avg' => 105.5, 'first' => 101, 'last' => 109, 'n' => 1000],
+		'calc_fuel_used_l' => ['min' => 2.6 * ($n - 1), 'max' => 2.6 * $n, 'avg' => 2.6 * $n - 1.3, 'first' => 2.6 * ($n - 1), 'last' => 2.6 * $n, 'n' => 1000],
+		'calc_fuel_trusted' => ['min' => 1, 'max' => 1, 'avg' => 1, 'first' => 1, 'last' => 1, 'n' => 1000],
+		'calc_fuel_refuels' => ['min' => 0, 'max' => 0, 'avg' => 0, 'first' => 0, 'last' => 0, 'n' => 1000]]], $extra);
+$logRows = fn () => $a->all('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $plan]);
+
+$res = $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(1, $t0 + 10000)]]);
+check($res['laps'] === 1 && $res['filled'] === 0 && $logRows() === [], 'with fill off, laps are stored but the lap log is untouched');
+
+// Fill on from t0 + 20 s, with two laps already typed.
+$a->insert('strategy_laps', ['plan_id' => $plan, 'seq' => 1, 'flag' => 'P', 'created_by' => $editor], false);
+$a->insert('strategy_laps', ['plan_id' => $plan, 'seq' => 2, 'flag' => 'G', 'lap_ms' => 99000, 'created_by' => $editor], false);
+$a->update('strategy_plans', $plan, ['telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0 + 20000), 'telemetry_seq_base' => 2]);
+$a->update('assets', $car, ['podium_fuel_used_channel' => 'calc_fuel_used_l', 'podium_fuel_used_unit' => 'L']);
+$rev0 = (int) $a->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan]);
+
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(2, $t0 + 15000)]]);
+check(count($logRows()) === 2, 'laps that ended before fill was switched on are left out');
+
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(3, $t0 + 120000, ['partial' => true])]]);
+check(count($logRows()) === 2, 'a partial lap (joined mid-lap) does not fill');
+
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(4, $t0 + 220000)]]);
+$rows = $logRows();
+check(count($rows) === 3 && (int) $rows[2]['seq'] === 3 && (int) $rows[2]['lap_ms'] === 100500, 'with no row waiting, telemetry adds the next row with the lap time');
+check((float) $rows[2]['dash_fuel_used_l'] === 10.4, 'dash used is the fuel-used channel at the line');
+check((int) $rows[2]['entered_ms'] === $t0 + 220000, 'the row\'s lap clock time is when the car crossed the line');
+check($rows[2]['created_by'] === null && $rows[2]['fuel_in_car_l'] === null && (int) $rows[2]['is_pit'] === 0, 'telemetry adds the row unclaimed, and never ticks a pit stop');
+check($rows[0]['lap_ms'] === null && $rows[0]['telemetry_lap_id'] === null, 'rows before the fill started are not touched');
+check((int) $a->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan]) > $rev0, 'a fill bumps the plan revision so open sheets refresh');
+
+// Live logger data is built when read, from the laps the sheet's rows link to: nothing is stored.
+check((int) $a->value('SELECT COUNT(*) FROM strategy_logger WHERE team_id = :team_id AND plan_id = :p', ['p' => $plan]) === 0, 'live laps store nothing in the logger table');
+$planRow = $a->find('strategy_plans', $plan);
+check(Telemetry::liveColumns($a, $planRow) === ['dash_fuel_l', 'dash_fuel_l min', 'dash_fuel_l max'], 'the column picker lists the session\'s channels with min and max');
+$live = $tA->liveLogger($planRow, ['ecu_toil', 'ecu_toil max', 'no_such min'], 0);
+$toil = $live['laps'][$rows[2]['telemetry_lap_id']] ?? [];
+check($toil === ['ecu_toil' => 105.5, 'ecu_toil max' => 110.0, 'no_such min' => null], 'live values are the chosen columns only; a missing one stays empty');
+check($live['cursor'] === $t0 + 220000, 'the cursor is the end of the newest lap sent');
+check($tA->liveLogger($planRow, ['ecu_toil'], $live['cursor'])['laps'] === [], 'asking after the cursor sends nothing already sent');
+
+// The logger's GPS lap time replaces a typed stopwatch time; everything else typed is kept.
+$typed4 = $a->insert('strategy_laps', ['plan_id' => $plan, 'seq' => 4, 'flag' => 'G', 'lap_ms' => 101000, 'entered_ms' => $t0 + 321000, 'notes' => 'traffic', 'created_by' => $editor], false);
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(5, $t0 + 320000)]]);
+$row4 = $a->find('strategy_laps', $typed4);
+check((int) $row4['lap_ms'] === 100500 && $row4['telemetry_lap_id'] !== null, 'the logger\'s lap time replaces a typed one; the row is linked');
+check((float) $row4['dash_fuel_used_l'] === 13.0 && (int) $row4['entered_ms'] === $t0 + 321000 && $row4['notes'] === 'traffic', 'blank fields are filled; typed lap clock time and notes are kept');
+check(Telemetry::lapTime(101000, 100500) === 100500 && Telemetry::lapTime(101000, null) === 101000, 'lap time precedence: the logger\'s, else the typed one');
+
+$count = count($logRows());
+$res = $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(5, $t0 + 320000)]]);
+check($res['filled'] === 0 && count($logRows()) === $count, 're-sent laps do not fill twice');
+
+// The sheet's Sessions entry follows the laps telemetry adds.
+$sessionId = $a->value('SELECT session_id FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan]);
+check($sessionId !== null && (int) $a->value('SELECT laps FROM track_sessions WHERE id = :id AND team_id = :team_id', ['id' => $sessionId]) === $count, 'filling a lap keeps the car\'s track session (mileage) current');
+
+// A refuel (podium-tap's refuel count went up since the car's previous lap): that lap is the stop.
+$counter = fn (float $v) => ['min' => $v, 'max' => $v, 'avg' => $v, 'first' => $v, 'last' => $v, 'n' => 1000];
+$trusted = $counter(1);
+$refuelStats = fn (float $before, float $after, int $refuels) => ['calc_fuel_used_l' => ['min' => 0.0, 'max' => $before, 'avg' => 8, 'first' => $before - 0.5, 'last' => $after, 'n' => 1000],
+	'calc_fuel_trusted' => $trusted, 'calc_fuel_refuels' => ['min' => $refuels - 1, 'max' => $refuels, 'avg' => $refuels, 'first' => $refuels - 1, 'last' => $refuels, 'n' => 1000]];
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(6, $t0 + 420000, ['stats' => $refuelStats(16.1, 0.4, 1)])]]);
+$rows = $logRows();
+$refuelRow = end($rows);
+check((int) $refuelRow['is_pit'] === 1 && (int) $refuelRow['telemetry_pit'] === 1, 'a lap with a refuel becomes the pit stop, marked as ticked by telemetry');
+check((int) $refuelRow['full_tank'] === 0, 'the auto-ticked stop isn\'t marked full: the sheet works the fill out from the fuel added');
+check((float) $refuelRow['dash_fuel_used_l'] === 16.1 && $refuelRow['notes'] === 'refuel detected', 'its Dash used is the reading before the fill, with a note');
+check((float) $refuelRow['telemetry_fuel_before_l'] === 16.1 && (float) $refuelRow['telemetry_fuel_after_l'] === 0.4, 'the readings before and after the fill are kept on the row');
+$kept = Telemetry::keepFilled(['notes' => null, 'lap_ms' => null, 'dash_fuel_used_l' => null, 'entered_ms' => null] + $refuelRow, $refuelRow, $editor);
+check($kept['notes'] === 'refuel detected', 'completing the row without notes keeps telemetry\'s note');
+
+// The fuel went in on the out-lap (pit box past the line) and the crew ticked the in-lap first.
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(7, $t0 + 520000, ['stats' => ['calc_fuel_used_l' => ['min' => 0.4, 'max' => 3.0, 'avg' => 1, 'first' => 0.4, 'last' => 3.0, 'n' => 1000], 'calc_fuel_trusted' => $trusted, 'calc_fuel_refuels' => $counter(1)]])]]);
+$rows = $logRows();
+$inLap = end($rows);
+$a->update('strategy_laps', $inLap['id'], ['is_pit' => 1, 'dash_fuel_used_l' => null, 'created_by' => $editor]);
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(8, $t0 + 620000, ['stats' => $refuelStats(21.0, 1.0, 2)])]]);
+$rows = $logRows();
+$outLap = end($rows);
+check((float) $a->find('strategy_laps', $inLap['id'])['dash_fuel_used_l'] === 21.0, 'the crew\'s stop row gets the reading before the fill');
+check((int) $outLap['is_pit'] === 0 && (float) $outLap['dash_fuel_used_l'] === 1.0, 'the out-lap isn\'t ticked and gets the reading after the fill');
+
+// The other order: telemetry ticks the out-lap, then the crew ticks the in-lap (saveLaps runs the same reconcile).
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(9, $t0 + 720000, ['stats' => ['calc_fuel_used_l' => ['min' => 1.0, 'max' => 3.6, 'avg' => 2, 'first' => 1.0, 'last' => 3.6, 'n' => 1000], 'calc_fuel_trusted' => $trusted, 'calc_fuel_refuels' => $counter(2)]])]]);
+$rows = $logRows();
+$inLap2 = end($rows);
+$a->update('strategy_laps', $inLap2['id'], ['created_by' => $editor]);
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(10, $t0 + 820000, ['stats' => $refuelStats(25.0, 0.9, 3)])]]);
+$rows = $logRows();
+$outLap2 = end($rows);
+check((int) $outLap2['is_pit'] === 1 && (float) $outLap2['dash_fuel_used_l'] === 25.0, 'with no crew stop before it, the refuel lap is the stop');
+$a->update('strategy_laps', $inLap2['id'], ['is_pit' => 1, 'dash_fuel_used_l' => null]);
+Telemetry::reconcile($a, $plan);
+$outLap2 = $a->find('strategy_laps', $outLap2['id']);
+check((int) $outLap2['is_pit'] === 0 && (float) $outLap2['dash_fuel_used_l'] === 0.9 && (float) $a->find('strategy_laps', $inLap2['id'])['dash_fuel_used_l'] === 25.0,
+	'when the crew ticks the in-lap afterwards, the stop moves there the same way');
+
+// The crew's own pit ticks on a telemetry stop are final: an untick isn't undone, a re-tick isn't moved.
+$untick = Telemetry::keepFilled(['is_pit' => 0] + $refuelRow, $refuelRow, $editor);
+check((int) $untick['telemetry_pit_crew'] === 1, 'unticking telemetry\'s stop records the crew\'s decision');
+$a->update('strategy_laps', $refuelRow['id'], $untick);
+Telemetry::reconcile($a, $plan);
+check((int) $a->find('strategy_laps', $refuelRow['id'])['is_pit'] === 0, 'a stop the crew unticked stays unticked');
+$retick = Telemetry::keepFilled(['is_pit' => 1] + $outLap2, $outLap2, $editor);
+$a->update('strategy_laps', $outLap2['id'], $retick);
+Telemetry::reconcile($a, $plan);
+check((int) $a->find('strategy_laps', $outLap2['id'])['is_pit'] === 1 && (int) $a->find('strategy_laps', $inLap2['id'])['is_pit'] === 1,
+	'a drive-through then a fuel stop: the crew re-ticking the refuel lap keeps both stops');
+
+// Missed laps get blank rows to type into, before the lap that arrived.
+$a->update('strategy_laps', $outLap2['id'], ['flag' => 'Y']);
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(12, $t0 + 1020000, ['laps_skipped' => 1])]]);
+$rows = $logRows();
+[$gap, $after] = array_slice($rows, -2);
+check((int) $gap['telemetry_placeholder'] === 1 && $gap['telemetry_lap_id'] === null && $gap['lap_ms'] === null && (int) $after['seq'] === (int) $gap['seq'] + 1, 'a skipped lap gets a blank row before the next telemetry lap');
+check($gap['flag'] === 'Y' && $after['flag'] === 'Y', 'rows telemetry adds take the flag of the row before');
+
+// "Add lap" fills the earliest waiting row: the missed lap's blank row first.
+foreach ($rows as $r) {
+	if ((int) $r['seq'] < (int) $gap['seq']) {
+		$a->update('strategy_laps', $r['id'], ['created_by' => $editor], false);
+	}
+}
+$absorbed = [];
+$editorRow = ['id' => Uuid::v7(), 'seq' => 99, 'flag' => 'Y', 'lap_ms' => 102000, 'dash_fuel_used_l' => null, 'entered_ms' => null, 'notes' => null, 'deleted_at' => null];
+$merged = Telemetry::absorbTwin($a, $plan, $editorRow, $absorbed);
+check($absorbed === [$gap['id']] && (int) $merged['seq'] === (int) $gap['seq'] && (int) $merged['lap_ms'] === 102000, 'a new lap fills the missed lap\'s blank row first');
+$absorbed = [];
+$merged = Telemetry::absorbTwin($a, $plan, ['id' => Uuid::v7()] + $editorRow, $absorbed);
+check($absorbed === [$after['id']] && $merged['telemetry_lap_id'] === $after['telemetry_lap_id'] && (int) $merged['lap_ms'] === 100500, 'then the waiting telemetry row, whose logger lap time wins');
+
+$filled = $a->one('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 3', ['p' => $plan]);
+$kept = Telemetry::keepFilled(['lap_ms' => null, 'dash_fuel_used_l' => 7.0, 'entered_ms' => null] + $filled, $filled);
+check((int) $kept['lap_ms'] === 100500 && $kept['dash_fuel_used_l'] === 7.0 && (int) $kept['entered_ms'] === $t0 + 220000, 'an editor save keeps filled values it sends blank, and can overwrite them');
+$none = [];
+$a->update('strategy_plans', $plan, ['telemetry_fill' => 0]);
+check(Telemetry::absorbTwin($a, $plan, ['seq' => 2] + $editorRow, $none) === ['seq' => 2] + $editorRow && $none === [], 'with fill off a typed row at that seq is not taken over');
+$a->update('strategy_plans', $plan, ['telemetry_fill' => 1]);
+
+// A CSV import on the sheet is never overwritten by live laps.
+$plan2 = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'Q', 'race_length_ms' => 900000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0 + 1100000)]);
+$a->insert('strategy_logger', ['plan_id' => $plan2, 'source_name' => 'session.csv', 'columns_json' => '{"columns":["Oil"],"block":0,"lap_column":"Lap"}', 'rows_json' => '[[{"lap":1,"label":"1","values":{"Oil":99}}]]']);
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(13, $t0 + 1120000)]]);
+check($a->value('SELECT rows_json FROM strategy_logger WHERE team_id = :team_id AND plan_id = :p', ['p' => $plan2]) === '[[{"lap":1,"label":"1","values":{"Oil":99}}]]', 'a CSV import is left alone');
+check((int) $a->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p', ['p' => $plan2]) === 1, 'the lap still fills the newest sheet with fill on');
+$status = $tA->statusForPlan($a->find('strategy_plans', $plan2));
+check($status['logger_import'] === 'session.csv' && $status['fill'] && $status['car'] === '979' && (int) $status['last_lap']['lap_no'] === 13, 'the status says the logger data holds an import');
+
+// ── Telemetry: concurrency, dates, limits ───────────────────────────────────
+
+// Race: the editor saves lap 1 (holding the sheet's lock) while that lap arrives from
+// telemetry in another process: telemetry must wait and fill the editor's row, not add another.
+$raceCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '981', 'base_km' => 0, 'podium_device' => 'race-dev']);
+$raceEntry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $raceCar]);
+$racePlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $raceEntry, 'name' => 'Race 981', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
+$tA->ingest(['event_device_id' => 'ed-race', 'items' => [['kind' => 'session', 'device' => ['id' => 'race-dev']]]]);
+$runAll = function (array $jobs) use ($host, $user, $pass, $name, $teamA): array {
+	$procs = [];
+	$pipes = [];
+	foreach ($jobs as $i => [$mode, $arg, $start]) {
+		$procs[$i] = proc_open([PHP_BINARY, __DIR__ . '/telemetry-worker.php', $host, $user, $pass, $name, $teamA, $mode, $arg, (string) $start],
+			[1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes[$i]);
+	}
+	$out = [];
+	foreach ($procs as $i => $proc) {
+		$out[$i] = trim(stream_get_contents($pipes[$i][1]) . stream_get_contents($pipes[$i][2]));
+		proc_close($proc);
+	}
+	return $out;
+};
+$raceOut = $runAll([['editor', $racePlan, $t0], ['lap', 'ed-race', $t0 - 99500]]);
+$raceRows = $a->all('SELECT seq, telemetry_lap_id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $racePlan]);
+check(count($raceRows) === 1 && $raceRows[0]['telemetry_lap_id'] !== null, 'a lap the editor saves while it arrives from telemetry is filled, not duplicated (' . implode(' | ', $raceOut) . ')');
+
+// "Add lap" after telemetry's row arrived: the editor's new lap takes the
+// earliest unclaimed telemetry row, whatever seq the browser gave it.
+$tA->ingest(['event_device_id' => 'ed-race', 'items' => [$lapItem(2, $t0 + 201000), $lapItem(3, $t0 + 302000)]]);
+$unclaimed = $a->all('SELECT id, seq FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND created_by IS NULL AND deleted_at IS NULL ORDER BY seq', ['p' => $racePlan]);
+check(count($unclaimed) === 2 && (int) $unclaimed[0]['seq'] === 2, 'telemetry added two unclaimed rows');
+$absorbed = [];
+$newLap = ['id' => Uuid::v7(), 'seq' => 4, 'flag' => 'Y', 'lap_ms' => null, 'dash_fuel_used_l' => null, 'entered_ms' => null, 'notes' => 'traffic', 'deleted_at' => null];
+$merged = Telemetry::absorbTwin($a, $racePlan, $newLap, $absorbed);
+check($absorbed === [$unclaimed[0]['id']] && (int) $merged['seq'] === 2 && (int) $merged['lap_ms'] === 100500 && $merged['notes'] === 'traffic', 'a new lap typed while telemetry rows wait takes the earliest of them');
+$claimed = Telemetry::keepFilled(['created_by' => null] + $a->find('strategy_laps', $unclaimed[1]['id']), $a->find('strategy_laps', $unclaimed[1]['id']), $editor);
+check($claimed['created_by'] === $editor, 'the editor saving a telemetry row claims it');
+$a->update('strategy_plans', $racePlan, ['telemetry_fill' => 0]);
+$absorbed = [];
+check(Telemetry::absorbTwin($a, $racePlan, ['seq' => 9] + $newLap, $absorbed)['seq'] === 9 && $absorbed === [], 'with fill off a new lap is just appended');
+$a->update('strategy_plans', $racePlan, ['telemetry_fill' => 1]);
+
+// A sheet left with fill on doesn't take laps from another weekend.
+$oldEvent = $a->insert('events', ['name' => 'Old weekend', 'start_date' => '2026-10-01', 'end_date' => '2026-10-02']);
+$oldEntry = $a->insert('event_entries', ['event_id' => $oldEvent, 'asset_id' => $car2]);
+$oldPlan = $a->insert('strategy_plans', ['event_id' => $oldEvent, 'entry_id' => $oldEntry, 'name' => 'Old race', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => '2026-10-01 12:00:00.000']);
+$res = $tA->ingest(['event_device_id' => 'ed-2', 'items' => [$lapItem(1, $t0 + 900000)]]);
+check($res['filled'] === 0 && (int) $a->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p', ['p' => $oldPlan]) === 0, 'laps outside the event\'s dates don\'t fill its sheet');
+check(Telemetry::eventCovers(['start_date' => '2026-11-29', 'end_date' => '2026-11-29'], 'America/Los_Angeles', '2026-11-30 07:30:00.000'), 'an event covers its last day in track time (UTC is already the next day)');
+check(!Telemetry::eventCovers(['start_date' => '2026-11-27', 'end_date' => '2026-11-28'], 'UTC', '2026-11-30 07:30:00.000'), 'two days after the event is outside it');
+
+// Bodies that can never be accepted: too big once unzipped, dates out of range.
+check(Telemetry::decodeBody(gzencode('{"a":"' . str_repeat('x', 11_000_000) . '"}'), 'gzip') === null, 'a body over 10 MB once unzipped is refused');
+$res = $tA->ingest(['event_device_id' => 'ed-dates', 'items' => [['kind' => 'session', 'start_time' => '0001-01-01T00:00:00Z']]]);
+check($a->value("SELECT started_at FROM telemetry_sessions WHERE team_id = :team_id AND podium_event_device_id = 'ed-dates'") === null, 'an out-of-range start time is dropped, not a database error');
+
+// Device id beats streaming key when they point at different cars.
+$byKey = $a->insert('assets', ['kind' => 'car', 'nickname' => 'K', 'base_km' => 0, 'podium_device' => 'AA-KEY']);
+$byId = $a->insert('assets', ['kind' => 'car', 'nickname' => 'D', 'base_km' => 0, 'podium_device' => 'zz-dev']);
+$tA->ingest(['event_device_id' => 'ed-both', 'items' => [['kind' => 'session', 'device' => ['id' => 'zz-dev', 'streamingKey' => 'AA-KEY']]]]);
+check($a->value("SELECT asset_id FROM telemetry_sessions WHERE team_id = :team_id AND podium_event_device_id = 'ed-both'") === $byId, 'a device id match wins over a streaming key match');
+
+// Dash used is filled only from a count podium-tap vouches for (calc_fuel_trusted stayed 1 all lap).
+$fuelCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '982', 'base_km' => 0, 'podium_device' => 'gap-dev', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$fuelEntry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $fuelCar]);
+$fuelPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $fuelEntry, 'name' => 'Race 982', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
+$tA->ingest(['event_device_id' => 'ed-gap', 'items' => [['kind' => 'session', 'device' => ['id' => 'gap-dev']]]]);
+$fuelLap = fn (int $n, array $used, array $trust, float $refuels) => $lapItem($n, $t0 + $n * 101000, ['stats' => [
+	'calc_fuel_used_l' => ['min' => min($used), 'max' => max($used), 'avg' => 1, 'first' => $used[0], 'last' => $used[count($used) - 1], 'n' => 1000],
+	'calc_fuel_trusted' => ['min' => min($trust), 'max' => max($trust), 'avg' => 1, 'first' => $trust[0], 'last' => $trust[count($trust) - 1], 'n' => 1000],
+	'calc_fuel_refuels' => $counter($refuels)]]);
+$fuelRows = fn () => array_map(fn ($r) => [$r['dash_fuel_used_l'] === null ? null : (float) $r['dash_fuel_used_l'], (int) $r['is_pit']],
+	$a->all('SELECT dash_fuel_used_l, is_pit FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $fuelPlan]));
+$tA->ingest(['event_device_id' => 'ed-gap', 'items' => [$fuelLap(1, [0, 2.6], [1, 1], 0), $fuelLap(2, [2.6, 5.2], [1, 0], 0), $fuelLap(3, [5.2, 7.8], [0, 0], 0)]]);
+check($fuelRows() === [[2.6, 0], [null, 0], [null, 0]], 'Dash used is filled only for laps the count was trusted throughout');
+check($tA->statusForPlan($a->find('strategy_plans', $fuelPlan))['fuel_untrusted'] === true, 'the status line says the fuel count isn\'t trusted');
+// The refuel that makes it trusted again: the reading before the fill isn't, the one after is.
+$tA->ingest(['event_device_id' => 'ed-gap', 'items' => [$fuelLap(4, [8.5, 9.0, 0.0, 1.1], [0, 1], 1), $fuelLap(5, [1.1, 3.7], [1, 1], 1)]]);
+check($fuelRows() === [[2.6, 0], [null, 0], [null, 0], [null, 1], [3.7, 0]], 'the refuel lap is the stop; Dash used waits for a trusted count, then resumes');
+check((float) $a->value('SELECT telemetry_fuel_after_l FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 4', ['p' => $fuelPlan]) === 1.1, 'the trusted reading after the fill is kept for the row');
+check($tA->statusForPlan($a->find('strategy_plans', $fuelPlan))['fuel_untrusted'] === false, 'the status line clears once the count is trusted');
+// The logger power-cycles (a new Podium session): the previous lap is the car's, not the session's.
+$tA->ingest(['event_device_id' => 'ed-gap-2', 'items' => [['kind' => 'session', 'device' => ['id' => 'gap-dev']], $fuelLap(6, [3.7, 6.3], [1, 1], 1), $fuelLap(7, [6.3, 6.9, 0.0, 0.5], [1, 1], 2)]]);
+$fr = $fuelRows();
+check($fr[5] === [6.3, 0] && $fr[6] === [6.9, 1], 'a refuel is spotted against the car\'s previous lap across Podium sessions');
+// The fill registered on the crossing sample: this lap's highest reading is after the fill, so before = the previous lap's last.
+$tA->ingest(['event_device_id' => 'ed-gap-2', 'items' => [$fuelLap(8, [0.5, 3.1], [1, 1], 2), $fuelLap(9, [0.0, 2.0], [1, 1], 3)]]);
+$fr = $fuelRows();
+check($fr[8] === [3.1, 1], 'a refuel at the start of the lap takes the reading before it from the previous lap');
+// A refuel count going backwards is a different counter (another laptop): not trusted.
+$tA->ingest(['event_device_id' => 'ed-gap-2', 'items' => [$fuelLap(10, [2.0, 4.6], [1, 1], 0)]]);
+$fr = $fuelRows();
+check($fr[9] === [null, 0], 'a refuel count going backwards isn\'t trusted');
+
+// Two laptops on one car: fuel follows the first bridge seen; the other's laps don't fill Dash used or stops.
+$bCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '984', 'base_km' => 0, 'podium_device' => 'two-dev', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$bEntry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $bCar]);
+$bPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $bEntry, 'name' => 'Race 984', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
+$tA->ingest(['bridge_id' => 'laptop-A', 'event_device_id' => 'ed-two', 'items' => [['kind' => 'session', 'device' => ['id' => 'two-dev']], $fuelLap(1, [0, 2.6], [1, 1], 0)]]);
+$tA->ingest(['bridge_id' => 'laptop-B', 'event_device_id' => 'ed-two', 'items' => [$fuelLap(1, [9, 9.5], [1, 1], 7), $fuelLap(2, [0, 0.4, 0.0, 1.0], [1, 1], 8)]]);
+$bRows = $a->all('SELECT dash_fuel_used_l, is_pit, lap_ms FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $bPlan]);
+check(count($bRows) === 2 && (float) $bRows[0]['dash_fuel_used_l'] === 2.6 && $bRows[1]['dash_fuel_used_l'] === null && (int) $bRows[1]['is_pit'] === 0 && (int) $bRows[1]['lap_ms'] === 100500,
+	'a second laptop\'s laps fill lap times but never Dash used or stops');
+check(str_contains((string) $a->value("SELECT stats_json FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id WHERE tl.team_id = :team_id AND ts.podium_event_device_id = 'ed-two' AND tl.lap_no = 1"), '"last":2.6'),
+	'the second laptop doesn\'t overwrite the first one\'s copy of a lap');
+check($tA->statusForPlan($a->find('strategy_plans', $bPlan))['second_bridge'] === true, 'the status line says a second laptop is ignored for fuel');
+
+// The track session telemetry keeps current isn't a change-log line per lap.
+check((int) $a->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :team_id AND entity_type = 'track_sessions' AND entity_id = :id", ['id' => $sessionId]) === 0,
+	'telemetry\'s track session updates stay out of the change log');
+
+// A second laptop's copy of a lap arrives before the fuel laptop's: the fuel laptop's copy
+// replaces it and brings the fuel (and the refuel stop) the row didn't get the first time.
+$pCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '985', 'base_km' => 0, 'podium_device' => 'p-dev', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$pEntry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $pCar]);
+$pPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $pEntry, 'name' => 'Race 985', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
+$pRows = fn () => array_map(fn ($r) => [$r['dash_fuel_used_l'] === null ? null : (float) $r['dash_fuel_used_l'], (int) $r['is_pit']],
+	$a->all('SELECT dash_fuel_used_l, is_pit FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pPlan]));
+$tA->ingest(['bridge_id' => 'A', 'event_device_id' => 'ed-p', 'items' => [['kind' => 'session', 'device' => ['id' => 'p-dev']], $fuelLap(1, [0, 2.6], [1, 1], 5)]]);
+$tA->ingest(['bridge_id' => 'B', 'event_device_id' => 'ed-p', 'items' => [$fuelLap(2, [0, 0.4, 0.0, 1.0], [1, 1], 2)]]);
+check($pRows() === [[2.6, 0], [null, 0]], 'the second laptop\'s lap fills the lap time only');
+$tA->ingest(['bridge_id' => 'A', 'event_device_id' => 'ed-p', 'items' => [$fuelLap(2, [2.6, 3.0, 0.0, 1.0], [1, 1], 6), $fuelLap(3, [1.0, 3.6], [1, 1], 6)]]);
+check($pRows() === [[2.6, 0], [3.0, 1], [3.6, 0]], 'the fuel laptop\'s copy arriving later brings Dash used and the refuel stop');
+check(str_contains((string) $a->value("SELECT stats_json FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id WHERE tl.team_id = :team_id AND ts.podium_event_device_id = 'ed-p' AND tl.lap_no = 2"), '"last":6'),
+	'the fuel laptop\'s copy replaces the other one\'s');
+$tA->ingest(['bridge_id' => 'B', 'event_device_id' => 'ed-p', 'items' => [$fuelLap(4, [0, 0.5], [1, 1], 2)]]);
+$tA->ingest(['bridge_id' => 'A', 'event_device_id' => 'ed-p', 'items' => [$fuelLap(5, [3.6, 6.2], [1, 1], 6)]]);
+$pr = $pRows();
+check(end($pr) === [6.2, 0], 'refuel counts are compared only with the fuel laptop\'s laps');
+$tA->ingest(['event_device_id' => 'ed-p', 'items' => [$fuelLap(6, [6.2, 6.5, 0.0, 0.3], [1, 1], 9)]]);
+$pr = $pRows();
+check(end($pr) === [null, 0], 'a batch without a laptop id doesn\'t take over the fuel');
+
+// The crew ticked the in-lap and the out-lap before telemetry filled them: both stops stay theirs.
+$qCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '986', 'base_km' => 0, 'podium_device' => 'q-dev', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$qEntry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $qCar]);
+$qPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $qEntry, 'name' => 'Race 986', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
+$tA->ingest(['event_device_id' => 'ed-q', 'items' => [['kind' => 'session', 'device' => ['id' => 'q-dev']], $fuelLap(1, [0, 2.6], [1, 1], 0)]]);
+$a->insert('strategy_laps', ['plan_id' => $qPlan, 'seq' => 2, 'flag' => 'G', 'is_pit' => 1, 'created_by' => $editor], false);
+$a->insert('strategy_laps', ['plan_id' => $qPlan, 'seq' => 3, 'flag' => 'G', 'is_pit' => 1, 'created_by' => $editor], false);
+$tA->ingest(['event_device_id' => 'ed-q', 'items' => [$fuelLap(2, [2.6, 5.2], [1, 1], 0), $fuelLap(3, [5.2, 5.5, 0.0, 1.0], [1, 1], 1)]]);
+$qRows = array_map(fn ($r) => [(int) $r['seq'], (int) $r['is_pit']], $a->all('SELECT seq, is_pit FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $qPlan]));
+check($qRows === [[1, 0], [2, 1], [3, 1]], 'crew ticks on an in-lap and the out-lap both survive');
+
+// A save from a sheet that hadn't seen telemetry's stop yet doesn't untick it.
+$stale = $a->one('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 4', ['p' => $fuelPlan]);
+check((int) $stale['is_pit'] === 1 && (int) $stale['telemetry_pit'] === 1, 'telemetry ticked this stop');
+$kept = Telemetry::keepFilled(['is_pit' => 0] + $stale, $stale, $editor, 0);
+check((int) $kept['is_pit'] === 1 && (int) ($kept['telemetry_pit_crew'] ?? 0) === 0, 'a save that didn\'t touch the pit tick keeps telemetry\'s stop');
+$kept = Telemetry::keepFilled(['is_pit' => 0] + $stale, $stale, $editor, 1);
+check((int) $kept['is_pit'] === 0 && (int) $kept['telemetry_pit_crew'] === 1, 'unticking it in the form is the crew\'s decision');
+
+// A refuel during laps telemetry missed: no stop is guessed, the arriving lap says so.
+$tA->ingest(['event_device_id' => 'ed-gap-2', 'items' => [$lapItem(12, $t0 + 12 * 101000, ['laps_skipped' => 1, 'stats' => [
+	'calc_fuel_used_l' => ['min' => 0.5, 'max' => 2.0, 'avg' => 1, 'first' => 0.5, 'last' => 2.0, 'n' => 1000], 'calc_fuel_trusted' => $counter(1), 'calc_fuel_refuels' => $counter(4)]])]]);
+$last = $a->one('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq DESC LIMIT 1', ['p' => $fuelPlan]);
+check((int) $last['is_pit'] === 0 && (int) $last['telemetry_pit'] === 0 && $last['dash_fuel_used_l'] === null && $last['notes'] === 'refuel during missed laps',
+	'a refuel during missed laps ticks nothing and notes it on the arriving lap');
+
+// The crew unticking their in-lap after the stop moved there takes back the reading telemetry put on it.
+$p2 = $a->one('SELECT * FROM strategy_laps WHERE team_id = :team_id AND id = :id', ['id' => $inLap2['id']]);
+check((float) $p2['dash_fuel_used_l'] === 25.0, 'the in-lap holds the reading before the fill');
+$a->update('strategy_laps', $outLap2['id'], ['telemetry_pit_crew' => 0, 'is_pit' => 0]);
+$a->update('strategy_laps', $inLap2['id'], ['is_pit' => 0]);
+Telemetry::reconcile($a, $plan);
+check((int) $a->find('strategy_laps', $outLap2['id'])['is_pit'] === 1 && $a->find('strategy_laps', $inLap2['id'])['dash_fuel_used_l'] === null,
+	'the stop moves back and the in-lap loses telemetry\'s reading');
+
+// READ COMMITTED is refused for writes with statement-based binary logging (MySQL 5.7).
+check(!Telemetry::readCommittedSafe('1', 'STATEMENT') && Telemetry::readCommittedSafe('1', 'MIXED') && Telemetry::readCommittedSafe('1', 'ROW') && Telemetry::readCommittedSafe('0', 'STATEMENT'),
+	'READ COMMITTED is used unless the binary log is on in STATEMENT format');
+
+// A car with no Podium device and fill off: no telemetry line, no queries.
+$plainCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '983', 'base_km' => 0]);
+$plainEntry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $plainCar]);
+$plainPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $plainEntry, 'name' => 'No logger', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+check(($tA->statusForPlan($a->find('strategy_plans', $plainPlan))['hidden'] ?? false) === true, 'a sheet whose car has no Podium device hides the telemetry line');
+
+// Two cars of one team filling at once must not deadlock.
+$dl = [];
+foreach (['dl-1', 'dl-2'] as $i => $dev) {
+	$dlCar = $a->insert('assets', ['kind' => 'car', 'nickname' => "99$i", 'base_km' => 0, 'podium_device' => $dev]);
+	$dlEntry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $dlCar]);
+	$a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $dlEntry, 'name' => "R $dev", 'race_length_ms' => 3600000,
+		'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
+	$tA->ingest(['event_device_id' => "ed-$dev", 'items' => [['kind' => 'session', 'device' => ['id' => $dev]]]]);
+}
+$out = $runAll([['car', 'ed-dl-1', $t0], ['car', 'ed-dl-2', $t0 + 1000]]);
+check(str_contains($out[0], 'filled=1') && str_contains($out[1], 'filled=1'), 'two cars of one team filling at the same time both succeed (' . trim(implode(' | ', $out)) . ')');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

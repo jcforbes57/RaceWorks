@@ -1,0 +1,77 @@
+# Live telemetry (Podium)
+
+The car's RaceCapture logger streams to [Podium](https://podium.live) over its cellular modem. A small program on a pit laptop, **podium-tap**, follows that stream the same way Podium's web app does and sends it to RaceWorks in batches. RaceWorks keeps a record per lap and about one sample per second, fills the run sheet's lap log as laps complete, and adds every channel to the run sheet's Logger data.
+
+```
+logger ──cell──▶ Podium ──socket.io──▶ podium-tap (pit laptop) ──HTTPS POST──▶ /api/telemetry
+```
+
+RaceWorks never talks to Podium itself: shared hosting can't hold a live connection open, and Podium's sign-in needs a browser.
+
+## Setting it up
+
+1. **Settings → Telemetry → Create key.** Copy the key (it's shown once) and the "Send to" address into podium-tap's config (`[http] url` and `key`), with `sample_hz = 1`.
+2. **The car's page → Edit:**
+   - *Podium device*: the streaming key typed into the logger (or Podium's device id). Telemetry from it is matched to this car.
+   - *Fuel used channel*, optional: a channel counting fuel used since the last fill, and its unit. On the 979 this is `calc_fuel_used_l`, which podium-tap works out from the injectors (`[fuel_flow]` in its config) and restarts when the tank level goes up. Nothing is mapped by default. Once the car has sent telemetry, the field suggests the logger's channel names.
+   - *Refuel count* and *fuel count trusted* channels: blank uses podium-tap's `calc_fuel_refuels` and `calc_fuel_trusted`.
+3. **Run sheet → Fill from telemetry** (whoever is in control of the lap log, or anyone with run sheet access while nobody is), when the car goes out (any mode: practice, qualifying or race). Laps that ended earlier are left out, and the first lap goes to the row after the last one in the log. Only sheets whose event dates cover the lap (a day either side, in track time) are filled, so a sheet left switched on doesn't pick up next weekend's laps.
+
+The line under the control bar shows whether telemetry is arriving: the car, its last lap and how long ago data came in (orange after a minute without any), and anything holding the fill back. A run sheet whose car has no Podium device and fill off doesn't show it.
+
+## How laps fill the log
+
+Each completed telemetry lap takes the first row after the last row telemetry filled.
+
+- **Nobody has typed that lap yet:** telemetry adds the row with the lap time, Dash used and when the car crossed the line (the lap clock runs from there), with the flag of the row before. The entry form's button changes to **Complete lap (… from telemetry)**: pressing it puts flag, driver, pit details and notes on that row instead of adding another.
+- **The lap was already typed:** telemetry links the row and fills what's blank, plus the lap time (below). Everything else typed is kept.
+- **An older sheet adds the lap anyway** (it hadn't seen telemetry's row yet): the server merges the two.
+- A save that sends a telemetry-filled value blank keeps the filled value; typing a different value over it still wins.
+- **Missed laps** (the link dropped): a blank row is added for each, before the lap that arrived. The button reads **Fill in missed lap** while one is the earliest waiting row; "Add lap" always completes waiting rows in order.
+- Laps podium-tap joined part-way through aren't used. Re-sent batches change nothing: laps are recognized by when they ended.
+- Each fill also updates the run sheet's track session, so car and part mileage stay current.
+
+**Lap time:** the logger's lap time (GPS timing) replaces a typed stopwatch time, on rows telemetry fills and when completing its rows. Editing a row afterwards can still change it. To keep typed times instead, set `Telemetry::TYPED_LAP_TIME_WINS` to true.
+
+**Refuels:** podium-tap counts refuels (`calc_fuel_refuels`, kept across restarts; it only counts one while the car is stopped). A lap where that count went up since the car's previous lap (looked up by car, so a logger restart and a new Podium session don't matter) is the stop. It's ticked **Pit stop** with Fuel added left blank and *full tank* off: the sheet assumes a full fill until litres are typed. Dash used is the reading from before the fill: the highest count before it drops, or the previous lap's last reading if the fill registered right on the timing line. The note "refuel detected" is added if the notes are empty. The readings before and after the fill are kept on the row.
+
+**Missed laps with a refuel:** if the refuel count went up across laps telemetry missed, there's no telling which of them was the stop: nothing is ticked, and the lap that arrived gets the note "refuel during missed laps". Tick the stop on the right blank row.
+
+**The crew's in-lap:** a refuel lap whose row the crew already ticked stays the crew's stop. When the crew ticked the row just before telemetry's stop (the pit box is past the timing line, so the fill shows up on the out-lap), the stop is theirs. Their row gets the reading before the fill (if its Dash used is blank); telemetry's row is unticked and gets the reading after it. This is worked out again after every telemetry lap and every lap save, so it doesn't matter which came first, and it moves back if the crew unticks their row (taking back the reading it put there, if nobody changed it). A save from a sheet that hadn't seen telemetry's change yet doesn't undo it: only changing the Pit stop tick in the form counts. Ticking or unticking telemetry's stop row yourself is final: telemetry never changes it again. For a drive-through followed by a fuel stop, tick both.
+
+**When the fuel count can't be trusted:** podium-tap sends `calc_fuel_trusted` = 1 while its fuel count has run without a break since a refuel it saw happen. After an outage longer than 30 s, on a laptop with no saved state, or after a restart across a refuel, it's 0 until the next refuel it sees. Dash used is filled only for laps where it stayed 1 the whole lap, and the telemetry line says "Fuel count not trusted … Dash used waits for the next refuel" while it's 0. A refuel count that goes down (a different laptop's count) isn't trusted either.
+
+**Two laptops on one car:** fuel follows the first podium-tap install that sends for a Podium session (each install has its own `bridge_id`; batches without one count as one more install). Another one's batches still store samples and fill lap times, but never fill Dash used or tick stops, and its refuel count is never compared with the fuel laptop's. If its copy of a lap arrives first, the fuel laptop's copy replaces it when it comes, and the lap's fuel is added to the row then. The telemetry line says "A second laptop is sending for this car: ignored for fuel."
+
+## Logger data
+
+With no CSV import on the run sheet, Logger data comes live from telemetry (**Podium live**): every channel in the car's session, as each lap's average plus "*channel* min" and "*channel* max". Pick up to 12 as lap table columns on the Logger data page. Nothing is stored for it: the values are read from the telemetry laps the sheet's rows were filled from, so a row keeps its values when an earlier one becomes a pace lap or is deleted. Open sheets receive only the chosen columns, and only laps they don't have yet.
+
+A CSV import takes precedence. The Logger data page has **Delete the import** to switch the sheet to live data; the telemetry line mentions an import while there is one.
+
+## The endpoint
+
+`POST /api/telemetry`, body JSON (optionally gzip with `Content-Encoding: gzip`), header `X-Podium-Tap-Key`.
+
+```json
+{"v": 1, "batch_id": "…", "sent_utc": 1796080454978, "event_device_id": "…",
+ "items": [
+   {"kind": "session", "device": {"id": "…", "name": "…", "streamingKey": "…"}, "event": {"id": "…", "name": "…"},
+    "start_time": "2026-11-30T18:21:04+00:00", "channels": [{"name": "dash_fuel_l", "units": "", "sample_rate": 10}]},
+   {"kind": "sample", "utc": 1796080454978, "data": {"Utc": 1796080454978, "dash_fuel_l": 44, "calc_fuel_used_l": 12.6}},
+   {"kind": "lap", "lap": 12, "lap_time_s": 100.4, "lap_time_source": "logger", "start_utc": …, "end_utc": …,
+    "partial": false, "laps_skipped": 0, "fuel": {"dash_fuel_l": {"at_line": 44, "used": 2}},
+    "stats": {"calc_fuel_used_l": {"min": 10.0, "max": 12.6, "avg": 11.3, "first": 10.0, "last": 12.6, "n": 1004}}}
+ ]}
+```
+
+| Reply | Meaning | podium-tap does |
+|---|---|---|
+| 200 with counts | stored | moves on |
+| 401 | unknown or revoked key | sets the batch aside |
+| 400 / 413 | the batch can never be accepted (not JSON, over 10 MB unzipped, no event_device_id, too many items) | sets the batch aside |
+| 5xx, no answer | try again | keeps it and re-sends |
+
+Unknown item kinds and unusable items are skipped and counted as `ignored`, so a newer podium-tap can send things this version doesn't know yet. Times are milliseconds since 1970 UTC. Samples closer than 0.9 s to the last one kept are dropped, whatever rate the laptop sends.
+
+A batch is stored in one transaction (READ COMMITTED, or REPEATABLE READ when the MySQL binary log is on in STATEMENT format, which refuses READ COMMITTED writes). Then each lap fills its run sheet in its own transaction whose first statement locks the sheet's plan row. Saving laps from the sheet takes the same lock first, so a fill and a save never interleave and each sees everything the other committed. Nothing else is locked, so two cars of one team never wait on each other. The track session is updated under the same lock.

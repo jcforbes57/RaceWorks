@@ -147,6 +147,29 @@ checklist_items   section, label, spec (JSON), status ok | not_ok | na, value_js
 
 Checklist links write into run sheets: pumpout → previous run sheet of the same car (`pumpout_l`), fuel_next → this run sheet's `start_fuel_l`, tires_next → `start_tires`, pressures_next → run 1's `start.cold` in `strategy_runs`.
 
+## Telemetry (020)
+
+```
+telemetry_keys (name, key_hash, last_used_at, revoked_at)
+assets.podium_device, podium_fuel_used_channel + _unit, podium_fuel_refuels_channel, podium_fuel_trusted_channel
+telemetry_sessions (podium_event_device_id, asset_id?, channels_json, fuel_bridge_id, other_bridge_at, last_seen_at)
+  ├─ telemetry_laps (asset_id, bridge_id, lap_no, lap_ms, end_at, partial, laps_skipped, fuel_json, stats_json)
+  └─ telemetry_samples (at, data_json)   ~1 per second
+strategy_plans.telemetry_fill, telemetry_from_at, telemetry_seq_base
+strategy_laps.telemetry_lap_id → telemetry_laps, telemetry_placeholder, telemetry_pit, telemetry_pit_crew,
+              telemetry_fuel_before_l, telemetry_fuel_after_l, telemetry_fuel_done   (created_by NULL = added by telemetry, not yet saved by the editor)
+```
+
+- A session is one Podium "event device" (one car in one Podium event). It's matched to a car when the car's `podium_device` equals the Podium device id (preferred) or streaming key.
+- Telemetry laps are keyed by `(session_id, end_at)`: the logger's lap counter restarts with the logger, so lap numbers can repeat.
+- A filled lap writes `lap_ms` (the logger's wins: `Telemetry::TYPED_LAP_TIME_WINS`), and where blank `dash_fuel_used_l`, `entered_ms` and (on a refuel) `notes`; a refuel lap is also ticked `is_pit` / `full_tank`. Missed laps get placeholder rows (`telemetry_placeholder = 1`).
+- Live Logger data isn't stored: it's read from `telemetry_laps.stats_json` through `strategy_laps.telemetry_lap_id` when a sheet asks, for its chosen `data_columns` only. `strategy_logger` holds CSV imports only.
+- Whether a lap is a refuel, and whether its fuel count is trusted, is worked out from the lap's own stats and the car's previous telemetry lap (`telemetry_laps.asset_id`), so nothing about it is stored on the car. `telemetry_pit` marks a stop telemetry ticked; `telemetry_pit_crew` that the crew set its tick themselves.
+- Channel values stay JSON keyed by the logger's channel names, because that list is whatever the logger is configured with.
+- Telemetry writes skip the change log (they're machine writes); creating or revoking a key and switching fill on or off are logged.
+
+See [telemetry.md](telemetry.md).
+
 ## Where the spreadsheets went
 
 | Spreadsheet column | Now |

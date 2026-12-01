@@ -26,6 +26,7 @@ namespace RaceWorks\Core;
  *   blank       label for the empty choice of a select (omit for none)
  *   help        small hint under the input
  *   wide        true to span the full form width
+ *   suggest     [string, ...] offered as you type (a datalist); any text is still accepted
  *   placeholder, step, decimals, tz (datetime fields: zone override)
  */
 final class Form {
@@ -56,6 +57,15 @@ final class Form {
 		if ($error !== null) {
 			$attrs .= ' aria-invalid="true"';
 		}
+		$datalist = '';
+		if (!empty($f['suggest'])) {
+			$attrs .= ' list="' . e($id) . '_list"';
+			$datalist = '<datalist id="' . e($id) . '_list">';
+			foreach ($f['suggest'] as $option) {
+				$datalist .= '<option value="' . e((string) $option) . '">';
+			}
+			$datalist .= '</datalist>';
+		}
 
 		$label = e($f['label'] ?? $name);
 		$suffix = self::unitSuffix($type, $ctx, $f);
@@ -78,7 +88,7 @@ final class Form {
 
 		$classes = 'field field-' . $type . (!empty($f['wide']) ? ' wide' : '') . ($error !== null ? ' has-error' : '');
 		$html = '<div class="' . $classes . '">';
-		$html .= '<label for="' . e($id) . '">' . $label . '</label>' . $input;
+		$html .= '<label for="' . e($id) . '">' . $label . '</label>' . $input . $datalist;
 		if (!empty($f['help'])) {
 			$html .= '<div class="help">' . e($f['help']) . '</div>';
 		}

@@ -123,7 +123,7 @@ final class EventsController {
 			 AND (sp.session_id IS NOT NULL OR EXISTS (SELECT 1 FROM strategy_laps l WHERE l.plan_id = sp.id AND l.deleted_at IS NULL))',
 			['event' => $id],
 		) as $plan) {
-			StrategyController::syncTrackSession($plan);
+			StrategyController::syncTrackSession(scope(), $plan);
 		}
 		$rows = scope()->all(
 			'SELECT s.*, a.nickname, l.name AS layout_name, l.length_km, ' . session_km_sql('s', 'l') . ' AS km

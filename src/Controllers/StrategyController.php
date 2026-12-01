@@ -7,12 +7,14 @@ use RaceWorks\Core\Auth;
 use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
+use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\FuelJugs;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetTires;
+use RaceWorks\Telemetry;
 
 /**
  * Run sheets (formerly "strategy"): the live lap log, in practice,
@@ -70,7 +72,14 @@ final class StrategyController {
 					flash(count($parsed['blocks']) > 1 ? 'Imported. The file has ' . count($parsed['blocks']) . ' sessions: check the right one is chosen.' : 'Imported.');
 					return redirect('/strategy/' . $id . '/logger');
 				}
-			} elseif ($row) {
+			} elseif (!$row) {
+				// Live from telemetry: pick from the session's channels.
+				$show = array_values(array_intersect((array) $request->post('show', []), Telemetry::liveColumns(scope(), $plan)));
+				scope()->update('strategy_plans', $id, ['data_columns' => json_encode(array_slice($show, 0, 12), JSON_UNESCAPED_UNICODE)]);
+				$this->bumpPlan($id);
+				flash('Saved.');
+				return redirect('/strategy/' . $id);
+			} else {
 				$meta = json_decode($row['columns_json'], true);
 				$blocks = json_decode($row['rows_json'], true);
 				$meta['block'] = max(0, min(count($blocks) - 1, (int) $request->post('block', $meta['block'])));
@@ -82,7 +91,8 @@ final class StrategyController {
 				return redirect('/strategy/' . $id);
 			}
 		}
-		$meta = $row ? json_decode($row['columns_json'], true) : null;
+		$liveColumns = $row ? [] : Telemetry::liveColumns(scope(), $plan);
+		$meta = $row ? json_decode($row['columns_json'], true) : ($liveColumns ? ['columns' => $liveColumns, 'block' => 0] : null);
 		$blocks = $row ? json_decode($row['rows_json'], true) : [];
 		return view('strategy/logger', [
 			'title' => 'Logger data · ' . $plan['name'],
@@ -92,29 +102,56 @@ final class StrategyController {
 			'meta' => $meta,
 			'blocks' => $blocks,
 			'shown' => json_decode((string) $plan['data_columns'], true) ?: [],
+			'live' => (bool) $liveColumns,
 			'error' => $error,
 		]);
+	}
+
+	/** Remove a CSV import, so the sheet shows live telemetry channels instead. */
+	public function deleteLogger(Request $request, string $id): Response {
+		$this->plan($id);
+		$row = scope()->one('SELECT id FROM strategy_logger WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $id]);
+		if ($row) {
+			scope()->delete('strategy_logger', $row['id']);
+			scope()->update('strategy_plans', $id, ['data_columns' => null]);
+			$this->bumpPlan($id);
+			flash('Import deleted.');
+		}
+		return redirect('/strategy/' . $id . '/logger');
 	}
 
 	private function bumpPlan(string $id): void {
 		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
 	}
 
-	/** Logger values for the chosen session block, keyed by lap number, for the page. */
-	private function loggerPayload(string $planId): ?array {
-		$row = scope()->one('SELECT columns_json, rows_json FROM strategy_logger WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $planId]);
+	/**
+	 * Logger values for the lap table: only the columns chosen on the Logger
+	 * data page (plus a fuel-per-lap channel, for the fuel plan's figure).
+	 *
+	 * From a CSV import: the chosen session block, keyed by lap number.
+	 * Otherwise, live from telemetry: keyed by the telemetry lap each row was
+	 * filled from, and only laps after $afterMs (the sheet merges them in).
+	 */
+	private function loggerPayload(array $plan, int $afterMs = 0): ?array {
+		$shown = json_decode((string) ($plan['data_columns'] ?? ''), true) ?: [];
+		$row = scope()->one('SELECT columns_json, rows_json FROM strategy_logger WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $plan['id']]);
 		if (!$row) {
-			return null;
+			if (!$shown) {
+				return null;
+			}
+			$live = (new Telemetry(scope()))->liveLogger($plan, $shown, $afterMs);
+			return ['live' => true, 'columns' => $shown, 'byTelemetry' => (object) $live['laps'], 'since' => $afterMs, 'cursor' => $live['cursor']];
 		}
 		$meta = json_decode($row['columns_json'], true);
 		$blocks = json_decode($row['rows_json'], true);
+		$keep = array_flip(array_merge($shown, preg_grep('/fuel.?lap|fuellap|fuel.?per.?lap/i', $meta['columns']) ?: []));
 		$laps = [];
 		foreach ($blocks[$meta['block']] ?? [] as $r) {
 			if ($r['lap'] !== null && !isset($laps[$r['lap']])) {
-				$laps[(string) $r['lap']] = $r['values'];
+				$laps[(string) $r['lap']] = array_intersect_key($r['values'], $keep);
 			}
 		}
-		return ['columns' => $meta['columns'], 'laps' => (object) $laps];
+		return ['live' => false, 'columns' => $meta['columns'], 'laps' => (object) $laps];
 	}
 
 	/**
@@ -276,6 +313,7 @@ final class StrategyController {
 
 	public function show(Request $request, string $id): string {
 		$plan = $this->plan($id);
+		$telemetry = (new Telemetry(scope()))->statusForPlan($plan);
 		$event = scope()->findOrFail('events', $plan['event_id']);
 		$entry = $plan['entry_id'] ? scope()->one(
 			'SELECT en.*, a.nickname FROM event_entries en JOIN assets a ON a.id = en.asset_id WHERE en.id = :id AND en.team_id = :team_id',
@@ -289,6 +327,7 @@ final class StrategyController {
 			'event' => $event,
 			'entry' => $entry,
 			'zone' => Lookup::eventZone($event),
+			'telemetry' => $telemetry,
 			'rateRows' => scope()->all(
 				'SELECT ea.id, ea.fuel_green_l, ea.fuel_caution_l, ea.fuel_save_l, p.first_name, p.last_name, p.nickname
 				 FROM event_assignments ea JOIN people p ON p.id = ea.person_id
@@ -306,6 +345,7 @@ final class StrategyController {
 				'nowMs' => self::nowMs(),
 				'canRuns' => can('strategy.edit') || can('garage.edit'),
 				'editor' => $this->editorInfo($plan),
+				'telemetry' => $telemetry,
 				'drivers' => $this->drivers($event['id']),
 				'fueling' => $event['fueling'],
 				'tires' => RunSheetTires::inventory(scope()),
@@ -329,9 +369,18 @@ final class StrategyController {
 	/** Polled by every open sheet. Returns laps only when the revision moved. */
 	public function state(Request $request, string $id): Response {
 		$plan = $this->plan($id);
-		$payload = ['revision' => (int) $plan['revision'], 'editor' => $this->editorInfo($plan), 'nowMs' => self::nowMs()];
+		$payload = [
+			'revision' => (int) $plan['revision'],
+			'editor' => $this->editorInfo($plan),
+			'nowMs' => self::nowMs(),
+			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+		];
 		if ((int) $request->query('rev', -1) !== (int) $plan['revision']) {
-			$payload['plan'] = $this->planPayload($plan);
+			// A sheet showing live logger columns says how far it has them,
+			// and for which columns, so only newer laps are sent.
+			$after = (string) $request->query('logger_cols', '') === implode("\n", json_decode((string) ($plan['data_columns'] ?? ''), true) ?: [])
+				? (int) $request->query('logger_after', 0) : 0;
+			$payload['plan'] = $this->planPayload($plan, $after);
 			$payload['laps'] = $this->laps($plan['id']);
 			$payload['runs'] = $this->runs($plan['id']);
 		}
@@ -388,8 +437,12 @@ final class StrategyController {
 		$people = array_flip(scope()->column('SELECT id FROM people WHERE team_id = :team_id'));
 		$saved = [];
 		$rejected = [];
+		$absorbed = [];
 
-		scope()->transaction(function ($s) use ($incoming, $plan, $people, &$saved, &$rejected) {
+		scope()->transaction(function ($s) use ($incoming, $plan, $people, &$saved, &$rejected, &$absorbed) {
+			// Lock the plan row first: telemetry filling this sheet takes the
+			// same lock, so a lap save and a fill never interleave.
+			$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
 			foreach ($incoming as $lap) {
 				$row = is_array($lap) ? $this->cleanLap($lap, $people) : null;
 				if ($row === null) {
@@ -402,22 +455,65 @@ final class StrategyController {
 					continue;
 				}
 				if ($existing !== null) {
-					$s->update('strategy_laps', $row['id'], array_diff_key($row, ['id' => 1]), false);
+					$s->update('strategy_laps', $row['id'], array_diff_key(Telemetry::keepFilled($row, $existing, Auth::userId(), isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null), ['id' => 1]), false);
 				} else {
+					$row = Telemetry::absorbTwin($s, $plan['id'], $row, $absorbed);
 					$s->insert('strategy_laps', $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()], false);
 				}
 				$saved[] = $row['id'];
 			}
+			Telemetry::reconcile($s, $plan['id']);
 			$s->execute(
 				'UPDATE strategy_plans SET revision = revision + 1, editor_seen_at = :now WHERE id = :id AND team_id = :team_id',
 				['id' => $plan['id'], 'now' => Time::nowUtc()],
 			);
 		});
 		RunSheetTires::rebuild(scope(), $plan['id']);
-		self::syncTrackSession($plan);
+		self::syncTrackSession(scope(), $plan);
 		$this->saveSummary($plan['id'], $request->json()['summary'] ?? null);
 		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
-		return Response::json(['ok' => true, 'revision' => $revision, 'saved' => $saved, 'rejected' => array_values(array_filter($rejected))]);
+		return Response::json([
+			'ok' => true,
+			'revision' => $revision,
+			'saved' => $saved,
+			'rejected' => array_values(array_filter($rejected)),
+			'absorbed' => $absorbed,
+			// The saved rows as stored now, with anything telemetry filled.
+			'laps' => array_values(array_filter($this->laps($plan['id']), fn ($l) => in_array($l['id'], $saved, true))),
+		]);
+	}
+
+	/**
+	 * Switch filling the lap log from telemetry on or off. Turning it on
+	 * starts from now: laps that ended earlier are left out, and the first
+	 * telemetry lap goes to the row after the last one in the log.
+	 */
+	public function telemetry(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		// Like typing laps: whoever is in control decides, or anyone with
+		// strategy.edit while nobody is.
+		$editor = $this->editorInfo($plan);
+		if ($editor['active'] && !$editor['is_me']) {
+			flash($editor['name'] . ' is in control of the lap log. Take control to change telemetry fill.', 'error');
+			return redirect('/strategy/' . $id);
+		}
+		if ($request->str('fill') === '1') {
+			$base = (int) scope()->value(
+				'SELECT COALESCE(MAX(seq), 0) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL',
+				['plan' => $id],
+			);
+			scope()->update('strategy_plans', $id, [
+				'telemetry_fill' => 1,
+				'telemetry_from_at' => Telemetry::dt((int) floor(microtime(true) * 1000)),
+				'telemetry_seq_base' => $base,
+			]);
+			flash('Telemetry fill is on: each lap the car completes from now fills the next row of the lap log.');
+		} else {
+			scope()->update('strategy_plans', $id, ['telemetry_fill' => 0]);
+			flash('Telemetry fill is off.');
+		}
+		$this->bumpPlan($id);
+		return redirect('/strategy/' . $id);
 	}
 
 	/**
@@ -427,7 +523,7 @@ final class StrategyController {
 	 */
 	public function logSession(Request $request, string $id): Response {
 		$plan = $this->plan($id);
-		$laps = self::syncTrackSession($plan);
+		$laps = self::syncTrackSession(scope(), $plan);
 		if ($laps === null) {
 			flash('Choose the car for this run sheet first (Settings).', 'error');
 		} else {
@@ -446,23 +542,32 @@ final class StrategyController {
 	 *
 	 * Returns the lap count, or null when the run sheet has no car.
 	 */
-	public static function syncTrackSession(array $plan): ?int {
-		$assetId = $plan['entry_id'] ? scope()->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
+	public static function syncTrackSession(Scope $s, array $plan, bool $audit = true): ?int {
+		// Under the plan row's lock, reading session_id afresh: two syncs at
+		// once (a telemetry lap and the event page) mustn't both create one.
+		return $s->transaction(function () use ($s, $plan, $audit) {
+			$plan['session_id'] = $s->value('SELECT session_id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
+			return self::syncTrackSessionLocked($s, $plan, $audit);
+		});
+	}
+
+	private static function syncTrackSessionLocked(Scope $s, array $plan, bool $audit): ?int {
+		$assetId = $plan['entry_id'] ? $s->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
 		if (!$assetId) {
 			return null;
 		}
-		$existing = $plan['session_id'] ? scope()->find('track_sessions', $plan['session_id']) : null;
-		$laps = (int) scope()->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL', ['plan' => $plan['id']]);
+		$existing = $plan['session_id'] ? $s->one('SELECT * FROM track_sessions WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['session_id']]) : null;
+		$laps = (int) $s->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL', ['plan' => $plan['id']]);
 		if ($laps === 0) {
 			if ($existing && ($existing['notes'] ?? '') === 'From the run sheet') {
-				scope()->update('strategy_plans', $plan['id'], ['session_id' => null], false);
-				scope()->delete('track_sessions', $existing['id']);
+				$s->update('strategy_plans', $plan['id'], ['session_id' => null], false);
+				$s->delete('track_sessions', $existing['id']);
 			}
 			return 0;
 		}
-		$event = scope()->findOrFail('events', $plan['event_id']);
+		$event = $s->findOrFail('events', $plan['event_id']);
 		// Start: the planned start, else when the first lap was typed.
-		$firstMs = scope()->value('SELECT MIN(entered_ms) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL', ['plan' => $plan['id']]);
+		$firstMs = $s->value('SELECT MIN(entered_ms) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL', ['plan' => $plan['id']]);
 		$start = $plan['race_start_at'] ?? ($firstMs ? gmdate('Y-m-d H:i:s', intdiv((int) $firstMs, 1000)) : ($existing['starts_at'] ?? Time::nowUtc()));
 		$data = [
 			'event_id' => $event['id'],
@@ -476,11 +581,15 @@ final class StrategyController {
 		if ($existing) {
 			// Only write when something changed, so the change log doesn't get a line for every lap.
 			if (array_diff_assoc(array_map('strval', $data), array_map('strval', array_intersect_key($existing, $data)))) {
-				scope()->update('track_sessions', $existing['id'], $data);
+				if ($audit) {
+					$s->update('track_sessions', $existing['id'], $data);
+				} else {
+					Telemetry::write($s, 'track_sessions', $existing['id'], $data);
+				}
 			}
 		} else {
-			$sessionId = scope()->insert('track_sessions', $data + ['notes' => 'From the run sheet']);
-			scope()->update('strategy_plans', $plan['id'], ['session_id' => $sessionId], false);
+			$sessionId = $s->insert('track_sessions', $data + ['notes' => 'From the run sheet'], $audit);
+			$s->update('strategy_plans', $plan['id'], ['session_id' => $sessionId], false);
 		}
 		return $laps;
 	}
@@ -585,7 +694,7 @@ final class StrategyController {
 	 * plus the event's fueling mode, each driver's fuel rates and the fuel
 	 * measured by jug weighing at each stop.
 	 */
-	private function planPayload(array $plan): array {
+	private function planPayload(array $plan, int $loggerAfterMs = 0): array {
 		$keys = ['id', 'name', 'mode', 'race_start_at', 'race_length_ms', 'track_length_km', 'tank_capacity_l', 'reserve_l', 'start_fuel_l',
 			'fuel_per_lap_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l', 'target_lap_ms', 'full_fill_seconds',
 			'jug_fill_l', 'required_stops', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'stint_rule_text', 'session_id',
@@ -599,7 +708,7 @@ final class StrategyController {
 		$payload['fueling'] = $event['fueling'] ?? 'rig';
 		$payload['density'] = fuel_density($event);
 		$payload['data_columns'] = json_decode((string) ($plan['data_columns'] ?? ''), true) ?: [];
-		$payload['logger'] = $this->loggerPayload($plan['id']);
+		$payload['logger'] = $this->loggerPayload($plan, $loggerAfterMs);
 		// Legal tire minimums: the run sheet's own, else the series rules.
 		$rules = !empty($event['series_id']) ? scope()->one(
 			'SELECT short_name, cold_min_front_kpa, cold_min_rear_kpa, hot_min_kpa, tire_rules FROM series WHERE team_id = :team_id AND id = :id',
@@ -689,8 +798,11 @@ final class StrategyController {
 		}
 		if ($data) {
 			scope()->update('strategy_plans', $id, $data);
-			scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
 		}
+		// Always one step, even with nothing changed: the sheet adopts a
+		// revision exactly one past its own, so any other change (a telemetry
+		// lap) still shows up as a gap it fetches.
+		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
 		$fresh = $this->plan($id);
 		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh)]);
 	}
@@ -856,13 +968,17 @@ final class StrategyController {
 
 	private function laps(string $planId): array {
 		$rows = scope()->all(
-			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, excluded, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, stop_data, notes, entered_ms
+			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, excluded, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, stop_data, notes, entered_ms,
+				telemetry_lap_id, telemetry_placeholder,
+				(created_by IS NULL AND (telemetry_lap_id IS NOT NULL OR telemetry_placeholder = 1)) AS telemetry_unclaimed
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
 		);
 		foreach ($rows as &$row) {
 			$row['stop_data'] = $row['stop_data'] ? json_decode($row['stop_data'], true) : null;
 			$row['entered_ms'] = $row['entered_ms'] === null ? null : (int) $row['entered_ms'];
+			$row['telemetry_unclaimed'] = (int) $row['telemetry_unclaimed'];
+			$row['telemetry_placeholder'] = (int) $row['telemetry_placeholder'];
 		}
 		return $rows;
 	}

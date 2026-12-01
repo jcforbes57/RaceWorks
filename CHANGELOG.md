@@ -2,6 +2,24 @@
 
 Version numbers follow [semantic versioning](https://semver.org): 0.x while things are still moving. The number shown in the footer comes from the `VERSION` file.
 
+## 0.4.0 — 2026-11-30
+
+Live telemetry from the car, through Podium.
+
+- **Telemetry keys** (Settings → Telemetry): keys for podium-tap, the program on the pit laptop that follows the car's Podium stream. Shown once after creating (a refresh doesn't make another), revocable, with last-used time.
+- **Car → Podium device** (the logger's streaming key, or Podium's device id), an optional **fuel used channel** (L or gal) for Dash used, and the **refuel count** and **fuel count trusted** channels (blank = podium-tap's `calc_fuel_refuels` / `calc_fuel_trusted`), with the logger's channel names suggested. podium-tap's `calc_fuel_used_l` (injector fuel since the last refuel) is the one to use on the 979.
+- **`POST /api/telemetry`** stores podium-tap's batches: one record per lap with average / min / max of every channel, and about one sample per second. Re-sent batches change nothing.
+- **Fill from telemetry** on a run sheet (any mode; needs control of the lap log): each lap the car completes fills the next lap row, or adds it: the logger's lap time (it replaces a typed stopwatch time), Dash used at the line, and when the car crossed the line (so the lap clock is exact). Rows telemetry adds take the flag of the row before. Only sheets whose event dates cover the lap are filled. Each fill keeps the car's track session (mileage) current.
+- **Refuels:** a lap where podium-tap's refuel count went up is ticked as the pit stop (Fuel added blank, full tank off) with Dash used from before the fill and the note "refuel detected". If the crew ticked the row before it (pit box past the timing line), whether before or after the telemetry lap arrived, the stop moves to their row with the reading before the fill, and the refuel lap keeps the reading after it. The crew's own tick or untick on telemetry's stop is final.
+- **Fuel count trusted:** Dash used is filled only for laps where podium-tap's `calc_fuel_trusted` stayed 1 (no outage, restart or fresh laptop since a refuel it saw); the telemetry line says when it's waiting for the next refuel.
+- **Two laptops:** fuel follows the first podium-tap install seen on a Podium session; another one fills lap times only, and the telemetry line says so. If the other laptop's copy of a lap arrives first, the fuel laptop's copy replaces it and brings the fuel.
+- **Crew stops are kept:** a refuel lap the crew already ticked stays their stop; a save from a sheet that hadn't caught up with telemetry doesn't untick its stop; a refuel during missed laps is noted on the arriving lap rather than ticked on a guess.
+- **Missed laps** get blank rows to type into, before the lap that arrived. **"Add lap" completes waiting rows** in order ("Fill in missed lap", "Complete lap (1:41.110 from telemetry)") instead of adding a second row for the same lap; an older sheet that adds the lap anyway is merged on the server.
+- **Logger data, live:** with no CSV import, the Logger data page offers every telemetry channel's lap average, "min" and "max" as lap table columns. Values are read from the stored telemetry laps, and open sheets get only the chosen columns and only new laps. A CSV import takes precedence; **Delete the import** switches back to live.
+- A status line under the control bar: the car, its last lap, how fresh the data is (orange after a minute), and whether the log is filling. Hidden for a car with no Podium device while fill is off. Lap times from telemetry are underlined with dots.
+- Saving a lap, the tires, a run or the fuel plan no longer hides a change that landed in between (a telemetry lap): the sheet re-reads when the revision moved by more than its own save.
+- Migration 020: run "Apply updates" after deploying.
+
 ## 0.3.0 — 2026-11-29
 
 The strategy sheet now forecasts the rest of the race.

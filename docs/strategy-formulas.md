@@ -34,7 +34,7 @@ Units inside the engine are litres, milliseconds and km. Pages convert to the te
 | G | Est Fuel Used: running total, reset by typing 0 | Used stint: resets itself at every stop | Changed |
 | H | Secs2Full = (I1 − F) ÷ M4 | Secs to full | Same |
 | I | Fuel Laps 2go = (F − I2) ÷ driver L/lap | Laps to res. | Same (uses the driver's racing rate: green, or fuel save when on) |
-| J | Dash FUsed (typed) | Dash used | Same |
+| J | Dash FUsed (typed) | Dash used: typed, or filled from telemetry (see telemetry.md) | Same |
 | K | Dash Laps 2go = (I1 − I2 − J) ÷ L/lap | Dash laps = (fuel at the last fill − dash used − reserve) ÷ L/lap | Changed: uses the fuel actually put in at the last stop, not a full tank |
 | L | Est Time2Res = K × 100 ÷ 60 (minutes) | Time to res. = laps to reserve × average green lap | **Fixed**: the sheet assumes every lap takes exactly 100 s |
 | M | Fuel In Car (typed; rows 136+: full tank if N is typed) | Fuel in car: fuel left at the end of that row, no burn (F = M) | Same |
@@ -108,7 +108,7 @@ Not in the workbooks; added so the sheet shows the whole race.
 - **Stop k earliest:** ceil(finish lap − (S − k + 1) × per tank), never before the next lap. Stop earlier and the remaining stops can't cover the distance to the flag.
 - **Forecast rows:** one row per lap to the finish at the average green lap and the current burn rate (driver and fuel-save mode carried forward). A predicted stop is placed on each window's latest lap, filling to full, with pit lane time and the minimum stop time added to that lap.
 - **Full tank (pit stops):** ticked, fuel after the stop = usable capacity from the plan; litres added (typed or from jug weights) are information only, but still give the measured L/lap. Unticked, the old order applies: fuel in car if typed, else remaining + litres added (typed, jugs, or seconds plugged × fill rate), else assumed full (?). This is the old sheet's "Fuel in car" column, typed as the full value or as remaining + added. Forecast stops are full fills.
-- **Dash readings:** "Dash used" is litres used since the last fill. When entered, fuel left = fuel at the last fill − dash, and used this stint = dash; later laps subtract the per-lap rate from there. A "fuel in car" reading on the same (non-pit) lap wins. On a pit lap the dash is read on the in-lap, so it sets the fuel before the stop. Used est keeps showing the rate estimate so the two can be compared.
+- **Dash readings:** "Dash used" is litres used since the last fill. When entered, fuel left = fuel at the last fill − dash, and used this stint = dash; later laps subtract the per-lap rate from there. A "fuel in car" reading on the same (non-pit) lap wins. On a pit lap the dash is read on the in-lap, so it sets the fuel before the stop. Used est keeps showing the rate estimate so the two can be compared. With telemetry fill on and a fuel used channel mapped on the car, Dash used arrives by itself each lap (the channel's value at the line; on a lap with a refuel, its highest value, i.e. before the fill).
 - **Colour bands:** green above the warn value, yellow down to the danger value, then a straight blend from yellow to red at 0. Defaults: fuel 20 / 10 L, laps to reserve 10 / 5. Set per plan in Plan settings.
 - **Stops left (table and read-out):** ceil of the full tanks still needed, the same sum as the windows: ((finish lap − lap) − laps to reserve) ÷ laps per tank, at the current burn rate. This replaces the sheet's FuelLiters2End-based count (plan rate, max laps + 1, no pit time), which could show one stop more than the bar.
 
