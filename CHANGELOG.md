@@ -20,6 +20,7 @@ Wheels, and sets that match how parts really travel.
 - **Run sheet forecast** between the title and the buttons: condition icon and text, chance of rain, temperature, wind (arrow, compass point, speed, gusts when strong) and rain spells during the session ("Rain 8:00 AM – 1:00 PM"). At green before the session, now during and after; refreshed every 10 minutes.
 - **Team doc weather** fills itself: one row per event day with icon, forecast, high / low, chance of rain, wind and sunrise–sunset, above the written weather notes. Days beyond the forecast say when theirs appears.
 - **Lap times on a phone's number pad**, which has no colon: dots or commas stand in for colons when there are two or more (1.35.500 or 1,35,500 = 1:35.500); a single one is still the decimal point (95.5 or 95,5 seconds). The last separator is always the decimal point, so a session length typed with dots needs one after the seconds (0.30.00.0) — or colons.
+- **Dropped connections mid-session:** the device entering laps now carries on by itself when the connection comes back, however long it was gone. Before, after more than a minute offline the server freed the lock and refused that device's waiting laps until someone clicked Take control, even though nobody else had. A lapsed lock is still free for someone else to take, and if they do, the first device stops and keeps its unsent laps rather than sending them over the new editor's.
 - Migrations 021, 022, 023 and 024.
 
 ## 0.4.0 — 2026-11-30

@@ -1129,7 +1129,12 @@ final class StrategyController {
 			'user_id' => $active ? $plan['editor_user_id'] : null,
 			'name' => $active ? $name : null,
 			'active' => $active,
-			'is_me' => $active && $plan['editor_user_id'] === Auth::userId(),
+			// Mine while the lock is in my name, even if it has lapsed: after a
+			// dropped connection the same device carries on (its waiting laps go
+			// through, the heartbeat renews it) without anyone clicking. A lapsed
+			// lock is still free for anyone else to take ("active" is false), and
+			// once they do it's no longer mine.
+			'is_me' => $plan['editor_user_id'] !== null && $plan['editor_user_id'] === Auth::userId(),
 			'seen_at' => $plan['editor_seen_at'],
 		];
 	}
