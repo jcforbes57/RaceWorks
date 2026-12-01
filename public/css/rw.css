@@ -614,6 +614,10 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .strat-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
 .control-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .control-state .who { color: var(--text); font-weight: 600; }
+.telemetry-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
+.telemetry-state .stale { color: var(--orange); }
+/* Lap time filled from car telemetry rather than typed. */
+td.tele { text-decoration: underline dotted var(--text-3); text-underline-offset: 3px; }
 .sync-state { font-size: 0.74rem; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; }
 .sync-state.pending { color: var(--orange); }
 .sync-state.ok { color: var(--green-hi); }

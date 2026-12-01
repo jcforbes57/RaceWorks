@@ -1,0 +1,943 @@
+<?php
+declare(strict_types=1);
+
+namespace RaceWorks;
+
+use RaceWorks\Core\Db;
+use RaceWorks\Core\Scope;
+use RaceWorks\Core\Units;
+use RaceWorks\Core\Uuid;
+
+/**
+ * Live telemetry from Podium, as sent by the podium-tap bridge.
+ *
+ * A batch is {"v": 1, "batch_id", "sent_utc", "event_device_id", "items": [...]}
+ * where each item is a "session" (device, event and channel list), a "sample"
+ * (every channel at one instant) or a "lap" (one completed lap with its time,
+ * fuel readings and per-channel stats). The bridge re-sends a batch until it
+ * gets a 2xx, so every write here is safe to repeat: sessions are keyed by
+ * Podium's event-device id, laps by the time they ended, samples by their time.
+ *
+ * Completed laps also fill the strategy lap log when the car's plan has
+ * "Fill from telemetry" switched on (see fillStrategy()).
+ */
+final class Telemetry {
+	public const MAX_ITEMS = 20000;
+	/** Samples closer together than this to the last one kept are dropped (~1 Hz). */
+	public const SAMPLE_GAP_MS = 900;
+	private const MIN_UTC_MS = 946684800000;   // 2000-01-01
+	private const MAX_UTC_MS = 4102444800000;  // 2100-01-01
+
+	public function __construct(private Scope $s) {
+	}
+
+	// ── Keys ──────────────────────────────────────────────────────────────────
+
+	public static function newKey(): string {
+		return 'rwt_' . bin2hex(random_bytes(24));
+	}
+
+	public static function keyHash(string $raw): string {
+		return hash('sha256', $raw);
+	}
+
+	/** The unrevoked key row for a raw key, or null. Records when it was last used. */
+	public static function keyFor(Db $db, ?string $raw): ?array {
+		$raw = trim((string) $raw);
+		if ($raw === '' || strlen($raw) > 200) {
+			return null;
+		}
+		$key = $db->one('SELECT id, team_id FROM telemetry_keys WHERE key_hash = :h AND revoked_at IS NULL', ['h' => self::keyHash($raw)]);
+		if ($key !== null) {
+			$db->run('UPDATE telemetry_keys SET last_used_at = :now WHERE id = :id', ['now' => gmdate('Y-m-d H:i:s'), 'id' => $key['id']]);
+		}
+		return $key;
+	}
+
+	/**
+	 * Decode a request body (gzip or plain JSON) into a batch array, or null
+	 * when it isn't JSON or is over $maxBytes once unzipped. Unzipping goes
+	 * in chunks and stops at the limit, so a small body that would inflate
+	 * to gigabytes can't exhaust memory.
+	 */
+	public static function decodeBody(string $body, ?string $encoding, int $maxBytes = 10_000_000): ?array {
+		if (stripos((string) $encoding, 'gzip') !== false || str_starts_with($body, "\x1f\x8b")) {
+			$ctx = @inflate_init(ZLIB_ENCODING_GZIP);
+			if ($ctx === false) {
+				return null;
+			}
+			$out = '';
+			foreach (str_split($body, 8192) as $chunk) {
+				$part = @inflate_add($ctx, $chunk, ZLIB_SYNC_FLUSH);
+				if ($part === false) {
+					return null;
+				}
+				$out .= $part;
+				if (strlen($out) > $maxBytes) {
+					return null;
+				}
+			}
+			$body = $out;
+		} elseif (strlen($body) > $maxBytes) {
+			return null;
+		}
+		$batch = json_decode($body, true);
+		return is_array($batch) ? $batch : null;
+	}
+
+	// ── Ingest ────────────────────────────────────────────────────────────────
+
+	/**
+	 * Store one batch. Malformed batches throw \InvalidArgumentException;
+	 * malformed items inside a good batch are skipped and counted as ignored.
+	 *
+	 * @return array{samples: int, samples_dropped: int, laps: int, filled: int, ignored: int}
+	 */
+	public function ingest(array $batch): array {
+		$edId = $batch['event_device_id'] ?? null;
+		$items = $batch['items'] ?? null;
+		if (!is_string($edId) || !preg_match('/^[A-Za-z0-9-]{1,64}$/', $edId) || !is_array($items) || !array_is_list($items)) {
+			throw new \InvalidArgumentException('A batch needs event_device_id and a list of items.');
+		}
+		if (count($items) > self::MAX_ITEMS) {
+			throw new \InvalidArgumentException('At most ' . self::MAX_ITEMS . ' items per batch.');
+		}
+		// A batch that doesn't name its podium-tap install counts as one more
+		// install ('') rather than whichever one the session follows.
+		$bridge = is_string($batch['bridge_id'] ?? null) && preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $batch['bridge_id']) ? $batch['bridge_id'] : '';
+		$counts = ['samples' => 0, 'samples_dropped' => 0, 'laps' => 0, 'filled' => 0, 'ignored' => 0];
+
+		// First the batch itself (session, samples, laps) in one transaction;
+		// then each lap fills the run sheet in a transaction of its own that
+		// starts by locking the sheet (fill()).
+		$fills = [];
+		self::ingestTransaction($this->s, function () use ($edId, $items, $bridge, &$counts, &$fills) {
+			$sessionItem = null;
+			foreach ($items as $item) {
+				if (is_array($item) && ($item['kind'] ?? null) === 'session') {
+					$sessionItem = $item;
+				}
+			}
+			$session = $this->session($edId, $sessionItem);
+			$fuelFromThisBridge = $this->pinBridge($session, $bridge);
+			$lastSampleMs = $this->lastSampleMs($session['id']);
+			$seenMs = null;
+
+			foreach ($items as $item) {
+				$kind = is_array($item) ? ($item['kind'] ?? null) : null;
+				if ($kind === 'sample') {
+					$utc = self::utcMs($item['utc'] ?? null);
+					$data = $item['data'] ?? null;
+					if ($utc === null || !is_array($data)) {
+						$counts['ignored']++;
+						continue;
+					}
+					$seenMs = max($seenMs ?? $utc, $utc);
+					if ($lastSampleMs !== null && $utc - $lastSampleMs < self::SAMPLE_GAP_MS) {
+						$counts['samples_dropped']++;
+						continue;
+					}
+					$this->s->execute(
+						'INSERT IGNORE INTO telemetry_samples (session_id, at, team_id, data_json) VALUES (:session, :at, :team_id, :data)',
+						['session' => $session['id'], 'at' => self::dt($utc), 'data' => json_encode($data, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION)],
+					);
+					$lastSampleMs = $utc;
+					$counts['samples']++;
+				} elseif ($kind === 'lap') {
+					$lap = $this->lap($session, $item, $bridge, $fuelFromThisBridge);
+					if ($lap === null) {
+						$counts['ignored']++;
+						continue;
+					}
+					$counts['laps']++;
+					$seenMs = max($seenMs ?? 0, self::utcMs($item['end_utc']));
+					if ($session['asset_id'] !== null) {
+						$fills[] = [$lap, $session['asset_id'], $fuelFromThisBridge];
+					}
+				} elseif ($kind !== 'session') {
+					$counts['ignored']++;
+				}
+			}
+			if ($seenMs !== null) {
+				$this->s->execute(
+					'UPDATE telemetry_sessions SET last_seen_at = GREATEST(COALESCE(last_seen_at, :at), :at) WHERE id = :id AND team_id = :team_id',
+					['id' => $session['id'], 'at' => self::dt($seenMs)],
+				);
+			}
+		});
+		foreach ($fills as [$lap, $assetId, $fuelOk]) {
+			if ($this->fill($lap, $assetId, $fuelOk)) {
+				$counts['filled']++;
+			}
+		}
+		return $counts;
+	}
+
+	/**
+	 * Run $fn in the transaction a batch is stored in: READ COMMITTED, so its
+	 * reads see what was committed meanwhile.
+	 *
+	 * MySQL refuses writes under READ COMMITTED when the binary log is on in
+	 * STATEMENT format; then it stays REPEATABLE READ. Filling the run sheet
+	 * is correct either way: it runs in its own transaction that starts by
+	 * locking the plan row, so its reads (and REPEATABLE READ's snapshot,
+	 * taken at the first plain read) come after every lap save before it.
+	 */
+	public static function ingestTransaction(Scope $s, callable $fn): mixed {
+		$pdo = $s->db()->pdo();
+		if (!$pdo->inTransaction() && self::readCommittedOk($s)) {
+			$pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+		}
+		return $s->transaction($fn);
+	}
+
+	private static ?bool $readCommittedOk = null;
+
+	private static function readCommittedOk(Scope $s): bool {
+		if (self::$readCommittedOk === null) {
+			$vars = $s->db()->one('SELECT @@log_bin AS log_bin, @@binlog_format AS binlog_format');
+			self::$readCommittedOk = self::readCommittedSafe((string) ($vars['log_bin'] ?? '0'), (string) ($vars['binlog_format'] ?? ''));
+		}
+		return self::$readCommittedOk;
+	}
+
+	/**
+	 * Whether READ COMMITTED can write with this binary log setting. MIXED is
+	 * fine: MySQL logs those statements row-based by itself.
+	 */
+	public static function readCommittedSafe(string $logBin, string $binlogFormat): bool {
+		return !in_array(strtoupper($logBin), ['1', 'ON'], true) || strtoupper($binlogFormat) !== 'STATEMENT';
+	}
+
+	/**
+	 * The podium-tap install whose fuel counts this session uses: the first
+	 * one seen (claimed with a conditional UPDATE, so two laptops starting at
+	 * once can't both win). Returns whether this batch's install is it;
+	 * another one (a second laptop following the same car) is noted for the
+	 * status line.
+	 */
+	private function pinBridge(array &$session, string $bridge): bool {
+		if ($session['fuel_bridge_id'] === null) {
+			$this->s->execute('UPDATE telemetry_sessions SET fuel_bridge_id = :b WHERE id = :id AND team_id = :team_id AND fuel_bridge_id IS NULL',
+				['id' => $session['id'], 'b' => $bridge]);
+			$session['fuel_bridge_id'] = $this->s->value('SELECT fuel_bridge_id FROM telemetry_sessions WHERE id = :id AND team_id = :team_id', ['id' => $session['id']]);
+		}
+		if ($session['fuel_bridge_id'] === $bridge) {
+			return true;
+		}
+		$this->s->execute('UPDATE telemetry_sessions SET other_bridge_at = :now WHERE id = :id AND team_id = :team_id',
+			['id' => $session['id'], 'now' => self::dt((int) floor(microtime(true) * 1000))]);
+		return false;
+	}
+
+	/** Find or create the session row, applying a session item's details when there is one. */
+	private function session(string $edId, ?array $item): array {
+		$row = $this->s->one('SELECT * FROM telemetry_sessions WHERE team_id = :team_id AND podium_event_device_id = :ed', ['ed' => $edId]);
+		$data = [];
+		if ($item !== null) {
+			$device = is_array($item['device'] ?? null) ? $item['device'] : [];
+			$event = is_array($item['event'] ?? null) ? $item['event'] : [];
+			$data = [
+				'podium_device_id' => self::str($device['id'] ?? null, 64),
+				'podium_streaming_key' => self::str($device['streamingKey'] ?? null, 64),
+				'device_name' => self::str($device['name'] ?? null, 120),
+				'event_name' => self::str($event['name'] ?? null, 160),
+				'channels_json' => is_array($item['channels'] ?? null) ? json_encode($item['channels'], JSON_UNESCAPED_SLASHES) : null,
+				'started_at' => self::isoToDt($item['start_time'] ?? null),
+			];
+		}
+		if ($row === null) {
+			$id = $this->s->insert('telemetry_sessions', $data + ['podium_event_device_id' => $edId], false);
+			$row = $this->s->find('telemetry_sessions', $id);
+		} elseif ($data) {
+			$this->s->update('telemetry_sessions', $row['id'], $data, false);
+			$row = array_merge($row, $data);
+		}
+		// Link to the car every time, so setting a car's Podium device later
+		// (or moving the logger to another car) takes effect on the next batch.
+		$assetId = $this->assetFor($row['podium_device_id'], $row['podium_streaming_key']);
+		if ($assetId !== $row['asset_id'] && ($assetId !== null || $item !== null)) {
+			$this->s->update('telemetry_sessions', $row['id'], ['asset_id' => $assetId], false);
+			$row['asset_id'] = $assetId;
+		}
+		return $row;
+	}
+
+	private function assetFor(?string $deviceId, ?string $streamingKey): ?string {
+		$candidates = array_values(array_filter([$deviceId, $streamingKey], fn ($v) => $v !== null && $v !== ''));
+		if (!$candidates) {
+			return null;
+		}
+		// Device id first: when the id and the streaming key match two
+		// different cars, the id is the one Podium can't reuse.
+		return $this->s->value(
+			'SELECT id FROM assets WHERE team_id = :team_id AND podium_device IN (:a, :b) ORDER BY podium_device = :a DESC LIMIT 1',
+			['a' => $candidates[0], 'b' => $candidates[1] ?? $candidates[0]],
+		);
+	}
+
+	private function lastSampleMs(string $sessionId): ?int {
+		$at = $this->s->value('SELECT MAX(at) FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s', ['s' => $sessionId]);
+		return $at === null ? null : self::dtToMs((string) $at);
+	}
+
+	/** Upsert one lap item; returns the stored row, or null if the item is unusable. */
+	private function lap(array $session, array $item, string $bridge, bool $fuelBridge): ?array {
+		$endMs = self::utcMs($item['end_utc'] ?? null);
+		$lapNo = filter_var($item['lap'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 1_000_000]]);
+		if ($endMs === null || $lapNo === false) {
+			return null;
+		}
+		$startMs = self::utcMs($item['start_utc'] ?? null);
+		$seconds = $item['lap_time_s'] ?? null;
+		$lapMs = is_numeric($seconds) && $seconds > 0 && $seconds < 86400 ? (int) round($seconds * 1000) : null;
+		$data = [
+			'lap_no' => $lapNo,
+			'lap_ms' => $lapMs,
+			'lap_time_source' => self::str($item['lap_time_source'] ?? null, 10),
+			'start_at' => $startMs === null ? null : self::dt($startMs),
+			'end_at' => self::dt($endMs),
+			'partial' => empty($item['partial']) ? 0 : 1,
+			'laps_skipped' => max(0, min(1000, (int) ($item['laps_skipped'] ?? 0))),
+			'fuel_json' => is_array($item['fuel'] ?? null) ? json_encode($item['fuel'], JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION) : null,
+			'stats_json' => is_array($item['stats'] ?? null) ? json_encode($item['stats'], JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION) : null,
+		];
+		$existing = $this->s->one(
+			'SELECT * FROM telemetry_laps WHERE team_id = :team_id AND session_id = :s AND end_at = :end',
+			['s' => $session['id'], 'end' => $data['end_at']],
+		);
+		if ($existing !== null) {
+			// Two laptops following one car send the same lap: the fuel
+			// laptop's copy wins, so its fuel counts stay consistent lap to lap.
+			if ($existing['bridge_id'] === $bridge || $fuelBridge) {
+				$this->s->update('telemetry_laps', $existing['id'], $data + ['bridge_id' => $bridge], false);
+				$existing = array_merge($existing, $data, ['bridge_id' => $bridge]);
+			}
+			return $existing + ['is_new' => false];
+		}
+		$id = $this->s->insert('telemetry_laps', $data + ['session_id' => $session['id'], 'asset_id' => $session['asset_id'], 'bridge_id' => $bridge], false);
+		return $this->s->find('telemetry_laps', $id) + ['is_new' => true];
+	}
+
+	// ── Run sheet lap log ─────────────────────────────────────────────────────
+
+	/** What the run sheet's Logger data calls laps that come from telemetry. */
+	public const LOGGER_SOURCE = 'Podium live';
+
+	/**
+	 * The logger's lap time (GPS timing) replaces a typed stopwatch time.
+	 * Set to false to keep typed times instead.
+	 */
+	public const TYPED_LAP_TIME_WINS = false;
+
+	/** Default channels podium-tap sends for the fuel count (each can be set per car). */
+	public const DEFAULT_REFUELS_CHANNEL = 'calc_fuel_refuels';
+	public const DEFAULT_TRUSTED_CHANNEL = 'calc_fuel_trusted';
+
+	/** Channels left out of the logger columns: clocks, not measurements. */
+	private const NOT_LOGGER_CHANNELS = ['Utc', 'Interval'];
+
+	/** Note on a row whose lap had fuel go in. */
+	public const REFUEL_NOTE = 'refuel detected';
+
+	/** Note on the lap that arrived after missed laps with a refuel among them. */
+	public const REFUEL_MISSED_NOTE = 'refuel during missed laps';
+
+	/**
+	 * After a batch is stored, fill the car's run sheet with one of its laps
+	 * if a sheet has telemetry fill on. $fuelOk is false for a second
+	 * laptop's batches: they fill lap times, never fuel or stops.
+	 *
+	 * The candidate sheet is found first, then a transaction starts with
+	 * locking that sheet's plan row. Lap saves take the same lock first, so
+	 * a fill and a save never interleave, and every read after the lock sees
+	 * the saves before it.
+	 */
+	private function fill(array $lap, string $assetId, bool $fuelOk): bool {
+		$planId = $this->fillPlanId($assetId, $lap['end_at']);
+		if ($planId === null) {
+			return false;
+		}
+		return (bool) self::ingestTransaction($this->s, function () use ($lap, $assetId, $fuelOk, $planId) {
+			$plan = $this->s->one('SELECT * FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $planId]);
+			if ($plan === null || (int) $plan['telemetry_fill'] !== 1 || $plan['telemetry_from_at'] === null || $plan['telemetry_from_at'] > $lap['end_at']) {
+				return false;
+			}
+			$car = $this->s->one(
+				'SELECT id, podium_fuel_used_channel, podium_fuel_used_unit, podium_fuel_refuels_channel, podium_fuel_trusted_channel
+				 FROM assets WHERE id = :id AND team_id = :team_id',
+				['id' => $assetId],
+			) ?? [];
+			$fuel = $fuelOk ? $this->fuelReading($lap, $car) : self::NO_FUEL;
+			return $this->fillStrategy($lap, $plan, $fuel);
+		});
+	}
+
+	private const NO_FUEL = ['ok' => false, 'refuel' => false, 'at_line' => null, 'before' => null, 'after' => null];
+
+	/**
+	 * What the lap says about fuel, from podium-tap's channels on the car:
+	 * the fuel-used count (litres since the last refuel), the refuel count,
+	 * and the trusted flag (1 while the count has run without a break since a
+	 * refuel podium-tap saw happen).
+	 *
+	 * - A refuel lap: the refuel count went up since the car's previous lap
+	 *   (looked up by car, so a new Podium session after a logger restart
+	 *   still compares with the lap before). A count going down is another
+	 *   laptop's counter: nothing from this lap is trusted.
+	 * - at_line: the count at the line, when trusted for the whole lap.
+	 * - On a refuel lap, before: the highest count before the fill, from
+	 *   this lap if the count dropped within it, else the previous lap's
+	 *   last (the fill registered on the crossing), when trusted up to the
+	 *   fill; after: the count at the line, when trusted at the line.
+	 *
+	 * @return array{refuel: bool, at_line: ?float, before: ?float, after: ?float}
+	 */
+	private function fuelReading(array $lap, array $car): array {
+		$ch = $car['podium_fuel_used_channel'] ?? null;
+		if (!$ch) {
+			return ['ok' => true] + self::NO_FUEL;
+		}
+		$unit = $car['podium_fuel_used_unit'] ?? 'L';
+		$refCh = $car['podium_fuel_refuels_channel'] ?: self::DEFAULT_REFUELS_CHANNEL;
+		$trustCh = $car['podium_fuel_trusted_channel'] ?: self::DEFAULT_TRUSTED_CHANNEL;
+		$stats = json_decode((string) $lap['stats_json'], true) ?: [];
+		$used = is_array($stats[$ch] ?? null) ? $stats[$ch] : [];
+		$trust = is_array($stats[$trustCh] ?? null) ? $stats[$trustCh] : [];
+		$refuels = $stats[$refCh]['last'] ?? null;
+
+		// The car's previous lap from a fuel laptop: another laptop's refuel
+		// count is a different counter.
+		$prev = $lap['asset_id'] === null ? null : $this->s->value(
+			'SELECT tl.stats_json FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id AND ts.team_id = tl.team_id
+			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.end_at < :end AND tl.bridge_id = ts.fuel_bridge_id
+			 ORDER BY tl.end_at DESC LIMIT 1',
+			['asset' => $lap['asset_id'], 'end' => $lap['end_at']],
+		);
+		$prevStats = json_decode((string) $prev, true) ?: [];
+		$prevRefuels = $prevStats[$refCh]['last'] ?? null;
+		if (is_numeric($refuels) && is_numeric($prevRefuels) && (float) $refuels < (float) $prevRefuels) {
+			return ['ok' => true] + self::NO_FUEL;
+		}
+		$refuel = is_numeric($refuels) && is_numeric($prevRefuels) && (float) $refuels > (float) $prevRefuels;
+		$trustedAll = is_numeric($trust['min'] ?? null) && (float) $trust['min'] === 1.0;
+		$out = ['ok' => true, 'refuel' => $refuel, 'at_line' => null, 'before' => null, 'after' => null];
+		if (!$refuel) {
+			$out['at_line'] = $trustedAll ? self::litres($used['last'] ?? null, $unit) : null;
+			return $out;
+		}
+		$prevTrusted = is_numeric($prevStats[$trustCh]['min'] ?? null) && (float) $prevStats[$trustCh]['min'] === 1.0;
+		$beforeCandidates = [];
+		if (is_numeric($prevStats[$ch]['last'] ?? null)) {
+			$beforeCandidates[] = (float) $prevStats[$ch]['last'];
+		}
+		if (is_numeric($used['min'] ?? null) && is_numeric($used['first'] ?? null) && (float) $used['min'] < (float) $used['first'] && is_numeric($used['max'] ?? null)) {
+			$beforeCandidates[] = (float) $used['max'];
+		}
+		if ($prevTrusted && (float) ($trust['first'] ?? 0) === 1.0 && $beforeCandidates) {
+			$out['before'] = self::litres(max($beforeCandidates), $unit);
+		}
+		if ((float) ($trust['last'] ?? 0) === 1.0) {
+			$out['after'] = self::litres($used['last'] ?? null, $unit);
+		}
+		return $out;
+	}
+
+	/**
+	 * The car's run sheet with telemetry fill on that this lap belongs to, if
+	 * any: the most recently switched on, among sheets whose event's dates
+	 * cover the lap. Read without locks (fill() locks and re-checks the
+	 * one it picks): locking through this join would also lock the team,
+	 * event and track rows, which two cars of one team need at once.
+	 */
+	private function fillPlanId(string $assetId, string $endAt): ?string {
+		$candidates = $this->s->all(
+			'SELECT sp.id, e.start_date AS event_start, e.end_date AS event_end, COALESCE(t.timezone, tm.timezone) AS event_zone
+			 FROM strategy_plans sp
+			 JOIN event_entries en ON en.id = sp.entry_id AND en.team_id = sp.team_id
+			 JOIN events e ON e.id = sp.event_id AND e.team_id = sp.team_id
+			 LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id
+			 JOIN teams tm ON tm.id = sp.team_id
+			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.telemetry_fill = 1
+			 AND sp.telemetry_from_at IS NOT NULL AND sp.telemetry_from_at <= :end
+			 ORDER BY sp.telemetry_from_at DESC',
+			['asset' => $assetId, 'end' => $endAt],
+		);
+		foreach ($candidates as $c) {
+			if (self::eventCovers(['start_date' => $c['event_start'], 'end_date' => $c['event_end']], (string) $c['event_zone'], $endAt)) {
+				return $c['id'];
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Whether a moment (UTC) falls within an event's dates, in the event's
+	 * time zone, with a day's grace either side for overnight testing and
+	 * travel days entered tight.
+	 */
+	public static function eventCovers(array $event, string $zone, string $utc): bool {
+		try {
+			$tz = new \DateTimeZone($zone !== '' ? $zone : 'UTC');
+		} catch (\Exception) {
+			$tz = new \DateTimeZone('UTC');
+		}
+		$day = (new \DateTimeImmutable($utc, new \DateTimeZone('UTC')))->setTimezone($tz)->format('Y-m-d');
+		$from = (new \DateTimeImmutable((string) $event['start_date']))->modify('-1 day')->format('Y-m-d');
+		$to = (new \DateTimeImmutable((string) $event['end_date']))->modify('+1 day')->format('Y-m-d');
+		return $day >= $from && $day <= $to;
+	}
+
+	/**
+	 * Put a completed telemetry lap into the run sheet's lap log.
+	 *
+	 * Telemetry laps go to log rows in order: each one takes the first row
+	 * after the last row it filled (or after telemetry_seq_base when nothing
+	 * is filled yet), one row further per lap the bridge missed. If no row is
+	 * waiting, one is added, with blank rows before it for the missed laps.
+	 * Telemetry writes the lap time, Dash used and when the car crossed the
+	 * line; anything else typed is kept.
+	 *
+	 * A refuel lap is ticked as the stop (telemetry_pit), with Dash used from
+	 * before the fill and both readings kept; reconcile() then moves it to
+	 * the crew's in-lap if they ticked one.
+	 *
+	 * @param array{refuel: bool, at_line: ?float, before: ?float, after: ?float} $fuel
+	 */
+	public function fillStrategy(array $lap, array $plan, array $fuel): bool {
+		if ((int) $lap['partial'] === 1) {
+			return false;
+		}
+		// The plan row is locked: lap saves for this sheet wait for this fill.
+		$linked = $this->s->one('SELECT * FROM strategy_laps WHERE team_id = :team_id AND telemetry_lap_id = :lap', ['lap' => $lap['id']]);
+		if ($linked !== null) {
+			// Filled before from another laptop's copy: now add the fuel.
+			if (!$fuel['ok'] || (int) $linked['telemetry_fuel_done'] === 1 || $linked['deleted_at'] !== null) {
+				return false;
+			}
+			self::write($this->s, 'strategy_laps', $linked['id'], self::fuelValues($fuel, $linked, (int) $lap['laps_skipped']));
+			self::reconcile($this->s, $plan['id']);
+			$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+			return true;
+		}
+		$rows = $this->s->all(
+			'SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
+			['plan' => $plan['id']],
+		);
+		$lastFilled = 0;
+		$maxSeq = 0;
+		foreach ($rows as $r) {
+			$maxSeq = max($maxSeq, (int) $r['seq']);
+			if ($r['telemetry_lap_id'] !== null) {
+				$lastFilled = max($lastFilled, (int) $r['seq']);
+			}
+		}
+		$firstSeq = max($lastFilled, (int) $plan['telemetry_seq_base']) + 1 + (int) $lap['laps_skipped'];
+		$target = null;
+		foreach ($rows as $r) {
+			if ($r['telemetry_lap_id'] === null && (int) $r['seq'] >= $firstSeq) {
+				$target = $r;
+				break;
+			}
+		}
+		$seq = $target !== null ? (int) $target['seq'] : max($maxSeq + 1, $firstSeq);
+		$before = null;
+		foreach ($rows as $r) {
+			if ((int) $r['seq'] < $seq && ($before === null || (int) $r['seq'] > (int) $before['seq'])) {
+				$before = $r;
+			}
+		}
+
+		$values = [
+			'lap_ms' => self::lapTime($target['lap_ms'] ?? null, $lap['lap_ms']),
+			'entered_ms' => $target['entered_ms'] ?? self::dtToMs($lap['end_at']),
+			'telemetry_lap_id' => $lap['id'],
+		] + ($fuel['ok'] ? self::fuelValues($fuel, $target ?? [], (int) $lap['laps_skipped']) : []);
+		if ($target !== null) {
+			self::write($this->s, 'strategy_laps', $target['id'], $values);
+		} else {
+			$flag = $before['flag'] ?? 'G';
+			for ($missed = $maxSeq + 1; $missed < $seq; $missed++) {
+				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1], false);
+			}
+			$this->s->insert('strategy_laps', $values + ['id' => Uuid::v7(), 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag], false);
+		}
+		self::reconcile($this->s, $plan['id']);
+		$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+		\RaceWorks\Controllers\StrategyController::syncTrackSession($this->s, $plan, false);
+		return true;
+	}
+
+	/**
+	 * The fuel a lap puts on its row: Dash used where blank, and on a refuel
+	 * lap the stop. The stop is ticked as telemetry's (telemetry_pit) unless
+	 * the crew already ticked this row, which stays theirs. Not "full tank":
+	 * with Fuel added blank the sheet assumes a full fill anyway, and typed
+	 * litres take over when entered. A refuel during laps telemetry missed
+	 * can't be placed, so nothing is ticked and the arriving lap says so.
+	 *
+	 * @param array{ok: bool, refuel: bool, at_line: ?float, before: ?float, after: ?float} $fuel
+	 */
+	private static function fuelValues(array $fuel, array $row, int $lapsSkipped): array {
+		$values = ['telemetry_fuel_done' => 1];
+		$notes = $row['notes'] ?? null;
+		if (!$fuel['refuel']) {
+			$values['dash_fuel_used_l'] = $row['dash_fuel_used_l'] ?? $fuel['at_line'];
+			return $values;
+		}
+		if ($lapsSkipped > 0) {
+			$values['notes'] = $notes ?? self::REFUEL_MISSED_NOTE;
+			return $values;
+		}
+		$values['dash_fuel_used_l'] = $row['dash_fuel_used_l'] ?? $fuel['before'];
+		$values['notes'] = $notes ?? self::REFUEL_NOTE;
+		$values['telemetry_fuel_before_l'] = $fuel['before'];
+		$values['telemetry_fuel_after_l'] = $fuel['after'];
+		if ((int) ($row['is_pit'] ?? 0) === 0) {
+			$values['telemetry_pit'] = 1;
+			$values['is_pit'] = 1;
+			$values['full_tank'] = 0;
+		}
+		return $values;
+	}
+
+	/**
+	 * Settle where each refuel stop telemetry ticked belongs, whichever came
+	 * first: the telemetry lap or the crew's ticks. Runs with the plan row
+	 * locked (the transaction's first statement), after every fill and every
+	 * lap save.
+	 *
+	 * When the crew ticked the row just before a telemetry stop (the pit box
+	 * is past the timing line, so the fill showed up on the out-lap), the
+	 * stop is theirs: the telemetry row is unticked and takes the reading
+	 * after the fill, and the crew's row the reading before it (if blank).
+	 * If the crew unticks that row again, the telemetry row is ticked again.
+	 * A row whose tick the crew set or cleared themselves (telemetry_pit_crew)
+	 * is never changed. Dash used is only rewritten while it still holds what
+	 * telemetry put there.
+	 */
+	public static function reconcile(Scope $s, string $planId): void {
+		$rows = $s->all(
+			'SELECT id, seq, is_pit, telemetry_pit, telemetry_pit_crew, dash_fuel_used_l, telemetry_fuel_before_l, telemetry_fuel_after_l
+			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
+			['plan' => $planId],
+		);
+		$same = fn ($a, $b) => $a === null ? $b === null : ($b !== null && abs((float) $a - (float) $b) < 0.005);
+		foreach ($rows as $i => $r) {
+			if ((int) $r['telemetry_pit'] !== 1 || (int) $r['telemetry_pit_crew'] === 1) {
+				continue;
+			}
+			$p = $rows[$i - 1] ?? null;
+			$crewStop = $p !== null && (int) $p['is_pit'] === 1 && ((int) $p['telemetry_pit'] === 0 || (int) $p['telemetry_pit_crew'] === 1);
+			$mine = $r['dash_fuel_used_l'] === null;
+			if ($crewStop && (int) $r['is_pit'] === 1) {
+				$mine = $mine || $same($r['dash_fuel_used_l'], $r['telemetry_fuel_before_l']);
+				self::write($s, 'strategy_laps', $r['id'], ['is_pit' => 0] + ($mine ? ['dash_fuel_used_l' => $r['telemetry_fuel_after_l']] : []));
+				if ($p['dash_fuel_used_l'] === null && $r['telemetry_fuel_before_l'] !== null) {
+					self::write($s, 'strategy_laps', $p['id'], ['dash_fuel_used_l' => $r['telemetry_fuel_before_l']]);
+					$rows[$i - 1]['dash_fuel_used_l'] = $r['telemetry_fuel_before_l'];
+				}
+			} elseif (!$crewStop && (int) $r['is_pit'] === 0) {
+				$mine = $mine || $same($r['dash_fuel_used_l'], $r['telemetry_fuel_after_l']);
+				self::write($s, 'strategy_laps', $r['id'], ['is_pit' => 1, 'full_tank' => 0] + ($mine ? ['dash_fuel_used_l' => $r['telemetry_fuel_before_l']] : []));
+				// The crew unticked the row the stop had moved to: take back the
+				// reading put there, unless it has been changed since.
+				if ($p !== null && $r['telemetry_fuel_before_l'] !== null && $same($p['dash_fuel_used_l'], $r['telemetry_fuel_before_l'])) {
+					self::write($s, 'strategy_laps', $p['id'], ['dash_fuel_used_l' => null]);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Update one of the team's rows without reading it first. Scope::update()
+	 * reads the row again with a plain SELECT, which in a REPEATABLE READ
+	 * transaction that has already read something comes from its snapshot
+	 * and can miss a row committed since.
+	 */
+	public static function write(Scope $s, string $table, string $id, array $data): void {
+		Db::assertIdentifier($table);
+		$set = [];
+		$params = ['id' => $id, 'updated_at' => gmdate('Y-m-d H:i:s')];
+		foreach ($data as $column => $value) {
+			Db::assertIdentifier((string) $column);
+			$set[] = "`{$column}` = :v_{$column}";
+			$params["v_{$column}"] = $value;
+		}
+		$s->execute("UPDATE `{$table}` SET " . implode(', ', $set) . ', updated_at = :updated_at WHERE id = :id AND team_id = :team_id', $params);
+	}
+
+	/** The lap time a row ends up with when telemetry fills it. */
+	public static function lapTime(mixed $typed, mixed $telemetry): mixed {
+		if (self::TYPED_LAP_TIME_WINS) {
+			return $typed ?? $telemetry;
+		}
+		return $telemetry ?? $typed;
+	}
+
+	/** A reading in L or gal → litres, or null if unusable. */
+	public static function litres(mixed $value, ?string $unit): ?float {
+		if (!is_numeric($value)) {
+			return null;
+		}
+		$litres = $unit === 'gal' ? Units::toLitres((float) $value, 'gal') : (float) $value;
+		return $litres >= 0 && $litres <= 500 ? round($litres, 2) : null;
+	}
+
+	/**
+	 * An editor save of an existing row. Telemetry fills lap time, dash used,
+	 * when the lap ended and a refuel note: a save that sends those blank
+	 * (the browser's copy predates the fill) keeps them, and a different
+	 * value typed over them still wins. Saving a row telemetry added claims
+	 * it (created_by), so it's no longer offered to "Add lap".
+	 */
+	public static function keepFilled(array $row, array $existing, ?string $userId = null, ?int $pitSeen = null): array {
+		$row['created_by'] = $existing['created_by'] ?? $userId;
+		$row['telemetry_placeholder'] = 0;
+		// On a stop telemetry ticked, the crew changing the tick is final. A
+		// save whose tick is just what that browser last saw (it hadn't seen
+		// telemetry's change yet) leaves the stored tick alone.
+		if ((int) ($existing['telemetry_pit'] ?? 0) === 1 && array_key_exists('is_pit', $row) && (int) $row['is_pit'] !== (int) $existing['is_pit']) {
+			if ($pitSeen !== null && (int) $row['is_pit'] === $pitSeen) {
+				$row['is_pit'] = (int) $existing['is_pit'];
+				$row['full_tank'] = (int) $existing['full_tank'];
+			} else {
+				$row['telemetry_pit_crew'] = 1;
+			}
+		}
+		if ($existing['telemetry_lap_id'] === null) {
+			return $row;
+		}
+		foreach (['lap_ms', 'dash_fuel_used_l', 'entered_ms', 'notes'] as $col) {
+			if (($row[$col] ?? null) === null && $existing[$col] !== null) {
+				$row[$col] = $existing[$col];
+			}
+		}
+		return $row;
+	}
+
+	/**
+	 * A new lap from the editor when telemetry already has a row waiting for
+	 * it: a blank row for a missed lap, or a row a telemetry lap added that
+	 * nobody has saved yet (the editor typed the lap before their sheet saw
+	 * it, or pressed "Add lap" with rows waiting). The two are the same lap,
+	 * so the editor's row takes the waiting row's place in the log (its seq),
+	 * its telemetry link, its pit tick and any value the editor left blank,
+	 * and the waiting row goes. The row with the same seq is taken if there is
+	 * one; otherwise, while the sheet fills from telemetry, the earliest
+	 * waiting row.
+	 */
+	public static function absorbTwin(Scope $s, string $planId, array $row, array &$absorbed): array {
+		if ($row['deleted_at'] !== null) {
+			return $row;
+		}
+		$waiting = 'team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL AND created_by IS NULL
+			AND (telemetry_lap_id IS NOT NULL OR telemetry_placeholder = 1)';
+		$twin = $s->one("SELECT * FROM strategy_laps WHERE {$waiting} AND seq = :seq LIMIT 1", ['plan' => $planId, 'seq' => $row['seq']]);
+		if ($twin === null && (int) $s->value('SELECT telemetry_fill FROM strategy_plans WHERE id = :plan AND team_id = :team_id', ['plan' => $planId]) === 1) {
+			$twin = $s->one("SELECT * FROM strategy_laps WHERE {$waiting} ORDER BY seq LIMIT 1", ['plan' => $planId]);
+		}
+		if ($twin === null) {
+			return $row;
+		}
+		self::write($s, 'strategy_laps', $twin['id'], ['telemetry_lap_id' => null, 'telemetry_placeholder' => 0, 'deleted_at' => gmdate('Y-m-d H:i:s')]);
+		$row['seq'] = (int) $twin['seq'];
+		$row['telemetry_lap_id'] = $twin['telemetry_lap_id'];
+		$row['lap_ms'] = $twin['telemetry_lap_id'] !== null ? self::lapTime($row['lap_ms'] ?? null, $twin['lap_ms']) : ($row['lap_ms'] ?? null);
+		foreach (['dash_fuel_used_l', 'entered_ms', 'notes'] as $col) {
+			$row[$col] ??= $twin[$col];
+		}
+		if ((int) $twin['is_pit'] === 1 && empty($row['is_pit'])) {
+			$row['is_pit'] = 1;
+			$row['full_tank'] = (int) $twin['full_tank'];
+		}
+		foreach (['telemetry_pit', 'telemetry_pit_crew', 'telemetry_fuel_before_l', 'telemetry_fuel_after_l', 'telemetry_fuel_done'] as $col) {
+			$row[$col] = $twin[$col];
+		}
+		$absorbed[] = $twin['id'];
+		return $row;
+	}
+
+	// ── Logger data, live ─────────────────────────────────────────────────────
+
+	/**
+	 * Columns the Logger data page offers for a sheet fed by telemetry: each
+	 * channel in the car's latest session, as its per-lap average plus
+	 * "<channel> min" and "<channel> max".
+	 *
+	 * @return string[]
+	 */
+	public static function liveColumns(Scope $s, array $plan): array {
+		$json = $plan['entry_id'] ? $s->value(
+			'SELECT ts.channels_json FROM telemetry_sessions ts JOIN event_entries en ON en.asset_id = ts.asset_id AND en.team_id = ts.team_id
+			 WHERE ts.team_id = :team_id AND en.id = :entry AND ts.channels_json IS NOT NULL ORDER BY ts.last_seen_at DESC LIMIT 1',
+			['entry' => $plan['entry_id']],
+		) : null;
+		$columns = [];
+		foreach (array_column(json_decode((string) $json, true) ?: [], 'name') as $name) {
+			if (is_string($name) && !in_array($name, self::NOT_LOGGER_CHANNELS, true)) {
+				array_push($columns, $name, $name . ' min', $name . ' max');
+			}
+		}
+		return $columns;
+	}
+
+	/**
+	 * Per-lap values of the chosen columns for the laps this sheet's rows
+	 * were filled from, read from the telemetry laps (nothing is stored for
+	 * it). Only laps that ended after $afterMs, so an open sheet gets new
+	 * laps without the whole table each time. Keyed by telemetry lap id,
+	 * which the sheet's rows carry; a value the lap doesn't have is null.
+	 *
+	 * @param string[] $columns
+	 * @return array{laps: array<string, array<string, ?float>>, cursor: int}
+	 */
+	public function liveLogger(array $plan, array $columns, int $afterMs): array {
+		$select = [];
+		$params = ['plan' => $plan['id'], 'after' => self::dt(max(0, $afterMs))];
+		$keys = [];
+		foreach (array_values($columns) as $i => $col) {
+			$stat = 'avg';
+			$channel = $col;
+			if (preg_match('/^(.+) (min|max)$/', $col, $m)) {
+				[$channel, $stat] = [$m[1], $m[2]];
+			}
+			if (!preg_match('/^[A-Za-z0-9_.\-]{1,60}$/', $channel)) {
+				continue;
+			}
+			$select[] = "JSON_EXTRACT(tl.stats_json, :p{$i}) AS c{$i}";
+			$params["p{$i}"] = '$."' . $channel . '".' . $stat;
+			$keys["c{$i}"] = $col;
+		}
+		$rows = $this->s->all(
+			'SELECT tl.id, tl.end_at' . ($select ? ', ' . implode(', ', $select) : '') . '
+			 FROM strategy_laps sl JOIN telemetry_laps tl ON tl.id = sl.telemetry_lap_id AND tl.team_id = sl.team_id
+			 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND tl.end_at > :after
+			 ORDER BY tl.end_at',
+			$params,
+		);
+		$laps = [];
+		$cursor = $afterMs;
+		foreach ($rows as $r) {
+			$values = [];
+			foreach ($keys as $alias => $col) {
+				$values[$col] = is_numeric($r[$alias]) ? (float) $r[$alias] : null;
+			}
+			$laps[$r['id']] = $values;
+			$cursor = max($cursor, self::dtToMs((string) $r['end_at']));
+		}
+		return ['laps' => $laps, 'cursor' => $cursor];
+	}
+
+	/**
+	 * What the run sheet shows about its car: is telemetry arriving, the last
+	 * lap, and anything holding the fill back. hidden = the car has no
+	 * Podium device and fill is off, so there's nothing to show.
+	 */
+	public function statusForPlan(array $plan): array {
+		$status = [
+			'hidden' => false,
+			'fill' => (bool) $plan['telemetry_fill'],
+			'car' => null,
+			'linked' => false,
+			'last_seen_at' => null,
+			'last_lap' => null,
+			'logger_import' => null,
+			'fuel_untrusted' => false,
+			'second_bridge' => false,
+		];
+		$car = $plan['entry_id'] ? $this->s->one(
+			'SELECT a.id, a.nickname, a.podium_device, a.podium_fuel_used_channel, a.podium_fuel_trusted_channel FROM event_entries en JOIN assets a ON a.id = en.asset_id
+			 WHERE en.id = :entry AND en.team_id = :team_id',
+			['entry' => $plan['entry_id']],
+		) : null;
+		$status['linked'] = $car !== null && $car['podium_device'] !== null && $car['podium_device'] !== '';
+		if (!$status['linked'] && !$status['fill']) {
+			return ['hidden' => true] + $status;
+		}
+		$source = $this->s->value('SELECT source_name FROM strategy_logger WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $plan['id']]);
+		$status['logger_import'] = $source;
+		if ($car === null) {
+			return $status;
+		}
+		$status['car'] = $car['nickname'];
+		$session = $this->s->one(
+			'SELECT id, last_seen_at, other_bridge_at FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :asset
+			 ORDER BY last_seen_at DESC LIMIT 1',
+			['asset' => $car['id']],
+		);
+		if ($session !== null) {
+			$status['last_seen_at'] = $session['last_seen_at'];
+			$status['second_bridge'] = $session['other_bridge_at'] !== null;
+			$last = $this->s->one(
+				'SELECT lap_no, lap_ms, end_at, stats_json FROM telemetry_laps WHERE team_id = :team_id AND session_id = :s ORDER BY end_at DESC LIMIT 1',
+				['s' => $session['id']],
+			);
+			if ($last !== null) {
+				// Dash used is waiting for a trusted count (after an outage or restart: the next refuel).
+				if ($car['podium_fuel_used_channel']) {
+					$trust = (json_decode((string) $last['stats_json'], true) ?: [])[$car['podium_fuel_trusted_channel'] ?: self::DEFAULT_TRUSTED_CHANNEL]['last'] ?? null;
+					$status['fuel_untrusted'] = !is_numeric($trust) || (float) $trust !== 1.0;
+				}
+				unset($last['stats_json']);
+			}
+			$status['last_lap'] = $last;
+		}
+		return $status;
+	}
+
+	/** Channel names from the car's latest telemetry session, for the car form's suggestions. */
+	public static function channelNames(?string $assetId): array {
+		if ($assetId === null) {
+			return [];
+		}
+		$json = scope()->value(
+			'SELECT channels_json FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :asset AND channels_json IS NOT NULL
+			 ORDER BY last_seen_at DESC LIMIT 1',
+			['asset' => $assetId],
+		);
+		$names = array_column(json_decode((string) $json, true) ?: [], 'name');
+		return array_values(array_filter($names, 'is_string'));
+	}
+
+	// ── Conversions ───────────────────────────────────────────────────────────
+
+	private static function utcMs(mixed $v): ?int {
+		if (!is_int($v) && !is_float($v)) {
+			return null;
+		}
+		$ms = (int) round($v);
+		return $ms >= self::MIN_UTC_MS && $ms <= self::MAX_UTC_MS ? $ms : null;
+	}
+
+	/** Milliseconds since the epoch → 'Y-m-d H:i:s.v' in UTC. */
+	public static function dt(int $ms): string {
+		return gmdate('Y-m-d H:i:s', intdiv($ms, 1000)) . sprintf('.%03d', $ms % 1000);
+	}
+
+	public static function dtToMs(string $dt): int {
+		[$whole, $frac] = array_pad(explode('.', $dt, 2), 2, '0');
+		return (int) (new \DateTimeImmutable($whole, new \DateTimeZone('UTC')))->format('U') * 1000 + (int) str_pad(substr($frac, 0, 3), 3, '0');
+	}
+
+	private static function isoToDt(mixed $iso): ?string {
+		if (!is_string($iso) || $iso === '') {
+			return null;
+		}
+		try {
+			$at = (new \DateTimeImmutable($iso))->setTimezone(new \DateTimeZone('UTC'));
+			$ms = (int) $at->format('U') * 1000;
+			return $ms >= self::MIN_UTC_MS && $ms <= self::MAX_UTC_MS ? $at->format('Y-m-d H:i:s') : null;
+		} catch (\Exception) {
+			return null;
+		}
+	}
+
+	private static function str(mixed $v, int $max): ?string {
+		if (!is_string($v) && !is_int($v)) {
+			return null;
+		}
+		$v = trim((string) $v);
+		return $v === '' ? null : mb_substr($v, 0, $max);
+	}
+}

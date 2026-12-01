@@ -34,6 +34,7 @@
 		outbox: loadOutbox(),
 		revision: boot.revision,
 		editor: boot.editor,
+		telemetry: boot.telemetry || null,
 		editingId: null,
 		flag: 'G',
 		syncing: false,
@@ -46,6 +47,18 @@
 		selectedRun: null
 	};
 	function serverNow() { return Date.now() + state.clockOffset; }
+
+	// A save answers with the plan's new revision. If it is exactly one past
+	// ours, only this save happened; anything more means another change
+	// (telemetry filling a lap, someone's fuel plan) slipped in between, so
+	// fetch everything instead of skipping past it.
+	function adoptRevision(rev, forcePoll) {
+		if (!forcePoll && rev === state.revision + 1) {
+			state.revision = rev;
+		} else if (rev > state.revision) {
+			setTimeout(poll, 0);
+		}
+	}
 	boot.laps.forEach(function (l) { state.server[l.id] = l; });
 
 	// practice | qualifying | race (older run sheets have no mode: race).
@@ -207,7 +220,7 @@
 		incl: ['Incl.', function () { return ''; }, function (r) { return 'incl' + (r.excluded ? ' is-excluded' : ''); }],
 		driver: ['Driver', function (r) { return driverNames[r.driver_person_id] || ''; }, function () { return 'l'; }],
 		flag: ['Flag', function (r) { return r.flag + (r.fuelSave ? '·FS' : ''); }, function (r) { return 'flag flag-' + r.flag; }],
-		lapTime: ['Lap time', function (r) { return fmt(r.lap_ms); }, function (r) { return r.isBest ? 'best-lap' : ''; }],
+		lapTime: ['Lap time', function (r) { return fmt(r.lap_ms); }, function (r) { return (r.isBest ? 'best-lap' : '') + (r.telemetry_lap_id ? ' tele' : ''); }],
 		// Blank on pit laps: an in-lap's gap to the best says nothing.
 		deltaBest: ['Δ best', function (r) { return r.isPit ? '' : (r.isBest && r.deltaBestMs !== null ? 'best' : delta(r.deltaBestMs)); }, function (r) { return r.isBest ? 'calc best-lap' : 'calc'; }],
 		sinceStop: ['Since stop', function (r) { return r.isPit ? 'PIT' : r.sinceStop; }],
@@ -252,8 +265,14 @@
 		var lg = state.plan.logger;
 		var extra = (state.plan.data_columns || []).filter(function () { return lg; }).map(function (name) {
 			return [name, function (r) {
-				var v = !r.isPace && !r.predicted && lg.laps[String(r.raceLap)] ? lg.laps[String(r.raceLap)][name] : undefined;
-				return v === undefined ? '' : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2));
+				var v;
+				if (lg.live) {
+					// Live: by the telemetry lap the row was filled from.
+					v = r.telemetry_lap_id && lg.byTelemetry[r.telemetry_lap_id] ? lg.byTelemetry[r.telemetry_lap_id][name] : undefined;
+				} else {
+					v = !r.isPace && !r.predicted && lg.laps[String(r.raceLap)] ? lg.laps[String(r.raceLap)][name] : undefined;
+				}
+				return v === undefined || v === null ? '' : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2));
 			}, function () { return 'calc logger'; }];
 		});
 		if (extra.length) { Array.prototype.splice.apply(cols, [cols.length - 1, 0].concat(extra)); }
@@ -294,6 +313,8 @@
 
 	function render() {
 		safely('control', renderControl);
+		safely('telemetry', renderTelemetry);
+		safely('lap entry', labelSubmit);
 		var result = null;
 		safely('sheet', function () {
 			// Race mode fills in the rest of the race; the others show laps run only.
@@ -546,7 +567,7 @@
 			RW.postJSON('/strategy/' + planId + '/tires', { set_id: setSel.value || null, tires: tires })
 				.then(function (res) {
 					state.plan = res.plan;
-					if (res.revision > state.revision) { state.revision = res.revision; }
+					adoptRevision(res.revision);
 					state.tiresOpen = false;
 					save.blur();
 					render();
@@ -821,7 +842,7 @@
 				return RW.postJSON('/strategy/' + planId + '/runs', payload);
 			}).then(function (res) {
 				state.runs = res.runs;
-				if (res.revision > state.revision) { state.revision = res.revision; }
+				adoptRevision(res.revision);
 				return res;
 			});
 		});
@@ -987,7 +1008,7 @@
 		var box = $('fuel-plan');
 		if (!box) { return; }
 		var p = state.plan;
-		var sig = JSON.stringify([p.logger ? Object.keys(p.logger.laps).length : 0, p.race_length_ms, p.target_lap_ms, p.fuel_per_lap_l, p.reserve_l, p.transit_fuel_l, p.intended_laps, p.tank_capacity_l,
+		var sig = JSON.stringify([p.logger ? Object.keys(p.logger.laps || p.logger.byTelemetry || {}).length : 0, p.race_length_ms, p.target_lap_ms, p.fuel_per_lap_l, p.reserve_l, p.transit_fuel_l, p.intended_laps, p.tank_capacity_l,
 			p.start_fuel_l, p.pumpout_l, p.dash_start_l, p.dash_end_l, p.density, s.lap, s.dashRate, p.previous_fuel]);
 		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
@@ -1129,7 +1150,7 @@
 		after.appendChild(result('dashRate', 'Dash ' + U.fuel + '/lap'));
 		// From the logger, when its export has a fuel-per-lap channel.
 		var lgr = state.plan.logger;
-		var fuelCol = lgr ? lgr.columns.filter(function (c) { return /fuel.?lap|fuellap|fuel.?per.?lap/i.test(c); })[0] : null;
+		var fuelCol = lgr && !lgr.live ? lgr.columns.filter(function (c) { return /fuel.?lap|fuellap|fuel.?per.?lap/i.test(c); })[0] : null;
 		if (fuelCol) {
 			var vals = Object.keys(lgr.laps).map(function (k) { return lgr.laps[k][fuelCol]; }).filter(function (v) { return typeof v === 'number' && v > 0; });
 			if (vals.length) {
@@ -1167,7 +1188,7 @@
 			RW.postJSON('/strategy/' + planId + '/fuel-plan', body)
 				.then(function (res) {
 					state.plan = res.plan;
-					if (res.revision > state.revision) { state.revision = res.revision; }
+					adoptRevision(res.revision);
 					save.blur();
 					box.dataset.sig = '';
 					render();
@@ -1567,6 +1588,53 @@
 		}
 	}
 
+	function ago(utc) {
+		var t = Date.parse(String(utc).replace(' ', 'T') + 'Z');
+		if (!isFinite(t)) { return null; }
+		return Math.max(0, Math.round((serverNow() - t) / 1000));
+	}
+
+	// One line: is the car's telemetry arriving, its last lap, and whether laps fill the log.
+	function renderTelemetry() {
+		var box = $('telemetry-status');
+		var t = state.telemetry;
+		if (!box || !t || t.hidden) { return; }
+		var text;
+		var stale = false;
+		if (!t.car) {
+			text = 'Telemetry: choose the car for this run sheet to use it.';
+		} else if (!t.linked) {
+			text = 'Telemetry: set the Podium device on ' + t.car + ' to use it.';
+		} else if (!t.last_seen_at) {
+			text = 'Telemetry: nothing received from ' + t.car + ' yet.';
+		} else {
+			var s = ago(t.last_seen_at);
+			stale = s !== null && s > 60;
+			text = 'Telemetry: ' + t.car;
+			if (t.last_lap) {
+				text += ', last lap ' + t.last_lap.lap_no + (t.last_lap.lap_ms ? ' ' + fmt(Number(t.last_lap.lap_ms)) : '');
+			}
+			text += s === null ? '.' : ', data ' + (s < 90 ? s + ' s' : (s < 5400 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h')) + ' ago.';
+		}
+		if (t.fill) { text += ' Filling the lap log.'; }
+		if (t.fuel_untrusted) {
+			text += ' Fuel count not trusted (an outage or a laptop restart): Dash used waits for the next refuel.';
+			stale = true;
+		}
+		if (t.second_bridge) { text += ' A second laptop is sending for this car: ignored for fuel.'; }
+		if (t.logger_import) { text += ' Logger data holds an import (' + t.logger_import + '), so it shows instead of live channels.'; }
+		box.textContent = text;
+		box.className = stale ? 'stale' : '';
+	}
+
+	// The submit button says when "Add lap" will complete a telemetry row.
+	function labelSubmit() {
+		if (state.editingId || !f.submit) { return; }
+		var w = waitingTelemetryRow();
+		f.submit.textContent = !w ? 'Add lap'
+			: (Number(w.telemetry_placeholder) ? 'Fill in missed lap' : 'Complete lap (' + fmt(Number(w.lap_ms)) + ' from telemetry)');
+	}
+
 	function renderControl() {
 		var box = $('control');
 		box.textContent = '';
@@ -1708,6 +1776,15 @@
 		f.error.hidden = !message;
 	}
 
+	// While the sheet fills from telemetry, "Add lap" completes the earliest
+	// row telemetry added that nobody has saved yet, instead of adding
+	// another row for the same lap.
+	function waitingTelemetryRow() {
+		if (!state.telemetry || !state.telemetry.fill) { return null; }
+		return merged().filter(function (l) { return Number(l.telemetry_unclaimed) && !state.outbox[l.id]; })
+			.sort(function (a, b) { return a.seq - b.seq; })[0] || null;
+	}
+
 	function nextSeq() {
 		var all = Object.assign({}, state.server, state.outbox);
 		var max = 0;
@@ -1722,7 +1799,12 @@
 			error('Lap time should look like 1:35.500 or 95.5');
 			return null;
 		}
-		if (lapText === '' && state.flag !== 'P') {
+		var waiting = state.editingId ? null : waitingTelemetryRow();
+		// The logger's (GPS) lap time wins over a typed one on telemetry's row.
+		if (waiting && waiting.lap_ms !== null && waiting.lap_ms !== undefined) {
+			lapMs = Number(waiting.lap_ms);
+		}
+		if (lapMs === null && state.flag !== 'P') {
 			error('Enter the lap time (only pace laps can be left blank).');
 			return null;
 		}
@@ -1741,20 +1823,27 @@
 				return null;
 			}
 		}
-		var editing = state.editingId ? find(state.editingId) : null;
+		var editing = state.editingId ? find(state.editingId) : waiting;
+		// Completing telemetry's row keeps what it filled: Dash used, the stop it
+		// ticked for a refuel, its note.
+		var pit = f.pit.checked || !!(waiting && Number(waiting.is_pit));
+		if (waiting && values.dash_fuel_used_l === null) { values.dash_fuel_used_l = waiting.dash_fuel_used_l; }
 		return Object.assign({
 			id: editing ? editing.id : RW.uuid(),
 			seq: editing ? editing.seq : nextSeq(),
 			flag: state.flag,
 			driver_person_id: f.driver.value || null,
 			lap_ms: lapMs,
-			is_pit: f.pit.checked ? 1 : 0,
-			full_tank: f.pit.checked && f.full.checked ? 1 : 0,
+			is_pit: pit ? 1 : 0,
+			// The pit tick this browser had for the row: the server tells a real
+			// change from a copy that predates telemetry ticking or unticking it.
+			is_pit_seen: editing ? Number(editing.is_pit) || 0 : null,
+			full_tank: f.pit.checked ? (f.full.checked ? 1 : 0) : (pit ? Number(waiting.full_tank) || 0 : 0),
 			fuel_save: f.fs.getAttribute('aria-pressed') === 'true' ? 1 : 0,
 			excluded: editing ? (editing.excluded || 0) : 0,
 			// When it was typed, on the server's clock: the lap clock starts here.
 			entered_ms: editing && editing.entered_ms ? editing.entered_ms : serverNow(),
-			notes: f.notes.value.trim() || null
+			notes: f.notes.value.trim() || (waiting ? waiting.notes : null) || null
 		}, values);
 	}
 
@@ -1776,6 +1865,7 @@
 		showPitFields(false);
 		f.submit.textContent = 'Add lap';
 		f.del.hidden = f.cancel.hidden = true;
+		labelSubmit();
 		error('');
 		f.lap.focus();
 	}
@@ -1905,6 +1995,8 @@
 		ids.forEach(function (id) { sent[id] = state.outbox[id]._v; });
 		RW.postJSON('/strategy/' + planId + '/laps', { laps: ids.map(function (id) { return strip(state.outbox[id]); }), summary: summary() })
 			.then(function (res) {
+				var stored = {};
+				(res.laps || []).forEach(function (l) { stored[l.id] = l; });
 				(res.saved || []).forEach(function (id) {
 					var lap = state.outbox[id];
 					// Only clear it if it wasn't edited again while the request was out.
@@ -1912,13 +2004,16 @@
 						if (lap.deleted) {
 							delete state.server[id];
 						} else {
-							state.server[id] = strip(lap);
+							// The row as the server has it, with anything telemetry filled.
+							state.server[id] = stored[id] || strip(lap);
 						}
 						delete state.outbox[id];
 					}
 				});
 				(res.rejected || []).forEach(function (id) { delete state.outbox[id]; });
-				if (res.revision > state.revision) { state.revision = res.revision; }
+				// Rows telemetry had added for laps just sent: the sent laps replaced them.
+				(res.absorbed || []).forEach(function (id) { delete state.server[id]; });
+				adoptRevision(res.revision, (res.absorbed || []).length > 0);
 				state.problem = null;
 				state.offline = false;
 			})
@@ -1944,7 +2039,10 @@
 
 	function poll() {
 		var asked = Date.now();
-		RW.getJSON('/strategy/' + planId + '/state?rev=' + state.revision)
+		// Live logger values: ask only for laps after the newest we have, for the columns we show.
+		var lg = state.plan && state.plan.logger;
+		var loggerQs = lg && lg.live ? '&logger_after=' + (lg.cursor || 0) + '&logger_cols=' + encodeURIComponent((state.plan.data_columns || []).join('\n')) : '';
+		RW.getJSON('/strategy/' + planId + '/state?rev=' + state.revision + loggerQs)
 			.then(function (res) {
 				if (res.nowMs) {
 					// Assume the server read its clock halfway through the round trip.
@@ -1953,9 +2051,15 @@
 				if (res.runs) { state.runs = res.runs; }
 				var wasMe = state.editor.is_me;
 				state.editor = res.editor;
+				if (res.telemetry) { state.telemetry = res.telemetry; }
 				if (res.laps && res.revision >= state.revision) {
 					state.server = {};
 					res.laps.forEach(function (l) { state.server[l.id] = l; });
+					var had = state.plan && state.plan.logger;
+					var got = res.plan.logger;
+					if (got && got.live && got.since > 0 && had && had.live) {
+						got.byTelemetry = Object.assign({}, had.byTelemetry, got.byTelemetry);
+					}
 					state.plan = res.plan;
 					state.revision = res.revision;
 				}

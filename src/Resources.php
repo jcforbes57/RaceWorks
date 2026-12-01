@@ -208,11 +208,26 @@ final class Resources {
 					'preferred_engineer_id' => ['label' => 'Preferred engineer', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
 					'base_km' => ['label' => 'Track distance before RaceWorks', 'type' => 'distance', 'help' => 'Distance already on the car when you started tracking it here'],
 					'photo_url' => ['label' => 'Photo URL', 'type' => 'url', 'max' => 255],
+					'podium_device' => ['label' => 'Podium device', 'max' => 64,
+						'help' => 'The streaming key typed into the logger (or Podium\'s device id). Live telemetry from it is matched to this car.'],
+					'podium_fuel_used_channel' => ['label' => 'Telemetry: fuel used channel', 'max' => 40, 'suggest' => Telemetry::channelNames($row['id'] ?? null),
+						'help' => 'Optional. A channel counting fuel used since the last fill, e.g. calc_fuel_used_l from podium-tap. Fills "Dash used" on run sheets.'],
+					'podium_fuel_used_unit' => ['label' => 'Fuel used channel is in', 'type' => 'select', 'options' => Units::FUEL],
+					'podium_fuel_refuels_channel' => ['label' => 'Telemetry: refuel count channel', 'max' => 40, 'placeholder' => 'calc_fuel_refuels', 'suggest' => Telemetry::channelNames($row['id'] ?? null),
+						'help' => 'Counts refuels (blank = calc_fuel_refuels): a lap where it goes up is ticked as the stop.'],
+					'podium_fuel_trusted_channel' => ['label' => 'Telemetry: fuel count trusted channel', 'max' => 40, 'placeholder' => 'calc_fuel_trusted', 'suggest' => Telemetry::channelNames($row['id'] ?? null),
+						'help' => '1 while the fuel used count can be trusted (blank = calc_fuel_trusted). Dash used is filled only for laps it stays 1.'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				] + ($row !== null ? ['is_active' => ['label' => 'Active', 'type' => 'checkbox', 'check_label' => 'Show in pick lists']] : []),
 				'defaults' => fn () => ['kind' => 'car', 'base_km' => 0],
-				'prepare' => function (array $data): array {
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
 					$data['base_km'] ??= 0;
+					if (($data['podium_device'] ?? null) !== null && scope()->value(
+						'SELECT nickname FROM assets WHERE team_id = :team_id AND podium_device = :d AND id <> :id',
+						['d' => $data['podium_device'], 'id' => $row['id'] ?? ''],
+					) !== null) {
+						$errors['podium_device'] = 'Another vehicle already has this Podium device.';
+					}
 					return $data;
 				},
 				'back' => fn (?array $row) => $row ? '/assets/' . $row['id'] : '/assets',
@@ -852,7 +867,7 @@ final class Resources {
 					if ($row !== null) {
 						scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
 						// Name, mode, start or car changed: its session follows.
-						\RaceWorks\Controllers\StrategyController::syncTrackSession(scope()->find('strategy_plans', $id));
+						\RaceWorks\Controllers\StrategyController::syncTrackSession(scope(), scope()->find('strategy_plans', $id));
 					}
 				},
 				'back' => fn (?array $row, ?array $parent) => $row ? '/strategy/' . $row['id'] : '/events/' . ($parent['id'] ?? '') . '/strategy',

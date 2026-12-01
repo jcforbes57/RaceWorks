@@ -10,6 +10,7 @@ namespace RaceWorks\Core;
  */
 final class Request {
 	private ?array $jsonBody = null;
+	private ?string $rawBody = null;
 
 	public function __construct(
 		public readonly string $method,
@@ -82,10 +83,15 @@ final class Request {
 		return is_string($value) ? $value : null;
 	}
 
+	/** The raw request body, for endpoints that decode it themselves. */
+	public function body(): string {
+		return $this->rawBody ??= (string) file_get_contents('php://input');
+	}
+
 	/** Decoded JSON body for fetch() calls from the browser. */
 	public function json(): array {
 		if ($this->jsonBody === null) {
-			$decoded = json_decode((string) file_get_contents('php://input'), true);
+			$decoded = json_decode($this->body(), true);
 			$this->jsonBody = is_array($decoded) ? $decoded : [];
 		}
 		return $this->jsonBody;

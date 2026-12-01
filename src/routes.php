@@ -28,6 +28,7 @@ use RaceWorks\Controllers\ResourceController;
 use RaceWorks\Controllers\SettingsController;
 use RaceWorks\Controllers\SetupController;
 use RaceWorks\Controllers\StrategyController;
+use RaceWorks\Controllers\TelemetryController;
 use RaceWorks\Controllers\TracksController;
 use RaceWorks\Core\Router;
 use RaceWorks\Resources;
@@ -154,6 +155,12 @@ return function (Router $r): void {
 	$r->post('/strategy/{id}/fuel-plan', [StrategyController::class, 'saveFuelPlan'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/logger', [StrategyController::class, 'logger']);
 	$r->post('/strategy/{id}/logger', [StrategyController::class, 'logger'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/telemetry', [StrategyController::class, 'telemetry'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/logger/delete', [StrategyController::class, 'deleteLogger'], ['perm' => 'strategy.edit']);
+
+	// Telemetry from the podium-tap bridge: no sign-in or form token, the
+	// X-Podium-Tap-Key header identifies the team (Settings → Telemetry keys).
+	$r->post('/api/telemetry', [TelemetryController::class, 'ingest'], ['public' => true, 'csrf' => false]);
 	$r->post('/strategy/{id}/runs', [StrategyController::class, 'saveRun']);   // strategy.edit or garage.edit, checked inside
 
 	// Jug weights (crew can enter these without control of the lap log)
@@ -176,5 +183,8 @@ return function (Router $r): void {
 	$r->post('/settings/members/{id}/reset', [SettingsController::class, 'resetPassword'], ['perm' => 'team.manage']);
 	$r->post('/settings/members/{id}/remove', [SettingsController::class, 'removeMember'], ['perm' => 'team.manage']);
 	$r->get('/settings/blocks', [SettingsController::class, 'blocks'], ['perm' => 'logistics.edit']);
+	$r->get('/settings/telemetry', [SettingsController::class, 'telemetryKeys'], ['perm' => 'team.manage']);
+	$r->post('/settings/telemetry', [SettingsController::class, 'addTelemetryKey'], ['perm' => 'team.manage']);
+	$r->post('/settings/telemetry/{id}/revoke', [SettingsController::class, 'revokeTelemetryKey'], ['perm' => 'team.manage']);
 	$r->get('/settings/history', [SettingsController::class, 'history']);
 };

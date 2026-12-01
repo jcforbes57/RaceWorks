@@ -31,6 +31,17 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 </div>
 
 <div class="control-state" id="control" aria-live="polite"></div>
+
+<?php if (empty($telemetry['hidden'])): ?>
+<div class="telemetry-state">
+	<span id="telemetry-status"></span>
+	<?php if (can('strategy.edit')): ?>
+		<?= $plan['telemetry_fill']
+			? post_button('/strategy/' . $plan['id'] . '/telemetry', 'Stop filling from telemetry', 'btn btn-small', null, ['fill' => '0'])
+			: post_button('/strategy/' . $plan['id'] . '/telemetry', 'Fill from telemetry', 'btn btn-small', 'From now on, each lap the car completes fills lap time, dash used and the lap clock on the next row of the lap log. Turn on?', ['fill' => '1']) ?>
+	<?php endif; ?>
+</div>
+<?php endif; ?>
 <p class="field-error" id="sheet-error" hidden></p>
 
 <div class="race-bar" id="race-bar" aria-label="Race progress and fuel stop windows"></div>

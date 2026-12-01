@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks\Controllers;
 
 use RaceWorks\Core\Auth;
+use RaceWorks\Core\Crypto;
 use RaceWorks\Core\Form;
 use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Perm;
@@ -14,6 +15,7 @@ use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\Lookup;
 use RaceWorks\Resources;
+use RaceWorks\Telemetry;
 
 final class SettingsController {
 	private const ENTITY_LABELS = [
@@ -24,7 +26,7 @@ final class SettingsController {
 		'installations' => 'installation', 'wear_readings' => 'wear reading', 'event_links' => 'link',
 		'text_blocks' => 'text block', 'travel_legs' => 'travel leg', 'lodgings' => 'lodging',
 		'lodging_guests' => 'room assignment', 'event_days' => 'day', 'schedule_items' => 'schedule item',
-		'meals' => 'meal', 'strategy_plans' => 'run sheet', 'strategy_laps' => 'lap', 'teams' => 'team settings',
+		'meals' => 'meal', 'strategy_plans' => 'run sheet', 'strategy_laps' => 'lap', 'teams' => 'team settings', 'telemetry_keys' => 'telemetry key',
 	];
 
 	// ── Team settings ─────────────────────────────────────────────────────────
@@ -262,6 +264,65 @@ final class SettingsController {
 			'blocks' => $blocks,
 			'keys' => Resources::blockKeys(),
 		]);
+	}
+
+	// ── Telemetry keys ────────────────────────────────────────────────────────
+
+	private const NEW_KEY_COOKIE = 'rw_new_tkey';
+
+	/** Keys the podium-tap bridge uses to send telemetry. See Telemetry.php. */
+	public function telemetryKeys(Request $request): string {
+		return view('settings/telemetry', [
+			'title' => 'Telemetry keys',
+			'keys' => scope()->all('SELECT id, name, last_used_at, revoked_at, created_at FROM telemetry_keys WHERE team_id = :team_id ORDER BY revoked_at IS NOT NULL, created_at DESC'),
+			'notice' => $this->takeNewKey(),
+			'ingestUrl' => DocController::absoluteUrl('/api/telemetry'),
+		]);
+	}
+
+	public function addTelemetryKey(Request $request): Response {
+		$name = mb_substr($request->str('name'), 0, 80);
+		if ($name === '') {
+			flash('Name the key after where it will be used, e.g. "Pit laptop".', 'error');
+			return redirect('/settings/telemetry');
+		}
+		$raw = Telemetry::newKey();
+		$id = scope()->insert('telemetry_keys', ['name' => $name, 'key_hash' => Telemetry::keyHash($raw)], false);
+		scope()->audit('telemetry_keys', $id, 'create', ['name' => $name]);
+		// The raw key rides to the next page once, encrypted, so a refresh of
+		// that page can't make another key. Only its hash is stored.
+		if (!headers_sent() && PHP_SAPI !== 'cli') {
+			setcookie(self::NEW_KEY_COOKIE, (string) Crypto::encrypt((string) json_encode(['name' => $name, 'key' => $raw])), [
+				'expires' => time() + 60,
+				'path' => cookie_path(),
+				'secure' => is_https(),
+				'httponly' => true,
+				'samesite' => 'Strict',
+			]);
+		}
+		return redirect('/settings/telemetry');
+	}
+
+	/** The key made by the POST just before, once; null on any later view. */
+	private function takeNewKey(): ?array {
+		$raw = $_COOKIE[self::NEW_KEY_COOKIE] ?? null;
+		if (!is_string($raw)) {
+			return null;
+		}
+		if (!headers_sent() && PHP_SAPI !== 'cli') {
+			setcookie(self::NEW_KEY_COOKIE, '', ['expires' => time() - 3600, 'path' => cookie_path()]);
+		}
+		$data = json_decode((string) Crypto::decrypt($raw), true);
+		return is_array($data) && isset($data['key'], $data['name']) ? $data : null;
+	}
+
+	public function revokeTelemetryKey(Request $request, string $id): Response {
+		$key = scope()->findOrFail('telemetry_keys', $id);
+		if ($key['revoked_at'] === null) {
+			scope()->update('telemetry_keys', $id, ['revoked_at' => gmdate('Y-m-d H:i:s')]);
+		}
+		flash('Key revoked. Anything still sending with it is refused from now on.');
+		return redirect('/settings/telemetry');
 	}
 
 	// ── Change log ────────────────────────────────────────────────────────────
