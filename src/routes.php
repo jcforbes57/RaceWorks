@@ -44,6 +44,8 @@ return function (Router $r): void {
 
 	// Event doc shared by unlisted link — no account needed.
 	$r->get('/d/{token}', [DocController::class, 'shared'], ['public' => true]);
+	// Uploaded logos, maps, photos and rule books (the random token is the key).
+	$r->get('/f/{token}', [\RaceWorks\Controllers\FilesController::class, 'show'], ['public' => true]);
 	// Pit clock by unlisted link, for a screen in the pit box without an account.
 	$r->get('/c/{token}', [ClockController::class, 'shared'], ['public' => true]);
 	$r->get('/c/{token}/data', [ClockController::class, 'sharedData'], ['public' => true]);

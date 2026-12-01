@@ -23,7 +23,7 @@ $boot = ['dataUrl' => $dataUrl, 'zone' => $zone];
 		</div>
 		<div class="clock-logo">
 			<?php if ($logo): ?>
-				<img src="<?= e($logo) ?>" alt="<?= e($team['name'] ?? '') ?>">
+				<img src="<?= e(media_url($logo)) ?>" alt="<?= e($team['name'] ?? '') ?>">
 			<?php else: ?>
 				<span class="clock-team"><?= e($team['name'] ?? '') ?></span>
 			<?php endif; ?>

@@ -1038,6 +1038,11 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 	.sheet-wrap { max-height: none; }
 }
 
+/* Upload fields: the current image (click to open), then the file picker. */
+.upload-current { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.upload-current img { max-height: 72px; max-width: 220px; background: var(--bg-field); border: 1px solid var(--line); padding: 4px; }
+.field-upload input[type=file] { padding: 6px 0; border: 0; background: none; }
+
 /* A short warning in running text. */
 .warn-text { color: var(--yellow); }
 

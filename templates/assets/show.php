@@ -138,7 +138,7 @@ use RaceWorks\Core\Units;
 		<?php endif; ?>
 	</div>
 	<div>
-		<?php if ($asset['photo_url']): ?><img class="figure-img" src="<?= e($asset['photo_url']) ?>" alt="<?= e($asset['nickname']) ?>"><?php endif; ?>
+		<?php if ($asset['photo_url']): ?><img class="figure-img" src="<?= e(media_url($asset['photo_url'])) ?>" alt="<?= e($asset['nickname']) ?>"><?php endif; ?>
 		<?php if ($asset['kind'] === 'car'): ?>
 			<h2 id="odometer">Odometer</h2>
 			<p class="hint">Readings are the truth for distance: parts' lives count everything the car does, test drives and paddock laps included. Between readings, sessions share out the distance; after the last one they add an estimate until the next reading. Also taken from run sheets (start / end), sessions and the checklist.</p>

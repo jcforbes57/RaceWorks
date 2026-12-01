@@ -66,11 +66,11 @@
 		<?php endif; ?>
 		<?php if ($track['map_url']): ?>
 			<h2>Track map</h2>
-			<img class="figure-img" src="<?= e($track['map_url']) ?>" alt="<?= e($track['name']) ?> map">
+			<img class="figure-img" src="<?= e(media_url($track['map_url'])) ?>" alt="<?= e($track['name']) ?> map">
 		<?php endif; ?>
 		<?php if ($track['paddock_map_url']): ?>
 			<h2>Paddock map</h2>
-			<img class="figure-img" src="<?= e($track['paddock_map_url']) ?>" alt="<?= e($track['name']) ?> paddock">
+			<img class="figure-img" src="<?= e(media_url($track['paddock_map_url'])) ?>" alt="<?= e($track['name']) ?> paddock">
 		<?php endif; ?>
 	</div>
 </div>

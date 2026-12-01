@@ -92,6 +92,18 @@ function url(string $path = '/', array $query = []): string {
 }
 
 /** URL for a file in public/, with its modified time appended so browsers re-download after a deploy. */
+/**
+ * An image or file field's value as an address for the page: our uploads
+ * are stored as "/f/{token}" and get the app's base path; links to other
+ * sites pass through.
+ */
+function media_url(?string $value): string {
+	if ($value === null || $value === '') {
+		return '';
+	}
+	return str_starts_with($value, '/f/') ? url($value) : $value;
+}
+
 function asset(string $path): string {
 	$file = RW_ROOT . '/public/' . ltrim($path, '/');
 	$version = is_file($file) ? (string) filemtime($file) : RW_VERSION;
