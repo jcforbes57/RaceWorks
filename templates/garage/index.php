@@ -52,6 +52,7 @@ $unit = distance_unit();
 						<span class="st st-spare">Spare</span>
 					<?php endif; ?>
 					<?php if ($p['set']): ?><span class="sub"><a href="<?= e(url('/sets/' . $p['set']['set_id'])) ?>"><?= e($p['set']['name']) ?></a><?= $p['set']['slot'] ? ' · ' . e($p['set']['slot']) : '' ?></span><?php endif; ?>
+					<?php if ($p['mount']): ?><span class="sub"><?= $p['category'] === 'tire' ? 'on wheel' : 'tire' ?> <a class="mono" href="<?= e(url('/parts/' . $p['mount']['partner_id'])) ?>"><?= e($p['mount']['partner_serial']) ?></a></span><?php endif; ?>
 				</td>
 				<td class="num">
 					<?= e(fmt_num(\RaceWorks\Core\Units::kmTo($p['total_km'], $unit), 1)) ?>

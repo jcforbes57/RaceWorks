@@ -39,7 +39,9 @@ teams ─┬─ team_members ── users ── user_sessions
 ```
 part_types ── parts ─┬─ installations (part on asset at position, installed_at → removed_at)
          │           ├─ part_set_members (part in set, joined_at → left_at)
+         │           ├─ tire_mounts (tire_part_id, wheel_part_id, mounted_at, dismounted_at: which tire is on which wheel)
          │           └─ wear_readings (inside_mm, center_mm, outside_mm; pads: inner, single, outer; checklist_item_id)
+         │           part_sets.axle front | rear for brake pad and disc sets (NULL = every corner)
          └── part_sets
 ```
 

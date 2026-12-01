@@ -194,6 +194,12 @@ $pads = \RaceWorks\Controllers\ChecklistsController::padsByCorner(['FA 1' => 14,
 check($pads['FL'] === ['inside_mm' => 13.5, 'center_mm' => null, 'outside_mm' => 14.0] && $pads['FR'] === ['inside_mm' => 13.0, 'center_mm' => null, 'outside_mm' => 12.5], 'pads: FA 1-4 read LF outer, LF inner, RF inner, RF outer');
 check(array_keys($pads) === ['FL', 'FR', 'RL'] && $pads['RL']['inside_mm'] === 11.0 && $pads['RL']['outside_mm'] === null, 'pads: rear the same way, blank and bad corners left out');
 
+// ── Garage: axle sets ─────────────────────────────────────────────────────────
+$pad = ['category' => 'brake_pad', 'positions' => 'FL,FR,RL,RR'];
+check(\RaceWorks\Garage::setPositions($pad, 'front') === ['FL', 'FR'] && \RaceWorks\Garage::setPositions($pad, 'rear') === ['RL', 'RR'], 'brake pad sets cover one axle');
+check(\RaceWorks\Garage::setPositions(['category' => 'tire', 'positions' => 'FL,FR,RL,RR'], 'front') === ['FL', 'FR', 'RL', 'RR'], 'tire sets cover every corner, whatever axle says');
+check(\RaceWorks\Garage::setPositions($pad, null) === ['FL', 'FR', 'RL', 'RR'], 'a pad set with no axle yet still lists every corner (flagged on the Sets page)');
+
 // ── Pit clock ────────────────────────────────────────────────────────────────
 $entries = [['id' => 'e1', 'race_number' => '979', 'nickname' => 'Cayman'], ['id' => 'e2', 'race_number' => '980', 'nickname' => 'Cayman 2']];
 $items = [

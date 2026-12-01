@@ -396,7 +396,7 @@ final class Resources {
 				'perm' => 'garage.edit',
 				'fields' => fn () => [
 					'name' => ['label' => 'Name', 'required' => true, 'max' => 60, 'placeholder' => 'Tire'],
-					'category' => ['label' => 'Kind', 'type' => 'select', 'options' => ['tire' => 'Tire (inside / center / outside tread)', 'brake_disc' => 'Brake disc (thickness)', 'brake_pad' => 'Brake pad (thickness)', 'other' => 'Other']],
+					'category' => ['label' => 'Kind', 'type' => 'select', 'options' => ['tire' => 'Tire (inside / center / outside tread)', 'wheel' => 'Wheel (tires mount on it)', 'brake_disc' => 'Brake disc (thickness)', 'brake_pad' => 'Brake pad (thickness)', 'other' => 'Other']],
 					'positions' => ['label' => 'Positions', 'required' => true, 'max' => 120, 'help' => 'Comma-separated, e.g. FL,FR,RL,RR'],
 					'life_km' => ['label' => 'Expected life', 'type' => 'distance', 'help' => 'Parts past this distance are flagged'],
 					'min_wear_mm' => ['label' => 'Minimum tread / thickness', 'type' => 'tread', 'help' => 'Readings below this are flagged'],
@@ -455,10 +455,24 @@ final class Resources {
 				'perm' => 'garage.edit',
 				'fields' => fn () => [
 					'part_type_id' => ['label' => 'Part type', 'type' => 'select', 'required' => true, 'options' => Lookup::partTypes()],
+					'axle' => ['label' => 'Axle', 'type' => 'select', 'blank' => 'All four corners', 'options' => ['front' => 'Front axle (FL, FR)', 'rear' => 'Rear axle (RL, RR)'],
+						'help' => 'Brake pads and discs: one set per axle. Tires and wheels: all four corners.'],
 					'name' => ['label' => 'Set name', 'required' => true, 'max' => 60, 'placeholder' => 'Set 12'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 					'retired_on' => ['label' => 'Retired on', 'type' => 'date'],
 				],
+				// Pads and discs need an axle; other sets cover every corner.
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					$category = scope()->value('SELECT category FROM part_types WHERE team_id = :team_id AND id = :id', ['id' => $data['part_type_id'] ?? '']);
+					$axleType = in_array($category, \RaceWorks\Garage::AXLE_CATEGORIES, true);
+					if ($axleType && empty($data['axle'])) {
+						$errors['axle'] = 'Brake pads and discs come in axle sets: choose front or rear.';
+					}
+					if (!$axleType) {
+						$data['axle'] = null;
+					}
+					return $data;
+				},
 				'back' => fn (?array $row) => $row ? '/sets/' . $row['id'] : '/garage/sets',
 				'after_delete' => fn () => '/garage/sets',
 			],

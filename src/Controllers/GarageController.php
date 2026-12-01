@@ -81,10 +81,25 @@ final class GarageController {
 		]);
 	}
 
+	private const SET_STATUSES = ['active' => 'In use', 'retired' => 'Retired', 'all' => 'All'];
+
 	public function sets(Request $request): string {
+		$type = $request->str('type');
+		$status = $request->str('status') ?: 'active';
+		$status = isset(self::SET_STATUSES[$status]) ? $status : 'active';
+		$where = '';
+		$params = [];
+		if ($type !== '') {
+			$where .= ' AND ps.part_type_id = :type';
+			$params['type'] = $type;
+		}
+		if ($status !== 'all') {
+			$where .= $status === 'retired' ? ' AND ps.retired_on IS NOT NULL' : ' AND ps.retired_on IS NULL';
+		}
 		$sets = scope()->all(
-			'SELECT ps.*, pt.name AS type_name FROM part_sets ps JOIN part_types pt ON pt.id = ps.part_type_id
-			 WHERE ps.team_id = :team_id ORDER BY ps.retired_on IS NOT NULL, pt.sort_order, ps.name'
+			"SELECT ps.*, pt.name AS type_name, pt.category FROM part_sets ps JOIN part_types pt ON pt.id = ps.part_type_id
+			 WHERE ps.team_id = :team_id {$where} ORDER BY ps.retired_on IS NOT NULL, pt.sort_order, ps.axle, ps.name",
+			$params,
 		);
 		$members = scope()->all('SELECT set_id, part_id FROM part_set_members WHERE team_id = :team_id AND left_at IS NULL');
 		$garage = Garage::make();
@@ -104,6 +119,10 @@ final class GarageController {
 			'nav' => 'garage',
 			'sets' => $sets,
 			'bySet' => $bySet,
+			'types' => Lookup::partTypes(),
+			'type' => $type,
+			'status' => $status,
+			'statuses' => self::SET_STATUSES,
 		]);
 	}
 
@@ -167,6 +186,18 @@ final class GarageController {
 			['part' => $id],
 		);
 
+		// Tires and wheels: what it's been mounted with, and what it could go on.
+		$partnerCategory = ['tire' => 'wheel', 'wheel' => 'tire'][$part['category']] ?? null;
+		$mounts = $partnerCategory ? scope()->all(
+			'SELECT tm.*, p.serial AS partner_serial, p.id AS partner_id FROM tire_mounts tm
+			 JOIN parts p ON p.id = IF(tm.tire_part_id = :id, tm.wheel_part_id, tm.tire_part_id)
+			 WHERE tm.team_id = :team_id AND (tm.tire_part_id = :id OR tm.wheel_part_id = :id) ORDER BY tm.mounted_at DESC',
+			['id' => $id],
+		) : [];
+		$mountCandidates = $partnerCategory ? array_values(array_filter(
+			$garage->parts("AND p.retired_on IS NULL AND pt.category = :cat", ['cat' => $partnerCategory]),
+			fn ($p) => $p['mount'] === null,
+		)) : [];
 		return view('garage/part', [
 			'title' => $part['serial'],
 			'nav' => 'garage',
@@ -175,6 +206,9 @@ final class GarageController {
 			'readings' => $readings,
 			'wearRate' => self::wearRate($readings),
 			'sets' => $sets,
+			'partnerCategory' => $partnerCategory,
+			'mounts' => $mounts,
+			'mountCandidates' => $mountCandidates,
 		]);
 	}
 
@@ -218,8 +252,15 @@ final class GarageController {
 			$garage->parts('AND p.retired_on IS NULL AND p.part_type_id = :type', ['type' => $set['part_type_id']]),
 			fn ($p) => $p['set'] === null,
 		));
-		$positions = array_filter(explode(',', $type['positions']));
+		$positions = Garage::setPositions($type, $set['axle']);
 		$used = array_column($members, 'slot');
+		// Tire set ↔ wheel set: the sets this one could be mounted with.
+		$partnerCategory = ['tire' => 'wheel', 'wheel' => 'tire'][$type['category']] ?? null;
+		$partnerSets = $partnerCategory ? scope()->all(
+			'SELECT ps.id, ps.name FROM part_sets ps JOIN part_types pt ON pt.id = ps.part_type_id
+			 WHERE ps.team_id = :team_id AND pt.category = :cat AND ps.retired_on IS NULL ORDER BY ps.name',
+			['cat' => $partnerCategory],
+		) : [];
 		return view('garage/set', [
 			'title' => $set['name'],
 			'nav' => 'garage',
@@ -231,6 +272,8 @@ final class GarageController {
 			'candidates' => $candidates,
 			'freeSlots' => array_values(array_diff($positions, $used)),
 			'positions' => $positions,
+			'partnerCategory' => $partnerCategory,
+			'partnerSets' => $partnerSets,
 			// Pressure history: practice runs on any tire now in this set.
 			'pressureRuns' => $type['category'] === 'tire' ? \RaceWorks\RunSheetTires::pressureHistory(scope(), array_column($members, 'part_id')) : [],
 		]);
@@ -244,6 +287,11 @@ final class GarageController {
 			return redirect('/sets/' . $id);
 		}
 		$slot = strtoupper(mb_substr($request->str('slot'), 0, 10)) ?: null;
+		$type = scope()->findOrFail('part_types', $set['part_type_id']);
+		if ($slot !== null && !in_array($slot, Garage::setPositions($type, $set['axle']), true)) {
+			flash($set['name'] . ' is a ' . $set['axle'] . ' axle set: ' . $slot . ' is on the other axle.', 'error');
+			return redirect('/sets/' . $id);
+		}
 		$now = Time::nowUtc();
 		scope()->transaction(function ($s) use ($part, $set, $slot, $now) {
 			// A part belongs to one set at a time: leaving the old set is recorded, not erased.
@@ -267,6 +315,115 @@ final class GarageController {
 		return redirect('/sets/' . $id);
 	}
 
+	// ── Tires on wheels ───────────────────────────────────────────────────────
+
+	/**
+	 * Mount this tire set on a wheel set (or this wheel set under a tire
+	 * set), corner by corner: the tire in slot FL goes on the wheel in FL.
+	 */
+	public function mountSet(Request $request, string $id): Response {
+		$set = scope()->findOrFail('part_sets', $id);
+		$other = scope()->findOrFail('part_sets', $request->str('partner_set_id'));
+		$cat = fn ($sid) => scope()->value('SELECT pt.category FROM part_sets ps JOIN part_types pt ON pt.id = ps.part_type_id WHERE ps.id = :id AND ps.team_id = :team_id', ['id' => $sid]);
+		$cats = [$cat($set['id']), $cat($other['id'])];
+		sort($cats);
+		if ($cats !== ['tire', 'wheel']) {
+			flash('Tires mount on wheels: pick a wheel set for a tire set, or a tire set for a wheel set.', 'error');
+			return redirect('/sets/' . $id);
+		}
+		[$tireSet, $wheelSet] = $cat($set['id']) === 'tire' ? [$set, $other] : [$other, $set];
+		$slots = fn ($sid) => array_column(scope()->all('SELECT part_id, slot FROM part_set_members WHERE team_id = :team_id AND set_id = :set AND left_at IS NULL', ['set' => $sid]), 'part_id', 'slot');
+		$tires = $slots($tireSet['id']);
+		$wheels = $slots($wheelSet['id']);
+		$at = Time::toUtc($request->str('mounted_at'), tz()) ?? Time::nowUtc();
+		$pairs = [];
+		foreach ($tires as $slot => $tireId) {
+			if ($slot !== '' && isset($wheels[$slot])) {
+				$pairs[$slot] = [$tireId, $wheels[$slot]];
+			}
+		}
+		$order = array_flip(['FL', 'FR', 'RL', 'RR']);
+		uksort($pairs, fn ($a, $b) => [$order[$a] ?? 9, $a] <=> [$order[$b] ?? 9, $b]);
+		scope()->transaction(function ($s) use ($pairs, $at) {
+			foreach ($pairs as [$tireId, $wheelId]) {
+				self::mountPair($s, $tireId, $wheelId, $at);
+			}
+		});
+		$skipped = array_values(array_diff(array_unique(array_merge(array_keys($tires), array_keys($wheels))), array_keys($pairs)));
+		flash($pairs
+			? $tireSet['name'] . ' mounted on ' . $wheelSet['name'] . ' (' . implode(', ', array_keys($pairs)) . ').' . ($skipped ? ' Not paired: ' . implode(', ', $skipped) . ' (no part in that slot on one side).' : '')
+			: 'Nothing mounted: the two sets have no slots in common.', $pairs ? 'ok' : 'error');
+		return redirect('/sets/' . $id);
+	}
+
+	/** Take every tire in this set off its wheel (or every tire off this set's wheels). */
+	public function dismountSet(Request $request, string $id): Response {
+		scope()->findOrFail('part_sets', $id);
+		$at = Time::toUtc($request->str('dismounted_at'), tz()) ?? Time::nowUtc();
+		$n = scope()->execute(
+			'UPDATE tire_mounts SET dismounted_at = :at, updated_at = :at WHERE team_id = :team_id AND dismounted_at IS NULL
+			 AND (tire_part_id IN (SELECT part_id FROM part_set_members WHERE team_id = :team_id AND set_id = :set AND left_at IS NULL)
+			  OR wheel_part_id IN (SELECT part_id FROM part_set_members WHERE team_id = :team_id AND set_id = :set AND left_at IS NULL))',
+			['at' => $at, 'set' => $id],
+		);
+		flash($n ? plural($n, 'tire') . ' dismounted.' : 'Nothing was mounted.');
+		return redirect('/sets/' . $id);
+	}
+
+	/** One tire onto one wheel (from either part's page). */
+	public function mountPart(Request $request, string $id): Response {
+		$part = scope()->findOrFail('parts', $id);
+		$other = scope()->findOrFail('parts', $request->str('partner_part_id'));
+		$cat = fn ($p) => scope()->value('SELECT category FROM part_types WHERE id = :id AND team_id = :team_id', ['id' => $p['part_type_id']]);
+		$pair = [$cat($part) => $part, $cat($other) => $other];
+		if (!isset($pair['tire'], $pair['wheel'])) {
+			flash('A tire mounts on a wheel.', 'error');
+			return redirect('/parts/' . $id);
+		}
+		$at = Time::toUtc($request->str('mounted_at'), tz()) ?? Time::nowUtc();
+		scope()->transaction(fn ($s) => self::mountPair($s, $pair['tire']['id'], $pair['wheel']['id'], $at));
+		flash($pair['tire']['serial'] . ' mounted on ' . $pair['wheel']['serial'] . '.');
+		return redirect('/parts/' . $id);
+	}
+
+	public function dismountPart(Request $request, string $id): Response {
+		scope()->findOrFail('parts', $id);
+		$n = scope()->execute(
+			'UPDATE tire_mounts SET dismounted_at = :at, updated_at = :at WHERE team_id = :team_id AND dismounted_at IS NULL AND (tire_part_id = :id OR wheel_part_id = :id)',
+			['at' => Time::nowUtc(), 'id' => $id],
+		);
+		flash($n ? 'Dismounted.' : 'Nothing was mounted.');
+		return redirect('/parts/' . $id);
+	}
+
+	/**
+	 * A tire goes on a wheel: whatever either was mounted with before is
+	 * dismounted at the same moment (history is kept, not erased).
+	 */
+	private static function mountPair(\RaceWorks\Core\Scope $s, string $tireId, string $wheelId, string $at): void {
+		$current = $s->one('SELECT id FROM tire_mounts WHERE team_id = :team_id AND tire_part_id = :t AND wheel_part_id = :w AND dismounted_at IS NULL', ['t' => $tireId, 'w' => $wheelId]);
+		if (!$current) {
+			$s->execute(
+				'UPDATE tire_mounts SET dismounted_at = :at, updated_at = :at WHERE team_id = :team_id AND dismounted_at IS NULL AND (tire_part_id = :t OR wheel_part_id = :w)',
+				['at' => $at, 't' => $tireId, 'w' => $wheelId],
+			);
+			$s->insert('tire_mounts', ['tire_part_id' => $tireId, 'wheel_part_id' => $wheelId, 'mounted_at' => $at, 'created_by' => \RaceWorks\Core\Auth::userId()]);
+		}
+		// Already on a car (tires fitted before the team kept track of wheels):
+		// the one that isn't fitted anywhere goes on at the same corner.
+		$on = fn ($id) => $s->one('SELECT * FROM installations WHERE team_id = :team_id AND part_id = :id AND removed_at IS NULL', ['id' => $id]);
+		$tireOn = $on($tireId);
+		$wheelOn = $on($wheelId);
+		if (($tireOn === null) !== ($wheelOn === null)) {
+			$from = $tireOn ?? $wheelOn;
+			$part = $s->find('parts', $tireOn ? $wheelId : $tireId);
+			$asset = $s->find('assets', $from['asset_id']);
+			if ($part && $asset && $part['retired_on'] === null) {
+				self::installOne($s, $part, $asset, $from['position'], max($at, $from['installed_at']), 'Mounted with ' . ($tireOn ? 'its tire' : 'its wheel'));
+			}
+		}
+	}
+
 	// ── Bulk add ──────────────────────────────────────────────────────────────
 
 	private function bulkFields(): array {
@@ -278,10 +435,12 @@ final class GarageController {
 			'purchased_on' => ['label' => 'Purchased', 'type' => 'date'],
 			'cost' => ['label' => 'Cost each', 'type' => 'decimal', 'unit' => '$'],
 			'vendor' => ['label' => 'Vendor', 'max' => 80],
+			'axle' => ['label' => 'Axle', 'type' => 'select', 'blank' => '—', 'options' => ['front' => 'Front (FL, FR)', 'rear' => 'Rear (RL, RR)'],
+				'help' => 'Brake pads and discs: sets are per axle, two parts each.'],
 			'set_name' => ['label' => 'Also make a set named', 'max' => 60, 'placeholder' => 'Set 12', 'help' => 'Optional. Parts fill the set\'s positions in the order listed.'],
 			'serials' => ['label' => 'Serial numbers', 'type' => 'textarea', 'wide' => true, 'rows' => 6, 'help' => 'One per line (or separated by commas). Or leave empty and name them from a pattern below.'],
 			'pattern' => ['label' => 'Or name from a pattern', 'max' => 60, 'placeholder' => '18-R08-{S}{P}',
-				'help' => '{N} running number ({NN} pads to 2 digits), {S} set number, {P} position number in the set (1–4), {POS} position (FL…).'],
+				'help' => '{N} running number ({NN} pads to 2 digits), {S} set number, {P} position number in the set (1–4, or 1–2 for an axle set), {POS} position (FL…).'],
 			'make_sets' => ['label' => 'Group into sets (one per position)', 'type' => 'checkbox'],
 			'set_pattern' => ['label' => 'Set names', 'max' => 60, 'placeholder' => '18-R08-S{S}', 'help' => 'With sets: how each set is named ({S} = set number).'],
 			'how_many' => ['label' => 'How many', 'type' => 'int', 'help' => 'Sets when grouping into sets, otherwise parts.'],
@@ -306,9 +465,15 @@ final class GarageController {
 		$data = Form::parse($fields, $request->allPost(), form_ctx(), $errors);
 		$serials = array_values(array_unique(array_filter(array_map('trim', preg_split('/[\r\n,]+/', (string) ($data['serials'] ?? ''))))));
 		$groups = [];   // serial => [set number, position index] when named from a pattern
+		$type = scope()->find('part_types', (string) ($data['part_type_id'] ?? ''));
+		$axleType = $type && in_array($type['category'], Garage::AXLE_CATEGORIES, true);
+		$makingSets = !empty($data['set_name']) || !empty($data['make_sets']);
+		if ($axleType && $makingSets && empty($data['axle'])) {
+			$errors['axle'] = 'Brake pads and discs come in axle sets: choose front or rear.';
+		}
+		$axle = $axleType ? ($data['axle'] ?: null) : null;
 		if (!$errors && !$serials && !empty($data['pattern'])) {
-			$type = scope()->find('part_types', (string) ($data['part_type_id'] ?? ''));
-			$positions = $type ? array_values(array_filter(explode(',', $type['positions']))) : ['FL', 'FR', 'RL', 'RR'];
+			$positions = $type ? Garage::setPositions($type, $axle) : ['FL', 'FR', 'RL', 'RR'];
 			[$serials, $groups] = self::fromPattern((string) $data['pattern'], (int) ($data['how_many'] ?? 0), (int) ($data['first_no'] ?? 1) ?: 1, !empty($data['make_sets']), $positions);
 			if (!$serials) {
 				$errors['how_many'] = 'How many to add (1 to 200 parts).';
@@ -338,11 +503,11 @@ final class GarageController {
 		}
 
 		$type = scope()->findOrFail('part_types', $data['part_type_id']);
-		$positions = array_values(array_filter(explode(',', $type['positions'])));
-		$setId = scope()->transaction(function ($s) use ($data, $serials, $positions, $groups) {
+		$positions = Garage::setPositions($type, $axle);
+		$setId = scope()->transaction(function ($s) use ($data, $serials, $positions, $groups, $axle) {
 			$setId = null;
 			if (!empty($data['set_name']) && !$groups) {
-				$setId = $s->insert('part_sets', ['part_type_id' => $data['part_type_id'], 'name' => $data['set_name']]);
+				$setId = $s->insert('part_sets', ['part_type_id' => $data['part_type_id'], 'axle' => $axle, 'name' => $data['set_name']]);
 			}
 			$patternSets = [];
 			foreach ($serials as $i => $serial) {
@@ -362,7 +527,7 @@ final class GarageController {
 					[$setNo, $posIndex] = $groups[$serial];
 					if (!isset($patternSets[$setNo])) {
 						$name = strtr((string) ($data['set_pattern'] ?: 'Set {S}'), ['{S}' => (string) $setNo]);
-						$patternSets[$setNo] = $s->insert('part_sets', ['part_type_id' => $data['part_type_id'], 'name' => mb_substr($name, 0, 60)]);
+						$patternSets[$setNo] = $s->insert('part_sets', ['part_type_id' => $data['part_type_id'], 'axle' => $axle, 'name' => mb_substr($name, 0, 60)]);
 					}
 					$s->insert('part_set_members', [
 						'set_id' => $patternSets[$setNo],
@@ -431,7 +596,8 @@ final class GarageController {
 			fn ($p) => $p['location'] === null || $p['location']['asset_id'] !== $assetId,
 		)) : [];
 		$sets = $type ? scope()->all(
-			'SELECT ps.id, ps.name FROM part_sets ps WHERE ps.team_id = :team_id AND ps.part_type_id = :type AND ps.retired_on IS NULL ORDER BY ps.name',
+			"SELECT ps.id, CONCAT(ps.name, IF(ps.axle IS NULL, '', CONCAT(' (', ps.axle, ')'))) AS name FROM part_sets ps
+			 WHERE ps.team_id = :team_id AND ps.part_type_id = :type AND ps.retired_on IS NULL ORDER BY ps.axle, ps.name",
 			['type' => $typeId],
 		) : [];
 		$setMembers = [];
@@ -468,7 +634,8 @@ final class GarageController {
 		$positions = array_values(array_filter(explode(',', $type['positions'])));
 		$chosen = (array) $request->post('position', []);
 
-		$count = scope()->transaction(function ($s) use ($asset, $type, $at, $note, $positions, $chosen) {
+		$withPartner = 0;
+		$count = scope()->transaction(function ($s) use ($asset, $type, $at, $note, $positions, $chosen, &$withPartner) {
 			$count = 0;
 			foreach ($positions as $pos) {
 				$partId = (string) ($chosen[$pos] ?? '');
@@ -479,48 +646,81 @@ final class GarageController {
 				if ($part === null || $part['part_type_id'] !== $type['id'] || $part['retired_on'] !== null) {
 					continue;
 				}
-				// What's at this position *of this part type*: a tire and a brake
-				// pad can both be at FL, and installing one must not remove the other.
-				$here = $s->one(
-					'SELECT i.* FROM installations i JOIN parts p ON p.id = i.part_id
-					 WHERE i.team_id = :team_id AND i.asset_id = :asset AND i.position = :pos
-					 AND i.removed_at IS NULL AND p.part_type_id = :type',
-					['asset' => $asset['id'], 'pos' => $pos, 'type' => $type['id']],
+				if (self::installOne($s, $part, $asset, $pos, $at, $note)) {
+					$count++;
+				}
+				// A tire mounted on a wheel goes on with its wheel (and the reverse).
+				$partnerId = $s->value(
+					'SELECT IF(tire_part_id = :id, wheel_part_id, tire_part_id) FROM tire_mounts
+					 WHERE team_id = :team_id AND dismounted_at IS NULL AND (tire_part_id = :id OR wheel_part_id = :id)',
+					['id' => $partId],
 				);
-				if ($here !== null && $here['part_id'] === $partId) {
-					continue; // already there
+				$partner = $partnerId ? $s->find('parts', (string) $partnerId) : null;
+				if ($partner && $partner['retired_on'] === null && self::installOne($s, $partner, $asset, $pos, $at, $note ?? 'With ' . $part['serial'])) {
+					$withPartner++;
 				}
-				if ($here !== null) {
-					$s->update('installations', $here['id'], ['removed_at' => $at, 'remove_note' => 'Replaced by ' . $part['serial']]);
-				}
-				$elsewhere = $s->one('SELECT * FROM installations WHERE team_id = :team_id AND part_id = :part AND removed_at IS NULL', ['part' => $partId]);
-				if ($elsewhere !== null) {
-					$s->update('installations', $elsewhere['id'], ['removed_at' => $at, 'remove_note' => 'Moved to ' . $asset['nickname'] . ' ' . $pos]);
-				}
-				$s->insert('installations', [
-					'part_id' => $partId,
-					'asset_id' => $asset['id'],
-					'position' => $pos,
-					'installed_at' => $at,
-					'install_note' => $note,
-					'created_by' => \RaceWorks\Core\Auth::userId(),
-				]);
-				$count++;
 			}
 			return $count;
 		});
-		flash($count ? plural($count, $type['name']) . ' installed on ' . $asset['nickname'] . '.' : 'Nothing changed.');
+		flash($count || $withPartner
+			? plural($count, $type['name']) . ' installed on ' . $asset['nickname'] . ($withPartner ? ', with ' . plural($withPartner, $type['category'] === 'tire' ? 'wheel' : 'tire') . ' mounted to them' : '') . '.'
+			: 'Nothing changed.');
 		return redirect('/assets/' . $asset['id']);
+	}
+
+	/**
+	 * One part onto one corner: close whatever of its type is there, close
+	 * its install elsewhere (it can't be on two cars), then open the new
+	 * one. False when it's already there.
+	 */
+	private static function installOne(\RaceWorks\Core\Scope $s, array $part, array $asset, string $pos, string $at, ?string $note): bool {
+		// What's at this position *of this part type*: a tire and a brake pad
+		// (or a tire and its wheel) can all be at FL; installing one must not
+		// remove the others.
+		$here = $s->one(
+			'SELECT i.* FROM installations i JOIN parts p ON p.id = i.part_id
+			 WHERE i.team_id = :team_id AND i.asset_id = :asset AND i.position = :pos
+			 AND i.removed_at IS NULL AND p.part_type_id = :type',
+			['asset' => $asset['id'], 'pos' => $pos, 'type' => $part['part_type_id']],
+		);
+		if ($here !== null && $here['part_id'] === $part['id']) {
+			return false; // already there
+		}
+		if ($here !== null) {
+			$s->update('installations', $here['id'], ['removed_at' => $at, 'remove_note' => 'Replaced by ' . $part['serial']]);
+		}
+		$elsewhere = $s->one('SELECT * FROM installations WHERE team_id = :team_id AND part_id = :part AND removed_at IS NULL', ['part' => $part['id']]);
+		if ($elsewhere !== null) {
+			$s->update('installations', $elsewhere['id'], ['removed_at' => $at, 'remove_note' => 'Moved to ' . $asset['nickname'] . ' ' . $pos]);
+		}
+		$s->insert('installations', [
+			'part_id' => $part['id'],
+			'asset_id' => $asset['id'],
+			'position' => $pos,
+			'installed_at' => $at,
+			'install_note' => $note,
+			'created_by' => \RaceWorks\Core\Auth::userId(),
+		]);
+		return true;
 	}
 
 	public function remove(Request $request, string $id): Response {
 		$install = scope()->findOrFail('installations', $id);
 		if ($install['removed_at'] === null) {
-			scope()->update('installations', $id, [
-				'removed_at' => Time::toUtc($request->str('removed_at'), tz()) ?? Time::nowUtc(),
-				'remove_note' => mb_substr($request->str('note'), 0, 255) ?: 'Removed',
-			]);
-			flash('Part removed from the car.');
+			$at = Time::toUtc($request->str('removed_at'), tz()) ?? Time::nowUtc();
+			$note = mb_substr($request->str('note'), 0, 255) ?: 'Removed';
+			scope()->update('installations', $id, ['removed_at' => $at, 'remove_note' => $note]);
+			// Its tire or wheel comes off with it, if it's on the same corner.
+			$partner = scope()->one(
+				'SELECT i.id FROM tire_mounts tm JOIN installations i ON i.part_id = IF(tm.tire_part_id = :part, tm.wheel_part_id, tm.tire_part_id)
+				 WHERE tm.team_id = :team_id AND tm.dismounted_at IS NULL AND (tm.tire_part_id = :part OR tm.wheel_part_id = :part)
+				 AND i.removed_at IS NULL AND i.asset_id = :asset AND i.position = :pos',
+				['part' => $install['part_id'], 'asset' => $install['asset_id'], 'pos' => $install['position']],
+			);
+			if ($partner) {
+				scope()->update('installations', $partner['id'], ['removed_at' => $at, 'remove_note' => $note]);
+			}
+			flash($partner ? 'Removed from the car, with the tire / wheel mounted to it.' : 'Part removed from the car.');
 		}
 		$back = $request->str('back');
 		return redirect(safe_next($back, '/parts/' . $install['part_id']));
@@ -557,6 +757,8 @@ final class GarageController {
 				['asset' => $assetId],
 			);
 		}
+		// Wheels have no tread to measure.
+		$parts = array_values(array_filter($parts, fn ($p) => $p['category'] !== 'wheel'));
 		$order = ['FL' => 1, 'FR' => 2, 'RL' => 3, 'RR' => 4];
 		usort($parts, fn ($a, $b) => [$a['category'] !== 'tire', $a['type_name'], $order[$a['location']['position'] ?? $a['set']['slot'] ?? ''] ?? 9]
 			<=> [$b['category'] !== 'tire', $b['type_name'], $order[$b['location']['position'] ?? $b['set']['slot'] ?? ''] ?? 9]);

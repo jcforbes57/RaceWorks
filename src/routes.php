@@ -114,6 +114,10 @@ return function (Router $r): void {
 	$r->get('/sets/{id}', [GarageController::class, 'set']);
 	$r->post('/sets/{id}/members', [GarageController::class, 'addMember'], ['perm' => 'garage.edit']);
 	$r->post('/sets/{id}/members/{memberId}/remove', [GarageController::class, 'removeMember'], ['perm' => 'garage.edit']);
+	$r->post('/sets/{id}/mount', [GarageController::class, 'mountSet'], ['perm' => 'garage.edit']);
+	$r->post('/sets/{id}/dismount', [GarageController::class, 'dismountSet'], ['perm' => 'garage.edit']);
+	$r->post('/parts/{id}/mount', [GarageController::class, 'mountPart'], ['perm' => 'garage.edit']);
+	$r->post('/parts/{id}/dismount', [GarageController::class, 'dismountPart'], ['perm' => 'garage.edit']);
 
 	// ── Setups ────────────────────────────────────────────────────────────────
 	$r->get('/setups', [SetupsController::class, 'index']);

@@ -2,10 +2,11 @@
 	<div>
 		<div class="crumbs"><a href="<?= e(url('/garage/sets')) ?>">Sets</a> / <?= e($type['name']) ?></div>
 		<h1><?= e($set['name']) ?><?= $set['retired_on'] ? ' <span class="st st-retired">retired</span>' : '' ?></h1>
+		<div class="meta"><?= e($type['name']) ?><?php if ($set['axle']): ?><span class="sep">/</span><?= e(ucfirst($set['axle'])) ?> axle (<?= e(implode(', ', $positions)) ?>)<?php elseif (in_array($type['category'], \RaceWorks\Garage::AXLE_CATEGORIES, true)): ?><span class="sep">/</span><span class="warn-text">No axle set: edit the set to choose front or rear</span><?php endif; ?></div>
 	</div>
 	<div class="actions">
 		<?php if (can('garage.edit')): ?>
-			<a class="btn" href="<?= e(url('/garage/wear', ['set_id' => $set['id']])) ?>">Enter wear</a>
+			<?php if ($type['category'] !== 'wheel'): ?><a class="btn" href="<?= e(url('/garage/wear', ['set_id' => $set['id']])) ?>">Enter wear</a><?php endif; ?>
 			<a class="btn" href="<?= e(url('/garage/install', ['type' => $type['id'], 'set' => $set['id']])) ?>">Install set</a>
 			<a class="btn" href="<?= e(url('/sets/' . $set['id'] . '/edit')) ?>">Edit</a>
 		<?php endif; ?>
@@ -17,22 +18,48 @@
 <?php else: ?>
 	<div class="table-scroll">
 	<table class="grid">
-		<thead><tr><th>Slot</th><th>Serial</th><th>Where</th><th class="num">Distance</th><th class="num">Sessions</th><th>Latest wear</th><th class="act"></th></tr></thead>
+		<thead><tr><th>Slot</th><th>Serial</th><?php if ($partnerCategory): ?><th><?= $partnerCategory === 'wheel' ? 'On wheel' : 'Tire on it' ?></th><?php endif; ?><th>Where</th><th class="num">Distance</th><th class="num">Sessions</th><?php if ($type['category'] !== 'wheel'): ?><th>Latest wear</th><?php endif; ?><th class="act"></th></tr></thead>
 		<tbody>
 		<?php foreach ($members as $m): $p = $parts[$m['part_id']] ?? null; if (!$p) { continue; } ?>
 			<tr>
 				<td class="mono"><?= e($m['slot']) ?></td>
 				<td><a class="mono" href="<?= e(url('/parts/' . $p['id'])) ?>"><?= e($p['serial']) ?></a><?php if ($p['flags']): ?><span class="sub flag-note"><?= e(implode(' · ', $p['flags'])) ?></span><?php endif; ?></td>
+				<?php if ($partnerCategory): ?><td><?php if ($p['mount']): ?><a class="mono" href="<?= e(url('/parts/' . $p['mount']['partner_id'])) ?>"><?= e($p['mount']['partner_serial']) ?></a><?php if ($p['mount']['partner_set']): ?><span class="sub"><?= e($p['mount']['partner_set']) ?></span><?php endif; ?><?php else: ?><span class="muted">—</span><?php endif; ?></td><?php endif; ?>
 				<td><?= $p['location'] ? '<span class="st st-installed">' . e($p['location']['nickname'] . ' ' . $p['location']['position']) . '</span>' : '<span class="st st-spare">Spare</span>' ?></td>
 				<td class="num"><?= e(dist($p['total_km'])) ?></td>
 				<td class="num"><?= e($p['usage']['sessions']) ?></td>
-				<td class="tread nowrap"><?= $p['wear'] ? partial('garage/_wear', ['part' => $p]) : '<span class="muted">—</span>' ?></td>
+				<?php if ($type['category'] !== 'wheel'): ?><td class="tread nowrap"><?= $p['wear'] ? partial('garage/_wear', ['part' => $p]) : '<span class="muted">—</span>' ?></td><?php endif; ?>
 				<td class="act"><?php if (can('garage.edit')): ?><?= post_button('/sets/' . $set['id'] . '/members/' . $m['id'] . '/remove', 'Take out', 'linkish', 'Take ' . $p['serial'] . ' out of this set?') ?><?php endif; ?></td>
 			</tr>
 		<?php endforeach; ?>
 		</tbody>
 	</table>
 	</div>
+<?php endif; ?>
+
+<?php if ($partnerCategory && can('garage.edit') && !$set['retired_on']):
+	$mountedNow = array_filter(array_map(fn ($m) => $parts[$m['part_id']]['mount'] ?? null, $members));
+?>
+	<h2><?= $partnerCategory === 'wheel' ? 'Wheels' : 'Tires' ?></h2>
+	<p class="hint"><?= $partnerCategory === 'wheel'
+		? 'Mount these tires on a wheel set, corner by corner (the FL tire on the FL wheel). Once mounted, installing or removing a tire on a car does the same to its wheel.'
+		: 'Mount a tire set on these wheels, corner by corner. Once mounted, installing or removing a wheel on a car does the same to its tire.' ?></p>
+	<?php if ($partnerSets): ?>
+		<form method="post" action="<?= e(url('/sets/' . $set['id'] . '/mount')) ?>" class="inline-fields">
+			<?= csrf_field() ?>
+			<div class="field">
+				<label for="partner_set_id"><?= $partnerCategory === 'wheel' ? 'Mount on wheel set' : 'Mount tire set' ?></label>
+				<select id="partner_set_id" name="partner_set_id"><?php foreach ($partnerSets as $ps): ?><option value="<?= e($ps['id']) ?>"><?= e($ps['name']) ?></option><?php endforeach; ?></select>
+			</div>
+			<div class="field"><label for="mounted_at">Mounted</label><input type="datetime-local" id="mounted_at" name="mounted_at" value="<?= e(\RaceWorks\Core\Time::inputValue(\RaceWorks\Core\Time::nowUtc(), tz())) ?>"></div>
+			<div class="field tiny"><button type="submit" class="btn">Mount</button></div>
+		</form>
+	<?php else: ?>
+		<p class="empty small">No <?= $partnerCategory ?> sets yet. <a href="<?= e(url('/garage/bulk')) ?>">Add <?= $partnerCategory ?>s as a set</a> (part type <?= $partnerCategory === 'wheel' ? '"Wheel"' : 'a tire type' ?>).</p>
+	<?php endif; ?>
+	<?php if ($mountedNow): ?>
+		<?= post_button('/sets/' . $set['id'] . '/dismount', 'Dismount all', 'btn', 'Take every tire in this set off its wheel?') ?>
+	<?php endif; ?>
 <?php endif; ?>
 
 <?php if (!empty($pressureRuns)): ?>

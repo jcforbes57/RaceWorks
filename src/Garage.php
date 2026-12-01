@@ -69,7 +69,7 @@ final class Garage {
 				AND (i.removed_at IS NULL OR s.starts_at < i.removed_at)
 			 LEFT JOIN track_layouts l ON l.id = s.layout_id
 			 WHERE i.team_id = :team_id AND i.part_id IN ({$in})
-				AND NOT (pt.category = 'tire' AND EXISTS (
+				AND NOT (pt.category IN ('tire', 'wheel') AND EXISTS (
 					SELECT 1 FROM strategy_plans sp
 					WHERE sp.session_id = s.id AND sp.team_id = s.team_id
 					AND EXISTS (SELECT 1 FROM strategy_tire_laps tl WHERE tl.plan_id = sp.id)
@@ -92,11 +92,29 @@ final class Garage {
 			 GROUP BY tl.part_id",
 			$params,
 		);
+		// A wheel ran whatever the tire mounted on it ran: run-sheet tire laps
+		// go to the wheel that tire was on when the session started, so a
+		// tire change at a stop moves the laps to the right wheels too.
+		$wheelRows = $this->scope->all(
+			"SELECT tm.wheel_part_id AS part_id,
+				COUNT(DISTINCT s.id) AS sessions,
+				SUM(tl.laps) AS laps,
+				SUM(tl.laps * COALESCE(l.length_km, 0)) AS km
+			 FROM strategy_tire_laps tl
+			 JOIN strategy_plans sp ON sp.id = tl.plan_id
+			 JOIN track_sessions s ON s.id = sp.session_id
+			 JOIN tire_mounts tm ON tm.tire_part_id = tl.part_id AND tm.team_id = tl.team_id
+				AND tm.mounted_at <= s.starts_at AND (tm.dismounted_at IS NULL OR tm.dismounted_at > s.starts_at)
+			 LEFT JOIN track_layouts l ON l.id = s.layout_id
+			 WHERE tl.team_id = :team_id AND tm.wheel_part_id IN ({$in})
+			 GROUP BY tm.wheel_part_id",
+			$params,
+		);
 		$out = [];
 		foreach ($partIds as $id) {
 			$out[$id] = ['km' => 0.0, 'laps' => 0, 'sessions' => 0];
 		}
-		foreach (array_merge($rows, $sheetRows) as $r) {
+		foreach (array_merge($rows, $sheetRows, $wheelRows) as $r) {
 			$out[$r['part_id']]['km'] += (float) $r['km'];
 			$out[$r['part_id']]['laps'] += (int) $r['laps'];
 			$out[$r['part_id']]['sessions'] += (int) $r['sessions'];
@@ -126,6 +144,53 @@ final class Garage {
 			$params,
 		);
 		return array_column($rows, null, 'part_id');
+	}
+
+	/**
+	 * Current tire ↔ wheel pairings for these parts, either side:
+	 * [part_id => {mount_id, partner_id, partner_serial, partner_set_id, partner_set, since}].
+	 */
+	public function mounts(array $partIds): array {
+		[$in, $params] = self::in($partIds);
+		$rows = $this->scope->all(
+			"SELECT tm.id, tm.tire_part_id, tm.wheel_part_id, tm.mounted_at,
+				t.serial AS tire_serial, w.serial AS wheel_serial,
+				ts.id AS tire_set_id, ts.name AS tire_set, ws.id AS wheel_set_id, ws.name AS wheel_set
+			 FROM tire_mounts tm
+			 JOIN parts t ON t.id = tm.tire_part_id
+			 JOIN parts w ON w.id = tm.wheel_part_id
+			 LEFT JOIN part_set_members tsm ON tsm.part_id = t.id AND tsm.left_at IS NULL
+			 LEFT JOIN part_sets ts ON ts.id = tsm.set_id
+			 LEFT JOIN part_set_members wsm ON wsm.part_id = w.id AND wsm.left_at IS NULL
+			 LEFT JOIN part_sets ws ON ws.id = wsm.set_id
+			 WHERE tm.team_id = :team_id AND tm.dismounted_at IS NULL
+				AND (tm.tire_part_id IN ({$in}) OR tm.wheel_part_id IN ({$in}))",
+			$params,
+		);
+		$out = [];
+		foreach ($rows as $r) {
+			$out[$r['tire_part_id']] = ['mount_id' => $r['id'], 'partner_id' => $r['wheel_part_id'], 'partner_serial' => $r['wheel_serial'],
+				'partner_set_id' => $r['wheel_set_id'], 'partner_set' => $r['wheel_set'], 'since' => $r['mounted_at']];
+			$out[$r['wheel_part_id']] = ['mount_id' => $r['id'], 'partner_id' => $r['tire_part_id'], 'partner_serial' => $r['tire_serial'],
+				'partner_set_id' => $r['tire_set_id'], 'partner_set' => $r['tire_set'], 'since' => $r['mounted_at']];
+		}
+		return $out;
+	}
+
+	/** Pads and discs come in axle sets: front (FL, FR) or rear (RL, RR). */
+	public const AXLE_CATEGORIES = ['brake_disc', 'brake_pad'];
+
+	/**
+	 * The corners a set of this type covers: all the type's positions, or for
+	 * an axle set only that axle's ("FL,FR" for front).
+	 */
+	public static function setPositions(array $type, ?string $axle): array {
+		$positions = array_values(array_filter(array_map('trim', explode(',', (string) $type['positions']))));
+		if (!in_array($type['category'] ?? '', self::AXLE_CATEGORIES, true) || !in_array($axle, ['front', 'rear'], true)) {
+			return $positions;
+		}
+		$prefix = $axle === 'front' ? 'F' : 'R';
+		return array_values(array_filter($positions, fn ($p) => str_starts_with(strtoupper($p), $prefix)));
 	}
 
 	/** Most recent wear reading for each part. */
@@ -179,6 +244,7 @@ final class Garage {
 		$locations = $this->locations($ids);
 		$sets = $this->sets($ids);
 		$wear = $this->latestWear($ids);
+		$mounts = $this->mounts($ids);
 
 		foreach ($parts as &$p) {
 			$id = $p['id'];
@@ -187,6 +253,7 @@ final class Garage {
 			$p['location'] = $locations[$id] ?? null;
 			$p['set'] = $sets[$id] ?? null;
 			$p['wear'] = $wear[$id] ?? null;
+			$p['mount'] = $mounts[$id] ?? null;   // the tire on this wheel, or the wheel under this tire
 			$p['wear_min'] = self::minReading($p['wear']);
 			$life = $p['life_km'] ?? $p['type_life_km'] ?? null;
 			$p['life'] = $life !== null ? (float) $life : null;

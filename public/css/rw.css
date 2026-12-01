@@ -1038,6 +1038,9 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 	.sheet-wrap { max-height: none; }
 }
 
+/* A short warning in running text. */
+.warn-text { color: var(--yellow); }
+
 /* Small label next to a title, e.g. a schedule item's pit clock column. */
 .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 3px; font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); vertical-align: 1px; }
 

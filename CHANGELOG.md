@@ -2,6 +2,18 @@
 
 Version numbers follow [semantic versioning](https://semver.org): 0.x while things are still moving. The number shown in the footer comes from the `VERSION` file.
 
+## Unreleased
+
+Wheels, and sets that match how parts really travel.
+
+- **Sets list filters** (Garage → Sets): by part type and by in use / retired / all, like the Parts list. A **Paired with** column shows the wheel set a tire set is mounted on (and the reverse), and members are listed FL, FR, RL, RR.
+- **Wheels** are their own kind of part (part type kind "Wheel"; every team gets a Wheel type to start from). Add them like tires, singly or as sets from a pattern.
+- **Tires mount on wheels:** on a tire set, "Mount on wheel set" pairs it with a wheel set corner by corner (the FL tire on the FL wheel); a single tire or wheel can be mounted or moved from its own page. Mounting is kept as a history with dates, and moving a tire to another wheel ends its old pairing at the same moment.
+- **Mounted tires and wheels go on and off the car together:** installing either one installs the other at the same corner; removing one removes the other. Mounting tires that are already on a car puts their wheels on with them.
+- **Wheel mileage** follows its tire: sessions while installed, and in run-sheet sessions the laps of whichever tire was mounted on it (so tire changes at a stop move the laps to the right wheels). Wheels have no wear readings.
+- **Brake pads and discs come in axle sets:** a pad or disc set is for the front axle (FL, FR) or the rear (RL, RR). The set form asks for the axle and refuses a pad or disc set without one; "Add parts as a set" makes two parts per set; a set only takes parts in its axle's slots; the install form labels sets with their axle. Existing brake sets take the axle of their parts; one holding both front and rear parts is flagged to be split.
+- Migration 021.
+
 ## 0.4.0 — 2026-11-30
 
 Live telemetry from the car, through Podium.
