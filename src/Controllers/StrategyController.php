@@ -664,6 +664,49 @@ final class StrategyController {
 		], false);
 	}
 
+	/**
+	 * The forecast for the run sheet header: at green (before the session)
+	 * or now (during and after), with any rain spells from then to the end of
+	 * the session. Ready to show, in the team's units.
+	 */
+	public function weather(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$event = scope()->findOrFail('events', $plan['event_id']);
+		$track = $event['track_id'] ? scope()->find('tracks', $event['track_id']) : null;
+		if (!$track) {
+			return Response::json(['unavailable' => 'Set the event\'s track for a forecast.']);
+		}
+		$fc = \RaceWorks\Weather::forTrack(scope(), $track);
+		if (!$fc) {
+			return Response::json(['unavailable' => trim((string) $track['city']) === '' ? 'Add the track\'s city (or its coordinates) for a forecast.' : 'Forecast unavailable right now.']);
+		}
+		$zone = $track['timezone'] ?: tz();
+		$now = time();
+		$start = $plan['race_start_at'] ? strtotime($plan['race_start_at'] . ' UTC') : null;
+		$end = $start ? $start + intdiv((int) $plan['race_length_ms'], 1000) : $now + 3 * 3600;
+		$at = $start && $start > $now ? $start : $now;
+		$h = \RaceWorks\Weather::hour($fc, $at);
+		if (!$h) {
+			$from = $start ? $start - \RaceWorks\Weather::DAYS_AHEAD * 86400 : null;
+			return Response::json(['unavailable' => $from ? 'Forecast from ' . Time::local(gmdate('Y-m-d H:i:s', $from), $zone, 'M j') . '.' : 'No forecast for this time.']);
+		}
+		$local = fn (int $ts, string $f) => Time::local(gmdate('Y-m-d H:i:s', $ts), $zone, $f);
+		$spells = array_map(fn ($sp) => $local($sp['from'], 'g:i A') . ' – ' . $local($sp['to'], 'g:i A'),
+			array_slice(\RaceWorks\Weather::spells($fc, max($now, $start ?? $now), max($end, $at + 3600)), 0, 2));
+		return Response::json([
+			'when' => $at === $now ? 'Now' : 'At green ' . $local($at, 'D g:i A'),
+			'icon' => asset('img/weather/' . $h['icon'] . '.svg'),
+			'label' => $h['label'],
+			'temp' => temperature($h['temp_c']) . '°' . temp_unit(),
+			'rain_pct' => $h['rain_pct'],
+			'wind' => \RaceWorks\Weather::compass($h['wind_deg']) . ' ' . \RaceWorks\Weather::wind($h['wind_kmh']),
+			'wind_deg' => $h['wind_deg'],
+			'gust' => $h['gust_kmh'] !== null && $h['gust_kmh'] > $h['wind_kmh'] + 10 ? \RaceWorks\Weather::wind($h['gust_kmh']) : null,
+			'rain' => $spells,
+			'track' => $track['name'],
+		]);
+	}
+
 	/** Raw lap log as CSV (the sheet page can also download the calculated columns). */
 	public function export(Request $request, string $id): Response {
 		$plan = $this->plan($id);

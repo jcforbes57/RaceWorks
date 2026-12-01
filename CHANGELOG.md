@@ -16,7 +16,10 @@ Wheels, and sets that match how parts really travel.
 - **Odometer unit per car** (km or miles; blank = the team's distance unit), for typing and showing that car's readings. The car page's top figure is now its odometer.
 - **The car's unit everywhere for that car:** a car's starting distance and a session's distance override are typed in the car's odometer unit (labelled), and the car page, Fleet list, dashboard and Sessions tab show each car's distances in its unit. Before, a km car's starting distance was read as miles, so a km value came out 1.6× too high.
 - **Uploads instead of links** for the team logo, series logos and rule books (PDF), track logos, track and paddock maps, layout maps, car photos and hotel photos, so they can't break when another site moves them. Files are checked by their contents (PNG, JPEG, GIF, WebP, SVG; PDF for rule books), kept on the server outside the web folder, and served at an unguessable /f/… link that needs no sign-in (the shared team doc and the pit clock show them). The same file uploaded twice is stored once; SVGs are served so any script in them can't run. A field still holding a link to another site keeps working and says to upload a copy. Uploads can be up to 20 MB (the limit `public/.user.ini` already sets).
-- Migrations 021, 022 and 023.
+- **Weather** from Open-Meteo (free, no key; 16 days ahead), by the track's position: tracks have latitude and longitude, looked up once from the city (in the track's time zone) when blank. Forecasts are cached 30 minutes and shared by every page; when Open-Meteo can't be reached the last one is used.
+- **Run sheet forecast** between the title and the buttons: condition icon and text, chance of rain, temperature, wind (arrow, compass point, speed, gusts when strong) and rain spells during the session ("Rain 8:00 AM – 1:00 PM"). At green before the session, now during and after; refreshed every 10 minutes.
+- **Team doc weather** fills itself: one row per event day with icon, forecast, high / low, chance of rain, wind and sunrise–sunset, above the written weather notes. Days beyond the forecast say when theirs appears.
+- Migrations 021, 022, 023 and 024.
 
 ## 0.4.0 — 2026-11-30
 

@@ -110,6 +110,9 @@ final class Resources {
 					'postal_code' => ['label' => 'ZIP / postal code', 'max' => 20],
 					'timezone' => ['label' => 'Time zone', 'type' => 'select', 'options' => Time::zoneOptions(), 'required' => true,
 						'help' => 'Session and schedule times at this track are shown in this zone'],
+					'latitude' => ['label' => 'Latitude', 'type' => 'decimal', 'decimals' => 6, 'placeholder' => '30.1328',
+						'help' => 'For the weather forecast. Leave blank to look it up from the city (right-click the track in a map to copy exact numbers).'],
+					'longitude' => ['label' => 'Longitude', 'type' => 'decimal', 'decimals' => 6, 'placeholder' => '-97.6411'],
 					'distance_from_base_km' => ['label' => 'Distance from shop', 'type' => 'distance'],
 					'drive_minutes_from_base' => ['label' => 'Drive time from shop', 'type' => 'int', 'unit' => 'minutes'],
 					'website_url' => ['label' => 'Website', 'type' => 'url', 'max' => 255],
@@ -123,6 +126,15 @@ final class Resources {
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
 				'defaults' => fn () => ['timezone' => tz()],
+				// A new city with the old coordinates left as they were: forget them, so
+				// the forecast looks the new place up instead of using the old position.
+				'prepare' => function (array $data, ?array $row): array {
+					if ($row && ($data['city'] ?? null) !== $row['city']
+						&& (float) ($data['latitude'] ?? 0) === (float) $row['latitude'] && (float) ($data['longitude'] ?? 0) === (float) $row['longitude']) {
+						$data['latitude'] = $data['longitude'] = null;
+					}
+					return $data;
+				},
 				'after_save' => function (string $id, array $data, ?array $row, ?array $parent, array $extra): void {
 					if ($row === null && !empty($extra['first_layout_length'])) {
 						scope()->insert('track_layouts', [

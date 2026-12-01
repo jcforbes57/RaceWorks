@@ -223,6 +223,15 @@ check(\RaceWorks\Garage::setPositions($pad, 'front') === ['FL', 'FR'] && \RaceWo
 check(\RaceWorks\Garage::setPositions(['category' => 'tire', 'positions' => 'FL,FR,RL,RR'], 'front') === ['FL', 'FR', 'RL', 'RR'], 'tire sets cover every corner, whatever axle says');
 check(\RaceWorks\Garage::setPositions($pad, null) === ['FL', 'FR', 'RL', 'RR'], 'a pad set with no axle yet still lists every corner (flagged on the Sets page)');
 
+// ── Weather ──────────────────────────────────────────────────────────────────
+check(\RaceWorks\Weather::compass(200) === 'SSW' && \RaceWorks\Weather::compass(359) === 'N' && \RaceWorks\Weather::compass(90) === 'E', 'weather: wind direction as a compass point');
+$fc = ['hourly' => ['time' => [0, 3600, 7200, 10800, 14400], 'precipitation_probability' => [10, 60, 80, 20, 50], 'precipitation' => [0, 0, 1.2, 0, 0],
+	'weather_code' => [0, 61, 63, 3, 80], 'temperature_2m' => [20, 19, 18, 18, 17], 'wind_speed_10m' => [10, 12, 14, 9, 8], 'wind_gusts_10m' => [20, 25, 30, 15, 12],
+	'wind_direction_10m' => [180, 190, 200, 210, 220], 'is_day' => [1, 1, 1, 1, 0]]];
+check(\RaceWorks\Weather::spells($fc, 0, 18000) === [['from' => 3600, 'to' => 10800], ['from' => 14400, 'to' => 18000]], 'weather: wet hours make rain spells, start to end');
+$h = \RaceWorks\Weather::hour($fc, 15000);
+check($h['icon'] === 'rain' && $h['label'] === 'Rain showers' && \RaceWorks\Weather::hour($fc, 99999) === null, 'weather: the hour for a time, and nothing past the forecast');
+
 // ── Uploads ──────────────────────────────────────────────────────────────────
 check(\RaceWorks\Uploads::isLocal('/f/' . str_repeat('a1', 16)) && !\RaceWorks\Uploads::isLocal('https://example.com/logo.png') && !\RaceWorks\Uploads::isLocal('/f/../config'), 'uploads: our files are told apart from links elsewhere (and odd paths)');
 

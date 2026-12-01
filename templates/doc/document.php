@@ -34,8 +34,10 @@ $sections['team'] = 'Team, Drivers, Car Data & Event Info';
 if (!empty($blocks['attire']) || !empty($blocks['safety'])) {
 	$sections['attire'] = 'Attire';
 }
-if (!empty($blocks['weather'])) {
-	$sections['weather'] = 'Weather';
+$forecastDays ??= [];
+$hasWeather = !empty($blocks['weather']) || $forecastDays;
+if ($hasWeather) {
+	$sections['weather'] = $blocks['weather']['title'] ?? 'Weather';
 }
 if ($travel || !empty($blocks['travel'])) {
 	$sections['travel'] = 'Travel';
@@ -129,16 +131,18 @@ if (!empty($blocks['general'])) {
 				<h3><?= e($blocks['safety']['title']) ?></h3>
 				<div class="doc-text"><?= rich($blocks['safety']['body']) ?></div>
 			<?php endif; ?>
-			<?php if (!empty($blocks['weather'])): ?>
-				<h2 id="doc-weather"><?= e($blocks['weather']['title']) ?></h2>
-				<div class="doc-text"><?= rich($blocks['weather']['body']) ?></div>
+			<?php if ($hasWeather): ?>
+				<h2 id="doc-weather"><?= e($sections['weather']) ?></h2>
+				<?= partial('doc/_forecast', ['days' => $forecastDays, 'event' => $event]) ?>
+				<?php if (!empty($blocks['weather'])): ?><div class="doc-text"><?= rich($blocks['weather']['body']) ?></div><?php endif; ?>
 			<?php endif; ?>
 		</section>
-	<?php elseif (!empty($blocks['weather'])): ?>
+	<?php elseif ($hasWeather): ?>
 		<section class="doc-section" id="doc-weather">
 			<?= $banner(true) ?>
-			<h2><?= e($blocks['weather']['title']) ?></h2>
-			<div class="doc-text"><?= rich($blocks['weather']['body']) ?></div>
+			<h2><?= e($sections['weather']) ?></h2>
+			<?= partial('doc/_forecast', ['days' => $forecastDays, 'event' => $event]) ?>
+			<?php if (!empty($blocks['weather'])): ?><div class="doc-text"><?= rich($blocks['weather']['body']) ?></div><?php endif; ?>
 		</section>
 	<?php endif; ?>
 
