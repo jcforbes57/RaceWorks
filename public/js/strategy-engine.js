@@ -905,8 +905,23 @@
 	}
 
 	/** "1:35.5", "95.5", "2:00:00" → milliseconds (null if it can't be read). */
+	/**
+	 * "1:35.500" → 95500 ms. Phone number pads have no colon, so dots and
+	 * commas work too: with two or more, all but the last are colons
+	 * ("1.35.500", "1,35,500"); a single one is the decimal point
+	 * ("95.5", "95,5" = 95.5 s). Server twin: Time::parseDuration.
+	 */
+	function normaliseTime(t) {
+		t = t.replace(/,/g, '.');
+		var parts = t.split('.');
+		if (t.indexOf(':') === -1 && parts.length >= 3) {
+			t = parts.slice(0, -1).join(':') + '.' + parts[parts.length - 1];
+		}
+		return t;
+	}
+
 	function parseMs(text) {
-		var t = String(text === undefined || text === null ? '' : text).trim();
+		var t = normaliseTime(String(text === undefined || text === null ? '' : text).trim());
 		if (t === '') {
 			return null;
 		}

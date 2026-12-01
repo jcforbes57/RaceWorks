@@ -19,6 +19,7 @@ Wheels, and sets that match how parts really travel.
 - **Weather** from Open-Meteo (free, no key; 16 days ahead), by the track's position: tracks have latitude and longitude, looked up once from the city (in the track's time zone) when blank. Forecasts are cached 30 minutes and shared by every page; when Open-Meteo can't be reached the last one is used.
 - **Run sheet forecast** between the title and the buttons: condition icon and text, chance of rain, temperature, wind (arrow, compass point, speed, gusts when strong) and rain spells during the session ("Rain 8:00 AM – 1:00 PM"). At green before the session, now during and after; refreshed every 10 minutes.
 - **Team doc weather** fills itself: one row per event day with icon, forecast, high / low, chance of rain, wind and sunrise–sunset, above the written weather notes. Days beyond the forecast say when theirs appears.
+- **Lap times on a phone's number pad**, which has no colon: dots or commas stand in for colons when there are two or more (1.35.500 or 1,35,500 = 1:35.500); a single one is still the decimal point (95.5 or 95,5 seconds). The last separator is always the decimal point, so a session length typed with dots needs one after the seconds (0.30.00.0) — or colons.
 - Migrations 021, 022, 023 and 024.
 
 ## 0.4.0 — 2026-11-30

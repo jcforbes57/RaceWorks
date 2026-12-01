@@ -81,7 +81,7 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 	</div>
 	<div class="field f-time">
 		<label for="f-lap">Lap time</label>
-		<input id="f-lap" name="lap" inputmode="decimal" placeholder="1:35.500" title="Type g, y or p here to switch the flag">
+		<input id="f-lap" name="lap" inputmode="decimal" placeholder="1:35.500" title="1:35.500, or on a phone 1.35.500 (dots stand in for the colon). Type g, y or p here to switch the flag">
 	</div>
 	<div class="field">
 		<label class="check"><input type="checkbox" id="f-pit" name="pit"> Pit stop</label>
