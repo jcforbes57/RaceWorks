@@ -91,7 +91,7 @@ final class Telemetry {
 	 * Store one batch. Malformed batches throw \InvalidArgumentException;
 	 * malformed items inside a good batch are skipped and counted as ignored.
 	 *
-	 * @return array{samples: int, samples_dropped: int, laps: int, filled: int, ignored: int}
+	 * @return array{samples: int, samples_dropped: int, flags: int, laps: int, filled: int, ignored: int}
 	 */
 	public function ingest(array $batch): array {
 		$edId = $batch['event_device_id'] ?? null;
@@ -105,7 +105,7 @@ final class Telemetry {
 		// A batch that doesn't name its podium-tap install counts as one more
 		// install ('') rather than whichever one the session follows.
 		$bridge = is_string($batch['bridge_id'] ?? null) && preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $batch['bridge_id']) ? $batch['bridge_id'] : '';
-		$counts = ['samples' => 0, 'samples_dropped' => 0, 'laps' => 0, 'filled' => 0, 'ignored' => 0];
+		$counts = ['samples' => 0, 'samples_dropped' => 0, 'flags' => 0, 'laps' => 0, 'filled' => 0, 'ignored' => 0];
 
 		// First the batch itself (session, samples, laps) in one transaction;
 		// then each lap fills the run sheet in a transaction of its own that
@@ -143,6 +143,12 @@ final class Telemetry {
 					);
 					$lastSampleMs = $utc;
 					$counts['samples']++;
+				} elseif ($kind === 'flag') {
+					if (!$this->flag($session, $item)) {
+						$counts['ignored']++;
+						continue;
+					}
+					$counts['flags']++;
 				} elseif ($kind === 'lap') {
 					$lap = $this->lap($session, $item, $bridge, $fuelFromThisBridge);
 					if ($lap === null) {
@@ -279,6 +285,104 @@ final class Telemetry {
 	private function lastSampleMs(string $sessionId): ?int {
 		$at = $this->s->value('SELECT MAX(at) FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s', ['s' => $sessionId]);
 		return $at === null ? null : self::dtToMs((string) $at);
+	}
+
+	/** How a flag period is shown; see migration 021. */
+	public const FLAG_LEVELS = ['green', 'yellow', 'purple', 'red', 'black', 'white', 'checkered', 'blue', 'warn', 'info', 'none'];
+
+	/** Full-track levels that make a lap a caution lap (Y); the others that make it green. Anything else says nothing. */
+	private const CAUTION_LEVELS = ['yellow', 'purple', 'red', 'black'];
+	private const GREEN_LEVELS = ['green', 'white', 'checkered', 'info'];
+
+	/** Store the start of a flag period; false if the item is unusable. Re-sent starts are ignored. */
+	private function flag(array $session, array $item): bool {
+		$startMs = self::utcMs($item['start_utc'] ?? null);
+		$scope = $item['scope'] ?? null;
+		$state = $item['state'] ?? null;
+		$level = $item['level'] ?? null;
+		if ($startMs === null || !in_array($scope, ['track', 'car', 'device', 'local'], true)
+			|| !is_string($state) || !preg_match('/^[a-z0-9_]{1,32}$/', $state) || !in_array($level, self::FLAG_LEVELS, true)) {
+			return false;
+		}
+		$code = filter_var($item['code'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => -2147483648, 'max_range' => 2147483647]]);
+		$this->s->execute(
+			'INSERT IGNORE INTO telemetry_flags (session_id, scope, started_at, team_id, state, label, level, code)
+			 VALUES (:session, :scope, :at, :team_id, :state, :label, :level, :code)',
+			['session' => $session['id'], 'scope' => $scope, 'at' => self::dt($startMs), 'state' => $state,
+				'label' => self::str($item['label'] ?? null, 80) ?? $state, 'level' => $level, 'code' => $code === false ? null : $code],
+		);
+		return true;
+	}
+
+	/**
+	 * A session's flag periods, oldest first: each with start_ms and end_ms
+	 * (when the next period of its scope started; null while it lasts). A
+	 * period repeating the state before it (a bridge restart sends the
+	 * current state again) is folded into that one.
+	 *
+	 * @param string[] $scopes
+	 * @return list<array{scope: string, state: string, label: string, level: string, start_ms: int, end_ms: ?int}>
+	 */
+	public function flagPeriods(string $sessionId, array $scopes = ['track', 'car', 'device']): array {
+		if (!$scopes) {
+			return [];
+		}
+		$in = [];
+		$params = ['s' => $sessionId];
+		foreach (array_values($scopes) as $i => $scope) {
+			$in[] = ":scope{$i}";
+			$params["scope{$i}"] = $scope;
+		}
+		$rows = $this->s->all(
+			'SELECT scope, state, label, level, started_at FROM telemetry_flags
+			 WHERE team_id = :team_id AND session_id = :s AND scope IN (' . implode(', ', $in) . ') ORDER BY started_at, scope',
+			$params,
+		);
+		$out = [];
+		$open = [];   // scope => index in $out of its latest period
+		foreach ($rows as $r) {
+			$ms = self::dtToMs((string) $r['started_at']);
+			$prev = $open[$r['scope']] ?? null;
+			if ($prev !== null && $out[$prev]['state'] === $r['state']) {
+				continue;
+			}
+			if ($prev !== null) {
+				$out[$prev]['end_ms'] = $ms;
+			}
+			$open[$r['scope']] = count($out);
+			$out[] = ['scope' => $r['scope'], 'state' => $r['state'], 'label' => $r['label'], 'level' => $r['level'], 'start_ms' => $ms, 'end_ms' => null];
+		}
+		return $out;
+	}
+
+	/**
+	 * A lap's flag from the full-track periods over it: G or Y when it was
+	 * one throughout, GY when it started green and saw a caution, YG when it
+	 * started under caution and went green.
+	 * Null when no period says (no flag data, or only "no flag" states).
+	 *
+	 * @param list<array{scope: string, level: string, start_ms: int, end_ms: ?int}> $periods
+	 */
+	public static function lapFlag(array $periods, int $startMs, int $endMs): ?string {
+		$seen = [];
+		foreach ($periods as $p) {
+			if ($p['scope'] !== 'track' || $p['start_ms'] >= $endMs || ($p['end_ms'] !== null && $p['end_ms'] <= $startMs)) {
+				continue;
+			}
+			if (in_array($p['level'], self::CAUTION_LEVELS, true)) {
+				$seen[] = 'Y';
+			} elseif (in_array($p['level'], self::GREEN_LEVELS, true)) {
+				$seen[] = 'G';
+			}
+		}
+		if (!$seen) {
+			return null;
+		}
+		// A caution that came and went within the lap still makes it GY: not a green-flag lap.
+		if (count(array_unique($seen)) === 1) {
+			return $seen[0];
+		}
+		return $seen[0] === 'G' ? 'GY' : 'YG';
 	}
 
 	/** Upsert one lap item; returns the stored row, or null if the item is unusable. */
@@ -553,6 +657,13 @@ final class Telemetry {
 			'entered_ms' => $target['entered_ms'] ?? self::dtToMs($lap['end_at']),
 			'telemetry_lap_id' => $lap['id'],
 		] + ($fuel['ok'] ? self::fuelValues($fuel, $target ?? [], (int) $lap['laps_skipped']) : []);
+		// Race control's flags over the lap win over the sheet's flag, as the
+		// logger's lap time does; a pace lap the crew marked stays one.
+		$raceFlag = $lap['start_at'] === null ? null
+			: self::lapFlag($this->flagPeriods($lap['session_id'], ['track']), self::dtToMs($lap['start_at']), self::dtToMs($lap['end_at']));
+		if ($raceFlag !== null && ($target['flag'] ?? null) !== 'P') {
+			$values += ['flag' => $raceFlag, 'telemetry_flag' => 1];
+		}
 		if ($target !== null) {
 			self::write($this->s, 'strategy_laps', $target['id'], $values);
 		} else {
@@ -688,12 +799,23 @@ final class Telemetry {
 	 * An editor save of an existing row. Telemetry fills lap time, dash used,
 	 * when the lap ended and a refuel note: a save that sends those blank
 	 * (the browser's copy predates the fill) keeps them, and a different
-	 * value typed over them still wins. Saving a row telemetry added claims
-	 * it (created_by), so it's no longer offered to "Add lap".
+	 * value typed over them still wins; so does the lap's flag when it came
+	 * from race control's flags. Saving a row telemetry added claims it
+	 * (created_by), so it's no longer offered to "Add lap".
 	 */
-	public static function keepFilled(array $row, array $existing, ?string $userId = null, ?int $pitSeen = null): array {
+	public static function keepFilled(array $row, array $existing, ?string $userId = null, ?int $pitSeen = null, ?string $flagSeen = null): array {
 		$row['created_by'] = $existing['created_by'] ?? $userId;
 		$row['telemetry_placeholder'] = 0;
+		// A flag set from race control's flags: a save carrying the flag that
+		// browser last saw (it predates telemetry setting it) keeps telemetry's;
+		// any other flag is the crew's choice and stays.
+		if ((int) ($existing['telemetry_flag'] ?? 0) === 1 && array_key_exists('flag', $row) && $row['flag'] !== $existing['flag']) {
+			if ($flagSeen !== null && $row['flag'] === $flagSeen) {
+				$row['flag'] = $existing['flag'];
+			} else {
+				$row['telemetry_flag'] = 0;
+			}
+		}
 		// On a stop telemetry ticked, the crew changing the tick is final. A
 		// save whose tick is just what that browser last saw (it hadn't seen
 		// telemetry's change yet) leaves the stored tick alone.
@@ -753,6 +875,11 @@ final class Telemetry {
 		}
 		foreach (['telemetry_pit', 'telemetry_pit_crew', 'telemetry_fuel_before_l', 'telemetry_fuel_after_l', 'telemetry_fuel_done'] as $col) {
 			$row[$col] = $twin[$col];
+		}
+		// The flag race control showed over the lap, not the one the editor's flag buttons were on.
+		if ((int) $twin['telemetry_flag'] === 1 && ($row['flag'] ?? null) !== 'P') {
+			$row['flag'] = $twin['flag'];
+			$row['telemetry_flag'] = 1;
 		}
 		$absorbed[] = $twin['id'];
 		return $row;
@@ -845,6 +972,8 @@ final class Telemetry {
 			'logger_import' => null,
 			'fuel_untrusted' => false,
 			'second_bridge' => false,
+			'flags' => null,
+			'incidents' => [],
 		];
 		$car = $plan['entry_id'] ? $this->s->one(
 			'SELECT a.id, a.nickname, a.podium_device, a.podium_fuel_used_channel, a.podium_fuel_trusted_channel FROM event_entries en JOIN assets a ON a.id = en.asset_id
@@ -882,8 +1011,55 @@ final class Telemetry {
 				unset($last['stats_json']);
 			}
 			$status['last_lap'] = $last;
+			[$status['flags'], $status['incidents']] = $this->flagStatus($session['id'], $plan['id']);
 		}
 		return $status;
+	}
+
+	/** Levels that count as an incident in the sheet's flag log. */
+	private const INCIDENT_LEVELS = ['yellow', 'purple', 'red', 'black', 'warn'];
+
+	/**
+	 * What the run sheet shows of race control's flags: the current period of
+	 * each scope (null with no flag data at all), and the incidents, newest
+	 * first, each with the sheet's laps it covered (first and last seq).
+	 *
+	 * @return array{0: ?array, 1: list<array>}
+	 */
+	private function flagStatus(string $sessionId, string $planId): array {
+		$periods = $this->flagPeriods($sessionId);
+		if (!$periods) {
+			return [null, []];
+		}
+		$current = ['track' => null, 'car' => null, 'device' => null];
+		foreach ($periods as $p) {
+			$current[$p['scope']] = $p;
+		}
+		$laps = $this->s->all(
+			'SELECT sl.seq, tl.start_at, tl.end_at FROM strategy_laps sl JOIN telemetry_laps tl ON tl.id = sl.telemetry_lap_id
+			 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND tl.session_id = :s AND tl.start_at IS NOT NULL ORDER BY sl.seq',
+			['plan' => $planId, 's' => $sessionId],
+		);
+		$incidents = [];
+		foreach (array_reverse($periods) as $p) {
+			if (!in_array($p['level'], self::INCIDENT_LEVELS, true)) {
+				continue;
+			}
+			$from = $to = null;
+			foreach ($laps as $l) {
+				$ls = self::dtToMs((string) $l['start_at']);
+				$le = self::dtToMs((string) $l['end_at']);
+				if ($ls < ($p['end_ms'] ?? PHP_INT_MAX) && $le > $p['start_ms']) {
+					$from ??= (int) $l['seq'];
+					$to = (int) $l['seq'];
+				}
+			}
+			$incidents[] = $p + ['laps' => $from === null ? null : [$from, $to]];
+			if (count($incidents) >= 200) {
+				break;
+			}
+		}
+		return [$current, $incidents];
 	}
 
 	/** Channel names from the car's latest telemetry session, for the car form's suggestions. */

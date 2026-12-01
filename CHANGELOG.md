@@ -2,6 +2,16 @@
 
 Version numbers follow [semantic versioning](https://semver.org): 0.x while things are still moving. The number shown in the footer comes from the `VERSION` file.
 
+## 0.5.0 — 2026-12-01
+
+Race-control flags from a Flagtronics FT200 flag receiver, through telemetry.
+
+- **Lap flags filled from race control:** laps telemetry fills get G, Y, GY or YG from the full-track flags over the lap (full course yellow, code 35, red and black count as caution), so the forecast's caution burn and average green lap use what race control actually showed. Marked ⚑. Pace laps the crew marked stay pace; the crew changing a flag telemetry set is final.
+- **Flag banner** pinned to the top of the run sheet while a caution, red, black or checkered flag, or a flag for our car (black, meatball, pit-in, emergency), is out, with how long it has been out. Each looks like its flag; green shows for 30 s when a caution ends; receiver warnings (no signal, pit-lane or code 35 speeding, low battery) show smaller. Greys out when telemetry goes quiet.
+- **Flags & incidents** log under Stops: when each came out, how long it lasted and which laps it covered, with totals per kind of caution.
+- **`POST /api/telemetry`** takes `flag` items from podium-tap (the start of each flag period).
+- Migration 021: run "Apply updates" after deploying.
+
 ## 0.4.0 — 2026-11-30
 
 Live telemetry from the car, through Podium.
