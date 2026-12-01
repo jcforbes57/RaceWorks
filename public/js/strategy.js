@@ -36,6 +36,7 @@
 		editor: boot.editor,
 		telemetry: boot.telemetry || null,
 		editingId: null,
+		editSeen: null,
 		flag: 'G',
 		syncing: false,
 		problem: null,
@@ -1633,7 +1634,14 @@
 	var FLAG_STALE_S = 60;
 	// After a caution, the banner shows green this long.
 	var GREEN_SHOWN_MS = 30000;
-	var flagTimeFmt = new Intl.DateTimeFormat('en-US', { timeZone: boot.zone || undefined, hour: 'numeric', minute: '2-digit', second: '2-digit' });
+	var flagTimeFmt = (function () {
+		var opts = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
+		try {
+			return new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: boot.zone || undefined }, opts));
+		} catch (e) {
+			return new Intl.DateTimeFormat('en-US', opts);   // a zone this browser doesn't know: its own
+		}
+	})();
 
 	function clockLen(ms) {
 		var s = Math.max(0, Math.floor(ms / 1000));
@@ -1946,6 +1954,10 @@
 			}
 		}
 		var editing = state.editingId ? find(state.editingId) : waiting;
+		// What the form was opened with (an edit) or the waiting row as this
+		// browser has it: the server tells a real change from a copy that
+		// predates telemetry's from these.
+		var seen = state.editingId ? state.editSeen : (waiting ? { flag: waiting.flag, is_pit: Number(waiting.is_pit) || 0 } : null);
 		// Completing telemetry's row keeps what it filled: Dash used, the stop it
 		// ticked for a refuel, its note.
 		var pit = f.pit.checked || !!(waiting && Number(waiting.is_pit));
@@ -1953,15 +1965,17 @@
 		return Object.assign({
 			id: editing ? editing.id : RW.uuid(),
 			seq: editing ? editing.seq : nextSeq(),
-			flag: state.flag,
+			// Completing a waiting row keeps the flag race control showed over
+			// that lap, not the one the flag buttons were left on.
+			flag: !state.editingId && waiting && Number(waiting.telemetry_flag) && state.flag !== 'P' ? waiting.flag : state.flag,
 			driver_person_id: f.driver.value || null,
 			lap_ms: lapMs,
 			is_pit: pit ? 1 : 0,
 			// The pit tick this browser had for the row: the server tells a real
 			// change from a copy that predates telemetry ticking or unticking it.
-			is_pit_seen: editing ? Number(editing.is_pit) || 0 : null,
+			is_pit_seen: seen ? seen.is_pit : null,
 			// Likewise the flag, which telemetry may have set from race control's flags.
-			flag_seen: editing ? editing.flag || null : null,
+			flag_seen: seen ? seen.flag || null : null,
 			full_tank: f.pit.checked ? (f.full.checked ? 1 : 0) : (pit ? Number(waiting.full_tank) || 0 : 0),
 			fuel_save: f.fs.getAttribute('aria-pressed') === 'true' ? 1 : 0,
 			excluded: editing ? (editing.excluded || 0) : 0,
@@ -1981,6 +1995,7 @@
 
 	function resetForm() {
 		state.editingId = null;
+		state.editSeen = null;
 		f.lap.value = '';
 		f.pit.checked = false;
 		f.full.checked = true;
@@ -1998,6 +2013,7 @@
 		var lap = find(id);
 		if (!lap) { return; }
 		state.editingId = id;
+		state.editSeen = { flag: lap.flag || null, is_pit: Number(lap.is_pit) || 0 };
 		setFlag(lap.flag || 'G');
 		f.driver.value = lap.driver_person_id || '';
 		f.lap.value = lap.lap_ms === null || lap.lap_ms === undefined ? '' : S.fmtMs(lap.lap_ms, false, 3);

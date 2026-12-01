@@ -366,7 +366,7 @@ final class Telemetry {
 	public static function lapFlag(array $periods, int $startMs, int $endMs): ?string {
 		$seen = [];
 		foreach ($periods as $p) {
-			if ($p['scope'] !== 'track' || $p['start_ms'] >= $endMs || ($p['end_ms'] !== null && $p['end_ms'] <= $startMs)) {
+			if ($p['scope'] !== 'track' || !self::overlaps($p, $startMs, $endMs)) {
 				continue;
 			}
 			if (in_array($p['level'], self::CAUTION_LEVELS, true)) {
@@ -383,6 +383,11 @@ final class Telemetry {
 			return $seen[0];
 		}
 		return $seen[0] === 'G' ? 'GY' : 'YG';
+	}
+
+	/** Whether a flag period was out at any time during [$startMs, $endMs). */
+	private static function overlaps(array $period, int $startMs, int $endMs): bool {
+		return $period['start_ms'] < $endMs && ($period['end_ms'] === null || $period['end_ms'] > $startMs);
 	}
 
 	/** Upsert one lap item; returns the stored row, or null if the item is unusable. */
@@ -1040,18 +1045,20 @@ final class Telemetry {
 			 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND tl.session_id = :s AND tl.start_at IS NOT NULL ORDER BY sl.seq',
 			['plan' => $planId, 's' => $sessionId],
 		);
+		foreach ($laps as &$l) {
+			$l = [(int) $l['seq'], self::dtToMs((string) $l['start_at']), self::dtToMs((string) $l['end_at'])];
+		}
+		unset($l);
 		$incidents = [];
 		foreach (array_reverse($periods) as $p) {
 			if (!in_array($p['level'], self::INCIDENT_LEVELS, true)) {
 				continue;
 			}
 			$from = $to = null;
-			foreach ($laps as $l) {
-				$ls = self::dtToMs((string) $l['start_at']);
-				$le = self::dtToMs((string) $l['end_at']);
-				if ($ls < ($p['end_ms'] ?? PHP_INT_MAX) && $le > $p['start_ms']) {
-					$from ??= (int) $l['seq'];
-					$to = (int) $l['seq'];
+			foreach ($laps as [$seq, $ls, $le]) {
+				if (self::overlaps($p, $ls, $le)) {
+					$from ??= $seq;
+					$to = $seq;
 				}
 			}
 			$incidents[] = $p + ['laps' => $from === null ? null : [$from, $to]];
