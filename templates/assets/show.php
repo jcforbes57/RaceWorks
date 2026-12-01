@@ -48,7 +48,7 @@ use RaceWorks\Core\Units;
 					<div class="corner-pos"><span><?= e($pos) ?></span><?php if ($p && $p['set']): ?><span><?= e($p['set']['name']) ?></span><?php endif; ?></div>
 					<?php if ($p): ?>
 						<a class="corner-serial" href="<?= e(url('/parts/' . $p['id'])) ?>"><?= e($p['serial']) ?></a>
-						<div class="corner-meta"><?= e(dist($p['total_km'])) ?> · <?= e(plural($p['usage']['sessions'], 'session')) ?></div>
+						<div class="corner-meta"><?= e(Units::distance($p['total_km'], $odometerUnit)) ?> · <?= e(plural($p['usage']['sessions'], 'session')) ?></div>
 						<?php if ($p['wear']): ?>
 							<div class="corner-meta tread"><?= partial('garage/_wear', ['part' => $p]) ?></div>
 						<?php endif; ?>
@@ -106,7 +106,7 @@ use RaceWorks\Core\Units;
 			<dt>Owner</dt><dd><?= $people['owner_person_id'] ? '<a href="' . e(url('/people/' . $people['owner_person_id']['id'])) . '">' . e(person_name($people['owner_person_id'])) . '</a>' : e($asset['owner_text'] ?: '—') ?></dd>
 			<dt>Mechanic</dt><dd><?= $people['preferred_mechanic_id'] ? e(person_name($people['preferred_mechanic_id'])) : '—' ?></dd>
 			<dt>Engineer</dt><dd><?= $people['preferred_engineer_id'] ? e(person_name($people['preferred_engineer_id'])) : '—' ?></dd>
-			<?php if ((float) $asset['base_km'] > 0): ?><dt>Before RaceWorks</dt><dd><?= e(dist($asset['base_km'])) ?></dd><?php endif; ?>
+			<?php if ((float) $asset['base_km'] > 0): ?><dt>Before RaceWorks</dt><dd><?= e(Units::distance($asset['base_km'], $odometerUnit)) ?></dd><?php endif; ?>
 		</dl>
 		<?php if ($asset['notes']): ?><div class="prose"><?= rich($asset['notes']) ?></div><?php endif; ?>
 
@@ -184,7 +184,7 @@ use RaceWorks\Core\Units;
 							<td class="nowrap"><?= e(fmt_dt($s['starts_at'], $s['timezone'] ?? null, 'M j, Y')) ?></td>
 							<td><?= e(ucfirst($s['kind'])) ?><?= $s['name'] ? ' · ' . e($s['name']) : '' ?><span class="sub"><?= e($s['event_name']) ?></span></td>
 							<td class="num"><?= e($s['laps']) ?></td>
-							<td class="num"><?= e(dist($s['km'])) ?></td>
+							<td class="num"><?= e(Units::distance($s['km'], $odometerUnit)) ?></td>
 						</tr>
 					<?php endforeach; ?>
 					</tbody>

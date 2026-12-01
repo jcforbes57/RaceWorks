@@ -126,7 +126,7 @@ final class EventsController {
 			StrategyController::syncTrackSession(scope(), $plan);
 		}
 		$rows = scope()->all(
-			'SELECT s.*, a.nickname, l.name AS layout_name, l.length_km, ' . session_km_sql('s', 'l') . ' AS km
+			'SELECT s.*, a.nickname, a.odometer_unit, l.name AS layout_name, l.length_km, ' . session_km_sql('s', 'l') . ' AS km
 			 FROM track_sessions s
 			 JOIN assets a ON a.id = s.asset_id
 			 LEFT JOIN track_layouts l ON l.id = s.layout_id
@@ -136,7 +136,7 @@ final class EventsController {
 		);
 		$totals = [];
 		foreach ($rows as $r) {
-			$totals[$r['asset_id']] ??= ['nickname' => $r['nickname'], 'laps' => 0, 'km' => 0.0, 'sessions' => 0];
+			$totals[$r['asset_id']] ??= ['nickname' => $r['nickname'], 'odometer_unit' => $r['odometer_unit'], 'laps' => 0, 'km' => 0.0, 'sessions' => 0];
 			$totals[$r['asset_id']]['laps'] += (int) $r['laps'];
 			$totals[$r['asset_id']]['km'] += (float) $r['km'];
 			$totals[$r['asset_id']]['sessions']++;

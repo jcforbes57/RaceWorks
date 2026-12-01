@@ -69,7 +69,7 @@
 				<?php foreach ($cars as $car): $d = $distances[$car['id']] ?? null; ?>
 					<tr>
 						<td><a href="<?= e(url('/assets/' . $car['id'])) ?>"><?= e($car['nickname']) ?></a><span class="sub"><?= e(trim($car['year'] . ' ' . $car['make'] . ' ' . $car['model'])) ?></span></td>
-						<td class="num"><?= e(dist((float) $car['base_km'] + (float) ($d['km'] ?? 0))) ?></td>
+						<td class="num"><?= e(\RaceWorks\Core\Units::distance((float) $car['base_km'] + (float) ($d['km'] ?? 0), \RaceWorks\Odometer::unit($car))) ?></td>
 						<td class="num hide-sm"><?= e($d['sessions'] ?? 0) ?></td>
 						<td class="num"><?= e($d ? fmt_dt($d['last_run'], null, 'M j, Y') : '—') ?></td>
 					</tr>

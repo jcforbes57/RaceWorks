@@ -154,7 +154,7 @@ final class Form {
 					}
 					$n = (float) $number;
 					$data[$name] = match ($type) {
-						'distance' => Units::toKm($n, $ctx['distance_unit'] ?? 'km'),
+						'distance' => Units::toKm($n, self::distanceUnit($f, $ctx)),
 						'tread' => Units::toMm($n, $ctx['tread_unit'] ?? 'mm'),
 						'fuel' => Units::toLitres($n, $ctx['fuel_unit'] ?? 'L'),
 						'weight' => Units::toKg($n, $ctx['weight_unit'] ?? 'kg'),
@@ -250,7 +250,7 @@ final class Form {
 			}
 			$decimals = $f['decimals'] ?? null;
 			$values[$name] = match ($type) {
-				'distance' => self::trim(Units::kmTo((float) $v, $ctx['distance_unit'] ?? 'km'), $decimals ?? 3),
+				'distance' => self::trim(Units::kmTo((float) $v, self::distanceUnit($f, $ctx)), $decimals ?? 3),
 				'tread' => self::trim(Units::mmTo((float) $v, $ctx['tread_unit'] ?? 'mm'), $decimals ?? 3),
 				'fuel' => self::trim(Units::litresTo((float) $v, $ctx['fuel_unit'] ?? 'L'), $decimals ?? 2),
 				'weight' => self::trim(Units::kgTo((float) $v, $ctx['weight_unit'] ?? 'kg'), $decimals ?? 2),
@@ -268,6 +268,16 @@ final class Form {
 	}
 
 	/** 2.27900 → "2.279" */
+	/**
+	 * A distance field's unit: its own ('distance_unit' => 'km', e.g. a car
+	 * whose odometer reads km) or the team's. Typing, showing and the label
+	 * all use this one answer, so they can't disagree.
+	 */
+	private static function distanceUnit(array $f, array $ctx): string {
+		$u = $f['distance_unit'] ?? null;
+		return in_array($u, ['km', 'mi'], true) ? $u : ($ctx['distance_unit'] ?? 'km');
+	}
+
 	private static function trim(?float $n, int $decimals): string {
 		if ($n === null) {
 			return '';
@@ -320,7 +330,7 @@ final class Form {
 
 	private static function unitSuffix(string $type, array $ctx, array $f): string {
 		return match ($type) {
-			'distance' => '(' . ($ctx['distance_unit'] ?? 'km') . ')',
+			'distance' => '(' . self::distanceUnit($f, $ctx) . ')',
 			'tread' => '(' . Units::treadLabel($ctx['tread_unit'] ?? 'mm') . ')',
 			'fuel' => '(' . ($ctx['fuel_unit'] ?? 'L') . ')',
 			'weight' => '(' . ($ctx['weight_unit'] ?? 'kg') . ')',

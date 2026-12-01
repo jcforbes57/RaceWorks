@@ -40,10 +40,25 @@ final class Resources {
 		return array_keys(self::all());
 	}
 
+	/**
+	 * The distance unit for a session form: its car's odometer unit, or for a
+	 * new session the unit every car in the event shares (null if they differ).
+	 */
+	private static function sessionUnit(?array $row, ?array $parent): ?string {
+		if ($row) {
+			return \RaceWorks\Odometer::unit(scope()->find('assets', $row['asset_id']));
+		}
+		$units = array_unique(array_map(
+			fn ($a) => \RaceWorks\Odometer::unit($a),
+			$parent ? scope()->all('SELECT a.odometer_unit FROM event_entries e JOIN assets a ON a.id = e.asset_id WHERE e.team_id = :team_id AND e.event_id = :event', ['event' => $parent['id']]) : [],
+		));
+		return count($units) === 1 ? $units[0] : null;
+	}
+
 	/** Odometer start / end on a session form, in its car's odometer unit. */
-	private static function sessionOdometerFields(?array $row): array {
+	private static function sessionOdometerFields(?array $row, ?array $parent = null): array {
 		$asset = $row ? scope()->find('assets', $row['asset_id']) : null;
-		$unit = $asset ? \RaceWorks\Odometer::unit($asset) : null;
+		$unit = $asset ? \RaceWorks\Odometer::unit($asset) : self::sessionUnit(null, $parent);
 		$current = [];
 		if ($row) {
 			foreach (scope()->all(
@@ -231,7 +246,10 @@ final class Resources {
 					'preferred_engineer_id' => ['label' => 'Preferred engineer', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
 					'odometer_unit' => ['label' => 'Odometer reads in', 'type' => 'select', 'blank' => 'Team setting (' . distance_unit() . ')', 'options' => ['km' => 'Kilometres', 'mi' => 'Miles'],
 						'help' => 'For typing and showing odometer readings on this car'],
-					'base_km' => ['label' => 'Track distance before RaceWorks', 'type' => 'distance', 'help' => 'Distance already on the car when you started tracking it here. Once the car has odometer readings, they take over.'],
+					'base_km' => ['label' => 'Track distance before RaceWorks', 'type' => 'distance',
+						// In the car's odometer unit, so a km car's starting distance is typed in km.
+						'distance_unit' => $row['odometer_unit'] ?? null,
+						'help' => 'Distance already on the car when you started tracking it here, in ' . ($row['odometer_unit'] ?? null ? "the car's odometer unit" : "the team's unit (set the car's odometer unit to change it)") . '. Once the car has odometer readings, they take over.'],
 					'photo_url' => ['label' => 'Photo URL', 'type' => 'url', 'max' => 255],
 					'podium_device' => ['label' => 'Podium device', 'max' => 64,
 						'help' => 'The streaming key typed into the logger (or Podium\'s device id). Live telemetry from it is matched to this car.'],
@@ -389,8 +407,9 @@ final class Resources {
 						'help' => 'Links this session to a setup version'],
 					'laps' => ['label' => 'Laps', 'type' => 'int', 'required' => true],
 					'distance_km_override' => ['label' => 'Distance override', 'type' => 'distance',
-						'help' => 'Leave blank to use laps × layout length'],
-				] + self::sessionOdometerFields($row) + [
+						'distance_unit' => self::sessionUnit($row, $parent),
+						'help' => 'Leave blank to use laps × layout length. In the car\'s odometer unit' . (self::sessionUnit($row, $parent) ? '' : ' (cars here differ, so the team\'s unit)') . '.'],
+				] + self::sessionOdometerFields($row, $parent) + [
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
 				// Odometer start / end become readings for the car (in its odometer unit).
