@@ -40,6 +40,29 @@ final class Resources {
 		return array_keys(self::all());
 	}
 
+	/** Odometer start / end on a session form, in its car's odometer unit. */
+	private static function sessionOdometerFields(?array $row): array {
+		$asset = $row ? scope()->find('assets', $row['asset_id']) : null;
+		$unit = $asset ? \RaceWorks\Odometer::unit($asset) : null;
+		$current = [];
+		if ($row) {
+			foreach (scope()->all(
+				'SELECT which, odometer_km FROM odometer_readings WHERE team_id = :team_id
+				 AND (session_id = :id OR plan_id IN (SELECT id FROM strategy_plans WHERE team_id = :team_id AND session_id = :id))',
+				['id' => $row['id']],
+			) as $r) {
+				$current[$r['which']] = round((float) \RaceWorks\Core\Units::kmTo((float) $r['odometer_km'], $unit), 1);
+			}
+		}
+		$label = $unit ? ' (' . $unit . ')' : '';
+		$help = $unit ? null : "In the car's odometer unit (set on the car).";
+		return [
+			'odo_start' => ['label' => 'Odometer start' . $label, 'type' => 'decimal', 'virtual' => true, 'value' => $current['start'] ?? null, 'help' => $help],
+			'odo_end' => ['label' => 'Odometer end' . $label, 'type' => 'decimal', 'virtual' => true, 'value' => $current['end'] ?? null,
+				'help' => 'Readings are the truth for distance: off-track driving counts too.'],
+		];
+	}
+
 	public static function get(string $name): array {
 		$all = self::all();
 		if (!isset($all[$name])) {
@@ -206,7 +229,9 @@ final class Resources {
 					'owner_text' => ['label' => 'Owner (if not in People)', 'max' => 120],
 					'preferred_mechanic_id' => ['label' => 'Preferred mechanic', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
 					'preferred_engineer_id' => ['label' => 'Preferred engineer', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
-					'base_km' => ['label' => 'Track distance before RaceWorks', 'type' => 'distance', 'help' => 'Distance already on the car when you started tracking it here'],
+					'odometer_unit' => ['label' => 'Odometer reads in', 'type' => 'select', 'blank' => 'Team setting (' . distance_unit() . ')', 'options' => ['km' => 'Kilometres', 'mi' => 'Miles'],
+						'help' => 'For typing and showing odometer readings on this car'],
+					'base_km' => ['label' => 'Track distance before RaceWorks', 'type' => 'distance', 'help' => 'Distance already on the car when you started tracking it here. Once the car has odometer readings, they take over.'],
 					'photo_url' => ['label' => 'Photo URL', 'type' => 'url', 'max' => 255],
 					'podium_device' => ['label' => 'Podium device', 'max' => 64,
 						'help' => 'The streaming key typed into the logger (or Podium\'s device id). Live telemetry from it is matched to this car.'],
@@ -365,8 +390,30 @@ final class Resources {
 					'laps' => ['label' => 'Laps', 'type' => 'int', 'required' => true],
 					'distance_km_override' => ['label' => 'Distance override', 'type' => 'distance',
 						'help' => 'Leave blank to use laps × layout length'],
+				] + self::sessionOdometerFields($row) + [
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
+				// Odometer start / end become readings for the car (in its odometer unit).
+				'after_save' => function (string $id, array $data, ?array $row, ?array $parent, array $extra): void {
+					$session = scope()->find('track_sessions', $id);
+					$asset = $session ? scope()->find('assets', $session['asset_id']) : null;
+					if (!$asset) {
+						return;
+					}
+					$unit = \RaceWorks\Odometer::unit($asset);
+					$t = strtotime($session['starts_at'] . ' UTC');
+					// A run sheet's session shares the run sheet's readings (one pair, editable in either place).
+					$planId = scope()->value('SELECT id FROM strategy_plans WHERE team_id = :team_id AND session_id = :id LIMIT 1', ['id' => $id]);
+					foreach (['start' => -1, 'end' => 1] as $which => $offset) {
+						$v = $extra['odo_' . $which] ?? null;
+						$km = is_numeric($v) ? (float) \RaceWorks\Core\Units::toKm((float) $v, $unit) : null;
+						$key = $planId ? ['plan_id' => $planId, 'which' => $which] : ['session_id' => $id, 'which' => $which];
+						$warn = \RaceWorks\Odometer::save(scope(), $asset['id'], gmdate('Y-m-d H:i:s', $t + $offset), $km, $key, $planId ? 'run_sheet' : 'session');
+						if ($warn) {
+							flash($warn, 'warn');
+						}
+					}
+				},
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
 					if (!empty($data['setup_id'])) {
 						$setupAsset = scope()->value('SELECT asset_id FROM setups WHERE id = :id AND team_id = :team_id', ['id' => $data['setup_id']]);

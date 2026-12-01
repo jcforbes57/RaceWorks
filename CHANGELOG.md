@@ -12,7 +12,9 @@ Wheels, and sets that match how parts really travel.
 - **Mounted tires and wheels go on and off the car together:** installing either one installs the other at the same corner; removing one removes the other. Mounting tires that are already on a car puts their wheels on with them.
 - **Wheel mileage** follows its tire: sessions while installed, and in run-sheet sessions the laps of whichever tire was mounted on it (so tire changes at a stop move the laps to the right wheels). Wheels have no wear readings.
 - **Brake pads and discs come in axle sets:** a pad or disc set is for the front axle (FL, FR) or the rear (RL, RR). The set form asks for the axle and refuses a pad or disc set without one; "Add parts as a set" makes two parts per set; a set only takes parts in its axle's slots; the install form labels sets with their axle. Existing brake sets take the axle of their parts; one holding both front and rear parts is flagged to be split.
-- Migration 021.
+- **Odometer is the truth for distance.** Each car logs odometer readings (car page → Odometer; run sheet fuel plan → Odometer start / end; a session's Odometer start / end; the checklist's "Odometer on dash"). A part's distance is the odometer when it came off (or now) minus when it went on, so test drives, dyno runs, the paddock and car shows count toward its life. Between readings the distance is shared out over the sessions run (by time when there were none); after the last reading sessions add an estimate until the next one. A car with no readings counts exactly as before. Tires and wheels in run-sheet sessions still get their own laps (scaled the same way). A reading lower than an earlier one, or higher than a later one, is flagged.
+- **Odometer unit per car** (km or miles; blank = the team's distance unit), for typing and showing that car's readings. The car page's top figure is now its odometer.
+- Migrations 021 and 022.
 
 ## 0.4.0 — 2026-11-30
 

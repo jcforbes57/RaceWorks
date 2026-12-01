@@ -78,6 +78,8 @@ return function (Router $r): void {
 
 	$r->get('/assets', [AssetsController::class, 'index']);
 	$r->get('/assets/{id}', [AssetsController::class, 'show']);
+	$r->post('/assets/{id}/odometer', [AssetsController::class, 'addReading'], ['perm' => 'garage.edit']);
+	$r->post('/odometer/{readingId}/delete', [AssetsController::class, 'deleteReading'], ['perm' => 'garage.edit']);
 
 	// ── Events ────────────────────────────────────────────────────────────────
 	$r->get('/events', [EventsController::class, 'index']);

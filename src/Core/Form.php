@@ -241,7 +241,8 @@ final class Form {
 	public static function fromRow(array $fields, array $row, array $ctx): array {
 		$values = [];
 		foreach ($fields as $name => $f) {
-			$v = $row[$name] ?? null;
+			// A virtual field (not a column) can carry its current value.
+			$v = $row[$name] ?? ($f['value'] ?? null);
 			$type = $f['type'] ?? 'text';
 			if ($v === null) {
 				$values[$name] = null;

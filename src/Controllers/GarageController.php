@@ -141,40 +141,28 @@ final class GarageController {
 				(SELECT COUNT(*) FROM track_sessions s
 				 WHERE s.team_id = i.team_id AND s.asset_id = i.asset_id AND s.starts_at >= i.installed_at
 				 AND (i.removed_at IS NULL OR s.starts_at < i.removed_at)) AS sessions,
-				(SELECT COALESCE(SUM(' . session_km_sql('s', 'l') . '), 0) FROM track_sessions s
-				 LEFT JOIN track_layouts l ON l.id = s.layout_id
-				 WHERE s.team_id = i.team_id AND s.asset_id = i.asset_id AND s.starts_at >= i.installed_at
-				 AND (i.removed_at IS NULL OR s.starts_at < i.removed_at)) AS km
+				0 AS km
 			 FROM installations i JOIN assets a ON a.id = i.asset_id
 			 WHERE i.team_id = :team_id AND i.part_id = :part ORDER BY i.installed_at DESC',
 			['part' => $id],
 		);
 
-		// Distance the part had covered at the moment of each reading, so wear
-		// can be plotted against distance and a wear rate worked out.
-		$sessions = scope()->all(
-			'SELECT s.starts_at, ' . session_km_sql('s', 'l') . ' AS km
-			 FROM installations i
-			 JOIN track_sessions s ON s.asset_id = i.asset_id AND s.team_id = i.team_id
-				AND s.starts_at >= i.installed_at AND (i.removed_at IS NULL OR s.starts_at < i.removed_at)
-			 LEFT JOIN track_layouts l ON l.id = s.layout_id
-			 WHERE i.team_id = :team_id AND i.part_id = :part ORDER BY s.starts_at',
-			['part' => $id],
-		);
+		// Each install's distance: the car's odometer when it came off (or now)
+		// minus when it went on.
+		foreach ($installs as &$i) {
+			$i['km'] = $garage->odometer()->between($i['asset_id'], $i['installed_at'], $i['removed_at']);
+		}
+		unset($i);
 		$readings = scope()->all(
 			'SELECT w.*, s.name AS session_name, s.kind AS session_kind FROM wear_readings w
 			 LEFT JOIN track_sessions s ON s.id = w.session_id
 			 WHERE w.team_id = :team_id AND w.part_id = :part ORDER BY w.measured_at',
 			['part' => $id],
 		);
+		// Distance the part had covered at the moment of each reading, so wear
+		// can be plotted against distance and a wear rate worked out.
 		foreach ($readings as &$r) {
-			$km = (float) $part['initial_km'];
-			foreach ($sessions as $s) {
-				if ($s['starts_at'] < $r['measured_at']) {
-					$km += (float) $s['km'];
-				}
-			}
-			$r['km_at'] = $km;
+			$r['km_at'] = (float) $part['initial_km'] + $garage->usage([$id], $r['measured_at'])[$id]['km'];
 			$vals = array_filter([$r['inside_mm'], $r['center_mm'], $r['outside_mm']], fn ($v) => $v !== null);
 			$r['avg_mm'] = $vals ? array_sum(array_map('floatval', $vals)) / count($vals) : null;
 		}

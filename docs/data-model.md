@@ -70,6 +70,8 @@ Text blocks resolve per section key: the event's own block if it has one, else t
 ```
 events ── strategy_plans (inputs + editor lock + revision) ── strategy_laps (seq, flag, lap_ms, pit fields)
            schedule_items.entry_id (blank = all cars), schedule_items.on_clock (pit clock); events.clock_token (unlisted pit clock link)
+           assets.odometer_unit km | mi; odometer_readings (asset_id, read_at, odometer_km, source manual | run_sheet | session | checklist, plan_id / session_id / checklist_item_id + which start | end)
+             → src/Odometer.php: odometer at any moment = readings, with sessions sharing out the distance between them
            strategy_plans.session_id ── track_sessions (kept in step with the lap count on every lap save)
            strategy_plans.summary_best_ms / summary_fuel_per_lap_l / summary_fuel_laps (from the page's Stats, for the car's history)
 ```

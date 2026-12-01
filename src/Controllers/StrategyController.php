@@ -721,6 +721,7 @@ final class StrategyController {
 		}
 		$payload['tire_rules'] = $rules['tire_rules'] ?? null;
 		$payload['previous_fuel'] = $this->previousFuelRate($plan);
+		$payload['odometer'] = $this->odometerPayload($plan);
 		$payload['driver_rates'] = (object) $this->driverRates($plan['event_id']);
 		if ($payload['fueling'] === 'jugs') {
 			$jugs = FuelJugs::forStrategy(scope(), $plan['id'], fuel_density($event));
@@ -799,12 +800,57 @@ final class StrategyController {
 		if ($data) {
 			scope()->update('strategy_plans', $id, $data);
 		}
+		$warning = null;
+		foreach (['start' => 'odo_start', 'end' => 'odo_end'] as $which => $key) {
+			if (array_key_exists($key, $body)) {
+				$warning = $this->saveOdometer($plan, $which, $body[$key]) ?? $warning;
+			}
+		}
 		// Always one step, even with nothing changed: the sheet adopts a
 		// revision exactly one past its own, so any other change (a telemetry
 		// lap) still shows up as a gap it fetches.
 		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
 		$fresh = $this->plan($id);
-		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh)]);
+		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh), 'warning' => $warning]);
+	}
+
+	/** The car this run sheet is for, or null. */
+	private function planAsset(array $plan): ?array {
+		$assetId = $plan['entry_id'] ? scope()->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $plan['entry_id']]) : null;
+		return $assetId ? scope()->find('assets', (string) $assetId) : null;
+	}
+
+	/** Odometer start / end for the fuel plan, in the car's odometer unit. */
+	private function odometerPayload(array $plan): ?array {
+		$asset = $this->planAsset($plan);
+		if (!$asset) {
+			return null;
+		}
+		$unit = \RaceWorks\Odometer::unit($asset);
+		$out = ['unit' => $unit, 'start' => null, 'end' => null];
+		foreach (scope()->all('SELECT which, odometer_km FROM odometer_readings WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $plan['id']]) as $r) {
+			if ($r['which']) {
+				$out[$r['which']] = round((float) Units::kmTo((float) $r['odometer_km'], $unit), 1);
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Odometer at the start or end of this run sheet's session, typed in the
+	 * car's unit: a reading just before the session starts, or at its
+	 * planned end. Blank clears it.
+	 */
+	private function saveOdometer(array $plan, string $which, mixed $value): ?string {
+		$asset = $this->planAsset($plan);
+		if (!$asset) {
+			return 'Choose the car for this run sheet (Settings) to record its odometer.';
+		}
+		$km = is_numeric($value) && (float) $value >= 0 ? (float) Units::toKm((float) $value, \RaceWorks\Odometer::unit($asset)) : null;
+		$sessionStart = $plan['session_id'] ? scope()->value('SELECT starts_at FROM track_sessions WHERE team_id = :team_id AND id = :id', ['id' => $plan['session_id']]) : null;
+		$start = strtotime(($sessionStart ?? $plan['race_start_at'] ?? Time::nowUtc()) . ' UTC');
+		$at = $which === 'start' ? $start - 1 : $start + max(1, intdiv((int) $plan['race_length_ms'], 1000));
+		return \RaceWorks\Odometer::save(scope(), $asset['id'], gmdate('Y-m-d H:i:s', $at), $km, ['plan_id' => $plan['id'], 'which' => $which], 'run_sheet');
 	}
 
 	/**

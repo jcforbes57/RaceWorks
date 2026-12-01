@@ -52,8 +52,109 @@ final class Garage {
 	 *
 	 * @return array<string, array{km: float, laps: int, sessions: int}>
 	 */
-	public function usage(array $partIds): array {
+	public function usage(array $partIds, ?string $until = null): array {
 		[$in, $params] = self::in($partIds);
+		$this->odometer = new Odometer($this->scope);   // fresh: data may have changed since the last call
+		$out = $this->counts($partIds, $in, $params, $until);
+		foreach ($this->odometerKm($partIds, $in, $params, $until) as $id => $km) {
+			$out[$id]['km'] = $km;
+		}
+		return $out;
+	}
+
+	private ?Odometer $odometer = null;
+
+	public function odometer(): Odometer {
+		return $this->odometer ??= new Odometer($this->scope);
+	}
+
+	/**
+	 * Distance from the cars' odometers (see Odometer): for each install,
+	 * the odometer when it came off (or now, or $until) minus when it went
+	 * on. Tires and wheels in run-sheet sessions get their own laps from the
+	 * run sheet instead of the whole session, scaled the same way the
+	 * odometer scales that session.
+	 */
+	private function odometerKm(array $partIds, string $in, array $params, ?string $until): array {
+		$km = array_fill_keys($partIds, 0.0);
+		$installs = $this->scope->all(
+			"SELECT i.part_id, i.asset_id, i.installed_at, i.removed_at, pt.category
+			 FROM installations i JOIN parts p ON p.id = i.part_id JOIN part_types pt ON pt.id = p.part_type_id
+			 WHERE i.team_id = :team_id AND i.part_id IN ({$in})",
+			$params,
+		);
+		$odo = $this->odometer()->load(array_column($installs, 'asset_id'));
+		// Sessions whose tire laps the run sheet knows (per asset, with track distance).
+		$sheetSessions = [];
+		foreach ($this->scope->all(
+			"SELECT s.id, s.asset_id, s.starts_at FROM track_sessions s
+			 WHERE s.team_id = :team_id AND EXISTS (
+				SELECT 1 FROM strategy_plans sp WHERE sp.session_id = s.id AND sp.team_id = s.team_id
+				AND EXISTS (SELECT 1 FROM strategy_tire_laps tl WHERE tl.plan_id = sp.id))"
+		) as $row) {
+			$sheetSessions[$row['asset_id']][] = $row;
+		}
+		foreach ($installs as $i) {
+			$from = $i['installed_at'];
+			$to = $i['removed_at'];
+			if ($until !== null) {
+				if ($from >= $until) {
+					continue;
+				}
+				$to = $to === null || $to > $until ? $until : $to;
+			}
+			$km[$i['part_id']] += $odo->between($i['asset_id'], $from, $to);
+			if (in_array($i['category'], ['tire', 'wheel'], true)) {
+				foreach ($sheetSessions[$i['asset_id']] ?? [] as $sess) {
+					if ($sess['starts_at'] >= $from && ($to === null || $sess['starts_at'] < $to)) {
+						$km[$i['part_id']] -= $odo->sessionKm($i['asset_id'], $sess['id']);
+					}
+				}
+			}
+		}
+		// Each tire's run-sheet laps, and each wheel's through the tire on it.
+		$lapRows = $this->scope->all(
+			"SELECT tl.part_id, s.id AS session_id, s.asset_id, s.starts_at, SUM(tl.laps) AS laps, " . session_km_sql('s', 'l') . " AS session_km,
+				MAX(s.laps) AS session_laps, COALESCE(MAX(l.length_km), 0) AS length_km
+			 FROM strategy_tire_laps tl
+			 JOIN strategy_plans sp ON sp.id = tl.plan_id
+			 JOIN track_sessions s ON s.id = sp.session_id
+			 LEFT JOIN track_layouts l ON l.id = s.layout_id
+			 WHERE tl.team_id = :team_id AND tl.part_id IN ({$in})
+			 GROUP BY tl.part_id, s.id",
+			$params,
+		);
+		$wheelRows = $this->scope->all(
+			"SELECT tm.wheel_part_id AS part_id, s.id AS session_id, s.asset_id, s.starts_at, SUM(tl.laps) AS laps, " . session_km_sql('s', 'l') . " AS session_km,
+				MAX(s.laps) AS session_laps, COALESCE(MAX(l.length_km), 0) AS length_km
+			 FROM strategy_tire_laps tl
+			 JOIN strategy_plans sp ON sp.id = tl.plan_id
+			 JOIN track_sessions s ON s.id = sp.session_id
+			 JOIN tire_mounts tm ON tm.tire_part_id = tl.part_id AND tm.team_id = tl.team_id
+				AND tm.mounted_at <= s.starts_at AND (tm.dismounted_at IS NULL OR tm.dismounted_at > s.starts_at)
+			 LEFT JOIN track_layouts l ON l.id = s.layout_id
+			 WHERE tl.team_id = :team_id AND tm.wheel_part_id IN ({$in})
+			 GROUP BY tm.wheel_part_id, s.id",
+			$params,
+		);
+		$odo->load(array_merge(array_column($lapRows, 'asset_id'), array_column($wheelRows, 'asset_id')));
+		foreach (array_merge($lapRows, $wheelRows) as $r) {
+			if ($until !== null && $r['starts_at'] >= $until) {
+				continue;
+			}
+			$track = (float) $r['session_km'];
+			$scale = $track > 0 ? $odo->sessionKm($r['asset_id'], $r['session_id']) / $track : 1.0;
+			$km[$r['part_id']] += (int) $r['laps'] * (float) $r['length_km'] * $scale;
+		}
+		return array_map(fn ($v) => max(0.0, $v), $km);
+	}
+
+	/** Laps and sessions (heat cycles) per part, from sessions while installed and run-sheet tire laps. */
+	private function counts(array $partIds, string $in, array $params, ?string $until): array {
+		$cut = $until !== null ? ' AND s.starts_at < :until' : '';
+		if ($until !== null) {
+			$params['until'] = $until;
+		}
 		$rows = $this->scope->all(
 			"SELECT i.part_id,
 				COUNT(s.id) AS sessions,
@@ -68,7 +169,7 @@ final class Garage {
 				AND s.starts_at >= i.installed_at
 				AND (i.removed_at IS NULL OR s.starts_at < i.removed_at)
 			 LEFT JOIN track_layouts l ON l.id = s.layout_id
-			 WHERE i.team_id = :team_id AND i.part_id IN ({$in})
+			 WHERE i.team_id = :team_id AND i.part_id IN ({$in}){$cut}
 				AND NOT (pt.category IN ('tire', 'wheel') AND EXISTS (
 					SELECT 1 FROM strategy_plans sp
 					WHERE sp.session_id = s.id AND sp.team_id = s.team_id
@@ -88,7 +189,7 @@ final class Garage {
 			 JOIN strategy_plans sp ON sp.id = tl.plan_id
 			 JOIN track_sessions s ON s.id = sp.session_id
 			 LEFT JOIN track_layouts l ON l.id = s.layout_id
-			 WHERE tl.team_id = :team_id AND tl.part_id IN ({$in})
+			 WHERE tl.team_id = :team_id AND tl.part_id IN ({$in}){$cut}
 			 GROUP BY tl.part_id",
 			$params,
 		);
@@ -106,7 +207,7 @@ final class Garage {
 			 JOIN tire_mounts tm ON tm.tire_part_id = tl.part_id AND tm.team_id = tl.team_id
 				AND tm.mounted_at <= s.starts_at AND (tm.dismounted_at IS NULL OR tm.dismounted_at > s.starts_at)
 			 LEFT JOIN track_layouts l ON l.id = s.layout_id
-			 WHERE tl.team_id = :team_id AND tm.wheel_part_id IN ({$in})
+			 WHERE tl.team_id = :team_id AND tm.wheel_part_id IN ({$in}){$cut}
 			 GROUP BY tm.wheel_part_id",
 			$params,
 		);
@@ -300,6 +401,18 @@ final class Garage {
 			 GROUP BY s.asset_id",
 			$params,
 		);
-		return array_column($rows, null, 'asset_id');
+		$out = array_column($rows, null, 'asset_id');
+		// Distance is the odometer now (readings, with sessions since the last
+		// one): km stays "beyond base_km" so base_km + km is the odometer.
+		$this->odometer = new Odometer($this->scope);
+		$odo = $this->odometer()->load($assetIds);
+		foreach ($assetIds as $id) {
+			$out[$id] ??= ['asset_id' => $id, 'sessions' => 0, 'laps' => 0, 'km' => 0, 'last_run' => null];
+			$base = (float) ($this->scope->value('SELECT base_km FROM assets WHERE team_id = :team_id AND id = :id', ['id' => $id]) ?? 0);
+			$out[$id]['odometer_km'] = $odo->at($id);
+			$out[$id]['km'] = $out[$id]['odometer_km'] - $base;
+			$out[$id]['last_reading'] = $odo->lastReading($id);
+		}
+		return $out;
 	}
 }

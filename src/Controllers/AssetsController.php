@@ -24,10 +24,40 @@ final class AssetsController {
 		]);
 	}
 
+	/** Log an odometer reading, typed in the car's odometer unit. */
+	public function addReading(Request $request, string $id): \RaceWorks\Core\Response {
+		$asset = scope()->findOrFail('assets', $id);
+		$unit = \RaceWorks\Odometer::unit($asset);
+		$raw = str_replace([',', ' '], '', $request->str('odometer'));
+		if (!is_numeric($raw) || (float) $raw < 0) {
+			flash('Type the odometer as a number.', 'error');
+			return redirect('/assets/' . $id . '#odometer');
+		}
+		$at = \RaceWorks\Core\Time::toUtc($request->str('read_at'), tz()) ?? \RaceWorks\Core\Time::nowUtc();
+		$readingId = scope()->insert('odometer_readings', [
+			'asset_id' => $id,
+			'read_at' => $at,
+			'odometer_km' => round((float) \RaceWorks\Core\Units::toKm((float) $raw, $unit), 3),
+			'source' => 'manual',
+			'note' => mb_substr($request->str('note'), 0, 255) ?: null,
+			'created_by' => \RaceWorks\Core\Auth::userId(),
+		]);
+		$warn = \RaceWorks\Odometer::check(scope(), $id, $readingId);
+		flash($warn ?? 'Odometer reading saved.', $warn ? 'warn' : 'ok');
+		return redirect('/assets/' . $id . '#odometer');
+	}
+
+	public function deleteReading(Request $request, string $readingId): \RaceWorks\Core\Response {
+		$r = scope()->findOrFail('odometer_readings', $readingId);
+		scope()->delete('odometer_readings', $readingId);
+		flash('Reading deleted.');
+		return redirect('/assets/' . $r['asset_id'] . '#odometer');
+	}
+
 	public function show(Request $request, string $id): string {
 		$asset = scope()->findOrFail('assets', $id);
 		$garage = Garage::make();
-		$distance = $garage->assetDistances([$id])[$id] ?? ['sessions' => 0, 'laps' => 0, 'km' => 0, 'last_run' => null];
+		$distance = $garage->assetDistances([$id])[$id];
 		$sessions = scope()->all(
 			'SELECT s.*, e.name AS event_name, l.name AS layout_name, t.timezone, ' . session_km_sql('s', 'l') . ' AS km
 			 FROM track_sessions s
@@ -59,6 +89,13 @@ final class AssetsController {
 			'people' => $people,
 			'events' => $events,
 			'history' => $asset['kind'] === 'car' ? StrategyController::carHistory($id) : [],
+			'odometerUnit' => \RaceWorks\Odometer::unit($asset),
+			'odometerReadings' => $asset['kind'] === 'car' ? scope()->all(
+				'SELECT r.*, sp.name AS plan_name, s.name AS session_name, u.name AS by_name FROM odometer_readings r
+				 LEFT JOIN strategy_plans sp ON sp.id = r.plan_id LEFT JOIN track_sessions s ON s.id = r.session_id LEFT JOIN users u ON u.id = r.created_by
+				 WHERE r.team_id = :team_id AND r.asset_id = :asset ORDER BY r.read_at DESC LIMIT 30',
+				['asset' => $id],
+			) : [],
 			'latestSetup' => $asset['kind'] === 'car' ? SetupsController::latestFor($id) : null,
 			'jobLists' => JobsController::openFor('asset_id', $id),
 		]);
