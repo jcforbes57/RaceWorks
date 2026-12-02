@@ -12,9 +12,11 @@
  */
 (function () {
 	'use strict';
-	var root = document.querySelector('ul[data-sortable][data-order-url]');
+	var root = document.querySelector('ul[data-sortable][data-order-path]');
 	if (!root) { return; }
-	var url = root.dataset.orderUrl;
+	// A path without the app's folder: RW.postJSON adds that itself (giving it
+	// a url() as well sent /raceworks/raceworks/… on a site in a folder).
+	var path = root.dataset.orderPath;
 
 	function rows(ul) {
 		return Array.prototype.filter.call(ul.children, function (li) { return li.matches('li.job-node'); });
@@ -24,8 +26,14 @@
 	}
 	function save(ul) {
 		var ids = rows(ul).map(function (li) { return li.dataset.id; });
-		return RW.postJSON(url, { parent_id: ul.dataset.parent || null, ids: ids })
-			.catch(function () { window.alert('The new order could not be saved. Check the connection and try again.'); });
+		return RW.postJSON(path, { parent_id: ul.dataset.parent || null, ids: ids })
+			.catch(function (err) {
+				// Say what happened: no connection, or what the server answered.
+				var why = !err.status ? 'Check the connection and try again.'
+					: err.status === 419 ? 'The page has expired: reload it and drag again.'
+					: (err.data && err.data.error ? err.data.error : 'The server answered ' + err.status + '.') + ' Reload the page and try again.';
+				window.alert('The new order could not be saved. ' + why);
+			});
 	}
 
 	var drag = null;   // { li, ul, before, pointerId }

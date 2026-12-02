@@ -85,7 +85,7 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 		<?= post_button('/job-lists/' . $list['id'] . '/nest', 'Make "-" lines sub-jobs', 'linkish') ?></p>
 <?php endif; ?>
 
-<ul class="plain job-list" data-sortable data-parent="" data-order-url="<?= e(url('/job-lists/' . $list['id'] . '/order')) ?>">
+<ul class="plain job-list" data-sortable data-parent="" data-order-path="<?= e('/job-lists/' . $list['id'] . '/order') ?>">
 	<?php foreach ($top as $j) { echo $row($j, false); } ?>
 </ul>
 <?php if ($edit && $jobs): ?><script src="<?= e(asset('js/job-sort.js')) ?>" defer></script><?php endif; ?>
