@@ -21,7 +21,9 @@ Wheels, and sets that match how parts really travel.
 - **Team doc weather** fills itself: one row per event day with icon, forecast, high / low, chance of rain, wind and sunrise–sunset, above the written weather notes. Days beyond the forecast say when theirs appears.
 - **Lap times on a phone's number pad**, which has no colon: dots or commas stand in for colons when there are two or more (1.35.500 or 1,35,500 = 1:35.500); a single one is still the decimal point (95.5 or 95,5 seconds). The last separator is always the decimal point, so a session length typed with dots needs one after the seconds (0.30.00.0) — or colons.
 - **Dropped connections mid-session:** the device entering laps now carries on by itself when the connection comes back, however long it was gone. Before, after more than a minute offline the server freed the lock and refused that device's waiting laps until someone clicked Take control, even though nobody else had. A lapsed lock is still free for someone else to take, and if they do, the first device stops and keeps its unsent laps rather than sending them over the new editor's.
-- Migrations 021, 022, 023 and 024.
+- **Sub-jobs:** a job can have sub-jobs (one level), added on its edit page below Details the same way as on the list (one per line). A job with sub-jobs ticks itself when they're all done and unticks when one isn't; ticking it ticks them all. Progress counts the work items (jobs without sub-jobs, and sub-jobs), and My jobs shows the job a sub-job belongs to. A job can be moved under another one (or back to the top) with "Under". Lists typed with "-" lines under a heading get a "Make "-" lines sub-jobs" button. Templates copy with their sub-jobs.
+- **Drag to reorder jobs** by the ⠿ handle, with a mouse or a finger (or the arrow keys on a focused handle). Jobs move within their own level: top-level jobs among themselves, sub-jobs within their job. The Order number field is gone from the job form.
+- Migrations 021 to 025.
 
 ## 0.4.0 — 2026-11-30
 

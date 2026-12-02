@@ -192,3 +192,5 @@ See [telemetry.md](telemetry.md).
 | Strategy sheet: driver table (Lance / LanceY / LanceFS) | `event_assignments.fuel_*_l`, plus `strategy_laps.fuel_save` |
 | Fuel Jug Weights sheet | `fuel_jugs`, `fuel_stops`, `fuel_stop_jugs` |
 | Strategy sheet: grey calculated cells | `public/js/strategy-engine.js` (never stored) |
+
+jobs.parent_id → jobs (one level of sub-jobs; a job with sub-jobs is done exactly when they all are; src/Jobs.php)

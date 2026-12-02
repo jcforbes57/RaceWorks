@@ -67,7 +67,7 @@ $row = function (array $l) {
 								<button type="submit" class="tick" aria-label="Mark done"></button>
 							</form>
 						<?php endif; ?>
-						<span><?= e($j['title']) ?><span class="sub"><?= e($j['list_title']) ?><?= $j['due_date'] ? ' · due ' . e(fmt_date($j['due_date'], 'M j')) : '' ?></span></span>
+						<span><?= e($j['title']) ?><span class="sub"><?= e($j['list_title']) ?><?= $j['parent_title'] ? ' › ' . e($j['parent_title']) : '' ?><?= $j['due_date'] ? ' · due ' . e(fmt_date($j['due_date'], 'M j')) : '' ?></span></span>
 					</li>
 				<?php endforeach; ?>
 			</ul>

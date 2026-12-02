@@ -29,6 +29,10 @@ $parentKey = $def['parent']['key'] ?? null;
 	</div>
 </form>
 
+<?php if ($row !== null && isset($def['below'])): ?>
+	<?= ($def['below'])($row) ?>
+<?php endif; ?>
+
 <?php if ($row !== null && isset($deleteAction)): ?>
 	<div class="danger-zone">
 		<?php if (!empty($deleteBlocked)): ?>

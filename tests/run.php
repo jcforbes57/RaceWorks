@@ -184,6 +184,27 @@ $a->insert('odometer_readings', ['asset_id' => $car, 'read_at' => '2026-08-03 12
 check(abs($garage->usage([$odoPad])[$odoPad]['km'] - 45.0) < 0.001, 'odometer: a pad gets the 20 km session and the 25 km test drive the session list never saw');
 check(abs($garage->usage([$odoPad], '2026-08-02 16:00:00')[$odoPad]['km'] - 45.0) < 0.001 && abs($garage->usage([$odoPad], '2026-08-02 12:00:00')[$odoPad]['km']) < 0.001, 'odometer: distance up to a moment (for the wear chart)');
 check(\RaceWorks\Odometer::check($a, $car, $a->insert('odometer_readings', ['asset_id' => $car, 'read_at' => '2026-08-04 00:00:00', 'odometer_km' => 4990])) !== null, 'odometer: a reading lower than an earlier one is flagged');
+
+// Sub-jobs: "-" lines nest under the heading above; a heading follows its sub-jobs.
+$jl = $a->insert('job_lists', ['title' => 'Unpack & Setup']);
+foreach (['Unpack Trailer - Items to Garage:', '-Tire carts', '-Tool box', 'Unpack Trailer - Items to Pit Lane:', '-Timing stand', '-Fire extinguisher', 'Fuel up'] as $n => $t) {
+	$a->insert('jobs', ['list_id' => $jl, 'title' => $t, 'sort_order' => ($n + 1) * 10]);
+}
+check(\RaceWorks\Jobs::nestDashes($a, $jl) === 4, 'sub-jobs: four "-" lines nest under their headings');
+$garage = $a->value("SELECT id FROM jobs WHERE team_id = :team_id AND list_id = :l AND title LIKE 'Unpack Trailer - Items to Garage%'", ['l' => $jl]);
+$subs = $a->all('SELECT * FROM jobs WHERE team_id = :team_id AND parent_id = :p ORDER BY sort_order', ['p' => $garage]);
+check(array_column($subs, 'title') === ['Tire carts', 'Tool box'], 'sub-jobs: dashes dropped, order kept');
+$counts = fn () => $a->one('SELECT ' . \RaceWorks\Jobs::countsSql() . ' FROM job_lists l WHERE l.team_id = :team_id AND l.id = :l', ['l' => $jl]);
+check((int) $counts()['total'] === 5, 'sub-jobs: progress counts work items (4 sub-jobs + 1 plain job), not headings');
+\RaceWorks\Jobs::setDone($a, $subs[0], true);
+check($a->value('SELECT status FROM jobs WHERE team_id = :team_id AND id = :id', ['id' => $garage]) === 'todo', 'sub-jobs: one of two done, heading still open');
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $subs[1]['id']), true);
+check($a->value('SELECT status FROM jobs WHERE team_id = :team_id AND id = :id', ['id' => $garage]) === 'done', 'sub-jobs: all done ticks the heading');
+$a->insert('jobs', ['list_id' => $jl, 'parent_id' => $garage, 'title' => 'Car', 'sort_order' => 30]);
+\RaceWorks\Jobs::syncParent($a, $garage);
+check($a->value('SELECT status FROM jobs WHERE team_id = :team_id AND id = :id', ['id' => $garage]) === 'todo', 'sub-jobs: a new open sub-job reopens the heading');
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $garage), true);
+check((int) $a->value("SELECT COUNT(*) FROM jobs WHERE team_id = :team_id AND parent_id = :p AND status = 'done'", ['p' => $garage]) === 3 && (int) $counts()['done'] === 3, 'sub-jobs: ticking the heading ticks all its sub-jobs');
 check($u[$t1]['sessions'] === 1, 'the logged session is not counted again through the installation');
 
 // Bulk naming: "18-R08-{S}{P}" in sets of four gives 18-R08-11..14, 21..24.
