@@ -527,8 +527,10 @@ textarea { line-height: 1.45; resize: vertical; }
 
 /* 11b. Jobs ------------------------------------------------------------ */
 .job-list { margin: 4px 0 18px; }
-/* Sub-jobs sit indented under their job; the row keeps its own style. */
-.job-subs { margin: 0 0 0 34px; border-left: 2px solid var(--line); padding-left: 10px; }
+/* Sub-jobs sit indented under their job; the row keeps its own style.
+   "ul." so it outranks ul.plain, which zeroes list margins. */
+ul.job-subs { margin: 0 0 0 64px; border-left: 2px solid var(--line-strong); padding-left: 14px; }
+@media (max-width: 600px) { ul.job-subs { margin-left: 28px; padding-left: 10px; } }
 .job-subs .job { padding: 6px 0; }
 .job-subs .job-node:last-child > .job { border-bottom: 0; }
 .job-node.has-subs > .job .job-title { font-weight: 600; }
