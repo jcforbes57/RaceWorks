@@ -1140,14 +1140,14 @@
 		outs.intended = cell('p', '', 'warn-text');
 		before.appendChild(outs.intended);
 		before.appendChild(pair('start_fuel_l', 'Installed', p.start_fuel_l));
-		// Odometer: the truth for the car's and its parts' distance (src/Odometer.php).
+		// Readings taken before the session, mirrored by the end readings in After:
+		// dash fuel level and odometer (the truth for distance, src/Odometer.php).
 		var odo = p.odometer;
-		if (odo) {
-			var odoStart = document.createElement('div');
-			odoStart.className = 'fp-row';
-			odoStart.appendChild(field('odo_start', 'Odometer start ' + odo.unit, odo.start, 'odo'));
-			before.appendChild(odoStart);
-		}
+		var startRow = document.createElement('div');
+		startRow.className = 'fp-row';
+		startRow.appendChild(field('dash_start_l', 'Dash level start ' + U.fuel, p.dash_start_l));
+		if (odo) { startRow.appendChild(field('odo_start', 'Odometer start ' + odo.unit, odo.start, 'odo')); }
+		before.appendChild(startRow);
 		cols.appendChild(before);
 
 		var after = document.createElement('section');
@@ -1155,20 +1155,14 @@
 		after.appendChild(pair('pumpout_l', 'Pumped out', p.pumpout_l));
 		after.appendChild(result('pumpUsed', 'Pump used'));
 		after.appendChild(result('pumpRate', 'Pump ' + U.fuel + '/lap'));
-		var dashRow = document.createElement('div');
-		dashRow.className = 'fp-row';
-		dashRow.appendChild(field('dash_start_l', 'Dash level start ' + U.fuel, p.dash_start_l));
-		dashRow.appendChild(field('dash_end_l', 'Dash level end ' + U.fuel, p.dash_end_l));
-		after.appendChild(dashRow);
+		var endRow = document.createElement('div');
+		endRow.className = 'fp-row';
+		endRow.appendChild(field('dash_end_l', 'Dash level end ' + U.fuel, p.dash_end_l));
+		if (odo) { endRow.appendChild(field('odo_end', 'Odometer end ' + odo.unit, odo.end, 'odo')); }
+		after.appendChild(endRow);
 		after.appendChild(result('dashUsed', 'Dash used'));
 		after.appendChild(result('dashRate', 'Dash ' + U.fuel + '/lap'));
-		if (odo) {
-			var odoEnd = document.createElement('div');
-			odoEnd.className = 'fp-row';
-			odoEnd.appendChild(field('odo_end', 'Odometer end ' + odo.unit, odo.end, 'odo'));
-			after.appendChild(odoEnd);
-			after.appendChild(result('odoDriven', 'Driven'));
-		}
+		if (odo) { after.appendChild(result('odoDriven', 'Driven')); }
 		// From the logger, when its export has a fuel-per-lap channel.
 		var lgr = state.plan.logger;
 		var fuelCol = lgr && !lgr.live ? lgr.columns.filter(function (c) { return /fuel.?lap|fuellap|fuel.?per.?lap/i.test(c); })[0] : null;

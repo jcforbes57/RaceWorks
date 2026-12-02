@@ -433,9 +433,13 @@ final class Resources {
 					}
 					$unit = \RaceWorks\Odometer::unit($asset);
 					$t = strtotime($session['starts_at'] . ' UTC');
-					// A run sheet's session shares the run sheet's readings (one pair, editable in either place).
-					$planId = scope()->value('SELECT id FROM strategy_plans WHERE team_id = :team_id AND session_id = :id LIMIT 1', ['id' => $id]);
-					foreach (['start' => -1, 'end' => 1] as $which => $offset) {
+					// A run sheet's session shares the run sheet's readings (one pair, editable in
+					// either place), at the same times the fuel plan uses: just before the start,
+					// and at the planned finish (start + session length).
+					$plan = scope()->one('SELECT id, race_length_ms FROM strategy_plans WHERE team_id = :team_id AND session_id = :id LIMIT 1', ['id' => $id]);
+					$planId = $plan['id'] ?? null;
+					$endOffset = $plan ? max(1, intdiv((int) $plan['race_length_ms'], 1000)) : 1;
+					foreach (['start' => -1, 'end' => $endOffset] as $which => $offset) {
 						$v = $extra['odo_' . $which] ?? null;
 						$km = is_numeric($v) ? (float) \RaceWorks\Core\Units::toKm((float) $v, $unit) : null;
 						$key = $planId ? ['plan_id' => $planId, 'which' => $which] : ['session_id' => $id, 'which' => $which];
