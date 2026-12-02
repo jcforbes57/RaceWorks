@@ -540,6 +540,9 @@ ul.job-subs { margin: 0 0 0 64px; border-left: 2px solid var(--line-strong); pad
 .job-node.dragging { opacity: 0.85; background: var(--bg-raise); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); position: relative; z-index: 5; }
 .job-node.drop-gap { height: 0; border-top: 2px solid var(--green); }
 .subjobs { margin-top: 24px; }
+.save-template { margin: 0 0 14px; }
+.save-template summary { cursor: pointer; color: var(--text-3); font-size: 0.85rem; }
+.save-template[open] summary { margin-bottom: 8px; }
 .job { display: flex; align-items: flex-start; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .job .job-text { flex: 1; min-width: 0; }
 .job .job-edit { color: var(--text-3); }

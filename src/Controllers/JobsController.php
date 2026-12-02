@@ -137,12 +137,36 @@ final class JobsController {
 		$event = $eventId !== '' ? scope()->find('events', $eventId) : null;
 		$asset = $assetId !== '' ? scope()->find('assets', $assetId) : null;
 		$title = trim($source['title'] . ' — ' . implode(' · ', array_filter([$event['name'] ?? null, $asset['nickname'] ?? null])), ' —');
-		$newId = scope()->transaction(function ($s) use ($source, $event, $asset, $title) {
+		$newId = self::copyList($source, $title, $event['id'] ?? null, $asset['id'] ?? null, false);
+		flash('List created from ' . $source['title'] . '.');
+		return redirect('/job-lists/' . $newId);
+	}
+
+	/** Save a working list as a template: same jobs and sub-jobs, all to do, no event or car. */
+	public function saveTemplate(Request $request, string $id): Response {
+		$source = scope()->findOrFail('job_lists', $id);
+		$title = trim(mb_substr($request->str('title'), 0, 160));
+		if ($title === '') {
+			flash('Give the template a name.', 'warn');
+			return redirect('/job-lists/' . $id);
+		}
+		$newId = self::copyList($source, $title, null, null, true);
+		flash('Saved as the template "' . $title . '". Use it from Jobs → Templates for the next event.');
+		return redirect('/job-lists/' . $newId);
+	}
+
+	/**
+	 * Copy a list's jobs (and sub-jobs) into a new list: a template made into
+	 * a working list, or a working list saved as a template. The copy starts
+	 * fresh: every job to do, nothing ticked.
+	 */
+	private static function copyList(array $source, string $title, ?string $eventId, ?string $assetId, bool $template): string {
+		return scope()->transaction(function ($s) use ($source, $title, $eventId, $assetId, $template) {
 			$newId = $s->insert('job_lists', [
 				'title' => mb_substr($title, 0, 160),
-				'event_id' => $event['id'] ?? null,
-				'asset_id' => $asset['id'] ?? null,
-				'is_template' => 0,
+				'event_id' => $eventId,
+				'asset_id' => $assetId,
+				'is_template' => $template ? 1 : 0,
 				'notes' => $source['notes'],
 			]);
 			// Headings first, so each sub-job can point at its new heading.
@@ -160,8 +184,14 @@ final class JobsController {
 			}
 			return $newId;
 		});
-		flash('List created from ' . $source['title'] . '.');
-		return redirect('/job-lists/' . $newId);
+	}
+
+	/** A template name for a working list: its name without the " — event · car" part. */
+	public static function templateName(array $list): string {
+		if (($list['event_id'] || $list['asset_id']) && ($cut = mb_strrpos($list['title'], ' — ')) !== false) {
+			return mb_substr($list['title'], 0, $cut);
+		}
+		return $list['title'];
 	}
 
 	/** Turn "-" lines into sub-jobs of the heading above them. */

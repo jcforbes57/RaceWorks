@@ -148,6 +148,7 @@ return function (Router $r): void {
 	$r->post('/job-lists/{id}/copy', [JobsController::class, 'copy'], ['perm' => 'jobs.edit']);
 	$r->post('/job-lists/{id}/archive', [JobsController::class, 'archive'], ['perm' => 'jobs.edit']);
 	$r->post('/job-lists/{id}/nest', [JobsController::class, 'nest'], ['perm' => 'jobs.edit']);
+	$r->post('/job-lists/{id}/template', [JobsController::class, 'saveTemplate'], ['perm' => 'jobs.edit']);
 	$r->post('/job-lists/{id}/order', [JobsController::class, 'order'], ['perm' => 'jobs.edit']);
 	$r->post('/jobs/{id}/toggle', [JobsController::class, 'toggle'], ['perm' => 'jobs.edit']);
 

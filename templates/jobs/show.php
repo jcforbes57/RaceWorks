@@ -74,6 +74,21 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 	</form>
 <?php endif; ?>
 
+<?php if (!$list['is_template'] && $edit && $jobs): ?>
+	<details class="save-template">
+		<summary>Save as template</summary>
+		<form method="post" action="<?= e(url('/job-lists/' . $list['id'] . '/template')) ?>" class="inline-fields">
+			<?= csrf_field() ?>
+			<div class="field">
+				<label for="tpl-title">Template name</label>
+				<input id="tpl-title" name="title" maxlength="160" required value="<?= e(\RaceWorks\Controllers\JobsController::templateName($list)) ?>">
+				<div class="help">Same jobs and sub-jobs, all to do, not tied to an event or car. This list stays as it is.</div>
+			</div>
+			<div class="field tiny"><button type="submit" class="btn btn-primary">Save template</button></div>
+		</form>
+	</details>
+<?php endif; ?>
+
 <?php if ($list['notes']): ?><div class="prose"><?= rich($list['notes']) ?></div><?php endif; ?>
 
 <?php if (!$jobs): ?>
