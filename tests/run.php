@@ -493,6 +493,80 @@ check((int) $a->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_
 $status = $tA->statusForPlan($a->find('strategy_plans', $plan2));
 check($status['logger_import'] === 'session.csv' && $status['fill'] && $status['car'] === '979' && (int) $status['last_lap']['lap_no'] === 13, 'the status says the logger data holds an import');
 
+// ── Telemetry: race-control flags ───────────────────────────────────────────
+
+// The lap's flag from the full-track periods over it (lap 100–200 s).
+$per = fn (string $scope, string $level, int $s, ?int $e) => ['scope' => $scope, 'level' => $level, 'start_ms' => $s * 1000, 'end_ms' => $e === null ? null : $e * 1000];
+$lapFlagCases = [
+	'green throughout' => [[$per('track', 'green', 0, null)], 'G'],
+	'caution throughout' => [[$per('track', 'yellow', 50, 250)], 'Y'],
+	'green, then full course yellow' => [[$per('track', 'green', 0, 150), $per('track', 'yellow', 150, null)], 'GY'],
+	'code 35, then green' => [[$per('track', 'purple', 0, 120), $per('track', 'green', 120, null)], 'YG'],
+	'a caution that came and went inside the lap' => [[$per('track', 'green', 0, 130), $per('track', 'yellow', 130, 160), $per('track', 'green', 160, null)], 'GY'],
+	'a period ending as the lap starts says nothing' => [[$per('track', 'yellow', 0, 100), $per('track', 'none', 100, null)], null],
+	'no flag data' => [[], null],
+	'a flag for this car is not the track\'s' => [[$per('car', 'black', 0, null)], null],
+];
+foreach ($lapFlagCases as $label => [$periods, $want]) {
+	check(Telemetry::lapFlag($periods, 100000, 200000) === $want, "lap flag: {$label}");
+}
+
+// Car 981 with its own run sheet; flags then laps arrive as podium-tap sends them.
+$fCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '981', 'base_km' => 0, 'podium_device' => 'FLAGKEY']);
+$fEvent = $a->insert('events', ['name' => 'Flags', 'start_date' => '2026-11-29', 'end_date' => '2026-12-01']);
+$fEntry = $a->insert('event_entries', ['event_id' => $fEvent, 'asset_id' => $fCar]);
+$fPlan = $a->insert('strategy_plans', ['event_id' => $fEvent, 'entry_id' => $fEntry, 'name' => 'Flag race', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
+$flagItem = fn (string $scope, string $state, string $level, int $atMs, string $label = 'x') => ['kind' => 'flag', 'scope' => $scope, 'state' => $state, 'label' => $label, 'level' => $level, 'code' => 1, 'start_utc' => $atMs];
+$fSession = ['kind' => 'session', 'device' => ['id' => 'flag-dev', 'streamingKey' => 'FLAGKEY']];
+$res = $tA->ingest(['event_device_id' => 'ed-flags', 'items' => [$fSession,
+	$flagItem('track', 'green', 'green', $t0 + 1000, 'Green'),
+	$flagItem('track', 'fcy', 'yellow', $t0 + 150000, 'Full Course Yellow'),
+	$flagItem('track', 'bogus', 'chartreuse', $t0 + 160000),
+	$lapItem(1, $t0 + 100500), $lapItem(2, $t0 + 201000)]]);
+check($res['flags'] === 2 && $res['ignored'] === 1, 'flag periods are stored; one with an unknown level is ignored');
+$fRows = fn () => $a->all('SELECT seq, flag, telemetry_flag FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $fPlan]);
+$got = $fRows();
+check($got[0]['flag'] === 'G' && (int) $got[0]['telemetry_flag'] === 1, 'a green lap is filled G from the flags');
+check($got[1]['flag'] === 'GY' && (int) $got[1]['telemetry_flag'] === 1, 'a lap where the full course yellow came out is filled GY');
+
+// A bridge restart sends the current state again: folded into the period it repeats.
+$tA->ingest(['event_device_id' => 'ed-flags', 'items' => [$flagItem('track', 'fcy', 'yellow', $t0 + 230000), $flagItem('track', 'green', 'green', $t0 + 260000, 'Green')]]);
+$tA->ingest(['event_device_id' => 'ed-flags', 'items' => [$flagItem('track', 'green', 'green', $t0 + 260000, 'Green')]]);
+$fSessionId = $a->value("SELECT id FROM telemetry_sessions WHERE team_id = :team_id AND podium_event_device_id = 'ed-flags'");
+$track = $tA->flagPeriods($fSessionId, ['track']);
+check(array_column($track, 'state') === ['green', 'fcy', 'green'] && $track[1]['end_ms'] === $t0 + 260000 && $track[2]['end_ms'] === null,
+	'a repeated state is folded in, and each period ends when the next starts');
+
+$tA->ingest(['event_device_id' => 'ed-flags', 'items' => [$lapItem(3, $t0 + 301500)]]);
+check($fRows()[2]['flag'] === 'YG', 'a lap that started under the yellow and went green is YG');
+
+// A pace lap the crew marked is not overwritten.
+$a->insert('strategy_laps', ['plan_id' => $fPlan, 'seq' => 4, 'flag' => 'P', 'created_by' => $editor], false);
+$tA->ingest(['event_device_id' => 'ed-flags', 'items' => [$lapItem(4, $t0 + 402000)]]);
+check($fRows()[3]['flag'] === 'P' && (int) $fRows()[3]['telemetry_flag'] === 0, 'a lap the crew marked as pace stays pace');
+
+// Editor saves: a stale copy keeps telemetry's flag; a changed one is the crew's.
+$gyRow = $a->one('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 2', ['p' => $fPlan]);
+$stale = Telemetry::keepFilled(['flag' => 'G'] + $gyRow, $gyRow, $editor, null, 'G');
+check($stale['flag'] === 'GY', 'a save from a browser that had not seen telemetry\'s flag keeps it');
+$crew = Telemetry::keepFilled(['flag' => 'Y'] + $gyRow, $gyRow, $editor, null, 'GY');
+check($crew['flag'] === 'Y' && (int) $crew['telemetry_flag'] === 0, 'the crew changing telemetry\'s flag is final');
+
+// "Add lap" with the flag buttons on G takes the waiting row's race-control flag.
+$tA->ingest(['event_device_id' => 'ed-flags', 'items' => [$flagItem('track', 'fcy', 'yellow', $t0 + 420000, 'Full Course Yellow'), $lapItem(5, $t0 + 502500)]]);
+$absorbed = [];
+$typed = Telemetry::absorbTwin($a, $fPlan, ['id' => Uuid::v7(), 'seq' => 5, 'flag' => 'G', 'lap_ms' => null, 'dash_fuel_used_l' => null, 'entered_ms' => null, 'notes' => null, 'deleted_at' => null], $absorbed);
+check($typed['flag'] === 'GY' && (int) $typed['telemetry_flag'] === 1 && count($absorbed) === 1, 'a typed lap taking telemetry\'s row takes the flag race control showed');
+
+// The status: current flags, and incidents with the sheet's laps they covered.
+$tA->ingest(['event_device_id' => 'ed-flags', 'items' => [$flagItem('car', 'meatball', 'black', $t0 + 430000, 'Meatball'), $flagItem('device', 'pit_timer', 'info', $t0 + 440000)]]);
+$fStatus = $tA->statusForPlan($a->find('strategy_plans', $fPlan));
+check($fStatus['flags']['track']['state'] === 'fcy' && $fStatus['flags']['car']['state'] === 'meatball', 'the status carries the flag showing for the track and for the car');
+check(array_column($fStatus['incidents'], 'state') === ['meatball', 'fcy', 'fcy'], 'incidents are the caution and car flags, newest first (green and info are not incidents)');
+check($fStatus['incidents'][2]['laps'] === [2, 3] && $fStatus['incidents'][2]['end_ms'] === $t0 + 260000, 'an incident says which of the sheet\'s laps it covered and when it ended');
+check($tA->statusForPlan($a->find('strategy_plans', $plan))['flags'] === null, 'a car with no flag data has none in its status');
+
 // ── Telemetry: concurrency, dates, limits ───────────────────────────────────
 
 // Race: the editor saves lap 1 (holding the sheet's lock) while that lap arrives from

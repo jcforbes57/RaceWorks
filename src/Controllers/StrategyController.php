@@ -346,6 +346,7 @@ final class StrategyController {
 				'canRuns' => can('strategy.edit') || can('garage.edit'),
 				'editor' => $this->editorInfo($plan),
 				'telemetry' => $telemetry,
+				'zone' => Lookup::eventZone($event),
 				'drivers' => $this->drivers($event['id']),
 				'fueling' => $event['fueling'],
 				'tires' => RunSheetTires::inventory(scope()),
@@ -455,7 +456,9 @@ final class StrategyController {
 					continue;
 				}
 				if ($existing !== null) {
-					$s->update('strategy_laps', $row['id'], array_diff_key(Telemetry::keepFilled($row, $existing, Auth::userId(), isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null), ['id' => 1]), false);
+					$s->update('strategy_laps', $row['id'], array_diff_key(Telemetry::keepFilled($row, $existing, Auth::userId(),
+						isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
+						isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null), ['id' => 1]), false);
 				} else {
 					$row = Telemetry::absorbTwin($s, $plan['id'], $row, $absorbed);
 					$s->insert('strategy_laps', $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()], false);
@@ -969,7 +972,7 @@ final class StrategyController {
 	private function laps(string $planId): array {
 		$rows = scope()->all(
 			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, excluded, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, stop_data, notes, entered_ms,
-				telemetry_lap_id, telemetry_placeholder,
+				telemetry_lap_id, telemetry_placeholder, telemetry_flag,
 				(created_by IS NULL AND (telemetry_lap_id IS NOT NULL OR telemetry_placeholder = 1)) AS telemetry_unclaimed
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
@@ -979,6 +982,7 @@ final class StrategyController {
 			$row['entered_ms'] = $row['entered_ms'] === null ? null : (int) $row['entered_ms'];
 			$row['telemetry_unclaimed'] = (int) $row['telemetry_unclaimed'];
 			$row['telemetry_placeholder'] = (int) $row['telemetry_placeholder'];
+			$row['telemetry_flag'] = (int) $row['telemetry_flag'];
 		}
 		return $rows;
 	}

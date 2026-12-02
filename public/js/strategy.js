@@ -36,6 +36,7 @@
 		editor: boot.editor,
 		telemetry: boot.telemetry || null,
 		editingId: null,
+		editSeen: null,
 		flag: 'G',
 		syncing: false,
 		problem: null,
@@ -219,7 +220,7 @@
 		lap: ['Lap', function (r) { return r.label; }, function () { return 'l lapno'; }],
 		incl: ['Incl.', function () { return ''; }, function (r) { return 'incl' + (r.excluded ? ' is-excluded' : ''); }],
 		driver: ['Driver', function (r) { return driverNames[r.driver_person_id] || ''; }, function () { return 'l'; }],
-		flag: ['Flag', function (r) { return r.flag + (r.fuelSave ? '·FS' : ''); }, function (r) { return 'flag flag-' + r.flag; }],
+		flag: ['Flag', function (r) { return r.flag + (r.fuelSave ? '·FS' : ''); }, function (r) { return 'flag flag-' + r.flag + (Number(r.telemetry_flag) ? ' race-control' : ''); }],
 		lapTime: ['Lap time', function (r) { return fmt(r.lap_ms); }, function (r) { return (r.isBest ? 'best-lap' : '') + (r.telemetry_lap_id ? ' tele' : ''); }],
 		// Blank on pit laps: an in-lap's gap to the best says nothing.
 		deltaBest: ['Δ best', function (r) { return r.isPit ? '' : (r.isBest && r.deltaBestMs !== null ? 'best' : delta(r.deltaBestMs)); }, function (r) { return r.isBest ? 'calc best-lap' : 'calc'; }],
@@ -314,6 +315,7 @@
 	function render() {
 		safely('control', renderControl);
 		safely('telemetry', renderTelemetry);
+		safely('flags', renderFlags);
 		safely('lap entry', labelSubmit);
 		var result = null;
 		safely('sheet', function () {
@@ -1627,6 +1629,134 @@
 		box.className = stale ? 'stale' : '';
 	}
 
+	// ── Race-control flags (Flagtronics via telemetry) ──────────────────────
+
+	var FLAG_STALE_S = 60;
+	// After a caution, the banner shows green this long.
+	var GREEN_SHOWN_MS = 30000;
+	var flagTimeFmt = (function () {
+		var opts = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
+		try {
+			return new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: boot.zone || undefined }, opts));
+		} catch (e) {
+			return new Intl.DateTimeFormat('en-US', opts);   // a zone this browser doesn't know: its own
+		}
+	})();
+
+	function clockLen(ms) {
+		var s = Math.max(0, Math.floor(ms / 1000));
+		var h = Math.floor(s / 3600);
+		var m = Math.floor(s / 60) % 60;
+		var sec = s % 60;
+		return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
+	}
+
+	// What the banner shows: one entry per flag worth shouting about. A
+	// caution or a flag for our car while it lasts; green for a short while
+	// after a caution ends; the receiver's own warnings (no signal, speeding).
+	function flagBannerItems(t, nowMs) {
+		var f = t && t.flags;
+		if (!f) { return []; }
+		var items = [];
+		var tr = f.track;
+		if (tr && ['yellow', 'purple', 'red', 'black', 'checkered', 'white'].indexOf(tr.level) >= 0) {
+			items.push({ kind: 'track', level: tr.level, label: tr.label, since: tr.start_ms });
+		} else if (tr && tr.level === 'green' && nowMs - tr.start_ms < GREEN_SHOWN_MS &&
+			(t.incidents || []).some(function (i) { return i.scope === 'track' && i.end_ms === tr.start_ms; })) {
+			items.push({ kind: 'track', level: 'green', label: 'Green', since: tr.start_ms });
+		}
+		if (f.car && f.car.level !== 'none' && f.car.level !== 'info') {
+			items.push({ kind: 'car', level: f.car.level, label: f.car.label + (t.car ? ' · ' + t.car : ''), since: f.car.start_ms, state: f.car.state });
+		}
+		if (f.device && f.device.level === 'warn') {
+			items.push({ kind: 'device', level: 'warn', label: f.device.label, since: f.device.start_ms });
+		}
+		return items;
+	}
+
+	function renderFlags() {
+		renderFlagBanner();
+		renderFlagLog();
+	}
+
+	function renderFlagBanner() {
+		var box = $('flag-banner');
+		if (!box) { return; }
+		var t = state.telemetry;
+		var items = flagBannerItems(t, serverNow());
+		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
+		var stale = seen !== null && seen > FLAG_STALE_S;
+		box.textContent = '';
+		items.forEach(function (it) {
+			var el = cell('div', null, 'fb fb-' + it.level + ' fb-' + it.kind + (it.state ? ' fb-' + it.state : ''));
+			el.appendChild(cell('span', null, 'fb-cloth'));
+			el.appendChild(cell('span', it.label, 'fb-label'));
+			var time = cell('span', clockLen(serverNow() - it.since), 'fb-time');
+			time.setAttribute('data-since', it.since);
+			el.appendChild(time);
+			box.appendChild(el);
+		});
+		if (items.length && stale) {
+			box.appendChild(cell('div', 'No telemetry for ' + (seen < 5400 ? Math.round(seen / 60) + ' min' : Math.round(seen / 3600) + ' h') + ': flags as last seen.', 'fb-stale-note'));
+		}
+		box.classList.toggle('stale', stale);
+		box.hidden = !items.length;
+	}
+
+	// Lengths count up between polls; ongoing ones stop counting once the data is stale.
+	function tickFlags() {
+		var now = serverNow();
+		var t = state.telemetry;
+		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
+		var until = seen !== null && seen > FLAG_STALE_S ? now - seen * 1000 : now;
+		document.querySelectorAll('[data-since]').forEach(function (el) {
+			el.textContent = clockLen(until - Number(el.getAttribute('data-since')));
+		});
+	}
+
+	function renderFlagLog() {
+		var box = $('flag-log');
+		if (!box) { return; }
+		var incidents = (state.telemetry && state.telemetry.incidents) || [];
+		box.hidden = !incidents.length;
+		if (!incidents.length) { return; }
+		var now = serverNow();
+		// Totals per kind of caution, for the line above the table.
+		var totals = {};
+		var order = [];
+		incidents.forEach(function (i) {
+			if (i.scope !== 'track') { return; }
+			var key = i.label;
+			if (!totals[key]) { totals[key] = { n: 0, ms: 0, level: i.level }; order.push(key); }
+			totals[key].n += 1;
+			totals[key].ms += (i.end_ms || now) - i.start_ms;
+		});
+		var sum = $('flag-summary');
+		sum.textContent = '';
+		order.forEach(function (k) {
+			var chip = cell('span', null, 'fchip fchip-' + totals[k].level);
+			chip.appendChild(cell('b', totals[k].n + '×'));
+			chip.appendChild(document.createTextNode(' ' + k + ' · ' + clockLen(totals[k].ms)));
+			sum.appendChild(chip);
+		});
+		var body = $('flag-rows');
+		body.textContent = '';
+		incidents.forEach(function (i) {
+			var tr = document.createElement('tr');
+			if (i.end_ms === null) { tr.className = 'ongoing'; }
+			tr.appendChild(cell('td', flagTimeFmt.format(new Date(i.start_ms)), 'num'));
+			var what = cell('td');
+			what.appendChild(cell('span', i.label, 'fchip fchip-' + i.level));
+			if (i.scope !== 'track') { what.appendChild(cell('span', i.scope === 'car' || /speeding/.test(i.state) ? ' our car' : ' flag receiver', 'muted')); }
+			tr.appendChild(what);
+			var len = cell('td', clockLen((i.end_ms || now) - i.start_ms), 'num');
+			if (i.end_ms === null) { len.setAttribute('data-since', i.start_ms); }
+			tr.appendChild(len);
+			tr.appendChild(cell('td', i.laps ? (i.laps[0] === i.laps[1] ? 'lap ' + i.laps[0] : 'laps ' + i.laps[0] + '–' + i.laps[1]) : '', 'num'));
+			body.appendChild(tr);
+		});
+	}
+
 	// The submit button says when "Add lap" will complete a telemetry row.
 	function labelSubmit() {
 		if (state.editingId || !f.submit) { return; }
@@ -1824,6 +1954,10 @@
 			}
 		}
 		var editing = state.editingId ? find(state.editingId) : waiting;
+		// What the form was opened with (an edit) or the waiting row as this
+		// browser has it: the server tells a real change from a copy that
+		// predates telemetry's from these.
+		var seen = state.editingId ? state.editSeen : (waiting ? { flag: waiting.flag, is_pit: Number(waiting.is_pit) || 0 } : null);
 		// Completing telemetry's row keeps what it filled: Dash used, the stop it
 		// ticked for a refuel, its note.
 		var pit = f.pit.checked || !!(waiting && Number(waiting.is_pit));
@@ -1831,13 +1965,17 @@
 		return Object.assign({
 			id: editing ? editing.id : RW.uuid(),
 			seq: editing ? editing.seq : nextSeq(),
-			flag: state.flag,
+			// Completing a waiting row keeps the flag race control showed over
+			// that lap, not the one the flag buttons were left on.
+			flag: !state.editingId && waiting && Number(waiting.telemetry_flag) && state.flag !== 'P' ? waiting.flag : state.flag,
 			driver_person_id: f.driver.value || null,
 			lap_ms: lapMs,
 			is_pit: pit ? 1 : 0,
 			// The pit tick this browser had for the row: the server tells a real
 			// change from a copy that predates telemetry ticking or unticking it.
-			is_pit_seen: editing ? Number(editing.is_pit) || 0 : null,
+			is_pit_seen: seen ? seen.is_pit : null,
+			// Likewise the flag, which telemetry may have set from race control's flags.
+			flag_seen: seen ? seen.flag || null : null,
 			full_tank: f.pit.checked ? (f.full.checked ? 1 : 0) : (pit ? Number(waiting.full_tank) || 0 : 0),
 			fuel_save: f.fs.getAttribute('aria-pressed') === 'true' ? 1 : 0,
 			excluded: editing ? (editing.excluded || 0) : 0,
@@ -1857,6 +1995,7 @@
 
 	function resetForm() {
 		state.editingId = null;
+		state.editSeen = null;
 		f.lap.value = '';
 		f.pit.checked = false;
 		f.full.checked = true;
@@ -1874,6 +2013,7 @@
 		var lap = find(id);
 		if (!lap) { return; }
 		state.editingId = id;
+		state.editSeen = { flag: lap.flag || null, is_pit: Number(lap.is_pit) || 0 };
 		setFlag(lap.flag || 'G');
 		f.driver.value = lap.driver_person_id || '';
 		f.lap.value = lap.lap_ms === null || lap.lap_ms === undefined ? '' : S.fmtMs(lap.lap_ms, false, 3);
@@ -2152,6 +2292,7 @@
 	})();
 	setInterval(heartbeat, HEARTBEAT_MS);
 	setInterval(function () { safely('lap clock', tickLapClock); }, 250);
+	setInterval(function () { safely('flags', tickFlags); }, 1000);
 	setInterval(sync, 5000);
 	window.addEventListener('online', sync);
 })();
