@@ -2,7 +2,7 @@
 
 Version numbers follow [semantic versioning](https://semver.org): 0.x while things are still moving. The number shown in the footer comes from the `VERSION` file.
 
-## Unreleased
+## 0.6.0 — 2026-12-02
 
 Wheels, and sets that match how parts really travel.
 
@@ -26,7 +26,17 @@ Wheels, and sets that match how parts really travel.
 - Fixed: a run sheet's session form saved its odometer end reading one second after the start, while the fuel plan saved it at the planned finish, so the reading moved depending on where it was last saved. Both now use the same times.
 - **Save a job list as a template** (on any list: Save as template): the same jobs and sub-jobs, all to do, not tied to an event or car; the name is suggested without the list's " — event · car" part. The list itself stays as it is.
 - **Drag to reorder jobs** by the ⠿ handle, with a mouse or a finger (or the arrow keys on a focused handle). Jobs move within their own level: top-level jobs among themselves, sub-jobs within their job. The Order number field is gone from the job form.
-- Migrations 021 to 025.
+- Migrations 021_wheels to 025 (021_telemetry_flags from 0.5.0 is separate: they run by name, so both apply): run "Apply updates" after deploying.
+
+## 0.5.0 — 2026-12-01
+
+Race-control flags from a Flagtronics FT200 flag receiver, through telemetry.
+
+- **Lap flags filled from race control:** laps telemetry fills get G, Y, GY or YG from the full-track flags over the lap (full course yellow, code 35, red and black count as caution), so the forecast's caution burn and average green lap use what race control actually showed. Marked ⚑. Pace laps the crew marked stay pace; the crew changing a flag telemetry set is final.
+- **Flag banner** pinned to the top of the run sheet while a caution, red, black or checkered flag, or a flag for our car (black, meatball, pit-in, emergency), is out, with how long it has been out. Each looks like its flag; green shows for 30 s when a caution ends; receiver warnings (no signal, pit-lane or code 35 speeding, low battery) show smaller. Greys out when telemetry goes quiet.
+- **Flags & incidents** log under Stops: when each came out, how long it lasted and which laps it covered, with totals per kind of caution.
+- **`POST /api/telemetry`** takes `flag` items from podium-tap (the start of each flag period).
+- Migration 021: run "Apply updates" after deploying.
 
 ## 0.4.0 — 2026-11-30
 

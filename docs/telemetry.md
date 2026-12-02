@@ -43,6 +43,14 @@ Each completed telemetry lap takes the first row after the last row telemetry fi
 
 **Two laptops on one car:** fuel follows the first podium-tap install that sends for a Podium session (each install has its own `bridge_id`; batches without one count as one more install). Another one's batches still store samples and fill lap times, but never fill Dash used or tick stops, and its refuel count is never compared with the fuel laptop's. If its copy of a lap arrives first, the fuel laptop's copy replaces it when it comes, and the lap's fuel is added to the row then. The telemetry line says "A second laptop is sending for this car: ignored for fuel."
 
+## Race-control flags
+
+With a Flagtronics FT200 flag receiver on the car's CAN bus, mapped into the logger (see podium-tap's `[flags]` settings), podium-tap sends the start of every flag period: the full-track state (green, full course yellow, code 35, red, checkered …), any flag for this car (black, meatball, pit, emergency), and the receiver's own warnings (no signal, pit-lane or code 35 speeding). A period lasts until the next one of the same kind starts. Nothing changes for a car without one.
+
+- **Lap flags:** each lap telemetry fills gets G, Y, GY or YG from the full-track flags over it: Y for a full course yellow, code 35, red or black flag throughout; GY when it started green and saw any caution (even one that came and went within the lap); YG when it started under caution and went green. The sheet's forecast already treats those laps as caution laps (caution burn, and left out of the average green lap). The flag cell shows a small ⚑. A lap the crew marked pace (P) stays pace, and changing a flag telemetry set is final; a save from a sheet that hadn't seen telemetry's flag yet doesn't undo it. "Add lap" over a waiting telemetry row takes the row's race-control flag, not the one the flag buttons were on.
+- **Banner:** a caution, a red or black flag, the checkered flag, or a flag for our car shows in a banner pinned to the top of the run sheet, with how long it has been out. Green shows for 30 s after a caution ends. Receiver warnings show in a smaller orange line. When telemetry has been silent for over a minute the banner greys out and says the flags are as last seen.
+- **Flags & incidents** (under Stops): every caution, flag for our car and receiver warning, newest first, with the time it came out, how long it lasted (counting while it lasts) and the sheet's laps it covered, plus a count and total time for each kind of caution.
+
 ## Logger data
 
 With no CSV import on the run sheet, Logger data comes live from telemetry (**Podium live**): every channel in the car's session, as each lap's average plus "*channel* min" and "*channel* max". Pick up to 12 as lap table columns on the Logger data page. Nothing is stored for it: the values are read from the telemetry laps the sheet's rows were filled from, so a row keeps its values when an earlier one becomes a pace lap or is deleted. Open sheets receive only the chosen columns, and only laps they don't have yet.
@@ -59,6 +67,7 @@ A CSV import takes precedence. The Logger data page has **Delete the import** to
    {"kind": "session", "device": {"id": "…", "name": "…", "streamingKey": "…"}, "event": {"id": "…", "name": "…"},
     "start_time": "2026-11-30T18:21:04+00:00", "channels": [{"name": "dash_fuel_l", "units": "", "sample_rate": 10}]},
    {"kind": "sample", "utc": 1796080454978, "data": {"Utc": 1796080454978, "dash_fuel_l": 44, "calc_fuel_used_l": 12.6}},
+   {"kind": "flag", "scope": "track", "state": "fcy", "label": "Full Course Yellow", "level": "yellow", "code": 91, "start_utc": 1796080450100},
    {"kind": "lap", "lap": 12, "lap_time_s": 100.4, "lap_time_source": "logger", "start_utc": …, "end_utc": …,
     "partial": false, "laps_skipped": 0, "fuel": {"dash_fuel_l": {"at_line": 44, "used": 2}},
     "stats": {"calc_fuel_used_l": {"min": 10.0, "max": 12.6, "avg": 11.3, "first": 10.0, "last": 12.6, "n": 1004}}}
@@ -71,6 +80,8 @@ A CSV import takes precedence. The Logger data page has **Delete the import** to
 | 401 | unknown or revoked key | sets the batch aside |
 | 400 / 413 | the batch can never be accepted (not JSON, over 10 MB unzipped, no event_device_id, too many items) | sets the batch aside |
 | 5xx, no answer | try again | keeps it and re-sends |
+
+A flag item's `scope` is `track`, `car`, `device` or `local`; `level` is one of green, yellow, purple, red, black, white, checkered, blue, warn, info, none, and an item with anything else is ignored. The same start sent twice is stored once.
 
 Unknown item kinds and unusable items are skipped and counted as `ignored`, so a newer podium-tap can send things this version doesn't know yet. Times are milliseconds since 1970 UTC. Samples closer than 0.9 s to the last one kept are dropped, whatever rate the laptop sends.
 

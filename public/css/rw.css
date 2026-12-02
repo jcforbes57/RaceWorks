@@ -651,6 +651,88 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .control-state .who { color: var(--text); font-weight: 600; }
 .telemetry-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
 .telemetry-state .stale { color: var(--orange); }
+
+/* Race-control flag banner: the one place this sheet shouts. It stays
+   pinned to the top while the lap table scrolls, and each flag looks like
+   its cloth (waving yellow, purple 35, checkers, the meatball). */
+.flag-banner { position: sticky; top: 0; z-index: 40; display: grid; gap: 4px; margin: 0 0 10px; padding-top: 4px; background: var(--bg); }
+.fb {
+	--fb-bg: var(--yellow); --fb-ink: #000;
+	position: relative; overflow: hidden; display: flex; align-items: center; gap: 14px;
+	padding: 10px 16px; border-radius: var(--radius);
+	background-color: var(--fb-bg); color: var(--fb-ink);
+	font-weight: 800; font-size: 1.35rem; letter-spacing: 0.08em; text-transform: uppercase;
+	animation: fb-in 0.35s cubic-bezier(.2, .9, .3, 1.3);
+}
+/* A sheen sweeping across, like light on moving cloth. */
+.fb::after {
+	content: ""; position: absolute; inset: 0; pointer-events: none;
+	background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.28) 48%, transparent 62%);
+	background-size: 260% 100%; animation: fb-sheen 2.6s linear infinite;
+}
+.fb-label { flex: 1; position: relative; z-index: 1; }
+.fb-time { position: relative; z-index: 1; font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 1.1rem; font-weight: 700; opacity: 0.85; }
+
+/* The little flag on its pole, flapping. */
+.fb-cloth { position: relative; z-index: 1; width: 34px; height: 24px; flex: none; margin-left: 6px; }
+.fb-cloth::before { content: ""; position: absolute; left: -6px; top: -4px; bottom: -8px; width: 3px; border-radius: 2px; background: currentColor; opacity: 0.8; }
+.fb-cloth::after {
+	content: ""; position: absolute; inset: 0; border-radius: 1px 3px 3px 1px;
+	background: var(--fb-flag, var(--fb-bg)); box-shadow: 0 0 0 1.5px var(--fb-ink);
+	transform-origin: left center; animation: fb-flap 0.9s ease-in-out infinite alternate;
+}
+
+.fb-yellow { --fb-bg: var(--yellow); }
+.fb-yellow .fb-cloth::after { animation-duration: 0.45s; }   /* waved, not hung */
+.fb-purple { --fb-bg: #7c3aed; --fb-ink: #fff; }
+.fb-purple .fb-cloth::after { content: "35"; display: grid; place-items: center; font-size: 0.7rem; font-weight: 900; color: #fff; letter-spacing: 0; }
+.fb-red { --fb-bg: var(--red); --fb-ink: #000; animation: fb-in 0.35s, fb-pulse 1.1s ease-in-out infinite; }
+.fb-black { --fb-bg: #000; --fb-ink: #fff; --fb-flag: #000; --fb-glow: rgba(255, 255, 255, 0.6); box-shadow: inset 0 0 0 2px #fff; animation: fb-in 0.35s, fb-pulse 1.1s ease-in-out infinite; }
+.fb-meatball { --fb-flag: radial-gradient(circle at 50% 50%, var(--orange) 0 34%, #000 36%); }
+.fb-white { --fb-bg: #f4f4f4; }
+.fb-green { --fb-bg: var(--green); animation: fb-in 0.35s, fb-fade 30s linear forwards; }
+.fb-checkered {
+	--fb-bg: #000; --fb-ink: #fff;
+	--fb-flag: repeating-conic-gradient(#fff 0 25%, #000 0 50%) 0 0 / 12px 12px;
+	background-image: repeating-conic-gradient(#1b1b1b 0 25%, #000 0 50%); background-size: 28px 28px;
+}
+.fb-warn { --fb-bg: var(--orange-tint); --fb-ink: var(--orange); font-size: 0.95rem; padding: 6px 14px; box-shadow: inset 0 0 0 1px var(--orange); }
+.fb-warn .fb-cloth { display: none; }
+.fb-warn .fb-time { font-size: 0.85rem; }
+.flag-banner.stale .fb { filter: grayscale(0.85) brightness(0.7); }
+.flag-banner.stale .fb::after, .flag-banner.stale .fb-cloth::after { animation: none; }
+.fb-stale-note { font-size: 0.8rem; color: var(--orange); padding: 2px 4px; }
+
+@keyframes fb-in { from { transform: translateY(-8px) scaleY(0.7); opacity: 0; } }
+@keyframes fb-sheen { from { background-position: 130% 0; } to { background-position: -130% 0; } }
+@keyframes fb-flap {
+	from { transform: perspective(80px) rotateY(0deg) skewY(0deg); }
+	to { transform: perspective(80px) rotateY(-28deg) skewY(5deg); }
+}
+@keyframes fb-pulse { 50% { box-shadow: 0 0 0 3px var(--fb-glow, var(--fb-bg)), 0 0 22px 4px var(--fb-glow, var(--fb-bg)); } }
+@keyframes fb-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+	.fb, .fb::after, .fb-cloth::after { animation: none !important; }
+}
+
+/* Flag log under the sheet. */
+.flag-log { margin: 22px 0 10px; max-width: 760px; }
+.flag-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.fchip {
+	display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+	text-transform: uppercase; letter-spacing: 0.04em; background: var(--bg-field); color: var(--text);
+}
+.fchip b { font-weight: 800; }
+.fchip-yellow { background: var(--yellow); color: #000; }
+.fchip-purple { background: #7c3aed; color: #fff; }
+.fchip-red { background: var(--red); color: #000; }
+.fchip-black { background: #000; color: #fff; box-shadow: inset 0 0 0 1px #fff; }
+.fchip-warn { background: var(--orange-tint); color: var(--orange); box-shadow: inset 0 0 0 1px var(--orange); }
+.flag-log tr.ongoing td { background: var(--bg-raise); }
+.flag-log tr.ongoing td:nth-child(3)::after { content: " ●"; color: var(--red); animation: fb-blink 1s steps(2) infinite; }
+@keyframes fb-blink { 50% { opacity: 0; } }
+/* A lap flag set from race control's flags rather than by hand. */
+table.sheet td.race-control::after { content: "⚑"; font-size: 0.65em; margin-left: 2px; vertical-align: super; opacity: 0.7; }
 /* Lap time filled from car telemetry rather than typed. */
 td.tele { text-decoration: underline dotted var(--text-3); text-underline-offset: 3px; }
 .sync-state { font-size: 0.74rem; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; }
