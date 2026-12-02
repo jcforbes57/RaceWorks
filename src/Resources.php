@@ -40,6 +40,44 @@ final class Resources {
 		return array_keys(self::all());
 	}
 
+	/**
+	 * The distance unit for a session form: its car's odometer unit, or for a
+	 * new session the unit every car in the event shares (null if they differ).
+	 */
+	private static function sessionUnit(?array $row, ?array $parent): ?string {
+		if ($row) {
+			return \RaceWorks\Odometer::unit(scope()->find('assets', $row['asset_id']));
+		}
+		$units = array_unique(array_map(
+			fn ($a) => \RaceWorks\Odometer::unit($a),
+			$parent ? scope()->all('SELECT a.odometer_unit FROM event_entries e JOIN assets a ON a.id = e.asset_id WHERE e.team_id = :team_id AND e.event_id = :event', ['event' => $parent['id']]) : [],
+		));
+		return count($units) === 1 ? $units[0] : null;
+	}
+
+	/** Odometer start / end on a session form, in its car's odometer unit. */
+	private static function sessionOdometerFields(?array $row, ?array $parent = null): array {
+		$asset = $row ? scope()->find('assets', $row['asset_id']) : null;
+		$unit = $asset ? \RaceWorks\Odometer::unit($asset) : self::sessionUnit(null, $parent);
+		$current = [];
+		if ($row) {
+			foreach (scope()->all(
+				'SELECT which, odometer_km FROM odometer_readings WHERE team_id = :team_id
+				 AND (session_id = :id OR plan_id IN (SELECT id FROM strategy_plans WHERE team_id = :team_id AND session_id = :id))',
+				['id' => $row['id']],
+			) as $r) {
+				$current[$r['which']] = round((float) \RaceWorks\Core\Units::kmTo((float) $r['odometer_km'], $unit), 1);
+			}
+		}
+		$label = $unit ? ' (' . $unit . ')' : '';
+		$help = $unit ? null : "In the car's odometer unit (set on the car).";
+		return [
+			'odo_start' => ['label' => 'Odometer start' . $label, 'type' => 'decimal', 'virtual' => true, 'value' => $current['start'] ?? null, 'help' => $help],
+			'odo_end' => ['label' => 'Odometer end' . $label, 'type' => 'decimal', 'virtual' => true, 'value' => $current['end'] ?? null,
+				'help' => 'Readings are the truth for distance: off-track driving counts too.'],
+		];
+	}
+
 	public static function get(string $name): array {
 		$all = self::all();
 		if (!isset($all[$name])) {
@@ -72,12 +110,15 @@ final class Resources {
 					'postal_code' => ['label' => 'ZIP / postal code', 'max' => 20],
 					'timezone' => ['label' => 'Time zone', 'type' => 'select', 'options' => Time::zoneOptions(), 'required' => true,
 						'help' => 'Session and schedule times at this track are shown in this zone'],
+					'latitude' => ['label' => 'Latitude', 'type' => 'decimal', 'decimals' => 6, 'placeholder' => '30.1328',
+						'help' => 'For the weather forecast. Leave blank to look it up from the city (right-click the track in a map to copy exact numbers).'],
+					'longitude' => ['label' => 'Longitude', 'type' => 'decimal', 'decimals' => 6, 'placeholder' => '-97.6411'],
 					'distance_from_base_km' => ['label' => 'Distance from shop', 'type' => 'distance'],
 					'drive_minutes_from_base' => ['label' => 'Drive time from shop', 'type' => 'int', 'unit' => 'minutes'],
 					'website_url' => ['label' => 'Website', 'type' => 'url', 'max' => 255],
-					'logo_url' => ['label' => 'Logo image URL', 'type' => 'url', 'max' => 255],
-					'map_url' => ['label' => 'Track map image URL', 'type' => 'url', 'max' => 255],
-					'paddock_map_url' => ['label' => 'Paddock map image URL', 'type' => 'url', 'max' => 255],
+					'logo_url' => ['label' => 'Logo', 'type' => 'upload'],
+					'map_url' => ['label' => 'Track map', 'type' => 'upload'],
+					'paddock_map_url' => ['label' => 'Paddock map', 'type' => 'upload'],
 				] + ($row === null ? [
 					'first_layout_length' => ['label' => 'Track length', 'type' => 'distance', 'virtual' => true,
 						'help' => 'Creates the "Full course" layout. Add more layouts on the track page.'],
@@ -85,6 +126,15 @@ final class Resources {
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
 				'defaults' => fn () => ['timezone' => tz()],
+				// A new city with the old coordinates left as they were: forget them, so
+				// the forecast looks the new place up instead of using the old position.
+				'prepare' => function (array $data, ?array $row): array {
+					if ($row && ($data['city'] ?? null) !== $row['city']
+						&& (float) ($data['latitude'] ?? 0) === (float) $row['latitude'] && (float) ($data['longitude'] ?? 0) === (float) $row['longitude']) {
+						$data['latitude'] = $data['longitude'] = null;
+					}
+					return $data;
+				},
 				'after_save' => function (string $id, array $data, ?array $row, ?array $parent, array $extra): void {
 					if ($row === null && !empty($extra['first_layout_length'])) {
 						scope()->insert('track_layouts', [
@@ -112,7 +162,7 @@ final class Resources {
 					'turns' => ['label' => 'Turns', 'type' => 'int'],
 					'direction' => ['label' => 'Direction', 'type' => 'select', 'blank' => '—', 'options' => ['cw' => 'Clockwise', 'ccw' => 'Counter-clockwise']],
 					'is_default' => ['label' => 'Default layout', 'type' => 'checkbox', 'check_label' => 'Use for new events at this track'],
-					'map_url' => ['label' => 'Map image URL', 'type' => 'url', 'max' => 255],
+					'map_url' => ['label' => 'Layout map', 'type' => 'upload', 'help' => 'Shown instead of the track map for events on this layout.'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
 				'defaults' => fn () => ['name' => 'Full course'],
@@ -135,8 +185,8 @@ final class Resources {
 					'name' => ['label' => 'Series name', 'required' => true, 'max' => 120, 'placeholder' => 'World Racing League'],
 					'short_name' => ['label' => 'Short name', 'max' => 20, 'placeholder' => 'WRL'],
 					'website_url' => ['label' => 'Website', 'type' => 'url', 'max' => 255],
-					'rulebook_url' => ['label' => 'Rule book URL', 'type' => 'url', 'max' => 255],
-					'logo_url' => ['label' => 'Logo image URL', 'type' => 'url', 'max' => 255],
+					'rulebook_url' => ['label' => 'Rule book', 'type' => 'upload', 'accept' => 'image,pdf', 'help' => 'Upload the PDF so the doc link never breaks.'],
+					'logo_url' => ['label' => 'Logo', 'type' => 'upload'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 					// Rules: run sheets and setups are checked against these.
 					'min_weight_kg' => ['label' => 'Rules: minimum car weight', 'type' => 'weight', 'help' => 'Without driver'],
@@ -206,8 +256,13 @@ final class Resources {
 					'owner_text' => ['label' => 'Owner (if not in People)', 'max' => 120],
 					'preferred_mechanic_id' => ['label' => 'Preferred mechanic', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
 					'preferred_engineer_id' => ['label' => 'Preferred engineer', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
-					'base_km' => ['label' => 'Track distance before RaceWorks', 'type' => 'distance', 'help' => 'Distance already on the car when you started tracking it here'],
-					'photo_url' => ['label' => 'Photo URL', 'type' => 'url', 'max' => 255],
+					'odometer_unit' => ['label' => 'Odometer reads in', 'type' => 'select', 'blank' => 'Team setting (' . distance_unit() . ')', 'options' => ['km' => 'Kilometres', 'mi' => 'Miles'],
+						'help' => 'For typing and showing odometer readings on this car'],
+					'base_km' => ['label' => 'Track distance before RaceWorks', 'type' => 'distance',
+						// In the car's odometer unit, so a km car's starting distance is typed in km.
+						'distance_unit' => $row['odometer_unit'] ?? null,
+						'help' => 'Distance already on the car when you started tracking it here, in ' . ($row['odometer_unit'] ?? null ? "the car's odometer unit" : "the team's unit (set the car's odometer unit to change it)") . '. Once the car has odometer readings, they take over.'],
+					'photo_url' => ['label' => 'Photo', 'type' => 'upload'],
 					'podium_device' => ['label' => 'Podium device', 'max' => 64,
 						'help' => 'The streaming key typed into the logger (or Podium\'s device id). Live telemetry from it is matched to this car.'],
 					'podium_fuel_used_channel' => ['label' => 'Telemetry: fuel used channel', 'max' => 40, 'suggest' => Telemetry::channelNames($row['id'] ?? null),
@@ -364,9 +419,36 @@ final class Resources {
 						'help' => 'Links this session to a setup version'],
 					'laps' => ['label' => 'Laps', 'type' => 'int', 'required' => true],
 					'distance_km_override' => ['label' => 'Distance override', 'type' => 'distance',
-						'help' => 'Leave blank to use laps × layout length'],
+						'distance_unit' => self::sessionUnit($row, $parent),
+						'help' => 'Leave blank to use laps × layout length. In the car\'s odometer unit' . (self::sessionUnit($row, $parent) ? '' : ' (cars here differ, so the team\'s unit)') . '.'],
+				] + self::sessionOdometerFields($row, $parent) + [
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
+				// Odometer start / end become readings for the car (in its odometer unit).
+				'after_save' => function (string $id, array $data, ?array $row, ?array $parent, array $extra): void {
+					$session = scope()->find('track_sessions', $id);
+					$asset = $session ? scope()->find('assets', $session['asset_id']) : null;
+					if (!$asset) {
+						return;
+					}
+					$unit = \RaceWorks\Odometer::unit($asset);
+					$t = strtotime($session['starts_at'] . ' UTC');
+					// A run sheet's session shares the run sheet's readings (one pair, editable in
+					// either place), at the same times the fuel plan uses: just before the start,
+					// and at the planned finish (start + session length).
+					$plan = scope()->one('SELECT id, race_length_ms FROM strategy_plans WHERE team_id = :team_id AND session_id = :id LIMIT 1', ['id' => $id]);
+					$planId = $plan['id'] ?? null;
+					$endOffset = $plan ? max(1, intdiv((int) $plan['race_length_ms'], 1000)) : 1;
+					foreach (['start' => -1, 'end' => $endOffset] as $which => $offset) {
+						$v = $extra['odo_' . $which] ?? null;
+						$km = is_numeric($v) ? (float) \RaceWorks\Core\Units::toKm((float) $v, $unit) : null;
+						$key = $planId ? ['plan_id' => $planId, 'which' => $which] : ['session_id' => $id, 'which' => $which];
+						$warn = \RaceWorks\Odometer::save(scope(), $asset['id'], gmdate('Y-m-d H:i:s', $t + $offset), $km, $key, $planId ? 'run_sheet' : 'session');
+						if ($warn) {
+							flash($warn, 'warn');
+						}
+					}
+				},
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
 					if (!empty($data['setup_id'])) {
 						$setupAsset = scope()->value('SELECT asset_id FROM setups WHERE id = :id AND team_id = :team_id', ['id' => $data['setup_id']]);
@@ -396,7 +478,7 @@ final class Resources {
 				'perm' => 'garage.edit',
 				'fields' => fn () => [
 					'name' => ['label' => 'Name', 'required' => true, 'max' => 60, 'placeholder' => 'Tire'],
-					'category' => ['label' => 'Kind', 'type' => 'select', 'options' => ['tire' => 'Tire (inside / center / outside tread)', 'brake_disc' => 'Brake disc (thickness)', 'brake_pad' => 'Brake pad (thickness)', 'other' => 'Other']],
+					'category' => ['label' => 'Kind', 'type' => 'select', 'options' => ['tire' => 'Tire (inside / center / outside tread)', 'wheel' => 'Wheel (tires mount on it)', 'brake_disc' => 'Brake disc (thickness)', 'brake_pad' => 'Brake pad (thickness)', 'other' => 'Other']],
 					'positions' => ['label' => 'Positions', 'required' => true, 'max' => 120, 'help' => 'Comma-separated, e.g. FL,FR,RL,RR'],
 					'life_km' => ['label' => 'Expected life', 'type' => 'distance', 'help' => 'Parts past this distance are flagged'],
 					'min_wear_mm' => ['label' => 'Minimum tread / thickness', 'type' => 'tread', 'help' => 'Readings below this are flagged'],
@@ -455,10 +537,24 @@ final class Resources {
 				'perm' => 'garage.edit',
 				'fields' => fn () => [
 					'part_type_id' => ['label' => 'Part type', 'type' => 'select', 'required' => true, 'options' => Lookup::partTypes()],
+					'axle' => ['label' => 'Axle', 'type' => 'select', 'blank' => 'All four corners', 'options' => ['front' => 'Front axle (FL, FR)', 'rear' => 'Rear axle (RL, RR)'],
+						'help' => 'Brake pads and discs: one set per axle. Tires and wheels: all four corners.'],
 					'name' => ['label' => 'Set name', 'required' => true, 'max' => 60, 'placeholder' => 'Set 12'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 					'retired_on' => ['label' => 'Retired on', 'type' => 'date'],
 				],
+				// Pads and discs need an axle; other sets cover every corner.
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					$category = scope()->value('SELECT category FROM part_types WHERE team_id = :team_id AND id = :id', ['id' => $data['part_type_id'] ?? '']);
+					$axleType = in_array($category, \RaceWorks\Garage::AXLE_CATEGORIES, true);
+					if ($axleType && empty($data['axle'])) {
+						$errors['axle'] = 'Brake pads and discs come in axle sets: choose front or rear.';
+					}
+					if (!$axleType) {
+						$data['axle'] = null;
+					}
+					return $data;
+				},
 				'back' => fn (?array $row) => $row ? '/sets/' . $row['id'] : '/garage/sets',
 				'after_delete' => fn () => '/garage/sets',
 			],
@@ -515,17 +611,58 @@ final class Resources {
 				'label' => 'job',
 				'perm' => 'jobs.edit',
 				'parent' => ['key' => 'list_id', 'table' => 'job_lists'],
-				'fields' => fn () => [
-					'title' => ['label' => 'Job', 'required' => true, 'max' => 200, 'wide' => true],
-					'details' => ['label' => 'Details', 'type' => 'textarea', 'wide' => true],
-					'assignee_person_id' => ['label' => 'Assigned to', 'type' => 'select', 'blank' => 'Anyone', 'options' => Lookup::people()],
-					'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['todo' => 'To do', 'doing' => 'In progress', 'done' => 'Done']],
-					'due_date' => ['label' => 'Due', 'type' => 'date'],
-					'sort_order' => ['label' => 'Order', 'type' => 'int', 'help' => 'Lower numbers list first'],
-				],
-				'defaults' => fn () => ['status' => 'todo', 'sort_order' => 100],
+				'fields' => function (?array $row, ?array $parent) {
+					$listId = $row['list_id'] ?? $parent['id'] ?? null;
+					$hasSubs = $row && scope()->value('SELECT 1 FROM jobs WHERE team_id = :team_id AND parent_id = :id LIMIT 1', ['id' => $row['id']]);
+					// Headings it could go under: top-level jobs of the same list (one level only).
+					$headings = $listId && !$hasSubs ? options(scope()->all(
+						'SELECT id, title FROM jobs WHERE team_id = :team_id AND list_id = :list AND parent_id IS NULL AND id <> :me ORDER BY sort_order',
+						['list' => $listId, 'me' => $row['id'] ?? ''],
+					), 'title') : [];
+					return [
+						'title' => ['label' => 'Job', 'required' => true, 'max' => 200, 'wide' => true],
+						'details' => ['label' => 'Details', 'type' => 'textarea', 'wide' => true],
+					] + ($headings ? ['parent_id' => ['label' => 'Under', 'type' => 'select', 'blank' => '— Top level', 'options' => $headings,
+						'help' => 'Make this a sub-job of another job']] : []) + [
+						'assignee_person_id' => ['label' => 'Assigned to', 'type' => 'select', 'blank' => 'Anyone', 'options' => Lookup::people()],
+						'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['todo' => 'To do', 'doing' => 'In progress', 'done' => 'Done'],
+							'help' => $hasSubs ? 'Done ticks all its sub-jobs; it ticks itself when they are all done.' : null],
+						'due_date' => ['label' => 'Due', 'type' => 'date'],
+					];
+				},
+				'defaults' => fn () => ['status' => 'todo'],
+				// Sub-jobs, below the form when editing (add them the same way as on the list).
+				'below' => fn (array $row) => partial('jobs/_subjobs', ['job' => $row]),
+				'after_save' => function (string $id, array $data, ?array $row): void {
+					$job = scope()->find('jobs', $id);
+					// A heading's status carries to its sub-jobs; a sub-job's moves its heading.
+					if ($row && ($row['status'] === 'done') !== ($job['status'] === 'done')) {
+						\RaceWorks\Jobs::setDone(scope(), $job, $job['status'] === 'done');
+					}
+					foreach (array_unique(array_filter([$row['parent_id'] ?? null, $job['parent_id']])) as $parentId) {
+						\RaceWorks\Jobs::syncParent(scope(), $parentId);
+					}
+				},
+				'after_delete' => function (array $row) {
+					if ($row['parent_id']) {
+						\RaceWorks\Jobs::syncParent(scope(), $row['parent_id']);
+					}
+					return '/job-lists/' . $row['list_id'];
+				},
 				'prepare' => function (array $data, ?array $row): array {
-					$data['sort_order'] ??= 100;
+					if ($row === null) {
+						// New jobs go at the end of their level.
+						$data['sort_order'] = 10 + (int) scope()->value(
+							'SELECT COALESCE(MAX(sort_order), 0) FROM jobs WHERE team_id = :team_id AND list_id = :list AND parent_id <=> :parent',
+							['list' => $data['list_id'] ?? '', 'parent' => $data['parent_id'] ?? null],
+						);
+					} elseif (($data['parent_id'] ?? null) !== $row['parent_id']) {
+						// Moved under another heading (or back to the top): to the end there.
+						$data['sort_order'] = 10 + (int) scope()->value(
+							'SELECT COALESCE(MAX(sort_order), 0) FROM jobs WHERE team_id = :team_id AND list_id = :list AND parent_id <=> :parent',
+							['list' => $row['list_id'], 'parent' => $data['parent_id'] ?? null],
+						);
+					}
 					// Keep "who finished it and when" in step with the status.
 					if (($data['status'] ?? '') === 'done' && ($row === null || $row['status'] !== 'done')) {
 						$data['done_at'] = gmdate('Y-m-d H:i:s');
@@ -668,7 +805,7 @@ final class Resources {
 					'drive_minutes_to_track' => ['label' => 'Drive to track', 'type' => 'int', 'unit' => 'minutes'],
 					'confirmation' => ['label' => 'Confirmation #', 'max' => 80],
 					'url' => ['label' => 'Listing / booking URL', 'type' => 'url', 'max' => 500],
-					'photo_url' => ['label' => 'Photo URL', 'type' => 'url', 'max' => 500],
+					'photo_url' => ['label' => 'Photo', 'type' => 'upload'],
 					'is_tbd' => ['label' => 'Status', 'type' => 'checkbox', 'check_label' => 'Still to be decided (TBD)'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true, 'help' => 'Shown in the event doc, e.g. "Everyone has their own bedroom"'],
 				],

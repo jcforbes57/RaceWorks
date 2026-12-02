@@ -173,6 +173,38 @@ $u = $garage->usage([$t1, $t2]);
 check($u[$t1]['laps'] === 3, 'run sheet: the old tire gets laps 1-3 (the in-lap included), not the whole session');
 check($u[$t2]['laps'] === 2, 'run sheet: the new tire counts from the lap after the stop');
 check(abs($u[$t2]['km'] - 2 * 5.0) < 0.001, 'run sheet tire distance uses the session layout length');
+
+// Odometer readings are the truth: a test drive between sessions counts.
+$padType2 = $a->insert('part_types', ['name' => 'Pad (odo)', 'category' => 'brake_pad']);
+$odoPad = $a->insert('parts', ['part_type_id' => $padType2, 'serial' => 'OD-1', 'initial_km' => 0]);
+$a->insert('installations', ['part_id' => $odoPad, 'asset_id' => $car, 'position' => 'FL', 'installed_at' => '2026-08-01 00:00:00']);
+$a->insert('odometer_readings', ['asset_id' => $car, 'read_at' => '2026-08-01 01:00:00', 'odometer_km' => 5000]);
+$a->insert('track_sessions', ['asset_id' => $car, 'layout_id' => $layout, 'starts_at' => '2026-08-02 15:00:00', 'laps' => 4, 'kind' => 'test']);
+$a->insert('odometer_readings', ['asset_id' => $car, 'read_at' => '2026-08-03 12:00:00', 'odometer_km' => 5045]);
+check(abs($garage->usage([$odoPad])[$odoPad]['km'] - 45.0) < 0.001, 'odometer: a pad gets the 20 km session and the 25 km test drive the session list never saw');
+check(abs($garage->usage([$odoPad], '2026-08-02 16:00:00')[$odoPad]['km'] - 45.0) < 0.001 && abs($garage->usage([$odoPad], '2026-08-02 12:00:00')[$odoPad]['km']) < 0.001, 'odometer: distance up to a moment (for the wear chart)');
+check(\RaceWorks\Odometer::check($a, $car, $a->insert('odometer_readings', ['asset_id' => $car, 'read_at' => '2026-08-04 00:00:00', 'odometer_km' => 4990])) !== null, 'odometer: a reading lower than an earlier one is flagged');
+
+// Sub-jobs: "-" lines nest under the heading above; a heading follows its sub-jobs.
+$jl = $a->insert('job_lists', ['title' => 'Unpack & Setup']);
+foreach (['Unpack Trailer - Items to Garage:', '-Tire carts', '-Tool box', 'Unpack Trailer - Items to Pit Lane:', '-Timing stand', '-Fire extinguisher', 'Fuel up'] as $n => $t) {
+	$a->insert('jobs', ['list_id' => $jl, 'title' => $t, 'sort_order' => ($n + 1) * 10]);
+}
+check(\RaceWorks\Jobs::nestDashes($a, $jl) === 4, 'sub-jobs: four "-" lines nest under their headings');
+$garage = $a->value("SELECT id FROM jobs WHERE team_id = :team_id AND list_id = :l AND title LIKE 'Unpack Trailer - Items to Garage%'", ['l' => $jl]);
+$subs = $a->all('SELECT * FROM jobs WHERE team_id = :team_id AND parent_id = :p ORDER BY sort_order', ['p' => $garage]);
+check(array_column($subs, 'title') === ['Tire carts', 'Tool box'], 'sub-jobs: dashes dropped, order kept');
+$counts = fn () => $a->one('SELECT ' . \RaceWorks\Jobs::countsSql() . ' FROM job_lists l WHERE l.team_id = :team_id AND l.id = :l', ['l' => $jl]);
+check((int) $counts()['total'] === 5, 'sub-jobs: progress counts work items (4 sub-jobs + 1 plain job), not headings');
+\RaceWorks\Jobs::setDone($a, $subs[0], true);
+check($a->value('SELECT status FROM jobs WHERE team_id = :team_id AND id = :id', ['id' => $garage]) === 'todo', 'sub-jobs: one of two done, heading still open');
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $subs[1]['id']), true);
+check($a->value('SELECT status FROM jobs WHERE team_id = :team_id AND id = :id', ['id' => $garage]) === 'done', 'sub-jobs: all done ticks the heading');
+$a->insert('jobs', ['list_id' => $jl, 'parent_id' => $garage, 'title' => 'Car', 'sort_order' => 30]);
+\RaceWorks\Jobs::syncParent($a, $garage);
+check($a->value('SELECT status FROM jobs WHERE team_id = :team_id AND id = :id', ['id' => $garage]) === 'todo', 'sub-jobs: a new open sub-job reopens the heading');
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $garage), true);
+check((int) $a->value("SELECT COUNT(*) FROM jobs WHERE team_id = :team_id AND parent_id = :p AND status = 'done'", ['p' => $garage]) === 3 && (int) $counts()['done'] === 3, 'sub-jobs: ticking the heading ticks all its sub-jobs');
 check($u[$t1]['sessions'] === 1, 'the logged session is not counted again through the installation');
 
 // Bulk naming: "18-R08-{S}{P}" in sets of four gives 18-R08-11..14, 21..24.
@@ -193,6 +225,40 @@ check(count(\RaceWorks\Checklist::parse(\RaceWorks\Checklist::WORK_LIST_718)) ==
 $pads = \RaceWorks\Controllers\ChecklistsController::padsByCorner(['FA 1' => 14, 'FA 2' => 13.5, 'FA 3' => 13, 'FA 4' => 12.5, 'RA 2' => 11, 'RA 4' => 'x']);
 check($pads['FL'] === ['inside_mm' => 13.5, 'center_mm' => null, 'outside_mm' => 14.0] && $pads['FR'] === ['inside_mm' => 13.0, 'center_mm' => null, 'outside_mm' => 12.5], 'pads: FA 1-4 read LF outer, LF inner, RF inner, RF outer');
 check(array_keys($pads) === ['FL', 'FR', 'RL'] && $pads['RL']['inside_mm'] === 11.0 && $pads['RL']['outside_mm'] === null, 'pads: rear the same way, blank and bad corners left out');
+
+// ── Odometer ────────────────────────────────────────────────────────────────
+$sess = ['s1' => ['2026-05-01 10:00:00', 10.0], 's2' => ['2026-05-02 10:00:00', 10.0], 's3' => ['2026-05-10 10:00:00', 10.0]];
+$plain = \RaceWorks\Odometer::fromArrays('car', 100.0, [], $sess);
+check(abs($plain->at('car', '2026-05-03 00:00:00') - 120.0) < 1e-9, 'odometer: no readings = base + sessions, as before');
+$odo = \RaceWorks\Odometer::fromArrays('car', 100.0, [['2026-05-01 09:00:00', 1000.0], ['2026-05-03 00:00:00', 1050.0]], $sess);
+check(abs($odo->sessionKm('car', 's1') - 25.0) < 1e-9 && abs($odo->sessionKm('car', 's2') - 25.0) < 1e-9, 'odometer: 50 km between readings shared over two 10 km sessions = 25 each');
+check(abs($odo->at('car', '2026-05-01 12:00:00') - 1025.0) < 1e-9, 'odometer: after the first session, 1000 + 25');
+check(abs($odo->at('car', '2026-05-11 00:00:00') - 1060.0) < 1e-9, 'odometer: after the last reading, sessions add on top (1050 + 10)');
+check(abs($odo->at('car', '2026-04-30 00:00:00') - 1000.0) < 1e-9, 'odometer: before the first reading, counting back over sessions');
+$show = \RaceWorks\Odometer::fromArrays('car', 0.0, [['2026-06-01 00:00:00', 2000.0], ['2026-06-03 00:00:00', 2040.0]], []);
+check(abs($show->at('car', '2026-06-02 00:00:00') - 2020.0) < 1e-9, 'odometer: no sessions between readings (a car show), spread by time');
+
+// ── Garage: axle sets ─────────────────────────────────────────────────────────
+$pad = ['category' => 'brake_pad', 'positions' => 'FL,FR,RL,RR'];
+check(\RaceWorks\Garage::setPositions($pad, 'front') === ['FL', 'FR'] && \RaceWorks\Garage::setPositions($pad, 'rear') === ['RL', 'RR'], 'brake pad sets cover one axle');
+check(\RaceWorks\Garage::setPositions(['category' => 'tire', 'positions' => 'FL,FR,RL,RR'], 'front') === ['FL', 'FR', 'RL', 'RR'], 'tire sets cover every corner, whatever axle says');
+check(\RaceWorks\Garage::setPositions($pad, null) === ['FL', 'FR', 'RL', 'RR'], 'a pad set with no axle yet still lists every corner (flagged on the Sets page)');
+
+// ── Typing times on a phone number pad ───────────────────────────────────────
+check(\RaceWorks\Core\Time::parseDuration('1.35.500') === 95500 && \RaceWorks\Core\Time::parseDuration('1,35,5') === 95500
+	&& \RaceWorks\Core\Time::parseDuration('95,5') === 95500 && \RaceWorks\Core\Time::parseDuration('0.30.00') === 30000 && \RaceWorks\Core\Time::parseDuration('0.30.00.0') === 1800000, 'times: dots and commas stand in for colons (two or more), the last is always the decimal point');
+
+// ── Weather ──────────────────────────────────────────────────────────────────
+check(\RaceWorks\Weather::compass(200) === 'SSW' && \RaceWorks\Weather::compass(359) === 'N' && \RaceWorks\Weather::compass(90) === 'E', 'weather: wind direction as a compass point');
+$fc = ['hourly' => ['time' => [0, 3600, 7200, 10800, 14400], 'precipitation_probability' => [10, 60, 80, 20, 50], 'precipitation' => [0, 0, 1.2, 0, 0],
+	'weather_code' => [0, 61, 63, 3, 80], 'temperature_2m' => [20, 19, 18, 18, 17], 'wind_speed_10m' => [10, 12, 14, 9, 8], 'wind_gusts_10m' => [20, 25, 30, 15, 12],
+	'wind_direction_10m' => [180, 190, 200, 210, 220], 'is_day' => [1, 1, 1, 1, 0]]];
+check(\RaceWorks\Weather::spells($fc, 0, 18000) === [['from' => 3600, 'to' => 10800], ['from' => 14400, 'to' => 18000]], 'weather: wet hours make rain spells, start to end');
+$h = \RaceWorks\Weather::hour($fc, 15000);
+check($h['icon'] === 'rain' && $h['label'] === 'Rain showers' && \RaceWorks\Weather::hour($fc, 99999) === null, 'weather: the hour for a time, and nothing past the forecast');
+
+// ── Uploads ──────────────────────────────────────────────────────────────────
+check(\RaceWorks\Uploads::isLocal('/f/' . str_repeat('a1', 16)) && !\RaceWorks\Uploads::isLocal('https://example.com/logo.png') && !\RaceWorks\Uploads::isLocal('/f/../config'), 'uploads: our files are told apart from links elsewhere (and odd paths)');
 
 // ── Pit clock ────────────────────────────────────────────────────────────────
 $entries = [['id' => 'e1', 'race_number' => '979', 'nickname' => 'Cayman'], ['id' => 'e2', 'race_number' => '980', 'nickname' => 'Cayman 2']];

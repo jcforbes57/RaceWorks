@@ -28,11 +28,12 @@ namespace RaceWorks;
  *       pressures_next   cold pressures for the next session → its actual start
  *       pitlane          tire set (and pressures) taken to pit lane: recorded only
  *       pads             8 pad thicknesses → wear readings on the car's pads in the garage
+ *       odometer         the car's odometer (in its own unit) → an odometer reading
  *
  * Each line becomes a checklist item; its options are kept as JSON (spec).
  */
 final class Checklist {
-	public const LINKS = ['pumpout', 'fuel_next', 'tires_next', 'pressures_next', 'pitlane', 'pads'];
+	public const LINKS = ['pumpout', 'fuel_next', 'tires_next', 'pressures_next', 'pitlane', 'pads', 'odometer'];
 
 	/** @return list<array{section: ?string, label: string, spec: array}> */
 	public static function parse(string $definition): array {
@@ -91,7 +92,7 @@ final class Checklist {
 	public const WORK_LIST_718 = <<<'TXT'
 # Between-session work list (GMG IMPC 718RS). Edit freely; see the help below the box.
 ## After the session
-KM on dash | input: km
+Odometer on dash | link: odometer
 Fuel used on dash | input: L
 Pump out fuel | link: pumpout | note: Actual litres or weight pumped out; goes to the session's fuel plan
 Clean inside and out

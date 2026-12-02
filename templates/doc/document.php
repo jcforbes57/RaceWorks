@@ -18,13 +18,13 @@ $slots = ['breakfast' => 'Breakfast', 'lunch' => 'Lunch', 'dinner' => 'Dinner', 
 $banner = function (bool $repeat) use ($event, $track, $series, $team, $location) {
 	ob_start(); ?>
 	<div class="doc-banner<?= $repeat ? ' repeat' : '' ?>">
-		<div><?php if (!empty($series['logo_url'])): ?><img src="<?= e($series['logo_url']) ?>" alt="<?= e($series['name']) ?>"><?php elseif (!empty($track['logo_url'])): ?><img src="<?= e($track['logo_url']) ?>" alt="<?= e($track['name']) ?>"><?php endif; ?></div>
+		<div><?php if (!empty($series['logo_url'])): ?><img src="<?= e(media_url($series['logo_url'])) ?>" alt="<?= e($series['name']) ?>"><?php elseif (!empty($track['logo_url'])): ?><img src="<?= e(media_url($track['logo_url'])) ?>" alt="<?= e($track['name']) ?>"><?php endif; ?></div>
 		<div class="doc-title">
 			<strong><?= e($event['name']) ?></strong>
 			<?php if ($track): ?><div><?= e($track['name']) ?></div><?php endif; ?>
 			<div><?= e($location) ?><?= $location ? ' &nbsp; ' : '' ?><?= e(fmt_date_range($event['start_date'], $event['end_date'])) ?></div>
 		</div>
-		<div><?php if (!empty($team['logo_url'])): ?><img src="<?= e($team['logo_url']) ?>" alt="<?= e($team['name']) ?>"><?php endif; ?></div>
+		<div><?php if (!empty($team['logo_url'])): ?><img src="<?= e(media_url($team['logo_url'])) ?>" alt="<?= e($team['name']) ?>"><?php endif; ?></div>
 	</div>
 	<?php return ob_get_clean();
 };
@@ -34,8 +34,10 @@ $sections['team'] = 'Team, Drivers, Car Data & Event Info';
 if (!empty($blocks['attire']) || !empty($blocks['safety'])) {
 	$sections['attire'] = 'Attire';
 }
-if (!empty($blocks['weather'])) {
-	$sections['weather'] = 'Weather';
+$forecastDays ??= [];
+$hasWeather = !empty($blocks['weather']) || $forecastDays;
+if ($hasWeather) {
+	$sections['weather'] = $blocks['weather']['title'] ?? 'Weather';
 }
 if ($travel || !empty($blocks['travel'])) {
 	$sections['travel'] = 'Travel';
@@ -102,7 +104,7 @@ if (!empty($blocks['general'])) {
 				</div>
 				<div>
 					<strong><?= e(trim($en['year'] . ' ' . $en['make'] . ' ' . $en['model'])) ?></strong> <span>(<?= e($en['nickname']) ?>)</span>
-					<?php if ($en['photo_url']): ?><img class="doc-img" src="<?= e($en['photo_url']) ?>" alt="<?= e($en['nickname']) ?>"><?php endif; ?>
+					<?php if ($en['photo_url']): ?><img class="doc-img" src="<?= e(media_url($en['photo_url'])) ?>" alt="<?= e($en['nickname']) ?>"><?php endif; ?>
 				</div>
 			</div>
 		<?php endforeach; ?>
@@ -110,7 +112,7 @@ if (!empty($blocks['general'])) {
 		<?php if ($links || $series): ?>
 			<div class="doc-links">
 				<?php if ($series && $series['website_url']): ?><p>Series Website: <a href="<?= e($series['website_url']) ?>"><?= e($series['name']) ?></a></p><?php endif; ?>
-				<?php if ($series && $series['rulebook_url']): ?><p>Series Rule Book: <a href="<?= e($series['rulebook_url']) ?>"><?= e($series['short_name'] ?: $series['name']) ?> Rule Book</a></p><?php endif; ?>
+				<?php if ($series && $series['rulebook_url']): ?><p>Series Rule Book: <a href="<?= e(media_url($series['rulebook_url'])) ?>"><?= e($series['short_name'] ?: $series['name']) ?> Rule Book</a></p><?php endif; ?>
 				<?php foreach ($links as $l): ?>
 					<p><?= e($l['label']) ?>: <a href="<?= e($l['url']) ?>"><?= e($l['link_text'] ?: $l['url']) ?></a></p>
 				<?php endforeach; ?>
@@ -129,16 +131,18 @@ if (!empty($blocks['general'])) {
 				<h3><?= e($blocks['safety']['title']) ?></h3>
 				<div class="doc-text"><?= rich($blocks['safety']['body']) ?></div>
 			<?php endif; ?>
-			<?php if (!empty($blocks['weather'])): ?>
-				<h2 id="doc-weather"><?= e($blocks['weather']['title']) ?></h2>
-				<div class="doc-text"><?= rich($blocks['weather']['body']) ?></div>
+			<?php if ($hasWeather): ?>
+				<h2 id="doc-weather"><?= e($sections['weather']) ?></h2>
+				<?= partial('doc/_forecast', ['days' => $forecastDays, 'event' => $event]) ?>
+				<?php if (!empty($blocks['weather'])): ?><div class="doc-text"><?= rich($blocks['weather']['body']) ?></div><?php endif; ?>
 			<?php endif; ?>
 		</section>
-	<?php elseif (!empty($blocks['weather'])): ?>
+	<?php elseif ($hasWeather): ?>
 		<section class="doc-section" id="doc-weather">
 			<?= $banner(true) ?>
-			<h2><?= e($blocks['weather']['title']) ?></h2>
-			<div class="doc-text"><?= rich($blocks['weather']['body']) ?></div>
+			<h2><?= e($sections['weather']) ?></h2>
+			<?= partial('doc/_forecast', ['days' => $forecastDays, 'event' => $event]) ?>
+			<?php if (!empty($blocks['weather'])): ?><div class="doc-text"><?= rich($blocks['weather']['body']) ?></div><?php endif; ?>
 		</section>
 	<?php endif; ?>
 
@@ -183,7 +187,7 @@ if (!empty($blocks['general'])) {
 							</table>
 						<?php endif; ?>
 					</div>
-					<div><?php if ($l['photo_url']): ?><img class="doc-img" src="<?= e($l['photo_url']) ?>" alt="<?= e($l['name']) ?>"><?php endif; ?></div>
+					<div><?php if ($l['photo_url']): ?><img class="doc-img" src="<?= e(media_url($l['photo_url'])) ?>" alt="<?= e($l['name']) ?>"><?php endif; ?></div>
 				</div>
 			<?php endforeach; ?>
 		</section>
@@ -199,8 +203,8 @@ if (!empty($blocks['general'])) {
 			<?php endif; ?>
 			<?php if ($track['address']): ?><p><?= e($track['address']) ?><?= $location ? ', ' . e($location) : '' ?></p><?php endif; ?>
 			<?php $map = !empty($layout['map_url']) ? $layout['map_url'] : $track['map_url']; ?>
-			<?php if ($map): ?><img class="doc-img" src="<?= e($map) ?>" alt="Track map"><?php endif; ?>
-			<?php if ($track['paddock_map_url']): ?><img class="doc-img" src="<?= e($track['paddock_map_url']) ?>" alt="Paddock map"><?php endif; ?>
+			<?php if ($map): ?><img class="doc-img" src="<?= e(media_url($map)) ?>" alt="Track map"><?php endif; ?>
+			<?php if ($track['paddock_map_url']): ?><img class="doc-img" src="<?= e(media_url($track['paddock_map_url'])) ?>" alt="Paddock map"><?php endif; ?>
 			<?php if ($track['notes']): ?><div class="doc-text"><?= rich($track['notes']) ?></div><?php endif; ?>
 		</section>
 	<?php endif; ?>

@@ -9,6 +9,7 @@ use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Time;
+use RaceWorks\Core\Units;
 use RaceWorks\RunSheetTires;
 
 /**
@@ -208,13 +209,29 @@ final class ChecklistsController {
 		return $list;
 	}
 
+	/** The car a checklist is for (its entry, or its run sheet's), or null. */
+	private function listAsset(array $list, ?array $plan = null): ?array {
+		$plan ??= $list['plan_id'] ? scope()->find('strategy_plans', $list['plan_id']) : null;
+		$entryId = $list['entry_id'] ?: ($plan['entry_id'] ?? null);
+		$assetId = $entryId ? scope()->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $entryId]) : null;
+		return $assetId ? scope()->find('assets', (string) $assetId) : null;
+	}
+
 	/** Items with the checker's name, ready for the page. */
 	private function items(string $listId): array {
+		// An odometer item shows one number in the car's odometer unit.
+		$list = scope()->find('checklists', $listId);
+		$odoUnit = $list ? \RaceWorks\Odometer::unit($this->listAsset($list)) : distance_unit();
 		return array_map(fn ($r) => [
 			'id' => $r['id'],
 			'section' => $r['section'],
 			'label' => $r['label'],
-			'spec' => json_decode((string) $r['spec'], true) ?: (object) [],
+			'spec' => (function ($spec) use ($odoUnit) {
+				if (($spec['link'] ?? null) === 'odometer') {
+					$spec['input'] = $odoUnit;
+				}
+				return $spec ?: (object) [];
+			})(json_decode((string) $r['spec'], true) ?: []),
 			'status' => $r['status'],
 			'value' => $r['value_json'] ? json_decode($r['value_json'], true) : null,
 			'comment' => $r['comment'],
@@ -236,7 +253,9 @@ final class ChecklistsController {
 		$num = fn ($x, float $max = 100000) => is_numeric($x) && abs((float) $x) <= $max ? round((float) $x, 3) : null;
 		$out = [];
 		$link = $spec['link'] ?? null;
-		if (in_array($link, ['pumpout', 'fuel_next'], true)) {
+		if ($link === 'odometer') {
+			$out['n'] = $num($v['n'] ?? null, 10000000);
+		} elseif (in_array($link, ['pumpout', 'fuel_next'], true)) {
 			$out['l'] = $num($v['l'] ?? null, 500);
 		} elseif (in_array($link, ['tires_next', 'pitlane', 'pressures_next'], true)) {
 			if ($link !== 'pressures_next' && is_string($v['set_id'] ?? null)) {
@@ -321,6 +340,15 @@ final class ChecklistsController {
 				return 'Saved as ' . $plan['name'] . "'s actual start pressures.";
 			case 'pads':
 				return $this->savePadWear($list, $plan, $value['f'] ?? [], $itemId);
+			case 'odometer':
+				$asset = $this->listAsset($list, $plan);
+				if (!$asset || !isset($value['n'])) {
+					return null;
+				}
+				$unit = \RaceWorks\Odometer::unit($asset);
+				$warn = \RaceWorks\Odometer::save(scope(), $asset['id'], Time::nowUtc(), (float) Units::toKm((float) $value['n'], $unit),
+					['checklist_item_id' => $itemId], 'checklist', mb_substr('Checklist: ' . $list['title'], 0, 255));
+				return $warn ?? 'Saved as ' . $asset['nickname'] . "'s odometer.";
 		}
 		return null;
 	}

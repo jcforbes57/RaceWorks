@@ -23,6 +23,8 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 			<?php foreach (entry_crew($plan['entry_id']) as $role => $who): ?><span class="sep">/</span><?= e($role) ?> <?= e($who) ?><?php endforeach; ?>
 		</div>
 	</div>
+	<!-- Forecast, filled by public/js/run-weather.js -->
+	<div class="strat-weather" id="strat-weather" data-url="<?= e(url('/strategy/' . $plan['id'] . '/weather')) ?>" aria-live="polite" hidden></div>
 	<div class="actions">
 		<?php if (can('strategy.edit')): ?><a class="btn" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Settings</a><?php endif; ?>
 		<?php if ($event['fueling'] === 'jugs'): ?><a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a><?php endif; ?>
@@ -81,7 +83,7 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 	</div>
 	<div class="field f-time">
 		<label for="f-lap">Lap time</label>
-		<input id="f-lap" name="lap" inputmode="decimal" placeholder="1:35.500" title="Type g, y or p here to switch the flag">
+		<input id="f-lap" name="lap" inputmode="decimal" placeholder="1:35.500" title="1:35.500, or on a phone 1.35.500 (dots stand in for the colon). Type g, y or p here to switch the flag">
 	</div>
 	<div class="field">
 		<label class="check"><input type="checkbox" id="f-pit" name="pit"> Pit stop</label>
@@ -207,3 +209,4 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 <script type="application/json" id="strategy-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
 <script src="<?= e(asset('js/strategy-engine.js')) ?>" defer></script>
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
+<script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>

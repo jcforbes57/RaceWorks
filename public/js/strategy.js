@@ -1011,7 +1011,7 @@
 		if (!box) { return; }
 		var p = state.plan;
 		var sig = JSON.stringify([p.logger ? Object.keys(p.logger.laps || p.logger.byTelemetry || {}).length : 0, p.race_length_ms, p.target_lap_ms, p.fuel_per_lap_l, p.reserve_l, p.transit_fuel_l, p.intended_laps, p.tank_capacity_l,
-			p.start_fuel_l, p.pumpout_l, p.dash_start_l, p.dash_end_l, p.density, s.lap, s.dashRate, p.previous_fuel]);
+			p.start_fuel_l, p.pumpout_l, p.dash_start_l, p.dash_end_l, p.density, s.lap, s.dashRate, p.previous_fuel, p.odometer, state.fuelPlanNote]);
 		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
 		box.textContent = '';
@@ -1027,7 +1027,8 @@
 			var el = document.createElement('input');
 			el.inputMode = 'decimal';
 			el.disabled = !canEdit;
-			el.value = kind === 'int' ? (value === null || value === undefined ? '' : value) : toUnit(pnum(value));
+			// int and odo (odometer, in the car's own unit) are shown as typed; fuel is converted.
+			el.value = kind === 'int' || kind === 'odo' ? (value === null || value === undefined ? '' : value) : toUnit(pnum(value));
 			el.addEventListener('input', refresh);
 			fields[key] = { el: el, kind: kind || 'fuel' };
 			wrap.appendChild(el);
@@ -1063,7 +1064,7 @@
 			var f = fields[key];
 			var v = numOrNull(f.el.value);
 			if (v === null || Number.isNaN(v)) { return null; }
-			return f.kind === 'int' ? Math.round(v) : v * U.litresPerUnit;
+			return f.kind === 'int' ? Math.round(v) : f.kind === 'odo' ? v : v * U.litresPerUnit;
 		}
 		var outs = {};
 		function result(key, label) {
@@ -1099,6 +1100,11 @@
 			outs.pumpRate.textContent = vs(r.pumpRate);
 			outs.dashUsed.textContent = r.dashUsed === null ? '—' : toUnit(r.dashUsed) + ' ' + U.fuel;
 			outs.dashRate.textContent = vs(r.dashRate);
+			if (outs.odoDriven) {
+				var a = value('odo_start');
+				var b = value('odo_end');
+				outs.odoDriven.textContent = a !== null && b !== null ? (b - a).toFixed(1) + ' ' + odo.unit + (s.lap ? ' · ' + ((b - a) / s.lap).toFixed(2) + ' ' + odo.unit + '/lap run' : '') : '—';
+			}
 		}
 
 		var head = document.createElement('div');
@@ -1136,6 +1142,14 @@
 		outs.intended = cell('p', '', 'warn-text');
 		before.appendChild(outs.intended);
 		before.appendChild(pair('start_fuel_l', 'Installed', p.start_fuel_l));
+		// Readings taken before the session, mirrored by the end readings in After:
+		// dash fuel level and odometer (the truth for distance, src/Odometer.php).
+		var odo = p.odometer;
+		var startRow = document.createElement('div');
+		startRow.className = 'fp-row';
+		startRow.appendChild(field('dash_start_l', 'Dash level start ' + U.fuel, p.dash_start_l));
+		if (odo) { startRow.appendChild(field('odo_start', 'Odometer start ' + odo.unit, odo.start, 'odo')); }
+		before.appendChild(startRow);
 		cols.appendChild(before);
 
 		var after = document.createElement('section');
@@ -1143,13 +1157,14 @@
 		after.appendChild(pair('pumpout_l', 'Pumped out', p.pumpout_l));
 		after.appendChild(result('pumpUsed', 'Pump used'));
 		after.appendChild(result('pumpRate', 'Pump ' + U.fuel + '/lap'));
-		var dashRow = document.createElement('div');
-		dashRow.className = 'fp-row';
-		dashRow.appendChild(field('dash_start_l', 'Dash level start ' + U.fuel, p.dash_start_l));
-		dashRow.appendChild(field('dash_end_l', 'Dash level end ' + U.fuel, p.dash_end_l));
-		after.appendChild(dashRow);
+		var endRow = document.createElement('div');
+		endRow.className = 'fp-row';
+		endRow.appendChild(field('dash_end_l', 'Dash level end ' + U.fuel, p.dash_end_l));
+		if (odo) { endRow.appendChild(field('odo_end', 'Odometer end ' + odo.unit, odo.end, 'odo')); }
+		after.appendChild(endRow);
 		after.appendChild(result('dashUsed', 'Dash used'));
 		after.appendChild(result('dashRate', 'Dash ' + U.fuel + '/lap'));
+		if (odo) { after.appendChild(result('odoDriven', 'Driven')); }
 		// From the logger, when its export has a fuel-per-lap channel.
 		var lgr = state.plan.logger;
 		var fuelCol = lgr && !lgr.live ? lgr.columns.filter(function (c) { return /fuel.?lap|fuellap|fuel.?per.?lap/i.test(c); })[0] : null;
@@ -1190,6 +1205,7 @@
 			RW.postJSON('/strategy/' + planId + '/fuel-plan', body)
 				.then(function (res) {
 					state.plan = res.plan;
+					state.fuelPlanNote = res.warning || null;
 					adoptRevision(res.revision);
 					save.blur();
 					box.dataset.sig = '';
@@ -1198,6 +1214,7 @@
 				.catch(function () { save.disabled = false; msg.textContent = 'Could not save. Check the connection.'; });
 		});
 		actions.appendChild(save);
+		if (state.fuelPlanNote) { actions.appendChild(cell('span', state.fuelPlanNote, 'warn-text')); }
 		actions.appendChild(msg);
 		box.appendChild(actions);
 	}

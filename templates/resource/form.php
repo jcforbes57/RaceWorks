@@ -17,7 +17,7 @@ $parentKey = $def['parent']['key'] ?? null;
 	<p class="notice notice-error" role="alert">Check the highlighted fields.</p>
 <?php endif; ?>
 
-<form method="post" action="<?= e(url($action)) ?>" class="resource-form" novalidate>
+<form method="post" action="<?= e(url($action)) ?>" class="resource-form" novalidate<?= \RaceWorks\Core\Form::hasUpload($fields) ? ' enctype="multipart/form-data"' : '' ?>>
 	<?= csrf_field() ?>
 	<?php if ($parentKey && $parent && $row === null): ?>
 		<input type="hidden" name="<?= e($parentKey) ?>" value="<?= e($parent['id']) ?>">
@@ -28,6 +28,10 @@ $parentKey = $def['parent']['key'] ?? null;
 		<a class="btn" href="<?= e(url($cancel)) ?>">Cancel</a>
 	</div>
 </form>
+
+<?php if ($row !== null && isset($def['below'])): ?>
+	<?= ($def['below'])($row) ?>
+<?php endif; ?>
 
 <?php if ($row !== null && isset($deleteAction)): ?>
 	<div class="danger-zone">

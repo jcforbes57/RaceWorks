@@ -76,6 +76,10 @@ final class Form {
 			$label .= ' <span class="req" title="Required">*</span>';
 		}
 
+		if ($type === 'upload') {
+			return self::uploadField($name, $f, $value, $error, $label);
+		}
+
 		$input = match ($type) {
 			'textarea' => '<textarea' . $attrs . ' rows="' . (int) ($f['rows'] ?? 4) . '"'
 				. (isset($f['max']) ? ' maxlength="' . (int) $f['max'] . '"' : '') . '>' . e($value) . '</textarea>',
@@ -117,6 +121,30 @@ final class Form {
 				$data[$name] = ($raw !== null && $raw !== '' && $raw !== '0') ? 1 : 0;
 				continue;
 			}
+			if ($type === 'upload') {
+				// A new file wins; "Remove" clears; otherwise keep what was there
+				// (sent back in a hidden field). Files arrive in $_FILES, not $input.
+				$file = $_FILES[$name . '__file'] ?? null;
+				if (is_array($file) && ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+					$team = \RaceWorks\Core\Auth::team();
+					$stored = $team ? \RaceWorks\Uploads::store(scope(), $team['id'], $file, $f['accept'] ?? 'image') : ['error' => 'Sign in to upload.'];
+					if (isset($stored['error'])) {
+						$errors[$name] = $stored['error'];
+					} else {
+						$data[$name] = $stored['url'];
+					}
+				} elseif (!empty($input[$name . '__remove'])) {
+					$data[$name] = null;
+				} elseif (is_string($raw) && $raw !== '' && !\RaceWorks\Uploads::isLocal($raw) && !preg_match('#^https?://#i', $raw)) {
+					$errors[$name] = "{$label}: upload a file.";
+				} else {
+					$data[$name] = ($raw === '' ? null : $raw);
+				}
+				if (!empty($f['required']) && empty($data[$name]) && !isset($errors[$name])) {
+					$errors[$name] = "{$label} is required.";
+				}
+				continue;
+			}
 			if ($raw === null || $raw === '') {
 				if (!empty($f['required'])) {
 					$errors[$name] = "{$label} is required.";
@@ -154,7 +182,7 @@ final class Form {
 					}
 					$n = (float) $number;
 					$data[$name] = match ($type) {
-						'distance' => Units::toKm($n, $ctx['distance_unit'] ?? 'km'),
+						'distance' => Units::toKm($n, self::distanceUnit($f, $ctx)),
 						'tread' => Units::toMm($n, $ctx['tread_unit'] ?? 'mm'),
 						'fuel' => Units::toLitres($n, $ctx['fuel_unit'] ?? 'L'),
 						'weight' => Units::toKg($n, $ctx['weight_unit'] ?? 'kg'),
@@ -241,7 +269,8 @@ final class Form {
 	public static function fromRow(array $fields, array $row, array $ctx): array {
 		$values = [];
 		foreach ($fields as $name => $f) {
-			$v = $row[$name] ?? null;
+			// A virtual field (not a column) can carry its current value.
+			$v = $row[$name] ?? ($f['value'] ?? null);
 			$type = $f['type'] ?? 'text';
 			if ($v === null) {
 				$values[$name] = null;
@@ -249,7 +278,7 @@ final class Form {
 			}
 			$decimals = $f['decimals'] ?? null;
 			$values[$name] = match ($type) {
-				'distance' => self::trim(Units::kmTo((float) $v, $ctx['distance_unit'] ?? 'km'), $decimals ?? 3),
+				'distance' => self::trim(Units::kmTo((float) $v, self::distanceUnit($f, $ctx)), $decimals ?? 3),
 				'tread' => self::trim(Units::mmTo((float) $v, $ctx['tread_unit'] ?? 'mm'), $decimals ?? 3),
 				'fuel' => self::trim(Units::litresTo((float) $v, $ctx['fuel_unit'] ?? 'L'), $decimals ?? 2),
 				'weight' => self::trim(Units::kgTo((float) $v, $ctx['weight_unit'] ?? 'kg'), $decimals ?? 2),
@@ -267,6 +296,59 @@ final class Form {
 	}
 
 	/** 2.27900 → "2.279" */
+	/**
+	 * An upload: the current image (or file name), a file picker, and
+	 * "Remove". The current value rides along in a hidden field, so saving
+	 * without picking a file keeps it. A link to another site still shows,
+	 * with a nudge to upload a copy (links elsewhere break).
+	 */
+	private static function uploadField(string $name, array $f, string $value, ?string $error, string $label): string {
+		$id = 'f_' . $name;
+		$pdf = str_contains($f['accept'] ?? 'image', 'pdf');
+		$html = '<div class="field field-upload' . (!empty($f['wide']) ? ' wide' : '') . ($error !== null ? ' has-error' : '') . '">';
+		$html .= '<label for="' . e($id) . '">' . $label . '</label>';
+		$html .= '<input type="hidden" name="' . e($name) . '" value="' . e($value) . '">';
+		if ($value !== '') {
+			$src = media_url($value);
+			$isPdf = str_ends_with(strtolower(\RaceWorks\Uploads::name($value) ?? $value), '.pdf');
+			$html .= '<div class="upload-current">'
+				. ($isPdf
+					? '<a href="' . e($src) . '" target="_blank" rel="noopener">' . e(\RaceWorks\Uploads::name($value) ?? 'Current file') . '</a>'
+					: '<a href="' . e($src) . '" target="_blank" rel="noopener"><img src="' . e($src) . '" alt=""></a>')
+				. '<label class="check"><input type="checkbox" name="' . e($name) . '__remove" value="1"> Remove</label></div>';
+			if (!\RaceWorks\Uploads::isLocal($value)) {
+				$html .= '<div class="help warn-text">Linked from another site, so it can break. Upload a copy to keep it.</div>';
+			}
+		}
+		$html .= '<input type="file" id="' . e($id) . '" name="' . e($name) . '__file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml' . ($pdf ? ',application/pdf' : '') . '"'
+			. ($error !== null ? ' aria-invalid="true"' : '') . '>';
+		$html .= '<div class="help">' . e(($f['help'] ?? '') . (($f['help'] ?? '') !== '' ? ' ' : '') . ($pdf ? 'PNG, JPEG, GIF, WebP, SVG or PDF' : 'PNG, JPEG, GIF, WebP or SVG') . ', up to ' . (\RaceWorks\Uploads::MAX_BYTES / 1048576) . ' MB.') . '</div>';
+		if ($error !== null) {
+			$html .= '<div class="field-error">' . e($error) . '</div>';
+		}
+		return $html . '</div>';
+	}
+
+	/** Does this set of fields need a multipart form (an upload)? */
+	public static function hasUpload(array $fields): bool {
+		foreach ($fields as $f) {
+			if (($f['type'] ?? '') === 'upload') {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * A distance field's unit: its own ('distance_unit' => 'km', e.g. a car
+	 * whose odometer reads km) or the team's. Typing, showing and the label
+	 * all use this one answer, so they can't disagree.
+	 */
+	private static function distanceUnit(array $f, array $ctx): string {
+		$u = $f['distance_unit'] ?? null;
+		return in_array($u, ['km', 'mi'], true) ? $u : ($ctx['distance_unit'] ?? 'km');
+	}
+
 	private static function trim(?float $n, int $decimals): string {
 		if ($n === null) {
 			return '';
@@ -319,7 +401,7 @@ final class Form {
 
 	private static function unitSuffix(string $type, array $ctx, array $f): string {
 		return match ($type) {
-			'distance' => '(' . ($ctx['distance_unit'] ?? 'km') . ')',
+			'distance' => '(' . self::distanceUnit($f, $ctx) . ')',
 			'tread' => '(' . Units::treadLabel($ctx['tread_unit'] ?? 'mm') . ')',
 			'fuel' => '(' . ($ctx['fuel_unit'] ?? 'L') . ')',
 			'weight' => '(' . ($ctx['weight_unit'] ?? 'kg') . ')',

@@ -47,7 +47,7 @@ final class SettingsController {
 				'help' => 'Turns jug weights into fuel. Each event can override it.'],
 			'base_name' => ['label' => 'Home base name', 'max' => 120, 'placeholder' => 'Shop'],
 			'base_address' => ['label' => 'Home base address', 'max' => 255],
-			'logo_url' => ['label' => 'Team logo image URL', 'type' => 'url', 'max' => 255, 'wide' => true, 'help' => 'Shown at the top of the team doc'],
+			'logo_url' => ['label' => 'Team logo', 'type' => 'upload', 'wide' => true, 'help' => 'Shown on the team doc and the pit clock.'],
 		];
 	}
 

@@ -120,6 +120,15 @@ final class Time {
 		if ($text === '') {
 			return null;
 		}
+		// Phone number pads have no colon: dots and commas work too. With two or
+		// more, all but the last are colons ("1.35.500" = 1:35.500); a single one
+		// is the decimal point ("95,5" = 95.5 s). Browser twin: parseMs in
+		// public/js/strategy-engine.js.
+		$text = str_replace(',', '.', $text);
+		$parts = explode('.', $text);
+		if (!str_contains($text, ':') && count($parts) >= 3) {
+			$text = implode(':', array_slice($parts, 0, -1)) . '.' . end($parts);
+		}
 		if (!preg_match('/^(-)?(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)$/', $text, $m)) {
 			return null;
 		}

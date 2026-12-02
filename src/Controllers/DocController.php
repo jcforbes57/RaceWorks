@@ -76,6 +76,16 @@ final class DocController {
 		$event['layout'] = $event['layout_id'] ? $s->find('track_layouts', $event['layout_id']) : null;
 		$event['series'] = $event['series_id'] ? $s->find('series', $event['series_id']) : null;
 		$event['zone'] = $event['track']['timezone'] ?? tz();
+		// Forecast for each day of the event (Open-Meteo, up to 16 days ahead).
+		$forecastDays = [];
+		$fc = $event['track'] ? \RaceWorks\Weather::forTrack($s, $event['track']) : null;
+		if ($fc && $event['start_date'] && $event['end_date']) {
+			$dates = [];
+			for ($d = strtotime($event['start_date']); $d <= strtotime($event['end_date']); $d += 86400) {
+				$dates[] = date('Y-m-d', $d);
+			}
+			$forecastDays = \RaceWorks\Weather::days($fc, $dates, $event['zone']);
+		}
 
 		$guests = $s->all(
 			'SELECT g.lodging_id, g.room, p.first_name, p.last_name, p.nickname FROM lodging_guests g
@@ -98,6 +108,7 @@ final class DocController {
 		}
 
 		return [
+			'forecastDays' => $forecastDays,
 			'event' => $event,
 			'team' => team(),
 			'entries' => $s->all(

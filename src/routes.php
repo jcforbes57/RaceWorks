@@ -44,6 +44,8 @@ return function (Router $r): void {
 
 	// Event doc shared by unlisted link — no account needed.
 	$r->get('/d/{token}', [DocController::class, 'shared'], ['public' => true]);
+	// Uploaded logos, maps, photos and rule books (the random token is the key).
+	$r->get('/f/{token}', [\RaceWorks\Controllers\FilesController::class, 'show'], ['public' => true]);
 	// Pit clock by unlisted link, for a screen in the pit box without an account.
 	$r->get('/c/{token}', [ClockController::class, 'shared'], ['public' => true]);
 	$r->get('/c/{token}/data', [ClockController::class, 'sharedData'], ['public' => true]);
@@ -78,6 +80,8 @@ return function (Router $r): void {
 
 	$r->get('/assets', [AssetsController::class, 'index']);
 	$r->get('/assets/{id}', [AssetsController::class, 'show']);
+	$r->post('/assets/{id}/odometer', [AssetsController::class, 'addReading'], ['perm' => 'garage.edit']);
+	$r->post('/odometer/{readingId}/delete', [AssetsController::class, 'deleteReading'], ['perm' => 'garage.edit']);
 
 	// ── Events ────────────────────────────────────────────────────────────────
 	$r->get('/events', [EventsController::class, 'index']);
@@ -114,6 +118,10 @@ return function (Router $r): void {
 	$r->get('/sets/{id}', [GarageController::class, 'set']);
 	$r->post('/sets/{id}/members', [GarageController::class, 'addMember'], ['perm' => 'garage.edit']);
 	$r->post('/sets/{id}/members/{memberId}/remove', [GarageController::class, 'removeMember'], ['perm' => 'garage.edit']);
+	$r->post('/sets/{id}/mount', [GarageController::class, 'mountSet'], ['perm' => 'garage.edit']);
+	$r->post('/sets/{id}/dismount', [GarageController::class, 'dismountSet'], ['perm' => 'garage.edit']);
+	$r->post('/parts/{id}/mount', [GarageController::class, 'mountPart'], ['perm' => 'garage.edit']);
+	$r->post('/parts/{id}/dismount', [GarageController::class, 'dismountPart'], ['perm' => 'garage.edit']);
 
 	// ── Setups ────────────────────────────────────────────────────────────────
 	$r->get('/setups', [SetupsController::class, 'index']);
@@ -139,6 +147,9 @@ return function (Router $r): void {
 	$r->post('/job-lists/{id}/add', [JobsController::class, 'quickAdd'], ['perm' => 'jobs.edit']);
 	$r->post('/job-lists/{id}/copy', [JobsController::class, 'copy'], ['perm' => 'jobs.edit']);
 	$r->post('/job-lists/{id}/archive', [JobsController::class, 'archive'], ['perm' => 'jobs.edit']);
+	$r->post('/job-lists/{id}/nest', [JobsController::class, 'nest'], ['perm' => 'jobs.edit']);
+	$r->post('/job-lists/{id}/template', [JobsController::class, 'saveTemplate'], ['perm' => 'jobs.edit']);
+	$r->post('/job-lists/{id}/order', [JobsController::class, 'order'], ['perm' => 'jobs.edit']);
 	$r->post('/jobs/{id}/toggle', [JobsController::class, 'toggle'], ['perm' => 'jobs.edit']);
 
 	// ── Strategy ──────────────────────────────────────────────────────────────
@@ -147,6 +158,7 @@ return function (Router $r): void {
 	$r->get('/strategy/{id}/state', [StrategyController::class, 'state']);
 	$r->post('/strategy/{id}/laps', [StrategyController::class, 'saveLaps'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/summary', [StrategyController::class, 'summary'], ['perm' => 'strategy.edit']);
+	$r->get('/strategy/{id}/weather', [StrategyController::class, 'weather']);
 	$r->post('/strategy/{id}/control', [StrategyController::class, 'control'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/export', [StrategyController::class, 'export']);
 	$r->post('/strategy/{id}/session', [StrategyController::class, 'logSession'], ['perm' => 'strategy.edit']);

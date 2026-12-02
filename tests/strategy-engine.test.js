@@ -553,4 +553,14 @@ test('sprint fuel plan: blank intended laps use the session maximum, rounded up'
 	assert.strictEqual(typed.intendedDefault, false, 'a typed value wins');
 });
 
+test('lap times typed on a phone number pad (no colon key)', () => {
+	assert.strictEqual(S.parseMs('1.35.500'), 95500, 'two dots: minutes.seconds.thousandths');
+	assert.strictEqual(S.parseMs('1,35,5'), 95500, 'commas, as some phones show');
+	assert.strictEqual(S.parseMs('95,5'), 95500, 'one comma is the decimal point');
+	assert.strictEqual(S.parseMs('95.5'), 95500, 'one dot stays seconds');
+	assert.strictEqual(S.parseMs('1:35.500'), 95500, 'colons still work');
+	assert.strictEqual(S.parseMs('2.00.00.0'), 7200000, 'three dots: hours.minutes.seconds');
+	assert.strictEqual(S.parseMs('1.35.5x'), null, 'still rejects junk');
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

@@ -19,7 +19,13 @@ use RaceWorks\Core\Units;
 
 <?php if ($asset['kind'] === 'car'): ?>
 	<div class="figures">
-		<div class="figure"><span class="val"><?= e(fmt_num(\RaceWorks\Core\Units::kmTo($totalKm, distance_unit()), 1)) ?><small><?= e(distance_unit()) ?></small></span><span class="lbl">Track distance</span></div>
+		<?php
+		$last = $distance['last_reading'];
+		// Estimated when sessions have run since the last reading (or there are no readings).
+		$estimated = $last === null || abs($distance['odometer_km'] - $last['km']) > 0.05;
+		?>
+		<div class="figure"><span class="val"><?= e(fmt_num(Units::kmTo($distance['odometer_km'], $odometerUnit), 1)) ?><small><?= e($odometerUnit) ?></small></span>
+			<span class="lbl">Odometer<?= $last === null ? ' (from sessions: no readings yet)' : ($estimated ? ' (estimated since ' . e(date('M j', intdiv($last['at'], 1000))) . ')' : '') ?></span></div>
 		<div class="figure"><span class="val"><?= e($distance['sessions']) ?></span><span class="lbl">Sessions</span></div>
 		<div class="figure"><span class="val"><?= e(fmt_num($distance['laps'])) ?></span><span class="lbl">Laps</span></div>
 		<div class="figure"><span class="val"><?= e($distance['last_run'] ? fmt_dt($distance['last_run'], null, 'M j') : '—') ?></span><span class="lbl">Last run</span></div>
@@ -42,7 +48,7 @@ use RaceWorks\Core\Units;
 					<div class="corner-pos"><span><?= e($pos) ?></span><?php if ($p && $p['set']): ?><span><?= e($p['set']['name']) ?></span><?php endif; ?></div>
 					<?php if ($p): ?>
 						<a class="corner-serial" href="<?= e(url('/parts/' . $p['id'])) ?>"><?= e($p['serial']) ?></a>
-						<div class="corner-meta"><?= e(dist($p['total_km'])) ?> · <?= e(plural($p['usage']['sessions'], 'session')) ?></div>
+						<div class="corner-meta"><?= e(Units::distance($p['total_km'], $odometerUnit)) ?> · <?= e(plural($p['usage']['sessions'], 'session')) ?></div>
 						<?php if ($p['wear']): ?>
 							<div class="corner-meta tread"><?= partial('garage/_wear', ['part' => $p]) ?></div>
 						<?php endif; ?>
@@ -100,7 +106,7 @@ use RaceWorks\Core\Units;
 			<dt>Owner</dt><dd><?= $people['owner_person_id'] ? '<a href="' . e(url('/people/' . $people['owner_person_id']['id'])) . '">' . e(person_name($people['owner_person_id'])) . '</a>' : e($asset['owner_text'] ?: '—') ?></dd>
 			<dt>Mechanic</dt><dd><?= $people['preferred_mechanic_id'] ? e(person_name($people['preferred_mechanic_id'])) : '—' ?></dd>
 			<dt>Engineer</dt><dd><?= $people['preferred_engineer_id'] ? e(person_name($people['preferred_engineer_id'])) : '—' ?></dd>
-			<?php if ((float) $asset['base_km'] > 0): ?><dt>Before RaceWorks</dt><dd><?= e(dist($asset['base_km'])) ?></dd><?php endif; ?>
+			<?php if ((float) $asset['base_km'] > 0): ?><dt>Before RaceWorks</dt><dd><?= e(Units::distance($asset['base_km'], $odometerUnit)) ?></dd><?php endif; ?>
 		</dl>
 		<?php if ($asset['notes']): ?><div class="prose"><?= rich($asset['notes']) ?></div><?php endif; ?>
 
@@ -132,8 +138,40 @@ use RaceWorks\Core\Units;
 		<?php endif; ?>
 	</div>
 	<div>
-		<?php if ($asset['photo_url']): ?><img class="figure-img" src="<?= e($asset['photo_url']) ?>" alt="<?= e($asset['nickname']) ?>"><?php endif; ?>
+		<?php if ($asset['photo_url']): ?><img class="figure-img" src="<?= e(media_url($asset['photo_url'])) ?>" alt="<?= e($asset['nickname']) ?>"><?php endif; ?>
 		<?php if ($asset['kind'] === 'car'): ?>
+			<h2 id="odometer">Odometer</h2>
+			<p class="hint">Readings are the truth for distance: parts' lives count everything the car does, test drives and paddock laps included. Between readings, sessions share out the distance; after the last one they add an estimate until the next reading. Also taken from run sheets (start / end), sessions and the checklist.</p>
+			<?php if (can('garage.edit')): ?>
+				<form method="post" action="<?= e(url('/assets/' . $asset['id'] . '/odometer')) ?>" class="inline-fields">
+					<?= csrf_field() ?>
+					<div class="field tiny"><label for="odo_reading">Reading (<?= e($odometerUnit) ?>)</label><input id="odo_reading" name="odometer" inputmode="decimal" required autocomplete="off"></div>
+					<div class="field"><label for="read_at">When</label><input type="datetime-local" id="read_at" name="read_at" value="<?= e(Time::inputValue(Time::nowUtc(), tz())) ?>"></div>
+					<div class="field"><label for="odo_note">Note</label><input id="odo_note" name="note" maxlength="255" placeholder="After the dyno"></div>
+					<div class="field tiny"><button type="submit" class="btn">Save</button></div>
+				</form>
+			<?php endif; ?>
+			<?php if ($odometerReadings): ?>
+				<table class="grid">
+					<thead><tr><th>When</th><th class="num">Reading</th><th>From</th><th class="act"></th></tr></thead>
+					<tbody>
+					<?php foreach ($odometerReadings as $r): ?>
+						<tr>
+							<td class="nowrap"><?= e(fmt_dt($r['read_at'], null, 'M j, Y g:i A')) ?></td>
+							<td class="num mono"><?= e(number_format((float) Units::kmTo((float) $r['odometer_km'], $odometerUnit), 1)) ?> <span class="muted"><?= e($odometerUnit) ?></span></td>
+							<td><?= e(match ($r['source']) {
+								'run_sheet' => ($r['plan_name'] ?? 'Run sheet') . ' ' . ($r['which'] ?? ''),
+								'session' => ($r['session_name'] ?: 'Session') . ' ' . ($r['which'] ?? ''),
+								'checklist' => 'Checklist',
+								default => 'Typed',
+							}) ?><?php if ($r['note'] || $r['by_name']): ?><span class="sub"><?= e(trim(($r['note'] ?? '') . ($r['by_name'] ? ' · ' . $r['by_name'] : ''), ' ·')) ?></span><?php endif; ?></td>
+							<td class="act"><?php if (can('garage.edit') && $r['source'] === 'manual'): ?><?= post_button('/odometer/' . $r['id'] . '/delete', 'Delete', 'linkish danger', 'Delete this reading?') ?><?php endif; ?></td>
+						</tr>
+					<?php endforeach; ?>
+					</tbody>
+				</table>
+			<?php endif; ?>
+
 			<h2>Recent sessions</h2>
 			<?php if (!$sessions): ?>
 				<p class="empty">No sessions logged. Sessions are added from an event's Sessions tab.</p>
@@ -146,7 +184,7 @@ use RaceWorks\Core\Units;
 							<td class="nowrap"><?= e(fmt_dt($s['starts_at'], $s['timezone'] ?? null, 'M j, Y')) ?></td>
 							<td><?= e(ucfirst($s['kind'])) ?><?= $s['name'] ? ' · ' . e($s['name']) : '' ?><span class="sub"><?= e($s['event_name']) ?></span></td>
 							<td class="num"><?= e($s['laps']) ?></td>
-							<td class="num"><?= e(dist($s['km'])) ?></td>
+							<td class="num"><?= e(Units::distance($s['km'], $odometerUnit)) ?></td>
 						</tr>
 					<?php endforeach; ?>
 					</tbody>

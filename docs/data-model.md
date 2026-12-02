@@ -39,7 +39,9 @@ teams ─┬─ team_members ── users ── user_sessions
 ```
 part_types ── parts ─┬─ installations (part on asset at position, installed_at → removed_at)
          │           ├─ part_set_members (part in set, joined_at → left_at)
+         │           ├─ tire_mounts (tire_part_id, wheel_part_id, mounted_at, dismounted_at: which tire is on which wheel)
          │           └─ wear_readings (inside_mm, center_mm, outside_mm; pads: inner, single, outer; checklist_item_id)
+         │           part_sets.axle front | rear for brake pad and disc sets (NULL = every corner)
          └── part_sets
 ```
 
@@ -68,6 +70,8 @@ Text blocks resolve per section key: the event's own block if it has one, else t
 ```
 events ── strategy_plans (inputs + editor lock + revision) ── strategy_laps (seq, flag, lap_ms, pit fields)
            schedule_items.entry_id (blank = all cars), schedule_items.on_clock (pit clock); events.clock_token (unlisted pit clock link)
+           assets.odometer_unit km | mi; odometer_readings (asset_id, read_at, odometer_km, source manual | run_sheet | session | checklist, plan_id / session_id / checklist_item_id + which start | end)
+             → src/Odometer.php: odometer at any moment = readings, with sessions sharing out the distance between them
            strategy_plans.session_id ── track_sessions (kept in step with the lap count on every lap save)
            strategy_plans.summary_best_ms / summary_fuel_per_lap_l / summary_fuel_laps (from the page's Stats, for the car's history)
 ```
@@ -188,3 +192,5 @@ See [telemetry.md](telemetry.md).
 | Strategy sheet: driver table (Lance / LanceY / LanceFS) | `event_assignments.fuel_*_l`, plus `strategy_laps.fuel_save` |
 | Fuel Jug Weights sheet | `fuel_jugs`, `fuel_stops`, `fuel_stop_jugs` |
 | Strategy sheet: grey calculated cells | `public/js/strategy-engine.js` (never stored) |
+
+jobs.parent_id → jobs (one level of sub-jobs; a job with sub-jobs is done exactly when they all are; src/Jobs.php)

@@ -70,7 +70,8 @@ if (count($points) >= 2) {
 	</div>
 	<div class="actions">
 		<?php if (can('garage.edit')): ?>
-			<?php if ($part['location']): ?>
+			<?php if ($part['category'] === 'wheel'): ?>
+			<?php elseif ($part['location']): ?>
 				<a class="btn" href="<?= e(url('/garage/wear', ['asset_id' => $part['location']['asset_id']])) ?>">Enter wear</a>
 			<?php elseif ($part['set']): ?>
 				<a class="btn" href="<?= e(url('/garage/wear', ['set_id' => $part['set']['set_id']])) ?>">Enter wear</a>
@@ -94,6 +95,7 @@ if (count($points) >= 2) {
 	<?php endif; ?>
 </div>
 
+<?php if ($part['category'] !== 'wheel'): // wheels have no tread to measure ?>
 <div class="section-head">
 	<h2>Wear readings</h2>
 	<div class="actions"><span class="muted small"><?= e(Units::treadLabel($tu)) ?></span></div>
@@ -163,6 +165,8 @@ if (count($points) >= 2) {
 	<?php endif; ?>
 <?php endif; ?>
 
+<?php endif; ?>
+
 <div class="cols">
 	<div>
 		<h2>Installations</h2>
@@ -199,6 +203,37 @@ if (count($points) >= 2) {
 			<?php if ($part['retired_reason']): ?><dt>Retired because</dt><dd><?= e($part['retired_reason']) ?></dd><?php endif; ?>
 		</dl>
 		<?php if ($part['notes']): ?><div class="prose"><?= rich($part['notes']) ?></div><?php endif; ?>
+		<?php if ($partnerCategory): ?>
+			<h2><?= $partnerCategory === 'wheel' ? 'Wheel' : 'Tire' ?></h2>
+			<?php if ($part['mount']): ?>
+				<p><?= $partnerCategory === 'wheel' ? 'Mounted on' : 'Carrying' ?> <a class="mono" href="<?= e(url('/parts/' . $part['mount']['partner_id'])) ?>"><?= e($part['mount']['partner_serial']) ?></a><?= $part['mount']['partner_set'] ? ' <span class="muted">(' . e($part['mount']['partner_set']) . ')</span>' : '' ?>
+					since <?= e(fmt_dt($part['mount']['since'], null, 'M j, Y')) ?>.
+					<?php if (can('garage.edit')): ?><?= post_button('/parts/' . $part['id'] . '/dismount', 'Dismount', 'linkish', 'Take the tire off the wheel now?') ?><?php endif; ?></p>
+				<p class="hint">Installing or removing either one on a car does the same to the other.</p>
+			<?php else: ?>
+				<p class="muted"><?= $partnerCategory === 'wheel' ? 'Not mounted on a wheel.' : 'No tire mounted.' ?></p>
+			<?php endif; ?>
+			<?php if (can('garage.edit') && !$part['retired_on'] && $mountCandidates): ?>
+				<form method="post" action="<?= e(url('/parts/' . $part['id'] . '/mount')) ?>" class="inline-fields">
+					<?= csrf_field() ?>
+					<div class="field">
+						<label for="partner_part_id"><?= $part['mount'] ? 'Move to' : 'Mount on' ?> <?= $partnerCategory === 'wheel' ? 'wheel' : 'tire' ?> (not mounted)</label>
+						<select id="partner_part_id" name="partner_part_id"><?php foreach ($mountCandidates as $c): ?><option value="<?= e($c['id']) ?>"><?= e($c['serial']) ?><?= $c['set'] ? ' · ' . e($c['set']['name']) . ($c['set']['slot'] ? ' ' . e($c['set']['slot']) : '') : '' ?></option><?php endforeach; ?></select>
+					</div>
+					<div class="field tiny"><button type="submit" class="btn">Mount</button></div>
+				</form>
+			<?php endif; ?>
+			<?php if ($mounts): ?>
+				<table class="grid">
+					<tbody>
+					<?php foreach ($mounts as $m): ?>
+						<tr><td><a class="mono" href="<?= e(url('/parts/' . $m['partner_id'])) ?>"><?= e($m['partner_serial']) ?></a></td>
+							<td class="nowrap small muted"><?= e(fmt_dt($m['mounted_at'], null, 'M j, Y')) ?> – <?= $m['dismounted_at'] ? e(fmt_dt($m['dismounted_at'], null, 'M j, Y')) : 'now' ?></td></tr>
+					<?php endforeach; ?>
+					</tbody>
+				</table>
+			<?php endif; ?>
+		<?php endif; ?>
 		<?php if ($sets): ?>
 			<h2>Sets</h2>
 			<table class="grid">

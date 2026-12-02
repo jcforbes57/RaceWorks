@@ -33,7 +33,7 @@ $kinds['inactive'] = 'Inactive';
 				<td><?= e(trim($a['year'] . ' ' . $a['make'] . ' ' . $a['model'])) ?><?php if ($a['color']): ?><span class="sub"><?= e($a['color']) ?></span><?php endif; ?></td>
 				<td class="hide-sm mono"><?= $a['default_number'] ? '#' . e($a['default_number']) : '' ?></td>
 				<td class="hide-sm"><?= e($a['owner_first'] ? trim($a['owner_first'] . ' ' . $a['owner_last']) : $a['owner_text']) ?></td>
-				<td class="num"><?= $a['kind'] === 'car' ? e(dist((float) $a['base_km'] + (float) ($d['km'] ?? 0))) : '' ?></td>
+				<td class="num"><?= $a['kind'] === 'car' ? e(\RaceWorks\Core\Units::distance((float) $a['base_km'] + (float) ($d['km'] ?? 0), \RaceWorks\Odometer::unit($a))) : '' ?></td>
 				<td class="num hide-sm"><?= e($d ? fmt_dt($d['last_run'], null, 'M j, Y') : '') ?></td>
 			</tr>
 		<?php endforeach; ?>
