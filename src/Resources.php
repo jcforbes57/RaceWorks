@@ -343,9 +343,19 @@ final class Resources {
 						'help' => 'Blank = team default. Used to turn jug weights into fuel.'],
 					'highlights' => ['label' => 'Highlights', 'type' => 'textarea', 'wide' => true, 'help' => 'Opening paragraph of the event doc'],
 					'notes' => ['label' => 'Internal notes', 'type' => 'textarea', 'wide' => true],
+					'race_monitor_race' => ['label' => 'Race Monitor race', 'max' => 255, 'placeholder' => 'https://www.race-monitor.com/Live/Race/162619',
+						'help' => 'Paste the event\'s Race Monitor live timing link (or its number). Run sheets show the field: running order, gaps around our car and where a stop would put us.'],
 				] + self::raceControlTabFields($row),
 				'defaults' => fn () => ['status' => 'planned', 'fueling' => 'rig'],
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					// Race Monitor: keep the race number from a pasted link.
+					if (!empty($data['race_monitor_race'])) {
+						if (preg_match('#/Race/(\d+)#i', $data['race_monitor_race'], $m) || preg_match('/^\s*(\d+)\s*$/', $data['race_monitor_race'], $m) || preg_match('/raceid=(\d+)/i', $data['race_monitor_race'], $m)) {
+							$data['race_monitor_race'] = $m[1];
+						} else {
+							$errors['race_monitor_race'] = 'Paste a Race Monitor link like race-monitor.com/Live/Race/162619, or just its number.';
+						}
+					}
 					if (!empty($data['start_date']) && !empty($data['end_date']) && $data['end_date'] < $data['start_date']) {
 						$errors['end_date'] = 'The last day is before the first day.';
 					}

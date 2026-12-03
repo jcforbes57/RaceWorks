@@ -221,7 +221,10 @@
 		incl: ['Incl.', function () { return ''; }, function (r) { return 'incl' + (r.excluded ? ' is-excluded' : ''); }],
 		driver: ['Driver', function (r) { return driverNames[r.driver_person_id] || ''; }, function () { return 'l'; }],
 		flag: ['Flag', function (r) { return r.flag + (r.fuelSave ? '·FS' : ''); }, function (r) { return 'flag flag-' + r.flag + (Number(r.telemetry_flag) ? ' race-control' : ''); }],
-		lapTime: ['Lap time', function (r) { return fmt(r.lap_ms); }, function (r) { return (r.isBest ? 'best-lap' : '') + (r.telemetry_lap_id ? ' tele' : ''); }],
+		// Where the time came from: official timing (solid underline), telemetry (dotted), typed (none).
+		lapTime: ['Lap time', function (r) { return fmt(r.lap_ms); }, function (r) {
+			return (r.isBest ? 'best-lap' : '') + (r.lap_source === 'official' ? ' official' : r.lap_source === 'telemetry' || (!r.lap_source && r.telemetry_lap_id) ? ' tele' : '');
+		}],
 		// Blank on pit laps: an in-lap's gap to the best says nothing.
 		deltaBest: ['Δ best', function (r) { return r.isPit ? '' : (r.isBest && r.deltaBestMs !== null ? 'best' : delta(r.deltaBestMs)); }, function (r) { return r.isBest ? 'calc best-lap' : 'calc'; }],
 		sinceStop: ['Since stop', function (r) { return r.isPit ? 'PIT' : r.sinceStop; }],
@@ -1779,7 +1782,8 @@
 		if (state.editingId || !f.submit) { return; }
 		var w = waitingTelemetryRow();
 		f.submit.textContent = !w ? 'Add lap'
-			: (Number(w.telemetry_placeholder) ? 'Fill in missed lap' : 'Complete lap (' + fmt(Number(w.lap_ms)) + ' from telemetry)');
+			: (Number(w.telemetry_placeholder) || w.lap_ms === null ? 'Fill in missed lap'
+				: 'Complete lap (' + fmt(Number(w.lap_ms)) + (w.lap_source === 'official' ? ' official' : ' from telemetry') + ')');
 	}
 
 	function renderControl() {
@@ -1923,11 +1927,11 @@
 		f.error.hidden = !message;
 	}
 
-	// While the sheet fills from telemetry, "Add lap" completes the earliest
-	// row telemetry added that nobody has saved yet, instead of adding
-	// another row for the same lap.
+	// While the sheet fills from official timing or telemetry, "Add lap"
+	// completes the earliest row they added that nobody has saved yet,
+	// instead of adding another row for the same lap.
 	function waitingTelemetryRow() {
-		if (!state.telemetry || !state.telemetry.fill) { return null; }
+		if (!(state.telemetry && state.telemetry.fill) && !Number(state.plan.timing_fill)) { return null; }
 		return merged().filter(function (l) { return Number(l.telemetry_unclaimed) && !state.outbox[l.id]; })
 			.sort(function (a, b) { return a.seq - b.seq; })[0] || null;
 	}
@@ -1947,7 +1951,7 @@
 			return null;
 		}
 		var waiting = state.editingId ? null : waitingTelemetryRow();
-		// The logger's (GPS) lap time wins over a typed one on telemetry's row.
+		// Official timing's or the logger's lap time wins over a typed one on their row.
 		if (waiting && waiting.lap_ms !== null && waiting.lap_ms !== undefined) {
 			lapMs = Number(waiting.lap_ms);
 		}

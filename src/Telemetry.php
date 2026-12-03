@@ -156,6 +156,10 @@ final class Telemetry {
 						continue;
 					}
 					$counts['laps']++;
+					if (!empty($lap['is_new'])) {
+						// Pair it with official timing's lap for the same crossing.
+						(new Timing($this->s))->matchTelemetryLap($lap);
+					}
 					$seenMs = max($seenMs ?? 0, self::utcMs($item['end_utc']));
 					if ($session['asset_id'] !== null) {
 						$fills[] = [$lap, $session['asset_id'], $fuelFromThisBridge];
@@ -643,7 +647,16 @@ final class Telemetry {
 		}
 		$firstSeq = max($lastFilled, (int) $plan['telemetry_seq_base']) + 1 + (int) $lap['laps_skipped'];
 		$target = null;
-		foreach ($rows as $r) {
+		// Official timing already filled this lap (paired by when it crossed the line): that row.
+		$official = $this->s->value('SELECT id FROM timing_laps WHERE team_id = :team_id AND telemetry_lap_id = :lap', ['lap' => $lap['id']]);
+		if ($official !== null) {
+			foreach ($rows as $r) {
+				if ($r['timing_lap_id'] === $official && $r['telemetry_lap_id'] === null) {
+					$target = $r;
+				}
+			}
+		}
+		foreach ($target === null ? $rows : [] as $r) {
 			if ($r['telemetry_lap_id'] === null && (int) $r['seq'] >= $firstSeq) {
 				$target = $r;
 				break;
@@ -657,8 +670,7 @@ final class Telemetry {
 			}
 		}
 
-		$values = [
-			'lap_ms' => self::lapTime($target['lap_ms'] ?? null, $lap['lap_ms']),
+		$values = self::lapTimeValues($target, $lap['lap_ms']) + [
 			'entered_ms' => $target['entered_ms'] ?? self::dtToMs($lap['end_at']),
 			'telemetry_lap_id' => $lap['id'],
 		] + ($fuel['ok'] ? self::fuelValues($fuel, $target ?? [], (int) $lap['laps_skipped']) : []);
@@ -783,6 +795,23 @@ final class Telemetry {
 		$s->execute("UPDATE `{$table}` SET " . implode(', ', $set) . ', updated_at = :updated_at WHERE id = :id AND team_id = :team_id', $params);
 	}
 
+	/**
+	 * Lap time and its source when telemetry fills a row: official timing's
+	 * time stays; otherwise telemetry's replaces a typed one (see lapTime()).
+	 */
+	public static function lapTimeValues(?array $row, mixed $telemetryMs): array {
+		if (($row['lap_source'] ?? null) === Timing::OFFICIAL && $row['lap_ms'] !== null) {
+			return ['lap_ms' => $row['lap_ms']];
+		}
+		$typed = $row['lap_ms'] ?? null;
+		$ms = self::lapTime($typed, $telemetryMs);
+		if ($ms === null) {
+			return ['lap_ms' => null, 'lap_source' => null];
+		}
+		$usedTelemetry = $telemetryMs !== null && ($typed === null || !self::TYPED_LAP_TIME_WINS);
+		return ['lap_ms' => $ms, 'lap_source' => $usedTelemetry ? Timing::TELEMETRY : ($row['lap_source'] ?? Timing::MANUAL)];
+	}
+
 	/** The lap time a row ends up with when telemetry fills it. */
 	public static function lapTime(mixed $typed, mixed $telemetry): mixed {
 		if (self::TYPED_LAP_TIME_WINS) {
@@ -832,14 +861,15 @@ final class Telemetry {
 				$row['telemetry_pit_crew'] = 1;
 			}
 		}
-		if ($existing['telemetry_lap_id'] === null) {
-			return $row;
-		}
-		foreach (['lap_ms', 'dash_fuel_used_l', 'entered_ms', 'notes'] as $col) {
-			if (($row[$col] ?? null) === null && $existing[$col] !== null) {
-				$row[$col] = $existing[$col];
+		if ($existing['telemetry_lap_id'] !== null || ($existing['timing_lap_id'] ?? null) !== null) {
+			foreach ($existing['telemetry_lap_id'] !== null ? ['lap_ms', 'dash_fuel_used_l', 'entered_ms', 'notes'] : ['lap_ms', 'entered_ms'] as $col) {
+				if (($row[$col] ?? null) === null && $existing[$col] !== null) {
+					$row[$col] = $existing[$col];
+				}
 			}
 		}
+		// The same time as stored keeps its source; a different one is the crew's.
+		$row['lap_source'] = Timing::sourceAfterSave($row['lap_ms'] ?? null, $existing);
 		return $row;
 	}
 
@@ -859,18 +889,28 @@ final class Telemetry {
 			return $row;
 		}
 		$waiting = 'team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL AND created_by IS NULL
-			AND (telemetry_lap_id IS NOT NULL OR telemetry_placeholder = 1)';
+			AND (telemetry_lap_id IS NOT NULL OR timing_lap_id IS NOT NULL OR telemetry_placeholder = 1)';
 		$twin = $s->one("SELECT * FROM strategy_laps WHERE {$waiting} AND seq = :seq LIMIT 1", ['plan' => $planId, 'seq' => $row['seq']]);
-		if ($twin === null && (int) $s->value('SELECT telemetry_fill FROM strategy_plans WHERE id = :plan AND team_id = :team_id', ['plan' => $planId]) === 1) {
+		if ($twin === null && (int) $s->value('SELECT telemetry_fill OR timing_fill FROM strategy_plans WHERE id = :plan AND team_id = :team_id', ['plan' => $planId]) === 1) {
 			$twin = $s->one("SELECT * FROM strategy_laps WHERE {$waiting} ORDER BY seq LIMIT 1", ['plan' => $planId]);
 		}
 		if ($twin === null) {
 			return $row;
 		}
-		self::write($s, 'strategy_laps', $twin['id'], ['telemetry_lap_id' => null, 'telemetry_placeholder' => 0, 'deleted_at' => gmdate('Y-m-d H:i:s')]);
+		self::write($s, 'strategy_laps', $twin['id'], ['telemetry_lap_id' => null, 'timing_lap_id' => null, 'telemetry_placeholder' => 0, 'deleted_at' => gmdate('Y-m-d H:i:s')]);
 		$row['seq'] = (int) $twin['seq'];
 		$row['telemetry_lap_id'] = $twin['telemetry_lap_id'];
-		$row['lap_ms'] = $twin['telemetry_lap_id'] !== null ? self::lapTime($row['lap_ms'] ?? null, $twin['lap_ms']) : ($row['lap_ms'] ?? null);
+		$row['timing_lap_id'] = $twin['timing_lap_id'];
+		// The waiting row's time when it came from a better source than typing.
+		$typed = $row['lap_ms'] ?? null;
+		if ($twin['lap_source'] === Timing::OFFICIAL && $twin['lap_ms'] !== null) {
+			[$row['lap_ms'], $row['lap_source']] = [(int) $twin['lap_ms'], Timing::OFFICIAL];
+		} elseif ($twin['telemetry_lap_id'] !== null) {
+			$row['lap_ms'] = self::lapTime($typed, $twin['lap_ms']);
+			$row['lap_source'] = $row['lap_ms'] === null ? null : ($typed === null || ($twin['lap_ms'] !== null && !self::TYPED_LAP_TIME_WINS) ? Timing::TELEMETRY : Timing::MANUAL);
+		} else {
+			$row['lap_source'] = $typed === null ? null : Timing::MANUAL;
+		}
 		foreach (['dash_fuel_used_l', 'entered_ms', 'notes'] as $col) {
 			$row[$col] ??= $twin[$col];
 		}

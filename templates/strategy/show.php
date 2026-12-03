@@ -49,6 +49,16 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 	<?php endif; ?>
 </div>
 <?php endif; ?>
+<?php if (!empty($fieldTiming['car'])): ?>
+<div class="telemetry-state">
+	<span id="timing-status">Official timing (Race Monitor): <?= $plan['timing_fill'] ? 'fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'not filling the lap log.' ?></span>
+	<?php if (can('strategy.edit')): ?>
+		<?= $plan['timing_fill']
+			? post_button('/strategy/' . $plan['id'] . '/timing-fill', 'Stop filling from official timing', 'btn btn-small', null, ['fill' => '0'])
+			: post_button('/strategy/' . $plan['id'] . '/timing-fill', 'Fill from official timing', 'btn btn-small', 'From now on, each lap Race Monitor gives car #' . $fieldTiming['car'] . ' fills its lap time on the lap log, ahead of telemetry and typed times. Keep this page open (on any screen with edit rights) for it to work. Turn on?', ['fill' => '1']) ?>
+	<?php endif; ?>
+</div>
+<?php endif; ?>
 <p class="field-error" id="sheet-error" hidden></p>
 
 <div class="race-bar" id="race-bar" aria-label="Race progress and fuel stop windows"></div>
@@ -139,6 +149,24 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 	<h2>Stops</h2>
 	<div id="stops-list"></div>
 </section>
+
+<?php if (!empty($fieldTiming)): ?>
+<!-- The field, live from Race Monitor (public/js/rmonitor.js + field-timing.js) -->
+<section class="field-timing" id="field-timing" aria-live="polite">
+	<div class="ft-head">
+		<h2>Field</h2>
+		<span class="ft-status muted small" id="ft-status">Looking for a live session on Race Monitor…</span>
+	</div>
+	<div class="ft-us" id="ft-us"></div>
+	<div class="table-scroll">
+		<table class="grid ft-table" id="ft-table" hidden>
+			<thead><tr><th class="num">Pos</th><th>Car</th><th class="hide-sm">Driver</th><th class="num">Laps</th><th class="num">Gap</th><th class="num">Last</th><th class="num">Best</th></tr></thead>
+			<tbody id="ft-rows"></tbody>
+		</table>
+	</div>
+	<script type="application/json" id="field-timing-boot"><?= json_encode($fieldTiming, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
+</section>
+<?php endif; ?>
 
 <section class="race-control" id="race-control" data-url="<?= e(url('/strategy/' . $plan['id'] . '/race-control')) ?>" hidden>
 	<div class="rc-head">
@@ -233,3 +261,7 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
 <script src="<?= e(asset('js/race-control.js')) ?>" defer></script>
+<?php if (!empty($fieldTiming)): ?>
+<script src="<?= e(asset('js/rmonitor.js')) ?>" defer></script>
+<script src="<?= e(asset('js/field-timing.js')) ?>" defer></script>
+<?php endif; ?>

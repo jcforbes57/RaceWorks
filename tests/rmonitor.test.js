@@ -1,0 +1,133 @@
+// Tests for public/js/rmonitor.js (Race Monitor's RMonitor stream). Run: node tests/rmonitor.test.js
+const assert = require('assert');
+const R = require('../public/js/rmonitor.js');
+let passed = 0;
+function test(name, fn) {
+	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
+}
+
+test('times and quoted fields', () => {
+	assert.strictEqual(R.toMs('01:02:03.456'), 3723456);
+	assert.strictEqual(R.toMs('02:03.4'), 123400);
+	assert.strictEqual(R.toMs(''), null);
+	assert.strictEqual(R.toMs('00:59:59.999'), null, 'Race Monitor\'s "no time"');
+	assert.deepStrictEqual(R.fields('$A,"12","62","123","Cody","Forbes, Jr","USA",2'), ['$A', '12', '62', '123', 'Cody', 'Forbes, Jr', 'USA', '2']);
+});
+
+// A class of three (class 2) and one car in another class.
+function race() {
+	const s = new R.Session();
+	s.feed([
+		'$B,5,"Race 1"', '$C,2,"GTO"', '$C,3,"GTU"', '$RMS,"race"',
+		'$A,"1","44","1","Ann","A","USA",2', '$A,"2","62","2","Bob","B","USA",2', '$A,"3","61","3","Cal","C","USA",2', '$A,"4","9","4","Dee","D","USA",3',
+		'$F,9999,"01:30:00","10:00:00","00:30:00","Green"'
+	].join('\n'));
+	// Three laps: #44 leads; #62 (us) starts 5 s back and gains 1 s a lap; #61 drops 2 s a lap behind us.
+	const t = { 44: 100000, 62: 105000, 61: 108000, 9: 101000 };
+	for (let lap = 1; lap <= 4; lap++) {
+		const lines = [];
+		[['1', 44, 100000], ['2', 62, 99000], ['3', 61, 101000], ['4', 9, 100500]].forEach(([id, no, lapMs], i) => {
+			if (lap > 1) { t[no] += lapMs; }
+			lines.push(`$J,"${id}","00:01:${String(lapMs / 1000 - 60).padStart(2, '0')}.000","${fmt(t[no])}"`);
+		});
+		// Positions: overall order by total time.
+		const order = Object.entries(t).sort((a, b) => a[1] - b[1]);
+		order.forEach(([no, total], i) => {
+			const id = { 44: 1, 62: 2, 61: 3, 9: 4 }[no];
+			lines.push(`$G,${i + 1},"${id}",${lap},"${fmt(total)}"`);
+		});
+		s.feed(lines.join('\n'));
+	}
+	return s;
+}
+function fmt(ms) {
+	const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), sec = (ms % 60000) / 1000;
+	return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${sec.toFixed(3).padStart(6, '0')}`;
+}
+
+test('running order and class order', () => {
+	const s = race();
+	assert.strictEqual(s.name, 'Race 1');
+	assert.strictEqual(s.flag, 'Green');
+	assert.deepStrictEqual(s.order().map(c => c.number), ['44', '62', '9', '61'], 'overall by position (#62 402.0 s, #9 402.5 s)');
+	assert.deepStrictEqual(s.order('2').map(c => c.number), ['44', '62', '61'], 'class GTO only');
+});
+
+test('gaps around our car, and which way they are moving', () => {
+	const s = race();
+	const a = R.around(s, '62');
+	assert.strictEqual(a.classPosition, 2);
+	assert.strictEqual(a.ahead.car.number, '44');
+	assert.strictEqual(a.ahead.gapMs, 2000, '5 s back, gained 1 s a lap for 3 laps');
+	assert.strictEqual(Math.round(a.ahead.closing), 1000, 'closing 1 s a lap on #44');
+	assert.strictEqual(Math.round(a.ahead.catchLaps), 2, 'caught in 2 laps at this rate');
+	assert.strictEqual(a.behind.car.number, '61');
+	assert.strictEqual(a.behind.gapMs, 9000, '3 s behind, losing 2 s a lap');
+	assert.ok(a.behind.closing < 0, '#61 is dropping back (not closing)');
+	assert.strictEqual(a.behind.catchLaps, null);
+});
+
+test('pit ghost: where a stop puts us in class', () => {
+	const s = race();
+	const short = R.pitGhost(s, '62', 5000);
+	assert.strictEqual(short.position, 2, 'a 5 s stop keeps P2: #61 is 9 s back');
+	assert.strictEqual(short.behind.car.number, '61');
+	assert.strictEqual(short.behind.gapMs, 4000, 'and leaves us 4 s ahead of #61');
+	const long = R.pitGhost(s, '62', 60000);
+	assert.strictEqual(long.position, 3, 'a 60 s stop drops us behind #61');
+	assert.strictEqual(long.ahead.car.number, '61');
+	assert.strictEqual(long.ahead.gapMs, 51000, '51 s behind #61 when we rejoin');
+});
+
+test('practice / qualifying: order by best lap', () => {
+	const s = new R.Session();
+	s.feed(['$RMS,"qualifying"', '$A,"1","44","1","A","A","",2', '$A,"2","62","2","B","B","",2', '$H,2,"1",3,"00:02:10.500"', '$H,1,"2",4,"00:02:09.900"'].join('\n'));
+	assert.deepStrictEqual(s.order('2').map(c => c.number), ['62', '44']);
+	assert.strictEqual(s.byNumber('62').bestMs, 129900);
+});
+
+test('a session reset clears the field', () => {
+	const s = race();
+	s.feed('$I');
+	assert.strictEqual(Object.keys(s.cars).length, 0);
+});
+
+test('crossings pair $G and $J, and get a wall-clock time', () => {
+	const s = new R.Session();
+	// Joined 10 minutes in: race time 00:10:00 when the clock read `now`.
+	const now = 1700000000000;
+	s.feed(['$B,7,"Practice 1"', '$A,"5","62","5","Cody","F","USA",1', '$F,9999,"00:50:00","10:10:00","00:10:00","Green"'].join('\n'), now);
+	// The snapshot sent on joining: lap 4 ended at race time 6:10.5 ($J before $G).
+	s.feed('$J,"5","00:01:32.100","00:06:10.500"', now);
+	s.feed('$G,3,"5",4,"00:06:10.500"', now);
+	// Live: lap 5, $G first this time; its $J follows.
+	s.feed('$G,3,"5",5,"00:07:42.000"', now + 91000);
+	assert.strictEqual(s.crossings('62').length, 1, 'lap 5 waits for its $J');
+	s.feed('$J,"5","00:01:31.500","00:07:42.000"', now + 91000);
+	const start = now - 600000;
+	assert.deepStrictEqual(s.crossings('62'), [
+		{ lap: 4, lapMs: 92100, totalMs: 370500, crossedMs: start + 370500 },
+		{ lap: 5, lapMs: 91500, totalMs: 462000, crossedMs: start + 462000 },
+	]);
+	// A later $F that arrived sooner moves the start earlier; a slower one doesn't.
+	s.feed('$F,9999,"00:48:00","10:12:00","00:12:00","Green"', now + 120500);
+	assert.strictEqual(s.startedAt, start, 'arrived 0.5 s later than the first: start kept');
+	s.feed('$F,9999,"00:47:00","10:13:00","00:13:00","Green"', now + 179800);
+	assert.strictEqual(s.startedAt, start - 200);
+	// A new session forgets the start.
+	s.feed('$B,8,"Practice 2"');
+	assert.strictEqual(s.startedAt, null);
+});
+
+test('a lap count that differs at the line is a time gap, not a lap', () => {
+	const s = new R.Session();
+	s.feed(['$A,"1","44","1","A","A","USA",2', '$A,"2","62","2","B","B","USA",2', '$A,"3","7","3","C","C","USA",2'].join('\n'));
+	// #44: lap 5 at 8:10, lap 6 at 9:50. #62 (us): lap 6 at 9:58, then lap 7 at 11:38. #7: lap 5 at 9:55.
+	s.feed(['$G,1,"1",5,"00:08:10.000"', '$G,1,"1",6,"00:09:50.000"', '$G,2,"2",6,"00:09:58.000"', '$G,3,"3",5,"00:09:55.000"'].join('\n'));
+	s.feed('$G,2,"2",7,"00:11:38.000"');
+	const c = (n) => s.byNumber(n);
+	assert.deepStrictEqual(R.gap(c('44'), c('62')), { ms: 8000, laps: 0 }, 'we crossed first: compared at lap 6, 8 s');
+	assert.deepStrictEqual(R.gap(c('44'), c('7')), { ms: 105000, laps: 1 }, '#44 finished lap 6 before #7 finished lap 5: a lap down');
+});
+
+console.log(`${passed} RMonitor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
