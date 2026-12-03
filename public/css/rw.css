@@ -537,6 +537,16 @@ ul.job-subs { margin: 0 0 0 64px; border-left: 2px solid var(--line-strong); pad
 /* Drag to reorder (public/js/job-sort.js): a handle per row, works with touch. */
 .drag-handle { flex: none; width: 18px; padding-top: 6px; color: var(--text-3); cursor: grab; touch-action: none; user-select: none; text-align: center; }
 .drag-handle.off { cursor: default; }
+/* Touch screens: no handles until "Reorder" is tapped, so a finger scrolling
+   the list can't move a job by accident. A mouse keeps them always. */
+.reorder-toggle { display: none; }
+@media (pointer: coarse) {
+	.reorder-toggle { display: inline-flex; }
+	.job-list:not(.reordering) .drag-handle { display: none; }
+	.job-list.reordering .drag-handle { width: 30px; font-size: 1.2rem; padding-top: 2px; }
+	.job-list.reordering .job-node[data-drag] > .job { background: var(--bg-raise); }
+}
+.reorder-toggle[aria-pressed="true"] { background: var(--green-deep); border-color: var(--green-deep); color: #fff; }
 .job-node.dragging { opacity: 0.85; background: var(--bg-raise); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); position: relative; z-index: 5; }
 .job-node.drop-gap { height: 0; border-top: 2px solid var(--green); }
 .subjobs { margin-top: 24px; }

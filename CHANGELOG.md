@@ -2,6 +2,10 @@
 
 Version numbers follow [semantic versioning](https://semver.org): 0.x while things are still moving. The number shown in the footer comes from the `VERSION` file.
 
+## Unreleased
+
+- **Reordering jobs on a phone or tablet** needs a tap on **Reorder** first (it becomes **Done**): until then the drag handles are hidden, so scrolling the list with a finger can't move a job. With a mouse the handles show as before.
+
 ## 0.6.0 — 2026-12-02
 
 Wheels, and sets that match how parts really travel.

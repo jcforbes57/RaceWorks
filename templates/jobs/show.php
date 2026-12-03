@@ -54,6 +54,7 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 	<div class="actions">
 		<?php if ($edit): ?>
 			<?php if (!$list['is_template']): ?><?= post_button('/job-lists/' . $list['id'] . '/archive', $list['archived_at'] ? 'Restore' : 'Archive', 'btn') ?><?php endif; ?>
+			<?php if ($jobs): ?><button type="button" class="btn reorder-toggle" aria-pressed="false">Reorder</button><?php endif; ?>
 			<a class="btn" href="<?= e(url('/job-lists/' . $list['id'] . '/edit')) ?>">Edit list</a>
 		<?php endif; ?>
 	</div>

@@ -38,9 +38,23 @@
 
 	var drag = null;   // { li, ul, before, pointerId }
 
+	// Touch screens drag only in reorder mode (the "Reorder" button), so
+	// scrolling the list with a finger can't move a job.
+	var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+	var toggle = document.querySelector('.reorder-toggle');
+	if (toggle) {
+		toggle.addEventListener('click', function () {
+			var on = !root.classList.contains('reordering');
+			root.classList.toggle('reordering', on);
+			toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+			toggle.textContent = on ? 'Done' : 'Reorder';
+		});
+	}
+
 	function onDown(e) {
 		var handle = e.target.closest('.drag-handle');
 		if (!handle || handle.classList.contains('off')) { return; }
+		if (coarse && e.pointerType !== 'mouse' && !root.classList.contains('reordering')) { return; }
 		var li = handle.closest('li.job-node');
 		if (!li || !li.hasAttribute('data-drag')) { return; }
 		e.preventDefault();
