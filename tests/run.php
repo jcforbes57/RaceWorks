@@ -257,6 +257,28 @@ check(\RaceWorks\Weather::spells($fc, 0, 18000) === [['from' => 3600, 'to' => 10
 $h = \RaceWorks\Weather::hour($fc, 15000);
 check($h['icon'] === 'rain' && $h['label'] === 'Rain showers' && \RaceWorks\Weather::hour($fc, 99999) === null, 'weather: the hour for a time, and nothing past the forecast');
 
+// ── Race control sheet ───────────────────────────────────────────────────────
+use RaceWorks\RaceControl;
+check(RaceControl::sheetId('https://docs.google.com/spreadsheets/d/1teBnLDWmf4Gu7GTAPcXRQJUKCFXaVDCPEAg3ci1boq0/edit?usp=drivesdk') === '1teBnLDWmf4Gu7GTAPcXRQJUKCFXaVDCPEAg3ci1boq0'
+	&& RaceControl::gidFromUrl('https://docs.google.com/spreadsheets/d/x/edit#gid=1923638711') === '1923638711', 'race control: sheet id and tab id from links');
+// A made-up tab in WRL's layout (the first heading is a paragraph ending in "Time", with a line break).
+$rcCsv = "\"TEST TRACK SATURDAY Penalties will be assessed by corner call\nTime\",\"Corner\",\"Car #\",\"Car #\",\"Note\",\"Status\",\"Penalty / Action\",\"Status Key Penalty/Action Key \",\"Final 1 Lap \",\"OverTurned Warning \"\n"
+	. "\"7:59 AM\",\"\",\"\",\"\",\"GREEN FLAG\",\"\",\"\",\"\",\"\",\"\"\n"
+	. "\"8:03 AM\",\"7\",\"62\",\"\",\"TRACK LIMITS\",\"FINAL\",\"WARNING\",\"\",\"\",\"\"\n"
+	. "\"8:20 AM\",\"\",\"62\",\"\",\"PIT INFRACTION\",\"FINAL\",\"DRIVE THRU\",\"CAR RUNNING WHILE FUELING\",\"\",\"\"\n"
+	. "\"8:31 AM\",\"11\",\"424\",\"45\",\"CONTACT\",\"FINAL\",\"1 LAP\",\"\",\"\",\"\"\n"
+	. "\"8:40 AM\",\"3\",\"18\",\"\",\"4 OFF - CONTINUED\",\"FINAL\",\"NO ACTION REQUIRED\",\"\",\"\",\"\"\n"
+	. "\"8:45 AM\",\"\",\"53\",\"\",\"TRACK LIMITS\",\"\",\"WARNING\",\"\",\"\",\"YES\"\n"
+	. "\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"\n";
+$rc = RaceControl::parse($rcCsv);
+check(count($rc) === 6 && array_column($rc, 'kind') === ['session', 'warning', 'penalty', 'penalty', 'incident', 'incident'], 'race control: rows read past a multi-line heading; session, warning, penalty, no action, overturned');
+check($rc[3]['cars'] === ['424', '45'] && $rc[2]['notes'] === 'CAR RUNNING WHILE FUELING' && $rc[2]['penalty'] === 'DRIVE THRU', 'race control: both cars of a contact, notes and the penalty');
+$rcTabs = [['gid' => '1', 'name' => 'WGI SATURDAY 2025'], ['gid' => '2', 'name' => 'Copy of WGI SATURDAY 2026'], ['gid' => '3', 'name' => 'WGI SATURDAY 2026'],
+	['gid' => '4', 'name' => 'Road ATL-Saturday'], ['gid' => '5', 'name' => 'UMC SATURDAY '], ['gid' => '6', 'name' => 'COTA 24 FRIDAY']];
+check(RaceControl::pickTab($rcTabs, '2026-08-15', ['Watkins', 'Glen', 'WGI'])['gid'] === '3', 'race control: the tab for the weekday, year and track (not last year\'s, not a copy)');
+check(RaceControl::pickTab($rcTabs, '2026-06-06', ['Utah', 'Motorsports', 'Campus', 'UMC'])['gid'] === '5' && RaceControl::pickTab($rcTabs, '2024-11-01', ['Circuit', 'Americas', 'COTA'])['gid'] === '6', 'race control: short names and two-digit years');
+check(RaceControl::pickTab($rcTabs, '2026-08-15', ['Sebring']) === null, 'race control: a weekday alone is not a match');
+
 // ── Uploads ──────────────────────────────────────────────────────────────────
 check(\RaceWorks\Uploads::isLocal('/f/' . str_repeat('a1', 16)) && !\RaceWorks\Uploads::isLocal('https://example.com/logo.png') && !\RaceWorks\Uploads::isLocal('/f/../config'), 'uploads: our files are told apart from links elsewhere (and odd paths)');
 

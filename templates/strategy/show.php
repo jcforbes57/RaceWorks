@@ -34,6 +34,9 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 	</div>
 </div>
 
+<!-- Race control for our cars, from the series' sheet (public/js/race-control.js) -->
+<div class="rc-ours" id="rc-ours" aria-live="polite" hidden></div>
+
 <div class="control-state" id="control" aria-live="polite"></div>
 
 <?php if (empty($telemetry['hidden'])): ?>
@@ -137,6 +140,25 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 	<div id="stops-list"></div>
 </section>
 
+<section class="race-control" id="race-control" data-url="<?= e(url('/strategy/' . $plan['id'] . '/race-control')) ?>" hidden>
+	<div class="rc-head">
+		<h2>Race control</h2>
+		<span class="rc-source muted small" id="rc-source"></span>
+		<span class="rc-filter" role="group" aria-label="Show">
+			<button type="button" class="btn btn-small" data-rc-filter="all" aria-pressed="true">All</button>
+			<button type="button" class="btn btn-small" data-rc-filter="ours" aria-pressed="false">Our cars</button>
+			<button type="button" class="btn btn-small" data-rc-filter="calls" aria-pressed="false">Warnings &amp; penalties</button>
+		</span>
+	</div>
+	<div class="table-scroll">
+		<table class="grid rc-table">
+			<thead><tr><th>Time</th><th>Turn</th><th>Car</th><th>What</th><th>Action</th></tr></thead>
+			<tbody id="rc-rows"></tbody>
+		</table>
+	</div>
+	<p class="empty" id="rc-empty" hidden></p>
+</section>
+
 <section class="flag-log" id="flag-log" hidden>
 	<h2>Flags &amp; incidents</h2>
 	<div class="flag-summary" id="flag-summary"></div>
@@ -210,3 +232,4 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 <script src="<?= e(asset('js/strategy-engine.js')) ?>" defer></script>
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
+<script src="<?= e(asset('js/race-control.js')) ?>" defer></script>

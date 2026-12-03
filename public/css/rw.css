@@ -726,6 +726,32 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 }
 
 /* Flag log under the sheet. */
+/* Race control from the series' sheet (public/js/race-control.js). */
+.rc-ours { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; }
+.rc-car { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border: 1px solid var(--line-strong); border-left: 4px solid var(--yellow); border-radius: 4px; background: var(--bg-raise); font-size: 0.88rem; }
+.rc-car.has-penalty { border-left-color: var(--red); background: var(--red-tint); }
+.rc-car .rc-num { font: 700 1rem var(--mono); }
+.rc-chip { padding: 1px 8px; border-radius: 10px; font-size: 0.78rem; font-weight: 600; }
+.rc-chip.penalty { background: var(--red); color: #fff; }
+.rc-chip.warning { background: var(--yellow-tint); color: var(--yellow); border: 1px solid var(--yellow); }
+.rc-latest { color: var(--text-2); }
+.race-control { margin: 22px 0; }
+.rc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.rc-head h2 { margin: 0; }
+.rc-filter { display: inline-flex; gap: 4px; margin-left: auto; }
+.rc-filter [aria-pressed="true"] { background: var(--green-deep); border-color: var(--green-deep); color: #fff; }
+.race-control .table-scroll { max-height: 480px; overflow-y: auto; }
+.rc-table thead th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.rc-table td { vertical-align: top; }
+.rc-table tr.rc-session td { color: var(--text-3); font-style: italic; }
+.rc-table tr.rc-warning td:last-child { color: var(--yellow); }
+.rc-table tr.rc-penalty td:last-child { color: var(--red); font-weight: 700; }
+.rc-table tr.rc-ours-row td { background: var(--yellow-tint); }
+.rc-table tr.rc-ours-row td:first-child { box-shadow: inset 3px 0 0 var(--yellow); }
+.rc-table tr.rc-new td { animation: rc-flash 3s ease-out; }
+@keyframes rc-flash { from { background: var(--green-tint); } }
+@media (max-width: 700px) { .rc-filter { margin-left: 0; } }
+
 .flag-log { margin: 22px 0 10px; max-width: 760px; }
 .flag-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
 .fchip {

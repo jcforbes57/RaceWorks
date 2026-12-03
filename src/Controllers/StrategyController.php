@@ -710,6 +710,61 @@ final class StrategyController {
 		]);
 	}
 
+	/**
+	 * Race-control messages for this run sheet's day, from the series'
+	 * public sheet: newest first, with ours marked (any car the team has in
+	 * the event) and our cars' warnings and penalties summed up.
+	 */
+	public function raceControl(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$event = scope()->findOrFail('events', $plan['event_id']);
+		$track = $event['track_id'] ? scope()->find('tracks', $event['track_id']) : null;
+		$zone = $track['timezone'] ?? tz();
+		// The session's day at the track (else today, within the event).
+		$day = $plan['race_start_at'] ? Time::local($plan['race_start_at'], $zone, 'Y-m-d') : Time::local(Time::nowUtc(), $zone, 'Y-m-d');
+		if (!$plan['race_start_at'] && ($day < $event['start_date'] || $day > $event['end_date'])) {
+			$day = $event['start_date'];
+		}
+		$src = \RaceWorks\RaceControl::source(scope(), $event, $day);
+		if (isset($src['error'])) {
+			return Response::json(['unavailable' => $src['error'], 'manage' => url('/events/' . $event['id'] . '/edit')]);
+		}
+		$read = \RaceWorks\RaceControl::rows($src['sheet'], $src['gid']);
+		if (!$read['ok']) {
+			return Response::json(['unavailable' => 'Couldn\'t read the race control sheet. Check it\'s shared as "anyone with the link can view".']);
+		}
+		$ours = array_values(array_filter(array_map('strval', scope()->column(
+			'SELECT race_number FROM event_entries WHERE team_id = :team_id AND event_id = :event AND race_number IS NOT NULL', ['event' => $event['id']],
+		))));
+		$rows = array_reverse($read['rows']);
+		$summary = [];
+		foreach ($rows as &$r) {
+			$r['ours'] = (bool) array_intersect($r['cars'], $ours);
+			foreach (array_intersect($r['cars'], $ours) as $car) {
+				$summary[$car] ??= ['car' => $car, 'warnings' => 0, 'penalties' => [], 'latest' => null];
+				if ($r['kind'] === 'warning') {
+					$summary[$car]['warnings']++;
+				} elseif ($r['kind'] === 'penalty') {
+					$summary[$car]['penalties'][] = ['time' => $r['time'], 'note' => $r['note'], 'action' => $r['penalty']];
+				}
+				$summary[$car]['latest'] ??= $r;   // newest first
+			}
+		}
+		unset($r);
+		return Response::json([
+			'tab' => $src['tab'],
+			'auto' => $src['auto'],
+			'link' => 'https://docs.google.com/spreadsheets/d/' . $src['sheet'] . '/edit#gid=' . $src['gid'],
+			'manage' => url('/events/' . $event['id'] . '/edit'),
+			'day' => date('l', strtotime($day)),
+			'fetched' => $read['fetched_at'] ? Time::local(gmdate('Y-m-d H:i:s', $read['fetched_at']), $zone, 'g:i:s A') : null,
+			'stale' => $read['stale'],
+			'ours' => $ours,
+			'summary' => array_values($summary),
+			'rows' => array_slice($rows, 0, 400),
+		]);
+	}
+
 	/** Raw lap log as CSV (the sheet page can also download the calculated columns). */
 	public function export(Request $request, string $id): Response {
 		$plan = $this->plan($id);

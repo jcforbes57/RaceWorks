@@ -55,6 +55,40 @@ final class Resources {
 		return count($units) === 1 ? $units[0] : null;
 	}
 
+	/**
+	 * One "race control tab" choice per event day, when the event's series
+	 * has a race control sheet: blank = automatic (shows which tab that is).
+	 */
+	private static function raceControlTabFields(?array $row): array {
+		if (!$row || !$row['series_id'] || !$row['start_date'] || !$row['end_date']) {
+			return [];
+		}
+		$sheet = \RaceWorks\RaceControl::sheetId(scope()->value('SELECT race_control_sheet FROM series WHERE team_id = :team_id AND id = :id', ['id' => $row['series_id']]));
+		if (!$sheet) {
+			return [];
+		}
+		$tabs = \RaceWorks\RaceControl::tabs($sheet);
+		$track = $row['track_id'] ? scope()->find('tracks', $row['track_id']) : null;
+		$chosen = json_decode((string) ($row['race_control_tabs'] ?? ''), true) ?: [];
+		// Newest year first (the sheet's own order mixes years); undated tabs after.
+		$year = fn ($name) => preg_match('/\b(20\d\d)\b/', $name, $m) ? (int) $m[1] : (preg_match('/\b(\d\d)\b/', $name, $m2) ? 2000 + (int) $m2[1] : 0);
+		$ordered = array_keys($tabs);
+		usort($ordered, fn ($a, $b) => [$year($tabs[$b]['name']), $a] <=> [$year($tabs[$a]['name']), $b]);
+		$options = [];
+		foreach ($ordered as $i) {
+			$options[$tabs[$i]['gid']] = trim($tabs[$i]['name']);
+		}
+		$fields = [];
+		for ($d = strtotime($row['start_date']); $d <= strtotime($row['end_date']); $d += 86400) {
+			$date = date('Y-m-d', $d);
+			$auto = \RaceWorks\RaceControl::pickTab($tabs, $date, \RaceWorks\RaceControl::trackWords($track));
+			$fields['rc_tab_' . date('Ymd', $d)] = ['label' => 'Race control tab, ' . date('D M j', $d), 'type' => 'select', 'virtual' => true,
+				'blank' => 'Automatic: ' . ($auto ? trim($auto['name']) : 'none found'), 'options' => $options, 'value' => $chosen[$date] ?? null,
+				'help' => $tabs ? null : 'Couldn\'t read the sheet\'s tabs. Check it\'s shared as "anyone with the link can view".'];
+		}
+		return $fields;
+	}
+
 	/** Odometer start / end on a session form, in its car's odometer unit. */
 	private static function sessionOdometerFields(?array $row, ?array $parent = null): array {
 		$asset = $row ? scope()->find('assets', $row['asset_id']) : null;
@@ -186,6 +220,8 @@ final class Resources {
 					'short_name' => ['label' => 'Short name', 'max' => 20, 'placeholder' => 'WRL'],
 					'website_url' => ['label' => 'Website', 'type' => 'url', 'max' => 255],
 					'rulebook_url' => ['label' => 'Rule book', 'type' => 'upload', 'accept' => 'image,pdf', 'help' => 'Upload the PDF so the doc link never breaks.'],
+					'race_control_sheet' => ['label' => 'Race control sheet', 'type' => 'url', 'max' => 255, 'wide' => true,
+						'help' => 'Link to the series\' public Google Sheet of race-control messages (one tab per race day). Run sheets show its messages; each event day uses the tab named for that day, or the one picked on the event.'],
 					'logo_url' => ['label' => 'Logo', 'type' => 'upload'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 					// Rules: run sheets and setups are checked against these.
@@ -293,7 +329,7 @@ final class Resources {
 				'table' => 'events',
 				'label' => 'event',
 				'perm' => 'core.edit',
-				'fields' => fn () => [
+				'fields' => fn (?array $row) => [
 					'name' => ['label' => 'Event name', 'required' => true, 'max' => 160, 'placeholder' => 'WRL @ COTA 2026'],
 					'series_id' => ['label' => 'Series', 'type' => 'select', 'blank' => '—', 'options' => Lookup::series()],
 					'track_id' => ['label' => 'Track', 'type' => 'select', 'blank' => '—', 'options' => Lookup::tracks()],
@@ -307,7 +343,7 @@ final class Resources {
 						'help' => 'Blank = team default. Used to turn jug weights into fuel.'],
 					'highlights' => ['label' => 'Highlights', 'type' => 'textarea', 'wide' => true, 'help' => 'Opening paragraph of the event doc'],
 					'notes' => ['label' => 'Internal notes', 'type' => 'textarea', 'wide' => true],
-				],
+				] + self::raceControlTabFields($row),
 				'defaults' => fn () => ['status' => 'planned', 'fueling' => 'rig'],
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
 					if (!empty($data['start_date']) && !empty($data['end_date']) && $data['end_date'] < $data['start_date']) {
@@ -328,8 +364,18 @@ final class Resources {
 					}
 					return $data;
 				},
-				'after_save' => function (string $id): void {
+				'after_save' => function (string $id, array $data, ?array $row, ?array $parent, array $extra): void {
 					\RaceWorks\Controllers\EventsController::ensureDays($id);
+					// Race-control tab picked per day (blank = automatic).
+					$tabs = [];
+					foreach ($extra as $key => $gid) {
+						if (str_starts_with($key, 'rc_tab_') && is_string($gid) && preg_match('/^\d+$/', $gid)) {
+							$tabs[substr($key, 7, 4) . '-' . substr($key, 11, 2) . '-' . substr($key, 13, 2)] = $gid;
+						}
+					}
+					if (array_filter(array_keys($extra), fn ($k) => str_starts_with($k, 'rc_tab_'))) {
+						scope()->update('events', $id, ['race_control_tabs' => $tabs ? json_encode($tabs) : null], false);
+					}
 				},
 				'back' => fn (?array $row) => $row ? '/events/' . $row['id'] : '/events',
 				'after_delete' => fn () => '/events',

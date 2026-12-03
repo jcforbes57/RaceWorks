@@ -4,6 +4,7 @@ Version numbers follow [semantic versioning](https://semver.org): 0.x while thin
 
 ## Unreleased
 
+- **Race control messages on the run sheet**, read from the series' public Google Sheet (WRL keeps one, one tab per race day). Paste the sheet's link on the series; each event day uses the tab named for its weekday, year and track (e.g. "WGI SATURDAY 2026"), or the one picked on the event (Edit event → Race control tab per day; "Automatic" shows what it picked). The run sheet shows a strip for our cars (penalties in red, warning count, the latest call) under the header, and the day's log newest first, filterable to our cars or to warnings and penalties, with new messages highlighted. Read every 20 s and shared by every screen. Migration 026.
 - **Reordering jobs on a phone or tablet** needs a tap on **Reorder** first (it becomes **Done**): until then the drag handles are hidden, so scrolling the list with a finger can't move a job. With a mouse the handles show as before.
 
 ## 0.6.0 — 2026-12-02
