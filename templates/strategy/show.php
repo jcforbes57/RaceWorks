@@ -53,6 +53,7 @@ $carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry
 		</div>
 		<div class="feed-row">
 			<?= $light('light-timing', 'Live timing', $timingReady ? 'timing-fill' : null, (bool) $plan['timing_fill'], $timingReady ? 'Race Monitor' : 'no Race Monitor race on the event', $timingReady) ?>
+			<?php if ($timingReady): ?><span class="rm-flag" id="rm-flag" role="status" aria-live="polite" hidden></span><?php endif; ?>
 			<span id="timing-status"><?php if (!$timingReady): ?>Live timing: paste the event's Race Monitor link on the event to use it.<?= $editEvent ?><?php elseif (empty($fieldTiming['car'])): ?>Race Monitor: give this car its race number on the event roster to fill laps from it.<?php else: ?><?= $plan['timing_fill'] ? 'Race Monitor fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Race Monitor: off for this run sheet.' ?><?php endif; ?></span>
 		</div>
 	</div>

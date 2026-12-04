@@ -686,6 +686,16 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .feed-lights { display: grid; gap: 4px; margin: 0 0 14px; font-size: 0.82rem; color: var(--text-2); }
 .feed-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .feed-row .stale { color: var(--orange); }
+/* Race Monitor's track flag beside the Live timing light, like the cloth. */
+.rm-flag { display: inline-block; padding: 3px 10px; border-radius: var(--radius); font-weight: 800; font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; border: 1px solid transparent; }
+.rm-flag-green { background: var(--green); color: #000; }
+.rm-flag-yellow { background: var(--yellow); color: #000; }
+.rm-flag-red { background: var(--red); color: #000; }
+.rm-flag-white { background: #fff; color: #000; }
+.rm-flag-black { background: #000; color: #fff; border-color: var(--text); }
+.rm-flag-checkered { color: #000; background: repeating-conic-gradient(#fff 0 25%, #bbb 0 50%) 0 0 / 10px 10px; }
+.rm-flag-none { background: var(--bg-field); color: var(--text); border-color: var(--line-strong); }
+.rm-flag.stale { filter: grayscale(0.8) brightness(0.7); }
 .feed-light {
 	--lit: var(--text-3);
 	display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 3px 10px 3px 8px;
@@ -914,6 +924,7 @@ table.sheet td.banded { font-weight: 600; }
 .readout .warn .val { color: var(--orange); }
 .readout .good .val { color: var(--green-hi); }
 .readout .bad .val { color: var(--red); }
+.readout > div.official-clock.stale .val { color: var(--text-3); }
 
 .lap-entry {
 	display: flex;

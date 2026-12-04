@@ -437,6 +437,56 @@
 		container.appendChild(div);
 	}
 
+	// ── Official time to go (Race Monitor, via field-timing.js) ────────────
+	// Shown beside the sheet's own time left while Race Monitor has a live
+	// session. They should agree: more than a minute apart usually means the
+	// sheet's green time or session length is off (or a red flag stopped the
+	// official clock), so the box turns amber and says by how much.
+	state.official = { live: false };
+	function hmsToMs(text) {
+		var m = /^\s*(\d+):(\d{1,2}):(\d{1,2})(?:\.\d+)?\s*$/.exec(text || '');
+		return m ? ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000 : null;
+	}
+	function officialParts(s) {
+		var o = state.official;
+		var ms = o.live ? hmsToMs(o.timeToGo) : null;
+		if (ms === null) { return null; }
+		var diff = s && s.timeLeftMs !== null && s.timeLeftMs !== undefined ? s.timeLeftMs - ms : null;
+		var off = diff !== null && Math.abs(diff) > 60000;
+		return {
+			text: fmtClock(ms),
+			cls: 'official-clock' + (o.stale ? ' stale' : '') + (off ? ' warn' : ''),
+			title: 'Race Monitor\'s time to go' + (o.session ? ' (' + o.session + ')' : '') + (o.stale ? ', not updated lately' : '')
+				+ (off ? '. The sheet\'s time left is ' + fmtClock(Math.abs(diff)) + (diff > 0 ? ' more' : ' less') + ': check the green time and session length in Settings.' : '')
+		};
+	}
+	function officialCell(box, s, extra) {
+		var x = officialParts(s);
+		if (!x) { return; }
+		readoutCell(box, 'Official time to go', x.text, x.cls + (extra ? ' ' + extra : ''));
+		var div = box.lastChild;
+		div.id = 'ro-official';
+		div.title = x.title;
+	}
+	document.addEventListener('rw:timing', function (e) {
+		var was = state.official.live && hmsToMs(state.official.timeToGo) !== null;
+		state.official = e.detail || { live: false };
+		var now = state.official.live && hmsToMs(state.official.timeToGo) !== null;
+		var div = $('ro-official');
+		if (was !== now || (now && !div)) {
+			// The box comes or goes: draw the read-out again.
+			if (lastSummary) { safely('read-out', function () { renderReadout(lastSummary); }); }
+			return;
+		}
+		if (!now || !div) { return; }
+		// Same box, new time: just change its text (this comes twice a second).
+		var x = officialParts(lastSummary);
+		div.querySelector('.val').textContent = x.text;
+		var big = div.classList.contains('big');
+		div.className = x.cls + (big ? ' big' : '');
+		div.title = x.title;
+	});
+
 	function tiresReadout(box, s) {
 		if (s.tires && Object.keys(s.tires).length) {
 			readoutCell(box, 'Tires · laps on them', setLabel(s.tireSetId, s.tires) + ' · ' + s.lapsOnTires, 'tires-cell');
@@ -451,6 +501,7 @@
 			// Best lap first and biggest; then the two things that end a run: fuel and the clock.
 			readoutCell(box, 'Best lap', fmt(s.bestMs), 'hero');
 			readoutCell(box, 'Time left', fmtClock(Math.max(s.timeLeftMs, 0)), 'big');
+			officialCell(box, s, 'big');
 			readoutCell(box, 'Fuel left ' + U.fuel, fuel(s.fuelLeft), 'banded big', fuelBand(s.fuelLeft));
 			readoutCell(box, 'Laps of fuel', n1(s.lapsToReserve), 'banded big', lapsBand(s.lapsToReserve));
 			readoutCell(box, 'Last lap', fmt(s.lastMs));
@@ -463,6 +514,7 @@
 		if (mode() === 'practice') {
 			readoutCell(box, 'Laps', s.lap);
 			readoutCell(box, 'Time left', fmtClock(Math.max(s.timeLeftMs, 0)));
+			officialCell(box, s);
 			readoutCell(box, 'Last lap', fmt(s.lastMs));
 			readoutCell(box, 'Best lap', fmt(s.bestMs));
 			readoutCell(box, 'Avg green', fmt(s.avgGreenMs));
@@ -479,6 +531,7 @@
 		var ofLaps = s.lap > 0 && s.finishLap ? s.finishLap : (p.totalLaps ? Math.round(p.totalLaps) : null);
 		readoutCell(box, 'Lap', s.lap + (ofLaps ? ' / ~' + ofLaps : ''));
 		readoutCell(box, 'Time left', fmtClock(s.timeLeftMs));
+		officialCell(box, s);
 		readoutCell(box, 'Laps left', n1(s.lapsLeftAvg));
 		readoutCell(box, 'Fuel left ' + U.fuel, fuel(s.fuelLeft), 'banded', fuelBand(s.fuelLeft));
 		readoutCell(box, 'Laps to reserve', n1(s.lapsToReserve), 'banded', lapsBand(s.lapsToReserve));
