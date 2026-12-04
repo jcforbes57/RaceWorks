@@ -11,7 +11,7 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 <div class="flag-banner" id="flag-banner" role="status" aria-live="assertive" hidden></div>
 
 <?php
-// Feed lights, at the top of every run sheet: one per source of lap times.
+// Feed lights, in the run sheet's header: one per source of lap times.
 // The dot is filled while the sheet uses the source and hollow when it's
 // off; its colour is the connection (strategy.js colours telemetry,
 // field-timing.js live timing). Clicking switches the source on or off for
@@ -31,16 +31,6 @@ $timingReady = !empty($fieldTiming);
 $editEvent = can('core.edit') ? ' <a href="' . e(url('/events/' . $event['id'] . '/edit')) . '">Edit event</a>' : '';
 $carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry['asset_id'] . '/edit')) . '">Edit car</a>' : '';
 ?>
-<div class="feed-lights" id="feed-lights">
-	<div class="feed-row">
-		<?= $light('light-telemetry', 'Telemetry', $telemetryReady ? 'telemetry' : null, (bool) $plan['telemetry_fill'], $telemetryReady ? 'Telemetry' : 'not set up for this car', $telemetryReady) ?>
-		<span id="telemetry-status"><?= $telemetryReady ? '' : ($entry ? 'Telemetry: set the Podium device on ' . e($entry['nickname']) . ' to use it.' . $carLink : 'Telemetry: choose the car for this run sheet (Settings) to use it.') ?></span>
-	</div>
-	<div class="feed-row">
-		<?= $light('light-timing', 'Live timing', $timingReady ? 'timing-fill' : null, (bool) $plan['timing_fill'], $timingReady ? 'Race Monitor' : 'no Race Monitor race on the event', $timingReady) ?>
-		<span id="timing-status"><?php if (!$timingReady): ?>Live timing: paste the event's Race Monitor link on the event to use it.<?= $editEvent ?><?php elseif (empty($fieldTiming['car'])): ?>Race Monitor: give this car its race number on the event roster to fill laps from it.<?php else: ?><?= $plan['timing_fill'] ? 'Race Monitor fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Race Monitor: off for this run sheet.' ?><?php endif; ?></span>
-	</div>
-</div>
 
 <div class="strat-head">
 	<div>
@@ -53,6 +43,17 @@ $carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry
 			<?php if ($plan['stint_rule_text']): ?><span class="sep">/</span>stints <?= e($plan['stint_rule_text']) ?><?php endif; ?>
 			<?php if (!empty($plan['pregrid_at'])): ?><span class="sep">/</span>pre-grid closes <?= e(fmt_dt($plan['pregrid_at'], $zone, 'g:i A')) ?><?php endif; ?>
 			<?php foreach (entry_crew($plan['entry_id']) as $role => $who): ?><span class="sep">/</span><?= e($role) ?> <?= e($who) ?><?php endforeach; ?>
+		</div>
+	</div>
+	<!-- Feed lights (built above), in the space between the session info and the forecast -->
+	<div class="feed-lights" id="feed-lights">
+		<div class="feed-row">
+			<?= $light('light-telemetry', 'Telemetry', $telemetryReady ? 'telemetry' : null, (bool) $plan['telemetry_fill'], $telemetryReady ? 'Telemetry' : 'not set up for this car', $telemetryReady) ?>
+			<span id="telemetry-status"><?= $telemetryReady ? '' : ($entry ? 'Telemetry: set the Podium device on ' . e($entry['nickname']) . ' to use it.' . $carLink : 'Telemetry: choose the car for this run sheet (Settings) to use it.') ?></span>
+		</div>
+		<div class="feed-row">
+			<?= $light('light-timing', 'Live timing', $timingReady ? 'timing-fill' : null, (bool) $plan['timing_fill'], $timingReady ? 'Race Monitor' : 'no Race Monitor race on the event', $timingReady) ?>
+			<span id="timing-status"><?php if (!$timingReady): ?>Live timing: paste the event's Race Monitor link on the event to use it.<?= $editEvent ?><?php elseif (empty($fieldTiming['car'])): ?>Race Monitor: give this car its race number on the event roster to fill laps from it.<?php else: ?><?= $plan['timing_fill'] ? 'Race Monitor fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Race Monitor: off for this run sheet.' ?><?php endif; ?></span>
 		</div>
 	</div>
 	<!-- Forecast, filled by public/js/run-weather.js -->

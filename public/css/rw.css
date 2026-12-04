@@ -639,7 +639,14 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 /* 12. Strategy sheet --------------------------------------------------- */
 /* Title | forecast | buttons. The title column takes what's left and wraps
    its own lines, so the forecast stays between it and the buttons. */
-.strat-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: 14px; margin-bottom: 10px; }
+.strat-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: end; gap: 14px; margin-bottom: 10px; }
+/* Feed lights between the session info and the forecast: very wide screens
+   give them their own column; 701–2100 px puts them beside the forecast on
+   the second row; a phone stacks them under the session info. Each light's
+   status stays beside it, smaller, wrapping in its own column. */
+.strat-head > .feed-lights { margin: 0; justify-self: start; align-self: center; max-width: 560px; }
+.strat-head .feed-row { flex-wrap: nowrap; }
+.strat-head .feed-row > span:last-child { font-size: 0.78rem; line-height: 1.3; min-width: 0; }
 .strat-head > .actions { justify-content: flex-end; }
 /* Forecast between the title and the buttons (public/js/run-weather.js). */
 .strat-weather { display: flex; align-items: center; gap: 12px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-raise); min-width: 0; }
@@ -655,8 +662,18 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .strat-weather .wx-when { color: var(--text-3); font-size: 0.78rem; }
 .strat-weather .wx-spell { color: #5fa8ff; font-weight: 600; }
 .strat-weather .wx-none { color: var(--text-3); font-size: 0.85rem; }
-@media (max-width: 1500px) { .strat-head { grid-template-columns: minmax(0, 1fr) auto; } .strat-weather { grid-column: 1 / -1; grid-row: 2; justify-self: start; } }
-@media (max-width: 700px) { .strat-head { grid-template-columns: 1fr; } .strat-head > .actions { justify-content: flex-start; } }
+@media (max-width: 2100px) {
+	.strat-head { grid-template-columns: auto minmax(0, 1fr) auto; }
+	.strat-head > div:first-child { grid-column: 1 / 3; grid-row: 1; }
+	.strat-head > .actions { grid-column: 3; grid-row: 1; }
+	.strat-weather { grid-column: 1; grid-row: 2; justify-self: start; }
+	.strat-head > .feed-lights { grid-column: 2 / -1; grid-row: 2; justify-self: start; }
+}
+@media (max-width: 700px) {
+	.strat-head { grid-template-columns: 1fr; }
+	.strat-head > div:first-child, .strat-head > .actions, .strat-weather, .strat-head > .feed-lights { grid-column: 1; grid-row: auto; justify-self: start; }
+	.strat-head > .actions { justify-content: flex-start; }
+}
 .control-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .control-state .who { color: var(--text); font-weight: 600; }
 .telemetry-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
