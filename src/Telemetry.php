@@ -19,7 +19,7 @@ use RaceWorks\Core\Uuid;
  * Podium's event-device id, laps by the time they ended, samples by their time.
  *
  * Completed laps also fill the strategy lap log when the car's plan has
- * "Fill from telemetry" switched on (see fillStrategy()).
+ * the Telemetry light switched on (see fillStrategy()).
  */
 final class Telemetry {
 	public const MAX_ITEMS = 20000;

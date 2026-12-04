@@ -1,19 +1,23 @@
 /*
  * The field, live from Race Monitor, on the run sheet.
  *
- * Reads Race Monitor's live feed the way its own page does (no key): ask
- * which session of the race is live (Info/WebRaceList, every 30 s), then
- * visit its WebSocket every POLL_MS: connect, send $JOIN, read the snapshot
- * Race Monitor sends on joining (every car, its latest lap and best lap, the
- * clock and flag; public/js/rmonitor.js), and disconnect after SNAPSHOT_MS.
- * With laps of a minute or more, a visit every 10 s sees every lap, at a
- * fraction of an open connection's traffic. Only while the run sheet is
- * open. A race can limit its live timing to named sites; then this says so
- * and doesn't connect.
+ * Connects the way Race Monitor's own live page does (no key): ask which
+ * session of the race is live (Info/WebRaceList, every 30 s), open its
+ * WebSocket, send $JOIN, and keep it open, reading the RMonitor lines as
+ * cars cross the line (public/js/rmonitor.js). Each screen connects only
+ * while its run sheet is open and live timing is on for the sheet, like one
+ * more spectator. A race can limit its live timing to named sites; then
+ * this says so and doesn't connect.
  *
  * NOTE: Race Monitor's API usage policy requires authorization for third
- * parties. The team is requesting API access; until then this keeps to a
- * light, occasional read.
+ * parties. The team is requesting API access.
+ *
+ * On / off: the Live timing light on the run sheet (boot.on, then the
+ * "rw:plan" event strategy.js sends when the sheet's settings change, on any
+ * screen). Off: no screen of this sheet talks to Race Monitor at all, and
+ * the lap log doesn't fill from it. The light's colour is the connection:
+ * green while lines arrive, amber while waiting or quiet, red when Race
+ * Monitor can't be reached or won't let us in.
  *
  * Shows: where our car is in its class and overall, the cars just ahead and
  * behind with the gap and which way it's moving, where a stop now would put
@@ -23,10 +27,8 @@
  * Official laps: each lap our car completes (lap, lap time, race time at the
  * line, and when it crossed) is sent to the server (boot.post, only for
  * people who can edit). The server keeps it for the car, pairs it with the
- * telemetry lap for the same crossing, and fills the lap log when the sheet
- * fills from official timing (src/Timing.php). Laps only reach the server
- * while a page like this is open: on joining, Race Monitor sends each car's
- * latest lap, not the ones before it.
+ * telemetry lap for the same crossing, and fills the lap log
+ * (src/Timing.php).
  */
 (function () {
 	'use strict';
@@ -40,19 +42,20 @@
 	var usBox = document.getElementById('ft-us');
 	var table = document.getElementById('ft-table');
 	var rows = document.getElementById('ft-rows');
+	var light = document.getElementById('light-timing');
 
-	var POLL_MS = 10000;      // one visit per 10 s
-	var SNAPSHOT_MS = 2000;   // how long a visit stays (the snapshot takes well under 1 s)
-	var STALE_S = 35;         // no data for this long: say so
+	var STALE_S = 30;         // no line for this long: say so (a live session sends its clock every second)
+	var RETRY_MS = 5000;      // reconnect after a dropped socket
 
+	var on = !!boot.on;
 	var session = new R.Session();
 	var ws = null;
-	var pollTimer = null;
 	var live = null;          // the live race from WebRaceList
 	var lastData = 0;
 	var sent = {};            // session key → { lap number: true } the server has
 	var sending = false;
 	var lastSend = 0;
+	var renderQueued = false;
 	var timingStatus = document.getElementById('timing-status');
 
 	function el(tag, cls, text) {
@@ -69,19 +72,34 @@
 	}
 	function secs(ms) { return ms === null || ms === undefined ? '' : (Math.abs(ms) / 1000).toFixed(1) + ' s'; }
 	function carLabel(c) { return '#' + c.number + (c.name ? ' ' + c.name : ''); }
-	function setStatus(text, cls) { status.textContent = text; status.className = 'ft-status small ' + (cls || 'muted'); }
+
+	/**
+	 * The status line under "Field", and the light's colour with it:
+	 * ok (green), wait (amber), bad (red), idle (grey: off or nothing to read).
+	 */
+	function setStatus(text, cls, lightState) {
+		status.textContent = text;
+		status.className = 'ft-status small ' + (cls || 'muted');
+		if (light) {
+			light.setAttribute('data-state', lightState || 'wait');
+			light.setAttribute('data-detail', text);
+			if (window.RW && RW.feedLightTitle) { RW.feedLightTitle(light); }
+		}
+	}
 
 	// ── Connection ──────────────────────────────────────────────────────────
 
 	function checkLive() {
+		if (!on) { return; }
 		fetch(API + '/Info/WebRaceList?accountID=&seriesID=&raceID=' + encodeURIComponent(boot.race) + '&t=' + Date.now())
 			.then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.json(); })
 			.then(function (d) {
+				if (!on) { return; }   // switched off while asking
 				if (d.Restrictions) {
 					var allowed = d.Restrictions.split(';').some(function (h) { return h && boot.host && h.toLowerCase() === boot.host.toLowerCase(); });
 					if (!allowed) {
 						disconnect();
-						setStatus('This race limits its live timing to approved sites, so RaceWorks can’t show it.', 'warn-text');
+						setStatus('This race limits its live timing to approved sites, so RaceWorks can\u2019t show it.', 'warn-text', 'bad');
 						return;
 					}
 				}
@@ -89,51 +107,78 @@
 				if (!race) {
 					disconnect();
 					live = null;
-					setStatus('No live session on Race Monitor right now (checking every 30 s).');
+					setStatus('No live session on Race Monitor right now (checking every 30 s).', 'muted', 'wait');
 					return;
 				}
 				var target = { instance: race.Instance, host: d.LiveTimingHost || 'cluster1.race-monitor.com', token: d.LiveTimingToken, id: race.ID };
-				if (!live || live.instance !== target.instance || live.token !== target.token) {
+				if (!ws || !live || live.instance !== target.instance) {
 					// A new session (or first): start afresh.
 					if (!live || live.instance !== target.instance) { session = new R.Session(); }
 					live = target;
-					if (!lastData) { setStatus('Live session found: reading Race Monitor every ' + POLL_MS / 1000 + ' s\u2026'); }
+					connect();
 				}
-				if (!pollTimer) { visit(); pollTimer = setInterval(visit, POLL_MS); }
 			})
-			.catch(function () { setStatus('Can\u2019t reach Race Monitor (checking again in 30 s).', 'warn-text'); });
+			.catch(function () { if (on) { setStatus('Can\u2019t reach Race Monitor (checking again in 30 s).', 'warn-text', 'bad'); } });
 	}
 
-	/** One visit: connect, take the snapshot, disconnect. */
-	function visit() {
-		if (!live || ws) { return; }   // a visit still going
+	/** One socket, kept open while the session is live and live timing is on. */
+	function connect() {
+		disconnect();
 		var target = live;
+		if (!lastData) { setStatus('Connecting to Race Monitor\u2026', 'muted', 'wait'); }
 		var sock;
 		try {
 			sock = ws = new WebSocket('wss://' + target.host + '/instance/' + target.instance + '/' + target.token);
 		} catch (e) {
 			ws = null;
-			setStatus('Couldn\u2019t open Race Monitor\u2019s live feed.', 'warn-text');
+			setStatus('Couldn\u2019t open Race Monitor\u2019s live feed.', 'warn-text', 'bad');
 			return;
 		}
-		var got = false;
-		var end = function () {
-			if (ws === sock) { ws = null; }
-			try { sock.close(); } catch (e) { /* already closed */ }
-			if (got) { render(); sendLaps(); }
-		};
-		var timer = setTimeout(end, SNAPSHOT_MS);
+		// Each handler uses its own socket: a reconnect may have replaced ws by then.
 		sock.onopen = function () { sock.send('$JOIN,' + target.instance + ',' + target.token); };
 		sock.onmessage = function (e) {
-			if (ws === sock && live === target && session.feed(e.data)) { got = true; lastData = Date.now(); }
+			if (ws === sock && live === target && session.feed(e.data)) { lastData = Date.now(); queueRender(); sendLaps(); }
 		};
-		sock.onclose = function () { clearTimeout(timer); if (ws === sock) { ws = null; } if (got) { render(); sendLaps(); } };
+		sock.onclose = function () {
+			if (ws !== sock) { return; }   // replaced, or closed on purpose
+			ws = null;
+			if (!on) { return; }
+			setStatus('Race Monitor connection dropped: reconnecting\u2026', 'warn-text', 'wait');
+			// Still live? Reconnect shortly; the 30 s check decides otherwise.
+			setTimeout(function () { if (on && live === target && !ws) { connect(); } }, RETRY_MS);
+		};
 		sock.onerror = function () { /* onclose follows */ };
 	}
 
 	function disconnect() {
-		if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
 		if (ws) { var w = ws; ws = null; try { w.close(); } catch (e) { /* already closed */ } }
+	}
+
+	/** Live timing switched on or off for this sheet (here or on another screen). */
+	function setOn(value) {
+		if (value === on) { return; }
+		on = value;
+		if (on) {
+			setStatus('Looking for a live session on Race Monitor\u2026', 'muted', 'wait');
+			checkLive();
+			return;
+		}
+		disconnect();
+		live = null;
+		lastData = 0;
+		session = new R.Session();
+		usBox.textContent = '';
+		table.hidden = true;
+		setStatus('Live timing is off for this run sheet: no screen reads Race Monitor until it\u2019s turned back on.', 'muted', 'idle');
+	}
+	document.addEventListener('rw:plan', function (e) {
+		if (e.detail) { setOn(!!Number(e.detail.timing_fill)); }
+	});
+
+	function queueRender() {
+		if (renderQueued) { return; }
+		renderQueued = true;
+		setTimeout(function () { renderQueued = false; render(); }, 500);
 	}
 
 	// ── Official laps to the server ─────────────────────────────────────────
@@ -191,7 +236,7 @@
 		var age = lastData ? Math.round((Date.now() - lastData) / 1000) : null;
 		setStatus([session.name, session.flag ? session.flag + ' flag' : '', session.timeToGo ? session.timeToGo + ' to go' : '',
 			quali ? 'ordered by best lap' : '', age !== null && age > STALE_S ? 'no update for ' + age + ' s' : 'updated ' + (age || 0) + ' s ago'].filter(Boolean).join(' · '),
-			age !== null && age > STALE_S ? 'warn-text' : 'ft-live');
+			age !== null && age > STALE_S ? 'warn-text' : 'ft-live', age !== null && age > STALE_S ? 'wait' : 'ok');
 		var us = boot.car ? session.byNumber(boot.car) : null;
 		usBox.textContent = '';
 		if (boot.car && !us) {
@@ -273,8 +318,12 @@
 		});
 	}
 
-	checkLive();
+	if (on) {
+		checkLive();
+	} else {
+		setStatus('Live timing is off for this run sheet. Click the Live timing light to turn it on.', 'muted', 'idle');
+	}
 	setInterval(checkLive, 30000);
-	setInterval(function () { if (lastData) { render(); } }, 5000);   // keeps the age honest
+	setInterval(function () { if (on && lastData) { render(); } }, 5000);   // keeps the age honest
 	window.addEventListener('beforeunload', disconnect);
 })();

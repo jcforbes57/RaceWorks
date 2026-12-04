@@ -339,6 +339,8 @@ final class StrategyController {
 				'host' => (string) ($_SERVER['HTTP_HOST'] ?? ''),
 				// Sends our car's laps to the server (kept for the car; fill the log when on).
 				'post' => can('strategy.edit') && !empty($entry['race_number']) ? '/strategy/' . $plan['id'] . '/timing' : null,
+				// Live timing on for this sheet: off, no screen reads Race Monitor.
+				'on' => (bool) $plan['timing_fill'],
 			] : null,
 			'zone' => Lookup::eventZone($event),
 			'telemetry' => $telemetry,
@@ -514,10 +516,9 @@ final class StrategyController {
 		// strategy.edit while nobody is.
 		$editor = $this->editorInfo($plan);
 		if ($editor['active'] && !$editor['is_me']) {
-			flash($editor['name'] . ' is in control of the lap log. Take control to change telemetry fill.', 'error');
-			return redirect('/strategy/' . $id);
+			return $this->fillReply($request, $id, $editor['name'] . ' is in control of the lap log. Take control to change telemetry fill.', true);
 		}
-		if ($request->str('fill') === '1') {
+		if (self::fillParam($request)) {
 			$base = (int) scope()->value(
 				'SELECT COALESCE(MAX(seq), 0) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL',
 				['plan' => $id],
@@ -527,13 +528,13 @@ final class StrategyController {
 				'telemetry_from_at' => Telemetry::dt((int) floor(microtime(true) * 1000)),
 				'telemetry_seq_base' => $base,
 			]);
-			flash('Telemetry fill is on: each lap the car completes from now fills the next row of the lap log.');
+			$message = 'Telemetry fill is on: each lap the car completes from now fills the next row of the lap log.';
 		} else {
 			scope()->update('strategy_plans', $id, ['telemetry_fill' => 0]);
-			flash('Telemetry fill is off.');
+			$message = 'Telemetry fill is off.';
 		}
 		$this->bumpPlan($id);
-		return redirect('/strategy/' . $id);
+		return $this->fillReply($request, $id, $message);
 	}
 
 	/**
@@ -587,10 +588,9 @@ final class StrategyController {
 		$plan = $this->plan($id);
 		$editor = $this->editorInfo($plan);
 		if ($editor['active'] && !$editor['is_me']) {
-			flash($editor['name'] . ' is in control of the lap log. Take control to change official timing fill.', 'error');
-			return redirect('/strategy/' . $id);
+			return $this->fillReply($request, $id, $editor['name'] . ' is in control of the lap log. Take control to change live timing.', true);
 		}
-		if ($request->str('fill') === '1') {
+		if (self::fillParam($request)) {
 			scope()->update('strategy_plans', $id, [
 				'timing_fill' => 1,
 				// A minute back: a lap that crossed just before the click still counts.
@@ -598,12 +598,41 @@ final class StrategyController {
 				'timing_seq_base' => (int) scope()->value('SELECT COALESCE(MAX(seq), 0) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL', ['plan' => $id]),
 				'timing_session' => null,
 			]);
-			flash('Filling from official timing: each lap Race Monitor gives the car from now on goes on the lap log. Telemetry fills a lap only when timing has none; typed times only when neither has one.');
+			$message = 'Live timing is on: each lap Race Monitor gives the car from now on goes on the lap log. Telemetry fills a lap only when timing has none; typed times only when neither has one.';
 		} else {
 			scope()->update('strategy_plans', $id, ['timing_fill' => 0]);
-			flash('Official timing fill is off.');
+			$message = 'Live timing is off: this run sheet stops reading Race Monitor, on every screen.';
 		}
 		$this->bumpPlan($id);
+		return $this->fillReply($request, $id, $message);
+	}
+
+	/** The fill switch's new setting, from a form ("fill" = 1) or the run sheet's lights (JSON). */
+	private static function fillParam(Request $request): bool {
+		$value = $request->wantsJson() ? ($request->json()['fill'] ?? null) : $request->str('fill');
+		return $value === true || $value === 1 || $value === '1';
+	}
+
+	/**
+	 * After a fill switch: the run sheet's lights get JSON (the plan, so every
+	 * light and the lap log redraw at once); a plain form gets a redirect and
+	 * the message as a flash.
+	 */
+	private function fillReply(Request $request, string $id, string $message, bool $refused = false): Response {
+		if ($request->wantsJson()) {
+			if ($refused) {
+				return Response::json(['error' => $message], 409);
+			}
+			$plan = $this->plan($id);
+			return Response::json([
+				'ok' => true,
+				'message' => $message,
+				'revision' => (int) $plan['revision'],
+				'plan' => $this->planPayload($plan),
+				'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+			]);
+		}
+		flash($message, $refused ? 'error' : 'ok');
 		return redirect('/strategy/' . $id);
 	}
 

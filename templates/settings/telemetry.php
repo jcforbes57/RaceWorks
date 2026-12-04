@@ -1,5 +1,5 @@
 <?= partial('settings/_tabs', ['title' => $title, 'active' => 'telemetry']) ?>
-<p class="lead">Live car telemetry comes from Podium through the podium-tap program on a pit laptop. Give it the address below and a key from this page. Then set each car's Podium device on the car's page, and switch on <strong>Fill from telemetry</strong> on the strategy sheet.</p>
+<p class="lead">Live car telemetry comes from Podium through the podium-tap program on a pit laptop. Give it the address below and a key from this page. Then set each car's Podium device on the car's page, and click the <strong>Telemetry</strong> light on the run sheet to switch it on.</p>
 
 <?php if ($notice): ?>
 	<div class="notice notice-ok">

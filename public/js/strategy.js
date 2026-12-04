@@ -318,6 +318,7 @@
 	function render() {
 		safely('control', renderControl);
 		safely('telemetry', renderTelemetry);
+		safely('lights', paintLights);
 		safely('flags', renderFlags);
 		safely('lap entry', labelSubmit);
 		var result = null;
@@ -1647,7 +1648,75 @@
 		if (t.logger_import) { text += ' Logger data holds an import (' + t.logger_import + '), so it shows instead of live channels.'; }
 		box.textContent = text;
 		box.className = stale ? 'stale' : '';
+		// The light: green while data arrives, amber when it's quiet or not trusted.
+		var light = $('light-telemetry');
+		if (light) {
+			var lit = !t.car || !t.linked || !t.last_seen_at ? (t.fill ? 'wait' : 'idle') : (stale ? 'wait' : 'ok');
+			light.setAttribute('data-state', lit);
+			light.setAttribute('data-detail', text.replace(/^Telemetry: /, ''));
+		}
 	}
+
+	// ── Feed lights (telemetry, live timing) ────────────────────────────────
+	// Each light is the sheet's switch for one source of lap times: filled dot
+	// = on, hollow = off; the colour (data-state) is the connection. Pressing
+	// it asks the server to switch; the reply carries the plan, so this screen
+	// redraws at once and the others see it on their next poll.
+
+	function paintLights() {
+		var t = state.telemetry || {};
+		[['light-telemetry', !!t.fill], ['light-timing', !!Number(state.plan && state.plan.timing_fill)]].forEach(function (pair) {
+			var light = $(pair[0]);
+			if (!light || light.getAttribute('data-busy')) { return; }
+			if (light.tagName === 'BUTTON') { light.setAttribute('aria-pressed', pair[1] ? 'true' : 'false'); } else { light.setAttribute('data-on', pair[1] ? '1' : '0'); }
+			var word = light.querySelector('.feed-word');
+			if (word) { word.textContent = pair[1] ? 'on' : 'off'; }
+			feedLightTitle(light);
+		});
+	}
+
+	/** Hover text: the source, on or off, its connection, and what a click does. */
+	function feedLightTitle(light) {
+		var on = light.getAttribute('aria-pressed') === 'true' || light.getAttribute('data-on') === '1';
+		var detail = light.getAttribute('data-detail') || '';
+		light.title = light.getAttribute('data-label') + ' ' + (on ? 'on' : 'off') + (detail ? ': ' + detail : '') +
+			(light.tagName === 'BUTTON' ? ' (click to turn ' + (on ? 'off' : 'on') + ' for this run sheet)' : '');
+	}
+	window.RW = window.RW || {};
+	RW.feedLightTitle = feedLightTitle;
+
+	/** Tell the other scripts on the page (field-timing.js) the sheet's settings changed. */
+	function announcePlan() {
+		if (state.plan) { document.dispatchEvent(new CustomEvent('rw:plan', { detail: state.plan })); }
+	}
+
+	function toggleFeed(light) {
+		if (light.getAttribute('data-busy')) { return; }
+		var turnOn = light.getAttribute('aria-pressed') !== 'true';
+		if (state.editor && state.editor.active && !state.editor.is_me) {
+			window.alert((state.editor.name || 'Someone') + ' is in control of the lap log. Take control to switch ' + light.getAttribute('data-label').toLowerCase() + ' ' + (turnOn ? 'on' : 'off') + '.');
+			return;
+		}
+		light.setAttribute('data-busy', '1');
+		RW.postJSON(light.getAttribute('data-url'), { fill: turnOn ? 1 : 0 })
+			.then(function (res) {
+				light.removeAttribute('data-busy');
+				if (res.telemetry) { state.telemetry = res.telemetry; }
+				if (res.plan) { state.plan = res.plan; }
+				adoptRevision(res.revision);
+				var ts = $('timing-status');
+				if (ts && light.id === 'light-timing') { ts.textContent = res.message; ts.className = ''; }
+				announcePlan();
+				render();
+			})
+			.catch(function (err) {
+				light.removeAttribute('data-busy');
+				window.alert((err && err.data && err.data.error) || 'Couldn\u2019t switch ' + light.getAttribute('data-label').toLowerCase() + '. Check the connection.');
+			});
+	}
+	Array.prototype.forEach.call(document.querySelectorAll('.feed-light[data-url]'), function (light) {
+		light.addEventListener('click', function () { toggleFeed(light); });
+	});
 
 	// ── Race-control flags (Flagtronics via telemetry) ──────────────────────
 
@@ -2221,8 +2290,10 @@
 					if (got && got.live && got.since > 0 && had && had.live) {
 						got.byTelemetry = Object.assign({}, had.byTelemetry, got.byTelemetry);
 					}
+					var wasTiming = state.plan && state.plan.timing_fill;
 					state.plan = res.plan;
 					state.revision = res.revision;
+					if (Number(wasTiming) !== Number(res.plan.timing_fill)) { announcePlan(); }
 				}
 				state.offline = false;
 				if (!wasMe && state.editor.is_me) { fillDrivers(); }

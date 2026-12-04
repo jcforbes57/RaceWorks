@@ -662,6 +662,35 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .telemetry-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
 .telemetry-state .stale { color: var(--orange); }
 
+/* Feed lights: one per source of lap times (telemetry, live timing).
+   Filled dot = the sheet uses it; hollow = switched off. The colour is the
+   connection (--lit): green arriving, amber waiting or quiet, red can't
+   connect, grey nothing to read. A button for people who can switch it. */
+.feed-lights { display: grid; gap: 4px; margin: 4px 0 8px; font-size: 0.82rem; color: var(--text-2); }
+.feed-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.feed-row .stale { color: var(--orange); }
+.feed-light {
+	--lit: var(--text-3);
+	display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 3px 10px 3px 8px;
+	border: 1px solid var(--line-strong); border-radius: 999px; background: var(--bg-raise);
+	color: var(--text); font: inherit; font-weight: 600; white-space: nowrap;
+}
+button.feed-light { cursor: pointer; }
+button.feed-light:hover { border-color: var(--lit); }
+button.feed-light:focus-visible { outline: 2px solid var(--green-hi); outline-offset: 2px; }
+.feed-light[data-busy] { opacity: 0.6; cursor: progress; }
+.feed-light[data-state="ok"] { --lit: var(--green); }
+.feed-light[data-state="wait"] { --lit: var(--yellow); }
+.feed-light[data-state="bad"] { --lit: var(--red); }
+.feed-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--lit); background: var(--lit); box-sizing: border-box; }
+.feed-light[data-state="ok"] .feed-dot { box-shadow: 0 0 6px var(--lit); }
+.feed-word { font-weight: 400; color: var(--text-2); text-transform: uppercase; font-size: 0.72rem; letter-spacing: 0.06em; }
+/* Off: hollow, no glow, dimmed. */
+.feed-light[aria-pressed="false"] .feed-dot,
+.feed-light[data-on="0"] .feed-dot { background: transparent; box-shadow: none; }
+.feed-light[aria-pressed="false"],
+.feed-light[data-on="0"] { color: var(--text-2); }
+
 /* Race-control flag banner: the one place this sheet shouts. It stays
    pinned to the top while the lap table scrolls, and each flag looks like
    its cloth (waving yellow, purple 35, checkers, the meatball). */
