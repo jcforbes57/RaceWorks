@@ -10,6 +10,38 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 ?>
 <div class="flag-banner" id="flag-banner" role="status" aria-live="assertive" hidden></div>
 
+<?php
+// Feed lights, at the top of every run sheet: one per source of lap times.
+// The dot is filled while the sheet uses the source and hollow when it's
+// off; its colour is the connection (strategy.js colours telemetry,
+// field-timing.js live timing). Clicking switches the source on or off for
+// the sheet, on every screen. A source that isn't set up shows grey and says
+// what to set.
+$light = function (string $id, string $label, ?string $url, bool $on, string $detail, bool $ready = true) use ($plan): string {
+	// Not set up: hollow and grey, whatever the switch says (data-unset: strategy.js leaves it alone).
+	$on = $on && $ready;
+	$attrs = 'class="feed-light" id="' . e($id) . '" data-state="idle" data-label="' . e($label) . '" data-detail="' . e($detail) . '"' . ($ready ? '' : ' data-unset="1"');
+	$inner = '<span class="feed-dot" aria-hidden="true"></span>' . e($label) . ' <span class="feed-word">' . ($ready ? ($on ? 'on' : 'off') : 'not set up') . '</span>';
+	return $url !== null && can('strategy.edit')
+		? '<button type="button" ' . $attrs . ' aria-pressed="' . ($on ? 'true' : 'false') . '" data-url="' . e('/strategy/' . $plan['id'] . '/' . $url) . '">' . $inner . '</button>'
+		: '<span ' . $attrs . ' data-on="' . ($on ? '1' : '0') . '" title="' . e($label . ': ' . $detail) . '">' . $inner . '</span>';
+};
+$telemetryReady = empty($telemetry['hidden']);
+$timingReady = !empty($fieldTiming);
+$editEvent = can('core.edit') ? ' <a href="' . e(url('/events/' . $event['id'] . '/edit')) . '">Edit event</a>' : '';
+$carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry['asset_id'] . '/edit')) . '">Edit car</a>' : '';
+?>
+<div class="feed-lights" id="feed-lights">
+	<div class="feed-row">
+		<?= $light('light-telemetry', 'Telemetry', $telemetryReady ? 'telemetry' : null, (bool) $plan['telemetry_fill'], $telemetryReady ? 'Telemetry' : 'not set up for this car', $telemetryReady) ?>
+		<span id="telemetry-status"><?= $telemetryReady ? '' : ($entry ? 'Telemetry: set the Podium device on ' . e($entry['nickname']) . ' to use it.' . $carLink : 'Telemetry: choose the car for this run sheet (Settings) to use it.') ?></span>
+	</div>
+	<div class="feed-row">
+		<?= $light('light-timing', 'Live timing', $timingReady ? 'timing-fill' : null, (bool) $plan['timing_fill'], $timingReady ? 'Race Monitor' : 'no Race Monitor race on the event', $timingReady) ?>
+		<span id="timing-status"><?php if (!$timingReady): ?>Live timing: paste the event's Race Monitor link on the event to use it.<?= $editEvent ?><?php elseif (empty($fieldTiming['car'])): ?>Race Monitor: give this car its race number on the event roster to fill laps from it.<?php else: ?><?= $plan['timing_fill'] ? 'Race Monitor fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Race Monitor: off for this run sheet.' ?><?php endif; ?></span>
+	</div>
+</div>
+
 <div class="strat-head">
 	<div>
 		<div class="crumbs"><a href="<?= e(url('/events')) ?>">Events</a> / <a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>"><?= e($event['name']) ?></a> / Run sheets</div>
@@ -41,37 +73,6 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 
 <div class="control-state" id="control" aria-live="polite"></div>
 
-<?php
-// Feed lights: one per source of lap times. The dot is filled while the
-// sheet uses the source and hollow when it's off; its colour is the
-// connection (strategy.js colours telemetry, field-timing.js live timing).
-// Clicking switches the source on or off for the sheet, on every screen.
-$light = function (string $id, string $label, string $url, bool $on, string $detail) use ($plan): string {
-	$attrs = 'class="feed-light" id="' . e($id) . '" data-state="idle" data-label="' . e($label) . '" data-detail="' . e($detail) . '"';
-	$inner = '<span class="feed-dot" aria-hidden="true"></span>' . e($label) . ' <span class="feed-word">' . ($on ? 'on' : 'off') . '</span>';
-	return can('strategy.edit')
-		? '<button type="button" ' . $attrs . ' aria-pressed="' . ($on ? 'true' : 'false') . '" data-url="' . e('/strategy/' . $plan['id'] . '/' . $url) . '">' . $inner . '</button>'
-		: '<span ' . $attrs . ' data-on="' . ($on ? '1' : '0') . '">' . $inner . '</span>';
-};
-?>
-<?php if (empty($telemetry['hidden']) || !empty($fieldTiming)): ?>
-<div class="feed-lights" id="feed-lights">
-	<?php if (empty($telemetry['hidden'])): ?>
-	<div class="feed-row">
-		<?= $light('light-telemetry', 'Telemetry', 'telemetry', (bool) $plan['telemetry_fill'], 'Telemetry') ?>
-		<span id="telemetry-status"></span>
-	</div>
-	<?php endif; ?>
-	<?php if (!empty($fieldTiming)): ?>
-	<div class="feed-row">
-		<?= $light('light-timing', 'Live timing', 'timing-fill', (bool) $plan['timing_fill'], 'Race Monitor') ?>
-		<span id="timing-status"><?= empty($fieldTiming['car'])
-			? 'Race Monitor: give this car its race number on the event roster to fill laps from it.'
-			: ($plan['timing_fill'] ? 'Race Monitor fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Race Monitor: off for this run sheet.') ?></span>
-	</div>
-	<?php endif; ?>
-</div>
-<?php endif; ?>
 <p class="field-error" id="sheet-error" hidden></p>
 
 <div class="race-bar" id="race-bar" aria-label="Race progress and fuel stop windows"></div>
