@@ -43,6 +43,7 @@
 	var table = document.getElementById('ft-table');
 	var rows = document.getElementById('ft-rows');
 	var light = document.getElementById('light-timing');
+	var flagChip = document.getElementById('rm-flag');
 
 	var STALE_S = 30;         // no line for this long: say so (a live session sends its clock every second)
 	var RETRY_MS = 5000;      // reconnect after a dropped socket
@@ -107,6 +108,8 @@
 				if (!race) {
 					disconnect();
 					live = null;
+					lastData = 0;
+					announceTiming(false);
 					setStatus('No live session on Race Monitor right now (checking every 30 s).', 'muted', 'wait');
 					return;
 				}
@@ -169,11 +172,32 @@
 		session = new R.Session();
 		usBox.textContent = '';
 		table.hidden = true;
+		announceTiming(false);
 		setStatus('Live timing is off for this run sheet: no screen reads Race Monitor until it\u2019s turned back on.', 'muted', 'idle');
 	}
 	document.addEventListener('rw:plan', function (e) {
 		if (e.detail) { setOn(!!Number(e.detail.timing_fill)); }
 	});
+
+	// ── The official flag and clock, for the top of the sheet ──────────────
+	// The flag goes in a chip beside the Live timing light; the flag and time
+	// to go go to strategy.js too (event "rw:timing"), which shows the time to
+	// go in the read-out beside the sheet's own time left. Sent with each
+	// redraw, so about twice a second while lines arrive; {live: false} when
+	// there's nothing current to show.
+	var FLAG_CLASS = { green: 'green', yellow: 'yellow', red: 'red', finish: 'checkered', checkered: 'checkered', white: 'white', black: 'black' };
+	function announceTiming(live, stale) {
+		var flag = live ? String(session.flag || '').trim() : '';
+		if (flagChip) {
+			flagChip.hidden = !flag;
+			flagChip.textContent = flag ? (flag.toLowerCase() === 'finish' ? 'Checkered' : flag) + (stale ? ' (no update)' : '') : '';
+			flagChip.className = 'rm-flag rm-flag-' + (FLAG_CLASS[flag.toLowerCase()] || 'none') + (stale ? ' stale' : '');
+			flagChip.title = flag ? 'Race Monitor: ' + flag + ' flag' + (session.name ? ' · ' + session.name : '') : '';
+		}
+		document.dispatchEvent(new CustomEvent('rw:timing', { detail: live ? {
+			live: true, stale: !!stale, flag: flag, timeToGo: session.timeToGo || '', session: session.name || ''
+		} : { live: false } }));
+	}
 
 	function queueRender() {
 		if (renderQueued) { return; }
@@ -234,6 +258,7 @@
 	function render() {
 		var quali = session.sortMode === 'qualifying';
 		var age = lastData ? Math.round((Date.now() - lastData) / 1000) : null;
+		announceTiming(true, age !== null && age > STALE_S);
 		setStatus([session.name, session.flag ? session.flag + ' flag' : '', session.timeToGo ? session.timeToGo + ' to go' : '',
 			quali ? 'ordered by best lap' : '', age !== null && age > STALE_S ? 'no update for ' + age + ' s' : 'updated ' + (age || 0) + ' s ago'].filter(Boolean).join(' · '),
 			age !== null && age > STALE_S ? 'warn-text' : 'ft-live', age !== null && age > STALE_S ? 'wait' : 'ok');

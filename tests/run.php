@@ -596,6 +596,9 @@ $lapFlagCases = [
 	'a period ending as the lap starts says nothing' => [[$per('track', 'yellow', 0, 100), $per('track', 'none', 100, null)], null],
 	'no flag data' => [[], null],
 	'a flag for this car is not the track\'s' => [[$per('car', 'black', 0, null)], null],
+	'red flag in the lap: R, whatever else it saw' => [[$per('track', 'green', 0, 150), $per('track', 'red', 150, null)], 'R'],
+	'black flag to every car: B' => [[$per('track', 'yellow', 0, 140), $per('track', 'black', 140, null)], 'B'],
+	'red and black in one lap: red wins' => [[$per('track', 'black', 0, 120), $per('track', 'red', 120, null)], 'R'],
 ];
 foreach ($lapFlagCases as $label => [$periods, $want]) {
 	check(Telemetry::lapFlag($periods, 100000, 200000) === $want, "lap flag: {$label}");

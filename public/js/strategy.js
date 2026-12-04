@@ -437,6 +437,56 @@
 		container.appendChild(div);
 	}
 
+	// ── Official time to go (Race Monitor, via field-timing.js) ────────────
+	// Shown beside the sheet's own time left while Race Monitor has a live
+	// session. They should agree: more than a minute apart usually means the
+	// sheet's green time or session length is off (or a red flag stopped the
+	// official clock), so the box turns amber and says by how much.
+	state.official = { live: false };
+	function hmsToMs(text) {
+		var m = /^\s*(\d+):(\d{1,2}):(\d{1,2})(?:\.\d+)?\s*$/.exec(text || '');
+		return m ? ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000 : null;
+	}
+	function officialParts(s) {
+		var o = state.official;
+		var ms = o.live ? hmsToMs(o.timeToGo) : null;
+		if (ms === null) { return null; }
+		var diff = s && s.timeLeftMs !== null && s.timeLeftMs !== undefined ? s.timeLeftMs - ms : null;
+		var off = diff !== null && Math.abs(diff) > 60000;
+		return {
+			text: fmtClock(ms),
+			cls: 'official-clock' + (o.stale ? ' stale' : '') + (off ? ' warn' : ''),
+			title: 'Race Monitor\'s time to go' + (o.session ? ' (' + o.session + ')' : '') + (o.stale ? ', not updated lately' : '')
+				+ (off ? '. The sheet\'s time left is ' + fmtClock(Math.abs(diff)) + (diff > 0 ? ' more' : ' less') + ': check the green time and session length in Settings.' : '')
+		};
+	}
+	function officialCell(box, s, extra) {
+		var x = officialParts(s);
+		if (!x) { return; }
+		readoutCell(box, 'Official time to go', x.text, x.cls + (extra ? ' ' + extra : ''));
+		var div = box.lastChild;
+		div.id = 'ro-official';
+		div.title = x.title;
+	}
+	document.addEventListener('rw:timing', function (e) {
+		var was = state.official.live && hmsToMs(state.official.timeToGo) !== null;
+		state.official = e.detail || { live: false };
+		var now = state.official.live && hmsToMs(state.official.timeToGo) !== null;
+		var div = $('ro-official');
+		if (was !== now || (now && !div)) {
+			// The box comes or goes: draw the read-out again.
+			if (lastSummary) { safely('read-out', function () { renderReadout(lastSummary); }); }
+			return;
+		}
+		if (!now || !div) { return; }
+		// Same box, new time: just change its text (this comes twice a second).
+		var x = officialParts(lastSummary);
+		div.querySelector('.val').textContent = x.text;
+		var big = div.classList.contains('big');
+		div.className = x.cls + (big ? ' big' : '');
+		div.title = x.title;
+	});
+
 	function tiresReadout(box, s) {
 		if (s.tires && Object.keys(s.tires).length) {
 			readoutCell(box, 'Tires · laps on them', setLabel(s.tireSetId, s.tires) + ' · ' + s.lapsOnTires, 'tires-cell');
@@ -451,6 +501,7 @@
 			// Best lap first and biggest; then the two things that end a run: fuel and the clock.
 			readoutCell(box, 'Best lap', fmt(s.bestMs), 'hero');
 			readoutCell(box, 'Time left', fmtClock(Math.max(s.timeLeftMs, 0)), 'big');
+			officialCell(box, s, 'big');
 			readoutCell(box, 'Fuel left ' + U.fuel, fuel(s.fuelLeft), 'banded big', fuelBand(s.fuelLeft));
 			readoutCell(box, 'Laps of fuel', n1(s.lapsToReserve), 'banded big', lapsBand(s.lapsToReserve));
 			readoutCell(box, 'Last lap', fmt(s.lastMs));
@@ -463,6 +514,7 @@
 		if (mode() === 'practice') {
 			readoutCell(box, 'Laps', s.lap);
 			readoutCell(box, 'Time left', fmtClock(Math.max(s.timeLeftMs, 0)));
+			officialCell(box, s);
 			readoutCell(box, 'Last lap', fmt(s.lastMs));
 			readoutCell(box, 'Best lap', fmt(s.bestMs));
 			readoutCell(box, 'Avg green', fmt(s.avgGreenMs));
@@ -479,6 +531,7 @@
 		var ofLaps = s.lap > 0 && s.finishLap ? s.finishLap : (p.totalLaps ? Math.round(p.totalLaps) : null);
 		readoutCell(box, 'Lap', s.lap + (ofLaps ? ' / ~' + ofLaps : ''));
 		readoutCell(box, 'Time left', fmtClock(s.timeLeftMs));
+		officialCell(box, s);
 		readoutCell(box, 'Laps left', n1(s.lapsLeftAvg));
 		readoutCell(box, 'Fuel left ' + U.fuel, fuel(s.fuelLeft), 'banded', fuelBand(s.fuelLeft));
 		readoutCell(box, 'Laps to reserve', n1(s.lapsToReserve), 'banded', lapsBand(s.lapsToReserve));
@@ -592,47 +645,108 @@
 		return wrap;
 	}
 
-	// Stops log: every stop with something recorded (tires, readings, setup).
+	// Stops log: every stop with something recorded, and the end of the
+	// session once it has readings. A stop shows what was done on the pit lap
+	// (tires fitted, setup changes, and readings from before runs had their
+	// own records) and the end-of-run readings of the run that stop ended:
+	// hot pressure, bled to, tire and brake temperatures, as typed in the
+	// Tire pressures panel or the run panel. Those live on the run's record
+	// (state.runs), not on the lap, so they're looked up by the run.
 	function renderStops(rows) {
 		var box = $('stops-list');
 		if (!box) { return; }
 		box.textContent = '';
+		var runs = (lastSummary && lastSummary.runs) || [];
+		var runEndingAt = {};
+		var openRun = null;
+		runs.forEach(function (run) { if (run.endLapId) { runEndingAt[run.endLapId] = run; } else { openRun = run; } });
 		var n = 0;
 		rows.forEach(function (r) {
 			if (!r.isPit || r.predicted) { return; }
 			n += 1;
-			var st = r.stop_data;
-			if (!st) { return; }
-			var item = document.createElement('div');
-			item.className = 'stop-item';
-			item.appendChild(cell('h3', 'Stop ' + n + ' · lap ' + r.label + (driverNames[r.driver_person_id] ? ' · ' + driverNames[r.driver_person_id] : '')));
-			if (st.tires) {
-				item.appendChild(cell('p', 'Fitted ' + setLabel(st.tire_set_id, Object.assign({}, r.tires, st.tires)) + ': ' + tiresTitle(Object.assign({}, r.tires, st.tires))));
-			}
-			if (st.readings) {
-				var t = document.createElement('table');
-				t.className = 'grid readings-view';
-				var h = document.createElement('tr');
-				['', U.pressure, 'In °' + U.temp, 'Mid °' + U.temp, 'Out °' + U.temp].forEach(function (x) { h.appendChild(cell('th', x)); });
-				t.appendChild(h);
-				TI.positions.forEach(function (pos) {
-					var x = st.readings[pos];
-					if (!x) { return; }
-					var tr = document.createElement('tr');
-					[pos, pOut(x.kpa), tOut(x.in_c), tOut(x.mid_c), tOut(x.out_c)].forEach(function (v, i) { tr.appendChild(cell('td', v, i ? 'num' : '')); });
-					t.appendChild(tr);
-				});
-				item.appendChild(t);
-			}
-			if (st.setup) {
-				var ul = document.createElement('ul');
-				ul.className = 'setup-changes';
-				st.setup.split('\n').forEach(function (line) { if (line.trim()) { ul.appendChild(cell('li', line.trim())); } });
-				item.appendChild(ul);
-			}
-			box.appendChild(item);
+			var run = runEndingAt[r.id];
+			var end = run ? ((runRecord(run) || {}).end || {}) : {};
+			var item = stopItem('Stop ' + n + ' · lap ' + r.label + (driverNames[r.driver_person_id] ? ' · ' + driverNames[r.driver_person_id] : ''), r.stop_data, end, r.tires);
+			if (item) { box.appendChild(item); }
 		});
+		if (openRun) {
+			var end = (runRecord(openRun) || {}).end || {};
+			var item = stopItem('End of session' + (openRun.lastLabel ? ' · lap ' + openRun.lastLabel + ' so far' : ''), null, end, null);
+			if (item) { box.appendChild(item); }
+		}
 		$('stops-log').hidden = !box.childElementCount;
+	}
+
+	/** One entry of the stops log, or null when nothing was recorded. */
+	function stopItem(title, st, end, tiresBefore) {
+		st = st || {};
+		var hasEnd = ['hot', 'bled', 'brakes'].some(function (k) { return end[k] && Object.keys(end[k]).length; });
+		if (!st.tires && !st.readings && !st.setup && !hasEnd) { return null; }
+		var item = document.createElement('div');
+		item.className = 'stop-item';
+		item.appendChild(cell('h3', title));
+		if (st.tires) {
+			item.appendChild(cell('p', 'Fitted ' + setLabel(st.tire_set_id, Object.assign({}, tiresBefore, st.tires)) + ': ' + tiresTitle(Object.assign({}, tiresBefore, st.tires))));
+		}
+		if (hasEnd) { item.appendChild(endReadingsTable(end)); }
+		if (st.readings) {
+			// Readings kept on the pit lap by older sheets.
+			var t = document.createElement('table');
+			t.className = 'grid readings-view';
+			var h = document.createElement('tr');
+			['', U.pressure, 'In °' + U.temp, 'Mid °' + U.temp, 'Out °' + U.temp].forEach(function (x) { h.appendChild(cell('th', x)); });
+			t.appendChild(h);
+			TI.positions.forEach(function (pos) {
+				var x = st.readings[pos];
+				if (!x) { return; }
+				var tr = document.createElement('tr');
+				[pos, pOut(x.kpa), tOut(x.in_c), tOut(x.mid_c), tOut(x.out_c)].forEach(function (v, i) { tr.appendChild(cell('td', v, i ? 'num' : '')); });
+				t.appendChild(tr);
+			});
+			item.appendChild(t);
+		}
+		if (st.setup) {
+			var ul = document.createElement('ul');
+			ul.className = 'setup-changes';
+			st.setup.split('\n').forEach(function (line) { if (line.trim()) { ul.appendChild(cell('li', line.trim())); } });
+			item.appendChild(ul);
+		}
+		return item;
+	}
+
+	/** End-of-run readings per corner: only the columns something was typed in. */
+	function endReadingsTable(end) {
+		var hot = end.hot || {}, bled = end.bled || {}, br = end.brakes || {};
+		var avg = function (x) {
+			if (x.avg_c !== undefined && x.avg_c !== null) { return x.avg_c; }
+			var v = [x.in_c, x.mid_c, x.out_c].filter(function (y) { return y !== undefined && y !== null; });
+			return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null;
+		};
+		var cols = [
+			['Hot ' + U.pressure, function (pos) { return hot[pos] && hot[pos].kpa !== undefined ? pOut(hot[pos].kpa) : ''; }],
+			['Bled to', function (pos) { return bled[pos] !== undefined ? pOut(bled[pos]) : ''; }],
+			['In / Mid / Out °' + U.temp, function (pos) { var x = hot[pos] || {}; return [x.in_c, x.mid_c, x.out_c].some(function (y) { return y !== undefined && y !== null; }) ? [x.in_c, x.mid_c, x.out_c].map(function (y) { return y === undefined || y === null ? '–' : tOut(y); }).join(' / ') : ''; }],
+			['Avg °' + U.temp, function (pos) { var a = hot[pos] ? avg(hot[pos]) : null; return a === null ? '' : tOut(a); }],
+			['Disc / Caliper °' + U.temp, function (pos) { var b = br[pos] || {}; return b.disc_c !== undefined || b.caliper_c !== undefined ? [b.disc_c, b.caliper_c].map(function (y) { return y === undefined || y === null ? '–' : tOut(y); }).join(' / ') : ''; }]
+		].filter(function (c) { return TI.positions.some(function (pos) { return c[1](pos) !== ''; }); });
+		var t = document.createElement('table');
+		t.className = 'grid readings-view';
+		var h = document.createElement('tr');
+		h.appendChild(cell('th', ''));
+		cols.forEach(function (c) { h.appendChild(cell('th', c[0], 'num')); });
+		t.appendChild(h);
+		TI.positions.forEach(function (pos) {
+			var vals = cols.map(function (c) { return c[1](pos); });
+			if (vals.every(function (v) { return v === ''; })) { return; }
+			var tr = document.createElement('tr');
+			tr.appendChild(cell('td', pos));
+			vals.forEach(function (v) { tr.appendChild(cell('td', v, 'num')); });
+			t.appendChild(tr);
+		});
+		var wrap = document.createElement('div');
+		wrap.className = 'table-scroll';
+		wrap.appendChild(t);
+		return wrap;
 	}
 
 	// Progress: laps from the start to the projected flag, where we are, a
@@ -791,6 +905,16 @@
 			if (r.id === run.afterLapId && st.setup) { out.start.setup = st.setup; }
 		});
 		return out;
+	}
+
+	// After a save the panel is drawn afresh, so "Saved" is kept here and
+	// shown again by the new panel: proof the readings went in, and that the
+	// Stops log below now has them.
+	var savedAt = {};
+	function markSaved(key) { savedAt[key] = new Date(serverNow()); }
+	function savedNote(key) {
+		var at = savedAt[key];
+		return cell('span', at ? 'Saved at ' + at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '. Shown under Stops.' : '', at ? 'saved-note' : 'muted');
 	}
 
 	// ── Saving run records ──────────────────────────────────────────────────
@@ -990,12 +1114,12 @@
 		actions.className = 'form-actions';
 		var save = cell('button', 'Save run ' + run.no, 'btn btn-primary');
 		save.type = 'button';
-		var msg = cell('span', '', 'muted');
+		var msg = savedNote('run:' + runKey(run));
 		save.addEventListener('click', function () {
 			save.disabled = true;
 			msg.textContent = 'Saving…';
 			saveRunInputs(inputs, true)
-				.then(function () { save.blur(); box.dataset.sig = ''; render(); })
+				.then(function () { markSaved('run:' + runKey(run)); save.blur(); box.dataset.sig = ''; render(); })
 				.catch(function (err) {
 					save.disabled = false;
 					msg.textContent = err === 'numbers' ? 'Readings must be numbers.' : 'Could not save. Check the connection.';
@@ -1480,12 +1604,12 @@
 		actions.className = 'form-actions';
 		var save = cell('button', 'Save tire pressures', 'btn btn-primary');
 		save.type = 'button';
-		var msg = cell('span', '', 'muted');
+		var msg = savedNote('pressures');
 		save.addEventListener('click', function () {
 			save.disabled = true;
 			msg.textContent = 'Saving…';
 			saveRunInputs(inputs, true)
-				.then(function () { save.blur(); box.dataset.sig = ''; render(); })
+				.then(function () { markSaved('pressures'); save.blur(); box.dataset.sig = ''; render(); })
 				.catch(function (err) {
 					save.disabled = false;
 					msg.textContent = err === 'numbers' ? 'Pressures and temperatures must be numbers.' : 'Could not save. Check the connection.';
@@ -1500,7 +1624,7 @@
 	// A dot running along a thin line: where the car should be on the lap it's
 	// on now, from when the last lap ended and the expected lap time for the
 	// current flag (weighted toward the latest laps).
-	var FLAG_GROUP = { G: 'green', Y: 'yellow', GY: 'yellow', YG: 'yellow', P: 'pace' };
+	var FLAG_GROUP = { G: 'green', Y: 'yellow', GY: 'yellow', YG: 'yellow', R: 'red', B: 'black', P: 'pace' };
 	function expectedLapMs(rows, flag) {
 		var group = FLAG_GROUP[flag] || 'green';
 		var picks = [];
@@ -2159,13 +2283,13 @@
 		b.addEventListener('click', function () { setFlag(b.getAttribute('data-flag')); f.lap.focus(); });
 	});
 
-	// Speed keys while typing a lap time: g / y / p switch the flag, f toggles fuel save.
+	// Speed keys while typing a lap time: g / y / r / b / p switch the flag, f toggles fuel save.
 	f.lap.addEventListener('keydown', function (e) {
 		var key = (e.key || '').toLowerCase();
 		if (e.ctrlKey || e.metaKey) {
 			return;
 		}
-		var map = { g: 'G', y: 'Y', p: 'P' };
+		var map = { g: 'G', y: 'Y', r: 'R', b: 'B', p: 'P' };
 		if (map[key]) {
 			e.preventDefault();
 			setFlag(map[key]);

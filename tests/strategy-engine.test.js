@@ -86,6 +86,15 @@ test('fuel burns at the flag rate and pace laps are numbered separately', () => 
 	assert.strictEqual(r.summary.elapsedMs, 127434 + 104354, 'pace laps do not count toward race time');
 });
 
+test('red and black flag laps burn at the caution rate and are never green laps', () => {
+	const plan = Object.assign({}, imsPlan, { fuel_per_lap_caution_l: 1 });
+	const r = S.compute(plan, laps([['G', '2:00'], ['R', '9:00'], ['B', '3:00'], ['G', '2:02']]));
+	near(r.rows[1].fuelLeft - r.rows[2].fuelLeft, 1, 1e-9, 'black flag lap at the caution rate');
+	near(r.rows[0].fuelLeft - r.rows[1].fuelLeft, 1, 1e-9, 'red flag lap at the caution rate');
+	assert.strictEqual(r.summary.avgGreenMs, 121000, 'the average green lap leaves out red and black laps');
+	assert.deepStrictEqual(r.rows.map(x => x.flag), ['G', 'R', 'B', 'G']);
+});
+
 test('a fuel reading is the fuel at the end of that lap, as in the sheet (F = M)', () => {
 	const r = S.compute(imsPlan, laps([['P', '0', 'lance', { fuel_in_car_l: 80.26 }], ['G', '1:35']]));
 	near(r.rows[0].fuelLeft, 80.26, 1e-9, 'row with the reading');

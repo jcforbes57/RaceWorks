@@ -118,7 +118,10 @@
 		var burn;
 		switch (lap.flag || 'G') {
 			case 'P': burn = pace; break;
-			case 'Y': burn = caution; break;
+			case 'Y':
+			case 'R':   // red flag: crawl to the stop, then engine off
+			case 'B':   // black flag to every car: slow to the pits
+				burn = caution; break;
 			case 'GY':
 			case 'YG': burn = (racing + caution) / 2; break;
 			default: burn = racing;
