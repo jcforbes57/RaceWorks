@@ -13,8 +13,10 @@ use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\FuelJugs;
 use RaceWorks\Lookup;
+use RaceWorks\RunSheetDefaults;
 use RaceWorks\RunSheetTires;
 use RaceWorks\Telemetry;
+use RaceWorks\Timing;
 
 /**
  * Run sheets (formerly "strategy"): the live lap log, in practice,
@@ -168,11 +170,17 @@ final class StrategyController {
 		$prev = scope()->one('SELECT * FROM strategy_plans WHERE team_id = :team_id AND event_id = :event ORDER BY created_at DESC LIMIT 1', ['event' => $eventId]);
 		$sets = array_column(RunSheetTires::inventory(scope())['sets'], 'name', 'id');
 		$errors = [];
+		$entryId = $request->str('entry_id') ?: ($prev['entry_id'] ?? array_key_first($entries));
+		// Tank from the car, target lap from the event (src/RunSheetDefaults.php);
+		// the event's latest run sheet when they aren't set.
+		$defaults = new RunSheetDefaults(scope());
+		$tankL = $defaults->tankForEntry($entryId) ?? ($prev ? (float) $prev['tank_capacity_l'] : null);
+		$lapMs = $defaults->lapForEvent($eventId) ?? ($prev ? (int) $prev['target_lap_ms'] : null);
 		$basics = [
-			'entry_id' => $request->str('entry_id') ?: ($prev['entry_id'] ?? array_key_first($entries)),
-			'tank' => $request->str('tank') ?: ($prev ? rtrim(rtrim(number_format((float) Units::litresTo((float) $prev['tank_capacity_l'], fuel_unit()), 2, '.', ''), '0'), '.') : ''),
+			'entry_id' => $entryId,
+			'tank' => $request->str('tank') ?: ($tankL !== null ? rtrim(rtrim(number_format((float) Units::litresTo($tankL, fuel_unit()), 2, '.', ''), '0'), '.') : ''),
 			'rate' => $request->str('rate') ?: ($prev ? rtrim(rtrim(number_format((float) Units::litresTo((float) $prev['fuel_per_lap_l'], fuel_unit()), 3, '.', ''), '0'), '.') : ''),
-			'lap' => $request->str('lap') ?: ($prev ? Time::duration((int) $prev['target_lap_ms']) : ''),
+			'lap' => $request->str('lap') ?: ($lapMs !== null ? Time::duration($lapMs) : ''),
 		];
 		$rows = $request->isPost() ? (array) $request->post('s', []) : [];
 		if ($request->isPost()) {
@@ -326,6 +334,21 @@ final class StrategyController {
 			'plan' => $plan,
 			'event' => $event,
 			'entry' => $entry,
+			// The field from Race Monitor (public/js/field-timing.js): the race, our
+			// car, every car we have entered, and what a stop costs.
+			'fieldTiming' => $event['race_monitor_race'] ? [
+				'race' => $event['race_monitor_race'],
+				'car' => $entry['race_number'] ?? null,
+				'ours' => array_values(array_filter(array_map('strval', scope()->column(
+					'SELECT race_number FROM event_entries WHERE team_id = :team_id AND event_id = :event AND race_number IS NOT NULL', ['event' => $event['id']],
+				)))),
+				'pitLossMs' => (int) $plan['pit_lane_ms'] + max((int) $plan['min_stop_ms'], (int) round((float) $plan['full_fill_seconds'] * 1000)),
+				'host' => (string) ($_SERVER['HTTP_HOST'] ?? ''),
+				// Sends our car's laps to the server (kept for the car; fill the log when on).
+				'post' => can('strategy.edit') && !empty($entry['race_number']) ? '/strategy/' . $plan['id'] . '/timing' : null,
+				// Live timing on for this sheet: off, no screen reads Race Monitor.
+				'on' => (bool) $plan['timing_fill'],
+			] : null,
 			'zone' => Lookup::eventZone($event),
 			'telemetry' => $telemetry,
 			'rateRows' => scope()->all(
@@ -461,6 +484,9 @@ final class StrategyController {
 						isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null), ['id' => 1]), false);
 				} else {
 					$row = Telemetry::absorbTwin($s, $plan['id'], $row, $absorbed);
+					if (!array_key_exists('lap_source', $row)) {
+						$row['lap_source'] = $row['lap_ms'] === null ? null : Timing::MANUAL;
+					}
 					$s->insert('strategy_laps', $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()], false);
 				}
 				$saved[] = $row['id'];
@@ -497,10 +523,9 @@ final class StrategyController {
 		// strategy.edit while nobody is.
 		$editor = $this->editorInfo($plan);
 		if ($editor['active'] && !$editor['is_me']) {
-			flash($editor['name'] . ' is in control of the lap log. Take control to change telemetry fill.', 'error');
-			return redirect('/strategy/' . $id);
+			return $this->fillReply($request, $id, $editor['name'] . ' is in control of the lap log. Take control to change telemetry fill.', true);
 		}
-		if ($request->str('fill') === '1') {
+		if (self::fillParam($request)) {
 			$base = (int) scope()->value(
 				'SELECT COALESCE(MAX(seq), 0) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL',
 				['plan' => $id],
@@ -510,12 +535,111 @@ final class StrategyController {
 				'telemetry_from_at' => Telemetry::dt((int) floor(microtime(true) * 1000)),
 				'telemetry_seq_base' => $base,
 			]);
-			flash('Telemetry fill is on: each lap the car completes from now fills the next row of the lap log.');
+			$message = 'Telemetry fill is on: each lap the car completes from now fills the next row of the lap log.';
 		} else {
 			scope()->update('strategy_plans', $id, ['telemetry_fill' => 0]);
-			flash('Telemetry fill is off.');
+			$message = 'Telemetry fill is off.';
 		}
 		$this->bumpPlan($id);
+		return $this->fillReply($request, $id, $message);
+	}
+
+	/**
+	 * Official laps for this sheet's car, sent by the page's Race Monitor
+	 * feed (field-timing.js): {session: {key, name}, car, sent_ms, laps:
+	 * [{lap, lap_ms, total_ms, crossed_ms}]}. crossed_ms is on the browser's
+	 * clock; sent_ms (the browser's clock when sent) puts it on the server's.
+	 * Any browser with strategy.edit may send: a lap is kept once per car.
+	 */
+	public function timing(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$body = $request->json();
+		$entry = $plan['entry_id'] ? scope()->one('SELECT asset_id, race_number FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
+		$car = trim((string) ($body['car'] ?? ''));
+		if ($entry === null || $entry['asset_id'] === null || $car === '' || (string) $entry['race_number'] !== $car) {
+			return Response::json(['error' => 'This run sheet\'s car has another number (or none).'], 422);
+		}
+		$key = mb_substr(trim((string) ($body['session']['key'] ?? '')), 0, 80);
+		$laps = $body['laps'] ?? null;
+		if ($key === '' || !is_array($laps)) {
+			return Response::json(['error' => 'Send the session and its laps.'], 400);
+		}
+		// The browser's clock against ours (network delay included: well under the matching window).
+		$skew = is_numeric($body['sent_ms'] ?? null) ? self::nowMs() - (int) $body['sent_ms'] : 0;
+		$laps = array_map(fn ($l) => is_array($l) && is_numeric($l['crossed_ms'] ?? null) ? ['crossed_ms' => (int) $l['crossed_ms'] + $skew] + $l : null, $laps);
+		$name = mb_substr(trim((string) ($body['session']['name'] ?? '')), 0, 120) ?: null;
+		$timing = new Timing(scope());
+		$result = $timing->record($plan, $entry['asset_id'], $car, $key, $name, $laps);
+		$timing->classBest($key, $name, $body['class_best'] ?? null);
+		// Which timing session this sheet is about, for the debrief: only while
+		// the sheet's own session is on (30 min either side), or, with no start
+		// time, the first one it saw.
+		$start = $plan['race_start_at'] ? strtotime($plan['race_start_at'] . ' UTC') : null;
+		$covers = $start === null ? $plan['timing_seen_session'] === null
+			: time() >= $start - 1800 && time() <= $start + intdiv((int) $plan['race_length_ms'], 1000) + 1800;
+		if ($covers && ($plan['timing_seen_session'] !== $key || is_array($body['class_best'] ?? null))) {
+			scope()->execute(
+				'UPDATE strategy_plans SET timing_seen_session = :key, timing_class = COALESCE(:class, timing_class) WHERE id = :id AND team_id = :team_id',
+				['id' => $id, 'key' => $key, 'class' => is_array($body['class_best'] ?? null) ? mb_substr(trim((string) ($body['class_best']['class'] ?? '')), 0, 80) : null],
+			);
+		}
+		return Response::json(['ok' => true] + $result + ['revision' => (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $id])]);
+	}
+
+	/**
+	 * Switch filling the lap log from official timing on or off. Like
+	 * telemetry fill it starts from now, after the last row in the log, and
+	 * takes laps from the first timing session that fills it.
+	 */
+	public function timingFill(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$editor = $this->editorInfo($plan);
+		if ($editor['active'] && !$editor['is_me']) {
+			return $this->fillReply($request, $id, $editor['name'] . ' is in control of the lap log. Take control to change live timing.', true);
+		}
+		if (self::fillParam($request)) {
+			scope()->update('strategy_plans', $id, [
+				'timing_fill' => 1,
+				// A minute back: a lap that crossed just before the click still counts.
+				'timing_from_at' => Telemetry::dt((int) floor(microtime(true) * 1000) - 60000),
+				'timing_seq_base' => (int) scope()->value('SELECT COALESCE(MAX(seq), 0) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL', ['plan' => $id]),
+				'timing_session' => null,
+			]);
+			$message = 'Live timing is on: each lap Race Monitor gives the car from now on goes on the lap log. Telemetry fills a lap only when timing has none; typed times only when neither has one.';
+		} else {
+			scope()->update('strategy_plans', $id, ['timing_fill' => 0]);
+			$message = 'Live timing is off: this run sheet stops reading Race Monitor, on every screen.';
+		}
+		$this->bumpPlan($id);
+		return $this->fillReply($request, $id, $message);
+	}
+
+	/** The fill switch's new setting, from a form ("fill" = 1) or the run sheet's lights (JSON). */
+	private static function fillParam(Request $request): bool {
+		$value = $request->wantsJson() ? ($request->json()['fill'] ?? null) : $request->str('fill');
+		return $value === true || $value === 1 || $value === '1';
+	}
+
+	/**
+	 * After a fill switch: the run sheet's lights get JSON (the plan, so every
+	 * light and the lap log redraw at once); a plain form gets a redirect and
+	 * the message as a flash.
+	 */
+	private function fillReply(Request $request, string $id, string $message, bool $refused = false): Response {
+		if ($request->wantsJson()) {
+			if ($refused) {
+				return Response::json(['error' => $message], 409);
+			}
+			$plan = $this->plan($id);
+			return Response::json([
+				'ok' => true,
+				'message' => $message,
+				'revision' => (int) $plan['revision'],
+				'plan' => $this->planPayload($plan),
+				'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+			]);
+		}
+		flash($message, $refused ? 'error' : 'ok');
 		return redirect('/strategy/' . $id);
 	}
 
@@ -710,6 +834,61 @@ final class StrategyController {
 		]);
 	}
 
+	/**
+	 * Race-control messages for this run sheet's day, from the series'
+	 * public sheet: newest first, with ours marked (any car the team has in
+	 * the event) and our cars' warnings and penalties summed up.
+	 */
+	public function raceControl(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$event = scope()->findOrFail('events', $plan['event_id']);
+		$track = $event['track_id'] ? scope()->find('tracks', $event['track_id']) : null;
+		$zone = $track['timezone'] ?? tz();
+		// The session's day at the track (else today, within the event).
+		$day = $plan['race_start_at'] ? Time::local($plan['race_start_at'], $zone, 'Y-m-d') : Time::local(Time::nowUtc(), $zone, 'Y-m-d');
+		if (!$plan['race_start_at'] && ($day < $event['start_date'] || $day > $event['end_date'])) {
+			$day = $event['start_date'];
+		}
+		$src = \RaceWorks\RaceControl::source(scope(), $event, $day);
+		if (isset($src['error'])) {
+			return Response::json(['unavailable' => $src['error'], 'manage' => url('/events/' . $event['id'] . '/edit')]);
+		}
+		$read = \RaceWorks\RaceControl::rows($src['sheet'], $src['gid']);
+		if (!$read['ok']) {
+			return Response::json(['unavailable' => 'Couldn\'t read the race control sheet. Check it\'s shared as "anyone with the link can view".']);
+		}
+		$ours = array_values(array_filter(array_map('strval', scope()->column(
+			'SELECT race_number FROM event_entries WHERE team_id = :team_id AND event_id = :event AND race_number IS NOT NULL', ['event' => $event['id']],
+		))));
+		$rows = array_reverse($read['rows']);
+		$summary = [];
+		foreach ($rows as &$r) {
+			$r['ours'] = (bool) array_intersect($r['cars'], $ours);
+			foreach (array_intersect($r['cars'], $ours) as $car) {
+				$summary[$car] ??= ['car' => $car, 'warnings' => 0, 'penalties' => [], 'latest' => null];
+				if ($r['kind'] === 'warning') {
+					$summary[$car]['warnings']++;
+				} elseif ($r['kind'] === 'penalty') {
+					$summary[$car]['penalties'][] = ['time' => $r['time'], 'note' => $r['note'], 'action' => $r['penalty']];
+				}
+				$summary[$car]['latest'] ??= $r;   // newest first
+			}
+		}
+		unset($r);
+		return Response::json([
+			'tab' => $src['tab'],
+			'auto' => $src['auto'],
+			'link' => 'https://docs.google.com/spreadsheets/d/' . $src['sheet'] . '/edit#gid=' . $src['gid'],
+			'manage' => url('/events/' . $event['id'] . '/edit'),
+			'day' => date('l', strtotime($day)),
+			'fetched' => $read['fetched_at'] ? Time::local(gmdate('Y-m-d H:i:s', $read['fetched_at']), $zone, 'g:i:s A') : null,
+			'stale' => $read['stale'],
+			'ours' => $ours,
+			'summary' => array_values($summary),
+			'rows' => array_slice($rows, 0, 400),
+		]);
+	}
+
 	/** Raw lap log as CSV (the sheet page can also download the calculated columns). */
 	public function export(Request $request, string $id): Response {
 		$plan = $this->plan($id);
@@ -718,10 +897,32 @@ final class StrategyController {
 			$names[$p['id']] = $p['nickname'] ?: person_name($p);
 		}
 		$out = fopen('php://temp', 'r+');
-		fputcsv($out, ['seq', 'flag', 'driver', 'lap_time', 'lap_ms', 'pit', 'full_tank', 'fuel_in_car_l', 'fuel_added_l', 'seconds_plugged', 'dash_fuel_used_l', 'notes']);
+		// Each source's own time for the lap, and how official timing and
+		// telemetry compare (lap time difference, clock offset at the line).
+		$official = [];
+		foreach (scope()->all(
+			'SELECT tl.id, tl.lap_no, tl.lap_ms, tl.crossed_at, tl.telemetry_lap_ms, tl.lap_delta_ms, tl.clock_offset_ms
+			 FROM timing_laps tl JOIN strategy_laps sl ON sl.timing_lap_id = tl.id AND sl.team_id = tl.team_id
+			 WHERE tl.team_id = :team_id AND sl.plan_id = :plan',
+			['plan' => $id],
+		) as $t) {
+			$official[$t['id']] = $t;
+		}
+		$telemetryMs = [];
+		foreach (scope()->all(
+			'SELECT t.id, t.lap_ms FROM telemetry_laps t JOIN strategy_laps sl ON sl.telemetry_lap_id = t.id AND sl.team_id = t.team_id WHERE t.team_id = :team_id AND sl.plan_id = :plan',
+			['plan' => $id],
+		) as $t) {
+			$telemetryMs[$t['id']] = $t['lap_ms'];
+		}
+		fputcsv($out, ['seq', 'flag', 'driver', 'lap_time', 'lap_ms', 'lap_source', 'official_lap', 'official_ms', 'official_crossed_utc', 'telemetry_ms', 'telemetry_minus_official_ms', 'clock_offset_ms',
+			'pit', 'full_tank', 'fuel_in_car_l', 'fuel_added_l', 'seconds_plugged', 'dash_fuel_used_l', 'notes']);
 		foreach ($this->laps($id) as $l) {
+			$o = $official[$l['timing_lap_id']] ?? null;
+			$tMs = $telemetryMs[$l['telemetry_lap_id']] ?? $o['telemetry_lap_ms'] ?? null;
 			fputcsv($out, [
-				$l['seq'], $l['flag'], $names[$l['driver_person_id']] ?? '', Time::duration($l['lap_ms']), $l['lap_ms'],
+				$l['seq'], $l['flag'], $names[$l['driver_person_id']] ?? '', Time::duration($l['lap_ms']), $l['lap_ms'], $l['lap_source'],
+				$o['lap_no'] ?? '', $o['lap_ms'] ?? '', $o['crossed_at'] ?? '', $tMs, $o === null || $tMs === null ? '' : (int) $tMs - (int) $o['lap_ms'], $o['clock_offset_ms'] ?? '',
 				$l['is_pit'] ? 'yes' : '', $l['full_tank'] ? 'yes' : '', $l['fuel_in_car_l'], $l['fuel_added_l'], $l['seconds_plugged'], $l['dash_fuel_used_l'], $l['notes'],
 			]);
 		}
@@ -747,7 +948,7 @@ final class StrategyController {
 			'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger',
 			'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa',
 			'transit_fuel_l', 'intended_laps', 'pumpout_l', 'dash_start_l', 'dash_end_l',
-			'summary_best_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps'];
+			'summary_best_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill'];
 		$payload = array_intersect_key($plan, array_flip($keys));
 		$payload['start_tires'] = $plan['start_tires'] ? json_decode($plan['start_tires'], true) : null;
 		$event = scope()->find('events', $plan['event_id']);
@@ -1061,8 +1262,8 @@ final class StrategyController {
 	private function laps(string $planId): array {
 		$rows = scope()->all(
 			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, excluded, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, stop_data, notes, entered_ms,
-				telemetry_lap_id, telemetry_placeholder, telemetry_flag,
-				(created_by IS NULL AND (telemetry_lap_id IS NOT NULL OR telemetry_placeholder = 1)) AS telemetry_unclaimed
+				telemetry_lap_id, telemetry_placeholder, telemetry_flag, timing_lap_id, lap_source,
+				(created_by IS NULL AND (telemetry_lap_id IS NOT NULL OR timing_lap_id IS NOT NULL OR telemetry_placeholder = 1)) AS telemetry_unclaimed
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
 		);

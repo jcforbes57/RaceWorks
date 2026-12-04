@@ -3,9 +3,12 @@ declare(strict_types=1);
 
 namespace RaceWorks\Controllers;
 
+use RaceWorks\Core\Auth;
+use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Time;
+use RaceWorks\Debrief;
 use RaceWorks\Lookup;
 use RaceWorks\Resources;
 
@@ -219,6 +222,149 @@ final class EventsController {
 			['event' => $id],
 		);
 		return $this->page($event, 'strategy', 'events/strategy', ['plans' => $plans]);
+	}
+
+	// ── Notes ───────────────────────────────────────────────────────────────
+
+	/** Issues, suggestions and things learned, written during the event to review after. */
+	public function notes(Request $request, string $id): string {
+		$event = $this->load($id);
+		$filter = in_array($request->query('show'), ['open', 'reviewed', 'all'], true) ? $request->query('show') : 'all';
+		$kind = array_key_exists((string) $request->query('kind'), Debrief::KINDS) ? (string) $request->query('kind') : '';
+		$notes = array_values(array_filter((new Debrief(scope()))->notes($id), fn ($n) =>
+			($filter === 'all' || ($filter === 'open') === ($n['reviewed_at'] === null)) && ($kind === '' || $n['kind'] === $kind)));
+		return $this->page($event, 'notes', 'events/notes', [
+			'notes' => $notes,
+			'filter' => $filter,
+			'kind' => $kind,
+			'editId' => (string) $request->query('edit'),
+			// A note started from a run sheet ("Add note" there) is about that session and car.
+			'preset' => $this->notePreset($id, (string) $request->query('plan')),
+		] + $this->noteChoices($id));
+	}
+
+	public function addNote(Request $request, string $id): Response {
+		$this->load($id);
+		$data = $this->noteInput($request, $id);
+		if ($data['body'] === '') {
+			flash('Write the note first.', 'error');
+		} else {
+			scope()->insert('event_notes', $data + ['event_id' => $id, 'created_by' => Auth::userId()]);
+			flash('Note added.');
+		}
+		return redirect(safe_next($request->str('next'), '/events/' . $id . '/notes'));
+	}
+
+	public function saveNote(Request $request, string $id, string $noteId): Response {
+		$note = $this->note($id, $noteId);
+		$this->mayChange($note);
+		$data = $this->noteInput($request, $id);
+		if ($data['body'] === '') {
+			flash('A note can\'t be empty: delete it instead.', 'error');
+		} else {
+			scope()->update('event_notes', $note['id'], $data);
+			flash('Note saved.');
+		}
+		return redirect(safe_next($request->str('next'), '/events/' . $id . '/notes'));
+	}
+
+	/** Mark reviewed (or open again): anyone who can write notes. */
+	public function reviewNote(Request $request, string $id, string $noteId): Response {
+		$note = $this->note($id, $noteId);
+		$open = $note['reviewed_at'] !== null;
+		scope()->update('event_notes', $note['id'], $open ? ['reviewed_at' => null, 'reviewed_by' => null] : ['reviewed_at' => Time::nowUtc(), 'reviewed_by' => Auth::userId()]);
+		return redirect(safe_next($request->str('next'), '/events/' . $id . '/notes'));
+	}
+
+	public function deleteNote(Request $request, string $id, string $noteId): Response {
+		$note = $this->note($id, $noteId);
+		$this->mayChange($note);
+		scope()->delete('event_notes', $note['id']);
+		flash('Note deleted.');
+		return redirect(safe_next($request->str('next'), '/events/' . $id . '/notes'));
+	}
+
+	private function note(string $eventId, string $noteId): array {
+		$note = scope()->findOrFail('event_notes', $noteId);
+		if ($note['event_id'] !== $eventId) {
+			throw new HttpException(404, 'Not found');
+		}
+		return $note;
+	}
+
+	/** Its author, or anyone who can edit events, may change or delete a note. */
+	private function mayChange(array $note): void {
+		if ($note['created_by'] !== Auth::userId() && !can('core.edit')) {
+			throw new HttpException(403, 'Only whoever wrote this note (or someone who can edit events) can change it.');
+		}
+	}
+
+	private function noteInput(Request $request, string $eventId): array {
+		$choices = $this->noteChoices($eventId);
+		$kind = $request->str('kind');
+		$asset = $request->str('asset_id');
+		$plan = $request->str('plan_id');
+		return [
+			'kind' => array_key_exists($kind, Debrief::KINDS) ? $kind : 'note',
+			'body' => mb_substr(trim($request->str('body')), 0, 10000),
+			'asset_id' => isset($choices['cars'][$asset]) ? $asset : null,
+			'plan_id' => isset($choices['sessions'][$plan]) ? $plan : null,
+		];
+	}
+
+	/** The event's cars and sessions, for "about": [id => label]. */
+	private function noteChoices(string $eventId): array {
+		$cars = [];
+		foreach (scope()->all(
+			'SELECT a.id, a.nickname, en.race_number FROM event_entries en JOIN assets a ON a.id = en.asset_id AND a.team_id = en.team_id
+			 WHERE en.team_id = :team_id AND en.event_id = :event ORDER BY en.race_number, a.nickname',
+			['event' => $eventId],
+		) as $c) {
+			$cars[$c['id']] = ($c['race_number'] ? '#' . $c['race_number'] . ' ' : '') . $c['nickname'];
+		}
+		$sessions = [];
+		foreach (scope()->all('SELECT id, name FROM strategy_plans WHERE team_id = :team_id AND event_id = :event ORDER BY race_start_at, name', ['event' => $eventId]) as $p) {
+			$sessions[$p['id']] = $p['name'];
+		}
+		return ['cars' => $cars, 'sessions' => $sessions];
+	}
+
+	private function notePreset(string $eventId, string $planId): array {
+		$plan = $planId !== '' ? scope()->find('strategy_plans', $planId) : null;
+		if ($plan === null || $plan['event_id'] !== $eventId) {
+			return ['plan_id' => '', 'asset_id' => ''];
+		}
+		$asset = $plan['entry_id'] ? scope()->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
+		return ['plan_id' => $plan['id'], 'asset_id' => (string) $asset];
+	}
+
+	// ── Debrief ─────────────────────────────────────────────────────────────
+
+	/** One page to review the event: its notes, then every session summed up. */
+	public function debrief(Request $request, string $id): string {
+		$event = $this->load($id);
+		$d = new Debrief(scope());
+		return $this->page($event, 'debrief', 'events/debrief', [
+			'notes' => $d->notes($id),
+			'sessions' => $d->sessions($id),
+		] + $this->noteChoices($id));
+	}
+
+	/** Type (or clear) a session's class best, for sessions official timing didn't cover. */
+	public function saveClassBest(Request $request, string $id, string $planId): Response {
+		$plan = scope()->findOrFail('strategy_plans', $planId);
+		if ($plan['event_id'] !== $id) {
+			throw new HttpException(404, 'Not found');
+		}
+		$text = trim($request->str('class_best'));
+		$ms = $text === '' ? null : Time::parseDuration($text);
+		if ($text !== '' && ($ms === null || $ms < 1000)) {
+			flash('Class best should look like 1:35.500.', 'error');
+		} else {
+			scope()->update('strategy_plans', $planId, ['class_best_ms' => $ms, 'class_best_by' => $ms === null ? null : (mb_substr(trim($request->str('class_best_by')), 0, 120) ?: null)]);
+			flash($ms === null ? 'Typed class best cleared.' : 'Class best saved.');
+		}
+		return redirect('/events/' . $id . '/debrief#s-' . $planId);
 	}
 
 	/**

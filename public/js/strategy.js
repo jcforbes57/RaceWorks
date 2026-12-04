@@ -221,7 +221,10 @@
 		incl: ['Incl.', function () { return ''; }, function (r) { return 'incl' + (r.excluded ? ' is-excluded' : ''); }],
 		driver: ['Driver', function (r) { return driverNames[r.driver_person_id] || ''; }, function () { return 'l'; }],
 		flag: ['Flag', function (r) { return r.flag + (r.fuelSave ? '·FS' : ''); }, function (r) { return 'flag flag-' + r.flag + (Number(r.telemetry_flag) ? ' race-control' : ''); }],
-		lapTime: ['Lap time', function (r) { return fmt(r.lap_ms); }, function (r) { return (r.isBest ? 'best-lap' : '') + (r.telemetry_lap_id ? ' tele' : ''); }],
+		// Where the time came from: official timing (solid underline), telemetry (dotted), typed (none).
+		lapTime: ['Lap time', function (r) { return fmt(r.lap_ms); }, function (r) {
+			return (r.isBest ? 'best-lap' : '') + (r.lap_source === 'official' ? ' official' : r.lap_source === 'telemetry' || (!r.lap_source && r.telemetry_lap_id) ? ' tele' : '');
+		}],
 		// Blank on pit laps: an in-lap's gap to the best says nothing.
 		deltaBest: ['Δ best', function (r) { return r.isPit ? '' : (r.isBest && r.deltaBestMs !== null ? 'best' : delta(r.deltaBestMs)); }, function (r) { return r.isBest ? 'calc best-lap' : 'calc'; }],
 		sinceStop: ['Since stop', function (r) { return r.isPit ? 'PIT' : r.sinceStop; }],
@@ -315,6 +318,7 @@
 	function render() {
 		safely('control', renderControl);
 		safely('telemetry', renderTelemetry);
+		safely('lights', paintLights);
 		safely('flags', renderFlags);
 		safely('lap entry', labelSubmit);
 		var result = null;
@@ -1644,7 +1648,75 @@
 		if (t.logger_import) { text += ' Logger data holds an import (' + t.logger_import + '), so it shows instead of live channels.'; }
 		box.textContent = text;
 		box.className = stale ? 'stale' : '';
+		// The light: green while data arrives, amber when it's quiet or not trusted.
+		var light = $('light-telemetry');
+		if (light) {
+			var lit = !t.car || !t.linked || !t.last_seen_at ? (t.fill ? 'wait' : 'idle') : (stale ? 'wait' : 'ok');
+			light.setAttribute('data-state', lit);
+			light.setAttribute('data-detail', text.replace(/^Telemetry: /, ''));
+		}
 	}
+
+	// ── Feed lights (telemetry, live timing) ────────────────────────────────
+	// Each light is the sheet's switch for one source of lap times: filled dot
+	// = on, hollow = off; the colour (data-state) is the connection. Pressing
+	// it asks the server to switch; the reply carries the plan, so this screen
+	// redraws at once and the others see it on their next poll.
+
+	function paintLights() {
+		var t = state.telemetry || {};
+		[['light-telemetry', !!t.fill], ['light-timing', !!Number(state.plan && state.plan.timing_fill)]].forEach(function (pair) {
+			var light = $(pair[0]);
+			if (!light || light.getAttribute('data-busy')) { return; }
+			if (light.tagName === 'BUTTON') { light.setAttribute('aria-pressed', pair[1] ? 'true' : 'false'); } else { light.setAttribute('data-on', pair[1] ? '1' : '0'); }
+			var word = light.querySelector('.feed-word');
+			if (word) { word.textContent = pair[1] ? 'on' : 'off'; }
+			feedLightTitle(light);
+		});
+	}
+
+	/** Hover text: the source, on or off, its connection, and what a click does. */
+	function feedLightTitle(light) {
+		var on = light.getAttribute('aria-pressed') === 'true' || light.getAttribute('data-on') === '1';
+		var detail = light.getAttribute('data-detail') || '';
+		light.title = light.getAttribute('data-label') + ' ' + (on ? 'on' : 'off') + (detail ? ': ' + detail : '') +
+			(light.tagName === 'BUTTON' ? ' (click to turn ' + (on ? 'off' : 'on') + ' for this run sheet)' : '');
+	}
+	window.RW = window.RW || {};
+	RW.feedLightTitle = feedLightTitle;
+
+	/** Tell the other scripts on the page (field-timing.js) the sheet's settings changed. */
+	function announcePlan() {
+		if (state.plan) { document.dispatchEvent(new CustomEvent('rw:plan', { detail: state.plan })); }
+	}
+
+	function toggleFeed(light) {
+		if (light.getAttribute('data-busy')) { return; }
+		var turnOn = light.getAttribute('aria-pressed') !== 'true';
+		if (state.editor && state.editor.active && !state.editor.is_me) {
+			window.alert((state.editor.name || 'Someone') + ' is in control of the lap log. Take control to switch ' + light.getAttribute('data-label').toLowerCase() + ' ' + (turnOn ? 'on' : 'off') + '.');
+			return;
+		}
+		light.setAttribute('data-busy', '1');
+		RW.postJSON(light.getAttribute('data-url'), { fill: turnOn ? 1 : 0 })
+			.then(function (res) {
+				light.removeAttribute('data-busy');
+				if (res.telemetry) { state.telemetry = res.telemetry; }
+				if (res.plan) { state.plan = res.plan; }
+				adoptRevision(res.revision);
+				var ts = $('timing-status');
+				if (ts && light.id === 'light-timing') { ts.textContent = res.message; ts.className = ''; }
+				announcePlan();
+				render();
+			})
+			.catch(function (err) {
+				light.removeAttribute('data-busy');
+				window.alert((err && err.data && err.data.error) || 'Couldn\u2019t switch ' + light.getAttribute('data-label').toLowerCase() + '. Check the connection.');
+			});
+	}
+	Array.prototype.forEach.call(document.querySelectorAll('.feed-light[data-url]'), function (light) {
+		light.addEventListener('click', function () { toggleFeed(light); });
+	});
 
 	// ── Race-control flags (Flagtronics via telemetry) ──────────────────────
 
@@ -1779,7 +1851,8 @@
 		if (state.editingId || !f.submit) { return; }
 		var w = waitingTelemetryRow();
 		f.submit.textContent = !w ? 'Add lap'
-			: (Number(w.telemetry_placeholder) ? 'Fill in missed lap' : 'Complete lap (' + fmt(Number(w.lap_ms)) + ' from telemetry)');
+			: (Number(w.telemetry_placeholder) || w.lap_ms === null ? 'Fill in missed lap'
+				: 'Complete lap (' + fmt(Number(w.lap_ms)) + (w.lap_source === 'official' ? ' official' : ' from telemetry') + ')');
 	}
 
 	function renderControl() {
@@ -1923,11 +1996,11 @@
 		f.error.hidden = !message;
 	}
 
-	// While the sheet fills from telemetry, "Add lap" completes the earliest
-	// row telemetry added that nobody has saved yet, instead of adding
-	// another row for the same lap.
+	// While the sheet fills from official timing or telemetry, "Add lap"
+	// completes the earliest row they added that nobody has saved yet,
+	// instead of adding another row for the same lap.
 	function waitingTelemetryRow() {
-		if (!state.telemetry || !state.telemetry.fill) { return null; }
+		if (!(state.telemetry && state.telemetry.fill) && !Number(state.plan.timing_fill)) { return null; }
 		return merged().filter(function (l) { return Number(l.telemetry_unclaimed) && !state.outbox[l.id]; })
 			.sort(function (a, b) { return a.seq - b.seq; })[0] || null;
 	}
@@ -1947,7 +2020,7 @@
 			return null;
 		}
 		var waiting = state.editingId ? null : waitingTelemetryRow();
-		// The logger's (GPS) lap time wins over a typed one on telemetry's row.
+		// Official timing's or the logger's lap time wins over a typed one on their row.
 		if (waiting && waiting.lap_ms !== null && waiting.lap_ms !== undefined) {
 			lapMs = Number(waiting.lap_ms);
 		}
@@ -2217,8 +2290,10 @@
 					if (got && got.live && got.since > 0 && had && had.live) {
 						got.byTelemetry = Object.assign({}, had.byTelemetry, got.byTelemetry);
 					}
+					var wasTiming = state.plan && state.plan.timing_fill;
 					state.plan = res.plan;
 					state.revision = res.revision;
+					if (Number(wasTiming) !== Number(res.plan.timing_fill)) { announcePlan(); }
 				}
 				state.offline = false;
 				if (!wasMe && state.editor.is_me) { fillDrivers(); }

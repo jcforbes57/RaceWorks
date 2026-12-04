@@ -90,6 +90,13 @@ return function (Router $r): void {
 	$r->get('/events/{id}/sessions', [EventsController::class, 'sessions']);
 	$r->get('/events/{id}/logistics', [EventsController::class, 'logistics']);
 	$r->get('/events/{id}/strategy', [EventsController::class, 'strategy']);
+	$r->get('/events/{id}/notes', [EventsController::class, 'notes']);
+	$r->post('/events/{id}/notes', [EventsController::class, 'addNote'], ['perm' => 'notes.add']);
+	$r->post('/events/{id}/notes/{noteId}', [EventsController::class, 'saveNote'], ['perm' => 'notes.add']);
+	$r->post('/events/{id}/notes/{noteId}/review', [EventsController::class, 'reviewNote'], ['perm' => 'notes.add']);
+	$r->post('/events/{id}/notes/{noteId}/delete', [EventsController::class, 'deleteNote'], ['perm' => 'notes.add']);
+	$r->get('/events/{id}/debrief', [EventsController::class, 'debrief']);
+	$r->post('/events/{id}/debrief/{planId}', [EventsController::class, 'saveClassBest'], ['perm' => 'strategy.edit']);
 	$r->get('/events/{eventId}/weekend', [StrategyController::class, 'weekend'], ['perm' => 'strategy.edit']);
 	$r->post('/events/{eventId}/weekend', [StrategyController::class, 'weekend'], ['perm' => 'strategy.edit']);
 	$r->post('/events/{id}/roster/quick', [EventsController::class, 'quickRoster'], ['perm' => 'logistics.edit']);
@@ -159,6 +166,7 @@ return function (Router $r): void {
 	$r->post('/strategy/{id}/laps', [StrategyController::class, 'saveLaps'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/summary', [StrategyController::class, 'summary'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/weather', [StrategyController::class, 'weather']);
+	$r->get('/strategy/{id}/race-control', [StrategyController::class, 'raceControl']);
 	$r->post('/strategy/{id}/control', [StrategyController::class, 'control'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/export', [StrategyController::class, 'export']);
 	$r->post('/strategy/{id}/session', [StrategyController::class, 'logSession'], ['perm' => 'strategy.edit']);
@@ -168,6 +176,8 @@ return function (Router $r): void {
 	$r->get('/strategy/{id}/logger', [StrategyController::class, 'logger']);
 	$r->post('/strategy/{id}/logger', [StrategyController::class, 'logger'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/telemetry', [StrategyController::class, 'telemetry'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/timing', [StrategyController::class, 'timing'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/timing-fill', [StrategyController::class, 'timingFill'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/logger/delete', [StrategyController::class, 'deleteLogger'], ['perm' => 'strategy.edit']);
 
 	// Telemetry from the podium-tap bridge: no sign-in or form token, the

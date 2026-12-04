@@ -55,6 +55,40 @@ final class Resources {
 		return count($units) === 1 ? $units[0] : null;
 	}
 
+	/**
+	 * One "race control tab" choice per event day, when the event's series
+	 * has a race control sheet: blank = automatic (shows which tab that is).
+	 */
+	private static function raceControlTabFields(?array $row): array {
+		if (!$row || !$row['series_id'] || !$row['start_date'] || !$row['end_date']) {
+			return [];
+		}
+		$sheet = \RaceWorks\RaceControl::sheetId(scope()->value('SELECT race_control_sheet FROM series WHERE team_id = :team_id AND id = :id', ['id' => $row['series_id']]));
+		if (!$sheet) {
+			return [];
+		}
+		$tabs = \RaceWorks\RaceControl::tabs($sheet);
+		$track = $row['track_id'] ? scope()->find('tracks', $row['track_id']) : null;
+		$chosen = json_decode((string) ($row['race_control_tabs'] ?? ''), true) ?: [];
+		// Newest year first (the sheet's own order mixes years); undated tabs after.
+		$year = fn ($name) => preg_match('/\b(20\d\d)\b/', $name, $m) ? (int) $m[1] : (preg_match('/\b(\d\d)\b/', $name, $m2) ? 2000 + (int) $m2[1] : 0);
+		$ordered = array_keys($tabs);
+		usort($ordered, fn ($a, $b) => [$year($tabs[$b]['name']), $a] <=> [$year($tabs[$a]['name']), $b]);
+		$options = [];
+		foreach ($ordered as $i) {
+			$options[$tabs[$i]['gid']] = trim($tabs[$i]['name']);
+		}
+		$fields = [];
+		for ($d = strtotime($row['start_date']); $d <= strtotime($row['end_date']); $d += 86400) {
+			$date = date('Y-m-d', $d);
+			$auto = \RaceWorks\RaceControl::pickTab($tabs, $date, \RaceWorks\RaceControl::trackWords($track));
+			$fields['rc_tab_' . date('Ymd', $d)] = ['label' => 'Race control tab, ' . date('D M j', $d), 'type' => 'select', 'virtual' => true,
+				'blank' => 'Automatic: ' . ($auto ? trim($auto['name']) : 'none found'), 'options' => $options, 'value' => $chosen[$date] ?? null,
+				'help' => $tabs ? null : 'Couldn\'t read the sheet\'s tabs. Check it\'s shared as "anyone with the link can view".'];
+		}
+		return $fields;
+	}
+
 	/** Odometer start / end on a session form, in its car's odometer unit. */
 	private static function sessionOdometerFields(?array $row, ?array $parent = null): array {
 		$asset = $row ? scope()->find('assets', $row['asset_id']) : null;
@@ -186,6 +220,8 @@ final class Resources {
 					'short_name' => ['label' => 'Short name', 'max' => 20, 'placeholder' => 'WRL'],
 					'website_url' => ['label' => 'Website', 'type' => 'url', 'max' => 255],
 					'rulebook_url' => ['label' => 'Rule book', 'type' => 'upload', 'accept' => 'image,pdf', 'help' => 'Upload the PDF so the doc link never breaks.'],
+					'race_control_sheet' => ['label' => 'Race control sheet', 'type' => 'url', 'max' => 255, 'wide' => true,
+						'help' => 'Link to the series\' public Google Sheet of race-control messages (one tab per race day). Run sheets show its messages; each event day uses the tab named for that day, or the one picked on the event.'],
 					'logo_url' => ['label' => 'Logo', 'type' => 'upload'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 					// Rules: run sheets and setups are checked against these.
@@ -252,6 +288,8 @@ final class Resources {
 					'color' => ['label' => 'Color', 'max' => 40],
 					'vin' => ['label' => 'VIN / chassis #', 'max' => 40],
 					'fuel_type' => ['label' => 'Fuel type', 'max' => 40],
+					'tank_capacity_l' => ['label' => 'Usable fuel capacity', 'type' => 'fuel', 'decimals' => 1,
+						'help' => 'Race cars: what the tank holds that the engine can use. New run sheets for this car start with it; changing it updates the car\'s run sheets still on the old value at events that haven\'t ended.'],
 					'owner_person_id' => ['label' => 'Owner', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
 					'owner_text' => ['label' => 'Owner (if not in People)', 'max' => 120],
 					'preferred_mechanic_id' => ['label' => 'Preferred mechanic', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
@@ -275,6 +313,13 @@ final class Resources {
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				] + ($row !== null ? ['is_active' => ['label' => 'Active', 'type' => 'checkbox', 'check_label' => 'Show in pick lists']] : []),
 				'defaults' => fn () => ['kind' => 'car', 'base_km' => 0],
+				'after_save' => function (string $id, array $data, ?array $row): void {
+					if ($row !== null && array_key_exists('tank_capacity_l', $data)) {
+						(new \RaceWorks\RunSheetDefaults(scope()))->carTankChanged($id,
+							$row['tank_capacity_l'] === null ? null : (float) $row['tank_capacity_l'],
+							$data['tank_capacity_l'] === null ? null : (float) $data['tank_capacity_l']);
+					}
+				},
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
 					$data['base_km'] ??= 0;
 					if (($data['podium_device'] ?? null) !== null && scope()->value(
@@ -293,11 +338,13 @@ final class Resources {
 				'table' => 'events',
 				'label' => 'event',
 				'perm' => 'core.edit',
-				'fields' => fn () => [
+				'fields' => fn (?array $row) => [
 					'name' => ['label' => 'Event name', 'required' => true, 'max' => 160, 'placeholder' => 'WRL @ COTA 2026'],
 					'series_id' => ['label' => 'Series', 'type' => 'select', 'blank' => '—', 'options' => Lookup::series()],
 					'track_id' => ['label' => 'Track', 'type' => 'select', 'blank' => '—', 'options' => Lookup::tracks()],
 					'layout_id' => ['label' => 'Layout', 'type' => 'select', 'blank' => 'Track default', 'options' => Lookup::layouts()],
+					'target_lap_ms' => ['label' => 'Target lap time', 'type' => 'duration', 'placeholder' => '1:55.000',
+						'help' => 'The lap we aim for here. New run sheets start with it; changing it updates this event\'s run sheets still on the old time.'],
 					'start_date' => ['label' => 'First day', 'type' => 'date', 'required' => true, 'help' => 'Include travel days'],
 					'end_date' => ['label' => 'Last day', 'type' => 'date', 'required' => true],
 					'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['planned' => 'Planned', 'confirmed' => 'Confirmed', 'completed' => 'Completed', 'cancelled' => 'Cancelled']],
@@ -307,9 +354,19 @@ final class Resources {
 						'help' => 'Blank = team default. Used to turn jug weights into fuel.'],
 					'highlights' => ['label' => 'Highlights', 'type' => 'textarea', 'wide' => true, 'help' => 'Opening paragraph of the event doc'],
 					'notes' => ['label' => 'Internal notes', 'type' => 'textarea', 'wide' => true],
-				],
+					'race_monitor_race' => ['label' => 'Race Monitor race', 'max' => 255, 'placeholder' => 'https://www.race-monitor.com/Live/Race/162619',
+						'help' => 'Paste the event\'s Race Monitor live timing link (or its number). Run sheets show the field: running order, gaps around our car and where a stop would put us.'],
+				] + self::raceControlTabFields($row),
 				'defaults' => fn () => ['status' => 'planned', 'fueling' => 'rig'],
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
+					// Race Monitor: keep the race number from a pasted link.
+					if (!empty($data['race_monitor_race'])) {
+						if (preg_match('#/Race/(\d+)#i', $data['race_monitor_race'], $m) || preg_match('/^\s*(\d+)\s*$/', $data['race_monitor_race'], $m) || preg_match('/raceid=(\d+)/i', $data['race_monitor_race'], $m)) {
+							$data['race_monitor_race'] = $m[1];
+						} else {
+							$errors['race_monitor_race'] = 'Paste a Race Monitor link like race-monitor.com/Live/Race/162619, or just its number.';
+						}
+					}
 					if (!empty($data['start_date']) && !empty($data['end_date']) && $data['end_date'] < $data['start_date']) {
 						$errors['end_date'] = 'The last day is before the first day.';
 					}
@@ -328,8 +385,23 @@ final class Resources {
 					}
 					return $data;
 				},
-				'after_save' => function (string $id): void {
+				'after_save' => function (string $id, array $data, ?array $row, ?array $parent, array $extra): void {
 					\RaceWorks\Controllers\EventsController::ensureDays($id);
+					if ($row !== null && array_key_exists('target_lap_ms', $data)) {
+						(new \RaceWorks\RunSheetDefaults(scope()))->eventLapChanged($id,
+							$row['target_lap_ms'] === null ? null : (int) $row['target_lap_ms'],
+							$data['target_lap_ms'] === null ? null : (int) $data['target_lap_ms']);
+					}
+					// Race-control tab picked per day (blank = automatic).
+					$tabs = [];
+					foreach ($extra as $key => $gid) {
+						if (str_starts_with($key, 'rc_tab_') && is_string($gid) && preg_match('/^\d+$/', $gid)) {
+							$tabs[substr($key, 7, 4) . '-' . substr($key, 11, 2) . '-' . substr($key, 13, 2)] = $gid;
+						}
+					}
+					if (array_filter(array_keys($extra), fn ($k) => str_starts_with($k, 'rc_tab_'))) {
+						scope()->update('events', $id, ['race_control_tabs' => $tabs ? json_encode($tabs) : null], false);
+					}
 				},
 				'back' => fn (?array $row) => $row ? '/events/' . $row['id'] : '/events',
 				'after_delete' => fn () => '/events',
@@ -913,8 +985,10 @@ final class Resources {
 					'race_start_at' => ['label' => 'Start (green flag)', 'type' => 'datetime', 'help' => 'Track local time'],
 					'race_length_ms' => ['label' => 'Session length', 'type' => 'duration', 'required' => true, 'hours' => true, 'placeholder' => '8:00:00'],
 					'track_length_km' => ['label' => 'Track length', 'type' => 'distance', 'decimals' => 3],
-					'target_lap_ms' => ['label' => 'Target lap time', 'type' => 'duration', 'required' => true, 'placeholder' => '1:35.500'],
-					'tank_capacity_l' => ['label' => 'Usable fuel capacity', 'type' => 'fuel', 'required' => true],
+					'target_lap_ms' => ['label' => 'Target lap time', 'type' => 'duration', 'placeholder' => '1:35.500',
+						'help' => 'Blank = the event\'s target lap time (Edit event).'],
+					'tank_capacity_l' => ['label' => 'Usable fuel capacity', 'type' => 'fuel',
+						'help' => 'Blank = the car\'s (Garage → the car → Edit).'],
 					'reserve_l' => ['label' => 'Reserve', 'type' => 'fuel', 'help' => 'Fuel you never plan to use'],
 					'start_fuel_l' => ['label' => 'Fuel in car at start', 'type' => 'fuel', 'help' => 'Blank = full tank'],
 					'transit_fuel_l' => ['label' => 'Transit + warm-up fuel', 'type' => 'fuel', 'help' => 'Out lap, grid and formation: added to the fuel plan before the laps. Practice / qualifying / sprint.'],
@@ -987,7 +1061,13 @@ final class Resources {
 							$fuelEstimate['fuel_per_lap_l'] = round($perKm * (float) $length, 3);
 						}
 					}
-					return $prev + $fuelEstimate + [
+					// The car's tank and the event's target lap (src/RunSheetDefaults.php).
+					$basics = new \RaceWorks\RunSheetDefaults(scope());
+					$fromSettings = array_filter([
+						'tank_capacity_l' => $basics->tankForForm($entries),
+						'target_lap_ms' => $basics->lapForEvent($parent['id']),
+					], fn ($v) => $v !== null);
+					return $prev + $fuelEstimate + $fromSettings + [
 						'mode' => in_array($mode, ['practice', 'qualifying', 'race'], true) ? $mode : 'race',
 						'entry_id' => array_key_first($entries),
 						'track_length_km' => $length,
@@ -995,10 +1075,11 @@ final class Resources {
 						'required_stops' => 0,
 					];
 				},
-				'prepare' => function (array $data): array {
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
 					$data['reserve_l'] ??= 0;
 					$data['required_stops'] ??= 0;
-					return $data;
+					// Blank tank or target lap: the car's and the event's.
+					return (new \RaceWorks\RunSheetDefaults(scope()))->fill($data, (string) ($row['event_id'] ?? $parent['id'] ?? ''), $errors);
 				},
 				'after_save' => function (string $id, array $data, ?array $row): void {
 					if ($row !== null) {

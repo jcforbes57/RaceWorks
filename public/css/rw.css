@@ -537,6 +537,16 @@ ul.job-subs { margin: 0 0 0 64px; border-left: 2px solid var(--line-strong); pad
 /* Drag to reorder (public/js/job-sort.js): a handle per row, works with touch. */
 .drag-handle { flex: none; width: 18px; padding-top: 6px; color: var(--text-3); cursor: grab; touch-action: none; user-select: none; text-align: center; }
 .drag-handle.off { cursor: default; }
+/* Touch screens: no handles until "Reorder" is tapped, so a finger scrolling
+   the list can't move a job by accident. A mouse keeps them always. */
+.reorder-toggle { display: none; }
+@media (pointer: coarse) {
+	.reorder-toggle { display: inline-flex; }
+	.job-list:not(.reordering) .drag-handle { display: none; }
+	.job-list.reordering .drag-handle { width: 30px; font-size: 1.2rem; padding-top: 2px; }
+	.job-list.reordering .job-node[data-drag] > .job { background: var(--bg-raise); }
+}
+.reorder-toggle[aria-pressed="true"] { background: var(--green-deep); border-color: var(--green-deep); color: #fff; }
 .job-node.dragging { opacity: 0.85; background: var(--bg-raise); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); position: relative; z-index: 5; }
 .job-node.drop-gap { height: 0; border-top: 2px solid var(--green); }
 .subjobs { margin-top: 24px; }
@@ -652,6 +662,35 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .telemetry-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
 .telemetry-state .stale { color: var(--orange); }
 
+/* Feed lights: one per source of lap times (telemetry, live timing).
+   Filled dot = the sheet uses it; hollow = switched off. The colour is the
+   connection (--lit): green arriving, amber waiting or quiet, red can't
+   connect, grey nothing to read. A button for people who can switch it. */
+.feed-lights { display: grid; gap: 4px; margin: 4px 0 8px; font-size: 0.82rem; color: var(--text-2); }
+.feed-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.feed-row .stale { color: var(--orange); }
+.feed-light {
+	--lit: var(--text-3);
+	display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 3px 10px 3px 8px;
+	border: 1px solid var(--line-strong); border-radius: 999px; background: var(--bg-raise);
+	color: var(--text); font: inherit; font-weight: 600; white-space: nowrap;
+}
+button.feed-light { cursor: pointer; }
+button.feed-light:hover { border-color: var(--lit); }
+button.feed-light:focus-visible { outline: 2px solid var(--green-hi); outline-offset: 2px; }
+.feed-light[data-busy] { opacity: 0.6; cursor: progress; }
+.feed-light[data-state="ok"] { --lit: var(--green); }
+.feed-light[data-state="wait"] { --lit: var(--yellow); }
+.feed-light[data-state="bad"] { --lit: var(--red); }
+.feed-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--lit); background: var(--lit); box-sizing: border-box; }
+.feed-light[data-state="ok"] .feed-dot { box-shadow: 0 0 6px var(--lit); }
+.feed-word { font-weight: 400; color: var(--text-2); text-transform: uppercase; font-size: 0.72rem; letter-spacing: 0.06em; }
+/* Off: hollow, no glow, dimmed. */
+.feed-light[aria-pressed="false"] .feed-dot,
+.feed-light[data-on="0"] .feed-dot { background: transparent; box-shadow: none; }
+.feed-light[aria-pressed="false"],
+.feed-light[data-on="0"] { color: var(--text-2); }
+
 /* Race-control flag banner: the one place this sheet shouts. It stays
    pinned to the top while the lap table scrolls, and each flag looks like
    its cloth (waving yellow, purple 35, checkers, the meatball). */
@@ -716,6 +755,100 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 }
 
 /* Flag log under the sheet. */
+/* Race control from the series' sheet (public/js/race-control.js). */
+.rc-ours { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; }
+.rc-car { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border: 1px solid var(--line-strong); border-left: 4px solid var(--yellow); border-radius: 4px; background: var(--bg-raise); font-size: 0.88rem; }
+.rc-car.has-penalty { border-left-color: var(--red); background: var(--red-tint); }
+.rc-car .rc-num { font: 700 1rem var(--mono); }
+.rc-chip { padding: 1px 8px; border-radius: 10px; font-size: 0.78rem; font-weight: 600; }
+.rc-chip.penalty { background: var(--red); color: #fff; }
+.rc-chip.warning { background: var(--yellow-tint); color: var(--yellow); border: 1px solid var(--yellow); }
+.rc-latest { color: var(--text-2); }
+.race-control { margin: 22px 0; }
+.rc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.rc-head h2 { margin: 0; }
+.rc-filter { display: inline-flex; gap: 4px; margin-left: auto; }
+.rc-filter [aria-pressed="true"] { background: var(--green-deep); border-color: var(--green-deep); color: #fff; }
+.race-control .table-scroll { max-height: 480px; overflow-y: auto; }
+.rc-table thead th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.rc-table td { vertical-align: top; }
+.rc-table tr.rc-session td { color: var(--text-3); font-style: italic; }
+.rc-table tr.rc-warning td:last-child { color: var(--yellow); }
+.rc-table tr.rc-penalty td:last-child { color: var(--red); font-weight: 700; }
+.rc-table tr.rc-ours-row td { background: var(--yellow-tint); }
+.rc-table tr.rc-ours-row td:first-child { box-shadow: inset 3px 0 0 var(--yellow); }
+.rc-table tr.rc-new td { animation: rc-flash 3s ease-out; }
+@keyframes rc-flash { from { background: var(--green-tint); } }
+@media (max-width: 700px) { .rc-filter { margin-left: 0; } }
+
+/* The field, live from Race Monitor (public/js/field-timing.js). */
+.field-timing { margin: 22px 0; }
+.ft-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.ft-head h2 { margin: 0; }
+.ft-status.ft-live { color: var(--green-hi); }
+.ft-status.warn-text { color: var(--orange); }
+.ft-us { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 10px; font-size: 0.9rem; }
+.ft-us:empty { display: none; }
+.ft-pos { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.ft-big { font: 700 1.6rem var(--mono); color: var(--green-hi); }
+.ft-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 4px 10px; border-left: 3px solid var(--line-strong); background: var(--bg-raise); border-radius: 3px; }
+.ft-side { min-width: 4.5em; color: var(--text-3); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.ft-car { font-weight: 600; }
+.ft-gap { font-family: var(--mono); }
+.ft-trend { font-size: 0.82rem; }
+.ft-trend.good { color: var(--green-hi); }
+.ft-trend.bad { color: var(--orange); }
+.ft-ghost { border-left-color: var(--yellow); }
+.field-timing .table-scroll { max-height: 480px; overflow-y: auto; }
+.ft-table thead th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.ft-table tr.ft-us-row td { background: var(--green-tint); font-weight: 700; }
+.ft-table tr.ft-us-row td:first-child { box-shadow: inset 3px 0 0 var(--green); }
+.ft-table tr.ft-ours td { background: var(--yellow-tint); }
+
+/* Event notes (templates/events/notes.php, _note_list.php). The kind is the
+   left edge: issues orange, suggestions cyan, things learned green. */
+.note-form { display: grid; gap: 8px; max-width: 760px; margin: 0 0 18px; }
+.note-form-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.note-form-row select { width: auto; min-width: 140px; }
+.note-form textarea { width: 100%; }
+.note-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 900px; }
+.note { padding: 10px 14px; border: 1px solid var(--line); border-left: 4px solid var(--line-strong); border-radius: 4px; background: var(--bg-raise); }
+.note-issue { border-left-color: var(--orange); }
+.note-suggestion { border-left-color: var(--cyan); }
+.note-learned { border-left-color: var(--green); }
+.note.reviewed { opacity: 0.6; }
+.note-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
+.note-kind { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
+.note-issue .note-kind { color: var(--orange); }
+.note-suggestion .note-kind { color: var(--cyan); }
+.note-learned .note-kind { color: var(--green-hi); }
+.note-tag { font-size: 0.78rem; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--text-2); }
+.note-who { margin-left: auto; }
+.note-body { line-height: 1.45; }
+.note-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; }
+.note-actions:empty { display: none; }
+
+/* The debrief (templates/events/debrief.php). */
+.print-only { display: none; }
+.debrief-summary { color: var(--text-2); margin: 0 0 14px; }
+.debrief-block { margin: 0 0 26px; }
+.debrief-block h3 { margin: 0 0 10px; }
+.debrief-block h4 { margin: 16px 0 6px; font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
+.debrief-session { padding-top: 16px; border-top: 1px solid var(--line-strong); }
+.debrief-session-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 10px; }
+.debrief-session-head h3 { margin: 0; }
+.debrief-session-head .mode-tag { margin-left: 0; }
+.debrief-stats { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0 0 12px; }
+.debrief-stats dt { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.debrief-stats dd { margin: 2px 0 0; font: 600 1.1rem var(--mono); }
+.debrief-stats dd .small { font-family: var(--font); font-weight: 400; }
+.debrief-stats dd.good { color: var(--green-hi); }
+.debrief-drivers, .debrief-lapnotes { max-width: 900px; }
+.debrief-drivers td.best-lap { color: #b39ddb; font-weight: 700; }
+.debrief-session-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 18px; margin-top: 10px; }
+.class-best-form summary { cursor: pointer; color: var(--green-hi); }
+.class-best-form form { margin: 8px 0 0; }
+
 .flag-log { margin: 22px 0 10px; max-width: 760px; }
 .flag-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
 .fchip {
@@ -735,6 +868,7 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 table.sheet td.race-control::after { content: "⚑"; font-size: 0.65em; margin-left: 2px; vertical-align: super; opacity: 0.7; }
 /* Lap time filled from car telemetry rather than typed. */
 td.tele { text-decoration: underline dotted var(--text-3); text-underline-offset: 3px; }
+td.official { text-decoration: underline solid var(--green); text-underline-offset: 3px; }
 .sync-state { font-size: 0.74rem; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; }
 .sync-state.pending { color: var(--orange); }
 .sync-state.ok { color: var(--green-hi); }
@@ -1127,6 +1261,13 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 	.doc-table, .doc-items, .doc-img { break-inside: avoid; }
 	.doc-foot { break-before: avoid; margin-top: 12px; }
 	a { color: #000; }
+	/* The debrief on paper: black on white, a session never split from its heading. */
+	.print-only { display: block; }
+	.note, .debrief-stats dd, table.grid td, table.grid th { color: #000 !important; background: none !important; }
+	.note { opacity: 1; border-color: #999; }
+	.note-actions, .debrief-session-foot { display: none; }
+	.debrief-session-head, .debrief-stats { break-after: avoid; }
+	.note, .debrief-drivers tr { break-inside: avoid; }
 }
 
 /* 14. Small screens ---------------------------------------------------- */

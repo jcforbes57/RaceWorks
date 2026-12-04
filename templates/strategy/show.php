@@ -28,21 +28,47 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 	<div class="actions">
 		<?php if (can('strategy.edit')): ?><a class="btn" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Settings</a><?php endif; ?>
 		<?php if ($event['fueling'] === 'jugs'): ?><a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a><?php endif; ?>
+		<?php if (can('notes.add')): ?><a class="btn" href="<?= e(url('/events/' . $event['id'] . '/notes', ['plan' => $plan['id']])) ?>" target="_blank" rel="noopener" title="Write an event note about this session (opens in a new tab, so this sheet keeps running)">Note</a><?php endif; ?>
 		<a class="btn" href="<?= e(url('/checklists', ['plan_id' => $plan['id']])) ?>">Checklists</a>
 		<a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/logger')) ?>">Logger data</a>
 		<button type="button" class="btn" id="download-csv">Download CSV</button>
+		<a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/export')) ?>" title="Each lap's time from official timing, telemetry and typing, and how official and telemetry compare">Timing CSV</a>
 	</div>
 </div>
 
+<!-- Race control for our cars, from the series' sheet (public/js/race-control.js) -->
+<div class="rc-ours" id="rc-ours" aria-live="polite" hidden></div>
+
 <div class="control-state" id="control" aria-live="polite"></div>
 
-<?php if (empty($telemetry['hidden'])): ?>
-<div class="telemetry-state">
-	<span id="telemetry-status"></span>
-	<?php if (can('strategy.edit')): ?>
-		<?= $plan['telemetry_fill']
-			? post_button('/strategy/' . $plan['id'] . '/telemetry', 'Stop filling from telemetry', 'btn btn-small', null, ['fill' => '0'])
-			: post_button('/strategy/' . $plan['id'] . '/telemetry', 'Fill from telemetry', 'btn btn-small', 'From now on, each lap the car completes fills lap time, dash used and the lap clock on the next row of the lap log. Turn on?', ['fill' => '1']) ?>
+<?php
+// Feed lights: one per source of lap times. The dot is filled while the
+// sheet uses the source and hollow when it's off; its colour is the
+// connection (strategy.js colours telemetry, field-timing.js live timing).
+// Clicking switches the source on or off for the sheet, on every screen.
+$light = function (string $id, string $label, string $url, bool $on, string $detail) use ($plan): string {
+	$attrs = 'class="feed-light" id="' . e($id) . '" data-state="idle" data-label="' . e($label) . '" data-detail="' . e($detail) . '"';
+	$inner = '<span class="feed-dot" aria-hidden="true"></span>' . e($label) . ' <span class="feed-word">' . ($on ? 'on' : 'off') . '</span>';
+	return can('strategy.edit')
+		? '<button type="button" ' . $attrs . ' aria-pressed="' . ($on ? 'true' : 'false') . '" data-url="' . e('/strategy/' . $plan['id'] . '/' . $url) . '">' . $inner . '</button>'
+		: '<span ' . $attrs . ' data-on="' . ($on ? '1' : '0') . '">' . $inner . '</span>';
+};
+?>
+<?php if (empty($telemetry['hidden']) || !empty($fieldTiming)): ?>
+<div class="feed-lights" id="feed-lights">
+	<?php if (empty($telemetry['hidden'])): ?>
+	<div class="feed-row">
+		<?= $light('light-telemetry', 'Telemetry', 'telemetry', (bool) $plan['telemetry_fill'], 'Telemetry') ?>
+		<span id="telemetry-status"></span>
+	</div>
+	<?php endif; ?>
+	<?php if (!empty($fieldTiming)): ?>
+	<div class="feed-row">
+		<?= $light('light-timing', 'Live timing', 'timing-fill', (bool) $plan['timing_fill'], 'Race Monitor') ?>
+		<span id="timing-status"><?= empty($fieldTiming['car'])
+			? 'Race Monitor: give this car its race number on the event roster to fill laps from it.'
+			: ($plan['timing_fill'] ? 'Race Monitor fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Race Monitor: off for this run sheet.') ?></span>
+	</div>
 	<?php endif; ?>
 </div>
 <?php endif; ?>
@@ -137,6 +163,43 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 	<div id="stops-list"></div>
 </section>
 
+<?php if (!empty($fieldTiming)): ?>
+<!-- The field, live from Race Monitor (public/js/rmonitor.js + field-timing.js) -->
+<section class="field-timing" id="field-timing" aria-live="polite">
+	<div class="ft-head">
+		<h2>Field</h2>
+		<span class="ft-status muted small" id="ft-status">Looking for a live session on Race Monitor…</span>
+	</div>
+	<div class="ft-us" id="ft-us"></div>
+	<div class="table-scroll">
+		<table class="grid ft-table" id="ft-table" hidden>
+			<thead><tr><th class="num">Pos</th><th>Car</th><th class="hide-sm">Driver</th><th class="num">Laps</th><th class="num">Gap</th><th class="num">Last</th><th class="num">Best</th></tr></thead>
+			<tbody id="ft-rows"></tbody>
+		</table>
+	</div>
+	<script type="application/json" id="field-timing-boot"><?= json_encode($fieldTiming, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
+</section>
+<?php endif; ?>
+
+<section class="race-control" id="race-control" data-url="<?= e(url('/strategy/' . $plan['id'] . '/race-control')) ?>" hidden>
+	<div class="rc-head">
+		<h2>Race control</h2>
+		<span class="rc-source muted small" id="rc-source"></span>
+		<span class="rc-filter" role="group" aria-label="Show">
+			<button type="button" class="btn btn-small" data-rc-filter="all" aria-pressed="true">All</button>
+			<button type="button" class="btn btn-small" data-rc-filter="ours" aria-pressed="false">Our cars</button>
+			<button type="button" class="btn btn-small" data-rc-filter="calls" aria-pressed="false">Warnings &amp; penalties</button>
+		</span>
+	</div>
+	<div class="table-scroll">
+		<table class="grid rc-table">
+			<thead><tr><th>Time</th><th>Turn</th><th>Car</th><th>What</th><th>Action</th></tr></thead>
+			<tbody id="rc-rows"></tbody>
+		</table>
+	</div>
+	<p class="empty" id="rc-empty" hidden></p>
+</section>
+
 <section class="flag-log" id="flag-log" hidden>
 	<h2>Flags &amp; incidents</h2>
 	<div class="flag-summary" id="flag-summary"></div>
@@ -210,3 +273,8 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 <script src="<?= e(asset('js/strategy-engine.js')) ?>" defer></script>
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
+<script src="<?= e(asset('js/race-control.js')) ?>" defer></script>
+<?php if (!empty($fieldTiming)): ?>
+<script src="<?= e(asset('js/rmonitor.js')) ?>" defer></script>
+<script src="<?= e(asset('js/field-timing.js')) ?>" defer></script>
+<?php endif; ?>

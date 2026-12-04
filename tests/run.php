@@ -33,8 +33,10 @@ use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
+use RaceWorks\Debrief;
 use RaceWorks\Garage;
 use RaceWorks\Telemetry;
+use RaceWorks\Timing;
 
 $host = getenv('RW_TEST_DB_HOST') ?: '127.0.0.1';
 $user = getenv('RW_TEST_DB_USER') ?: 'root';
@@ -256,6 +258,28 @@ $fc = ['hourly' => ['time' => [0, 3600, 7200, 10800, 14400], 'precipitation_prob
 check(\RaceWorks\Weather::spells($fc, 0, 18000) === [['from' => 3600, 'to' => 10800], ['from' => 14400, 'to' => 18000]], 'weather: wet hours make rain spells, start to end');
 $h = \RaceWorks\Weather::hour($fc, 15000);
 check($h['icon'] === 'rain' && $h['label'] === 'Rain showers' && \RaceWorks\Weather::hour($fc, 99999) === null, 'weather: the hour for a time, and nothing past the forecast');
+
+// ── Race control sheet ───────────────────────────────────────────────────────
+use RaceWorks\RaceControl;
+check(RaceControl::sheetId('https://docs.google.com/spreadsheets/d/1teBnLDWmf4Gu7GTAPcXRQJUKCFXaVDCPEAg3ci1boq0/edit?usp=drivesdk') === '1teBnLDWmf4Gu7GTAPcXRQJUKCFXaVDCPEAg3ci1boq0'
+	&& RaceControl::gidFromUrl('https://docs.google.com/spreadsheets/d/x/edit#gid=1923638711') === '1923638711', 'race control: sheet id and tab id from links');
+// A made-up tab in WRL's layout (the first heading is a paragraph ending in "Time", with a line break).
+$rcCsv = "\"TEST TRACK SATURDAY Penalties will be assessed by corner call\nTime\",\"Corner\",\"Car #\",\"Car #\",\"Note\",\"Status\",\"Penalty / Action\",\"Status Key Penalty/Action Key \",\"Final 1 Lap \",\"OverTurned Warning \"\n"
+	. "\"7:59 AM\",\"\",\"\",\"\",\"GREEN FLAG\",\"\",\"\",\"\",\"\",\"\"\n"
+	. "\"8:03 AM\",\"7\",\"62\",\"\",\"TRACK LIMITS\",\"FINAL\",\"WARNING\",\"\",\"\",\"\"\n"
+	. "\"8:20 AM\",\"\",\"62\",\"\",\"PIT INFRACTION\",\"FINAL\",\"DRIVE THRU\",\"CAR RUNNING WHILE FUELING\",\"\",\"\"\n"
+	. "\"8:31 AM\",\"11\",\"424\",\"45\",\"CONTACT\",\"FINAL\",\"1 LAP\",\"\",\"\",\"\"\n"
+	. "\"8:40 AM\",\"3\",\"18\",\"\",\"4 OFF - CONTINUED\",\"FINAL\",\"NO ACTION REQUIRED\",\"\",\"\",\"\"\n"
+	. "\"8:45 AM\",\"\",\"53\",\"\",\"TRACK LIMITS\",\"\",\"WARNING\",\"\",\"\",\"YES\"\n"
+	. "\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"\n";
+$rc = RaceControl::parse($rcCsv);
+check(count($rc) === 6 && array_column($rc, 'kind') === ['session', 'warning', 'penalty', 'penalty', 'incident', 'incident'], 'race control: rows read past a multi-line heading; session, warning, penalty, no action, overturned');
+check($rc[3]['cars'] === ['424', '45'] && $rc[2]['notes'] === 'CAR RUNNING WHILE FUELING' && $rc[2]['penalty'] === 'DRIVE THRU', 'race control: both cars of a contact, notes and the penalty');
+$rcTabs = [['gid' => '1', 'name' => 'WGI SATURDAY 2025'], ['gid' => '2', 'name' => 'Copy of WGI SATURDAY 2026'], ['gid' => '3', 'name' => 'WGI SATURDAY 2026'],
+	['gid' => '4', 'name' => 'Road ATL-Saturday'], ['gid' => '5', 'name' => 'UMC SATURDAY '], ['gid' => '6', 'name' => 'COTA 24 FRIDAY']];
+check(RaceControl::pickTab($rcTabs, '2026-08-15', ['Watkins', 'Glen', 'WGI'])['gid'] === '3', 'race control: the tab for the weekday, year and track (not last year\'s, not a copy)');
+check(RaceControl::pickTab($rcTabs, '2026-06-06', ['Utah', 'Motorsports', 'Campus', 'UMC'])['gid'] === '5' && RaceControl::pickTab($rcTabs, '2024-11-01', ['Circuit', 'Americas', 'COTA'])['gid'] === '6', 'race control: short names and two-digit years');
+check(RaceControl::pickTab($rcTabs, '2026-08-15', ['Sebring']) === null, 'race control: a weekday alone is not a match');
 
 // ── Uploads ──────────────────────────────────────────────────────────────────
 check(\RaceWorks\Uploads::isLocal('/f/' . str_repeat('a1', 16)) && !\RaceWorks\Uploads::isLocal('https://example.com/logo.png') && !\RaceWorks\Uploads::isLocal('/f/../config'), 'uploads: our files are told apart from links elsewhere (and odd paths)');
@@ -829,6 +853,139 @@ foreach (['dl-1', 'dl-2'] as $i => $dev) {
 }
 $out = $runAll([['car', 'ed-dl-1', $t0], ['car', 'ed-dl-2', $t0 + 1000]]);
 check(str_contains($out[0], 'filled=1') && str_contains($out[1], 'filled=1'), 'two cars of one team filling at the same time both succeed (' . trim(implode(' | ', $out)) . ')');
+
+// ── Lap times: official timing, then telemetry, then typed ───────────────────
+
+check(Timing::window(100000) === 20000 && Timing::window(10000) === 4000 && Timing::window(60000) === 15000, 'a crossing matches within a quarter lap, 4 to 20 s');
+check(Timing::sourceAfterSave(90000, ['lap_ms' => 90000, 'lap_source' => 'official']) === 'official'
+	&& Timing::sourceAfterSave(90500, ['lap_ms' => 90000, 'lap_source' => 'official']) === 'manual'
+	&& Timing::sourceAfterSave(null, ['lap_ms' => 90000, 'lap_source' => 'official']) === null, 'saving the same time keeps its source; a changed time is the crew\'s');
+$T = (int) floor(microtime(true) * 1000) - 3600000;   // an hour ago: within what a browser may send
+$tmCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '62', 'base_km' => 0, 'podium_device' => 'TIMEKEY']);
+$tmEvent = $a->insert('events', ['name' => 'Timing test', 'start_date' => gmdate('Y-m-d', intdiv($T, 1000) - 86400), 'end_date' => gmdate('Y-m-d', intdiv($T, 1000) + 86400)]);
+$tmEntry = $a->insert('event_entries', ['event_id' => $tmEvent, 'asset_id' => $tmCar, 'race_number' => '62']);
+$tmPlan = $a->insert('strategy_plans', ['event_id' => $tmEvent, 'entry_id' => $tmEntry, 'name' => 'P1', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$tmRows = fn () => $a->all('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $tmPlan]);
+$tmPlanRow = fn () => $a->find('strategy_plans', $tmPlan);
+$timing = new Timing($a);
+// Lap n crossed at T + n × 100 s; Race Monitor says 100.000 s, the logger 100.2 s and 1.5 s later on its clock.
+$off = fn (int $n) => ['lap' => $n, 'lap_ms' => 100000, 'total_ms' => $n * 100000, 'crossed_ms' => $T + $n * 100000];
+$tele = fn (int $n) => ['kind' => 'lap', 'lap' => $n, 'lap_time_s' => 100.2, 'start_utc' => $T + $n * 100000 + 1500 - 100200, 'end_utc' => $T + $n * 100000 + 1500, 'partial' => false, 'laps_skipped' => 0];
+$tA->ingest(['event_device_id' => 'ed-tm', 'items' => [['kind' => 'session', 'device' => ['id' => 'TIMEKEY', 'streamingKey' => 'TIMEKEY']]]]);
+
+$r = $timing->record($tmPlanRow(), $tmCar, '62', 'rm:1:5', 'Practice 1', [$off(1), $off(2), 'junk', ['lap' => 3, 'lap_ms' => 5]]);
+check($r['recorded'] === 2 && $r['filled'] === 0 && $tmRows() === [], 'with official fill off, laps are kept for the car but the lap log is untouched');
+$r = $timing->record($tmPlanRow(), $tmCar, '62', 'rm:1:5', 'Practice 1', [$off(1), $off(2)]);
+check($r['recorded'] === 0 && (int) $a->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id AND asset_id = :c', ['c' => $tmCar]) === 2, 'the same laps sent again (a second screen) are kept once');
+
+$tA->ingest(['event_device_id' => 'ed-tm', 'items' => [$tele(1)]]);
+$t1 = $a->one('SELECT * FROM timing_laps WHERE team_id = :team_id AND asset_id = :c AND lap_no = 1', ['c' => $tmCar]);
+check($t1['telemetry_lap_id'] !== null && (int) $t1['telemetry_lap_ms'] === 100200 && (int) $t1['lap_delta_ms'] === 200 && (int) $t1['clock_offset_ms'] === 1500,
+	'a telemetry lap arriving after the official one is paired with it: both times, the difference and the clock offset are kept');
+
+// Fill on, with the crew's lap 3 typed 8 s after the car crossed, and telemetry fill on too.
+$a->update('strategy_plans', $tmPlan, ['timing_fill' => 1, 'timing_from_at' => Telemetry::dt($T + 250000), 'timing_seq_base' => 0,
+	'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($T + 250000), 'telemetry_seq_base' => 0]);
+$typed3 = $a->insert('strategy_laps', ['plan_id' => $tmPlan, 'seq' => 1, 'flag' => 'G', 'lap_ms' => 101300, 'lap_source' => 'manual', 'entered_ms' => $T + 308000, 'created_by' => $editor], false);
+$r = $timing->record($tmPlanRow(), $tmCar, '62', 'rm:1:5', 'Practice 1', [$off(2), $off(3)]);
+$rows = $tmRows();
+check($r['filled'] === 1 && count($rows) === 1, 'laps that crossed before fill was switched on are left out');
+check((int) $rows[0]['lap_ms'] === 100000 && $rows[0]['lap_source'] === 'official' && $rows[0]['timing_lap_id'] !== null && (int) $rows[0]['entered_ms'] === $T + 308000,
+	'official timing replaces the time typed at the line, and keeps the row\'s clock time');
+
+// Lap 4: official first, then telemetry: one row, official time, telemetry linked.
+$timing->record($tmPlanRow(), $tmCar, '62', 'rm:1:5', 'Practice 1', [$off(4)]);
+$tA->ingest(['event_device_id' => 'ed-tm', 'items' => [$tele(4)]]);
+$rows = $tmRows();
+check(count($rows) === 2 && (int) $rows[1]['lap_ms'] === 100000 && $rows[1]['lap_source'] === 'official' && $rows[1]['telemetry_lap_id'] !== null,
+	'telemetry for a lap official timing filled joins its row and leaves the official time');
+check((int) $a->value('SELECT lap_delta_ms FROM timing_laps WHERE team_id = :team_id AND asset_id = :c AND lap_no = 4', ['c' => $tmCar]) === 200, 'and the pair is recorded');
+
+// Lap 5: telemetry first (official is late), then official: one row, official time wins.
+$tA->ingest(['event_device_id' => 'ed-tm', 'items' => [$tele(5)]]);
+$rows = $tmRows();
+check(count($rows) === 3 && (int) $rows[2]['lap_ms'] === 100200 && $rows[2]['lap_source'] === 'telemetry', 'with no official lap yet, telemetry fills the row');
+$timing->record($tmPlanRow(), $tmCar, '62', 'rm:1:5', 'Practice 1', [$off(5)]);
+$rows = $tmRows();
+check(count($rows) === 3 && (int) $rows[2]['lap_ms'] === 100000 && $rows[2]['lap_source'] === 'official', 'official timing arriving later replaces telemetry\'s time on the same row');
+
+// Lap 7 with lap 6 missing everywhere: a blank row is kept for 6.
+$timing->record($tmPlanRow(), $tmCar, '62', 'rm:1:5', 'Practice 1', [$off(7)]);
+$rows = $tmRows();
+check(count($rows) === 5 && $rows[3]['lap_ms'] === null && (int) $rows[3]['telemetry_placeholder'] === 1 && (int) $rows[4]['lap_ms'] === 100000,
+	'a lap official timing skipped gets a blank row, and the next lap the row after it');
+
+// The crew corrects an official time: theirs stays, marked manual.
+$fixed = Telemetry::keepFilled(['lap_ms' => 99900, 'flag' => 'G'], $rows[2], $editor);
+$same = Telemetry::keepFilled(['lap_ms' => null, 'flag' => 'G'], $rows[2], $editor);
+check($fixed['lap_source'] === 'manual' && (int) $same['lap_ms'] === 100000 && $same['lap_source'] === 'official', 'a changed time is the crew\'s; a save sending it blank keeps official timing\'s');
+
+// A new session while the sheet still fills from the first: not mixed in.
+$r = $timing->record($tmPlanRow(), $tmCar, '62', 'rm:2:6', 'Practice 2', [['lap' => 1, 'lap_ms' => 99000, 'total_ms' => 99000, 'crossed_ms' => $T + 900000]]);
+check($r['filled'] === 0 && str_contains((string) $r['note'], 'Practice 2') && count($tmRows()) === 5, 'laps from another timing session don\'t fill a sheet already filling from one');
+check((int) $b->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id') === 0, 'another team sees none of it');
+
+// ── Debrief ──────────────────────────────────────────────────────────────────
+
+$lap = fn (string $flag, ?string $driver, ?int $ms, int $pit = 0, int $excl = 0, ?string $notes = null) => ['flag' => $flag, 'driver_person_id' => $driver, 'lap_ms' => $ms, 'is_pit' => $pit, 'excluded' => $excl, 'notes' => $notes];
+$sum = Debrief::summarize([
+	$lap('P', 'ann', null, 0, 0, 'pace: brakes soft'),
+	$lap('G', 'ann', 101000),
+	$lap('G', 'ann', 99500),
+	$lap('G', 'ann', 98000, 1, 0, 'in: box for fuel'),   // in-lap: counts for best, not the green average
+	$lap('G', 'bob', 120000),                            // out-lap: not in the green average
+	$lap('Y', 'bob', 97000, 0, 1),                      // left out: never the best
+	$lap('G', 'bob', 99000),
+], ['ann' => 'Ann', 'bob' => 'Bob']);
+check($sum['overall']['laps'] === 6, 'debrief: a pace lap isn\'t counted as a lap');
+check($sum['overall']['best_ms'] === 98000 && $sum['overall']['best_lap'] === '3' && $sum['overall']['best_driver'] === 'Ann', 'debrief: best lap, its label and driver follow the run sheet (in-lap counts, a left-out lap doesn\'t)');
+check($sum['overall']['avg_green_ms'] === 99833, 'debrief: average green leaves out pace, in- and out-laps and left-out laps');
+check(count($sum['drivers']) === 2 && $sum['drivers'][0]['name'] === 'Ann' && $sum['drivers'][0]['laps'] === 3 && $sum['drivers'][1]['best_ms'] === 99000,
+	'debrief: per driver, in the order they drove');
+check(array_column($sum['lap_notes'], 'lap') === ['P1', '3'] && $sum['lap_notes'][1]['driver'] === 'Ann', 'debrief: lap notes are listed with the sheet\'s lap labels');
+
+$d = new Debrief($a);
+$timing->classBest('rm:9:1', 'P1', ['class' => 'GTO', 'ms' => 98500, 'car' => '44', 'name' => 'Ann A']);
+$timing->classBest('rm:9:1', 'P1', ['class' => 'GTO', 'ms' => 99900, 'car' => '7', 'name' => 'Late screen']);
+$timing->classBest('rm:9:1', 'P1', ['class' => 'GTU', 'ms' => 104000, 'car' => '3', 'name' => 'Other class']);
+$a->update('strategy_plans', $tmPlan, ['timing_session' => null, 'timing_seen_session' => 'rm:9:1', 'timing_class' => 'GTO']);
+$cb = $d->classBest($tmPlanRow());
+check($cb !== null && $cb['ms'] === 98500 && $cb['by'] === '#44 Ann A' && $cb['source'] === 'official', 'class best: our class\'s, and a slower one from a late screen doesn\'t replace it');
+$a->update('strategy_plans', $tmPlan, ['timing_class' => null]);
+check($d->classBest($tmPlanRow()) === null, 'class best: with several classes and ours unknown, none is guessed');
+$a->update('strategy_plans', $tmPlan, ['class_best_ms' => 97000, 'class_best_by' => '#1 Typed']);
+check($d->classBest($tmPlanRow())['source'] === 'typed', 'class best: a typed one wins (a correction, or a session without official timing)');
+
+// Run sheet basics from the car (tank) and the event (target lap).
+$rsd = new \RaceWorks\RunSheetDefaults($a);
+$rsCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Tank car', 'base_km' => 0, 'tank_capacity_l' => 95]);
+$rsEv = $a->insert('events', ['name' => 'Future race', 'start_date' => '2099-05-01', 'end_date' => '2099-05-03', 'target_lap_ms' => 115000]);
+$rsOld = $a->insert('events', ['name' => 'Past race', 'start_date' => '2020-05-01', 'end_date' => '2020-05-03', 'target_lap_ms' => 115000]);
+$rsEntry = $a->insert('event_entries', ['event_id' => $rsEv, 'asset_id' => $rsCar]);
+$rsOldEntry = $a->insert('event_entries', ['event_id' => $rsOld, 'asset_id' => $rsCar]);
+$errs = [];
+$filled = $rsd->fill(['entry_id' => $rsEntry, 'tank_capacity_l' => null, 'target_lap_ms' => null], $rsEv, $errs);
+check($errs === [] && (float) $filled['tank_capacity_l'] === 95.0 && $filled['target_lap_ms'] === 115000, 'run sheet basics: blank tank and lap take the car\'s and the event\'s');
+$errs = [];
+$typed = $rsd->fill(['entry_id' => $rsEntry, 'tank_capacity_l' => 80.0, 'target_lap_ms' => 117000], $rsEv, $errs);
+check($typed['tank_capacity_l'] === 80.0 && $typed['target_lap_ms'] === 117000, 'run sheet basics: typed values are kept');
+$errs = [];
+$rsd->fill(['entry_id' => null, 'tank_capacity_l' => null, 'target_lap_ms' => null], $rsOld, $errs);
+check(isset($errs['tank_capacity_l']) && !isset($errs['target_lap_ms']), 'run sheet basics: no car and no tank typed asks for one');
+check($rsd->tankForForm([$rsEntry => '#1', $rsOldEntry => '#1']) === 95.0 && $rsd->tankForForm([$rsEntry => '#1', $entry ?? 'none' => 'x']) === null,
+	'run sheet basics: the new form shows a tank only when every car entered agrees');
+$rsBase = ['mode' => 'race', 'race_length_ms' => 3600000, 'fuel_per_lap_l' => 3];
+$rsSame = $a->insert('strategy_plans', $rsBase + ['event_id' => $rsEv, 'entry_id' => $rsEntry, 'name' => 'R1', 'tank_capacity_l' => 95, 'target_lap_ms' => 115000]);
+$rsTyped = $a->insert('strategy_plans', $rsBase + ['event_id' => $rsEv, 'entry_id' => $rsEntry, 'name' => 'Q', 'tank_capacity_l' => 60, 'target_lap_ms' => 112000]);
+$rsPast = $a->insert('strategy_plans', $rsBase + ['event_id' => $rsOld, 'entry_id' => $rsOldEntry, 'name' => 'R', 'tank_capacity_l' => 95, 'target_lap_ms' => 115000]);
+check($rsd->carTankChanged($rsCar, 95.0, 100.0) === 1 && (float) $a->value('SELECT tank_capacity_l FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $rsSame]) === 100.0,
+	'car tank changed: its run sheets still on the old value follow');
+check((float) $a->value('SELECT tank_capacity_l FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $rsTyped]) === 60.0
+	&& (float) $a->value('SELECT tank_capacity_l FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $rsPast]) === 95.0,
+	'car tank changed: a typed value and a finished event\'s run sheet stay');
+check($rsd->eventLapChanged($rsEv, 115000, 114000) === 1 && (int) $a->value('SELECT target_lap_ms FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $rsTyped]) === 112000,
+	'event target lap changed: sheets still on the old time follow, a typed one stays');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
