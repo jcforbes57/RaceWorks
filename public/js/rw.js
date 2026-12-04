@@ -4,6 +4,7 @@
  *   data-confirm="..."   on a <form>: ask before submitting (Delete buttons)
  *   data-autosubmit      on a <select>: submit its form when changed
  *   data-select-all      on an element: select its text when clicked
+ *   (every POST form)    links lose their "https://" before sending (stripSchemes)
  *
  * Also exposes window.RW with helpers other scripts use (uuid, postJSON).
  */
@@ -85,8 +86,26 @@
 		var message = form.getAttribute && form.getAttribute('data-confirm');
 		if (message && !window.confirm(message)) {
 			e.preventDefault();
+			return;
 		}
+		stripSchemes(form);
 	});
+
+	// The web host's firewall (ModSecurity on HostGator) refuses a form post
+	// whose value starts with "http://" or "https://" ("Not Acceptable!"),
+	// since attackers use pasted links to make a server fetch their code. So
+	// a pasted link goes without its scheme: "www.race-monitor.com/Live/
+	// Race/162619". The server puts "https://" back (Form 'url' fields; the
+	// Race Monitor field reads the number). Single-line boxes only: notes
+	// keep their text as typed.
+	function stripSchemes(form) {
+		if (!form.elements || (form.method || '').toLowerCase() !== 'post') { return; }
+		Array.prototype.forEach.call(form.elements, function (el) {
+			if (el.tagName === 'INPUT' && /^(text|url|search)$/.test(el.type) && /^\s*https?:\/\//i.test(el.value)) {
+				el.value = el.value.replace(/^\s*https?:\/\//i, '');
+			}
+		});
+	}
 
 	document.addEventListener('change', function (e) {
 		if (e.target.matches && e.target.matches('select[data-autosubmit]')) {
