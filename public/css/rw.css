@@ -776,6 +776,50 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .ft-table tr.ft-us-row td:first-child { box-shadow: inset 3px 0 0 var(--green); }
 .ft-table tr.ft-ours td { background: var(--yellow-tint); }
 
+/* Event notes (templates/events/notes.php, _note_list.php). The kind is the
+   left edge: issues orange, suggestions cyan, things learned green. */
+.note-form { display: grid; gap: 8px; max-width: 760px; margin: 0 0 18px; }
+.note-form-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.note-form-row select { width: auto; min-width: 140px; }
+.note-form textarea { width: 100%; }
+.note-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 900px; }
+.note { padding: 10px 14px; border: 1px solid var(--line); border-left: 4px solid var(--line-strong); border-radius: 4px; background: var(--bg-raise); }
+.note-issue { border-left-color: var(--orange); }
+.note-suggestion { border-left-color: var(--cyan); }
+.note-learned { border-left-color: var(--green); }
+.note.reviewed { opacity: 0.6; }
+.note-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
+.note-kind { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
+.note-issue .note-kind { color: var(--orange); }
+.note-suggestion .note-kind { color: var(--cyan); }
+.note-learned .note-kind { color: var(--green-hi); }
+.note-tag { font-size: 0.78rem; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--text-2); }
+.note-who { margin-left: auto; }
+.note-body { line-height: 1.45; }
+.note-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; }
+.note-actions:empty { display: none; }
+
+/* The debrief (templates/events/debrief.php). */
+.print-only { display: none; }
+.debrief-summary { color: var(--text-2); margin: 0 0 14px; }
+.debrief-block { margin: 0 0 26px; }
+.debrief-block h3 { margin: 0 0 10px; }
+.debrief-block h4 { margin: 16px 0 6px; font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
+.debrief-session { padding-top: 16px; border-top: 1px solid var(--line-strong); }
+.debrief-session-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 10px; }
+.debrief-session-head h3 { margin: 0; }
+.debrief-session-head .mode-tag { margin-left: 0; }
+.debrief-stats { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0 0 12px; }
+.debrief-stats dt { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.debrief-stats dd { margin: 2px 0 0; font: 600 1.1rem var(--mono); }
+.debrief-stats dd .small { font-family: var(--font); font-weight: 400; }
+.debrief-stats dd.good { color: var(--green-hi); }
+.debrief-drivers, .debrief-lapnotes { max-width: 900px; }
+.debrief-drivers td.best-lap { color: #b39ddb; font-weight: 700; }
+.debrief-session-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 18px; margin-top: 10px; }
+.class-best-form summary { cursor: pointer; color: var(--green-hi); }
+.class-best-form form { margin: 8px 0 0; }
+
 .flag-log { margin: 22px 0 10px; max-width: 760px; }
 .flag-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
 .fchip {
@@ -1188,6 +1232,13 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 	.doc-table, .doc-items, .doc-img { break-inside: avoid; }
 	.doc-foot { break-before: avoid; margin-top: 12px; }
 	a { color: #000; }
+	/* The debrief on paper: black on white, a session never split from its heading. */
+	.print-only { display: block; }
+	.note, .debrief-stats dd, table.grid td, table.grid th { color: #000 !important; background: none !important; }
+	.note { opacity: 1; border-color: #999; }
+	.note-actions, .debrief-session-foot { display: none; }
+	.debrief-session-head, .debrief-stats { break-after: avoid; }
+	.note, .debrief-drivers tr { break-inside: avoid; }
 }
 
 /* 14. Small screens ---------------------------------------------------- */

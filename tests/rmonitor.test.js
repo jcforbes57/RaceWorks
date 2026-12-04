@@ -130,4 +130,18 @@ test('a lap count that differs at the line is a time gap, not a lap', () => {
 	assert.deepStrictEqual(R.gap(c('44'), c('7')), { ms: 105000, laps: 1 }, '#44 finished lap 6 before #7 finished lap 5: a lap down');
 });
 
+test('$RMLT is the crossing time when the estimate falls outside its second', () => {
+	const s = new R.Session();
+	const now = 1796331677541;
+	s.feed(['$B,21,"MTT"', '$A,"117","117",1,"AE","","",1', '$F,9999,"01:58:45","15:01:14","07:01:14","Green "'].join('\n'), now);
+	// Clock running: start = now − 7:01:14; lap 88 at race time 7:01:13.541 is 0.459 s before now.
+	s.feed(['$J,"117","00:02:29.695","07:01:13.541"', '$RMLT,117,1796331677000', '$G,2,"117",88,"07:01:13.541"'].join('\n'), now);
+	assert.strictEqual(s.crossings('117')[0].crossedMs, now - 459, 'inside $RMLT\'s second: the estimate, to the ms');
+	// A frozen clock (finished session): the estimate is far off, $RMLT wins.
+	const k = new R.Session();
+	k.feed(['$B,93,"New run"', '$A,"12","12",1,"","","",1', '$F,0,"00:00:00","12:00:00","00:07:20","Finish"'].join('\n'), now);
+	k.feed(['$G,1,"12",11,"00:07:14.835"', '$J,"12","00:00:50.744","00:07:14.835"', '$RMLT,12,1795345579000'].join('\n'), now);
+	assert.strictEqual(k.crossings('12')[0].crossedMs, 1795345579500);
+});
+
 console.log(`${passed} RMonitor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

@@ -22,6 +22,12 @@
  * plus the race time at the line, so a lap that was already in the snapshot
  * Race Monitor sends on joining still gets its real time.
  *
+ * $RMLT,id,epochMs is the timing system's own clock time of a car's latest
+ * crossing, to the second. It's the authority: the estimate above is kept
+ * only when it falls inside that second (it's to the millisecond when the
+ * clock is running), else the crossing is put mid-second. Seen live: a
+ * finished session's clock stops, and the estimate was 51 s out.
+ *
  * This file only reads the stream and does the sums (no page, no network),
  * so it can be tested on its own (tests/rmonitor.test.js). Used by
  * public/js/field-timing.js.
@@ -86,7 +92,7 @@
 		for (var i = c.crossings.length - 1; i >= 0; i--) {
 			if (c.crossings[i].totalMs === totalMs) { return c.crossings[i]; }
 		}
-		var x = { totalMs: totalMs, lap: null, lapMs: null };
+		var x = { totalMs: totalMs, lap: null, lapMs: null, wallMs: null };
 		c.crossings.push(x);
 		if (c.crossings.length > 400) { c.crossings.shift(); }
 		return x;
@@ -119,6 +125,8 @@
 				} else if (rec === '$C' && f.length >= 3) {
 					this.classes[f[1]] = f[2];
 				} else if (rec === '$B' && f.length >= 3) {
+					// Another session (Race Monitor reuses the race's socket): start afresh.
+					if (this.sessionId !== '' && f[1] !== this.sessionId) { this.reset(); }
 					if (f[1] !== this.sessionId) { this.startedAt = null; }
 					this.sessionId = f[1]; this.name = f[2];
 				} else if (rec === '$G' && f.length >= 5) {
@@ -143,6 +151,11 @@
 						if (c.lastMs !== null) { crossing(c, t).lapMs = c.lastMs; }
 					}
 					changed = true;
+				} else if (rec === '$RMLT' && f.length >= 3) {
+					// The car's latest crossing, on the timing system's clock.
+					c = this.car(f[1]);
+					var wall = parseInt(f[2], 10);
+					if (wall > 0 && c.totalMs !== null) { crossing(c, c.totalMs).wallMs = wall; }
 				} else if (rec === '$RMS' && f.length >= 2) {
 					this.sortMode = f[1] === 'qualifying' ? 'qualifying' : 'race'; changed = true;
 				} else if (rec === '$I') {
@@ -184,7 +197,9 @@
 		if (!c) { return []; }
 		var start = this.startedAt;
 		return c.crossings.filter(function (x) { return x.lap !== null && x.lapMs !== null; }).map(function (x) {
-			return { lap: x.lap, lapMs: x.lapMs, totalMs: x.totalMs, crossedMs: start === null ? null : Math.round(start + x.totalMs) };
+			var est = start === null ? null : Math.round(start + x.totalMs);
+			if (x.wallMs !== null && (est === null || est < x.wallMs || est >= x.wallMs + 1000)) { est = x.wallMs + 500; }
+			return { lap: x.lap, lapMs: x.lapMs, totalMs: x.totalMs, crossedMs: est };
 		});
 	};
 

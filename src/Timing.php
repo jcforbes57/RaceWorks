@@ -128,6 +128,33 @@ final class Timing {
 		return $out;
 	}
 
+	/**
+	 * Keep the best lap in our class for a timing session (for the debrief):
+	 * {class, ms, car, name} as the browser saw it. Only ever improves, so a
+	 * screen that joined late can't replace it with a slower one.
+	 */
+	public function classBest(string $sessionKey, ?string $sessionName, mixed $best): void {
+		if (!is_array($best) || !is_numeric($best['ms'] ?? null) || $best['ms'] < 1000 || $best['ms'] > 86_400_000 || trim((string) ($best['car'] ?? '')) === '') {
+			return;
+		}
+		$this->s->execute(
+			'INSERT INTO timing_class_bests (id, team_id, session_key, session_name, class_name, best_ms, best_car, best_name, created_at, updated_at)
+			 VALUES (:id, :team_id, :session, :sname, :class, :ms, :car, :name, UTC_TIMESTAMP(), UTC_TIMESTAMP())
+			 ON DUPLICATE KEY UPDATE
+				best_car = IF(VALUES(best_ms) < best_ms, VALUES(best_car), best_car),
+				best_name = IF(VALUES(best_ms) < best_ms, VALUES(best_name), best_name),
+				best_ms = LEAST(best_ms, VALUES(best_ms)),
+				session_name = COALESCE(VALUES(session_name), session_name), updated_at = UTC_TIMESTAMP()',
+			[
+				'id' => Uuid::v7(), 'session' => $sessionKey, 'sname' => $sessionName,
+				'class' => mb_substr(trim((string) ($best['class'] ?? '')), 0, 80),
+				'ms' => (int) $best['ms'],
+				'car' => mb_substr(trim((string) $best['car']), 0, 10),
+				'name' => mb_substr(trim((string) ($best['name'] ?? '')), 0, 120) ?: null,
+			],
+		);
+	}
+
 	/** One lap as sent, checked; null if unusable. */
 	public static function cleanLap(mixed $lap, int $nowMs): ?array {
 		if (!is_array($lap)) {

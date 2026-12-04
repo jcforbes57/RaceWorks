@@ -1,12 +1,19 @@
 /*
  * The field, live from Race Monitor, on the run sheet.
  *
- * Connects the way Race Monitor's own live page does (no key): ask which
- * session of the race is live (Info/WebRaceList, every 30 s), open its
- * WebSocket, send $JOIN, and read the RMonitor lines (public/js/rmonitor.js).
- * Each screen connects only while its run sheet is open, like one more
- * spectator. A race can limit its live timing to named sites; then this
- * says so and doesn't connect.
+ * Reads Race Monitor's live feed the way its own page does (no key): ask
+ * which session of the race is live (Info/WebRaceList, every 30 s), then
+ * visit its WebSocket every POLL_MS: connect, send $JOIN, read the snapshot
+ * Race Monitor sends on joining (every car, its latest lap and best lap, the
+ * clock and flag; public/js/rmonitor.js), and disconnect after SNAPSHOT_MS.
+ * With laps of a minute or more, a visit every 10 s sees every lap, at a
+ * fraction of an open connection's traffic. Only while the run sheet is
+ * open. A race can limit its live timing to named sites; then this says so
+ * and doesn't connect.
+ *
+ * NOTE: Race Monitor's API usage policy requires authorization for third
+ * parties. The team is requesting API access; until then this keeps to a
+ * light, occasional read.
  *
  * Shows: where our car is in its class and overall, the cars just ahead and
  * behind with the gap and which way it's moving, where a stop now would put
@@ -34,11 +41,15 @@
 	var table = document.getElementById('ft-table');
 	var rows = document.getElementById('ft-rows');
 
+	var POLL_MS = 10000;      // one visit per 10 s
+	var SNAPSHOT_MS = 2000;   // how long a visit stays (the snapshot takes well under 1 s)
+	var STALE_S = 35;         // no data for this long: say so
+
 	var session = new R.Session();
 	var ws = null;
+	var pollTimer = null;
 	var live = null;          // the live race from WebRaceList
 	var lastData = 0;
-	var renderQueued = false;
 	var sent = {};            // session key → { lap number: true } the server has
 	var sending = false;
 	var lastSend = 0;
@@ -82,41 +93,46 @@
 					return;
 				}
 				var target = { instance: race.Instance, host: d.LiveTimingHost || 'cluster1.race-monitor.com', token: d.LiveTimingToken, id: race.ID };
-				if (!ws || !live || live.instance !== target.instance) {
+				if (!live || live.instance !== target.instance || live.token !== target.token) {
+					// A new session (or first): start afresh.
+					if (!live || live.instance !== target.instance) { session = new R.Session(); }
 					live = target;
-					connect();
+					if (!lastData) { setStatus('Live session found: reading Race Monitor every ' + POLL_MS / 1000 + ' s\u2026'); }
 				}
+				if (!pollTimer) { visit(); pollTimer = setInterval(visit, POLL_MS); }
 			})
-			.catch(function () { setStatus('Can’t reach Race Monitor (checking again in 30 s).', 'warn-text'); });
+			.catch(function () { setStatus('Can\u2019t reach Race Monitor (checking again in 30 s).', 'warn-text'); });
 	}
 
-	function connect() {
-		disconnect();
-		session = new R.Session();
+	/** One visit: connect, take the snapshot, disconnect. */
+	function visit() {
+		if (!live || ws) { return; }   // a visit still going
 		var target = live;
-		setStatus('Connecting to Race Monitor…');
 		var sock;
 		try {
 			sock = ws = new WebSocket('wss://' + target.host + '/instance/' + target.instance + '/' + target.token);
 		} catch (e) {
+			ws = null;
 			setStatus('Couldn\u2019t open Race Monitor\u2019s live feed.', 'warn-text');
 			return;
 		}
-		// Each handler uses its own socket: a reconnect may have replaced ws by then.
-		sock.onopen = function () { sock.send('$JOIN,' + target.instance + ',' + target.token); if (ws === sock) { setStatus('Live'); } };
+		var got = false;
+		var end = function () {
+			if (ws === sock) { ws = null; }
+			try { sock.close(); } catch (e) { /* already closed */ }
+			if (got) { render(); sendLaps(); }
+		};
+		var timer = setTimeout(end, SNAPSHOT_MS);
+		sock.onopen = function () { sock.send('$JOIN,' + target.instance + ',' + target.token); };
 		sock.onmessage = function (e) {
-			if (ws === sock && session.feed(e.data)) { lastData = Date.now(); queueRender(); sendLaps(); }
+			if (ws === sock && live === target && session.feed(e.data)) { got = true; lastData = Date.now(); }
 		};
-		sock.onclose = function () {
-			if (ws !== sock) { return; }   // replaced or closed on purpose
-			ws = null;
-			// Still live? try again shortly; the 30 s check decides otherwise.
-			if (live === target) { setTimeout(function () { if (live === target && !ws) { connect(); } }, 5000); }
-		};
+		sock.onclose = function () { clearTimeout(timer); if (ws === sock) { ws = null; } if (got) { render(); sendLaps(); } };
 		sock.onerror = function () { /* onclose follows */ };
 	}
 
 	function disconnect() {
+		if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
 		if (ws) { var w = ws; ws = null; try { w.close(); } catch (e) { /* already closed */ } }
 	}
 
@@ -124,13 +140,26 @@
 
 	function sessionKey() { return live ? 'rm:' + live.id + ':' + (session.sessionId || '') : null; }
 
+	/** The best lap in our car's class this session, and who set it. */
+	function classBest() {
+		var us = boot.car ? session.byNumber(boot.car) : null;
+		if (!us) { return null; }
+		var best = null;
+		session.order(us.classId).forEach(function (c) { if (c.bestMs && (!best || c.bestMs < best.bestMs)) { best = c; } });
+		return best ? { 'class': session.classes[us.classId] || '', ms: best.bestMs, car: String(best.number), name: best.name } : null;
+	}
+
+	var sentBest = {};        // session key → the class best last sent (as text)
+
 	function sendLaps() {
 		if (!boot.post || !boot.car || sending || !window.RW) { return; }
 		var key = sessionKey();
 		if (!key) { return; }
 		var have = sent[key] || (sent[key] = {});
 		var laps = session.crossings(boot.car).filter(function (x) { return x.crossedMs !== null && !have[x.lap]; });
-		if (!laps.length) { return; }
+		var best = classBest();
+		var bestText = best ? JSON.stringify(best) : '';
+		if (!laps.length && bestText === (sentBest[key] || '')) { return; }
 		// At most every 2 s: laps that come together go together.
 		var wait = lastSend + 2000 - Date.now();
 		if (wait > 0) { setTimeout(sendLaps, wait); return; }
@@ -140,9 +169,11 @@
 			session: { key: key, name: session.name },
 			car: boot.car,
 			sent_ms: Date.now(),
+			class_best: best,
 			laps: laps.map(function (x) { return { lap: x.lap, lap_ms: x.lapMs, total_ms: x.totalMs, crossed_ms: x.crossedMs }; })
 		}).then(function (res) {
 			laps.forEach(function (x) { have[x.lap] = true; });
+			sentBest[key] = bestText;
 			if (timingStatus && res && res.note) { timingStatus.textContent = 'Official timing: ' + res.note; timingStatus.className = 'stale'; }
 		}).catch(function (err) {
 			// A car-number mismatch won't fix itself: stop sending.
@@ -155,18 +186,12 @@
 
 	// ── Drawing ─────────────────────────────────────────────────────────────
 
-	function queueRender() {
-		if (renderQueued) { return; }
-		renderQueued = true;
-		setTimeout(function () { renderQueued = false; render(); }, 500);
-	}
-
 	function render() {
 		var quali = session.sortMode === 'qualifying';
 		var age = lastData ? Math.round((Date.now() - lastData) / 1000) : null;
 		setStatus([session.name, session.flag ? session.flag + ' flag' : '', session.timeToGo ? session.timeToGo + ' to go' : '',
-			quali ? 'ordered by best lap' : '', age !== null && age > 20 ? 'no update for ' + age + ' s' : 'live'].filter(Boolean).join(' · '),
-			age !== null && age > 20 ? 'warn-text' : 'ft-live');
+			quali ? 'ordered by best lap' : '', age !== null && age > STALE_S ? 'no update for ' + age + ' s' : 'updated ' + (age || 0) + ' s ago'].filter(Boolean).join(' · '),
+			age !== null && age > STALE_S ? 'warn-text' : 'ft-live');
 		var us = boot.car ? session.byNumber(boot.car) : null;
 		usBox.textContent = '';
 		if (boot.car && !us) {
@@ -250,6 +275,6 @@
 
 	checkLive();
 	setInterval(checkLive, 30000);
-	setInterval(function () { if (ws) { render(); } }, 5000);   // keeps the "no update for" age honest
+	setInterval(function () { if (lastData) { render(); } }, 5000);   // keeps the age honest
 	window.addEventListener('beforeunload', disconnect);
 })();

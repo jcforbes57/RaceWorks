@@ -560,7 +560,21 @@ final class StrategyController {
 		$skew = is_numeric($body['sent_ms'] ?? null) ? self::nowMs() - (int) $body['sent_ms'] : 0;
 		$laps = array_map(fn ($l) => is_array($l) && is_numeric($l['crossed_ms'] ?? null) ? ['crossed_ms' => (int) $l['crossed_ms'] + $skew] + $l : null, $laps);
 		$name = mb_substr(trim((string) ($body['session']['name'] ?? '')), 0, 120) ?: null;
-		$result = (new Timing(scope()))->record($plan, $entry['asset_id'], $car, $key, $name, $laps);
+		$timing = new Timing(scope());
+		$result = $timing->record($plan, $entry['asset_id'], $car, $key, $name, $laps);
+		$timing->classBest($key, $name, $body['class_best'] ?? null);
+		// Which timing session this sheet is about, for the debrief: only while
+		// the sheet's own session is on (30 min either side), or, with no start
+		// time, the first one it saw.
+		$start = $plan['race_start_at'] ? strtotime($plan['race_start_at'] . ' UTC') : null;
+		$covers = $start === null ? $plan['timing_seen_session'] === null
+			: time() >= $start - 1800 && time() <= $start + intdiv((int) $plan['race_length_ms'], 1000) + 1800;
+		if ($covers && ($plan['timing_seen_session'] !== $key || is_array($body['class_best'] ?? null))) {
+			scope()->execute(
+				'UPDATE strategy_plans SET timing_seen_session = :key, timing_class = COALESCE(:class, timing_class) WHERE id = :id AND team_id = :team_id',
+				['id' => $id, 'key' => $key, 'class' => is_array($body['class_best'] ?? null) ? mb_substr(trim((string) ($body['class_best']['class'] ?? '')), 0, 80) : null],
+			);
+		}
 		return Response::json(['ok' => true] + $result + ['revision' => (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $id])]);
 	}
 

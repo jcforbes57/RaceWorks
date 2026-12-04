@@ -30,6 +30,7 @@ final class Perm {
 		'jobs.edit' => 'Create job lists, add jobs and check them off',
 		'logistics.edit' => 'Edit rosters, travel, lodging, schedule, meals and the event doc',
 		'strategy.edit' => 'Create strategy plans and take control of the live lap log',
+		'notes.add' => 'Write event notes (issues, suggestions, things learned) and mark them reviewed',
 		'import.run' => 'Import CSV files',
 		'team.manage' => 'Manage team settings and user accounts',
 	];
@@ -37,9 +38,9 @@ final class Perm {
 	private const GRANTS = [
 		'owner' => ['*'],
 		'admin' => ['*'],
-		'manager' => ['view', 'core.edit', 'people.private', 'logistics.edit', 'garage.edit', 'jobs.edit', 'import.run'],
-		'engineer' => ['view', 'core.edit', 'garage.edit', 'setups.edit', 'jobs.edit', 'logistics.edit', 'strategy.edit', 'import.run'],
-		'crew' => ['view', 'garage.edit', 'setups.edit', 'jobs.edit'],
+		'manager' => ['view', 'core.edit', 'people.private', 'logistics.edit', 'garage.edit', 'jobs.edit', 'notes.add', 'import.run'],
+		'engineer' => ['view', 'core.edit', 'garage.edit', 'setups.edit', 'jobs.edit', 'logistics.edit', 'strategy.edit', 'notes.add', 'import.run'],
+		'crew' => ['view', 'garage.edit', 'setups.edit', 'jobs.edit', 'notes.add'],
 		'viewer' => ['view'],
 	];
 

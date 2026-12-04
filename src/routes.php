@@ -90,6 +90,13 @@ return function (Router $r): void {
 	$r->get('/events/{id}/sessions', [EventsController::class, 'sessions']);
 	$r->get('/events/{id}/logistics', [EventsController::class, 'logistics']);
 	$r->get('/events/{id}/strategy', [EventsController::class, 'strategy']);
+	$r->get('/events/{id}/notes', [EventsController::class, 'notes']);
+	$r->post('/events/{id}/notes', [EventsController::class, 'addNote'], ['perm' => 'notes.add']);
+	$r->post('/events/{id}/notes/{noteId}', [EventsController::class, 'saveNote'], ['perm' => 'notes.add']);
+	$r->post('/events/{id}/notes/{noteId}/review', [EventsController::class, 'reviewNote'], ['perm' => 'notes.add']);
+	$r->post('/events/{id}/notes/{noteId}/delete', [EventsController::class, 'deleteNote'], ['perm' => 'notes.add']);
+	$r->get('/events/{id}/debrief', [EventsController::class, 'debrief']);
+	$r->post('/events/{id}/debrief/{planId}', [EventsController::class, 'saveClassBest'], ['perm' => 'strategy.edit']);
 	$r->get('/events/{eventId}/weekend', [StrategyController::class, 'weekend'], ['perm' => 'strategy.edit']);
 	$r->post('/events/{eventId}/weekend', [StrategyController::class, 'weekend'], ['perm' => 'strategy.edit']);
 	$r->post('/events/{id}/roster/quick', [EventsController::class, 'quickRoster'], ['perm' => 'logistics.edit']);

@@ -8,6 +8,8 @@ $tabs = [
 	'logistics' => [$base . '/logistics', 'Logistics'],
 	'doc' => [$base . '/doc', 'Team doc'],
 	'strategy' => [$base . '/strategy', 'Run sheets'],
+	'notes' => [$base . '/notes', 'Notes'],
+	'debrief' => [$base . '/debrief', 'Debrief'],
 ];
 ?>
 <div class="page-head">

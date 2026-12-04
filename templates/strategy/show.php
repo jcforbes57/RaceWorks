@@ -28,9 +28,11 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 	<div class="actions">
 		<?php if (can('strategy.edit')): ?><a class="btn" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Settings</a><?php endif; ?>
 		<?php if ($event['fueling'] === 'jugs'): ?><a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a><?php endif; ?>
+		<?php if (can('notes.add')): ?><a class="btn" href="<?= e(url('/events/' . $event['id'] . '/notes', ['plan' => $plan['id']])) ?>" target="_blank" rel="noopener" title="Write an event note about this session (opens in a new tab, so this sheet keeps running)">Note</a><?php endif; ?>
 		<a class="btn" href="<?= e(url('/checklists', ['plan_id' => $plan['id']])) ?>">Checklists</a>
 		<a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/logger')) ?>">Logger data</a>
 		<button type="button" class="btn" id="download-csv">Download CSV</button>
+		<a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/export')) ?>" title="Each lap's time from official timing, telemetry and typing, and how official and telemetry compare">Timing CSV</a>
 	</div>
 </div>
 

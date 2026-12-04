@@ -33,6 +33,7 @@ use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
+use RaceWorks\Debrief;
 use RaceWorks\Garage;
 use RaceWorks\Telemetry;
 use RaceWorks\Timing;
@@ -924,6 +925,37 @@ check($fixed['lap_source'] === 'manual' && (int) $same['lap_ms'] === 100000 && $
 $r = $timing->record($tmPlanRow(), $tmCar, '62', 'rm:2:6', 'Practice 2', [['lap' => 1, 'lap_ms' => 99000, 'total_ms' => 99000, 'crossed_ms' => $T + 900000]]);
 check($r['filled'] === 0 && str_contains((string) $r['note'], 'Practice 2') && count($tmRows()) === 5, 'laps from another timing session don\'t fill a sheet already filling from one');
 check((int) $b->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id') === 0, 'another team sees none of it');
+
+// ── Debrief ──────────────────────────────────────────────────────────────────
+
+$lap = fn (string $flag, ?string $driver, ?int $ms, int $pit = 0, int $excl = 0, ?string $notes = null) => ['flag' => $flag, 'driver_person_id' => $driver, 'lap_ms' => $ms, 'is_pit' => $pit, 'excluded' => $excl, 'notes' => $notes];
+$sum = Debrief::summarize([
+	$lap('P', 'ann', null, 0, 0, 'pace: brakes soft'),
+	$lap('G', 'ann', 101000),
+	$lap('G', 'ann', 99500),
+	$lap('G', 'ann', 98000, 1, 0, 'in: box for fuel'),   // in-lap: counts for best, not the green average
+	$lap('G', 'bob', 120000),                            // out-lap: not in the green average
+	$lap('Y', 'bob', 97000, 0, 1),                      // left out: never the best
+	$lap('G', 'bob', 99000),
+], ['ann' => 'Ann', 'bob' => 'Bob']);
+check($sum['overall']['laps'] === 6, 'debrief: a pace lap isn\'t counted as a lap');
+check($sum['overall']['best_ms'] === 98000 && $sum['overall']['best_lap'] === '3' && $sum['overall']['best_driver'] === 'Ann', 'debrief: best lap, its label and driver follow the run sheet (in-lap counts, a left-out lap doesn\'t)');
+check($sum['overall']['avg_green_ms'] === 99833, 'debrief: average green leaves out pace, in- and out-laps and left-out laps');
+check(count($sum['drivers']) === 2 && $sum['drivers'][0]['name'] === 'Ann' && $sum['drivers'][0]['laps'] === 3 && $sum['drivers'][1]['best_ms'] === 99000,
+	'debrief: per driver, in the order they drove');
+check(array_column($sum['lap_notes'], 'lap') === ['P1', '3'] && $sum['lap_notes'][1]['driver'] === 'Ann', 'debrief: lap notes are listed with the sheet\'s lap labels');
+
+$d = new Debrief($a);
+$timing->classBest('rm:9:1', 'P1', ['class' => 'GTO', 'ms' => 98500, 'car' => '44', 'name' => 'Ann A']);
+$timing->classBest('rm:9:1', 'P1', ['class' => 'GTO', 'ms' => 99900, 'car' => '7', 'name' => 'Late screen']);
+$timing->classBest('rm:9:1', 'P1', ['class' => 'GTU', 'ms' => 104000, 'car' => '3', 'name' => 'Other class']);
+$a->update('strategy_plans', $tmPlan, ['timing_session' => null, 'timing_seen_session' => 'rm:9:1', 'timing_class' => 'GTO']);
+$cb = $d->classBest($tmPlanRow());
+check($cb !== null && $cb['ms'] === 98500 && $cb['by'] === '#44 Ann A' && $cb['source'] === 'official', 'class best: our class\'s, and a slower one from a late screen doesn\'t replace it');
+$a->update('strategy_plans', $tmPlan, ['timing_class' => null]);
+check($d->classBest($tmPlanRow()) === null, 'class best: with several classes and ours unknown, none is guessed');
+$a->update('strategy_plans', $tmPlan, ['class_best_ms' => 97000, 'class_best_by' => '#1 Typed']);
+check($d->classBest($tmPlanRow())['source'] === 'typed', 'class best: a typed one wins (a correction, or a session without official timing)');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
