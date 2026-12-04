@@ -288,6 +288,8 @@ final class Resources {
 					'color' => ['label' => 'Color', 'max' => 40],
 					'vin' => ['label' => 'VIN / chassis #', 'max' => 40],
 					'fuel_type' => ['label' => 'Fuel type', 'max' => 40],
+					'tank_capacity_l' => ['label' => 'Usable fuel capacity', 'type' => 'fuel', 'decimals' => 1,
+						'help' => 'Race cars: what the tank holds that the engine can use. New run sheets for this car start with it; changing it updates the car\'s run sheets still on the old value at events that haven\'t ended.'],
 					'owner_person_id' => ['label' => 'Owner', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
 					'owner_text' => ['label' => 'Owner (if not in People)', 'max' => 120],
 					'preferred_mechanic_id' => ['label' => 'Preferred mechanic', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
@@ -311,6 +313,13 @@ final class Resources {
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				] + ($row !== null ? ['is_active' => ['label' => 'Active', 'type' => 'checkbox', 'check_label' => 'Show in pick lists']] : []),
 				'defaults' => fn () => ['kind' => 'car', 'base_km' => 0],
+				'after_save' => function (string $id, array $data, ?array $row): void {
+					if ($row !== null && array_key_exists('tank_capacity_l', $data)) {
+						(new \RaceWorks\RunSheetDefaults(scope()))->carTankChanged($id,
+							$row['tank_capacity_l'] === null ? null : (float) $row['tank_capacity_l'],
+							$data['tank_capacity_l'] === null ? null : (float) $data['tank_capacity_l']);
+					}
+				},
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
 					$data['base_km'] ??= 0;
 					if (($data['podium_device'] ?? null) !== null && scope()->value(
@@ -334,6 +343,8 @@ final class Resources {
 					'series_id' => ['label' => 'Series', 'type' => 'select', 'blank' => '—', 'options' => Lookup::series()],
 					'track_id' => ['label' => 'Track', 'type' => 'select', 'blank' => '—', 'options' => Lookup::tracks()],
 					'layout_id' => ['label' => 'Layout', 'type' => 'select', 'blank' => 'Track default', 'options' => Lookup::layouts()],
+					'target_lap_ms' => ['label' => 'Target lap time', 'type' => 'duration', 'placeholder' => '1:55.000',
+						'help' => 'The lap we aim for here. New run sheets start with it; changing it updates this event\'s run sheets still on the old time.'],
 					'start_date' => ['label' => 'First day', 'type' => 'date', 'required' => true, 'help' => 'Include travel days'],
 					'end_date' => ['label' => 'Last day', 'type' => 'date', 'required' => true],
 					'status' => ['label' => 'Status', 'type' => 'select', 'options' => ['planned' => 'Planned', 'confirmed' => 'Confirmed', 'completed' => 'Completed', 'cancelled' => 'Cancelled']],
@@ -376,6 +387,11 @@ final class Resources {
 				},
 				'after_save' => function (string $id, array $data, ?array $row, ?array $parent, array $extra): void {
 					\RaceWorks\Controllers\EventsController::ensureDays($id);
+					if ($row !== null && array_key_exists('target_lap_ms', $data)) {
+						(new \RaceWorks\RunSheetDefaults(scope()))->eventLapChanged($id,
+							$row['target_lap_ms'] === null ? null : (int) $row['target_lap_ms'],
+							$data['target_lap_ms'] === null ? null : (int) $data['target_lap_ms']);
+					}
 					// Race-control tab picked per day (blank = automatic).
 					$tabs = [];
 					foreach ($extra as $key => $gid) {
@@ -969,8 +985,10 @@ final class Resources {
 					'race_start_at' => ['label' => 'Start (green flag)', 'type' => 'datetime', 'help' => 'Track local time'],
 					'race_length_ms' => ['label' => 'Session length', 'type' => 'duration', 'required' => true, 'hours' => true, 'placeholder' => '8:00:00'],
 					'track_length_km' => ['label' => 'Track length', 'type' => 'distance', 'decimals' => 3],
-					'target_lap_ms' => ['label' => 'Target lap time', 'type' => 'duration', 'required' => true, 'placeholder' => '1:35.500'],
-					'tank_capacity_l' => ['label' => 'Usable fuel capacity', 'type' => 'fuel', 'required' => true],
+					'target_lap_ms' => ['label' => 'Target lap time', 'type' => 'duration', 'placeholder' => '1:35.500',
+						'help' => 'Blank = the event\'s target lap time (Edit event).'],
+					'tank_capacity_l' => ['label' => 'Usable fuel capacity', 'type' => 'fuel',
+						'help' => 'Blank = the car\'s (Garage → the car → Edit).'],
 					'reserve_l' => ['label' => 'Reserve', 'type' => 'fuel', 'help' => 'Fuel you never plan to use'],
 					'start_fuel_l' => ['label' => 'Fuel in car at start', 'type' => 'fuel', 'help' => 'Blank = full tank'],
 					'transit_fuel_l' => ['label' => 'Transit + warm-up fuel', 'type' => 'fuel', 'help' => 'Out lap, grid and formation: added to the fuel plan before the laps. Practice / qualifying / sprint.'],
@@ -1043,7 +1061,13 @@ final class Resources {
 							$fuelEstimate['fuel_per_lap_l'] = round($perKm * (float) $length, 3);
 						}
 					}
-					return $prev + $fuelEstimate + [
+					// The car's tank and the event's target lap (src/RunSheetDefaults.php).
+					$basics = new \RaceWorks\RunSheetDefaults(scope());
+					$fromSettings = array_filter([
+						'tank_capacity_l' => $basics->tankForForm($entries),
+						'target_lap_ms' => $basics->lapForEvent($parent['id']),
+					], fn ($v) => $v !== null);
+					return $prev + $fuelEstimate + $fromSettings + [
 						'mode' => in_array($mode, ['practice', 'qualifying', 'race'], true) ? $mode : 'race',
 						'entry_id' => array_key_first($entries),
 						'track_length_km' => $length,
@@ -1051,10 +1075,11 @@ final class Resources {
 						'required_stops' => 0,
 					];
 				},
-				'prepare' => function (array $data): array {
+				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
 					$data['reserve_l'] ??= 0;
 					$data['required_stops'] ??= 0;
-					return $data;
+					// Blank tank or target lap: the car's and the event's.
+					return (new \RaceWorks\RunSheetDefaults(scope()))->fill($data, (string) ($row['event_id'] ?? $parent['id'] ?? ''), $errors);
 				},
 				'after_save' => function (string $id, array $data, ?array $row): void {
 					if ($row !== null) {

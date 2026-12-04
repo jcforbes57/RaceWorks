@@ -957,5 +957,35 @@ check($d->classBest($tmPlanRow()) === null, 'class best: with several classes an
 $a->update('strategy_plans', $tmPlan, ['class_best_ms' => 97000, 'class_best_by' => '#1 Typed']);
 check($d->classBest($tmPlanRow())['source'] === 'typed', 'class best: a typed one wins (a correction, or a session without official timing)');
 
+// Run sheet basics from the car (tank) and the event (target lap).
+$rsd = new \RaceWorks\RunSheetDefaults($a);
+$rsCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Tank car', 'base_km' => 0, 'tank_capacity_l' => 95]);
+$rsEv = $a->insert('events', ['name' => 'Future race', 'start_date' => '2099-05-01', 'end_date' => '2099-05-03', 'target_lap_ms' => 115000]);
+$rsOld = $a->insert('events', ['name' => 'Past race', 'start_date' => '2020-05-01', 'end_date' => '2020-05-03', 'target_lap_ms' => 115000]);
+$rsEntry = $a->insert('event_entries', ['event_id' => $rsEv, 'asset_id' => $rsCar]);
+$rsOldEntry = $a->insert('event_entries', ['event_id' => $rsOld, 'asset_id' => $rsCar]);
+$errs = [];
+$filled = $rsd->fill(['entry_id' => $rsEntry, 'tank_capacity_l' => null, 'target_lap_ms' => null], $rsEv, $errs);
+check($errs === [] && (float) $filled['tank_capacity_l'] === 95.0 && $filled['target_lap_ms'] === 115000, 'run sheet basics: blank tank and lap take the car\'s and the event\'s');
+$errs = [];
+$typed = $rsd->fill(['entry_id' => $rsEntry, 'tank_capacity_l' => 80.0, 'target_lap_ms' => 117000], $rsEv, $errs);
+check($typed['tank_capacity_l'] === 80.0 && $typed['target_lap_ms'] === 117000, 'run sheet basics: typed values are kept');
+$errs = [];
+$rsd->fill(['entry_id' => null, 'tank_capacity_l' => null, 'target_lap_ms' => null], $rsOld, $errs);
+check(isset($errs['tank_capacity_l']) && !isset($errs['target_lap_ms']), 'run sheet basics: no car and no tank typed asks for one');
+check($rsd->tankForForm([$rsEntry => '#1', $rsOldEntry => '#1']) === 95.0 && $rsd->tankForForm([$rsEntry => '#1', $entry ?? 'none' => 'x']) === null,
+	'run sheet basics: the new form shows a tank only when every car entered agrees');
+$rsBase = ['mode' => 'race', 'race_length_ms' => 3600000, 'fuel_per_lap_l' => 3];
+$rsSame = $a->insert('strategy_plans', $rsBase + ['event_id' => $rsEv, 'entry_id' => $rsEntry, 'name' => 'R1', 'tank_capacity_l' => 95, 'target_lap_ms' => 115000]);
+$rsTyped = $a->insert('strategy_plans', $rsBase + ['event_id' => $rsEv, 'entry_id' => $rsEntry, 'name' => 'Q', 'tank_capacity_l' => 60, 'target_lap_ms' => 112000]);
+$rsPast = $a->insert('strategy_plans', $rsBase + ['event_id' => $rsOld, 'entry_id' => $rsOldEntry, 'name' => 'R', 'tank_capacity_l' => 95, 'target_lap_ms' => 115000]);
+check($rsd->carTankChanged($rsCar, 95.0, 100.0) === 1 && (float) $a->value('SELECT tank_capacity_l FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $rsSame]) === 100.0,
+	'car tank changed: its run sheets still on the old value follow');
+check((float) $a->value('SELECT tank_capacity_l FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $rsTyped]) === 60.0
+	&& (float) $a->value('SELECT tank_capacity_l FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $rsPast]) === 95.0,
+	'car tank changed: a typed value and a finished event\'s run sheet stay');
+check($rsd->eventLapChanged($rsEv, 115000, 114000) === 1 && (int) $a->value('SELECT target_lap_ms FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $rsTyped]) === 112000,
+	'event target lap changed: sheets still on the old time follow, a typed one stays');
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

@@ -13,6 +13,7 @@ use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\FuelJugs;
 use RaceWorks\Lookup;
+use RaceWorks\RunSheetDefaults;
 use RaceWorks\RunSheetTires;
 use RaceWorks\Telemetry;
 use RaceWorks\Timing;
@@ -169,11 +170,17 @@ final class StrategyController {
 		$prev = scope()->one('SELECT * FROM strategy_plans WHERE team_id = :team_id AND event_id = :event ORDER BY created_at DESC LIMIT 1', ['event' => $eventId]);
 		$sets = array_column(RunSheetTires::inventory(scope())['sets'], 'name', 'id');
 		$errors = [];
+		$entryId = $request->str('entry_id') ?: ($prev['entry_id'] ?? array_key_first($entries));
+		// Tank from the car, target lap from the event (src/RunSheetDefaults.php);
+		// the event's latest run sheet when they aren't set.
+		$defaults = new RunSheetDefaults(scope());
+		$tankL = $defaults->tankForEntry($entryId) ?? ($prev ? (float) $prev['tank_capacity_l'] : null);
+		$lapMs = $defaults->lapForEvent($eventId) ?? ($prev ? (int) $prev['target_lap_ms'] : null);
 		$basics = [
-			'entry_id' => $request->str('entry_id') ?: ($prev['entry_id'] ?? array_key_first($entries)),
-			'tank' => $request->str('tank') ?: ($prev ? rtrim(rtrim(number_format((float) Units::litresTo((float) $prev['tank_capacity_l'], fuel_unit()), 2, '.', ''), '0'), '.') : ''),
+			'entry_id' => $entryId,
+			'tank' => $request->str('tank') ?: ($tankL !== null ? rtrim(rtrim(number_format((float) Units::litresTo($tankL, fuel_unit()), 2, '.', ''), '0'), '.') : ''),
 			'rate' => $request->str('rate') ?: ($prev ? rtrim(rtrim(number_format((float) Units::litresTo((float) $prev['fuel_per_lap_l'], fuel_unit()), 3, '.', ''), '0'), '.') : ''),
-			'lap' => $request->str('lap') ?: ($prev ? Time::duration((int) $prev['target_lap_ms']) : ''),
+			'lap' => $request->str('lap') ?: ($lapMs !== null ? Time::duration($lapMs) : ''),
 		];
 		$rows = $request->isPost() ? (array) $request->post('s', []) : [];
 		if ($request->isPost()) {
