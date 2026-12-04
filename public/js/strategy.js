@@ -1500,7 +1500,7 @@
 	// A dot running along a thin line: where the car should be on the lap it's
 	// on now, from when the last lap ended and the expected lap time for the
 	// current flag (weighted toward the latest laps).
-	var FLAG_GROUP = { G: 'green', Y: 'yellow', GY: 'yellow', YG: 'yellow', P: 'pace' };
+	var FLAG_GROUP = { G: 'green', Y: 'yellow', GY: 'yellow', YG: 'yellow', R: 'red', B: 'black', P: 'pace' };
 	function expectedLapMs(rows, flag) {
 		var group = FLAG_GROUP[flag] || 'green';
 		var picks = [];
@@ -2159,13 +2159,13 @@
 		b.addEventListener('click', function () { setFlag(b.getAttribute('data-flag')); f.lap.focus(); });
 	});
 
-	// Speed keys while typing a lap time: g / y / p switch the flag, f toggles fuel save.
+	// Speed keys while typing a lap time: g / y / r / b / p switch the flag, f toggles fuel save.
 	f.lap.addEventListener('keydown', function (e) {
 		var key = (e.key || '').toLowerCase();
 		if (e.ctrlKey || e.metaKey) {
 			return;
 		}
-		var map = { g: 'G', y: 'Y', p: 'P' };
+		var map = { g: 'G', y: 'Y', r: 'R', b: 'B', p: 'P' };
 		if (map[key]) {
 			e.preventDefault();
 			setFlag(map[key]);

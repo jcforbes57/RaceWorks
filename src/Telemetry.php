@@ -294,7 +294,7 @@ final class Telemetry {
 	/** How a flag period is shown; see migration 021. */
 	public const FLAG_LEVELS = ['green', 'yellow', 'purple', 'red', 'black', 'white', 'checkered', 'blue', 'warn', 'info', 'none'];
 
-	/** Full-track levels that make a lap a caution lap (Y); the others that make it green. Anything else says nothing. */
+	/** Full-track levels that make a lap a caution lap (Y; red and black make it R and B); the others that make it green. Anything else says nothing. */
 	private const CAUTION_LEVELS = ['yellow', 'purple', 'red', 'black'];
 	private const GREEN_LEVELS = ['green', 'white', 'checkered', 'info'];
 
@@ -360,24 +360,35 @@ final class Telemetry {
 	}
 
 	/**
-	 * A lap's flag from the full-track periods over it: G or Y when it was
-	 * one throughout, GY when it started green and saw a caution, YG when it
-	 * started under caution and went green.
+	 * A lap's flag from the full-track periods over it: R when a red flag
+	 * was out at any time in it (session stopped), else B for a black flag
+	 * to every car; otherwise G or Y when it was one throughout, GY when it
+	 * started green and saw a caution, YG when it started under caution and
+	 * went green.
 	 * Null when no period says (no flag data, or only "no flag" states).
 	 *
 	 * @param list<array{scope: string, level: string, start_ms: int, end_ms: ?int}> $periods
 	 */
 	public static function lapFlag(array $periods, int $startMs, int $endMs): ?string {
 		$seen = [];
+		$stopped = null;   // 'R' or 'B': the lap is that whatever else it saw
 		foreach ($periods as $p) {
 			if ($p['scope'] !== 'track' || !self::overlaps($p, $startMs, $endMs)) {
 				continue;
+			}
+			if ($p['level'] === 'red') {
+				$stopped = 'R';
+			} elseif ($p['level'] === 'black' && $stopped === null) {
+				$stopped = 'B';
 			}
 			if (in_array($p['level'], self::CAUTION_LEVELS, true)) {
 				$seen[] = 'Y';
 			} elseif (in_array($p['level'], self::GREEN_LEVELS, true)) {
 				$seen[] = 'G';
 			}
+		}
+		if ($stopped !== null) {
+			return $stopped;
 		}
 		if (!$seen) {
 			return null;

@@ -37,7 +37,7 @@ use RaceWorks\Timing;
  */
 final class StrategyController {
 	private const LOCK_SECONDS = 60;
-	private const FLAGS = ['P', 'G', 'Y', 'GY', 'YG'];
+	private const FLAGS = ['P', 'G', 'Y', 'GY', 'YG', 'R', 'B'];
 
 	private const MODES = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', 'race' => 'Race'];
 

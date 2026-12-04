@@ -94,7 +94,7 @@ $carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry
 	<div class="field">
 		<label>Flag</label>
 		<div class="flag-picker" role="group" aria-label="Flag">
-			<?php foreach (['G' => 'Green', 'Y' => 'Yellow', 'GY' => 'Green, then yellow', 'YG' => 'Yellow, then green', 'P' => 'Pace lap'] as $flag => $title): ?>
+			<?php foreach (['G' => 'Green (key g)', 'Y' => 'Yellow (key y)', 'GY' => 'Green, then yellow', 'YG' => 'Yellow, then green', 'R' => 'Red flag: session stopped (key r)', 'B' => 'Black flag: every car to the pits (key b)', 'P' => 'Pace lap (key p)'] as $flag => $title): ?>
 				<button type="button" data-flag="<?= e($flag) ?>" title="<?= e($title) ?>" aria-pressed="<?= $flag === 'G' ? 'true' : 'false' ?>"><?= e($flag) ?></button>
 			<?php endforeach; ?>
 		</div>
