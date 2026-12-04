@@ -1667,7 +1667,7 @@
 		var t = state.telemetry || {};
 		[['light-telemetry', !!t.fill], ['light-timing', !!Number(state.plan && state.plan.timing_fill)]].forEach(function (pair) {
 			var light = $(pair[0]);
-			if (!light || light.getAttribute('data-busy')) { return; }
+			if (!light || light.getAttribute('data-busy') || light.getAttribute('data-unset')) { return; }
 			if (light.tagName === 'BUTTON') { light.setAttribute('aria-pressed', pair[1] ? 'true' : 'false'); } else { light.setAttribute('data-on', pair[1] ? '1' : '0'); }
 			var word = light.querySelector('.feed-word');
 			if (word) { word.textContent = pair[1] ? 'on' : 'off'; }
