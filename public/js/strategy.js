@@ -794,13 +794,11 @@
 		var runEndingAt = {};
 		var openRun = null;
 		runs.forEach(function (run) { if (run.endLapId) { runEndingAt[run.endLapId] = run; } else { openRun = run; } });
-		var n = 0;
 		rows.forEach(function (r) {
 			if (!r.isPit || r.predicted) { return; }
-			n += 1;
 			var run = runEndingAt[r.id];
 			var end = run ? ((runRecord(run) || {}).end || {}) : {};
-			var item = stopItem('Stop ' + n + ' · lap ' + r.label + (driverNames[r.driver_person_id] ? ' · ' + driverNames[r.driver_person_id] : ''), r.stop_data, end, r.tires);
+			var item = stopItem('Stop ' + r.stopNo + ' · lap ' + r.label + (driverNames[r.driver_person_id] ? ' · ' + driverNames[r.driver_person_id] : ''), r.stop_data, end, r.tires);
 			if (item) { box.appendChild(item); }
 		});
 		if (openRun) {
@@ -962,17 +960,17 @@
 			win.className = 'race-window ' + (crowded ? (w.stop % 2 ? 'lane-a' : 'lane-b') : 'lane-one') + (w.stop === 1 ? ' next' : '');
 			win.style.left = pct(w.earliest - 1);
 			win.style.width = 'calc(' + widthPct(w.earliest - 1, w.latest) + ' + 2px)';
-			win.title = 'Stop ' + w.stop + ': any lap from ' + w.earliest + ' to ' + w.latest;
-			win.appendChild(cell('span', String(w.stop), 'race-window-no'));
+			win.title = 'Stop ' + w.no + ': any lap from ' + w.earliest + ' to ' + w.latest;
+			win.appendChild(cell('span', String(w.no), 'race-window-no'));
 			if (w.earliest !== w.latest) { win.appendChild(cell('span', String(w.earliest), 'race-window-from')); }
 			win.appendChild(cell('span', String(w.latest), 'race-window-to'));
 			track.appendChild(win);
 		});
-		s.pitLaps.forEach(function (lap) {
+		s.pitLaps.forEach(function (lap, i) {
 			var mark = document.createElement('div');
 			mark.className = 'race-pit';
 			mark.style.left = pct(lap - 0.5);
-			mark.title = 'Stopped on lap ' + lap;
+			mark.title = 'Stop ' + (i + 1) + ', lap ' + lap;
 			track.appendChild(mark);
 		});
 		var now = document.createElement('div');
@@ -985,7 +983,7 @@
 		legend.appendChild(cell('span', 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run, ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
 		if (mode() === 'race') {
 			var winText = windows.length
-				? windows.slice(0, 3).map(function (w) { return 'Stop ' + w.stop + ': laps ' + w.earliest + '–' + w.latest; }).join(' · ')
+				? windows.slice(0, 3).map(function (w) { return 'Stop ' + w.no + ': laps ' + w.earliest + '–' + w.latest; }).join(' · ')
 					+ (windows.length > 3 ? ' · +' + (windows.length - 3) + ' more' : '')
 				: (s.timeLeftMs > 0 ? 'Enough fuel to the flag' : 'Race over');
 			legend.appendChild(cell('span', winText + ' (at ' + (s.burnRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap)', 'race-windows'));

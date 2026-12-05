@@ -298,6 +298,7 @@
 			var measured = null;     // litres measured going in (typed or weighed), uncapped
 			if (isPit) {
 				stops += 1;
+				row.stopNo = stops;
 				var lapsInStint = sinceStop + 1;   // laps since the last fill, including this in-lap
 				var addedL = num(lap.fuel_added_l);
 				var plugged = num(lap.seconds_plugged);
@@ -483,7 +484,7 @@
 		summary.lapsToFinish = finishLaps(p, raceLap, fuel, lastRates.racing, summary.timeLeftMs, avgG);
 		summary.finishLap = raceLap + summary.lapsToFinish;
 		summary.pitLaps = rows.filter(function (r) { return r.isPit; }).map(function (r) { return r.raceLap; });
-		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap);
+		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap, stops);
 		summary.runs = runsOf(rows, p);
 		return { rows: rows, summary: summary };
 	}
@@ -528,7 +529,7 @@
 		out.lapsToReserve = rate > 0 ? (fuel - p.reserve) / rate : null;
 		out.pitByLap = out.lapsToReserve !== null ? s.lap + Math.floor(Math.max(out.lapsToReserve, 0)) : null;
 		var finishLap = s.lap + finishLaps(p, s.lap, fuel, rate, s.timeLeftMs, s.avgGreenMs || p.targetMs);
-		out.windows = stopWindows(p, s.lap, fuel, rate, finishLap);
+		out.windows = stopWindows(p, s.lap, fuel, rate, finishLap, s.stops + (refuelSeen ? 1 : 0));
 		var tanks = tanksNeeded(p, s.lap, fuel, rate, finishLap);
 		out.stopsLeft = tanks !== null ? Math.ceil(tanks - 1e-9) : null;
 		return out;
@@ -626,9 +627,10 @@
 	 *          → finish lap − (stops still to make from this one) × laps per tank
 	 *
 	 * Stop k can be made anywhere from earliest to latest and still reach the
-	 * flag on the fuel stops that are left.
+	 * flag on the fuel stops that are left. no is its number in the race,
+	 * after the `done` stops already made.
 	 */
-	function stopWindows(p, lap, fuel, rate, finishLap) {
+	function stopWindows(p, lap, fuel, rate, finishLap, done) {
 		var tanks = tanksNeeded(p, lap, fuel, rate, finishLap);
 		if (!tanks) {
 			return [];
@@ -645,7 +647,7 @@
 			if (earliest > latest) {
 				earliest = latest;
 			}
-			out.push({ stop: k, earliest: earliest, latest: latest });
+			out.push({ stop: k, no: (done || 0) + k, earliest: earliest, latest: latest });
 		}
 		return out;
 	}

@@ -467,6 +467,16 @@ test('red flags: one before the green flag is cut at the start; none without a c
 	assert.deepStrictEqual(S.redPeriods([{ scope: 'track', level: 'red', start_ms: 1, end_ms: 2 }], [0, 120000], null, 3, 100000), []);
 });
 
+test('stops are numbered once: the done stops in order, the forecast ones carrying on from them', () => {
+	const plan = Object.assign({}, imsPlan, { race_length_ms: 6 * 3600000 });
+	const r = S.compute(plan, laps([['G', '1:40'], ['G', '2:40', null, { is_pit: 1 }], ['G', '1:40'], ['G', '2:40', null, { is_pit: 1 }], ['G', '1:40']]));
+	assert.deepStrictEqual(r.rows.filter((x) => x.isPit).map((x) => x.stopNo), [1, 2]);
+	assert.strictEqual(r.summary.stops, 2);
+	assert.deepStrictEqual(r.summary.windows.map((w) => [w.stop, w.no]), r.summary.windows.map((w, i) => [i + 1, i + 3]), 'the next stop is stop 3');
+	const live = S.liveFuel(plan, r, { utc: '2026-12-05 20:00:00', used_l: 1, refuels: 3, trusted: 1, lap_refuels: 2 }, Date.parse('2026-12-05T20:00:10Z'));
+	assert.strictEqual(live.windows[0].no, 4, 'a refuel seen live, not on a row yet, is stop 3: the next is 4');
+});
+
 test('dash rows carry the average L/lap since the fill', () => {
 	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.3 }]];
 	const r = S.compute(imsPlan, laps(spec)).rows[2];
