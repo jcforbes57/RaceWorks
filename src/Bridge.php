@@ -165,7 +165,6 @@ final class Bridge {
 		}
 		$out = ['laps' => 0, 'filled' => 0, 'ignored' => 0, 'flags' => 0];
 		$newFlags = [];   // race => earliest start of a flag stored now
-		$newGreens = [];  // races an official Green arrived for
 		$now = (int) floor(microtime(true) * 1000);
 		$telemetry = new Telemetry($this->s);
 		$timing = new Timing($this->s);
@@ -208,9 +207,6 @@ final class Bridge {
 				if ($added > 0) {
 					$race = mb_substr((string) $item['race'], 0, 20);
 					$newFlags[$race] = min($newFlags[$race] ?? PHP_INT_MAX, (int) $item['start_utc']);
-					if (LapFlags::level((string) $item['flag']) === 'green') {
-						$newGreens[$race] = true;
-					}
 				}
 				$out['flags'] += $added;
 			} else {
@@ -237,10 +233,6 @@ final class Bridge {
 				'SELECT sp.id FROM strategy_plans sp JOIN events e ON e.id = sp.event_id AND e.team_id = sp.team_id WHERE sp.team_id = :team_id AND e.race_monitor_race = :race',
 				['race' => $race],
 			) as $planId) {
-				// The race's Green is in: laps the green gate held can be decided.
-				if (isset($newGreens[$race])) {
-					$telemetry->releaseHeldForPlan($planId);
-				}
 				$lapFlags->rejudge($planId, $since - self::REJUDGE_BEFORE_MS);
 			}
 		}

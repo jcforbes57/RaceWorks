@@ -106,6 +106,10 @@ final class Timing {
 			}
 			$fresh[] = $clean['lap'];
 		}
+		// Our car's lap 1 is where the sheet starts: the telemetry laps held for it can be decided.
+		if ($out['recorded'] > 0 && in_array(1, $fresh, true)) {
+			(new Telemetry($this->s))->releaseHeldForAsset($assetId);
+		}
 		if ($plan === null || (int) $plan['timing_fill'] !== 1 || !$fresh) {
 			return $out;
 		}

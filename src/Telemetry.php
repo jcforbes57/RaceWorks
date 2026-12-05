@@ -175,7 +175,7 @@ final class Telemetry {
 				);
 			}
 		});
-		// Laps held for a race's official Green go first when they can be decided now (its 20 minutes are up).
+		// Laps held for a race's official lap 1 go first when they can be decided now (its 20 minutes are up).
 		$batchLaps = array_column(array_column($fills, 0), 'id');
 		foreach (array_unique(array_column($fills, 1)) as $assetId) {
 			$this->releaseHeldForAsset($assetId, $batchLaps);
@@ -196,7 +196,7 @@ final class Telemetry {
 	 * @return list<array>
 	 */
 	private function pendingLaps(array $plan, string $assetId): array {
-		$from = max(self::dtToMs((string) $plan['race_start_at']) - GreenGate::HOLD_BEFORE_MS, $plan['telemetry_from_at'] ? self::dtToMs((string) $plan['telemetry_from_at']) : 0);
+		$from = max(self::dtToMs((string) $plan['race_start_at']) - StartGate::HOLD_BEFORE_MS, $plan['telemetry_from_at'] ? self::dtToMs((string) $plan['telemetry_from_at']) : 0);
 		return $this->s->all(
 			'SELECT tl.*, ts.fuel_bridge_id FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id AND ts.team_id = tl.team_id
 			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.partial = 0 AND tl.end_at >= :from
@@ -228,12 +228,6 @@ final class Telemetry {
 			}
 		}
 		return $filled;
-	}
-
-	/** The same for one run sheet (the official Green for its race has just arrived). */
-	public function releaseHeldForPlan(string $planId): int {
-		$assetId = $this->s->value('SELECT en.asset_id FROM strategy_plans sp JOIN event_entries en ON en.id = sp.entry_id AND en.team_id = sp.team_id WHERE sp.id = :id AND sp.team_id = :team_id', ['id' => $planId]);
-		return $assetId === null ? 0 : $this->releaseHeldForAsset($assetId, [], $planId);
 	}
 
 	/**
@@ -699,8 +693,8 @@ final class Telemetry {
 			$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
 			return true;
 		}
-		// A lap that started before the session's green is the grid, formation or a pace lap: not a row.
-		$gate = new GreenGate($this->s);
+		// A lap from before the session's start is the grid, formation or a pace lap: not a row.
+		$gate = new StartGate($this->s);
 		if ($gate->held($plan, $lap) || $gate->skip($plan, $lap) !== null) {
 			return false;
 		}
@@ -1130,15 +1124,15 @@ final class Telemetry {
 					$status['fuel_untrusted'] = !is_numeric($trust) || (float) $trust !== 1.0;
 				}
 				unset($last['stats_json']);
-				// Why the last lap isn't on the sheet: it started before green.
-				$green = $status['fill'] && (int) $last['partial'] === 0 ? (new GreenGate($this->s))->skip($plan, $last) : null;
-				$status['skipped'] = $green === null ? null : ['lap' => (int) $last['lap_no'], 'green_ms' => $green];
+				// Why the last lap isn't on the sheet: it is from before the start.
+				$green = $status['fill'] && (int) $last['partial'] === 0 ? (new StartGate($this->s))->skip($plan, $last) : null;
+				$status['skipped'] = $green === null ? null : ['lap' => (int) $last['lap_no'], 'start_ms' => $green];
 				unset($last['start_at'], $last['session_id'], $last['partial']);
 			}
 			$status['last_lap'] = $last;
 			[$status['flags'], $status['incidents']] = $this->flagStatus($session['id'], $plan['id']);
 			if ($status['fill'] && $plan['race_start_at']) {
-				$gate = new GreenGate($this->s);
+				$gate = new StartGate($this->s);
 				$status['held'] = count(array_filter($this->pendingLaps($plan, $car['id']), fn ($l) => $gate->held($plan, $l)));
 			}
 		}
