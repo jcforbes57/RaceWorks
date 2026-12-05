@@ -2254,26 +2254,18 @@
 		return s.dropped ? ' (' + s.dropped + ' sample' + (s.dropped === 1 ? '' : 's') + ' over 6 laps left out)' : '';
 	}
 	function renderSuggestions(st) {
-		var wrap = $('suggest-wrap');
-		var tb = $('suggest-body');
-		if (!wrap || !tb) { return; }
-		tb.textContent = '';
-		var p = S.normalisePlan(state.plan);
-		st.drivers.concat([Object.assign({ name: 'All drivers' }, st.overall)]).forEach(function (d, i, all) {
-			var mine = (p.driverRates || {})[d.driverId] || {};
-			var green = pnum(mine.green_l) !== null ? pnum(mine.green_l) : p.green;
-			var caution = pnum(mine.caution_l) !== null ? pnum(mine.caution_l) : (p.cautionExplicit !== null ? p.cautionExplicit : green);
-			var tr = document.createElement('tr');
-			if (i === all.length - 1) { tr.className = 'total'; }
-			tr.appendChild(cell('td', d.name || (d.driverId ? (driverNames[d.driverId] || 'Driver') : 'No driver')));
-			tr.appendChild(cell('td', i === all.length - 1 ? '' : (green / U.litresPerUnit).toFixed(2), 'num'));
-			tr.appendChild(suggestCell(d, 'green', 'green'));
-			tr.appendChild(cell('td', i === all.length - 1 ? '' : (caution / U.litresPerUnit).toFixed(2), 'num'));
-			tr.appendChild(suggestCell(d, 'yellow', 'caution'));
-			tb.appendChild(tr);
+		st.drivers.forEach(function (d) {
+			var who = (boot.drivers || []).filter(function (x) { return x.id === d.driverId; })[0];
+			var tr = who && who.rates_key ? document.querySelector('#driver-rates tr[data-rates-key="' + who.rates_key + '"]') : null;
+			if (!tr) { return; }
+			[['green', 'green'], ['yellow', 'caution']].forEach(function (c) {
+				var old = tr.querySelector('td[data-suggest="' + c[1] + '"]');
+				if (!old) { return; }
+				var td = suggestCell(d, c[0], c[1]);
+				td.setAttribute('data-suggest', c[1]);
+				old.replaceWith(td);
+			});
 		});
-		wrap.hidden = !st.drivers.length;
-		$('suggest-hint').hidden = wrap.hidden;
 	}
 	function suggestCell(d, cond, rateKey) {
 		var td = cell('td', '', 'num suggest');

@@ -633,8 +633,12 @@ table.jug-grid tr.jug-missing_after td, table.jug-grid tr.jug-heavier td { backg
 table.sheet td.assumed { color: var(--text-3); }
 table.sheet td.jugs { color: var(--cyan); }
 table.sheet td.over { color: var(--orange); font-weight: 700; }
-table.rates-grid { max-width: 560px; }
-table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(--mono); padding: 5px 7px; }
+table.rates-grid { max-width: 760px; }
+table.rates-grid td.suggest { white-space: nowrap; font-style: italic; color: var(--muted, var(--text)); }
+table.rates-grid td.suggest span { border-bottom: 1px dashed currentColor; }
+table.rates-grid .suggest-check { margin-left: .4em; font-size: .8em; font-style: normal; color: var(--orange); }
+table.rates-grid .suggest-use { margin-left: .4em; font-size: .8em; padding: 0 .4em; }
+table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(--mono); padding: 5px 7px; }
 
 /* 12. Strategy sheet --------------------------------------------------- */
 /* The run sheet header: a one-line status strip, problem chips, five panels
@@ -1335,7 +1339,6 @@ input.under-min, .calc-val.under-min { color: var(--red) !important; border-colo
 .stats-grid td.num { font-family: var(--mono); }
 .stats-grid td.suggest { font-style: italic; color: var(--muted, var(--text)); }
 .stats-grid td.suggest span { border-bottom: 1px dashed currentColor; }
-.suggest-grid th, .suggest-grid td { padding-left: .4em; padding-right: .4em; }
 .stats-grid .suggest-check { margin-left: .4em; font-size: .8em; font-style: normal; color: var(--orange); }
 .stats-grid .suggest-use { margin-left: .4em; font-size: .8em; padding: 0 .4em; }
 .stats-grid tr.total td { border-top: 1px solid var(--line-strong); font-weight: 700; color: var(--text); }
