@@ -988,6 +988,10 @@ table.sheet td.flag-GY, table.sheet td.flag-YG { color: var(--yellow); }
 table.sheet td.flag-P { color: var(--text-3); }
 table.sheet td.flag-R { color: var(--red); background: var(--red-tint); font-weight: 700; }
 table.sheet td.flag-B { color: var(--text); background: #000; box-shadow: inset 0 0 0 1px var(--text-3); font-weight: 700; }
+/* A caution lap shades its whole row; a pit row keeps its own colour (the rule after this one). */
+table.sheet tr.lap-yellow td { background: #4a3c00; }
+table.sheet tr.lap-yellow-part td { background: #2e2600; }
+table.sheet tr.lap-red td { background: #4a0c0c; }
 table.sheet tr.pit td { background: var(--orange-tint); }
 table.sheet tr.pit td.lapno { color: var(--orange); font-weight: 700; }
 table.sheet tr.pending td { color: var(--text-3); font-style: italic; }

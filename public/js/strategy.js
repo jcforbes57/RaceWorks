@@ -369,6 +369,8 @@
 			if (r.runNo && state.collapsedRuns[runKey(runsByNo[r.runNo])]) { classes.push('run-collapsed'); }
 			if (r.excluded) { classes.push('excluded'); }
 			if (r.isPit) { classes.push('pit'); }
+			if (r.flag === 'Y') { classes.push('lap-yellow'); } else if (r.flag === 'GY' || r.flag === 'YG') { classes.push('lap-yellow-part'); }
+			else if (r.flag === 'R') { classes.push('lap-red'); }
 			if (r.predicted) { classes.push('predicted'); }
 			if (state.outbox[r.id]) { classes.push('pending'); }
 			tr.className = classes.join(' ');
