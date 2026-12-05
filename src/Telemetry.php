@@ -568,13 +568,14 @@ final class Telemetry {
 	}
 
 	/**
-	 * The car's run sheet with telemetry fill on that this lap belongs to, if
-	 * any: the most recently switched on, among sheets whose event's dates
-	 * cover the lap. Read without locks (fill() locks and re-checks the
+	 * The car's run sheet with fill on that this lap belongs to, if any
+	 * ($source 'telemetry', or 'timing' for official laps): the most recently
+	 * switched on, among sheets whose event's dates cover the lap. Read without locks (fill() locks and re-checks the
 	 * one it picks): locking through this join would also lock the team,
 	 * event and track rows, which two cars of one team need at once.
 	 */
-	private function fillPlanId(string $assetId, string $endAt): ?string {
+	public function fillPlanId(string $assetId, string $endAt, string $source = 'telemetry'): ?string {
+		$source = $source === 'timing' ? 'timing' : 'telemetry';
 		$candidates = $this->s->all(
 			'SELECT sp.id, e.start_date AS event_start, e.end_date AS event_end, COALESCE(t.timezone, tm.timezone) AS event_zone
 			 FROM strategy_plans sp
@@ -582,9 +583,9 @@ final class Telemetry {
 			 JOIN events e ON e.id = sp.event_id AND e.team_id = sp.team_id
 			 LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id
 			 JOIN teams tm ON tm.id = sp.team_id
-			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.telemetry_fill = 1
-			 AND sp.telemetry_from_at IS NOT NULL AND sp.telemetry_from_at <= :end
-			 ORDER BY sp.telemetry_from_at DESC',
+			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.' . $source . '_fill = 1
+			 AND sp.' . $source . '_from_at IS NOT NULL AND sp.' . $source . '_from_at <= :end
+			 ORDER BY sp.' . $source . '_from_at DESC',
 			['asset' => $assetId, 'end' => $endAt],
 		);
 		foreach ($candidates as $c) {
@@ -1028,6 +1029,7 @@ final class Telemetry {
 			'logger_import' => null,
 			'fuel_untrusted' => false,
 			'second_bridge' => false,
+			'alarm' => null,
 			'flags' => null,
 			'incidents' => [],
 		];
@@ -1046,6 +1048,7 @@ final class Telemetry {
 			return $status;
 		}
 		$status['car'] = $car['nickname'];
+		$status['alarm'] = (new Bridge($this->s))->alarmFor($car['id']);
 		$session = $this->s->one(
 			'SELECT id, last_seen_at, other_bridge_at FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :asset
 			 ORDER BY last_seen_at DESC LIMIT 1',

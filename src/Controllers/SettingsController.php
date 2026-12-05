@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace RaceWorks\Controllers;
 
+use RaceWorks\Bridge;
 use RaceWorks\Core\Auth;
 use RaceWorks\Core\Crypto;
 use RaceWorks\Core\Form;
@@ -272,11 +273,14 @@ final class SettingsController {
 
 	/** Keys the podium-tap bridge uses to send telemetry. See Telemetry.php. */
 	public function telemetryKeys(Request $request): string {
+		$bridge = new Bridge(scope());
 		return view('settings/telemetry', [
 			'title' => 'Telemetry keys',
 			'keys' => scope()->all('SELECT id, name, last_used_at, revoked_at, created_at FROM telemetry_keys WHERE team_id = :team_id ORDER BY revoked_at IS NOT NULL, created_at DESC'),
 			'notice' => $this->takeNewKey(),
 			'ingestUrl' => DocController::absoluteUrl('/api/telemetry'),
+			'reports' => $bridge->reports(),
+			'cookiePastedAt' => $bridge->pendingCookiePastedAt(),
 		]);
 	}
 
@@ -314,6 +318,19 @@ final class SettingsController {
 		}
 		$data = json_decode((string) Crypto::decrypt($raw), true);
 		return is_array($data) && isset($data['key'], $data['name']) ? $data : null;
+	}
+
+	/** The Podium sign-in (podium_refresh_token) for the bridge to collect on its next poll. */
+	public function podiumCookie(Request $request): Response {
+		// Tolerate the whole "podium_refresh_token=…;" pair as copied from a Cookie header.
+		$value = trim(preg_replace('/^\s*podium_refresh_token=/', '', $request->str('cookie')), " \t\n\r;\"");
+		if ($value === '' || strlen($value) > 4000 || preg_match('/[\s;]/', $value)) {
+			flash('Paste just the value after podium_refresh_token= from the cookie header.', 'error');
+			return redirect('/settings/telemetry');
+		}
+		(new Bridge(scope()))->setCookie($value);
+		flash('Podium sign-in saved. The bridge picks it up on its next check (within a minute) and it is deleted from here once it has.');
+		return redirect('/settings/telemetry');
 	}
 
 	public function revokeTelemetryKey(Request $request, string $id): Response {
