@@ -1238,10 +1238,10 @@ final class Telemetry {
 			$flag = $started && $flag === 'P' ? 'G' : $flag;
 			for ($blank = $placeFrom; $blank < $seq; $blank++) {
 				$pace = $blank - $next < $missedPre;
-				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $blank, 'flag' => $pace ? 'P' : $flag, 'telemetry_placeholder' => 1]
+				PlannedNotes::insertLap($this->s, ['plan_id' => $plan['id'], 'seq' => $blank, 'flag' => $pace ? 'P' : $flag, 'telemetry_placeholder' => 1]
 					+ LapDriver::newRowValues($this->s, $plan['id'], $blank) + ($pace ? ['telemetry_flag' => 1] : []), false);
 			}
-			$this->s->insert('strategy_laps', $values + ['id' => $rowId, 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag]
+			PlannedNotes::insertLap($this->s, $values + ['id' => $rowId, 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag]
 				+ LapDriver::newRowValues($this->s, $plan['id'], $seq, !empty($values['is_pit'])), false);
 		}
 		$this->keepRefuel($fuel, $lap, $plan, $here, $pace, $rowId);

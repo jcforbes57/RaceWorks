@@ -27,7 +27,9 @@
 
 	function kindOf(key, row) {
 		var kind = KINDS[key] || null;
-		if (!kind || !row || row.predicted) { return null; }
+		if (!kind || !row) { return null; }
+		// A forecast lap has no row to edit, but its note is kept by lap number and can be typed ahead.
+		if (row.predicted) { return key === 'notes' ? kind : null; }
 		// Fuel added is typed on a pit lap; on any other lap the Since stop cell turns the stop on.
 		if (key === 'added' && !row.isPit) { return null; }
 		return kind;

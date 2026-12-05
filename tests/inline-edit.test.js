@@ -159,13 +159,20 @@ test('the Lap number cell opens the whole lap form, in every mode, on real rows 
 	assert.ok(!IE.tabOrder(['lap', 'notes'], { id: 'a' }).includes('lap'));
 });
 
+test('a forecast lap can be given a note and nothing else', () => {
+	const row = { id: 'forecast-9', predicted: true };
+	assert.strictEqual(IE.kindOf('notes', row), 'text');
+	['lap', 'driver', 'flag', 'lapTime', 'sinceStop', 'added', 'usedDash', 'incl', 'stop'].forEach((k) => assert.strictEqual(IE.kindOf(k, row), null, k));
+});
+
 test('tab past the last cell of a row goes to the next row\'s first, and back to the previous row\'s last', () => {
 	const rows = [{ id: 'a', isPit: false }, { id: 'b', isPit: true }, { id: 'p', predicted: true }];
 	const ks = ['lap', 'driver', 'notes'];
 	assert.deepStrictEqual(IE.nextCell(ks, rows, 'a', 'driver', 1), { id: 'a', key: 'notes' });
 	assert.deepStrictEqual(IE.nextCell(ks, rows, 'a', 'notes', 1), { id: 'b', key: 'driver' });
 	assert.deepStrictEqual(IE.nextCell(ks, rows, 'b', 'driver', -1), { id: 'a', key: 'notes' });
-	assert.strictEqual(IE.nextCell(ks, rows, 'b', 'notes', 1), null, 'predicted rows are not editable');
+	assert.deepStrictEqual(IE.nextCell(ks, rows, 'b', 'notes', 1), { id: 'p', key: 'notes' }, 'a forecast row only has its notes to edit');
+	assert.strictEqual(IE.nextCell(ks, rows, 'p', 'notes', 1), null);
 	assert.strictEqual(IE.nextCell(ks, rows, 'a', 'driver', -1), null);
 });
 
