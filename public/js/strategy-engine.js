@@ -933,6 +933,9 @@
 	 *
 	 * @return {{driverId: ?string, cond: string, laps: number, litres: number, from: string, to: string}[]}
 	 */
+	/** A sample over more laps than this says little about one condition. */
+	var DASH_SAMPLE_MAX_LAPS = 6;
+
 	function dashSamples(rows, driverAt) {
 		var out = [];
 		var readings = [];
@@ -949,7 +952,7 @@
 						return b.flag === between[0].flag && !b.isPit && !Number(b.fuel_save) && driverAt[prev.index + 1 + k] === driver;
 					});
 					if (clean) {
-						out.push({ driverId: driver || null, cond: cond, laps: between.length, litres: used - prev.used, from: rows[prev.index].label, to: r.label });
+						out.push({ tooLong: between.length > DASH_SAMPLE_MAX_LAPS, driverId: driver || null, cond: cond, laps: between.length, litres: used - prev.used, from: rows[prev.index].label, to: r.label });
 					}
 				}
 				readings.push({ index: i, used: used });
@@ -963,12 +966,13 @@
 	function suggestRates(samples) {
 		var res = {};
 		['green', 'yellow'].forEach(function (cond) {
-			var mine = samples.filter(function (s) { return s.cond === cond; });
+			var all = samples.filter(function (s) { return s.cond === cond; });
+			var mine = all.filter(function (s) { return !s.tooLong; });
 			var laps = mine.reduce(function (a, s) { return a + s.laps; }, 0);
 			var litres = mine.reduce(function (a, s) { return a + s.litres; }, 0);
 			var ok = mine.length >= 2 && laps >= 4;
 			res[cond] = {
-				rate: ok ? litres / laps : null, laps: laps, litres: litres,
+				rate: ok ? litres / laps : null, laps: laps, litres: litres, dropped: all.length - mine.length,
 				samples: mine.map(function (s) { return { from: s.from, to: s.to, laps: s.laps, litres: s.litres }; }),
 				missing: ok ? null : 'needs at least 2 samples and 4 laps; have ' + mine.length + ' sample' + (mine.length === 1 ? '' : 's') + ', ' + laps + ' laps'
 			};

@@ -1409,7 +1409,8 @@ final class StrategyController {
 	private function drivers(string $eventId): array {
 		$rows = scope()->all(
 			'SELECT p.id, p.first_name, p.last_name, p.nickname,
-				MAX(CASE WHEN ea.is_driver = 1 THEN 1 ELSE 0 END) AS on_roster
+				MAX(CASE WHEN ea.is_driver = 1 THEN 1 ELSE 0 END) AS on_roster,
+				MAX(CASE WHEN ea.is_driver = 1 THEN ea.id END) AS assignment_id
 			 FROM people p
 			 LEFT JOIN event_assignments ea ON ea.person_id = p.id AND ea.event_id = :event
 			 WHERE p.team_id = :team_id AND p.is_active = 1 AND (p.is_driver = 1 OR ea.is_driver = 1)
@@ -1422,6 +1423,8 @@ final class StrategyController {
 			'name' => $p['nickname'] ?: $p['first_name'],
 			'full' => person_name($p),
 			'roster' => (bool) $p['on_roster'],
+			// The key of this driver's boxes in the driver fuel rates form.
+			'rates_key' => $p['assignment_id'],
 		], $rows);
 	}
 

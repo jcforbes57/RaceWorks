@@ -640,6 +640,17 @@ test('suggested L/lap: too little data says what is missing', () => {
 	assert.ok(/1 sample/.test(g.missing) && /2 laps/.test(g.missing), g.missing);
 });
 
+test('suggested L/lap: a sample over more than 6 laps is dropped and counted', () => {
+	const spec = [{ dash: 3 }, {}, {}, {}, {}, {}, {}, { dash: 24 }, { dash: 27 }, { dash: 30 }, { dash: 33 }, { dash: 36 }];
+	const g = S.stats(bigTank, dashLaps(spec)).drivers[0].suggest.green;
+	assert.strictEqual(g.dropped, 1, 'the 7-lap pair');
+	assert.deepStrictEqual(g.samples.map((s) => s.from + '-' + s.to), ['8-9', '9-10', '10-11', '11-12']);
+	near(g.rate, 3, 1e-9);
+	const six = S.stats(bigTank, dashLaps([{ dash: 3 }, {}, {}, {}, {}, {}, { dash: 21 }, { dash: 24 }])).drivers[0].suggest.green;
+	assert.strictEqual(six.dropped, 0, 'six laps is allowed');
+	assert.strictEqual(six.samples.length, 2);
+});
+
 test('suggested L/lap: no sample spans a stop, a pit lap, or a driver change', () => {
 	const spec = [{ dash: 3 }, { dash: 6 }, { dash: 9, extra: { is_pit: 1 } }, { dash: 3 }, { dash: 6 }, { dash: 9 }, { dash: 4 }, {}, { dash: 10, driver: 'ann' }, { dash: 13, driver: 'ann' }];
 	const r = S.stats(bigTank, dashLaps(spec));
