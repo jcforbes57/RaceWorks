@@ -1965,6 +1965,36 @@
 			+ ' · expecting ' + fmt(expected) + ' (' + (FLAG_GROUP[flag] || 'green') + ')';
 	}
 
+	// A suggested L/lap from dash readings, marked as a suggestion; "Use" fills
+	// the driver's box in the rates form (saved only when the crew saves it).
+	function suggestCell(d, cond, rateKey) {
+		var td = cell('td', '', 'num suggest');
+		var s = d.suggest && d.suggest[cond];
+		if (!s || s.rate === null) {
+			td.textContent = '\u2014';
+			td.title = s ? 'No suggestion yet: ' + s.missing : '';
+			return td;
+		}
+		td.title = 'Suggested from dash readings, not applied: ' + s.samples.map(function (x) {
+			return 'laps ' + x.from + '\u2013' + x.to + ': ' + fuel(x.litres) + ' ' + U.fuel + ' over ' + x.laps + ' lap' + (x.laps === 1 ? '' : 's');
+		}).join('; ');
+		td.appendChild(cell('span', (s.rate / U.litresPerUnit).toFixed(2)));
+		var input = d.driverId ? document.querySelector('input[name="rate[' + d.driverId + '][' + rateKey + ']"]') : null;
+		if (input) {
+			var use = cell('button', 'use', 'suggest-use');
+			use.type = 'button';
+			use.title = 'Put this in the driver\u2019s ' + cond + ' rate box (Save rates applies it)';
+			use.addEventListener('click', function () {
+				input.value = (s.rate / U.litresPerUnit).toFixed(3);
+				var box = $('driver-rates');
+				if (box) { box.open = true; }
+				input.focus();
+			});
+			td.appendChild(use);
+		}
+		return td;
+	}
+
 	// Stats at the bottom: per driver and overall, from laps actually run.
 	function renderStats(st) {
 		var body = $('stats-body');
@@ -1984,6 +2014,8 @@
 				[d.fuelPerLap === null ? '' : (d.fuelPerLap / U.litresPerUnit).toFixed(2), 'num'],
 				[d.fuelLaps || '', 'num']
 			].forEach(function (c) { tr.appendChild(cell('td', c[0], c[1])); });
+			tr.appendChild(suggestCell(d, 'green', 'green'));
+			tr.appendChild(suggestCell(d, 'yellow', 'caution'));
 			body.appendChild(tr);
 		};
 		st.drivers.forEach(function (d) { line(d.driverId ? (driverNames[d.driverId] || 'Driver') : 'No driver', d); });

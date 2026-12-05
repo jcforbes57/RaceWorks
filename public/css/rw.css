@@ -1186,6 +1186,9 @@ input.under-min, .calc-val.under-min { color: var(--red) !important; border-colo
 /* Stats under the sheet. */
 .race-stats { margin: 22px 0 10px; max-width: 920px; }
 .stats-grid td.num { font-family: var(--mono); }
+.stats-grid td.suggest { font-style: italic; color: var(--muted, var(--text)); }
+.stats-grid td.suggest span { border-bottom: 1px dashed currentColor; }
+.stats-grid .suggest-use { margin-left: .4em; font-size: .8em; padding: 0 .4em; }
 .stats-grid tr.total td { border-top: 1px solid var(--line-strong); font-weight: 700; color: var(--text); }
 
 /* Race progress bar: laps to the flag, where we are, stops made and the

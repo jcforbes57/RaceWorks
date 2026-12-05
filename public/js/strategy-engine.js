@@ -925,6 +925,58 @@
 	}
 
 	/**
+	 * Measured burn between pairs of consecutive dash readings: litres over the
+	 * laps between them, when the readings are in the same stint (a stop, an
+	 * after-fill pit row or a restart after a missed stop starts a new one, as
+	 * in compute) and every lap between is one driver's, racing, not fuel-save,
+	 * not a pit lap, and all G or all Y. `driverAt` maps a row index to its driver.
+	 *
+	 * @return {{driverId: ?string, cond: string, laps: number, litres: number, from: string, to: string}[]}
+	 */
+	function dashSamples(rows, driverAt) {
+		var out = [];
+		var readings = [];
+		rows.forEach(function (r, i) {
+			if (r.dashRestart || r.dashAfterFill) { readings = []; }
+			var used = r.usedDash;
+			if (used !== null && used !== undefined) {
+				var prev = readings.length ? readings[readings.length - 1] : null;
+				if (prev !== null && used >= prev.used) {
+					var between = rows.slice(prev.index + 1, i + 1);
+					var driver = driverAt[i];
+					var cond = between[0].flag === 'G' ? 'green' : (between[0].flag === 'Y' ? 'yellow' : null);
+					var clean = cond !== null && between.every(function (b, k) {
+						return b.flag === between[0].flag && !b.isPit && !Number(b.fuel_save) && driverAt[prev.index + 1 + k] === driver;
+					});
+					if (clean) {
+						out.push({ driverId: driver || null, cond: cond, laps: between.length, litres: used - prev.used, from: rows[prev.index].label, to: r.label });
+					}
+				}
+				readings.push({ index: i, used: used });
+			}
+			if (r.isPit && !r.dashAfterFill) { readings = []; }
+		});
+		return out;
+	}
+
+	/** A suggested L/lap per condition from pooled samples, weighted by laps; needs 2 samples and 4 laps. */
+	function suggestRates(samples) {
+		var res = {};
+		['green', 'yellow'].forEach(function (cond) {
+			var mine = samples.filter(function (s) { return s.cond === cond; });
+			var laps = mine.reduce(function (a, s) { return a + s.laps; }, 0);
+			var litres = mine.reduce(function (a, s) { return a + s.litres; }, 0);
+			var ok = mine.length >= 2 && laps >= 4;
+			res[cond] = {
+				rate: ok ? litres / laps : null, laps: laps, litres: litres,
+				samples: mine.map(function (s) { return { from: s.from, to: s.to, laps: s.laps, litres: s.litres }; }),
+				missing: ok ? null : 'needs at least 2 samples and 4 laps; have ' + mine.length + ' sample' + (mine.length === 1 ? '' : 's') + ', ' + laps + ' laps'
+			};
+		});
+		return res;
+	}
+
+	/**
 	 * Race stats per driver and overall, from the laps actually run.
 	 *
 	 * Lap times: best and average green lap, with the same rule as the sheet's
@@ -1018,7 +1070,9 @@
 			}
 		});
 		if (best) { credit(stint, best.upTo, best.litres); }
+		var samples = dashSamples(rows, driverAt);
 		function finish(b) {
+			b.suggest = suggestRates(samples.filter(function (s) { return b === overall || s.driverId === b.driverId; }));
 			b.avgGreenMs = b.greenCount ? b.greenSum / b.greenCount : null;
 			b.fuelPerLap = b.fuelLaps ? b.fuelL / b.fuelLaps : null;
 			return b;
@@ -1587,6 +1641,7 @@
 		redPeriods: redPeriods,
 		lapToMs: lapToMs,
 		compute: compute,
+		dashSamples: dashSamples,
 		dashReadingIsAfterFill: dashReadingIsAfterFill,
 		recentDashRate: recentDashRate,
 		liveFuel: liveFuel,

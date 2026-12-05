@@ -611,6 +611,46 @@ test('recent dash rate: readings do not cross a stop', () => {
 	near(rows[2].dashRecent.rate, 3, 1e-9, 'the in-lap reads against the stint before it');
 });
 
+// Suggested L/lap from pairs of consecutive dash readings in a stint.
+const dashLaps = (list) => laps(list.map((x) => [x.flag || 'G', '2:30', x.driver || 'cody', Object.assign(x.dash !== undefined ? { dash_fuel_used_l: x.dash } : {}, x.extra || {})]));
+
+test('suggested L/lap: pairs of consecutive readings with the same flag all the way, pooled', () => {
+	const r = S.stats(bigTank, dashLaps([{}, { dash: 6 }, {}, { dash: 12 }, {}, { dash: 18 }]));
+	const g = r.drivers[0].suggest.green;
+	near(g.rate, 3, 1e-9);
+	assert.strictEqual(g.laps, 4);
+	assert.strictEqual(g.samples.length, 2);
+	assert.deepStrictEqual(g.samples[0], { from: '2', to: '4', laps: 2, litres: 6 });
+	assert.strictEqual(r.drivers[0].suggest.yellow.rate, null);
+});
+
+test('suggested L/lap: yellow laps give a yellow suggestion; a mixed GY stretch is left out', () => {
+	const spec = [{ dash: 3 }, { flag: 'Y' }, { flag: 'Y', dash: 5 }, { flag: 'Y' }, { flag: 'Y', dash: 7 }, { flag: 'GY' }, { flag: 'GY', dash: 20 }];
+	const r = S.stats(bigTank, dashLaps(spec));
+	const y = r.drivers[0].suggest.yellow;
+	near(y.rate, 1, 1e-9);
+	assert.strictEqual(y.laps, 4);
+	assert.strictEqual(r.drivers[0].suggest.green.rate, null, 'the GY pair is not a sample');
+});
+
+test('suggested L/lap: too little data says what is missing', () => {
+	const r = S.stats(bigTank, dashLaps([{}, { dash: 6 }, {}, { dash: 12 }]));
+	const g = r.drivers[0].suggest.green;
+	assert.strictEqual(g.rate, null);
+	assert.ok(/1 sample/.test(g.missing) && /2 laps/.test(g.missing), g.missing);
+});
+
+test('suggested L/lap: no sample spans a stop, a pit lap, or a driver change', () => {
+	const spec = [{ dash: 3 }, { dash: 6 }, { dash: 9, extra: { is_pit: 1 } }, { dash: 3 }, { dash: 6 }, { dash: 9 }, { dash: 4 }, {}, { dash: 10, driver: 'ann' }, { dash: 13, driver: 'ann' }];
+	const r = S.stats(bigTank, dashLaps(spec));
+	const cody = r.drivers.find((d) => d.driverId === 'cody').suggest.green;
+	const key = (s) => s.from + '-' + s.to;
+	assert.deepStrictEqual(cody.samples.map(key), ['1-2', '4-5', '5-6']);
+	const ann = r.drivers.find((d) => d.driverId === 'ann').suggest.green;
+	assert.deepStrictEqual(ann.samples.map(key), ['9-10'], 'the 7-9 pair mixes two drivers');
+	assert.strictEqual(ann.rate, null, 'one sample is not enough');
+});
+
 test('your 8 h sheet: a 4-lap swing in the finish flips 10 stops to 11', () => {
 	// 80 L tank, 2 L reserve, 2.5 L/lap → 31.2 laps per tank; no stop time set.
 	const plan = Object.assign({}, imsPlan, { race_length_ms: 8 * 3600000, tank_capacity_l: 80, fuel_per_lap_l: 2.5, full_fill_seconds: null });
