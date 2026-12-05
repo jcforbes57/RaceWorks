@@ -1466,5 +1466,15 @@ $tA->ingest(['event_device_id' => 'ed-NN4KEY', 'items' => [$gLap(1, $rSched - 10
 $rOff($n4, $n4Car, '8914', '1', [['lap' => 1, 'lap_ms' => 100000, 'total_ms' => 1, 'crossed_ms' => $rSched + 100000], ['lap' => 2, 'lap_ms' => 100000, 'total_ms' => 2, 'crossed_ms' => $rSched + 200000], ['lap' => 3, 'lap_ms' => 100000, 'total_ms' => 3, 'crossed_ms' => $rSched + 300000]]);
 check(count($a->all('SELECT id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL', ['p' => $n4])) === 3, 'start gate: bridge lag, held laps then official laps in one batch: three rows, none doubled');
 
+// A long yellow start under one flag: no new flag rows, but the bridge says Race Monitor's last line was seconds ago.
+[$n5Car, $n5] = $hSetup('NN5KEY', '8915', $hNow - 1500000);
+$a->insert('timing_flags', ['race' => '8915', 'session_key' => 'rm:8915:1', 'flag' => 'Yellow', 'started_at' => Telemetry::dt($hNow - 1400000)], false);
+(new Bridge($a))->report(['bridge_id' => 'bg-n5', 'cars' => [], 'race_monitor' => [['race' => '8915', 'state' => 'live', 'last_line_utc' => $hNow - 20000]]]);
+$tA->ingest(['event_device_id' => 'ed-NN5KEY', 'items' => [$gLap(1, $hNow - 300000, $hNow - 200000)]]);
+check($gRows($n5) === [] && $tA->statusForPlan($a->find('strategy_plans', $n5))['held'] === 1, 'start gate: a delayed start under one flag, Race Monitor alive only by the bridge\'s last line, still holds');
+(new Bridge($a))->report(['bridge_id' => 'bg-n5', 'cars' => [], 'race_monitor' => [['race' => '8915', 'state' => 'live', 'last_line_utc' => $hNow - 900000]]]);
+$tA->ingest(['event_device_id' => 'ed-NN5KEY', 'items' => [$gLap(2, $hNow - 200000, $hNow - 100000)]]);
+check(count($gRows($n5)) === 2, 'start gate: once that last line is 15 minutes old the held laps fill by the schedule');
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
