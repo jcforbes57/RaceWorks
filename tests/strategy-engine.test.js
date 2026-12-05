@@ -1567,6 +1567,18 @@ test('driverView: progress against the max, and the colour', () => {
 	assert.strictEqual(S.driverView(mk(3 * 3600000 + 2 * 60000)).pct, 100);
 });
 
+test('driverView: an unnamed driver change is coloured and measured by the worst case when the engine gives one', () => {
+	const mk = (stayedMs, stayedState) => ({ laps: 3, ms: 600000, maxMs: 10800000, state: 'none', changeAtPit: 120, stayedMs, stayedState });
+	const over = S.driverView(mk(11000000, 'over'));
+	assert.strictEqual(over.state, 'over');
+	assert.strictEqual(over.pct, 100);
+	assert.strictEqual(S.driverView(mk(8160000, 'ok')).state, 'ok');
+	assert.strictEqual(Math.round(S.driverView(mk(8160000, 'ok')).pct), 76);
+	assert.strictEqual(S.driverView(mk(10000000, 'near')).state, 'near');
+	// Without the worst case (older summaries) the view is as before.
+	assert.strictEqual(S.driverView({ laps: 3, ms: 600000, maxMs: 10800000, state: 'none', changeAtPit: 120 }).state, 'ok');
+});
+
 test('driverView: the engine own state wins when it gives one; no max means no bar', () => {
 	assert.strictEqual(S.driverView({ laps: 5, ms: 1000, maxMs: 10800000, state: 'near' }).state, 'near');
 	const free = S.driverView({ laps: 5, ms: 1000, maxMs: 0 });

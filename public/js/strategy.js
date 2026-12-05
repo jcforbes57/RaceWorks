@@ -651,7 +651,7 @@
 			return {
 				text: 'driver change?',
 				name: 'Driver?', time: 'change?', max: '',
-				cls: 'warn', sub: 'pit at lap ' + d.changeAtPit + ': name who got in there', note: '',
+				cls: d.stayedState === 'over' ? 'bad' : 'warn', sub: 'pit at lap ' + d.changeAtPit + ': name who got in there', note: '',
 				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver. A pit row holds the driver getting in; enter them there and the drive time picks up from that stop.'
 			};
 		}
