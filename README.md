@@ -47,6 +47,7 @@ php tests/run.php
 ```
 ```bash
 node tests/strategy-engine.test.js
+node tests/inline-edit.test.js
 ```
 
 `run.php` needs a MySQL user that can create and drop a scratch database (`RW_TEST_DB_HOST`, `RW_TEST_DB_USER`, `RW_TEST_DB_PASS`; it skips cleanly without one). It checks team isolation, derived mileage, encryption, and time/unit conversions. The Node test checks the strategy math against the numbers in the IMS strategy spreadsheet.

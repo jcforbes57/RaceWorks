@@ -19,6 +19,7 @@
 	'use strict';
 
 	var S = window.RWStrategy;
+	var IE = window.RWInlineEdit;
 	var RW = window.RW;
 	var boot = JSON.parse(document.getElementById('strategy-boot').textContent);
 	var planId = boot.planId;
@@ -326,6 +327,7 @@
 
 	function render() {
 		safely('control', renderControl);
+		safely('inline editor', releaseInlineIfViewing);
 		safely('telemetry', renderTelemetry);
 		safely('lights', paintLights);
 		safely('flags', renderFlags);
@@ -364,7 +366,12 @@
 		var body = $('sheet-body');
 		var frag = document.createDocumentFragment();
 		var editable = state.editor.is_me;
+		// Building the new row moves the editor's element, which drops its focus: note it first.
+		var caret = inlineCaret();
 		var lastReal = null;
+		// An open inline editor follows its lap through the redraw; a lap that is gone takes it with it.
+		if (inline.open && IE.reanchor(rows, inline.open) < 0) { dropInline(); }
+		var colKeyList = COLS.map(colKey);
 		var runsByNo = {};
 		if (mode() === 'practice' && lastSummary && lastSummary.runs) {
 			lastSummary.runs.forEach(function (run) { runsByNo[run.no] = run; });
@@ -386,8 +393,11 @@
 			if (r.predicted) { classes.push('predicted'); }
 			if (state.outbox[r.id]) { classes.push('pending'); }
 			tr.className = classes.join(' ');
-			COLS.forEach(function (c) {
+			if (!r.predicted) { tr.dataset.lapId = r.id; }
+			COLS.forEach(function (c, ci) {
+				var key = colKeyList[ci];
 				var td = cell('td', c[1](r), c[2] ? c[2](r) : '');
+				if (key) { td.dataset.col = key; }
 				var tip = c[4] ? c[4](r) : '';
 				if (tip) { td.title = tip; }
 				var b = c[3] ? c[3](r) : null;
@@ -404,19 +414,14 @@
 					box.disabled = !editable;
 					box.title = 'Include in best and average lap times';
 					box.addEventListener('click', function (e) { e.stopPropagation(); });
-					box.addEventListener('change', function () {
-						var lap = find(r.id);
-						if (lap) { queue(Object.assign({}, lap, { excluded: box.checked ? 0 : 1 })); }
-					});
+					box.addEventListener('change', function () { saveCell(r.id, 'incl', box.checked); });
 					td.appendChild(box);
 				}
-				if (editable && !r.predicted) { td.className += ' edit-cell'; }
+				if (boot.canEdit && key && IE.kindOf(key, r)) { td.className += ' edit-cell'; }
+				if (inline.flash && inline.flash.id === r.id && inline.flash.key === key) { td.className += ' ie-flash'; }
+				if (inline.open && inline.open.id === r.id && inline.open.key === key && editable) { mountInline(td, r); }
 				tr.appendChild(td);
 			});
-			if (editable && !r.predicted) {
-				tr.addEventListener('click', function () { startEdit(r.id); });
-				tr.title = 'Click to edit';
-			}
 			if (!r.predicted) { lastReal = tr; }
 			frag.appendChild(tr);
 		});
@@ -427,8 +432,11 @@
 		var keepY = window.pageYOffset;
 		var shownReal = body.querySelectorAll('tr:not(.predicted):not(.run-head)');
 		var following = isOnScreen(shownReal.length ? shownReal[shownReal.length - 1] : null, wrap);
+		inline.rendering = true;
 		body.textContent = '';
 		body.appendChild(frag);
+		inline.rendering = false;
+		inline.flash = null;
 		if (wrap) { wrap.scrollTop = keepTop; }
 		if (window.pageYOffset !== keepY) { window.scrollTo(window.pageXOffset, keepY); }
 		// New laps go at the bottom of the real laps; keep that point in view
@@ -448,6 +456,7 @@
 				}
 			}
 		}
+		restoreInline(caret);
 		rows = rows.filter(function (r) { return !r.predicted; });
 		if ($('sheet-count')) { $('sheet-count').textContent = rows.length ? rows.length + ' rows.' : 'No laps yet.'; }
 	}
@@ -2406,7 +2415,7 @@
 		// ticked for a refuel, its note.
 		var pit = f.pit.checked || !!(waiting && Number(waiting.is_pit));
 		if (waiting && values.dash_fuel_used_l === null) { values.dash_fuel_used_l = waiting.dash_fuel_used_l; }
-		return Object.assign({
+		return IE.withSeen(Object.assign({
 			id: editing ? editing.id : RW.uuid(),
 			seq: editing ? editing.seq : nextSeq(),
 			// Completing a waiting row keeps the flag race control showed over
@@ -2415,18 +2424,13 @@
 			driver_person_id: f.driver.value || null,
 			lap_ms: lapMs,
 			is_pit: pit ? 1 : 0,
-			// The pit tick this browser had for the row: the server tells a real
-			// change from a copy that predates telemetry ticking or unticking it.
-			is_pit_seen: seen ? seen.is_pit : null,
-			// Likewise the flag, which telemetry may have set from race control's flags.
-			flag_seen: seen ? seen.flag || null : null,
 			full_tank: f.pit.checked ? (f.full.checked ? 1 : 0) : (pit ? Number(waiting.full_tank) || 0 : 0),
 			fuel_save: f.fs.getAttribute('aria-pressed') === 'true' ? 1 : 0,
 			excluded: editing ? (editing.excluded || 0) : 0,
 			// When it was typed, on the server's clock: the lap clock starts here.
 			entered_ms: editing && editing.entered_ms ? editing.entered_ms : serverNow(),
 			notes: f.notes.value.trim() || (waiting ? waiting.notes : null) || null
-		}, values);
+		}, values), seen);
 	}
 
 	function queue(lap) {
@@ -2528,6 +2532,332 @@
 			e.preventDefault();
 			f.fs.click();
 		}
+	});
+
+	// ── Inline editing ──────────────────────────────────────────────────────
+	// Clicking a cell of the lap table edits that cell where it is. Saving goes
+	// through queue(), the same outbox the lap entry form feeds, and the rules
+	// (checks, messages, which fields a change touches) are in inline-edit.js.
+
+	var FLAG_CHOICES = [['G', 'Green'], ['Y', 'Yellow'], ['GY', 'Green, then yellow'], ['YG', 'Yellow, then green'], ['R', 'Red flag'], ['B', 'Black flag'], ['P', 'Pace lap']];
+	// open: the editor's cell {id, key, kind, seen, el, pop, error}. flash: the cell just saved.
+	var inline = { open: null, flash: null, rendering: false, tip: null };
+	var inlineCtx = { parseMs: function (t) { return S.parseMs(t); }, toLitres: toLitres, numOrNull: numOrNull };
+	var inlineText = { fmtMs: function (ms) { return fmt(ms); }, fuel: fuel };
+
+	function colKey(c) {
+		for (var k in COL) { if (COL[k] === c) { return k; } }
+		return null;
+	}
+	function sheetRow(id) {
+		for (var i = 0; i < sheetRows.length; i++) { if (sheetRows[i].id === id) { return sheetRows[i]; } }
+		return null;
+	}
+	function cellEl(id, key) {
+		var trs = $('sheet-body').querySelectorAll('tr[data-lap-id]');
+		for (var i = 0; i < trs.length; i++) {
+			if (trs[i].dataset.lapId === id) { return trs[i].querySelector('td[data-col="' + key + '"]'); }
+		}
+		return null;
+	}
+
+	// Applies one cell's new value to its lap and queues it: {error} when the
+	// value is refused, else {saved} (false when nothing changed). `seen` is
+	// what the browser had for the flag and pit tick when the editor opened.
+	// `before` runs just ahead of the save, whose redraw must not see the editor.
+	function saveCell(id, key, value, seen, before) {
+		var lap = find(id);
+		if (!lap) { return { saved: false }; }
+		var res = IE.applyEdit(lap, key, value, inlineCtx);
+		if (res.error) { return { error: res.error }; }
+		if (!res.changed) { return { saved: false }; }
+		if (before) { before(); }
+		inline.flash = { id: id, key: key };
+		queue(IE.withSeen(res.lap, seen || IE.seenOf(lap)));
+		return { saved: true };
+	}
+
+	function dropInline() {
+		var o = inline.open;
+		inline.open = null;
+		if (o && o.pop) { o.pop.remove(); }
+	}
+
+	// Closes the editor, saving a typed value first. Stays open, showing why, when the value is refused.
+	function closeInline(save) {
+		var o = inline.open;
+		if (!o) { return true; }
+		var res = save && o.el ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline) : { saved: false };
+		if (res.error) {
+			o.error = res.error;
+			paintInlineError();
+			return false;
+		}
+		if (!res.saved) {
+			dropInline();
+			render();
+		}
+		return true;
+	}
+
+	function paintInlineError() {
+		var o = inline.open;
+		var td = o && cellEl(o.id, o.key);
+		if (!td) { return; }
+		td.classList.toggle('ie-error', !!o.error);
+		var msg = td.querySelector('.ie-msg');
+		if (msg) { msg.remove(); }
+		if (o.error) {
+			msg = cell('div', o.error, 'ie-msg');
+			msg.setAttribute('role', 'alert');
+			td.appendChild(msg);
+		}
+	}
+
+	function openInline(id, key, kind) {
+		if (!closeInline(true)) { return; }
+		var lap = find(id);
+		if (!lap) { return; }
+		hideTip();
+		inline.open = { id: id, key: key, kind: kind, seen: IE.seenOf(lap), el: null, pop: null, error: '' };
+		render();
+		focusInline(true);
+	}
+
+	function editNext(dir) {
+		var o = inline.open;
+		var row = o && sheetRow(o.id);
+		var to = row ? IE.nextKey(COLS.map(colKey), row, o.key, dir) : null;
+		var id = o && o.id;
+		if (!closeInline(true)) { return; }
+		if (to) { openInline(id, to, IE.kindOf(to, sheetRow(id))); }
+	}
+
+	function onEditorKey(e) {
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			dropInline();
+			render();
+		} else if (e.key === 'Tab') {
+			e.preventDefault();
+			editNext(e.shiftKey ? -1 : 1);
+		} else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') {
+			e.preventDefault();
+			closeInline(true);
+		}
+	}
+
+	// Builds the editor into the cell the redraw just made. The input element is
+	// kept across redraws, so a half-typed value survives a live update.
+	function mountInline(td, r) {
+		var o = inline.open;
+		var lap = find(r.id) || r;
+		td.classList.add('ie-active');
+		if (o.kind === 'flag' || o.kind === 'pit') {
+			if (!o.pop) { o.pop = buildPopover(o, lap); }
+			placePopover(o, td);
+			if (o.kind === 'pit') { syncPitBoxes(o, lap); }
+		} else {
+			if (!o.el) { o.el = buildInput(o, lap); }
+			td.textContent = '';
+			td.appendChild(o.el);
+		}
+		if (o.error) { paintInlineError(); }
+	}
+
+	function buildInput(o, lap) {
+		var el;
+		if (o.kind === 'driver') {
+			el = document.createElement('select');
+			el.appendChild(cell('option', '—'));
+			el.lastChild.value = '';
+			boot.drivers.forEach(function (d) {
+				var opt = cell('option', d.name + (d.roster ? '' : ' (not on roster)'));
+				opt.value = d.id;
+				el.appendChild(opt);
+			});
+			el.value = IE.initialText(lap, 'driver', inlineText);
+			// A pick is the whole edit.
+			el.addEventListener('change', function () { closeInline(true); });
+		} else {
+			el = document.createElement('input');
+			el.type = 'text';
+			el.value = IE.initialText(lap, o.key, inlineText);
+			if (o.kind === 'fuel') { el.inputMode = 'decimal'; }
+			el.setAttribute('enterkeyhint', 'done');
+			el.autocomplete = 'off';
+			el.spellcheck = false;
+			el.addEventListener('input', function () {
+				if (o.error) { o.error = ''; paintInlineError(); }
+			});
+		}
+		el.className = 'ie-input ie-' + o.key;
+		el.setAttribute('aria-label', o.key);
+		el.addEventListener('keydown', onEditorKey);
+		el.addEventListener('blur', function () {
+			// A redraw takes the element out and puts it back; only a real move away saves.
+			setTimeout(function () {
+				if (inline.open && inline.open.el === el && !inline.rendering && document.activeElement !== el) { closeInline(true); }
+			}, 0);
+		});
+		return el;
+	}
+
+	// Flag buttons and the pit/full-tank ticks sit in a small popover under the cell.
+	function buildPopover(o, lap) {
+		var pop = document.createElement('div');
+		pop.className = 'ie-pop';
+		pop.setAttribute('role', 'group');
+		if (o.kind === 'flag') {
+			FLAG_CHOICES.forEach(function (c) {
+				var b = cell('button', c[0], 'ie-flag-btn');
+				b.type = 'button';
+				b.title = c[1];
+				b.setAttribute('aria-pressed', lap.flag === c[0] ? 'true' : 'false');
+				b.addEventListener('click', function () {
+					if (!saveCell(o.id, 'flag', c[0], o.seen, dropInline).saved) {
+						dropInline();
+						render();
+					}
+				});
+				pop.appendChild(b);
+			});
+		} else {
+			[['is_pit', 'Pit stop'], ['full_tank', 'Full tank']].forEach(function (c) {
+				var label = document.createElement('label');
+				var box = document.createElement('input');
+				box.type = 'checkbox';
+				box.dataset.field = c[0];
+				box.addEventListener('change', function () {
+					var on = pop.querySelector('[data-field=is_pit]').checked;
+					var full = pop.querySelector('[data-field=full_tank]').checked;
+					saveCell(o.id, 'pit', { is_pit: on, full_tank: full }, o.seen);
+				});
+				label.appendChild(box);
+				label.appendChild(document.createTextNode(' ' + c[1]));
+				pop.appendChild(label);
+			});
+		}
+		pop.addEventListener('keydown', onEditorKey);
+		pop.addEventListener('focusout', function () {
+			setTimeout(function () {
+				if (inline.open && inline.open.pop === pop && !inline.rendering && !pop.contains(document.activeElement)) { dropInline(); render(); }
+			}, 0);
+		});
+		document.body.appendChild(pop);
+		return pop;
+	}
+	function syncPitBoxes(o, lap) {
+		var on = !!Number(lap.is_pit);
+		o.pop.querySelector('[data-field=is_pit]').checked = on;
+		var full = o.pop.querySelector('[data-field=full_tank]');
+		full.checked = !!Number(lap.full_tank);
+		full.disabled = !on;
+	}
+	function placePopover(o, td) {
+		var box = td.getBoundingClientRect();
+		var pop = o.pop;
+		pop.style.left = Math.max(4, Math.min(box.left, window.innerWidth - pop.offsetWidth - 4)) + 'px';
+		var below = box.bottom + 2;
+		pop.style.top = (below + pop.offsetHeight > window.innerHeight && box.top > pop.offsetHeight ? box.top - pop.offsetHeight - 2 : below) + 'px';
+	}
+
+	function inlineCaret() {
+		var o = inline.open;
+		var el = o && o.el;
+		if (!el || document.activeElement !== el) { return null; }
+		return { start: el.selectionStart, end: el.selectionEnd };
+	}
+	// After a redraw: focus is back where it was, with the same part of the text selected.
+	function restoreInline(caret) {
+		var o = inline.open;
+		if (!o) { return; }
+		var td = o.pop && cellEl(o.id, o.key);
+		if (td) { placePopover(o, td); }
+		if (caret && o.el && o.el.isConnected) {
+			o.el.focus();
+			if (caret.start !== undefined && caret.start !== null) {
+				try { o.el.setSelectionRange(caret.start, caret.end); } catch (e) { /* select has no caret */ }
+			}
+		}
+	}
+	function focusInline(select) {
+		var o = inline.open;
+		if (!o) { return; }
+		if (o.el) {
+			o.el.focus();
+			if (select && o.el.select) { o.el.select(); }
+		} else if (o.pop) {
+			var first = o.pop.querySelector('[aria-pressed=true]') || o.pop.querySelector('button, input');
+			if (first) { first.focus(); }
+		}
+	}
+
+	// Lost control (someone took over) with a value half typed: keep it in the
+	// outbox like any unsent lap, then stand down.
+	function releaseInlineIfViewing() {
+		if (inline.open && !state.editor.is_me && !inline.rendering) {
+			if (!closeInline(true)) { dropInline(); }
+		}
+	}
+
+	// A viewer's click: say who is editing and offer the existing take-over, nothing more.
+	function showTip(td) {
+		hideTip();
+		var tip = document.createElement('div');
+		tip.className = 'ie-tip';
+		tip.setAttribute('role', 'status');
+		var e = state.editor;
+		tip.appendChild(document.createTextNode(e.active ? e.name + ' is editing' : 'Nobody is editing'));
+		var btn = cell('button', e.active ? 'Take over' : 'Take control', 'btn btn-small');
+		btn.type = 'button';
+		btn.addEventListener('click', function () { hideTip(); take(); });
+		tip.appendChild(document.createTextNode(' · '));
+		tip.appendChild(btn);
+		document.body.appendChild(tip);
+		var box = td.getBoundingClientRect();
+		tip.style.left = Math.max(4, Math.min(box.left, window.innerWidth - tip.offsetWidth - 4)) + 'px';
+		tip.style.top = (box.bottom + 2 + tip.offsetHeight > window.innerHeight ? box.top - tip.offsetHeight - 2 : box.bottom + 2) + 'px';
+		inline.tip = { el: tip, timer: setTimeout(hideTip, 7000) };
+	}
+	function hideTip() {
+		if (!inline.tip) { return; }
+		clearTimeout(inline.tip.timer);
+		inline.tip.el.remove();
+		inline.tip = null;
+	}
+	document.addEventListener('mousedown', function (e) {
+		if (inline.tip && !inline.tip.el.contains(e.target)) { hideTip(); }
+	}, true);
+	document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hideTip(); } });
+
+	$('sheet-body').addEventListener('click', function (e) {
+		var td = e.target.closest ? e.target.closest('td[data-col]') : null;
+		var id = td && td.parentNode.dataset.lapId;
+		if (!id || !boot.canEdit) { return; }
+		var key = td.dataset.col;
+		var row = sheetRow(id);
+		var kind = row && IE.kindOf(key, row);
+		if (!kind) { return; }
+		if (!state.editor.is_me) { showTip(td); return; }
+		// The tick saves itself on change; a click beside it toggles it.
+		if (kind === 'toggle') {
+			if (e.target.type !== 'checkbox') { saveCell(id, 'incl', !!row.excluded); }
+			return;
+		}
+		if (inline.open && inline.open.id === id && inline.open.key === key) { return; }
+		if (kind === 'form') {
+			if (closeInline(true)) { startEdit(id); }
+			return;
+		}
+		openInline(id, key, kind);
+	});
+	['sheet-body'].forEach(function (id) {
+		var wrap = $(id).closest('.sheet-wrap');
+		if (wrap) { wrap.addEventListener('scroll', function () {
+			var o = inline.open;
+			if (o && o.pop) { var td = cellEl(o.id, o.key); if (td) { placePopover(o, td); } }
+		}); }
 	});
 
 	// ── Server: sync, poll, control ─────────────────────────────────────────

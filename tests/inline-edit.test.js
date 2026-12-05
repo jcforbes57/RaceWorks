@@ -1,0 +1,155 @@
+/*
+ * Tests for public/js/inline-edit.js, the pure rules behind editing a lap
+ * table cell in place. Run with:
+ *
+ *     node tests/inline-edit.test.js
+ */
+'use strict';
+
+const assert = require('assert');
+const S = require('../public/js/strategy-engine.js');
+const IE = require('../public/js/inline-edit.js');
+
+let passed = 0;
+function test(name, fn) {
+	try {
+		fn();
+		passed++;
+	} catch (e) {
+		console.error('FAIL: ' + name);
+		console.error(e.message);
+		process.exitCode = 1;
+	}
+}
+
+// Gallons-free: 1 unit = 1 litre keeps the arithmetic readable.
+const ctx = {
+	parseMs: S.parseMs,
+	toLitres: (t) => { t = String(t || '').trim().replace(',', '.'); if (t === '') { return null; } const v = Number(t); return isFinite(v) ? v : NaN; },
+	numOrNull: (t) => { t = String(t || '').trim().replace(',', '.'); if (t === '') { return null; } const v = Number(t); return isFinite(v) ? v : NaN; }
+};
+const lap = (o) => Object.assign({ id: 'a', seq: 3, flag: 'G', driver_person_id: 'd1', lap_ms: 95500, is_pit: 0, full_tank: 0, excluded: 0,
+	fuel_in_car_l: null, fuel_added_l: null, seconds_plugged: null, dash_fuel_used_l: null, notes: null, stop_data: null }, o || {});
+
+test('lap time accepts 2:31.460 and 151.46', () => {
+	assert.strictEqual(IE.applyEdit(lap(), 'lapTime', '2:31.460', ctx).lap.lap_ms, 151460);
+	assert.strictEqual(IE.applyEdit(lap(), 'lapTime', '151.46', ctx).lap.lap_ms, 151460);
+});
+
+test('lap time that is not a time is refused with the form\'s message', () => {
+	const r = IE.applyEdit(lap(), 'lapTime', 'abc', ctx);
+	assert.strictEqual(r.lap, undefined);
+	assert.strictEqual(r.error, 'Lap time should look like 1:35.500 or 95.5');
+});
+
+test('blank lap time is refused except on a pace lap', () => {
+	assert.strictEqual(IE.applyEdit(lap(), 'lapTime', ' ', ctx).error, 'Enter the lap time (only pace laps can be left blank).');
+	assert.strictEqual(IE.applyEdit(lap({ flag: 'P' }), 'lapTime', '', ctx).lap.lap_ms, null);
+});
+
+test('used dash parses a number, blank clears it, text is refused', () => {
+	assert.strictEqual(IE.applyEdit(lap(), 'usedDash', '2,5', ctx).lap.dash_fuel_used_l, 2.5);
+	assert.strictEqual(IE.applyEdit(lap({ dash_fuel_used_l: 2 }), 'usedDash', '', ctx).lap.dash_fuel_used_l, null);
+	assert.strictEqual(IE.applyEdit(lap(), 'usedDash', 'x', ctx).error, 'Fuel and seconds must be numbers.');
+});
+
+test('added litres edits fuel_added_l', () => {
+	assert.strictEqual(IE.applyEdit(lap({ is_pit: 1 }), 'added', '40', ctx).lap.fuel_added_l, 40);
+});
+
+test('notes are trimmed, blank becomes null', () => {
+	assert.strictEqual(IE.applyEdit(lap(), 'notes', '  box  ', ctx).lap.notes, 'box');
+	assert.strictEqual(IE.applyEdit(lap({ notes: 'x' }), 'notes', '   ', ctx).lap.notes, null);
+});
+
+test('driver and flag set their fields; blank driver is null', () => {
+	assert.strictEqual(IE.applyEdit(lap(), 'driver', 'd2', ctx).lap.driver_person_id, 'd2');
+	assert.strictEqual(IE.applyEdit(lap(), 'driver', '', ctx).lap.driver_person_id, null);
+	assert.strictEqual(IE.applyEdit(lap(), 'flag', 'GY', ctx).lap.flag, 'GY');
+});
+
+test('incl toggle sets excluded', () => {
+	assert.strictEqual(IE.applyEdit(lap(), 'incl', false, ctx).lap.excluded, 1);
+	assert.strictEqual(IE.applyEdit(lap({ excluded: 1 }), 'incl', true, ctx).lap.excluded, 0);
+});
+
+test('pit on keeps full tank; pit off clears the stop fields like the form', () => {
+	const on = IE.applyEdit(lap(), 'pit', { is_pit: 1, full_tank: 1 }, ctx).lap;
+	assert.deepStrictEqual([on.is_pit, on.full_tank], [1, 1]);
+	const off = IE.applyEdit(lap({ is_pit: 1, full_tank: 1, fuel_added_l: 40, fuel_in_car_l: 5, seconds_plugged: 30, stop_data: { setup: 'x' } }), 'pit', { is_pit: 0, full_tank: 1 }, ctx).lap;
+	assert.deepStrictEqual([off.is_pit, off.full_tank, off.fuel_added_l, off.fuel_in_car_l, off.seconds_plugged, off.stop_data], [0, 0, null, null, null, null]);
+});
+
+test('full tank on clears fuel in car (it is known), off leaves it', () => {
+	const r = IE.applyEdit(lap({ is_pit: 1, fuel_in_car_l: 7 }), 'pit', { is_pit: 1, full_tank: 1 }, ctx).lap;
+	assert.strictEqual(r.fuel_in_car_l, null);
+	const r2 = IE.applyEdit(lap({ is_pit: 1, full_tank: 1, fuel_in_car_l: 7 }), 'pit', { is_pit: 1, full_tank: 0 }, ctx).lap;
+	assert.strictEqual(r2.fuel_in_car_l, 7);
+});
+
+test('an edit reports whether anything changed, and does not touch other fields', () => {
+	const l = lap({ notes: 'n' });
+	const same = IE.applyEdit(l, 'lapTime', '1:35.500', ctx);
+	assert.strictEqual(same.changed, false);
+	const diff = IE.applyEdit(l, 'lapTime', '1:36', ctx);
+	assert.strictEqual(diff.changed, true);
+	assert.strictEqual(diff.lap.notes, 'n');
+	assert.strictEqual(l.lap_ms, 95500);
+});
+
+test('seen values are the flag and pit the browser had when the editor opened', () => {
+	assert.deepStrictEqual(IE.seenOf(lap({ flag: 'Y', is_pit: 1 })), { flag: 'Y', is_pit: 1 });
+	const l = IE.withSeen(lap({ flag: 'G' }), { flag: 'Y', is_pit: 0 });
+	assert.deepStrictEqual([l.flag_seen, l.is_pit_seen], ['Y', 0]);
+});
+
+test('which cells are editable', () => {
+	const r = { id: 'a', isPit: false, predicted: false };
+	for (const k of ['driver', 'flag', 'lapTime', 'incl', 'sinceStop', 'usedDash', 'notes']) { assert.ok(IE.kindOf(k, r), k); }
+	for (const k of ['fuelLeft', 'lapsToRes', 'avgGreen', 'elapsed', 'usedEst', 'lap', 'tires']) { assert.strictEqual(IE.kindOf(k, r), null, k); }
+	assert.strictEqual(IE.kindOf('added', r), null, 'added needs a pit lap');
+	assert.ok(IE.kindOf('added', { id: 'a', isPit: true }));
+	assert.strictEqual(IE.kindOf('lapTime', { id: 'a', predicted: true }), null);
+});
+
+test('stop cell opens the full form (tires and setup are not edited in place)', () => {
+	assert.strictEqual(IE.kindOf('stop', { id: 'a' }), 'form');
+});
+
+const keys = ['lap', 'incl', 'driver', 'flag', 'lapTime', 'sinceStop', 'added', 'fuelLeft', 'usedDash', 'notes'];
+test('tab order skips computed cells and the include tick', () => {
+	const r = { isPit: true };
+	assert.deepStrictEqual(IE.tabOrder(keys, r), ['driver', 'flag', 'lapTime', 'sinceStop', 'added', 'usedDash', 'notes']);
+	assert.deepStrictEqual(IE.tabOrder(keys, { isPit: false }), ['driver', 'flag', 'lapTime', 'sinceStop', 'usedDash', 'notes']);
+});
+
+test('tab moves forward and back, and ends at the row\'s ends', () => {
+	const r = { isPit: false };
+	assert.strictEqual(IE.nextKey(keys, r, 'usedDash', 1), 'notes');
+	assert.strictEqual(IE.nextKey(keys, r, 'usedDash', -1), 'sinceStop');
+	assert.strictEqual(IE.nextKey(keys, r, 'notes', 1), null);
+	assert.strictEqual(IE.nextKey(keys, r, 'driver', -1), null);
+});
+
+test('tab from a cell that has left the order (added on a lap that stopped being a pit) still moves on', () => {
+	assert.strictEqual(IE.nextKey(keys, { isPit: false }, 'added', 1), 'usedDash');
+});
+
+test('re-anchoring follows the lap by id when rows move', () => {
+	const rows = [{ id: 'x' }, { id: 'a' }, { id: 'b' }];
+	assert.strictEqual(IE.reanchor(rows, { id: 'a', key: 'notes' }), 1);
+	assert.strictEqual(IE.reanchor(rows.slice(2), { id: 'a', key: 'notes' }), -1);
+	assert.strictEqual(IE.reanchor(rows, null), -1);
+});
+
+test('initial text of each editable cell', () => {
+	const c = { fmtMs: (ms) => S.fmtMs(ms, false, 3), fuel: (l) => (l === null || l === undefined ? '' : l.toFixed(1)) };
+	const l = lap({ lap_ms: 151460, dash_fuel_used_l: 2.56, fuel_added_l: 40, notes: 'hi' });
+	assert.strictEqual(IE.initialText(l, 'lapTime', c), '2:31.460');
+	assert.strictEqual(IE.initialText(l, 'usedDash', c), '2.6');
+	assert.strictEqual(IE.initialText(l, 'added', c), '40.0');
+	assert.strictEqual(IE.initialText(l, 'notes', c), 'hi');
+	assert.strictEqual(IE.initialText(lap({ lap_ms: null }), 'lapTime', c), '');
+});
+
+console.log(`${passed} inline edit tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
