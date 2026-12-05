@@ -192,6 +192,7 @@
 		var prevPit = false;
 		var dashRate = null;             // measured litres/lap from the latest dash reading
 		var measuredRate = null;         // litres/lap of the last stint, from fuel measured at a stop
+		var dashHigh = null;             // the highest dash reading since the last stop: {row, litres}
 		var lastRates = ratesFor({ flag: 'G' }, p);
 
 		var ordered = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
@@ -227,6 +228,16 @@
 			// from there. On a pit lap it's read on the in-lap, before the fill.
 			// A "fuel in car" reading on the same lap is more direct and wins.
 			var dashUsed = num(lap.dash_fuel_used_l);
+			row.usedDash = dashUsed;
+			// The dash only counts up between fills: a reading lower than an
+			// earlier one since the last stop was read after the fill (or
+			// mistyped). It stays on the row, flagged, and the fuel math leaves it out.
+			if (dashUsed !== null && dashHigh !== null && dashUsed < dashHigh.litres - DASH_DROP_L) {
+				row.dashIgnored = { label: dashHigh.row.label, litres: dashHigh.litres };
+				dashUsed = null;
+			} else if (dashUsed !== null && (dashHigh === null || dashUsed >= dashHigh.litres)) {
+				dashHigh = { row: row, litres: dashUsed };
+			}
 			var estUsed = usedThisStint;    // what the rates alone said
 			var dashLeft = null;
 			if (dashUsed !== null && !(inCar !== null && !isPit)) {
@@ -350,6 +361,7 @@
 				stintStartFuel = fuel;
 				usedThisStint = 0;
 				sinceStop = 0;
+				dashHigh = null;
 			} else {
 				sinceStop += 1;
 			}
@@ -382,7 +394,6 @@
 			// lap, the stint's total before the fill). On a dash row it's the
 			// estimate the dash replaced, so the two sit side by side.
 			row.usedEst = isPit ? (dashUsed !== null ? estUsed : usedBeforeStop) : estUsed;
-			row.usedDash = dashUsed;
 			row.dashDelta = dashUsed !== null ? dashUsed - estUsed : null;
 			row.lapsToReserve = lapsToReserve;
 			row.timeToReserveMs = lapsToReserve !== null && avgGreen ? lapsToReserve * avgGreen : null;
@@ -487,6 +498,9 @@
 		summary.runs = runsOf(rows, p);
 		return { rows: rows, summary: summary };
 	}
+
+	/** A dash reading this much below an earlier one in the stint is read as after the fill; less is rounding. */
+	var DASH_DROP_L = 0.05;
 
 	/** A live fuel sample older than this (ms) says nothing about the car now. */
 	var LIVE_FUEL_MAX_AGE_MS = 60000;
@@ -752,7 +766,7 @@
 			}
 			prevPit = r.isPit;
 			stint.push(r);
-			if (r.usedDash !== null && r.usedDash !== undefined) {
+			if (r.usedDash !== null && r.usedDash !== undefined && !r.dashIgnored) {
 				best = { upTo: stint.length, litres: r.usedDash };
 			}
 			if (r.isPit) {

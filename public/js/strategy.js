@@ -237,8 +237,13 @@
 		fuelLeft: ['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function () { return 'calc banded'; }, function (r) { return fuelBand(r.fuelLeft); }],
 		usedEst: ['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
 		usedDash: ['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
-			function (r) { return 'dash' + (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1 ? ' dash-off' : ''); }, null,
-			function (r) { return r.dashRate ? (r.dashRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill' : ''; }],
+			function (r) { return 'dash' + (r.dashIgnored || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : ''); }, null,
+			function (r) {
+				if (r.dashIgnored) {
+					return 'Lower than lap ' + r.dashIgnored.label + '\u2019s ' + fuel(r.dashIgnored.litres) + ' ' + U.fuel + ': probably read after the fill. Left out of the fuel figures.';
+				}
+				return r.dashRate ? (r.dashRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill' : '';
+			}],
 		lapsToRes: ['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
 		timeToRes: ['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
 		jugsToFull: ['Jugs to full', function (r) { return jugs(r.jugsToFull); }, function () { return 'calc jugs'; }],

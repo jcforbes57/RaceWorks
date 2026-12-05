@@ -382,6 +382,44 @@ test('a predicted stop is a planned stop, not a pit lap; fuel still resets there
 	assert.strictEqual(S.stopKind({ isPit: false, predicted: true }), null);
 });
 
+// Race1: dash readings up to 69.6 L on lap 23, then 2.30 typed on the pit row (read after the fill).
+const race1Dash = () => {
+	const spec = [];
+	for (let i = 1; i <= 23; i++) { spec.push(['G', '2:30', 'cody', i % 4 === 0 || i === 23 ? { dash_fuel_used_l: i === 23 ? 69.6 : i * 3 } : {}]); }
+	spec.push(['G', '2:30', 'cody']);
+	spec.push(['Y', '4:47', 'cody', { is_pit: 1, full_tank: 1, dash_fuel_used_l: 2.3 }]);
+	for (let i = 0; i < 10; i++) { spec.push(['G', '2:30', 'cody', i === 9 ? { dash_fuel_used_l: 30.0 } : {}]); }
+	return laps(spec);
+};
+const bigTank = Object.assign({}, imsPlan, { tank_capacity_l: 100, race_length_ms: 6 * 3600000 });
+
+test('a dash reading lower than an earlier one in the stint is ignored for fuel and flagged', () => {
+	const r = S.compute(bigTank, race1Dash());
+	const pitRow = r.rows[24];
+	assert.deepStrictEqual(pitRow.dashIgnored, { label: '23', litres: 69.6 });
+	assert.strictEqual(pitRow.usedDash, 2.3, 'still shown');
+	near(pitRow.fuelBeforeStop, 100 - 69.6 - 2 * 1.95, 0.001, 'fuel before the stop from lap 23\'s reading on, not from 2.3');
+	assert.ok(!r.rows.slice(0, 24).some((x) => x.dashIgnored), 'the rising readings before it are kept');
+});
+
+test('a dash reading after a real fill starts the new stint fresh', () => {
+	const r = S.compute(bigTank, race1Dash());
+	assert.strictEqual(r.rows[34].dashIgnored, undefined, '30 L in the new stint is lower than 69.6, but a new stint');
+	near(r.rows[34].fuelLeft, 100 - 30, 0.001);
+});
+
+test('stats L/lap leaves the ignored dash reading out', () => {
+	const st = S.stats(bigTank, race1Dash());
+	const c = st.drivers.find((d) => d.driverId === 'cody');
+	near(c.fuelPerLap, (69.6 + 30) / 33, 0.001, 'stint 1: 69.6 L over 23 laps; stint 2: 30 L over 10');
+});
+
+test('a normal rising sequence and an equal reading are untouched', () => {
+	const r = S.compute(bigTank, laps([['G', '2:30', null, { dash_fuel_used_l: 3 }], ['G', '2:30', null, { dash_fuel_used_l: 6 }], ['G', '2:30', null, { dash_fuel_used_l: 6 }]]));
+	assert.ok(!r.rows.some((x) => x.dashIgnored));
+	near(r.rows[2].fuelLeft, 100 - 6, 0.001);
+});
+
 test('dash rows carry the average L/lap since the fill', () => {
 	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.3 }]];
 	const r = S.compute(imsPlan, laps(spec)).rows[2];
