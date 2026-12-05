@@ -197,6 +197,7 @@
 		var stintStartFuel = p.startFuel;
 		var usedThisStint = 0;
 		var sinceStop = 0;
+		var afterFillShare = 0;      // the share of the last pit lap driven after its fill
 		var raceLap = 0;
 		var paceLap = 0;
 		var elapsed = 0;                 // race time from the green flag (pace laps excluded)
@@ -236,6 +237,12 @@
 			estSince += rates.burn;
 			var row = Object.assign({}, lap);
 			row.fuelSource = null;
+			// A stop whose time in the lap is known: the lap's burn is split at
+			// it, the part driven before the stop from the old fuel, the part
+			// after the fill from the new, so fuel left is the fuel as the car
+			// crosses the line. With no stop time, the whole lap is before the fill.
+			var split = pitSplit(lap);
+			var beforeShare = split && split.beforeMs + split.afterMs > 0 ? split.beforeMs / (split.beforeMs + split.afterMs) : 1;
 
 			// Fuel typed into "Fuel in car" is the fuel left at the end of this
 			// row (the sheet's F = M). On a pit lap it's handled with the stop below.
@@ -246,8 +253,8 @@
 				row.fuelSource = 'reading';
 				fuelUncertain = false;
 			} else {
-				fuel -= rates.burn;
-				usedThisStint += rates.burn;
+				fuel -= rates.burn * beforeShare;
+				usedThisStint += rates.burn * beforeShare;
 			}
 
 			// Dash reading: litres the car says it has used since the last fill.
@@ -365,7 +372,8 @@
 			if (isPit) {
 				stops += 1;
 				row.stopNo = stops;
-				var lapsInStint = sinceStop + 1;   // laps since the last fill, including this in-lap
+				// Laps since the last fill: the part of the last pit lap after it, the laps between, this lap up to the stop.
+				var lapsInStint = afterFillShare + sinceStop + beforeShare;
 				var addedL = num(lap.fuel_added_l);
 				var plugged = num(lap.seconds_plugged);
 				var jugs = p.jugStops[stops];
@@ -423,6 +431,7 @@
 				fuelUncertain = false;
 				dashReadings = [];
 				dashHigh = null;
+				afterFillShare = 1 - beforeShare;
 				if (afterFill !== null) {
 					// The reading at the line that ended the stop is the new stint's first lap.
 					dashHigh = { row: row, litres: afterFill, est: 0 };
@@ -433,6 +442,12 @@
 					row.dashRate = dashRate;
 					row.dashLaps = 1;
 					dashReadings.push({ n: 1, used: afterFill, row: row });
+				} else {
+					// A typed "fuel in car" is the fuel at the line already (F = M).
+					if (row.fuelSource !== 'reading') {
+						fuel -= rates.burn * afterFillShare;
+						usedThisStint = rates.burn * afterFillShare;
+					}
 				}
 			} else {
 				sinceStop += 1;
@@ -579,34 +594,38 @@
 	/**
 	 * Unbroken time in the car, per driver: each stretch runs from the lap a
 	 * driver got in to the lap they got out. Unlike the stint, a fuel stop
-	 * where the same driver stays in doesn't end it, and the stop lap (with its
-	 * time in the pits) counts. ms is time in the car, pace laps included
-	 * (the max drive time rule); raceMs leaves them out (the stats' drive
-	 * time, race time only). rows lists the indexes of the rows it covers.
-	 * A pit row is the driver it names: the crew may put either the driver
-	 * getting out or the one getting in on it.
+	 * where the same driver stays in doesn't end it, and the time in the pits
+	 * counts. ms is time in the car, pace laps included (the max drive time
+	 * rule); raceMs leaves them out (the stats' drive time, race time only).
+	 * rows lists the indexes of the rows it covers.
 	 *
-	 * Rows with no driver are the neighbouring driver's: after a stop they
-	 * belong to the next driver entered (the change was at that stop); with
-	 * no stop between, or with no later driver yet, to the driver before.
-	 * blankLaps counts the no-driver rows at the end that were guessed so.
-	 * Takes compute() rows; predicted rows are left out. A row with no lap
-	 * time (a timing dropout) counts at fallbackMs, the average lap:
-	 * estimatedLaps counts those.
+	 * A pit row holds the driver getting in (each row is the car as it
+	 * crosses the line). With the stop's time known (pitSplit) the lap is
+	 * split: up to the stop for the driver before, the stop and the rest for
+	 * the one getting in, whose lap it is. Without it, the whole lap is the
+	 * driver getting in's.
+	 *
+	 * A pit row with no driver is a change nobody has named yet: it and the
+	 * rows after it with no driver, or with a copy of the driver before
+	 * (driver_carried not 0), go to the next driver the crew names. Until
+	 * then they are a stretch of their own with driverId null and
+	 * changeAtPit, the pit row's lap.
+	 *
+	 * Other rows with no driver are the driver before's (the first driver's,
+	 * at the start); blankLaps counts such rows at the end. Takes compute()
+	 * rows; predicted rows are left out. A row with no lap time (a timing
+	 * dropout) counts at fallbackMs, the average lap: estimatedLaps counts those.
 	 */
 	function driveStretches(rows, fallbackMs) {
 		var out = [];
 		var cur = null;
-		var pending = [];          // rows with no driver since the last row that had one
-		var add = function (st, r) {
-			var ms = num(r.lap_ms);
-			if (ms === null) {
-				ms = fallbackMs || 0;
-				st.estimatedLaps += 1;
-			}
+		var lead = [];             // rows with no driver before the first one named
+		var open = null;           // a change at a pit row with no driver: { pitLabel, parts }
+		var add = function (st, r, ms, lap) {
 			st.ms += ms;
 			st.raceMs += r.isPace ? 0 : ms;
-			st.laps += 1;
+			st.laps += lap ? 1 : 0;
+			st.estimatedLaps += lap && r.estimated ? 1 : 0;
 			st.rows.push(r.index);
 			st.firstLabel = st.firstLabel === null ? r.label : st.firstLabel;
 			st.lastLabel = r.label;
@@ -614,47 +633,80 @@
 		var start = function (driverId) {
 			cur = { driverId: driverId, ms: 0, raceMs: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0, estimatedLaps: 0, rows: [] };
 			out.push(cur);
+			lead.forEach(function (p) { add(cur, p.r, p.ms, true); });
+			lead = [];
+		};
+		// The open change's rows as a stretch of nobody's, at its pit row.
+		var closeOpen = function () {
+			var pitLabel = open.pitLabel;
+			var parts = open.parts;
+			open = null;
+			start(null);
+			parts.forEach(function (p) { add(cur, p.r, p.ms, true); });
+			cur.changeAtPit = pitLabel;
 		};
 		rows.forEach(function (row, index) {
 			if (row.predicted) {
 				return;
 			}
-			var r = { index: index, lap_ms: row.lap_ms, isPace: row.isPace, isPit: row.isPit, label: row.label };
+			var ms = num(row.lap_ms);
+			var r = { index: index, isPace: row.isPace, label: row.label, estimated: ms === null };
+			ms = ms === null ? (fallbackMs || 0) : ms;
 			var d = row.driver_person_id || null;
-			if (d === null) {
-				pending.push(r);
-				return;
+			// A copy of the driver before, after a change nobody has named, names nobody.
+			if (open && cur && d === cur.driverId && Number(row.driver_carried) !== 0) {
+				d = null;
 			}
-			if (cur === null || d !== cur.driverId) {
-				// The new driver's rows start after the last stop among the
-				// rows with no driver (or the stop row that ended the last run).
-				// With nobody before, the rows with no driver are the first driver's.
-				var cut = !cur || cur.endedAtPit ? 0 : -1;
-				pending.forEach(function (b, i) { if (b.isPit) { cut = i + 1; } });
-				var before = cut < 0 ? pending : pending.slice(0, cut);
-				if (cur) {
-					before.forEach(function (b) { add(cur, b); });
-				} else if (before.length) {
-					start(null);
-					before.forEach(function (b) { add(cur, b); });
+			var split = row.isPit ? pitSplit(row) : null;
+			var mine = split ? split.stoppedMs + split.afterMs : ms;
+			if (row.isPit && (!cur || d !== cur.driverId)) {
+				if (open && d !== null) {
+					// Named at the next stop while the last change is still open: that one stays unnamed.
+					closeOpen();
+				}
+				// A change at this stop: the driver getting out keeps the lap up to it.
+				if (cur && split && !open) {
+					add(cur, r, split.beforeMs, false);
+				}
+				if (d === null) {
+					open = open || { pitLabel: r.label, parts: [] };
+					open.parts.push({ r: r, ms: mine });
+					return;
 				}
 				start(d);
-				pending.slice(cut < 0 ? pending.length : cut).forEach(function (b) { add(cur, b); });
-			} else {
-				pending.forEach(function (b) { add(cur, b); });
+				add(cur, r, mine, true);
+				return;
 			}
-			pending = [];
-			add(cur, r);
-			cur.endedAtPit = !!r.isPit;
+			if (d === null) {
+				if (open) {
+					open.parts.push({ r: r, ms: ms });
+				} else if (cur) {
+					add(cur, r, ms, true);
+					cur.blankLaps += 1;
+				} else {
+					lead.push({ r: r, ms: ms });
+				}
+				return;
+			}
+			if (open) {
+				// The crew named who got in at the open change: theirs from the pit row on.
+				var parts = open.parts;
+				open = null;
+				if (!cur || d !== cur.driverId) {
+					start(d);
+				}
+				parts.forEach(function (p) { add(cur, p.r, p.ms, true); });
+			} else if (!cur || d !== cur.driverId) {
+				start(d);
+			}
+			cur.blankLaps = 0;
+			add(cur, r, ms, true);
 		});
-		if (pending.length) {
-			if (!cur) {
-				start(null);
-			}
-			pending.forEach(function (b) { add(cur, b); });
-			cur.blankLaps = pending.length;
+		if (open) {
+			closeOpen();
+		} else if (lead.length) {
+			start(null);
 		}
-		out.forEach(function (st) { delete st.endedAtPit; });
 		return out;
 	}
 
@@ -664,7 +716,8 @@
 	}
 
 	/**
-	 * The current driver's time, its colour state ('none' with no max,
+	 * The current driver's time, its colour state ('none' with no max or
+	 * with changeAtPit, a driver change at that pit row nobody has named;
 	 * 'ok', 'near' within the warning, 'over' at or past max) and, with a
 	 * max, when to change:
 	 * - leftMs, the time to max: by the clock, the deadline is the last
@@ -685,10 +738,12 @@
 		var d = {
 			driverId: cur.driverId, ms: cur.ms, laps: cur.laps, firstLabel: cur.firstLabel,
 			blankLaps: cur.blankLaps, unknown: cur.blankLaps > 0 || cur.driverId === null, estimatedLaps: cur.estimatedLaps,
+			changeAtPit: cur.changeAtPit || null,
 			maxMs: max, warnMs: p.driveWarnMs, leftMs: null, afterFlag: false, state: 'none',
 			changeLap: null, changeInMs: null, changeNow: false, overBeforeStop: null, inWindowStop: null
 		};
-		if (!max) {
+		// A change at a stop nobody has named yet: whose time it is isn't known, so no max either way.
+		if (!max || d.changeAtPit) {
 			return d;
 		}
 		d.leftMs = Math.max(max - cur.ms, 0);
@@ -751,6 +806,22 @@
 
 	function dashReadingIsAfterFill(isPit, litres, stintHigh) {
 		return !!isPit && stintHigh !== null && (litres < stintHigh - DASH_DROP_L || litres < stintHigh / 2);
+	}
+
+	/**
+	 * A pit row's lap split at the stop, from the stop time telemetry put on
+	 * it: {beforeMs (lap start to the car stopping), stoppedMs, afterMs
+	 * (driving off to the crossing)}. Null on other rows, or with no stop time
+	 * inside the lap (a crew tick on its own).
+	 */
+	function pitSplit(row) {
+		var lapMs = num(row.lap_ms);
+		var before = num(row.stop_offset_ms);
+		if (!Number(row.is_pit) || lapMs === null || before === null || before < 0 || before > lapMs) {
+			return null;
+		}
+		var stopped = Math.min(Math.max(num(row.stop_ms) || 0, 0), lapMs - before);
+		return { beforeMs: before, stoppedMs: stopped, afterMs: lapMs - before - stopped };
 	}
 
 	/** A live fuel sample older than this (ms) says nothing about the car now. */
@@ -1629,6 +1700,7 @@
 		recentDashRate: recentDashRate,
 		liveFuel: liveFuel,
 		forecast: forecast,
+		pitSplit: pitSplit,
 		driveStretches: driveStretches,
 		stats: stats,
 		pressureMethod: pressureMethod,
