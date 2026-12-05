@@ -740,8 +740,8 @@ final class Telemetry {
 				// The note a row got while the stop waited behind it is done with.
 				$waiting = sprintf(self::STOP_WAITING_NOTE, gmdate('H:i:s', intdiv($startMs, 1000)));
 				foreach ($rows as $r) {
-					if ($r['notes'] === $waiting) {
-						self::write($this->s, 'strategy_laps', $r['id'], ['notes' => null]);
+					if (PlannedNotes::without($r['notes'], $waiting) !== $r['notes']) {
+						self::write($this->s, 'strategy_laps', $r['id'], ['notes' => PlannedNotes::without($r['notes'], $waiting)]);
 						$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
 					}
 				}

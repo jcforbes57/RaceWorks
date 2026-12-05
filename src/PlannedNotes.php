@@ -65,7 +65,20 @@ final class PlannedNotes {
 	/** Existing notes, then the planned one, joined and cut to the column's length. */
 	public static function merge(?string $existing, string $planned): string {
 		$existing = trim((string) $existing);
+		// Text the notes already are, or end with, is not added again.
+		if ($existing === $planned || str_ends_with($existing, self::JOIN . $planned)) {
+			return $existing;
+		}
 		return mb_substr($existing === '' ? $planned : $existing . self::JOIN . $planned, 0, self::MAX);
+	}
+
+	/** $notes with the segment $auto taken out of a joined note; null when nothing is left. A note without it comes back as it was. */
+	public static function without(?string $notes, string $auto): ?string {
+		if ($notes === null) {
+			return null;
+		}
+		$kept = array_values(array_filter(explode(self::JOIN, $notes), fn ($part) => $part !== $auto));
+		return count($kept) === count(explode(self::JOIN, $notes)) ? $notes : ($kept ? implode(self::JOIN, $kept) : null);
 	}
 
 	/**

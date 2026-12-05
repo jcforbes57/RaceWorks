@@ -392,7 +392,7 @@
 			// A forecast lap whose row just arrived: what was typed goes to that lap's notes, not away.
 			var gone = inline.open;
 			var ahead = /^forecast-(\d+)$/.exec(gone.id);
-			var typed = ahead && gone.key === 'notes' && gone.el && state.editor.is_me ? gone.el.value : null;
+			var typed = ahead && gone.key === 'notes' && gone.el && state.editor.is_me && gone.el.value.trim() !== String(gone.opening || '').trim() ? gone.el.value : null;
 			dropInline();
 			if (typed !== null) { setTimeout(function () { savePlannedNote(Number(ahead[1]), typed, null, gone.id); }, 0); }
 		}
@@ -3328,7 +3328,7 @@
 			placePopover(o, td);
 			if (o.kind === 'pit') { syncPitBoxes(o, lap); }
 		} else {
-			if (!o.el) { o.el = buildInput(o, lap); }
+			if (!o.el) { o.el = buildInput(o, lap); o.opening = o.el.value; }
 			td.textContent = '';
 			td.appendChild(o.el);
 		}

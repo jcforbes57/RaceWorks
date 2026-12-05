@@ -2656,6 +2656,14 @@ $sl($pnFormPlan, [$slLap(Uuid::v7(), 1, ['notes' => 'typed one', 'lap_ms' => 990
 $fRows = array_column($a->all('SELECT seq, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnFormPlan]), 'notes', 'seq');
 check($fRows === [1 => 'planned one · typed one', 2 => 'planned two'], 'planned notes: a note typed in the lap form goes after the planned note already on that row, and a form lap with none keeps it (' . json_encode($fRows) . ')');
 
+check(PlannedNotes::merge('box', 'box') === 'box' && PlannedNotes::merge('late exit · box', 'box') === 'late exit · box' && PlannedNotes::merge('box · late', 'box') === 'box · late · box' && PlannedNotes::merge(null, 'box') === 'box' && PlannedNotes::merge('a', 'b') === 'a · b',
+	'planned notes: merge adds text once, not again when the notes already are or end with it');
+check(PlannedNotes::without('refuel detected', 'refuel detected') === null
+	&& PlannedNotes::without('refuel detected · box', 'refuel detected') === 'box'
+	&& PlannedNotes::without('box · refuel detected · cold', 'refuel detected') === 'box · cold'
+	&& PlannedNotes::without('box', 'refuel detected') === 'box' && PlannedNotes::without(null, 'x') === null,
+	'planned notes: without() takes an automatic note out of a joined note, whole or in part');
+
 // Deleting a lap does not move notes: they stick to the seq.
 PlannedNotes::set($a, $pnPlan, 20, 'stays on 20');
 $sl($pnPlan, [$slLap(Uuid::v7(), 3, ['deleted' => true])]);
