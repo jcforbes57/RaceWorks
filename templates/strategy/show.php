@@ -120,6 +120,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 	<p class="live-fuel-note" id="live-fuel-note" hidden></p>
 
 	<div class="tl race-bar" id="race-bar" aria-label="Race progress and fuel stop windows"></div>
+	<div class="lap-clock" id="lap-clock" aria-label="Where the car should be on this lap"></div>
 </div>
 
 <section class="tires-panel" id="tires-panel" aria-label="Tires" hidden></section>

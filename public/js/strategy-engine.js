@@ -718,6 +718,14 @@
 		return out;
 	}
 
+	/** Time in the car against the max: 'none' with no max, 'ok', 'near' within the warning, 'over' at or past it. */
+	function driveState(ms, p) {
+		if (!p.maxDriveMs) {
+			return 'none';
+		}
+		return ms >= p.maxDriveMs ? 'over' : (p.maxDriveMs - ms <= p.driveWarnMs ? 'near' : 'ok');
+	}
+
 	/** The lap time to assume where none is known: the average green lap, else the plan's target, else 0. */
 	function paceMs(s, p) {
 		return Math.round(s.avgGreenMs || p.targetMs || 0);
@@ -738,6 +746,8 @@
 	 *   lap fits. Null with no pace yet.
 	 * - A stop whose window opens after that lap is overBeforeStop; one whose
 	 *   window holds it is inWindowStop.
+	 * - With changeAtPit, the worst case: stayedMs, the driver before's time
+	 *   had they stayed in (stayedDriverId), and its stayedState.
 	 */
 	function driveNow(rows, s, p) {
 		var all = driveStretches(rows, paceMs(s, p));
@@ -746,17 +756,24 @@
 		var d = {
 			driverId: cur.driverId, ms: cur.ms, laps: cur.laps, firstLabel: cur.firstLabel,
 			blankLaps: cur.blankLaps, unknown: cur.blankLaps > 0 || cur.driverId === null, estimatedLaps: cur.estimatedLaps,
-			changeAtPit: cur.changeAtPit || null,
+			changeAtPit: cur.changeAtPit || null, stayedDriverId: null, stayedMs: null, stayedState: null,
 			maxMs: max, warnMs: p.driveWarnMs, leftMs: null, afterFlag: false, state: 'none',
 			changeLap: null, changeInMs: null, changeNow: false, overBeforeStop: null, inWindowStop: null
 		};
-		// A change at a stop nobody has named yet: whose time it is isn't known, so no max either way.
+		// A change at a stop nobody has named yet: whose time it is isn't
+		// known. The worst case stays in view: the driver before stayed in.
+		if (d.changeAtPit && all.length > 1) {
+			var prev = all[all.length - 2];
+			d.stayedDriverId = prev.driverId;
+			d.stayedMs = prev.ms + cur.ms;
+			d.stayedState = driveState(d.stayedMs, p);
+		}
 		if (!max || d.changeAtPit) {
 			return d;
 		}
 		d.leftMs = Math.max(max - cur.ms, 0);
 		d.afterFlag = d.leftMs >= s.timeLeftMs;
-		d.state = cur.ms >= max ? 'over' : (max - cur.ms <= p.driveWarnMs ? 'near' : 'ok');
+		d.state = driveState(cur.ms, p);
 		var lapMs = paceMs(s, p);
 		if (d.state === 'over' || d.afterFlag || !lapMs) {
 			return d;
@@ -1814,6 +1831,26 @@
 		return { clock: clock, zone: label, text: clock + ' ' + label + day };
 	}
 
+	/**
+	 * The stop window as a clock range, for the same laps as the lap window:
+	 * both ends come from stopTime's lap clock (the pace and caution rules of
+	 * the "by" time). An open window starts now. The day marker is on the end
+	 * ("23:50–00:13 CST +1"). Null when there is no window to show.
+	 */
+	function windowClock(est, zone, nowMs) {
+		if (!est || (est.status !== 'wait' && est.status !== 'window')) { return null; }
+		var open = est.status === 'window';
+		var from = clockText(open ? nowMs : est.earliestAt, zone, nowMs);
+		var to = clockText(est.latestAt, zone, nowMs);
+		return {
+			open: open, caution: !!est.caution,
+			from: from.clock, to: to.clock, zone: to.zone,
+			text: from.clock + '–' + to.clock + ' ' + to.zone + to.text.slice(to.clock.length + 1 + to.zone.length),
+			opensMs: open ? 0 : est.earliestMs, closesMs: est.latestMs,
+			countdown: open ? { kind: 'closes', ms: est.latestMs } : { kind: 'opens', ms: est.earliestMs }
+		};
+	}
+
 	/** "PIT IN 6": laps from the last lap done to the last lap of the next stop window. */
 	function pitIn(s) {
 		var w = s && s.windows && s.windows.length ? s.windows[0] : null;
@@ -1863,6 +1900,9 @@
 		}
 		var l = feeds && feeds.timing;
 		if (l && l.set && l.on) {
+			if (l.note) {
+				chips.push({ id: 'timing-note', level: 'amber', label: 'Timing: ' + (l.note.length > 40 ? l.note.slice(0, 39) + '…' : l.note), source: 'timing' });
+			}
 			if (l.rejected) {
 				chips.push({ id: 'timing-rejected', level: 'red', label: 'Timing: laps rejected', source: 'timing' });
 			} else if (l.state === 'bad') {
@@ -1891,6 +1931,14 @@
 	function driverView(drive) {
 		if (!drive || !drive.laps) { return null; }
 		var max = drive.maxMs || 0;
+		if (drive.changeAtPit && drive.stayedState) {
+			// Whose time it is isn't known until the crew names the driver: the worst case, the driver before staying in, sets the colour and the bar.
+			var sm = drive.stayedMs;
+			return {
+				state: drive.stayedState === 'near' || drive.stayedState === 'over' ? drive.stayedState : 'ok',
+				pct: max && sm !== null && sm !== undefined ? Math.min(100, sm / max * 100) : null
+			};
+		}
 		var state = drive.state === 'near' || drive.state === 'over' ? drive.state : 'ok';
 		if (drive.state === undefined && max) {
 			state = drive.ms >= max ? 'over' : (max - drive.ms <= DRIVE_NEAR_MS ? 'near' : 'ok');
@@ -1900,6 +1948,7 @@
 
 	return {
 		clockText: clockText,
+		windowClock: windowClock,
 		pitIn: pitIn,
 		shortAge: shortAge,
 		problemChips: problemChips,

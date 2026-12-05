@@ -586,7 +586,7 @@
 		var count = function (ms) { return S.fmtMs(ms, false, 0); };
 		var tag = est.caution ? ' (under caution)' : '';
 		var parts = {
-			cls: est.caution ? 'warn' : '', opens: '', label: 'Pit by time' + tag,
+			cls: est.caution ? 'warn' : '', closes: '', label: 'Pit by time' + tag,
 			title: 'Expecting ' + fmt(est.lapMs) + ' laps' + (est.caution ? ' under caution' : ' at green pace') + ', pit by lap ' + est.latestLap
 				+ (est.earliestLap !== est.latestLap ? ' (window from lap ' + est.earliestLap + ')' : '')
 				+ (est.caution ? '. Assumes ' + est.cautionLeft + ' more caution lap' + (est.cautionLeft === 1 ? '' : 's') + ', then green' : '')
@@ -597,9 +597,12 @@
 		if (est.status === 'now') {
 			return Object.assign(parts, { text: 'Stop now', sub: 'last lap to pit', cls: 'bad' });
 		}
-		parts.text = 'by ~' + clockOfDay(est.latestAt) + ' (in ' + count(est.latestMs) + ')';
-		if (est.status === 'wait') { parts.opens = 'window opens in ' + count(est.earliestMs); }
-		else { parts.cls = est.caution ? 'warn' : 'good'; }
+		// The window's two ends come from the same lap clock as the by time.
+		var wc = S.windowClock(est, boot.zone, serverNow());
+		parts.text = '~' + wc.text;
+		parts.closes = wc.countdown.kind + ' in ' + count(wc.countdown.ms);
+		parts.title += '. The window runs from ' + (wc.open ? 'now' : wc.from) + ' to ' + wc.to + ' ' + wc.zone + (est.caution ? ' if the caution lasts as assumed' : '');
+		if (est.status !== 'wait') { parts.cls = est.caution ? 'warn' : 'good'; }
 		return parts;
 	}
 	// The Stops panel's clock line changes every second between laps.
@@ -612,8 +615,8 @@
 		div.className = 'stop-time ' + x.cls;
 		div.title = x.title;
 		div.textContent = x.text;
-		var opens = $('ro-stop-opens');
-		if (opens) { opens.textContent = x.opens; }
+		var closes = $('ro-stop-closes');
+		if (closes) { closes.textContent = x.closes; }
 		var note = $('ro-stops-note');
 		if (note) { note.textContent = stopsNote(stopEstimate(s)); }
 	}
@@ -644,12 +647,16 @@
 		if (!d || !d.laps) { return null; }
 		if (d.changeAtPit) {
 			// Each row is the car at the line, so a pit row holds the driver who got in: until the crew names them, whose time it is isn't known.
-			// name/time/max feed the header's Driver panel and pinned line, as in the normal case below.
+			// name/time/max feed the header's Driver panel and pinned line, as in the normal case below;
+			// stayed is the worst case, the driver before having stayed in, and the colour is by it.
+			var stayed = d.stayedDriverId ? driverNames[d.stayedDriverId] || 'Driver' : null;
+			var worst = stayed ? 'if ' + stayed + ' stayed in: ' + hoursMinutes(d.stayedMs) + (d.maxMs ? ' / ' + hoursMinutes(d.maxMs) : '') : '';
 			return {
 				text: 'driver change?',
-				name: 'Driver?', time: 'change?', max: '',
-				cls: 'warn', sub: 'pit at lap ' + d.changeAtPit + ': name who got in there', note: '',
+				name: 'Driver?', time: 'change?', max: '', stayed: worst,
+				cls: { over: 'bad' }[d.stayedState] || 'warn', sub: '(pit at lap ' + d.changeAtPit + ')' + (worst ? ' · ' + worst : ''), note: 'name who got in on that row',
 				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver. A pit row holds the driver getting in; enter them there and the drive time picks up from that stop.'
+					+ (stayed ? ' Until then the time shown is ' + stayed + '’s if they stayed in.' : '')
 			};
 		}
 		var name = d.driverId ? (driverNames[d.driverId] || 'Driver') : 'Driver?';
@@ -803,12 +810,11 @@
 	function subLines(pn, lines) {
 		var d = document.createElement('div');
 		d.className = 'subs';
-		lines.forEach(function (line, i) {
-			if (i) { d.appendChild(document.createElement('br')); }
-			line.forEach(function (sp, j) {
-				if (j) { d.appendChild(cell('span', '·', 'sep')); }
-				d.appendChild(sp);
-			});
+		lines.forEach(function (line) {
+			var ln = document.createElement('div');
+			ln.className = 'ln';
+			line.forEach(function (sp) { ln.appendChild(sp); });
+			d.appendChild(ln);
 		});
 		pn.appendChild(d);
 		return d;
@@ -871,20 +877,17 @@
 		} else {
 			bigLine(stops, pi.kind === 'now' ? 'PIT NOW' : 'PIT IN ' + pi.laps, pi.kind === 'now' ? '' : (pi.laps === 1 ? 'lap' : 'laps'));
 			var w = s.windows[0];
-			var lines = [[seg(['by lap'], ' ', [String(s.pitByLap)]), seg(['window'], ' ', [w.earliest === w.latest ? 'lap ' + w.latest : w.earliest + '–' + w.latest])]];
-			var second = [];
+			var lines = [[seg(['window ' + (w.earliest === w.latest ? 'lap' : 'laps')], ' ', [w.earliest === w.latest ? String(w.latest) : w.earliest + '–' + w.latest])]];
 			if (sx) {
 				var clockSp = cell('span', sx.text, 'stop-time ' + sx.cls);
 				clockSp.id = 'ro-stop';
 				clockSp.title = sx.title;
-				second.push(clockSp);
+				lines.push([clockSp]);
 			}
-			second.push(seg([stopsLeft], ' ', ['stops left']));
-			lines.push(second);
-			var sd = subLines(stops, lines);
-			var opens = cell('span', sx ? sx.opens : '', 'opens');
-			opens.id = 'ro-stop-opens';
-			sd.appendChild(opens);
+			var closesSp = cell('span', sx ? sx.closes : '', 'stop-closes');
+			closesSp.id = 'ro-stop-closes';
+			lines.push([closesSp, seg([stopsLeft], ' ', ['stops left'])]);
+			subLines(stops, lines);
 		}
 		liveTag(stops);
 		box.appendChild(stops);
@@ -987,7 +990,7 @@
 	var pinData = null;
 	function paintPinned() {
 		var box = $('pinned');
-		if (!box || box.hidden || !pinData || mode() !== 'race') { return; }
+		if (!box || box.hidden || document.body.classList.contains('hdr-pinned') || !pinData || mode() !== 'race') { return; }
 		var s = pinData.s;
 		var rc = raceClockParts(s);
 		box.textContent = '';
@@ -998,7 +1001,12 @@
 		}
 		var pi = pinData.pi;
 		var pit = cell('span', '', 'pit' + (pi.kind === 'now' ? ' now' : (pi.soon && pi.kind === 'in' ? ' soon' : '')));
-		if (pi.kind === 'in') { pit.appendChild(cell('b', 'PIT IN ' + pi.laps)); pit.appendChild(document.createTextNode(' ')); pit.appendChild(cell('span', '(lap ' + s.pitByLap + ')', 'lv')); }
+		if (pi.kind === 'in') {
+			pit.appendChild(cell('b', 'PIT IN ' + pi.laps));
+			pit.appendChild(document.createTextNode(' '));
+			var wcp = S.windowClock(stopEstimate(s), boot.zone, serverNow());
+			pit.appendChild(cell('span', '(' + (s.windows[0].earliest === s.windows[0].latest ? 'lap ' : 'laps ') + (s.windows[0].earliest === s.windows[0].latest ? s.windows[0].latest : s.windows[0].earliest + '–' + s.windows[0].latest) + (wcp ? ' · ' + wcp.text : '') + ')', 'lv'));
+		}
 		else { pit.appendChild(cell('b', pi.kind === 'now' ? 'PIT NOW' : (s.burnRate ? 'NO STOP' : '—'))); }
 		box.appendChild(pit);
 		var fuelSp = cell('span', '', '');
@@ -1297,7 +1305,7 @@
 			win.title = 'Stop ' + w.no + ': any lap from ' + w.earliest + ' to ' + w.latest;
 			if (driveStopNote(s, w)) {
 				win.className += ' over-max';
-				win.title += ' (' + driveStopNote(s, w) + ', by lap ' + s.drive.changeLap + ')';
+				win.title += ' (' + driveStopNote(s, w) + (s.drive.changeLap !== null && s.drive.changeLap !== undefined ? ', by lap ' + s.drive.changeLap : '') + ')';
 			}
 			if ((frac(w.latest) - frac(w.earliest - 1)) * track.clientWidth >= range.length * 6 + 8) {
 				win.appendChild(cell('span', w.no + '·', 'race-window-no'));
@@ -2189,32 +2197,55 @@
 	var clockRows = [];
 	function renderLapClock(rows) { clockRows = rows; tickLapClock(); }
 	function tickLapClock() {
-		// The next-lap marker lives on the timeline: a label on the now line
-		// ("L118 70s") and the expected lap time in the caption.
-		var box = $('race-bar');
-		var lbl = box && box.querySelector('.race-now-lbl');
-		var expectEl = box && box.querySelector('.race-expect');
-		if (!lbl) { return; }
+		// Two views of the same clock: the line under the timeline with the
+		// dot (where the car should be on this lap) and the label on the
+		// timeline's now line ("L118 70s").
+		var line = $('lap-clock');
+		var bar = $('race-bar');
+		var lbl = bar && bar.querySelector('.race-now-lbl');
+		var expectEl = bar && bar.querySelector('.race-expect');
+		if (!line && !lbl) { return; }
+		if (line && !line.firstChild) {
+			line.innerHTML = '<div class="lap-clock-line"><div class="lap-clock-dot"></div></div><div class="lap-clock-text"></div>';
+		}
+		var dot = line && line.querySelector('.lap-clock-dot');
+		var text = line && line.querySelector('.lap-clock-text');
 		var real = clockRows.filter(function (r) { return !r.predicted; });
 		var flag = liveFlagLetter() || (state.editor.is_me ? state.flag : (real.length ? real[real.length - 1].flag : 'G'));
 		var expected = expectedLapMs(clockRows, flag);
 		var from = lastCrossingMs(clockRows);
 		var over = lastSummary && lastSummary.timeLeftMs <= 0 && real.length;
 		if (!expected || !from || over) {
-			box.classList.remove('due');
-			lbl.textContent = '';
-			lbl.title = over ? 'Session over' : 'The lap clock starts when the next lap is entered';
+			if (dot) { dot.style.left = '0%'; }
+			if (line) { line.classList.remove('due'); }
+			if (text) { text.textContent = over ? 'Session over' : 'Lap clock starts when the next lap is entered'; }
+			if (bar) { bar.classList.remove('due'); }
+			if (lbl) {
+				lbl.textContent = '';
+				lbl.title = over ? 'Session over' : 'The lap clock starts when the next lap is entered';
+			}
 			if (expectEl) { expectEl.textContent = over ? 'session over' : ''; }
 			return;
 		}
+		var group = FLAG_GROUP[flag] || 'green';
 		var since = serverNow() - from;
-		box.classList.toggle('due', since >= expected);
+		var frac = since / expected;
 		var lapNo = (lastSummary ? lastSummary.lap : 0) + (flag === 'P' ? 0 : 1);
 		var left = expected - since;
-		lbl.textContent = (flag === 'P' ? 'P' : 'L' + lapNo) + ' ' + (left >= 0 ? Math.ceil(left / 1000) + 's' : '+' + Math.floor(-left / 1000) + 's');
-		lbl.title = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + (left >= 0 ? ' due in ' + Math.ceil(left / 1000) + 's' : ' overdue +' + Math.floor(-left / 1000) + 's')
-			+ ' · expecting ' + fmt(expected) + ' (' + (FLAG_GROUP[flag] || 'green') + ')';
-		if (expectEl) { expectEl.textContent = 'next ' + fmt(expected) + ' ' + (FLAG_GROUP[flag] || 'green'); }
+		var due = left >= 0 ? 'due in ' + Math.ceil(left / 1000) + 's' : 'overdue +' + Math.floor(-left / 1000) + 's';
+		if (line) {
+			line.classList.remove('flag-green', 'flag-yellow', 'flag-red', 'flag-black', 'flag-pace');
+			line.classList.add('flag-' + group);
+			dot.style.left = Math.max(0, Math.min(1, frac)) * 100 + '%';
+			line.classList.toggle('due', frac >= 1);
+			text.textContent = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + ' ' + due + ' · expecting ' + fmt(expected) + ' (' + group + ')';
+		}
+		if (bar) { bar.classList.toggle('due', since >= expected); }
+		if (lbl) {
+			lbl.textContent = (flag === 'P' ? 'P' : 'L' + lapNo) + ' ' + (left >= 0 ? Math.ceil(left / 1000) + 's' : '+' + Math.floor(-left / 1000) + 's');
+			lbl.title = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + ' ' + due + ' · expecting ' + fmt(expected) + ' (' + group + ')';
+		}
+		if (expectEl) { expectEl.textContent = 'next ' + fmt(expected) + ' ' + group; }
 	}
 
 	// A suggested L/lap from dash readings, marked as a suggestion; "Use" fills
@@ -2561,6 +2592,12 @@
 		}
 		var hdr = $('hdr');
 		document.documentElement.style.setProperty('--hdr-h', on && hdr ? hdr.offsetHeight + 'px' : '0px');
+		// A flag banner sticks above the pinned header; the header and the lap box sit below it.
+		var ban = $('flag-banner');
+		document.documentElement.style.setProperty('--ban-h', on && ban && !ban.hidden ? ban.offsetHeight + 'px' : '0px');
+		// The lap entry line stays on screen under the lap box: the box gives up its height.
+		var entry = $('lap-entry');
+		document.documentElement.style.setProperty('--entry-h', on && entry && !entry.hidden ? entry.offsetHeight + 'px' : '0px');
 		pinVisibility();
 	}
 	function togglePin() {
@@ -2571,7 +2608,12 @@
 	if ($('pinbtn')) { $('pinbtn').addEventListener('click', togglePin); }
 	if ($('menu-pin')) { $('menu-pin').addEventListener('click', togglePin); }
 	if (phoneQuery.addEventListener) { phoneQuery.addEventListener('change', applyPin); }
-	if (window.ResizeObserver && $('hdr')) { new ResizeObserver(function () { if (document.body.classList.contains('hdr-pinned')) { applyPin(); } }).observe($('hdr')); }
+	if (window.ResizeObserver && $('hdr')) {
+		var pinWatch = new ResizeObserver(function () { if (document.body.classList.contains('hdr-pinned')) { applyPin(); } });
+		pinWatch.observe($('hdr'));
+		if ($('flag-banner')) { pinWatch.observe($('flag-banner')); }
+		if ($('lap-entry')) { pinWatch.observe($('lap-entry')); }
+	}
 	applyPin();
 
 	// A live session is expected while this sheet's race is on (from half an hour before the green flag to half an hour after the flag).
@@ -2607,6 +2649,7 @@
 				kind: tim ? tim.getAttribute('data-kind') : '',
 				ageS: tim && tim.getAttribute('data-age') !== '' ? Number(tim.getAttribute('data-age')) : null,
 				rejected: !!tim && tim.hasAttribute('data-reject'),
+				note: tim ? (tim.getAttribute('data-note') || '') : '',
 				expected: sessionExpected()
 			}
 		});
@@ -2631,7 +2674,7 @@
 	// Live timing's own script recolours its light; follow it.
 	if ($('light-timing') && window.MutationObserver) {
 		new MutationObserver(function () { safely('problems', renderProblems); paintPinned(); })
-			.observe($('light-timing'), { attributes: true, attributeFilter: ['data-state', 'data-kind', 'data-age', 'data-reject'] });
+			.observe($('light-timing'), { attributes: true, attributeFilter: ['data-state', 'data-kind', 'data-age', 'data-reject', 'data-note'] });
 	}
 
 	// ── Race-control flags (Flagtronics via telemetry) ──────────────────────
