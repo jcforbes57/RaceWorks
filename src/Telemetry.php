@@ -1148,8 +1148,9 @@ final class Telemetry {
 		if ($place === 'leave') {
 			// Off the sheet, but a refuel it found is still a stop at a known time: kept, for applyPitStops() to place.
 			if (self::placeableRefuel($fuel, $lap, false)) {
-				$fuel['at_ms'] = $this->bridgeStopStart($lap['asset_id'], $fuel['at_ms']);
-				$this->recordRefuel($lap, $fuel, false);
+				$bridge = $this->bridgeStop($lap['asset_id'], $fuel['at_ms']);
+				$fuel['at_ms'] = $bridge === null ? $fuel['at_ms'] : self::dtToMs((string) $bridge['start_at']);
+				$this->recordRefuel($lap, $fuel, $plan, null);
 			}
 			return false;
 		}
