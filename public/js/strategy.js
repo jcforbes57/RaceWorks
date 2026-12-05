@@ -599,25 +599,47 @@
 		var m = Math.round(ms / 60000);
 		return Math.floor(m / 60) + ':' + (m % 60 < 10 ? '0' : '') + (m % 60);
 	}
+	// Under a caution the lap estimate (at green pace) comes too early in the race but too late on the clock: say so.
+	function underCaution() {
+		var flag = liveFlagLetter();
+		if (flag === null) {
+			var real = sheetRows.filter(function (r) { return !r.predicted; });
+			flag = real.length ? real[real.length - 1].flag : null;
+		}
+		return flag === 'Y' || flag === 'R' || flag === 'YG';
+	}
 	function driveParts(s) {
 		var d = s.drive;
 		if (!d || !d.laps) { return null; }
 		var name = d.driverId ? (driverNames[d.driverId] || 'Driver') : 'Driver?';
+		var notes = [];
+		if (d.unknown) {
+			notes.push(d.blankLaps ? 'no driver on the last ' + d.blankLaps + ' lap' + (d.blankLaps === 1 ? '' : 's') + ': counted as ' + name : 'no driver entered');
+		}
+		if (d.estimatedLaps) {
+			notes.push(d.estimatedLaps + ' lap' + (d.estimatedLaps === 1 ? '' : 's') + ' with no time counted at the average lap');
+		}
 		var parts = {
-			text: name + ' ' + fmtClock(d.ms) + (d.maxMs ? ' / ' + hoursMinutes(d.maxMs) : ''),
+			text: name + ' ' + (d.estimatedLaps ? '~' : '') + fmtClock(d.ms) + (d.maxMs ? ' / ' + hoursMinutes(d.maxMs) : ''),
 			cls: { near: 'warn', over: 'bad' }[d.state] || '',
 			sub: '',
-			note: d.unknown ? (d.blankLaps ? 'no driver on the last ' + d.blankLaps + ' lap' + (d.blankLaps === 1 ? '' : 's') + ': counted as ' + name : 'no driver entered') : '',
+			note: notes.join('; '),
 			title: 'Time since ' + name + ' got in (from lap ' + d.firstLabel + '). Fuel stops with the same driver don’t restart it; pace laps and time in the pits count.'
 		};
+		if (!d.maxMs) { return parts; }
 		if (d.state === 'over') {
 			parts.sub = 'over max: change now';
-		} else if (d.maxMs && d.changeLap !== null) {
-			var crossing = lastCrossingMs(sheetRows) || serverNow();
-			parts.sub = 'change by lap ' + d.changeLap + ' · ~' + clockOfDay(crossing + d.changeInMs);
-			parts.title += ' Change by lap ' + d.changeLap + ': the last lap inside the max at the average green lap, with the fuel stops the forecast makes.';
-		} else if (d.maxMs) {
+		} else if (d.afterFlag) {
 			parts.sub = 'max not reached before the flag';
+		} else if (d.changeNow) {
+			parts.sub = 'change this lap';
+		} else {
+			// The deadline is by the clock (last crossing + time left to max), whatever the pace; the lap is an estimate.
+			var crossing = lastCrossingMs(sheetRows) || serverNow();
+			var lap = d.changeLap !== null ? ' (~lap ' + d.changeLap + (underCaution() ? ' if green' : '') + ')' : '';
+			parts.sub = 'change by ~' + clockOfDay(crossing + d.leftMs) + lap;
+			parts.title += ' Max is reached at about ' + clockOfDay(crossing + d.leftMs) + ' by the clock.'
+				+ (d.changeLap !== null ? ' Lap ' + d.changeLap + ' is the last lap inside it at the average green lap, with the forecast’s fuel stops; under a caution the laps are slower, so it comes after the clock time.' : '');
 		}
 		return parts;
 	}

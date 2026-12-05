@@ -510,14 +510,20 @@
 	 * belong to the next driver entered (the change was at that stop); with
 	 * no stop between, or with no later driver yet, to the driver before.
 	 * blankLaps counts the no-driver rows at the end that were guessed so.
-	 * Takes compute() rows; predicted rows are left out.
+	 * Takes compute() rows; predicted rows are left out. A row with no lap
+	 * time (a timing dropout) counts at fallbackMs, the average lap:
+	 * estimatedLaps counts those.
 	 */
-	function driveStretches(rows) {
+	function driveStretches(rows, fallbackMs) {
 		var out = [];
 		var cur = null;
 		var pending = [];          // rows with no driver since the last row that had one
 		var add = function (st, r) {
-			var ms = num(r.lap_ms) || 0;
+			var ms = num(r.lap_ms);
+			if (ms === null) {
+				ms = fallbackMs || 0;
+				st.estimatedLaps += 1;
+			}
 			st.ms += ms;
 			st.raceMs += r.isPace ? 0 : ms;
 			st.laps += 1;
@@ -526,7 +532,7 @@
 			st.lastLabel = r.label;
 		};
 		var start = function (driverId) {
-			cur = { driverId: driverId, ms: 0, raceMs: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0, rows: [] };
+			cur = { driverId: driverId, ms: 0, raceMs: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0, estimatedLaps: 0, rows: [] };
 			out.push(cur);
 		};
 		rows.forEach(function (row, index) {
@@ -572,33 +578,44 @@
 		return out;
 	}
 
+	/** The lap time to assume where none is known: the average green lap, else the plan's target, else 0. */
+	function paceMs(s, p) {
+		return Math.round(s.avgGreenMs || p.targetMs || 0);
+	}
+
 	/**
 	 * The current driver's time, its colour state ('none' with no max,
 	 * 'ok', 'near' within the warning, 'over' at or past max) and, with a
-	 * max, the forecast: changeLap is the last lap the driver can finish
-	 * inside max at the forecast's pace (average green lap, plus the stop
-	 * time at the latest lap of each window, the driver staying in), and
-	 * changeInMs how long after the latest row that lap ends. A stop whose
-	 * window opens after changeLap is overBeforeStop; one whose window holds
-	 * it is inWindowStop.
+	 * max, when to change:
+	 * - leftMs, the time to max: by the clock, the deadline is the last
+	 *   crossing plus leftMs whatever the pace. afterFlag when that is after
+	 *   the flag.
+	 * - changeLap, an estimate: the last lap the driver can finish inside max
+	 *   at the forecast's pace (average green lap, plus the stop time at the
+	 *   latest lap of each window, the driver staying in); changeInMs how long
+	 *   after the latest row that lap ends. changeNow when not even the next
+	 *   lap fits. Null with no pace yet.
+	 * - A stop whose window opens after that lap is overBeforeStop; one whose
+	 *   window holds it is inWindowStop.
 	 */
 	function driveNow(rows, s, p) {
-		var all = driveStretches(rows);
-		var cur = all.length ? all[all.length - 1] : { driverId: null, ms: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0 };
+		var all = driveStretches(rows, paceMs(s, p));
+		var cur = all.length ? all[all.length - 1] : { driverId: null, ms: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0, estimatedLaps: 0 };
 		var max = p.maxDriveMs;
 		var d = {
 			driverId: cur.driverId, ms: cur.ms, laps: cur.laps, firstLabel: cur.firstLabel,
-			blankLaps: cur.blankLaps, unknown: cur.blankLaps > 0 || cur.driverId === null,
-			maxMs: max, warnMs: p.driveWarnMs, leftMs: null, state: 'none',
-			changeLap: null, changeInMs: null, overBeforeStop: null, inWindowStop: null
+			blankLaps: cur.blankLaps, unknown: cur.blankLaps > 0 || cur.driverId === null, estimatedLaps: cur.estimatedLaps,
+			maxMs: max, warnMs: p.driveWarnMs, leftMs: null, afterFlag: false, state: 'none',
+			changeLap: null, changeInMs: null, changeNow: false, overBeforeStop: null, inWindowStop: null
 		};
 		if (!max) {
 			return d;
 		}
 		d.leftMs = Math.max(max - cur.ms, 0);
+		d.afterFlag = d.leftMs >= s.timeLeftMs;
 		d.state = cur.ms >= max ? 'over' : (max - cur.ms <= p.driveWarnMs ? 'near' : 'ok');
-		var lapMs = Math.round(s.avgGreenMs || p.targetMs || 0);
-		if (d.state === 'over' || !lapMs) {
+		var lapMs = paceMs(s, p);
+		if (d.state === 'over' || d.afterFlag || !lapMs) {
 			return d;
 		}
 		var pits = {};
@@ -615,22 +632,14 @@
 			d.changeLap = lap;
 			d.changeInMs = ahead;
 		}
-		if (lap > s.finishLap) {
-			// Max comes after the flag.
-			d.changeLap = null;
-			d.changeInMs = null;
-			return d;
-		}
-		if (d.changeLap === null) {
-			d.changeLap = s.lap;
-			d.changeInMs = 0;
-		}
+		d.changeNow = d.changeLap === null;
+		var by = d.changeNow ? s.lap : d.changeLap;
 		(s.windows || []).some(function (w) {
-			if (w.earliest > d.changeLap) {
+			if (w.earliest > by) {
 				d.overBeforeStop = w.stop;
 				return true;
 			}
-			if (w.latest >= d.changeLap) {
+			if (w.latest >= by) {
 				d.inWindowStop = w.stop;
 				return true;
 			}
@@ -854,10 +863,11 @@
 	 * credited to whoever drove each of those laps.
 	 */
 	function stats(plan, laps) {
-		var rows = compute(plan, laps).rows;
+		var computed = compute(plan, laps);
+		var rows = computed.rows;
 		// Who drove each row, and drive time per driver, from the stretches:
 		// the same attribution as the driver time card.
-		var stretches = driveStretches(rows);
+		var stretches = driveStretches(rows, paceMs(computed.summary, normalisePlan(plan)));
 		var driverAt = {};
 		var by = {};
 		var overall = { laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };

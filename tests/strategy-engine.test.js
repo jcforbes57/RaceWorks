@@ -833,6 +833,32 @@ test('stats drive time is the sum of the driver\'s stretches; longest and curren
 	assert.strictEqual(S.compute(imsPlan, laps(spec)).summary.drive.ms, l.currentMs, 'the card and the stats agree');
 });
 
+test('a lap with no lap time counts at the average lap, and the time says it is estimated', () => {
+	const d = driveOf(imsPlan, [...lance(5), ...Array.from({ length: 3 }, () => ['G', '', 'lance'])]);
+	assert.strictEqual(d.ms, 8 * 100000);
+	assert.strictEqual(d.estimatedLaps, 3);
+	assert.strictEqual(driveOf(imsPlan, lance(2)).estimatedLaps, 0);
+});
+
+test('driver time with a max but no pace yet: the deadline by the clock still stands', () => {
+	const plan = Object.assign({}, imsPlan, { target_lap_ms: null, max_drive_ms: 3600000 });
+	const d = driveOf(plan, [['Y', '2:30', 'lance'], ['Y', '2:30', 'lance'], ['Y', '2:30', 'lance']]);
+	assert.strictEqual(d.leftMs, 3600000 - 450000);
+	assert.strictEqual(d.afterFlag, false, 'not "after the flag" just because there is no pace');
+	assert.strictEqual(d.changeLap, null);
+});
+
+test('driver time: the max past the flag, by the clock', () => {
+	assert.strictEqual(driveOf(Object.assign({ max_drive_ms: 3 * 3600000 }, imsPlan), lance(3)).afterFlag, true);
+	assert.strictEqual(driveOf(Object.assign({ max_drive_ms: 3600000 }, imsPlan), lance(3)).afterFlag, false);
+});
+
+test('driver time: when not even the next lap fits, change this lap', () => {
+	const d = driveOf(Object.assign({ max_drive_ms: 10 * 100000 + 50000 }, imsPlan), lance(10));
+	assert.deepStrictEqual([d.changeNow, d.changeLap, d.leftMs], [true, null, 50000]);
+	assert.strictEqual(driveOf(Object.assign({ max_drive_ms: 10 * 60000 }, imsPlan), lance(3)).changeNow, false);
+});
+
 test('driver time state: off without a max, amber within the warning, red at max', () => {
 	const at = (ms, extra) => driveOf(Object.assign({}, imsPlan, extra), [['G', S.fmtMs(ms, true), 'lance']]);
 	assert.strictEqual(at(3600000, {}).state, 'none');
