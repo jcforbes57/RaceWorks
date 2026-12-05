@@ -112,6 +112,20 @@ Not in the workbooks; added so the sheet shows the whole race.
 - **Colour bands:** green above the warn value, yellow down to the danger value, then a straight blend from yellow to red at 0. Defaults: fuel 20 / 10 L, laps to reserve 10 / 5. Set per plan in Plan settings.
 - **Stops left (table and read-out):** ceil of the full tanks still needed, the same sum as the windows: ((finish lap − lap) − laps to reserve) ÷ laps per tank, at the current burn rate. This replaces the sheet's FuelLiters2End-based count (plan rate, max laps + 1, no pit time), which could show one stop more than the bar.
 
+## Time until the next stop
+
+Not in the workbooks. Uses the stop window above; one function, `stopTime` in `strategy-engine.js`.
+
+- **Laps ahead:** earliest and latest lap of stop 1, as the read-out's "Next stop window" shows them. A stop on lap L happens at the end of lap L. The big figure is the time to the latest lap ("Pit by"); the time to the earliest lap is the small "window opens in" line, dropped once the window is open.
+- **Time:** (lap time − time already run on the lap in progress, never below 0) + the laps after it, each at its lap time. The clock time is now + that.
+- **Green lap time:** median of the last 5 green laps of the current stint (not in-laps, out-laps, pace laps or excluded laps; at least 3), else the sheet's average green lap, else the plan's target lap.
+- **Caution:** live flag (Race Monitor, not stale) says yellow / FCY / caution / full course / Code 35; with no fresh live flag, the latest lap's flag is Y, GY, YG, R or B. A live green flag wins over a yellow latest lap, so the estimate returns to green pace as soon as the caution ends.
+  - Lap time under caution: median of the sheet's last 5 Y laps (at least 2), else green lap time × the plan's caution lap factor (default 1.4).
+  - Fuel per caution lap: median burn of those Y laps when the plan (or a driver) has a yellow rate; without enough Y laps, the plan's yellow rate if it has one, else green burn × the caution fuel factor (default 0.5).
+  - Duration: the caution is assumed to last the plan's caution laps (default 3) more laps from now, then green. If it has already run longer (consecutive Y/YG laps at the end of the sheet, plus one for the lap in progress when the live flag says caution), 1 more lap. Those laps take caution lap time and fuel, the rest green.
+  - Latest lap = current lap + the laps the fuel above reserve covers (caution laps at the caution burn, then green laps at the green burn); earliest lap is the window's, never after the latest.
+- **Status:** "Stop now" when the latest lap is the next one; "Pit by" with no "opens in" line when the earliest is; "No stop needed" when, at green pace, the latest stop time is at or after the time left (Race Monitor's time to go when live, else the sheet's). A caution assumption never produces "No stop needed".
+
 ## Stats (0.3.0)
 
 - **Laps:** race laps per driver (pace laps not counted).

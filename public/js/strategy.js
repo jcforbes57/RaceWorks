@@ -294,6 +294,7 @@
 	// ── Rendering ───────────────────────────────────────────────────────────
 
 	var lastSummary = null;
+	var lastRows = [];
 
 	// Each part of the page draws on its own: if one hits a problem (odd data,
 	// a stale cached file), the others, and above all the lap entry form,
@@ -326,6 +327,7 @@
 			// Race mode fills in the rest of the race; the others show laps run only.
 			result = mode() === 'race' ? S.forecast(state.plan, merged()) : S.compute(state.plan, merged());
 			lastSummary = result.summary;
+			lastRows = result.rows;
 		});
 		if (!result) { return null; }
 		safely('progress bar', function () { renderBar(result.summary, result.rows); });
@@ -483,6 +485,7 @@
 	document.addEventListener('rw:timing', function (e) {
 		var was = state.official.live && hmsToMs(state.official.timeToGo) !== null;
 		state.official = e.detail || { live: false };
+		safely('stop time', tickStopTime);
 		var now = state.official.live && hmsToMs(state.official.timeToGo) !== null;
 		var div = $('ro-official');
 		if (was !== now || (now && !div)) {
@@ -503,6 +506,75 @@
 		if (s.tires && Object.keys(s.tires).length) {
 			readoutCell(box, 'Tires · laps on them', setLabel(s.tireSetId, s.tires) + ' · ' + s.lapsOnTires, 'tires-cell');
 		}
+	}
+
+	// ── Time until the next stop ──────────────────────────────────────────
+	// The estimate itself is RWStrategy.stopTime (laps of the stop window at
+	// the expected lap time for the flag). The box is redrawn with every read-out
+	// and its text changes every second between laps.
+	function clockOfDay(ms) {
+		var d = new Date(ms);
+		return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+	}
+	function stopEstimate(s) {
+		if (!s || mode() !== 'race' || !s.windows || !s.windows.length) { return null; }
+		var o = state.official || { live: false };
+		var official = o.live ? hmsToMs(o.timeToGo) : null;
+		var p = S.normalisePlan(state.plan);
+		var driverCaution = Object.keys(p.driverRates).some(function (k) { return pnum(p.driverRates[k].caution_l) !== null; });
+		var now = serverNow();
+		return S.stopTime({
+			rows: lastRows, windows: s.windows, lap: s.lap, fuelLeft: s.fuelLeft, reserve: p.reserve, burnRate: s.burnRate,
+			avgGreenMs: s.avgGreenMs, targetMs: p.targetMs, timeLeftMs: official !== null ? official : s.timeLeftMs,
+			nowMs: now, lastCrossingMs: lastCrossingMs(lastRows),
+			liveFlag: o.live ? { live: true, stale: !!o.stale, flag: o.flag } : null,
+			cautionRateKnown: p.cautionExplicit !== null || driverCaution, cautionRateL: p.cautionExplicit,
+			lapFactor: p.cautionLapFactor, fuelFactor: p.cautionFuelFactor, cautionLaps: p.cautionLaps
+		});
+	}
+	function stopTimeParts(est) {
+		if (!est || est.status === 'none') { return null; }
+		var count = function (ms) { return S.fmtMs(ms, false, 0); };
+		var tag = est.caution ? ' (under caution)' : '';
+		var parts = {
+			cls: est.caution ? 'warn' : '', opens: '', label: 'Pit by time' + tag,
+			title: 'Expecting ' + fmt(est.lapMs) + ' laps' + (est.caution ? ' under caution' : ' at green pace') + ', pit by lap ' + est.latestLap
+				+ (est.earliestLap !== est.latestLap ? ' (window from lap ' + est.earliestLap + ')' : '')
+				+ (est.caution ? '. Assumes ' + est.cautionLeft + ' more caution lap' + (est.cautionLeft === 1 ? '' : 's') + ', then green' : '')
+		};
+		if (est.status === 'finish') {
+			return Object.assign(parts, { text: 'No stop needed', sub: 'fuel lasts to the flag', cls: 'good' });
+		}
+		if (est.status === 'now') {
+			return Object.assign(parts, { text: 'Stop now', sub: 'last lap to pit', cls: 'bad' });
+		}
+		parts.text = 'Pit by ' + count(est.latestMs);
+		parts.sub = '~' + clockOfDay(est.latestAt);
+		if (est.status === 'wait') { parts.opens = 'window opens in ' + count(est.earliestMs); }
+		else { parts.cls = est.caution ? 'warn' : 'good'; }
+		return parts;
+	}
+	function stopTimeCell(box, s) {
+		var x = stopTimeParts(stopEstimate(s));
+		if (!x) { return; }
+		readoutCell(box, x.label, x.text, 'stop-time ' + x.cls);
+		var div = box.lastChild;
+		div.id = 'ro-stop';
+		div.title = x.title;
+		div.insertBefore(cell('span', x.sub, 'sub'), div.lastChild);
+		div.insertBefore(cell('span', x.opens, 'sub opens'), div.lastChild);
+	}
+	function tickStopTime() {
+		var div = $('ro-stop');
+		if (!div || !lastSummary) { return; }
+		var x = stopTimeParts(stopEstimate(lastSummary));
+		if (!x) { return; }
+		div.className = 'stop-time ' + x.cls;
+		div.title = x.title;
+		div.querySelector('.val').textContent = x.text;
+		div.querySelector('.sub').textContent = x.sub;
+		div.querySelector('.opens').textContent = x.opens;
+		div.querySelector('.lbl').textContent = x.label;
 	}
 
 	function renderReadout(s) {
@@ -551,6 +623,7 @@
 		if (s.windows.length) {
 			var w = s.windows[0];
 			readoutCell(box, 'Next stop window', w.earliest === w.latest ? 'lap ' + w.latest : w.earliest + '–' + w.latest, w.earliest <= s.lap + 1 ? 'good' : '');
+			stopTimeCell(box, s);
 		}
 		var stopsText = s.stopsLeft === null ? '' : String(s.stopsLeft);
 		if (s.requiredStopsLeft > (s.stopsLeft || 0)) {
@@ -2611,6 +2684,7 @@
 	setInterval(heartbeat, HEARTBEAT_MS);
 	setInterval(function () { safely('lap clock', tickLapClock); }, 250);
 	setInterval(function () { safely('flags', tickFlags); }, 1000);
+	setInterval(function () { safely('stop time', tickStopTime); }, 1000);
 	setInterval(sync, 5000);
 	window.addEventListener('online', sync);
 })();

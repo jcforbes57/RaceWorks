@@ -572,4 +572,140 @@ test('lap times typed on a phone number pad (no colon key)', () => {
 	assert.strictEqual(S.parseMs('1.35.5x'), null, 'still rejects junk');
 });
 
+// ── Time until the next stop (stopTime) ────────────────────────────────────
+
+const lapRow = (flag, ms, extra) => Object.assign({ flag, lap_ms: ms, isPit: false, burn: flag === 'Y' ? 1.0 : 2.0 }, extra);
+const stopIn = (over) => Object.assign({
+	rows: [lapRow('G', 99000), lapRow('G', 101000), lapRow('G', 100000), lapRow('G', 100000), lapRow('G', 100000)],
+	windows: [{ stop: 1, earliest: 30, latest: 34 }],
+	lap: 20, fuelLeft: 30, reserve: 2, burnRate: 2.0,
+	avgGreenMs: 104000, targetMs: 105000, timeLeftMs: 10000000,
+	nowMs: 1000000, lastCrossingMs: 980000,
+	liveFlag: null, cautionRateKnown: true, lapFactor: null, fuelFactor: null
+}, over || {});
+
+test('stop time under green: window laps at the median of the last 5 green laps', () => {
+	const r = S.stopTime(stopIn());
+	assert.strictEqual(r.status, 'wait');
+	assert.strictEqual(r.caution, false);
+	assert.strictEqual(r.lapMs, 100000);
+	// 80 s left of lap 20, then whole laps: lap 30 ends 9 laps later, lap 34 13.
+	assert.strictEqual(r.earliestMs, 80000 + 9 * 100000);
+	assert.strictEqual(r.latestMs, 80000 + 13 * 100000);
+	assert.strictEqual(r.latestAt, 1000000 + r.latestMs);
+});
+
+test('stop time counts down between laps and restarts when a lap lands', () => {
+	const a = S.stopTime(stopIn({ nowMs: 1010000 }));
+	assert.strictEqual(a.latestMs, 70000 + 13 * 100000);
+	const b = S.stopTime(stopIn({ nowMs: 1100000, lastCrossingMs: 1100000, lap: 21 }));
+	assert.strictEqual(b.latestMs, 100000 + 12 * 100000);
+});
+
+test('stop time never goes negative on an overdue lap', () => {
+	const r = S.stopTime(stopIn({ nowMs: 1500000 }));
+	assert.strictEqual(r.latestMs, 13 * 100000);
+	assert.ok(r.earliestMs >= 0);
+});
+
+test('stop time uses the median of the last 5 green laps of the stint only', () => {
+	const rows = [lapRow('G', 90000), lapRow('G', 90000), lapRow('G', 90000, { isPit: true }),
+		lapRow('G', 110000), lapRow('G', 130000), lapRow('G', 120000), lapRow('Y', 200000), lapRow('G', 500000, { excluded: true })];
+	const r = S.stopTime(stopIn({ rows }));
+	// Stint after the pit: the out-lap (110000) is skipped; 130000 and 120000 are only 2 laps, so the sheet's average green lap is used.
+	assert.strictEqual(r.lapMs, 104000);
+	const more = rows.concat([lapRow('G', 125000), lapRow('G', 121000)]);
+	assert.strictEqual(S.stopTime(stopIn({ rows: more })).lapMs, 123000, 'median of 130000, 120000, 125000, 121000');
+});
+
+test('stop time falls back to the plan lap time with no average green lap', () => {
+	assert.strictEqual(S.stopTime(stopIn({ rows: [], avgGreenMs: null })).lapMs, 105000);
+});
+
+test('stop time under caution with caution laps on the sheet uses their medians', () => {
+	const rows = stopIn().rows.concat([lapRow('Y', 150000), lapRow('Y', 170000), lapRow('Y', 160000)]);
+	const r = S.stopTime(stopIn({ rows }));
+	assert.strictEqual(r.caution, true);
+	assert.strictEqual(r.lapMs, 160000);
+	// The 3 yellow laps already run are not more than the assumed 3, so 3 more:
+	// 3 laps at 1.0 L, then 25 L left at 2.0 L is 12 green laps: latest lap 35.
+	assert.strictEqual(r.cautionLeft, 3);
+	assert.strictEqual(r.latestLap, 35);
+	assert.strictEqual(r.earliestLap, 30);
+	assert.strictEqual(r.earliestMs, 140000 + 2 * 160000 + 7 * 100000);
+	assert.strictEqual(r.latestMs, 140000 + 2 * 160000 + 12 * 100000);
+});
+
+test('stop time under caution with no caution laps uses the factors (1.4 lap time, 0.5 fuel by default)', () => {
+	const r = S.stopTime(stopIn({ liveFlag: { live: true, stale: false, flag: 'Yellow' } }));
+	assert.strictEqual(r.caution, true);
+	assert.strictEqual(r.lapMs, 140000);
+	assert.strictEqual(r.cautionLeft, 3);
+	assert.strictEqual(r.latestLap, 35);
+	assert.strictEqual(r.earliestMs, 120000 + 2 * 140000 + 7 * 100000);
+	assert.strictEqual(r.latestMs, 120000 + 2 * 140000 + 12 * 100000);
+	const custom = S.stopTime(stopIn({ liveFlag: { live: true, flag: 'Code 35' }, lapFactor: 2, fuelFactor: 0.8 }));
+	assert.strictEqual(custom.lapMs, 200000);
+	assert.strictEqual(custom.latestLap, 34, '3 laps at 1.6 L, then 23.2 L at 2.0 L is 11 green laps');
+});
+
+test('stop time under caution with no caution laps uses the plan\'s yellow fuel rate over the factor', () => {
+	const r = S.stopTime(stopIn({ liveFlag: { live: true, flag: 'Yellow' }, cautionRateL: 1.6 }));
+	assert.strictEqual(r.lapMs, 140000);
+	assert.strictEqual(r.latestLap, 34);
+});
+
+test('stop time assumes a set number of caution laps, then 1 more once a caution has run longer', () => {
+	const live = { live: true, stale: false, flag: 'Yellow' };
+	assert.strictEqual(S.stopTime(stopIn({ liveFlag: live, cautionLaps: 5 })).cautionLeft, 5);
+	assert.strictEqual(S.stopTime(stopIn({ liveFlag: live })).cautionLeft, 3, 'default is 3');
+	const longRun = stopIn().rows.concat([lapRow('Y', 150000), lapRow('YG', 170000), lapRow('Y', 160000), lapRow('Y', 160000)]);
+	const r = S.stopTime(stopIn({ rows: longRun, liveFlag: live }));
+	assert.strictEqual(r.cautionLeft, 1, '4 yellow laps plus the live one is more than 3');
+	// One more caution lap (160 s, 20 s of it run), then green laps.
+	assert.strictEqual(r.latestMs, 140000 + (r.latestLap - 21) * 100000);
+});
+
+test('stop time with caution laps but no yellow fuel rate uses the fuel factor', () => {
+	const rows = stopIn().rows.concat([lapRow('Y', 150000, { burn: 2.0 }), lapRow('Y', 170000, { burn: 2.0 })]);
+	const r = S.stopTime(stopIn({ rows, cautionRateKnown: false }));
+	assert.strictEqual(r.lapMs, 160000);
+	assert.strictEqual(r.latestLap, 35);
+});
+
+test('stop time returns to green pace once the caution ends', () => {
+	const rows = stopIn().rows.concat([lapRow('Y', 150000), lapRow('Y', 170000)]);
+	const lastRowYellow = S.stopTime(stopIn({ rows }));
+	assert.strictEqual(lastRowYellow.caution, true, 'no live flag: the latest lap decides');
+	const live = S.stopTime(stopIn({ rows, liveFlag: { live: true, stale: false, flag: 'Green' } }));
+	assert.strictEqual(live.caution, false, 'a live green wins over the yellow lap');
+	assert.strictEqual(live.latestLap, 34);
+	const stale = S.stopTime(stopIn({ rows, liveFlag: { live: true, stale: true, flag: 'Green' } }));
+	assert.strictEqual(stale.caution, true, 'a stale live flag is ignored');
+	const greenRows = rows.concat([lapRow('G', 101000)]);
+	assert.strictEqual(S.stopTime(stopIn({ rows: greenRows })).caution, false);
+});
+
+test('stop time: in the window and stop now', () => {
+	assert.strictEqual(S.stopTime(stopIn({ windows: [{ stop: 1, earliest: 21, latest: 25 }] })).status, 'window');
+	assert.strictEqual(S.stopTime(stopIn({ windows: [{ stop: 1, earliest: 21, latest: 21 }] })).status, 'now');
+});
+
+test('stop time: the finish comes before the stop', () => {
+	const r = S.stopTime(stopIn({ timeLeftMs: 1000000 }));
+	assert.strictEqual(r.status, 'finish');
+	const slow = S.stopTime(stopIn({ liveFlag: { live: true, flag: 'FCY' }, timeLeftMs: 1800000 }));
+	assert.strictEqual(slow.status, 'wait', 'a caution assumption alone never says no stop needed');
+});
+
+test('stop time: nothing to say without a window', () => {
+	assert.strictEqual(S.stopTime(stopIn({ windows: [] })).status, 'none');
+	assert.strictEqual(S.stopTime(stopIn({ burnRate: 0 })).status, 'none');
+});
+
+test('caution flag wording', () => {
+	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
+	['Green', 'Red', 'Checkered', '', null].forEach((t) => assert.ok(!S.isCautionFlagText(t), String(t)));
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
