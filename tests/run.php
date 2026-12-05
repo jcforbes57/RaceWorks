@@ -1077,5 +1077,46 @@ $a->update('strategy_plans', $bgPlan, ['race_start_at' => Telemetry::dt($bgNow -
 Timing::noteSession($a, $a->find('strategy_plans', $bgPlan), 'rm:4242:12', null);
 check($a->find('strategy_plans', $bgPlan)['timing_seen_session'] === 'rm:4242:11', 'seen session: a session far from the sheet\'s own isn\'t noted');
 
+// Review fixes: big batches, the sheet that is noted, class for our car, event filter, clamps.
+$bigLaps = [];
+for ($n = 1; $n <= 250; $n++) {
+	$bigLaps[] = ['kind' => 'official_lap', 'race' => '4242', 'session_key' => 'rm:4242:big', 'session_name' => 'Big', 'car' => '88', 'lap' => $n,
+		'lap_ms' => 100000, 'total_ms' => $n * 100000, 'crossed_utc' => $bgNow - 400000 + $n * 1000];
+}
+$r = (new Bridge($a))->timing(['items' => $bigLaps]);
+check($r['laps'] === 250 && (int) $a->value("SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id AND session_key = 'rm:4242:big'") === 250, 'timing: a batch of 250 laps for one car is kept whole');
+
+$a->update('strategy_plans', $bgPlan, ['race_start_at' => Telemetry::dt($bgNow - 600000), 'timing_seen_session' => null, 'timing_class' => null, 'timing_fill' => 1]);
+$bgIdle = $a->insert('strategy_plans', ['event_id' => $bgEvent, 'entry_id' => $bgEntry, 'name' => 'Idle sheet', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$bgLap2 = fn (int $n) => ['kind' => 'official_lap', 'race' => '4242', 'session_key' => 'rm:4242:20', 'session_name' => 'Q', 'car' => '88', 'lap' => $n,
+	'lap_ms' => 100000, 'total_ms' => $n * 100000, 'crossed_utc' => $bgNow - 100000 + $n * 1000];
+(new Bridge($a))->timing(['items' => [$bgLap2(1)]]);
+check($a->find('strategy_plans', $bgPlan)['timing_seen_session'] === 'rm:4242:20' && $a->find('strategy_plans', $bgIdle)['timing_seen_session'] === null, 'bridge: only the sheet the laps go to learns the session');
+$a->update('strategy_plans', $bgPlan, ['timing_seen_session' => null, 'race_start_at' => Telemetry::dt($bgNow - 5 * 86400000)]);
+(new Bridge($a))->timing(['items' => [$bgLap2(2)]]);
+check($a->find('strategy_plans', $bgPlan)['timing_seen_session'] === null, 'bridge: a lap far from the sheet\'s own session isn\'t noted on it');
+
+$a->update('strategy_plans', $bgPlan, ['race_start_at' => Telemetry::dt($bgNow - 600000)]);
+$bgClass = fn (array $over) => $over + ['kind' => 'class_best', 'race' => '4242', 'session_key' => 'rm:4242:20', 'session_name' => 'Q', 'class' => 'GTO', 'ms' => 97000, 'car' => '12', 'name' => 'X'];
+(new Bridge($a))->timing(['items' => [$bgClass([])]]);
+check($a->find('strategy_plans', $bgPlan)['timing_class'] === null, 'class best: without for_car the sheet\'s class is left alone');
+(new Bridge($a))->timing(['items' => [$bgClass(['for_car' => '88'])]]);
+check($a->find('strategy_plans', $bgPlan)['timing_class'] === 'GTO', 'class best: for_car sets that car\'s sheet class');
+
+$bgEvent2 = $a->insert('events', ['name' => 'Other event', 'start_date' => $bgToday, 'end_date' => $bgToday]);
+$bgEntryB = $a->insert('event_entries', ['event_id' => $bgEvent2, 'asset_id' => $bgCar, 'race_number' => '88']);
+$bgPlan2 = $a->insert('strategy_plans', ['event_id' => $bgEvent2, 'entry_id' => $bgEntryB, 'name' => 'Other sheet', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($bgNow - 500000)]);
+$a->update('strategy_plans', $bgPlan, ['timing_from_at' => Telemetry::dt($bgNow - 900000), 'timing_session' => null]);
+$r = (new Bridge($a))->timing(['items' => [$bgLap2(3)]]);
+check($r['filled'] === 1 && (int) $a->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p', ['p' => $bgPlan2]) === 0, 'timing: laps fill the sheet of the event the race belongs to, not the car\'s newest sheet');
+
+(new Bridge($a))->report($bgReport(['bridge_id' => 'b-3', 'podium' => ['state' => 'ok', 'cookie_saved_utc' => -5]]));
+(new Bridge($a))->report($bgReport(['bridge_id' => 'b-4', 'podium' => ['state' => 'ok', 'cookie_saved_utc' => 99999999999999999]]));
+check($a->value("SELECT COUNT(*) FROM bridge_reports WHERE team_id = :team_id AND bridge_id IN ('b-3', 'b-4') AND cookie_saved_at IS NULL") == 2, 'status: an impossible cookie time is dropped');
+$r = (new Bridge($a))->timing(['items' => [['kind' => 'official_flag', 'race' => '4242', 'session_key' => 'rm:4242:20', 'flag' => 'Red', 'start_utc' => 0]]]);
+check($r['flags'] === 0 && $r['ignored'] === 1, 'timing: an impossible flag time is ignored');
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

@@ -160,12 +160,14 @@ final class Timing {
 	 * Note the timing session a run sheet is about, for the debrief: only
 	 * while the sheet's own session is on (30 min either side), or, with no
 	 * start time, the first one it saw. $class (our class, when sent) is kept
-	 * with it. Shared by the browser's laps and the bridge's.
+	 * with it. $atSec is the moment the session is judged at (the bridge passes
+	 * the lap's crossing; the browser's laps are live, so now). Shared by the browser's laps and the bridge's.
 	 */
-	public static function noteSession(Scope $s, array $plan, string $sessionKey, ?string $class = null): void {
+	public static function noteSession(Scope $s, array $plan, string $sessionKey, ?string $class = null, ?int $atSec = null): void {
+		$at = $atSec ?? time();
 		$start = $plan['race_start_at'] ? strtotime($plan['race_start_at'] . ' UTC') : null;
 		$covers = $start === null ? $plan['timing_seen_session'] === null
-			: time() >= $start - 1800 && time() <= $start + intdiv((int) $plan['race_length_ms'], 1000) + 1800;
+			: $at >= $start - 1800 && $at <= $start + intdiv((int) $plan['race_length_ms'], 1000) + 1800;
 		if ($covers && ($plan['timing_seen_session'] !== $sessionKey || $class !== null)) {
 			$s->execute(
 				'UPDATE strategy_plans SET timing_seen_session = :key, timing_class = COALESCE(:class, timing_class) WHERE id = :id AND team_id = :team_id',

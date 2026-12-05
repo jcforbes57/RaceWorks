@@ -109,7 +109,7 @@ final class Bridge {
 				'id' => \RaceWorks\Core\Uuid::v7(), 'bridge' => $bridgeId,
 				'version' => is_string($body['version'] ?? null) ? mb_substr($body['version'], 0, 40) : null,
 				'state' => is_string($body['podium']['state'] ?? null) ? mb_substr($body['podium']['state'], 0, 20) : null,
-				'saved' => is_numeric($saved) && $saved > 0 ? gmdate('Y-m-d H:i:s', intdiv((int) $saved, 1000)) : null,
+				'saved' => is_numeric($saved) && $saved >= 946684800000 && $saved <= (time() + 86400) * 1000 ? gmdate('Y-m-d H:i:s', intdiv((int) $saved, 1000)) : null,
 				'json' => json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
 			],
 		);
@@ -182,12 +182,19 @@ final class Bridge {
 					$out['ignored']++;
 					continue;
 				}
-				$plan = $telemetry->fillPlanId($entry['asset_id'], Telemetry::dt($lap['crossed_ms']), 'timing');
+				$plan = $telemetry->fillPlanId($entry['asset_id'], Telemetry::dt($lap['crossed_ms']), 'timing', $entry['event_id']);
 				$buckets[$entry['asset_id'] . '|' . $session . '|' . $plan] ??= $entry + ['session' => $session, 'name' => $name, 'plan' => $plan, 'laps' => []];
 				$buckets[$entry['asset_id'] . '|' . $session . '|' . $plan]['laps'][] = $lap;
 			} elseif ($kind === 'class_best') {
 				$timing->classBest($session, $name, ['class' => $item['class'] ?? null, 'ms' => $item['ms'] ?? null, 'car' => $item['car'] ?? null, 'name' => $item['name'] ?? null]);
-			} elseif ($kind === 'official_flag' && is_numeric($item['start_utc'] ?? null) && trim((string) ($item['flag'] ?? '')) !== '') {
+				// for_car: our car this class is for; its sheet learns the class, as when its browser sends it.
+				$nowUtc = Telemetry::dt($now);
+				$ours = is_scalar($item['for_car'] ?? null) ? $this->entryFor($events, trim((string) $item['for_car']), $nowUtc) : null;
+				$sheet = $ours === null ? null : $telemetry->fillPlanId($ours['asset_id'], $nowUtc, 'timing', $ours['event_id']);
+				if ($sheet !== null && trim((string) ($item['class'] ?? '')) !== '') {
+					Timing::noteSession($this->s, $this->s->find('strategy_plans', $sheet), $session, (string) $item['class']);
+				}
+			} elseif ($kind === 'official_flag' && is_numeric($item['start_utc'] ?? null) && $item['start_utc'] >= $now - 7 * 86_400_000 && $item['start_utc'] <= $now + 120_000 && trim((string) ($item['flag'] ?? '')) !== '') {
 				$out['flags'] += $this->s->execute(
 					'INSERT IGNORE INTO timing_flags (id, team_id, race, session_key, flag, started_at, created_at, updated_at)
 					 VALUES (:id, :team_id, :race, :session, :flag, :at, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
@@ -200,16 +207,15 @@ final class Bridge {
 		}
 		foreach ($buckets as $b) {
 			$plan = $b['plan'] === null ? null : $this->s->find('strategy_plans', $b['plan']);
-			$r = $timing->record($plan, $b['asset_id'], $b['number'], $b['session'], $b['name'], $b['laps']);
-			$out['laps'] += $r['recorded'];
-			$out['filled'] += $r['filled'];
-			// The sheets of this car at the race learn which timing session they saw.
-			foreach ($this->s->all(
-				'SELECT sp.* FROM strategy_plans sp JOIN event_entries en ON en.id = sp.entry_id AND en.team_id = sp.team_id
-				 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.event_id = :event',
-				['asset' => $b['asset_id'], 'event' => $b['event_id']],
-			) as $sheet) {
-				Timing::noteSession($this->s, $sheet, $b['session']);
+			// record() takes at most MAX_LAPS a call.
+			foreach (array_chunk($b['laps'], Timing::MAX_LAPS) as $laps) {
+				$r = $timing->record($plan, $b['asset_id'], $b['number'], $b['session'], $b['name'], $laps);
+				$out['laps'] += $r['recorded'];
+				$out['filled'] += $r['filled'];
+			}
+			// The sheet these laps filled (or would) learns which timing session it saw, judged at the lap's crossing.
+			if ($plan !== null) {
+				Timing::noteSession($this->s, $this->s->find('strategy_plans', $plan['id']), $b['session'], null, intdiv(max(array_column($b['laps'], 'crossed_ms')), 1000));
 			}
 		}
 		return $out;

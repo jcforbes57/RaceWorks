@@ -17,6 +17,7 @@ use RaceWorks\Telemetry;
  */
 final class BridgeController {
 	private const MAX_BODY_BYTES = 8_000_000;
+	private const MAX_STATUS_BYTES = 256_000;
 
 	public function follow(Request $request): Response {
 		$bridge = $this->bridge($request);
@@ -27,7 +28,7 @@ final class BridgeController {
 		return $this->withBody($request, function (Bridge $bridge, array $body) {
 			$bridge->report($body);
 			return ['ok' => true];
-		});
+		}, self::MAX_STATUS_BYTES);
 	}
 
 	public function timing(Request $request): Response {
@@ -35,18 +36,21 @@ final class BridgeController {
 	}
 
 	/** Authenticate, read the (maybe gzip) JSON body, and answer with what $run returns. */
-	private function withBody(Request $request, callable $run): Response {
+	private function withBody(Request $request, callable $run, int $maxBytes = self::MAX_BODY_BYTES): Response {
 		$bridge = $this->bridge($request);
 		if ($bridge instanceof Response) {
 			return $bridge;
 		}
 		$body = $request->body();
-		if (strlen($body) > self::MAX_BODY_BYTES) {
+		if (strlen($body) > $maxBytes) {
 			return Response::json(['error' => 'Request too large; send smaller batches.'], 413);
 		}
 		$data = Telemetry::decodeBody($body, $request->header('Content-Encoding'));
 		if ($data === null) {
 			return Response::json(['error' => 'Body is not JSON (or gzip-compressed JSON), or is over 10 MB unzipped.'], 400);
+		}
+		if ($maxBytes < self::MAX_BODY_BYTES && strlen((string) json_encode($data)) > $maxBytes) {
+			return Response::json(['error' => 'Request too large.'], 413);
 		}
 		try {
 			return Response::json($run($bridge, $data));

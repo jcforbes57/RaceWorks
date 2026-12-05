@@ -570,11 +570,11 @@ final class Telemetry {
 	/**
 	 * The car's run sheet with fill on that this lap belongs to, if any
 	 * ($source 'telemetry', or 'timing' for official laps): the most recently
-	 * switched on, among sheets whose event's dates cover the lap. Read without locks (fill() locks and re-checks the
+	 * switched on, among sheets whose event's dates cover the lap (and, with $eventId, of that event). Read without locks (fill() locks and re-checks the
 	 * one it picks): locking through this join would also lock the team,
 	 * event and track rows, which two cars of one team need at once.
 	 */
-	public function fillPlanId(string $assetId, string $endAt, string $source = 'telemetry'): ?string {
+	public function fillPlanId(string $assetId, string $endAt, string $source = 'telemetry', ?string $eventId = null): ?string {
 		$source = $source === 'timing' ? 'timing' : 'telemetry';
 		$candidates = $this->s->all(
 			'SELECT sp.id, e.start_date AS event_start, e.end_date AS event_end, COALESCE(t.timezone, tm.timezone) AS event_zone
@@ -585,8 +585,9 @@ final class Telemetry {
 			 JOIN teams tm ON tm.id = sp.team_id
 			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.' . $source . '_fill = 1
 			 AND sp.' . $source . '_from_at IS NOT NULL AND sp.' . $source . '_from_at <= :end
+			 ' . ($eventId === null ? '' : 'AND sp.event_id = :event') . '
 			 ORDER BY sp.' . $source . '_from_at DESC',
-			['asset' => $assetId, 'end' => $endAt],
+			['asset' => $assetId, 'end' => $endAt] + ($eventId === null ? [] : ['event' => $eventId]),
 		);
 		foreach ($candidates as $c) {
 			if (self::eventCovers(['start_date' => $c['event_start'], 'end_date' => $c['event_end']], (string) $c['event_zone'], $endAt)) {
