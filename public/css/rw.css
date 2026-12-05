@@ -1214,9 +1214,10 @@ table.sheet td.low { color: var(--red); }
 table.sheet td.notes { text-align: left; white-space: normal; min-width: 180px; color: var(--text-2); font-family: var(--font); }
 table.sheet td.edit-cell { cursor: pointer; }
 table.sheet td.edit-cell:hover { outline: 1px solid var(--line-strong); }
-/* The lap list scrolls inside its own box, at most a screen tall, so its
-   sticky header stays on screen however far the list is scrolled. */
-.sheet-wrap { overflow: auto; max-height: calc(100dvh - 24px); border-top: 1px solid var(--line); }
+/* The lap list scrolls inside its own box, short enough to fit under the
+   sticky top bar and flag banner, so its sticky header stays on screen however
+   far the list is scrolled. */
+.sheet-wrap { overflow: auto; max-height: calc(100dvh - 170px); border-top: 1px solid var(--line); }
 .plan-details { margin-top: 18px; }
 .plan-details summary {
 	cursor: pointer;
