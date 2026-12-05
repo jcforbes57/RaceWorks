@@ -369,6 +369,8 @@
 			if (r.runNo && state.collapsedRuns[runKey(runsByNo[r.runNo])]) { classes.push('run-collapsed'); }
 			if (r.excluded) { classes.push('excluded'); }
 			if (r.isPit) { classes.push('pit'); }
+			if (r.flag === 'Y') { classes.push('lap-yellow'); } else if (r.flag === 'GY' || r.flag === 'YG') { classes.push('lap-yellow-part'); }
+			else if (r.flag === 'R') { classes.push('lap-red'); }
 			if (r.predicted) { classes.push('predicted'); }
 			if (state.outbox[r.id]) { classes.push('pending'); }
 			tr.className = classes.join(' ');
@@ -406,15 +408,25 @@
 			if (!r.predicted) { lastReal = tr; }
 			frag.appendChild(tr);
 		});
+		// Redrawing empties the table for a moment, which would snap the list
+		// (or, on a phone, the page) back to the top: keep where the reader is.
+		var wrap = body.closest('.sheet-wrap');
+		var keepTop = wrap ? wrap.scrollTop : 0;
+		var keepY = window.pageYOffset;
+		var shownReal = body.querySelectorAll('tr:not(.predicted):not(.run-head)');
+		var following = isOnScreen(shownReal.length ? shownReal[shownReal.length - 1] : null, wrap);
 		body.textContent = '';
 		body.appendChild(frag);
+		if (wrap) { wrap.scrollTop = keepTop; }
+		if (window.pageYOffset !== keepY) { window.scrollTo(window.pageXOffset, keepY); }
 		// New laps go at the bottom of the real laps; keep that point in view
-		// (only when a lap is added, so we don't fight someone scrolling).
+		// when a lap is added and the reader was watching the latest lap, so
+		// someone scrolled back through the stint stays where they are.
 		var realCount = rows.filter(function (r) { return !r.predicted; }).length;
 		if (realCount !== state.shownRealCount) {
+			var first = state.shownRealCount === undefined;
 			state.shownRealCount = realCount;
-			var wrap = body.closest('.sheet-wrap');
-			if (wrap) {
+			if (wrap && (following || first)) {
 				if (lastReal) {
 					var rowBox = lastReal.getBoundingClientRect();
 					var wrapBox = wrap.getBoundingClientRect();
@@ -1620,6 +1632,21 @@
 		box.appendChild(actions);
 	}
 
+	// Whether any of el is visible on screen and inside the scrolling box
+	// (the box may not scroll, as on a phone, where the page does). True when
+	// there is nothing to look at yet.
+	function isOnScreen(el, box) {
+		if (!el) { return true; }
+		var r = el.getBoundingClientRect();
+		var top = 0, bottom = window.innerHeight;
+		if (box) {
+			var b = box.getBoundingClientRect();
+			top = Math.max(top, b.top);
+			bottom = Math.min(bottom, b.bottom);
+		}
+		return r.bottom > top && r.top < bottom;
+	}
+
 	// ── Lap clock ───────────────────────────────────────────────────────────
 	// A dot running along a thin line: where the car should be on the lap it's
 	// on now, from when the last lap ended and the expected lap time for the
@@ -1659,13 +1686,34 @@
 		}
 		return typed;
 	}
+	// The flag the car is running under right now, as a sheet flag letter:
+	// Race Monitor's live flag first, else the flag receiver's track flag.
+	// Null when neither is known, so the sheet's own flag decides.
+	function liveFlagLetter() {
+		var o = state.official;
+		var name = o && o.live && !o.stale ? String(o.flag || '').toLowerCase() : '';
+		if (name) {
+			if (/red/.test(name)) { return 'R'; }
+			if (/yellow|fcy|caution|full course|code ?-?35|purple/.test(name)) { return 'Y'; }
+			if (/green/.test(name)) { return 'G'; }
+		}
+		var t = state.telemetry;
+		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
+		var tr = t && t.flags && t.flags.track;
+		if (tr && seen !== null && seen <= FLAG_STALE_S) {
+			if (tr.level === 'red') { return 'R'; }
+			if (tr.level === 'yellow' || tr.level === 'purple') { return 'Y'; }
+			if (tr.level === 'green') { return 'G'; }
+		}
+		return null;
+	}
 	var clockRows = [];
 	function renderLapClock(rows) { clockRows = rows; tickLapClock(); }
 	function tickLapClock() {
 		var box = $('lap-clock');
 		if (!box) { return; }
 		var real = clockRows.filter(function (r) { return !r.predicted; });
-		var flag = state.editor.is_me ? state.flag : (real.length ? real[real.length - 1].flag : 'G');
+		var flag = liveFlagLetter() || (state.editor.is_me ? state.flag : (real.length ? real[real.length - 1].flag : 'G'));
 		var expected = expectedLapMs(clockRows, flag);
 		var from = lastCrossingMs(clockRows);
 		var over = lastSummary && lastSummary.timeLeftMs <= 0 && real.length;
@@ -1680,6 +1728,8 @@
 			text.textContent = over ? 'Session over' : 'Lap clock starts when the next lap is entered';
 			return;
 		}
+		box.classList.remove('flag-green', 'flag-yellow', 'flag-red', 'flag-black', 'flag-pace');
+		box.classList.add('flag-' + (FLAG_GROUP[flag] || 'green'));
 		var since = serverNow() - from;
 		var frac = since / expected;
 		dot.style.left = Math.max(0, Math.min(1, frac)) * 100 + '%';
