@@ -43,6 +43,8 @@
 		problem: null,
 		offline: false,
 		runs: boot.runs || [],
+		// Notes typed on laps with no row yet, by lap number.
+		planned: boot.plannedNotes || {},
 		// Server clock minus this device's clock, so every screen's lap clock agrees.
 		clockOffset: boot.nowMs ? boot.nowMs - Date.now() : 0,
 		collapsedRuns: {},
@@ -352,6 +354,7 @@
 			// Race mode fills in the rest of the race; the others show laps run only.
 			result = mode() === 'race' ? S.forecast(state.plan, merged()) : S.compute(state.plan, merged());
 			lastSummary = result.summary;
+			result.rows.forEach(function (r) { if (r.predicted) { r.notes = state.planned[r.seq] || null; } });
 			sheetRows = result.rows;
 			lastResult = result;
 		});
@@ -408,7 +411,7 @@
 			if (r.predicted) { classes.push('predicted'); }
 			if (state.outbox[r.id]) { classes.push('pending'); }
 			tr.className = classes.join(' ');
-			if (!r.predicted) { tr.dataset.lapId = r.id; }
+			tr.dataset.lapId = r.id;
 			COLS.forEach(function (c, ci) {
 				var key = colKeyList[ci];
 				var td = cell('td', c[1](r), c[2] ? c[2](r) : '');
@@ -3199,13 +3202,43 @@
 	// `before` runs just ahead of the save, whose redraw must not see the editor.
 	function saveCell(id, key, value, seen, before) {
 		var lap = find(id);
-		if (!lap) { return { saved: false }; }
+		if (!lap) {
+			var ahead = sheetRow(id);
+			return ahead && ahead.predicted && key === 'notes' ? savePlannedNote(ahead.seq, value, before, id) : { saved: false };
+		}
 		var res = IE.applyEdit(lap, key, value, inlineCtx);
 		if (res.error) { return { error: res.error }; }
 		if (!res.changed) { return { saved: false }; }
 		if (before) { before(); }
 		inline.flash = { id: id, key: key };
 		queue(IE.withSeen(res.lap, seen || IE.seenOf(lap)));
+		return { saved: true };
+	}
+
+	// A note on a lap with no row yet is saved at once, by lap number; it is not queued with the laps.
+	function savePlannedNote(seq, value, before, id) {
+		var text = String(value || '').trim().slice(0, 255);
+		var was = state.planned[seq] || '';
+		if (text === was) { return { saved: false }; }
+		if (before) { before(); }
+		inline.flash = { id: id, key: 'notes' };
+		if (text) { state.planned[seq] = text; } else { delete state.planned[seq]; }
+		render();
+		RW.postJSON('/strategy/' + planId + '/planned-note', { seq: seq, note: text })
+			.then(function (res) {
+				state.planned = res.planned_notes;
+				adoptRevision(res.revision);
+				render();
+			})
+			.catch(function (err) {
+				var lost = err.status === 409 && err.data && err.data.editor;
+				if (lost) { state.editor = err.data.editor; }
+				if (was) { state.planned[seq] = was; } else { delete state.planned[seq]; }
+				state.problem = lost ? 'You are no longer in control. That note was not saved.'
+					: err.status === 409 ? 'That lap now has its own row: edit its note there.' : 'Offline. That note was not saved.';
+				render();
+				poll();
+			});
 		return { saved: true };
 	}
 
@@ -3248,7 +3281,7 @@
 
 	function openInline(id, key, kind) {
 		if (!closeInline(true)) { return; }
-		var lap = find(id);
+		var lap = find(id) || sheetRow(id);
 		if (!lap) { return; }
 		hideTip();
 		inline.open = { id: id, key: key, kind: kind, seen: IE.seenOf(lap), el: null, pop: null, error: '' };
@@ -3616,6 +3649,7 @@
 					state.clockOffset = res.nowMs - (asked + Date.now()) / 2;
 				}
 				if (res.runs) { state.runs = res.runs; }
+				if (res.planned_notes) { state.planned = res.planned_notes; }
 				var wasMe = state.editor.is_me;
 				state.editor = res.editor;
 				if (res.telemetry) { state.telemetry = res.telemetry; }

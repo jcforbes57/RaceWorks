@@ -1051,7 +1051,7 @@
 		for (var i = 1; i <= n; i++) {
 			var isPit = !!pits[s.lap + i];
 			synth.push({
-				id: 'forecast-' + i,
+				id: 'forecast-' + (maxSeq + i),
 				seq: maxSeq + i,
 				flag: 'G',
 				lap_ms: avgG + (isPit ? pitExtra : 0),

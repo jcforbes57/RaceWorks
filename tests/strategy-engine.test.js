@@ -345,6 +345,7 @@ test('forecast fills the race with predicted laps and stops that reach the flag'
 	const predicted = f.rows.filter(r => r.predicted);
 	assert.strictEqual(f.rows.length - predicted.length, 30, 'real laps first');
 	assert.strictEqual(predicted.length, 45, 'predicted to the flag');
+	assert.ok(predicted.every(r => r.id === 'forecast-' + r.seq), 'a forecast row\'s id follows its lap number, so an open editor stays on that lap as laps arrive');
 	const pit = predicted.find(r => r.isPit);
 	assert.strictEqual(pit.raceLap, f.summary.windows[0].latest, 'predicted stop at the latest lap of the window');
 	assert.ok(f.rows[f.rows.length - 1].fuelLeft >= 2, 'still above reserve at the flag');
