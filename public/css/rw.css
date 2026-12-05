@@ -923,6 +923,8 @@ td.official { text-decoration: underline solid var(--green); text-underline-offs
 .readout > div.banded .val, .readout > div.banded .lbl { color: inherit; }
 table.sheet td.banded { font-weight: 600; }
 .readout .warn .val { color: var(--orange); }
+.readout .live-tag { margin-left: 6px; padding: 0 4px; border-radius: 3px; background: var(--green-hi); color: #000; font-size: 0.6rem; letter-spacing: 0.08em; }
+.live-fuel-note { margin: -8px 0 12px; font-size: 0.85rem; color: var(--green-hi); }
 .readout .good .val { color: var(--green-hi); }
 .readout .bad .val { color: var(--red); }
 .readout > div.official-clock.stale .val { color: var(--text-3); }

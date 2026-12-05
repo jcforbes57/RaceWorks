@@ -440,6 +440,7 @@
 			stintMs: last ? last.stintMs : 0,
 			stintState: last ? last.stintState : 'none',
 			minDriveLeftMs: p.minDriveMs !== null ? Math.max(p.minDriveMs - (last ? last.stintMs : 0), 0) : null,
+			stintStartFuel: stintStartFuel,
 			dashRate: dashRate,
 			measuredRate: measuredRate,
 			jugsToFull: p.jugFill ? Math.max(p.capacity - fuel, 0) / p.jugFill : null,
@@ -482,6 +483,52 @@
 		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap);
 		summary.runs = runsOf(rows, p);
 		return { rows: rows, summary: summary };
+	}
+
+	/** A live fuel sample older than this (ms) says nothing about the car now. */
+	var LIVE_FUEL_MAX_AGE_MS = 60000;
+
+	/**
+	 * The readout's fuel figures from the car's live telemetry, between lap
+	 * crossings. `result` is compute()'s output for the same plan; `live` is
+	 * the latest sample { utc, used_l, refuels, trusted, lap_refuels } where
+	 * lap_refuels is the refuel count at the end of the newest lap row.
+	 *
+	 * - A refuel newer than the last row (refuels > lap_refuels): the tank is
+	 *   what the stop puts in (capacity, or the litres the crew entered for
+	 *   that stop added to what the last row had) less what's been used since.
+	 * - Same stint: the stint's starting fuel less what's been used since.
+	 * Returns null when the sample is stale, untrusted, or there is no row to
+	 * build on, so the readout keeps the row figures.
+	 */
+	function liveFuel(plan, result, live, nowMs) {
+		if (!live || !result || !result.rows.some(function (r) { return !r.predicted; })) {
+			return null;
+		}
+		var usedL = num(live.used_l);
+		var sampleMs = Date.parse(String(live.utc).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(live.utc)) ? '' : 'Z'));
+		if (usedL === null || !(Number(live.trusted) === 1) || !isFinite(sampleMs) || nowMs - sampleMs > LIVE_FUEL_MAX_AGE_MS) {
+			return null;
+		}
+		var p = normalisePlan(plan);
+		var s = result.summary;
+		var refuelSeen = num(live.refuels) !== null && num(live.lap_refuels) !== null && num(live.refuels) > num(live.lap_refuels);
+		var fuel;
+		if (refuelSeen) {
+			var entered = p.jugStops[s.stops + 1];
+			fuel = (entered !== undefined ? Math.min(p.capacity, s.fuelLeft + entered) : p.capacity) - usedL;
+		} else {
+			fuel = s.stintStartFuel - usedL;
+		}
+		var rate = s.burnRate;
+		var out = { fuelLeft: fuel, refuelSeen: refuelSeen, refuelUtc: refuelSeen ? live.utc : null, utc: live.utc };
+		out.lapsToReserve = rate > 0 ? (fuel - p.reserve) / rate : null;
+		out.pitByLap = out.lapsToReserve !== null ? s.lap + Math.floor(Math.max(out.lapsToReserve, 0)) : null;
+		var finishLap = s.lap + finishLaps(p, s.lap, fuel, rate, s.timeLeftMs, s.avgGreenMs || p.targetMs);
+		out.windows = stopWindows(p, s.lap, fuel, rate, finishLap);
+		var tanks = tanksNeeded(p, s.lap, fuel, rate, finishLap);
+		out.stopsLeft = tanks !== null ? Math.ceil(tanks - 1e-9) : null;
+		return out;
 	}
 
 	/**
@@ -946,6 +993,7 @@
 
 	return {
 		compute: compute,
+		liveFuel: liveFuel,
 		forecast: forecast,
 		stats: stats,
 		pressureMethod: pressureMethod,

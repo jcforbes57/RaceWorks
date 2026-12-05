@@ -294,6 +294,7 @@
 	// ── Rendering ───────────────────────────────────────────────────────────
 
 	var lastSummary = null;
+	var lastResult = null;
 
 	// Each part of the page draws on its own: if one hits a problem (odd data,
 	// a stale cached file), the others, and above all the lap entry form,
@@ -326,10 +327,11 @@
 			// Race mode fills in the rest of the race; the others show laps run only.
 			result = mode() === 'race' ? S.forecast(state.plan, merged()) : S.compute(state.plan, merged());
 			lastSummary = result.summary;
+			lastResult = result;
 		});
 		if (!result) { return null; }
 		safely('progress bar', function () { renderBar(result.summary, result.rows); });
-		safely('read-out', function () { renderReadout(result.summary); });
+		safely('read-out', function () { renderReadout(result.summary, liveFuelNow()); });
 		safely('table', function () { renderTable(result.rows); });
 		safely('stats', function () { renderStats(S.stats(state.plan, merged())); });
 		safely('summary', checkSummary);
@@ -475,7 +477,7 @@
 		var div = $('ro-official');
 		if (was !== now || (now && !div)) {
 			// The box comes or goes: draw the read-out again.
-			if (lastSummary) { safely('read-out', function () { renderReadout(lastSummary); }); }
+			if (lastSummary) { safely('read-out', function () { renderReadout(lastSummary, liveFuelNow()); }); }
 			return;
 		}
 		if (!now || !div) { return; }
@@ -493,8 +495,40 @@
 		}
 	}
 
-	function renderReadout(s) {
+	// The car's live fuel between lap crossings, or null to show the rows' figures.
+	function liveFuelNow() {
+		var t = state.telemetry;
+		return lastResult && t && t.live_fuel ? S.liveFuel(state.plan, lastResult, t.live_fuel, serverNow()) : null;
+	}
+
+	var LIVE_LABELS = /^(Fuel left|Laps to reserve|Laps of fuel|Pit by lap|Next stop window|Stops left)/;
+
+	// The readout with the live fuel figures in place of the rows', each marked "live".
+	function renderReadout(rowSummary, live) {
 		var box = $('readout');
+		var s = live ? Object.assign({}, rowSummary, {
+			fuelLeft: live.fuelLeft, lapsToReserve: live.lapsToReserve, pitByLap: live.pitByLap,
+			windows: live.windows, stopsLeft: live.stopsLeft
+		}) : rowSummary;
+		readoutCells(box, s);
+		var note = $('live-fuel-note');
+		if (note) {
+			note.hidden = !(live && live.refuelSeen);
+			if (live && live.refuelSeen) {
+				var at = new Date(Date.parse(String(live.refuelUtc).replace(' ', 'T') + 'Z'));
+				note.textContent = 'Refuel seen ' + at.toLocaleTimeString([], { hour12: false }) + ', waiting for the lap';
+			}
+		}
+		if (!live) { return; }
+		Array.prototype.forEach.call(box.children, function (div) {
+			var lbl = div.querySelector('.lbl');
+			if (lbl && LIVE_LABELS.test(lbl.textContent)) {
+				lbl.appendChild(cell('span', 'live', 'live-tag'));
+			}
+		});
+	}
+
+	function readoutCells(box, s) {
 		box.textContent = '';
 		var p = s.plan;
 		if (mode() === 'qualifying') {

@@ -500,6 +500,21 @@ final class Telemetry {
 	private const NO_FUEL = ['ok' => false, 'refuel' => false, 'at_line' => null, 'before' => null, 'after' => null];
 
 	/**
+	 * The car's fuel channels and unit, with the defaults for the ones left
+	 * blank on the car. 'used' is null when the car has no fuel channel.
+	 *
+	 * @return array{used: ?string, unit: string, refuels: string, trusted: string}
+	 */
+	public static function fuelChannels(array $car): array {
+		return [
+			'used' => ($car['podium_fuel_used_channel'] ?? null) ?: null,
+			'unit' => $car['podium_fuel_used_unit'] ?? 'L',
+			'refuels' => ($car['podium_fuel_refuels_channel'] ?? null) ?: self::DEFAULT_REFUELS_CHANNEL,
+			'trusted' => ($car['podium_fuel_trusted_channel'] ?? null) ?: self::DEFAULT_TRUSTED_CHANNEL,
+		];
+	}
+
+	/**
 	 * What the lap says about fuel, from podium-tap's channels on the car:
 	 * the fuel-used count (litres since the last refuel), the refuel count,
 	 * and the trusted flag (1 while the count has run without a break since a
@@ -522,9 +537,7 @@ final class Telemetry {
 		if (!$ch) {
 			return ['ok' => true] + self::NO_FUEL;
 		}
-		$unit = $car['podium_fuel_used_unit'] ?? 'L';
-		$refCh = $car['podium_fuel_refuels_channel'] ?: self::DEFAULT_REFUELS_CHANNEL;
-		$trustCh = $car['podium_fuel_trusted_channel'] ?: self::DEFAULT_TRUSTED_CHANNEL;
+		['unit' => $unit, 'refuels' => $refCh, 'trusted' => $trustCh] = self::fuelChannels($car);
 		$stats = json_decode((string) $lap['stats_json'], true) ?: [];
 		$used = is_array($stats[$ch] ?? null) ? $stats[$ch] : [];
 		$trust = is_array($stats[$trustCh] ?? null) ? $stats[$trustCh] : [];
@@ -1020,7 +1033,7 @@ final class Telemetry {
 	 * lap, and anything holding the fill back. hidden = the car has no
 	 * Podium device and fill is off, so there's nothing to show.
 	 */
-	public function statusForPlan(array $plan): array {
+	public function statusForPlan(array $plan, ?int $nowMs = null): array {
 		$status = [
 			'hidden' => false,
 			'fill' => (bool) $plan['telemetry_fill'],
@@ -1030,13 +1043,14 @@ final class Telemetry {
 			'last_lap' => null,
 			'logger_import' => null,
 			'fuel_untrusted' => false,
+			'live_fuel' => null,
 			'second_bridge' => false,
 			'alarm' => null,
 			'flags' => null,
 			'incidents' => [],
 		];
 		$car = $plan['entry_id'] ? $this->s->one(
-			'SELECT a.id, a.nickname, a.podium_device, a.podium_fuel_used_channel, a.podium_fuel_trusted_channel FROM event_entries en JOIN assets a ON a.id = en.asset_id
+			'SELECT a.id, a.nickname, a.podium_device, a.podium_fuel_used_channel, a.podium_fuel_used_unit, a.podium_fuel_refuels_channel, a.podium_fuel_trusted_channel FROM event_entries en JOIN assets a ON a.id = en.asset_id
 			 WHERE en.id = :entry AND en.team_id = :team_id',
 			['entry' => $plan['entry_id']],
 		) : null;
@@ -1063,18 +1077,60 @@ final class Telemetry {
 				'SELECT lap_no, lap_ms, end_at, stats_json FROM telemetry_laps WHERE team_id = :team_id AND session_id = :s ORDER BY end_at DESC LIMIT 1',
 				['s' => $session['id']],
 			);
+			$lapStats = $last === null ? [] : (json_decode((string) $last['stats_json'], true) ?: []);
 			if ($last !== null) {
 				// Dash used is waiting for a trusted count (after an outage or restart: the next refuel).
 				if ($car['podium_fuel_used_channel']) {
-					$trust = (json_decode((string) $last['stats_json'], true) ?: [])[$car['podium_fuel_trusted_channel'] ?: self::DEFAULT_TRUSTED_CHANNEL]['last'] ?? null;
+					$trust = $lapStats[self::fuelChannels($car)['trusted']]['last'] ?? null;
 					$status['fuel_untrusted'] = !is_numeric($trust) || (float) $trust !== 1.0;
 				}
 				unset($last['stats_json']);
 			}
 			$status['last_lap'] = $last;
+			$status['live_fuel'] = $this->liveFuel($session['id'], $car, $lapStats, $nowMs ?? (int) floor(microtime(true) * 1000));
 			[$status['flags'], $status['incidents']] = $this->flagStatus($session['id'], $plan['id']);
 		}
 		return $status;
+	}
+
+	/** A live fuel sample older than this (ms) is not shown: the car's fuel now is unknown. */
+	public const LIVE_FUEL_MAX_AGE_MS = 60000;
+
+	/**
+	 * The session's newest sample's fuel channels, for the readout between lap
+	 * crossings: {utc, used_l, refuels, trusted, lap_refuels}. lap_refuels is
+	 * the refuel count at the end of the newest lap, so a higher count in the
+	 * sample is a refuel the lap rows haven't reached. Null when the car has
+	 * no fuel channel, the sample is older than LIVE_FUEL_MAX_AGE_MS, or it
+	 * lacks any of the three channels.
+	 *
+	 * @param array<string, mixed> $lapStats the newest lap's channel stats
+	 */
+	private function liveFuel(string $sessionId, array $car, array $lapStats, int $nowMs): ?array {
+		$ch = self::fuelChannels($car);
+		if ($ch['used'] === null) {
+			return null;
+		}
+		$row = $this->s->one(
+			'SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s ORDER BY at DESC LIMIT 1',
+			['s' => $sessionId],
+		);
+		if ($row === null || $nowMs - self::dtToMs((string) $row['at']) > self::LIVE_FUEL_MAX_AGE_MS) {
+			return null;
+		}
+		$data = json_decode((string) $row['data_json'], true) ?: [];
+		$used = self::litres($data[$ch['used']] ?? null, $ch['unit']);
+		if ($used === null || !is_numeric($data[$ch['refuels']] ?? null) || !is_numeric($data[$ch['trusted']] ?? null)) {
+			return null;
+		}
+		$lapRefuels = $lapStats[$ch['refuels']]['last'] ?? null;
+		return [
+			'utc' => (string) $row['at'],
+			'used_l' => $used,
+			'refuels' => (int) $data[$ch['refuels']],
+			'trusted' => (int) $data[$ch['trusted']],
+			'lap_refuels' => is_numeric($lapRefuels) ? (int) $lapRefuels : null,
+		];
 	}
 
 	/** Levels that count as an incident in the sheet's flag log. */
