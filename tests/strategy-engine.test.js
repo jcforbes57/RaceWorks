@@ -357,6 +357,20 @@ test('pace laps never count toward lap averages or race time, however long', () 
 	assert.strictEqual(withPace.finishLap, base.finishLap, 'projected finish');
 });
 
+test('a predicted stop is a planned stop, not a pit lap; fuel still resets there', () => {
+	const plan = Object.assign({}, imsPlan, { race_length_ms: 3 * 3600000 });
+	const real = laps(Array.from({ length: 30 }, () => ['G', '1:36']));
+	const rows = S.forecast(plan, real).rows;
+	const planned = rows.filter(r => r.predicted && r.isPit);
+	assert.ok(planned.length > 0, 'the forecast has a stop');
+	assert.ok(planned.every(r => S.stopKind(r) === 'planned'), 'predicted stops are planned');
+	assert.ok(rows.every(r => S.stopKind(r) !== 'pit' || !r.predicted), 'no predicted row is a pit lap');
+	const at = rows.indexOf(planned[0]);
+	assert.ok(rows[at].fuelLeft > rows[at - 1].fuelLeft, 'fuel resets at the planned stop for the laps after it');
+	assert.strictEqual(S.stopKind({ isPit: true }), 'pit');
+	assert.strictEqual(S.stopKind({ isPit: false, predicted: true }), null);
+});
+
 test('dash rows carry the average L/lap since the fill', () => {
 	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.3 }]];
 	const r = S.compute(imsPlan, laps(spec)).rows[2];

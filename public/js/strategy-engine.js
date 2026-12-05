@@ -944,7 +944,20 @@
 		return m[1] ? -ms : ms;
 	}
 
+	/**
+	 * What kind of stop a sheet row is: 'pit' for a lap the car pitted on,
+	 * 'planned' for a stop the forecast predicts (a future lap: the plan, not
+	 * a pit), or null for no stop.
+	 */
+	function stopKind(row) {
+		if (!row || !row.isPit) {
+			return null;
+		}
+		return row.predicted ? 'planned' : 'pit';
+	}
+
 	return {
+		stopKind: stopKind,
 		compute: compute,
 		forecast: forecast,
 		stats: stats,
