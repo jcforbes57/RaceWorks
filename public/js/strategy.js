@@ -294,7 +294,8 @@
 	// ── Rendering ───────────────────────────────────────────────────────────
 
 	var lastSummary = null;
-	var lastRows = [];
+	// The run sheet as last drawn, for the stop estimate (the stops panel keeps its own lastRows).
+	var sheetRows = [];
 
 	// Each part of the page draws on its own: if one hits a problem (odd data,
 	// a stale cached file), the others, and above all the lap entry form,
@@ -327,7 +328,7 @@
 			// Race mode fills in the rest of the race; the others show laps run only.
 			result = mode() === 'race' ? S.forecast(state.plan, merged()) : S.compute(state.plan, merged());
 			lastSummary = result.summary;
-			lastRows = result.rows;
+			sheetRows = result.rows;
 		});
 		if (!result) { return null; }
 		safely('progress bar', function () { renderBar(result.summary, result.rows); });
@@ -512,9 +513,9 @@
 		var driverCaution = Object.keys(p.driverRates).some(function (k) { return pnum(p.driverRates[k].caution_l) !== null; });
 		var now = serverNow();
 		return S.stopTime({
-			rows: lastRows, windows: s.windows, lap: s.lap, fuelLeft: s.fuelLeft, reserve: p.reserve, burnRate: s.burnRate,
+			rows: sheetRows, windows: s.windows, lap: s.lap, fuelLeft: s.fuelLeft, reserve: p.reserve, burnRate: s.burnRate,
 			avgGreenMs: s.avgGreenMs, targetMs: p.targetMs, timeLeftMs: official !== null ? official : s.timeLeftMs,
-			nowMs: now, lastCrossingMs: lastCrossingMs(lastRows),
+			nowMs: now, lastCrossingMs: lastCrossingMs(sheetRows),
 			liveFlag: o.live ? { live: true, stale: !!o.stale, flag: o.flag } : null,
 			cautionRateKnown: p.cautionExplicit !== null || driverCaution, cautionRateL: p.cautionExplicit,
 			lapFactor: p.cautionLapFactor, fuelFactor: p.cautionFuelFactor, cautionLaps: p.cautionLaps
