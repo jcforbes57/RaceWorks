@@ -36,6 +36,7 @@ use RaceWorks\Core\Uuid;
 use RaceWorks\Bridge;
 use RaceWorks\Debrief;
 use RaceWorks\Garage;
+use RaceWorks\LapFlags;
 use RaceWorks\Telemetry;
 use RaceWorks\Timing;
 
@@ -1117,6 +1118,104 @@ check($r['filled'] === 1 && (int) $a->value('SELECT COUNT(*) FROM strategy_laps 
 check($a->value("SELECT COUNT(*) FROM bridge_reports WHERE team_id = :team_id AND bridge_id IN ('b-3', 'b-4') AND cookie_saved_at IS NULL") == 2, 'status: an impossible cookie time is dropped');
 $r = (new Bridge($a))->timing(['items' => [['kind' => 'official_flag', 'race' => '4242', 'session_key' => 'rm:4242:20', 'flag' => 'Red', 'start_utc' => 0]]]);
 check($r['flags'] === 0 && $r['ignored'] === 1, 'timing: an impossible flag time is ignored');
+
+// ── Lap flags: Race Monitor's official flags first, the FT200's where it has none ──
+
+check(LapFlags::level('Green') === 'green' && LapFlags::level(' yellow ') === 'yellow' && LapFlags::level('Red') === 'red' && LapFlags::level('White') === 'white'
+	&& LapFlags::level('Black') === 'black' && LapFlags::level('Finish') === 'checkered' && LapFlags::level('Checkered') === 'checkered', 'official flag names map to flag levels');
+check(LapFlags::level('Unflagged') === null && LapFlags::level('') === null && LapFlags::level(null) === null, 'an official flag we don\'t know says nothing');
+
+$off = fn (string $level, int $s, ?int $e) => $per('track', $level, $s, $e);
+$mergeCases = [
+	'no official data: the FT200 as it is' => [[], [$per('track', 'yellow', 0, null)], 'Y'],
+	'official green over an FT200 yellow: official wins' => [[$off('green', 0, null)], [$per('track', 'yellow', 0, null)], 'G'],
+	'official yellow, then no official data and the FT200 green' => [[$off('yellow', 0, 150)], [$per('track', 'green', 0, null)], 'YG'],
+	'official covers the start, the FT200 the rest' => [[$off('green', 0, 120)], [$per('track', 'yellow', 0, null)], 'GY'],
+	'Code 35 inside an official green is a caution' => [[$off('green', 0, 300)], [$per('track', 'purple', 120, 160)], 'GY'],
+	'a plain FT200 yellow inside an official green is not' => [[$off('green', 0, 300)], [$per('track', 'yellow', 120, 160)], 'G'],
+	'Code 35 does not change an official yellow' => [[$off('yellow', 0, 300)], [$per('track', 'purple', 120, 160)], 'Y'],
+	'official only' => [[$off('red', 150, null)], [], 'R'],
+	'the FT200 for this car is not track data either way' => [[], [$per('car', 'black', 0, null)], null],
+];
+foreach ($mergeCases as $label => [$official, $ft, $want]) {
+	check(Telemetry::lapFlag(LapFlags::merge($official, $ft), 100000, 200000) === $want, "official over FT200: {$label}");
+}
+check(Telemetry::lapFlag(LapFlags::merge([], [$per('local', 'yellow', 0, null)]), 100000, 200000) === null, 'a flag station\'s local yellow doesn\'t make a caution lap');
+
+// Official periods from the bridge's flags: each lasts until the next of its session; the last one to the session's
+// last flag or lap, plus a grace.
+$ofCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'OF', 'base_km' => 0, 'podium_device' => 'OFKEY', 'default_number' => '51']);
+$ofEvent = $a->insert('events', ['name' => 'Official flags', 'start_date' => '2026-11-29', 'end_date' => '2026-12-01', 'race_monitor_race' => '5151']);
+$ofEntry = $a->insert('event_entries', ['event_id' => $ofEvent, 'asset_id' => $ofCar]);
+$ofPlan = $a->insert('strategy_plans', ['event_id' => $ofEvent, 'entry_id' => $ofEntry, 'name' => 'OF', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
+$ofFlag = fn (string $flag, int $atMs, string $session = 'rm:5151:1', string $race = '5151') => $a->insert('timing_flags', ['race' => $race, 'session_key' => $session, 'flag' => $flag, 'started_at' => Telemetry::dt($atMs)], false);
+$ofFlag('Green', $t0 - 1000);
+$ofFlag('Yellow', $t0 + 150000);
+$ofFlag('Green', $t0 + 5000000, 'rm:5151:9');
+$lf = new LapFlags($a);
+$p = $lf->officialPeriods('5151', $t0, $t0 + 400000);
+check(array_column($p, 'level') === ['green', 'yellow'] && $p[0]['end_ms'] === $t0 + 150000 && $p[1]['end_ms'] === $t0 + 150000 + LapFlags::GRACE_MS && $p[0]['scope'] === 'track',
+	'official periods run to the next flag; the last to the last flag plus a grace, not forever');
+$a->insert('timing_laps', ['asset_id' => $ofCar, 'session_key' => 'rm:5151:1', 'car_number' => '51', 'lap_no' => 1, 'lap_ms' => 100000, 'crossed_at' => Telemetry::dt($t0 + 190000)], false);
+$p = $lf->officialPeriods('5151', $t0, $t0 + 400000);
+check($p[1]['end_ms'] === $t0 + 190000 + LapFlags::GRACE_MS, 'a later official lap extends the last flag\'s period');
+check($lf->officialPeriods('9999', $t0, $t0 + 400000) === [] && (new LapFlags($b))->officialPeriods('5151', $t0, $t0 + 400000) === [], 'no official flags for another race or another team');
+
+// The FT200 says yellow all along; Race Monitor says green for the first part. Official wins where it has data.
+$tA->ingest(['event_device_id' => 'ed-of', 'items' => [['kind' => 'session', 'device' => ['id' => 'of-dev', 'streamingKey' => 'OFKEY']],
+	$flagItem('track', 'fcy', 'yellow', $t0 + 500, 'Full Course Yellow'),
+	$lapItem(1, $t0 + 100500), $lapItem(2, $t0 + 201000), $lapItem(3, $t0 + 301500)]]);
+$ofRows = fn () => $a->all('SELECT seq, flag, telemetry_flag FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $ofPlan]);
+// Official coverage ends t0+190000+120000 = t0+310000: lap 1 (0.5–100.5 s) is official green, lap 2 (100.5–201 s) is green then the
+// official yellow from 150 s, lap 3 (201–301.5 s) the yellow (official to 310 s).
+check(array_column($ofRows(), 'flag') === ['G', 'GY', 'Y'], 'laps take the official flag over the FT200\'s (a lap\'s own periods: green, green then yellow, yellow)');
+$ofLate = $tA->ingest(['event_device_id' => 'ed-of', 'items' => [$lapItem(4, $t0 + 402000)]]);
+check($ofRows()[3]['flag'] === 'Y' && (int) $ofRows()[3]['telemetry_flag'] === 1, 'with no official data left for a lap, the FT200\'s flag is used');
+
+// An official flag that arrives after the lap was filled re-judges the rows race control set, not the crew's or a pace lap.
+$ofRowsFull = $a->all('SELECT id, seq FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p ORDER BY seq', ['p' => $ofPlan]);
+$a->update('strategy_laps', $ofRowsFull[3]['id'], ['flag' => 'Y', 'telemetry_flag' => 0], false);   // the crew's own call
+$a->update('strategy_laps', $ofRowsFull[2]['id'], ['flag' => 'P', 'telemetry_flag' => 0], false);   // a pace lap
+$ofFlag('Green', $t0 + 305000);
+$n = $lf->rejudge($ofPlan, $t0);
+check($n === 0, 'a re-judge changes nothing when the official flags agree with the rows race control set');
+check(array_column($ofRows(), 'flag')[2] === 'P' && array_column($ofRows(), 'flag')[3] === 'Y', 'a re-judge leaves a pace lap and a crew-set flag alone');
+$a->update('strategy_laps', $ofRowsFull[1]['id'], ['flag' => 'Y', 'telemetry_flag' => 1], false);   // as if filled from the FT200 alone
+$ofFlag('Green', $t0 + 120000, 'rm:5151:1');                                                         // ...and an official green arrives for the start of lap 2
+$lf->rejudge($ofPlan, $t0);
+check(array_column($ofRows(), 'flag')[1] === 'GY', 'a row race control set is re-judged when official flags arrive');
+
+// Official laps fill the flag too.
+$ofCar2 = $a->insert('assets', ['kind' => 'car', 'nickname' => 'OF2', 'base_km' => 0]);
+$ofEntry2 = $a->insert('event_entries', ['event_id' => $ofEvent, 'asset_id' => $ofCar2, 'race_number' => '52']);
+$ofPlan2 = $a->insert('strategy_plans', ['event_id' => $ofEvent, 'entry_id' => $ofEntry2, 'name' => 'OF2', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($t0)]);
+$nowMs = (int) floor(microtime(true) * 1000);
+$a->update('strategy_plans', $ofPlan2, ['timing_from_at' => Telemetry::dt($nowMs - 3600000)]);
+$a->update('events', $ofEvent, ['start_date' => gmdate('Y-m-d', intdiv($nowMs, 1000)), 'end_date' => gmdate('Y-m-d', intdiv($nowMs, 1000))]);
+$ofFlag('Yellow', $nowMs - 400000, 'rm:5151:2');
+$r = (new Timing($a))->record($a->find('strategy_plans', $ofPlan2), $ofCar2, '52', 'rm:5151:2', 'Race', [['lap' => 1, 'lap_ms' => 100000, 'total_ms' => 100000, 'crossed_ms' => $nowMs - 300000]]);
+$of2 = $a->all('SELECT flag, telemetry_flag FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL', ['p' => $ofPlan2]);
+check($r['filled'] === 1 && $of2[0]['flag'] === 'Y' && (int) $of2[0]['telemetry_flag'] === 1, 'a lap filled from official timing takes the official flag over it');
+
+// Through the bridge: an official flag arriving re-judges the sheets of its race.
+$ofCar3 = $a->insert('assets', ['kind' => 'car', 'nickname' => 'OF3', 'base_km' => 0, 'podium_device' => 'OF3KEY']);
+$ofEvent3 = $a->insert('events', ['name' => 'Bridge flags', 'start_date' => gmdate('Y-m-d', intdiv($nowMs, 1000)), 'end_date' => gmdate('Y-m-d', intdiv($nowMs, 1000)), 'race_monitor_race' => '6161']);
+$ofEntry3 = $a->insert('event_entries', ['event_id' => $ofEvent3, 'asset_id' => $ofCar3]);
+$ofPlan3 = $a->insert('strategy_plans', ['event_id' => $ofEvent3, 'entry_id' => $ofEntry3, 'name' => 'OF3', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($nowMs - 3600000)]);
+$tA->ingest(['event_device_id' => 'ed-of3', 'items' => [['kind' => 'session', 'device' => ['id' => 'of3-dev', 'streamingKey' => 'OF3KEY']],
+	$flagItem('track', 'fcy', 'yellow', $nowMs - 500000, 'Full Course Yellow'), $lapItem(1, $nowMs - 300000)]]);
+$of3 = fn () => array_column($a->all('SELECT flag FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $ofPlan3]), 'flag');
+check($of3() === ['Y'], 'FT200 alone: the lap is a caution lap');
+(new Bridge($a))->timing(['items' => [['kind' => 'official_flag', 'race' => '6161', 'session_key' => 'rm:6161:1', 'flag' => 'Green', 'start_utc' => $nowMs - 410000]]]);
+check($of3() === ['G'], 'the bridge\'s official green re-judges the lap the FT200 called yellow');
+
+// Local flags (the flag station the car is passing) show in the log and the banner's data but never make a caution lap.
+$tA->ingest(['event_device_id' => 'ed-flags', 'items' => [$flagItem('local', 'station_y', 'yellow', $t0 + 600000, 'Local yellow')]]);
+$fStatus = $tA->statusForPlan($a->find('strategy_plans', $fPlan));
+check(($fStatus['flags']['local']['level'] ?? null) === 'yellow' && count(array_filter($fStatus['incidents'], fn ($i) => $i['scope'] === 'local')) === 1, 'a local flag is in the flag status and the incident log');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

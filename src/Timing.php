@@ -343,6 +343,13 @@ final class Timing {
 				'timing_lap_id' => $t['id'],
 				'entered_ms' => $target['entered_ms'] ?? $crossed,
 			];
+			// The flag over the lap, as telemetry sets it (LapFlags): not on a pace lap, nor
+			// on a telemetry row whose flag the crew has since changed.
+			$tl = $t['telemetry_lap_id'] === null ? null : $this->s->one('SELECT session_id FROM telemetry_laps WHERE id = :id AND team_id = :team_id', ['id' => $t['telemetry_lap_id']]);
+			$raceFlag = (new LapFlags($this->s))->forLap($plan, $tl['session_id'] ?? null, $crossed - (int) $t['lap_ms'], $crossed);
+			if ($raceFlag !== null && ($target['flag'] ?? null) !== 'P' && !($target !== null && $target['telemetry_lap_id'] !== null && (int) $target['telemetry_flag'] === 0)) {
+				$values += ['flag' => $raceFlag, 'telemetry_flag' => 1];
+			}
 			if ($target !== null) {
 				Telemetry::write($this->s, 'strategy_laps', $target['id'], $values);
 			} else {

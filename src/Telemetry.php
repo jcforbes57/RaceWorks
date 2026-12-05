@@ -688,9 +688,10 @@ final class Telemetry {
 			'telemetry_lap_id' => $lap['id'],
 		] + ($fuel['ok'] ? self::fuelValues($fuel, $target ?? [], (int) $lap['laps_skipped']) : []);
 		// Race control's flags over the lap win over the sheet's flag, as the
-		// logger's lap time does; a pace lap the crew marked stays one.
+		// logger's lap time does (Race Monitor's first, the FT200's where it has
+		// none: LapFlags); a pace lap the crew marked stays one.
 		$raceFlag = $lap['start_at'] === null ? null
-			: self::lapFlag($this->flagPeriods($lap['session_id'], ['track']), self::dtToMs($lap['start_at']), self::dtToMs($lap['end_at']));
+			: (new LapFlags($this->s))->forLap($plan, $lap['session_id'], self::dtToMs($lap['start_at']), self::dtToMs($lap['end_at']));
 		if ($raceFlag !== null && ($target['flag'] ?? null) !== 'P') {
 			$values += ['flag' => $raceFlag, 'telemetry_flag' => 1];
 		}
@@ -1087,11 +1088,11 @@ final class Telemetry {
 	 * @return array{0: ?array, 1: list<array>}
 	 */
 	private function flagStatus(string $sessionId, string $planId): array {
-		$periods = $this->flagPeriods($sessionId);
+		$periods = $this->flagPeriods($sessionId, ['track', 'car', 'device', 'local']);
 		if (!$periods) {
 			return [null, []];
 		}
-		$current = ['track' => null, 'car' => null, 'device' => null];
+		$current = ['track' => null, 'car' => null, 'device' => null, 'local' => null];
 		foreach ($periods as $p) {
 			$current[$p['scope']] = $p;
 		}
