@@ -1267,5 +1267,59 @@ check(isset($none['error']) && !isset($none['races']), 'finder: no list and no c
 $empty = RaceMonitorFinder::races(fn () => '<html>changed</html>');
 check(isset($empty['error']) && (int) db()->value('SELECT COUNT(*) FROM weather_cache WHERE position_key = :k', ['k' => RaceMonitorFinder::CACHE_KEY]) === 0, 'finder: a page that parses to no races is an error and is not cached');
 
+// ── Pit stops from the bridge's pit_stop items ──────────────────────────────
+$xCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '979', 'base_km' => 0, 'podium_device' => 'x-dev', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$xEntry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $xCar]);
+$xPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $xEntry, 'name' => 'Race 979', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
+$x0 = $t0 + 2_000_000;
+$xLap = fn (int $n, ?float $refuels = null, array $extra = []) => $lapItem($n, $x0 + $n * 100000, $extra + ($refuels === null ? [] : ['stats' => [
+	'calc_fuel_used_l' => ['min' => 0, 'max' => 5, 'avg' => 2, 'first' => 5, 'last' => 0.4, 'n' => 1000],
+	'calc_fuel_trusted' => ['min' => 1, 'max' => 1, 'avg' => 1, 'first' => 1, 'last' => 1, 'n' => 1000],
+	'calc_fuel_refuels' => $counter($refuels)]]));
+$xStop = fn (int $startOff, int $endOff, bool $refuel = true) => ['kind' => 'pit_stop', 'car' => '979', 'session' => 'IMS', 'start_utc' => $x0 + $startOff, 'end_utc' => $x0 + $endOff,
+	'refuel' => $refuel, 'refuel_count' => 1, 'trusted' => true, 'used_before_l' => 8.2, 'lat' => 30.13, 'lon' => -97.64, 'dist_from_line_m' => 20.0];
+$xRows = fn () => array_map(fn ($r) => [(int) $r['seq'], (int) $r['is_pit'], (int) $r['telemetry_pit']],
+	$a->all('SELECT seq, is_pit, telemetry_pit FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $xPlan]));
+$xStops = fn () => (int) $a->value('SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c', ['c' => $xCar]);
+$xHeld = fn () => (int) $a->value('SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND applied_at IS NULL', ['c' => $xCar]);
+
+// The stop arrives before the lap it ends in: held, then applied when that lap's row arrives.
+$res = $tA->ingest(['event_device_id' => 'ed-x', 'items' => [['kind' => 'session', 'device' => ['id' => 'x-dev']], $xLap(1), $xStop(130000, 150000)]]);
+check(($res['pit_stops'] ?? null) === 1 && $xStops() === 1 && $xHeld() === 1, 'pit stop: stored, and held while no row covers its drive-off');
+check($xRows() === [[1, 0, 0]], 'pit stop: the row before it is untouched');
+// The logger's lap counter reset at the power kill: this lap is numbered 0.
+$tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xLap(2, null, ['lap' => 0])]]);
+check($xRows() === [[1, 0, 0], [2, 1, 1]] && $xHeld() === 0, 'pit stop: applied to the row whose lap contains the drive-off, whatever its lap number');
+check((float) $a->value('SELECT dash_fuel_used_l FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 2', ['p' => $xPlan]) === 8.2, 'pit stop: a refuel gives the row Dash used from before the fill');
+$tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xStop(130000, 150000)]]);
+check($xStops() === 1 && $xRows() === [[1, 0, 0], [2, 1, 1]], 'pit stop: sent again, stored once and nothing changes');
+
+// A stop arriving after its lap's row exists is applied at once.
+$tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xLap(3), $xLap(4)]]);
+$tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xStop(310000, 330000)]]);
+check($xRows()[3] === [4, 1, 1] && $xHeld() === 0, 'pit stop: applied straight away when the row is there');
+// The crew unticked it: final, a later stop in the same lap does not tick it again.
+$a->execute('UPDATE strategy_laps SET is_pit = 0, telemetry_pit_crew = 1 WHERE team_id = :team_id AND plan_id = :p AND seq = 4', ['p' => $xPlan]);
+$tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xStop(340000, 360000)]]);
+check($xRows()[3][1] === 0, 'pit stop: a crew untick is never overridden');
+
+// The crew ticked the in-lap (the box is past the line): the out-lap is not ticked as a second stop.
+$tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xLap(5), $xLap(6)]]);
+$a->execute('UPDATE strategy_laps SET is_pit = 1 WHERE team_id = :team_id AND plan_id = :p AND seq = 5', ['p' => $xPlan]);
+$tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xStop(510000, 540000)]]);
+check($xRows()[4] === [5, 1, 0] && $xRows()[5] === [6, 0, 0], 'pit stop: a stop the crew already ticked on the lap before is not ticked twice');
+
+// The refuel-count logic ticked the lap the fill was in: the same stop is not ticked again.
+$tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xLap(7, 1), $xLap(8, 1)]]);
+check($xRows()[6][1] === 1 && $xRows()[7][1] === 0, 'pit stop: (setup) the refuel count ticked lap 7');
+$tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xStop(650000, 680000), $xStop(710000, 730000)]]);
+check($xRows()[6][1] === 1 && $xRows()[7][1] === 0 && $xHeld() === 0, 'pit stop: a stop the refuel logic already ticked, on the lap or the one before, is done once');
+
+// A stop whose drive-off is inside a partial lap (no row of its own) goes on the next lap's row.
+$tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xLap(9, null, ['partial' => true]), $xLap(10)]]);
+$tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xStop(810000, 840000)]]);
+check(count($xRows()) === 9 && $xRows()[8] === [9, 1, 1] && $xHeld() === 0, 'pit stop: a drive-off in a partial lap ticks the next lap\'s row');
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
