@@ -644,9 +644,11 @@
 		if (!d || !d.laps) { return null; }
 		if (d.changeAtPit) {
 			// Each row is the car at the line, so a pit row holds the driver who got in: until the crew names them, whose time it is isn't known.
+			// name/time/max feed the header's Driver panel and pinned line, as in the normal case below.
 			return {
 				text: 'driver change?',
-				cls: 'warn', sub: '(pit at lap ' + d.changeAtPit + ') name who got in there', note: '',
+				name: 'Driver?', time: 'change?', max: '',
+				cls: 'warn', sub: 'pit at lap ' + d.changeAtPit + ': name who got in there', note: '',
 				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver. A pit row holds the driver getting in; enter them there and the drive time picks up from that stop.'
 			};
 		}
@@ -1010,7 +1012,7 @@
 		box.appendChild(fuelSp);
 		if (pinData.dv) {
 			var dp = pinData.dp;
-			box.appendChild(cell('b', dp.name + ' ' + dp.time.replace(/:\d\d$/, '') + (dp.max ? ' / ' + dp.max : ''), 'dv drv-' + pinData.dv.state));
+			box.appendChild(cell('b', dp.name + ' ' + (dp.time || '').replace(/:\d\d$/, '') + (dp.max ? ' / ' + dp.max : ''), 'dv drv-' + pinData.dv.state));
 		}
 		var go = cell('span', '', '');
 		go.appendChild(cell('b', rc.text));
