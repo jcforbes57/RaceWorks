@@ -1347,5 +1347,64 @@ $g6Rows = $gRows($g6);
 check(count($g6Rows) === 1 && (int) $g6Rows[0]['is_pit'] === 1 && (float) $g6Rows[0]['telemetry_fuel_before_l'] === 9.0 && (float) $g6Rows[0]['telemetry_fuel_after_l'] === 1.1,
 	'green gate: a refuel on the first lap after green is found against the skipped lap\'s count');
 
+// ── Green gate: hold laps while a Race Monitor race's official Green hasn't come ──
+
+$hNow = (int) floor(microtime(true) * 1000);
+$hToday = gmdate('Y-m-d', intdiv($hNow, 1000));
+$hSetup = function (string $key, string $race, int $schedMs, array $car = []) use ($a, $hToday, $tA, $hNow) {
+	$event = $a->insert('events', ['name' => 'Hold ' . $key, 'start_date' => $hToday, 'end_date' => $hToday, 'race_monitor_race' => $race]);
+	$carId = $a->insert('assets', ['kind' => 'car', 'nickname' => $key, 'base_km' => 0, 'podium_device' => $key] + $car);
+	$entry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $carId, 'race_number' => substr($race, -2)]);
+	$planId = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => $key, 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5,
+		'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($hNow - 7200000), 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($hNow - 7200000),
+		'race_start_at' => Telemetry::dt($schedMs)]);
+	$tA->ingest(['event_device_id' => 'ed-' . $key, 'items' => [['kind' => 'session', 'device' => ['id' => $key . '-dev', 'streamingKey' => $key]]]]);
+	return [$carId, $planId];
+};
+$hGreenFlag = fn (string $race, int $atMs) => ['items' => [['kind' => 'official_flag', 'race' => $race, 'session_key' => 'rm:' . $race . ':1', 'flag' => 'Green', 'start_utc' => $atMs]]];
+
+// A delayed start: scheduled green 10 min ago, the real one 5 min ago; two pace laps between, then lap 1.
+$hSched = $hNow - 600000;
+[$h1Car, $h1] = $hSetup('HH1KEY', '8801', $hSched);
+$tA->ingest(['event_device_id' => 'ed-HH1KEY', 'items' => [$gLap(1, $hNow - 800000, $hNow - 540000), $gLap(2, $hNow - 540000, $hNow - 310000), $gLap(3, $hNow - 299500, $hNow - 200000)]]);
+check($gRows($h1) === [], 'hold: with the official Green not here yet, laps after the scheduled green are held, not filled');
+check(($tA->statusForPlan($a->find('strategy_plans', $h1))['held'] ?? null) === 3, 'hold: the status counts the laps held');
+(new Bridge($a))->timing($hGreenFlag('8801', $hNow - 300000));
+$h1Rows = $gRows($h1);
+check(count($h1Rows) === 1 && (int) $h1Rows[0]['seq'] === 1 && (int) $h1Rows[0]['lap_ms'] === 99500, 'hold: the Green arrives, the pace laps are skipped and lap 1 is row 1');
+check(($tA->statusForPlan($a->find('strategy_plans', $h1))['held'] ?? null) === 0, 'hold: nothing held once the Green is in');
+(new Timing($a))->record($a->find('strategy_plans', $h1), $h1Car, '01', 'rm:8801:1', 'Race', [['lap' => 1, 'lap_ms' => 99000, 'total_ms' => 99000, 'crossed_ms' => $hNow - 200000 - 1500]]);
+$h1Rows = $gRows($h1);
+check(count($h1Rows) === 1 && $h1Rows[0]['lap_source'] === 'official' && $h1Rows[0]['telemetry_lap_id'] !== null, 'hold: official lap 1 pairs with the released telemetry lap on row 1');
+$tA->ingest(['event_device_id' => 'ed-HH1KEY', 'items' => [$gLap(4, $hNow - 200000, $hNow - 100000)]]);
+check(count($gRows($h1)) === 2, 'hold: laps after the Green fill as they arrive');
+
+// The Green never comes: after 20 minutes past the schedule the FT200's, then the schedule's, green is used and the held laps fill in order.
+[$h2Car, $h2] = $hSetup('HH2KEY', '8802', $hNow - 600000);
+$tA->ingest(['event_device_id' => 'ed-HH2KEY', 'items' => [$gLap(1, $hNow - 590000, $hNow - 490000)]]);
+check($gRows($h2) === [], 'hold: a lap inside the 20 minutes is held');
+$a->update('strategy_plans', $h2, ['race_start_at' => Telemetry::dt($hNow - 1500000)]);   // time passes
+$tA->ingest(['event_device_id' => 'ed-HH2KEY', 'items' => [$gLap(2, $hNow - 490000, $hNow - 390000)]]);
+$h2Rows = $gRows($h2);
+check(count($h2Rows) === 2 && (int) $h2Rows[0]['seq'] === 1 && (int) $h2Rows[1]['seq'] === 2, 'hold: past the timeout the held lap is released before the next one, in order');
+[$h3Car, $h3] = $hSetup('HH3KEY', '8803', $hNow - 1500000);
+$tA->ingest(['event_device_id' => 'ed-HH3KEY', 'items' => [$flagItem('track', 'green', 'green', $hNow - 1200000, 'Green'),
+	$gLap(1, $hNow - 1400000, $hNow - 1180000), $gLap(2, $hNow - 1180000, $hNow - 1080000)]]);
+check(count($gRows($h3)) === 1, 'hold: past the timeout the FT200\'s green is used, and the lap that started before it is skipped');
+
+// A held lap with a refuel still ticks the stop when released.
+[$h4Car, $h4] = $hSetup('HH4KEY', '8804', $hNow - 600000, ['podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$tA->ingest(['event_device_id' => 'ed-HH4KEY', 'items' => [$gLap(1, $hNow - 900000, $hNow - 590000, $gFuel([0, 8.5], 0)), $gLap(2, $hNow - 590000, $hNow - 490000, $gFuel([8.5, 9.0, 0.0, 1.1], 1))]]);
+check($gRows($h4) === [], 'hold: a refuel lap is held too');
+(new Bridge($a))->timing($hGreenFlag('8804', $hNow - 595000));
+$h4Rows = $gRows($h4);
+check(count($h4Rows) === 1 && (int) $h4Rows[0]['is_pit'] === 1 && (float) $h4Rows[0]['telemetry_fuel_before_l'] === 9.0 && (float) $h4Rows[0]['telemetry_fuel_after_l'] === 1.1, 'hold: released with the refuel stop ticked');
+
+// No Race Monitor race on the event: nothing to wait for, the schedule is the green.
+[$h5Car, $h5] = $hSetup('HH5KEY', '8805', $hNow - 600000);
+$a->update('events', $a->find('strategy_plans', $h5)['event_id'], ['race_monitor_race' => null]);
+$tA->ingest(['event_device_id' => 'ed-HH5KEY', 'items' => [$gLap(1, $hNow - 590000, $hNow - 490000)]]);
+check(count($gRows($h5)) === 1, 'hold: an event with no Race Monitor race isn\'t held');
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

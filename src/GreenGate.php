@@ -25,14 +25,21 @@ use RaceWorks\Core\Scope;
  * A lap starting up to 2 s before green still counts: the car's own crossing
  * of the line is read a moment either side of the flag.
  *
- * A lap that ends while the green isn't known yet is judged by the best
- * source then; it isn't held for the official Green to arrive.
+ * While a Race Monitor race's official Green hasn't arrived, laps are held
+ * (see held()), not judged by the schedule: a late start would let pace laps
+ * through. Telemetry::releaseHeld() decides them when the Green arrives, or
+ * on the next lap after the 20 minutes are up.
+ * Official timing's laps aren't gated: Race Monitor only counts laps once
+ * the race is green.
  */
 final class GreenGate {
 	public const TOLERANCE_MS = 2000;
 	private const OFFICIAL_WINDOW_MS = 10_800_000;
 	private const FT200_BEFORE_MS = 1_800_000;
 	private const FT200_AFTER_MS = 7_200_000;
+	/** Laps are held from this long before the scheduled green until this long after it. */
+	public const HOLD_BEFORE_MS = 1_800_000;
+	public const HOLD_AFTER_MS = 1_200_000;
 
 	public function __construct(private Scope $s) {
 	}
@@ -46,6 +53,23 @@ final class GreenGate {
 		}
 		$green = $this->greenMs($plan, $lap['session_id'] ?? null);
 		return $green !== null && $start < $green - self::TOLERANCE_MS ? $green : null;
+	}
+
+	/**
+	 * Whether the lap waits for the official Green: the sheet follows a Race
+	 * Monitor race (its event has one), a green is scheduled, the race's
+	 * official Green hasn't been received, the lap ends from half an hour
+	 * before the scheduled green on, and it is less than 20 minutes after it.
+	 * A race that starts late isn't judged by the schedule meanwhile; past 20
+	 * minutes the FT200's green, then the schedule, takes over.
+	 */
+	public function held(array $plan, array $lap, ?int $nowMs = null): bool {
+		$scheduled = $plan['race_start_at'] ? Telemetry::dtToMs((string) $plan['race_start_at']) : null;
+		$now = $nowMs ?? (int) floor(microtime(true) * 1000);
+		return $scheduled !== null && $now < $scheduled + self::HOLD_AFTER_MS
+			&& Telemetry::dtToMs((string) $lap['end_at']) >= $scheduled - self::HOLD_BEFORE_MS
+			&& (bool) $this->s->value('SELECT race_monitor_race FROM events WHERE id = :id AND team_id = :team_id', ['id' => $plan['event_id']])
+			&& $this->officialGreen($plan, $scheduled) === null;
 	}
 
 	public function greenMs(array $plan, ?string $telemetrySessionId): ?int {
