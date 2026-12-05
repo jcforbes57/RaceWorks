@@ -2254,18 +2254,27 @@
 			o.value = d.id;
 			f.driver.appendChild(o);
 		});
-		f.driver.value = defaultDriver();
+		prefillDriver();
 	}
 
-	// The add-lap form's driver: the row before the one being entered, unless
-	// that row is a pit stop (the driver may have changed there).
+	// The add-lap form's driver. A row holds the data as the car crosses the
+	// line, so a pit stop row is the incoming driver's: left blank for the crew
+	// to name. Any other row takes the row before it, a pit stop row included.
+	// What the form fills in itself is marked (driverPrefilled) so the server
+	// stores it as a carried copy, not as the crew's choice.
+	var driverPrefilled = null;
 	function defaultDriver() {
 		var waiting = waitingTelemetryRow();
 		if (waiting && waiting.driver_person_id) { return waiting.driver_person_id; }
+		if (f.pit.checked || (waiting && Number(waiting.is_pit))) { return ''; }
 		var before = waiting ? waiting.seq : nextSeq();
 		var prev = merged().filter(function (r) { return r.seq < before; })
 			.sort(function (a, b) { return b.seq - a.seq; })[0];
-		return prev && !Number(prev.is_pit) && prev.driver_person_id ? prev.driver_person_id : '';
+		return prev && prev.driver_person_id ? prev.driver_person_id : '';
+	}
+	function prefillDriver() {
+		f.driver.value = defaultDriver();
+		driverPrefilled = f.driver.value || null;
 	}
 
 	function setFlag(flag) {
@@ -2413,6 +2422,7 @@
 			// that lap, not the one the flag buttons were left on.
 			flag: !state.editingId && waiting && Number(waiting.telemetry_flag) && state.flag !== 'P' ? waiting.flag : state.flag,
 			driver_person_id: f.driver.value || null,
+			driver_prefilled: !state.editingId && driverPrefilled !== null && f.driver.value === driverPrefilled ? 1 : 0,
 			lap_ms: lapMs,
 			is_pit: pit ? 1 : 0,
 			// The pit tick this browser had for the row: the server tells a real
@@ -2440,7 +2450,7 @@
 	function resetForm() {
 		state.editingId = null;
 		state.editSeen = null;
-		f.driver.value = defaultDriver();
+		prefillDriver();
 		f.lap.value = '';
 		f.pit.checked = false;
 		f.full.checked = true;
@@ -2461,6 +2471,7 @@
 		state.editSeen = { flag: lap.flag || null, is_pit: Number(lap.is_pit) || 0 };
 		setFlag(lap.flag || 'G');
 		f.driver.value = lap.driver_person_id || '';
+		driverPrefilled = null;
 		f.lap.value = lap.lap_ms === null || lap.lap_ms === undefined ? '' : S.fmtMs(lap.lap_ms, false, 3);
 		f.pit.checked = !!Number(lap.is_pit);
 		f.full.checked = !Number(lap.is_pit) || !!Number(lap.full_tank);
@@ -2501,7 +2512,11 @@
 		f.fs.setAttribute('aria-pressed', f.fs.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
 		f.lap.focus();
 	});
-	f.pit.addEventListener('change', function () { showPitFields(f.pit.checked); });
+	f.driver.addEventListener('change', function () { driverPrefilled = null; });
+	f.pit.addEventListener('change', function () {
+		showPitFields(f.pit.checked);
+		if (!state.editingId && driverPrefilled === (f.driver.value || null)) { prefillDriver(); }
+	});
 	if (f.full) { f.full.addEventListener('change', function () { showPitFields(f.pit.checked); }); }
 	if (f.tireset) {
 		f.tireset.addEventListener('change', function () {

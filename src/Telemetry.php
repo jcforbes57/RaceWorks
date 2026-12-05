@@ -908,7 +908,11 @@ final class Telemetry {
 			if (!$fuel['ok'] || (int) $linked['telemetry_fuel_done'] === 1 || $linked['deleted_at'] !== null) {
 				return false;
 			}
-			self::write($this->s, 'strategy_laps', $linked['id'], self::fuelValues($fuel, $linked, (int) $lap['laps_skipped'], $linked['flag'] === 'P'));
+			$values = self::fuelValues($fuel, $linked, (int) $lap['laps_skipped'], $linked['flag'] === 'P');
+			self::write($this->s, 'strategy_laps', $linked['id'], $values);
+			if (!empty($values['is_pit']) && (int) $linked['is_pit'] === 0) {
+				LapDriver::pitTicked($this->s, $linked['id']);
+			}
 			$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], (int) $linked['seq'], $fuel['undo']);
 			self::reconcile($this->s, $plan['id']);
 			$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
@@ -1083,6 +1087,7 @@ final class Telemetry {
 			if ($crewStop && (int) $r['is_pit'] === 1) {
 				$mine = $mine || $same($r['dash_fuel_used_l'], $r['telemetry_fuel_before_l']);
 				self::write($s, 'strategy_laps', $r['id'], ['is_pit' => 0] + ($mine ? ['dash_fuel_used_l' => $r['telemetry_fuel_after_l']] : []));
+				LapDriver::pitUnticked($s, $r['id']);
 				if ($p['dash_fuel_used_l'] === null && $r['telemetry_fuel_before_l'] !== null) {
 					self::write($s, 'strategy_laps', $p['id'], ['dash_fuel_used_l' => $r['telemetry_fuel_before_l']]);
 					$rows[$i - 1]['dash_fuel_used_l'] = $r['telemetry_fuel_before_l'];

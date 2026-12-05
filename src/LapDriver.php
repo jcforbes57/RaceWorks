@@ -55,6 +55,21 @@ final class LapDriver {
 	}
 
 	/**
+	 * A pit stop row stopped being one: with no driver named it takes the
+	 * previous row's, as a new row would.
+	 */
+	public static function pitUnticked(Scope $s, string $rowId): void {
+		$row = $s->find('strategy_laps', $rowId);
+		if ($row === null || $row['driver_person_id'] !== null || (int) $row['is_pit'] === 1) {
+			return;
+		}
+		$d = self::forNewRow($s, $row['plan_id'], (int) $row['seq']);
+		if ($d !== null) {
+			$s->update('strategy_laps', $rowId, ['driver_person_id' => $d, 'driver_carried' => 1], false);
+		}
+	}
+
+	/**
 	 * The crew set a row's driver (a pit stop row included: it starts the new
 	 * stint): the rows after it take it while they have no driver or only a
 	 * carried one, stopping before the next pit stop row and at the first row

@@ -843,8 +843,11 @@ $pRows = fn () => array_map(fn ($r) => [$r['dash_fuel_used_l'] === null ? null :
 $tA->ingest(['bridge_id' => 'A', 'event_device_id' => 'ed-p', 'items' => [['kind' => 'session', 'device' => ['id' => 'p-dev']], $fuelLap(1, [0, 2.6], [1, 1], 5)]]);
 $tA->ingest(['bridge_id' => 'B', 'event_device_id' => 'ed-p', 'items' => [$fuelLap(2, [0, 0.4, 0.0, 1.0], [1, 1], 2)]]);
 check($pRows() === [[2.6, 0], [null, 0]], 'the second laptop\'s lap fills the lap time only');
+$pLap2 = $a->value('SELECT id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 2', ['p' => $pPlan]);
+$a->update('strategy_laps', $pLap2, ['driver_person_id' => $drvA, 'driver_carried' => 1], false);
 $tA->ingest(['bridge_id' => 'A', 'event_device_id' => 'ed-p', 'items' => [$fuelLap(2, [2.6, 3.0, 0.0, 1.0], [1, 1], 6), $fuelLap(3, [1.0, 3.6], [1, 1], 6)]]);
 check($pRows() === [[2.6, 0], [3.0, 1], [3.6, 0]], 'the fuel laptop\'s copy arriving later brings Dash used and the refuel stop');
+check($a->find('strategy_laps', $pLap2)['driver_person_id'] === null, 'a stop ticked by late fuel clears the row\'s carried driver');
 check(str_contains((string) $a->value("SELECT stats_json FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id WHERE tl.team_id = :team_id AND ts.podium_event_device_id = 'ed-p' AND tl.lap_no = 2"), '"last":6'),
 	'the fuel laptop\'s copy replaces the other one\'s');
 $tA->ingest(['bridge_id' => 'B', 'event_device_id' => 'ed-p', 'items' => [$fuelLap(4, [0, 0.5], [1, 1], 2)]]);
@@ -1034,6 +1037,21 @@ $sl($ml, [$slLap($mli[0], 1, ['driver_person_id' => $drvA]), $slLap($mli[1], 2, 
 check($slDrivers($ml) === [$drvA, null, null, null, null, null], 'a pit row created blank leaves the rows after it blank');
 $sl($ml, [$slLap($mli[1], 2, ['is_pit' => 1, 'driver_person_id' => $drvB])]);
 check($slDrivers($ml) === [$drvA, $drvB, $drvB, $drvB, null, null], 'a driver filled late on a pit row fills down the blank rows to the next pit row, not into it');
+
+// The add-lap form's pre-filled driver is sent as a prefill: stored as a carried copy, blank on a new pit row.
+$pf = $slPlan();
+$pfi = array_map(fn () => Uuid::v7(), range(0, 4));
+$sl($pf, [$slLap($pfi[0], 1, ['driver_person_id' => $drvA]), $slLap($pfi[1], 2, ['driver_person_id' => $drvA, 'driver_prefilled' => 1]),
+	$slLap($pfi[2], 3, ['is_pit' => 1, 'driver_person_id' => $drvA, 'driver_prefilled' => 1])]);
+check($slDrivers($pf) === [$drvA, $drvA, null], 'a prefilled driver on a new pit row is dropped');
+$sl($pf, [$slLap($pfi[2], 3, ['is_pit' => 1, 'driver_person_id' => $drvB]), $slLap($pfi[3], 4, ['driver_person_id' => $drvB, 'driver_prefilled' => 1])]);
+$sl($pf, [$slLap($pfi[0], 1, ['driver_person_id' => $drvB])]);
+check($slDrivers($pf) === [$drvB, $drvB, $drvB, $drvB], 'a prefilled driver is a carried copy: a later crew edit replaces it');
+$sl($pf, [$slLap($pfi[2], 3, ['is_pit' => 0])]);
+check($slDrivers($pf) === [$drvB, $drvB, $drvB, $drvB], 'unticking a pit row keeps the crew-named driver');
+$sl($pf, [$slLap($pfi[4], 5, ['driver_person_id' => $drvB, 'driver_prefilled' => 1, 'is_pit' => 1])]);
+$sl($pf, [$slLap($pfi[4], 5, ['driver_person_id' => null, 'is_pit' => 0])]);
+check(array_slice($slDrivers($pf), 4) === [$drvB], 'unticking a pit row with no driver gives it the previous row\'s again');
 
 // A pit tick after creation clears a carried driver, never one the crew set.
 $tk = $slPlan();
