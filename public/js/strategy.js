@@ -294,6 +294,8 @@
 	// ── Rendering ───────────────────────────────────────────────────────────
 
 	var lastSummary = null;
+	// The summary the read-out drew: the rows' figures with live fuel in place, when there is a reading.
+	var readoutSummary = null;
 	// The run sheet as last drawn, for the stop estimate (the stops panel keeps its own lastRows).
 	var sheetRows = [];
 	var lastResult = null;
@@ -569,8 +571,9 @@
 	}
 	function tickStopTime() {
 		var div = $('ro-stop');
-		if (!div || !lastSummary) { return; }
-		var x = stopTimeParts(stopEstimate(lastSummary));
+		var s = readoutSummary || lastSummary;
+		if (!div || !s) { return; }
+		var x = stopTimeParts(stopEstimate(s));
 		if (!x) { return; }
 		div.className = 'stop-time ' + x.cls;
 		div.title = x.title;
@@ -595,6 +598,7 @@
 			fuelLeft: live.fuelLeft, lapsToReserve: live.lapsToReserve, pitByLap: live.pitByLap,
 			windows: live.windows, stopsLeft: live.stopsLeft
 		}) : rowSummary;
+		readoutSummary = s;
 		readoutCells(box, s);
 		var note = $('live-fuel-note');
 		if (note) {
