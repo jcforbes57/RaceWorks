@@ -2591,6 +2591,9 @@
 		// A flag banner sticks above the pinned header; the header and the lap box sit below it.
 		var ban = $('flag-banner');
 		document.documentElement.style.setProperty('--ban-h', on && ban && !ban.hidden ? ban.offsetHeight + 'px' : '0px');
+		// The lap entry line stays on screen under the lap box: the box gives up its height.
+		var entry = $('lap-entry');
+		document.documentElement.style.setProperty('--entry-h', on && entry && !entry.hidden ? entry.offsetHeight + 'px' : '0px');
 		pinVisibility();
 	}
 	function togglePin() {
@@ -2605,6 +2608,7 @@
 		var pinWatch = new ResizeObserver(function () { if (document.body.classList.contains('hdr-pinned')) { applyPin(); } });
 		pinWatch.observe($('hdr'));
 		if ($('flag-banner')) { pinWatch.observe($('flag-banner')); }
+		if ($('lap-entry')) { pinWatch.observe($('lap-entry')); }
 	}
 	applyPin();
 
