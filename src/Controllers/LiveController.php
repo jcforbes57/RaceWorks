@@ -28,7 +28,8 @@ final class LiveController {
 
 	public function overlay(Request $request, string $key): Response {
 		$car = $this->car($key, true);
-		return $this->html('live/overlay', ['title' => 'Overlay · ' . $car['nickname'], 'car' => $car, 'key' => $key]);
+		$boot = ['dataUrl' => url('/api/live/' . $key . '.json'), 'everyMs' => 1000, 'layout' => (object) Live::layout($car)];
+		return $this->html('live/overlay_' . Live::look($car), ['title' => 'Overlay · ' . $car['nickname'], 'boot' => $boot]);
 	}
 
 	public function json(Request $request, string $key): Response {

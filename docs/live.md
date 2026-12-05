@@ -48,19 +48,22 @@ Data older than it can be trusted for is left out: a telemetry sample over 30 s 
  "session": {"name": "Saturday - 8 hour", "kind": "race", "time_left_s": 28430, "laps_to_go": null},
  "flag": {"official": "Green", "local": null, "code35": false},
  "position": {"overall": 12, "overall_of": 78, "class": 3, "class_of": 14},
- "lap": {"number": 12, "last_ms": 146203, "best_ms": 141003, "class_best_ms": 139800, "class_best_car": "12"},
+ "lap": {"number": 12, "last_ms": 146203, "best_ms": 141003, "class_best_ms": 139800, "class_best_car": "12",
+         "predicted_ms": 147684, "delta_ms": -70, "pred_utc": 1796483135000},
  "gap": {"ahead": {"car": "91", "ms": 2300}, "behind": {"car": "77", "ms": 1500}},
  "map": {"track": "cota", "outline": [[30.1319, -97.6398], "…"], "car": {"lat": 30.1323, "lon": -97.6403, "utc": 1796483135000}},
  "telemetry": {"speed_mph": 112.4, "rpm": 7450, "utc": 1796483135000},
  "video": {"youtube_url": "https://www.youtube.com/live/8aOSqT4Tcws", "embed_url": "https://www.youtube.com/embed/8aOSqT4Tcws?autoplay=1&mute=1"}}
 ```
 
-Differences from the draft contract: `video.embed_url` is added (what the page embeds); `car.name` is the team's name. The rest is as drafted.
+Differences from the draft contract: `video.embed_url` is added (what the page embeds); `car.name` is the team's name; `lap.predicted_ms`, `lap.delta_ms` and `lap.pred_utc` are added.
 
 Where each value comes from:
 
 - **car, session, position, gap, laps to go**: the latest `standing` item from the bridge for the car (`timing_standings`, one per car and timing session; an older item never replaces a newer). `session.kind` is read from the session's name (qualifying / practice / race, else null).
-- **lap.last_ms, best_ms**: the car's official laps (`timing_laps`) in the standing's session. **class best**: `timing_class_bests` for the standing's class.
+- **lap.last_ms, best_ms**: the car's official laps (`timing_laps`) in the standing's session. With no official lap, `last_ms` is the logger's latest whole lap of the last 30 minutes.
+- **lap.predicted_ms, delta_ms, pred_utc**: the latest sample's RaceCapture `PredTime` (minutes, × 60000) and `LapDelta` (seconds, × 1000; negative is faster than the logger's best lap). Null when the channel is absent or 0 (PredTime is often empty until a best lap exists); `delta_ms` is null whenever there is no prediction. No other channel is passed on.
+- **position.class, class_of, car.class**: from Race Monitor's classes through the standing item (each car's class id and the class names). When Race Monitor gives an event no class data, `car.class` is null and the class position and count are those of the whole field, so the overlay shows overall only; there is no separate class list in RaceWorks. **class best**: `timing_class_bests` for the standing's class.
 - **flag.official**: the latest official flag (`timing_flags`) of the standing's session. **flag.local, code35**: the latest FT200 flag periods of the car's newest telemetry session (`local` scope; `track` scope level purple).
 - **driver**: `strategy_laps.driver_person_id` of the car's newest lap on any run sheet entered in the last 3 hours (a run sheet stores a driver per lap, not a stint).
 - **map.car, telemetry**: the car's newest telemetry sample. The channels are found in the session's stored channel list: latitude (`Latitude`, `Lat`, `GPS_Latitude`…), longitude, speed (`Speed`; km/h, m/s and knots are converted to mph; no unit means mph) and RPM. 
@@ -80,4 +83,8 @@ The answer for a car is rebuilt at most once a second whatever the number of vie
 
 ## The overlay page
 
-`templates/live/overlay.php` plus `public/css/overlay.css` and `public/js/overlay.js`, with `public/js/live-data.js` shared with the live page. The template is markup with `data-bind="position.overall"` style attributes (see the header of `live-data.js` for `data-fmt`, `data-show`, `data-hide-null`, `data-class-from` and the `<svg data-map>`); the look is the template and the CSS, and the script needn't change. The page is transparent, 1920×1080, polls every second, keeps the last data when a fetch fails and hides itself after 20 s without an answer. In OBS: Browser source, the overlay address, width 1920, height 1080.
+Two looks, chosen per car (**Edit → Stream overlay look**, default C): **B**, TV broadcast (session clock, class tower, lower third with the predicted lap, map plate; a striped band for cautions), and **C**, minimal HUD (one panel, right-middle by default, plus a flag tab and an edge glow for cautions). Both are transparent 1920×1080 pages that poll `/api/live/{token}.json` every second, keep the last data when a fetch fails, and hide themselves after 20 s without an answer. In OBS: Browser source, the overlay address, width 1920, height 1080.
+
+Files: `templates/live/overlay_b.php` / `overlay_c.php` (blocks only), `public/css/overlay-b.css` / `overlay-c.css` (the look), `public/js/overlay-b.js` / `overlay-c.js` (fills the blocks), `public/js/overlay-common.js` (polling, formatting, flag decision, track drawing, placement). Fonts (Rajdhani, Barlow, Barlow Condensed, SIL OFL) are self-hosted in `public/fonts/` with `public/css/overlay-fonts.css`; nothing is loaded from another site. Every string from the JSON is HTML-escaped before it is drawn (session and class names come from Race Monitor). The live page (`/live/{key}`) uses `live-data.js` instead.
+
+**Layout.** Each block has `{pos, x, y, scale, margin}`; `pos` is `tl`, `tr`, `bl`, `br`, `left-middle`, `right-middle`, `top-center` or `bottom-center`. Blocks: B has `clock`, `tower`, `lower`, `map`; C has `hud`, `flagTab`. The look's defaults are in its script (C puts the HUD at right-middle, clear of the camera's picture-in-picture insets above y 290). The car's **Stream overlay layout** (JSON, only what differs: `{"hud": {"pos": "bl", "scale": 0.8}}`) overrides them and is checked on save (known blocks and keys, known positions, x ±1920, y ±1080, scale 0.3 to 2, margin 0 to 400). The URL overrides both, to try a change in a browser: `?hud.pos=bl&hud.scale=0.8` (C also takes bare `?pos=&x=&y=&scale=`). The look and layout are not in the JSON; only the overlay page, which needs the token, carries the layout.

@@ -92,6 +92,66 @@ final class Live {
 		return $db->one("SELECT a.*, t.name AS team_name FROM assets a JOIN teams t ON t.id = a.team_id WHERE {$where} LIMIT 1", ['k' => $key]);
 	}
 
+	// ── The overlay's look and layout ───────────────────────────────────────
+
+	public const LOOKS = ['b' => 'TV broadcast', 'c' => 'Minimal HUD'];
+	public const DEFAULT_LOOK = 'c';
+	/** The blocks each look places; the page's CONFIG has their defaults. */
+	public const BLOCKS = ['b' => ['clock', 'tower', 'lower', 'map'], 'c' => ['hud', 'flagTab']];
+	public const POSITIONS = ['tl', 'tr', 'bl', 'br', 'left-middle', 'right-middle', 'top-center', 'bottom-center'];
+
+	public static function look(array $car): string {
+		return isset(self::LOOKS[(string) $car['live_look']]) ? $car['live_look'] : self::DEFAULT_LOOK;
+	}
+
+	/**
+	 * A layout as typed → the JSON to store (only what differs from the look's
+	 * defaults is needed: {"hud": {"pos": "bl", "x": 10, "scale": 0.8}}), or an
+	 * error message. Blank is no overrides (null). Unknown blocks or keys,
+	 * unknown positions and out-of-range numbers are errors, not ignored.
+	 *
+	 * @return array{0: ?string, 1: ?string} [json, error]
+	 */
+	public static function cleanLayout(string $look, string $raw): array {
+		$raw = trim($raw);
+		if ($raw === '') {
+			return [null, null];
+		}
+		$in = json_decode($raw, true);
+		if (!is_array($in) || ($in !== [] && array_is_list($in))) {
+			return [null, 'The layout must be a JSON object such as {"hud": {"pos": "bl"}}.'];
+		}
+		$blocks = self::BLOCKS[$look] ?? [];
+		$ranges = ['x' => [-1920, 1920], 'y' => [-1080, 1080], 'scale' => [0.3, 2.0], 'margin' => [0, 400]];
+		$out = [];
+		foreach ($in as $block => $cfg) {
+			if (!in_array($block, $blocks, true) || !is_array($cfg) || ($cfg !== [] && array_is_list($cfg))) {
+				return [null, 'Blocks in this look: ' . implode(', ', $blocks) . '. Each is an object like {"pos": "bl", "x": 0, "y": 0, "scale": 1}.'];
+			}
+			foreach ($cfg as $k => $v) {
+				if ($k === 'pos') {
+					if (!in_array($v, self::POSITIONS, true)) {
+						return [null, "pos must be one of: " . implode(', ', self::POSITIONS) . '.'];
+					}
+				} elseif (isset($ranges[$k])) {
+					if ((!is_int($v) && !is_float($v)) || $v < $ranges[$k][0] || $v > $ranges[$k][1]) {
+						return [null, "{$block}.{$k} must be a number from {$ranges[$k][0]} to {$ranges[$k][1]}."];
+					}
+				} else {
+					return [null, "{$block}.{$k} isn't a setting (use pos, x, y, scale, margin)."];
+				}
+				$out[$block][$k] = $v;
+			}
+		}
+		return [$out ? json_encode($out, JSON_UNESCAPED_SLASHES) : null, null];
+	}
+
+	/** The car's layout overrides, empty when none or unreadable. */
+	public static function layout(array $car): array {
+		$l = json_decode((string) $car['live_layout'], true);
+		return is_array($l) ? $l : [];
+	}
+
 	// ── The JSON, cached ────────────────────────────────────────────────────
 
 	/** The response body for a car, rebuilt when the cached copy is over CACHE_S old. */
@@ -156,6 +216,14 @@ final class Live {
 		}
 
 		$tel = self::telemetry($s, $car['id'], $nowMs);
+		$lap += $tel['pred'];
+		// The previous lap: official timing's, else the logger's latest whole lap of the last half hour.
+		$lap['last_ms'] ??= self::int($s->value(
+			'SELECT tl.lap_ms FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id
+			 WHERE tl.team_id = :team_id AND ts.asset_id = :a AND tl.partial = 0 AND tl.lap_ms IS NOT NULL AND tl.end_at <= :now AND tl.end_at >= :since
+			 ORDER BY tl.end_at DESC LIMIT 1',
+			['a' => $car['id'], 'now' => Telemetry::dt($nowMs), 'since' => Telemetry::dt($nowMs - 1_800_000)],
+		));
 		$track = $entry['track_id'] ?? null;
 		$trackName = $track === null ? null : $s->one('SELECT name, short_name FROM tracks WHERE team_id = :team_id AND id = :t', ['t' => $track]);
 
@@ -221,10 +289,10 @@ final class Live {
 	 * The car's latest telemetry: the FT200's flags, the GPS fix, speed in mph and
 	 * RPM. Only these channels are read out of the sample.
 	 *
-	 * @return array{flags: array, fix: ?array, values: ?array}
+	 * @return array{flags: array, fix: ?array, values: ?array, pred: array}
 	 */
 	private static function telemetry(Scope $s, string $assetId, int $nowMs): array {
-		$out = ['flags' => ['local' => null, 'code35' => false], 'fix' => null, 'values' => null];
+		$out = ['flags' => ['local' => null, 'code35' => false], 'fix' => null, 'values' => null, 'pred' => ['predicted_ms' => null, 'delta_ms' => null, 'pred_utc' => null]];
 		$session = $s->one('SELECT id, channels_json FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :a ORDER BY last_seen_at DESC LIMIT 1', ['a' => $assetId]);
 		if ($session === null) {
 			return $out;
@@ -251,6 +319,10 @@ final class Live {
 		$speed = $ch['speed'] !== null && is_numeric($d[$ch['speed']] ?? null) ? round((float) $d[$ch['speed']] * $ch['speed_to_mph'], 1) : null;
 		$rpm = $ch['rpm'] !== null && is_numeric($d[$ch['rpm']] ?? null) ? (int) round((float) $d[$ch['rpm']]) : null;
 		$out['values'] = ['speed_mph' => $speed, 'rpm' => $rpm, 'utc' => $atMs];
+		// RaceCapture's predicted lap (PredTime, minutes) and delta to its best lap (LapDelta, seconds); 0 or empty means none.
+		$pred = $ch['pred'] !== null && is_numeric($d[$ch['pred']] ?? null) && (float) $d[$ch['pred']] > 0 ? (int) round((float) $d[$ch['pred']] * 60000) : null;
+		$delta = $ch['delta'] !== null && is_numeric($d[$ch['delta']] ?? null) && (float) $d[$ch['delta']] != 0.0 ? (int) round((float) $d[$ch['delta']] * 1000) : null;
+		$out['pred'] = ['predicted_ms' => $pred, 'delta_ms' => $pred === null ? null : $delta, 'pred_utc' => $pred === null ? null : $atMs];
 		return $out;
 	}
 
@@ -261,7 +333,7 @@ final class Live {
 	 * the usual spellings.
 	 *
 	 * @param list<array{name?: string, units?: string}> $channels
-	 * @return array{lat: ?string, lon: ?string, speed: ?string, speed_to_mph: float, rpm: ?string}
+	 * @return array{lat: ?string, lon: ?string, speed: ?string, speed_to_mph: float, rpm: ?string, pred: ?string, delta: ?string}
 	 */
 	public static function channels(array $channels): array {
 		$names = [];
@@ -295,6 +367,8 @@ final class Live {
 				default => 1.0,
 			},
 			'rpm' => $pick(['/^rpm$/i', '/^engine[_ ]?rpm$/i', '/^rpm[_ ]/i']),
+			'pred' => $pick(['/^pred(icted)?[_ ]?(lap)?[_ ]?time$/i']),
+			'delta' => $pick(['/^lap[_ ]?delta$/i']),
 		];
 	}
 

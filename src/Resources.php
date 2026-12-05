@@ -314,6 +314,10 @@ final class Resources {
 						'help' => 'The car\'s current live stream, embedded on its public live page. A /channel/UC… link shows whatever the channel is streaming, so it needn\'t change from one stream to the next.'],
 					'live_slug' => ['label' => 'Live page name', 'max' => 40, 'placeholder' => '979',
 						'help' => 'Public link name: /live/979. Letters, numbers and dashes; unique across every team using this RaceWorks. Works only while the car\'s public link is on (the car\'s page turns it on and off).'],
+					'live_look' => ['label' => 'Stream overlay look', 'type' => 'select', 'options' => \RaceWorks\Live::LOOKS, 'blank' => 'Minimal HUD (default)',
+						'help' => 'The look of the car\'s OBS overlay page: TV broadcast (B) or minimal HUD (C).'],
+					'live_layout' => ['label' => 'Stream overlay layout', 'type' => 'textarea', 'wide' => true, 'placeholder' => '{"hud": {"pos": "bl", "scale": 0.8}}',
+						'help' => 'Optional JSON that moves blocks from the look\'s defaults. B blocks: clock, tower, lower, map. C blocks: hud, flagTab. Each takes pos (tl, tr, bl, br, left-middle, right-middle, top-center, bottom-center), x and y (pixels from there), scale (0.3 to 2) and margin. Blank keeps the defaults. The overlay URL also takes ?hud.pos=bl&hud.scale=0.8 to try a change.'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				] + ($row !== null ? ['is_active' => ['label' => 'Active', 'type' => 'checkbox', 'check_label' => 'Show in pick lists']] : []),
 				'defaults' => fn () => ['kind' => 'car', 'base_km' => 0],
@@ -341,6 +345,13 @@ final class Resources {
 						} else {
 							$data['live_slug'] = $slug;
 						}
+					}
+					if (($data['live_layout'] ?? null) !== null) {
+						[$layout, $err] = \RaceWorks\Live::cleanLayout((string) ($data['live_look'] ?? 'c') ?: 'c', (string) $data['live_layout']);
+						if ($err !== null) {
+							$errors['live_layout'] = $err;
+						}
+						$data['live_layout'] = $layout;
 					}
 					if (($data['live_youtube_url'] ?? null) !== null && !preg_match('#^https?://#i', (string) $data['live_youtube_url'])) {
 						$errors['live_youtube_url'] = 'Paste the stream\'s web address, starting with https://';
