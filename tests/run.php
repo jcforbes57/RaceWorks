@@ -2179,5 +2179,129 @@ check($gFlags($pg) === 'P,R' && (int) $a->value('SELECT COUNT(*) FROM strategy_l
 	&& (int) $a->value('SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND applied_at IS NOT NULL', ['c' => $pgCar]) === 1,
 	'pit stop: a stop on a pace row is applied without ticking it');
 
+// ── Pairing telemetry laps with official crossings (Race1, 2026-12-05) ──────
+// The bridge ends a lap at the first sample showing the new lap count. When the
+// car's link drops, that sample comes after the hole: the car crossed somewhere
+// between the last sample before the hole and the lap's end. Times below are
+// Race1's, moved to the last hour; official crossings arrive 2 s after the line,
+// telemetry 3 s after its end, each lap after the last sample before its hole.
+$prNow = (int) floor(microtime(true) * 1000);
+$prReal = fn (string $hms) => (int) (strtotime('2026-12-05 ' . substr($hms, 0, 8) . ' UTC') * 1000) + (int) substr($hms . '.000', 9, 3);
+$prSetup = function (string $key, string $race, string $lastReal) use ($hSetup, $prNow, $prReal, $a) {
+	$shift = $prNow - 300000 - $prReal($lastReal);
+	[$car, $planId] = $hSetup($key, $race, $prNow - 3000000, ['podium_fuel_used_channel' => 'calc_fuel_used_l']);
+	// Official lap 1 at the start, so the gate is open and rows are by lap number.
+	(new Timing($a))->record($a->find('strategy_plans', $planId), $car, substr($race, -2), 'rm:' . $race . ':1', 'Race', [['lap' => 1, 'lap_ms' => 150000, 'total_ms' => 150000, 'crossed_ms' => $prNow - 2940000]]);
+	return [$car, $planId, fn (string $hms) => $prReal($hms) + $shift];
+};
+// $events: ['x', lap_no, lap_ms, crossed] official; ['t', lap_no, lap_s, end, sample gap s, extra] telemetry. Telemetry with the same 'batch' key go together.
+$prReplay = function (string $key, string $race, string $car, string $planId, callable $at, array $events) use ($a, $tA, $lapItem) {
+	$queue = [];
+	foreach ($events as $e) {
+		if ($e[0] === 'x') {
+			$queue[] = [$at($e[3]) + 2000, 'x', $e];
+		} else {
+			$queue[] = [isset($e[5]['batch']) ? $at($e[5]['batch']) : $at($e[3]) + 3000, 't', $e];
+		}
+	}
+	usort($queue, fn ($p, $q) => $p[0] <=> $q[0]);
+	$batches = $queue;
+	$i = 0;
+	while ($i < count($batches)) {
+		[$when, $kind, $e] = $batches[$i];
+		if ($kind === 'x') {
+			(new Timing($a))->record($a->find('strategy_plans', $planId), $car, substr($race, -2), 'rm:' . $race . ':1', 'Race',
+				[['lap' => $e[1], 'lap_ms' => $e[2], 'total_ms' => $e[2], 'crossed_ms' => $at($e[3])]]);
+			$i++;
+			continue;
+		}
+		$items = [];
+		while ($i < count($batches) && $batches[$i][1] === 't' && $batches[$i][0] === $when) {
+			$t = $batches[$i][2];
+			$end = $at($t[3]);
+			$extra = $t[5] ?? [];
+			unset($extra['batch']);
+			$items[] = ['kind' => 'sample', 'utc' => $end - (int) round($t[4] * 1000), 'data' => ['LapCount' => $t[1] - 1]];
+			$items[] = $lapItem($t[1], $end, ['lap_time_s' => $t[2], 'start_utc' => null] + $extra);
+			$i++;
+		}
+		$tA->ingest(['event_device_id' => 'ed-' . $key, 'items' => $items]);
+	}
+};
+$prRows = fn (string $planId) => array_column($a->all(
+	'SELECT sl.seq, sl.is_pit, sl.telemetry_pit, sl.dash_fuel_used_l, tl.lap_no AS logger_lap FROM strategy_laps sl
+	 LEFT JOIN telemetry_laps tl ON tl.id = sl.telemetry_lap_id AND tl.team_id = sl.team_id
+	 WHERE sl.team_id = :team_id AND sl.plan_id = :p AND sl.deleted_at IS NULL ORDER BY sl.seq', ['p' => $planId]), null, 'seq');
+$prLogger = fn (array $rows, array $seqs) => array_map(fn ($s) => isset($rows[$s]['logger_lap']) ? (int) $rows[$s]['logger_lap'] : null, $seqs);
+$prOffset = fn (string $car, int $lapNo) => $a->value('SELECT clock_offset_ms FROM timing_laps WHERE team_id = :team_id AND asset_id = :c AND lap_no = :n', ['c' => $car, 'n' => $lapNo]);
+
+// Laps 112 to 119. The car pits under yellow: it goes through the pit lane at lap 118's crossing, which the logger
+// doesn't count, and stops at 20:41:02 (the box is past the line). Logger lap 90 is 118 and 119 together (460.9 s)
+// and found the refuel; the link was down 97 s before it ended.
+[$paCar, $pa, $paAt] = $prSetup('PRAKEY', '8811', '20:46:05.299');
+$prReplay('PRAKEY', '8811', $paCar, $pa, $paAt, [
+	['x', 112, 150499, '20:24:24.204'], ['x', 113, 149651, '20:26:53.862'], ['x', 114, 151282, '20:29:25.732'], ['x', 115, 149704, '20:31:54.816'],
+	['x', 116, 149029, '20:34:23.875'], ['x', 117, 150619, '20:36:54.546'], ['x', 118, 167624, '20:39:42.656'], ['x', 119, 291925, '20:44:34.718'],
+	['t', 84, 150.42, '20:24:30.990', 2.0], ['t', 85, 149.652, '20:27:12.589', 23.178], ['t', 86, 151.248, '20:31:40.824', 142.934],
+	['t', 87, 149.742, '20:33:30.742', 99.355], ['t', 88, 149.052, '20:34:34.315', 50.039], ['t', 89, 150.54, '20:40:56.135', 245.036],
+	['t', 90, 460.932, '20:46:05.299', 96.495, ['stats' => $refuelStats(16.1, 0.4, 1)]],
+]);
+$paRows = $prRows($pa);
+check($prLogger($paRows, range(112, 119)) === [84, 85, 86, 87, 88, 89, null, 90],
+	'Race1 lap 118: each logger lap is on the row of the crossing it ended at, though most ended after a link hole; lap 118 (a pit-lane crossing the logger didn\'t count) has none ('
+	. json_encode($prLogger($paRows, range(112, 119))) . ')');
+check((int) $paRows[119]['is_pit'] === 1 && (int) $paRows[119]['telemetry_pit'] === 1 && (int) $paRows[118]['is_pit'] === 0,
+	'Race1 lap 118: the logger lap spanning two crossings (118 and 119) goes on the crossing it ended at, 119, with its refuel; 118 is not ticked');
+check((int) $prOffset($paCar, 112) === 6786 && $prOffset($paCar, 113) === null && $paRows[113]['logger_lap'] !== null,
+	'a pair keeps the clock offset only when the lap\'s end is tight to a sample; a late end after a hole is not the clock\'s offset');
+
+// Laps 91 to 98: a stop at lap 96 (through the pit lane, so the logger misses one crossing: laps_skipped says 1 for two),
+// then a 5-minute hole. Logger laps 69 and 70 arrive together when the link comes back.
+[$pbCar, $pb, $pbAt] = $prSetup('PRBKEY', '8812', '19:45:43.695');
+$prReplay('PRBKEY', '8812', $pbCar, $pb, $pbAt, [
+	['x', 91, 149526, '19:24:18.688'], ['x', 92, 152308, '19:26:51.479'], ['x', 93, 150990, '19:29:23.100'], ['x', 94, 150137, '19:31:52.456'],
+	['x', 95, 156059, '19:34:28.520'], ['x', 96, 352414, '19:40:21.959'], ['x', 97, 150600, '19:42:51.553'], ['x', 98, 150477, '19:45:21.548'],
+	['t', 64, 149.448, '19:24:25.578', 1.848], ['t', 65, 152.418, '19:27:10.966', 60.494], ['t', 67, 150.09, '19:32:10.476', 172.868, ['laps_skipped' => 1]],
+	['t', 69, 150.642, '19:45:07.296', 324.936, ['laps_skipped' => 1, 'batch' => '19:45:47.000']], ['t', 70, 150.528, '19:45:43.695', 25.643, ['batch' => '19:45:47.000']],
+]);
+$pbRows = $prRows($pb);
+check($prLogger($pbRows, range(91, 98)) === [64, 65, null, 67, null, null, 69, 70],
+	'a burst after a 5-minute hole: each lap goes on its own crossing, not the next rows in order (' . json_encode($prLogger($pbRows, range(91, 98))) . ')');
+
+// Laps 36 to 42: logger lap 14 ended 250 s into a hole. Its lap time (a later lap's, read after the hole) points at 38,
+// its count at 39 (the true one): it stays off the sheet rather than putting its readings on a guessed row.
+[$pcCar, $pc, $pcAt] = $prSetup('PRCKEY', '8813', '17:11:26.800');
+$prReplay('PRCKEY', '8813', $pcCar, $pc, $pcAt, [
+	['x', 36, 149225, '16:56:12.334'], ['x', 37, 148467, '16:58:41.371'], ['x', 38, 149666, '17:01:10.343'], ['x', 39, 147791, '17:03:37.393'],
+	['x', 40, 149336, '17:06:06.694'], ['x', 41, 151403, '17:08:38.080'], ['x', 42, 148851, '17:11:08.350'],
+	['t', 11, 149.268, '16:56:17.992', 0.205], ['t', 12, 148.41, '17:00:19.371', 139.95, ['partial' => true]],
+	['t', 14, 151.272, '17:05:14.475', 250.199, ['laps_skipped' => 1]], ['t', 16, 151.272, '17:10:19.220', 304.745, ['laps_skipped' => 1]],
+	['t', 17, 148.848, '17:11:26.800', 61.426],
+]);
+$pcRows = $prRows($pc);
+check($prLogger($pcRows, range(36, 42)) === [11, null, null, null, null, 16, 17] && $pcRows[38]['dash_fuel_used_l'] === null && $pcRows[39]['dash_fuel_used_l'] === null,
+	'a lap whose lap time and count disagree on its crossing is left off the sheet: no Dash used on a guessed row (' . json_encode($prLogger($pcRows, range(36, 42))) . ')');
+
+// Logger lap 18 ended 26 s into a hole and reaches the server before official timing's crossing 43: it waits off the
+// sheet, then goes on 43's row when the crossing comes.
+$tA->ingest(['event_device_id' => 'ed-PRCKEY', 'items' => [['kind' => 'sample', 'utc' => $pcAt('17:13:34.460'), 'data' => ['LapCount' => 17]],
+	$lapItem(18, $pcAt('17:14:00.295'), ['lap_time_s' => 148.77, 'start_utc' => null])]]);
+$pcWaiting = $prRows($pc);
+(new Timing($a))->record($a->find('strategy_plans', $pc), $pcCar, '13', 'rm:8813:1', 'Race', [['lap' => 43, 'lap_ms' => 148777, 'total_ms' => 148777, 'crossed_ms' => $pcAt('17:13:35.696')]]);
+check(count($pcWaiting) === 42 && $prLogger($prRows($pc), [43]) === [18],
+	'a lap that ended after a hole and comes before its crossing waits off the sheet, then goes on that crossing\'s row');
+
+// How a lap picks among several crossings in its end span (fits: ms its lap time is off).
+check(Timing::pickCrossing(['a' => 26, 'b' => 763, 'c' => 1392], null) === 'a' && Timing::pickCrossing(['a' => 131, 'b' => 1936], 'b') === 'a',
+	'pick a crossing: a clear lap time fit, or a close one with the next far off even against the count');
+check(Timing::pickCrossing(['a' => 1606, 'b' => 3481], 'b') === null && Timing::pickCrossing(['a' => 141, 'b' => 211], 'b') === 'b'
+	&& Timing::pickCrossing(['a' => null, 'b' => null], null) === null,
+	'pick a crossing: a weak fit that disagrees with the count picks none; with no clear fit the count decides; neither, none');
+$upEnd = 1_000_000_000;
+check(Timing::unpairedPlan(null, $upEnd, 20000, false, $upEnd) === 'fill' && Timing::unpairedPlan($upEnd + 30000, $upEnd, 20000, false, $upEnd) === 'leave'
+	&& Timing::unpairedPlan($upEnd - 90000, $upEnd, 20000, false, $upEnd + 60000) === 'wait' && Timing::unpairedPlan($upEnd - 90000, $upEnd, 20000, false, $upEnd + 120000) === 'fill'
+	&& Timing::unpairedPlan($upEnd - 90000, $upEnd, 20000, true, $upEnd) === 'fill',
+	'an unpaired lap fills in order with official timing quiet, stays off once official timing is past it, and after a hole waits up to 2 min of the car\'s driving');
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

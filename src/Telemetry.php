@@ -883,10 +883,13 @@ final class Telemetry {
 	/**
 	 * Put a completed telemetry lap into the run sheet's lap log.
 	 *
-	 * Telemetry laps go to log rows in order: each one takes the first row
-	 * after the last row it filled (or after telemetry_seq_base when nothing
-	 * is filled yet), one row further per lap the bridge missed. If no row is
-	 * waiting, one is added, with blank rows before it for the missed laps.
+	 * On a sheet filling from official timing, a lap goes on the row of the
+	 * crossing it is paired with, and waits (or stays off) while it has none
+	 * (officialPlace()). Otherwise telemetry laps go to log rows in order:
+	 * each one takes the first row after the last row it filled (or after
+	 * telemetry_seq_base when nothing is filled yet), one row further per lap
+	 * the bridge missed. If no row is waiting, one is added, with blank rows
+	 * before it for the missed laps.
 	 * Telemetry writes the lap time, Dash used and when the car crossed the
 	 * line; anything else typed is kept.
 	 *
@@ -950,6 +953,20 @@ final class Telemetry {
 				}
 			}
 		}
+		$place = $target === null && !$preStart ? $this->officialPlace($plan, $lap, $official) : 'fill';
+		if ($place === 'wait' || $place === 'leave') {
+			return false;
+		}
+		if ($place === 'quiet') {
+			// Official timing has no crossing for it: on from the last row with a crossing, official or telemetry.
+			foreach ($rows as $r) {
+				if ($r['timing_lap_id'] !== null) {
+					$lastFilled = max($lastFilled, (int) $r['seq']);
+				}
+			}
+			$next = max($lastFilled, (int) $plan['telemetry_seq_base']) + 1;
+			$firstSeq = $next + $missed;
+		}
 		foreach ($target === null ? $rows : [] as $r) {
 			if ($r['telemetry_lap_id'] === null && (int) $r['seq'] >= $firstSeq) {
 				$target = $r;
@@ -1006,6 +1023,23 @@ final class Telemetry {
 		$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
 		\RaceWorks\Controllers\StrategyController::syncTrackSession($this->s, $plan, false);
 		return true;
+	}
+
+	/**
+	 * Where a telemetry lap goes that official timing hasn't paired, on a
+	 * sheet following a Race Monitor race and filling from official timing
+	 * (Timing::unpairedPlan): 'quiet' (the next row after the last row with a
+	 * crossing, official or telemetry), 'wait' or 'leave' (not on the sheet).
+	 * 'fill' for any other lap: the next row in order. Laps not on the sheet
+	 * are tried again with each batch and each official lap
+	 * (releaseHeldForAsset), and pair when their crossing comes.
+	 */
+	private function officialPlace(array $plan, array $lap, ?string $officialId): string {
+		if ($officialId !== null || (int) $plan['timing_fill'] !== 1 || $lap['asset_id'] === null || $this->holdingPlans($lap['asset_id'], $plan['id']) === []) {
+			return 'fill';
+		}
+		$how = (new Timing($this->s))->unpaired($lap);
+		return $how === 'fill' ? 'quiet' : $how;
 	}
 
 	/**
