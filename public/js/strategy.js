@@ -1990,6 +1990,67 @@
 			+ ' · expecting ' + fmt(expected) + ' (' + (FLAG_GROUP[flag] || 'green') + ')';
 	}
 
+	// A suggested L/lap from dash readings, marked as a suggestion; "Use" fills
+	// the driver's box in the rates form (saved only when the crew saves it).
+	function droppedNote(s) {
+		return s.dropped ? ' (' + s.dropped + ' sample' + (s.dropped === 1 ? '' : 's') + ' over 6 laps left out)' : '';
+	}
+	function renderSuggestions(st) {
+		var wrap = $('suggest-wrap');
+		var tb = $('suggest-body');
+		if (!wrap || !tb) { return; }
+		tb.textContent = '';
+		var p = S.normalisePlan(state.plan);
+		st.drivers.concat([Object.assign({ name: 'All drivers' }, st.overall)]).forEach(function (d, i, all) {
+			var mine = (p.driverRates || {})[d.driverId] || {};
+			var green = pnum(mine.green_l) !== null ? pnum(mine.green_l) : p.green;
+			var caution = pnum(mine.caution_l) !== null ? pnum(mine.caution_l) : (p.cautionExplicit !== null ? p.cautionExplicit : green);
+			var tr = document.createElement('tr');
+			if (i === all.length - 1) { tr.className = 'total'; }
+			tr.appendChild(cell('td', d.name || (d.driverId ? (driverNames[d.driverId] || 'Driver') : 'No driver')));
+			tr.appendChild(cell('td', i === all.length - 1 ? '' : (green / U.litresPerUnit).toFixed(2), 'num'));
+			tr.appendChild(suggestCell(d, 'green', 'green'));
+			tr.appendChild(cell('td', i === all.length - 1 ? '' : (caution / U.litresPerUnit).toFixed(2), 'num'));
+			tr.appendChild(suggestCell(d, 'yellow', 'caution'));
+			tb.appendChild(tr);
+		});
+		wrap.hidden = !st.drivers.length;
+		$('suggest-hint').hidden = wrap.hidden;
+	}
+	function suggestCell(d, cond, rateKey) {
+		var td = cell('td', '', 'num suggest');
+		var s = d.suggest && d.suggest[cond];
+		if (!s || s.rate === null) {
+			td.textContent = '\u2014';
+			td.title = s ? 'No suggestion yet: ' + s.missing + droppedNote(s) : '';
+			return td;
+		}
+		td.title = 'Suggested from dash readings, not applied: ' + s.samples.map(function (x) {
+			return 'laps ' + x.from + '\u2013' + x.to + ': ' + fuel(x.litres) + ' ' + U.fuel + ' over ' + x.laps + ' lap' + (x.laps === 1 ? '' : 's');
+		}).join('; ') + droppedNote(s);
+		td.appendChild(cell('span', (s.rate / U.litresPerUnit).toFixed(2)));
+		if (s.check) {
+			var chk = cell('span', 'check', 'suggest-check');
+			chk.title = 'More than 20% from the measured ' + U.fuel + '/lap for this driver: check the readings before using it.';
+			td.appendChild(chk);
+		}
+		var who = (boot.drivers || []).filter(function (x) { return x.id === d.driverId; })[0];
+		var input = who && who.rates_key ? document.querySelector('input[name="rate[' + who.rates_key + '][' + rateKey + ']"]') : null;
+		if (input) {
+			var use = cell('button', 'use', 'suggest-use');
+			use.type = 'button';
+			use.title = 'Put this in the driver\u2019s ' + cond + ' rate box (Save rates applies it)';
+			use.addEventListener('click', function () {
+				input.value = (s.rate / U.litresPerUnit).toFixed(3);
+				var box = $('driver-rates');
+				if (box) { box.open = true; }
+				input.focus();
+			});
+			td.appendChild(use);
+		}
+		return td;
+	}
+
 	// Stats at the bottom: per driver and overall, from laps actually run.
 	function renderStats(st) {
 		var body = $('stats-body');
@@ -2016,6 +2077,7 @@
 			line('All drivers', st.overall, 'total');
 		}
 		$('stats-empty').hidden = st.drivers.length > 0;
+		renderSuggestions(st);
 	}
 
 	function renderPlan(p) {

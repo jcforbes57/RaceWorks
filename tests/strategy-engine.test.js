@@ -692,6 +692,64 @@ test('recent dash rate: readings do not cross a stop', () => {
 	near(rows[2].dashRecent.rate, 3, 1e-9, 'the in-lap reads against the stint before it');
 });
 
+// Suggested L/lap from pairs of consecutive dash readings in a stint.
+const dashLaps = (list) => laps(list.map((x) => [x.flag || 'G', '2:30', x.driver || 'cody', Object.assign(x.dash !== undefined ? { dash_fuel_used_l: x.dash } : {}, x.extra || {})]));
+
+test('suggested L/lap: pairs of consecutive readings with the same flag all the way, pooled', () => {
+	const r = S.stats(bigTank, dashLaps([{}, { dash: 6 }, {}, { dash: 12 }, {}, { dash: 18 }, {}, { dash: 24 }, {}, { dash: 30 }]));
+	const g = r.drivers[0].suggest.green;
+	near(g.rate, 3, 1e-9);
+	assert.strictEqual(g.laps, 8);
+	assert.strictEqual(g.samples.length, 4);
+	assert.deepStrictEqual(g.samples[0], { from: '2', to: '4', laps: 2, litres: 6 });
+	assert.strictEqual(g.check, false, 'agrees with the measured stint figure');
+	assert.strictEqual(r.drivers[0].suggest.yellow.rate, null);
+});
+
+test('suggested L/lap: a green suggestion more than 20% from the measured figure is marked to check', () => {
+	const g = S.stats(bigTank, dashLaps([{}, { dash: 20 }, {}, { dash: 26 }, {}, { dash: 32 }, {}, { dash: 38 }, {}, { dash: 44 }])).drivers[0].suggest.green;
+	near(g.rate, 3, 1e-9);
+	assert.strictEqual(g.check, true, 'measured 4.4 over the stint');
+});
+
+test('suggested L/lap: yellow laps give a yellow suggestion; a mixed GY stretch is left out', () => {
+	const spec = [{ dash: 3 }, ...Array.from({ length: 8 }, (_, i) => ({ flag: 'Y', dash: i % 2 === 0 ? undefined : 3 + (i + 1) })), { flag: 'GY' }, { flag: 'GY', dash: 40 }];
+	const r = S.stats(bigTank, dashLaps(spec));
+	const y = r.drivers[0].suggest.yellow;
+	near(y.rate, 1, 1e-9);
+	assert.strictEqual(y.laps, 8);
+	assert.strictEqual(r.drivers[0].suggest.green.rate, null, 'the GY pair is not a sample');
+});
+
+test('suggested L/lap: too little data says what is missing', () => {
+	const r = S.stats(bigTank, dashLaps([{}, { dash: 6 }, {}, { dash: 12 }, {}, { dash: 18 }]));
+	const g = r.drivers[0].suggest.green;
+	assert.strictEqual(g.rate, null, '2 samples but only 4 laps');
+	assert.ok(/2 samples/.test(g.missing) && /4 laps/.test(g.missing) && /8 laps/.test(g.missing), g.missing);
+});
+
+test('suggested L/lap: a sample over more than 6 laps is dropped and counted', () => {
+	const spec = [{ dash: 3 }, {}, {}, {}, {}, {}, {}, { dash: 24 }, { dash: 27 }, { dash: 30 }, { dash: 33 }, { dash: 36 }, { dash: 39 }, { dash: 42 }, { dash: 45 }, { dash: 48 }];
+	const g = S.stats(bigTank, dashLaps(spec)).drivers[0].suggest.green;
+	assert.strictEqual(g.dropped, 1, 'the 7-lap pair');
+	assert.deepStrictEqual(g.samples.map((s) => s.from + '-' + s.to), ['8-9', '9-10', '10-11', '11-12', '12-13', '13-14', '14-15', '15-16']);
+	near(g.rate, 3, 1e-9);
+	const six = S.stats(bigTank, dashLaps([{ dash: 3 }, {}, {}, {}, {}, {}, { dash: 21 }, { dash: 24 }])).drivers[0].suggest.green;
+	assert.strictEqual(six.dropped, 0, 'six laps is allowed');
+	assert.strictEqual(six.samples.length, 2);
+});
+
+test('suggested L/lap: no sample spans a stop, a pit lap, or a driver change', () => {
+	const spec = [{ dash: 3 }, { dash: 6 }, { dash: 9, extra: { is_pit: 1 } }, { dash: 3 }, { dash: 6 }, { dash: 9 }, { dash: 4 }, {}, { dash: 10, driver: 'ann' }, { dash: 13, driver: 'ann' }];
+	const r = S.stats(bigTank, dashLaps(spec));
+	const cody = r.drivers.find((d) => d.driverId === 'cody').suggest.green;
+	const key = (s) => s.from + '-' + s.to;
+	assert.deepStrictEqual(cody.samples.map(key), ['1-2', '4-5', '5-6']);
+	const ann = r.drivers.find((d) => d.driverId === 'ann').suggest.green;
+	assert.deepStrictEqual(ann.samples.map(key), ['9-10'], 'the 7-9 pair mixes two drivers');
+	assert.strictEqual(ann.rate, null, 'one sample is not enough');
+});
+
 test('your 8 h sheet: a 4-lap swing in the finish flips 10 stops to 11', () => {
 	// 80 L tank, 2 L reserve, 2.5 L/lap → 31.2 laps per tank; no stop time set.
 	const plan = Object.assign({}, imsPlan, { race_length_ms: 8 * 3600000, tank_capacity_l: 80, fuel_per_lap_l: 2.5, full_fill_seconds: null });
