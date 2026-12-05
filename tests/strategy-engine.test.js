@@ -706,6 +706,8 @@ test('stop time: nothing to say without a window', () => {
 test('caution flag wording', () => {
 	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
 	['Green', 'Red', 'Checkered', '', null].forEach((t) => assert.ok(!S.isCautionFlagText(t), String(t)));
+});
+
 // ── Live fuel between lap crossings ─────────────────────────────────────
 const NOW = Date.parse('2026-12-05T16:22:50Z');
 const liveSample = (o) => Object.assign({ utc: '2026-12-05 16:22:45', used_l: 3.0, refuels: 1, trusted: 1, lap_refuels: 1 }, o || {});
