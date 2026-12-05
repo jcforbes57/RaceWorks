@@ -610,6 +610,20 @@ test('a high outlier earlier in the stint is not mistaken for a missed stop when
 	assert.ok(S.stats(bigTank, spec).drivers[0].fuelPerLap < 4, 'not 40-odd L credited to a few laps');
 });
 
+test('outlier branch, a car burning far over the plan: a low typo never raises fuel left', () => {
+	const plan = Object.assign({}, bigTank, { fuel_per_lap_l: 2.5, start_fuel_l: 100 });
+	const r = S.compute(plan, dashAt(11, { 5: 17.5, 10: 35, 11: 25 })).rows;
+	assert.strictEqual(r[10].dashRestart, undefined);
+	assert.ok(r[10].fuelLeft <= r[9].fuelLeft, 'fuel left ' + r[10].fuelLeft + ' after ' + r[9].fuelLeft);
+});
+
+test('a high outlier in a car burning far over the plan is judged by the stint\'s own dash rate, not a restart', () => {
+	const plan = Object.assign({}, bigTank, { fuel_per_lap_l: 2.5, start_fuel_l: 100 });
+	const r = S.compute(plan, dashAt(10, { 3: 10.5, 6: 21, 9: 60, 10: 35 })).rows;
+	assert.strictEqual(r[9].dashRestart, undefined);
+	assert.ok(!r[9].fuelUncertain);
+});
+
 test('a drop of 5 L or less is kept as data and does not lower the high', () => {
 	const spec = [['G', '2:30', null, { dash_fuel_used_l: 40 }], ['G', '2:30', null, { dash_fuel_used_l: 37 }], ['G', '2:30', null, { dash_fuel_used_l: 36 }], ['G', '2:30', null, { dash_fuel_used_l: 34.5 }]];
 	const r = S.compute(bigTank, laps(spec));
