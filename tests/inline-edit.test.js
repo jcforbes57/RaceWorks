@@ -107,7 +107,7 @@ test('seen values are the flag and pit the browser had when the editor opened', 
 test('which cells are editable', () => {
 	const r = { id: 'a', isPit: false, predicted: false };
 	for (const k of ['driver', 'flag', 'lapTime', 'incl', 'sinceStop', 'usedDash', 'notes']) { assert.ok(IE.kindOf(k, r), k); }
-	for (const k of ['fuelLeft', 'lapsToRes', 'avgGreen', 'elapsed', 'usedEst', 'lap', 'tires']) { assert.strictEqual(IE.kindOf(k, r), null, k); }
+	for (const k of ['fuelLeft', 'lapsToRes', 'avgGreen', 'elapsed', 'usedEst', 'tires']) { assert.strictEqual(IE.kindOf(k, r), null, k); }
 	assert.strictEqual(IE.kindOf('added', r), null, 'added needs a pit lap');
 	assert.ok(IE.kindOf('added', { id: 'a', isPit: true }));
 	assert.strictEqual(IE.kindOf('lapTime', { id: 'a', predicted: true }), null);
@@ -151,6 +151,31 @@ test('initial text of each editable cell', () => {
 	assert.strictEqual(IE.initialText(l, 'added', c), '40.0');
 	assert.strictEqual(IE.initialText(l, 'notes', c), 'hi');
 	assert.strictEqual(IE.initialText(lap({ lap_ms: null }), 'lapTime', c), '');
+});
+
+test('the Lap number cell opens the whole lap form, in every mode, on real rows only', () => {
+	assert.strictEqual(IE.kindOf('lap', { id: 'a' }), 'form');
+	assert.strictEqual(IE.kindOf('lap', { id: 'a', predicted: true }), null);
+	assert.ok(!IE.tabOrder(['lap', 'notes'], { id: 'a' }).includes('lap'));
+});
+
+test('tab past the last cell of a row goes to the next row\'s first, and back to the previous row\'s last', () => {
+	const rows = [{ id: 'a', isPit: false }, { id: 'b', isPit: true }, { id: 'p', predicted: true }];
+	const ks = ['lap', 'driver', 'notes'];
+	assert.deepStrictEqual(IE.nextCell(ks, rows, 'a', 'driver', 1), { id: 'a', key: 'notes' });
+	assert.deepStrictEqual(IE.nextCell(ks, rows, 'a', 'notes', 1), { id: 'b', key: 'driver' });
+	assert.deepStrictEqual(IE.nextCell(ks, rows, 'b', 'driver', -1), { id: 'a', key: 'notes' });
+	assert.strictEqual(IE.nextCell(ks, rows, 'b', 'notes', 1), null, 'predicted rows are not editable');
+	assert.strictEqual(IE.nextCell(ks, rows, 'a', 'driver', -1), null);
+});
+
+test('a draft kept after losing control lives only while the row is unchanged', () => {
+	const l = lap();
+	const d = IE.makeDraft(l, 'notes', 'typed');
+	assert.deepStrictEqual([d.id, d.key, d.value], ['a', 'notes', 'typed']);
+	assert.strictEqual(IE.draftAlive(d, lap()), true);
+	assert.strictEqual(IE.draftAlive(d, lap({ notes: 'someone else' })), false);
+	assert.strictEqual(IE.draftAlive(d, null), false);
 });
 
 console.log(`${passed} inline edit tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

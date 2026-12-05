@@ -19,7 +19,7 @@
 	// Column key -> how it is edited. 'form' cells open the lap entry form
 	// (the stop's tires and setup have no in-cell editor).
 	var KINDS = {
-		driver: 'driver', flag: 'flag', lapTime: 'time', incl: 'toggle', sinceStop: 'pit',
+		lap: 'form', driver: 'driver', flag: 'flag', lapTime: 'time', incl: 'toggle', sinceStop: 'pit',
 		added: 'fuel', usedDash: 'fuel', notes: 'text', stop: 'form'
 	};
 	// The cells Tab visits, in table order.
@@ -50,6 +50,26 @@
 		}
 		return order[at + dir] || null;
 	}
+
+	// Tab across rows: the next cell after `key` on lap `id`, spilling into the
+	// following (dir 1) or previous (dir -1) editable row. null at the table's ends.
+	function nextCell(keys, rows, id, key, dir) {
+		var at = -1;
+		for (var i = 0; i < rows.length; i++) { if (rows[i].id === id) { at = i; break; } }
+		if (at < 0) { return null; }
+		var to = nextKey(keys, rows[at], key, dir);
+		if (to) { return { id: id, key: to }; }
+		for (var j = at + dir; j >= 0 && j < rows.length; j += dir) {
+			var order = tabOrder(keys, rows[j]);
+			if (order.length) { return { id: rows[j].id, key: dir > 0 ? order[0] : order[order.length - 1] }; }
+		}
+		return null;
+	}
+
+	// A value typed when control was lost: kept apart from the lap, never
+	// queued, and good only while the lap is as it was.
+	function makeDraft(lap, key, value) { return { id: lap.id, key: key, value: value, sig: JSON.stringify(lap) }; }
+	function draftAlive(draft, lap) { return !!(draft && lap && JSON.stringify(lap) === draft.sig); }
 
 	// Index of the editor's lap in the freshly drawn rows, -1 when it is gone.
 	function reanchor(rows, editor) {
@@ -123,6 +143,6 @@
 		return { lap: next, changed: changed };
 	}
 
-	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, reanchor: reanchor, initialText: initialText,
+	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, initialText: initialText,
 		seenOf: seenOf, withSeen: withSeen, applyEdit: applyEdit };
 });

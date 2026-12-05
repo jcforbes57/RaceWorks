@@ -327,7 +327,7 @@
 
 	function render() {
 		safely('control', renderControl);
-		safely('inline editor', releaseInlineIfViewing);
+		safely('inline editor', settleInlineDraft);
 		safely('telemetry', renderTelemetry);
 		safely('lights', paintLights);
 		safely('flags', renderFlags);
@@ -420,6 +420,13 @@
 				if (boot.canEdit && key && IE.kindOf(key, r)) { td.className += ' edit-cell'; }
 				if (inline.flash && inline.flash.id === r.id && inline.flash.key === key) { td.className += ' ie-flash'; }
 				if (inline.open && inline.open.id === r.id && inline.open.key === key && editable) { mountInline(td, r); }
+				if (key === 'lap' && boot.canEdit && !r.predicted) { td.dataset.hint = 'Edit the whole lap'; }
+				if (inline.draft && inline.draft.id === r.id && inline.draft.key === key && !editable) {
+					td.textContent = inline.draft.value;
+					td.className += ' ie-active ie-draft';
+					td.title = 'You lost control: take over to save';
+					td.appendChild(cell('div', 'Not saved. You lost control: take over to save.', 'ie-msg ie-draft-msg'));
+				}
 				tr.appendChild(td);
 			});
 			if (!r.predicted) { lastReal = tr; }
@@ -2541,7 +2548,7 @@
 
 	var FLAG_CHOICES = [['G', 'Green'], ['Y', 'Yellow'], ['GY', 'Green, then yellow'], ['YG', 'Yellow, then green'], ['R', 'Red flag'], ['B', 'Black flag'], ['P', 'Pace lap']];
 	// open: the editor's cell {id, key, kind, seen, el, pop, error}. flash: the cell just saved.
-	var inline = { open: null, flash: null, rendering: false, tip: null };
+	var inline = { open: null, draft: null, flash: null, rendering: false, tip: null };
 	var inlineCtx = { parseMs: function (t) { return S.parseMs(t); }, toLitres: toLitres, numOrNull: numOrNull };
 	var inlineText = { fmtMs: function (ms) { return fmt(ms); }, fuel: fuel };
 
@@ -2587,7 +2594,7 @@
 	function closeInline(save) {
 		var o = inline.open;
 		if (!o) { return true; }
-		var res = save && o.el ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline) : { saved: false };
+		var res = save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline) : { saved: false };
 		if (res.error) {
 			o.error = res.error;
 			paintInlineError();
@@ -2627,10 +2634,9 @@
 	function editNext(dir) {
 		var o = inline.open;
 		var row = o && sheetRow(o.id);
-		var to = row ? IE.nextKey(COLS.map(colKey), row, o.key, dir) : null;
-		var id = o && o.id;
+		var to = row ? IE.nextCell(COLS.map(colKey), sheetRows, o.id, o.key, dir) : null;
 		if (!closeInline(true)) { return; }
-		if (to) { openInline(id, to, IE.kindOf(to, sheetRow(id))); }
+		if (to) { openInline(to.id, to.key, IE.kindOf(to.key, sheetRow(to.id))); }
 	}
 
 	function onEditorKey(e) {
@@ -2677,8 +2683,11 @@
 				el.appendChild(opt);
 			});
 			el.value = IE.initialText(lap, 'driver', inlineText);
-			// A pick is the whole edit.
-			el.addEventListener('change', function () { closeInline(true); });
+			// A pick with the mouse or a finger is the whole edit. Arrow keys on a closed
+			// select also fire change on every step; those wait for Enter, Tab or leaving.
+			el.addEventListener('keydown', function () { el.dataset.keyed = '1'; });
+			el.addEventListener('pointerdown', function () { delete el.dataset.keyed; });
+			el.addEventListener('change', function () { if (!el.dataset.keyed) { closeInline(true); } });
 		} else {
 			el = document.createElement('input');
 			el.type = 'text';
@@ -2793,11 +2802,29 @@
 		}
 	}
 
-	// Lost control (someone took over) with a value half typed: keep it in the
-	// outbox like any unsent lap, then stand down.
-	function releaseInlineIfViewing() {
-		if (inline.open && !state.editor.is_me && !inline.rendering) {
-			if (!closeInline(true)) { dropInline(); }
+	// Lost control (someone took over) with a value half typed: it stays in its
+	// cell as a marked draft that is not queued, so the other editor's row is
+	// never overwritten from here. It is dropped if the row changes, and comes
+	// back as an open editor, still unsaved, when this browser takes control again.
+	function settleInlineDraft() {
+		if (inline.rendering) { return; }
+		var o = inline.open;
+		if (o && !state.editor.is_me) {
+			var lap = find(o.id);
+			if (o.el && lap && o.el.value !== IE.initialText(lap, o.key, inlineText)) { inline.draft = IE.makeDraft(lap, o.key, o.el.value); }
+			dropInline();
+		}
+		var d = inline.draft;
+		if (!d) { return; }
+		var now = find(d.id);
+		if (!IE.draftAlive(d, now)) { inline.draft = null; return; }
+		var row = sheetRow(d.id);
+		if (state.editor.is_me && row && IE.kindOf(d.key, row)) {
+			inline.draft = null;
+			inline.open = { id: d.id, key: d.key, kind: IE.kindOf(d.key, row), seen: IE.seenOf(now), el: null, pop: null, error: '' };
+			inline.open.el = buildInput(inline.open, now);
+			inline.open.el.value = d.value;
+			setTimeout(function () { focusInline(false); }, 0);
 		}
 	}
 
