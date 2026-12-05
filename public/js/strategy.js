@@ -381,8 +381,8 @@
 			if (r.excluded) { classes.push('excluded'); }
 			var stopClass = { pit: 'pit', planned: 'planned-stop' }[S.stopKind(r)];
 			if (stopClass) { classes.push(stopClass); }
-			if (r.flag === 'Y') { classes.push('lap-yellow'); } else if (r.flag === 'GY' || r.flag === 'YG') { classes.push('lap-yellow-part'); }
-			else if (r.flag === 'R') { classes.push('lap-red'); }
+			var band = S.flagBand(r.flag);
+			if (band) { classes.push('lap-' + band); }
 			if (r.predicted) { classes.push('predicted'); }
 			if (state.outbox[r.id]) { classes.push('pending'); }
 			tr.className = classes.join(' ');
@@ -496,6 +496,11 @@
 		var was = state.official.live && hmsToMs(state.official.timeToGo) !== null;
 		state.official = e.detail || { live: false };
 		safely('stop time', tickStopTime);
+		var o = state.official;
+		var liveBand = mode() === 'race' && o.live && !o.stale ? S.liveFlagBand(o.flag) : null;
+		if (lastSummary && liveBand !== (state.barLiveBand || null)) {
+			safely('progress bar', function () { renderBar(lastSummary, sheetRows); });
+		}
 		var now = state.official.live && hmsToMs(state.official.timeToGo) !== null;
 		var div = $('ro-official');
 		if (was !== now || (now && !div)) {
@@ -895,6 +900,26 @@
 		fill.className = 'race-fill';
 		fill.style.width = pct(s.lap);
 		track.appendChild(fill);
+		// The flag over the laps run (yellow, red), from the same classifier as the table's rows.
+		var flagSpan = function (from, to, band, title) {
+			var span = document.createElement('div');
+			span.className = 'race-flag ' + band;
+			span.style.left = pct(from);
+			span.style.width = 'calc(' + pct(to - from) + ' + 1px)';
+			span.title = title;
+			track.appendChild(span);
+		};
+		S.flagSpans(rows).forEach(function (f) {
+			var first = Math.floor(f.from) + 1;
+			var last = Math.ceil(f.to);
+			flagSpan(f.from, Math.min(f.to, s.lap), f.band, (f.band === 'red' ? 'Red flag' : 'Caution') + ', lap ' + first + (last > first ? '–' + last : ''));
+		});
+		// The lap in progress takes live timing's flag, so a caution shows before the lap completes.
+		var o = state.official || {};
+		state.barLiveBand = mode() === 'race' && o.live && !o.stale ? S.liveFlagBand(o.flag) : null;
+		if (state.barLiveBand && s.lap < total) {
+			flagSpan(s.lap, s.lap + 1, state.barLiveBand + ' live', 'Now: ' + o.flag);
+		}
 
 		hourMarks(s, rows, total).forEach(function (h) {
 			var line = document.createElement('div');

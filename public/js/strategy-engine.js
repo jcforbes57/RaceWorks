@@ -1018,6 +1018,59 @@
 	}
 
 	/**
+	 * The colour band a lap's flag reads as on the run sheet, for the table's
+	 * rows and the race timeline alike: 'yellow', 'yellow-part' (a lap that
+	 * was green and yellow, GY or YG), 'red', or null (green, pace, black).
+	 */
+	function flagBand(flag) {
+		return { Y: 'yellow', GY: 'yellow-part', YG: 'yellow-part', R: 'red' }[flag] || null;
+	}
+
+	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, caution), or null. */
+	function liveFlagBand(text) {
+		if (/\bred\b/i.test(String(text || ''))) {
+			return 'red';
+		}
+		return isCautionFlagText(text) ? 'yellow' : null;
+	}
+
+	/**
+	 * Where the laps run were under yellow or red, for the race timeline:
+	 * [{from, to, band}] in race laps (lap n runs from n - 1 to n), with
+	 * neighbours of the same band merged. Pace rows aren't race laps and
+	 * predicted rows haven't been run, so neither counts. A GY or YG lap is
+	 * split at mid-lap in the order of its letters: the sheet doesn't keep
+	 * when in the lap the flag changed.
+	 */
+	function flagSpans(rows) {
+		var spans = [];
+		var lap = 0;
+		(rows || []).forEach(function (r) {
+			var flag = r.flag || 'G';
+			if (r.predicted || flag === 'P') {
+				return;
+			}
+			var parts = flagBand(flag) === 'yellow-part' ? flag.split('') : [flag];
+			parts.forEach(function (part, i) {
+				var band = flagBand(part);
+				var from = lap + i / parts.length;
+				var to = lap + (i + 1) / parts.length;
+				var last = spans[spans.length - 1];
+				if (band === null) {
+					return;
+				}
+				if (last && last.band === band && last.to === from) {
+					last.to = to;
+				} else {
+					spans.push({ from: from, to: to, band: band });
+				}
+			});
+			lap += 1;
+		});
+		return spans;
+	}
+
+	/**
 	 * Estimated time until the next fuel stop, for the run sheet.
 	 *
 	 * Laps until the stop come from the sheet's own stop window (the earliest
@@ -1183,6 +1236,9 @@
 		stopKind: stopKind,
 		stopTime: stopTime,
 		isCautionFlagText: isCautionFlagText,
+		flagBand: flagBand,
+		liveFlagBand: liveFlagBand,
+		flagSpans: flagSpans,
 		compute: compute,
 		liveFuel: liveFuel,
 		forecast: forecast,

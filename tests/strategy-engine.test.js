@@ -382,6 +382,22 @@ test('a predicted stop is a planned stop, not a pit lap; fuel still resets there
 	assert.strictEqual(S.stopKind({ isPit: false, predicted: true }), null);
 });
 
+test('flag bands: one classifier for the table rows and the timeline', () => {
+	assert.deepStrictEqual(['G', 'Y', 'GY', 'YG', 'R', 'B', 'P', null].map(S.flagBand), [null, 'yellow', 'yellow-part', 'yellow-part', 'red', null, null, null]);
+	assert.deepStrictEqual(['Green', 'Yellow', 'FCY', 'Code 35', 'Red', 'Checkered', '', null].map(S.liveFlagBand), [null, 'yellow', 'yellow', 'yellow', 'red', null, null, null]);
+});
+
+test('flag spans over race laps: pace and predicted rows left out, GY/YG split at mid-lap, neighbours merged', () => {
+	const rows = laps([['P', '5:00'], ['G', '1:36'], ['Y', '2:10'], ['Y', '2:10'], ['YG', '1:50'], ['G', '1:36'], ['GY', '1:40'], ['R', '9:00'], ['R', '9:00'], ['G', '1:36']])
+		.concat([{ flag: 'Y', predicted: true }]);
+	assert.deepStrictEqual(S.flagSpans(rows), [
+		{ from: 1, to: 3.5, band: 'yellow' },
+		{ from: 5.5, to: 6, band: 'yellow' },
+		{ from: 6, to: 8, band: 'red' },
+	]);
+	assert.deepStrictEqual(S.flagSpans(laps([['G', '1:36'], ['B', '1:36']])), [], 'green and black flag laps make no span');
+});
+
 test('dash rows carry the average L/lap since the fill', () => {
 	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.3 }]];
 	const r = S.compute(imsPlan, laps(spec)).rows[2];
