@@ -408,15 +408,25 @@
 			if (!r.predicted) { lastReal = tr; }
 			frag.appendChild(tr);
 		});
+		// Redrawing empties the table for a moment, which would snap the list
+		// (or, on a phone, the page) back to the top: keep where the reader is.
+		var wrap = body.closest('.sheet-wrap');
+		var keepTop = wrap ? wrap.scrollTop : 0;
+		var keepY = window.pageYOffset;
+		var shownReal = body.querySelectorAll('tr:not(.predicted):not(.run-head)');
+		var following = isOnScreen(shownReal.length ? shownReal[shownReal.length - 1] : null, wrap);
 		body.textContent = '';
 		body.appendChild(frag);
+		if (wrap) { wrap.scrollTop = keepTop; }
+		if (window.pageYOffset !== keepY) { window.scrollTo(window.pageXOffset, keepY); }
 		// New laps go at the bottom of the real laps; keep that point in view
-		// (only when a lap is added, so we don't fight someone scrolling).
+		// when a lap is added and the reader was watching the latest lap, so
+		// someone scrolled back through the stint stays where they are.
 		var realCount = rows.filter(function (r) { return !r.predicted; }).length;
 		if (realCount !== state.shownRealCount) {
+			var first = state.shownRealCount === undefined;
 			state.shownRealCount = realCount;
-			var wrap = body.closest('.sheet-wrap');
-			if (wrap) {
+			if (wrap && (following || first)) {
 				if (lastReal) {
 					var rowBox = lastReal.getBoundingClientRect();
 					var wrapBox = wrap.getBoundingClientRect();
@@ -1620,6 +1630,21 @@
 		actions.appendChild(save);
 		actions.appendChild(msg);
 		box.appendChild(actions);
+	}
+
+	// Whether any of el is visible on screen and inside the scrolling box
+	// (the box may not scroll, as on a phone, where the page does). True when
+	// there is nothing to look at yet.
+	function isOnScreen(el, box) {
+		if (!el) { return true; }
+		var r = el.getBoundingClientRect();
+		var top = 0, bottom = window.innerHeight;
+		if (box) {
+			var b = box.getBoundingClientRect();
+			top = Math.max(top, b.top);
+			bottom = Math.min(bottom, b.bottom);
+		}
+		return r.bottom > top && r.top < bottom;
 	}
 
 	// ── Lap clock ───────────────────────────────────────────────────────────
