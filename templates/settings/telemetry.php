@@ -1,16 +1,28 @@
 <?= partial('settings/_tabs', ['title' => $title, 'active' => 'telemetry']) ?>
-<p class="lead">Live car telemetry comes from Podium through <strong>podium-tap</strong>, a program running around the clock on a server away from the track; nothing needs to run in the pit. It also follows each event's Race Monitor race. Give it the address below and a key from this page. Then set each car's Podium device on the car's page, and click the <strong>Telemetry</strong> light on the run sheet to switch it on.</p>
+<p class="lead"><strong>podium-tap</strong> runs around the clock on a server away from the track and collects two live feeds for RaceWorks. Nothing needs to run in the pit, and no run sheet has to be open.</p>
+<ul>
+	<li><strong>Car telemetry from Podium:</strong> each car's RaceCapture logger streams to Podium, and podium-tap passes on lap times, fuel and every logger channel.</li>
+	<li><strong>Official timing from Race Monitor:</strong> for each event with a Race Monitor race set, podium-tap passes on the official laps, class bests and flags for our cars.</li>
+</ul>
+
+<h2>Setup</h2>
+<ol>
+	<li>Create a key below and put it, with the address <code data-select-all><?= e($baseUrl) ?></code>, in podium-tap's config under <code>[raceworks]</code> as <code>url</code> and <code>key</code>.</li>
+	<li>On each car's page, set <strong>Podium device</strong> to the streaming key typed into its logger (not a Podium event link: those change every day).</li>
+	<li>On each event, set <strong>Race Monitor race</strong> to the race's link or number.</li>
+	<li>Paste a <strong>Podium sign-in</strong> below, and again when podium-tap's status says it's running out (every 7 days).</li>
+	<li>On a run sheet, the <strong>Telemetry</strong> and <strong>Live timing</strong> lights switch filling its lap log from each feed on or off.</li>
+</ol>
 
 <?php if ($notice): ?>
 	<div class="notice notice-ok">
-		<p>Key <strong><?= e($notice['name']) ?></strong> created. Put it in podium-tap's config as <code>key</code>:</p>
+		<p>Key <strong><?= e($notice['name']) ?></strong> created. Put it in podium-tap's config under <code>[raceworks]</code> as <code>key</code>:</p>
 		<p><code data-select-all><?= e($notice['key']) ?></code></p>
 		<p class="small">This is shown once. Only a fingerprint of it is stored; if it's lost, revoke it and make another.</p>
 	</div>
 <?php endif; ?>
 
-<p>Send to <code data-select-all><?= e($ingestUrl) ?></code></p>
-
+<h2>Keys</h2>
 <?php if ($keys): ?>
 <div class="table-scroll">
 <table class="grid">
@@ -53,13 +65,13 @@ $ago = function (?string $utc): string {
 };
 $msTime = fn ($ms) => is_numeric($ms) && $ms > 0 ? fmt_dt(gmdate('Y-m-d H:i:s', intdiv((int) $ms, 1000)), null, 'M j, g:i:s A') : '';
 ?>
-<p>Podium signs in with a cookie that lasts 7 days. Paste its value here and the bridge collects it on its next check; it is stored encrypted and deleted from here once the bridge has it. A new paste replaces any earlier one that hasn't been collected.</p>
+<p>podium-tap reads Podium with your Podium sign-in, a cookie that lasts 7 days and that podium-tap renews by itself while it runs. Paste its value here and podium-tap collects it within a minute; it is stored encrypted and deleted from here once collected. A new paste replaces any earlier one that hasn't been collected.</p>
 <form method="post" action="<?= e(url('/settings/telemetry/cookie')) ?>" class="inline-fields">
 	<?= csrf_field() ?>
 	<input name="cookie" maxlength="4000" required autocomplete="off" spellcheck="false" placeholder="podium_refresh_token value" aria-label="podium_refresh_token value">
 	<button type="submit" class="btn btn-primary">Save sign-in</button>
 </form>
-<?php if ($cookiePastedAt): ?><p class="small">A sign-in pasted <?= e(fmt_dt($cookiePastedAt, null, 'M j, g:i A')) ?> is waiting for a bridge to collect it.</p><?php endif; ?>
+<?php if ($cookiePastedAt): ?><p class="small">A sign-in pasted <?= e(fmt_dt($cookiePastedAt, null, 'M j, g:i A')) ?> is waiting for podium-tap to collect it.</p><?php endif; ?>
 <details>
 	<summary class="small">How to get the value</summary>
 	<ol class="small">
@@ -70,9 +82,10 @@ $msTime = fn ($ms) => is_numeric($ms) && $ms > 0 ? fmt_dt(gmdate('Y-m-d H:i:s', 
 	<p class="small">The Application → Cookies list often doesn't show it, because the cookie belongs to <code>api.podium.live</code>.</p>
 </details>
 
-<h2>Bridge status</h2>
+<h2>podium-tap status</h2>
+<p class="small">What podium-tap last reported (every 30 s): the Podium sign-in, each car's stream and last lap, and each Race Monitor race it is following.</p>
 <?php if (!$reports): ?>
-	<p class="muted">No bridge has reported yet.</p>
+	<p class="muted">podium-tap hasn't reported yet.</p>
 <?php endif; ?>
 <?php foreach ($reports as $r):
 	$rep = $r['report'];
@@ -83,7 +96,7 @@ $msTime = fn ($ms) => is_numeric($ms) && $ms > 0 ? fmt_dt(gmdate('Y-m-d H:i:s', 
 ?>
 	<div class="table-scroll">
 	<table class="grid">
-		<thead><tr><th colspan="5">Bridge <code><?= e(mb_substr((string) $r['bridge_id'], 0, 8)) ?></code> · reported <?= e($ago($r['reported_at'])) ?> · version <?= e((string) ($r['version'] ?? '?')) ?></th></tr></thead>
+		<thead><tr><th colspan="5">podium-tap <code><?= e(mb_substr((string) $r['bridge_id'], 0, 8)) ?></code> · reported <?= e($ago($r['reported_at'])) ?> · version <?= e((string) ($r['version'] ?? '?')) ?></th></tr></thead>
 		<tbody>
 		<tr<?= $warn ? ' class="warn"' : '' ?>>
 			<td>Podium</td>

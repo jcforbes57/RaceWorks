@@ -302,7 +302,7 @@ final class Resources {
 						'help' => 'Distance already on the car when you started tracking it here, in ' . ($row['odometer_unit'] ?? null ? "the car's odometer unit" : "the team's unit (set the car's odometer unit to change it)") . '. Once the car has odometer readings, they take over.'],
 					'photo_url' => ['label' => 'Photo', 'type' => 'upload'],
 					'podium_device' => ['label' => 'Podium device', 'max' => 64,
-						'help' => 'The streaming key typed into the logger (or Podium\'s device id). Live telemetry from it is matched to this car.'],
+						'help' => 'The streaming key typed into the logger (or Podium\'s device id), not a Podium event link: those change every day. Live telemetry from it is matched to this car.'],
 					'podium_fuel_used_channel' => ['label' => 'Telemetry: fuel used channel', 'max' => 40, 'suggest' => Telemetry::channelNames($row['id'] ?? null),
 						'help' => 'Optional. A channel counting fuel used since the last fill, e.g. calc_fuel_used_l from podium-tap. Fills "Dash used" on run sheets.'],
 					'podium_fuel_used_unit' => ['label' => 'Fuel used channel is in', 'type' => 'select', 'options' => Units::FUEL],
