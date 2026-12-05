@@ -22,6 +22,7 @@ use RaceWorks\Core\Scope;
  * enough that a bridge that has died doesn't hide the FT200 for the rest of
  * the day.
  *
+ * The FT200's Code 35 overrides an official green (Race Monitor doesn't show it).
  * The FT200's local (flag station) flags are never used here: they'd make
  * nearly every lap a caution lap.
  */
@@ -44,42 +45,52 @@ final class LapFlags {
 	/**
 	 * Official track periods with the FT200's: the FT200's track periods are
 	 * clipped to the time official periods don't cover. Other scopes pass through.
+	 * One exception: Code 35 (the FT200's purple level) is a caution Race
+	 * Monitor doesn't show, so it overrides an official green.
 	 *
 	 * @param list<array> $official periods with an end
 	 * @param list<array> $ft200
 	 * @return list<array> by start
 	 */
 	public static function merge(array $official, array $ft200): array {
-		$covered = [];
+		$code35 = array_values(array_filter($ft200, fn ($p) => $p['scope'] === 'track' && $p['level'] === 'purple'));
+		$kept = [];
 		foreach ($official as $p) {
-			$covered[] = [$p['start_ms'], $p['end_ms'] ?? PHP_INT_MAX];
+			array_push($kept, ...($p['level'] === 'green' ? self::clip($p, $code35) : [$p]));
 		}
-		usort($covered, fn ($x, $y) => $x[0] <=> $y[0]);
-		$out = $official;
+		$out = $kept;
 		foreach ($ft200 as $p) {
-			if ($p['scope'] !== 'track') {
-				$out[] = $p;
-				continue;
-			}
-			$cursor = $p['start_ms'];
-			$end = $p['end_ms'] ?? PHP_INT_MAX;
-			foreach ($covered as [$cs, $ce]) {
-				if ($ce <= $cursor || $cs >= $end) {
-					continue;
-				}
-				if ($cs > $cursor) {
-					$out[] = [...$p, 'start_ms' => $cursor, 'end_ms' => $cs];
-				}
-				$cursor = max($cursor, $ce);
-				if ($cursor >= $end) {
-					break;
-				}
-			}
-			if ($cursor < $end) {
-				$out[] = [...$p, 'start_ms' => $cursor];
-			}
+			array_push($out, ...($p['scope'] === 'track' ? self::clip($p, $kept) : [$p]));
 		}
 		usort($out, fn ($x, $y) => $x['start_ms'] <=> $y['start_ms']);
+		return $out;
+	}
+
+	/**
+	 * The parts of a period outside the $cut periods (an open end is forever).
+	 *
+	 * @param list<array> $cut
+	 * @return list<array>
+	 */
+	private static function clip(array $p, array $cut): array {
+		usort($cut, fn ($x, $y) => $x['start_ms'] <=> $y['start_ms']);
+		$out = [];
+		$cursor = $p['start_ms'];
+		$end = $p['end_ms'] ?? PHP_INT_MAX;
+		foreach ($cut as $c) {
+			$ce = $c['end_ms'] ?? PHP_INT_MAX;
+			if ($ce <= $cursor || $c['start_ms'] >= $end) {
+				continue;
+			}
+			if ($c['start_ms'] > $cursor) {
+				$out[] = [...$p, 'start_ms' => $cursor, 'end_ms' => $c['start_ms']];
+			}
+			$cursor = max($cursor, $ce);
+			if ($cursor >= $end) {
+				return $out;
+			}
+		}
+		$out[] = [...$p, 'start_ms' => $cursor, 'end_ms' => $p['end_ms']];
 		return $out;
 	}
 

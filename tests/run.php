@@ -1131,6 +1131,9 @@ $mergeCases = [
 	'official green over an FT200 yellow: official wins' => [[$off('green', 0, null)], [$per('track', 'yellow', 0, null)], 'G'],
 	'official yellow, then no official data and the FT200 green' => [[$off('yellow', 0, 150)], [$per('track', 'green', 0, null)], 'YG'],
 	'official covers the start, the FT200 the rest' => [[$off('green', 0, 120)], [$per('track', 'yellow', 0, null)], 'GY'],
+	'Code 35 inside an official green is a caution' => [[$off('green', 0, 300)], [$per('track', 'purple', 120, 160)], 'GY'],
+	'a plain FT200 yellow inside an official green is not' => [[$off('green', 0, 300)], [$per('track', 'yellow', 120, 160)], 'G'],
+	'Code 35 does not change an official yellow' => [[$off('yellow', 0, 300)], [$per('track', 'purple', 120, 160)], 'Y'],
 	'official only' => [[$off('red', 150, null)], [], 'R'],
 	'the FT200 for this car is not track data either way' => [[], [$per('car', 'black', 0, null)], null],
 ];
