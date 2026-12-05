@@ -1179,7 +1179,103 @@
 		return row.predicted ? 'planned' : 'pit';
 	}
 
+	// ── Run sheet header ───────────────────────────────────────────────────
+
+	/**
+	 * A clock time in the track's time zone with its label ("14:55 CST").
+	 * An unset or unknown zone falls back to the browser's, still labelled.
+	 */
+	function clockText(ms, zone) {
+		var opts = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' };
+		var parts;
+		try {
+			parts = new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: zone || undefined }, opts)).formatToParts(new Date(ms));
+		} catch (e) {
+			parts = new Intl.DateTimeFormat('en-US', opts).formatToParts(new Date(ms));
+		}
+		var get = function (type) {
+			for (var i = 0; i < parts.length; i++) { if (parts[i].type === type) { return parts[i].value; } }
+			return '';
+		};
+		var clock = get('hour') + ':' + get('minute');
+		var label = get('timeZoneName');
+		return { clock: clock, zone: label, text: clock + ' ' + label };
+	}
+
+	/** "PIT IN 6": laps from the last lap done to the last lap of the next stop window. */
+	function pitIn(s) {
+		var w = s && s.windows && s.windows.length ? s.windows[0] : null;
+		if (!w || s.pitByLap === null || s.pitByLap === undefined) {
+			return { kind: 'none', laps: null, soon: false, open: false };
+		}
+		var laps = s.pitByLap - s.lap;
+		return {
+			kind: laps <= 0 ? 'now' : 'in',
+			laps: Math.max(laps, 0),
+			soon: laps <= 3,
+			open: w.earliest <= s.lap + 1
+		};
+	}
+
+	/** An age in seconds as the short text beside a feed dot: 35s, 4m, 2h. */
+	function shortAge(s) {
+		if (s === null || s === undefined || !isFinite(s)) { return ''; }
+		return s < 90 ? Math.round(s) + 's' : (s < 5400 ? Math.round(s / 60) + 'm' : Math.round(s / 3600) + 'h');
+	}
+
+	var TELEMETRY_STALE_S = 60;
+
+	/**
+	 * The problems worth a chip under the status strip. A feed that is fine
+	 * shows only its green dot; each problem here carries the source whose
+	 * full text a click opens. Telemetry that is off or not set up is the
+	 * crew's choice, not a problem; fuel untrusted and a bridge alarm are
+	 * about the car's data and show regardless.
+	 */
+	function problemChips(feeds) {
+		var chips = [];
+		var t = feeds && feeds.telemetry;
+		if (t && t.set) {
+			if (t.on && (t.seenAgoS === null || t.seenAgoS === undefined)) {
+				chips.push({ id: 'telemetry', level: 'amber', label: 'Telem: no data yet', source: 'telemetry' });
+			} else if (t.on && t.seenAgoS > TELEMETRY_STALE_S) {
+				var s = t.seenAgoS;
+				chips.push({ id: 'telemetry', level: 'amber', label: 'Telem: no data ' + (s < 90 ? Math.round(s) + ' s' : (s < 5400 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h')), source: 'telemetry' });
+			}
+			if (t.fuelUntrusted) { chips.push({ id: 'fuel', level: 'red', label: 'Fuel untrusted', source: 'telemetry' }); }
+			if (t.alarm) { chips.push({ id: 'bridge', level: 'red', label: 'Bridge: ' + t.alarm, source: 'telemetry' }); }
+			if (t.secondBridge) { chips.push({ id: 'second', level: 'amber', label: 'Second bridge', source: 'telemetry' }); }
+		}
+		var l = feeds && feeds.timing;
+		if (l && l.set && l.on && (l.state === 'wait' || l.state === 'bad')) {
+			chips.push({ id: 'timing', level: l.state === 'bad' ? 'red' : 'amber', label: 'Timing: not connected', source: 'timing' });
+		}
+		return chips;
+	}
+
+	var DRIVE_NEAR_MS = 30 * 60000;
+
+	/**
+	 * The DRIVER panel from the engine's summary.drive (drive time branch), or
+	 * null when there is none. The colour is the engine's own state when it
+	 * gives one, else amber within 30 minutes of the max and red at it.
+	 */
+	function driverView(drive) {
+		if (!drive || !drive.laps) { return null; }
+		var max = drive.maxMs || 0;
+		var state = drive.state === 'near' || drive.state === 'over' ? drive.state : 'ok';
+		if (drive.state === undefined && max) {
+			state = drive.ms >= max ? 'over' : (max - drive.ms <= DRIVE_NEAR_MS ? 'near' : 'ok');
+		}
+		return { state: state, pct: max ? Math.min(100, drive.ms / max * 100) : null };
+	}
+
 	return {
+		clockText: clockText,
+		pitIn: pitIn,
+		shortAge: shortAge,
+		problemChips: problemChips,
+		driverView: driverView,
 		stopKind: stopKind,
 		stopTime: stopTime,
 		isCautionFlagText: isCautionFlagText,

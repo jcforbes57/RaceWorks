@@ -346,7 +346,7 @@
 	if (on) {
 		checkLive();
 	} else {
-		setStatus('Live timing is off for this run sheet. Click the Live timing light to turn it on.', 'muted', 'idle');
+		setStatus('Live timing is off for this run sheet. Open the Live timing light to turn it on.', 'muted', 'idle');
 	}
 	setInterval(checkLive, 30000);
 	setInterval(function () { if (on && lastData) { render(); } }, 5000);   // keeps the age honest
