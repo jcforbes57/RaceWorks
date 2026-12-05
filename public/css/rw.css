@@ -1708,3 +1708,19 @@ body.hdr-pinned .pinned { display: none; }
 body.hdr-pinned .flag-banner { top: var(--hdr-h, 0px); }
 body.hdr-pinned.run-sheet .sheet-wrap { position: sticky; top: var(--hdr-h, 0px); z-index: 1; background: var(--bg); max-height: calc(100dvh - var(--hdr-h, 0px)); }
 @media (max-width: 760px) { .pin-btn { display: none; } }
+
+/* The lap clock: a line under the timeline with a dot for where the car should be on this lap, the lap's due time on the right. */
+.lap-clock { display: flex; align-items: center; gap: 12px; margin: 10px 0 0; }
+.lap-clock-line { position: relative; flex: 1; height: 10px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: 5px; }
+.lap-clock-dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--green-hi); box-shadow: 0 0 0 2px var(--bg); transition: left 0.25s linear; }
+.lap-clock-text { flex: 0 0 auto; min-width: 21rem; font: 0.75rem var(--mono); color: var(--text-2); text-align: right; }
+.lap-clock.flag-yellow .lap-clock-dot { background: var(--yellow); }
+.lap-clock.flag-red .lap-clock-dot { background: var(--red); }
+.lap-clock.flag-pace .lap-clock-dot { background: var(--text-2); }
+.lap-clock.flag-yellow .lap-clock-line { border-color: var(--yellow); }
+.lap-clock.due .lap-clock-dot { background: var(--orange); }
+.lap-clock.due .lap-clock-text { color: var(--orange); }
+@media (max-width: 700px) {
+	.lap-clock { flex-wrap: wrap; }
+	.lap-clock-text { min-width: 0; text-align: left; }
+}

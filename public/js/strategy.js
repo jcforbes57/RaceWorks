@@ -2193,32 +2193,55 @@
 	var clockRows = [];
 	function renderLapClock(rows) { clockRows = rows; tickLapClock(); }
 	function tickLapClock() {
-		// The next-lap marker lives on the timeline: a label on the now line
-		// ("L118 70s") and the expected lap time in the caption.
-		var box = $('race-bar');
-		var lbl = box && box.querySelector('.race-now-lbl');
-		var expectEl = box && box.querySelector('.race-expect');
-		if (!lbl) { return; }
+		// Two views of the same clock: the line under the timeline with the
+		// dot (where the car should be on this lap) and the label on the
+		// timeline's now line ("L118 70s").
+		var line = $('lap-clock');
+		var bar = $('race-bar');
+		var lbl = bar && bar.querySelector('.race-now-lbl');
+		var expectEl = bar && bar.querySelector('.race-expect');
+		if (!line && !lbl) { return; }
+		if (line && !line.firstChild) {
+			line.innerHTML = '<div class="lap-clock-line"><div class="lap-clock-dot"></div></div><div class="lap-clock-text"></div>';
+		}
+		var dot = line && line.querySelector('.lap-clock-dot');
+		var text = line && line.querySelector('.lap-clock-text');
 		var real = clockRows.filter(function (r) { return !r.predicted; });
 		var flag = liveFlagLetter() || (state.editor.is_me ? state.flag : (real.length ? real[real.length - 1].flag : 'G'));
 		var expected = expectedLapMs(clockRows, flag);
 		var from = lastCrossingMs(clockRows);
 		var over = lastSummary && lastSummary.timeLeftMs <= 0 && real.length;
 		if (!expected || !from || over) {
-			box.classList.remove('due');
-			lbl.textContent = '';
-			lbl.title = over ? 'Session over' : 'The lap clock starts when the next lap is entered';
+			if (dot) { dot.style.left = '0%'; }
+			if (line) { line.classList.remove('due'); }
+			if (text) { text.textContent = over ? 'Session over' : 'Lap clock starts when the next lap is entered'; }
+			if (bar) { bar.classList.remove('due'); }
+			if (lbl) {
+				lbl.textContent = '';
+				lbl.title = over ? 'Session over' : 'The lap clock starts when the next lap is entered';
+			}
 			if (expectEl) { expectEl.textContent = over ? 'session over' : ''; }
 			return;
 		}
+		var group = FLAG_GROUP[flag] || 'green';
 		var since = serverNow() - from;
-		box.classList.toggle('due', since >= expected);
+		var frac = since / expected;
 		var lapNo = (lastSummary ? lastSummary.lap : 0) + (flag === 'P' ? 0 : 1);
 		var left = expected - since;
-		lbl.textContent = (flag === 'P' ? 'P' : 'L' + lapNo) + ' ' + (left >= 0 ? Math.ceil(left / 1000) + 's' : '+' + Math.floor(-left / 1000) + 's');
-		lbl.title = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + (left >= 0 ? ' due in ' + Math.ceil(left / 1000) + 's' : ' overdue +' + Math.floor(-left / 1000) + 's')
-			+ ' · expecting ' + fmt(expected) + ' (' + (FLAG_GROUP[flag] || 'green') + ')';
-		if (expectEl) { expectEl.textContent = 'next ' + fmt(expected) + ' ' + (FLAG_GROUP[flag] || 'green'); }
+		var due = left >= 0 ? 'due in ' + Math.ceil(left / 1000) + 's' : 'overdue +' + Math.floor(-left / 1000) + 's';
+		if (line) {
+			line.classList.remove('flag-green', 'flag-yellow', 'flag-red', 'flag-black', 'flag-pace');
+			line.classList.add('flag-' + group);
+			dot.style.left = Math.max(0, Math.min(1, frac)) * 100 + '%';
+			line.classList.toggle('due', frac >= 1);
+			text.textContent = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + ' ' + due + ' · expecting ' + fmt(expected) + ' (' + group + ')';
+		}
+		if (bar) { bar.classList.toggle('due', since >= expected); }
+		if (lbl) {
+			lbl.textContent = (flag === 'P' ? 'P' : 'L' + lapNo) + ' ' + (left >= 0 ? Math.ceil(left / 1000) + 's' : '+' + Math.floor(-left / 1000) + 's');
+			lbl.title = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + ' ' + due + ' · expecting ' + fmt(expected) + ' (' + group + ')';
+		}
+		if (expectEl) { expectEl.textContent = 'next ' + fmt(expected) + ' ' + group; }
 	}
 
 	// A suggested L/lap from dash readings, marked as a suggestion; "Use" fills
