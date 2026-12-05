@@ -237,10 +237,13 @@
 		fuelLeft: ['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function () { return 'calc banded'; }, function (r) { return fuelBand(r.fuelLeft); }],
 		usedEst: ['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
 		usedDash: ['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
-			function (r) { return 'dash' + (r.dashIgnored || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : ''); }, null,
+			function (r) { return 'dash' + (r.dashRestart || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : ''); }, null,
 			function (r) {
-				if (r.dashIgnored) {
-					return 'Lower than lap ' + r.dashIgnored.label + '\u2019s ' + fuel(r.dashIgnored.litres) + ' ' + U.fuel + ': probably read after the fill. Left out of the fuel figures.';
+				if (r.dashRestart) {
+					return 'Dash went down from ' + fuel(r.dashRestart.litres) + ' ' + U.fuel + ' (lap ' + r.dashRestart.label + '): stop not ticked? The count restarts here.';
+				}
+				if (r.dashAfterFill) {
+					return 'Read after the fill: the first lap of the new stint.';
 				}
 				return r.dashRate ? (r.dashRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill' : '';
 			}],
