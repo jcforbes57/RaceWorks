@@ -333,6 +333,7 @@ final class StrategyController {
 			'title' => $plan['name'] . ' · Run sheet',
 			'nav' => 'strategy',
 			'wide' => true,
+			'bodyClass' => 'run-sheet',
 			'plan' => $plan,
 			'event' => $event,
 			'entry' => $entry,

@@ -28,26 +28,18 @@
 		img.src = w.icon;
 		img.alt = '';
 		box.appendChild(img);
-		var text = el('div', 'wx-text');
-		var top = el('div', 'wx-top');
-		top.appendChild(el('strong', '', w.label));
-		top.appendChild(el('span', 'wx-temp', w.temp));
-		top.appendChild(el('span', 'wx-rain' + (w.rain_pct >= 40 ? ' wet' : ''), w.rain_pct + '% rain'));
-		text.appendChild(top);
-		var line = el('div', 'wx-line');
-		// The arrow points where the wind is going (from + 180°).
+		// One compact line: temperature, wind (arrow = where it blows, S13 g26) and
+		// the chance of rain. The condition, full wind text, rain spells and
+		// when the forecast is for are in the hover title. A phone shows the
+		// rain only at 30% or more (CSS, .wx-rain.lo).
+		box.appendChild(el('b', 'wx-temp', w.temp));
 		var arrow = el('span', 'wx-arrow', '↑');
 		arrow.style.transform = 'rotate(' + ((Number(w.wind_deg) || 0) + 180) + 'deg)';
-		arrow.title = 'Wind from ' + w.wind;
-		line.appendChild(arrow);
-		line.appendChild(el('span', '', w.wind + (w.gust ? ', gusts ' + w.gust : '')));
-		line.appendChild(el('span', 'wx-when', w.when));
-		text.appendChild(line);
-		if (w.rain && w.rain.length) {
-			text.appendChild(el('div', 'wx-spell', 'Rain ' + w.rain.join(', then ')));
-		}
-		box.appendChild(text);
-		box.title = 'Forecast for ' + w.track + ' (Open-Meteo)';
+		box.appendChild(arrow);
+		box.appendChild(el('span', 'wx-wind', w.wind.replace(/\s+/g, '') + (w.gust ? ' g' + String(w.gust).replace(/\D+/g, '') : '')));
+		box.appendChild(el('span', 'wx-rain' + (w.rain_pct >= 40 ? ' wet' : '') + (w.rain_pct < 30 ? ' lo' : ''), w.rain_pct + '% rain'));
+		box.title = [w.label, w.temp, w.rain_pct + '% rain', 'wind ' + w.wind + (w.gust ? ', gusts ' + w.gust : ''),
+			w.rain && w.rain.length ? 'rain ' + w.rain.join(', then ') : '', 'forecast: ' + w.when, 'Open-Meteo, ' + w.track].filter(Boolean).join(' · ');
 	}
 
 	function load() {

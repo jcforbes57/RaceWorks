@@ -1367,4 +1367,172 @@ test('live: no sample, or no laps yet, gives null', () => {
 	assert.strictEqual(S.liveFuel(imsPlan, S.compute(imsPlan, []), liveSample(), NOW), null);
 });
 
+// ── Run sheet header: clock in the track's zone, PIT IN, problem chips, driver panel ──
+
+test('clockText: the clock of day in the track zone, with its label', () => {
+	const ms = Date.UTC(2026, 11, 5, 20, 55, 20);
+	assert.deepStrictEqual(S.clockText(ms, 'America/Chicago'), { clock: '14:55', zone: 'CST', text: '14:55 CST' });
+	assert.strictEqual(S.clockText(Date.UTC(2026, 6, 5, 20, 55, 20), 'America/Chicago').text, '15:55 CDT');
+	assert.strictEqual(S.clockText(Date.UTC(2026, 11, 5, 5, 3, 0), 'America/Chicago').clock, '23:03');
+});
+
+test('clockText: midnight is 00:xx, never 24:xx', () => {
+	assert.strictEqual(S.clockText(Date.UTC(2026, 11, 5, 6, 5, 0), 'America/Chicago').clock, '00:05');
+});
+
+test('clockText: an unset or unknown zone uses the browser zone and still labels it', () => {
+	const ms = Date.UTC(2026, 11, 5, 20, 55, 20);
+	const d = new Date(ms);
+	const local = (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+	[undefined, null, '', 'Not/AZone'].forEach((z) => {
+		const t = S.clockText(ms, z);
+		assert.strictEqual(t.clock, local, 'zone ' + z);
+		assert.ok(t.zone.length > 0 && t.text === t.clock + ' ' + t.zone);
+	});
+});
+
+test('pitIn: laps from the last lap done to the last lap of the next window', () => {
+	const s = { lap: 117, pitByLap: 123, windows: [{ stop: 1, earliest: 118, latest: 123 }] };
+	assert.deepStrictEqual(S.pitIn(s), { kind: 'in', laps: 6, soon: false, open: true });
+	assert.strictEqual(S.pitIn({ lap: 120, pitByLap: 123, windows: [{ earliest: 118, latest: 123 }] }).soon, true);
+	assert.strictEqual(S.pitIn({ lap: 100, pitByLap: 123, windows: [{ earliest: 118, latest: 123 }] }).open, false);
+});
+
+test('pitIn: at or past the last lap is now; no window is no stop', () => {
+	assert.strictEqual(S.pitIn({ lap: 123, pitByLap: 123, windows: [{ earliest: 118, latest: 123 }] }).kind, 'now');
+	assert.strictEqual(S.pitIn({ lap: 125, pitByLap: 123, windows: [{ earliest: 118, latest: 123 }] }).kind, 'now');
+	assert.strictEqual(S.pitIn({ lap: 117, pitByLap: null, windows: [] }).kind, 'none');
+	assert.strictEqual(S.pitIn(null).kind, 'none');
+});
+
+test('shortAge: seconds, minutes, hours', () => {
+	assert.strictEqual(S.shortAge(35), '35s');
+	assert.strictEqual(S.shortAge(89), '89s');
+	assert.strictEqual(S.shortAge(240), '4m');
+	assert.strictEqual(S.shortAge(7300), '2h');
+	assert.strictEqual(S.shortAge(null), '');
+});
+
+const okFeeds = () => ({
+	telemetry: { set: true, on: true, seenAgoS: 35, fuelUntrusted: false, alarm: null, secondBridge: false },
+	timing: { set: true, on: true, state: 'ok' }
+});
+
+test('problemChips: nothing when every feed is fine', () => {
+	assert.deepStrictEqual(S.problemChips(okFeeds()), []);
+});
+
+test('problemChips: stale telemetry is an amber chip that opens the telemetry text', () => {
+	const f = okFeeds();
+	f.telemetry.seenAgoS = 240;
+	assert.deepStrictEqual(S.problemChips(f), [{ id: 'telemetry', level: 'amber', label: 'Telem: no data 4 min', source: 'telemetry' }]);
+});
+
+test('problemChips: fuel untrusted is red; a bridge alarm is red; both can show', () => {
+	const f = okFeeds();
+	f.telemetry.fuelUntrusted = true;
+	f.telemetry.alarm = 'moving, no lap counted';
+	const chips = S.problemChips(f);
+	assert.deepStrictEqual(chips.map((c) => [c.id, c.level]), [['fuel', 'red'], ['bridge', 'red']]);
+	assert.ok(chips.every((c) => c.source === 'telemetry'));
+});
+
+test('problemChips: telemetry that is off or not set up is not a problem, but fuel untrusted still is', () => {
+	const f = okFeeds();
+	f.telemetry.on = false;
+	f.telemetry.seenAgoS = 9999;
+	assert.deepStrictEqual(S.problemChips(f), []);
+	f.telemetry.fuelUntrusted = true;
+	assert.strictEqual(S.problemChips(f).length, 1);
+	const g = okFeeds();
+	g.telemetry = { set: false };
+	assert.deepStrictEqual(S.problemChips(g), []);
+});
+
+test('problemChips: telemetry on with nothing received yet is amber', () => {
+	const f = okFeeds();
+	f.telemetry.seenAgoS = null;
+	assert.deepStrictEqual(S.problemChips(f).map((c) => [c.id, c.level, c.label]), [['telemetry', 'amber', 'Telem: no data yet']]);
+});
+
+test('problemChips: a stale live timing feed says how stale', () => {
+	const f = okFeeds();
+	f.timing.state = 'wait';
+	f.timing.kind = 'stale';
+	f.timing.ageS = 45;
+	assert.deepStrictEqual(S.problemChips(f), [{ id: 'timing', level: 'amber', label: 'Timing: stale 45s', source: 'timing' }]);
+});
+
+test('problemChips: no live session is a chip only when a session is expected', () => {
+	const f = okFeeds();
+	f.timing.state = 'wait';
+	f.timing.kind = 'nosession';
+	f.timing.expected = false;
+	assert.deepStrictEqual(S.problemChips(f), []);
+	f.timing.expected = true;
+	assert.deepStrictEqual(S.problemChips(f), [{ id: 'timing', level: 'amber', label: 'Timing: no session', source: 'timing' }]);
+});
+
+test('problemChips: live timing that cannot be reached is red; connecting is amber', () => {
+	const f = okFeeds();
+	f.timing.state = 'bad';
+	assert.deepStrictEqual(S.problemChips(f).map((c) => [c.level, c.label]), [['red', 'Timing: no connection']]);
+	f.timing.state = 'wait';
+	assert.deepStrictEqual(S.problemChips(f).map((c) => [c.level, c.label]), [['amber', 'Timing: connecting']]);
+});
+
+test('problemChips: live timing rejecting our laps is red even with data arriving', () => {
+	const f = okFeeds();
+	f.timing.rejected = true;
+	assert.deepStrictEqual(S.problemChips(f), [{ id: 'timing-rejected', level: 'red', label: 'Timing: laps rejected', source: 'timing' }]);
+});
+
+test('problemChips: live timing that is off or not set up gives no chip', () => {
+	const f = okFeeds();
+	f.timing.state = 'bad';
+	f.timing.on = false;
+	assert.deepStrictEqual(S.problemChips(f), []);
+	f.timing = { set: false };
+	assert.deepStrictEqual(S.problemChips(f), []);
+});
+
+test('problemChips: laps held waiting for official lap 1 is amber, whatever the feed state', () => {
+	const f = okFeeds();
+	f.telemetry.held = 3;
+	assert.deepStrictEqual(S.problemChips(f), [{ id: 'held', level: 'amber', label: 'Waiting for official lap 1 (3 held)', source: 'telemetry' }]);
+	f.telemetry.held = 0;
+	assert.deepStrictEqual(S.problemChips(f), []);
+});
+
+test('clockText: a time on a later day than the reference carries +1', () => {
+	const now = Date.UTC(2026, 11, 5, 22, 0, 0);   // 16:00 CST on the 5th
+	const later = Date.UTC(2026, 11, 6, 7, 5, 0);  // 01:05 CST on the 6th
+	assert.strictEqual(S.clockText(later, 'America/Chicago', now).text, '01:05 CST +1');
+	assert.strictEqual(S.clockText(now + 3600000, 'America/Chicago', now).text, '17:00 CST');
+	assert.strictEqual(S.clockText(later, 'America/Chicago').text, '01:05 CST');
+});
+
+test('driverView: absent drive time hides the panel', () => {
+	assert.strictEqual(S.driverView(null), null);
+	assert.strictEqual(S.driverView(undefined), null);
+	assert.strictEqual(S.driverView({ laps: 0 }), null);
+});
+
+test('driverView: progress against the max, and the colour', () => {
+	const mk = (ms, extra) => Object.assign({ laps: 20, ms: ms, maxMs: 10800000 }, extra || {});
+	const ok = S.driverView(mk(56 * 60000 + 33000));
+	assert.strictEqual(ok.state, 'ok');
+	near(ok.pct, 31.4, 0.1, 'pct');
+	assert.strictEqual(S.driverView(mk(2 * 3600000 + 41 * 60000)).state, 'near');
+	assert.strictEqual(S.driverView(mk(10800000)).state, 'over');
+	assert.strictEqual(S.driverView(mk(3 * 3600000 + 2 * 60000)).pct, 100);
+});
+
+test('driverView: the engine own state wins when it gives one; no max means no bar', () => {
+	assert.strictEqual(S.driverView({ laps: 5, ms: 1000, maxMs: 10800000, state: 'near' }).state, 'near');
+	const free = S.driverView({ laps: 5, ms: 1000, maxMs: 0 });
+	assert.strictEqual(free.pct, null);
+	assert.strictEqual(free.state, 'ok');
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

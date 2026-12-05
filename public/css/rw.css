@@ -637,45 +637,232 @@ table.rates-grid { max-width: 560px; }
 table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(--mono); padding: 5px 7px; }
 
 /* 12. Strategy sheet --------------------------------------------------- */
-/* Title | forecast | buttons. The title column takes what's left and wraps
-   its own lines, so the forecast stays between it and the buttons. */
-.strat-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: end; gap: 14px; margin-bottom: 10px; }
-/* Feed lights between the session info and the forecast: very wide screens
-   give them their own column; 701–2100 px puts them beside the forecast on
-   the second row; a phone stacks them under the session info. Each light's
-   status stays beside it, smaller, wrapping in its own column. */
-.strat-head > .feed-lights { margin: 0; justify-self: start; align-self: center; max-width: 560px; }
-.strat-head .feed-row { flex-wrap: nowrap; }
-.strat-head .feed-row > span:last-child { font-size: 0.78rem; line-height: 1.3; min-width: 0; }
-.strat-head > .actions { justify-content: flex-end; }
-/* Forecast between the title and the buttons (public/js/run-weather.js). */
-.strat-weather { display: flex; align-items: center; gap: 12px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-raise); min-width: 0; }
-.strat-weather .wx-icon { width: 48px; height: 48px; flex: none; }
-.strat-weather .wx-text { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; min-width: 0; }
-.strat-weather .wx-top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.strat-weather .wx-top strong { font-size: 1rem; }
-.strat-weather .wx-temp { font: 600 1rem var(--mono); }
-.strat-weather .wx-rain { color: var(--text-2); }
-.strat-weather .wx-rain.wet { color: #5fa8ff; font-weight: 600; }
-.strat-weather .wx-line { display: flex; align-items: center; gap: 8px; color: var(--text-2); flex-wrap: wrap; }
-.strat-weather .wx-arrow { display: inline-block; font-weight: 700; color: var(--text); line-height: 1; }
-.strat-weather .wx-when { color: var(--text-3); font-size: 0.78rem; }
-.strat-weather .wx-spell { color: #5fa8ff; font-weight: 600; }
-.strat-weather .wx-none { color: var(--text-3); font-size: 0.85rem; }
-@media (max-width: 2100px) {
-	.strat-head { grid-template-columns: auto minmax(0, 1fr) auto; }
-	.strat-head > div:first-child { grid-column: 1 / 3; grid-row: 1; }
-	.strat-head > .actions { grid-column: 3; grid-row: 1; }
-	.strat-weather { grid-column: 1; grid-row: 2; justify-self: start; }
-	.strat-head > .feed-lights { grid-column: 2 / -1; grid-row: 2; justify-self: start; }
-}
-@media (max-width: 700px) {
-	.strat-head { grid-template-columns: 1fr; }
-	.strat-head > div:first-child, .strat-head > .actions, .strat-weather, .strat-head > .feed-lights { grid-column: 1; grid-row: auto; justify-self: start; }
-	.strat-head > .actions { justify-content: flex-start; }
-}
-.control-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+/* The run sheet header: a one-line status strip, problem chips, five panels
+   and a thin timeline (templates/strategy/show.php, public/js/strategy.js).
+   The site's top bar scrolls away on this page; the pinned line takes over. */
+.run-sheet { --pin-h: 30px; }
+.run-sheet .topbar { position: static; }
+.run-sheet main.wrap { padding-top: 8px; padding-bottom: 20px; }
+.hdr { position: relative; display: grid; gap: 8px; }
+
+/* Status strip */
+.strip { display: flex; align-items: center; gap: 12px; min-height: 36px; font-size: 0.76rem; color: var(--text-2); white-space: nowrap; }
+.strip .name { display: flex; align-items: baseline; gap: 8px; color: var(--text); min-width: 0; }
+.strip .name h1 { font-size: 1.15rem; margin: 0; line-height: 1; }
+.strip .name .mode-tag { margin: 0; align-self: center; }
+.strip .crumb { display: none; font-size: 0.7rem; color: var(--text-3); }
+.strip .crumb a { color: var(--text-3); }
+.strip .sp { flex: 1 1 0; min-width: 0; }
+.vsep { width: 1px; align-self: stretch; margin: 6px 0; background: var(--line-strong); }
+.strip .rm-flag { padding: 6px 10px; font-size: 0.7rem; line-height: 1; letter-spacing: 0.1em; }
+.dots2, .acts { display: contents; }
+.control-state { display: flex; gap: 8px; align-items: center; font-size: 0.76rem; color: var(--text-2); }
 .control-state .who { color: var(--text); font-weight: 600; }
+.control-state .btn-small { margin-left: 2px; }
+.sync-state { font-size: 0.66rem; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; }
+.btn-s { padding: 6px 10px; font-size: 0.68rem; }
+.fuel-cmd:disabled { opacity: 0.5; cursor: wait; }
+
+/* Forecast: one compact line (public/js/run-weather.js) */
+.strat-weather { display: flex; align-items: center; gap: 6px; color: var(--text-2); min-width: 0; }
+.strat-weather .wx-icon { width: 22px; height: 22px; flex: none; }
+.strat-weather .wx-temp { color: var(--text); font-size: 0.84rem; }
+.strat-weather .wx-arrow { display: inline-block; font-weight: 700; color: var(--text); line-height: 1; }
+.strat-weather .wx-rain.wet { color: #5fa8ff; font-weight: 600; }
+.strat-weather .wx-none { color: var(--text-3); }
+
+/* Feed dots: the dot is the connection, hollow while the sheet doesn't use the source */
+.feed-light {
+	--lit: var(--text-3);
+	display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 4px 2px;
+	color: var(--text-2); font: inherit; cursor: pointer; white-space: nowrap;
+}
+.feed-light:hover { color: var(--orange-hi); }
+.feed-light:focus-visible { outline: 2px solid var(--green-hi); outline-offset: 2px; }
+.feed-light[data-busy] { opacity: 0.6; cursor: progress; }
+.feed-light[data-state="ok"] { --lit: var(--green-hi); }
+.feed-light[data-state="wait"] { --lit: var(--yellow); }
+.feed-light[data-state="bad"] { --lit: var(--red); }
+.feed-dot { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--lit); background: var(--lit); box-sizing: content-box; flex: none; }
+.feed-light[data-state="ok"] .feed-dot { box-shadow: 0 0 5px var(--lit); }
+.feed-light[data-on="0"] .feed-dot { background: transparent; box-shadow: none; }
+.feed-word { color: var(--text-3); font: 0.7rem var(--mono); }
+.pop-row .feed-dot { --lit: var(--text-3); }
+.feed-pop[data-on="1"] .pop-row .feed-dot { --lit: var(--green-hi); background: var(--lit); }
+
+/* Popovers and the menu */
+.menu { position: relative; }
+.menu > .btn { padding: 6px 11px; font-size: 1rem; line-height: 1; letter-spacing: 0; }
+.menu-pop { display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 80; min-width: 230px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 6px 0; box-shadow: 0 8px 24px #000c; white-space: normal; }
+.menu.open .menu-pop { display: block; }
+.menu-pop a, .menu-pop .mi { display: block; width: 100%; box-sizing: border-box; padding: 7px 14px; background: none; border: 0; text-align: left; cursor: pointer; color: var(--text); font: 600 0.72rem var(--font); text-transform: uppercase; letter-spacing: 0.08em; }
+.menu-pop a:hover, .menu-pop .mi:hover { background: var(--bg-hover); color: var(--orange-hi); }
+.menu-pop hr { border: 0; border-top: 1px solid var(--line); margin: 5px 0; }
+.menu-pop .info { padding: 6px 14px 4px; color: var(--text-3); font: 0.7rem/1.5 var(--font); }
+.menu-pop .info a { display: inline; width: auto; padding: 0; color: var(--text-2); font: inherit; text-transform: none; letter-spacing: 0; }
+.feed-pop { position: absolute; z-index: 70; width: 440px; max-width: calc(100vw - 24px); box-sizing: border-box; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 12px 14px; box-shadow: 0 8px 24px #000c; font: 0.8rem/1.5 var(--font); color: var(--text); white-space: normal; }
+.feed-pop h4 { margin: 0 0 6px; font: 700 0.64rem var(--font); text-transform: uppercase; letter-spacing: 0.1em; color: var(--yellow); }
+.feed-pop p { margin: 0; }
+.feed-pop p.stale { color: var(--orange); }
+.pop-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 0.74rem; }
+.pop-row .feed-switch { margin-left: auto; }
+
+/* Problem chips: only a problem takes height */
+.problems { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.problems[hidden] { display: none; }
+.pchip > button { font: 700 0.72rem/1 var(--font); padding: 6px 10px; border-radius: var(--radius); cursor: pointer; border: 1px solid; }
+.pchip > button.amber { background: var(--yellow-tint); color: var(--yellow); border-color: #6a5a0a; }
+.pchip > button.red { background: var(--red-tint); color: var(--red); border-color: #6a2020; }
+.fuel-cmd-status { font-size: 0.76rem; color: var(--text-2); }
+.fuel-cmd-status.stale { color: var(--orange); }
+.fuel-cmd-status.fuel-cmd-failed { color: var(--red); }
+
+/* Panels */
+.readout.panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 0.9fr) minmax(0, 1.05fr); gap: 8px; margin: 0; }
+.readout.panels.n4 { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(0, 1.3fr) minmax(0, 1fr); }
+.readout.panels > .pn { background: var(--bg-raise); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px 9px; min-width: 0; position: relative; }
+.readout.panels .pn .lbl { display: flex; justify-content: space-between; font: 600 0.62rem var(--font); text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-3); }
+.readout.panels .pn .lbl i { font-style: normal; letter-spacing: 0; text-transform: none; color: var(--text-3); font-weight: 500; }
+.readout.panels .pn .big { font: 700 1.9rem/1.15 var(--mono); color: var(--text); white-space: nowrap; margin-top: 2px; }
+.readout.panels .pn .big small { font: 500 0.8rem var(--font); color: var(--text-2); letter-spacing: 0.02em; margin-left: 4px; }
+.readout.panels .pn .big.warn { color: var(--orange); }
+.readout.panels .pn .big.stale { color: var(--text-3); }
+.readout.panels .pn .subs { margin-top: 3px; font: 0.73rem/1.55 var(--mono); color: var(--text-2); }
+.readout.panels .pn .subs span { white-space: nowrap; }
+.readout.panels .pn .subs .k { color: var(--text-3); font-family: var(--font); }
+.readout.panels .pn .subs .sep { color: var(--text-3); margin: 0 5px; }
+.readout.panels .pn .subs .who { color: var(--text); font-weight: 700; font-family: var(--font); }
+.readout.panels .pn .subs .good { color: var(--green-hi); }
+.readout.panels .pn .subs .warn { color: var(--orange); }
+.readout.panels .pn .subs .bad { color: var(--red); }
+.readout.panels .pn .live-tag { position: static; margin-left: 6px; padding: 0 4px; border-radius: 3px; background: var(--green-hi); color: #000; font-size: 0.6rem; letter-spacing: 0.08em; }
+.readout.panels .pn.stops .big { color: var(--green-hi); }
+.readout.panels .pn.stops.soon .big { color: var(--orange); }
+.readout.panels .pn.stops.now .big { color: var(--red); }
+.readout.panels .band { display: inline-block; padding: 0 7px; border-radius: 3px; font-weight: 700; }
+.readout.panels .pn.fuel .big { display: flex; align-items: baseline; gap: 8px; }
+.readout.panels .pn.fuel .big .band { font-size: 1.6rem; line-height: 1.2; }
+.readout.panels .pn.fuel .big .band.res { font-size: 0.86rem; line-height: 1.4; }
+.readout.panels .pn.pace .big { font-size: 1.7rem; }
+.readout.panels .pn.pace .subs { font-size: 0.68rem; }
+.readout.panels .pn.pace .subs .sep { margin: 0 3px; }
+.readout.panels .pn .subs .best { color: #b39ddb; font-weight: 700; }
+.readout.panels .pn .subs .best .k { font-weight: 400; }
+.readout.panels .tires { cursor: help; border-bottom: 1px dotted var(--text-3); }
+.readout.panels .corners { display: none; color: var(--text-3); font-size: 0.64rem; }
+.readout.panels .pn.pace summary { display: none; list-style: none; }
+.readout.panels .pn.pace summary::-webkit-details-marker { display: none; }
+.readout.panels .pn.drv .big { font-size: 1.6rem; }
+.readout.panels .pn.drv .big small { font-size: 0.74rem; }
+.readout.panels .pn.drv .subs span { white-space: normal; }
+.readout.panels .pn.drv .bar { height: 4px; background: var(--line-strong); border-radius: 2px; margin: 4px 0 2px; overflow: hidden; }
+.readout.panels .pn.drv .bar i { display: block; height: 100%; background: var(--green-hi); }
+.readout.panels > .pn.drv.near { border-color: #8a6f00; background: var(--yellow-tint); }
+.readout.panels .pn.drv.near .big { color: var(--yellow); }
+.readout.panels .pn.drv.near .bar i { background: var(--yellow); }
+.readout.panels > .pn.drv.over { border-color: #8a2020; background: var(--red-tint); }
+.readout.panels .pn.drv.over .big { color: var(--red); }
+.readout.panels .pn.drv.over .bar i { background: var(--red); }
+
+/* Timeline: thin, with the stop windows and the next-lap marker on the bar */
+.hdr .tl { position: relative; padding-top: 12px; margin: 0; }
+.hdr .race-bar { margin: 0; }
+.hdr .race-track { height: 14px; margin: 0; border-radius: 2px; overflow: visible; }
+.hdr .race-hour-lbl { top: -12px; left: 3px; }
+.hdr .race-pit { top: -2px; bottom: -2px; }
+.hdr .race-window { font: 700 0.58rem/12px var(--mono); color: var(--orange); text-align: center; overflow: hidden; white-space: nowrap; }
+.hdr .race-window.next { color: #ffd9c8; }
+.hdr .race-window.lane-one { top: 0; bottom: 0; height: auto; }
+.hdr .race-window-no { position: static; transform: none; font: inherit; color: inherit; }
+.hdr .race-window.next .race-window-no { display: none; }
+.hdr .race-now { top: -5px; bottom: -5px; box-shadow: 0 0 0 1px #000; }
+.hdr .race-now-lbl { position: absolute; top: -12px; margin-left: 5px; font: 700 0.6rem/10px var(--mono); color: var(--text); white-space: nowrap; z-index: 2; background: var(--bg); padding: 0 2px; }
+.hdr .race-bar.due .race-now-lbl { color: var(--orange); }
+.hdr .race-legend { margin: 3px 0 0; font-size: 0.7rem; color: var(--text-3); flex-wrap: nowrap; }
+.hdr .race-legend .race-windows { color: var(--text-3); }
+
+/* The pinned line */
+.pinned { position: fixed; left: 0; right: 0; top: 0; z-index: 60; height: var(--pin-h, 30px); display: flex; align-items: center; gap: 14px; padding: 0 20px; background: #0c0c0c; border-bottom: 1px solid var(--line-strong); font: 0.78rem var(--mono); color: var(--text-2); white-space: nowrap; overflow: hidden; }
+.pinned[hidden] { display: none; }
+.pinned .rm-flag { padding: 4px 8px; font-size: 0.64rem; line-height: 1; }
+.pinned b { color: var(--text); font-weight: 700; }
+.pinned .pit b { color: var(--green-hi); }
+.pinned .pit.soon b { color: var(--orange); }
+.pinned .pit.now b { color: var(--red); }
+.pinned .sp { flex: 1; }
+.pinned .res { padding: 0 5px; border-radius: 3px; font-weight: 700; }
+.pinned .lv { color: var(--text-3); }
+.pinned .dv.drv-near { color: var(--yellow); }
+.pinned .dv.drv-over { color: var(--red); }
+.pinned .dots { display: flex; gap: 6px; align-items: center; }
+.pinned .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--text-3); }
+.pinned .dot[data-state="ok"] { background: var(--green-hi); }
+.pinned .dot[data-state="wait"] { background: var(--yellow); }
+.pinned .dot[data-state="bad"] { background: var(--red); }
+.pinned .dot[data-on="0"] { background: transparent; border: 2px solid var(--text-3); box-sizing: border-box; }
+body.pin-on .flag-banner { top: var(--pin-h, 30px); }
+
+/* The lap table fills the screen below the pinned line */
+.run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px) - 10px); margin-top: 8px; }
+
+/* Wide screens can breathe */
+@media (min-width: 1600px) {
+	.strip { gap: 16px; font-size: 0.8rem; }
+	.strip .crumb { display: inline; }
+	.readout.panels .pn { padding: 10px 16px 11px; }
+	.readout.panels .pn .big { font-size: 2.3rem; }
+	.readout.panels .pn.drv .big { font-size: 2.1rem; }
+	.readout.panels .pn.pace .big { font-size: 2.3rem; }
+	.readout.panels .pn .subs, .readout.panels .pn.pace .subs { font-size: 0.8rem; }
+	.readout.panels, .hdr { gap: 12px; }
+	.readout.panels .corners { display: block; }
+	.pinned { font-size: 0.85rem; padding: 0 28px; }
+	.hdr .race-window.next .race-window-no { display: inline; }
+}
+@media (max-width: 1100px) { .strat-weather .wx-icon { display: none; } }
+
+/* Phone: a condensed strip, stacked panels, Pace collapsed, the table in its own scroll box */
+@media (max-width: 760px) {
+	.run-sheet main.wrap { padding-top: 6px; }
+	.strip { flex-wrap: wrap; gap: 6px 10px; min-height: 0; white-space: normal; }
+	.strip .name { order: 1; }
+	.strip .rm-flag { order: 2; }
+	.strip .menu { order: 3; margin-left: auto; }
+	.strip .dots2 { order: 4; display: flex; gap: 12px; }
+	.strip .strat-weather { order: 5; margin-left: auto; }
+	.strip .control-state { order: 6; flex: 1 0 100%; }
+	.strip .control-state .sync-state { margin-left: auto; }
+	.strip .acts { order: 7; flex: 1 0 100%; display: flex; gap: 8px; }
+	.strip .acts .btn { flex: 1; padding: 10px 6px; }
+	.strip .sp, .strip .vsep { display: none; }
+	.strip .feed-word { display: none; }
+	.strat-weather .wx-rain.lo { display: none; }
+	.strat-weather .wx-rain:not(.lo) { color: var(--yellow); }
+	.readout.panels, .readout.panels.n4 { grid-template-columns: 1fr; gap: 6px; }
+	.readout.panels .pn { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: center; padding: 8px 12px; }
+	.readout.panels .pn .lbl { grid-column: 1 / -1; }
+	.readout.panels .pn .big { font-size: 1.7rem; }
+	.readout.panels .pn .subs { margin: 0; text-align: right; font-size: 0.7rem; }
+	.readout.panels .pn .subs br, .readout.panels .pn .subs .sep { display: none; }
+	.readout.panels .pn .subs > span { display: block; }
+	.readout.panels .pn.fuel .big { flex-wrap: wrap; gap: 4px 6px; }
+	.readout.panels .pn.fuel .big .band { font-size: 1.3rem; }
+	.readout.panels .pn.drv .bar { grid-column: 1 / -1; }
+	.readout.panels .pn.pace { display: block; padding: 0; }
+	.readout.panels .pn.pace summary { display: flex; justify-content: space-between; padding: 9px 12px; font: 600 0.62rem var(--font); text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-3); cursor: pointer; }
+	.readout.panels .pn.pace summary b { font: 700 0.95rem var(--mono); color: var(--text); letter-spacing: 0; text-transform: none; }
+	.readout.panels .pn.pace .inner { padding: 0 12px 10px; }
+	.readout.panels .pn.pace .inner > .lbl, .readout.panels .pn.pace .inner > .big { display: none; }
+	.readout.panels .pn.pace .subs { text-align: left; }
+	.readout.panels .pn.pace .subs > span { display: inline; }
+	.readout.panels .pn.pace .subs br { display: block; }
+	.readout.panels .pn.pace .subs .sep { display: inline; }
+	.hdr .race-legend { flex-wrap: wrap; white-space: normal; font-size: 0.66rem; gap: 2px 12px; }
+	.pinned { padding: 0 8px; gap: 6px; font-size: 0.66rem; }
+	.pinned .rm-flag { padding: 4px 6px; font-size: 0.58rem; }
+	.pinned .opt, .pinned .lv, .pinned .u { display: none; }
+	.run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px)); }
+}
 .telemetry-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
 .telemetry-state .stale { color: var(--orange); }
 table.grid tr.warn td { color: var(--orange); }
@@ -684,9 +871,6 @@ table.grid tr.warn td { color: var(--orange); }
    Filled dot = the sheet uses it; hollow = switched off. The colour is the
    connection (--lit): green arriving, amber waiting or quiet, red can't
    connect, grey nothing to read. A button for people who can switch it. */
-.feed-lights { display: grid; gap: 4px; margin: 0 0 14px; font-size: 0.82rem; color: var(--text-2); }
-.feed-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.feed-row .stale { color: var(--orange); }
 /* Race Monitor's track flag beside the Live timing light, like the cloth. */
 .rm-flag { display: inline-block; padding: 3px 10px; border-radius: var(--radius); font-weight: 800; font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; border: 1px solid transparent; }
 .rm-flag-green { background: var(--green); color: #000; }
@@ -697,30 +881,6 @@ table.grid tr.warn td { color: var(--orange); }
 .rm-flag-checkered { color: #000; background: repeating-conic-gradient(#fff 0 25%, #bbb 0 50%) 0 0 / 10px 10px; }
 .rm-flag-none { background: var(--bg-field); color: var(--text); border-color: var(--line-strong); }
 .rm-flag.stale { filter: grayscale(0.8) brightness(0.7); }
-.feed-light {
-	--lit: var(--text-3);
-	display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 3px 10px 3px 8px;
-	border: 1px solid var(--line-strong); border-radius: 999px; background: var(--bg-raise);
-	color: var(--text); font: inherit; font-weight: 600; white-space: nowrap;
-}
-button.feed-light { cursor: pointer; }
-.fuel-cmd-row .fuel-cmd { padding: 2px 10px; font-size: 0.8rem; }
-.fuel-cmd-row .fuel-cmd:disabled { opacity: 0.5; cursor: wait; }
-.fuel-cmd-row .fuel-cmd-failed { color: var(--red, #c0392b); }
-button.feed-light:hover { border-color: var(--lit); }
-button.feed-light:focus-visible { outline: 2px solid var(--green-hi); outline-offset: 2px; }
-.feed-light[data-busy] { opacity: 0.6; cursor: progress; }
-.feed-light[data-state="ok"] { --lit: var(--green); }
-.feed-light[data-state="wait"] { --lit: var(--yellow); }
-.feed-light[data-state="bad"] { --lit: var(--red); }
-.feed-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--lit); background: var(--lit); box-sizing: border-box; }
-.feed-light[data-state="ok"] .feed-dot { box-shadow: 0 0 6px var(--lit); }
-.feed-word { font-weight: 400; color: var(--text-2); text-transform: uppercase; font-size: 0.72rem; letter-spacing: 0.06em; }
-/* Off: hollow, no glow, dimmed. */
-.feed-light[aria-pressed="false"] .feed-dot,
-.feed-light[data-on="0"] .feed-dot { background: transparent; box-shadow: none; }
-.feed-light[aria-pressed="false"],
-.feed-light[data-on="0"] { color: var(--text-2); }
 
 /* Race-control flag banner: the one place this sheet shouts. It stays
    pinned to the top while the lap table scrolls, and each flag looks like
@@ -1055,22 +1215,6 @@ table.sheet td.tire-change { color: var(--cyan); }
 .saved-note { color: var(--green-hi); }
 .setup-changes { margin: 4px 0 0 18px; padding: 0; font-size: 0.82rem; }
 
-/* Lap clock: a thin line under the progress bar with a dot where the car
-   should be on the current lap. Orange once the lap is due. */
-.lap-clock { display: flex; align-items: center; gap: 12px; margin: -4px 2.2rem 12px; }
-.lap-clock-line { position: relative; flex: 1; height: 10px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: 5px; }
-.lap-clock-dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--green-hi); box-shadow: 0 0 0 2px var(--bg); transition: left 0.25s linear; }
-.lap-clock-text { flex: 0 0 auto; min-width: 21rem; font: 0.75rem var(--mono); color: var(--text-2); text-align: right; }
-.lap-clock.flag-yellow .lap-clock-dot { background: var(--yellow); }
-.lap-clock.flag-red .lap-clock-dot { background: var(--red); }
-.lap-clock.flag-pace .lap-clock-dot { background: var(--text-2); }
-.lap-clock.flag-yellow .lap-clock-line { border-color: var(--yellow); }
-.lap-clock.due .lap-clock-dot { background: var(--orange); }
-.lap-clock.due .lap-clock-text { color: var(--orange); }
-@media (max-width: 700px) {
-	.lap-clock { flex-wrap: wrap; margin-left: 0; margin-right: 0; }
-	.lap-clock-text { min-width: 0; text-align: left; }
-}
 
 /* Include tick, and laps left out of best/average times. */
 table.sheet td.incl input { margin: 0; }
@@ -1553,3 +1697,14 @@ table.sheet td.ie-draft { outline-color: var(--orange); font-style: italic; posi
 table.sheet td.lapno.edit-cell { text-decoration: underline dotted var(--text-3); }
 table.sheet td[data-hint] { position: relative; }
 table.sheet td[data-hint]:hover::after { content: attr(data-hint); position: absolute; left: 100%; top: 50%; transform: translateY(-50%); z-index: 8; padding: 3px 8px; background: var(--bg-raise); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius); font: 0.75rem var(--font); white-space: nowrap; pointer-events: none; }
+/* Pin the header: strip, chips, panels and timeline stay at the top while the
+   laps scroll under them (the toggle in the strip and the ⋯ menu; strategy.js
+   sets --hdr-h to the header's height). Off on a phone. */
+.pin-btn { padding: 6px 9px; line-height: 0; }
+.pin-btn[aria-pressed="true"] { color: var(--green-hi); border-color: var(--green-hi); }
+.menu-pop .mi:disabled { opacity: 0.5; cursor: default; }
+body.hdr-pinned .hdr { position: sticky; top: 0; z-index: 45; background: var(--bg); padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+body.hdr-pinned .pinned { display: none; }
+body.hdr-pinned .flag-banner { top: var(--hdr-h, 0px); }
+body.hdr-pinned.run-sheet .sheet-wrap { position: sticky; top: var(--hdr-h, 0px); z-index: 1; background: var(--bg); max-height: calc(100dvh - var(--hdr-h, 0px)); }
+@media (max-width: 760px) { .pin-btn { display: none; } }

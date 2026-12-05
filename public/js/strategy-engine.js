@@ -1745,7 +1745,130 @@
 		return row.predicted ? 'planned' : 'pit';
 	}
 
+	// ── Run sheet header ───────────────────────────────────────────────────
+
+	/**
+	 * A clock time in the track's time zone with its label ("14:55 CST").
+	 * An unset or unknown zone falls back to the browser's, still labelled. Given
+	 * a reference time (now), a time on a later local day than it carries "+1".
+	 */
+	function clockText(ms, zone, refMs) {
+		var opts = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' };
+		var fmt = function (at, o) {
+			try {
+				return new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: zone || undefined }, o)).formatToParts(new Date(at));
+			} catch (e) {
+				return new Intl.DateTimeFormat('en-US', o).formatToParts(new Date(at));
+			}
+		};
+		var get = function (parts, type) {
+			for (var i = 0; i < parts.length; i++) { if (parts[i].type === type) { return parts[i].value; } }
+			return '';
+		};
+		var parts = fmt(ms, opts);
+		var clock = get(parts, 'hour') + ':' + get(parts, 'minute');
+		var label = get(parts, 'timeZoneName');
+		var day = '';
+		if (refMs !== undefined && refMs !== null) {
+			var dayOf = function (at) {
+				var p = fmt(at, { year: 'numeric', month: '2-digit', day: '2-digit' });
+				return get(p, 'year') + get(p, 'month') + get(p, 'day');
+			};
+			day = dayOf(ms) > dayOf(refMs) ? ' +1' : '';
+		}
+		return { clock: clock, zone: label, text: clock + ' ' + label + day };
+	}
+
+	/** "PIT IN 6": laps from the last lap done to the last lap of the next stop window. */
+	function pitIn(s) {
+		var w = s && s.windows && s.windows.length ? s.windows[0] : null;
+		if (!w || s.pitByLap === null || s.pitByLap === undefined) {
+			return { kind: 'none', laps: null, soon: false, open: false };
+		}
+		var laps = s.pitByLap - s.lap;
+		return {
+			kind: laps <= 0 ? 'now' : 'in',
+			laps: Math.max(laps, 0),
+			soon: laps <= 3,
+			open: w.earliest <= s.lap + 1
+		};
+	}
+
+	/** An age in seconds as the short text beside a feed dot: 35s, 4m, 2h. */
+	function shortAge(s) {
+		if (s === null || s === undefined || !isFinite(s)) { return ''; }
+		return s < 90 ? Math.round(s) + 's' : (s < 5400 ? Math.round(s / 60) + 'm' : Math.round(s / 3600) + 'h');
+	}
+
+	var TELEMETRY_STALE_S = 60;
+
+	/**
+	 * The problems worth a chip under the status strip. A feed that is fine
+	 * shows only its green dot; each problem here carries the source whose
+	 * full text a click opens. Telemetry that is off or not set up is the
+	 * crew's choice, not a problem; fuel untrusted and a bridge alarm are
+	 * about the car's data and show regardless.
+	 */
+	function problemChips(feeds) {
+		var chips = [];
+		var t = feeds && feeds.telemetry;
+		if (t && t.set) {
+			if (t.on && (t.seenAgoS === null || t.seenAgoS === undefined)) {
+				chips.push({ id: 'telemetry', level: 'amber', label: 'Telem: no data yet', source: 'telemetry' });
+			} else if (t.on && t.seenAgoS > TELEMETRY_STALE_S) {
+				var s = t.seenAgoS;
+				chips.push({ id: 'telemetry', level: 'amber', label: 'Telem: no data ' + (s < 90 ? Math.round(s) + ' s' : (s < 5400 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h')), source: 'telemetry' });
+			}
+			if (t.fuelUntrusted) { chips.push({ id: 'fuel', level: 'red', label: 'Fuel untrusted', source: 'telemetry' }); }
+			if (t.alarm) { chips.push({ id: 'bridge', level: 'red', label: 'Bridge: ' + t.alarm, source: 'telemetry' }); }
+			if (t.secondBridge) { chips.push({ id: 'second', level: 'amber', label: 'Second bridge', source: 'telemetry' }); }
+		}
+		if (t && t.set && t.held > 0) {
+			chips.push({ id: 'held', level: 'amber', label: 'Waiting for official lap 1 (' + t.held + ' held)', source: 'telemetry' });
+		}
+		var l = feeds && feeds.timing;
+		if (l && l.set && l.on) {
+			if (l.rejected) {
+				chips.push({ id: 'timing-rejected', level: 'red', label: 'Timing: laps rejected', source: 'timing' });
+			} else if (l.state === 'bad') {
+				chips.push({ id: 'timing', level: 'red', label: 'Timing: no connection', source: 'timing' });
+			} else if (l.state === 'wait') {
+				if (l.kind === 'stale') {
+					chips.push({ id: 'timing', level: 'amber', label: 'Timing: stale ' + shortAge(l.ageS), source: 'timing' });
+				} else if (l.kind === 'nosession') {
+					// Between sessions is normal; it is a problem only when this sheet's session should be live.
+					if (l.expected) { chips.push({ id: 'timing', level: 'amber', label: 'Timing: no session', source: 'timing' }); }
+				} else {
+					chips.push({ id: 'timing', level: 'amber', label: 'Timing: connecting', source: 'timing' });
+				}
+			}
+		}
+		return chips;
+	}
+
+	var DRIVE_NEAR_MS = 30 * 60000;
+
+	/**
+	 * The DRIVER panel from the engine's summary.drive (drive time branch), or
+	 * null when there is none. The colour is the engine's own state when it
+	 * gives one, else amber within 30 minutes of the max and red at it.
+	 */
+	function driverView(drive) {
+		if (!drive || !drive.laps) { return null; }
+		var max = drive.maxMs || 0;
+		var state = drive.state === 'near' || drive.state === 'over' ? drive.state : 'ok';
+		if (drive.state === undefined && max) {
+			state = drive.ms >= max ? 'over' : (max - drive.ms <= DRIVE_NEAR_MS ? 'near' : 'ok');
+		}
+		return { state: state, pct: max ? Math.min(100, drive.ms / max * 100) : null };
+	}
+
 	return {
+		clockText: clockText,
+		pitIn: pitIn,
+		shortAge: shortAge,
+		problemChips: problemChips,
+		driverView: driverView,
 		stopKind: stopKind,
 		stopTime: stopTime,
 		isCautionFlagText: isCautionFlagText,
