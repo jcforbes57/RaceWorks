@@ -229,6 +229,10 @@ final class Telemetry {
 	public function releaseHeldForAsset(string $assetId, array $exceptLapIds = [], ?string $planId = null): int {
 		$filled = 0;
 		foreach ($this->holdingPlans($assetId, $planId) as $plan) {
+			// Nothing waiting: no lock, no re-judging.
+			if ($this->pendingLaps($plan, $assetId) === []) {
+				continue;
+			}
 			$filled += (int) self::ingestTransaction($this->s, function () use ($plan, $assetId, $exceptLapIds) {
 				$locked = $this->s->one('SELECT * FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
 				$n = 0;
@@ -1101,11 +1105,12 @@ final class Telemetry {
 			'alarm' => null,
 			'skipped' => null,
 			'held' => 0,
+			'no_official_lap' => null,
 			'flags' => null,
 			'incidents' => [],
 		];
 		$car = $plan['entry_id'] ? $this->s->one(
-			'SELECT a.id, a.nickname, a.podium_device, a.podium_fuel_used_channel, a.podium_fuel_trusted_channel FROM event_entries en JOIN assets a ON a.id = en.asset_id
+			'SELECT a.id, a.nickname, a.podium_device, a.podium_fuel_used_channel, a.podium_fuel_trusted_channel, en.race_number FROM event_entries en JOIN assets a ON a.id = en.asset_id
 			 WHERE en.id = :entry AND en.team_id = :team_id',
 			['entry' => $plan['entry_id']],
 		) : null;
@@ -1151,6 +1156,7 @@ final class Telemetry {
 			[$status['flags'], $status['incidents']] = $this->flagStatus($session['id'], $plan['id']);
 			if ($status['fill'] && $plan['race_start_at']) {
 				$gate = new StartGate($this->s);
+				$status['no_official_lap'] = $gate->noOfficialLap($plan) ? (string) ($car['race_number'] ?? '') : null;
 				$status['held'] = count(array_filter($this->pendingLaps($plan, $car['id']), fn ($l) => $gate->held($plan, $l)));
 			}
 		}

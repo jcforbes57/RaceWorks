@@ -1764,6 +1764,7 @@
 			text += s === null ? '.' : ', data ' + (s < 90 ? s + ' s' : (s < 5400 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h')) + ' ago.';
 		}
 		if (t.fill) { text += ' Filling the lap log.'; }
+		if (t.no_official_lap !== null && t.no_official_lap !== undefined) { text += ' No official lap for #' + t.no_official_lap + ' yet: filling from telemetry.'; }
 		if (t.held) { text += ' Waiting for official lap 1: ' + t.held + (t.held === 1 ? ' lap' : ' laps') + ' held.'; }
 		if (t.skipped) { text += ' Lap ' + t.skipped.lap + ' skipped: before the start (' + flagTimeFmt.format(new Date(t.skipped.start_ms)) + ').'; }
 		if (t.fuel_untrusted) {

@@ -42,6 +42,8 @@ final class StartGate {
 	public const HOLD_BEFORE_MS = 1_800_000;
 	public const HOLD_AFTER_MS = 1_200_000;
 	private const SILENT_MS = 600_000;
+	/** After the scheduled start, how long before a leader with 2 laps is taken to have started the race for real (2 laps and 5 minutes). */
+	private const LEADER_AFTER_MS = 600_000;
 
 	public function __construct(private Scope $s) {
 	}
@@ -120,7 +122,47 @@ final class StartGate {
 			return false;
 		}
 		$over = $now >= $scheduled + self::HOLD_AFTER_MS && ($now >= $scheduled + (int) $plan['race_length_ms'] || $this->silent($race, $now));
-		return !$over;
+		return !$over && !$this->leaderStarted($race, $scheduled, $now);
+	}
+
+	/**
+	 * Whether the race has clearly started without our car being scored: the
+	 * bridge reports the session's leader (any car) with 2 laps, and ten minutes
+	 * have passed since the scheduled start (a leader's 2 laps and 5 minutes
+	 * more, at the earliest). A dead transponder or a wrong race number must not
+	 * hold the sheet all race.
+	 */
+	public function leaderStarted(string $race, int $scheduled, int $nowMs): bool {
+		if ($nowMs < $scheduled + self::LEADER_AFTER_MS) {
+			return false;
+		}
+		foreach ($this->raceMonitorReports($race) as $m) {
+			if (is_numeric($m['leader_laps'] ?? null) && (int) $m['leader_laps'] >= 2) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** True when the lap is no longer held only because the leader has started the race and we have no lap 1. */
+	public function noOfficialLap(array $plan, ?int $nowMs = null): bool {
+		$scheduled = $plan['race_start_at'] ? Telemetry::dtToMs((string) $plan['race_start_at']) : null;
+		$race = $this->raceOf($plan);
+		return $scheduled !== null && $race !== null && $this->officialStart($plan, $scheduled) === null
+			&& $this->leaderStarted($race, $scheduled, $nowMs ?? (int) floor(microtime(true) * 1000));
+	}
+
+	/** The latest bridge reports' entries for the race. */
+	private function raceMonitorReports(string $race): array {
+		$out = [];
+		foreach ($this->s->column('SELECT report_json FROM bridge_reports WHERE team_id = :team_id AND reported_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)') as $json) {
+			foreach ((json_decode((string) $json, true)['race_monitor'] ?? []) as $m) {
+				if (is_array($m) && (string) ($m['race'] ?? '') === $race) {
+					$out[] = $m;
+				}
+			}
+		}
+		return $out;
 	}
 
 	/** Whether Race Monitor has sent nothing for the race for 10 minutes: flags, our laps, or the bridge's own report of the feed. */
@@ -131,11 +173,9 @@ final class StartGate {
 		foreach ([$flag, $lap] as $at) {
 			$last = $at === null ? $last : max($last, Telemetry::dtToMs((string) $at));
 		}
-		foreach ($this->s->column('SELECT report_json FROM bridge_reports WHERE team_id = :team_id AND reported_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)') as $json) {
-			foreach ((json_decode((string) $json, true)['race_monitor'] ?? []) as $m) {
-				if ((string) ($m['race'] ?? '') === $race && is_numeric($m['last_line_utc'] ?? null)) {
-					$last = max($last, (int) $m['last_line_utc']);
-				}
+		foreach ($this->raceMonitorReports($race) as $m) {
+			if (is_numeric($m['last_line_utc'] ?? null)) {
+				$last = max($last, (int) $m['last_line_utc']);
 			}
 		}
 		return $nowMs - $last >= self::SILENT_MS;
@@ -166,7 +206,9 @@ final class StartGate {
 		$known = $plan['timing_session'] ?? $plan['timing_seen_session'] ?? null;
 		if ($known !== null) {
 			foreach ($firsts as $f) {
-				$lap = $f['session_key'] === $known ? $f : $lap;
+				// A warmup noted as seen ends before the race: its lap 1 isn't ours.
+				$early = $scheduled !== null && Telemetry::dtToMs((string) $f['crossed_at']) < $scheduled - self::HOLD_BEFORE_MS;
+				$lap = $f['session_key'] === $known && !$early ? $f : $lap;
 			}
 		} elseif ($scheduled !== null) {
 			$bestD = self::OFFICIAL_WINDOW_MS + 1;

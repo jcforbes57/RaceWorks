@@ -1476,5 +1476,26 @@ check($gRows($n5) === [] && $tA->statusForPlan($a->find('strategy_plans', $n5))[
 $tA->ingest(['event_device_id' => 'ed-NN5KEY', 'items' => [$gLap(2, $hNow - 200000, $hNow - 100000)]]);
 check(count($gRows($n5)) === 2, 'start gate: once that last line is 15 minutes old the held laps fill by the schedule');
 
+// X1: a warmup that ended 25 minutes before the start, noted as the session the sheet saw.
+[$x1Car, $x1] = $hSetup('XX1KEY', '8921', $rSched);
+(new Timing($a))->record(null, $x1Car, '21', 'rm:8921:0', 'Warmup', [['lap' => 1, 'lap_ms' => 100000, 'total_ms' => 100000, 'crossed_ms' => $rSched - 3600000]]);
+Timing::noteSession($a, $a->find('strategy_plans', $x1), 'rm:8921:0', 'GTO', intdiv($rSched - 1500000, 1000));
+$tA->ingest(['event_device_id' => 'ed-XX1KEY', 'items' => [$gLap(1, $hNow - 590000, $hNow - 490000)]]);
+check($rRows($x1) === [], 'start gate: a warmup\'s lap 1 is not the start even through the session the sheet saw');
+
+// X2: Race Monitor is alive but never scores our car; the leader has 2 laps.
+[$x2Car, $x2] = $hSetup('XX2KEY', '8922', $hNow - 7200000);
+$a->update('strategy_plans', $x2, ['race_length_ms' => 8 * 3600000]);
+$a->update('event_entries', $a->value('SELECT entry_id FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $x2]), ['race_number' => '979']);
+$a->insert('timing_flags', ['race' => '8922', 'session_key' => 'rm:8922:1', 'flag' => 'Green', 'started_at' => Telemetry::dt($hNow - 60000)], false);
+(new Bridge($a))->report(['bridge_id' => 'bg-x2', 'cars' => [], 'race_monitor' => [['race' => '8922', 'session' => '1', 'state' => 'live', 'last_line_utc' => $hNow - 5000, 'leader_laps' => 1]]]);
+$tA->ingest(['event_device_id' => 'ed-XX2KEY', 'items' => [$gLap(60, $hNow - 300000, $hNow - 200000)]]);
+check($gRows($x2) === [], 'start gate: with the leader on lap 1 and no lap of ours, laps are held');
+(new Bridge($a))->report(['bridge_id' => 'bg-x2', 'cars' => [], 'race_monitor' => [['race' => '8922', 'session' => '1', 'state' => 'live', 'last_line_utc' => $hNow - 5000, 'leader_laps' => 60]]]);
+$tA->ingest(['event_device_id' => 'ed-XX2KEY', 'items' => [$gLap(61, $hNow - 200000, $hNow - 100000)]]);
+check(count($gRows($x2)) === 2, 'start gate: once the leader has 2 laps and no lap of ours exists, the held laps fill by the schedule');
+check($tA->statusForPlan($a->find('strategy_plans', $x2))['no_official_lap'] === '979', 'start gate: the status names the car with no official lap');
+// Nothing held: a poll or a sample batch takes no plan lock.
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
