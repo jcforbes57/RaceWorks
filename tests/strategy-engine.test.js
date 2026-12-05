@@ -658,12 +658,37 @@ test('suggested L/lap: a sample over more than 6 laps is dropped and counted', (
 	assert.strictEqual(six.samples.length, 2);
 });
 
+test('suggested L/lap: a repeated reading is not a 0 L sample, and a pair that starts at an odd reading is skipped', () => {
+	const key = (s) => s.from + '-' + s.to;
+	const rep = S.stats(bigTank, dashLaps([{ dash: 3 }, { dash: 6 }, { dash: 6 }, { dash: 9 }, { dash: 12 }])).drivers[0].suggest.green;
+	assert.deepStrictEqual(rep.samples.map(key), ['1-2', '3-4', '4-5'], 'no 2-3 pair of 0 L');
+	const odd = S.stats(bigTank, dashLaps([{ dash: 3 }, { dash: 6 }, { dash: 9 }, { dash: 5 }, { dash: 8 }, { dash: 11 }])).drivers[0].suggest.green;
+	assert.deepStrictEqual(odd.samples.map(key), ['1-2', '2-3', '5-6'], 'the 4 (a typo drop) and the pair from it are left out');
+});
+
+test('suggested L/lap: the lap before a pit row is not a sample lap', () => {
+	const spec = [{ dash: 3 }, { dash: 6 }, { dash: 9 }, { extra: { is_pit: 1 } }];
+	const g = S.stats(bigTank, dashLaps(spec)).drivers[0].suggest.green;
+	assert.deepStrictEqual(g.samples.map((s) => s.from + '-' + s.to), ['1-2'], 'lap 3 is the in-lap before the pit row');
+	const pre = S.stats(bigTank, dashLaps([{ dash: 3 }, { dash: 6 }, { dash: 9, extra: { is_pit: 0 } }, { dash: 12 }, { extra: { is_pit: 1 } }])).drivers[0].suggest.green;
+	assert.ok(!pre.samples.some((s) => s.to === '4'), 'lap 4 is the in-lap');
+});
+
+test('suggested L/lap: a yellow suggestion more than 20% from the plan\'s yellow rate is marked to check', () => {
+	const spec = [{ dash: 3 }, ...Array.from({ length: 8 }, (_, i) => ({ flag: 'Y', dash: i % 2 === 0 ? undefined : 3 + (i + 1) })), {}];
+	const y = S.stats(bigTank, dashLaps(spec)).drivers[0].suggest.yellow;
+	near(y.rate, 1, 1e-9);
+	assert.strictEqual(y.check, true, 'plan yellow is the green rate 1.95 when none is set');
+	const near2 = S.stats(Object.assign({}, bigTank, { fuel_per_lap_caution_l: 1.05 }), dashLaps(spec)).drivers[0].suggest.yellow;
+	assert.strictEqual(near2.check, false);
+});
+
 test('suggested L/lap: no sample spans a stop, a pit lap, or a driver change', () => {
 	const spec = [{ dash: 3 }, { dash: 6 }, { dash: 9, extra: { is_pit: 1 } }, { dash: 3 }, { dash: 6 }, { dash: 9 }, { dash: 4 }, {}, { dash: 10, driver: 'ann' }, { dash: 13, driver: 'ann' }];
 	const r = S.stats(bigTank, dashLaps(spec));
 	const cody = r.drivers.find((d) => d.driverId === 'cody').suggest.green;
 	const key = (s) => s.from + '-' + s.to;
-	assert.deepStrictEqual(cody.samples.map(key), ['1-2', '4-5', '5-6']);
+	assert.deepStrictEqual(cody.samples.map(key), ['4-5', '5-6']);
 	const ann = r.drivers.find((d) => d.driverId === 'ann').suggest.green;
 	assert.deepStrictEqual(ann.samples.map(key), ['9-10'], 'the 7-9 pair mixes two drivers');
 	assert.strictEqual(ann.rate, null, 'one sample is not enough');

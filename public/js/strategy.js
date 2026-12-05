@@ -2006,7 +2006,7 @@
 		td.appendChild(cell('span', (s.rate / U.litresPerUnit).toFixed(2)));
 		if (s.check) {
 			var chk = cell('span', 'check', 'suggest-check');
-			chk.title = 'More than 20% from the measured ' + U.fuel + '/lap for this driver: check the readings before using it.';
+			chk.title = 'More than 20% from the ' + (cond === 'green' ? 'measured ' + U.fuel + '/lap for this driver' : 'plan\u2019s yellow rate') + ': check the readings before using it.';
 			td.appendChild(chk);
 		}
 		var who = (boot.drivers || []).filter(function (x) { return x.id === d.driverId; })[0];
