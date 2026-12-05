@@ -2280,8 +2280,9 @@ $prReplay = function (string $key, string $race, string $car, string $planId, ca
 			$t = $batches[$i][2];
 			$end = $at($t[3]);
 			$extra = $t[5] ?? [];
-			unset($extra['batch']);
-			$items[] = ['kind' => 'sample', 'utc' => $end - (int) round($t[4] * 1000), 'data' => ['LapCount' => $t[1] - 1]];
+			$sample = $extra['sample'] ?? [];
+			unset($extra['batch'], $extra['sample']);
+			$items[] = ['kind' => 'sample', 'utc' => $end - (int) round($t[4] * 1000), 'data' => ['LapCount' => $t[1] - 1] + $sample];
 			$items[] = $lapItem($t[1], $end, ['lap_time_s' => $t[2], 'start_utc' => null] + $extra);
 			$i++;
 		}
@@ -2422,6 +2423,21 @@ $a->execute('UPDATE strategy_laps SET is_pit = 1 WHERE team_id = :team_id AND pl
 $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sSample($S0 + 1220000, 2), $sSample($S0 + 1230000, 3), $sLap(3, $S0 + 1360000, 3), $sStop($S0 + 1215000, $S0 + 1250000)]]);
 check($sTicked() === [4, 6, 8, 11, 13] && $sRows()[12] === [13, 1, 0], 'stop lap: a lap the crew ticked is not ticked again and stays the crew\'s');
 check((int) $a->value('SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND applied_at IS NULL', ['c' => $sCar]) === 0, 'stop lap: nothing left waiting');
+
+// Lap 14's hole again, with a refuel: the car stopped and the refuel count went up just before the link dropped
+// (17:01:04, between crossings 37 and 38). The lap stays off the sheet, but its refuel is kept and ticks 38.
+[$pdCar, $pd, $pdAt] = $prSetup('PRDKEY', '8814', '17:10:19.220');
+$prReplay('PRDKEY', '8814', $pdCar, $pd, $pdAt, [
+	['x', 36, 149225, '16:56:12.334'], ['x', 37, 148467, '16:58:41.371'], ['x', 38, 149666, '17:01:10.343'], ['x', 39, 147791, '17:03:37.393'],
+	['x', 40, 149336, '17:06:06.694'], ['x', 41, 151403, '17:08:38.080'],
+	['t', 11, 149.268, '16:56:17.992', 0.205], ['t', 12, 148.41, '17:00:19.371', 139.95, ['partial' => true]],
+	['t', 14, 151.272, '17:05:14.475', 250.199, ['stats' => $refuelStats(16.1, 0.4, 1), 'sample' => ['calc_fuel_refuels' => 1]]],
+	['t', 16, 151.272, '17:10:19.220', 304.745, ['laps_skipped' => 1]],
+]);
+$pdRows = $prRows($pd);
+check($prLogger($pdRows, [38, 39]) === [null, null] && (int) $pdRows[38]['is_pit'] === 1 && (int) $pdRows[39]['is_pit'] === 0
+	&& (int) $a->value("SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND source = 'refuel' AND applied_at IS NOT NULL", ['c' => $pdCar]) === 1,
+	'a lap left off the sheet still keeps the refuel it found: the stop goes on the lap holding its time');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

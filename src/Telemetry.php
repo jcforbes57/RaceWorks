@@ -1058,7 +1058,15 @@ final class Telemetry {
 			}
 		}
 		$place = $target === null && !$preStart ? $this->officialPlace($plan, $lap, $official) : 'fill';
-		if ($place === 'wait' || $place === 'leave') {
+		if ($place === 'leave') {
+			// Off the sheet, but a refuel it found is still a stop at a known time: kept, for applyPitStops() to place.
+			if (self::placeableRefuel($fuel, $lap, false)) {
+				$fuel['at_ms'] = $this->bridgeStopStart($lap['asset_id'], $fuel['at_ms']);
+				$this->recordRefuel($lap, $fuel, false);
+			}
+			return false;
+		}
+		if ($place === 'wait') {
 			return false;
 		}
 		if ($place === 'quiet') {
