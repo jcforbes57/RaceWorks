@@ -269,7 +269,7 @@
 		tires: ['Tires', function (r) { return setLabel(r.tireSetId, r.tires); }, function (r) { return 'calc tires' + (r.tireChange ? ' tire-change' : ''); }, null,
 			function (r) { return r.tires && Object.keys(r.tires).length ? tiresTitle(r.tires) + ' · lap ' + r.lapsOnTires + ' on these' : ''; }],
 		stop: ['Stop', function (r) { return stopSummary(r); }, function () { return 'calc stop-cell'; }, null, function (r) { return stopTitle(r); }],
-		notes: ['Notes', function (r) { return r.notes || ''; }, function () { return 'notes'; }]
+		notes: ['Notes', function (r) { return r.notes || ''; }, function () { return 'notes'; }, null, function (r) { return r.notes || ''; }]
 	};
 	function buildCols(jugMode) {
 		var names;
@@ -3292,8 +3292,15 @@
 			if (!o.el) { o.el = buildInput(o, lap); }
 			td.textContent = '';
 			td.appendChild(o.el);
+			fitTextarea(o.el);
 		}
 		if (o.error) { paintInlineError(); }
+	}
+
+	function fitTextarea(el) {
+		if (el.tagName !== 'TEXTAREA') { return; }
+		el.style.height = 'auto';
+		el.style.height = el.scrollHeight + 'px';
 	}
 
 	function buildInput(o, lap) {
@@ -3314,8 +3321,9 @@
 			el.addEventListener('pointerdown', function () { delete el.dataset.keyed; });
 			el.addEventListener('change', function () { if (!el.dataset.keyed) { closeInline(true); } });
 		} else {
-			el = document.createElement('input');
-			el.type = 'text';
+			// Notes wrap onto further lines, so the editor grows in height, never in width.
+			el = document.createElement(o.key === 'notes' ? 'textarea' : 'input');
+			if (o.key === 'notes') { el.rows = 1; el.maxLength = 255; } else { el.type = 'text'; }
 			el.value = IE.initialText(lap, o.key, inlineText);
 			if (o.kind === 'fuel') { el.inputMode = 'decimal'; }
 			el.setAttribute('enterkeyhint', 'done');
@@ -3323,6 +3331,7 @@
 			el.spellcheck = false;
 			el.addEventListener('input', function () {
 				if (o.error) { o.error = ''; paintInlineError(); }
+				fitTextarea(el);
 			});
 		}
 		el.className = 'ie-input ie-' + o.key;
