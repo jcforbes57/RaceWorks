@@ -510,9 +510,15 @@ final class StrategyController {
 				if ($row['driver_person_id'] !== null && $row['driver_person_id'] !== $existing['driver_person_id']) {
 					$driverSet[$row['id']] = $existing['driver_person_id'];
 				}
+				if ($row['driver_person_id'] !== $existing['driver_person_id']) {
+					$row['driver_carried'] = 0;
+				}
 				$s->update('strategy_laps', $row['id'], array_diff_key(Telemetry::keepFilled($row, $existing, Auth::userId(),
 					isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
 					isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null), ['id' => 1]), false);
+				if ((int) $existing['is_pit'] === 0 && (int) ($s->find('strategy_laps', $row['id'])['is_pit'] ?? 0) === 1) {
+					LapDriver::pitTicked($s, $row['id']);
+				}
 			} else {
 				$row = Telemetry::absorbTwin($s, $plan['id'], $row, $absorbed);
 				if (!array_key_exists('lap_source', $row)) {
@@ -531,9 +537,9 @@ final class StrategyController {
 		uasort($created, fn ($x, $y) => $x['seq'] <=> $y['seq']);
 		foreach ($created as $c) {
 			if ($c['driver_person_id'] === null) {
-				$d = LapDriver::forNewRow($s, $plan['id'], (int) $c['seq']);
+				$d = LapDriver::forNewRow($s, $plan['id'], (int) $c['seq'], !empty($c['is_pit']));
 				if ($d !== null) {
-					$s->update('strategy_laps', $c['id'], ['driver_person_id' => $d], false);
+					$s->update('strategy_laps', $c['id'], ['driver_person_id' => $d, 'driver_carried' => 1], false);
 				}
 			}
 		}

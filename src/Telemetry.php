@@ -638,6 +638,7 @@ final class Telemetry {
 						}
 					}
 					self::write($this->s, 'strategy_laps', $target['id'], $values);
+					LapDriver::pitTicked($this->s, $target['id']);
 					self::reconcile($this->s, $planId);
 					$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
 				}
@@ -990,16 +991,19 @@ final class Telemetry {
 		}
 		if ($target !== null) {
 			self::write($this->s, 'strategy_laps', $target['id'], $values);
+			if (!empty($values['is_pit']) && (int) ($target['is_pit'] ?? 0) === 0) {
+				LapDriver::pitTicked($this->s, $target['id']);
+			}
 		} else {
 			$flag = $before['flag'] ?? 'G';
 			$flag = $started && $flag === 'P' ? 'G' : $flag;
 			for ($blank = $placeFrom; $blank < $seq; $blank++) {
 				$pace = $blank - $next < $missedPre;
-				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $blank, 'flag' => $pace ? 'P' : $flag, 'telemetry_placeholder' => 1,
-					'driver_person_id' => LapDriver::forNewRow($this->s, $plan['id'], $blank)] + ($pace ? ['telemetry_flag' => 1] : []), false);
+				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $blank, 'flag' => $pace ? 'P' : $flag, 'telemetry_placeholder' => 1]
+					+ LapDriver::newRowValues($this->s, $plan['id'], $blank) + ($pace ? ['telemetry_flag' => 1] : []), false);
 			}
-			$this->s->insert('strategy_laps', $values + ['id' => Uuid::v7(), 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag,
-				'driver_person_id' => LapDriver::forNewRow($this->s, $plan['id'], $seq)], false);
+			$this->s->insert('strategy_laps', $values + ['id' => Uuid::v7(), 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag]
+				+ LapDriver::newRowValues($this->s, $plan['id'], $seq, !empty($values['is_pit'])), false);
 		}
 		$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], $seq, $fuel['undo']);
 		self::reconcile($this->s, $plan['id']);
@@ -1086,6 +1090,7 @@ final class Telemetry {
 			} elseif (!$crewStop && (int) $r['is_pit'] === 0) {
 				$mine = $mine || $same($r['dash_fuel_used_l'], $r['telemetry_fuel_after_l']);
 				self::write($s, 'strategy_laps', $r['id'], ['is_pit' => 1, 'full_tank' => 0] + ($mine ? ['dash_fuel_used_l' => $r['telemetry_fuel_before_l']] : []));
+				LapDriver::pitTicked($s, $r['id']);
 				// The crew unticked the row the stop had moved to: take back the
 				// reading put there, unless it has been changed since.
 				if ($p !== null && $r['telemetry_fuel_before_l'] !== null && $same($p['dash_fuel_used_l'], $r['telemetry_fuel_before_l'])) {
