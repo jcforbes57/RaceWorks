@@ -2349,7 +2349,8 @@
 	// instead of adding another row for the same lap.
 	function waitingTelemetryRow() {
 		if (!(state.telemetry && state.telemetry.fill) && !Number(state.plan.timing_fill)) { return null; }
-		return merged().filter(function (l) { return Number(l.telemetry_unclaimed) && !state.outbox[l.id]; })
+		// Pace rows (the grid and formation laps) are never the lap being entered.
+		return merged().filter(function (l) { return Number(l.telemetry_unclaimed) && l.flag !== 'P' && !state.outbox[l.id]; })
 			.sort(function (a, b) { return a.seq - b.seq; })[0] || null;
 	}
 

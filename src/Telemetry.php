@@ -625,7 +625,8 @@ final class Telemetry {
 				foreach (array_filter($near) as $r) {
 					$settled = $settled || (int) $r['is_pit'] === 1 || (int) $r['telemetry_pit_crew'] === 1;
 				}
-				if (!$settled) {
+				// A stop on a pace row (the car sitting on the grid off the racing line) is not a race stop: applied, not ticked.
+				if (!$settled && $target['flag'] !== 'P') {
 					$values = ['is_pit' => 1, 'full_tank' => 0, 'telemetry_pit' => 1];
 					if ((int) $stop['refuel'] === 1) {
 						$values['notes'] = $target['notes'] ?? self::REFUEL_NOTE;
@@ -673,6 +674,7 @@ final class Telemetry {
 
 	/** Note on a row whose lap had fuel go in. */
 	public const REFUEL_NOTE = 'refuel detected';
+	public const PRESTART_REFUEL_NOTE = 'refuel before the start (not a stop)';
 
 	/** Note on the lap that arrived after missed laps with a refuel among them. */
 	public const REFUEL_MISSED_NOTE = 'refuel during missed laps';
@@ -905,7 +907,7 @@ final class Telemetry {
 			if (!$fuel['ok'] || (int) $linked['telemetry_fuel_done'] === 1 || $linked['deleted_at'] !== null) {
 				return false;
 			}
-			self::write($this->s, 'strategy_laps', $linked['id'], self::fuelValues($fuel, $linked, (int) $lap['laps_skipped']));
+			self::write($this->s, 'strategy_laps', $linked['id'], self::fuelValues($fuel, $linked, (int) $lap['laps_skipped'], $linked['flag'] === 'P'));
 			$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], (int) $linked['seq'], $fuel['undo']);
 			self::reconcile($this->s, $plan['id']);
 			$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
@@ -974,14 +976,15 @@ final class Telemetry {
 		$values = self::lapTimeValues($target, $lap['lap_ms']) + [
 			'entered_ms' => $target['entered_ms'] ?? self::dtToMs($lap['end_at']),
 			'telemetry_lap_id' => $lap['id'],
-		] + ($fuel['ok'] ? self::fuelValues($fuel, $target ?? [], $missed) : []);
+		] + ($fuel['ok'] ? self::fuelValues($fuel, $target ?? [], $missed, $preStart || ($target['flag'] ?? null) === 'P') : []);
 		// Race control's flags over the lap win over the sheet's flag, as the
 		// logger's lap time does (Race Monitor's first, the FT200's where it has
 		// none: LapFlags); a pace lap the crew marked stays one.
 		$raceFlag = $lap['start_at'] === null ? null
 			: (new LapFlags($this->s))->forLap($plan, $lap['session_id'], self::dtToMs($lap['start_at']), self::dtToMs($lap['end_at']));
 		if ($preStart) {
-			$values['flag'] = 'P';
+			// Marked as telemetry's flag, so a save from a browser whose flag buttons were on G keeps P.
+			$values += ['flag' => 'P', 'telemetry_flag' => 1];
 		} elseif ($raceFlag !== null && ($target['flag'] ?? null) !== 'P') {
 			$values += ['flag' => $raceFlag, 'telemetry_flag' => 1];
 		}
@@ -991,9 +994,9 @@ final class Telemetry {
 			$flag = $before['flag'] ?? 'G';
 			$flag = $started && $flag === 'P' ? 'G' : $flag;
 			for ($blank = $placeFrom; $blank < $seq; $blank++) {
-				$blankFlag = $blank - $next < $missedPre ? 'P' : $flag;
-				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $blank, 'flag' => $blankFlag, 'telemetry_placeholder' => 1,
-					'driver_person_id' => LapDriver::forNewRow($this->s, $plan['id'], $blank)], false);
+				$pace = $blank - $next < $missedPre;
+				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $blank, 'flag' => $pace ? 'P' : $flag, 'telemetry_placeholder' => 1,
+					'driver_person_id' => LapDriver::forNewRow($this->s, $plan['id'], $blank)] + ($pace ? ['telemetry_flag' => 1] : []), false);
 			}
 			$this->s->insert('strategy_laps', $values + ['id' => Uuid::v7(), 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag,
 				'driver_person_id' => LapDriver::forNewRow($this->s, $plan['id'], $seq)], false);
@@ -1015,7 +1018,7 @@ final class Telemetry {
 	 *
 	 * @param array{ok: bool, refuel: bool, at_line: ?float, before: ?float, after: ?float} $fuel
 	 */
-	private static function fuelValues(array $fuel, array $row, int $lapsSkipped): array {
+	private static function fuelValues(array $fuel, array $row, int $lapsSkipped, bool $pace = false): array {
 		$values = ['telemetry_fuel_done' => 1];
 		$notes = $row['notes'] ?? null;
 		if (!$fuel['refuel']) {
@@ -1030,6 +1033,12 @@ final class Telemetry {
 		$values['notes'] = $notes ?? self::REFUEL_NOTE;
 		$values['telemetry_fuel_before_l'] = $fuel['before'];
 		$values['telemetry_fuel_after_l'] = $fuel['after'];
+		// Fuel put in on a pace row (a top-off on the grid) is not a race stop: its
+		// readings are kept, and the next lap's Dash used counts from the fill.
+		if ($pace) {
+			$values['notes'] = $notes ?? self::PRESTART_REFUEL_NOTE;
+			return $values;
+		}
 		if ((int) ($row['is_pit'] ?? 0) === 0) {
 			$values['telemetry_pit'] = 1;
 			$values['is_pit'] = 1;
@@ -1201,7 +1210,8 @@ final class Telemetry {
 			AND (telemetry_lap_id IS NOT NULL OR timing_lap_id IS NOT NULL OR telemetry_placeholder = 1)';
 		$twin = $s->one("SELECT * FROM strategy_laps WHERE {$waiting} AND seq = :seq LIMIT 1", ['plan' => $planId, 'seq' => $row['seq']]);
 		if ($twin === null && (int) $s->value('SELECT telemetry_fill OR timing_fill FROM strategy_plans WHERE id = :plan AND team_id = :team_id', ['plan' => $planId]) === 1) {
-			$twin = $s->one("SELECT * FROM strategy_laps WHERE {$waiting} ORDER BY seq LIMIT 1", ['plan' => $planId]);
+			// Not a pace row: a lap the crew adds is a race lap.
+			$twin = $s->one("SELECT * FROM strategy_laps WHERE {$waiting} AND flag <> 'P' ORDER BY seq LIMIT 1", ['plan' => $planId]);
 		}
 		if ($twin === null) {
 			return $row;

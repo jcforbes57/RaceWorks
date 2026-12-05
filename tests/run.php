@@ -1461,6 +1461,28 @@ $fPlanRow = $a->find('strategy_plans', $fPlan);
 check((int) $a->value('SELECT laps FROM track_sessions WHERE team_id = :team_id AND id = :id', ['id' => $fPlanRow['session_id']]) === 4, 'pre-start: the car\'s mileage counts the pace rows (track session laps 4)');
 check((int) $a->value("SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL AND flag <> 'P'", ['p' => $fPlan]) === 2, 'pre-start: green-lap counts leave the pace rows out');
 
+// The crew's lap form: P rows keep P, and a lap the crew adds never takes a pace row's place.
+$fP1 = $a->one('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p ORDER BY seq LIMIT 1', ['p' => $fPlan]);
+check((int) $fP1['telemetry_flag'] === 1, 'pre-start: a pace row is marked as telemetry\'s flag');
+$fSaved = Telemetry::keepFilled(['flag' => 'G'] + $fP1, $fP1, $editor, null, 'G');
+check($fSaved['flag'] === 'P', 'pre-start: a save from a browser that last saw the row as G keeps P');
+$fChanged = Telemetry::keepFilled(['flag' => 'G'] + $fP1, $fP1, $editor, null, 'P');
+check($fChanged['flag'] === 'G' && (int) $fChanged['telemetry_flag'] === 0, 'pre-start: the crew changing a pace row they saw as P to G is their choice and stays');
+$fAdded = ['id' => Uuid::v7(), 'seq' => 99, 'flag' => 'G', 'lap_ms' => 99000, 'dash_fuel_used_l' => null, 'entered_ms' => null, 'notes' => null, 'deleted_at' => null];
+[$fWCar, $fW] = $gSetup('GGWKEY', ['race_start_at' => Telemetry::dt($gStart)]);
+$tA->ingest(['event_device_id' => 'ed-GGWKEY', 'items' => [$gLap(1, $t0, $gStart - 5000)]]);
+$fNone = [];
+check(Telemetry::absorbTwin($a, $fW, $fAdded, $fNone)['seq'] === 99 && $fNone === [], 'pre-start: a lap the crew adds with only pace rows waiting is not absorbed into a pace row');
+
+// A refuel on the grid (a top-off, or "Refuelled now" pressed there) is kept on the pace row but is not a stop.
+[$gRCar, $gR] = $gSetup('GGRKEY', ['race_start_at' => Telemetry::dt($gStart)], ['podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$tA->ingest(['event_device_id' => 'ed-GGRKEY', 'items' => [$gLap(1, $t0, $gStart - 300000, $gFuel([0, 2.0], 0)), $gLap(2, $gStart - 300000, $gStart - 5000, $gFuel([2.0, 2.4, 0.0, 0.3], 1)),
+	$gLap(3, $gStart, $gStart + 100000, $gFuel([0.3, 2.8], 1))]]);
+$gRRows = $a->all('SELECT flag, is_pit, telemetry_pit, dash_fuel_used_l, telemetry_fuel_before_l, telemetry_fuel_after_l FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $gR]);
+check($gFlags($gR) === 'P,P,R' && (int) $gRRows[1]['is_pit'] === 0 && (int) $gRRows[1]['telemetry_pit'] === 0 && (float) $gRRows[1]['telemetry_fuel_before_l'] === 2.4
+	&& (float) $gRRows[1]['telemetry_fuel_after_l'] === 0.3 && (float) $gRRows[1]['dash_fuel_used_l'] === 2.4 && (float) $gRRows[2]['dash_fuel_used_l'] === 2.8,
+	'pre-start: a refuel on a pace row keeps its readings and is not ticked as a stop; lap 1\'s Dash used counts from the fill');
+
 // A race lap the crew typed before a pre-start lap arrived: the pace row goes in ahead of it.
 [$gTCar, $gT] = $gSetup('GGTKEY', ['race_start_at' => Telemetry::dt($gStart)]);
 $a->insert('strategy_laps', ['plan_id' => $gT, 'seq' => 1, 'flag' => 'G', 'lap_ms' => 101000]);
@@ -2117,6 +2139,15 @@ check($xRows()[6][1] === 1 && $xRows()[7][1] === 0 && $xHeld() === 0, 'pit stop:
 $tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xLap(9, null, ['partial' => true]), $xLap(10)]]);
 $tA->ingest(['event_device_id' => 'ed-x', 'items' => [$xStop(810000, 840000)]]);
 check(count($xRows()) === 9 && $xRows()[8] === [9, 1, 1] && $xHeld() === 0, 'pit stop: a drive-off in a partial lap ticks the next lap\'s row');
+
+// A stop during a pace row (the car sat on the grid off the racing line) is applied but not ticked.
+[$pgCar, $pg] = $gSetup('PGSKEY', ['race_start_at' => Telemetry::dt($gStart)]);
+$tA->ingest(['event_device_id' => 'ed-PGSKEY', 'items' => [$gLap(1, $t0, $gStart - 5000),
+	['kind' => 'pit_stop', 'start_utc' => $t0 + 60000, 'end_utc' => $t0 + 900000, 'refuel' => false, 'trusted' => true, 'dist_from_line_m' => 40.0],
+	$gLap(2, $gStart, $gStart + 100000)]]);
+check($gFlags($pg) === 'P,R' && (int) $a->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND is_pit = 1', ['p' => $pg]) === 0
+	&& (int) $a->value('SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND applied_at IS NOT NULL', ['c' => $pgCar]) === 1,
+	'pit stop: a stop on a pace row is applied without ticking it');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
