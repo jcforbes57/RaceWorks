@@ -2256,38 +2256,46 @@ $prSetup = function (string $key, string $race, string $lastReal) use ($hSetup, 
 };
 // $events: ['x', lap_no, lap_ms, crossed] official; ['t', lap_no, lap_s, end, sample gap s, extra] telemetry. Telemetry with the same 'batch' key go together.
 $prReplay = function (string $key, string $race, string $car, string $planId, callable $at, array $events) use ($a, $tA, $lapItem) {
+	// Each step runs at its arrival time on the server's clock. Official laps with the same 'post' go in one post
+	// (a pit screen that was asleep sends its backlog at once); telemetry with the same 'batch' in one batch.
 	$queue = [];
 	foreach ($events as $e) {
 		if ($e[0] === 'x') {
-			$queue[] = [$at($e[3]) + 2000, 'x', $e];
+			$queue[] = [isset($e[4]['post']) ? $at($e[4]['post']) : $at($e[3]) + 2000, 'x', $e];
 		} else {
 			$queue[] = [isset($e[5]['batch']) ? $at($e[5]['batch']) : $at($e[3]) + 3000, 't', $e];
 		}
 	}
 	usort($queue, fn ($p, $q) => $p[0] <=> $q[0]);
-	$batches = $queue;
 	$i = 0;
-	while ($i < count($batches)) {
-		[$when, $kind, $e] = $batches[$i];
+	while ($i < count($queue)) {
+		[$when, $kind] = $queue[$i];
+		Timing::$clockMs = $when;
+		$group = [];
+		while ($i < count($queue) && $queue[$i][1] === $kind && $queue[$i][0] === $when) {
+			$group[] = $queue[$i][2];
+			$i++;
+		}
 		if ($kind === 'x') {
 			(new Timing($a))->record($a->find('strategy_plans', $planId), $car, substr($race, -2), 'rm:' . $race . ':1', 'Race',
-				[['lap' => $e[1], 'lap_ms' => $e[2], 'total_ms' => $e[2], 'crossed_ms' => $at($e[3])]]);
-			$i++;
+				array_map(fn ($e) => ['lap' => $e[1], 'lap_ms' => $e[2], 'total_ms' => $e[2], 'crossed_ms' => $at($e[3])], $group));
 			continue;
 		}
 		$items = [];
-		while ($i < count($batches) && $batches[$i][1] === 't' && $batches[$i][0] === $when) {
-			$t = $batches[$i][2];
+		foreach ($group as $t) {
 			$end = $at($t[3]);
 			$extra = $t[5] ?? [];
+			foreach ($extra['samples'] ?? [] as [$hms, $data]) {
+				$items[] = ['kind' => 'sample', 'utc' => $at($hms), 'data' => $data];
+			}
 			$sample = $extra['sample'] ?? [];
-			unset($extra['batch'], $extra['sample']);
+			unset($extra['batch'], $extra['sample'], $extra['samples']);
 			$items[] = ['kind' => 'sample', 'utc' => $end - (int) round($t[4] * 1000), 'data' => ['LapCount' => $t[1] - 1] + $sample];
 			$items[] = $lapItem($t[1], $end, ['lap_time_s' => $t[2], 'start_utc' => null] + $extra);
-			$i++;
 		}
 		$tA->ingest(['event_device_id' => 'ed-' . $key, 'items' => $items]);
 	}
+	Timing::$clockMs = null;
 };
 $prRows = fn (string $planId) => array_column($a->all(
 	'SELECT sl.seq, sl.is_pit, sl.telemetry_pit, sl.dash_fuel_used_l, tl.lap_no AS logger_lap FROM strategy_laps sl
@@ -2345,10 +2353,13 @@ check($prLogger($pcRows, range(36, 42)) === [11, null, null, null, null, 16, 17]
 
 // Logger lap 18 ended 26 s into a hole and reaches the server before official timing's crossing 43: it waits off the
 // sheet, then goes on 43's row when the crossing comes.
+Timing::$clockMs = $pcAt('17:14:03.295');
 $tA->ingest(['event_device_id' => 'ed-PRCKEY', 'items' => [['kind' => 'sample', 'utc' => $pcAt('17:13:34.460'), 'data' => ['LapCount' => 17]],
 	$lapItem(18, $pcAt('17:14:00.295'), ['lap_time_s' => 148.77, 'start_utc' => null])]]);
 $pcWaiting = $prRows($pc);
+Timing::$clockMs = $pcAt('17:14:10.000');
 (new Timing($a))->record($a->find('strategy_plans', $pc), $pcCar, '13', 'rm:8813:1', 'Race', [['lap' => 43, 'lap_ms' => 148777, 'total_ms' => 148777, 'crossed_ms' => $pcAt('17:13:35.696')]]);
+Timing::$clockMs = null;
 check(count($pcWaiting) === 42 && $prLogger($prRows($pc), [43]) === [18],
 	'a lap that ended after a hole and comes before its crossing waits off the sheet, then goes on that crossing\'s row');
 
@@ -2359,10 +2370,10 @@ check(Timing::pickCrossing(['a' => 1606, 'b' => 3481], 'b') === null && Timing::
 	&& Timing::pickCrossing(['a' => null, 'b' => null], null) === null,
 	'pick a crossing: a weak fit that disagrees with the count picks none; with no clear fit the count decides; neither, none');
 $upEnd = 1_000_000_000;
-check(Timing::unpairedPlan(null, $upEnd, 20000, false, $upEnd) === 'fill' && Timing::unpairedPlan($upEnd + 30000, $upEnd, 20000, false, $upEnd) === 'leave'
-	&& Timing::unpairedPlan($upEnd - 90000, $upEnd, 20000, false, $upEnd + 60000) === 'wait' && Timing::unpairedPlan($upEnd - 90000, $upEnd, 20000, false, $upEnd + 120000) === 'fill'
-	&& Timing::unpairedPlan($upEnd - 90000, $upEnd, 20000, true, $upEnd) === 'fill',
-	'an unpaired lap fills in order with official timing quiet, stays off once official timing is past it, and after a hole waits up to 2 min of the car\'s driving');
+check(Timing::unpairedPlan(null, $upEnd, 20000, false, $upEnd, 300000) === 'fill' && Timing::unpairedPlan($upEnd + 30000, $upEnd, 20000, false, $upEnd, 300000) === 'leave'
+	&& Timing::unpairedPlan($upEnd - 90000, $upEnd, 20000, false, $upEnd + 200000, 300000) === 'wait' && Timing::unpairedPlan($upEnd - 90000, $upEnd, 20000, false, $upEnd + 300000, 300000) === 'fill'
+	&& Timing::unpairedPlan($upEnd - 90000, $upEnd, 20000, true, $upEnd, 300000) === 'fill',
+	'an unpaired lap fills in order with official timing quiet, stays off once official timing is past it, and after a hole waits (on the server\'s clock) for its crossing');
 // ── Which lap a stop goes on: the lap whose (previous crossing, its crossing] holds it ──
 check(Telemetry::stopRowIndex([100, 200, 300], 250) === 2 && Telemetry::stopRowIndex([100, 200, 300], 150) === 1, 'stop lap: the lap whose interval holds the stop');
 check(Telemetry::stopRowIndex([100, 200, 300], 200) === 1, 'stop lap: a stop exactly at a crossing belongs to the lap that crossing ends');
@@ -2431,13 +2442,52 @@ $prReplay('PRDKEY', '8814', $pdCar, $pd, $pdAt, [
 	['x', 36, 149225, '16:56:12.334'], ['x', 37, 148467, '16:58:41.371'], ['x', 38, 149666, '17:01:10.343'], ['x', 39, 147791, '17:03:37.393'],
 	['x', 40, 149336, '17:06:06.694'], ['x', 41, 151403, '17:08:38.080'],
 	['t', 11, 149.268, '16:56:17.992', 0.205], ['t', 12, 148.41, '17:00:19.371', 139.95, ['partial' => true]],
-	['t', 14, 151.272, '17:05:14.475', 250.199, ['stats' => $refuelStats(16.1, 0.4, 1), 'sample' => ['calc_fuel_refuels' => 1]]],
+	['t', 14, 151.272, '17:05:14.475', 250.199, ['laps_skipped' => 1, 'stats' => $refuelStats(16.1, 0.4, 1), 'sample' => ['calc_fuel_refuels' => 1]]],
 	['t', 16, 151.272, '17:10:19.220', 304.745, ['laps_skipped' => 1]],
 ]);
 $pdRows = $prRows($pd);
 check($prLogger($pdRows, [38, 39]) === [null, null] && (int) $pdRows[38]['is_pit'] === 1 && (int) $pdRows[39]['is_pit'] === 0
 	&& (int) $a->value("SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND source = 'refuel' AND applied_at IS NOT NULL", ['c' => $pdCar]) === 1,
 	'a lap left off the sheet still keeps the refuel it found: the stop goes on the lap holding its time');
+
+// Log 16 again, with official timing's crossings 40 and 41 posted together after it (a pit screen that slept):
+// its end span holds both, so it waits for the span to close and pairs with 41, not with 40 for being first in.
+[$peCar, $pe, $peAt] = $prSetup('PREKEY', '8815', '17:11:26.800');
+$prReplay('PREKEY', '8815', $peCar, $pe, $peAt, [
+	['x', 36, 149225, '16:56:12.334'], ['x', 37, 148467, '16:58:41.371'], ['x', 38, 149666, '17:01:10.343'], ['x', 39, 147791, '17:03:37.393'],
+	['x', 40, 149336, '17:06:06.694', ['post' => '17:10:30.000']], ['x', 41, 151403, '17:08:38.080', ['post' => '17:10:30.000']],
+	['x', 42, 148851, '17:11:08.350'],
+	['t', 11, 149.268, '16:56:17.992', 0.205], ['t', 12, 148.41, '17:00:19.371', 139.95, ['partial' => true]],
+	['t', 14, 151.272, '17:05:14.475', 250.199, ['laps_skipped' => 1]], ['t', 16, 151.272, '17:10:19.220', 304.745, ['laps_skipped' => 1]],
+	['t', 17, 148.848, '17:11:26.800', 61.426],
+]);
+check($prLogger($prRows($pe), range(36, 42)) === [11, null, null, null, null, 16, 17],
+	'crossings posted together after the lap: it pairs with the one it ended at (' . json_encode($prLogger($prRows($pe), range(36, 42))) . ')');
+
+// Log 45: 751 s into a hole, laps_skipped 2, left off the sheet (its lap time says 72, its count 71). The car stopped
+// at lap 70 and the refuel count went 20 -> 21 at 18:24:55, before the hole: that stop is kept and ticks 70.
+[$pfCar, $pf, $pfAt] = $prSetup('PRFKEY', '8816', '18:44:23.074');
+$pfFuel = fn (float $used, float $refuels) => ['calc_fuel_used_l' => $counter($used), 'calc_fuel_trusted' => $counter(1), 'calc_fuel_refuels' => $counter($refuels)];
+$prReplay('PRFKEY', '8816', $pfCar, $pf, $pfAt, [
+	['x', 64, 152063, '18:10:34.375'], ['x', 65, 152153, '18:13:06.408'], ['x', 66, 151190, '18:15:37.371'], ['x', 67, 151779, '18:18:09.398'],
+	['x', 68, 150777, '18:20:38.949'], ['x', 69, 159096, '18:23:18.109'], ['x', 70, 275654, '18:27:54.379'], ['x', 71, 266109, '18:32:21.528'],
+	['x', 72, 237243, '18:36:18.384'], ['x', 73, 158181, '18:38:56.414'], ['x', 74, 155050, '18:41:31.631'], ['x', 75, 151113, '18:44:01.417'],
+	['t', 38, 152.07, '18:10:41.206', 2.358, ['stats' => $pfFuel(20.0, 20)]],
+	['t', 42, 150.66, '18:22:27.068', 115.25, ['partial' => true, 'stats' => $pfFuel(29.1, 20)]],
+	['t', 45, 226.818, '18:38:02.484', 751.264, ['laps_skipped' => 2, 'stats' => $refuelStats(29.1, 0.1, 21),
+		'samples' => [['18:24:55.432', ['LapCount' => 42, 'calc_fuel_refuels' => 21]]], 'sample' => ['calc_fuel_refuels' => 21]]],
+	['t', 47, 154.908, '18:43:17.773', 306.678, ['laps_skipped' => 1, 'stats' => $pfFuel(4.0, 21)]],
+	['t', 48, 151.23, '18:44:23.074', 63.562, ['stats' => $pfFuel(6.5, 21)]],
+]);
+$pfRows = $prRows($pf);
+check($prLogger($pfRows, [70, 71, 72, 74, 75]) === [null, null, null, 47, 48] && (int) $pfRows[70]['is_pit'] === 1
+	&& (int) $a->value("SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND source = 'refuel' AND applied_at IS NOT NULL", ['c' => $pfCar]) === 1,
+	'a lap left off the sheet after skipped laps keeps the refuel whose count went up before the hole: lap 70 is the stop ('
+	. json_encode($prLogger($pfRows, [70, 71, 72, 74, 75])) . ' pit70=' . $pfRows[70]['is_pit'] . ')');
+check((int) $a->value(
+	'SELECT COUNT(*) FROM telemetry_laps tl WHERE tl.team_id = :team_id AND tl.asset_id = :c AND tl.lap_no = 45', ['c' => $pfCar]) === 1
+	&& (new \ReflectionMethod(Telemetry::class, 'pendingLaps'))->invoke($tA, $a->find('strategy_plans', $pf), $pfCar) === [],
+	'a lap official timing has crossed well past is no longer re-tried with each batch');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

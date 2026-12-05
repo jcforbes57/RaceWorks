@@ -223,14 +223,26 @@ final class Telemetry {
 	 */
 	private function pendingLaps(array $plan, string $assetId): array {
 		$from = max((new StartGate($this->s))->pendingFrom($plan), $plan['telemetry_from_at'] ? self::dtToMs((string) $plan['telemetry_from_at']) : 0);
+		// Left out: a race lap no crossing paired with that official timing has crossed well past (Timing::unpairedPlan's
+		// 'leave' with margin for the clock offset), as nothing can still place it. Paired laps stay, to fill when their row comes.
+		$left = (int) $plan['timing_fill'] !== 1 ? '' : '
+				AND NOT (NOT EXISTS (SELECT 1 FROM timing_laps x WHERE x.team_id = tl.team_id AND x.telemetry_lap_id = tl.id)
+					AND EXISTS (SELECT 1 FROM timing_laps x WHERE x.team_id = tl.team_id AND x.asset_id = tl.asset_id AND x.crossed_at > tl.end_at + INTERVAL ' . self::LEFT_MARGIN_S . ' SECOND)
+					AND EXISTS (SELECT 1 FROM timing_laps x WHERE x.team_id = tl.team_id AND x.asset_id = tl.asset_id
+						AND x.crossed_at BETWEEN tl.end_at - INTERVAL ' . intdiv(Timing::OFFICIAL_LIVE_MS, 1000) . ' SECOND AND tl.end_at))';
 		return $this->s->all(
 			'SELECT tl.*, ts.fuel_bridge_id FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id AND ts.team_id = tl.team_id
 			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.partial = 0 AND tl.end_at >= :from
-				AND NOT EXISTS (SELECT 1 FROM strategy_laps sl WHERE sl.team_id = tl.team_id AND sl.telemetry_lap_id = tl.id)
-			 ORDER BY tl.end_at',
+				AND NOT EXISTS (SELECT 1 FROM strategy_laps sl WHERE sl.team_id = tl.team_id AND sl.telemetry_lap_id = tl.id)' . $left . '
+			 ORDER BY tl.end_at LIMIT ' . self::PENDING_MAX,
 			['asset' => $assetId, 'from' => self::dt($from)],
 		);
 	}
+
+	/** How far past a lap's end (s) official timing's crossing shows it has gone past the lap, whatever the clock offset. */
+	private const LEFT_MARGIN_S = 60;
+	/** The most laps one batch re-tries. */
+	private const PENDING_MAX = 60;
 
 	/** Sheets of the car (fill on, following a Race Monitor race) from half an hour before their start to half an hour after their session ends. */
 	private function holdingPlans(string $assetId, ?string $planId = null): array {
@@ -778,7 +790,7 @@ final class Telemetry {
 		});
 	}
 
-	private const NO_FUEL = ['ok' => false, 'refuel' => false, 'at_line' => null, 'before' => null, 'after' => null, 'undo' => null, 'at_ms' => null, 'count' => null];
+	private const NO_FUEL = ['ok' => false, 'refuel' => false, 'at_line' => null, 'before' => null, 'after' => null, 'undo' => null, 'at_ms' => null, 'count' => null, 'at_sampled' => false];
 
 	/**
 	 * The car's fuel channels and unit, with the defaults for the ones left
@@ -869,7 +881,7 @@ final class Telemetry {
 		$net = (is_numeric($refuels) && is_numeric($prevRefuels) ? (float) $refuels - (float) $prevRefuels : 0.0) - $undoDelta;
 		$refuel = $net > 0;
 		$trustedAll = is_numeric($trust['min'] ?? null) && (float) $trust['min'] === 1.0;
-		$out = ['ok' => true, 'refuel' => $refuel, 'at_line' => null, 'before' => null, 'after' => null, 'undo' => null, 'at_ms' => null, 'count' => null];
+		$out = ['ok' => true, 'refuel' => $refuel, 'at_line' => null, 'before' => null, 'after' => null, 'undo' => null, 'at_ms' => null, 'count' => null, 'at_sampled' => false];
 		if ($net < 0 && is_numeric($stats[$refCh]['first'] ?? null)) {
 			$out['undo'] = ['refuels_channel' => $refCh, 'count' => (float) $stats[$refCh]['first'], 'used_channel' => $ch, 'unit' => $unit,
 				'bridge_id' => $lap['bridge_id'] ?? null];
@@ -899,7 +911,8 @@ final class Telemetry {
 		if ((float) ($trust['last'] ?? 0) === 1.0) {
 			$out['after'] = self::litres($used['last'] ?? null, $unit);
 		}
-		$out['at_ms'] = $this->refuelAtMs($lap, $prev, $refCh, (float) $prevRefuels);
+		$out['at_ms'] = $this->refuelAtMs($lap, $prev, $refCh, (float) $prevRefuels, $sampled);
+		$out['at_sampled'] = $sampled;
 		$out['count'] = is_numeric($refuels) ? (int) $refuels : null;
 		return $out;
 	}
@@ -909,7 +922,8 @@ final class Telemetry {
 	 * the previous lap whose count is past that lap's, else the middle of
 	 * this lap (the samples are thinned and may have gaps).
 	 */
-	private function refuelAtMs(array $lap, ?array $prev, string $refCh, float $prevRefuels): int {
+	private function refuelAtMs(array $lap, ?array $prev, string $refCh, float $prevRefuels, ?bool &$sampled = null): int {
+		$sampled = false;
 		$endMs = self::dtToMs($lap['end_at']);
 		$from = $prev['end_at'] ?? $lap['start_at'];
 		if ($from !== null && $lap['asset_id'] !== null) {
@@ -921,6 +935,7 @@ final class Telemetry {
 				['asset' => $lap['asset_id'], 'from' => $from, 'end' => $lap['end_at'], 'path' => '$."' . str_replace('"', '', $refCh) . '"', 'prev' => $prevRefuels],
 			);
 			if ($at !== null) {
+				$sampled = true;
 				return self::dtToMs((string) $at);
 			}
 		}
@@ -1058,15 +1073,8 @@ final class Telemetry {
 			}
 		}
 		$place = $target === null && !$preStart ? $this->officialPlace($plan, $lap, $official) : 'fill';
-		if ($place === 'leave') {
-			// Off the sheet, but a refuel it found is still a stop at a known time: kept, for applyPitStops() to place.
-			if (self::placeableRefuel($fuel, $lap, false)) {
-				$fuel['at_ms'] = $this->bridgeStopStart($lap['asset_id'], $fuel['at_ms']);
-				$this->recordRefuel($lap, $fuel, false);
-			}
-			return false;
-		}
-		if ($place === 'wait') {
+		if ($place === 'wait' || $place === 'leave') {
+			$this->keepOffSheetRefuel($fuel, $lap);
 			return false;
 		}
 		if ($place === 'quiet') {
@@ -1176,6 +1184,20 @@ final class Telemetry {
 			$crossings[] = $lapEnd;
 		}
 		return self::stopRowIndex($crossings, $fuel['at_ms']) === $filled;
+	}
+
+	/**
+	 * A refuel found by a lap not on the sheet (waiting, or left off) is still
+	 * a stop when a stored sample shows when the count went up, before any
+	 * hole the lap ended in: kept, for applyPitStops() to put on the lap
+	 * holding its time, whatever laps the bridge missed after it. A time
+	 * guessed from the middle of the lap isn't kept.
+	 */
+	private function keepOffSheetRefuel(array $fuel, array $lap): void {
+		if ($fuel['ok'] && $fuel['refuel'] && $fuel['at_sampled'] && $lap['asset_id'] !== null) {
+			$fuel['at_ms'] = $this->bridgeStopStart($lap['asset_id'], $fuel['at_ms']);
+			$this->recordRefuel($lap, $fuel, false);
+		}
 	}
 
 	/** After the row is written: a placeable refuel is kept as a stop, to be put on its lap by applyPitStops() unless it went on this row. */

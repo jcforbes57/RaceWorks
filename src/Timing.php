@@ -35,7 +35,14 @@ final class Timing {
 	/** Laps a browser may send in one go. */
 	public const MAX_LAPS = 200;
 
+	/** The server's clock (ms) when set: a test replaying a race sets it. */
+	public static ?int $clockMs = null;
+
 	public function __construct(private Scope $s) {
+	}
+
+	public static function nowMs(): int {
+		return self::$clockMs ?? (int) floor(microtime(true) * 1000);
 	}
 
 	/** How a source ranks: higher wins. */
@@ -89,6 +96,7 @@ final class Timing {
 		$out = ['recorded' => 0, 'filled' => 0, 'note' => null];
 		$now = (int) floor(microtime(true) * 1000);
 		$fresh = [];
+		$newIds = [];
 		foreach (array_slice($laps, 0, self::MAX_LAPS) as $lap) {
 			$clean = self::cleanLap($lap, $now);
 			if ($clean === null) {
@@ -103,9 +111,13 @@ final class Timing {
 			);
 			if ($new > 0) {
 				$out['recorded']++;
-				$this->matchTelemetry($this->s->find('timing_laps', $id));
+				$newIds[] = $id;
 			}
 			$fresh[] = $clean['lap'];
+		}
+		// Pair once the whole post is in: a lap's end span can hold several of its crossings.
+		foreach ($newIds as $id) {
+			$this->matchTelemetry($this->s->find('timing_laps', $id));
 		}
 		// Our car's lap 1 is where the sheet starts: the telemetry laps held for it can be decided.
 		if ($out['recorded'] > 0 && in_array(1, $fresh, true)) {
@@ -222,10 +234,13 @@ final class Timing {
 	public const STRONG_MARGIN_MS = 1000;
 	/** Official timing covers the car when it has a crossing from this long before a lap's end. */
 	public const OFFICIAL_LIVE_MS = 600000;
-	/** How long a lap no crossing pairs with waits for one before it fills the next row in order. */
+	/** The least a lap no crossing pairs with waits for one before it fills the next row in order. */
 	public const OFFICIAL_WAIT_MS = 120000;
 
-	/** Pair a new official lap with the car's telemetry laps whose end span holds it. */
+	/**
+	 * Pair a new official lap with the car's telemetry laps whose end span
+	 * holds it, or whose span it closes (it is the first crossing after one).
+	 */
 	public function matchTelemetry(?array $t): void {
 		if ($t === null || $t['telemetry_lap_id'] !== null) {
 			return;
@@ -236,7 +251,7 @@ final class Timing {
 			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.partial = 0 AND tl.end_at BETWEEN :from AND :to
 				AND NOT EXISTS (SELECT 1 FROM timing_laps x WHERE x.team_id = tl.team_id AND x.telemetry_lap_id = tl.id)
 			 ORDER BY tl.end_at',
-			['asset' => $t['asset_id'], 'from' => Telemetry::dt($at - self::window(null)), 'to' => Telemetry::dt($at + self::window(null) + self::MAX_HOLE_MS)],
+			['asset' => $t['asset_id'], 'from' => Telemetry::dt($at - self::window(null) - self::MAX_HOLE_MS), 'to' => Telemetry::dt($at + self::window(null) + self::MAX_HOLE_MS)],
 		);
 		foreach ($laps as $lap) {
 			$this->matchTelemetryLap($lap);
@@ -280,8 +295,11 @@ final class Timing {
 			'SELECT * FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND crossed_at BETWEEN :from AND :to ORDER BY crossed_at',
 			['asset' => $lap['asset_id'], 'from' => Telemetry::dt(($lastSample ?? $end) - $offset - $w), 'to' => Telemetry::dt($end - $offset + $w)],
 		);
-		if (count($candidates) < 2) {
-			return $candidates[0] ?? null;
+		if ($candidates === [] || !$this->spanClosed($lap, $candidates, $lastSample, $end - $offset + $w)) {
+			return null;
+		}
+		if (count($candidates) === 1) {
+			return $candidates[0];
 		}
 		$fits = [];
 		$byId = [];
@@ -298,6 +316,25 @@ final class Timing {
 		}
 		$pick = self::pickCrossing($fits, $countedId);
 		return $pick === null ? null : $byId[$pick];
+	}
+
+	/**
+	 * Whether every crossing a lap's end span can hold is in. A span shorter
+	 * than most of a lap holds one crossing at most; a longer one (a lap that
+	 * ended after a link hole) is closed by a crossing after it, as official
+	 * timing's crossings can come late and several in one post.
+	 */
+	private function spanClosed(array $lap, array $candidates, ?int $lastSample, int $spanEndMs): bool {
+		$end = Telemetry::dtToMs($lap['end_at']);
+		$shortest = min([...array_map(fn ($c) => (int) $c['lap_ms'], $candidates), ...($lap['lap_ms'] === null ? [] : [(int) $lap['lap_ms']])]);
+		$w = self::window($lap['lap_ms'] === null ? null : (int) $lap['lap_ms']);
+		if ($lastSample === null || $end - $lastSample + 2 * $w < 0.75 * $shortest) {
+			return true;
+		}
+		return $this->s->value(
+			'SELECT id FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND crossed_at > :at LIMIT 1',
+			['asset' => $lap['asset_id'], 'at' => Telemetry::dt($spanEndMs)],
+		) !== null;
 	}
 
 	/**
@@ -375,28 +412,30 @@ final class Timing {
 
 	/**
 	 * What a telemetry lap no crossing pairs with does on a sheet filling from
-	 * official timing (times on official's clock; $nowMs is the car's newest
-	 * data, so a lap waits for the car to drive on, not for the server):
+	 * official timing (times on official's clock, $nowMs the server's):
 	 *   fill   the next row in order: official timing isn't covering the car
 	 *          (no crossing from OFFICIAL_LIVE_MS before the lap's end), or
 	 *          the lap ended tight to a sample and its crossing isn't in yet
-	 *          (it is the next one), or it waited OFFICIAL_WAIT_MS for one
+	 *          (it is the next one), or it waited $waitMs for one
 	 *   leave  official timing has crossed past it: kept off the sheet, as
 	 *          its readings can't be placed with confidence
 	 *   wait   it ended after a link hole and official timing hasn't crossed
 	 *          past it yet
 	 */
-	public static function unpairedPlan(?int $latestCrossingMs, int $endMs, int $windowMs, bool $tight, int $nowMs): string {
+	public static function unpairedPlan(?int $latestCrossingMs, int $endMs, int $windowMs, bool $tight, int $nowMs, int $waitMs): string {
 		if ($latestCrossingMs === null) {
 			return 'fill';
 		}
 		if ($latestCrossingMs > $endMs + $windowMs) {
 			return 'leave';
 		}
-		return $tight || $nowMs >= $endMs + self::OFFICIAL_WAIT_MS ? 'fill' : 'wait';
+		return $tight || $nowMs >= $endMs + $waitMs ? 'fill' : 'wait';
 	}
 
-	/** unpairedPlan() for a stored telemetry lap, against the newest data from its car. */
+	/**
+	 * unpairedPlan() for a stored telemetry lap, now. It waits three laps
+	 * (OFFICIAL_WAIT_MS at least) for official timing to cross past it.
+	 */
 	public function unpaired(array $lap): string {
 		$offset = $this->clockOffset($lap['asset_id'], $lap['end_at']);
 		$endCar = Telemetry::dtToMs($lap['end_at']);
@@ -405,17 +444,15 @@ final class Timing {
 			'SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND crossed_at >= :from',
 			['asset' => $lap['asset_id'], 'from' => Telemetry::dt($end - self::OFFICIAL_LIVE_MS)],
 		);
-		$seen = $this->s->value(
-			'SELECT MAX(last_seen_at) FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :asset',
-			['asset' => $lap['asset_id']],
-		);
 		$last = $this->sampleBefore($lap);
+		$lapMs = $lap['lap_ms'] === null ? null : (int) $lap['lap_ms'];
 		return self::unpairedPlan(
 			$latest === null ? null : Telemetry::dtToMs((string) $latest),
 			$end,
-			self::window($lap['lap_ms'] === null ? null : (int) $lap['lap_ms']),
+			self::window($lapMs),
 			$last === null || $endCar - $last <= self::TIGHT_END_MS,
-			max($endCar, $seen === null ? 0 : Telemetry::dtToMs((string) $seen)) - $offset,
+			self::nowMs(),
+			max(self::OFFICIAL_WAIT_MS, 3 * ($lapMs ?? 0)),
 		);
 	}
 
