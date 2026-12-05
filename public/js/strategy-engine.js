@@ -933,6 +933,9 @@
 	 *
 	 * @return {{driverId: ?string, cond: string, laps: number, litres: number, from: string, to: string}[]}
 	 */
+	/** Whole-litre dash steps make short windows noisy: a suggestion needs this many laps of samples. */
+	var DASH_SUGGEST_MIN_LAPS = 8;
+
 	/** A sample over more laps than this says little about one condition. */
 	var DASH_SAMPLE_MAX_LAPS = 6;
 
@@ -970,11 +973,11 @@
 			var mine = all.filter(function (s) { return !s.tooLong; });
 			var laps = mine.reduce(function (a, s) { return a + s.laps; }, 0);
 			var litres = mine.reduce(function (a, s) { return a + s.litres; }, 0);
-			var ok = mine.length >= 2 && laps >= 4;
+			var ok = mine.length >= 2 && laps >= DASH_SUGGEST_MIN_LAPS;
 			res[cond] = {
 				rate: ok ? litres / laps : null, laps: laps, litres: litres, dropped: all.length - mine.length,
 				samples: mine.map(function (s) { return { from: s.from, to: s.to, laps: s.laps, litres: s.litres }; }),
-				missing: ok ? null : 'needs at least 2 samples and 4 laps; have ' + mine.length + ' sample' + (mine.length === 1 ? '' : 's') + ', ' + laps + ' laps'
+				missing: ok ? null : 'needs at least 2 samples and ' + DASH_SUGGEST_MIN_LAPS + ' laps; have ' + mine.length + ' sample' + (mine.length === 1 ? '' : 's') + ', ' + laps + ' laps'
 			};
 		});
 		return res;
@@ -1077,6 +1080,7 @@
 		var samples = dashSamples(rows, driverAt);
 		function finish(b) {
 			b.suggest = suggestRates(samples.filter(function (s) { return b === overall || s.driverId === b.driverId; }));
+			b.suggest.green.check = b.suggest.green.rate !== null && b.fuelLaps > 0 && Math.abs(b.suggest.green.rate - b.fuelL / b.fuelLaps) > 0.2 * (b.fuelL / b.fuelLaps);
 			b.avgGreenMs = b.greenCount ? b.greenSum / b.greenCount : null;
 			b.fuelPerLap = b.fuelLaps ? b.fuelL / b.fuelLaps : null;
 			return b;

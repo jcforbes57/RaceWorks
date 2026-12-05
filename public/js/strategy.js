@@ -2004,6 +2004,11 @@
 			return 'laps ' + x.from + '\u2013' + x.to + ': ' + fuel(x.litres) + ' ' + U.fuel + ' over ' + x.laps + ' lap' + (x.laps === 1 ? '' : 's');
 		}).join('; ') + droppedNote(s);
 		td.appendChild(cell('span', (s.rate / U.litresPerUnit).toFixed(2)));
+		if (s.check) {
+			var chk = cell('span', 'check', 'suggest-check');
+			chk.title = 'More than 20% from the measured ' + U.fuel + '/lap for this driver: check the readings before using it.';
+			td.appendChild(chk);
+		}
 		var who = (boot.drivers || []).filter(function (x) { return x.id === d.driverId; })[0];
 		var input = who && who.rates_key ? document.querySelector('input[name="rate[' + who.rates_key + '][' + rateKey + ']"]') : null;
 		if (input) {
