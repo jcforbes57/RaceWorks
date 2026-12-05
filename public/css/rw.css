@@ -1393,3 +1393,38 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 	.clock-time { font-size: clamp(40px, 16vw, 20vh); }
 	.clock-count { font-size: clamp(30px, 11vw, 10vh); }
 }
+
+/* ── Settings → Telemetry: podium-tap status ─────────────────────────────── */
+.tap-card { border: 1px solid var(--line-strong); border-left: 4px solid var(--text-3); border-radius: var(--radius); margin: 0 0 14px; }
+.tap-card-ok { border-left-color: var(--green); }
+.tap-card-warn { border-left-color: var(--orange); }
+.tap-card-bad { border-left-color: var(--red); }
+.tap-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 12px; border-bottom: 1px solid var(--line-strong); }
+.tap-note { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--line-strong); font-size: 0.85rem; }
+.tap-rows { display: grid; grid-template-columns: max-content max-content 1fr; }
+.tap-row { display: contents; }
+.tap-row > div { padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.tap-row:last-child > div { border-bottom: 0; }
+.tap-what { font-weight: 600; white-space: nowrap; }
+.tap-detail { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.tap-detail > div { flex-basis: 100%; }
+.tap-pill { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; color: var(--text-2); background: var(--line); }
+.tap-pill .dot { margin-right: 6px; vertical-align: 0; }
+.tap-ok { color: var(--green-hi); background: var(--green-tint); } .tap-ok .dot { background: var(--green); box-shadow: 0 0 6px var(--green); }
+.tap-warn { color: var(--orange); background: var(--orange-tint); } .tap-warn .dot { background: var(--orange); }
+.tap-bad { color: var(--red); background: var(--red-tint); } .tap-bad .dot { background: var(--red); }
+.tap-warn-text { color: var(--orange); }
+.tap-bad-text { color: var(--red); }
+.tap-flag { display: inline-block; padding: 1px 8px; border-radius: var(--radius); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; border: 1px solid var(--line-strong); }
+.tap-flag.flag-g { background: var(--green-deep); color: #fff; border-color: var(--green); }
+.tap-flag.flag-y { background: var(--yellow); color: #000; border-color: var(--yellow); }
+.tap-flag.flag-r { background: var(--red); color: #000; border-color: var(--red); }
+.tap-flag.flag-b { background: #000; color: var(--text); border-color: var(--text-3); }
+.tap-flag.flag-w { background: #fff; color: #000; border-color: #fff; }
+.tap-flag.flag-c { background: repeating-conic-gradient(#fff 0 25%, #000 0 50%) 0 0 / 8px 8px; color: #000; text-shadow: 0 0 2px #fff, 0 0 2px #fff; }
+@media (max-width: 600px) {
+	.tap-rows { grid-template-columns: max-content 1fr; }
+	.tap-detail { grid-column: 1 / -1; padding-top: 0 !important; }
+	.tap-row > div:not(.tap-detail) { border-bottom: 0; }
+	.tap-pill { white-space: normal; }
+}

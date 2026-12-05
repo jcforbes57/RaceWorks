@@ -1,6 +1,6 @@
 # Live telemetry (Podium)
 
-The car's RaceCapture logger streams to [Podium](https://podium.live) over its cellular modem. A small program on a server, **podium-tap**, running around the clock away from the track (nothing runs in the pit), follows that stream the same way Podium's web app does and sends it to RaceWorks in batches. RaceWorks keeps a record per lap and about one sample per second, fills the run sheet's lap log as laps complete, and adds every channel to the run sheet's Logger data.
+The car's RaceCapture logger streams to [Podium](https://podium.live) over its cellular modem. The **RaceWorks Data Bridge** (the program is named podium-tap), running around the clock on a server away from the track (nothing runs in the pit), follows that stream the same way Podium's web app does and sends it to RaceWorks in batches. RaceWorks keeps a record per lap and about one sample per second, fills the run sheet's lap log as laps complete, and adds every channel to the run sheet's Logger data.
 
 ```
 logger ──cell──▶ Podium ──socket.io──▶ podium-tap (server) ──HTTPS POST──▶ /api/telemetry
@@ -10,7 +10,7 @@ RaceWorks never talks to Podium itself: shared hosting can't hold a live connect
 
 ## Setting it up
 
-1. **Settings → Telemetry → Create key.** Copy the key (it's shown once) and the "Send to" address into podium-tap's config (`[http] url` and `key`), with `sample_hz = 1`.
+1. **Settings → Telemetry → Create key.** Copy the key (it's shown once) and the RaceWorks address shown there into the bridge's config as `[raceworks] url` and `key`. The bridge then takes its cars and races from RaceWorks, and sends telemetry at 1 sample/s. It also follows each event's Race Monitor race and sends official laps, class bests and flags (below).
 2. **The car's page → Edit:**
    - *Podium device*: the streaming key typed into the logger (or Podium's device id). Telemetry from it is matched to this car.
    - *Fuel used channel*, optional: a channel counting fuel used since the last fill, and its unit. On the 979 this is `calc_fuel_used_l`, which podium-tap works out from the injectors (`[fuel_flow]` in its config) and restarts when the tank level goes up. Nothing is mapped by default. Once the car has sent telemetry, the field suggests the logger's channel names.
