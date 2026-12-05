@@ -1200,6 +1200,46 @@ $r = (new Timing($a))->record($a->find('strategy_plans', $ofPlan2), $ofCar2, '52
 $of2 = $a->all('SELECT flag, telemetry_flag FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL', ['p' => $ofPlan2]);
 check($r['filled'] === 1 && $of2[0]['flag'] === 'Y' && (int) $of2[0]['telemetry_flag'] === 1, 'a lap filled from official timing takes the official flag over it');
 
+// A lap Race Monitor timed that the logger never linked (no telemetry row) takes the flags over it, and stays race control's.
+$tfCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'TF', 'base_km' => 0]);
+$tfEvent = $a->insert('events', ['name' => 'Timing only', 'start_date' => gmdate('Y-m-d', intdiv($nowMs, 1000)), 'end_date' => gmdate('Y-m-d', intdiv($nowMs, 1000)), 'race_monitor_race' => '7171']);
+$tfEntry = $a->insert('event_entries', ['event_id' => $tfEvent, 'asset_id' => $tfCar, 'race_number' => '53']);
+$tfPlan = $a->insert('strategy_plans', ['event_id' => $tfEvent, 'entry_id' => $tfEntry, 'name' => 'TF', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($nowMs - 3600000)]);
+$ofFlag('Green', $nowMs - 2000000, 'rm:7171:1', '7171');
+$ofFlag('Red', $nowMs - 1500000, 'rm:7171:1', '7171');
+$ofFlag('Yellow', $nowMs - 600000, 'rm:7171:1', '7171');
+$tfRows = fn () => $a->all('SELECT id, seq, flag, telemetry_flag, telemetry_lap_id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $tfPlan]);
+// Lap 1 ran green into the red, lap 2 spanned the red and the yellow, lap 3 was all yellow.
+(new Timing($a))->record($a->find('strategy_plans', $tfPlan), $tfCar, '53', 'rm:7171:1', 'Race', [
+	['lap' => 1, 'lap_ms' => 600000, 'total_ms' => 600000, 'crossed_ms' => $nowMs - 1400000],
+	['lap' => 2, 'lap_ms' => 1000000, 'total_ms' => 1600000, 'crossed_ms' => $nowMs - 400000],
+	['lap' => 3, 'lap_ms' => 100000, 'total_ms' => 1700000, 'crossed_ms' => $nowMs - 300000]]);
+$tf = $tfRows();
+check(array_column($tf, 'flag') === ['R', 'R', 'Y'] && array_sum(array_column($tf, 'telemetry_flag')) === 3 && $tf[0]['telemetry_lap_id'] === null,
+	'a lap only Race Monitor timed takes the official flags over it (red anywhere in the lap makes it R)');
+$a->update('strategy_laps', $tf[2]['id'], ['flag' => 'G', 'telemetry_flag' => 0], false);   // the crew's own call
+$a->update('strategy_laps', $tf[1]['id'], ['flag' => 'P'], false);                          // a pace lap
+(new LapFlags($a))->rejudge($tfPlan, $nowMs - 3600000);
+check(array_column($tfRows(), 'flag') === ['R', 'P', 'G'], 'a re-judge leaves a crew-set flag and a pace lap on timing-only rows alone');
+$a->update('strategy_laps', $tf[2]['id'], ['telemetry_flag' => 1], false);
+$ofFlag('Green', $nowMs - 350000, 'rm:7171:1', '7171');
+(new LapFlags($a))->rejudge($tfPlan, $nowMs - 3600000);
+check(array_column($tfRows(), 'flag')[2] === 'YG', 'a re-judge picks up a late official flag for a timing-only row');
+
+// A timing-only lap filled before any flag reached us is race control's too: the flags that arrive later judge it.
+$tfEvent2 = $a->insert('events', ['name' => 'Timing only, flags late', 'start_date' => gmdate('Y-m-d', intdiv($nowMs, 1000)), 'end_date' => gmdate('Y-m-d', intdiv($nowMs, 1000)), 'race_monitor_race' => '8181']);
+$tfEntry2 = $a->insert('event_entries', ['event_id' => $tfEvent2, 'asset_id' => $tfCar, 'race_number' => '53']);
+$tfPlan2 = $a->insert('strategy_plans', ['event_id' => $tfEvent2, 'entry_id' => $tfEntry2, 'name' => 'TF2', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($nowMs - 3600000)]);
+(new Timing($a))->record($a->find('strategy_plans', $tfPlan2), $tfCar, '53', 'rm:8181:1', 'Race', [['lap' => 1, 'lap_ms' => 600000, 'total_ms' => 600000, 'crossed_ms' => $nowMs - 100000]]);
+$tf2 = fn () => $a->all('SELECT flag, telemetry_flag FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $tfPlan2]);
+check($tf2()[0]['flag'] === 'G' && (int) $tf2()[0]['telemetry_flag'] === 1, 'a timing-only lap with no flag data yet keeps the sheet\'s G, as race control\'s');
+$ofFlag('Green', $nowMs - 800000, 'rm:8181:1', '8181');
+$ofFlag('Red', $nowMs - 300000, 'rm:8181:1', '8181');
+(new LapFlags($a))->rejudge($tfPlan2, $nowMs - 3600000);
+check($tf2()[0]['flag'] === 'R', 'a red flag that arrives after a timing-only lap was filled makes it R');
+
 // Through the bridge: an official flag arriving re-judges the sheets of its race.
 $ofCar3 = $a->insert('assets', ['kind' => 'car', 'nickname' => 'OF3', 'base_km' => 0, 'podium_device' => 'OF3KEY']);
 $ofEvent3 = $a->insert('events', ['name' => 'Bridge flags', 'start_date' => gmdate('Y-m-d', intdiv($nowMs, 1000)), 'end_date' => gmdate('Y-m-d', intdiv($nowMs, 1000)), 'race_monitor_race' => '6161']);
