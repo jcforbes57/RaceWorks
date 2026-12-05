@@ -172,6 +172,23 @@
 	 * Run the lap log. Returns { rows, summary }: each row is the input lap
 	 * plus calculated fields; summary is the state after the last lap.
 	 */
+	// The dash reads whole litres, so one lap is +-30%. The recent rate is
+	// this reading against an earlier one in the dash count (the stint, or since
+	// a restart or an after-fill pit row), 2 to 5 laps back and as near 3 as
+	// there is (the farther on a tie). Earlier readings above this one are
+	// skipped. Returns null when none qualifies.
+	function recentDashRate(readings, n, used) {
+		var best = null;
+		readings.forEach(function (r) {
+			var back = n - r.n;
+			if (back < 2 || back > 5 || r.used > used) { return; }
+			if (best === null || Math.abs(back - 3) < Math.abs(best.back - 3) || (Math.abs(back - 3) === Math.abs(best.back - 3) && back > best.back)) {
+				best = { back: back, r: r };
+			}
+		});
+		return best === null ? null : { rate: (used - best.r.used) / best.back, laps: best.back, fromLabel: best.r.row.label };
+	}
+
 	function compute(plan, laps) {
 		var p = normalisePlan(plan);
 		var rows = [];
@@ -194,8 +211,11 @@
 		var stintDriver = null;
 		var stops = 0;
 		var prevPit = false;
+		var dashReadings = [];           // this stint's dash readings: {n, used, row}
 		var dashRate = null;             // measured litres/lap from the latest dash reading
 		var measuredRate = null;         // litres/lap of the last stint, from fuel measured at a stop
+		var dashHigh = null;             // the highest dash reading since the last stop or restart: {row, litres}
+		var dashBase = 0;                // sinceStop where the dash count last started
 		var lastRates = ratesFor({ flag: 'G' }, p);
 
 		var ordered = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
@@ -231,15 +251,40 @@
 			// from there. On a pit lap it's read on the in-lap, before the fill.
 			// A "fuel in car" reading on the same lap is more direct and wins.
 			var dashUsed = num(lap.dash_fuel_used_l);
+			row.usedDash = dashUsed;
+			// The dash only counts up between fills. A pit row's reading lower than
+			// the stint's was read after the fill (the car crosses the line after
+			// the stop), so it starts the new stint: handled after the stop below.
+			// A drop of more than DASH_DROP_L on any other row is a stop nobody
+			// ticked: the count restarts from it. Smaller drops are rounding or a
+			// typo and stay as data without lowering the stint's high.
+			var afterFill = null;
+			var restart = false;
+			if (dashUsed !== null && dashReadingIsAfterFill(isPit, dashUsed, dashHigh ? dashHigh.litres : null)) {
+				afterFill = dashUsed;
+				row.dashAfterFill = true;
+				dashUsed = null;
+			} else if (dashUsed !== null && !isPit && dashHigh !== null && dashUsed < dashHigh.litres - DASH_DROP_L) {
+				row.dashRestart = { label: dashHigh.row.label, litres: dashHigh.litres };
+				restart = true;
+				stintStartFuel = p.capacity;
+				dashBase = sinceStop;
+				dashReadings = [];
+				dashHigh = { row: row, litres: dashUsed };
+			} else if (dashUsed !== null && (dashHigh === null || dashUsed >= dashHigh.litres)) {
+				dashHigh = { row: row, litres: dashUsed };
+			}
 			var estUsed = usedThisStint;    // what the rates alone said
 			var dashLeft = null;
 			if (dashUsed !== null && !(inCar !== null && !isPit)) {
 				dashLeft = stintStartFuel - dashUsed;
 				fuel = dashLeft;
 				usedThisStint = dashUsed;
-				dashRate = dashUsed / (sinceStop + 1);
+				dashRate = dashUsed / (sinceStop - dashBase + 1);
 				row.dashRate = dashRate;
-				row.dashLaps = sinceStop + 1;
+				row.dashLaps = sinceStop - dashBase + 1;
+				row.dashRecent = recentDashRate(dashReadings, row.dashLaps, dashUsed);
+				dashReadings.push({ n: row.dashLaps, used: dashUsed, row: row });
 				if (!isPit) {
 					row.fuelSource = 'dash';
 				}
@@ -302,6 +347,7 @@
 			var measured = null;     // litres measured going in (typed or weighed), uncapped
 			if (isPit) {
 				stops += 1;
+				row.stopNo = stops;
 				var lapsInStint = sinceStop + 1;   // laps since the last fill, including this in-lap
 				var addedL = num(lap.fuel_added_l);
 				var plugged = num(lap.seconds_plugged);
@@ -354,6 +400,20 @@
 				stintStartFuel = fuel;
 				usedThisStint = 0;
 				sinceStop = 0;
+				dashBase = 0;
+				dashReadings = [];
+				dashHigh = null;
+				if (afterFill !== null) {
+					// The reading at the line that ended the stop is the new stint's first lap.
+					dashHigh = { row: row, litres: afterFill };
+					dashBase = -1;
+					usedThisStint = afterFill;
+					fuel = stintStartFuel - afterFill;
+					dashRate = afterFill;
+					row.dashRate = dashRate;
+					row.dashLaps = 1;
+					dashReadings.push({ n: 1, used: afterFill, row: row });
+				}
 			} else {
 				sinceStop += 1;
 			}
@@ -386,7 +446,6 @@
 			// lap, the stint's total before the fill). On a dash row it's the
 			// estimate the dash replaced, so the two sit side by side.
 			row.usedEst = isPit ? (dashUsed !== null ? estUsed : usedBeforeStop) : estUsed;
-			row.usedDash = dashUsed;
 			row.dashDelta = dashUsed !== null ? dashUsed - estUsed : null;
 			row.lapsToReserve = lapsToReserve;
 			row.timeToReserveMs = lapsToReserve !== null && avgGreen ? lapsToReserve * avgGreen : null;
@@ -487,7 +546,7 @@
 		summary.lapsToFinish = finishLaps(p, raceLap, fuel, lastRates.racing, summary.timeLeftMs, avgG);
 		summary.finishLap = raceLap + summary.lapsToFinish;
 		summary.pitLaps = rows.filter(function (r) { return r.isPit; }).map(function (r) { return r.raceLap; });
-		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap);
+		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap, stops);
 		summary.runs = runsOf(rows, p);
 		summary.drive = driveNow(rows, summary, p);
 		return { rows: rows, summary: summary };
@@ -648,6 +707,20 @@
 		return d;
 	}
 
+	/** A dash reading this many litres below the stint's highest, off a pit row, is a stop nobody ticked; less is rounding or a typo. */
+	var DASH_DROP_L = 5;
+
+	/**
+	 * Whether a pit row's dash reading was taken after the fill. A row is the car
+	 * as it crosses the line; when the box is past the line, the pit row's reading
+	 * is after the fill and belongs to the new stint. It shows as a reading below
+	 * the stint's highest so far; one that continues the rising count is the
+	 * in-lap's, before the fill. Nothing to compare with means in-lap.
+	 */
+	function dashReadingIsAfterFill(isPit, litres, stintHigh) {
+		return !!isPit && stintHigh !== null && litres < stintHigh - 0.05;
+	}
+
 	/** A live fuel sample older than this (ms) says nothing about the car now. */
 	var LIVE_FUEL_MAX_AGE_MS = 60000;
 
@@ -688,7 +761,7 @@
 		out.lapsToReserve = rate > 0 ? (fuel - p.reserve) / rate : null;
 		out.pitByLap = out.lapsToReserve !== null ? s.lap + Math.floor(Math.max(out.lapsToReserve, 0)) : null;
 		var finishLap = s.lap + finishLaps(p, s.lap, fuel, rate, s.timeLeftMs, s.avgGreenMs || p.targetMs);
-		out.windows = stopWindows(p, s.lap, fuel, rate, finishLap);
+		out.windows = stopWindows(p, s.lap, fuel, rate, finishLap, s.stops + (refuelSeen ? 1 : 0));
 		var tanks = tanksNeeded(p, s.lap, fuel, rate, finishLap);
 		out.stopsLeft = tanks !== null ? Math.ceil(tanks - 1e-9) : null;
 		return out;
@@ -786,9 +859,10 @@
 	 *          → finish lap − (stops still to make from this one) × laps per tank
 	 *
 	 * Stop k can be made anywhere from earliest to latest and still reach the
-	 * flag on the fuel stops that are left.
+	 * flag on the fuel stops that are left. no is its number in the race,
+	 * after the `done` stops already made.
 	 */
-	function stopWindows(p, lap, fuel, rate, finishLap) {
+	function stopWindows(p, lap, fuel, rate, finishLap, done) {
 		var tanks = tanksNeeded(p, lap, fuel, rate, finishLap);
 		if (!tanks) {
 			return [];
@@ -805,7 +879,7 @@
 			if (earliest > latest) {
 				earliest = latest;
 			}
-			out.push({ stop: k, earliest: earliest, latest: latest });
+			out.push({ stop: k, no: (done || 0) + k, earliest: earliest, latest: latest });
 		}
 		return out;
 	}
@@ -921,11 +995,20 @@
 				}
 			}
 			prevPit = r.isPit;
+			if (r.dashRestart || r.dashAfterFill) {
+				// The dash count starts again here: what the stint measured so far is credited first.
+				if (r.dashAfterFill && r.measuredRate) {
+					best = { upTo: stint.length, litres: r.measuredRate * stint.length };
+				}
+				if (best) { credit(stint, best.upTo, best.litres); }
+				stint = [];
+				best = null;
+			}
 			stint.push(index);
 			if (r.usedDash !== null && r.usedDash !== undefined) {
 				best = { upTo: stint.length, litres: r.usedDash };
 			}
-			if (r.isPit) {
+			if (r.isPit && !r.dashAfterFill) {
 				if (r.measuredRate) {
 					best = { upTo: stint.length, litres: r.measuredRate * stint.length };
 				}
@@ -1185,6 +1268,147 @@
 	/** True for a flag text that means a full-course caution (Race Monitor's or the FT200's wording). */
 	function isCautionFlagText(text) {
 		return /yellow|fcy|caution|full[\s-]*course|code[\s-]*35/i.test(String(text || ''));
+	}
+
+	/**
+	 * The colour band a lap's flag reads as on the run sheet, for the table's
+	 * rows and the race timeline alike: 'yellow', 'yellow-part' (a lap that
+	 * was green and yellow, GY or YG), 'red', or null (green, pace, black).
+	 */
+	function flagBand(flag) {
+		return { Y: 'yellow', GY: 'yellow-part', YG: 'yellow-part', R: 'red' }[flag] || null;
+	}
+
+	/**
+	 * When each race lap ends in race time, for placing laps on a time axis:
+	 * [0, end of lap 1, end of lap 2, …], adding up the lap times of the
+	 * laps run, then predicted ones. Pace rows add no race time and are
+	 * skipped. A lap with no time takes fallbackMs (the average lap), so a
+	 * flag typed on it still shows; without one it adds nothing.
+	 */
+	function lapEndsMs(rows, fallbackMs) {
+		var ends = [0];
+		(rows || []).forEach(function (r) {
+			if (!r.isPace && r.raceLap > 0) {
+				var ms = num(r.lap_ms);
+				ends[r.raceLap] = (ends[r.raceLap - 1] || 0) + (ms !== null ? ms : fallbackMs || 0);
+			}
+		});
+		return ends;
+	}
+
+	/**
+	 * Race time at a (fractional) race lap: lap 3.5 is halfway through lap 4's
+	 * time. Past the last lap in ends, laps run at lapMs each.
+	 */
+	function lapToMs(ends, lap, lapMs) {
+		var last = ends.length - 1;
+		if (lap >= last) {
+			return ends[last] + (lap - last) * (lapMs || 0);
+		}
+		var n = Math.max(0, Math.floor(lap));
+		return ends[n] + (ends[n + 1] - ends[n]) * (Math.max(lap, 0) - n);
+	}
+
+	/**
+	 * The green flag by the clock, for placing clock times on the race time
+	 * axis: the last crossing less the race time of the laps up to it. The
+	 * scheduled start (lap 1 can come minutes after it) only before any lap.
+	 */
+	function raceClockStart(lastCrossingMs, lastLapEndMs, scheduledMs) {
+		return lastCrossingMs ? lastCrossingMs - lastLapEndMs : (scheduledMs || null);
+	}
+
+	/**
+	 * Until when something still going (a flag with no end) counts: now, or
+	 * when telemetry was last seen once that is more than staleS ago.
+	 */
+	function liveUntil(nowMs, lastSeenMs, staleS) {
+		return lastSeenMs && nowMs - lastSeenMs > staleS * 1000 ? lastSeenMs : nowMs;
+	}
+
+	/** The (fractional) race lap at a race time: the inverse of lapToMs. */
+	function msToLap(ends, ms, lapMs) {
+		var last = ends.length - 1;
+		if (ms <= 0) {
+			return 0;
+		}
+		if (ms >= ends[last]) {
+			return last + (lapMs > 0 ? (ms - ends[last]) / lapMs : 0);
+		}
+		var n = 1;
+		while (ends[n] < ms) {
+			n++;
+		}
+		return n - 1 + (ms - ends[n - 1]) / Math.max(ends[n] - ends[n - 1], 1);
+	}
+
+	/**
+	 * The red flags in the flags log, for the race timeline: [{from, to, ms,
+	 * open}] in race laps. Only track-scope reds are red flags (car-scope
+	 * "red" levels are the car's own alerts, such as an emergency g event),
+	 * the same rule as the server's lap flags. startMs is the green flag by
+	 * the clock; a period's race time is its clock time less that, so it lands
+	 * by the lap times, not by when rows were typed. A red still out runs to
+	 * nowMs, past the last crossing at lapMs a lap; ms is the length drawn.
+	 */
+	function redPeriods(incidents, ends, startMs, nowMs, lapMs) {
+		if (!startMs) {
+			return [];
+		}
+		return (incidents || []).filter(function (i) { return i.scope === 'track' && i.level === 'red'; })
+			.map(function (i) {
+				var open = i.end_ms === null || i.end_ms === undefined;
+				var fromMs = Math.max(i.start_ms - startMs, 0);
+				var toMs = (open ? nowMs : i.end_ms) - startMs;
+				return toMs <= fromMs ? null
+					: { from: msToLap(ends, fromMs, lapMs), to: msToLap(ends, toMs, lapMs), ms: toMs - fromMs, open: open };
+			})
+			.filter(Boolean);
+	}
+
+	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, caution), or null. */
+	function liveFlagBand(text) {
+		if (/\bred\b/i.test(String(text || ''))) {
+			return 'red';
+		}
+		return isCautionFlagText(text) ? 'yellow' : null;
+	}
+
+	/**
+	 * Where the laps run were under yellow or red, for the race timeline:
+	 * [{from, to, band}] in race laps (lap n runs from n - 1 to n), with
+	 * neighbours of the same band merged. Pace rows aren't race laps and
+	 * predicted rows haven't been run, so neither counts. A GY or YG lap is
+	 * split at mid-lap in the order of its letters: the sheet doesn't keep
+	 * when in the lap the flag changed.
+	 */
+	function flagSpans(rows) {
+		var spans = [];
+		var lap = 0;
+		(rows || []).forEach(function (r) {
+			var flag = r.flag || 'G';
+			if (r.predicted || flag === 'P') {
+				return;
+			}
+			var parts = flagBand(flag) === 'yellow-part' ? flag.split('') : [flag];
+			parts.forEach(function (part, i) {
+				var band = flagBand(part);
+				var from = lap + i / parts.length;
+				var to = lap + (i + 1) / parts.length;
+				var last = spans[spans.length - 1];
+				if (band === null) {
+					return;
+				}
+				if (last && last.band === band && last.to === from) {
+					last.to = to;
+				} else {
+					spans.push({ from: from, to: to, band: band });
+				}
+			});
+			lap += 1;
+		});
+		return spans;
 	}
 
 	/**
@@ -1476,7 +1700,18 @@
 		stopKind: stopKind,
 		stopTime: stopTime,
 		isCautionFlagText: isCautionFlagText,
+		flagBand: flagBand,
+		liveFlagBand: liveFlagBand,
+		flagSpans: flagSpans,
+		lapEndsMs: lapEndsMs,
+		msToLap: msToLap,
+		raceClockStart: raceClockStart,
+		liveUntil: liveUntil,
+		redPeriods: redPeriods,
+		lapToMs: lapToMs,
 		compute: compute,
+		dashReadingIsAfterFill: dashReadingIsAfterFill,
+		recentDashRate: recentDashRate,
 		liveFuel: liveFuel,
 		forecast: forecast,
 		driveStretches: driveStretches,

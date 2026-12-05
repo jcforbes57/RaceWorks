@@ -563,10 +563,10 @@ check($gap['driver_person_id'] === $drvA && $after['driver_person_id'] === $drvA
 $a->update('strategy_laps', $after['id'], ['is_pit' => 1], false);
 $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(130, $t0 + 1040000)]]);
 $afterPit = array_slice($logRows(), -1)[0];
-check((int) $afterPit['seq'] === (int) $after['seq'] + 1 && $afterPit['driver_person_id'] === null, 'telemetry adds the row after a pit stop with no driver');
+check((int) $afterPit['seq'] === (int) $after['seq'] + 1 && $afterPit['driver_person_id'] === $drvA, 'telemetry adds the row after a pit stop row with that row\'s driver');
 $a->update('strategy_laps', $after['id'], ['is_pit' => 0], false);
 
-// The crew sets a driver: blank rows after it take it up to the next pit row; chosen drivers stay.
+// The crew sets a driver: blank rows after it take it up to the next pit row (exclusive); chosen drivers stay.
 $cp = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'Drv', 'race_length_ms' => 900000,
 	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
 $drvB = $a->insert('people', ['first_name' => 'Bob', 'is_crew' => 1]);
@@ -576,15 +576,23 @@ foreach ([1 => [], 2 => [], 3 => ['is_pit' => 1], 4 => [], 5 => [], 6 => ['drive
 }
 $cpDrivers = fn () => array_map(fn ($n) => $a->find('strategy_laps', $cpRow[$n])['driver_person_id'], array_keys($cpRow));
 $a->update('strategy_laps', $cpRow[1], ['driver_person_id' => $drvA], false);
-check(LapDriver::cascade($a, $cp, $cpRow[1]) === 2 && $cpDrivers() === [$drvA, $drvA, $drvA, null, null, $drvB, null], 'a crew-set driver fills blank rows through the next pit row, not past it');
-$a->update('strategy_laps', $cpRow[4], ['driver_person_id' => $drvA], false);
-check(LapDriver::cascade($a, $cp, $cpRow[4]) === 1 && $cpDrivers() === [$drvA, $drvA, $drvA, $drvA, $drvA, $drvB, null], 'it stops at a row that already has a driver and never overwrites one');
+check(LapDriver::cascade($a, $cp, $cpRow[1]) === 1 && $cpDrivers() === [$drvA, $drvA, null, null, null, $drvB, null], 'a crew-set driver fills blank rows up to the next pit row, not into it');
+$a->update('strategy_laps', $cpRow[3], ['driver_person_id' => $drvA], false);
+check(LapDriver::cascade($a, $cp, $cpRow[3]) === 2 && $cpDrivers() === [$drvA, $drvA, $drvA, $drvA, $drvA, $drvB, null], 'a driver set on a pit row starts the new stint and fills down, stopping at a row the crew set');
 $a->update('strategy_laps', $cpRow[1], ['driver_person_id' => $drvB], false);
-check(LapDriver::cascade($a, $cp, $cpRow[1]) === 0 && $cpDrivers() === [$drvB, $drvA, $drvA, $drvA, $drvA, $drvB, null], 'without the old driver, changing a driver does not rewrite rows that have one');
-check(LapDriver::cascade($a, $cp, $cpRow[1], $drvA) === 2 && $cpDrivers() === [$drvB, $drvB, $drvB, $drvA, $drvA, $drvB, null], 'a correction also fixes the carried copies of the old driver, up to the pit row, and stops after it');
+check(LapDriver::cascade($a, $cp, $cpRow[1]) === 1 && $cpDrivers() === [$drvB, $drvB, $drvA, $drvA, $drvA, $drvB, null], 'carried copies after the row are replaced, but not past the next pit row');
+$a->update('strategy_laps', $cpRow[2], ['driver_person_id' => $drvA, 'driver_carried' => 0], false);
+check(LapDriver::cascade($a, $cp, $cpRow[1]) === 0 && $cpDrivers() === [$drvB, $drvA, $drvA, $drvA, $drvA, $drvB, null], 'without the old driver, a row the crew set is not rewritten');
+check(LapDriver::cascade($a, $cp, $cpRow[1], $drvA) === 1 && $cpDrivers() === [$drvB, $drvB, $drvA, $drvA, $drvA, $drvB, null], 'a correction also fixes the crew-set rows that carry the old driver, up to the pit row (exclusive)');
 $a->update('strategy_laps', $cpRow[1], ['driver_person_id' => null], false);
-check(LapDriver::cascade($a, $cp, $cpRow[1]) === 0 && $cpDrivers() === [null, $drvB, $drvB, $drvA, $drvA, $drvB, null], 'clearing a driver does not cascade');
-check(LapDriver::forNewRow($a, $cp, 5) === $drvA && LapDriver::forNewRow($a, $cp, 4) === null && LapDriver::forNewRow($a, $cp, 1) === null, 'a new row takes the previous row\'s driver, none after a pit row or with no row before');
+check(LapDriver::cascade($a, $cp, $cpRow[1]) === 0 && $cpDrivers() === [null, $drvB, $drvA, $drvA, $drvA, $drvB, null], 'clearing a driver does not cascade');
+check(LapDriver::forNewRow($a, $cp, 4) === $drvA && LapDriver::forNewRow($a, $cp, 4, true) === null && LapDriver::forNewRow($a, $cp, 1) === null, 'a new row takes the previous row\'s driver, a pit row included; a new pit row starts blank; none with no row before');
+$a->update('strategy_laps', $cpRow[4], ['driver_person_id' => $drvA, 'driver_carried' => 1], false);
+$a->update('strategy_laps', $cpRow[3], ['driver_person_id' => $drvB, 'driver_carried' => 1], false);
+LapDriver::pitTicked($a, $cpRow[3]);
+LapDriver::pitTicked($a, $cpRow[4]);
+LapDriver::pitTicked($a, $cpRow[6]);
+check($cpDrivers() === [null, $drvB, null, null, $drvA, $drvB, null], 'pitTicked clears a carried copy and never a crew-set driver');
 
 // "Add lap" fills the earliest waiting row: the missed lap's blank row first.
 foreach ($rows as $r) {
@@ -835,8 +843,11 @@ $pRows = fn () => array_map(fn ($r) => [$r['dash_fuel_used_l'] === null ? null :
 $tA->ingest(['bridge_id' => 'A', 'event_device_id' => 'ed-p', 'items' => [['kind' => 'session', 'device' => ['id' => 'p-dev']], $fuelLap(1, [0, 2.6], [1, 1], 5)]]);
 $tA->ingest(['bridge_id' => 'B', 'event_device_id' => 'ed-p', 'items' => [$fuelLap(2, [0, 0.4, 0.0, 1.0], [1, 1], 2)]]);
 check($pRows() === [[2.6, 0], [null, 0]], 'the second laptop\'s lap fills the lap time only');
+$pLap2 = $a->value('SELECT id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 2', ['p' => $pPlan]);
+$a->update('strategy_laps', $pLap2, ['driver_person_id' => $drvA, 'driver_carried' => 1], false);
 $tA->ingest(['bridge_id' => 'A', 'event_device_id' => 'ed-p', 'items' => [$fuelLap(2, [2.6, 3.0, 0.0, 1.0], [1, 1], 6), $fuelLap(3, [1.0, 3.6], [1, 1], 6)]]);
 check($pRows() === [[2.6, 0], [3.0, 1], [3.6, 0]], 'the fuel laptop\'s copy arriving later brings Dash used and the refuel stop');
+check($a->find('strategy_laps', $pLap2)['driver_person_id'] === null, 'a stop ticked by late fuel clears the row\'s carried driver');
 check(str_contains((string) $a->value("SELECT stats_json FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id WHERE tl.team_id = :team_id AND ts.podium_event_device_id = 'ed-p' AND tl.lap_no = 2"), '"last":6'),
 	'the fuel laptop\'s copy replaces the other one\'s');
 $tA->ingest(['bridge_id' => 'B', 'event_device_id' => 'ed-p', 'items' => [$fuelLap(4, [0, 0.5], [1, 1], 2)]]);
@@ -997,18 +1008,67 @@ $ids = array_map(fn () => Uuid::v7(), range(0, 5));
 [$saved] = $sl($sp, [$slLap($ids[0], 1, ['driver_person_id' => $drvA]), $slLap($ids[2], 3), $slLap($ids[1], 2)]);
 check(count($saved) === 3 && $slDrivers($sp) === [$drvA, $drvA, $drvA], 'saveLaps: new rows with no driver take the previous row\'s, a batch carrying it down in seq order');
 [$saved] = $sl($sp, [$slLap($ids[3], 4, ['is_pit' => 1]), $slLap($ids[4], 5)]);
-check($slDrivers($sp) === [$drvA, $drvA, $drvA, $drvA, null], 'saveLaps: the pit row takes the driver, the row after it stays blank');
+check($slDrivers($sp) === [$drvA, $drvA, $drvA, null, null], 'saveLaps: a new pit row starts blank, and the row after it carries that blank');
+$sl($sp, [$slLap($ids[3], 4, ['is_pit' => 1, 'driver_person_id' => $drvB])]);
+check($slDrivers($sp) === [$drvA, $drvA, $drvA, $drvB, $drvB], 'saveLaps: the crew naming the incoming driver on the pit row fills the rows after it');
 $sl($sp, [$slLap($ids[1], 2, ['driver_person_id' => $drvB])]);
-check($slDrivers($sp) === [$drvA, $drvB, $drvB, $drvB, null], 'saveLaps: editing a driver corrects the carried copies of the old one up to the pit row');
+check($slDrivers($sp) === [$drvA, $drvB, $drvB, $drvB, $drvB], 'saveLaps: editing a driver corrects the carried copies of the old one up to the pit row (exclusive)');
 $sl($sp, [$slLap($ids[1], 2, ['driver_person_id' => null])]);
-check($slDrivers($sp) === [$drvA, null, $drvB, $drvB, null], 'saveLaps: clearing a driver clears that row only and does not cascade');
+check($slDrivers($sp) === [$drvA, null, $drvB, $drvB, $drvB], 'saveLaps: clearing a driver clears that row only and does not cascade');
+
+// Race 1: the in-lap keeps the outgoing driver; the pit row (the long lap) takes the incoming one.
+$r1 = $slPlan();
+$r1i = array_map(fn () => Uuid::v7(), range(0, 6));
+$sl($r1, [$slLap($r1i[0], 1, ['driver_person_id' => $drvA]), $slLap($r1i[1], 2), $slLap($r1i[2], 3)]);
+$sl($r1, [$slLap($r1i[3], 4, ['is_pit' => 1])]);
+check($slDrivers($r1) === [$drvA, $drvA, $drvA, null], 'Race 1: a pit row is created blank, the in-lap before it keeps the outgoing driver');
+$sl($r1, [$slLap($r1i[3], 4, ['is_pit' => 1, 'driver_person_id' => $drvB]), $slLap($r1i[4], 5), $slLap($r1i[5], 6)]);
+check($slDrivers($r1) === [$drvA, $drvA, $drvA, $drvB, $drvB, $drvB], 'Race 1: the crew sets the incoming driver on the pit row and the rows after it carry them');
+// A same-driver stop: the crew confirms A on the pit row.
+$sl($r1, [$slLap($r1i[6], 7, ['is_pit' => 1])]);
+check($slDrivers($r1) === [$drvA, $drvA, $drvA, $drvB, $drvB, $drvB, null], 'Race 1: the next pit row is blank');
+$sl($r1, [$slLap($r1i[6], 7, ['is_pit' => 1, 'driver_person_id' => $drvB]), $slLap(Uuid::v7(), 8)]);
+check(array_slice($slDrivers($r1), 6) === [$drvB, $drvB], 'Race 1: a stop with the same driver: the crew names them on the pit row and the rows after carry it');
+
+// A missed driver filled late on the pit row fills down to the current lap, stopping before the next pit row.
+$ml = $slPlan();
+$mli = array_map(fn () => Uuid::v7(), range(0, 5));
+$sl($ml, [$slLap($mli[0], 1, ['driver_person_id' => $drvA]), $slLap($mli[1], 2, ['is_pit' => 1]), $slLap($mli[2], 3), $slLap($mli[3], 4), $slLap($mli[4], 5, ['is_pit' => 1]), $slLap($mli[5], 6)]);
+check($slDrivers($ml) === [$drvA, null, null, null, null, null], 'a pit row created blank leaves the rows after it blank');
+$sl($ml, [$slLap($mli[1], 2, ['is_pit' => 1, 'driver_person_id' => $drvB])]);
+check($slDrivers($ml) === [$drvA, $drvB, $drvB, $drvB, null, null], 'a driver filled late on a pit row fills down the blank rows to the next pit row, not into it');
+
+// The add-lap form's pre-filled driver is sent as a prefill: stored as a carried copy, blank on a new pit row.
+$pf = $slPlan();
+$pfi = array_map(fn () => Uuid::v7(), range(0, 4));
+$sl($pf, [$slLap($pfi[0], 1, ['driver_person_id' => $drvA]), $slLap($pfi[1], 2, ['driver_person_id' => $drvA, 'driver_prefilled' => 1]),
+	$slLap($pfi[2], 3, ['is_pit' => 1, 'driver_person_id' => $drvA, 'driver_prefilled' => 1])]);
+check($slDrivers($pf) === [$drvA, $drvA, null], 'a prefilled driver on a new pit row is dropped');
+$sl($pf, [$slLap($pfi[2], 3, ['is_pit' => 1, 'driver_person_id' => $drvB]), $slLap($pfi[3], 4, ['driver_person_id' => $drvB, 'driver_prefilled' => 1])]);
+$sl($pf, [$slLap($pfi[0], 1, ['driver_person_id' => $drvB])]);
+check($slDrivers($pf) === [$drvB, $drvB, $drvB, $drvB], 'a prefilled driver is a carried copy: a later crew edit replaces it');
+$sl($pf, [$slLap($pfi[2], 3, ['is_pit' => 0])]);
+check($slDrivers($pf) === [$drvB, $drvB, $drvB, $drvB], 'unticking a pit row keeps the crew-named driver');
+$sl($pf, [$slLap($pfi[4], 5, ['driver_person_id' => $drvB, 'driver_prefilled' => 1, 'is_pit' => 1])]);
+$sl($pf, [$slLap($pfi[4], 5, ['driver_person_id' => null, 'is_pit' => 0])]);
+check(array_slice($slDrivers($pf), 4) === [$drvB], 'unticking a pit row with no driver gives it the previous row\'s again');
+
+// A pit tick after creation clears a carried driver, never one the crew set.
+$tk = $slPlan();
+$tki = array_map(fn () => Uuid::v7(), range(0, 3));
+$sl($tk, [$slLap($tki[0], 1, ['driver_person_id' => $drvA]), $slLap($tki[1], 2), $slLap($tki[2], 3), $slLap($tki[3], 4)]);
+$sl($tk, [$slLap($tki[1], 2, ['driver_person_id' => $drvA, 'is_pit' => 1])]);
+check($slDrivers($tk) === [$drvA, null, $drvA, $drvA], 'a crew tick on a row whose driver was only carried clears it');
+$sl($tk, [$slLap($tki[2], 3, ['driver_person_id' => $drvB]), $slLap($tki[3], 4, ['driver_person_id' => $drvB])]);
+$sl($tk, [$slLap($tki[3], 4, ['driver_person_id' => $drvB, 'is_pit' => 1])]);
+check($slDrivers($tk) === [$drvA, null, $drvB, $drvB], 'a crew tick leaves a driver the crew chose');
 $sp2 = $slPlan();
 $ids2 = array_map(fn () => Uuid::v7(), range(0, 3));
 $sl($sp2, [$slLap($ids2[0], 1, ['driver_person_id' => $drvA]), $slLap($ids2[1], 2, ['driver_person_id' => $drvA]), $slLap($ids2[2], 3, ['driver_person_id' => $drvB]), $slLap($ids2[3], 4, ['driver_person_id' => $drvA])]);
 $sl($sp2, [$slLap($ids2[0], 1, ['driver_person_id' => $drvB])]);
 check($slDrivers($sp2) === [$drvB, $drvB, $drvB, $drvA], 'saveLaps: a correction stops at a row with a different driver');
 
-// Official timing's new rows carry the previous driver forward, except after a pit stop.
+// Official timing's new rows carry the previous driver forward.
 $tmDrv = $a->insert('people', ['first_name' => 'Cy', 'is_crew' => 1]);
 $rows = $tmRows();
 $a->update('strategy_laps', $rows[4]['id'], ['driver_person_id' => $tmDrv, 'is_pit' => 0], false);
@@ -1018,7 +1078,7 @@ check(count($rows) === 6 && $rows[5]['driver_person_id'] === $tmDrv, 'a row offi
 $a->update('strategy_laps', $rows[5]['id'], ['is_pit' => 1], false);
 $timing->record($tmPlanRow(), $tmCar, '62', 'rm:1:5', 'Practice 1', [$off(9)]);
 $rows = $tmRows();
-check(count($rows) === 7 && $rows[6]['driver_person_id'] === null, 'but not the row after a pit stop');
+check(count($rows) === 7 && $rows[6]['driver_person_id'] === $tmDrv, 'and the row after a pit stop row too');
 
 // ── Debrief ──────────────────────────────────────────────────────────────────
 
@@ -2178,6 +2238,67 @@ $tA->ingest(['event_device_id' => 'ed-PGSKEY', 'items' => [$gLap(1, $t0, $gStart
 check($gFlags($pg) === 'P,R' && (int) $a->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND is_pit = 1', ['p' => $pg]) === 0
 	&& (int) $a->value('SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND applied_at IS NOT NULL', ['c' => $pgCar]) === 1,
 	'pit stop: a stop on a pace row is applied without ticking it');
+
+// ── Which lap a stop goes on: the lap whose (previous crossing, its crossing] holds it ──
+check(Telemetry::stopRowIndex([100, 200, 300], 250) === 2 && Telemetry::stopRowIndex([100, 200, 300], 150) === 1, 'stop lap: the lap whose interval holds the stop');
+check(Telemetry::stopRowIndex([100, 200, 300], 200) === 1, 'stop lap: a stop exactly at a crossing belongs to the lap that crossing ends');
+check(Telemetry::stopRowIndex([100, 200, 300], 301) === null, 'stop lap: after the last crossing it waits for the next lap');
+check(Telemetry::stopRowIndex([100, null, 300], 250) === 2 && Telemetry::stopRowIndex([100, null, 300], 50) === 0, 'stop lap: rows with no crossing are skipped');
+
+// Race1 at COTA, box past the line. Official timing posts the laps; the bridge sends laps, samples, refuels and stops.
+$sCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '979s', 'base_km' => 0, 'podium_device' => 'STOPKEY', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$sEntry = $a->insert('event_entries', ['event_id' => $tmEvent, 'asset_id' => $sCar, 'race_number' => '979']);
+$S0 = $T - 1_800_000;
+$sPlan = $a->insert('strategy_plans', ['event_id' => $tmEvent, 'entry_id' => $sEntry, 'name' => 'Stops', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'timing_fill' => 1,
+	'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($S0 + 60000)]);
+$sRows = fn () => array_map(fn ($r) => [(int) $r['seq'], (int) $r['is_pit'], (int) $r['telemetry_pit']],
+	$a->all('SELECT seq, is_pit, telemetry_pit FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $sPlan]));
+$sTicked = fn () => array_values(array_map(fn ($r) => $r[0], array_filter($sRows(), fn ($r) => $r[1] === 1)));
+// Official lap n crosses at S0 + n × 100 s.
+$sOfficial = fn (int ...$ns) => (new Timing($a))->record($a->find('strategy_plans', $sPlan), $sCar, '979', 'rm:stop:1', 'Race',
+	array_map(fn ($n) => ['lap' => $n, 'lap_ms' => 100000, 'total_ms' => $n * 100000, 'crossed_ms' => $S0 + $n * 100000], $ns));
+$sStats = fn (float $refuels) => ['calc_fuel_used_l' => ['min' => 0.4, 'max' => 9.0, 'avg' => 4, 'first' => 9.0, 'last' => 0.4, 'n' => 1000],
+	'calc_fuel_trusted' => ['min' => 1, 'max' => 1, 'avg' => 1, 'first' => 1, 'last' => 1, 'n' => 1000], 'calc_fuel_refuels' => $counter($refuels)];
+// A telemetry lap the logger timed off the official line (no pairing): it fills the next row in order.
+$sLap = fn (int $n, int $endMs, float $refuels) => ['kind' => 'lap', 'lap' => $n, 'lap_time_s' => 100.0, 'start_utc' => $endMs - 100000, 'end_utc' => $endMs,
+	'partial' => false, 'laps_skipped' => 0, 'stats' => $sStats($refuels)];
+$sSample = fn (int $at, float $refuels) => ['kind' => 'sample', 'utc' => $at, 'data' => ['calc_fuel_refuels' => $refuels, 'calc_fuel_used_l' => 1.0, 'calc_fuel_trusted' => 1]];
+$sStop = fn (int $start, int $end, bool $refuel = true) => ['kind' => 'pit_stop', 'start_utc' => $start, 'end_utc' => $end, 'refuel' => $refuel, 'refuel_count' => 1,
+	'trusted' => true, 'used_before_l' => 9.0, 'dist_from_line_m' => 20.0];
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [['kind' => 'session', 'device' => ['id' => 'STOPKEY', 'streamingKey' => 'STOPKEY']],
+	$sLap(0, $S0 + 50000, 0)]]);   // before fill: the count to compare the next lap with
+$sOfficial(1, 2, 3);
+check($sRows() === [[1, 0, 0], [2, 0, 0], [3, 0, 0]], 'stop lap: (setup) official laps 1 to 3');
+
+// The refuel happened 20 s after lap 3 crossed (box past the line): it belongs to lap 4, which hasn't posted.
+// Telemetry's lap with the refuel is off the official crossings and lands on row 1 in order: that row is not the stop.
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sSample($S0 + 310000, 0), $sSample($S0 + 320000, 1), $sLap(1, $S0 + 430000, 1)]]);
+check($sTicked() === [], 'stop lap: a refuel after the last crossing ticks nothing yet, whichever row its telemetry lap filled');
+$sOfficial(4);
+check($sTicked() === [4] && $sRows()[3] === [4, 1, 1], 'stop lap: box past the line, the refuel goes on the next lap to post (the long lap)');
+// The bridge's pit_stop item for the same stop: same lap, ticked once.
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sStop($S0 + 305000, $S0 + 340000)]]);
+check($sTicked() === [4], 'stop lap: the refuel and the pit_stop of one stop tick one lap once');
+
+// Box before the line: the car stops, then crosses. The stop is inside the lap that crossing ends.
+$sOfficial(5, 6);
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sStop($S0 + 560000, $S0 + 590000)]]);
+check($sTicked() === [4, 6], 'stop lap: box before the line, the stop goes on the lap whose crossing follows it');
+// A stop that starts exactly at a crossing belongs to the lap that crossing ends.
+$sOfficial(7, 8, 9);
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sStop($S0 + 800000, $S0 + 830000)]]);
+check($sTicked() === [4, 6, 8], 'stop lap: a stop at the crossing goes on the lap ending there');
+// A refuel arriving after the long lap has posted goes straight onto it.
+$sOfficial(10, 11, 12);
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sSample($S0 + 1010000, 1), $sSample($S0 + 1020000, 2), $sLap(2, $S0 + 1150000, 2)]]);
+check($sTicked() === [4, 6, 8, 11], 'stop lap: a refuel after its lap posted ticks that lap at once');
+// The crew already ticked the long lap: no second tick, and the tick stays theirs.
+$sOfficial(13, 14);
+$a->execute('UPDATE strategy_laps SET is_pit = 1 WHERE team_id = :team_id AND plan_id = :p AND seq = 13', ['p' => $sPlan]);
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sSample($S0 + 1220000, 2), $sSample($S0 + 1230000, 3), $sLap(3, $S0 + 1360000, 3), $sStop($S0 + 1215000, $S0 + 1250000)]]);
+check($sTicked() === [4, 6, 8, 11, 13] && $sRows()[12] === [13, 1, 0], 'stop lap: a lap the crew ticked is not ticked again and stays the crew\'s');
+check((int) $a->value('SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND applied_at IS NULL', ['c' => $sCar]) === 0, 'stop lap: nothing left waiting');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
