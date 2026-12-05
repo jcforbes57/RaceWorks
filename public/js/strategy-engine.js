@@ -88,6 +88,10 @@
 			stopCostMs: (num(p.pit_lane_ms) || 0) + Math.max(num(p.min_stop_ms) || 0, fill && fill > 0 ? fill * 1000 : 0),
 			minDriveMs: num(p.min_drive_ms),
 			maxStintMs: num(p.max_stint_ms),
+			// Longest a driver may stay in the car (blank = no limit), and how
+			// long before it the driver time turns amber.
+			maxDriveMs: num(p.max_drive_ms),
+			driveWarnMs: num(p.drive_warn_ms) !== null ? num(p.drive_warn_ms) : DRIVE_WARN_MS,
 			fueling: p.fueling === 'jugs' ? 'jugs' : 'rig',
 			// Colour bands for fuel left and laps to reserve (plan settings).
 			thresholds: {
@@ -485,7 +489,146 @@
 		summary.pitLaps = rows.filter(function (r) { return r.isPit; }).map(function (r) { return r.raceLap; });
 		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap);
 		summary.runs = runsOf(rows, p);
+		summary.drive = driveNow(rows, summary, p);
 		return { rows: rows, summary: summary };
+	}
+
+	/** Driver time turns amber this long before the max, unless the plan says otherwise. */
+	var DRIVE_WARN_MS = 30 * 60000;
+
+	/**
+	 * Unbroken time in the car, per driver: each stretch runs from the lap a
+	 * driver got in to the lap they got out. Unlike the stint, a fuel stop
+	 * where the same driver stays in doesn't end it, and the stop lap (with its
+	 * time in the pits) counts. Pace laps count: the driver is in the car.
+	 *
+	 * Rows with no driver are the neighbouring driver's: after a stop they
+	 * belong to the next driver entered (the change was at that stop); with
+	 * no stop between, or with no later driver yet, to the driver before.
+	 * blankLaps counts the no-driver rows at the end that were guessed so.
+	 * Takes compute() rows; predicted rows are left out.
+	 */
+	function driveStretches(rows) {
+		var out = [];
+		var cur = null;
+		var pending = [];          // rows with no driver since the last row that had one
+		var add = function (st, r) {
+			st.ms += num(r.lap_ms) || 0;
+			st.laps += 1;
+			st.firstLabel = st.firstLabel === null ? r.label : st.firstLabel;
+			st.lastLabel = r.label;
+		};
+		var start = function (driverId) {
+			cur = { driverId: driverId, ms: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0 };
+			out.push(cur);
+		};
+		rows.forEach(function (r) {
+			if (r.predicted) {
+				return;
+			}
+			var d = r.driver_person_id || null;
+			if (d === null) {
+				pending.push(r);
+				return;
+			}
+			if (cur === null || d !== cur.driverId) {
+				// The new driver's rows start after the last stop among the
+				// rows with no driver (or the stop row that ended the last run).
+				// With nobody before, the rows with no driver are the first driver's.
+				var cut = !cur || cur.endedAtPit ? 0 : -1;
+				pending.forEach(function (b, i) { if (b.isPit) { cut = i + 1; } });
+				var before = cut < 0 ? pending : pending.slice(0, cut);
+				if (cur) {
+					before.forEach(function (b) { add(cur, b); });
+				} else if (before.length) {
+					start(null);
+					before.forEach(function (b) { add(cur, b); });
+				}
+				start(d);
+				pending.slice(cut < 0 ? pending.length : cut).forEach(function (b) { add(cur, b); });
+			} else {
+				pending.forEach(function (b) { add(cur, b); });
+			}
+			pending = [];
+			add(cur, r);
+			cur.endedAtPit = !!r.isPit;
+		});
+		if (pending.length) {
+			if (!cur) {
+				start(null);
+			}
+			pending.forEach(function (b) { add(cur, b); });
+			cur.blankLaps = pending.length;
+		}
+		out.forEach(function (st) { delete st.endedAtPit; });
+		return out;
+	}
+
+	/**
+	 * The current driver's time, its colour state ('none' with no max,
+	 * 'ok', 'near' within the warning, 'over' at or past max) and, with a
+	 * max, the forecast: changeLap is the last lap the driver can finish
+	 * inside max at the forecast's pace (average green lap, plus the stop
+	 * time at the latest lap of each window, the driver staying in), and
+	 * changeInMs how long after the latest row that lap ends. A stop whose
+	 * window opens after changeLap is overBeforeStop; one whose window holds
+	 * it is inWindowStop.
+	 */
+	function driveNow(rows, s, p) {
+		var all = driveStretches(rows);
+		var cur = all.length ? all[all.length - 1] : { driverId: null, ms: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0 };
+		var max = p.maxDriveMs;
+		var d = {
+			driverId: cur.driverId, ms: cur.ms, laps: cur.laps, firstLabel: cur.firstLabel,
+			blankLaps: cur.blankLaps, unknown: cur.blankLaps > 0 || cur.driverId === null,
+			maxMs: max, warnMs: p.driveWarnMs, leftMs: null, state: 'none',
+			changeLap: null, changeInMs: null, overBeforeStop: null, inWindowStop: null
+		};
+		if (!max) {
+			return d;
+		}
+		d.leftMs = Math.max(max - cur.ms, 0);
+		d.state = cur.ms >= max ? 'over' : (max - cur.ms <= p.driveWarnMs ? 'near' : 'ok');
+		var lapMs = Math.round(s.avgGreenMs || p.targetMs || 0);
+		if (d.state === 'over' || !lapMs) {
+			return d;
+		}
+		var pits = {};
+		(s.windows || []).forEach(function (w) { pits[w.latest] = true; });
+		var ms = cur.ms;
+		var ahead = 0;
+		for (var lap = s.lap + 1; lap <= s.finishLap; lap++) {
+			var next = lapMs + (pits[lap] ? p.stopCostMs || 0 : 0);
+			if (ms + next > max) {
+				break;
+			}
+			ms += next;
+			ahead += next;
+			d.changeLap = lap;
+			d.changeInMs = ahead;
+		}
+		if (lap > s.finishLap) {
+			// Max comes after the flag.
+			d.changeLap = null;
+			d.changeInMs = null;
+			return d;
+		}
+		if (d.changeLap === null) {
+			d.changeLap = s.lap;
+			d.changeInMs = 0;
+		}
+		(s.windows || []).some(function (w) {
+			if (w.earliest > d.changeLap) {
+				d.overBeforeStop = w.stop;
+				return true;
+			}
+			if (w.latest >= d.changeLap) {
+				d.inWindowStop = w.stop;
+				return true;
+			}
+			return false;
+		});
+		return d;
 	}
 
 	/** A live fuel sample older than this (ms) says nothing about the car now. */
@@ -1186,6 +1329,7 @@
 		compute: compute,
 		liveFuel: liveFuel,
 		forecast: forecast,
+		driveStretches: driveStretches,
 		stats: stats,
 		pressureMethod: pressureMethod,
 		fuelPlan: fuelPlan,

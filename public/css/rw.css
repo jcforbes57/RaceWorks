@@ -1199,6 +1199,7 @@ input.under-min, .calc-val.under-min { color: var(--red) !important; border-colo
 .race-window.lane-a { top: 2px; }
 .race-window.lane-b { bottom: 2px; }
 .race-window.next { background: rgba(255, 107, 53, 0.4); }
+.race-window.over-max { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
 .race-window-no { position: absolute; left: 3px; top: 50%; transform: translateY(-50%); font: 700 0.62rem var(--mono); color: var(--orange); }
 /* Earliest lap just left of each window, latest just right of it. */
 .race-window-from, .race-window-to { position: absolute; top: 50%; transform: translateY(-50%); font: 700 0.66rem var(--mono); color: var(--orange); white-space: nowrap; }
@@ -1444,10 +1445,10 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 .live-code35 { margin-top: 8px; }
 .live-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 0.85rem; }
 /* Time until the next stop: two columns wide, the clock times under the countdown. */
-.readout > div.stop-time { grid-column: span 2; }
-.readout > div.stop-time .sub { display: block; font-family: var(--mono); font-size: 0.78rem; color: var(--text-2); }
-.readout > div.stop-time .opens:empty { display: none; }
-.readout > div.stop-time .opens { font-size: 0.7rem; color: var(--text-3); }
+.readout > div.stop-time, .readout > div.drive-time { grid-column: span 2; }
+.readout > div.stop-time .sub, .readout > div.drive-time .sub { display: block; font-family: var(--mono); font-size: 0.78rem; color: var(--text-2); }
+.readout > div.stop-time .opens:empty, .readout > div.drive-time .sub:empty { display: none; }
+.readout > div.stop-time .opens, .readout > div.drive-time .opens { font-size: 0.7rem; color: var(--text-3); }
 /* ── Settings → Telemetry: Data Bridge flow and status ───────────────────── */
 .tap-flow { display: grid; grid-template-columns: minmax(0, 1fr) 30px minmax(0, 0.7fr) 30px minmax(0, 0.8fr); grid-template-rows: auto auto; gap: 6px 0; align-items: center; margin: 4px 0 18px; font-size: 0.8rem; }
 .tap-flow > div { display: grid; gap: 1px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--line); }
