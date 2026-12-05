@@ -36,6 +36,7 @@ use RaceWorks\Core\Uuid;
 use RaceWorks\Bridge;
 use RaceWorks\Debrief;
 use RaceWorks\Garage;
+use RaceWorks\RaceMonitorFinder;
 use RaceWorks\Telemetry;
 use RaceWorks\Timing;
 
@@ -1117,6 +1118,56 @@ check($r['filled'] === 1 && (int) $a->value('SELECT COUNT(*) FROM strategy_laps 
 check($a->value("SELECT COUNT(*) FROM bridge_reports WHERE team_id = :team_id AND bridge_id IN ('b-3', 'b-4') AND cookie_saved_at IS NULL") == 2, 'status: an impossible cookie time is dropped');
 $r = (new Bridge($a))->timing(['items' => [['kind' => 'official_flag', 'race' => '4242', 'session_key' => 'rm:4242:20', 'flag' => 'Red', 'start_utc' => 0]]]);
 check($r['flags'] === 0 && $r['ignored'] === 1, 'timing: an impossible flag time is ignored');
+
+// ── Race Monitor race finder ────────────────────────────────────────────────
+
+$rmHtml = (string) file_get_contents(__DIR__ . '/fixtures/race-monitor-live.html');
+$rmRaces = RaceMonitorFinder::parse($rmHtml);
+$rmById = array_column($rmRaces, null, 'id');
+check(count($rmRaces) === 42 && isset($rmById['162619']), 'finder: every race on Race Monitor\'s live page is read');
+check($rmById['162619']['series'] === 'WRL - Championship' && $rmById['162619']['track'] === 'Circuit of the Americas'
+	&& $rmById['162619']['start'] === 1796392800 && $rmById['162619']['end'] === 1796601600, 'finder: a race\'s series, track and span');
+check($rmById['171660']['track'] === 'Autódromo Int de Chapecó' && $rmById['171625']['track'] === 'The Dome @ America\'s Center', 'finder: HTML entities are decoded, and a track may hold an @');
+check(RaceMonitorFinder::parse('<html>nothing here</html>') === [], 'finder: a page with no races parses to none');
+
+$rmEvent = ['start_date' => '2026-12-04', 'end_date' => '2026-12-06', 'zone' => 'America/Chicago',
+	'track_name' => 'Circuit of the Americas', 'track_short' => 'COTA', 'series_name' => 'World Racing League', 'series_short' => 'WRL'];
+$ranked = RaceMonitorFinder::rank($rmRaces, $rmEvent);
+check($ranked !== [] && $ranked[0]['id'] === '162619' && $ranked[0]['best'] === true && $ranked[1]['best'] === false, 'finder: the COTA event\'s own race ranks first, as the best match');
+$rmAlias = RaceMonitorFinder::rank($rmRaces, ['track_name' => 'COTA', 'track_short' => 'COTA'] + $rmEvent);
+check($rmAlias[0]['id'] === '162619', 'finder: the track\'s initials match "Circuit of the Americas"');
+$rmShort = RaceMonitorFinder::rank($rmRaces, ['track_name' => 'Circuit of the Americas Full', 'track_short' => 'COTA', 'series_name' => null, 'series_short' => null] + $rmEvent);
+check($rmShort[0]['id'] === '162619', 'finder: a longer track name and a short name still find it');
+$rmVir = RaceMonitorFinder::rank($rmRaces, ['track_name' => 'Virginia International Raceway', 'track_short' => 'VIR', 'series_name' => null, 'series_short' => null] + $rmEvent);
+check(in_array($rmVir[0]['id'], ['171669', '171671'], true), 'finder: VIR matches the VIR races on those days');
+$rmNoSeries = RaceMonitorFinder::rank($rmRaces, ['series_name' => null, 'series_short' => null] + $rmEvent);
+check($rmNoSeries[0]['id'] === '162619', 'finder: the track alone is enough');
+check($ranked[0]['score'] > RaceMonitorFinder::rank($rmRaces, ['series_name' => null, 'series_short' => null] + $rmEvent)[0]['score'], 'finder: the series\' name or abbreviation in the race title adds to the score');
+$rmLate = RaceMonitorFinder::rank($rmRaces, ['start_date' => '2026-12-20', 'end_date' => '2026-12-21'] + $rmEvent);
+check($rmLate === [], 'finder: only races overlapping the event\'s dates (a day either side) are offered');
+$rmDay = RaceMonitorFinder::rank($rmRaces, ['start_date' => '2026-12-07', 'end_date' => '2026-12-07'] + $rmEvent);
+check(in_array('162619', array_column($rmDay, 'id'), true), 'finder: a day after the race still counts (a day\'s grace)');
+$rmNoTrack = RaceMonitorFinder::rank($rmRaces, ['track_name' => null, 'track_short' => null] + $rmEvent);
+check($rmNoTrack[0]['id'] === '162619', 'finder: an event with no track still ranks by series');
+
+// Fetching: cached, and a failure (or a page that parses to nothing) says so instead of throwing.
+$rmCalls = 0;
+$rmGet = function () use (&$rmCalls, $rmHtml) {
+	$rmCalls++;
+	return $rmHtml;
+};
+db()->run('DELETE FROM weather_cache WHERE position_key = :k', ['k' => RaceMonitorFinder::CACHE_KEY]);
+$first = RaceMonitorFinder::races($rmGet);
+$second = RaceMonitorFinder::races($rmGet);
+check(count($first['races']) === 42 && $rmCalls === 1 && count($second['races']) === 42, 'finder: the list is fetched once and shared for a while');
+db()->run('UPDATE weather_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 HOUR) WHERE position_key = :k', ['k' => RaceMonitorFinder::CACHE_KEY]);
+$stale = RaceMonitorFinder::races(fn () => null);
+check(count($stale['races'] ?? []) === 42, 'finder: when Race Monitor can\'t be read, the last list is used');
+db()->run('DELETE FROM weather_cache WHERE position_key = :k', ['k' => RaceMonitorFinder::CACHE_KEY]);
+$none = RaceMonitorFinder::races(fn () => null);
+check(isset($none['error']) && !isset($none['races']), 'finder: no list and no cache: an error for the page to show');
+$empty = RaceMonitorFinder::races(fn () => '<html>changed</html>');
+check(isset($empty['error']) && (int) db()->value('SELECT COUNT(*) FROM weather_cache WHERE position_key = :k', ['k' => RaceMonitorFinder::CACHE_KEY]) === 0, 'finder: a page that parses to no races is an error and is not cached');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
