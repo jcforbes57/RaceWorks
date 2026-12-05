@@ -1764,6 +1764,7 @@
 			text += s === null ? '.' : ', data ' + (s < 90 ? s + ' s' : (s < 5400 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h')) + ' ago.';
 		}
 		if (t.fill) { text += ' Filling the lap log.'; }
+		if (t.skipped) { text += ' Lap ' + t.skipped.lap + ' skipped: started before green (' + flagTimeFmt.format(new Date(t.skipped.green_ms)) + ').'; }
 		if (t.fuel_untrusted) {
 			text += ' Fuel count not trusted (an outage or a laptop restart): Dash used waits for the next refuel.';
 			stale = true;

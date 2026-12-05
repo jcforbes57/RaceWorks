@@ -646,6 +646,10 @@ final class Telemetry {
 			$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
 			return true;
 		}
+		// A lap that started before the session's green is the grid, formation or a pace lap: not a row.
+		if ((new GreenGate($this->s))->skip($plan, $lap) !== null) {
+			return false;
+		}
 		$rows = $this->s->all(
 			'SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $plan['id']],
@@ -1032,6 +1036,7 @@ final class Telemetry {
 			'fuel_untrusted' => false,
 			'second_bridge' => false,
 			'alarm' => null,
+			'skipped' => null,
 			'flags' => null,
 			'incidents' => [],
 		];
@@ -1060,7 +1065,7 @@ final class Telemetry {
 			$status['last_seen_at'] = $session['last_seen_at'];
 			$status['second_bridge'] = $session['other_bridge_at'] !== null;
 			$last = $this->s->one(
-				'SELECT lap_no, lap_ms, end_at, stats_json FROM telemetry_laps WHERE team_id = :team_id AND session_id = :s ORDER BY end_at DESC LIMIT 1',
+				'SELECT lap_no, lap_ms, start_at, end_at, session_id, partial, stats_json FROM telemetry_laps WHERE team_id = :team_id AND session_id = :s ORDER BY end_at DESC LIMIT 1',
 				['s' => $session['id']],
 			);
 			if ($last !== null) {
@@ -1070,6 +1075,10 @@ final class Telemetry {
 					$status['fuel_untrusted'] = !is_numeric($trust) || (float) $trust !== 1.0;
 				}
 				unset($last['stats_json']);
+				// Why the last lap isn't on the sheet: it started before green.
+				$green = $status['fill'] && (int) $last['partial'] === 0 ? (new GreenGate($this->s))->skip($plan, $last) : null;
+				$status['skipped'] = $green === null ? null : ['lap' => (int) $last['lap_no'], 'green_ms' => $green];
+				unset($last['start_at'], $last['session_id'], $last['partial']);
 			}
 			$status['last_lap'] = $last;
 			[$status['flags'], $status['incidents']] = $this->flagStatus($session['id'], $plan['id']);

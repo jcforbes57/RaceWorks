@@ -21,6 +21,8 @@ The line under the control bar shows whether telemetry is arriving: the car, its
 
 ## How laps fill the log
 
+**Only laps from green on.** A telemetry lap fills a sheet only if it started at or after the session's green (2 s tolerance). The lap rolling off the grid, the formation lap and pace laps start before it and are left out (they stay in the telemetry record, so the next lap's refuel and Dash used still see them). The green is, best source first: Race Monitor's first official Green for the sheet's session (the session whose Green is nearest the scheduled green, within 3 hours); the FT200's first full-track green from 30 minutes before the scheduled green to 2 hours after it; the scheduled green. With none of these known (no start time on the sheet, no flags), laps fill as before. A lap that ends while the green isn't known yet is judged by the best source known then, not held: if Race Monitor's Green comes later than the schedule and a lap ends in between, it can fill. The telemetry line says when the latest lap was skipped ("Lap 1 skipped: started before green (9:01:12)").
+
 Each completed telemetry lap takes the first row after the last row telemetry filled.
 
 - **Nobody has typed that lap yet:** telemetry adds the row with the lap time, Dash used and when the car crossed the line (the lap clock runs from there), with the flag of the row before. The entry form's button changes to **Complete lap (… from telemetry)**: pressing it puts flag, driver, pit details and notes on that row instead of adding another.

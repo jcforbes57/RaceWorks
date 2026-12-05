@@ -36,6 +36,7 @@ use RaceWorks\Core\Uuid;
 use RaceWorks\Bridge;
 use RaceWorks\Debrief;
 use RaceWorks\Garage;
+use RaceWorks\GreenGate;
 use RaceWorks\LapFlags;
 use RaceWorks\RaceMonitorFinder;
 use RaceWorks\Telemetry;
@@ -1266,6 +1267,85 @@ $none = RaceMonitorFinder::races(fn () => null);
 check(isset($none['error']) && !isset($none['races']), 'finder: no list and no cache: an error for the page to show');
 $empty = RaceMonitorFinder::races(fn () => '<html>changed</html>');
 check(isset($empty['error']) && (int) db()->value('SELECT COUNT(*) FROM weather_cache WHERE position_key = :k', ['k' => RaceMonitorFinder::CACHE_KEY]) === 0, 'finder: a page that parses to no races is an error and is not cached');
+
+// ── Green gate: laps that started before green don't fill a sheet ───────────
+
+$gEvent = $a->insert('events', ['name' => 'Green gate', 'start_date' => '2026-11-29', 'end_date' => '2026-12-01']);
+$gSetup = function (string $key, array $plan = [], array $car = []) use ($a, $gEvent, $t0, $tA) {
+	$carId = $a->insert('assets', ['kind' => 'car', 'nickname' => $key, 'base_km' => 0, 'podium_device' => $key] + $car);
+	$entry = $a->insert('event_entries', ['event_id' => $gEvent, 'asset_id' => $carId]);
+	$planId = $a->insert('strategy_plans', $plan + ['event_id' => $gEvent, 'entry_id' => $entry, 'name' => $key, 'race_length_ms' => 3600000,
+		'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0 - 86400000)]);
+	$tA->ingest(['event_device_id' => 'ed-' . $key, 'items' => [['kind' => 'session', 'device' => ['id' => $key . '-dev', 'streamingKey' => $key]]]]);
+	return [$carId, $planId];
+};
+$gRows = fn (string $planId) => $a->all('SELECT seq, lap_ms, lap_source, telemetry_lap_id, is_pit, telemetry_fuel_before_l, telemetry_fuel_after_l FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $planId]);
+$gLap = fn (int $n, int $startMs, int $endMs, array $extra = []) => $lapItem($n, $endMs, ['start_utc' => $startMs, 'lap_time_s' => ($endMs - $startMs) / 1000] + $extra);
+$gGreen = $t0 + 1000000;
+
+// The scheduled green is the fallback: the grid lap, and the pace lap that ends just after green, don't fill. The first lap after it does.
+[$g1Car, $g1] = $gSetup('GG1KEY', ['race_start_at' => Telemetry::dt($gGreen)]);
+$tA->ingest(['event_device_id' => 'ed-GG1KEY', 'items' => [$gLap(1, $t0, $t0 + 990000)]]);
+check($gRows($g1) === [], 'green gate: the lap from the grid (37 minutes, started before green) doesn\'t fill the sheet');
+$tA->ingest(['event_device_id' => 'ed-GG1KEY', 'items' => [$gLap(2, $t0 + 990000, $gGreen + 600)]]);
+check($gRows($g1) === [], 'green gate: a pace lap that ends at the start crossing is skipped');
+$g1Status = $tA->statusForPlan($a->find('strategy_plans', $g1));
+check(($g1Status['skipped']['lap'] ?? null) === 2 && ($g1Status['skipped']['green_ms'] ?? null) === $gGreen, 'green gate: the status says which lap was skipped and the green it was judged against');
+$tA->ingest(['event_device_id' => 'ed-GG1KEY', 'items' => [$gLap(3, $gGreen + 500, $gGreen + 101000)]]);
+$g1Rows = $gRows($g1);
+check(count($g1Rows) === 1 && (int) $g1Rows[0]['seq'] === 1 && (int) $g1Rows[0]['lap_ms'] === 100500, 'green gate: the first lap that starts after green is row 1');
+check($tA->statusForPlan($a->find('strategy_plans', $g1))['skipped'] === null, 'green gate: nothing to say once the lap filled');
+$gate = new GreenGate($a);
+$g1Plan = $a->find('strategy_plans', $g1);
+$gl = fn (int $startMs) => ['session_id' => null, 'start_at' => Telemetry::dt($startMs), 'end_at' => Telemetry::dt($startMs + 100000), 'lap_ms' => 100000];
+check($gate->skip($g1Plan, $gl($gGreen - 1500)) === null && $gate->skip($g1Plan, $gl($gGreen - 2500)) === $gGreen, 'green gate: a 2 s tolerance on the start');
+
+// Official timing's first Green for the sheet's race session beats the schedule; the lap pairs with official lap 1.
+$gNow = (int) floor(microtime(true) * 1000);
+$gToday = gmdate('Y-m-d', intdiv($gNow, 1000));
+$gEvent2 = $a->insert('events', ['name' => 'Green gate official', 'start_date' => $gToday, 'end_date' => $gToday, 'race_monitor_race' => '7777']);
+$g2Car = $a->insert('assets', ['kind' => 'car', 'nickname' => 'GG2', 'base_km' => 0, 'podium_device' => 'GG2KEY']);
+$g2Entry = $a->insert('event_entries', ['event_id' => $gEvent2, 'asset_id' => $g2Car, 'race_number' => '72']);
+$g2 = $a->insert('strategy_plans', ['event_id' => $gEvent2, 'entry_id' => $g2Entry, 'name' => 'GG2', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5,
+	'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($gNow - 4000000), 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($gNow - 4000000),
+	'race_start_at' => Telemetry::dt($gNow - 3000000)]);
+$a->insert('timing_flags', ['race' => '7777', 'session_key' => 'rm:7777:1', 'flag' => 'Green', 'started_at' => Telemetry::dt($gNow - 2000000)], false);
+$a->insert('timing_flags', ['race' => '7777', 'session_key' => 'rm:7777:1', 'flag' => 'Yellow', 'started_at' => Telemetry::dt($gNow - 1000000)], false);
+$tA->ingest(['event_device_id' => 'ed-GG2KEY', 'items' => [['kind' => 'session', 'device' => ['id' => 'gg2-dev', 'streamingKey' => 'GG2KEY']],
+	$gLap(1, $gNow - 2600000, $gNow - 2000500), $gLap(2, $gNow - 2000500, $gNow - 1900000)]]);
+$g2Rows = $gRows($g2);
+check(count($g2Rows) === 1 && (int) $g2Rows[0]['lap_ms'] === 100500, 'green gate: official Green (not the earlier scheduled green) is where laps start filling');
+(new Timing($a))->record($a->find('strategy_plans', $g2), $g2Car, '72', 'rm:7777:1', 'Race', [['lap' => 1, 'lap_ms' => 100000, 'total_ms' => 100000, 'crossed_ms' => $gNow - 1900000 - 1500]]);
+$g2Rows = $gRows($g2);
+check(count($g2Rows) === 1 && $g2Rows[0]['lap_source'] === 'official' && $g2Rows[0]['telemetry_lap_id'] !== null, 'green gate: official lap 1 pairs with the telemetry lap on row 1');
+
+// With no official flags, the FT200's full-track green (from the schedule onward) is next.
+[$g3Car, $g3] = $gSetup('GG3KEY', ['race_start_at' => Telemetry::dt($gGreen)]);
+$tA->ingest(['event_device_id' => 'ed-GG3KEY', 'items' => [$flagItem('track', 'green', 'green', $t0 + 1300000, 'Green'),
+	$gLap(1, $t0 + 1290000, $t0 + 1390500), $gLap(2, $t0 + 1390500, $t0 + 1491000)]]);
+$g3Rows = $gRows($g3);
+check(count($g3Rows) === 1 && (int) $g3Rows[0]['lap_ms'] === 100500, 'green gate: with no official flag, the FT200\'s green is the green');
+
+// No schedule and no flags: nothing to judge by, so laps fill as they always did.
+[$g4Car, $g4] = $gSetup('GG4KEY');
+$tA->ingest(['event_device_id' => 'ed-GG4KEY', 'items' => [$gLap(1, $t0, $t0 + 990000)]]);
+check(count($gRows($g4)) === 1, 'green gate: a sheet with no green time known fills as before');
+
+// A practice session has its green at the session start.
+[$g5Car, $g5] = $gSetup('GG5KEY', ['mode' => 'practice', 'race_start_at' => Telemetry::dt($gGreen)]);
+$tA->ingest(['event_device_id' => 'ed-GG5KEY', 'items' => [$gLap(1, $t0, $t0 + 990000), $gLap(2, $gGreen, $gGreen + 100000)]]);
+check(count($gRows($g5)) === 1, 'green gate: a practice sheet skips laps from before the session started');
+
+// A skipped lap still counts for the next lap's refuel and Dash used.
+[$g6Car, $g6] = $gSetup('GG6KEY', ['race_start_at' => Telemetry::dt($gGreen)], ['podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$gFuel = fn (array $used, float $refuels) => ['stats' => [
+	'calc_fuel_used_l' => ['min' => min($used), 'max' => max($used), 'avg' => 1, 'first' => $used[0], 'last' => $used[count($used) - 1], 'n' => 1000],
+	'calc_fuel_trusted' => ['min' => 1, 'max' => 1, 'avg' => 1, 'first' => 1, 'last' => 1, 'n' => 1000],
+	'calc_fuel_refuels' => $counter($refuels)]];
+$tA->ingest(['event_device_id' => 'ed-GG6KEY', 'items' => [$gLap(1, $t0, $gGreen - 5000, $gFuel([0, 8.5], 0)), $gLap(2, $gGreen, $gGreen + 100000, $gFuel([8.5, 9.0, 0.0, 1.1], 1))]]);
+$g6Rows = $gRows($g6);
+check(count($g6Rows) === 1 && (int) $g6Rows[0]['is_pit'] === 1 && (float) $g6Rows[0]['telemetry_fuel_before_l'] === 9.0 && (float) $g6Rows[0]['telemetry_fuel_after_l'] === 1.1,
+	'green gate: a refuel on the first lap after green is found against the skipped lap\'s count');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
