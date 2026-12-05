@@ -361,9 +361,11 @@ final class Timing {
 				}
 				$flag = $before['flag'] ?? 'G';
 				for ($missed = $maxSeq + 1; $missed < $seq; $missed++) {
-					$this->s->insert('strategy_laps', ['plan_id' => $planId, 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1], false);
+					$this->s->insert('strategy_laps', ['plan_id' => $planId, 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1,
+						'driver_person_id' => LapDriver::forNewRow($this->s, $planId, $missed)], false);
 				}
-				$this->s->insert('strategy_laps', $values + ['plan_id' => $planId, 'seq' => $seq, 'flag' => $flag], false);
+				$this->s->insert('strategy_laps', $values + ['plan_id' => $planId, 'seq' => $seq, 'flag' => $flag,
+					'driver_person_id' => LapDriver::forNewRow($this->s, $planId, $seq)], false);
 			}
 			$this->s->execute(
 				'UPDATE strategy_plans SET revision = revision + 1, timing_session = COALESCE(timing_session, :session) WHERE id = :id AND team_id = :team_id',

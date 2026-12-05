@@ -700,9 +700,11 @@ final class Telemetry {
 		} else {
 			$flag = $before['flag'] ?? 'G';
 			for ($missed = $maxSeq + 1; $missed < $seq; $missed++) {
-				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1], false);
+				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1,
+					'driver_person_id' => LapDriver::forNewRow($this->s, $plan['id'], $missed)], false);
 			}
-			$this->s->insert('strategy_laps', $values + ['id' => Uuid::v7(), 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag], false);
+			$this->s->insert('strategy_laps', $values + ['id' => Uuid::v7(), 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag,
+				'driver_person_id' => LapDriver::forNewRow($this->s, $plan['id'], $seq)], false);
 		}
 		self::reconcile($this->s, $plan['id']);
 		$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);

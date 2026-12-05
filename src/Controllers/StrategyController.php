@@ -12,6 +12,7 @@ use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\FuelJugs;
+use RaceWorks\LapDriver;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
 use RaceWorks\RunSheetTires;
@@ -464,6 +465,8 @@ final class StrategyController {
 		$absorbed = [];
 
 		scope()->transaction(function ($s) use ($incoming, $plan, $people, &$saved, &$rejected, &$absorbed) {
+			$created = [];
+			$driverSet = [];
 			// Lock the plan row first: telemetry filling this sheet takes the
 			// same lock, so a lap save and a fill never interleave.
 			$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
@@ -479,6 +482,9 @@ final class StrategyController {
 					continue;
 				}
 				if ($existing !== null) {
+					if ($row['driver_person_id'] !== null && $row['driver_person_id'] !== $existing['driver_person_id']) {
+						$driverSet[] = $row['id'];
+					}
 					$s->update('strategy_laps', $row['id'], array_diff_key(Telemetry::keepFilled($row, $existing, Auth::userId(),
 						isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
 						isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null), ['id' => 1]), false);
@@ -488,8 +494,26 @@ final class StrategyController {
 						$row['lap_source'] = $row['lap_ms'] === null ? null : Timing::MANUAL;
 					}
 					$s->insert('strategy_laps', $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()], false);
+					$created[$row['id']] = $row;
+					if ($row['driver_person_id'] !== null) {
+						$driverSet[] = $row['id'];
+					}
 				}
 				$saved[] = $row['id'];
+			}
+			// New rows sent with no driver take the previous row's (in seq order, so a
+			// batch carries it down); then each driver the crew set fills the blanks after it.
+			uasort($created, fn ($x, $y) => $x['seq'] <=> $y['seq']);
+			foreach ($created as $c) {
+				if ($c['driver_person_id'] === null) {
+					$d = LapDriver::forNewRow($s, $plan['id'], (int) $c['seq']);
+					if ($d !== null) {
+						$s->update('strategy_laps', $c['id'], ['driver_person_id' => $d], false);
+					}
+				}
+			}
+			foreach ($driverSet as $rid) {
+				LapDriver::cascade($s, $plan['id'], $rid);
 			}
 			Telemetry::reconcile($s, $plan['id']);
 			$s->execute(

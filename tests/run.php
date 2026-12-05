@@ -39,6 +39,7 @@ use RaceWorks\Garage;
 use RaceWorks\LapFlags;
 use RaceWorks\RaceMonitorFinder;
 use RaceWorks\Telemetry;
+use RaceWorks\LapDriver;
 use RaceWorks\Timing;
 
 $host = getenv('RW_TEST_DB_HOST') ?: '127.0.0.1';
@@ -548,11 +549,40 @@ check((int) $a->find('strategy_laps', $outLap2['id'])['is_pit'] === 1 && (int) $
 
 // Missed laps get blank rows to type into, before the lap that arrived.
 $a->update('strategy_laps', $outLap2['id'], ['flag' => 'Y']);
+$drvA = $a->insert('people', ['first_name' => 'Ann', 'is_crew' => 1]);
+$drvLast = array_slice($logRows(), -1)[0];
+$a->update('strategy_laps', $drvLast['id'], ['driver_person_id' => $drvA, 'is_pit' => 0], false);
 $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(12, $t0 + 1020000, ['laps_skipped' => 1])]]);
 $rows = $logRows();
 [$gap, $after] = array_slice($rows, -2);
 check((int) $gap['telemetry_placeholder'] === 1 && $gap['telemetry_lap_id'] === null && $gap['lap_ms'] === null && (int) $after['seq'] === (int) $gap['seq'] + 1, 'a skipped lap gets a blank row before the next telemetry lap');
 check($gap['flag'] === 'Y' && $after['flag'] === 'Y', 'rows telemetry adds take the flag of the row before');
+check($gap['driver_person_id'] === $drvA && $after['driver_person_id'] === $drvA, 'rows telemetry adds (blank row and lap) take the previous row\'s driver');
+$a->update('strategy_laps', $after['id'], ['is_pit' => 1], false);
+$tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(130, $t0 + 1040000)]]);
+$afterPit = array_slice($logRows(), -1)[0];
+check((int) $afterPit['seq'] === (int) $after['seq'] + 1 && $afterPit['driver_person_id'] === null, 'telemetry adds the row after a pit stop with no driver');
+$a->update('strategy_laps', $after['id'], ['is_pit' => 0], false);
+
+// The crew sets a driver: blank rows after it take it up to the next pit row; chosen drivers stay.
+$cp = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'Drv', 'race_length_ms' => 900000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$drvB = $a->insert('people', ['first_name' => 'Bob', 'is_crew' => 1]);
+$cpRow = [];
+foreach ([1 => [], 2 => [], 3 => ['is_pit' => 1], 4 => [], 5 => [], 6 => ['driver_person_id' => $drvB], 7 => []] as $n => $extra) {
+	$cpRow[$n] = $a->insert('strategy_laps', ['plan_id' => $cp, 'seq' => $n, 'flag' => 'G'] + $extra, false);
+}
+$cpDrivers = fn () => array_map(fn ($n) => $a->find('strategy_laps', $cpRow[$n])['driver_person_id'], array_keys($cpRow));
+$a->update('strategy_laps', $cpRow[1], ['driver_person_id' => $drvA], false);
+check(LapDriver::cascade($a, $cp, $cpRow[1]) === 2 && $cpDrivers() === [$drvA, $drvA, $drvA, null, null, $drvB, null], 'a crew-set driver fills blank rows through the next pit row, not past it');
+$a->update('strategy_laps', $cpRow[4], ['driver_person_id' => $drvA], false);
+check(LapDriver::cascade($a, $cp, $cpRow[4]) === 1 && $cpDrivers() === [$drvA, $drvA, $drvA, $drvA, $drvA, $drvB, null], 'it stops at a row that already has a driver and never overwrites one');
+$a->update('strategy_laps', $cpRow[1], ['driver_person_id' => $drvB], false);
+LapDriver::cascade($a, $cp, $cpRow[1]);
+check($cpDrivers() === [$drvB, $drvA, $drvA, $drvA, $drvA, $drvB, null], 'changing a driver does not rewrite rows that have one');
+$a->update('strategy_laps', $cpRow[1], ['driver_person_id' => null], false);
+check(LapDriver::cascade($a, $cp, $cpRow[1]) === 0 && $cpDrivers() === [null, $drvA, $drvA, $drvA, $drvA, $drvB, null], 'clearing a driver does not cascade');
+check(LapDriver::forNewRow($a, $cp, 5) === $drvA && LapDriver::forNewRow($a, $cp, 4) === null && LapDriver::forNewRow($a, $cp, 1) === null, 'a new row takes the previous row\'s driver, none after a pit row or with no row before');
 
 // "Add lap" fills the earliest waiting row: the missed lap's blank row first.
 foreach ($rows as $r) {
@@ -931,6 +961,18 @@ check($fixed['lap_source'] === 'manual' && (int) $same['lap_ms'] === 100000 && $
 $r = $timing->record($tmPlanRow(), $tmCar, '62', 'rm:2:6', 'Practice 2', [['lap' => 1, 'lap_ms' => 99000, 'total_ms' => 99000, 'crossed_ms' => $T + 900000]]);
 check($r['filled'] === 0 && str_contains((string) $r['note'], 'Practice 2') && count($tmRows()) === 5, 'laps from another timing session don\'t fill a sheet already filling from one');
 check((int) $b->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id') === 0, 'another team sees none of it');
+
+// Official timing's new rows carry the previous driver forward, except after a pit stop.
+$tmDrv = $a->insert('people', ['first_name' => 'Cy', 'is_crew' => 1]);
+$rows = $tmRows();
+$a->update('strategy_laps', $rows[4]['id'], ['driver_person_id' => $tmDrv, 'is_pit' => 0], false);
+$timing->record($tmPlanRow(), $tmCar, '62', 'rm:1:5', 'Practice 1', [$off(8)]);
+$rows = $tmRows();
+check(count($rows) === 6 && $rows[5]['driver_person_id'] === $tmDrv, 'a row official timing adds takes the previous row\'s driver');
+$a->update('strategy_laps', $rows[5]['id'], ['is_pit' => 1], false);
+$timing->record($tmPlanRow(), $tmCar, '62', 'rm:1:5', 'Practice 1', [$off(9)]);
+$rows = $tmRows();
+check(count($rows) === 7 && $rows[6]['driver_person_id'] === null, 'but not the row after a pit stop');
 
 // ── Debrief ──────────────────────────────────────────────────────────────────
 
