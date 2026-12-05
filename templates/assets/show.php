@@ -95,6 +95,28 @@ use RaceWorks\Core\Units;
 	</div>
 <?php endif; ?>
 
+<?php if ($asset['kind'] === 'car' && can('core.edit')): ?>
+	<?php
+	$abs = fn (string $path) => \RaceWorks\Controllers\DocController::absoluteUrl($path);
+	$liveOn = $asset['live_token'] !== null;
+	?>
+	<div class="section-head" id="live"><h2>Public live page</h2></div>
+	<?php if ($liveOn): ?>
+		<dl class="kv">
+			<dt>Live page</dt><dd><code data-select-all><?= e($abs('/live/' . ($asset['live_slug'] ?: $asset['live_token']))) ?></code><?= $asset['live_slug'] ? '' : ' <span class="muted small">(set a Live page name under Edit for a short link)</span>' ?></dd>
+			<dt>Overlay (OBS)</dt><dd><code data-select-all><?= e($abs('/live/' . $asset['live_token'] . '/overlay')) ?></code></dd>
+			<dt>Data</dt><dd><code data-select-all><?= e($abs('/api/live/' . $asset['live_token'] . '.json')) ?></code></dd>
+			<dt>Stream</dt><dd><?= $asset['live_youtube_url'] ? e($asset['live_youtube_url']) : '<span class="muted">No YouTube live URL yet (Edit)</span>' ?></dd>
+		</dl>
+		<p class="hint">Anyone with these links, signed in or not, sees the car's position, laps, gaps, flags, current driver's name, speed, RPM and where it is on the track map, and the stream. Fuel, pit windows, strategy and every other channel are never shown. The overlay link is secret: <strong>New overlay link</strong> replaces it (put the new one into OBS); <strong>Turn off</strong> stops the live page, the overlay and the data at once.</p>
+		<p><?= post_button('/assets/' . $asset['id'] . '/live', 'New overlay link', 'btn', 'Make a new overlay link? The current one stops working.', ['action' => 'rotate']) ?>
+			<?= post_button('/assets/' . $asset['id'] . '/live', 'Turn off', 'btn', 'Turn the public link off? The live page, the overlay and the data stop at once.', ['action' => 'revoke']) ?></p>
+	<?php else: ?>
+		<p class="hint">Off: nothing about this car is public. Turning it on makes a link anyone can open without signing in, showing the car's timing, flags, driver's name and map position beside its YouTube live stream (never fuel or strategy).</p>
+		<p><?= post_button('/assets/' . $asset['id'] . '/live', 'Make a public link', 'btn', null, ['action' => 'enable']) ?></p>
+	<?php endif; ?>
+<?php endif; ?>
+
 <div class="cols">
 	<div>
 		<h2>Details</h2>

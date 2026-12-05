@@ -106,6 +106,10 @@ final class Timing {
 			}
 			$fresh[] = $clean['lap'];
 		}
+		// Our car's lap 1 is where the sheet starts: the telemetry laps held for it can be decided.
+		if ($out['recorded'] > 0 && in_array(1, $fresh, true)) {
+			(new Telemetry($this->s))->releaseHeldForAsset($assetId);
+		}
 		if ($plan === null || (int) $plan['timing_fill'] !== 1 || !$fresh) {
 			return $out;
 		}
@@ -347,8 +351,10 @@ final class Timing {
 			// on a telemetry row whose flag the crew has since changed.
 			$tl = $t['telemetry_lap_id'] === null ? null : $this->s->one('SELECT session_id FROM telemetry_laps WHERE id = :id AND team_id = :team_id', ['id' => $t['telemetry_lap_id']]);
 			$raceFlag = (new LapFlags($this->s))->forLap($plan, $tl['session_id'] ?? null, $crossed - (int) $t['lap_ms'], $crossed);
-			if ($raceFlag !== null && ($target['flag'] ?? null) !== 'P' && !($target !== null && $target['telemetry_lap_id'] !== null && (int) $target['telemetry_flag'] === 0)) {
-				$values += ['flag' => $raceFlag, 'telemetry_flag' => 1];
+			// With no flag data yet the row is still race control's (it keeps the sheet's
+			// flag): LapFlags::rejudge picks up the flags that arrive later.
+			if (($target['flag'] ?? null) !== 'P' && !($target !== null && $target['telemetry_lap_id'] !== null && (int) $target['telemetry_flag'] === 0)) {
+				$values += ($raceFlag !== null ? ['flag' => $raceFlag] : []) + ['telemetry_flag' => 1];
 			}
 			if ($target !== null) {
 				Telemetry::write($this->s, 'strategy_laps', $target['id'], $values);
@@ -359,11 +365,15 @@ final class Timing {
 						$before = $r;
 					}
 				}
+				// Official laps are race laps: never a pace row's flag.
 				$flag = $before['flag'] ?? 'G';
+				$flag = $flag === 'P' ? 'G' : $flag;
 				for ($missed = $maxSeq + 1; $missed < $seq; $missed++) {
-					$this->s->insert('strategy_laps', ['plan_id' => $planId, 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1], false);
+					$this->s->insert('strategy_laps', ['plan_id' => $planId, 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1,
+						'driver_person_id' => LapDriver::forNewRow($this->s, $planId, $missed)], false);
 				}
-				$this->s->insert('strategy_laps', $values + ['plan_id' => $planId, 'seq' => $seq, 'flag' => $flag], false);
+				$this->s->insert('strategy_laps', $values + ['plan_id' => $planId, 'seq' => $seq, 'flag' => $flag,
+					'driver_person_id' => LapDriver::forNewRow($this->s, $planId, $seq)], false);
 			}
 			$this->s->execute(
 				'UPDATE strategy_plans SET revision = revision + 1, timing_session = COALESCE(timing_session, :session) WHERE id = :id AND team_id = :team_id',

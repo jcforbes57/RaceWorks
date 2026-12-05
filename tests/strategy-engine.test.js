@@ -357,6 +357,31 @@ test('pace laps never count toward lap averages or race time, however long', () 
 	assert.strictEqual(withPace.finishLap, base.finishLap, 'projected finish');
 });
 
+test('pre-start pace rows from telemetry count for fuel, not as race laps', () => {
+	// A 37-minute grid lap and the formation lap, then laps 1 and 2, each with Dash used as telemetry fills it.
+	const r = S.compute(imsPlan, laps([['P', '37:00', null, { dash_fuel_used_l: 3.0 }], ['P', '4:10', null, { dash_fuel_used_l: 4.2 }],
+		['G', '1:36', null, { dash_fuel_used_l: 6.1 }], ['G', '1:35', null, { dash_fuel_used_l: 8.0 }]]));
+	assert.deepStrictEqual(r.rows.map(x => x.label), ['P1', 'P2', '1', '2']);
+	near(r.rows[3].fuelLeft, 79.5 - 8.0, 1e-9, 'fuel left counts what the pace rows burned');
+	assert.strictEqual(r.summary.lap, 2, 'race lap count');
+	assert.strictEqual(r.summary.avgGreenMs, (S.parseMs('1:36') + S.parseMs('1:35')) / 2, 'avg green');
+	assert.strictEqual(r.summary.elapsedMs, S.parseMs('1:36') + S.parseMs('1:35'), 'race time');
+});
+
+test('a predicted stop is a planned stop, not a pit lap; fuel still resets there', () => {
+	const plan = Object.assign({}, imsPlan, { race_length_ms: 3 * 3600000 });
+	const real = laps(Array.from({ length: 30 }, () => ['G', '1:36']));
+	const rows = S.forecast(plan, real).rows;
+	const planned = rows.filter(r => r.predicted && r.isPit);
+	assert.ok(planned.length > 0, 'the forecast has a stop');
+	assert.ok(planned.every(r => S.stopKind(r) === 'planned'), 'predicted stops are planned');
+	assert.ok(rows.every(r => S.stopKind(r) !== 'pit' || !r.predicted), 'no predicted row is a pit lap');
+	const at = rows.indexOf(planned[0]);
+	assert.ok(rows[at].fuelLeft > rows[at - 1].fuelLeft, 'fuel resets at the planned stop for the laps after it');
+	assert.strictEqual(S.stopKind({ isPit: true }), 'pit');
+	assert.strictEqual(S.stopKind({ isPit: false, predicted: true }), null);
+});
+
 test('dash rows carry the average L/lap since the fill', () => {
 	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.3 }]];
 	const r = S.compute(imsPlan, laps(spec)).rows[2];
@@ -570,6 +595,193 @@ test('lap times typed on a phone number pad (no colon key)', () => {
 	assert.strictEqual(S.parseMs('1:35.500'), 95500, 'colons still work');
 	assert.strictEqual(S.parseMs('2.00.00.0'), 7200000, 'three dots: hours.minutes.seconds');
 	assert.strictEqual(S.parseMs('1.35.5x'), null, 'still rejects junk');
+});
+
+// ── Time until the next stop (stopTime) ────────────────────────────────────
+
+const lapRow = (flag, ms, extra) => Object.assign({ flag, lap_ms: ms, isPit: false, burn: flag === 'Y' ? 1.0 : 2.0 }, extra);
+const stopIn = (over) => Object.assign({
+	rows: [lapRow('G', 99000), lapRow('G', 101000), lapRow('G', 100000), lapRow('G', 100000), lapRow('G', 100000)],
+	windows: [{ stop: 1, earliest: 30, latest: 34 }],
+	lap: 20, fuelLeft: 30, reserve: 2, burnRate: 2.0,
+	avgGreenMs: 104000, targetMs: 105000, timeLeftMs: 10000000,
+	nowMs: 1000000, lastCrossingMs: 980000,
+	liveFlag: null, cautionRateKnown: true, lapFactor: null, fuelFactor: null
+}, over || {});
+
+test('stop time under green: window laps at the median of the last 5 green laps', () => {
+	const r = S.stopTime(stopIn());
+	assert.strictEqual(r.status, 'wait');
+	assert.strictEqual(r.caution, false);
+	assert.strictEqual(r.lapMs, 100000);
+	// 80 s left of lap 20, then whole laps: lap 30 ends 9 laps later, lap 34 13.
+	assert.strictEqual(r.earliestMs, 80000 + 9 * 100000);
+	assert.strictEqual(r.latestMs, 80000 + 13 * 100000);
+	assert.strictEqual(r.latestAt, 1000000 + r.latestMs);
+});
+
+test('stop time counts down between laps and restarts when a lap lands', () => {
+	const a = S.stopTime(stopIn({ nowMs: 1010000 }));
+	assert.strictEqual(a.latestMs, 70000 + 13 * 100000);
+	const b = S.stopTime(stopIn({ nowMs: 1100000, lastCrossingMs: 1100000, lap: 21 }));
+	assert.strictEqual(b.latestMs, 100000 + 12 * 100000);
+});
+
+test('stop time never goes negative on an overdue lap', () => {
+	const r = S.stopTime(stopIn({ nowMs: 1500000 }));
+	assert.strictEqual(r.latestMs, 13 * 100000);
+	assert.ok(r.earliestMs >= 0);
+});
+
+test('stop time uses the median of the last 5 green laps of the stint only', () => {
+	const rows = [lapRow('G', 90000), lapRow('G', 90000), lapRow('G', 90000, { isPit: true }),
+		lapRow('G', 110000), lapRow('G', 130000), lapRow('G', 120000), lapRow('Y', 200000), lapRow('G', 500000, { excluded: true })];
+	const r = S.stopTime(stopIn({ rows }));
+	// Stint after the pit: the out-lap (110000) is skipped; 130000 and 120000 are only 2 laps, so the sheet's average green lap is used.
+	assert.strictEqual(r.lapMs, 104000);
+	const more = rows.concat([lapRow('G', 125000), lapRow('G', 121000)]);
+	assert.strictEqual(S.stopTime(stopIn({ rows: more })).lapMs, 123000, 'median of 130000, 120000, 125000, 121000');
+});
+
+test('stop time falls back to the plan lap time with no average green lap', () => {
+	assert.strictEqual(S.stopTime(stopIn({ rows: [], avgGreenMs: null })).lapMs, 105000);
+});
+
+test('stop time under caution with caution laps on the sheet uses their medians', () => {
+	const rows = stopIn().rows.concat([lapRow('Y', 150000), lapRow('Y', 170000), lapRow('Y', 160000)]);
+	const r = S.stopTime(stopIn({ rows }));
+	assert.strictEqual(r.caution, true);
+	assert.strictEqual(r.lapMs, 160000);
+	// The 3 yellow laps already run are not more than the assumed 3, so 3 more:
+	// 3 laps at 1.0 L, then 25 L left at 2.0 L is 12 green laps: latest lap 35.
+	assert.strictEqual(r.cautionLeft, 3);
+	assert.strictEqual(r.latestLap, 35);
+	assert.strictEqual(r.earliestLap, 30);
+	assert.strictEqual(r.earliestMs, 140000 + 2 * 160000 + 7 * 100000);
+	assert.strictEqual(r.latestMs, 140000 + 2 * 160000 + 12 * 100000);
+});
+
+test('stop time under caution with no caution laps uses the factors (1.4 lap time, 0.5 fuel by default)', () => {
+	const r = S.stopTime(stopIn({ liveFlag: { live: true, stale: false, flag: 'Yellow' } }));
+	assert.strictEqual(r.caution, true);
+	assert.strictEqual(r.lapMs, 140000);
+	assert.strictEqual(r.cautionLeft, 3);
+	assert.strictEqual(r.latestLap, 35);
+	assert.strictEqual(r.earliestMs, 120000 + 2 * 140000 + 7 * 100000);
+	assert.strictEqual(r.latestMs, 120000 + 2 * 140000 + 12 * 100000);
+	const custom = S.stopTime(stopIn({ liveFlag: { live: true, flag: 'Code 35' }, lapFactor: 2, fuelFactor: 0.8 }));
+	assert.strictEqual(custom.lapMs, 200000);
+	assert.strictEqual(custom.latestLap, 34, '3 laps at 1.6 L, then 23.2 L at 2.0 L is 11 green laps');
+});
+
+test('stop time under caution with no caution laps uses the plan\'s yellow fuel rate over the factor', () => {
+	const r = S.stopTime(stopIn({ liveFlag: { live: true, flag: 'Yellow' }, cautionRateL: 1.6 }));
+	assert.strictEqual(r.lapMs, 140000);
+	assert.strictEqual(r.latestLap, 34);
+});
+
+test('stop time assumes a set number of caution laps, then 1 more once a caution has run longer', () => {
+	const live = { live: true, stale: false, flag: 'Yellow' };
+	assert.strictEqual(S.stopTime(stopIn({ liveFlag: live, cautionLaps: 5 })).cautionLeft, 5);
+	assert.strictEqual(S.stopTime(stopIn({ liveFlag: live })).cautionLeft, 3, 'default is 3');
+	const longRun = stopIn().rows.concat([lapRow('Y', 150000), lapRow('YG', 170000), lapRow('Y', 160000), lapRow('Y', 160000)]);
+	const r = S.stopTime(stopIn({ rows: longRun, liveFlag: live }));
+	assert.strictEqual(r.cautionLeft, 1, '4 yellow laps plus the live one is more than 3');
+	// One more caution lap (160 s, 20 s of it run), then green laps.
+	assert.strictEqual(r.latestMs, 140000 + (r.latestLap - 21) * 100000);
+});
+
+test('stop time with caution laps but no yellow fuel rate uses the fuel factor', () => {
+	const rows = stopIn().rows.concat([lapRow('Y', 150000, { burn: 2.0 }), lapRow('Y', 170000, { burn: 2.0 })]);
+	const r = S.stopTime(stopIn({ rows, cautionRateKnown: false }));
+	assert.strictEqual(r.lapMs, 160000);
+	assert.strictEqual(r.latestLap, 35);
+});
+
+test('stop time returns to green pace once the caution ends', () => {
+	const rows = stopIn().rows.concat([lapRow('Y', 150000), lapRow('Y', 170000)]);
+	const lastRowYellow = S.stopTime(stopIn({ rows }));
+	assert.strictEqual(lastRowYellow.caution, true, 'no live flag: the latest lap decides');
+	const live = S.stopTime(stopIn({ rows, liveFlag: { live: true, stale: false, flag: 'Green' } }));
+	assert.strictEqual(live.caution, false, 'a live green wins over the yellow lap');
+	assert.strictEqual(live.latestLap, 34);
+	const stale = S.stopTime(stopIn({ rows, liveFlag: { live: true, stale: true, flag: 'Green' } }));
+	assert.strictEqual(stale.caution, true, 'a stale live flag is ignored');
+	const greenRows = rows.concat([lapRow('G', 101000)]);
+	assert.strictEqual(S.stopTime(stopIn({ rows: greenRows })).caution, false);
+});
+
+test('stop time: in the window and stop now', () => {
+	assert.strictEqual(S.stopTime(stopIn({ windows: [{ stop: 1, earliest: 21, latest: 25 }] })).status, 'window');
+	assert.strictEqual(S.stopTime(stopIn({ windows: [{ stop: 1, earliest: 21, latest: 21 }] })).status, 'now');
+});
+
+test('stop time: the finish comes before the stop', () => {
+	const r = S.stopTime(stopIn({ timeLeftMs: 1000000 }));
+	assert.strictEqual(r.status, 'finish');
+	const slow = S.stopTime(stopIn({ liveFlag: { live: true, flag: 'FCY' }, timeLeftMs: 1800000 }));
+	assert.strictEqual(slow.status, 'wait', 'a caution assumption alone never says no stop needed');
+});
+
+test('stop time: nothing to say without a window', () => {
+	assert.strictEqual(S.stopTime(stopIn({ windows: [] })).status, 'none');
+	assert.strictEqual(S.stopTime(stopIn({ burnRate: 0 })).status, 'none');
+});
+
+test('caution flag wording', () => {
+	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
+	['Green', 'Red', 'Checkered', '', null].forEach((t) => assert.ok(!S.isCautionFlagText(t), String(t)));
+});
+
+// ── Live fuel between lap crossings ─────────────────────────────────────
+const NOW = Date.parse('2026-12-05T16:22:50Z');
+const liveSample = (o) => Object.assign({ utc: '2026-12-05 16:22:45', used_l: 3.0, refuels: 1, trusted: 1, lap_refuels: 1 }, o || {});
+function liveRun(sample, extra) {
+	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.0 }]];
+	const result = S.compute(imsPlan, laps(spec));
+	return { result, live: S.liveFuel(imsPlan, result, sample, NOW, extra) };
+}
+
+test('live: a refuel newer than the last row reads capacity minus litres used since', () => {
+	const { result, live } = liveRun(liveSample({ refuels: 2, lap_refuels: 1, used_l: 3.0 }));
+	assert.ok(live, 'a live reading');
+	assert.strictEqual(live.refuelSeen, true);
+	assert.strictEqual(live.refuelUtc, '2026-12-05 16:22:45');
+	near(live.fuelLeft, 79.5 - 3.0, 1e-9, 'fuel left');
+	near(live.lapsToReserve, (79.5 - 3.0 - 2.0) / result.summary.burnRate, 1e-9, 'laps to reserve');
+	assert.strictEqual(live.pitByLap, result.summary.lap + Math.floor(live.lapsToReserve));
+	assert.ok(Array.isArray(live.windows), 'windows follow');
+	assert.ok(live.fuelLeft > result.summary.fuelLeft, 'higher than the pre-stop row figure');
+});
+
+test('live: litres the crew entered for the coming stop are added to the fuel left, not capacity', () => {
+	const plan = Object.assign({}, imsPlan, { start_fuel_l: 20, fuel_stops: [{ stop_no: 1, litres: 30 }] });
+	const result = S.compute(plan, laps([['G', '1:36']]));
+	const live = S.liveFuel(plan, result, liveSample({ refuels: 2, lap_refuels: 1, used_l: 1 }), NOW);
+	near(live.fuelLeft, result.summary.fuelLeft + 30 - 1, 1e-9, 'row fuel + entered litres - used');
+});
+
+test('live: untrusted gives null', () => {
+	const { live } = liveRun(liveSample({ refuels: 2, lap_refuels: 1, trusted: 0 }));
+	assert.strictEqual(live, null);
+});
+
+test('live: same stint reads the stint start minus litres used', () => {
+	const { result, live } = liveRun(liveSample({ refuels: 1, lap_refuels: 1, used_l: 8.5 }));
+	assert.ok(live);
+	assert.strictEqual(live.refuelSeen, false);
+	near(live.fuelLeft, 79.5 - 8.5, 1e-9, 'start fuel (full tank) minus used');
+	assert.ok(result.summary.stintStartFuel !== undefined);
+});
+
+test('live: a stale sample gives null', () => {
+	const { live } = liveRun(liveSample({ utc: '2026-12-05 16:21:30' }));
+	assert.strictEqual(live, null);
+});
+
+test('live: no sample, or no laps yet, gives null', () => {
+	assert.strictEqual(S.liveFuel(imsPlan, S.compute(imsPlan, laps([['G', '1:36']])), null, NOW), null);
+	assert.strictEqual(S.liveFuel(imsPlan, S.compute(imsPlan, []), liveSample(), NOW), null);
 });
 
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

@@ -28,14 +28,22 @@ final class Bridge {
 
 	// ── What to follow ──────────────────────────────────────────────────────
 
-	/** GET /api/bridge: the team's cars with a Podium device, events around today, and a pasted cookie waiting to be collected. */
-	public function follow(?int $nowMs = null): array {
+	/**
+	 * GET /api/bridge: the team's cars with a Podium device, events around today, and a pasted cookie waiting to be collected.
+	 * `$bridgeId` is the asking install, which is offered fuel commands for the cars it sends fuel counters for.
+	 */
+	public function follow(?int $nowMs = null, ?string $bridgeId = null): array {
 		$nowUtc = Telemetry::dt($nowMs ?? (int) floor(microtime(true) * 1000));
 		$team = $this->s->one('SELECT id, name FROM teams WHERE id = :team_id');
 		$cars = $this->s->all(
 			"SELECT id AS asset_id, nickname AS name, COALESCE(default_number, '') AS number, podium_device
 			 FROM assets WHERE team_id = :team_id AND podium_device IS NOT NULL AND podium_device <> '' ORDER BY nickname, id",
 		);
+		$commands = FuelCommands::pendingByCar($this->s, $bridgeId);
+		foreach ($cars as &$car) {
+			$car['commands'] = $commands[$car['asset_id']] ?? [];
+		}
+		unset($car);
 		$events = [];
 		$rows = $this->s->all(
 			'SELECT e.id, e.name, e.start_date, e.end_date, e.race_monitor_race, COALESCE(t.timezone, tm.timezone) AS zone
@@ -60,6 +68,7 @@ final class Bridge {
 		}
 		return [
 			'v' => 1,
+			'server_utc' => (int) floor(microtime(true) * 1000),
 			'team' => $team,
 			'poll_s' => self::POLL_S,
 			'cars' => $cars,
@@ -115,6 +124,7 @@ final class Bridge {
 				'json' => json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
 			],
 		);
+		FuelCommands::ack($this->s, $body['commands'] ?? null, $bridgeId);
 		$taken = $body['cookie_taken'] ?? null;
 		if (is_string($taken) && $taken !== '') {
 			$this->s->execute('DELETE FROM bridge_cookies WHERE team_id = :team_id AND id = :id', ['id' => $taken]);
@@ -197,6 +207,11 @@ final class Bridge {
 				if ($sheet !== null && trim((string) ($item['class'] ?? '')) !== '') {
 					Timing::noteSession($this->s, $this->s->find('strategy_plans', $sheet), $session, (string) $item['class']);
 				}
+			} elseif ($kind === 'standing') {
+				$ours = is_scalar($item['car'] ?? null) ? $this->entryFor($events, trim((string) $item['car']), Telemetry::dt($now)) : null;
+				if ($ours === null || !$this->standing($ours['asset_id'], $session, $name, $item, $now)) {
+					$out['ignored']++;
+				}
 			} elseif ($kind === 'official_flag' && is_numeric($item['start_utc'] ?? null) && $item['start_utc'] >= $now - 7 * 86_400_000 && $item['start_utc'] <= $now + 120_000 && trim((string) ($item['flag'] ?? '')) !== '') {
 				$added = $this->s->execute(
 					'INSERT IGNORE INTO timing_flags (id, team_id, race, session_key, flag, started_at, created_at, updated_at)
@@ -237,6 +252,48 @@ final class Bridge {
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * Keep where our car runs (a standing item), the latest per car and timing
+	 * session: one with an older at_utc than the kept one is dropped.
+	 */
+	private function standing(string $assetId, string $session, ?string $name, array $item, int $now): bool {
+		$at = $item['at_utc'] ?? null;
+		if (!is_numeric($at) || $at < $now - 86_400_000 || $at > $now + 120_000) {
+			return false;
+		}
+		$int = fn ($v, int $max = 100000) => is_numeric($v) && $v >= 0 && $v <= $max ? (int) $v : null;
+		$side = function ($v) use ($int): array {
+			$car = is_array($v) && is_scalar($v['car'] ?? null) ? mb_substr(trim((string) $v['car']), 0, 10) : '';
+			return $car === '' ? [null, null] : [$car, $int($v['ms'] ?? null, 86_400_000)];
+		};
+		[$aheadCar, $aheadMs] = $side($item['ahead'] ?? null);
+		[$behindCar, $behindMs] = $side($item['behind'] ?? null);
+		$this->s->execute(
+			'INSERT INTO timing_standings (id, team_id, asset_id, race, session_key, session_name, car_number, class_name, position_overall, cars_overall,
+				position_class, cars_class, laps, ahead_car, ahead_ms, behind_car, behind_ms, time_left_s, laps_to_go, at_ms, created_at, updated_at)
+			 VALUES (:id, :team_id, :asset, :race, :session, :sname, :car, :class, :pos, :of, :cpos, :cof, :laps, :ac, :am, :bc, :bm, :left, :togo, :at, UTC_TIMESTAMP(), UTC_TIMESTAMP())
+			 ON DUPLICATE KEY UPDATE
+				session_name = IF(VALUES(at_ms) >= at_ms, VALUES(session_name), session_name), car_number = IF(VALUES(at_ms) >= at_ms, VALUES(car_number), car_number),
+				class_name = IF(VALUES(at_ms) >= at_ms, VALUES(class_name), class_name),
+				position_overall = IF(VALUES(at_ms) >= at_ms, VALUES(position_overall), position_overall), cars_overall = IF(VALUES(at_ms) >= at_ms, VALUES(cars_overall), cars_overall),
+				position_class = IF(VALUES(at_ms) >= at_ms, VALUES(position_class), position_class), cars_class = IF(VALUES(at_ms) >= at_ms, VALUES(cars_class), cars_class),
+				laps = IF(VALUES(at_ms) >= at_ms, VALUES(laps), laps),
+				ahead_car = IF(VALUES(at_ms) >= at_ms, VALUES(ahead_car), ahead_car), ahead_ms = IF(VALUES(at_ms) >= at_ms, VALUES(ahead_ms), ahead_ms),
+				behind_car = IF(VALUES(at_ms) >= at_ms, VALUES(behind_car), behind_car), behind_ms = IF(VALUES(at_ms) >= at_ms, VALUES(behind_ms), behind_ms),
+				time_left_s = IF(VALUES(at_ms) >= at_ms, VALUES(time_left_s), time_left_s), laps_to_go = IF(VALUES(at_ms) >= at_ms, VALUES(laps_to_go), laps_to_go),
+				at_ms = GREATEST(at_ms, VALUES(at_ms)), updated_at = UTC_TIMESTAMP()',
+			[
+				'id' => \RaceWorks\Core\Uuid::v7(), 'asset' => $assetId, 'race' => mb_substr((string) $item['race'], 0, 20), 'session' => $session, 'sname' => $name,
+				'car' => mb_substr(trim((string) $item['car']), 0, 10), 'class' => mb_substr(trim((string) ($item['class'] ?? '')), 0, 80) ?: null,
+				'pos' => $int($item['position'] ?? null), 'of' => $int($item['position_of'] ?? null),
+				'cpos' => $int($item['class_position'] ?? null), 'cof' => $int($item['class_of'] ?? null),
+				'laps' => $int($item['laps'] ?? null), 'ac' => $aheadCar, 'am' => $aheadMs, 'bc' => $behindCar, 'bm' => $behindMs,
+				'left' => $int($item['time_left_s'] ?? null, 10_000_000), 'togo' => $int($item['laps_to_go'] ?? null), 'at' => (int) $at,
+			],
+		);
+		return true;
 	}
 
 	/** @var array<string, list<array>> */

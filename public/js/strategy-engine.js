@@ -96,6 +96,9 @@
 				lapsWarn: num(p.laps_warn) !== null ? num(p.laps_warn) : 10,
 				lapsDanger: num(p.laps_danger) !== null ? num(p.laps_danger) : 5
 			},
+			cautionLapFactor: num(p.caution_lap_factor) > 0 ? num(p.caution_lap_factor) : CAUTION_LAP_FACTOR,
+			cautionFuelFactor: num(p.caution_fuel_factor) > 0 ? num(p.caution_fuel_factor) : CAUTION_FUEL_FACTOR,
+			cautionLaps: num(p.caution_laps) > 0 ? Math.round(num(p.caution_laps)) : CAUTION_LAPS_ASSUMED,
 			jugFill: jugFill,
 			jugFillSource: jugFillSource,
 			jugStops: stops
@@ -440,6 +443,7 @@
 			stintMs: last ? last.stintMs : 0,
 			stintState: last ? last.stintState : 'none',
 			minDriveLeftMs: p.minDriveMs !== null ? Math.max(p.minDriveMs - (last ? last.stintMs : 0), 0) : null,
+			stintStartFuel: stintStartFuel,
 			dashRate: dashRate,
 			measuredRate: measuredRate,
 			jugsToFull: p.jugFill ? Math.max(p.capacity - fuel, 0) / p.jugFill : null,
@@ -482,6 +486,52 @@
 		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap);
 		summary.runs = runsOf(rows, p);
 		return { rows: rows, summary: summary };
+	}
+
+	/** A live fuel sample older than this (ms) says nothing about the car now. */
+	var LIVE_FUEL_MAX_AGE_MS = 60000;
+
+	/**
+	 * The readout's fuel figures from the car's live telemetry, between lap
+	 * crossings. `result` is compute()'s output for the same plan; `live` is
+	 * the latest sample { utc, used_l, refuels, trusted, lap_refuels } where
+	 * lap_refuels is the refuel count at the end of the newest lap row.
+	 *
+	 * - A refuel newer than the last row (refuels > lap_refuels): the tank is
+	 *   what the stop puts in (capacity, or the litres the crew entered for
+	 *   that stop added to what the last row had) less what's been used since.
+	 * - Same stint: the stint's starting fuel less what's been used since.
+	 * Returns null when the sample is stale, untrusted, or there is no row to
+	 * build on, so the readout keeps the row figures.
+	 */
+	function liveFuel(plan, result, live, nowMs) {
+		if (!live || !result || !result.rows.some(function (r) { return !r.predicted; })) {
+			return null;
+		}
+		var usedL = num(live.used_l);
+		var sampleMs = Date.parse(String(live.utc).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(live.utc)) ? '' : 'Z'));
+		if (usedL === null || !(Number(live.trusted) === 1) || !isFinite(sampleMs) || nowMs - sampleMs > LIVE_FUEL_MAX_AGE_MS) {
+			return null;
+		}
+		var p = normalisePlan(plan);
+		var s = result.summary;
+		var refuelSeen = num(live.refuels) !== null && num(live.lap_refuels) !== null && num(live.refuels) > num(live.lap_refuels);
+		var fuel;
+		if (refuelSeen) {
+			var entered = p.jugStops[s.stops + 1];
+			fuel = (entered !== undefined ? Math.min(p.capacity, s.fuelLeft + entered) : p.capacity) - usedL;
+		} else {
+			fuel = s.stintStartFuel - usedL;
+		}
+		var rate = s.burnRate;
+		var out = { fuelLeft: fuel, refuelSeen: refuelSeen, refuelUtc: refuelSeen ? live.utc : null, utc: live.utc };
+		out.lapsToReserve = rate > 0 ? (fuel - p.reserve) / rate : null;
+		out.pitByLap = out.lapsToReserve !== null ? s.lap + Math.floor(Math.max(out.lapsToReserve, 0)) : null;
+		var finishLap = s.lap + finishLaps(p, s.lap, fuel, rate, s.timeLeftMs, s.avgGreenMs || p.targetMs);
+		out.windows = stopWindows(p, s.lap, fuel, rate, finishLap);
+		var tanks = tanksNeeded(p, s.lap, fuel, rate, finishLap);
+		out.stopsLeft = tanks !== null ? Math.ceil(tanks - 1e-9) : null;
+		return out;
 	}
 
 	/**
@@ -944,8 +994,197 @@
 		return m[1] ? -ms : ms;
 	}
 
+	/** Median of a list of numbers (null for an empty list). */
+	function median(list) {
+		if (!list.length) {
+			return null;
+		}
+		var a = list.slice().sort(function (x, y) { return x - y; });
+		var m = a.length >> 1;
+		return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+	}
+
+	var CAUTION_LAP_FACTOR = 1.4;
+	var CAUTION_FUEL_FACTOR = 0.5;
+	var CAUTION_LAPS_ASSUMED = 3;
+	var GREEN_LAPS_USED = 5;
+	var GREEN_LAPS_MIN = 3;
+	var CAUTION_LAPS_USED = 5;
+	var CAUTION_LAPS_MIN = 2;
+
+	/** True for a flag text that means a full-course caution (Race Monitor's or the FT200's wording). */
+	function isCautionFlagText(text) {
+		return /yellow|fcy|caution|full[\s-]*course|code[\s-]*35/i.test(String(text || ''));
+	}
+
+	/**
+	 * Estimated time until the next fuel stop, for the run sheet.
+	 *
+	 * Laps until the stop come from the sheet's own stop window (the earliest
+	 * and latest lap). Time is those laps at the expected lap time, less what
+	 * has already run of the lap in progress.
+	 *
+	 * Green: lap time = median of the last 5 green laps of the current stint
+	 * (3 at least), else the sheet's average green lap, else the plan's target.
+	 *
+	 * Caution (the live flag says so, or with no live flag the latest lap's
+	 * flag is Y, GY, YG, R or B): lap time and fuel per lap are the medians of
+	 * the sheet's recent Y laps (2 at least; the fuel only when the plan has a
+	 * yellow rate). Without them the lap time is the plan's caution factor
+	 * (default x1.4) and the fuel is the plan's yellow rate, else its fuel
+	 * factor (default x0.5). The caution is assumed to last cautionLaps more
+	 * laps (default 3; 1 once it has run longer than that), then green: the
+	 * first laps take caution time and fuel, the rest green. "finish" is
+	 * decided at green pace, never by the caution assumption.
+	 *
+	 * in:  rows (compute() rows), windows, lap, fuelLeft, reserve, burnRate,
+	 *      avgGreenMs, targetMs, timeLeftMs, nowMs, lastCrossingMs,
+	 *      liveFlag ({live, stale, flag} from field timing, or null),
+	 *      cautionRateKnown, cautionRateL (the plan's yellow litres per lap or null), lapFactor, fuelFactor,
+	 *      cautionLaps
+	 * out: { status, caution, cautionLeft, lapMs, earliestMs, latestMs, earliestAt, latestAt,
+	 *        earliestLap, latestLap }
+	 *   status: 'none' (no window or no lap time) | 'finish' (the fuel lasts to
+	 *           the flag) | 'wait' (the stop is ahead) | 'window' (the window is
+	 *           open) | 'now' (this lap is the last chance to pit)
+	 */
+	function stopTime(o) {
+		var windows = o.windows || [];
+		var none = { status: 'none', caution: false, cautionLeft: 0, lapMs: null, earliestMs: null, latestMs: null, earliestAt: null, latestAt: null, earliestLap: null, latestLap: null };
+		if (!windows.length || !(o.burnRate > 0)) {
+			return none;
+		}
+		var rows = (o.rows || []).filter(function (r) { return !r.predicted; });
+		var last = rows.length ? rows[rows.length - 1] : null;
+
+		var live = o.liveFlag && o.liveFlag.live && !o.liveFlag.stale ? o.liveFlag : null;
+		var caution = live
+			? isCautionFlagText(live.flag)
+			: !!last && (last.flag === 'Y' || last.flag === 'GY' || last.flag === 'YG' || last.flag === 'R' || last.flag === 'B');
+
+		// A usable lap: not a pit lap, not the lap after one, not excluded.
+		var usable = function (r, i) {
+			return !r.isPit && !(i > 0 && rows[i - 1].isPit) && !r.excluded && !r.isPace && num(r.lap_ms) !== null && num(r.lap_ms) > 0;
+		};
+		var stintStart = 0;
+		rows.forEach(function (r, i) { if (r.isPit) { stintStart = i + 1; } });
+		var greens = [];
+		var cautions = [];
+		rows.forEach(function (r, i) {
+			if (!usable(r, i)) {
+				return;
+			}
+			if (r.flag === 'G' && i >= stintStart) {
+				greens.push(num(r.lap_ms));
+			} else if (r.flag === 'Y') {
+				cautions.push(r);
+			}
+		});
+		greens = greens.slice(-GREEN_LAPS_USED);
+		cautions = cautions.slice(-CAUTION_LAPS_USED);
+		var greenMs = greens.length >= GREEN_LAPS_MIN ? median(greens) : (o.avgGreenMs || o.targetMs || null);
+
+		var lapMs = greenMs;
+		var burn = o.burnRate;
+		if (caution) {
+			var lapFactor = o.lapFactor > 0 ? o.lapFactor : CAUTION_LAP_FACTOR;
+			var fuelFactor = o.fuelFactor > 0 ? o.fuelFactor : CAUTION_FUEL_FACTOR;
+			var enough = cautions.length >= CAUTION_LAPS_MIN;
+			lapMs = enough ? median(cautions.map(function (r) { return num(r.lap_ms); })) : (greenMs ? greenMs * lapFactor : null);
+			var burns = o.cautionRateKnown ? cautions.map(function (r) { return r.burn; }).filter(function (b) { return b > 0; }) : [];
+			if (enough && burns.length) {
+				burn = median(burns);
+			} else if (o.cautionRateL > 0) {
+				burn = o.cautionRateL;
+			} else {
+				burn = o.burnRate * fuelFactor;
+			}
+		}
+		if (!(lapMs > 0)) {
+			return none;
+		}
+
+		var w = windows[0];
+		var greenMsLap = greenMs || lapMs;
+		var since = o.lastCrossingMs ? Math.max(o.nowMs - o.lastCrossingMs, 0) : 0;
+
+		// The caution is assumed to last cautionLaps more laps from now (1 more
+		// once it has already run longer than that), then green.
+		var cautionLeft = 0;
+		if (caution) {
+			var run = 0;
+			for (var k = rows.length - 1; k >= 0 && (rows[k].flag === 'Y' || rows[k].flag === 'YG'); k--) {
+				run++;
+			}
+			if (live) {
+				run++;
+			}
+			var assumed = o.cautionLaps > 0 ? Math.round(o.cautionLaps) : CAUTION_LAPS_ASSUMED;
+			cautionLeft = run > assumed ? 1 : assumed;
+		}
+
+		// Time until the end of lap lapNo: what is left of the lap in progress,
+		// then whole laps; the first cautionLeft laps at caution pace.
+		var until = function (lapNo, cLeft) {
+			var m = Math.max(lapNo - o.lap, 1);
+			var cLaps = Math.min(m, cLeft);
+			if (cLaps === 0) {
+				return Math.max(greenMsLap - since, 0) + (m - 1) * greenMsLap;
+			}
+			return Math.max(lapMs - since, 0) + (cLaps - 1) * lapMs + (m - cLaps) * greenMsLap;
+		};
+
+		// The latest lap the fuel allows: caution laps at the caution burn,
+		// then green laps at the green burn.
+		var latestLap = w.latest;
+		var earliestLap = w.earliest;
+		var greenLatestLap = w.latest;
+		if (cautionLeft > 0) {
+			var spare = o.fuelLeft - o.reserve;
+			var laps = spare / burn < cautionLeft
+				? Math.floor(spare / burn + 1e-9)
+				: cautionLeft + Math.floor((spare - cautionLeft * burn) / o.burnRate + 1e-9);
+			latestLap = Math.max(o.lap + laps, o.lap + 1);
+			earliestLap = Math.min(earliestLap, latestLap);
+		}
+
+		var latestMs = until(latestLap, cautionLeft);
+		var earliestMs = until(earliestLap, cautionLeft);
+		var out = {
+			status: 'wait', caution: caution, cautionLeft: cautionLeft, lapMs: lapMs,
+			earliestMs: earliestMs, latestMs: latestMs,
+			earliestAt: o.nowMs + earliestMs, latestAt: o.nowMs + latestMs,
+			earliestLap: earliestLap, latestLap: latestLap
+		};
+		// "No stop needed" is a green-pace fact: a caution assumption alone never says it.
+		if (o.timeLeftMs > 0 && until(greenLatestLap, 0) >= o.timeLeftMs) {
+			out.status = 'finish';
+		} else if (latestLap <= o.lap + 1) {
+			out.status = 'now';
+		} else if (earliestLap <= o.lap + 1) {
+			out.status = 'window';
+		}
+		return out;
+	}
+
+	/**
+	 * What kind of stop a sheet row is: 'pit' for a lap the car pitted on,
+	 * 'planned' for a stop the forecast predicts (a future lap: the plan, not
+	 * a pit), or null for no stop.
+	 */
+	function stopKind(row) {
+		if (!row || !row.isPit) {
+			return null;
+		}
+		return row.predicted ? 'planned' : 'pit';
+	}
+
 	return {
+		stopKind: stopKind,
+		stopTime: stopTime,
+		isCautionFlagText: isCautionFlagText,
 		compute: compute,
+		liveFuel: liveFuel,
 		forecast: forecast,
 		stats: stats,
 		pressureMethod: pressureMethod,

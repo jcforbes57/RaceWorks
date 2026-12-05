@@ -11,7 +11,9 @@ use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
+use RaceWorks\FuelCommands;
 use RaceWorks\FuelJugs;
+use RaceWorks\LapDriver;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
 use RaceWorks\RunSheetTires;
@@ -217,7 +219,7 @@ final class StrategyController {
 				$number = $entry ? scope()->value('SELECT race_number FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $entry]) : null;
 				$copy = $prev ? array_intersect_key($prev, array_flip(['reserve_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l',
 					'full_fill_seconds', 'jug_fill_l', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'stint_rule_text', 'track_length_km',
-					'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa',
+					'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'caution_lap_factor', 'caution_fuel_factor', 'caution_laps', 'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa',
 					'cold_min_rear_kpa', 'hot_min_kpa', 'transit_fuel_l'])) : ['reserve_l' => 0];
 				$made = scope()->transaction(function ($s) use ($sessions, $eventId, $entry, $number, $tank, $rate, $lapMs, $copy, $setTires, $zone) {
 					$made = 0;
@@ -464,38 +466,7 @@ final class StrategyController {
 		$absorbed = [];
 
 		scope()->transaction(function ($s) use ($incoming, $plan, $people, &$saved, &$rejected, &$absorbed) {
-			// Lock the plan row first: telemetry filling this sheet takes the
-			// same lock, so a lap save and a fill never interleave.
-			$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
-			foreach ($incoming as $lap) {
-				$row = is_array($lap) ? $this->cleanLap($lap, $people) : null;
-				if ($row === null) {
-					$rejected[] = is_array($lap) ? ($lap['id'] ?? null) : null;
-					continue;
-				}
-				$existing = $s->find('strategy_laps', $row['id']);
-				if ($existing !== null && $existing['plan_id'] !== $plan['id']) {
-					$rejected[] = $row['id'];
-					continue;
-				}
-				if ($existing !== null) {
-					$s->update('strategy_laps', $row['id'], array_diff_key(Telemetry::keepFilled($row, $existing, Auth::userId(),
-						isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
-						isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null), ['id' => 1]), false);
-				} else {
-					$row = Telemetry::absorbTwin($s, $plan['id'], $row, $absorbed);
-					if (!array_key_exists('lap_source', $row)) {
-						$row['lap_source'] = $row['lap_ms'] === null ? null : Timing::MANUAL;
-					}
-					$s->insert('strategy_laps', $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()], false);
-				}
-				$saved[] = $row['id'];
-			}
-			Telemetry::reconcile($s, $plan['id']);
-			$s->execute(
-				'UPDATE strategy_plans SET revision = revision + 1, editor_seen_at = :now WHERE id = :id AND team_id = :team_id',
-				['id' => $plan['id'], 'now' => Time::nowUtc()],
-			);
+			$this->storeLaps($s, $plan, $incoming, $people, $saved, $rejected, $absorbed);
 		});
 		RunSheetTires::rebuild(scope(), $plan['id']);
 		self::syncTrackSession(scope(), $plan);
@@ -510,6 +481,70 @@ final class StrategyController {
 			// The saved rows as stored now, with anything telemetry filled.
 			'laps' => array_values(array_filter($this->laps($plan['id']), fn ($l) => in_array($l['id'], $saved, true))),
 		]);
+	}
+
+	/**
+	 * Store one saveLaps batch inside the plan's transaction: lock the plan,
+	 * write each lap, then settle drivers (LapDriver) and reconcile.
+	 *
+	 * @param array<string, int> $people
+	 */
+	public function storeLaps(Scope $s, array $plan, array $incoming, array $people, array &$saved, array &$rejected, array &$absorbed): void {
+		$created = [];
+		$driverSet = [];
+		// Lock the plan row first: telemetry filling this sheet takes the
+		// same lock, so a lap save and a fill never interleave.
+		$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
+		foreach ($incoming as $lap) {
+			$row = is_array($lap) ? $this->cleanLap($lap, $people) : null;
+			if ($row === null) {
+				$rejected[] = is_array($lap) ? ($lap['id'] ?? null) : null;
+				continue;
+			}
+			$existing = $s->find('strategy_laps', $row['id']);
+			if ($existing !== null && $existing['plan_id'] !== $plan['id']) {
+				$rejected[] = $row['id'];
+				continue;
+			}
+			if ($existing !== null) {
+				if ($row['driver_person_id'] !== null && $row['driver_person_id'] !== $existing['driver_person_id']) {
+					$driverSet[$row['id']] = $existing['driver_person_id'];
+				}
+				$s->update('strategy_laps', $row['id'], array_diff_key(Telemetry::keepFilled($row, $existing, Auth::userId(),
+					isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
+					isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null), ['id' => 1]), false);
+			} else {
+				$row = Telemetry::absorbTwin($s, $plan['id'], $row, $absorbed);
+				if (!array_key_exists('lap_source', $row)) {
+					$row['lap_source'] = $row['lap_ms'] === null ? null : Timing::MANUAL;
+				}
+				$s->insert('strategy_laps', $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()], false);
+				$created[$row['id']] = $row;
+				if ($row['driver_person_id'] !== null) {
+					$driverSet[$row['id']] = null;
+				}
+			}
+			$saved[] = $row['id'];
+		}
+		// New rows sent with no driver take the previous row's (in seq order, so a
+		// batch carries it down); then each driver the crew set fills the blanks after it.
+		uasort($created, fn ($x, $y) => $x['seq'] <=> $y['seq']);
+		foreach ($created as $c) {
+			if ($c['driver_person_id'] === null) {
+				$d = LapDriver::forNewRow($s, $plan['id'], (int) $c['seq']);
+				if ($d !== null) {
+					$s->update('strategy_laps', $c['id'], ['driver_person_id' => $d], false);
+				}
+			}
+		}
+		foreach ($driverSet as $rid => $was) {
+			LapDriver::cascade($s, $plan['id'], $rid, $was);
+		}
+		Telemetry::reconcile($s, $plan['id']);
+		$s->execute(
+			'UPDATE strategy_plans SET revision = revision + 1, editor_seen_at = :now WHERE id = :id AND team_id = :team_id',
+			['id' => $plan['id'], 'now' => Time::nowUtc()],
+		);
 	}
 
 	/**
@@ -542,6 +577,31 @@ final class StrategyController {
 		}
 		$this->bumpPlan($id);
 		return $this->fillReply($request, $id, $message);
+	}
+
+	/**
+	 * "Refuelled now" and "Undo last refuel": store the command for the sheet's
+	 * car, for the podium-tap bridge to apply (FuelCommands). Anyone with
+	 * strategy.edit may press them, whoever is in control of the lap log: they
+	 * change the car's fuel counters, not the log.
+	 */
+	public function fuelCommand(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$assetId = $plan['entry_id'] ? scope()->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
+		$kind = (string) ($request->json()['kind'] ?? '');
+		if ($assetId === null) {
+			return Response::json(['error' => 'Choose the car for this run sheet first.'], 422);
+		}
+		try {
+			FuelCommands::create(scope(), $assetId, $kind, Auth::userId());
+		} catch (\InvalidArgumentException $e) {
+			return Response::json(['error' => $e->getMessage()], 422);
+		}
+		return Response::json([
+			'ok' => true,
+			'message' => $kind === 'undo' ? 'Undo sent to the bridge.' : 'Refuelled now sent to the bridge.',
+			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+		]);
 	}
 
 	/**
@@ -934,7 +994,7 @@ final class StrategyController {
 		$keys = ['id', 'name', 'mode', 'race_start_at', 'race_length_ms', 'track_length_km', 'tank_capacity_l', 'reserve_l', 'start_fuel_l',
 			'fuel_per_lap_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l', 'target_lap_ms', 'full_fill_seconds',
 			'jug_fill_l', 'required_stops', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'stint_rule_text', 'session_id',
-			'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger',
+			'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'caution_lap_factor', 'caution_fuel_factor', 'caution_laps',
 			'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa',
 			'transit_fuel_l', 'intended_laps', 'pumpout_l', 'dash_start_l', 'dash_end_l',
 			'summary_best_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill'];

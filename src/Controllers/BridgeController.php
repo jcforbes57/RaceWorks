@@ -21,7 +21,8 @@ final class BridgeController {
 
 	public function follow(Request $request): Response {
 		$bridge = $this->bridge($request);
-		return $bridge instanceof Response ? $bridge : Response::json($bridge->follow());
+		$id = trim((string) $request->query('bridge_id', ''));
+		return $bridge instanceof Response ? $bridge : Response::json($bridge->follow(null, $id === '' ? null : mb_substr($id, 0, 64)));
 	}
 
 	public function status(Request $request): Response {

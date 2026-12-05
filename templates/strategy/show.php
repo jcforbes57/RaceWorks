@@ -51,6 +51,13 @@ $carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry
 			<?= $light('light-telemetry', 'Telemetry', $telemetryReady ? 'telemetry' : null, (bool) $plan['telemetry_fill'], $telemetryReady ? 'Telemetry' : 'not set up for this car', $telemetryReady) ?>
 			<span id="telemetry-status"><?= $telemetryReady ? '' : ($entry ? 'Telemetry: set the Podium device on ' . e($entry['nickname']) . ' to use it.' . $carLink : 'Telemetry: choose the car for this run sheet (Settings) to use it.') ?></span>
 		</div>
+		<?php if ($telemetryReady && can('strategy.edit')): ?>
+		<div class="feed-row fuel-cmd-row">
+			<button type="button" class="btn fuel-cmd" id="fuel-refuel" data-kind="refuel" data-url="<?= e(url('/strategy/' . $plan['id'] . '/fuel-command')) ?>" title="Tell the bridge the car has just been refuelled: Dash used restarts at 0 and the stop is ticked on the next lap">Refuelled now</button>
+			<button type="button" class="btn fuel-cmd" id="fuel-undo" data-kind="undo" data-url="<?= e(url('/strategy/' . $plan['id'] . '/fuel-command')) ?>" title="Take back the last refuel the bridge counted (the wheel button, the tank level or Refuelled now): Dash used goes back and its stop is unticked">Undo last refuel</button>
+			<span id="fuel-command-status" aria-live="polite"></span>
+		</div>
+		<?php endif; ?>
 		<div class="feed-row">
 			<?= $light('light-timing', 'Live timing', $timingReady ? 'timing-fill' : null, (bool) $plan['timing_fill'], $timingReady ? 'Race Monitor' : 'no Race Monitor race on the event', $timingReady) ?>
 			<?php if ($timingReady): ?><span class="rm-flag" id="rm-flag" role="status" aria-live="polite" hidden></span><?php endif; ?>
@@ -81,6 +88,7 @@ $carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry
 <div class="lap-clock" id="lap-clock" aria-label="Where the car should be on this lap"></div>
 
 <div class="readout mode-<?= e($mode) ?>" id="readout" aria-live="polite"></div>
+<p class="live-fuel-note" id="live-fuel-note" hidden></p>
 
 <section class="tires-panel" id="tires-panel" aria-label="Tires"></section>
 
