@@ -1016,6 +1016,7 @@ final class Resources {
 					'laps_danger' => ['label' => 'Laps to reserve: red from', 'type' => 'decimal', 'placeholder' => '5', 'help' => 'Blank = 5 laps'],
 					'caution_lap_factor' => ['label' => 'Caution: lap time factor', 'type' => 'decimal', 'placeholder' => '1.4', 'help' => 'For the time-to-stop estimate under caution when this sheet has no yellow laps yet: a yellow lap takes this many times a green lap. Blank = 1.4'],
 					'caution_fuel_factor' => ['label' => 'Caution: fuel factor', 'type' => 'decimal', 'placeholder' => '0.5', 'help' => 'A yellow lap uses this share of a green lap\'s fuel (when no yellow rate is set above). Blank = 0.5'],
+					'caution_laps' => ['label' => 'Caution: laps assumed to last', 'type' => 'int', 'placeholder' => '3', 'help' => 'The time-to-stop estimate under caution assumes the caution lasts this many more laps, then green. A caution that has run longer is assumed to last 1 more. Blank = 3'],
 					'tire_base_tire_c' => ['label' => 'Tires: baseline tire temp', 'type' => 'temp', 'placeholder' => '87',
 						'help' => 'The tire temperature the baseline pressures are defined at. The tire pressure panel corrects the start pressure by 0.06 psi per °F away from it.'],
 					'tire_base_track_c' => ['label' => 'Tires: base track temp', 'type' => 'temp', 'placeholder' => '87',

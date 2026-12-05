@@ -627,35 +627,50 @@ test('stop time under caution with caution laps on the sheet uses their medians'
 	const r = S.stopTime(stopIn({ rows }));
 	assert.strictEqual(r.caution, true);
 	assert.strictEqual(r.lapMs, 160000);
-	// 1.0 L per caution lap: 28 L above reserve is 28 laps, so the latest lap moves from 34 to 48.
-	assert.strictEqual(r.latestLap, 48);
+	// The 3 yellow laps already run are not more than the assumed 3, so 3 more:
+	// 3 laps at 1.0 L, then 25 L left at 2.0 L is 12 green laps: latest lap 35.
+	assert.strictEqual(r.cautionLeft, 3);
+	assert.strictEqual(r.latestLap, 35);
 	assert.strictEqual(r.earliestLap, 30);
-	assert.strictEqual(r.earliestMs, 140000 + 9 * 160000);
-	assert.strictEqual(r.latestMs, 140000 + 27 * 160000);
+	assert.strictEqual(r.earliestMs, 140000 + 2 * 160000 + 7 * 100000);
+	assert.strictEqual(r.latestMs, 140000 + 2 * 160000 + 12 * 100000);
 });
 
 test('stop time under caution with no caution laps uses the factors (1.4 lap time, 0.5 fuel by default)', () => {
 	const r = S.stopTime(stopIn({ liveFlag: { live: true, stale: false, flag: 'Yellow' } }));
 	assert.strictEqual(r.caution, true);
 	assert.strictEqual(r.lapMs, 140000);
-	assert.strictEqual(r.latestLap, 20 + 28);
-	assert.strictEqual(r.earliestMs, 120000 + 9 * 140000);
+	assert.strictEqual(r.cautionLeft, 3);
+	assert.strictEqual(r.latestLap, 35);
+	assert.strictEqual(r.earliestMs, 120000 + 2 * 140000 + 7 * 100000);
+	assert.strictEqual(r.latestMs, 120000 + 2 * 140000 + 12 * 100000);
 	const custom = S.stopTime(stopIn({ liveFlag: { live: true, flag: 'Code 35' }, lapFactor: 2, fuelFactor: 0.8 }));
 	assert.strictEqual(custom.lapMs, 200000);
-	assert.strictEqual(custom.latestLap, 20 + Math.floor(28 / 1.6));
+	assert.strictEqual(custom.latestLap, 34, '3 laps at 1.6 L, then 23.2 L at 2.0 L is 11 green laps');
 });
 
 test('stop time under caution with no caution laps uses the plan\'s yellow fuel rate over the factor', () => {
 	const r = S.stopTime(stopIn({ liveFlag: { live: true, flag: 'Yellow' }, cautionRateL: 1.6 }));
 	assert.strictEqual(r.lapMs, 140000);
-	assert.strictEqual(r.latestLap, 20 + Math.floor(28 / 1.6));
+	assert.strictEqual(r.latestLap, 34);
+});
+
+test('stop time assumes a set number of caution laps, then 1 more once a caution has run longer', () => {
+	const live = { live: true, stale: false, flag: 'Yellow' };
+	assert.strictEqual(S.stopTime(stopIn({ liveFlag: live, cautionLaps: 5 })).cautionLeft, 5);
+	assert.strictEqual(S.stopTime(stopIn({ liveFlag: live })).cautionLeft, 3, 'default is 3');
+	const longRun = stopIn().rows.concat([lapRow('Y', 150000), lapRow('YG', 170000), lapRow('Y', 160000), lapRow('Y', 160000)]);
+	const r = S.stopTime(stopIn({ rows: longRun, liveFlag: live }));
+	assert.strictEqual(r.cautionLeft, 1, '4 yellow laps plus the live one is more than 3');
+	// One more caution lap (160 s, 20 s of it run), then green laps.
+	assert.strictEqual(r.latestMs, 140000 + (r.latestLap - 21) * 100000);
 });
 
 test('stop time with caution laps but no yellow fuel rate uses the fuel factor', () => {
 	const rows = stopIn().rows.concat([lapRow('Y', 150000, { burn: 2.0 }), lapRow('Y', 170000, { burn: 2.0 })]);
 	const r = S.stopTime(stopIn({ rows, cautionRateKnown: false }));
 	assert.strictEqual(r.lapMs, 160000);
-	assert.strictEqual(r.latestLap, 48);
+	assert.strictEqual(r.latestLap, 35);
 });
 
 test('stop time returns to green pace once the caution ends', () => {
@@ -679,8 +694,8 @@ test('stop time: in the window and stop now', () => {
 test('stop time: the finish comes before the stop', () => {
 	const r = S.stopTime(stopIn({ timeLeftMs: 1000000 }));
 	assert.strictEqual(r.status, 'finish');
-	const slow = S.stopTime(stopIn({ liveFlag: { live: true, flag: 'FCY' }, timeLeftMs: 3000000 }));
-	assert.strictEqual(slow.status, 'finish', 'under caution the fuel now reaches the flag');
+	const slow = S.stopTime(stopIn({ liveFlag: { live: true, flag: 'FCY' }, timeLeftMs: 1800000 }));
+	assert.strictEqual(slow.status, 'wait', 'a caution assumption alone never says no stop needed');
 });
 
 test('stop time: nothing to say without a window', () => {

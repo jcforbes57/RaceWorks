@@ -517,30 +517,30 @@
 			nowMs: now, lastCrossingMs: lastCrossingMs(lastRows),
 			liveFlag: o.live ? { live: true, stale: !!o.stale, flag: o.flag } : null,
 			cautionRateKnown: p.cautionExplicit !== null || driverCaution, cautionRateL: p.cautionExplicit,
-			lapFactor: p.cautionLapFactor, fuelFactor: p.cautionFuelFactor
+			lapFactor: p.cautionLapFactor, fuelFactor: p.cautionFuelFactor, cautionLaps: p.cautionLaps
 		});
 	}
 	function stopTimeParts(est) {
 		if (!est || est.status === 'none') { return null; }
-		var tag = est.caution ? ' (under caution)' : '';
-		var range = function (a, b, f) { return a === b || f(a) === f(b) ? f(a) : f(a) + '–' + f(b); };
 		var count = function (ms) { return S.fmtMs(ms, false, 0); };
-		var at = clockOfDay;
-		var parts = { cls: est.caution ? 'warn' : '', title: 'Expecting ' + fmt(est.lapMs) + ' laps' + (est.caution ? ' under caution' : ' at green pace') + ', laps ' + est.earliestLap + '–' + est.latestLap };
+		var tag = est.caution ? ' (under caution)' : '';
+		var parts = {
+			cls: est.caution ? 'warn' : '', opens: '', label: 'Pit by time' + tag,
+			title: 'Expecting ' + fmt(est.lapMs) + ' laps' + (est.caution ? ' under caution' : ' at green pace') + ', pit by lap ' + est.latestLap
+				+ (est.earliestLap !== est.latestLap ? ' (window from lap ' + est.earliestLap + ')' : '')
+				+ (est.caution ? '. Assumes ' + est.cautionLeft + ' more caution lap' + (est.cautionLeft === 1 ? '' : 's') + ', then green' : '')
+		};
 		if (est.status === 'finish') {
-			return Object.assign(parts, { text: 'No stop needed', sub: est.caution ? 'fuel lasts if caution holds' : 'fuel lasts to the flag', label: 'Stop in' + tag, cls: 'good' });
+			return Object.assign(parts, { text: 'No stop needed', sub: 'fuel lasts to the flag', cls: 'good' });
 		}
 		if (est.status === 'now') {
-			return Object.assign(parts, { text: 'Stop now', sub: 'last lap to pit', label: 'Stop in' + tag, cls: 'bad' });
+			return Object.assign(parts, { text: 'Stop now', sub: 'last lap to pit', cls: 'bad' });
 		}
-		if (est.status === 'window') {
-			return Object.assign(parts, { text: 'In the window', sub: 'stop by ' + count(est.latestMs) + ' · ~' + at(est.latestAt), label: 'Stop' + tag, cls: 'good' });
-		}
-		return Object.assign(parts, {
-			text: range(est.earliestMs, est.latestMs, count),
-			sub: '~' + range(est.earliestAt, est.latestAt, at),
-			label: 'Stop in' + tag
-		});
+		parts.text = 'Pit by ' + count(est.latestMs);
+		parts.sub = '~' + clockOfDay(est.latestAt);
+		if (est.status === 'wait') { parts.opens = 'window opens in ' + count(est.earliestMs); }
+		else { parts.cls = est.caution ? 'warn' : 'good'; }
+		return parts;
 	}
 	function stopTimeCell(box, s) {
 		var x = stopTimeParts(stopEstimate(s));
@@ -550,6 +550,7 @@
 		div.id = 'ro-stop';
 		div.title = x.title;
 		div.insertBefore(cell('span', x.sub, 'sub'), div.lastChild);
+		div.insertBefore(cell('span', x.opens, 'sub opens'), div.lastChild);
 	}
 	function tickStopTime() {
 		var div = $('ro-stop');
@@ -560,6 +561,7 @@
 		div.title = x.title;
 		div.querySelector('.val').textContent = x.text;
 		div.querySelector('.sub').textContent = x.sub;
+		div.querySelector('.opens').textContent = x.opens;
 		div.querySelector('.lbl').textContent = x.label;
 	}
 

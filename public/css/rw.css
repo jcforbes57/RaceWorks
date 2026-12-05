@@ -1397,3 +1397,5 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 /* Time until the next stop: two columns wide, the clock times under the countdown. */
 .readout > div.stop-time { grid-column: span 2; }
 .readout > div.stop-time .sub { display: block; font-family: var(--mono); font-size: 0.78rem; color: var(--text-2); }
+.readout > div.stop-time .opens:empty { display: none; }
+.readout > div.stop-time .opens { font-size: 0.7rem; color: var(--text-3); }

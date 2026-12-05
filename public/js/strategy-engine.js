@@ -98,6 +98,7 @@
 			},
 			cautionLapFactor: num(p.caution_lap_factor) > 0 ? num(p.caution_lap_factor) : CAUTION_LAP_FACTOR,
 			cautionFuelFactor: num(p.caution_fuel_factor) > 0 ? num(p.caution_fuel_factor) : CAUTION_FUEL_FACTOR,
+			cautionLaps: num(p.caution_laps) > 0 ? Math.round(num(p.caution_laps)) : CAUTION_LAPS_ASSUMED,
 			jugFill: jugFill,
 			jugFillSource: jugFillSource,
 			jugStops: stops
@@ -958,6 +959,7 @@
 
 	var CAUTION_LAP_FACTOR = 1.4;
 	var CAUTION_FUEL_FACTOR = 0.5;
+	var CAUTION_LAPS_ASSUMED = 3;
 	var GREEN_LAPS_USED = 5;
 	var GREEN_LAPS_MIN = 3;
 	var CAUTION_LAPS_USED = 5;
@@ -983,14 +985,17 @@
 	 * the sheet's recent Y laps (2 at least; the fuel only when the plan has a
 	 * yellow rate). Without them the lap time is the plan's caution factor
 	 * (default x1.4) and the fuel is the plan's yellow rate, else its fuel
-	 * factor (default x0.5). Slower laps at less fuel move the stop later in time; the
-	 * latest lap is recomputed from the fuel aboard at the caution burn rate.
+	 * factor (default x0.5). The caution is assumed to last cautionLaps more
+	 * laps (default 3; 1 once it has run longer than that), then green: the
+	 * first laps take caution time and fuel, the rest green. "finish" is
+	 * decided at green pace, never by the caution assumption.
 	 *
 	 * in:  rows (compute() rows), windows, lap, fuelLeft, reserve, burnRate,
 	 *      avgGreenMs, targetMs, timeLeftMs, nowMs, lastCrossingMs,
 	 *      liveFlag ({live, stale, flag} from field timing, or null),
-	 *      cautionRateKnown, cautionRateL (the plan's yellow litres per lap or null), lapFactor, fuelFactor
-	 * out: { status, caution, lapMs, earliestMs, latestMs, earliestAt, latestAt,
+	 *      cautionRateKnown, cautionRateL (the plan's yellow litres per lap or null), lapFactor, fuelFactor,
+	 *      cautionLaps
+	 * out: { status, caution, cautionLeft, lapMs, earliestMs, latestMs, earliestAt, latestAt,
 	 *        earliestLap, latestLap }
 	 *   status: 'none' (no window or no lap time) | 'finish' (the fuel lasts to
 	 *           the flag) | 'wait' (the stop is ahead) | 'window' (the window is
@@ -998,7 +1003,7 @@
 	 */
 	function stopTime(o) {
 		var windows = o.windows || [];
-		var none = { status: 'none', caution: false, lapMs: null, earliestMs: null, latestMs: null, earliestAt: null, latestAt: null, earliestLap: null, latestLap: null };
+		var none = { status: 'none', caution: false, cautionLeft: 0, lapMs: null, earliestMs: null, latestMs: null, earliestAt: null, latestAt: null, earliestLap: null, latestLap: null };
 		if (!windows.length || !(o.burnRate > 0)) {
 			return none;
 		}
@@ -1053,27 +1058,59 @@
 		}
 
 		var w = windows[0];
+		var greenMsLap = greenMs || lapMs;
+		var since = o.lastCrossingMs ? Math.max(o.nowMs - o.lastCrossingMs, 0) : 0;
+
+		// The caution is assumed to last cautionLaps more laps from now (1 more
+		// once it has already run longer than that), then green.
+		var cautionLeft = 0;
+		if (caution) {
+			var run = 0;
+			for (var k = rows.length - 1; k >= 0 && (rows[k].flag === 'Y' || rows[k].flag === 'YG'); k--) {
+				run++;
+			}
+			if (live) {
+				run++;
+			}
+			var assumed = o.cautionLaps > 0 ? Math.round(o.cautionLaps) : CAUTION_LAPS_ASSUMED;
+			cautionLeft = run > assumed ? 1 : assumed;
+		}
+
+		// Time until the end of lap lapNo: what is left of the lap in progress,
+		// then whole laps; the first cautionLeft laps at caution pace.
+		var until = function (lapNo, cLeft) {
+			var m = Math.max(lapNo - o.lap, 1);
+			var cLaps = Math.min(m, cLeft);
+			if (cLaps === 0) {
+				return Math.max(greenMsLap - since, 0) + (m - 1) * greenMsLap;
+			}
+			return Math.max(lapMs - since, 0) + (cLaps - 1) * lapMs + (m - cLaps) * greenMsLap;
+		};
+
+		// The latest lap the fuel allows: caution laps at the caution burn,
+		// then green laps at the green burn.
 		var latestLap = w.latest;
 		var earliestLap = w.earliest;
-		if (caution && burn !== o.burnRate) {
-			latestLap = Math.max(o.lap + Math.floor((o.fuelLeft - o.reserve) / burn + 1e-9), o.lap + 1);
+		var greenLatestLap = w.latest;
+		if (cautionLeft > 0) {
+			var spare = o.fuelLeft - o.reserve;
+			var laps = spare / burn < cautionLeft
+				? Math.floor(spare / burn + 1e-9)
+				: cautionLeft + Math.floor((spare - cautionLeft * burn) / o.burnRate + 1e-9);
+			latestLap = Math.max(o.lap + laps, o.lap + 1);
 			earliestLap = Math.min(earliestLap, latestLap);
 		}
 
-		// What is left of the lap in progress, then whole laps after it.
-		var since = o.lastCrossingMs ? Math.max(o.nowMs - o.lastCrossingMs, 0) : 0;
-		var rest = Math.max(lapMs - since, 0);
-		var until = function (lapNo) { return rest + Math.max(lapNo - o.lap - 1, 0) * lapMs; };
-		var latestMs = until(latestLap);
-		var earliestMs = until(earliestLap);
-
+		var latestMs = until(latestLap, cautionLeft);
+		var earliestMs = until(earliestLap, cautionLeft);
 		var out = {
-			status: 'wait', caution: caution, lapMs: lapMs,
+			status: 'wait', caution: caution, cautionLeft: cautionLeft, lapMs: lapMs,
 			earliestMs: earliestMs, latestMs: latestMs,
 			earliestAt: o.nowMs + earliestMs, latestAt: o.nowMs + latestMs,
 			earliestLap: earliestLap, latestLap: latestLap
 		};
-		if (o.timeLeftMs > 0 && latestMs >= o.timeLeftMs) {
+		// "No stop needed" is a green-pace fact: a caution assumption alone never says it.
+		if (o.timeLeftMs > 0 && until(greenLatestLap, 0) >= o.timeLeftMs) {
 			out.status = 'finish';
 		} else if (latestLap <= o.lap + 1) {
 			out.status = 'now';
