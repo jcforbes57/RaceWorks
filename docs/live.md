@@ -56,7 +56,7 @@ Data older than it can be trusted for is left out: a telemetry sample over 30 s 
  "video": {"youtube_url": "https://www.youtube.com/live/8aOSqT4Tcws", "embed_url": "https://www.youtube.com/embed/8aOSqT4Tcws?autoplay=1&mute=1"}}
 ```
 
-Differences from the draft contract: `video.embed_url` is added (what the page embeds); `car.name` is the team's name; `lap.predicted_ms`, `lap.delta_ms` and `lap.pred_utc` are added.
+Differences from the draft contract: `video.embed_url` is added (what the page embeds); `car.name` is the team's name; `lap.predicted_ms`, `lap.delta_ms` and `lap.pred_utc` are added (all null under a caution: Code 35, or a flag named red, yellow, FCY, caution, full course or purple, case-insensitive; the same words are in `Live::CAUTION_WORDS` and `FLAG_WORDS` in overlay-common.js).
 
 Where each value comes from:
 

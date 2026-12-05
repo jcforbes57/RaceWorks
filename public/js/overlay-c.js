@@ -13,7 +13,9 @@
 	var hud = document.getElementById('hud'), tab = document.getElementById('tab');
 
 	O.run(function (d) {
-		var f = O.flagState(d), p = d.position, l = d.lap, g = d.gap, t = d.telemetry || {}, dl = O.fmtDelta(l.delta_ms);
+		var f = O.flagState(d), p = d.position, l = d.lap, g = d.gap, t = d.telemetry || {}, dl = O.fmtDelta(f.loud ? null : l.delta_ms);
+		// Under a caution the logger's prediction means nothing.
+		var predicted = f.loud ? null : l.predicted_ms;
 		var cls = d.car.class ? esc(d.car.class) : '';
 		var num = function (v) { return v == null ? '—' : esc(v); };
 		document.body.className = f.loud ? 'loud ' + f.kind : '';
@@ -26,7 +28,7 @@
 			'<b>P' + num(p.overall) + '</b> overall of ' + num(p.overall_of) + '</span></div>' +
 			'<div class="clk"><span class="t">' + O.fmtClock(d.session.time_left_s) + '<small>TO GO</small></span>' +
 			'<span class="flag" style="color:' + (COL[f.kind] || '#ccc') + '"><i style="background:' + (COL[f.kind] || '#888') + '"></i>' + esc(SHORT[f.kind] || f.label) + '</span></div>' +
-			'<div class="pred"><span class="k">PRED</span><b>' + O.fmtLap(l.predicted_ms) + '</b><span class="dl ' + dl.cls + '">' + dl.text + '</span></div>' +
+			'<div class="pred"><span class="k">PRED</span><b>' + O.fmtLap(predicted) + '</b><span class="dl ' + dl.cls + '">' + dl.text + '</span></div>' +
 			'<div class="rows"><span class="k">LAP</span><b>' + num(l.number) + '</b><span class="k">PREV</span><b>' + O.fmtLap(l.last_ms) + '</b>' +
 			'<span class="k">BEST</span><b>' + O.fmtLap(l.best_ms) + '</b><span class="k">CLASS</span><b class="cb">' + O.fmtLap(l.class_best_ms) + '</b></div>' +
 			'<div class="gaps"><span class="up">' + (g.ahead ? '▲ #' + esc(g.ahead.car) + ' ' + O.fmtGap(g.ahead.ms) : '') + '</span>' +

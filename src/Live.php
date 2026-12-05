@@ -26,6 +26,24 @@ final class Live {
 	/** The driver on the run sheet's latest lap is the current driver for this long after that lap was entered. */
 	public const DRIVER_FRESH_S = 10_800;
 
+	/** Flag names (lowercase fragments) that are a caution; same words as FLAG_WORDS in public/js/overlay-common.js. */
+	public const CAUTION_WORDS = ['code 35', 'code35', 'code-35', 'purple', 'red', 'yellow', 'fcy', 'caution', 'full course'];
+
+	/** Whether the flag the page shows is a caution: Code 35, or the local or official flag named one. */
+	public static function underCaution(?string $official, ?string $local, bool $code35): bool {
+		if ($code35) {
+			return true;
+		}
+		foreach ([$local, $official] as $name) {
+			foreach (self::CAUTION_WORDS as $w) {
+				if ($name !== null && str_contains(strtolower($name), $w)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	/** Where cached JSON lives (tests point it elsewhere). */
 	public static ?string $cacheDir = null;
 
@@ -216,7 +234,9 @@ final class Live {
 		}
 
 		$tel = self::telemetry($s, $car['id'], $nowMs);
-		$lap += $tel['pred'];
+		// RaceCapture's prediction means nothing under a caution.
+		$lap += self::underCaution($official, $tel['flags']['local'], $tel['flags']['code35'])
+			? ['predicted_ms' => null, 'delta_ms' => null, 'pred_utc' => null] : $tel['pred'];
 		// The previous lap: official timing's, else the logger's latest whole lap of the last half hour.
 		$lap['last_ms'] ??= self::int($s->value(
 			'SELECT tl.lap_ms FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id

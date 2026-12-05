@@ -1359,7 +1359,7 @@ check($lv['v'] === 1 && $lv['updated_utc'] === $lvNow && $lv['car'] === ['number
 check($lv['driver'] === 'Preston Brown', 'live JSON: the driver is whoever the run sheet\'s latest lap names');
 check($lv['session'] === ['name' => 'Saturday - 8 hour Race', 'kind' => 'race', 'time_left_s' => 28430, 'laps_to_go' => null], 'live JSON: the session');
 check($lv['position'] === ['overall' => 11, 'overall_of' => 78, 'class' => 3, 'class_of' => 14], 'live JSON: positions and counts, overall and in class');
-check($lv['lap'] === ['number' => 13, 'last_ms' => 150100, 'best_ms' => 141003, 'class_best_ms' => 139800, 'class_best_car' => '12', 'predicted_ms' => 147750, 'delta_ms' => -70, 'pred_utc' => $lvNow - 3000], 'live JSON: laps, official last and best, the class best, and the logger\'s predicted lap and delta');
+check($lv['lap'] === ['number' => 13, 'last_ms' => 150100, 'best_ms' => 141003, 'class_best_ms' => 139800, 'class_best_car' => '12', 'predicted_ms' => null, 'delta_ms' => null, 'pred_utc' => null], 'live JSON: laps, official last and best and the class best; no predicted lap while Code 35 and a yellow are out');
 check($lv['gap'] === ['ahead' => ['car' => '91', 'ms' => 2300], 'behind' => ['car' => '77', 'ms' => 1500]], 'live JSON: gaps in class');
 check($lv['flag'] === ['official' => 'Green', 'local' => 'Yellow', 'code35' => true], 'live JSON: the latest official flag, and the FT200\'s local flag and Code 35');
 check($lv['telemetry']['speed_mph'] === 112.4 && $lv['telemetry']['rpm'] === 7450 && $lv['telemetry']['utc'] === $lvNow - 3000, 'live JSON: speed, RPM and when');
@@ -1385,7 +1385,12 @@ check($lvLeaky === [], 'live JSON: no field is named for fuel, pit, strategy, ti
 check(!preg_match('/dash_fuel|61\.5|OilTemp|SECRETNOTE|LIVEKEY|rwt_|podium/i', $lvJson), 'live JSON: no fuel level, other channel value, note or Podium device appears');
 check(!str_contains($lvJson, $lvToken) && !str_contains($lvJson, $teamA), 'live JSON: neither the token nor the team\'s id is in it');
 
+check(Live::underCaution('Green', null, false) === false && Live::underCaution('Yellow', null, false) && Live::underCaution('Full Course Yellow', null, false) && Live::underCaution('CAUTION', null, false)
+	&& Live::underCaution('Red', null, false) && Live::underCaution('Purple', null, false) && Live::underCaution('Green', null, true) && Live::underCaution('Green', 'Yellow', false) && !Live::underCaution(null, null, false) && !Live::underCaution('Finish', null, false), 'predicted lap: cautions are found by name, case-insensitively, and by Code 35');
 // The previous lap: official first, else the logger's latest whole lap; predicted lap and delta are null when 0 or absent.
+$a->execute('DELETE FROM telemetry_flags WHERE team_id = :team_id');
+$lvClear = Live::payload($a, $lvCarRow, $lvNow);
+check($lvClear['flag'] === ['official' => 'Green', 'local' => null, 'code35' => false] && $lvClear['lap']['predicted_ms'] === 147750 && $lvClear['lap']['delta_ms'] === -70 && $lvClear['lap']['pred_utc'] === $lvNow - 3000, 'live JSON: under green the logger\'s predicted lap and delta are given');
 $a->execute('UPDATE timing_laps SET lap_ms = lap_ms + 1 WHERE team_id = :team_id AND asset_id = :a', ['a' => $lvCar]);
 check(Live::payload($a, $lvCarRow, $lvNow)['lap']['last_ms'] === 150101, 'live JSON: the previous lap is official timing\'s when it has one');
 $a->execute('DELETE FROM timing_laps WHERE team_id = :team_id AND asset_id = :a', ['a' => $lvCar]);

@@ -41,21 +41,36 @@
 		return ms < 0 ? { text: '−' + s, cls: 'faster' } : ms > 0 ? { text: '+' + s, cls: 'slower' } : { text: '±0.00', cls: 'even' };
 	}
 
-	// One decision for every look: which flag is showing and whether it is loud.
+	// Race Monitor's and the FT200's flag names, lowercase fragments, per treatment. Checked in
+	// this order, so "code 35" is never read as a yellow. The same words are in Live::FLAG_WORDS
+	// (src/Live.php), which blanks the predicted lap under them.
+	var FLAG_WORDS = {
+		code35: ['code 35', 'code35', 'code-35', 'purple'],
+		red: ['red'],
+		yellow: ['yellow', 'fcy', 'caution', 'full course'],
+		checkered: ['finish', 'checker'],
+		white: ['white'],
+		green: ['green']
+	};
+	var FLAG_LABELS = { code35: 'CODE 35', red: 'RED FLAG', yellow: 'FULL COURSE YELLOW', checkered: 'CHECKERED', white: 'WHITE FLAG', green: 'GREEN' };
+	var LOUD = { code35: true, red: true, yellow: true };
+
+	function flagKind(name) {
+		var raw = String(name || '').toLowerCase();
+		for (var kind in FLAG_WORDS) {
+			if (FLAG_WORDS[kind].some(function (w) { return raw.indexOf(w) >= 0; })) { return kind; }
+		}
+		return null;
+	}
+
+	// One decision for every look: which flag is showing and whether it is loud (a caution).
 	// Code 35 and the car's local flag (FT200) outrank the session flag.
 	function flagState(d) {
-		var f = d.flag || {};
-		if (f.code35) { return { kind: 'code35', label: 'CODE 35', loud: true }; }
-		var raw = String(f.local || f.official || '').toLowerCase();
-		if (raw.indexOf('red') >= 0) { return { kind: 'red', label: 'RED FLAG', loud: true }; }
-		if (raw.indexOf('yellow') >= 0 || raw.indexOf('caution') >= 0 || raw.indexOf('fcy') >= 0) {
-			var localOnly = f.local && String(f.official || '').toLowerCase().indexOf('yellow') < 0;
-			return { kind: 'yellow', label: localOnly ? 'LOCAL YELLOW' : 'FULL COURSE YELLOW', loud: true };
-		}
-		if (raw.indexOf('finish') >= 0 || raw.indexOf('checker') >= 0) { return { kind: 'checkered', label: 'CHECKERED', loud: false }; }
-		if (raw.indexOf('white') >= 0) { return { kind: 'white', label: 'WHITE FLAG', loud: false }; }
-		if (raw.indexOf('green') >= 0) { return { kind: 'green', label: 'GREEN', loud: false }; }
-		return { kind: 'none', label: '', loud: false };
+		var f = d.flag || {}, kind = f.code35 ? 'code35' : (flagKind(f.local) || flagKind(f.official));
+		if (!kind) { return { kind: 'none', label: '', loud: false }; }
+		var label = FLAG_LABELS[kind];
+		if (kind === 'yellow' && f.local && flagKind(f.official) !== 'yellow') { label = 'LOCAL YELLOW'; }
+		return { kind: kind, label: label, loud: !!LOUD[kind] };
 	}
 
 	// The track outline and car dot as SVG in a w x h box, north up, longitude scaled by cos(lat).
@@ -131,5 +146,5 @@
 		setInterval(tick, boot.everyMs || 1000);
 	}
 
-	root.RWOverlay = { esc: esc, fmtLap: fmtLap, fmtGap: fmtGap, fmtClock: fmtClock, fmtDelta: fmtDelta, flagState: flagState, trackSvg: trackSvg, place: place, layout: layout, run: run };
+	root.RWOverlay = { esc: esc, fmtLap: fmtLap, fmtGap: fmtGap, fmtClock: fmtClock, fmtDelta: fmtDelta, flagState: flagState, flagKind: flagKind, trackSvg: trackSvg, place: place, layout: layout, run: run };
 })(window);

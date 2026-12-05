@@ -15,7 +15,9 @@
 	var $ = function (id) { return document.getElementById(id); };
 
 	O.run(function (d) {
-		var f = O.flagState(d), p = d.position, l = d.lap, g = d.gap, t = d.telemetry || {}, dl = O.fmtDelta(l.delta_ms);
+		var f = O.flagState(d), p = d.position, l = d.lap, g = d.gap, t = d.telemetry || {}, dl = O.fmtDelta(f.loud ? null : l.delta_ms);
+		// Under a caution the logger's prediction means nothing.
+		var predicted = f.loud ? null : l.predicted_ms;
 		var cls = d.car.class ? esc(d.car.class) : '';
 		var num = function (v) { return v == null ? '—' : esc(v); };
 		document.body.className = f.loud ? 'loud ' + f.kind : '';
@@ -40,7 +42,7 @@
 			'<div class="t"><div class="k">Best</div><div class="v">' + O.fmtLap(l.best_ms) + '</div></div>' +
 			'<div class="t cb"><div class="k">Class best <span class="s">#' + esc(l.class_best_car) + '</span></div><div class="v">' + O.fmtLap(l.class_best_ms) + '</div></div></div>' +
 			'<div class="pos"><div class="k">' + (cls || 'CLASS') + '</div><div class="v">P' + num(cp) + '</div></div>';
-		$('pred').innerHTML = '<span class="k">PREDICTED LAP</span><span class="v">' + O.fmtLap(l.predicted_ms) + '</span><span class="dl ' + dl.cls + '">' + dl.text + '</span>';
+		$('pred').innerHTML = '<span class="k">PREDICTED LAP</span><span class="v">' + O.fmtLap(predicted) + '</span><span class="dl ' + dl.cls + '">' + dl.text + '</span>';
 		$('mapp').innerHTML =
 			'<div class="top"><span>' + esc(String(d.map.track || '').toUpperCase()) + '</span><span>LIVE POSITION</span></div>' +
 			O.trackSvg(d.map, 400, 240, { stroke: '#e8eef8', under: '#22314a', width: 5, dotColor: '#ff6b35', sf: '#2fb5ff', pad: 16 }) +
