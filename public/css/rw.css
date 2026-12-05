@@ -1054,6 +1054,10 @@ table.sheet td.tire-change { color: var(--cyan); }
 .lap-clock-line { position: relative; flex: 1; height: 10px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: 5px; }
 .lap-clock-dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--green-hi); box-shadow: 0 0 0 2px var(--bg); transition: left 0.25s linear; }
 .lap-clock-text { flex: 0 0 auto; min-width: 21rem; font: 0.75rem var(--mono); color: var(--text-2); text-align: right; }
+.lap-clock.flag-yellow .lap-clock-dot { background: var(--yellow); }
+.lap-clock.flag-red .lap-clock-dot { background: var(--red); }
+.lap-clock.flag-pace .lap-clock-dot { background: var(--text-2); }
+.lap-clock.flag-yellow .lap-clock-line { border-color: var(--yellow); }
 .lap-clock.due .lap-clock-dot { background: var(--orange); }
 .lap-clock.due .lap-clock-text { color: var(--orange); }
 @media (max-width: 700px) {
