@@ -287,7 +287,7 @@ final class SettingsController {
 	public function addTelemetryKey(Request $request): Response {
 		$name = mb_substr($request->str('name'), 0, 80);
 		if ($name === '') {
-			flash('Name the key after where it will be used, e.g. "Pit laptop".', 'error');
+			flash('Name the key after where it will be used, e.g. "Telemetry server".', 'error');
 			return redirect('/settings/telemetry');
 		}
 		$raw = Telemetry::newKey();

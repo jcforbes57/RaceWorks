@@ -1,5 +1,5 @@
 <?= partial('settings/_tabs', ['title' => $title, 'active' => 'telemetry']) ?>
-<p class="lead">Live car telemetry comes from Podium through the podium-tap program on a pit laptop. Give it the address below and a key from this page. Then set each car's Podium device on the car's page, and click the <strong>Telemetry</strong> light on the run sheet to switch it on.</p>
+<p class="lead">Live car telemetry comes from Podium through <strong>podium-tap</strong>, a program running around the clock on a server away from the track; nothing needs to run in the pit. It also follows each event's Race Monitor race. Give it the address below and a key from this page. Then set each car's Podium device on the car's page, and click the <strong>Telemetry</strong> light on the run sheet to switch it on.</p>
 
 <?php if ($notice): ?>
 	<div class="notice notice-ok">
@@ -40,7 +40,7 @@
 <h2>New key</h2>
 <form method="post" action="<?= e(url('/settings/telemetry')) ?>" class="inline-fields">
 	<?= csrf_field() ?>
-	<input name="name" maxlength="80" required placeholder="Pit laptop" aria-label="Key name">
+	<input name="name" maxlength="80" required placeholder="Telemetry server" aria-label="Key name">
 	<button type="submit" class="btn btn-primary">Create key</button>
 </form>
 
