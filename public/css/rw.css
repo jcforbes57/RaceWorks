@@ -1709,7 +1709,8 @@ table.sheet td[data-hint]:hover::after { content: attr(data-hint); position: abs
 body.hdr-pinned .hdr { position: sticky; top: var(--ban-h, 0px); z-index: 45; background: var(--bg); padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 body.hdr-pinned .pinned { display: none; }
 body.hdr-pinned .flag-banner { top: 0; z-index: 46; }
-body.hdr-pinned.run-sheet .sheet-wrap { position: sticky; top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); z-index: 1; background: var(--bg); max-height: calc(100dvh - var(--ban-h, 0px) - var(--hdr-h, 0px)); }
+body.hdr-pinned.run-sheet .sheet-wrap { position: sticky; top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); z-index: 1; background: var(--bg); max-height: calc(100dvh - var(--ban-h, 0px) - var(--hdr-h, 0px) - var(--entry-h, 0px)); scroll-padding: 34px 0 8px; }
+body.hdr-pinned.run-sheet .lap-entry { position: sticky; bottom: 0; z-index: 2; background: var(--bg); margin-bottom: 0; scroll-margin-top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); }
 @media (max-width: 760px) { .pin-btn { display: none; } }
 
 /* The lap clock: a line under the timeline with a dot for where the car should be on this lap, the lap's due time on the right. */
