@@ -547,16 +547,20 @@ final class Telemetry {
 		$num = fn ($k, $max) => is_numeric($item[$k] ?? null) && abs((float) $item[$k]) <= $max ? round((float) $item[$k], 6) : null;
 		// A refuel the refuel count already kept for this stop becomes this
 		// record (keeping its count and fuel after), to be placed again by
-		// the stop's own times.
+		// the stop's own times; unless the tick it made is gone (the crew
+		// unticked it): then it stays as it is, placed.
 		$refuel = empty($item['refuel']) ? null : $this->s->one(
-			'SELECT id FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :asset AND source = \'refuel\'
+			'SELECT id, applied_at, strategy_lap_id FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :asset AND source = \'refuel\'
 			 AND start_at BETWEEN :early AND :late ORDER BY start_at LIMIT 1',
 			['asset' => $session['asset_id'], 'early' => self::dt($startMs - self::SAME_STOP_AFTER_S * 1000), 'late' => self::dt($endMs + self::SAME_STOP_BEFORE_S * 1000)],
 		);
 		if ($refuel !== null) {
+			$ticked = $refuel['strategy_lap_id'] === null ? null
+				: $this->s->value('SELECT is_pit FROM strategy_laps WHERE id = :id AND team_id = :team_id', ['id' => $refuel['strategy_lap_id']]);
+			$again = $refuel['applied_at'] === null || (int) $ticked === 1;
 			$this->s->execute(
 				'UPDATE IGNORE telemetry_pit_stops SET source = \'bridge\', session_id = :session, bridge_id = :bridge, start_at = :start, end_at = :end,
-				 trusted = :trusted, used_before_l = COALESCE(used_before_l, :used), lat = :lat, lon = :lon, dist_from_line_m = :dist, applied_at = NULL
+				 trusted = :trusted, used_before_l = COALESCE(used_before_l, :used), lat = :lat, lon = :lon, dist_from_line_m = :dist' . ($again ? ', applied_at = NULL' : '') . '
 				 WHERE id = :id AND team_id = :team_id',
 				['id' => $refuel['id'], 'session' => $session['id'], 'bridge' => $bridge, 'start' => self::dt($startMs), 'end' => self::dt($endMs),
 					'trusted' => empty($item['trusted']) ? 0 : 1, 'used' => self::litres($item['used_before_l'] ?? null, 'L'),
@@ -720,6 +724,14 @@ final class Telemetry {
 					$holder = (int) $holder['is_pit'] === 1 || (int) $r['is_pit'] !== 1 ? $holder : $r;
 				}
 				$this->stampStop($planId, $stop, $holder, $rows, $index);
+				// The note a row got while the stop waited behind it is done with.
+				$waiting = sprintf(self::STOP_WAITING_NOTE, gmdate('H:i:s', intdiv($startMs, 1000)));
+				foreach ($rows as $r) {
+					if ($r['notes'] === $waiting) {
+						self::write($this->s, 'strategy_laps', $r['id'], ['notes' => null]);
+						$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+					}
+				}
 				$this->s->execute('UPDATE telemetry_pit_stops SET applied_at = UTC_TIMESTAMP() WHERE id = :id AND team_id = :team_id', ['id' => $stop['id']]);
 			});
 		}

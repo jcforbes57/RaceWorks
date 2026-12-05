@@ -2293,6 +2293,11 @@ check($sTicked() === [4, 6, 8], 'stop lap: a stop at the crossing goes on the la
 $sOfficial(10, 11, 12);
 $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sSample($S0 + 1010000, 1), $sSample($S0 + 1020000, 2), $sLap(2, $S0 + 1150000, 2)]]);
 check($sTicked() === [4, 6, 8, 11], 'stop lap: a refuel after its lap posted ticks that lap at once');
+// The crew unticks it; the bridge's stop for that refuel then arrives (its times put it a lap earlier): no tick comes back.
+$a->execute('UPDATE strategy_laps SET is_pit = 0, telemetry_pit_crew = 1 WHERE team_id = :team_id AND plan_id = :p AND seq = 11', ['p' => $sPlan]);
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sStop($S0 + 990000, $S0 + 998000)]]);
+check($sTicked() === [4, 6, 8], 'stop lap: a refuel the crew unticked is not ticked again when its bridge stop comes late');
+$a->execute('UPDATE strategy_laps SET is_pit = 1, telemetry_pit_crew = 0 WHERE team_id = :team_id AND plan_id = :p AND seq = 11', ['p' => $sPlan]);
 // The crew already ticked the long lap: no second tick, and the tick stays theirs.
 $sOfficial(13, 14);
 $a->execute('UPDATE strategy_laps SET is_pit = 1 WHERE team_id = :team_id AND plan_id = :p AND seq = 13', ['p' => $sPlan]);
@@ -2344,6 +2349,9 @@ check($wNote() === null && $sTicked() === [4, 6, 8, 11, 13], 'stop waiting: a ne
 $a->execute('UPDATE telemetry_pit_stops SET created_at = UTC_TIMESTAMP() - INTERVAL 10 MINUTE WHERE id = :id AND team_id = :team_id', ['id' => $wFresh]);
 (new Telemetry($a))->applyPitStops($sCar);
 check(is_string($wNote()) && str_contains($wNote(), 'waits: this lap has no crossing time') && $sTicked() === [4, 6, 8, 11, 13], 'stop waiting: after 5 minutes the row it waits behind says so');
+$a->execute('UPDATE strategy_laps SET entered_ms = :at WHERE team_id = :team_id AND plan_id = :p AND seq = 19', ['p' => $sPlan, 'at' => $S0 + 2_000_000]);
+(new Telemetry($a))->applyPitStops($sCar);
+check($wNote() === null && $sTicked() === [4, 6, 8, 11, 13, 20], 'stop waiting: once the row gets a crossing the stop is placed and the note goes');
 
 // The clock offset (the car's clock less official timing's) is from the latest matched laps, not from before the race.
 $ocCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'oc', 'base_km' => 0]);
