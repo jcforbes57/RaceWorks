@@ -398,6 +398,27 @@ test('flag spans over race laps: pace and predicted rows left out, GY/YG split a
 	assert.deepStrictEqual(S.flagSpans(laps([['G', '1:36'], ['B', '1:36']])), [], 'green and black flag laps make no span');
 });
 
+test('race laps on a time axis: a long red-flag lap takes its real time', () => {
+	const rows = S.compute(imsPlan, laps([['P', '5:00'], ['G', '2:00'], ['R', '18:40'], ['Y', '4:00']])).rows;
+	const ends = S.lapEndsMs(rows);
+	assert.deepStrictEqual(ends, [0, 120000, 1240000, 1480000], 'pace rows add no race time');
+	assert.strictEqual(S.lapToMs(ends, 1.5, 100000), 120000 + 560000, 'mid-lap is halfway through the lap\'s time');
+	assert.strictEqual(S.lapToMs(ends, 5, 100000), 1480000 + 2 * 100000, 'past the last known lap, laps run at the given lap time');
+	assert.strictEqual(S.lapToMs(ends, 0, 100000), 0);
+});
+
+test('a flag period by the clock lands at its time inside the lap that held it', () => {
+	const t0 = Date.parse('2026-12-05T15:00:00Z');
+	const rows = S.compute(imsPlan, laps([['P', '5:00', null, { entered_ms: t0 }], ['G', '2:00', null, { entered_ms: t0 + 120000 }],
+		['R', '18:40', null, { entered_ms: t0 + 1240000 }], ['Y', '4:00', null, { entered_ms: t0 + 1480000 }]])).rows;
+	const red = S.periodLaps(rows, { start_ms: t0 + 180000, end_ms: t0 + 180000 + 898000 });
+	near(red.from, 1 + 60000 / 1120000, 1e-9, 'starts a minute into lap 2');
+	near(red.to, 1 + 958000 / 1120000, 1e-9, 'ends 14:58 later');
+	near(S.lapToMs(S.lapEndsMs(rows), red.to, 0) - S.lapToMs(S.lapEndsMs(rows), red.from, 0), 898000, 1e-6, 'as wide as it lasted on a time axis');
+	assert.strictEqual(S.periodLaps(rows, { start_ms: t0 + 9999999, end_ms: t0 + 99999999 }), null, 'after the laps run: not placed');
+	assert.strictEqual(S.periodLaps(laps([['G', '2:00']]), { start_ms: 1, end_ms: 2 }), null, 'rows without crossing times: not placed');
+});
+
 test('dash rows carry the average L/lap since the fill', () => {
 	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.3 }]];
 	const r = S.compute(imsPlan, laps(spec)).rows[2];

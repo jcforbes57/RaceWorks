@@ -883,15 +883,24 @@
 		return wrap;
 	}
 
-	// Progress: laps from the start to the projected flag, where we are, a
-	// thin line on every hour of the race clock, stops already made and
-	// (race mode) the window for each stop still to make.
+	// Progress on a time axis: race time from the start to the projected flag,
+	// where we are, a thin line on every hour of the race clock, the flag over
+	// the laps run, stops already made and (race mode) the window for each stop
+	// still to make. Laps are placed at their race time (the laps run, then the
+	// forecast's), so a long lap, such as one with a red-flag stop, is as wide
+	// as the time it took.
 	function renderBar(s, rows) {
 		var box = $('race-bar');
 		if (!box) { return; }
 		box.textContent = '';
 		var total = Math.max(s.finishLap || 0, s.lap, 1);
-		var pct = function (lap) { return Math.max(0, Math.min(100, lap / total * 100)) + '%'; };
+		var ends = S.lapEndsMs(rows);
+		var avgMs = s.avgGreenMs || (s.plan && s.plan.targetMs) || 0;
+		var lapMs = function (lap) { return S.lapToMs(ends, lap, avgMs); };
+		var axisMs = Math.max(s.elapsedMs + Math.max(s.timeLeftMs, 0), lapMs(total), 1);
+		var frac = function (lap) { return Math.max(0, Math.min(1, lapMs(lap) / axisMs)); };
+		var pct = function (lap) { return frac(lap) * 100 + '%'; };
+		var widthPct = function (from, to) { return (frac(to) - frac(from)) * 100 + '%'; };
 		var track = document.createElement('div');
 		track.className = 'race-track';
 		box.appendChild(track);   // in the page first, so its width can be measured
@@ -905,14 +914,23 @@
 			var span = document.createElement('div');
 			span.className = 'race-flag ' + band;
 			span.style.left = pct(from);
-			span.style.width = 'calc(' + pct(to - from) + ' + 1px)';
+			span.style.width = 'calc(' + widthPct(from, to) + ' + 1px)';
 			span.title = title;
 			track.appendChild(span);
 		};
+		// A red flag whose time is known (the flags log) is drawn at that time and as long as it lasted,
+		// in place of the red laps it falls in; otherwise a red lap is red from crossing to crossing.
+		var reds = ((state.telemetry && state.telemetry.incidents) || []).filter(function (i) { return i.level === 'red'; })
+			.map(function (i) { var at = S.periodLaps(rows, i); return at && { from: at.from, to: at.to, ms: (i.end_ms || serverNow()) - i.start_ms }; })
+			.filter(Boolean);
 		S.flagSpans(rows).forEach(function (f) {
+			if (f.band === 'red' && reds.some(function (r) { return r.from < f.to && r.to > f.from; })) { return; }
 			var first = Math.floor(f.from) + 1;
 			var last = Math.ceil(f.to);
 			flagSpan(f.from, Math.min(f.to, s.lap), f.band, (f.band === 'red' ? 'Red flag' : 'Caution') + ', lap ' + first + (last > first ? '–' + last : ''));
+		});
+		reds.forEach(function (r) {
+			flagSpan(r.from, Math.min(r.to, s.lap), 'red', 'Red flag, ' + fmtClock(r.ms) + ', lap ' + (Math.floor(r.from) + 1));
 		});
 		// The lap in progress takes live timing's flag, so a caution shows before the lap completes.
 		var o = state.official || {};
@@ -921,29 +939,29 @@
 			flagSpan(s.lap, s.lap + 1, state.barLiveBand + ' live', 'Now: ' + o.flag);
 		}
 
-		hourMarks(s, rows, total).forEach(function (h) {
+		// Not an hour line in the last 2% of the bar, where it would sit on the finish.
+		for (var h = 1; h * 3600000 < axisMs * 0.98; h++) {
 			var line = document.createElement('div');
 			line.className = 'race-hour';
-			line.style.left = pct(h.lap);
-			line.title = h.hour + 'h at about lap ' + Math.round(h.lap);
-			line.appendChild(cell('span', h.hour + 'h', 'race-hour-lbl'));
+			line.style.left = h * 3600000 / axisMs * 100 + '%';
+			line.title = h + 'h of race time';
+			line.appendChild(cell('span', h + 'h', 'race-hour-lbl'));
 			track.appendChild(line);
-		});
+		}
 
 		// Windows share one lane unless neighbours (or their lap numbers) would
 		// touch; then odd stops go in a top lane and even stops below.
 		var windows = mode() === 'race' ? (s.windows || []) : [];
-		var pxPerLap = track.clientWidth / total;
 		var labelPx = 30;
 		var crowded = windows.some(function (w, i) {
 			var next = windows[i + 1];
-			return next && (next.earliest - 1 - w.latest) * pxPerLap < labelPx * 2;
+			return next && (frac(next.earliest - 1) - frac(w.latest)) * track.clientWidth < labelPx * 2;
 		});
 		windows.forEach(function (w) {
 			var win = document.createElement('div');
 			win.className = 'race-window ' + (crowded ? (w.stop % 2 ? 'lane-a' : 'lane-b') : 'lane-one') + (w.stop === 1 ? ' next' : '');
 			win.style.left = pct(w.earliest - 1);
-			win.style.width = 'calc(' + pct(w.latest - w.earliest + 1) + ' + 2px)';
+			win.style.width = 'calc(' + widthPct(w.earliest - 1, w.latest) + ' + 2px)';
 			win.title = 'Stop ' + w.stop + ': any lap from ' + w.earliest + ' to ' + w.latest;
 			win.appendChild(cell('span', String(w.stop), 'race-window-no'));
 			if (w.earliest !== w.latest) { win.appendChild(cell('span', String(w.earliest), 'race-window-from')); }
@@ -973,34 +991,6 @@
 			legend.appendChild(cell('span', winText + ' (at ' + (s.burnRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap)', 'race-windows'));
 		}
 		box.appendChild(legend);
-	}
-
-	// Where each whole hour of the clock falls, in laps: from the laps run
-	// (and forecast rows), then at the average green lap past the last row.
-	function hourMarks(s, rows, total) {
-		var out = [];
-		var lengthMs = s.elapsedMs + Math.max(s.timeLeftMs, 0);
-		var racing = (rows || []).filter(function (r) { return !r.isPace && r.lap_ms; });
-		var avg = s.avgGreenMs || (s.plan && s.plan.targetMs) || null;
-		for (var h = 1; h * 3600000 < lengthMs; h++) {
-			var at = h * 3600000;
-			var lap = null;
-			var prevElapsed = 0;
-			for (var i = 0; i < racing.length; i++) {
-				var r = racing[i];
-				if (r.elapsedMs >= at) {
-					lap = r.raceLap - 1 + (at - prevElapsed) / Math.max(r.elapsedMs - prevElapsed, 1);
-					break;
-				}
-				prevElapsed = r.elapsedMs;
-			}
-			if (lap === null && avg) {
-				var lastLap = racing.length ? racing[racing.length - 1].raceLap : 0;
-				lap = lastLap + (at - prevElapsed) / avg;
-			}
-			if (lap !== null && lap < total) { out.push({ hour: h, lap: lap }); }
-		}
-		return out;
 	}
 
 	// ── Practice runs ───────────────────────────────────────────────────────

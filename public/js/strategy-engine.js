@@ -1026,6 +1026,72 @@
 		return { Y: 'yellow', GY: 'yellow-part', YG: 'yellow-part', R: 'red' }[flag] || null;
 	}
 
+	/**
+	 * When each race lap ends in race time, for placing laps on a time axis:
+	 * [0, end of lap 1, end of lap 2, …] from the rows' elapsed time (laps
+	 * run, then predicted ones). Pace rows add no race time and are skipped.
+	 */
+	function lapEndsMs(rows) {
+		var ends = [0];
+		(rows || []).forEach(function (r) {
+			if (!r.isPace && r.raceLap > 0 && r.elapsedMs !== undefined) {
+				ends[r.raceLap] = r.elapsedMs;
+			}
+		});
+		return ends;
+	}
+
+	/**
+	 * Race time at a (fractional) race lap: lap 3.5 is halfway through lap 4's
+	 * time. Past the last lap in ends, laps run at lapMs each.
+	 */
+	function lapToMs(ends, lap, lapMs) {
+		var last = ends.length - 1;
+		if (lap >= last) {
+			return ends[last] + (lap - last) * (lapMs || 0);
+		}
+		var n = Math.max(0, Math.floor(lap));
+		return ends[n] + (ends[n + 1] - ends[n]) * (Math.max(lap, 0) - n);
+	}
+
+	/**
+	 * Where a flag period known by the clock ({start_ms, end_ms}, end null
+	 * while it lasts) falls in race laps: {from, to} as fractional laps, from
+	 * the laps run with their crossing times (entered_ms), lap n running from
+	 * the crossing before it to its own. Null when it doesn't overlap them.
+	 */
+	function periodLaps(rows, period) {
+		var spans = [];      // each race lap run: {n, start, end} by the clock
+		var prevEnd = null;
+		(rows || []).forEach(function (r) {
+			if (r.predicted || r.isPace || !(r.raceLap > 0)) {
+				return;
+			}
+			var end = r.entered_ms ? Number(r.entered_ms) : null;
+			var start = prevEnd !== null ? prevEnd : (end !== null ? end - (num(r.lap_ms) || 0) : null);
+			if (end !== null && start !== null) {
+				spans.push({ n: r.raceLap, start: start, end: end });
+			}
+			prevEnd = end;
+		});
+		if (!spans.length) {
+			return null;
+		}
+		var at = function (ms) {
+			for (var i = 0; i < spans.length; i++) {
+				var l = spans[i];
+				if (ms <= l.end) {
+					return ms <= l.start ? l.n - 1 : l.n - 1 + (ms - l.start) / Math.max(l.end - l.start, 1);
+				}
+			}
+			return null;
+		};
+		var lastEnd = spans[spans.length - 1].end;
+		var from = at(period.start_ms);
+		var to = at(period.end_ms === null || period.end_ms === undefined ? lastEnd : Math.min(period.end_ms, lastEnd));
+		return from === null || to === null || to <= from ? null : { from: from, to: to };
+	}
+
 	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, caution), or null. */
 	function liveFlagBand(text) {
 		if (/\bred\b/i.test(String(text || ''))) {
@@ -1239,6 +1305,9 @@
 		flagBand: flagBand,
 		liveFlagBand: liveFlagBand,
 		flagSpans: flagSpans,
+		lapEndsMs: lapEndsMs,
+		periodLaps: periodLaps,
+		lapToMs: lapToMs,
 		compute: compute,
 		liveFuel: liveFuel,
 		forecast: forecast,
