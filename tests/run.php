@@ -2179,5 +2179,66 @@ check($gFlags($pg) === 'P,R' && (int) $a->value('SELECT COUNT(*) FROM strategy_l
 	&& (int) $a->value('SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND applied_at IS NOT NULL', ['c' => $pgCar]) === 1,
 	'pit stop: a stop on a pace row is applied without ticking it');
 
+// ── Which lap a stop goes on: the lap whose (previous crossing, its crossing] holds it ──
+check(Telemetry::stopRowIndex([100, 200, 300], 250) === 2 && Telemetry::stopRowIndex([100, 200, 300], 150) === 1, 'stop lap: the lap whose interval holds the stop');
+check(Telemetry::stopRowIndex([100, 200, 300], 200) === 1, 'stop lap: a stop exactly at a crossing belongs to the lap that crossing ends');
+check(Telemetry::stopRowIndex([100, 200, 300], 301) === null, 'stop lap: after the last crossing it waits for the next lap');
+check(Telemetry::stopRowIndex([100, null, 300], 250) === 2 && Telemetry::stopRowIndex([100, null, 300], 50) === 0, 'stop lap: rows with no crossing are skipped');
+
+// Race1 at COTA, box past the line. Official timing posts the laps; the bridge sends laps, samples, refuels and stops.
+$sCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '979s', 'base_km' => 0, 'podium_device' => 'STOPKEY', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$sEntry = $a->insert('event_entries', ['event_id' => $tmEvent, 'asset_id' => $sCar, 'race_number' => '979']);
+$S0 = $T - 1_800_000;
+$sPlan = $a->insert('strategy_plans', ['event_id' => $tmEvent, 'entry_id' => $sEntry, 'name' => 'Stops', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'timing_fill' => 1,
+	'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($S0 + 60000)]);
+$sRows = fn () => array_map(fn ($r) => [(int) $r['seq'], (int) $r['is_pit'], (int) $r['telemetry_pit']],
+	$a->all('SELECT seq, is_pit, telemetry_pit FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $sPlan]));
+$sTicked = fn () => array_values(array_map(fn ($r) => $r[0], array_filter($sRows(), fn ($r) => $r[1] === 1)));
+// Official lap n crosses at S0 + n × 100 s.
+$sOfficial = fn (int ...$ns) => (new Timing($a))->record($a->find('strategy_plans', $sPlan), $sCar, '979', 'rm:stop:1', 'Race',
+	array_map(fn ($n) => ['lap' => $n, 'lap_ms' => 100000, 'total_ms' => $n * 100000, 'crossed_ms' => $S0 + $n * 100000], $ns));
+$sStats = fn (float $refuels) => ['calc_fuel_used_l' => ['min' => 0.4, 'max' => 9.0, 'avg' => 4, 'first' => 9.0, 'last' => 0.4, 'n' => 1000],
+	'calc_fuel_trusted' => ['min' => 1, 'max' => 1, 'avg' => 1, 'first' => 1, 'last' => 1, 'n' => 1000], 'calc_fuel_refuels' => $counter($refuels)];
+// A telemetry lap the logger timed off the official line (no pairing): it fills the next row in order.
+$sLap = fn (int $n, int $endMs, float $refuels) => ['kind' => 'lap', 'lap' => $n, 'lap_time_s' => 100.0, 'start_utc' => $endMs - 100000, 'end_utc' => $endMs,
+	'partial' => false, 'laps_skipped' => 0, 'stats' => $sStats($refuels)];
+$sSample = fn (int $at, float $refuels) => ['kind' => 'sample', 'utc' => $at, 'data' => ['calc_fuel_refuels' => $refuels, 'calc_fuel_used_l' => 1.0, 'calc_fuel_trusted' => 1]];
+$sStop = fn (int $start, int $end, bool $refuel = true) => ['kind' => 'pit_stop', 'start_utc' => $start, 'end_utc' => $end, 'refuel' => $refuel, 'refuel_count' => 1,
+	'trusted' => true, 'used_before_l' => 9.0, 'dist_from_line_m' => 20.0];
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [['kind' => 'session', 'device' => ['id' => 'STOPKEY', 'streamingKey' => 'STOPKEY']],
+	$sLap(0, $S0 + 50000, 0)]]);   // before fill: the count to compare the next lap with
+$sOfficial(1, 2, 3);
+check($sRows() === [[1, 0, 0], [2, 0, 0], [3, 0, 0]], 'stop lap: (setup) official laps 1 to 3');
+
+// The refuel happened 20 s after lap 3 crossed (box past the line): it belongs to lap 4, which hasn't posted.
+// Telemetry's lap with the refuel is off the official crossings and lands on row 1 in order: that row is not the stop.
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sSample($S0 + 310000, 0), $sSample($S0 + 320000, 1), $sLap(1, $S0 + 430000, 1)]]);
+check($sTicked() === [], 'stop lap: a refuel after the last crossing ticks nothing yet, whichever row its telemetry lap filled');
+$sOfficial(4);
+check($sTicked() === [4] && $sRows()[3] === [4, 1, 1], 'stop lap: box past the line, the refuel goes on the next lap to post (the long lap)');
+// The bridge's pit_stop item for the same stop: same lap, ticked once.
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sStop($S0 + 305000, $S0 + 340000)]]);
+check($sTicked() === [4], 'stop lap: the refuel and the pit_stop of one stop tick one lap once');
+
+// Box before the line: the car stops, then crosses. The stop is inside the lap that crossing ends.
+$sOfficial(5, 6);
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sStop($S0 + 560000, $S0 + 590000)]]);
+check($sTicked() === [4, 6], 'stop lap: box before the line, the stop goes on the lap whose crossing follows it');
+// A stop that starts exactly at a crossing belongs to the lap that crossing ends.
+$sOfficial(7, 8, 9);
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sStop($S0 + 800000, $S0 + 830000)]]);
+check($sTicked() === [4, 6, 8], 'stop lap: a stop at the crossing goes on the lap ending there');
+// A refuel arriving after the long lap has posted goes straight onto it.
+$sOfficial(10, 11, 12);
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sSample($S0 + 1010000, 1), $sSample($S0 + 1020000, 2), $sLap(2, $S0 + 1150000, 2)]]);
+check($sTicked() === [4, 6, 8, 11], 'stop lap: a refuel after its lap posted ticks that lap at once');
+// The crew already ticked the long lap: no second tick, and the tick stays theirs.
+$sOfficial(13, 14);
+$a->execute('UPDATE strategy_laps SET is_pit = 1 WHERE team_id = :team_id AND plan_id = :p AND seq = 13', ['p' => $sPlan]);
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sSample($S0 + 1220000, 2), $sSample($S0 + 1230000, 3), $sLap(3, $S0 + 1360000, 3), $sStop($S0 + 1215000, $S0 + 1250000)]]);
+check($sTicked() === [4, 6, 8, 11, 13] && $sRows()[12] === [13, 1, 0], 'stop lap: a lap the crew ticked is not ticked again and stays the crew\'s');
+check((int) $a->value('SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND applied_at IS NULL', ['c' => $sCar]) === 0, 'stop lap: nothing left waiting');
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
