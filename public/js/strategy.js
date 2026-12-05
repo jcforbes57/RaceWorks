@@ -227,8 +227,12 @@
 		}],
 		// Blank on pit laps: an in-lap's gap to the best says nothing.
 		deltaBest: ['Δ best', function (r) { return r.isPit ? '' : (r.isBest && r.deltaBestMs !== null ? 'best' : delta(r.deltaBestMs)); }, function (r) { return r.isBest ? 'calc best-lap' : 'calc'; }],
-		sinceStop: ['Since stop', function (r) { return r.isPit ? 'PIT' : r.sinceStop; }],
-		added: ['Added ' + U.fuel, function (r) { return r.isPit ? fuel(r.fuelAdded) + (SOURCE_MARK[r.fuelSource] || '') + (r.fuelOver > 1 ? ' !' : '') : ''; },
+		// A predicted stop is the plan's, not a pit lap: "stop?", and its fuel marked as planned.
+		sinceStop: ['Since stop', function (r) { return { pit: 'PIT', planned: 'stop?' }[S.stopKind(r)] || r.sinceStop; }],
+		added: ['Added ' + U.fuel, function (r) {
+			var kind = S.stopKind(r);
+			return kind === 'planned' ? '~' + fuel(r.fuelAdded) : kind === 'pit' ? fuel(r.fuelAdded) + (SOURCE_MARK[r.fuelSource] || '') + (r.fuelOver > 1 ? ' !' : '') : '';
+		},
 			function (r) { return r.fuelOver > 1 ? 'calc over' : (r.fuelSource === 'assumed' ? 'calc assumed' : (r.fuelSource === 'jugs' ? 'calc jugs' : 'calc')); }],
 		fuelLeft: ['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function () { return 'calc banded'; }, function (r) { return fuelBand(r.fuelLeft); }],
 		usedEst: ['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
@@ -375,7 +379,8 @@
 			var classes = [];
 			if (r.runNo && state.collapsedRuns[runKey(runsByNo[r.runNo])]) { classes.push('run-collapsed'); }
 			if (r.excluded) { classes.push('excluded'); }
-			if (r.isPit) { classes.push('pit'); }
+			var stopClass = { pit: 'pit', planned: 'planned-stop' }[S.stopKind(r)];
+			if (stopClass) { classes.push(stopClass); }
 			if (r.flag === 'Y') { classes.push('lap-yellow'); } else if (r.flag === 'GY' || r.flag === 'YG') { classes.push('lap-yellow-part'); }
 			else if (r.flag === 'R') { classes.push('lap-red'); }
 			if (r.predicted) { classes.push('predicted'); }

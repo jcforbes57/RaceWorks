@@ -1008,7 +1008,8 @@ table.sheet td.dash { color: var(--text); font-weight: 600; }
 table.sheet td.dash-off { color: var(--orange); }
 /* Forecast rows: what the rest of the race looks like if nothing changes. */
 table.sheet tr.predicted td { background: var(--bg-field); color: var(--text-3); font-style: italic; }
-table.sheet tr.predicted.pit td { background: #24180f; }
+/* A stop the plan predicts, not a pit lap: dashed, muted, never the pit row's orange. */
+table.sheet tr.predicted.planned-stop td { border-top: 1px dashed var(--text-3); border-bottom: 1px dashed var(--text-3); }
 table.sheet tr.predicted td.banded { opacity: 0.7; }
 
 /* Run sheet mode tag next to the name. */
