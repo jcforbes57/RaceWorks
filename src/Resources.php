@@ -355,7 +355,9 @@ final class Resources {
 					'highlights' => ['label' => 'Highlights', 'type' => 'textarea', 'wide' => true, 'help' => 'Opening paragraph of the event doc'],
 					'notes' => ['label' => 'Internal notes', 'type' => 'textarea', 'wide' => true],
 					'race_monitor_race' => ['label' => 'Race Monitor race', 'max' => 255, 'placeholder' => 'https://www.race-monitor.com/Live/Race/162619',
-						'help' => 'Paste the event\'s Race Monitor live timing link (or its number). Run sheets show the field: running order, gaps around our car and where a stop would put us.'],
+						'help' => 'Paste the event\'s Race Monitor live timing link (or its number). Run sheets show the field: running order, gaps around our car and where a stop would put us.',
+						'after' => '<div class="rm-finder"><button type="button" class="btn" id="rm-find" data-url="' . e(url('/race-monitor/find')) . '">Find</button> <span id="rm-find-msg" class="small muted"></span><div id="rm-find-list"></div></div>'
+							. '<script src="' . e(asset('js/rm-finder.js')) . '" defer></script>'],
 				] + self::raceControlTabFields($row),
 				'defaults' => fn () => ['status' => 'planned', 'fueling' => 'rig'],
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {

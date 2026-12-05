@@ -25,6 +25,7 @@ namespace RaceWorks\Core;
  *   options     [value => label] for selects
  *   blank       label for the empty choice of a select (omit for none)
  *   help        small hint under the input
+ *   after       raw HTML after the hint (a button next to the input)
  *   wide        true to span the full form width
  *   suggest     [string, ...] offered as you type (a datalist); any text is still accepted
  *   placeholder, step, decimals, tz (datetime fields: zone override)
@@ -95,6 +96,9 @@ final class Form {
 		$html .= '<label for="' . e($id) . '">' . $label . '</label>' . $input . $datalist;
 		if (!empty($f['help'])) {
 			$html .= '<div class="help">' . e($f['help']) . '</div>';
+		}
+		if (!empty($f['after'])) {
+			$html .= $f['after'];
 		}
 		if ($error !== null) {
 			$html .= '<div class="field-error">' . e($error) . '</div>';

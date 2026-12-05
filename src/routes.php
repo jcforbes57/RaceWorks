@@ -25,6 +25,7 @@ use RaceWorks\Controllers\ImportController;
 use RaceWorks\Controllers\JobsController;
 use RaceWorks\Controllers\SetupsController;
 use RaceWorks\Controllers\PeopleController;
+use RaceWorks\Controllers\RaceMonitorController;
 use RaceWorks\Controllers\ResourceController;
 use RaceWorks\Controllers\SettingsController;
 use RaceWorks\Controllers\SetupController;
@@ -85,6 +86,7 @@ return function (Router $r): void {
 	$r->post('/odometer/{readingId}/delete', [AssetsController::class, 'deleteReading'], ['perm' => 'garage.edit']);
 
 	// ── Events ────────────────────────────────────────────────────────────────
+	$r->get('/race-monitor/find', [RaceMonitorController::class, 'find'], ['perm' => 'core.edit']);
 	$r->get('/events', [EventsController::class, 'index']);
 	$r->get('/events/{id}', [EventsController::class, 'show']);
 	$r->get('/events/{id}/roster', [EventsController::class, 'roster']);
