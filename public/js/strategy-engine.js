@@ -1051,18 +1051,23 @@
 			var used = r.usedDash;
 			if (used !== null && used !== undefined) {
 				var prev = readings.length ? readings[readings.length - 1] : null;
-				if (prev !== null && used >= prev.used) {
+				var litres = prev === null ? 0 : used - prev.used;
+				// A pair needs a rise of at least the dash's 1 L resolution: a repeated or
+				// copied reading is not a 0 L burn, and a pair from an odd (lower) reading is skipped.
+				if (prev !== null && !prev.odd && litres >= 1) {
 					var between = rows.slice(prev.index + 1, i + 1);
 					var driver = driverAt[i];
 					var cond = between[0].flag === 'G' ? 'green' : (between[0].flag === 'Y' ? 'yellow' : null);
+					// The row before a pit row is the in-lap, with the pit lane entry in it.
 					var clean = cond !== null && between.every(function (b, k) {
-						return b.flag === between[0].flag && !b.isPit && !Number(b.fuel_save) && driverAt[prev.index + 1 + k] === driver;
+						var next = rows[prev.index + 2 + k];
+						return b.flag === between[0].flag && !b.isPit && !(next && next.isPit) && !Number(b.fuel_save) && driverAt[prev.index + 1 + k] === driver;
 					});
 					if (clean) {
-						out.push({ tooLong: between.length > DASH_SAMPLE_MAX_LAPS, driverId: driver || null, cond: cond, laps: between.length, litres: used - prev.used, from: rows[prev.index].label, to: r.label });
+						out.push({ tooLong: between.length > DASH_SAMPLE_MAX_LAPS, driverId: driver || null, cond: cond, laps: between.length, litres: litres, from: rows[prev.index].label, to: r.label });
 					}
 				}
-				readings.push({ index: i, used: used });
+				readings.push({ index: i, used: used, odd: prev !== null && used < prev.used });
 			}
 			if (r.isPit && !r.dashAfterFill) { readings = []; }
 		});
@@ -1188,9 +1193,18 @@
 		});
 		if (best) { credit(stint, best.upTo, best.litres); }
 		var samples = dashSamples(rows, driverAt);
+		var np = normalisePlan(plan);
+		// The yellow rate the plan uses for a driver (the overall row uses the plan's own).
+		function planYellowFor(id) {
+			var d = (id && np.driverRates[id]) || {};
+			var green = num(d.green_l) !== null ? num(d.green_l) : np.green;
+			return num(d.caution_l) !== null ? num(d.caution_l) : (np.cautionExplicit !== null ? np.cautionExplicit : green);
+		}
 		function finish(b) {
 			b.suggest = suggestRates(samples.filter(function (s) { return b === overall || s.driverId === b.driverId; }));
 			b.suggest.green.check = b.suggest.green.rate !== null && b.fuelLaps > 0 && Math.abs(b.suggest.green.rate - b.fuelL / b.fuelLaps) > 0.2 * (b.fuelL / b.fuelLaps);
+			var planYellow = planYellowFor(b.driverId || null);
+			b.suggest.yellow.check = b.suggest.yellow.rate !== null && planYellow > 0 && Math.abs(b.suggest.yellow.rate - planYellow) > 0.2 * planYellow;
 			b.avgGreenMs = b.greenCount ? b.greenSum / b.greenCount : null;
 			b.fuelPerLap = b.fuelLaps ? b.fuelL / b.fuelLaps : null;
 			return b;
