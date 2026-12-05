@@ -1057,6 +1057,23 @@
 		return ends[n] + (ends[n + 1] - ends[n]) * (Math.max(lap, 0) - n);
 	}
 
+	/**
+	 * The green flag by the clock, for placing clock times on the race time
+	 * axis: the last crossing less the race time of the laps up to it. The
+	 * scheduled start (lap 1 can come minutes after it) only before any lap.
+	 */
+	function raceClockStart(lastCrossingMs, lastLapEndMs, scheduledMs) {
+		return lastCrossingMs ? lastCrossingMs - lastLapEndMs : (scheduledMs || null);
+	}
+
+	/**
+	 * Until when something still going (a flag with no end) counts: now, or
+	 * when telemetry was last seen once that is more than staleS ago.
+	 */
+	function liveUntil(nowMs, lastSeenMs, staleS) {
+		return lastSeenMs && nowMs - lastSeenMs > staleS * 1000 ? lastSeenMs : nowMs;
+	}
+
 	/** The (fractional) race lap at a race time: the inverse of lapToMs. */
 	function msToLap(ends, ms, lapMs) {
 		var last = ends.length - 1;
@@ -1312,6 +1329,8 @@
 		flagSpans: flagSpans,
 		lapEndsMs: lapEndsMs,
 		msToLap: msToLap,
+		raceClockStart: raceClockStart,
+		liveUntil: liveUntil,
 		redPeriods: redPeriods,
 		lapToMs: lapToMs,
 		compute: compute,

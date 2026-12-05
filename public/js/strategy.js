@@ -920,9 +920,9 @@
 		};
 		// A red flag whose time is known (the flags log) is drawn at that time and as long as it lasted,
 		// in place of the red laps it falls in; otherwise a red lap is red from crossing to crossing.
-		var crossing = lastCrossingMs(rows);
-		var greenAt = greenFlagMs() || (crossing && s.lap > 0 ? crossing - ends[s.lap] : null);
-		var reds = S.redPeriods((state.telemetry && state.telemetry.incidents) || [], ends, greenAt, serverNow(), avgMs);
+		var crossing = s.lap > 0 ? lastCrossingMs(rows) : null;
+		var greenAt = S.raceClockStart(crossing, ends[s.lap] || 0, greenFlagMs());
+		var reds = S.redPeriods((state.telemetry && state.telemetry.incidents) || [], ends, greenAt, flagsUntil(), avgMs);
 		S.flagSpans(rows).forEach(function (f) {
 			if (f.band === 'red' && reds.some(function (r) { return r.from < f.to && r.to > f.from; })) { return; }
 			var first = Math.floor(f.from) + 1;
@@ -2155,11 +2155,13 @@
 	}
 
 	// Lengths count up between polls; ongoing ones stop counting once the data is stale.
-	function tickFlags() {
-		var now = serverNow();
+	function flagsUntil() {
 		var t = state.telemetry;
-		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
-		var until = seen !== null && seen > FLAG_STALE_S ? now - seen * 1000 : now;
+		var seen = t && t.last_seen_at ? Date.parse(String(t.last_seen_at).replace(' ', 'T') + 'Z') : null;
+		return S.liveUntil(serverNow(), isFinite(seen) ? seen : null, FLAG_STALE_S);
+	}
+	function tickFlags() {
+		var until = flagsUntil();
 		document.querySelectorAll('[data-since]').forEach(function (el) {
 			el.textContent = clockLen(until - Number(el.getAttribute('data-since')));
 		});

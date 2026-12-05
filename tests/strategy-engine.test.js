@@ -444,6 +444,21 @@ test('a red flag still out runs from its start to now, past the last crossing', 
 	assert.deepStrictEqual([out[0].ms, out[0].open], [300000, true]);
 });
 
+test('red flags are anchored on the last crossing; the scheduled start only before any lap', () => {
+	const sched = Date.parse('2026-12-05T15:00:00Z');
+	const crossing = sched + 600000 + 1480000;     // green came 10 min late; 1480 s of laps since
+	assert.strictEqual(S.raceClockStart(crossing, 1480000, sched), sched + 600000);
+	assert.strictEqual(S.raceClockStart(null, 0, sched), sched, 'no lap yet: the scheduled start');
+	assert.strictEqual(S.raceClockStart(null, 0, null), null);
+});
+
+test('a flag still out counts to when telemetry was last seen once it is stale', () => {
+	const now = Date.parse('2026-12-06T12:00:00Z');
+	assert.strictEqual(S.liveUntil(now, now - 30000, 60), now, 'fresh: now');
+	assert.strictEqual(S.liveUntil(now, now - 3600000, 60), now - 3600000, 'stale: last seen');
+	assert.strictEqual(S.liveUntil(now, null, 60), now, 'never seen: now');
+});
+
 test('red flags: one before the green flag is cut at the start; none without a clock anchor', () => {
 	const start = Date.parse('2026-12-05T15:00:00Z');
 	const out = S.redPeriods([{ scope: 'track', level: 'red', start_ms: start - 60000, end_ms: start + 60000 }], [0, 120000], start, start + 200000, 100000);
