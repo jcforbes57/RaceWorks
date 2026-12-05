@@ -677,6 +677,14 @@ test('recent dash rate: a pit row\'s after-fill reading is the new stint\'s firs
 	assert.strictEqual(rows[6].dashRecent.laps, 3);
 });
 
+test('recent dash rate: flagged noisy when it differs from the stint rate by more than 25%', () => {
+	const spec = [['G', '1:36', null, { dash_fuel_used_l: 30 }], ['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 36 }], ['G', '1:36', null, { dash_fuel_used_l: 40 }]];
+	const rows = S.compute(imsPlan, laps(spec)).rows;
+	assert.strictEqual(rows[3].dashRecent.noisy, true, '2 L/lap recent against 9 stint');
+	const even = S.compute(imsPlan, laps([['G', '1:36', null, { dash_fuel_used_l: 3 }], ['G', '1:36', null, { dash_fuel_used_l: 6 }], ['G', '1:36', null, { dash_fuel_used_l: 9 }]])).rows;
+	assert.strictEqual(even[2].dashRecent.noisy, false);
+});
+
 test('recent dash rate: readings do not cross a stop', () => {
 	const spec = [['G', '1:36', null, { dash_fuel_used_l: 3 }], ['G', '1:36', null, { dash_fuel_used_l: 6 }], ['G', '1:36', null, { dash_fuel_used_l: 9, is_pit: 1 }], ['G', '1:36', null, { dash_fuel_used_l: 3 }], ['G', '1:36', null, { dash_fuel_used_l: 6 }]];
 	const rows = S.compute(imsPlan, laps(spec)).rows;

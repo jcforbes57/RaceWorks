@@ -307,6 +307,7 @@
 					dashRate = (dashUsed - dashBaseUsed) / row.dashLaps;
 					row.dashRate = dashRate;
 					row.dashRecent = recentDashRate(dashReadings, row.dashLaps, dashUsed);
+					if (row.dashRecent) { row.dashRecent.noisy = Math.abs(row.dashRecent.rate - dashRate) > 0.25 * dashRate; }
 				}
 				dashReadings.push({ n: row.dashLaps, used: dashUsed, row: row });
 				if (!isPit) {
