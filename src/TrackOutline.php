@@ -9,10 +9,10 @@ use RaceWorks\Core\Scope;
  * A track's shape for the live map: [lat, lon] points from one clean telemetry
  * lap, simplified to at most MAX_POINTS and kept per track (track_outlines).
  *
- * "Clean" is a lap the bridge saw whole (not partial, none skipped) at an event
- * on this track, with enough GPS fixes to draw. The fastest such laps are tried
- * first. A try that finds nothing is recorded too, so the next one waits
- * RETRY_S instead of searching on every request.
+ * "Clean" is a lap the bridge saw whole (not partial, none skipped) by a car
+ * entered in an event on this track, with enough GPS fixes to draw. The
+ * fastest such laps are tried first. A try that finds nothing is recorded
+ * too, so the next one waits RETRY_S instead of searching on every request.
  */
 final class TrackOutline {
 	public const MAX_POINTS = 400;
@@ -45,6 +45,7 @@ final class TrackOutline {
 			'SELECT DISTINCT tl.id, tl.session_id, tl.lap_ms, tl.start_at, tl.end_at FROM telemetry_laps tl
 			 JOIN events e ON e.team_id = tl.team_id AND e.track_id = :t
 			   AND tl.end_at >= DATE_SUB(e.start_date, INTERVAL 1 DAY) AND tl.end_at < DATE_ADD(e.end_date, INTERVAL 2 DAY)
+			 JOIN event_entries en ON en.team_id = e.team_id AND en.event_id = e.id AND en.asset_id = tl.asset_id
 			 WHERE tl.team_id = :team_id AND tl.partial = 0 AND tl.laps_skipped = 0 AND tl.lap_ms >= ' . self::MIN_LAP_MS . '
 			 ORDER BY tl.lap_ms ASC LIMIT ' . self::TRIES,
 			['t' => $trackId],
