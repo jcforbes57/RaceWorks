@@ -2249,8 +2249,18 @@
 			o.value = d.id;
 			f.driver.appendChild(o);
 		});
-		var last = merged().sort(function (a, b) { return b.seq - a.seq; })[0];
-		if (last && last.driver_person_id) { f.driver.value = last.driver_person_id; }
+		f.driver.value = defaultDriver();
+	}
+
+	// The add-lap form's driver: the row before the one being entered, unless
+	// that row is a pit stop (the driver may have changed there).
+	function defaultDriver() {
+		var waiting = waitingTelemetryRow();
+		if (waiting && waiting.driver_person_id) { return waiting.driver_person_id; }
+		var before = waiting ? waiting.seq : nextSeq();
+		var prev = merged().filter(function (r) { return r.seq < before; })
+			.sort(function (a, b) { return b.seq - a.seq; })[0];
+		return prev && !Number(prev.is_pit) && prev.driver_person_id ? prev.driver_person_id : '';
 	}
 
 	function setFlag(flag) {
@@ -2424,6 +2434,7 @@
 	function resetForm() {
 		state.editingId = null;
 		state.editSeen = null;
+		f.driver.value = defaultDriver();
 		f.lap.value = '';
 		f.pit.checked = false;
 		f.full.checked = true;

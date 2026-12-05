@@ -992,9 +992,11 @@ final class Telemetry {
 			$flag = $started && $flag === 'P' ? 'G' : $flag;
 			for ($blank = $placeFrom; $blank < $seq; $blank++) {
 				$blankFlag = $blank - $next < $missedPre ? 'P' : $flag;
-				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $blank, 'flag' => $blankFlag, 'telemetry_placeholder' => 1], false);
+				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $blank, 'flag' => $blankFlag, 'telemetry_placeholder' => 1,
+					'driver_person_id' => LapDriver::forNewRow($this->s, $plan['id'], $blank)], false);
 			}
-			$this->s->insert('strategy_laps', $values + ['id' => Uuid::v7(), 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag], false);
+			$this->s->insert('strategy_laps', $values + ['id' => Uuid::v7(), 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag,
+				'driver_person_id' => LapDriver::forNewRow($this->s, $plan['id'], $seq)], false);
 		}
 		$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], $seq, $fuel['undo']);
 		self::reconcile($this->s, $plan['id']);
