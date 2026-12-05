@@ -1214,7 +1214,9 @@ table.sheet td.low { color: var(--red); }
 table.sheet td.notes { text-align: left; white-space: normal; min-width: 180px; color: var(--text-2); font-family: var(--font); }
 table.sheet td.edit-cell { cursor: pointer; }
 table.sheet td.edit-cell:hover { outline: 1px solid var(--line-strong); }
-.sheet-wrap { overflow: auto; max-height: 70vh; border-top: 1px solid var(--line); }
+/* The lap list scrolls inside its own box, at most a screen tall, so its
+   sticky header stays on screen however far the list is scrolled. */
+.sheet-wrap { overflow: auto; max-height: calc(100dvh - 24px); border-top: 1px solid var(--line); }
 .plan-details { margin-top: 18px; }
 .plan-details summary {
 	cursor: pointer;
@@ -1343,7 +1345,6 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 	table.grid .hide-sm { display: none; }
 	.page-head .actions .btn { padding: 8px 12px; }
 	.lap-entry .f-notes { flex-basis: 100%; }
-	.sheet-wrap { max-height: none; }
 }
 
 /* Upload fields: the current image (click to open), then the file picker. */
