@@ -1,0 +1,258 @@
+<?php
+declare(strict_types=1);
+
+namespace RaceWorks;
+
+use RaceWorks\Core\Crypto;
+use RaceWorks\Core\Scope;
+
+/**
+ * The podium-tap bridge's control panel (docs/telemetry.md, "The bridge").
+ *
+ * The bridge asks what to follow (follow()), reports how it is (report()),
+ * and sends official laps from Race Monitor (timing()). Everything goes
+ * through a Scope for the team its key names.
+ */
+final class Bridge {
+	public const POLL_S = 60;
+	/** A report older than this is a bridge that has gone quiet: its alarms say nothing about now. */
+	public const REPORT_FRESH_S = 600;
+	/** Podium's sign-in cookie lasts this long from when the bridge saved it. */
+	public const COOKIE_DAYS = 7;
+	public const MAX_ITEMS = 2000;
+
+	public function __construct(private Scope $s) {
+	}
+
+	// ── What to follow ──────────────────────────────────────────────────────
+
+	/** GET /api/bridge: the team's cars with a Podium device, events around today, and a pasted cookie waiting to be collected. */
+	public function follow(?int $nowMs = null): array {
+		$nowUtc = Telemetry::dt($nowMs ?? (int) floor(microtime(true) * 1000));
+		$team = $this->s->one('SELECT id, name FROM teams WHERE id = :team_id');
+		$cars = $this->s->all(
+			"SELECT id AS asset_id, nickname AS name, COALESCE(default_number, '') AS number, podium_device
+			 FROM assets WHERE team_id = :team_id AND podium_device IS NOT NULL AND podium_device <> '' ORDER BY nickname, id",
+		);
+		$events = [];
+		$rows = $this->s->all(
+			'SELECT e.id, e.name, e.start_date, e.end_date, e.race_monitor_race, COALESCE(t.timezone, tm.timezone) AS zone
+			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id JOIN teams tm ON tm.id = e.team_id
+			 WHERE e.team_id = :team_id AND e.start_date <= DATE_ADD(UTC_DATE(), INTERVAL 3 DAY) AND e.end_date >= DATE_SUB(UTC_DATE(), INTERVAL 3 DAY)
+			 ORDER BY e.start_date, e.id',
+		);
+		foreach ($rows as $e) {
+			if (!Telemetry::eventCovers($e, (string) $e['zone'], $nowUtc)) {
+				continue;
+			}
+			$events[] = [
+				'id' => $e['id'], 'name' => $e['name'], 'starts_on' => $e['start_date'], 'ends_on' => $e['end_date'],
+				'timezone' => $e['zone'], 'race_monitor_race' => $e['race_monitor_race'] ?: null,
+				'entries' => $this->s->all(
+					"SELECT en.asset_id, COALESCE(NULLIF(en.race_number, ''), a.default_number, '') AS number
+					 FROM event_entries en JOIN assets a ON a.id = en.asset_id AND a.team_id = en.team_id
+					 WHERE en.team_id = :team_id AND en.event_id = :event ORDER BY a.nickname, en.id",
+					['event' => $e['id']],
+				),
+			];
+		}
+		return [
+			'v' => 1,
+			'team' => $team,
+			'poll_s' => self::POLL_S,
+			'cars' => $cars,
+			'events' => $events,
+			'podium_cookie' => $this->pendingCookie(),
+		];
+	}
+
+	// ── The Podium sign-in ──────────────────────────────────────────────────
+
+	/** Keep a pasted podium_refresh_token for the bridge to collect, replacing any earlier one. */
+	public function setCookie(string $value): void {
+		$this->s->transaction(function () use ($value) {
+			$this->s->execute('DELETE FROM bridge_cookies WHERE team_id = :team_id');
+			$this->s->insert('bridge_cookies', ['value_enc' => Crypto::encrypt($value), 'pasted_at' => gmdate('Y-m-d H:i:s')], false);
+		});
+	}
+
+	public function pendingCookie(): ?array {
+		$row = $this->s->one('SELECT id, value_enc, pasted_at FROM bridge_cookies WHERE team_id = :team_id');
+		$value = $row === null ? null : Crypto::decrypt($row['value_enc']);
+		return $value === null ? null : ['id' => $row['id'], 'value' => $value, 'pasted_at' => gmdate('Y-m-d\TH:i:s\Z', strtotime($row['pasted_at'] . ' UTC'))];
+	}
+
+	/** When the pending cookie was pasted (for the settings page), without its value. */
+	public function pendingCookiePastedAt(): ?string {
+		return $this->s->value('SELECT pasted_at FROM bridge_cookies WHERE team_id = :team_id');
+	}
+
+	// ── Health ──────────────────────────────────────────────────────────────
+
+	/**
+	 * POST /api/bridge/status: keep the latest report of this bridge install,
+	 * and drop the pending cookie when the report says it collected it.
+	 * @throws \InvalidArgumentException when the report names no bridge
+	 */
+	public function report(array $body): void {
+		$bridgeId = $body['bridge_id'] ?? null;
+		if (!is_string($bridgeId) || !preg_match('/^[A-Za-z0-9-]{1,64}$/', $bridgeId)) {
+			throw new \InvalidArgumentException('A status report needs a bridge_id.');
+		}
+		$saved = $body['podium']['cookie_saved_utc'] ?? null;
+		$this->s->execute(
+			'INSERT INTO bridge_reports (id, team_id, bridge_id, version, podium_state, cookie_saved_at, report_json, reported_at, created_at, updated_at)
+			 VALUES (:id, :team_id, :bridge, :version, :state, :saved, :json, UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())
+			 ON DUPLICATE KEY UPDATE version = VALUES(version), podium_state = VALUES(podium_state), cookie_saved_at = VALUES(cookie_saved_at),
+				report_json = VALUES(report_json), reported_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()',
+			[
+				'id' => \RaceWorks\Core\Uuid::v7(), 'bridge' => $bridgeId,
+				'version' => is_string($body['version'] ?? null) ? mb_substr($body['version'], 0, 40) : null,
+				'state' => is_string($body['podium']['state'] ?? null) ? mb_substr($body['podium']['state'], 0, 20) : null,
+				'saved' => is_numeric($saved) && $saved >= 946684800000 && $saved <= (time() + 86400) * 1000 ? gmdate('Y-m-d H:i:s', intdiv((int) $saved, 1000)) : null,
+				'json' => json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
+			],
+		);
+		$taken = $body['cookie_taken'] ?? null;
+		if (is_string($taken) && $taken !== '') {
+			$this->s->execute('DELETE FROM bridge_cookies WHERE team_id = :team_id AND id = :id', ['id' => $taken]);
+		}
+	}
+
+	/** Each bridge's latest report, newest first, for Settings → Telemetry. */
+	public function reports(): array {
+		$out = [];
+		foreach ($this->s->all('SELECT * FROM bridge_reports WHERE team_id = :team_id ORDER BY reported_at DESC') as $r) {
+			$r['report'] = json_decode((string) $r['report_json'], true) ?: [];
+			$r['cookie_expires_at'] = $r['cookie_saved_at'] === null ? null : gmdate('Y-m-d H:i:s', strtotime($r['cookie_saved_at'] . ' UTC') + self::COOKIE_DAYS * 86400);
+			unset($r['report_json']);
+			$out[] = $r;
+		}
+		return $out;
+	}
+
+	/** What a recent bridge report says is wrong with this car (its alarm), if anything. */
+	public function alarmFor(string $assetId): ?string {
+		$rows = $this->s->column(
+			'SELECT report_json FROM bridge_reports WHERE team_id = :team_id AND reported_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL ' . self::REPORT_FRESH_S . ' SECOND) ORDER BY reported_at DESC',
+		);
+		foreach ($rows as $json) {
+			foreach ((json_decode((string) $json, true)['cars'] ?? []) as $car) {
+				if (($car['asset_id'] ?? null) === $assetId && is_string($car['alarm'] ?? null) && trim($car['alarm']) !== '') {
+					return mb_substr(trim($car['alarm']), 0, 200);
+				}
+			}
+		}
+		return null;
+	}
+
+	// ── Official timing ─────────────────────────────────────────────────────
+
+	/**
+	 * POST /api/timing: official laps, class bests and flags from Race Monitor.
+	 * Laps are kept for the car whether or not a run sheet is filling, and
+	 * fill the sheet of the car that is. An item for a race, car or kind we
+	 * don't know is ignored. Malformed batches throw \InvalidArgumentException.
+	 *
+	 * @return array{laps: int, filled: int, ignored: int, flags: int}
+	 */
+	public function timing(array $batch): array {
+		$items = $batch['items'] ?? null;
+		if (!is_array($items) || !array_is_list($items) || count($items) > self::MAX_ITEMS) {
+			throw new \InvalidArgumentException('A batch needs a list of items (at most ' . self::MAX_ITEMS . ').');
+		}
+		$out = ['laps' => 0, 'filled' => 0, 'ignored' => 0, 'flags' => 0];
+		$now = (int) floor(microtime(true) * 1000);
+		$telemetry = new Telemetry($this->s);
+		$timing = new Timing($this->s);
+		$buckets = [];
+		foreach ($items as $item) {
+			$kind = is_array($item) ? ($item['kind'] ?? null) : null;
+			$session = is_array($item) ? mb_substr(trim((string) ($item['session_key'] ?? '')), 0, 80) : '';
+			$events = is_array($item) ? $this->eventsForRace($item['race'] ?? null) : [];
+			if (!$events || $session === '') {
+				$out['ignored']++;
+				continue;
+			}
+			$name = mb_substr(trim((string) ($item['session_name'] ?? '')), 0, 120) ?: null;
+			if ($kind === 'official_lap') {
+				$lap = Timing::cleanLap(['crossed_ms' => $item['crossed_utc'] ?? null] + $item, $now);
+				$entry = $lap === null ? null : $this->entryFor($events, trim((string) ($item['car'] ?? '')), Telemetry::dt($lap['crossed_ms']));
+				if ($entry === null) {
+					$out['ignored']++;
+					continue;
+				}
+				$plan = $telemetry->fillPlanId($entry['asset_id'], Telemetry::dt($lap['crossed_ms']), 'timing', $entry['event_id']);
+				$buckets[$entry['asset_id'] . '|' . $session . '|' . $plan] ??= $entry + ['session' => $session, 'name' => $name, 'plan' => $plan, 'laps' => []];
+				$buckets[$entry['asset_id'] . '|' . $session . '|' . $plan]['laps'][] = $lap;
+			} elseif ($kind === 'class_best') {
+				$timing->classBest($session, $name, ['class' => $item['class'] ?? null, 'ms' => $item['ms'] ?? null, 'car' => $item['car'] ?? null, 'name' => $item['name'] ?? null]);
+				// for_car: our car this class is for; its sheet learns the class, as when its browser sends it.
+				$nowUtc = Telemetry::dt($now);
+				$ours = is_scalar($item['for_car'] ?? null) ? $this->entryFor($events, trim((string) $item['for_car']), $nowUtc) : null;
+				$sheet = $ours === null ? null : $telemetry->fillPlanId($ours['asset_id'], $nowUtc, 'timing', $ours['event_id']);
+				if ($sheet !== null && trim((string) ($item['class'] ?? '')) !== '') {
+					Timing::noteSession($this->s, $this->s->find('strategy_plans', $sheet), $session, (string) $item['class']);
+				}
+			} elseif ($kind === 'official_flag' && is_numeric($item['start_utc'] ?? null) && $item['start_utc'] >= $now - 7 * 86_400_000 && $item['start_utc'] <= $now + 120_000 && trim((string) ($item['flag'] ?? '')) !== '') {
+				$out['flags'] += $this->s->execute(
+					'INSERT IGNORE INTO timing_flags (id, team_id, race, session_key, flag, started_at, created_at, updated_at)
+					 VALUES (:id, :team_id, :race, :session, :flag, :at, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
+					['id' => \RaceWorks\Core\Uuid::v7(), 'race' => mb_substr((string) $item['race'], 0, 20), 'session' => $session,
+						'flag' => mb_substr(trim((string) $item['flag']), 0, 20), 'at' => Telemetry::dt((int) $item['start_utc'])],
+				);
+			} else {
+				$out['ignored']++;
+			}
+		}
+		foreach ($buckets as $b) {
+			$plan = $b['plan'] === null ? null : $this->s->find('strategy_plans', $b['plan']);
+			// record() takes at most MAX_LAPS a call.
+			foreach (array_chunk($b['laps'], Timing::MAX_LAPS) as $laps) {
+				$r = $timing->record($plan, $b['asset_id'], $b['number'], $b['session'], $b['name'], $laps);
+				$out['laps'] += $r['recorded'];
+				$out['filled'] += $r['filled'];
+			}
+			// The sheet these laps filled (or would) learns which timing session it saw, judged at the lap's crossing.
+			if ($plan !== null) {
+				Timing::noteSession($this->s, $this->s->find('strategy_plans', $plan['id']), $b['session'], null, intdiv(max(array_column($b['laps'], 'crossed_ms')), 1000));
+			}
+		}
+		return $out;
+	}
+
+	/** @var array<string, list<array>> */
+	private array $raceEvents = [];
+
+	/** This team's events whose Race Monitor race is $race. */
+	private function eventsForRace(mixed $race): array {
+		$race = is_scalar($race) ? trim((string) $race) : '';
+		if ($race === '' || strlen($race) > 20) {
+			return [];
+		}
+		return $this->raceEvents[$race] ??= $this->s->all(
+			'SELECT e.id, e.start_date, e.end_date, COALESCE(t.timezone, tm.timezone) AS zone
+			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id JOIN teams tm ON tm.id = e.team_id
+			 WHERE e.team_id = :team_id AND e.race_monitor_race = :race',
+			['race' => $race],
+		);
+	}
+
+	/** The entry of one of $events (that covers the moment) with this race number: its car, event and number. */
+	private function entryFor(array $events, string $number, string $utc): ?array {
+		foreach ($events as $e) {
+			if ($number === '' || !Telemetry::eventCovers($e, (string) $e['zone'], $utc)) {
+				continue;
+			}
+			$entry = $this->s->one(
+				"SELECT en.asset_id FROM event_entries en JOIN assets a ON a.id = en.asset_id AND a.team_id = en.team_id
+				 WHERE en.team_id = :team_id AND en.event_id = :event AND COALESCE(NULLIF(en.race_number, ''), a.default_number) = :number LIMIT 1",
+				['event' => $e['id'], 'number' => $number],
+			);
+			if ($entry !== null) {
+				return ['asset_id' => $entry['asset_id'], 'event_id' => $e['id'], 'number' => $number];
+			}
+		}
+		return null;
+	}
+}

@@ -1768,6 +1768,8 @@
 			text += ' Fuel count not trusted (an outage or a laptop restart): Dash used waits for the next refuel.';
 			stale = true;
 		}
+		// The bridge's own alarm (e.g. the car is moving but no lap counted) outranks samples arriving.
+		if (t.alarm) { text += ' Bridge: ' + t.alarm + '.'; stale = true; }
 		if (t.second_bridge) { text += ' A second laptop is sending for this car: ignored for fuel.'; }
 		if (t.logger_import) { text += ' Logger data holds an import (' + t.logger_import + '), so it shows instead of live channels.'; }
 		box.textContent = text;

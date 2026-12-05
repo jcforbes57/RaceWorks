@@ -77,13 +77,14 @@ final class Timing {
 	}
 
 	/**
-	 * Keep the laps a run sheet's browser saw for its car, and fill the sheet
-	 * when it's filling from official timing.
+	 * Keep the laps a run sheet's browser (or the bridge) saw for its car, and
+	 * fill the sheet when it's filling from official timing. With no $plan
+	 * the laps are only kept.
 	 *
 	 * @param array $laps [{lap, lap_ms, total_ms, crossed_ms}] crossed_ms on the server's clock
 	 * @return array{recorded: int, filled: int, note: ?string}
 	 */
-	public function record(array $plan, string $assetId, string $carNumber, string $sessionKey, ?string $sessionName, array $laps): array {
+	public function record(?array $plan, string $assetId, string $carNumber, string $sessionKey, ?string $sessionName, array $laps): array {
 		$out = ['recorded' => 0, 'filled' => 0, 'note' => null];
 		$now = (int) floor(microtime(true) * 1000);
 		$fresh = [];
@@ -105,7 +106,7 @@ final class Timing {
 			}
 			$fresh[] = $clean['lap'];
 		}
-		if ((int) $plan['timing_fill'] !== 1 || !$fresh) {
+		if ($plan === null || (int) $plan['timing_fill'] !== 1 || !$fresh) {
 			return $out;
 		}
 		// Fill in lap order: the sequence fallback places each from the last.
@@ -153,6 +154,26 @@ final class Timing {
 				'name' => mb_substr(trim((string) ($best['name'] ?? '')), 0, 120) ?: null,
 			],
 		);
+	}
+
+	/**
+	 * Note the timing session a run sheet is about, for the debrief: only
+	 * while the sheet's own session is on (30 min either side), or, with no
+	 * start time, the first one it saw. $class (our class, when sent) is kept
+	 * with it. $atSec is the moment the session is judged at (the bridge passes
+	 * the lap's crossing; the browser's laps are live, so now). Shared by the browser's laps and the bridge's.
+	 */
+	public static function noteSession(Scope $s, array $plan, string $sessionKey, ?string $class = null, ?int $atSec = null): void {
+		$at = $atSec ?? time();
+		$start = $plan['race_start_at'] ? strtotime($plan['race_start_at'] . ' UTC') : null;
+		$covers = $start === null ? $plan['timing_seen_session'] === null
+			: $at >= $start - 1800 && $at <= $start + intdiv((int) $plan['race_length_ms'], 1000) + 1800;
+		if ($covers && ($plan['timing_seen_session'] !== $sessionKey || $class !== null)) {
+			$s->execute(
+				'UPDATE strategy_plans SET timing_seen_session = :key, timing_class = COALESCE(:class, timing_class) WHERE id = :id AND team_id = :team_id',
+				['id' => $plan['id'], 'key' => $sessionKey, 'class' => $class === null ? null : mb_substr(trim($class), 0, 80)],
+			);
+		}
 	}
 
 	/** One lap as sent, checked; null if unusable. */

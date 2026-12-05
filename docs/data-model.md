@@ -155,6 +155,9 @@ Checklist links write into run sheets: pumpout → previous run sheet of the sam
 
 ```
 telemetry_keys (name, key_hash, last_used_at, revoked_at)
+bridge_reports (bridge_id, version, podium_state, cookie_saved_at, report_json, reported_at; one per team and bridge install)
+bridge_cookies (value_enc, pasted_at; the pending Podium sign-in, one per team)
+timing_flags (race, session_key, flag, started_at)
 assets.podium_device, podium_fuel_used_channel + _unit, podium_fuel_refuels_channel, podium_fuel_trusted_channel
 telemetry_sessions (podium_event_device_id, asset_id?, channels_json, fuel_bridge_id, other_bridge_at, last_seen_at)
   ├─ telemetry_laps (asset_id, bridge_id, lap_no, lap_ms, end_at, partial, laps_skipped, fuel_json, stats_json)

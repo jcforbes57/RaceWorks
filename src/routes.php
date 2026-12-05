@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 use RaceWorks\Controllers\AssetsController;
 use RaceWorks\Controllers\AuthController;
+use RaceWorks\Controllers\BridgeController;
 use RaceWorks\Controllers\DashboardController;
 use RaceWorks\Controllers\ClockController;
 use RaceWorks\Controllers\DocController;
@@ -183,6 +184,9 @@ return function (Router $r): void {
 	// Telemetry from the podium-tap bridge: no sign-in or form token, the
 	// X-Podium-Tap-Key header identifies the team (Settings → Telemetry keys).
 	$r->post('/api/telemetry', [TelemetryController::class, 'ingest'], ['public' => true, 'csrf' => false]);
+	$r->get('/api/bridge', [BridgeController::class, 'follow'], ['public' => true]);
+	$r->post('/api/bridge/status', [BridgeController::class, 'status'], ['public' => true, 'csrf' => false]);
+	$r->post('/api/timing', [BridgeController::class, 'timing'], ['public' => true, 'csrf' => false]);
 	$r->post('/strategy/{id}/runs', [StrategyController::class, 'saveRun']);   // strategy.edit or garage.edit, checked inside
 
 	// Jug weights (crew can enter these without control of the lap log)
@@ -207,6 +211,7 @@ return function (Router $r): void {
 	$r->get('/settings/blocks', [SettingsController::class, 'blocks'], ['perm' => 'logistics.edit']);
 	$r->get('/settings/telemetry', [SettingsController::class, 'telemetryKeys'], ['perm' => 'team.manage']);
 	$r->post('/settings/telemetry', [SettingsController::class, 'addTelemetryKey'], ['perm' => 'team.manage']);
+	$r->post('/settings/telemetry/cookie', [SettingsController::class, 'podiumCookie'], ['perm' => 'team.manage']);
 	$r->post('/settings/telemetry/{id}/revoke', [SettingsController::class, 'revokeTelemetryKey'], ['perm' => 'team.manage']);
 	$r->get('/settings/history', [SettingsController::class, 'history']);
 };
