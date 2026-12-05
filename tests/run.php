@@ -1435,5 +1435,36 @@ $a->insert('timing_laps', ['asset_id' => $o1Car, 'session_key' => 'rm:8814:1', '
 $tA->ingest(['event_device_id' => 'ed-HHEKEY', 'items' => [$gLap(3, $oSched + 400000, $oSched + 500000)]]);
 check(array_map('intval', array_column($gRows($o1), 'lap_ms')) === [200000, 100000, 100000], 'start gate: a lap arriving while earlier ones are still held is placed after them');
 
+// Reviewer scenarios: warmup lap 1, record paired with lap 1 carrying laps_skipped, long delay, bridge lag.
+$rRows = fn ($p) => array_map(fn ($r) => [(int) $r['seq'], (int) $r['lap_ms'], $r['lap_source']], $gRows($p));
+$rOff = fn (string $planId, string $carId, string $race, string $sess, array $laps) => (new Timing($a))->record($a->find('strategy_plans', $planId), $carId, substr($race, -2), 'rm:' . $race . ':' . $sess, 'S', $laps);
+// N1: our car's lap 1 in a warmup session of the same race 2 h before the scheduled start.
+$rSched = $hNow - 600000;
+[$n1Car, $n1] = $hSetup('NN1KEY', '8911', $rSched);
+$rOff($n1, $n1Car, '8911', '0', [['lap' => 1, 'lap_ms' => 100000, 'total_ms' => 100000, 'crossed_ms' => $rSched - 7200000]]);
+$tA->ingest(['event_device_id' => 'ed-NN1KEY', 'items' => [$gLap(1, $hNow - 590000, $hNow - 490000)]]);
+check(array_filter($rRows($n1), fn ($r) => $r[2] === 'telemetry') === [], 'start gate: N1: pace lap held while race lap 1 has not arrived (warmup lap 1 within 3h)');
+// N2: the bridge missed the last pace crossing; the record ending at lap 1's crossing has laps_skipped 1.
+[$n2Car, $n2] = $hSetup('NN2KEY', '8912', $rSched);
+$tA->ingest(['event_device_id' => 'ed-NN2KEY', 'items' => [
+	$gLap(1, $rSched - 300000, $rSched - 200000),
+	$lapItem(3, $rSched + 100000, ['start_utc' => $rSched - 200000, 'lap_time_s' => 100.0, 'laps_skipped' => 1]),
+	$gLap(4, $rSched + 100000, $rSched + 200000)]]);
+$rOff($n2, $n2Car, '8912', '1', [['lap' => 1, 'lap_ms' => 101000, 'total_ms' => 101000, 'crossed_ms' => $rSched + 100000],
+	['lap' => 2, 'lap_ms' => 100000, 'total_ms' => 201000, 'crossed_ms' => $rSched + 200000]]);
+check(count($rRows($n2)) === 2 && $rRows($n2)[0][2] === 'official', 'start gate: N2: official lap 1 on row 1 when its telemetry lap has laps_skipped from before the start');
+// N3: start delayed 25 min, lap 1 not in yet; a pace lap ending after the scheduled start.
+[$n3Car, $n3] = $hSetup('NN3KEY', '8913', $hNow - 1500000);
+$a->insert('timing_flags', ['race' => '8913', 'session_key' => 'rm:8913:1', 'flag' => 'Yellow', 'started_at' => Telemetry::dt($hNow - 60000)], false);
+$tA->ingest(['event_device_id' => 'ed-NN3KEY', 'items' => [$gLap(1, $hNow - 300000, $hNow - 200000)]]);
+$tA->ingest(['event_device_id' => 'ed-NN3KEY', 'items' => [$gLap(2, $hNow - 200000, $hNow - 100000)]]);
+$rOff($n3, $n3Car, '8913', '1', [['lap' => 1, 'lap_ms' => 100000, 'total_ms' => 100000, 'crossed_ms' => $hNow - 100000]]);
+check(count($rRows($n3)) === 1, 'start gate: N3: delayed start past 20 min: pace lap not on the sheet');
+// N4: bridge lag: telemetry laps 0..3 held, then official laps 1..3 in one batch.
+[$n4Car, $n4] = $hSetup('NN4KEY', '8914', $rSched);
+$tA->ingest(['event_device_id' => 'ed-NN4KEY', 'items' => [$gLap(1, $rSched - 100000, $rSched), $gLap(2, $rSched, $rSched + 100000), $gLap(3, $rSched + 100000, $rSched + 200000), $gLap(4, $rSched + 200000, $rSched + 300000)]]);
+$rOff($n4, $n4Car, '8914', '1', [['lap' => 1, 'lap_ms' => 100000, 'total_ms' => 1, 'crossed_ms' => $rSched + 100000], ['lap' => 2, 'lap_ms' => 100000, 'total_ms' => 2, 'crossed_ms' => $rSched + 200000], ['lap' => 3, 'lap_ms' => 100000, 'total_ms' => 3, 'crossed_ms' => $rSched + 300000]]);
+check(count($a->all('SELECT id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL', ['p' => $n4])) === 3, 'start gate: bridge lag, held laps then official laps in one batch: three rows, none doubled');
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
