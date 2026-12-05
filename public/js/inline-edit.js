@@ -1,0 +1,148 @@
+/*
+ * inline-edit.js: the rules behind editing a lap table cell in place.
+ *
+ * Pure functions, no page access: which cells can be edited, what text an
+ * editor opens with, turning typed text into a changed lap (with the same
+ * checks and messages as the lap entry form), Tab order along a row, and
+ * finding the lap again after the table redraws. strategy.js does the
+ * drawing and the saving. Tested by `node tests/inline-edit.test.js`.
+ */
+(function (root, factory) {
+	if (typeof module === 'object' && module.exports) {
+		module.exports = factory();
+	} else {
+		root.RWInlineEdit = factory();
+	}
+})(typeof self !== 'undefined' ? self : this, function () {
+	'use strict';
+
+	// Column key -> how it is edited. 'form' cells open the lap entry form
+	// (the stop's tires and setup have no in-cell editor).
+	var KINDS = {
+		lap: 'form', driver: 'driver', flag: 'flag', lapTime: 'time', incl: 'toggle', sinceStop: 'pit',
+		added: 'fuel', usedDash: 'fuel', notes: 'text', stop: 'form'
+	};
+	// The cells Tab visits, in table order.
+	var TABBABLE = { driver: 1, flag: 1, lapTime: 1, sinceStop: 1, added: 1, usedDash: 1, notes: 1 };
+
+	function kindOf(key, row) {
+		var kind = KINDS[key] || null;
+		if (!kind || !row || row.predicted) { return null; }
+		// Fuel added is typed on a pit lap; on any other lap the Since stop cell turns the stop on.
+		if (key === 'added' && !row.isPit) { return null; }
+		return kind;
+	}
+
+	function tabOrder(keys, row) {
+		return keys.filter(function (k) { return TABBABLE[k] && kindOf(k, row); });
+	}
+
+	// The next (dir 1) or previous (dir -1) editable cell, or null at the row's end.
+	function nextKey(keys, row, current, dir) {
+		var order = tabOrder(keys, row);
+		var at = order.indexOf(current);
+		if (at < 0) {
+			// The current cell left the order (a pit lap stopped being one): go by table position.
+			var pos = keys.indexOf(current);
+			var rest = dir > 0 ? keys.slice(pos + 1) : keys.slice(0, pos).reverse();
+			for (var i = 0; i < rest.length; i++) { if (order.indexOf(rest[i]) >= 0) { return rest[i]; } }
+			return null;
+		}
+		return order[at + dir] || null;
+	}
+
+	// Tab across rows: the next cell after `key` on lap `id`, spilling into the
+	// following (dir 1) or previous (dir -1) editable row. null at the table's ends.
+	function nextCell(keys, rows, id, key, dir) {
+		var at = -1;
+		for (var i = 0; i < rows.length; i++) { if (rows[i].id === id) { at = i; break; } }
+		if (at < 0) { return null; }
+		var to = nextKey(keys, rows[at], key, dir);
+		if (to) { return { id: id, key: to }; }
+		for (var j = at + dir; j >= 0 && j < rows.length; j += dir) {
+			var order = tabOrder(keys, rows[j]);
+			if (order.length) { return { id: rows[j].id, key: dir > 0 ? order[0] : order[order.length - 1] }; }
+		}
+		return null;
+	}
+
+	// A value typed when control was lost: kept apart from the lap, never
+	// queued, and good only while the lap is as it was.
+	function makeDraft(lap, key, value) { return { id: lap.id, key: key, value: value, sig: JSON.stringify(lap) }; }
+	function draftAlive(draft, lap) { return !!(draft && lap && JSON.stringify(lap) === draft.sig); }
+
+	// Index of the editor's lap in the freshly drawn rows, -1 when it is gone.
+	function reanchor(rows, editor) {
+		if (!editor) { return -1; }
+		for (var i = 0; i < rows.length; i++) { if (rows[i].id === editor.id) { return i; } }
+		return -1;
+	}
+
+	var blank = function (v) { return v === null || v === undefined; };
+
+	// ctx: { fmtMs(ms), fuel(litres) }
+	function initialText(lap, key, ctx) {
+		switch (key) {
+		case 'lapTime': return blank(lap.lap_ms) ? '' : ctx.fmtMs(lap.lap_ms);
+		case 'usedDash': return blank(lap.dash_fuel_used_l) ? '' : ctx.fuel(Number(lap.dash_fuel_used_l));
+		case 'added': return blank(lap.fuel_added_l) ? '' : ctx.fuel(Number(lap.fuel_added_l));
+		case 'notes': return lap.notes || '';
+		case 'driver': return lap.driver_person_id || '';
+		case 'flag': return lap.flag || 'G';
+		}
+		return '';
+	}
+
+	// The flag and pit tick the browser had when the editor opened: the server
+	// tells a real change from a copy that predates telemetry's.
+	function seenOf(lap) { return { flag: lap.flag || null, is_pit: Number(lap.is_pit) || 0 }; }
+	function withSeen(lap, seen) {
+		return Object.assign({}, lap, { is_pit_seen: seen ? seen.is_pit : null, flag_seen: seen ? seen.flag || null : null });
+	}
+
+	var FUEL_ERROR = 'Fuel and seconds must be numbers.';
+
+	// Typed value -> { lap, changed } or { error }. ctx: { parseMs, toLitres }.
+	// The input lap is not modified.
+	function applyEdit(lap, key, raw, ctx) {
+		var next = Object.assign({}, lap);
+		switch (key) {
+		case 'lapTime':
+			var text = String(raw || '').trim();
+			var ms = ctx.parseMs(text);
+			if (text !== '' && ms === null) { return { error: 'Lap time should look like 1:35.500 or 95.5' }; }
+			if (ms === null && lap.flag !== 'P') { return { error: 'Enter the lap time (only pace laps can be left blank).' }; }
+			next.lap_ms = ms;
+			break;
+		case 'usedDash':
+		case 'added':
+			var litres = ctx.toLitres(raw);
+			if (Number.isNaN(litres)) { return { error: FUEL_ERROR }; }
+			next[key === 'added' ? 'fuel_added_l' : 'dash_fuel_used_l'] = litres;
+			break;
+		case 'notes': next.notes = String(raw || '').trim() || null; break;
+		// A driver picked in the table is the crew's choice, never a carried-forward pre-fill.
+		case 'driver': next.driver_person_id = raw || null; next.driver_prefilled = 0; break;
+		case 'flag': next.flag = raw; break;
+		case 'incl': next.excluded = raw ? 0 : 1; break;
+		case 'pit':
+			// Unticking a pit lap drops what only a stop has, as the form does.
+			next.is_pit = raw.is_pit ? 1 : 0;
+			if (!next.is_pit) {
+				next.full_tank = 0;
+				next.fuel_in_car_l = next.fuel_added_l = next.seconds_plugged = null;
+				next.stop_data = null;
+			} else {
+				next.full_tank = raw.full_tank ? 1 : 0;
+				if (next.full_tank) { next.fuel_in_car_l = null; }
+			}
+			break;
+		default: return { error: 'This cell cannot be edited.' };
+		}
+		var changed = Object.keys(next).some(function (k) { return JSON.stringify(next[k]) !== JSON.stringify(lap[k]); });
+		return { lap: next, changed: changed };
+	}
+
+	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, initialText: initialText,
+		seenOf: seenOf, withSeen: withSeen, applyEdit: applyEdit };
+});

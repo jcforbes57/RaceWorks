@@ -134,6 +134,51 @@ test('pit stop refuels from fuel in car, litres added, seconds plugged or a full
 	assert.strictEqual(full.summary.stops, 1);
 });
 
+// The pit lap's burn split at the stop: before it from the old fuel, after the fill from the new.
+const pitLap = (extra) => laps([['G', '1:40'], ['G', '1:40'], ['G', '1:40'], ['G', '3:20', null, Object.assign({ is_pit: 1, full_tank: 1 }, extra)]]);
+
+test('pit lap split: box past the line, nearly the whole long lap is after the fill', () => {
+	const r = S.compute(imsPlan, pitLap({ stop_offset_ms: 5000, stop_ms: 60000 }));
+	const pit = r.rows[3];
+	near(pit.fuelBeforeStop, 79.5 - 3 * 1.95 - 1.95 * 5 / 140, 1e-9, 'before the stop: 5 s of 140 s moving');
+	near(pit.fuelLeft, 79.5 - 1.95 * 135 / 140, 1e-9, 'at the crossing: full less the 135 s driven after the fill');
+	near(r.summary.lapsToReserve, (79.5 - 1.95 * 135 / 140 - 2) / 1.95, 1e-9);
+});
+
+test('pit lap split: box before the line, nearly the whole lap is before the stop', () => {
+	const pit = S.compute(imsPlan, pitLap({ stop_offset_ms: 130000, stop_ms: 60000 })).rows[3];
+	near(pit.fuelBeforeStop, 79.5 - 3 * 1.95 - 1.95 * 130 / 140, 1e-9);
+	near(pit.fuelLeft, 79.5 - 1.95 * 10 / 140, 1e-9, 'about full at the crossing');
+});
+
+test('pit lap split: the measured L/lap counts only the laps driven since the fill', () => {
+	const rows = laps([['G', '1:40'], ['G', '3:20', null, { is_pit: 1, full_tank: 1, stop_offset_ms: 5000, stop_ms: 60000 }],
+		['G', '1:40'], ['G', '1:40'], ['G', '3:20', null, { is_pit: 1, fuel_added_l: 9, stop_offset_ms: 70000, stop_ms: 60000 }]]);
+	const r = S.compute(imsPlan, rows);
+	near(r.rows[4].measuredRate, 9 / (135 / 140 + 2 + 70 / 140), 1e-9, 'after the first fill 135 of 140 s, two laps, then 70 of 140 s to the stop');
+});
+
+test('pit lap split: a typed fuel in car on the pit row is the fuel at the line', () => {
+	const pit = S.compute(imsPlan, pitLap({ full_tank: 0, fuel_in_car_l: 60, stop_offset_ms: 5000, stop_ms: 60000 })).rows[3];
+	assert.strictEqual(pit.fuelLeft, 60);
+});
+
+test('pit lap split: a dash reading after the fill on the pit row is the measurement at the line', () => {
+	const rows = laps([['G', '1:40', null, { dash_fuel_used_l: 1.9 }], ['G', '1:40', null, { dash_fuel_used_l: 3.9 }], ['G', '1:40', null, { dash_fuel_used_l: 5.8 }],
+		['G', '3:20', null, { is_pit: 1, full_tank: 1, stop_offset_ms: 5000, stop_ms: 60000, dash_fuel_used_l: 1.5 }]]);
+	assert.strictEqual(S.compute(imsPlan, rows).rows[3].fuelLeft, 79.5 - 1.5);
+});
+
+test('pit lap split: no stop time (a crew tick only) keeps the whole lap before the fill', () => {
+	const pit = S.compute(imsPlan, pitLap({})).rows[3];
+	near(pit.fuelBeforeStop, 79.5 - 4 * 1.95, 1e-9);
+	assert.strictEqual(pit.fuelLeft, 79.5);
+	assert.strictEqual(S.pitSplit(pit), null);
+	assert.deepStrictEqual(S.pitSplit({ is_pit: 1, lap_ms: 200000, stop_offset_ms: 5000, stop_ms: 60000 }), { beforeMs: 5000, stoppedMs: 60000, afterMs: 135000 });
+	assert.strictEqual(S.pitSplit({ is_pit: 1, lap_ms: 200000, stop_offset_ms: 250000 }), null, 'a stop time outside the lap is not used');
+	assert.strictEqual(S.pitSplit({ is_pit: 0, lap_ms: 200000, stop_offset_ms: 5000 }), null, 'only on a pit row');
+});
+
 test('average green lap skips pit laps and out laps', () => {
 	const r = S.compute(imsPlan, laps([
 		['G', '1:35'], ['G', '1:37'],
@@ -486,6 +531,8 @@ const race1Dash = () => {
 	for (let i = 0; i < 10; i++) { spec.push(['G', '2:30', 'cody', i === 9 ? { dash_fuel_used_l: 30.0 } : {}]); }
 	return laps(spec);
 };
+// n green laps with dash readings at the given lap numbers.
+const dashAt = (n, at) => laps(Array.from({ length: n }, (_, i) => ['G', '2:30', 'cody', at[i + 1] !== undefined ? { dash_fuel_used_l: at[i + 1] } : {}]));
 const bigTank = Object.assign({}, imsPlan, { tank_capacity_l: 100, race_length_ms: 6 * 3600000 });
 
 test('a pit row\'s reading, lower than the stint\'s, was read after the fill: it starts the new stint', () => {
@@ -521,20 +568,60 @@ test('a pit row\'s reading that continues the stint\'s rising count is the in-la
 	assert.strictEqual(S.dashReadingIsAfterFill(true, 70, 69.6), false);
 	assert.strictEqual(S.dashReadingIsAfterFill(true, 2.3, null), false, 'no earlier reading: nothing to compare with');
 	assert.strictEqual(S.dashReadingIsAfterFill(false, 2.3, 69.6), false, 'only pit rows');
+	assert.strictEqual(S.dashReadingIsAfterFill(true, 69, 69.6), false, 'a typed 69 after the bridge\'s 69.6 is still before the fill');
+	assert.strictEqual(S.dashReadingIsAfterFill(true, 65, 69.6), false, 'within DASH_DROP_L');
+	assert.strictEqual(S.dashReadingIsAfterFill(true, 3, 8), true, 'a short stint: below half the high');
+	assert.strictEqual(S.dashReadingIsAfterFill(true, 5, 8), false);
 });
 
 test('a drop of more than 5 L on a row that is not a stop restarts the count and is flagged', () => {
-	const spec = [['G', '2:30', null, { dash_fuel_used_l: 10 }], ['G', '2:30', null, { dash_fuel_used_l: 20 }], ['G', '2:30', null, { dash_fuel_used_l: 40 }],
-		['G', '2:30', null, { dash_fuel_used_l: 5 }], ['G', '2:30', null, { dash_fuel_used_l: 7.5 }]];
-	const r = S.compute(bigTank, laps(spec));
-	assert.deepStrictEqual(r.rows[3].dashRestart, { label: '3', litres: 40 });
-	near(r.rows[3].fuelLeft, 100 - 5, 0.001, 'the count starts again from the new reading on a full tank');
-	near(r.rows[3].dashRate, 5, 1e-9);
-	assert.strictEqual(r.rows[4].dashRestart, undefined);
-	near(r.rows[4].dashRate, 3.75, 1e-9, 'laps counted since the restart');
-	near(r.rows[4].fuelLeft, 100 - 7.5, 0.001);
-	const c = S.stats(bigTank, laps(spec)).drivers[0];
-	near(c.fuelPerLap, (40 + 7.5) / 5, 1e-9, 'each stretch credited its own litres');
+	const spec = dashAt(23, { 10: 20, 20: 40, 21: 3, 22: 5, 23: 7 });
+	const r = S.compute(bigTank, spec);
+	assert.deepStrictEqual(r.rows[20].dashRestart, { label: '20', litres: 40 });
+	assert.ok(r.rows[20].fuelLeft <= r.rows[19].fuelLeft, 'no fuel is assumed added: never above the fuel before the drop');
+	assert.ok(r.rows[19].fuelLeft - r.rows[20].fuelLeft < 5, 'one lap of burn');
+	assert.strictEqual(r.rows[20].fuelUncertain, true);
+	assert.strictEqual(r.rows[22].fuelUncertain, true, 'stays uncertain until a stop is ticked');
+	assert.ok(!r.rows[19].fuelUncertain);
+	assert.strictEqual(r.rows[20].dashRate, undefined, 'no laps since the restart yet');
+	assert.strictEqual(r.rows[21].dashRestart, undefined);
+	near(r.rows[21].dashRate, 2, 1e-9);
+	near(r.rows[22].dashRate, 2, 1e-9, 'laps and litres counted since the restart');
+	near(r.rows[22].fuelLeft, r.rows[21].fuelLeft - 2, 1e-9, 'later readings count the burn from the restart');
+	const c = S.stats(bigTank, spec).drivers[0];
+	near(c.fuelPerLap, (40 + 4) / 22, 1e-9, '40 L over the first 20 laps, then 4 L over the 2 laps after the restart');
+	assert.strictEqual(c.fuelLaps, 22);
+});
+
+test('a splash missed at 40 L used never reads above the truth, and is not a full tank', () => {
+	const plan = Object.assign({}, bigTank, { start_fuel_l: 100 });
+	const r = S.compute(plan, dashAt(21, { 10: 20, 20: 40, 21: 3 })).rows;
+	const truth = 100 - 40 + 10 - 3;
+	assert.ok(r[20].fuelLeft <= truth, 'reads ' + r[20].fuelLeft + ', truth ' + truth);
+	assert.ok(r[20].fuelLeft < 100 - 3 - 20, 'nowhere near the full-tank assumption');
+});
+
+test('a high outlier earlier in the stint is not mistaken for a missed stop when the next reading fits the laps run', () => {
+	const spec = dashAt(10, { 5: 40, 10: 20 });
+	const rows = S.compute(bigTank, spec).rows;
+	assert.strictEqual(rows[9].dashRestart, undefined);
+	assert.ok(!rows[9].fuelUncertain);
+	near(rows[9].dashRate, 2, 1e-9, '20 L over 10 laps');
+	assert.ok(S.stats(bigTank, spec).drivers[0].fuelPerLap < 4, 'not 40-odd L credited to a few laps');
+});
+
+test('outlier branch, a car burning far over the plan: a low typo never raises fuel left', () => {
+	const plan = Object.assign({}, bigTank, { fuel_per_lap_l: 2.5, start_fuel_l: 100 });
+	const r = S.compute(plan, dashAt(11, { 5: 17.5, 10: 35, 11: 25 })).rows;
+	assert.strictEqual(r[10].dashRestart, undefined);
+	assert.ok(r[10].fuelLeft <= r[9].fuelLeft, 'fuel left ' + r[10].fuelLeft + ' after ' + r[9].fuelLeft);
+});
+
+test('a high outlier in a car burning far over the plan is judged by the stint\'s own dash rate, not a restart', () => {
+	const plan = Object.assign({}, bigTank, { fuel_per_lap_l: 2.5, start_fuel_l: 100 });
+	const r = S.compute(plan, dashAt(10, { 3: 10.5, 6: 21, 9: 60, 10: 35 })).rows;
+	assert.strictEqual(r[9].dashRestart, undefined);
+	assert.ok(!r[9].fuelUncertain);
 });
 
 test('a drop of 5 L or less is kept as data and does not lower the high', () => {
@@ -604,11 +691,102 @@ test('recent dash rate: a pit row\'s after-fill reading is the new stint\'s firs
 	assert.strictEqual(rows[6].dashRecent.laps, 3);
 });
 
+test('recent dash rate: flagged noisy when it differs from the stint rate by more than 25%', () => {
+	const spec = [['G', '1:36', null, { dash_fuel_used_l: 30 }], ['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 36 }], ['G', '1:36', null, { dash_fuel_used_l: 40 }]];
+	const rows = S.compute(imsPlan, laps(spec)).rows;
+	assert.strictEqual(rows[3].dashRecent.noisy, true, '2 L/lap recent against 9 stint');
+	const even = S.compute(imsPlan, laps([['G', '1:36', null, { dash_fuel_used_l: 3 }], ['G', '1:36', null, { dash_fuel_used_l: 6 }], ['G', '1:36', null, { dash_fuel_used_l: 9 }]])).rows;
+	assert.strictEqual(even[2].dashRecent.noisy, false);
+});
+
 test('recent dash rate: readings do not cross a stop', () => {
 	const spec = [['G', '1:36', null, { dash_fuel_used_l: 3 }], ['G', '1:36', null, { dash_fuel_used_l: 6 }], ['G', '1:36', null, { dash_fuel_used_l: 9, is_pit: 1 }], ['G', '1:36', null, { dash_fuel_used_l: 3 }], ['G', '1:36', null, { dash_fuel_used_l: 6 }]];
 	const rows = S.compute(imsPlan, laps(spec)).rows;
 	assert.strictEqual(rows[4].dashRecent, null, 'only one earlier reading in the new stint');
 	near(rows[2].dashRecent.rate, 3, 1e-9, 'the in-lap reads against the stint before it');
+});
+
+// Suggested L/lap from pairs of consecutive dash readings in a stint.
+const dashLaps = (list) => laps(list.map((x) => [x.flag || 'G', '2:30', x.driver || 'cody', Object.assign(x.dash !== undefined ? { dash_fuel_used_l: x.dash } : {}, x.extra || {})]));
+
+test('suggested L/lap: pairs of consecutive readings with the same flag all the way, pooled', () => {
+	const r = S.stats(bigTank, dashLaps([{}, { dash: 6 }, {}, { dash: 12 }, {}, { dash: 18 }, {}, { dash: 24 }, {}, { dash: 30 }]));
+	const g = r.drivers[0].suggest.green;
+	near(g.rate, 3, 1e-9);
+	assert.strictEqual(g.laps, 8);
+	assert.strictEqual(g.samples.length, 4);
+	assert.deepStrictEqual(g.samples[0], { from: '2', to: '4', laps: 2, litres: 6 });
+	assert.strictEqual(g.check, false, 'agrees with the measured stint figure');
+	assert.strictEqual(r.drivers[0].suggest.yellow.rate, null);
+});
+
+test('suggested L/lap: a green suggestion more than 20% from the measured figure is marked to check', () => {
+	const g = S.stats(bigTank, dashLaps([{}, { dash: 20 }, {}, { dash: 26 }, {}, { dash: 32 }, {}, { dash: 38 }, {}, { dash: 44 }])).drivers[0].suggest.green;
+	near(g.rate, 3, 1e-9);
+	assert.strictEqual(g.check, true, 'measured 4.4 over the stint');
+});
+
+test('suggested L/lap: yellow laps give a yellow suggestion; a mixed GY stretch is left out', () => {
+	const spec = [{ dash: 3 }, ...Array.from({ length: 8 }, (_, i) => ({ flag: 'Y', dash: i % 2 === 0 ? undefined : 3 + (i + 1) })), { flag: 'GY' }, { flag: 'GY', dash: 40 }];
+	const r = S.stats(bigTank, dashLaps(spec));
+	const y = r.drivers[0].suggest.yellow;
+	near(y.rate, 1, 1e-9);
+	assert.strictEqual(y.laps, 8);
+	assert.strictEqual(r.drivers[0].suggest.green.rate, null, 'the GY pair is not a sample');
+});
+
+test('suggested L/lap: too little data says what is missing', () => {
+	const r = S.stats(bigTank, dashLaps([{}, { dash: 6 }, {}, { dash: 12 }, {}, { dash: 18 }]));
+	const g = r.drivers[0].suggest.green;
+	assert.strictEqual(g.rate, null, '2 samples but only 4 laps');
+	assert.ok(/2 samples/.test(g.missing) && /4 laps/.test(g.missing) && /8 laps/.test(g.missing), g.missing);
+});
+
+test('suggested L/lap: a sample over more than 6 laps is dropped and counted', () => {
+	const spec = [{ dash: 3 }, {}, {}, {}, {}, {}, {}, { dash: 24 }, { dash: 27 }, { dash: 30 }, { dash: 33 }, { dash: 36 }, { dash: 39 }, { dash: 42 }, { dash: 45 }, { dash: 48 }];
+	const g = S.stats(bigTank, dashLaps(spec)).drivers[0].suggest.green;
+	assert.strictEqual(g.dropped, 1, 'the 7-lap pair');
+	assert.deepStrictEqual(g.samples.map((s) => s.from + '-' + s.to), ['8-9', '9-10', '10-11', '11-12', '12-13', '13-14', '14-15', '15-16']);
+	near(g.rate, 3, 1e-9);
+	const six = S.stats(bigTank, dashLaps([{ dash: 3 }, {}, {}, {}, {}, {}, { dash: 21 }, { dash: 24 }])).drivers[0].suggest.green;
+	assert.strictEqual(six.dropped, 0, 'six laps is allowed');
+	assert.strictEqual(six.samples.length, 2);
+});
+
+test('suggested L/lap: a repeated reading is not a 0 L sample, and a pair that starts at an odd reading is skipped', () => {
+	const key = (s) => s.from + '-' + s.to;
+	const rep = S.stats(bigTank, dashLaps([{ dash: 3 }, { dash: 6 }, { dash: 6 }, { dash: 9 }, { dash: 12 }])).drivers[0].suggest.green;
+	assert.deepStrictEqual(rep.samples.map(key), ['1-2', '3-4', '4-5'], 'no 2-3 pair of 0 L');
+	const odd = S.stats(bigTank, dashLaps([{ dash: 3 }, { dash: 6 }, { dash: 9 }, { dash: 5 }, { dash: 8 }, { dash: 11 }])).drivers[0].suggest.green;
+	assert.deepStrictEqual(odd.samples.map(key), ['1-2', '2-3', '5-6'], 'the 4 (a typo drop) and the pair from it are left out');
+});
+
+test('suggested L/lap: the lap before a pit row is not a sample lap', () => {
+	const spec = [{ dash: 3 }, { dash: 6 }, { dash: 9 }, { extra: { is_pit: 1 } }];
+	const g = S.stats(bigTank, dashLaps(spec)).drivers[0].suggest.green;
+	assert.deepStrictEqual(g.samples.map((s) => s.from + '-' + s.to), ['1-2'], 'lap 3 is the in-lap before the pit row');
+	const pre = S.stats(bigTank, dashLaps([{ dash: 3 }, { dash: 6 }, { dash: 9, extra: { is_pit: 0 } }, { dash: 12 }, { extra: { is_pit: 1 } }])).drivers[0].suggest.green;
+	assert.ok(!pre.samples.some((s) => s.to === '4'), 'lap 4 is the in-lap');
+});
+
+test('suggested L/lap: a yellow suggestion more than 20% from the plan\'s yellow rate is marked to check', () => {
+	const spec = [{ dash: 3 }, ...Array.from({ length: 8 }, (_, i) => ({ flag: 'Y', dash: i % 2 === 0 ? undefined : 3 + (i + 1) })), {}];
+	const y = S.stats(bigTank, dashLaps(spec)).drivers[0].suggest.yellow;
+	near(y.rate, 1, 1e-9);
+	assert.strictEqual(y.check, true, 'plan yellow is the green rate 1.95 when none is set');
+	const near2 = S.stats(Object.assign({}, bigTank, { fuel_per_lap_caution_l: 1.05 }), dashLaps(spec)).drivers[0].suggest.yellow;
+	assert.strictEqual(near2.check, false);
+});
+
+test('suggested L/lap: no sample spans a stop, a pit lap, or a driver change', () => {
+	const spec = [{ dash: 3 }, { dash: 6 }, { dash: 9, extra: { is_pit: 1 } }, { dash: 3 }, { dash: 6 }, { dash: 9 }, { dash: 4 }, {}, { dash: 10, driver: 'ann' }, { dash: 13, driver: 'ann' }];
+	const r = S.stats(bigTank, dashLaps(spec));
+	const cody = r.drivers.find((d) => d.driverId === 'cody').suggest.green;
+	const key = (s) => s.from + '-' + s.to;
+	assert.deepStrictEqual(cody.samples.map(key), ['4-5', '5-6']);
+	const ann = r.drivers.find((d) => d.driverId === 'ann').suggest.green;
+	assert.deepStrictEqual(ann.samples.map(key), ['9-10'], 'the 7-9 pair mixes two drivers');
+	assert.strictEqual(ann.rate, null, 'one sample is not enough');
 });
 
 test('your 8 h sheet: a 4-lap swing in the finish flips 10 stops to 11', () => {
@@ -997,10 +1175,15 @@ test('pace laps count when that driver is in the car', () => {
 	assert.strictEqual(d.firstLabel, 'P1');
 });
 
-test('blank rows after a stop belong to the next driver entered', () => {
-	const d = driveOf(imsPlan, [...lance(2), ['G', '3:00', 'lance', pit],
+test('a pit row with no driver and the blank rows after it belong to the next driver entered', () => {
+	const d = driveOf(imsPlan, [...lance(2), ['G', '3:00', null, { is_pit: 1, driver_person_id: null }],
 		['G', '1:50', null, blank], ['G', '1:40', null, blank], ['G', '1:40', 'cody']]);
-	assert.deepStrictEqual([d.driverId, d.ms, d.laps, d.firstLabel], ['cody', 110000 + 2 * 100000, 3, '4']);
+	assert.deepStrictEqual([d.driverId, d.ms, d.laps, d.firstLabel], ['cody', 180000 + 110000 + 2 * 100000, 4, '3']);
+});
+
+test('blank rows after a pit row naming the same driver are that driver\'s', () => {
+	const d = driveOf(imsPlan, [...lance(2), ['G', '3:00', 'lance', pit], ['G', '1:50', null, blank], ['G', '1:40', 'cody']]);
+	assert.deepStrictEqual([d.driverId, d.ms, d.firstLabel], ['cody', 100000, '5']);
 });
 
 test('blank rows within one driver\'s run are that driver\'s', () => {
@@ -1025,6 +1208,57 @@ test('no driver on the latest rows: counts from the last known change and says s
 test('no driver anywhere: time from the first row, driver unknown', () => {
 	const d = driveOf(imsPlan, [['G', '1:40', null, blank], ['G', '1:40', null, blank]]);
 	assert.deepStrictEqual([d.driverId, d.ms, d.unknown], [null, 200000, true]);
+});
+
+// Cody's rule: a pit row holds the driver getting in. Until the crew names one, the change is unknown.
+const maxPlan = Object.assign({}, imsPlan, { max_drive_ms: 240000, drive_warn_ms: 60000 });
+const blankPit = { is_pit: 1, driver_person_id: null };
+const carried = { driver_carried: 1 };
+
+test('a blank pit row and the carried rows after it are nobody\'s yet: driver change? at that pit', () => {
+	const rows = [...lance(3), ['G', '3:20', null, blankPit], ['G', '1:40', 'lance', carried]];
+	const d = driveOf(maxPlan, rows);
+	assert.deepStrictEqual([d.driverId, d.changeAtPit, d.state, d.ms], [null, '4', 'none', 300000], 'no "over max" for a driver who probably got out');
+	const st = S.driveStretches(S.compute(maxPlan, laps(rows)).rows);
+	assert.deepStrictEqual(st.map((x) => [x.driverId, x.ms, x.laps]), [['lance', 300000, 3], [null, 300000, 2]]);
+	assert.strictEqual(st[1].changeAtPit, '4');
+	assert.strictEqual(S.driveStretches(S.compute(maxPlan, laps([...lance(3), ['G', '3:20', null, blankPit], ['G', '1:40', 'lance']])).rows).length, 2,
+		'a row with no carried flag after a blank pit row is a copy too');
+});
+
+test('a change still unnamed at the next named stop stays nobody\'s', () => {
+	const st = S.driveStretches(S.compute(maxPlan, laps([...lance(2), ['G', '3:20', null, blankPit], ['G', '1:40', 'lance', carried],
+		['G', '3:20', 'max', pit], ['G', '1:40', 'max']])).rows);
+	assert.deepStrictEqual(st.map((x) => [x.driverId, x.ms, x.changeAtPit || null]), [['lance', 200000, null], [null, 300000, '3'], ['max', 300000, null]]);
+});
+
+test('the driver named on the pit row is the one who got in', () => {
+	const st = S.driveStretches(S.compute(maxPlan, laps([...lance(3), ['G', '3:20', 'cody', pit], ['G', '1:40', 'cody']])).rows);
+	assert.deepStrictEqual(st.map((x) => [x.driverId, x.ms]), [['lance', 300000], ['cody', 300000]]);
+});
+
+test('a driver the crew names after a blank pit row takes the pit row and the copies between', () => {
+	const st = S.driveStretches(S.compute(maxPlan, laps([...lance(3), ['G', '3:20', null, blankPit], ['G', '1:40', 'lance', carried],
+		['G', '1:40', 'cody', { driver_carried: 0 }]])).rows);
+	assert.deepStrictEqual(st.map((x) => [x.driverId, x.ms, x.firstLabel]), [['lance', 300000, '1'], ['cody', 400000, '4']]);
+});
+
+test('the crew confirming the same driver after a blank pit row: they stayed in, one stretch', () => {
+	const st = S.driveStretches(S.compute(maxPlan, laps([...lance(3), ['G', '3:20', null, blankPit], ['G', '1:40', 'lance', { driver_carried: 0 }]])).rows);
+	assert.deepStrictEqual(st.map((x) => [x.driverId, x.ms]), [['lance', 600000]]);
+});
+
+test('with the stop time known, the pit lap is split: up to the stop for the driver getting out, the rest for the one getting in', () => {
+	const stop = { is_pit: 1, stop_offset_ms: 5000, stop_ms: 60000 };
+	const st = S.driveStretches(S.compute(maxPlan, laps([...lance(3), ['G', '3:20', 'cody', stop], ['G', '1:40', 'cody']])).rows);
+	assert.deepStrictEqual(st.map((x) => [x.driverId, x.ms, x.laps]), [['lance', 305000, 3], ['cody', 295000, 2]]);
+	const box = S.driveStretches(S.compute(maxPlan, laps([...lance(3), ['G', '3:20', 'cody', Object.assign({}, stop, { stop_offset_ms: 130000 })]])).rows);
+	assert.deepStrictEqual(box.map((x) => [x.driverId, x.ms]), [['lance', 430000], ['cody', 70000]], 'box before the line: nearly the whole lap is the outgoing driver\'s');
+	const open = S.driveStretches(S.compute(maxPlan, laps([...lance(3), ['G', '3:20', null, Object.assign({}, blankPit, { stop_offset_ms: 5000, stop_ms: 60000 })]])).rows);
+	assert.deepStrictEqual(open.map((x) => [x.driverId, x.ms]), [['lance', 305000], [null, 195000]]);
+	const stays = S.driveStretches(S.compute(maxPlan, laps([...lance(3), ['G', '3:20', 'lance', stop]])).rows);
+	assert.deepStrictEqual(stays.map((x) => [x.driverId, x.ms]), [['lance', 500000]], 'the same driver staying in keeps the whole lap');
+	assert.strictEqual(S.pitSplit({ is_pit: 1, lap_ms: 200000, stop_offset_ms: 5000, stop_ms: 60000 }).afterMs, 135000);
 });
 
 test('every driver\'s longest unbroken stretch', () => {
@@ -1170,6 +1404,174 @@ test('live: a stale sample gives null', () => {
 test('live: no sample, or no laps yet, gives null', () => {
 	assert.strictEqual(S.liveFuel(imsPlan, S.compute(imsPlan, laps([['G', '1:36']])), null, NOW), null);
 	assert.strictEqual(S.liveFuel(imsPlan, S.compute(imsPlan, []), liveSample(), NOW), null);
+});
+
+// ── Run sheet header: clock in the track's zone, PIT IN, problem chips, driver panel ──
+
+test('clockText: the clock of day in the track zone, with its label', () => {
+	const ms = Date.UTC(2026, 11, 5, 20, 55, 20);
+	assert.deepStrictEqual(S.clockText(ms, 'America/Chicago'), { clock: '14:55', zone: 'CST', text: '14:55 CST' });
+	assert.strictEqual(S.clockText(Date.UTC(2026, 6, 5, 20, 55, 20), 'America/Chicago').text, '15:55 CDT');
+	assert.strictEqual(S.clockText(Date.UTC(2026, 11, 5, 5, 3, 0), 'America/Chicago').clock, '23:03');
+});
+
+test('clockText: midnight is 00:xx, never 24:xx', () => {
+	assert.strictEqual(S.clockText(Date.UTC(2026, 11, 5, 6, 5, 0), 'America/Chicago').clock, '00:05');
+});
+
+test('clockText: an unset or unknown zone uses the browser zone and still labels it', () => {
+	const ms = Date.UTC(2026, 11, 5, 20, 55, 20);
+	const d = new Date(ms);
+	const local = (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+	[undefined, null, '', 'Not/AZone'].forEach((z) => {
+		const t = S.clockText(ms, z);
+		assert.strictEqual(t.clock, local, 'zone ' + z);
+		assert.ok(t.zone.length > 0 && t.text === t.clock + ' ' + t.zone);
+	});
+});
+
+test('pitIn: laps from the last lap done to the last lap of the next window', () => {
+	const s = { lap: 117, pitByLap: 123, windows: [{ stop: 1, earliest: 118, latest: 123 }] };
+	assert.deepStrictEqual(S.pitIn(s), { kind: 'in', laps: 6, soon: false, open: true });
+	assert.strictEqual(S.pitIn({ lap: 120, pitByLap: 123, windows: [{ earliest: 118, latest: 123 }] }).soon, true);
+	assert.strictEqual(S.pitIn({ lap: 100, pitByLap: 123, windows: [{ earliest: 118, latest: 123 }] }).open, false);
+});
+
+test('pitIn: at or past the last lap is now; no window is no stop', () => {
+	assert.strictEqual(S.pitIn({ lap: 123, pitByLap: 123, windows: [{ earliest: 118, latest: 123 }] }).kind, 'now');
+	assert.strictEqual(S.pitIn({ lap: 125, pitByLap: 123, windows: [{ earliest: 118, latest: 123 }] }).kind, 'now');
+	assert.strictEqual(S.pitIn({ lap: 117, pitByLap: null, windows: [] }).kind, 'none');
+	assert.strictEqual(S.pitIn(null).kind, 'none');
+});
+
+test('shortAge: seconds, minutes, hours', () => {
+	assert.strictEqual(S.shortAge(35), '35s');
+	assert.strictEqual(S.shortAge(89), '89s');
+	assert.strictEqual(S.shortAge(240), '4m');
+	assert.strictEqual(S.shortAge(7300), '2h');
+	assert.strictEqual(S.shortAge(null), '');
+});
+
+const okFeeds = () => ({
+	telemetry: { set: true, on: true, seenAgoS: 35, fuelUntrusted: false, alarm: null, secondBridge: false },
+	timing: { set: true, on: true, state: 'ok' }
+});
+
+test('problemChips: nothing when every feed is fine', () => {
+	assert.deepStrictEqual(S.problemChips(okFeeds()), []);
+});
+
+test('problemChips: stale telemetry is an amber chip that opens the telemetry text', () => {
+	const f = okFeeds();
+	f.telemetry.seenAgoS = 240;
+	assert.deepStrictEqual(S.problemChips(f), [{ id: 'telemetry', level: 'amber', label: 'Telem: no data 4 min', source: 'telemetry' }]);
+});
+
+test('problemChips: fuel untrusted is red; a bridge alarm is red; both can show', () => {
+	const f = okFeeds();
+	f.telemetry.fuelUntrusted = true;
+	f.telemetry.alarm = 'moving, no lap counted';
+	const chips = S.problemChips(f);
+	assert.deepStrictEqual(chips.map((c) => [c.id, c.level]), [['fuel', 'red'], ['bridge', 'red']]);
+	assert.ok(chips.every((c) => c.source === 'telemetry'));
+});
+
+test('problemChips: telemetry that is off or not set up is not a problem, but fuel untrusted still is', () => {
+	const f = okFeeds();
+	f.telemetry.on = false;
+	f.telemetry.seenAgoS = 9999;
+	assert.deepStrictEqual(S.problemChips(f), []);
+	f.telemetry.fuelUntrusted = true;
+	assert.strictEqual(S.problemChips(f).length, 1);
+	const g = okFeeds();
+	g.telemetry = { set: false };
+	assert.deepStrictEqual(S.problemChips(g), []);
+});
+
+test('problemChips: telemetry on with nothing received yet is amber', () => {
+	const f = okFeeds();
+	f.telemetry.seenAgoS = null;
+	assert.deepStrictEqual(S.problemChips(f).map((c) => [c.id, c.level, c.label]), [['telemetry', 'amber', 'Telem: no data yet']]);
+});
+
+test('problemChips: a stale live timing feed says how stale', () => {
+	const f = okFeeds();
+	f.timing.state = 'wait';
+	f.timing.kind = 'stale';
+	f.timing.ageS = 45;
+	assert.deepStrictEqual(S.problemChips(f), [{ id: 'timing', level: 'amber', label: 'Timing: stale 45s', source: 'timing' }]);
+});
+
+test('problemChips: no live session is a chip only when a session is expected', () => {
+	const f = okFeeds();
+	f.timing.state = 'wait';
+	f.timing.kind = 'nosession';
+	f.timing.expected = false;
+	assert.deepStrictEqual(S.problemChips(f), []);
+	f.timing.expected = true;
+	assert.deepStrictEqual(S.problemChips(f), [{ id: 'timing', level: 'amber', label: 'Timing: no session', source: 'timing' }]);
+});
+
+test('problemChips: live timing that cannot be reached is red; connecting is amber', () => {
+	const f = okFeeds();
+	f.timing.state = 'bad';
+	assert.deepStrictEqual(S.problemChips(f).map((c) => [c.level, c.label]), [['red', 'Timing: no connection']]);
+	f.timing.state = 'wait';
+	assert.deepStrictEqual(S.problemChips(f).map((c) => [c.level, c.label]), [['amber', 'Timing: connecting']]);
+});
+
+test('problemChips: live timing rejecting our laps is red even with data arriving', () => {
+	const f = okFeeds();
+	f.timing.rejected = true;
+	assert.deepStrictEqual(S.problemChips(f), [{ id: 'timing-rejected', level: 'red', label: 'Timing: laps rejected', source: 'timing' }]);
+});
+
+test('problemChips: live timing that is off or not set up gives no chip', () => {
+	const f = okFeeds();
+	f.timing.state = 'bad';
+	f.timing.on = false;
+	assert.deepStrictEqual(S.problemChips(f), []);
+	f.timing = { set: false };
+	assert.deepStrictEqual(S.problemChips(f), []);
+});
+
+test('problemChips: laps held waiting for official lap 1 is amber, whatever the feed state', () => {
+	const f = okFeeds();
+	f.telemetry.held = 3;
+	assert.deepStrictEqual(S.problemChips(f), [{ id: 'held', level: 'amber', label: 'Waiting for official lap 1 (3 held)', source: 'telemetry' }]);
+	f.telemetry.held = 0;
+	assert.deepStrictEqual(S.problemChips(f), []);
+});
+
+test('clockText: a time on a later day than the reference carries +1', () => {
+	const now = Date.UTC(2026, 11, 5, 22, 0, 0);   // 16:00 CST on the 5th
+	const later = Date.UTC(2026, 11, 6, 7, 5, 0);  // 01:05 CST on the 6th
+	assert.strictEqual(S.clockText(later, 'America/Chicago', now).text, '01:05 CST +1');
+	assert.strictEqual(S.clockText(now + 3600000, 'America/Chicago', now).text, '17:00 CST');
+	assert.strictEqual(S.clockText(later, 'America/Chicago').text, '01:05 CST');
+});
+
+test('driverView: absent drive time hides the panel', () => {
+	assert.strictEqual(S.driverView(null), null);
+	assert.strictEqual(S.driverView(undefined), null);
+	assert.strictEqual(S.driverView({ laps: 0 }), null);
+});
+
+test('driverView: progress against the max, and the colour', () => {
+	const mk = (ms, extra) => Object.assign({ laps: 20, ms: ms, maxMs: 10800000 }, extra || {});
+	const ok = S.driverView(mk(56 * 60000 + 33000));
+	assert.strictEqual(ok.state, 'ok');
+	near(ok.pct, 31.4, 0.1, 'pct');
+	assert.strictEqual(S.driverView(mk(2 * 3600000 + 41 * 60000)).state, 'near');
+	assert.strictEqual(S.driverView(mk(10800000)).state, 'over');
+	assert.strictEqual(S.driverView(mk(3 * 3600000 + 2 * 60000)).pct, 100);
+});
+
+test('driverView: the engine own state wins when it gives one; no max means no bar', () => {
+	assert.strictEqual(S.driverView({ laps: 5, ms: 1000, maxMs: 10800000, state: 'near' }).state, 'near');
+	const free = S.driverView({ laps: 5, ms: 1000, maxMs: 0 });
+	assert.strictEqual(free.pct, null);
+	assert.strictEqual(free.state, 'ok');
 });
 
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

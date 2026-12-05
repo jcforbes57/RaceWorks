@@ -197,6 +197,7 @@
 		var stintStartFuel = p.startFuel;
 		var usedThisStint = 0;
 		var sinceStop = 0;
+		var afterFillShare = 0;      // the share of the last pit lap driven after its fill
 		var raceLap = 0;
 		var paceLap = 0;
 		var elapsed = 0;                 // race time from the green flag (pace laps excluded)
@@ -215,7 +216,10 @@
 		var dashRate = null;             // measured litres/lap from the latest dash reading
 		var measuredRate = null;         // litres/lap of the last stint, from fuel measured at a stop
 		var dashHigh = null;             // the highest dash reading since the last stop or restart: {row, litres}
+		var fuelUncertain = false;       // a stop nobody ticked is guessed at: fuel left is a floor
 		var dashBase = 0;                // sinceStop where the dash count last started
+		var dashBaseUsed = 0;            // the dash reading the count started from (a restart's reading)
+		var estSince = 0;                // litres the rates say were burnt since the dash count started
 		var lastRates = ratesFor({ flag: 'G' }, p);
 
 		var ordered = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
@@ -230,8 +234,15 @@
 			var rates = ratesFor(lap, p);
 			lastRates = rates;
 			var excluded = !!Number(lap.excluded);
+			estSince += rates.burn;
 			var row = Object.assign({}, lap);
 			row.fuelSource = null;
+			// A stop whose time in the lap is known: the lap's burn is split at
+			// it, the part driven before the stop from the old fuel, the part
+			// after the fill from the new, so fuel left is the fuel as the car
+			// crosses the line. With no stop time, the whole lap is before the fill.
+			var split = pitSplit(lap);
+			var beforeShare = split && split.beforeMs + split.afterMs > 0 ? split.beforeMs / (split.beforeMs + split.afterMs) : 1;
 
 			// Fuel typed into "Fuel in car" is the fuel left at the end of this
 			// row (the sheet's F = M). On a pit lap it's handled with the stop below.
@@ -240,9 +251,10 @@
 				stintStartFuel = inCar;
 				usedThisStint = 0;
 				row.fuelSource = 'reading';
+				fuelUncertain = false;
 			} else {
-				fuel -= rates.burn;
-				usedThisStint += rates.burn;
+				fuel -= rates.burn * beforeShare;
+				usedThisStint += rates.burn * beforeShare;
 			}
 
 			// Dash reading: litres the car says it has used since the last fill.
@@ -260,30 +272,50 @@
 			// typo and stay as data without lowering the stint's high.
 			var afterFill = null;
 			var restart = false;
+			var noRise = false;
+			var nowN = sinceStop - dashBase + 1;
 			if (dashUsed !== null && dashReadingIsAfterFill(isPit, dashUsed, dashHigh ? dashHigh.litres : null)) {
 				afterFill = dashUsed;
 				row.dashAfterFill = true;
 				dashUsed = null;
 			} else if (dashUsed !== null && !isPit && dashHigh !== null && dashUsed < dashHigh.litres - DASH_DROP_L) {
-				row.dashRestart = { label: dashHigh.row.label, litres: dashHigh.litres };
-				restart = true;
-				stintStartFuel = p.capacity;
-				dashBase = sinceStop;
-				dashReadings = [];
-				dashHigh = { row: row, litres: dashUsed };
+				if (dashFitsLaps(dashUsed, dashExpected(dashReadings, dashHigh.n, nowN, estSince)) && !dashFitsLaps(dashHigh.litres, dashExpected(dashReadings, dashHigh.n, dashHigh.n, dashHigh.est))) {
+					// The earlier, higher reading was the odd one: this one fits the laps run.
+					// Fuel left still never rises on a lower reading: only the high one is corrected.
+					noRise = true;
+					dashHigh = { row: row, litres: dashUsed, est: estSince, n: nowN };
+				} else {
+					row.dashRestart = { label: dashHigh.row.label, litres: dashHigh.litres };
+					restart = true;
+					// How much went in is unknown: assume none, so fuel left never reads
+					// above the truth. Later readings count the burn from here.
+					stintStartFuel = fuel + dashUsed;
+					fuelUncertain = true;
+					dashBase = sinceStop + 1;
+					dashBaseUsed = dashUsed;
+					estSince = 0;
+					dashReadings = [];
+					dashHigh = { row: row, litres: dashUsed, est: 0, n: 0 };
+				}
 			} else if (dashUsed !== null && (dashHigh === null || dashUsed >= dashHigh.litres)) {
-				dashHigh = { row: row, litres: dashUsed };
+				dashHigh = { row: row, litres: dashUsed, est: estSince, n: nowN };
 			}
 			var estUsed = usedThisStint;    // what the rates alone said
 			var dashLeft = null;
 			if (dashUsed !== null && !(inCar !== null && !isPit)) {
 				dashLeft = stintStartFuel - dashUsed;
+				if (noRise && dashLeft > fuel) {
+					dashLeft = fuel;
+				}
 				fuel = dashLeft;
-				usedThisStint = dashUsed;
-				dashRate = dashUsed / (sinceStop - dashBase + 1);
-				row.dashRate = dashRate;
+				usedThisStint = noRise ? stintStartFuel - fuel : dashUsed;
 				row.dashLaps = sinceStop - dashBase + 1;
-				row.dashRecent = recentDashRate(dashReadings, row.dashLaps, dashUsed);
+				if (row.dashLaps > 0) {
+					dashRate = (dashUsed - dashBaseUsed) / row.dashLaps;
+					row.dashRate = dashRate;
+					row.dashRecent = recentDashRate(dashReadings, row.dashLaps, dashUsed);
+					if (row.dashRecent) { row.dashRecent.noisy = Math.abs(row.dashRecent.rate - dashRate) > 0.25 * dashRate; }
+				}
 				dashReadings.push({ n: row.dashLaps, used: dashUsed, row: row });
 				if (!isPit) {
 					row.fuelSource = 'dash';
@@ -348,7 +380,8 @@
 			if (isPit) {
 				stops += 1;
 				row.stopNo = stops;
-				var lapsInStint = sinceStop + 1;   // laps since the last fill, including this in-lap
+				// Laps since the last fill: the part of the last pit lap after it, the laps between, this lap up to the stop.
+				var lapsInStint = afterFillShare + sinceStop + beforeShare;
 				var addedL = num(lap.fuel_added_l);
 				var plugged = num(lap.seconds_plugged);
 				var jugs = p.jugStops[stops];
@@ -392,7 +425,7 @@
 					// stint's real consumption is the measured litres per lap (the
 					// spreadsheet's reason for weighing jugs). Only meaningful when
 					// the last fill was a full one.
-					if (stintStartFuel >= p.capacity - 0.5 && lapsInStint > 0) {
+					if (!fuelUncertain && stintStartFuel >= p.capacity - 0.5 && lapsInStint > 0) {
 						row.measuredRate = measured / lapsInStint;
 						measuredRate = row.measuredRate;
 					}
@@ -401,11 +434,15 @@
 				usedThisStint = 0;
 				sinceStop = 0;
 				dashBase = 0;
+				dashBaseUsed = 0;
+				estSince = 0;
+				fuelUncertain = false;
 				dashReadings = [];
 				dashHigh = null;
+				afterFillShare = 1 - beforeShare;
 				if (afterFill !== null) {
 					// The reading at the line that ended the stop is the new stint's first lap.
-					dashHigh = { row: row, litres: afterFill };
+					dashHigh = { row: row, litres: afterFill, est: 0, n: 1 };
 					dashBase = -1;
 					usedThisStint = afterFill;
 					fuel = stintStartFuel - afterFill;
@@ -413,6 +450,12 @@
 					row.dashRate = dashRate;
 					row.dashLaps = 1;
 					dashReadings.push({ n: 1, used: afterFill, row: row });
+				} else {
+					// A typed "fuel in car" is the fuel at the line already (F = M).
+					if (row.fuelSource !== 'reading') {
+						fuel -= rates.burn * afterFillShare;
+						usedThisStint = rates.burn * afterFillShare;
+					}
 				}
 			} else {
 				sinceStop += 1;
@@ -439,6 +482,7 @@
 			row.raceLap = raceLap;
 			row.sinceStop = sinceStop;
 			row.fuelLeft = fuel;
+			if (fuelUncertain) { row.fuelUncertain = true; }
 			row.fuelBeforeStop = isPit ? fuelBeforeStop : null;
 			row.fuelAdded = added;
 			row.usedThisStint = usedThisStint;
@@ -558,34 +602,38 @@
 	/**
 	 * Unbroken time in the car, per driver: each stretch runs from the lap a
 	 * driver got in to the lap they got out. Unlike the stint, a fuel stop
-	 * where the same driver stays in doesn't end it, and the stop lap (with its
-	 * time in the pits) counts. ms is time in the car, pace laps included
-	 * (the max drive time rule); raceMs leaves them out (the stats' drive
-	 * time, race time only). rows lists the indexes of the rows it covers.
-	 * A pit row is the driver it names: the crew may put either the driver
-	 * getting out or the one getting in on it.
+	 * where the same driver stays in doesn't end it, and the time in the pits
+	 * counts. ms is time in the car, pace laps included (the max drive time
+	 * rule); raceMs leaves them out (the stats' drive time, race time only).
+	 * rows lists the indexes of the rows it covers.
 	 *
-	 * Rows with no driver are the neighbouring driver's: after a stop they
-	 * belong to the next driver entered (the change was at that stop); with
-	 * no stop between, or with no later driver yet, to the driver before.
-	 * blankLaps counts the no-driver rows at the end that were guessed so.
-	 * Takes compute() rows; predicted rows are left out. A row with no lap
-	 * time (a timing dropout) counts at fallbackMs, the average lap:
-	 * estimatedLaps counts those.
+	 * A pit row holds the driver getting in (each row is the car as it
+	 * crosses the line). With the stop's time known (pitSplit) the lap is
+	 * split: up to the stop for the driver before, the stop and the rest for
+	 * the one getting in, whose lap it is. Without it, the whole lap is the
+	 * driver getting in's.
+	 *
+	 * A pit row with no driver is a change nobody has named yet: it and the
+	 * rows after it with no driver, or with a copy of the driver before
+	 * (driver_carried not 0), go to the next driver the crew names. Until
+	 * then they are a stretch of their own with driverId null and
+	 * changeAtPit, the pit row's lap.
+	 *
+	 * Other rows with no driver are the driver before's (the first driver's,
+	 * at the start); blankLaps counts such rows at the end. Takes compute()
+	 * rows; predicted rows are left out. A row with no lap time (a timing
+	 * dropout) counts at fallbackMs, the average lap: estimatedLaps counts those.
 	 */
 	function driveStretches(rows, fallbackMs) {
 		var out = [];
 		var cur = null;
-		var pending = [];          // rows with no driver since the last row that had one
-		var add = function (st, r) {
-			var ms = num(r.lap_ms);
-			if (ms === null) {
-				ms = fallbackMs || 0;
-				st.estimatedLaps += 1;
-			}
+		var lead = [];             // rows with no driver before the first one named
+		var open = null;           // a change at a pit row with no driver: { pitLabel, parts }
+		var add = function (st, r, ms, lap) {
 			st.ms += ms;
 			st.raceMs += r.isPace ? 0 : ms;
-			st.laps += 1;
+			st.laps += lap ? 1 : 0;
+			st.estimatedLaps += lap && r.estimated ? 1 : 0;
 			st.rows.push(r.index);
 			st.firstLabel = st.firstLabel === null ? r.label : st.firstLabel;
 			st.lastLabel = r.label;
@@ -593,47 +641,80 @@
 		var start = function (driverId) {
 			cur = { driverId: driverId, ms: 0, raceMs: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0, estimatedLaps: 0, rows: [] };
 			out.push(cur);
+			lead.forEach(function (p) { add(cur, p.r, p.ms, true); });
+			lead = [];
+		};
+		// The open change's rows as a stretch of nobody's, at its pit row.
+		var closeOpen = function () {
+			var pitLabel = open.pitLabel;
+			var parts = open.parts;
+			open = null;
+			start(null);
+			parts.forEach(function (p) { add(cur, p.r, p.ms, true); });
+			cur.changeAtPit = pitLabel;
 		};
 		rows.forEach(function (row, index) {
 			if (row.predicted) {
 				return;
 			}
-			var r = { index: index, lap_ms: row.lap_ms, isPace: row.isPace, isPit: row.isPit, label: row.label };
+			var ms = num(row.lap_ms);
+			var r = { index: index, isPace: row.isPace, label: row.label, estimated: ms === null };
+			ms = ms === null ? (fallbackMs || 0) : ms;
 			var d = row.driver_person_id || null;
-			if (d === null) {
-				pending.push(r);
-				return;
+			// A copy of the driver before, after a change nobody has named, names nobody.
+			if (open && cur && d === cur.driverId && Number(row.driver_carried) !== 0) {
+				d = null;
 			}
-			if (cur === null || d !== cur.driverId) {
-				// The new driver's rows start after the last stop among the
-				// rows with no driver (or the stop row that ended the last run).
-				// With nobody before, the rows with no driver are the first driver's.
-				var cut = !cur || cur.endedAtPit ? 0 : -1;
-				pending.forEach(function (b, i) { if (b.isPit) { cut = i + 1; } });
-				var before = cut < 0 ? pending : pending.slice(0, cut);
-				if (cur) {
-					before.forEach(function (b) { add(cur, b); });
-				} else if (before.length) {
-					start(null);
-					before.forEach(function (b) { add(cur, b); });
+			var split = row.isPit ? pitSplit(row) : null;
+			var mine = split ? split.stoppedMs + split.afterMs : ms;
+			if (row.isPit && (!cur || d !== cur.driverId)) {
+				if (open && d !== null) {
+					// Named at the next stop while the last change is still open: that one stays unnamed.
+					closeOpen();
+				}
+				// A change at this stop: the driver getting out keeps the lap up to it.
+				if (cur && split && !open) {
+					add(cur, r, split.beforeMs, false);
+				}
+				if (d === null) {
+					open = open || { pitLabel: r.label, parts: [] };
+					open.parts.push({ r: r, ms: mine });
+					return;
 				}
 				start(d);
-				pending.slice(cut < 0 ? pending.length : cut).forEach(function (b) { add(cur, b); });
-			} else {
-				pending.forEach(function (b) { add(cur, b); });
+				add(cur, r, mine, true);
+				return;
 			}
-			pending = [];
-			add(cur, r);
-			cur.endedAtPit = !!r.isPit;
+			if (d === null) {
+				if (open) {
+					open.parts.push({ r: r, ms: ms });
+				} else if (cur) {
+					add(cur, r, ms, true);
+					cur.blankLaps += 1;
+				} else {
+					lead.push({ r: r, ms: ms });
+				}
+				return;
+			}
+			if (open) {
+				// The crew named who got in at the open change: theirs from the pit row on.
+				var parts = open.parts;
+				open = null;
+				if (!cur || d !== cur.driverId) {
+					start(d);
+				}
+				parts.forEach(function (p) { add(cur, p.r, p.ms, true); });
+			} else if (!cur || d !== cur.driverId) {
+				start(d);
+			}
+			cur.blankLaps = 0;
+			add(cur, r, ms, true);
 		});
-		if (pending.length) {
-			if (!cur) {
-				start(null);
-			}
-			pending.forEach(function (b) { add(cur, b); });
-			cur.blankLaps = pending.length;
+		if (open) {
+			closeOpen();
+		} else if (lead.length) {
+			start(null);
 		}
-		out.forEach(function (st) { delete st.endedAtPit; });
 		return out;
 	}
 
@@ -643,7 +724,8 @@
 	}
 
 	/**
-	 * The current driver's time, its colour state ('none' with no max,
+	 * The current driver's time, its colour state ('none' with no max or
+	 * with changeAtPit, a driver change at that pit row nobody has named;
 	 * 'ok', 'near' within the warning, 'over' at or past max) and, with a
 	 * max, when to change:
 	 * - leftMs, the time to max: by the clock, the deadline is the last
@@ -664,10 +746,12 @@
 		var d = {
 			driverId: cur.driverId, ms: cur.ms, laps: cur.laps, firstLabel: cur.firstLabel,
 			blankLaps: cur.blankLaps, unknown: cur.blankLaps > 0 || cur.driverId === null, estimatedLaps: cur.estimatedLaps,
+			changeAtPit: cur.changeAtPit || null,
 			maxMs: max, warnMs: p.driveWarnMs, leftMs: null, afterFlag: false, state: 'none',
 			changeLap: null, changeInMs: null, changeNow: false, overBeforeStop: null, inWindowStop: null
 		};
-		if (!max) {
+		// A change at a stop nobody has named yet: whose time it is isn't known, so no max either way.
+		if (!max || d.changeAtPit) {
 			return d;
 		}
 		d.leftMs = Math.max(max - cur.ms, 0);
@@ -714,11 +798,52 @@
 	 * Whether a pit row's dash reading was taken after the fill. A row is the car
 	 * as it crosses the line; when the box is past the line, the pit row's reading
 	 * is after the fill and belongs to the new stint. It shows as a reading below
-	 * the stint's highest so far; one that continues the rising count is the
+	 * the stint's highest by more than DASH_DROP_L (or below half of it, for a
+	 * short stint); one that continues the rising count is the
 	 * in-lap's, before the fill. Nothing to compare with means in-lap.
 	 */
+	/**
+	 * Whether a dash reading is about what the laps run since the count started
+	 * should have burnt (the plan's rates): within the larger of DASH_DROP_L and
+	 * a quarter of it. Used to tell which of two readings is the odd one when the
+	 * count goes down.
+	 */
+	/**
+	 * What the dash should read at lap count atN of the stint's count: this
+	 * stint's own rate from the readings before lap count beforeN (at least 2),
+	 * else the plan's rates (planEst, litres since the count began).
+	 */
+	function dashExpected(readings, beforeN, atN, planEst) {
+		var earlier = readings.filter(function (r) { return r.n < beforeN; });
+		if (earlier.length < 2) { return planEst; }
+		var first = earlier[0];
+		var last = earlier[earlier.length - 1];
+		if (last.n <= first.n) { return planEst; }
+		return last.used + (last.used - first.used) / (last.n - first.n) * (atN - last.n);
+	}
+
+	function dashFitsLaps(litres, estimated) {
+		return Math.abs(litres - estimated) <= Math.max(DASH_DROP_L, 0.25 * estimated);
+	}
+
 	function dashReadingIsAfterFill(isPit, litres, stintHigh) {
-		return !!isPit && stintHigh !== null && litres < stintHigh - 0.05;
+		return !!isPit && stintHigh !== null && (litres < stintHigh - DASH_DROP_L || litres < stintHigh / 2);
+	}
+
+	/**
+	 * A pit row's lap split at the stop, from the stop time telemetry put on
+	 * it: {beforeMs (lap start to the car stopping), stoppedMs, afterMs
+	 * (driving off to the crossing)}. Null on other rows, or with no stop time
+	 * inside the lap (a crew tick on its own).
+	 */
+	function pitSplit(row) {
+		var lapMs = num(row.lap_ms);
+		var before = num(row.stop_offset_ms);
+		if (!Number(row.is_pit) || lapMs === null || before === null || before < 0 || before > lapMs) {
+			return null;
+		}
+		var stopped = Math.min(Math.max(num(row.stop_ms) || 0, 0), lapMs - before);
+		return { beforeMs: before, stoppedMs: stopped, afterMs: lapMs - before - stopped };
 	}
 
 	/** A live fuel sample older than this (ms) says nothing about the car now. */
@@ -925,6 +1050,70 @@
 	}
 
 	/**
+	 * Measured burn between pairs of consecutive dash readings: litres over the
+	 * laps between them, when the readings are in the same stint (a stop, an
+	 * after-fill pit row or a restart after a missed stop starts a new one, as
+	 * in compute) and every lap between is one driver's, racing, not fuel-save,
+	 * not a pit lap, and all G or all Y. `driverAt` maps a row index to its driver.
+	 *
+	 * @return {{driverId: ?string, cond: string, laps: number, litres: number, from: string, to: string}[]}
+	 */
+	/** Whole-litre dash steps make short windows noisy: a suggestion needs this many laps of samples. */
+	var DASH_SUGGEST_MIN_LAPS = 8;
+
+	/** A sample over more laps than this says little about one condition. */
+	var DASH_SAMPLE_MAX_LAPS = 6;
+
+	function dashSamples(rows, driverAt) {
+		var out = [];
+		var readings = [];
+		rows.forEach(function (r, i) {
+			if (r.dashRestart || r.dashAfterFill) { readings = []; }
+			var used = r.usedDash;
+			if (used !== null && used !== undefined) {
+				var prev = readings.length ? readings[readings.length - 1] : null;
+				var litres = prev === null ? 0 : used - prev.used;
+				// A pair needs a rise of at least the dash's 1 L resolution: a repeated or
+				// copied reading is not a 0 L burn, and a pair from an odd (lower) reading is skipped.
+				if (prev !== null && !prev.odd && litres >= 1) {
+					var between = rows.slice(prev.index + 1, i + 1);
+					var driver = driverAt[i];
+					var cond = between[0].flag === 'G' ? 'green' : (between[0].flag === 'Y' ? 'yellow' : null);
+					// The row before a pit row is the in-lap, with the pit lane entry in it.
+					var clean = cond !== null && between.every(function (b, k) {
+						var next = rows[prev.index + 2 + k];
+						return b.flag === between[0].flag && !b.isPit && !(next && next.isPit) && !Number(b.fuel_save) && driverAt[prev.index + 1 + k] === driver;
+					});
+					if (clean) {
+						out.push({ tooLong: between.length > DASH_SAMPLE_MAX_LAPS, driverId: driver || null, cond: cond, laps: between.length, litres: litres, from: rows[prev.index].label, to: r.label });
+					}
+				}
+				readings.push({ index: i, used: used, odd: prev !== null && used < prev.used });
+			}
+			if (r.isPit && !r.dashAfterFill) { readings = []; }
+		});
+		return out;
+	}
+
+	/** A suggested L/lap per condition from pooled samples, weighted by laps; needs 2 samples and 4 laps. */
+	function suggestRates(samples) {
+		var res = {};
+		['green', 'yellow'].forEach(function (cond) {
+			var all = samples.filter(function (s) { return s.cond === cond; });
+			var mine = all.filter(function (s) { return !s.tooLong; });
+			var laps = mine.reduce(function (a, s) { return a + s.laps; }, 0);
+			var litres = mine.reduce(function (a, s) { return a + s.litres; }, 0);
+			var ok = mine.length >= 2 && laps >= DASH_SUGGEST_MIN_LAPS;
+			res[cond] = {
+				rate: ok ? litres / laps : null, laps: laps, litres: litres, dropped: all.length - mine.length,
+				samples: mine.map(function (s) { return { from: s.from, to: s.to, laps: s.laps, litres: s.litres }; }),
+				missing: ok ? null : 'needs at least 2 samples and ' + DASH_SUGGEST_MIN_LAPS + ' laps; have ' + mine.length + ' sample' + (mine.length === 1 ? '' : 's') + ', ' + laps + ' laps'
+			};
+		});
+		return res;
+	}
+
+	/**
 	 * Race stats per driver and overall, from the laps actually run.
 	 *
 	 * Lap times: best and average green lap, with the same rule as the sheet's
@@ -978,6 +1167,7 @@
 		});
 		var stint = [];
 		var best = null;          // { upTo, litres } for the current stint
+		var baseUsed = 0;         // the dash reading the current count started from
 		var prevPit = false;
 		rows.forEach(function (r, index) {
 			var b = bucket(driverAt[index]);
@@ -1003,10 +1193,14 @@
 				if (best) { credit(stint, best.upTo, best.litres); }
 				stint = [];
 				best = null;
+				// A restart's own reading counts from a fill nobody saw: it is only the baseline for the laps after it.
+				baseUsed = r.dashRestart ? r.usedDash : 0;
 			}
-			stint.push(index);
-			if (r.usedDash !== null && r.usedDash !== undefined) {
-				best = { upTo: stint.length, litres: r.usedDash };
+			if (!r.dashRestart) {
+				stint.push(index);
+				if (r.usedDash !== null && r.usedDash !== undefined) {
+					best = { upTo: stint.length, litres: r.usedDash - baseUsed };
+				}
 			}
 			if (r.isPit && !r.dashAfterFill) {
 				if (r.measuredRate) {
@@ -1015,10 +1209,23 @@
 				if (best) { credit(stint, best.upTo, best.litres); }
 				stint = [];
 				best = null;
+				baseUsed = 0;
 			}
 		});
 		if (best) { credit(stint, best.upTo, best.litres); }
+		var samples = dashSamples(rows, driverAt);
+		var np = normalisePlan(plan);
+		// The yellow rate the plan uses for a driver (the overall row uses the plan's own).
+		function planYellowFor(id) {
+			var d = (id && np.driverRates[id]) || {};
+			var green = num(d.green_l) !== null ? num(d.green_l) : np.green;
+			return num(d.caution_l) !== null ? num(d.caution_l) : (np.cautionExplicit !== null ? np.cautionExplicit : green);
+		}
 		function finish(b) {
+			b.suggest = suggestRates(samples.filter(function (s) { return b === overall || s.driverId === b.driverId; }));
+			b.suggest.green.check = b.suggest.green.rate !== null && b.fuelLaps > 0 && Math.abs(b.suggest.green.rate - b.fuelL / b.fuelLaps) > 0.2 * (b.fuelL / b.fuelLaps);
+			var planYellow = planYellowFor(b.driverId || null);
+			b.suggest.yellow.check = b.suggest.yellow.rate !== null && planYellow > 0 && Math.abs(b.suggest.yellow.rate - planYellow) > 0.2 * planYellow;
 			b.avgGreenMs = b.greenCount ? b.greenSum / b.greenCount : null;
 			b.fuelPerLap = b.fuelLaps ? b.fuelL / b.fuelLaps : null;
 			return b;
@@ -1573,7 +1780,130 @@
 		return row.predicted ? 'planned' : 'pit';
 	}
 
+	// ── Run sheet header ───────────────────────────────────────────────────
+
+	/**
+	 * A clock time in the track's time zone with its label ("14:55 CST").
+	 * An unset or unknown zone falls back to the browser's, still labelled. Given
+	 * a reference time (now), a time on a later local day than it carries "+1".
+	 */
+	function clockText(ms, zone, refMs) {
+		var opts = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' };
+		var fmt = function (at, o) {
+			try {
+				return new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: zone || undefined }, o)).formatToParts(new Date(at));
+			} catch (e) {
+				return new Intl.DateTimeFormat('en-US', o).formatToParts(new Date(at));
+			}
+		};
+		var get = function (parts, type) {
+			for (var i = 0; i < parts.length; i++) { if (parts[i].type === type) { return parts[i].value; } }
+			return '';
+		};
+		var parts = fmt(ms, opts);
+		var clock = get(parts, 'hour') + ':' + get(parts, 'minute');
+		var label = get(parts, 'timeZoneName');
+		var day = '';
+		if (refMs !== undefined && refMs !== null) {
+			var dayOf = function (at) {
+				var p = fmt(at, { year: 'numeric', month: '2-digit', day: '2-digit' });
+				return get(p, 'year') + get(p, 'month') + get(p, 'day');
+			};
+			day = dayOf(ms) > dayOf(refMs) ? ' +1' : '';
+		}
+		return { clock: clock, zone: label, text: clock + ' ' + label + day };
+	}
+
+	/** "PIT IN 6": laps from the last lap done to the last lap of the next stop window. */
+	function pitIn(s) {
+		var w = s && s.windows && s.windows.length ? s.windows[0] : null;
+		if (!w || s.pitByLap === null || s.pitByLap === undefined) {
+			return { kind: 'none', laps: null, soon: false, open: false };
+		}
+		var laps = s.pitByLap - s.lap;
+		return {
+			kind: laps <= 0 ? 'now' : 'in',
+			laps: Math.max(laps, 0),
+			soon: laps <= 3,
+			open: w.earliest <= s.lap + 1
+		};
+	}
+
+	/** An age in seconds as the short text beside a feed dot: 35s, 4m, 2h. */
+	function shortAge(s) {
+		if (s === null || s === undefined || !isFinite(s)) { return ''; }
+		return s < 90 ? Math.round(s) + 's' : (s < 5400 ? Math.round(s / 60) + 'm' : Math.round(s / 3600) + 'h');
+	}
+
+	var TELEMETRY_STALE_S = 60;
+
+	/**
+	 * The problems worth a chip under the status strip. A feed that is fine
+	 * shows only its green dot; each problem here carries the source whose
+	 * full text a click opens. Telemetry that is off or not set up is the
+	 * crew's choice, not a problem; fuel untrusted and a bridge alarm are
+	 * about the car's data and show regardless.
+	 */
+	function problemChips(feeds) {
+		var chips = [];
+		var t = feeds && feeds.telemetry;
+		if (t && t.set) {
+			if (t.on && (t.seenAgoS === null || t.seenAgoS === undefined)) {
+				chips.push({ id: 'telemetry', level: 'amber', label: 'Telem: no data yet', source: 'telemetry' });
+			} else if (t.on && t.seenAgoS > TELEMETRY_STALE_S) {
+				var s = t.seenAgoS;
+				chips.push({ id: 'telemetry', level: 'amber', label: 'Telem: no data ' + (s < 90 ? Math.round(s) + ' s' : (s < 5400 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h')), source: 'telemetry' });
+			}
+			if (t.fuelUntrusted) { chips.push({ id: 'fuel', level: 'red', label: 'Fuel untrusted', source: 'telemetry' }); }
+			if (t.alarm) { chips.push({ id: 'bridge', level: 'red', label: 'Bridge: ' + t.alarm, source: 'telemetry' }); }
+			if (t.secondBridge) { chips.push({ id: 'second', level: 'amber', label: 'Second bridge', source: 'telemetry' }); }
+		}
+		if (t && t.set && t.held > 0) {
+			chips.push({ id: 'held', level: 'amber', label: 'Waiting for official lap 1 (' + t.held + ' held)', source: 'telemetry' });
+		}
+		var l = feeds && feeds.timing;
+		if (l && l.set && l.on) {
+			if (l.rejected) {
+				chips.push({ id: 'timing-rejected', level: 'red', label: 'Timing: laps rejected', source: 'timing' });
+			} else if (l.state === 'bad') {
+				chips.push({ id: 'timing', level: 'red', label: 'Timing: no connection', source: 'timing' });
+			} else if (l.state === 'wait') {
+				if (l.kind === 'stale') {
+					chips.push({ id: 'timing', level: 'amber', label: 'Timing: stale ' + shortAge(l.ageS), source: 'timing' });
+				} else if (l.kind === 'nosession') {
+					// Between sessions is normal; it is a problem only when this sheet's session should be live.
+					if (l.expected) { chips.push({ id: 'timing', level: 'amber', label: 'Timing: no session', source: 'timing' }); }
+				} else {
+					chips.push({ id: 'timing', level: 'amber', label: 'Timing: connecting', source: 'timing' });
+				}
+			}
+		}
+		return chips;
+	}
+
+	var DRIVE_NEAR_MS = 30 * 60000;
+
+	/**
+	 * The DRIVER panel from the engine's summary.drive (drive time branch), or
+	 * null when there is none. The colour is the engine's own state when it
+	 * gives one, else amber within 30 minutes of the max and red at it.
+	 */
+	function driverView(drive) {
+		if (!drive || !drive.laps) { return null; }
+		var max = drive.maxMs || 0;
+		var state = drive.state === 'near' || drive.state === 'over' ? drive.state : 'ok';
+		if (drive.state === undefined && max) {
+			state = drive.ms >= max ? 'over' : (max - drive.ms <= DRIVE_NEAR_MS ? 'near' : 'ok');
+		}
+		return { state: state, pct: max ? Math.min(100, drive.ms / max * 100) : null };
+	}
+
 	return {
+		clockText: clockText,
+		pitIn: pitIn,
+		shortAge: shortAge,
+		problemChips: problemChips,
+		driverView: driverView,
 		stopKind: stopKind,
 		stopTime: stopTime,
 		isCautionFlagText: isCautionFlagText,
@@ -1587,10 +1917,12 @@
 		redPeriods: redPeriods,
 		lapToMs: lapToMs,
 		compute: compute,
+		dashSamples: dashSamples,
 		dashReadingIsAfterFill: dashReadingIsAfterFill,
 		recentDashRate: recentDashRate,
 		liveFuel: liveFuel,
 		forecast: forecast,
+		pitSplit: pitSplit,
 		driveStretches: driveStretches,
 		stats: stats,
 		pressureMethod: pressureMethod,

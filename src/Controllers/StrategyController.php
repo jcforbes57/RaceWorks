@@ -333,6 +333,7 @@ final class StrategyController {
 			'title' => $plan['name'] . ' · Run sheet',
 			'nav' => 'strategy',
 			'wide' => true,
+			'bodyClass' => 'run-sheet',
 			'plan' => $plan,
 			'event' => $event,
 			'entry' => $entry,
@@ -1323,7 +1324,7 @@ final class StrategyController {
 	private function laps(string $planId): array {
 		$rows = scope()->all(
 			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, excluded, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, stop_data, notes, entered_ms,
-				telemetry_lap_id, telemetry_placeholder, telemetry_flag, timing_lap_id, lap_source,
+				telemetry_lap_id, telemetry_placeholder, telemetry_flag, timing_lap_id, lap_source, stop_offset_ms, stop_ms, driver_carried,
 				(created_by IS NULL AND (telemetry_lap_id IS NOT NULL OR timing_lap_id IS NOT NULL OR telemetry_placeholder = 1)) AS telemetry_unclaimed
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
@@ -1331,9 +1332,12 @@ final class StrategyController {
 		foreach ($rows as &$row) {
 			$row['stop_data'] = $row['stop_data'] ? json_decode($row['stop_data'], true) : null;
 			$row['entered_ms'] = $row['entered_ms'] === null ? null : (int) $row['entered_ms'];
+			$row['stop_offset_ms'] = $row['stop_offset_ms'] === null ? null : (int) $row['stop_offset_ms'];
+			$row['stop_ms'] = $row['stop_ms'] === null ? null : (int) $row['stop_ms'];
 			$row['telemetry_unclaimed'] = (int) $row['telemetry_unclaimed'];
 			$row['telemetry_placeholder'] = (int) $row['telemetry_placeholder'];
 			$row['telemetry_flag'] = (int) $row['telemetry_flag'];
+			$row['driver_carried'] = (int) $row['driver_carried'];
 		}
 		return $rows;
 	}
@@ -1409,7 +1413,8 @@ final class StrategyController {
 	private function drivers(string $eventId): array {
 		$rows = scope()->all(
 			'SELECT p.id, p.first_name, p.last_name, p.nickname,
-				MAX(CASE WHEN ea.is_driver = 1 THEN 1 ELSE 0 END) AS on_roster
+				MAX(CASE WHEN ea.is_driver = 1 THEN 1 ELSE 0 END) AS on_roster,
+				MAX(CASE WHEN ea.is_driver = 1 THEN ea.id END) AS assignment_id
 			 FROM people p
 			 LEFT JOIN event_assignments ea ON ea.person_id = p.id AND ea.event_id = :event
 			 WHERE p.team_id = :team_id AND p.is_active = 1 AND (p.is_driver = 1 OR ea.is_driver = 1)
@@ -1422,6 +1427,8 @@ final class StrategyController {
 			'name' => $p['nickname'] ?: $p['first_name'],
 			'full' => person_name($p),
 			'roster' => (bool) $p['on_roster'],
+			// The key of this driver's boxes in the driver fuel rates form.
+			'rates_key' => $p['assignment_id'],
 		], $rows);
 	}
 

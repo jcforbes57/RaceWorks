@@ -19,6 +19,7 @@
 	'use strict';
 
 	var S = window.RWStrategy;
+	var IE = window.RWInlineEdit;
 	var RW = window.RW;
 	var boot = JSON.parse(document.getElementById('strategy-boot').textContent);
 	var planId = boot.planId;
@@ -234,13 +235,14 @@
 			return kind === 'planned' ? '~' + fuel(r.fuelAdded) : kind === 'pit' ? fuel(r.fuelAdded) + (SOURCE_MARK[r.fuelSource] || '') + (r.fuelOver > 1 ? ' !' : '') : '';
 		},
 			function (r) { return r.fuelOver > 1 ? 'calc over' : (r.fuelSource === 'assumed' ? 'calc assumed' : (r.fuelSource === 'jugs' ? 'calc jugs' : 'calc')); }],
-		fuelLeft: ['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function () { return 'calc banded'; }, function (r) { return fuelBand(r.fuelLeft); }],
+		fuelLeft: ['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft) + (r.fuelUncertain ? '?' : ''); }, function () { return 'calc banded'; }, function (r) { return fuelBand(r.fuelLeft); },
+			function (r) { return r.fuelUncertain ? 'Stop not ticked? Assuming no fuel added: tick the stop and enter the fill.' : ''; }],
 		usedEst: ['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
 		usedDash: ['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
 			function (r) { return 'dash' + (r.dashRestart || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : ''); }, null,
 			function (r) {
 				if (r.dashRestart) {
-					return 'Dash went down from ' + fuel(r.dashRestart.litres) + ' ' + U.fuel + ' (lap ' + r.dashRestart.label + '): stop not ticked? The count restarts here.';
+					return 'Dash went down from ' + fuel(r.dashRestart.litres) + ' ' + U.fuel + ' (lap ' + r.dashRestart.label + '): stop not ticked? Assuming no fuel added: tick the stop and enter the fill.';
 				}
 				if (r.dashAfterFill) {
 					return 'Read after the fill: the first lap of the new stint.';
@@ -250,7 +252,7 @@
 				if (!r.dashRecent) {
 					return rate(r.dashRate) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill (stint: too few readings for recent)';
 				}
-				return rate(r.dashRecent.rate) + ' ' + U.fuel + '/lap since lap ' + r.dashRecent.fromLabel + ' (' + r.dashRecent.laps + ' laps) \u00b7 stint ' + rate(r.dashRate) + ' over ' + r.dashLaps + ' laps';
+				return rate(r.dashRecent.rate) + ' ' + U.fuel + '/lap since lap ' + r.dashRecent.fromLabel + ' (' + r.dashRecent.laps + ' laps) \u00b7 stint ' + rate(r.dashRate) + ' over ' + r.dashLaps + ' laps' + (r.dashRecent.noisy ? ' (recent window noisy: whole-litre dash)' : '');
 			}],
 		lapsToRes: ['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
 		timeToRes: ['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
@@ -339,8 +341,10 @@
 
 	function render() {
 		safely('control', renderControl);
+		safely('inline editor', settleInlineDraft);
 		safely('telemetry', renderTelemetry);
 		safely('lights', paintLights);
+		safely('problems', renderProblems);
 		safely('flags', renderFlags);
 		safely('lap entry', labelSubmit);
 		var result = null;
@@ -353,7 +357,7 @@
 		});
 		if (!result) { return null; }
 		safely('progress bar', function () { renderBar(result.summary, result.rows); });
-		safely('read-out', function () { renderReadout(result.summary, liveFuelNow()); });
+		safely('read-out', function () { renderReadout(result.summary, liveFuelNow()); pinVisibility(); });
 		safely('table', function () { renderTable(result.rows); });
 		safely('stats', function () { renderStats(S.stats(state.plan, merged())); });
 		safely('summary', checkSummary);
@@ -377,7 +381,12 @@
 		var body = $('sheet-body');
 		var frag = document.createDocumentFragment();
 		var editable = state.editor.is_me;
+		// Building the new row moves the editor's element, which drops its focus: note it first.
+		var caret = inlineCaret();
 		var lastReal = null;
+		// An open inline editor follows its lap through the redraw; a lap that is gone takes it with it.
+		if (inline.open && IE.reanchor(rows, inline.open) < 0) { dropInline(); }
+		var colKeyList = COLS.map(colKey);
 		var runsByNo = {};
 		if (mode() === 'practice' && lastSummary && lastSummary.runs) {
 			lastSummary.runs.forEach(function (run) { runsByNo[run.no] = run; });
@@ -399,8 +408,11 @@
 			if (r.predicted) { classes.push('predicted'); }
 			if (state.outbox[r.id]) { classes.push('pending'); }
 			tr.className = classes.join(' ');
-			COLS.forEach(function (c) {
+			if (!r.predicted) { tr.dataset.lapId = r.id; }
+			COLS.forEach(function (c, ci) {
+				var key = colKeyList[ci];
 				var td = cell('td', c[1](r), c[2] ? c[2](r) : '');
+				if (key) { td.dataset.col = key; }
 				var tip = c[4] ? c[4](r) : '';
 				if (tip) { td.title = tip; }
 				var b = c[3] ? c[3](r) : null;
@@ -417,19 +429,21 @@
 					box.disabled = !editable;
 					box.title = 'Include in best and average lap times';
 					box.addEventListener('click', function (e) { e.stopPropagation(); });
-					box.addEventListener('change', function () {
-						var lap = find(r.id);
-						if (lap) { queue(Object.assign({}, lap, { excluded: box.checked ? 0 : 1 })); }
-					});
+					box.addEventListener('change', function () { saveCell(r.id, 'incl', box.checked); });
 					td.appendChild(box);
 				}
-				if (editable && !r.predicted) { td.className += ' edit-cell'; }
+				if (boot.canEdit && key && IE.kindOf(key, r)) { td.className += ' edit-cell'; }
+				if (inline.flash && inline.flash.id === r.id && inline.flash.key === key) { td.className += ' ie-flash'; }
+				if (inline.open && inline.open.id === r.id && inline.open.key === key && editable) { mountInline(td, r); }
+				if (key === 'lap' && boot.canEdit && !r.predicted) { td.dataset.hint = 'Edit the whole lap'; }
+				if (inline.draft && inline.draft.id === r.id && inline.draft.key === key && !editable) {
+					td.textContent = inline.draft.value;
+					td.className += ' ie-active ie-draft';
+					td.title = 'You lost control: take over to save';
+					td.appendChild(cell('div', 'Not saved. You lost control: take over to save.', 'ie-msg ie-draft-msg'));
+				}
 				tr.appendChild(td);
 			});
-			if (editable && !r.predicted) {
-				tr.addEventListener('click', function () { startEdit(r.id); });
-				tr.title = 'Click to edit';
-			}
 			if (!r.predicted) { lastReal = tr; }
 			frag.appendChild(tr);
 		});
@@ -440,8 +454,11 @@
 		var keepY = window.pageYOffset;
 		var shownReal = body.querySelectorAll('tr:not(.predicted):not(.run-head)');
 		var following = isOnScreen(shownReal.length ? shownReal[shownReal.length - 1] : null, wrap);
+		inline.rendering = true;
 		body.textContent = '';
 		body.appendChild(frag);
+		inline.rendering = false;
+		inline.flash = null;
 		if (wrap) { wrap.scrollTop = keepTop; }
 		if (window.pageYOffset !== keepY) { window.scrollTo(window.pageXOffset, keepY); }
 		// New laps go at the bottom of the real laps; keep that point in view
@@ -461,6 +478,7 @@
 				}
 			}
 		}
+		restoreInline(caret);
 		rows = rows.filter(function (r) { return !r.predicted; });
 		if ($('sheet-count')) { $('sheet-count').textContent = rows.length ? rows.length + ' rows.' : 'No laps yet.'; }
 	}
@@ -515,6 +533,11 @@
 			safely('progress bar', function () { renderBar(lastSummary, sheetRows); });
 		}
 		var now = state.official.live && hmsToMs(state.official.timeToGo) !== null;
+		if (mode() === 'race') {
+			// The Race panel's clock is in place whichever source it shows: just repaint it.
+			if (lastSummary) { safely('race clock', function () { paintRaceClock(readoutSummary || lastSummary); paintPinned(); }); }
+			return;
+		}
 		var div = $('ro-official');
 		if (was !== now || (now && !div)) {
 			// The box comes or goes: draw the read-out again.
@@ -540,10 +563,8 @@
 	// The estimate itself is RWStrategy.stopTime (laps of the stop window at
 	// the expected lap time for the flag). The box is redrawn with every read-out
 	// and its text changes every second between laps.
-	function clockOfDay(ms) {
-		var d = new Date(ms);
-		return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
-	}
+	// Clock times are the track's ("14:55 CST"); the browser's zone when the track has none.
+	function clockOfDay(ms) { return S.clockText(ms, boot.zone, serverNow()).text; }
 	function stopEstimate(s) {
 		if (!s || mode() !== 'race' || !s.windows || !s.windows.length) { return null; }
 		var o = state.official || { live: false };
@@ -576,22 +597,12 @@
 		if (est.status === 'now') {
 			return Object.assign(parts, { text: 'Stop now', sub: 'last lap to pit', cls: 'bad' });
 		}
-		parts.text = 'Pit by ' + count(est.latestMs);
-		parts.sub = '~' + clockOfDay(est.latestAt);
+		parts.text = 'by ~' + clockOfDay(est.latestAt) + ' (in ' + count(est.latestMs) + ')';
 		if (est.status === 'wait') { parts.opens = 'window opens in ' + count(est.earliestMs); }
 		else { parts.cls = est.caution ? 'warn' : 'good'; }
 		return parts;
 	}
-	function stopTimeCell(box, s) {
-		var x = stopTimeParts(stopEstimate(s));
-		if (!x) { return; }
-		readoutCell(box, x.label, x.text, 'stop-time ' + x.cls);
-		var div = box.lastChild;
-		div.id = 'ro-stop';
-		div.title = x.title;
-		div.insertBefore(cell('span', x.sub, 'sub'), div.lastChild);
-		div.insertBefore(cell('span', x.opens, 'sub opens'), div.lastChild);
-	}
+	// The Stops panel's clock line changes every second between laps.
 	function tickStopTime() {
 		var div = $('ro-stop');
 		var s = readoutSummary || lastSummary;
@@ -600,11 +611,13 @@
 		if (!x) { return; }
 		div.className = 'stop-time ' + x.cls;
 		div.title = x.title;
-		div.querySelector('.val').textContent = x.text;
-		div.querySelector('.sub').textContent = x.sub;
-		div.querySelector('.opens').textContent = x.opens;
-		div.querySelector('.lbl').textContent = x.label;
+		div.textContent = x.text;
+		var opens = $('ro-stop-opens');
+		if (opens) { opens.textContent = x.opens; }
+		var note = $('ro-stops-note');
+		if (note) { note.textContent = stopsNote(stopEstimate(s)); }
 	}
+	function stopsNote(est) { return est && est.caution ? 'under caution' : 'next window'; }
 
 	// ── Stint and driver time ─────────────────────────────────────────────
 	// Two different clocks: the stint restarts at every stop (and on a driver
@@ -629,6 +642,16 @@
 	function driveParts(s) {
 		var d = s.drive;
 		if (!d || !d.laps) { return null; }
+		if (d.changeAtPit) {
+			// Each row is the car at the line, so a pit row holds the driver who got in: until the crew names them, whose time it is isn't known.
+			// name/time/max feed the header's Driver panel and pinned line, as in the normal case below.
+			return {
+				text: 'driver change?',
+				name: 'Driver?', time: 'change?', max: '',
+				cls: 'warn', sub: 'pit at lap ' + d.changeAtPit + ': name who got in there', note: '',
+				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver. A pit row holds the driver getting in; enter them there and the drive time picks up from that stop.'
+			};
+		}
 		var name = d.driverId ? (driverNames[d.driverId] || 'Driver') : 'Driver?';
 		var notes = [];
 		if (d.unknown) {
@@ -640,6 +663,9 @@
 		var parts = {
 			text: name + ' ' + (d.estimatedLaps ? '~' : '') + fmtClock(d.ms) + (d.maxMs ? ' / ' + hoursMinutes(d.maxMs) : ''),
 			cls: { near: 'warn', over: 'bad' }[d.state] || '',
+			name: name,
+			time: (d.estimatedLaps ? '~' : '') + fmtClock(d.ms),
+			max: d.maxMs ? hoursMinutes(d.maxMs) : '',
 			sub: '',
 			note: notes.join('; '),
 			title: 'Time since ' + name + ' got in (from lap ' + d.firstLabel + '). Fuel stops with the same driver don’t restart it; pace laps and time in the pits count.'
@@ -692,6 +718,7 @@
 			windows: live.windows, stopsLeft: live.stopsLeft
 		}) : rowSummary;
 		readoutSummary = s;
+		readoutLive = !!live;
 		readoutCells(box, s);
 		var note = $('live-fuel-note');
 		if (note) {
@@ -701,7 +728,7 @@
 				note.textContent = 'Refuel seen ' + at.toLocaleTimeString([], { hour12: false }) + ', waiting for the lap';
 			}
 		}
-		if (!live) { return; }
+		if (!live || mode() === 'race') { return; }
 		Array.prototype.forEach.call(box.children, function (div) {
 			var lbl = div.querySelector('.lbl');
 			if (lbl && LIVE_LABELS.test(lbl.textContent)) {
@@ -742,56 +769,283 @@
 			tiresReadout(box, s);
 			return;
 		}
-		// Live projection once laps are in (same figure as the progress bar),
-		// the plan's estimate before that.
-		var ofLaps = s.lap > 0 && s.finishLap ? s.finishLap : (p.totalLaps ? Math.round(p.totalLaps) : null);
-		driveCell(box, s);
-		readoutCell(box, 'Lap', s.lap + (ofLaps ? ' / ~' + ofLaps : ''));
-		readoutCell(box, 'Time left', fmtClock(s.timeLeftMs));
-		officialCell(box, s);
-		readoutCell(box, 'Laps left', n1(s.lapsLeftAvg));
-		readoutCell(box, 'Fuel left ' + U.fuel, fuel(s.fuelLeft), 'banded', fuelBand(s.fuelLeft));
-		readoutCell(box, 'Laps to reserve', n1(s.lapsToReserve), 'banded', lapsBand(s.lapsToReserve));
-		readoutCell(box, 'Pit by lap', s.pitByLap);
-		if (s.windows.length) {
-			var w = s.windows[0];
-			readoutCell(box, 'Next stop window', w.earliest === w.latest ? 'lap ' + w.latest : w.earliest + '–' + w.latest, w.earliest <= s.lap + 1 ? 'good' : '');
-			stopTimeCell(box, s);
-		}
-		var stopsText = s.stopsLeft === null ? '' : String(s.stopsLeft);
-		if (s.requiredStopsLeft > (s.stopsLeft || 0)) {
-			stopsText += ' (rules ' + s.requiredStopsLeft + ')';
-		}
-		readoutCell(box, 'Stops left', stopsText);
-		stintCell(box, s, { ok: 'good', near: 'warn', over: 'bad' }[s.stintState] || '');
-		if (s.minDriveLeftMs !== null) {
-			readoutCell(box, 'Min drive left', s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met', s.minDriveLeftMs > 0 ? '' : 'good');
-		}
-		readoutCell(box, 'Avg green', fmt(s.avgGreenMs));
-		readoutCell(box, 'Best lap', fmt(s.bestMs));
-		readoutCell(box, 'Last lap', fmt(s.lastMs));
-		var jugMode = s.fueling === 'jugs';
-		if (jugMode) {
-			readoutCell(box, 'Jugs to full', jugs(s.jugsToFull));
-			readoutCell(box, 'Jugs to end', n1(s.jugsToEnd));
-		}
-		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
-			var finishClass = s.canFinishOnNextFill ? 'good' : '';
-			readoutCell(box, 'Add now to finish ' + U.fuel, fuel(s.fuelToAddToFinish), finishClass);
-			if (jugMode && s.jugsToFinish !== null) {
-				readoutCell(box, 'Jugs to finish', jugs(s.jugsToFinish), finishClass);
-			} else if (s.secondsToAddToFinish !== null) {
-				readoutCell(box, 'Fill time (s)', n1(s.secondsToAddToFinish), finishClass);
-			}
-		}
-		if (s.measuredRate !== null) {
-			readoutCell(box, 'Measured ' + U.fuel + '/lap', (s.measuredRate / U.litresPerUnit).toFixed(2));
-		}
-		if (s.dashRate !== null) {
-			readoutCell(box, 'Dash ' + U.fuel + '/lap', (s.dashRate / U.litresPerUnit).toFixed(2));
-		}
-		tiresReadout(box, s);
+		racePanels(box, s);
 	}
+
+	// ── Race mode: the five panels ─────────────────────────────────────────
+	// Race (the clock), Stops (when to pit), Fuel, Driver (drive time, when the
+	// engine reports it) and Pace. Each is a small block: a label, a headline
+	// and a few figures.
+	var readoutLive = false;
+	function panel(cls, label, note) {
+		var pn = document.createElement('div');
+		pn.className = 'pn ' + cls;
+		var l = cell('div', label, 'lbl');
+		if (note !== undefined) { l.appendChild(cell('i', note)); }
+		pn.appendChild(l);
+		return pn;
+	}
+	function bigLine(pn, text, small, cls) {
+		var d = cell('div', text, 'big' + (cls ? ' ' + cls : ''));
+		if (small) { d.appendChild(cell('small', small)); }
+		pn.appendChild(d);
+		return d;
+	}
+	/** A span of plain text and key words: seg('lap ', ['117', 'k']) — a pair is [text, class]. */
+	function seg() {
+		var sp = document.createElement('span');
+		Array.prototype.forEach.call(arguments, function (a) {
+			if (typeof a === 'string') { sp.appendChild(document.createTextNode(a)); } else if (a.nodeType) { sp.appendChild(a); } else { sp.appendChild(cell('span', a[0], a[1] || 'k')); }
+		});
+		return sp;
+	}
+	/** Lines of figures, a dot between those on one line. */
+	function subLines(pn, lines) {
+		var d = document.createElement('div');
+		d.className = 'subs';
+		lines.forEach(function (line, i) {
+			if (i) { d.appendChild(document.createElement('br')); }
+			line.forEach(function (sp, j) {
+				if (j) { d.appendChild(cell('span', '·', 'sep')); }
+				d.appendChild(sp);
+			});
+		});
+		pn.appendChild(d);
+		return d;
+	}
+	function liveTag(pn) { if (readoutLive) { pn.querySelector('.lbl').appendChild(cell('span', 'live', 'live-tag')); } }
+
+	// The Race panel's clock: Race Monitor's official time to go, or our own
+	// clock only while live timing is off.
+	function raceClockParts(s) {
+		var x = officialParts(s);
+		var own = s ? fmtClock(Math.max(s.timeLeftMs, 0)) : '';
+		if (!x) { return { text: own, note: 'our clock', cls: '', title: '' }; }
+		var o = state.official;
+		return {
+			text: x.text,
+			note: 'official · ' + (!o.stale && S.isCautionFlagText(o.flag) ? 'under caution' : 'Race Monitor') + (o.stale ? ' (no update)' : ''),
+			cls: x.cls.replace('official-clock', '').trim(),
+			title: x.title + '. Our own clock: ' + own
+		};
+	}
+	function paintRaceClock(s) {
+		var big = $('ro-race-big');
+		if (!big || !s) { return; }
+		var x = raceClockParts(s);
+		big.firstChild.nodeValue = x.text;
+		big.className = 'big ' + x.cls;
+		$('ro-race-note').textContent = x.note;
+		big.parentNode.title = x.title;
+	}
+
+	function racePanels(box, s) {
+		var p = s.plan;
+		var ofLaps = s.lap > 0 && s.finishLap ? s.finishLap : (p.totalLaps ? Math.round(p.totalLaps) : null);
+		box.classList.add('panels');
+		box.textContent = '';
+
+		var race = panel('race', 'Race', '');
+		race.querySelector('i').id = 'ro-race-note';
+		var rb = bigLine(race, '', 'to go');
+		rb.id = 'ro-race-big';
+		rb.insertBefore(document.createTextNode(''), rb.firstChild);
+		var raceLines = [[seg('lap ', [String(s.lap)], ' ', ['/ ~' + (ofLaps || '?')]), seg([n1(s.lapsLeftAvg)], ' ', ['laps left'])]];
+		if (s.minDriveLeftMs !== null) {
+			raceLines.push([seg(['min drive left'], ' ', [s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met'])]);
+		}
+		subLines(race, raceLines);
+		box.appendChild(race);
+		paintRaceClock(s);
+
+		// Stops
+		var pi = S.pitIn(s);
+		var est = stopEstimate(s);
+		var sx = stopTimeParts(est);
+		var stops = panel('stops' + (pi.kind === 'now' ? ' now' : (pi.soon && pi.kind === 'in' ? ' soon' : '')), 'Stops', stopsNote(est));
+		stops.querySelector('i').id = 'ro-stops-note';
+		var stopsLeft = s.stopsLeft === null ? '' : String(s.stopsLeft) + (s.requiredStopsLeft > (s.stopsLeft || 0) ? ' (rules ' + s.requiredStopsLeft + ')' : '');
+		if (pi.kind === 'none') {
+			bigLine(stops, !s.burnRate ? '—' : (s.timeLeftMs > 0 ? 'NO STOP' : 'RACE OVER'));
+			subLines(stops, [[seg(!s.burnRate ? 'no fuel rate yet' : (s.timeLeftMs > 0 ? 'fuel lasts to the flag' : ''))], [seg([stopsLeft], ' ', ['stops left'])]]);
+		} else {
+			bigLine(stops, pi.kind === 'now' ? 'PIT NOW' : 'PIT IN ' + pi.laps, pi.kind === 'now' ? '' : (pi.laps === 1 ? 'lap' : 'laps'));
+			var w = s.windows[0];
+			var lines = [[seg(['by lap'], ' ', [String(s.pitByLap)]), seg(['window'], ' ', [w.earliest === w.latest ? 'lap ' + w.latest : w.earliest + '–' + w.latest])]];
+			var second = [];
+			if (sx) {
+				var clockSp = cell('span', sx.text, 'stop-time ' + sx.cls);
+				clockSp.id = 'ro-stop';
+				clockSp.title = sx.title;
+				second.push(clockSp);
+			}
+			second.push(seg([stopsLeft], ' ', ['stops left']));
+			lines.push(second);
+			var sd = subLines(stops, lines);
+			var opens = cell('span', sx ? sx.opens : '', 'opens');
+			opens.id = 'ro-stop-opens';
+			sd.appendChild(opens);
+		}
+		liveTag(stops);
+		box.appendChild(stops);
+
+		// Fuel: the two bands keep their colours.
+		var fuelPn = panel('fuel', 'Fuel', 'laps to reserve');
+		var fb = bigLine(fuelPn, '');
+		var fuelChip = cell('span', fuel(s.fuelLeft) + ' ' + U.fuel, 'band');
+		var fbg = fuelBand(s.fuelLeft);
+		if (fbg) { fuelChip.style.background = fbg.bg; fuelChip.style.color = fbg.fg; }
+		var lapsChip = cell('span', n1(s.lapsToReserve) + ' laps', 'band res');
+		var lbg = lapsBand(s.lapsToReserve);
+		if (lbg) { lapsChip.style.background = lbg.bg; lapsChip.style.color = lbg.fg; }
+		fb.appendChild(fuelChip);
+		fb.appendChild(lapsChip);
+		var rate = function (v) { return (v / U.litresPerUnit).toFixed(2); };
+		var fuelLines = [[]];
+		if (s.measuredRate !== null) { fuelLines[0].push(seg([rate(s.measuredRate)], ' ', [U.fuel + '/lap measured'])); }
+		if (s.dashRate !== null) { fuelLines[0].push(seg([rate(s.dashRate)], ' ', [U.fuel + '/lap dash'])); }
+		var jugMode = s.fueling === 'jugs';
+		if (jugMode) { fuelLines.push([seg([jugs(s.jugsToFull)], ' ', ['jugs to full']), seg([n1(s.jugsToEnd)], ' ', ['jugs to end'])]); }
+		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
+			var finish = [seg(['add now to finish'], ' ', [fuel(s.fuelToAddToFinish) + ' ' + U.fuel])];
+			if (jugMode && s.jugsToFinish !== null) { finish.push(seg([jugs(s.jugsToFinish)], ' ', ['jugs to finish'])); }
+			else if (s.secondsToAddToFinish !== null) { finish.push(seg([n1(s.secondsToAddToFinish) + ' s'], ' ', ['fill time'])); }
+			fuelLines.push(finish);
+		}
+		subLines(fuelPn, fuelLines.filter(function (l) { return l.length; }));
+		liveTag(fuelPn);
+		box.appendChild(fuelPn);
+
+		// Driver: only when the engine reports drive time (summary.drive).
+		var dv = S.driverView(s.drive);
+		if (dv) {
+			var drv = panel('drv ' + dv.state, 'Driver', 'consecutive');
+			// The wording (clock deadline, "if green", "~", no-driver notes) is driveParts': one place decides.
+			var dp = driveParts(s);
+			bigLine(drv, dp.time, dp.max ? '/ ' + dp.max : '');
+			drv.title = dp.title;
+			if (dv.pct !== null) {
+				var bar = document.createElement('div');
+				bar.className = 'bar';
+				var fill = document.createElement('i');
+				fill.style.width = dv.pct + '%';
+				bar.appendChild(fill);
+				drv.appendChild(bar);
+			}
+			var dlines = [[seg([dp.name, 'who'], dp.sub ? ' · ' + dp.sub : '')]];
+			if (dp.note) { dlines.push([seg([dp.note])]); }
+			subLines(drv, dlines);
+			box.appendChild(drv);
+		}
+		box.classList.toggle('n4', !dv);
+
+		// Pace: a collapsible block on a phone.
+		var pace = document.createElement('div');
+		pace.className = 'pn pace';
+		var det = document.createElement('details');
+		var sum = document.createElement('summary');
+		sum.appendChild(document.createTextNode('Pace '));
+		sum.appendChild(cell('b', 'last ' + (fmt(s.lastMs) || '—')));
+		det.appendChild(sum);
+		var inner = document.createElement('div');
+		inner.className = 'inner';
+		inner.appendChild(cell('div', 'Pace', 'lbl'));
+		inner.lastChild.appendChild(cell('i', 'last lap'));
+		inner.appendChild(cell('div', fmt(s.lastMs) || '—', 'big'));
+		var stintCls = { ok: 'good', near: 'warn', over: 'bad' }[s.stintState] || '';
+		var tiresSp = null;
+		if (s.tires && Object.keys(s.tires).length) {
+			var tn = cell('span', setLabel(s.tireSetId, s.tires), 'tires');
+			tn.title = tiresTitle(s.tires);
+			tiresSp = seg(tn, ' ', ['·'], ' ' + s.lapsOnTires + ' ', ['laps']);
+		}
+		var paceLines = [
+			[seg(['avg green'], ' ' + fmt(s.avgGreenMs)), seg(['best'], ' ' + fmt(s.bestMs))],
+			[seg(['stint'], ' ', [fmtClock(s.stintMs), stintCls])]
+		];
+		paceLines[0][1].className = 'best';
+		if (tiresSp) { paceLines[1].push(tiresSp); }
+		subLines(inner, paceLines);
+		if (s.tires && Object.keys(s.tires).length) {
+			inner.appendChild(cell('div', tiresTitle(s.tires), 'corners'));
+		}
+		det.appendChild(inner);
+		if (state.paceOpen === undefined) { state.paceOpen = !(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); }
+		det.open = state.paceOpen;
+		det.addEventListener('toggle', function () { state.paceOpen = det.open; });
+		pace.appendChild(det);
+		box.appendChild(pace);
+
+		pinData = { s: s, pi: pi, dv: dv, dp: dv ? driveParts(s) : null };
+		paintPinned();
+	}
+
+	// ── The pinned line ────────────────────────────────────────────────────
+	// One slim line at the top of the screen once the header has scrolled
+	// away: flag, when to pit, fuel, driver time, the clock, the lap, and the
+	// feed dots so a problem is never hidden.
+	var pinData = null;
+	function paintPinned() {
+		var box = $('pinned');
+		if (!box || box.hidden || !pinData || mode() !== 'race') { return; }
+		var s = pinData.s;
+		var rc = raceClockParts(s);
+		box.textContent = '';
+		var rmFlag = $('rm-flag');
+		if (rmFlag && !rmFlag.hidden && rmFlag.textContent) {
+			var chip = cell('span', rmFlag.textContent, rmFlag.className.replace('rm-flag ', 'rm-flag ') + ' pin-flag');
+			box.appendChild(chip);
+		}
+		var pi = pinData.pi;
+		var pit = cell('span', '', 'pit' + (pi.kind === 'now' ? ' now' : (pi.soon && pi.kind === 'in' ? ' soon' : '')));
+		if (pi.kind === 'in') { pit.appendChild(cell('b', 'PIT IN ' + pi.laps)); pit.appendChild(document.createTextNode(' ')); pit.appendChild(cell('span', '(lap ' + s.pitByLap + ')', 'lv')); }
+		else { pit.appendChild(cell('b', pi.kind === 'now' ? 'PIT NOW' : (s.burnRate ? 'NO STOP' : '—'))); }
+		box.appendChild(pit);
+		var fuelSp = cell('span', '', '');
+		fuelSp.appendChild(cell('b', fuel(s.fuelLeft) + ' ' + U.fuel));
+		fuelSp.appendChild(document.createTextNode(' / '));
+		var res = cell('span', n1(s.lapsToReserve), 'res');
+		var lbg = lapsBand(s.lapsToReserve);
+		if (lbg) { res.style.background = lbg.bg; res.style.color = lbg.fg; }
+		fuelSp.appendChild(res);
+		fuelSp.appendChild(cell('span', ' to res', 'u'));
+		box.appendChild(fuelSp);
+		if (pinData.dv) {
+			var dp = pinData.dp;
+			box.appendChild(cell('b', dp.name + ' ' + (dp.time || '').replace(/:\d\d$/, '') + (dp.max ? ' / ' + dp.max : ''), 'dv drv-' + pinData.dv.state));
+		}
+		var go = cell('span', '', '');
+		go.appendChild(cell('b', rc.text));
+		go.appendChild(document.createTextNode(' to go'));
+		box.appendChild(go);
+		var lap = cell('span', '', 'opt');
+		lap.appendChild(document.createTextNode('lap '));
+		lap.appendChild(cell('b', String(s.lap)));
+		box.appendChild(lap);
+		box.appendChild(cell('span', '', 'sp'));
+		var dots = cell('span', '', 'dots opt');
+		[['light-telemetry', 'Telem'], ['light-timing', 'Timing']].forEach(function (pair) {
+			var light = $(pair[0]);
+			var dot = cell('i', '', 'dot');
+			dot.setAttribute('data-state', light ? light.getAttribute('data-state') : 'idle');
+			dot.setAttribute('data-on', light ? light.getAttribute('data-on') : '0');
+			dots.appendChild(dot);
+			dots.appendChild(document.createTextNode(' ' + pair[1] + ' '));
+		});
+		box.appendChild(dots);
+	}
+	// Shown once the timeline has scrolled off the top.
+	function pinVisibility() {
+		var box = $('pinned');
+		var bar = $('race-bar');
+		if (!box || !bar || mode() !== 'race') { return; }
+		var wasHidden = box.hidden;
+		box.hidden = !(bar.getBoundingClientRect().bottom < 0);
+		if (wasHidden && !box.hidden) { paintPinned(); }
+		document.body.classList.toggle('pin-on', !box.hidden);
+	}
+	window.addEventListener('scroll', pinVisibility, { passive: true });
+	window.addEventListener('resize', pinVisibility);
 
 	// Tires panel: what's on the car now; starting tires can be set here.
 	function renderTires(s) {
@@ -1031,17 +1285,13 @@
 			track.appendChild(line);
 		}
 
-		// Windows share one lane unless neighbours (or their lap numbers) would
-		// touch; then odd stops go in a top lane and even stops below.
+		// The stop windows sit on the bar in one lane, labelled "stop·from–to"
+		// when the window is wide enough to hold it (the title always has it).
 		var windows = mode() === 'race' ? (s.windows || []) : [];
-		var labelPx = 30;
-		var crowded = windows.some(function (w, i) {
-			var next = windows[i + 1];
-			return next && (frac(next.earliest - 1) - frac(w.latest)) * track.clientWidth < labelPx * 2;
-		});
 		windows.forEach(function (w) {
+			var range = w.earliest === w.latest ? String(w.latest) : w.earliest + '–' + w.latest;
 			var win = document.createElement('div');
-			win.className = 'race-window ' + (crowded ? (w.stop % 2 ? 'lane-a' : 'lane-b') : 'lane-one') + (w.stop === 1 ? ' next' : '');
+			win.className = 'race-window lane-one' + (w.stop === 1 ? ' next' : '');
 			win.style.left = pct(w.earliest - 1);
 			win.style.width = 'calc(' + widthPct(w.earliest - 1, w.latest) + ' + 2px)';
 			win.title = 'Stop ' + w.no + ': any lap from ' + w.earliest + ' to ' + w.latest;
@@ -1049,9 +1299,10 @@
 				win.className += ' over-max';
 				win.title += ' (' + driveStopNote(s, w) + ', by lap ' + s.drive.changeLap + ')';
 			}
-			win.appendChild(cell('span', String(w.no), 'race-window-no'));
-			if (w.earliest !== w.latest) { win.appendChild(cell('span', String(w.earliest), 'race-window-from')); }
-			win.appendChild(cell('span', String(w.latest), 'race-window-to'));
+			if ((frac(w.latest) - frac(w.earliest - 1)) * track.clientWidth >= range.length * 6 + 8) {
+				win.appendChild(cell('span', w.no + '·', 'race-window-no'));
+				win.appendChild(document.createTextNode(range));
+			}
 			track.appendChild(win);
 		});
 		s.pitLaps.forEach(function (lap, i) {
@@ -1065,21 +1316,24 @@
 		now.className = 'race-now';
 		now.style.left = pct(s.lap);
 		track.appendChild(now);
+		// The next-lap marker rides on the now line: "L118 70s" (the lap and its countdown).
+		var nowLbl = cell('span', '', 'race-now-lbl');
+		nowLbl.style.left = pct(s.lap);
+		track.appendChild(nowLbl);
 
 		var legend = document.createElement('div');
 		legend.className = 'race-legend';
-		legend.appendChild(cell('span', 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run, ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
-		if (mode() === 'race') {
-			var winText = windows.length
-				? windows.slice(0, 3).map(function (w) {
-					var over = driveStopNote(s, w);
-					return 'Stop ' + w.no + ': laps ' + w.earliest + '–' + w.latest + (over ? ' (' + over + ')' : '');
-				}).join(' · ')
-					+ (windows.length > 3 ? ' · +' + (windows.length - 3) + ' more' : '')
-				: (s.timeLeftMs > 0 ? 'Enough fuel to the flag' : 'Race over');
-			legend.appendChild(cell('span', winText + ' (at ' + (s.burnRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap)', 'race-windows'));
-		}
+		legend.appendChild(cell('span', 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run · ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
+		var right = cell('span', '', 'race-windows');
+		right.appendChild(cell('span', '', 'race-expect'));
+		right.appendChild(document.createTextNode(
+			(mode() === 'race' && !windows.length ? (s.timeLeftMs > 0 ? ' · enough fuel to the flag' : ' · race over') : '')
+			+ (mode() === 'race' && s.burnRate ? ' · ' + (s.burnRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap' : '')));
+		var overStops = windows.map(function (w) { return driveStopNote(s, w); }).filter(Boolean);
+		if (overStops.length) { right.appendChild(cell('span', ' · ' + overStops.join(' · '), 'drv-over-note')); }
+		legend.appendChild(right);
 		box.appendChild(legend);
+		tickLapClock();
 	}
 
 	// ── Practice runs ───────────────────────────────────────────────────────
@@ -1935,34 +2189,93 @@
 	var clockRows = [];
 	function renderLapClock(rows) { clockRows = rows; tickLapClock(); }
 	function tickLapClock() {
-		var box = $('lap-clock');
-		if (!box) { return; }
+		// The next-lap marker lives on the timeline: a label on the now line
+		// ("L118 70s") and the expected lap time in the caption.
+		var box = $('race-bar');
+		var lbl = box && box.querySelector('.race-now-lbl');
+		var expectEl = box && box.querySelector('.race-expect');
+		if (!lbl) { return; }
 		var real = clockRows.filter(function (r) { return !r.predicted; });
 		var flag = liveFlagLetter() || (state.editor.is_me ? state.flag : (real.length ? real[real.length - 1].flag : 'G'));
 		var expected = expectedLapMs(clockRows, flag);
 		var from = lastCrossingMs(clockRows);
 		var over = lastSummary && lastSummary.timeLeftMs <= 0 && real.length;
-		if (!box.firstChild) {
-			box.innerHTML = '<div class="lap-clock-line"><div class="lap-clock-dot"></div></div><div class="lap-clock-text"></div>';
-		}
-		var dot = box.querySelector('.lap-clock-dot');
-		var text = box.querySelector('.lap-clock-text');
 		if (!expected || !from || over) {
-			dot.style.left = '0%';
 			box.classList.remove('due');
-			text.textContent = over ? 'Session over' : 'Lap clock starts when the next lap is entered';
+			lbl.textContent = '';
+			lbl.title = over ? 'Session over' : 'The lap clock starts when the next lap is entered';
+			if (expectEl) { expectEl.textContent = over ? 'session over' : ''; }
 			return;
 		}
-		box.classList.remove('flag-green', 'flag-yellow', 'flag-red', 'flag-black', 'flag-pace');
-		box.classList.add('flag-' + (FLAG_GROUP[flag] || 'green'));
 		var since = serverNow() - from;
-		var frac = since / expected;
-		dot.style.left = Math.max(0, Math.min(1, frac)) * 100 + '%';
-		box.classList.toggle('due', frac >= 1);
+		box.classList.toggle('due', since >= expected);
 		var lapNo = (lastSummary ? lastSummary.lap : 0) + (flag === 'P' ? 0 : 1);
 		var left = expected - since;
-		text.textContent = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + (left >= 0 ? ' due in ' + Math.ceil(left / 1000) + 's' : ' overdue +' + Math.floor(-left / 1000) + 's')
+		lbl.textContent = (flag === 'P' ? 'P' : 'L' + lapNo) + ' ' + (left >= 0 ? Math.ceil(left / 1000) + 's' : '+' + Math.floor(-left / 1000) + 's');
+		lbl.title = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + (left >= 0 ? ' due in ' + Math.ceil(left / 1000) + 's' : ' overdue +' + Math.floor(-left / 1000) + 's')
 			+ ' · expecting ' + fmt(expected) + ' (' + (FLAG_GROUP[flag] || 'green') + ')';
+		if (expectEl) { expectEl.textContent = 'next ' + fmt(expected) + ' ' + (FLAG_GROUP[flag] || 'green'); }
+	}
+
+	// A suggested L/lap from dash readings, marked as a suggestion; "Use" fills
+	// the driver's box in the rates form (saved only when the crew saves it).
+	function droppedNote(s) {
+		return s.dropped ? ' (' + s.dropped + ' sample' + (s.dropped === 1 ? '' : 's') + ' over 6 laps left out)' : '';
+	}
+	function renderSuggestions(st) {
+		var wrap = $('suggest-wrap');
+		var tb = $('suggest-body');
+		if (!wrap || !tb) { return; }
+		tb.textContent = '';
+		var p = S.normalisePlan(state.plan);
+		st.drivers.concat([Object.assign({ name: 'All drivers' }, st.overall)]).forEach(function (d, i, all) {
+			var mine = (p.driverRates || {})[d.driverId] || {};
+			var green = pnum(mine.green_l) !== null ? pnum(mine.green_l) : p.green;
+			var caution = pnum(mine.caution_l) !== null ? pnum(mine.caution_l) : (p.cautionExplicit !== null ? p.cautionExplicit : green);
+			var tr = document.createElement('tr');
+			if (i === all.length - 1) { tr.className = 'total'; }
+			tr.appendChild(cell('td', d.name || (d.driverId ? (driverNames[d.driverId] || 'Driver') : 'No driver')));
+			tr.appendChild(cell('td', i === all.length - 1 ? '' : (green / U.litresPerUnit).toFixed(2), 'num'));
+			tr.appendChild(suggestCell(d, 'green', 'green'));
+			tr.appendChild(cell('td', i === all.length - 1 ? '' : (caution / U.litresPerUnit).toFixed(2), 'num'));
+			tr.appendChild(suggestCell(d, 'yellow', 'caution'));
+			tb.appendChild(tr);
+		});
+		wrap.hidden = !st.drivers.length;
+		$('suggest-hint').hidden = wrap.hidden;
+	}
+	function suggestCell(d, cond, rateKey) {
+		var td = cell('td', '', 'num suggest');
+		var s = d.suggest && d.suggest[cond];
+		if (!s || s.rate === null) {
+			td.textContent = '\u2014';
+			td.title = s ? 'No suggestion yet: ' + s.missing + droppedNote(s) : '';
+			return td;
+		}
+		td.title = 'Suggested from dash readings, not applied: ' + s.samples.map(function (x) {
+			return 'laps ' + x.from + '\u2013' + x.to + ': ' + fuel(x.litres) + ' ' + U.fuel + ' over ' + x.laps + ' lap' + (x.laps === 1 ? '' : 's');
+		}).join('; ') + droppedNote(s);
+		td.appendChild(cell('span', (s.rate / U.litresPerUnit).toFixed(2)));
+		if (s.check) {
+			var chk = cell('span', 'check', 'suggest-check');
+			chk.title = 'More than 20% from the ' + (cond === 'green' ? 'measured ' + U.fuel + '/lap for this driver' : 'plan\u2019s yellow rate') + ': check the readings before using it.';
+			td.appendChild(chk);
+		}
+		var who = (boot.drivers || []).filter(function (x) { return x.id === d.driverId; })[0];
+		var input = who && who.rates_key ? document.querySelector('input[name="rate[' + who.rates_key + '][' + rateKey + ']"]') : null;
+		if (input) {
+			var use = cell('button', 'use', 'suggest-use');
+			use.type = 'button';
+			use.title = 'Put this in the driver\u2019s ' + cond + ' rate box (Save rates applies it)';
+			use.addEventListener('click', function () {
+				input.value = (s.rate / U.litresPerUnit).toFixed(3);
+				var box = $('driver-rates');
+				if (box) { box.open = true; }
+				input.focus();
+			});
+			td.appendChild(use);
+		}
+		return td;
 	}
 
 	// Stats at the bottom: per driver and overall, from laps actually run.
@@ -1991,6 +2304,7 @@
 			line('All drivers', st.overall, 'total');
 		}
 		$('stats-empty').hidden = st.drivers.length > 0;
+		renderSuggestions(st);
 	}
 
 	function renderPlan(p) {
@@ -2075,14 +2389,16 @@
 		var box = $('fuel-command-status');
 		if (!box) { return; }
 		var c = t && t.fuel_commands && t.fuel_commands[0];
-		if (!c) { box.textContent = ''; box.className = ''; return; }
+		if (!c) { box.textContent = ''; box.className = ''; box.hidden = true; return; }
 		var s = ago(c.created_at);
+		// Only a command still waiting, one that failed, or one applied in the last two minutes is news.
+		box.hidden = c.status === 'applied' && s !== null && s > 120;
 		var when = s === null ? '' : ' ' + (s < 90 ? s + ' s' : Math.round(s / 60) + ' min') + ' ago';
 		var what = FUEL_COMMAND_NAMES[c.kind] || c.kind;
 		box.textContent = c.status === 'pending' ? what + when + ': waiting for the bridge to apply it.'
 			: c.status === 'applied' ? what + when + ': ' + (c.message || 'applied') + '.'
 			: what + when + ' failed: ' + (c.message || 'not applied') + '.';
-		box.className = c.status === 'applied' ? '' : (c.status === 'failed' ? 'fuel-cmd-failed' : 'stale');
+		box.className = 'fuel-cmd-status ' + (c.status === 'applied' ? '' : (c.status === 'failed' ? 'fuel-cmd-failed' : 'stale'));
 	}
 
 	Array.prototype.forEach.call(document.querySelectorAll('.fuel-cmd[data-url]'), function (button) {
@@ -2117,19 +2433,28 @@
 		[['light-telemetry', !!t.fill], ['light-timing', !!Number(state.plan && state.plan.timing_fill)]].forEach(function (pair) {
 			var light = $(pair[0]);
 			if (!light || light.getAttribute('data-busy') || light.getAttribute('data-unset')) { return; }
-			if (light.tagName === 'BUTTON') { light.setAttribute('aria-pressed', pair[1] ? 'true' : 'false'); } else { light.setAttribute('data-on', pair[1] ? '1' : '0'); }
+			light.setAttribute('data-on', pair[1] ? '1' : '0');
+			// Telemetry shows how long ago its last data came; the other feed says on or off.
+			var age = pair[0] === 'light-telemetry' && pair[1] && t.last_seen_at ? S.shortAge(ago(t.last_seen_at)) : '';
 			var word = light.querySelector('.feed-word');
-			if (word) { word.textContent = pair[1] ? 'on' : 'off'; }
+			if (word) { word.textContent = age || (pair[1] ? 'on' : 'off'); }
+			var pop = $('pop-' + pair[0]);
+			if (pop) {
+				var onoff = pop.querySelector('.feed-onoff');
+				if (onoff) { onoff.textContent = pair[1] ? 'ON' : 'OFF'; }
+				var sw = pop.querySelector('.feed-switch');
+				if (sw) { sw.textContent = pair[1] ? 'Turn off' : 'Turn on'; }
+				pop.setAttribute('data-on', pair[1] ? '1' : '0');
+			}
 			feedLightTitle(light);
 		});
 	}
 
 	/** Hover text: the source, on or off, its connection, and what a click does. */
 	function feedLightTitle(light) {
-		var on = light.getAttribute('aria-pressed') === 'true' || light.getAttribute('data-on') === '1';
+		var on = light.getAttribute('data-on') === '1';
 		var detail = light.getAttribute('data-detail') || '';
-		light.title = light.getAttribute('data-label') + ' ' + (on ? 'on' : 'off') + (detail ? ': ' + detail : '') +
-			(light.tagName === 'BUTTON' ? ' (click to turn ' + (on ? 'off' : 'on') + ' for this run sheet)' : '');
+		light.title = light.getAttribute('data-label') + ' ' + (on ? 'on' : 'off') + (detail ? ': ' + detail : '') + ' (click for detail' + (boot.canEdit ? ' and the switch' : '') + ')';
 	}
 	window.RW = window.RW || {};
 	RW.feedLightTitle = feedLightTitle;
@@ -2139,15 +2464,16 @@
 		if (state.plan) { document.dispatchEvent(new CustomEvent('rw:plan', { detail: state.plan })); }
 	}
 
-	function toggleFeed(light) {
-		if (light.getAttribute('data-busy')) { return; }
-		var turnOn = light.getAttribute('aria-pressed') !== 'true';
+	function toggleFeed(sw) {
+		var light = $(sw.getAttribute('data-light'));
+		if (!light || light.getAttribute('data-busy')) { return; }
+		var turnOn = light.getAttribute('data-on') !== '1';
 		if (state.editor && state.editor.active && !state.editor.is_me) {
 			window.alert((state.editor.name || 'Someone') + ' is in control of the lap log. Take control to switch ' + light.getAttribute('data-label').toLowerCase() + ' ' + (turnOn ? 'on' : 'off') + '.');
 			return;
 		}
 		light.setAttribute('data-busy', '1');
-		RW.postJSON(light.getAttribute('data-url'), { fill: turnOn ? 1 : 0 })
+		RW.postJSON(sw.getAttribute('data-url'), { fill: turnOn ? 1 : 0 })
 			.then(function (res) {
 				light.removeAttribute('data-busy');
 				if (res.telemetry) { state.telemetry = res.telemetry; }
@@ -2163,9 +2489,150 @@
 				window.alert((err && err.data && err.data.error) || 'Couldn\u2019t switch ' + light.getAttribute('data-label').toLowerCase() + '. Check the connection.');
 			});
 	}
-	Array.prototype.forEach.call(document.querySelectorAll('.feed-light[data-url]'), function (light) {
-		light.addEventListener('click', function () { toggleFeed(light); });
+	Array.prototype.forEach.call(document.querySelectorAll('.feed-switch[data-url]'), function (sw) {
+		sw.addEventListener('click', function () { toggleFeed(sw); });
 	});
+
+	// ── Popovers, the ⋯ menu and the problem chips ─────────────────────────
+	// One popover open at a time. A feed dot or a problem chip opens its
+	// source's popover under itself; a click anywhere else, or Escape, closes it.
+	function closePops() {
+		Array.prototype.forEach.call(document.querySelectorAll('.feed-pop'), function (p) { p.hidden = true; });
+		Array.prototype.forEach.call(document.querySelectorAll('.feed-light, #menubtn'), function (b) { b.setAttribute('aria-expanded', 'false'); });
+		var menu = $('menu');
+		if (menu) { menu.classList.remove('open'); }
+	}
+	function openPop(id, anchor) {
+		var pop = $(id);
+		var wasOpen = pop && !pop.hidden;
+		closePops();
+		if (!pop || wasOpen) { return; }
+		pop.hidden = false;
+		var hdr = $('hdr').getBoundingClientRect();
+		var a = anchor.getBoundingClientRect();
+		pop.style.left = Math.max(0, Math.min(a.left - hdr.left, hdr.width - pop.offsetWidth)) + 'px';
+		pop.style.top = (a.bottom - hdr.top + 6) + 'px';
+		if (anchor.hasAttribute('aria-expanded')) { anchor.setAttribute('aria-expanded', 'true'); }
+	}
+	Array.prototype.forEach.call(document.querySelectorAll('.feed-light'), function (light) {
+		light.addEventListener('click', function (e) { e.stopPropagation(); openPop(light.getAttribute('data-pop'), light); });
+	});
+	if ($('menubtn')) {
+		$('menubtn').addEventListener('click', function (e) {
+			e.stopPropagation();
+			var menu = $('menu');
+			var wasOpen = menu.classList.contains('open');
+			closePops();
+			menu.classList.toggle('open', !wasOpen);
+			$('menubtn').setAttribute('aria-expanded', wasOpen ? 'false' : 'true');
+		});
+	}
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest('.feed-pop, .menu-pop')) { closePops(); }
+	});
+	document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePops(); } });
+	// Starting tires: opens the tires panel under the header.
+	if ($('menu-tires')) {
+		$('menu-tires').addEventListener('click', function () {
+			var panelBox = $('tires-panel');
+			panelBox.hidden = !panelBox.hidden;
+			state.tiresOpen = !panelBox.hidden;
+			if (lastSummary) { renderTires(lastSummary); }
+			closePops();
+			if (!panelBox.hidden) { panelBox.scrollIntoView({ block: 'nearest' }); }
+		});
+	}
+
+	// ── Pin the header ─────────────────────────────────────────────────────
+	// ON keeps the whole header (strip, chips, panels, timeline) at the top of
+	// the window while the laps scroll under it. The choice is kept per browser;
+	// a phone has no room for it, so it is off there whatever was chosen.
+	var PIN_KEY = 'rw-header-pinned';
+	var phoneQuery = window.matchMedia ? window.matchMedia('(max-width: 760px)') : { matches: false };
+	function pinWanted() { try { return localStorage.getItem(PIN_KEY) === '1'; } catch (e) { return false; } }
+	function applyPin() {
+		var on = pinWanted() && !phoneQuery.matches;
+		document.body.classList.toggle('hdr-pinned', on);
+		if ($('pinbtn')) { $('pinbtn').setAttribute('aria-pressed', on ? 'true' : 'false'); }
+		var item = $('menu-pin');
+		if (item) {
+			item.textContent = phoneQuery.matches ? item.getAttribute('data-phone-note') : (on ? 'Unpin header' : 'Pin header');
+			item.disabled = phoneQuery.matches;
+		}
+		var hdr = $('hdr');
+		document.documentElement.style.setProperty('--hdr-h', on && hdr ? hdr.offsetHeight + 'px' : '0px');
+		pinVisibility();
+	}
+	function togglePin() {
+		try { localStorage.setItem(PIN_KEY, pinWanted() ? '0' : '1'); } catch (e) { /* private mode: lasts until reload */ }
+		applyPin();
+		closePops();
+	}
+	if ($('pinbtn')) { $('pinbtn').addEventListener('click', togglePin); }
+	if ($('menu-pin')) { $('menu-pin').addEventListener('click', togglePin); }
+	if (phoneQuery.addEventListener) { phoneQuery.addEventListener('change', applyPin); }
+	if (window.ResizeObserver && $('hdr')) { new ResizeObserver(function () { if (document.body.classList.contains('hdr-pinned')) { applyPin(); } }).observe($('hdr')); }
+	applyPin();
+
+	// A live session is expected while this sheet's race is on (from half an hour before the green flag to half an hour after the flag).
+	function sessionExpected() {
+		var start = state.plan.race_start_at ? Date.parse(String(state.plan.race_start_at).replace(' ', 'T') + 'Z') : null;
+		if (!start) { return false; }
+		var now = serverNow();
+		return now >= start - 1800000 && now <= start + Number(state.plan.race_length_ms || 0) + 1800000;
+	}
+
+	// A chip per problem (src/strategy-engine.js problemChips), under the strip.
+	var chipSig = '';
+	function renderProblems() {
+		var row = $('problems');
+		if (!row) { return; }
+		var t = state.telemetry || {};
+		var tel = $('light-telemetry');
+		var tim = $('light-timing');
+		var chips = S.problemChips({
+			telemetry: {
+				set: !!tel && !tel.hasAttribute('data-unset') && !t.hidden,
+				on: !!t.fill,
+				seenAgoS: t.last_seen_at ? ago(t.last_seen_at) : null,
+				fuelUntrusted: !!t.fuel_untrusted,
+				alarm: t.alarm || null,
+				secondBridge: !!t.second_bridge,
+				held: Number(t.held) || 0
+			},
+			timing: {
+				set: !!tim && !tim.hasAttribute('data-unset'),
+				on: !!tim && tim.getAttribute('data-on') === '1',
+				state: tim ? tim.getAttribute('data-state') : 'idle',
+				kind: tim ? tim.getAttribute('data-kind') : '',
+				ageS: tim && tim.getAttribute('data-age') !== '' ? Number(tim.getAttribute('data-age')) : null,
+				rejected: !!tim && tim.hasAttribute('data-reject'),
+				expected: sessionExpected()
+			}
+		});
+		var cmd = $('fuel-command-status');
+		if (cmd && cmd.parentNode !== row) { row.appendChild(cmd); }
+		var sig = chips.map(function (c) { return c.id + c.level + c.label; }).join('|');
+		if (sig !== chipSig) {
+			chipSig = sig;
+			Array.prototype.forEach.call(row.querySelectorAll('.pchip'), function (n) { row.removeChild(n); });
+			chips.forEach(function (c) {
+				var wrap = document.createElement('span');
+				wrap.className = 'pchip';
+				var b = cell('button', '⚠ ' + c.label, c.level);
+				b.type = 'button';
+				b.addEventListener('click', function (e) { e.stopPropagation(); openPop(c.source === 'timing' ? 'pop-light-timing' : 'pop-light-telemetry', b); });
+				wrap.appendChild(b);
+				row.insertBefore(wrap, cmd || null);
+			});
+		}
+		row.hidden = !chips.length && !(cmd && !cmd.hidden);
+	}
+	// Live timing's own script recolours its light; follow it.
+	if ($('light-timing') && window.MutationObserver) {
+		new MutationObserver(function () { safely('problems', renderProblems); paintPinned(); })
+			.observe($('light-timing'), { attributes: true, attributeFilter: ['data-state', 'data-kind', 'data-age', 'data-reject'] });
+	}
 
 	// ── Race-control flags (Flagtronics via telemetry) ──────────────────────
 
@@ -2315,14 +2782,18 @@
 		box.textContent = '';
 		var e = state.editor;
 		var line = document.createElement('span');
+		line.className = 'edit';
 		if (e.is_me) {
-			line.appendChild(cell('span', 'You are in control', 'who'));
-			line.appendChild(document.createTextNode(' — everyone else sees your laps within a few seconds.'));
+			line.appendChild(cell('span', 'You', 'who'));
+			line.appendChild(document.createTextNode(' in control'));
+			line.title = 'You are in control: everyone else sees your laps within a few seconds.';
 		} else if (e.active) {
 			line.appendChild(cell('span', e.name, 'who'));
-			line.appendChild(document.createTextNode(' is entering laps. You are viewing.'));
+			line.appendChild(document.createTextNode(' editing'));
+			line.title = e.name + ' is entering laps. You are viewing.';
 		} else {
-			line.appendChild(document.createTextNode('Nobody is entering laps.'));
+			line.appendChild(document.createTextNode('Nobody editing'));
+			line.title = 'Nobody is entering laps.';
 		}
 		box.appendChild(line);
 
@@ -2527,7 +2998,7 @@
 		// ticked for a refuel, its note.
 		var pit = f.pit.checked || !!(waiting && Number(waiting.is_pit));
 		if (waiting && values.dash_fuel_used_l === null) { values.dash_fuel_used_l = waiting.dash_fuel_used_l; }
-		return Object.assign({
+		return IE.withSeen(Object.assign({
 			id: editing ? editing.id : RW.uuid(),
 			seq: editing ? editing.seq : nextSeq(),
 			// Completing a waiting row keeps the flag race control showed over
@@ -2537,18 +3008,13 @@
 			driver_prefilled: !state.editingId && driverPrefilled !== null && f.driver.value === driverPrefilled ? 1 : 0,
 			lap_ms: lapMs,
 			is_pit: pit ? 1 : 0,
-			// The pit tick this browser had for the row: the server tells a real
-			// change from a copy that predates telemetry ticking or unticking it.
-			is_pit_seen: seen ? seen.is_pit : null,
-			// Likewise the flag, which telemetry may have set from race control's flags.
-			flag_seen: seen ? seen.flag || null : null,
 			full_tank: f.pit.checked ? (f.full.checked ? 1 : 0) : (pit ? Number(waiting.full_tank) || 0 : 0),
 			fuel_save: f.fs.getAttribute('aria-pressed') === 'true' ? 1 : 0,
 			excluded: editing ? (editing.excluded || 0) : 0,
 			// When it was typed, on the server's clock: the lap clock starts here.
 			entered_ms: editing && editing.entered_ms ? editing.entered_ms : serverNow(),
 			notes: f.notes.value.trim() || (waiting ? waiting.notes : null) || null
-		}, values);
+		}, values), seen);
 	}
 
 	function queue(lap) {
@@ -2655,6 +3121,352 @@
 			e.preventDefault();
 			f.fs.click();
 		}
+	});
+
+	// ── Inline editing ──────────────────────────────────────────────────────
+	// Clicking a cell of the lap table edits that cell where it is. Saving goes
+	// through queue(), the same outbox the lap entry form feeds, and the rules
+	// (checks, messages, which fields a change touches) are in inline-edit.js.
+
+	var FLAG_CHOICES = [['G', 'Green'], ['Y', 'Yellow'], ['GY', 'Green, then yellow'], ['YG', 'Yellow, then green'], ['R', 'Red flag'], ['B', 'Black flag'], ['P', 'Pace lap']];
+	// open: the editor's cell {id, key, kind, seen, el, pop, error}. flash: the cell just saved.
+	var inline = { open: null, draft: null, flash: null, rendering: false, tip: null };
+	var inlineCtx = { parseMs: function (t) { return S.parseMs(t); }, toLitres: toLitres, numOrNull: numOrNull };
+	var inlineText = { fmtMs: function (ms) { return fmt(ms); }, fuel: fuel };
+
+	function colKey(c) {
+		for (var k in COL) { if (COL[k] === c) { return k; } }
+		return null;
+	}
+	function sheetRow(id) {
+		for (var i = 0; i < sheetRows.length; i++) { if (sheetRows[i].id === id) { return sheetRows[i]; } }
+		return null;
+	}
+	function cellEl(id, key) {
+		var trs = $('sheet-body').querySelectorAll('tr[data-lap-id]');
+		for (var i = 0; i < trs.length; i++) {
+			if (trs[i].dataset.lapId === id) { return trs[i].querySelector('td[data-col="' + key + '"]'); }
+		}
+		return null;
+	}
+
+	// Applies one cell's new value to its lap and queues it: {error} when the
+	// value is refused, else {saved} (false when nothing changed). `seen` is
+	// what the browser had for the flag and pit tick when the editor opened.
+	// `before` runs just ahead of the save, whose redraw must not see the editor.
+	function saveCell(id, key, value, seen, before) {
+		var lap = find(id);
+		if (!lap) { return { saved: false }; }
+		var res = IE.applyEdit(lap, key, value, inlineCtx);
+		if (res.error) { return { error: res.error }; }
+		if (!res.changed) { return { saved: false }; }
+		if (before) { before(); }
+		inline.flash = { id: id, key: key };
+		queue(IE.withSeen(res.lap, seen || IE.seenOf(lap)));
+		return { saved: true };
+	}
+
+	function dropInline() {
+		var o = inline.open;
+		inline.open = null;
+		if (o && o.pop) { o.pop.remove(); }
+	}
+
+	// Closes the editor, saving a typed value first. Stays open, showing why, when the value is refused.
+	function closeInline(save) {
+		var o = inline.open;
+		if (!o) { return true; }
+		var res = save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline) : { saved: false };
+		if (res.error) {
+			o.error = res.error;
+			paintInlineError();
+			return false;
+		}
+		if (!res.saved) {
+			dropInline();
+			render();
+		}
+		return true;
+	}
+
+	function paintInlineError() {
+		var o = inline.open;
+		var td = o && cellEl(o.id, o.key);
+		if (!td) { return; }
+		td.classList.toggle('ie-error', !!o.error);
+		var msg = td.querySelector('.ie-msg');
+		if (msg) { msg.remove(); }
+		if (o.error) {
+			msg = cell('div', o.error, 'ie-msg');
+			msg.setAttribute('role', 'alert');
+			td.appendChild(msg);
+		}
+	}
+
+	function openInline(id, key, kind) {
+		if (!closeInline(true)) { return; }
+		var lap = find(id);
+		if (!lap) { return; }
+		hideTip();
+		inline.open = { id: id, key: key, kind: kind, seen: IE.seenOf(lap), el: null, pop: null, error: '' };
+		render();
+		focusInline(true);
+	}
+
+	function editNext(dir) {
+		var o = inline.open;
+		var row = o && sheetRow(o.id);
+		var to = row ? IE.nextCell(COLS.map(colKey), sheetRows, o.id, o.key, dir) : null;
+		if (!closeInline(true)) { return; }
+		if (to) { openInline(to.id, to.key, IE.kindOf(to.key, sheetRow(to.id))); }
+	}
+
+	function onEditorKey(e) {
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			dropInline();
+			render();
+		} else if (e.key === 'Tab') {
+			e.preventDefault();
+			editNext(e.shiftKey ? -1 : 1);
+		} else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') {
+			e.preventDefault();
+			closeInline(true);
+		}
+	}
+
+	// Builds the editor into the cell the redraw just made. The input element is
+	// kept across redraws, so a half-typed value survives a live update.
+	function mountInline(td, r) {
+		var o = inline.open;
+		var lap = find(r.id) || r;
+		td.classList.add('ie-active');
+		if (o.kind === 'flag' || o.kind === 'pit') {
+			if (!o.pop) { o.pop = buildPopover(o, lap); }
+			placePopover(o, td);
+			if (o.kind === 'pit') { syncPitBoxes(o, lap); }
+		} else {
+			if (!o.el) { o.el = buildInput(o, lap); }
+			td.textContent = '';
+			td.appendChild(o.el);
+		}
+		if (o.error) { paintInlineError(); }
+	}
+
+	function buildInput(o, lap) {
+		var el;
+		if (o.kind === 'driver') {
+			el = document.createElement('select');
+			el.appendChild(cell('option', '—'));
+			el.lastChild.value = '';
+			boot.drivers.forEach(function (d) {
+				var opt = cell('option', d.name + (d.roster ? '' : ' (not on roster)'));
+				opt.value = d.id;
+				el.appendChild(opt);
+			});
+			el.value = IE.initialText(lap, 'driver', inlineText);
+			// A pick with the mouse or a finger is the whole edit. Arrow keys on a closed
+			// select also fire change on every step; those wait for Enter, Tab or leaving.
+			el.addEventListener('keydown', function () { el.dataset.keyed = '1'; });
+			el.addEventListener('pointerdown', function () { delete el.dataset.keyed; });
+			el.addEventListener('change', function () { if (!el.dataset.keyed) { closeInline(true); } });
+		} else {
+			el = document.createElement('input');
+			el.type = 'text';
+			el.value = IE.initialText(lap, o.key, inlineText);
+			if (o.kind === 'fuel') { el.inputMode = 'decimal'; }
+			el.setAttribute('enterkeyhint', 'done');
+			el.autocomplete = 'off';
+			el.spellcheck = false;
+			el.addEventListener('input', function () {
+				if (o.error) { o.error = ''; paintInlineError(); }
+			});
+		}
+		el.className = 'ie-input ie-' + o.key;
+		el.setAttribute('aria-label', o.key);
+		el.addEventListener('keydown', onEditorKey);
+		el.addEventListener('blur', function () {
+			// A redraw takes the element out and puts it back; only a real move away saves.
+			setTimeout(function () {
+				if (inline.open && inline.open.el === el && !inline.rendering && document.activeElement !== el) { closeInline(true); }
+			}, 0);
+		});
+		return el;
+	}
+
+	// Flag buttons and the pit/full-tank ticks sit in a small popover under the cell.
+	function buildPopover(o, lap) {
+		var pop = document.createElement('div');
+		pop.className = 'ie-pop';
+		pop.setAttribute('role', 'group');
+		if (o.kind === 'flag') {
+			FLAG_CHOICES.forEach(function (c) {
+				var b = cell('button', c[0], 'ie-flag-btn');
+				b.type = 'button';
+				b.title = c[1];
+				b.setAttribute('aria-pressed', lap.flag === c[0] ? 'true' : 'false');
+				b.addEventListener('click', function () {
+					if (!saveCell(o.id, 'flag', c[0], o.seen, dropInline).saved) {
+						dropInline();
+						render();
+					}
+				});
+				pop.appendChild(b);
+			});
+		} else {
+			[['is_pit', 'Pit stop'], ['full_tank', 'Full tank']].forEach(function (c) {
+				var label = document.createElement('label');
+				var box = document.createElement('input');
+				box.type = 'checkbox';
+				box.dataset.field = c[0];
+				box.addEventListener('change', function () {
+					var on = pop.querySelector('[data-field=is_pit]').checked;
+					var full = pop.querySelector('[data-field=full_tank]').checked;
+					saveCell(o.id, 'pit', { is_pit: on, full_tank: full }, o.seen);
+				});
+				label.appendChild(box);
+				label.appendChild(document.createTextNode(' ' + c[1]));
+				pop.appendChild(label);
+			});
+		}
+		pop.addEventListener('keydown', onEditorKey);
+		pop.addEventListener('focusout', function () {
+			setTimeout(function () {
+				if (inline.open && inline.open.pop === pop && !inline.rendering && !pop.contains(document.activeElement)) { dropInline(); render(); }
+			}, 0);
+		});
+		document.body.appendChild(pop);
+		return pop;
+	}
+	function syncPitBoxes(o, lap) {
+		var on = !!Number(lap.is_pit);
+		o.pop.querySelector('[data-field=is_pit]').checked = on;
+		var full = o.pop.querySelector('[data-field=full_tank]');
+		full.checked = !!Number(lap.full_tank);
+		full.disabled = !on;
+	}
+	function placePopover(o, td) {
+		var box = td.getBoundingClientRect();
+		var pop = o.pop;
+		pop.style.left = Math.max(4, Math.min(box.left, window.innerWidth - pop.offsetWidth - 4)) + 'px';
+		var below = box.bottom + 2;
+		pop.style.top = (below + pop.offsetHeight > window.innerHeight && box.top > pop.offsetHeight ? box.top - pop.offsetHeight - 2 : below) + 'px';
+	}
+
+	function inlineCaret() {
+		var o = inline.open;
+		var el = o && o.el;
+		if (!el || document.activeElement !== el) { return null; }
+		return { start: el.selectionStart, end: el.selectionEnd };
+	}
+	// After a redraw: focus is back where it was, with the same part of the text selected.
+	function restoreInline(caret) {
+		var o = inline.open;
+		if (!o) { return; }
+		var td = o.pop && cellEl(o.id, o.key);
+		if (td) { placePopover(o, td); }
+		if (caret && o.el && o.el.isConnected) {
+			o.el.focus();
+			if (caret.start !== undefined && caret.start !== null) {
+				try { o.el.setSelectionRange(caret.start, caret.end); } catch (e) { /* select has no caret */ }
+			}
+		}
+	}
+	function focusInline(select) {
+		var o = inline.open;
+		if (!o) { return; }
+		if (o.el) {
+			o.el.focus();
+			if (select && o.el.select) { o.el.select(); }
+		} else if (o.pop) {
+			var first = o.pop.querySelector('[aria-pressed=true]') || o.pop.querySelector('button, input');
+			if (first) { first.focus(); }
+		}
+	}
+
+	// Lost control (someone took over) with a value half typed: it stays in its
+	// cell as a marked draft that is not queued, so the other editor's row is
+	// never overwritten from here. It is dropped if the row changes, and comes
+	// back as an open editor, still unsaved, when this browser takes control again.
+	function settleInlineDraft() {
+		if (inline.rendering) { return; }
+		var o = inline.open;
+		if (o && !state.editor.is_me) {
+			var lap = find(o.id);
+			if (o.el && lap && o.el.value !== IE.initialText(lap, o.key, inlineText)) { inline.draft = IE.makeDraft(lap, o.key, o.el.value); }
+			dropInline();
+		}
+		var d = inline.draft;
+		if (!d) { return; }
+		var now = find(d.id);
+		if (!IE.draftAlive(d, now)) { inline.draft = null; return; }
+		var row = sheetRow(d.id);
+		if (state.editor.is_me && row && IE.kindOf(d.key, row)) {
+			inline.draft = null;
+			inline.open = { id: d.id, key: d.key, kind: IE.kindOf(d.key, row), seen: IE.seenOf(now), el: null, pop: null, error: '' };
+			inline.open.el = buildInput(inline.open, now);
+			inline.open.el.value = d.value;
+			setTimeout(function () { focusInline(false); }, 0);
+		}
+	}
+
+	// A viewer's click: say who is editing and offer the existing take-over, nothing more.
+	function showTip(td) {
+		hideTip();
+		var tip = document.createElement('div');
+		tip.className = 'ie-tip';
+		tip.setAttribute('role', 'status');
+		var e = state.editor;
+		tip.appendChild(document.createTextNode(e.active ? e.name + ' is editing' : 'Nobody is editing'));
+		var btn = cell('button', e.active ? 'Take over' : 'Take control', 'btn btn-small');
+		btn.type = 'button';
+		btn.addEventListener('click', function () { hideTip(); take(); });
+		tip.appendChild(document.createTextNode(' · '));
+		tip.appendChild(btn);
+		document.body.appendChild(tip);
+		var box = td.getBoundingClientRect();
+		tip.style.left = Math.max(4, Math.min(box.left, window.innerWidth - tip.offsetWidth - 4)) + 'px';
+		tip.style.top = (box.bottom + 2 + tip.offsetHeight > window.innerHeight ? box.top - tip.offsetHeight - 2 : box.bottom + 2) + 'px';
+		inline.tip = { el: tip, timer: setTimeout(hideTip, 7000) };
+	}
+	function hideTip() {
+		if (!inline.tip) { return; }
+		clearTimeout(inline.tip.timer);
+		inline.tip.el.remove();
+		inline.tip = null;
+	}
+	document.addEventListener('mousedown', function (e) {
+		if (inline.tip && !inline.tip.el.contains(e.target)) { hideTip(); }
+	}, true);
+	document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hideTip(); } });
+
+	$('sheet-body').addEventListener('click', function (e) {
+		var td = e.target.closest ? e.target.closest('td[data-col]') : null;
+		var id = td && td.parentNode.dataset.lapId;
+		if (!id || !boot.canEdit) { return; }
+		var key = td.dataset.col;
+		var row = sheetRow(id);
+		var kind = row && IE.kindOf(key, row);
+		if (!kind) { return; }
+		if (!state.editor.is_me) { showTip(td); return; }
+		// The tick saves itself on change; a click beside it toggles it.
+		if (kind === 'toggle') {
+			if (e.target.type !== 'checkbox') { saveCell(id, 'incl', !!row.excluded); }
+			return;
+		}
+		if (inline.open && inline.open.id === id && inline.open.key === key) { return; }
+		if (kind === 'form') {
+			if (closeInline(true)) { startEdit(id); }
+			return;
+		}
+		openInline(id, key, kind);
+	});
+	['sheet-body'].forEach(function (id) {
+		var wrap = $(id).closest('.sheet-wrap');
+		if (wrap) { wrap.addEventListener('scroll', function () {
+			var o = inline.open;
+			if (o && o.pop) { var td = cellEl(o.id, o.key); if (td) { placePopover(o, td); } }
+		}); }
 	});
 
 	// ── Server: sync, poll, control ─────────────────────────────────────────
@@ -2868,6 +3680,7 @@
 	setInterval(function () { safely('lap clock', tickLapClock); }, 250);
 	setInterval(function () { safely('flags', tickFlags); }, 1000);
 	setInterval(function () { safely('stop time', tickStopTime); }, 1000);
+	setInterval(function () { safely('pinned line', paintPinned); }, 1000);
 	setInterval(sync, 5000);
 	window.addEventListener('online', sync);
 })();

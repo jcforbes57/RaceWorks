@@ -78,12 +78,15 @@
 	 * The status line under "Field", and the light's colour with it:
 	 * ok (green), wait (amber), bad (red), idle (grey: off or nothing to read).
 	 */
-	function setStatus(text, cls, lightState) {
+	function setStatus(text, cls, lightState, kind, ageS) {
 		status.textContent = text;
 		status.className = 'ft-status small ' + (cls || 'muted');
 		if (light) {
 			light.setAttribute('data-state', lightState || 'wait');
 			light.setAttribute('data-detail', text);
+			// What kind of wait (strategy.js words the problem chip from it): 'nosession' or 'stale'.
+			light.setAttribute('data-kind', kind || '');
+			light.setAttribute('data-age', ageS === undefined || ageS === null ? '' : String(ageS));
 			if (window.RW && RW.feedLightTitle) { RW.feedLightTitle(light); }
 		}
 	}
@@ -110,7 +113,7 @@
 					live = null;
 					lastData = 0;
 					announceTiming(false);
-					setStatus('No live session on Race Monitor right now (checking every 30 s).', 'muted', 'wait');
+					setStatus('No live session on Race Monitor right now (checking every 30 s).', 'muted', 'wait', 'nosession');
 					return;
 				}
 				var target = { instance: race.Instance, host: d.LiveTimingHost || 'cluster1.race-monitor.com', token: d.LiveTimingToken, id: race.ID };
@@ -162,7 +165,7 @@
 		if (value === on) { return; }
 		on = value;
 		if (on) {
-			setStatus('Looking for a live session on Race Monitor\u2026', 'muted', 'wait');
+			setStatus('Looking for a live session on Race Monitor\u2026', 'muted', 'wait', 'nosession');
 			checkLive();
 			return;
 		}
@@ -246,7 +249,10 @@
 			if (timingStatus && res && res.note) { timingStatus.textContent = 'Official timing: ' + res.note; timingStatus.className = 'stale'; }
 		}).catch(function (err) {
 			// A car-number mismatch won't fix itself: stop sending.
-			if (err && err.status === 422) { boot.post = null; }
+			if (err && err.status === 422) {
+				boot.post = null;
+				if (light) { light.setAttribute('data-reject', '1'); }
+			}
 			if (timingStatus && err && err.data && err.data.error) { timingStatus.textContent = 'Official timing: ' + err.data.error; timingStatus.className = 'stale'; }
 		}).then(function () {
 			sending = false;
@@ -261,7 +267,8 @@
 		announceTiming(true, age !== null && age > STALE_S);
 		setStatus([session.name, session.flag ? session.flag + ' flag' : '', session.timeToGo ? session.timeToGo + ' to go' : '',
 			quali ? 'ordered by best lap' : '', age !== null && age > STALE_S ? 'no update for ' + age + ' s' : 'updated ' + (age || 0) + ' s ago'].filter(Boolean).join(' · '),
-			age !== null && age > STALE_S ? 'warn-text' : 'ft-live', age !== null && age > STALE_S ? 'wait' : 'ok');
+			age !== null && age > STALE_S ? 'warn-text' : 'ft-live', age !== null && age > STALE_S ? 'wait' : 'ok',
+			age !== null && age > STALE_S ? 'stale' : '', age);
 		var us = boot.car ? session.byNumber(boot.car) : null;
 		usBox.textContent = '';
 		if (boot.car && !us) {
@@ -346,7 +353,7 @@
 	if (on) {
 		checkLive();
 	} else {
-		setStatus('Live timing is off for this run sheet. Click the Live timing light to turn it on.', 'muted', 'idle');
+		setStatus('Live timing is off for this run sheet. Open the Live timing light to turn it on.', 'muted', 'idle');
 	}
 	setInterval(checkLive, 30000);
 	setInterval(function () { if (on && lastData) { render(); } }, 5000);   // keeps the age honest
