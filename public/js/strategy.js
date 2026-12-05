@@ -592,8 +592,8 @@
 	// Two different clocks: the stint restarts at every stop (and on a driver
 	// change), the driver time only when another driver gets in.
 	function stintCell(box, s, cls) {
-		readoutCell(box, 'Stint (since stop)', fmtClock(s.stintMs), cls);
-		box.lastChild.title = 'Time since the last pit stop or driver change. Restarts at every stop, even when the same driver stays in.';
+		readoutCell(box, 'Fuel stint', fmtClock(s.stintMs), cls);
+		box.lastChild.title = 'Time since the last pit stop or driver change. Restarts at every stop, even when the same driver stays in. Driver time counts from when the driver got in.';
 	}
 	function hoursMinutes(ms) {
 		var m = Math.round(ms / 60000);
@@ -704,6 +704,7 @@
 		// Live projection once laps are in (same figure as the progress bar),
 		// the plan's estimate before that.
 		var ofLaps = s.lap > 0 && s.finishLap ? s.finishLap : (p.totalLaps ? Math.round(p.totalLaps) : null);
+		driveCell(box, s);
 		readoutCell(box, 'Lap', s.lap + (ofLaps ? ' / ~' + ofLaps : ''));
 		readoutCell(box, 'Time left', fmtClock(s.timeLeftMs));
 		officialCell(box, s);
@@ -722,7 +723,6 @@
 		}
 		readoutCell(box, 'Stops left', stopsText);
 		stintCell(box, s, { ok: 'good', near: 'warn', over: 'bad' }[s.stintState] || '');
-		driveCell(box, s);
 		if (s.minDriveLeftMs !== null) {
 			readoutCell(box, 'Min drive left', s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met', s.minDriveLeftMs > 0 ? '' : 'good');
 		}
@@ -1924,6 +1924,8 @@
 				[name, ''],
 				[d.laps, 'num'],
 				[fmtClock(d.driveMs), 'num'],
+				[fmtClock(d.longestMs), 'num'],
+				[fmtClock(d.currentMs), 'num'],
 				[fmt(d.bestMs), 'num'],
 				[fmt(d.avgGreenMs), 'num'],
 				[d.fuelPerLap === null ? '' : (d.fuelPerLap / U.litresPerUnit).toFixed(2), 'num'],

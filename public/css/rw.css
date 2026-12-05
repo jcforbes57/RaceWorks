@@ -1184,7 +1184,7 @@ input.under-min, .calc-val.under-min { color: var(--red) !important; border-colo
 .calc-val.warn-text { color: var(--red); font-family: var(--font); font-size: 0.72rem; text-align: left; min-width: 0; }
 
 /* Stats under the sheet. */
-.race-stats { margin: 22px 0 10px; max-width: 760px; }
+.race-stats { margin: 22px 0 10px; max-width: 920px; }
 .stats-grid td.num { font-family: var(--mono); }
 .stats-grid tr.total td { border-top: 1px solid var(--line-strong); font-weight: 700; color: var(--text); }
 

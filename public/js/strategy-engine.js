@@ -500,7 +500,11 @@
 	 * Unbroken time in the car, per driver: each stretch runs from the lap a
 	 * driver got in to the lap they got out. Unlike the stint, a fuel stop
 	 * where the same driver stays in doesn't end it, and the stop lap (with its
-	 * time in the pits) counts. Pace laps count: the driver is in the car.
+	 * time in the pits) counts. ms is time in the car, pace laps included
+	 * (the max drive time rule); raceMs leaves them out (the stats' drive
+	 * time, race time only). rows lists the indexes of the rows it covers.
+	 * A pit row is the driver it names: the crew may put either the driver
+	 * getting out or the one getting in on it.
 	 *
 	 * Rows with no driver are the neighbouring driver's: after a stop they
 	 * belong to the next driver entered (the change was at that stop); with
@@ -513,20 +517,24 @@
 		var cur = null;
 		var pending = [];          // rows with no driver since the last row that had one
 		var add = function (st, r) {
-			st.ms += num(r.lap_ms) || 0;
+			var ms = num(r.lap_ms) || 0;
+			st.ms += ms;
+			st.raceMs += r.isPace ? 0 : ms;
 			st.laps += 1;
+			st.rows.push(r.index);
 			st.firstLabel = st.firstLabel === null ? r.label : st.firstLabel;
 			st.lastLabel = r.label;
 		};
 		var start = function (driverId) {
-			cur = { driverId: driverId, ms: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0 };
+			cur = { driverId: driverId, ms: 0, raceMs: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0, rows: [] };
 			out.push(cur);
 		};
-		rows.forEach(function (r) {
-			if (r.predicted) {
+		rows.forEach(function (row, index) {
+			if (row.predicted) {
 				return;
 			}
-			var d = r.driver_person_id || null;
+			var r = { index: index, lap_ms: row.lap_ms, isPace: row.isPace, isPit: row.isPit, label: row.label };
+			var d = row.driver_person_id || null;
 			if (d === null) {
 				pending.push(r);
 				return;
@@ -847,12 +855,16 @@
 	 */
 	function stats(plan, laps) {
 		var rows = compute(plan, laps).rows;
+		// Who drove each row, and drive time per driver, from the stretches:
+		// the same attribution as the driver time card.
+		var stretches = driveStretches(rows);
+		var driverAt = {};
 		var by = {};
 		var overall = { laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
 		function bucket(id) {
 			var key = id || '';
 			if (!by[key]) {
-				by[key] = { driverId: id || null, laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
+				by[key] = { driverId: id || null, laps: 0, driveMs: 0, longestMs: null, currentMs: null, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
 			}
 			return by[key];
 		}
@@ -862,28 +874,33 @@
 				return;
 			}
 			var rate = litres / covered.length;
-			covered.forEach(function (r) {
-				var b = bucket(r.driver_person_id);
+			covered.forEach(function (k) {
+				var b = bucket(driverAt[k]);
 				b.fuelL += rate;
 				b.fuelLaps += 1;
 				overall.fuelL += rate;
 				overall.fuelLaps += 1;
 			});
 		}
+		stretches.forEach(function (st, i) {
+			st.rows.forEach(function (k) { driverAt[k] = st.driverId; });
+			var b = bucket(st.driverId);
+			b.driveMs += st.raceMs;
+			overall.driveMs += st.raceMs;
+			b.longestMs = Math.max(b.longestMs || 0, st.ms);
+			if (i === stretches.length - 1) {
+				b.currentMs = st.ms;
+			}
+		});
 		var stint = [];
 		var best = null;          // { upTo, litres } for the current stint
 		var prevPit = false;
-		rows.forEach(function (r) {
-			var b = bucket(r.driver_person_id);
+		rows.forEach(function (r, index) {
+			var b = bucket(driverAt[index]);
 			var ms = num(r.lap_ms);
 			if (!r.isPace) {
 				b.laps += 1;
 				overall.laps += 1;
-				if (ms !== null) {
-					// Drive time is race time: pace laps don't count, as for min drive rules.
-					b.driveMs += ms;
-					overall.driveMs += ms;
-				}
 				if (ms !== null && !r.excluded) {
 					if (b.bestMs === null || ms < b.bestMs) { b.bestMs = ms; }
 					if (overall.bestMs === null || ms < overall.bestMs) { overall.bestMs = ms; }
@@ -894,7 +911,7 @@
 				}
 			}
 			prevPit = r.isPit;
-			stint.push(r);
+			stint.push(index);
 			if (r.usedDash !== null && r.usedDash !== undefined) {
 				best = { upTo: stint.length, litres: r.usedDash };
 			}

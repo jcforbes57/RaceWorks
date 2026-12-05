@@ -811,6 +811,28 @@ test('every driver\'s longest unbroken stretch', () => {
 	assert.deepStrictEqual(st.map((x) => [x.driverId, x.ms]), [['lance', 380000], ['cody', 280000], ['lance', 100000]]);
 });
 
+test('a stretch keeps its race time apart (pace laps left out) and the rows it covers', () => {
+	const r = S.compute(imsPlan, laps([['P', '2:30', 'lance'], ...lance(2), ['G', '1:50', 'cody']]));
+	const st = S.driveStretches(r.rows);
+	assert.deepStrictEqual(st.map((x) => [x.ms, x.raceMs, x.rows]), [[350000, 200000, [0, 1, 2]], [110000, 110000, [3]]]);
+});
+
+test('stats drive time is the sum of the driver\'s stretches; longest and current stretch beside it', () => {
+	const spec = [['P', '2:30', 'lance'], ...lance(2), ['G', '3:00', 'lance', pit], ['G', '1:50', 'cody'], ['G', '3:00', 'cody', pit],
+		...lance(1), ['G', '1:40', null, blank]];
+	const st = S.stats(imsPlan, laps(spec));
+	const l = st.drivers.find((d) => d.driverId === 'lance');
+	const c = st.drivers.find((d) => d.driverId === 'cody');
+	assert.strictEqual(l.driveMs, 200000 + 180000 + 200000, 'race time: pace lap left out, the row with no driver is lance\'s');
+	assert.strictEqual(l.laps, 5);
+	assert.strictEqual(l.longestMs, 150000 + 380000, 'longest stretch in the car, pace lap in');
+	assert.strictEqual(l.currentMs, 200000, 'lance is in the car now');
+	assert.deepStrictEqual([c.driveMs, c.longestMs, c.currentMs], [290000, 290000, null]);
+	assert.ok(!st.drivers.some((d) => d.driverId === null), 'no "No driver" line when the rows can be placed');
+	assert.strictEqual(st.overall.driveMs, 200000 + 180000 + 200000 + 290000);
+	assert.strictEqual(S.compute(imsPlan, laps(spec)).summary.drive.ms, l.currentMs, 'the card and the stats agree');
+});
+
 test('driver time state: off without a max, amber within the warning, red at max', () => {
 	const at = (ms, extra) => driveOf(Object.assign({}, imsPlan, extra), [['G', S.fmtMs(ms, true), 'lance']]);
 	assert.strictEqual(at(3600000, {}).state, 'none');
