@@ -477,6 +477,75 @@ test('stops are numbered once: the done stops in order, the forecast ones carryi
 	assert.strictEqual(live.windows[0].no, 4, 'a refuel seen live, not on a row yet, is stop 3: the next is 4');
 });
 
+// Race1: dash readings up to 69.6 L on lap 23, then 2.30 typed on the pit row (read after the fill).
+const race1Dash = () => {
+	const spec = [];
+	for (let i = 1; i <= 23; i++) { spec.push(['G', '2:30', 'cody', i % 4 === 0 || i === 23 ? { dash_fuel_used_l: i === 23 ? 69.6 : i * 3 } : {}]); }
+	spec.push(['G', '2:30', 'cody']);
+	spec.push(['Y', '4:47', 'cody', { is_pit: 1, full_tank: 1, dash_fuel_used_l: 2.3 }]);
+	for (let i = 0; i < 10; i++) { spec.push(['G', '2:30', 'cody', i === 9 ? { dash_fuel_used_l: 30.0 } : {}]); }
+	return laps(spec);
+};
+const bigTank = Object.assign({}, imsPlan, { tank_capacity_l: 100, race_length_ms: 6 * 3600000 });
+
+test('a pit row\'s reading, lower than the stint\'s, was read after the fill: it starts the new stint', () => {
+	const r = S.compute(bigTank, race1Dash());
+	const pitRow = r.rows[24];
+	assert.strictEqual(pitRow.dashAfterFill, true);
+	assert.strictEqual(pitRow.usedDash, 2.3, 'still shown');
+	assert.strictEqual(pitRow.dashRestart, undefined);
+	near(pitRow.fuelBeforeStop, 100 - 69.6 - 2 * 1.95, 0.001, 'fuel before the stop from lap 23\'s reading on, not from 2.3');
+	near(pitRow.fuelLeft, 100 - 2.3, 0.001, 'the car leaves the line with the fill less 2.3 L');
+	near(pitRow.dashRate, 2.3, 1e-9, 'the new stint\'s first lap');
+	assert.ok(!r.rows.slice(0, 24).some((x) => x.dashAfterFill || x.dashRestart), 'the rising readings before it are kept');
+});
+
+test('the readings after that stop count from the new stint', () => {
+	const r = S.compute(bigTank, race1Dash());
+	near(r.rows[34].fuelLeft, 100 - 30, 0.001);
+	near(r.rows[34].dashRate, 30 / 11, 1e-9, '30 L over the pit row\'s lap and 10 more');
+});
+
+test('stats L/lap credits the after-fill reading to the new stint', () => {
+	const st = S.stats(bigTank, race1Dash());
+	const c = st.drivers.find((d) => d.driverId === 'cody');
+	near(c.fuelPerLap, (69.6 + 30) / 34, 0.001, 'stint 1: 69.6 L over 23 laps; stint 2: 30 L over 11');
+});
+
+test('a pit row\'s reading that continues the stint\'s rising count is the in-lap\'s, before the fill', () => {
+	const spec = [['G', '2:30', null, { dash_fuel_used_l: 6 }], ['G', '2:30', null, { dash_fuel_used_l: 9, is_pit: 1 }], ['G', '2:30']];
+	const r = S.compute(bigTank, laps(spec));
+	assert.strictEqual(r.rows[1].dashAfterFill, undefined);
+	near(r.rows[1].dashRate, 9 / 2, 1e-9);
+	assert.strictEqual(S.dashReadingIsAfterFill(true, 2.3, 69.6), true);
+	assert.strictEqual(S.dashReadingIsAfterFill(true, 70, 69.6), false);
+	assert.strictEqual(S.dashReadingIsAfterFill(true, 2.3, null), false, 'no earlier reading: nothing to compare with');
+	assert.strictEqual(S.dashReadingIsAfterFill(false, 2.3, 69.6), false, 'only pit rows');
+});
+
+test('a drop of more than 5 L on a row that is not a stop restarts the count and is flagged', () => {
+	const spec = [['G', '2:30', null, { dash_fuel_used_l: 10 }], ['G', '2:30', null, { dash_fuel_used_l: 20 }], ['G', '2:30', null, { dash_fuel_used_l: 40 }],
+		['G', '2:30', null, { dash_fuel_used_l: 5 }], ['G', '2:30', null, { dash_fuel_used_l: 7.5 }]];
+	const r = S.compute(bigTank, laps(spec));
+	assert.deepStrictEqual(r.rows[3].dashRestart, { label: '3', litres: 40 });
+	near(r.rows[3].fuelLeft, 100 - 5, 0.001, 'the count starts again from the new reading on a full tank');
+	near(r.rows[3].dashRate, 5, 1e-9);
+	assert.strictEqual(r.rows[4].dashRestart, undefined);
+	near(r.rows[4].dashRate, 3.75, 1e-9, 'laps counted since the restart');
+	near(r.rows[4].fuelLeft, 100 - 7.5, 0.001);
+	const c = S.stats(bigTank, laps(spec)).drivers[0];
+	near(c.fuelPerLap, (40 + 7.5) / 5, 1e-9, 'each stretch credited its own litres');
+});
+
+test('a drop of 5 L or less is kept as data and does not lower the high', () => {
+	const spec = [['G', '2:30', null, { dash_fuel_used_l: 40 }], ['G', '2:30', null, { dash_fuel_used_l: 37 }], ['G', '2:30', null, { dash_fuel_used_l: 36 }], ['G', '2:30', null, { dash_fuel_used_l: 34.5 }]];
+	const r = S.compute(bigTank, laps(spec));
+	assert.strictEqual(r.rows[1].dashRestart, undefined);
+	near(r.rows[1].fuelLeft, 100 - 37, 0.001, 'used as the reading');
+	assert.strictEqual(r.rows[2].dashRestart, undefined, '4 below the high of 40, not 1 below 37');
+	assert.deepStrictEqual(r.rows[3].dashRestart, { label: '1', litres: 40 }, '5.5 below the high of 40');
+});
+
 test('dash rows carry the average L/lap since the fill', () => {
 	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.3 }]];
 	const r = S.compute(imsPlan, laps(spec)).rows[2];
