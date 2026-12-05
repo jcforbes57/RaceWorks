@@ -357,6 +357,17 @@ test('pace laps never count toward lap averages or race time, however long', () 
 	assert.strictEqual(withPace.finishLap, base.finishLap, 'projected finish');
 });
 
+test('pre-start pace rows from telemetry count for fuel, not as race laps', () => {
+	// A 37-minute grid lap and the formation lap, then laps 1 and 2, each with Dash used as telemetry fills it.
+	const r = S.compute(imsPlan, laps([['P', '37:00', null, { dash_fuel_used_l: 3.0 }], ['P', '4:10', null, { dash_fuel_used_l: 4.2 }],
+		['G', '1:36', null, { dash_fuel_used_l: 6.1 }], ['G', '1:35', null, { dash_fuel_used_l: 8.0 }]]));
+	assert.deepStrictEqual(r.rows.map(x => x.label), ['P1', 'P2', '1', '2']);
+	near(r.rows[3].fuelLeft, 79.5 - 8.0, 1e-9, 'fuel left counts what the pace rows burned');
+	assert.strictEqual(r.summary.lap, 2, 'race lap count');
+	assert.strictEqual(r.summary.avgGreenMs, (S.parseMs('1:36') + S.parseMs('1:35')) / 2, 'avg green');
+	assert.strictEqual(r.summary.elapsedMs, S.parseMs('1:36') + S.parseMs('1:35'), 'race time');
+});
+
 test('dash rows carry the average L/lap since the fill', () => {
 	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.3 }]];
 	const r = S.compute(imsPlan, laps(spec)).rows[2];

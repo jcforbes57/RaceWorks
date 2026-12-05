@@ -6,26 +6,27 @@ namespace RaceWorks;
 use RaceWorks\Core\Scope;
 
 /**
- * Whether a telemetry lap belongs on a run sheet yet: laps before the
- * session's start don't. The lap rolling off the grid, the formation lap and
- * the pace laps before the start are laps of the counter, not of the race;
- * filling them puts every real lap rows late. A race often starts under
- * yellow behind the pace car and those laps count, so the start is not the
- * green flag: it is where Race Monitor starts counting our car's laps.
+ * Where a telemetry lap goes on a run sheet: laps before the session's start
+ * are pre-start laps. The lap rolling off the grid, the formation lap and the
+ * pace laps before the start burn fuel and wear the car, so they fill rows,
+ * but as pace laps (flag P) ahead of lap 1: they are not race laps, and
+ * counting them would put every real lap's number late. A race often starts
+ * under yellow behind the pace car and those laps count, so the start is not
+ * the green flag: it is where Race Monitor starts counting our car's laps.
  *
  * The start, best source first:
  *   1. Our car's official lap 1 for the sheet's own Race Monitor session (the
  *      one it follows; with none yet, the lap 1 nearest the scheduled start,
  *      within 3 hours and not before half an hour ahead of it). The telemetry lap
  *      paired with it (same crossing) is lap 1; laps that ended before it are
- *      skipped. Unpaired, its crossing on the telemetry clock (the car's usual
+ *      pre-start. Unpaired, its crossing on the telemetry clock (the car's usual
  *      clock offset) stands in, and laps ending more than the pairing window
- *      before it are skipped.
+ *      before it are pre-start.
  *   2. The scheduled start, when the event has a Race Monitor race but lap 1
  *      hasn't come and the wait is over (see held()): laps that ended before it
- *      are skipped.
+ *      are pre-start.
  *   3. The scheduled start, when the event has no Race Monitor race: laps that
- *      started before it (2 s tolerance) are skipped.
+ *      started before it (2 s tolerance) are pre-start.
  * With none of them, nothing is known and laps fill as they always did.
  *
  * While the event follows a Race Monitor race and lap 1 hasn't arrived, laps
@@ -48,8 +49,8 @@ final class StartGate {
 	public function __construct(private Scope $s) {
 	}
 
-	/** The moment the lap was judged against when it must be skipped (its last lap is before the start), else null. */
-	public function skip(array $plan, array $lap): ?int {
+	/** The start the lap was judged against when it is a pre-start lap (its last lap is before the start), else null. */
+	public function preStart(array $plan, array $lap): ?int {
 		[$ref, $before] = $this->judge($plan, $lap);
 		if ($ref === null) {
 			return null;
@@ -81,6 +82,11 @@ final class StartGate {
 			$n += $before((int) round($from + $i * $each), (int) round($from + ($i + 1) * $each)) ? 1 : 0;
 		}
 		return $n;
+	}
+
+	/** The start the lap is judged against, or null when none is known. */
+	public function start(array $plan, array $lap): ?int {
+		return $this->judge($plan, $lap)[0];
 	}
 
 	private function lastLapStart(array $lap): ?int {
@@ -131,23 +137,13 @@ final class StartGate {
 	}
 
 	/**
-	 * The earliest end time (ms) of a telemetry lap that can still be filled
-	 * or held: laps that ended before the decided start never can, so releases
-	 * leave them alone. Before a start is decided, from half an hour before the
-	 * schedule.
+	 * The earliest end time (ms) of a telemetry lap the start gate may have
+	 * held: from half an hour before the schedule. Pre-start laps fill too, so
+	 * this doesn't move once the start is decided; laps already on the sheet
+	 * drop out of the pending list by themselves.
 	 */
-	public function pendingFrom(array $plan, ?int $nowMs = null): int {
-		$scheduled = Telemetry::dtToMs((string) $plan['race_start_at']);
-		$from = $scheduled - self::HOLD_BEFORE_MS;
-		$race = $this->raceOf($plan);
-		$official = $this->officialStart($plan, $scheduled);
-		if ($official !== null) {
-			return max($from, $official['ms'] - $official['tolerance']);
-		}
-		if ($race !== null && $this->waitOver($plan, $race, $scheduled, $nowMs ?? (int) floor(microtime(true) * 1000))) {
-			return max($from, $scheduled);
-		}
-		return $from;
+	public function pendingFrom(array $plan): int {
+		return Telemetry::dtToMs((string) $plan['race_start_at']) - self::HOLD_BEFORE_MS;
 	}
 
 	/**

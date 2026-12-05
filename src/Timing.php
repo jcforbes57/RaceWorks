@@ -363,7 +363,9 @@ final class Timing {
 						$before = $r;
 					}
 				}
+				// Official laps are race laps: never a pace row's flag.
 				$flag = $before['flag'] ?? 'G';
+				$flag = $flag === 'P' ? 'G' : $flag;
 				for ($missed = $maxSeq + 1; $missed < $seq; $missed++) {
 					$this->s->insert('strategy_laps', ['plan_id' => $planId, 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1], false);
 				}
