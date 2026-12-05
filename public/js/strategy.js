@@ -237,8 +237,21 @@
 		fuelLeft: ['Fuel left ' + U.fuel, function (r) { return fuel(r.fuelLeft); }, function () { return 'calc banded'; }, function (r) { return fuelBand(r.fuelLeft); }],
 		usedEst: ['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
 		usedDash: ['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
-			function (r) { return 'dash' + (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1 ? ' dash-off' : ''); }, null,
-			function (r) { return r.dashRate ? (r.dashRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill' : ''; }],
+			function (r) { return 'dash' + (r.dashRestart || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : ''); }, null,
+			function (r) {
+				if (r.dashRestart) {
+					return 'Dash went down from ' + fuel(r.dashRestart.litres) + ' ' + U.fuel + ' (lap ' + r.dashRestart.label + '): stop not ticked? The count restarts here.';
+				}
+				if (r.dashAfterFill) {
+					return 'Read after the fill: the first lap of the new stint.';
+				}
+				if (!r.dashRate) { return ''; }
+				var rate = function (v) { return (v / U.litresPerUnit).toFixed(2); };
+				if (!r.dashRecent) {
+					return rate(r.dashRate) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill (stint: too few readings for recent)';
+				}
+				return rate(r.dashRecent.rate) + ' ' + U.fuel + '/lap since lap ' + r.dashRecent.fromLabel + ' (' + r.dashRecent.laps + ' laps) \u00b7 stint ' + rate(r.dashRate) + ' over ' + r.dashLaps + ' laps';
+			}],
 		lapsToRes: ['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
 		timeToRes: ['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
 		jugsToFull: ['Jugs to full', function (r) { return jugs(r.jugsToFull); }, function () { return 'calc jugs'; }],
@@ -381,8 +394,8 @@
 			if (r.excluded) { classes.push('excluded'); }
 			var stopClass = { pit: 'pit', planned: 'planned-stop' }[S.stopKind(r)];
 			if (stopClass) { classes.push(stopClass); }
-			if (r.flag === 'Y') { classes.push('lap-yellow'); } else if (r.flag === 'GY' || r.flag === 'YG') { classes.push('lap-yellow-part'); }
-			else if (r.flag === 'R') { classes.push('lap-red'); }
+			var band = S.flagBand(r.flag);
+			if (band) { classes.push('lap-' + band); }
 			if (r.predicted) { classes.push('predicted'); }
 			if (state.outbox[r.id]) { classes.push('pending'); }
 			tr.className = classes.join(' ');
@@ -496,6 +509,11 @@
 		var was = state.official.live && hmsToMs(state.official.timeToGo) !== null;
 		state.official = e.detail || { live: false };
 		safely('stop time', tickStopTime);
+		var o = state.official;
+		var liveBand = mode() === 'race' && o.live && !o.stale ? S.liveFlagBand(o.flag) : null;
+		if (lastSummary && liveBand !== (state.barLiveBand || null)) {
+			safely('progress bar', function () { renderBar(lastSummary, sheetRows); });
+		}
 		var now = state.official.live && hmsToMs(state.official.timeToGo) !== null;
 		var div = $('ro-official');
 		if (was !== now || (now && !div)) {
@@ -588,6 +606,76 @@
 		div.querySelector('.lbl').textContent = x.label;
 	}
 
+	// ── Stint and driver time ─────────────────────────────────────────────
+	// Two different clocks: the stint restarts at every stop (and on a driver
+	// change), the driver time only when another driver gets in.
+	function stintCell(box, s, cls) {
+		readoutCell(box, 'Fuel stint', fmtClock(s.stintMs), cls);
+		box.lastChild.title = 'Time since the last pit stop or driver change. Restarts at every stop, even when the same driver stays in. Driver time counts from when the driver got in.';
+	}
+	function hoursMinutes(ms) {
+		var m = Math.round(ms / 60000);
+		return Math.floor(m / 60) + ':' + (m % 60 < 10 ? '0' : '') + (m % 60);
+	}
+	// Under a caution the lap estimate (at green pace) comes too early in the race but too late on the clock: say so.
+	function underCaution() {
+		var flag = liveFlagLetter();
+		if (flag === null) {
+			var real = sheetRows.filter(function (r) { return !r.predicted; });
+			flag = real.length ? real[real.length - 1].flag : null;
+		}
+		return flag === 'Y' || flag === 'R' || flag === 'YG';
+	}
+	function driveParts(s) {
+		var d = s.drive;
+		if (!d || !d.laps) { return null; }
+		var name = d.driverId ? (driverNames[d.driverId] || 'Driver') : 'Driver?';
+		var notes = [];
+		if (d.unknown) {
+			notes.push(d.blankLaps ? 'no driver on the last ' + d.blankLaps + ' lap' + (d.blankLaps === 1 ? '' : 's') + ': counted as ' + name : 'no driver entered');
+		}
+		if (d.estimatedLaps) {
+			notes.push(d.estimatedLaps + ' lap' + (d.estimatedLaps === 1 ? '' : 's') + ' with no time counted at the average lap');
+		}
+		var parts = {
+			text: name + ' ' + (d.estimatedLaps ? '~' : '') + fmtClock(d.ms) + (d.maxMs ? ' / ' + hoursMinutes(d.maxMs) : ''),
+			cls: { near: 'warn', over: 'bad' }[d.state] || '',
+			sub: '',
+			note: notes.join('; '),
+			title: 'Time since ' + name + ' got in (from lap ' + d.firstLabel + '). Fuel stops with the same driver don’t restart it; pace laps and time in the pits count.'
+		};
+		if (!d.maxMs) { return parts; }
+		if (d.state === 'over') {
+			parts.sub = 'over max: change now';
+		} else if (d.afterFlag) {
+			parts.sub = 'max not reached before the flag';
+		} else if (d.changeNow) {
+			parts.sub = 'change this lap';
+		} else {
+			// The deadline is by the clock (last crossing + time left to max), whatever the pace; the lap is an estimate.
+			var crossing = lastCrossingMs(sheetRows) || serverNow();
+			var lap = d.changeLap !== null ? ' (~lap ' + d.changeLap + (underCaution() ? ' if green' : '') + ')' : '';
+			parts.sub = 'change by ~' + clockOfDay(crossing + d.leftMs) + lap;
+			parts.title += ' Max is reached at about ' + clockOfDay(crossing + d.leftMs) + ' by the clock.'
+				+ (d.changeLap !== null ? ' Lap ' + d.changeLap + ' is the last lap inside it at the average green lap, with the forecast’s fuel stops; under a caution the laps are slower, so it comes after the clock time.' : '');
+		}
+		return parts;
+	}
+	function driveCell(box, s) {
+		var x = driveParts(s);
+		if (!x) { return; }
+		readoutCell(box, 'Driver time (in car)', x.text, 'drive-time ' + x.cls);
+		var div = box.lastChild;
+		div.title = x.title;
+		div.insertBefore(cell('span', x.sub, 'sub'), div.lastChild);
+		div.insertBefore(cell('span', x.note, 'sub opens'), div.lastChild);
+	}
+	// The stop the driver can't reach inside max: "driver over max before stop 2".
+	// w is a forecast window: w.stop matches the drive check (1 = next stop), w.no is the race's stop number shown.
+	function driveStopNote(s, w) {
+		return s.drive && s.drive.overBeforeStop === w.stop ? 'driver over max before stop ' + w.no : '';
+	}
+
 	// The car's live fuel between lap crossings, or null to show the rows' figures.
 	function liveFuelNow() {
 		var t = state.telemetry;
@@ -648,7 +736,7 @@
 			readoutCell(box, 'Avg green', fmt(s.avgGreenMs));
 			readoutCell(box, 'Fuel left ' + U.fuel, fuel(s.fuelLeft), 'banded', fuelBand(s.fuelLeft));
 			readoutCell(box, 'Laps to reserve', n1(s.lapsToReserve), 'banded', lapsBand(s.lapsToReserve));
-			readoutCell(box, 'Stint', fmtClock(s.stintMs));
+			stintCell(box, s, '');
 			if (s.measuredRate !== null) { readoutCell(box, 'Measured ' + U.fuel + '/lap', (s.measuredRate / U.litresPerUnit).toFixed(2)); }
 			if (s.dashRate !== null) { readoutCell(box, 'Dash ' + U.fuel + '/lap', (s.dashRate / U.litresPerUnit).toFixed(2)); }
 			tiresReadout(box, s);
@@ -657,6 +745,7 @@
 		// Live projection once laps are in (same figure as the progress bar),
 		// the plan's estimate before that.
 		var ofLaps = s.lap > 0 && s.finishLap ? s.finishLap : (p.totalLaps ? Math.round(p.totalLaps) : null);
+		driveCell(box, s);
 		readoutCell(box, 'Lap', s.lap + (ofLaps ? ' / ~' + ofLaps : ''));
 		readoutCell(box, 'Time left', fmtClock(s.timeLeftMs));
 		officialCell(box, s);
@@ -674,7 +763,7 @@
 			stopsText += ' (rules ' + s.requiredStopsLeft + ')';
 		}
 		readoutCell(box, 'Stops left', stopsText);
-		readoutCell(box, 'Stint', fmtClock(s.stintMs), { ok: 'good', near: 'warn', over: 'bad' }[s.stintState] || '');
+		stintCell(box, s, { ok: 'good', near: 'warn', over: 'bad' }[s.stintState] || '');
 		if (s.minDriveLeftMs !== null) {
 			readoutCell(box, 'Min drive left', s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met', s.minDriveLeftMs > 0 ? '' : 'good');
 		}
@@ -789,13 +878,11 @@
 		var runEndingAt = {};
 		var openRun = null;
 		runs.forEach(function (run) { if (run.endLapId) { runEndingAt[run.endLapId] = run; } else { openRun = run; } });
-		var n = 0;
 		rows.forEach(function (r) {
 			if (!r.isPit || r.predicted) { return; }
-			n += 1;
 			var run = runEndingAt[r.id];
 			var end = run ? ((runRecord(run) || {}).end || {}) : {};
-			var item = stopItem('Stop ' + n + ' · lap ' + r.label + (driverNames[r.driver_person_id] ? ' · ' + driverNames[r.driver_person_id] : ''), r.stop_data, end, r.tires);
+			var item = stopItem('Stop ' + r.stopNo + ' · lap ' + r.label + (driverNames[r.driver_person_id] ? ' · ' + driverNames[r.driver_person_id] : ''), r.stop_data, end, r.tires);
 			if (item) { box.appendChild(item); }
 		});
 		if (openRun) {
@@ -878,15 +965,24 @@
 		return wrap;
 	}
 
-	// Progress: laps from the start to the projected flag, where we are, a
-	// thin line on every hour of the race clock, stops already made and
-	// (race mode) the window for each stop still to make.
+	// Progress on a time axis: race time from the start to the projected flag,
+	// where we are, a thin line on every hour of the race clock, the flag over
+	// the laps run, stops already made and (race mode) the window for each stop
+	// still to make. Laps are placed at their race time (the laps run, then the
+	// forecast's), so a long lap, such as one with a red-flag stop, is as wide
+	// as the time it took.
 	function renderBar(s, rows) {
 		var box = $('race-bar');
 		if (!box) { return; }
 		box.textContent = '';
 		var total = Math.max(s.finishLap || 0, s.lap, 1);
-		var pct = function (lap) { return Math.max(0, Math.min(100, lap / total * 100)) + '%'; };
+		var avgMs = s.avgGreenMs || (s.plan && s.plan.targetMs) || 0;
+		var ends = S.lapEndsMs(rows, avgMs);
+		var lapMs = function (lap) { return S.lapToMs(ends, lap, avgMs); };
+		var axisMs = Math.max(s.elapsedMs + Math.max(s.timeLeftMs, 0), lapMs(total), 1);
+		var frac = function (lap) { return Math.max(0, Math.min(1, lapMs(lap) / axisMs)); };
+		var pct = function (lap) { return frac(lap) * 100 + '%'; };
+		var widthPct = function (from, to) { return (frac(to) - frac(from)) * 100 + '%'; };
 		var track = document.createElement('div');
 		track.className = 'race-track';
 		box.appendChild(track);   // in the page first, so its width can be measured
@@ -895,41 +991,74 @@
 		fill.className = 'race-fill';
 		fill.style.width = pct(s.lap);
 		track.appendChild(fill);
+		// The flag over the laps run (yellow, red), from the same classifier as the table's rows.
+		var flagSpan = function (from, to, band, title) {
+			var span = document.createElement('div');
+			span.className = 'race-flag ' + band;
+			span.style.left = pct(from);
+			span.style.width = 'calc(' + widthPct(from, to) + ' + 1px)';
+			span.title = title;
+			track.appendChild(span);
+		};
+		// A red flag whose time is known (the flags log) is drawn at that time and as long as it lasted,
+		// in place of the red laps it falls in; otherwise a red lap is red from crossing to crossing.
+		var crossing = s.lap > 0 ? lastCrossingMs(rows) : null;
+		var greenAt = S.raceClockStart(crossing, ends[s.lap] || 0, greenFlagMs());
+		var reds = S.redPeriods((state.telemetry && state.telemetry.incidents) || [], ends, greenAt, flagsUntil(), avgMs);
+		S.flagSpans(rows).forEach(function (f) {
+			if (f.band === 'red' && reds.some(function (r) { return r.from < f.to && r.to > f.from; })) { return; }
+			var first = Math.floor(f.from) + 1;
+			var last = Math.ceil(f.to);
+			flagSpan(f.from, Math.min(f.to, s.lap), f.band, (f.band === 'red' ? 'Red flag' : 'Caution') + ', lap ' + first + (last > first ? '–' + last : ''));
+		});
+		reds.forEach(function (r) {
+			flagSpan(r.from, r.to, 'red', 'Red flag, ' + fmtClock(r.ms) + (r.open ? ' (in progress)' : '') + ', lap ' + (Math.floor(r.from) + 1));
+		});
+		// The lap in progress takes live timing's flag, so a caution shows before the lap completes.
+		var o = state.official || {};
+		state.barLiveBand = mode() === 'race' && o.live && !o.stale ? S.liveFlagBand(o.flag) : null;
+		if (state.barLiveBand && s.lap < total) {
+			flagSpan(s.lap, s.lap + 1, state.barLiveBand + ' live', 'Now: ' + o.flag);
+		}
 
-		hourMarks(s, rows, total).forEach(function (h) {
+		// Not an hour line in the last 2% of the bar, where it would sit on the finish.
+		for (var h = 1; h * 3600000 < axisMs * 0.98; h++) {
 			var line = document.createElement('div');
 			line.className = 'race-hour';
-			line.style.left = pct(h.lap);
-			line.title = h.hour + 'h at about lap ' + Math.round(h.lap);
-			line.appendChild(cell('span', h.hour + 'h', 'race-hour-lbl'));
+			line.style.left = h * 3600000 / axisMs * 100 + '%';
+			line.title = h + 'h of race time';
+			line.appendChild(cell('span', h + 'h', 'race-hour-lbl'));
 			track.appendChild(line);
-		});
+		}
 
 		// Windows share one lane unless neighbours (or their lap numbers) would
 		// touch; then odd stops go in a top lane and even stops below.
 		var windows = mode() === 'race' ? (s.windows || []) : [];
-		var pxPerLap = track.clientWidth / total;
 		var labelPx = 30;
 		var crowded = windows.some(function (w, i) {
 			var next = windows[i + 1];
-			return next && (next.earliest - 1 - w.latest) * pxPerLap < labelPx * 2;
+			return next && (frac(next.earliest - 1) - frac(w.latest)) * track.clientWidth < labelPx * 2;
 		});
 		windows.forEach(function (w) {
 			var win = document.createElement('div');
 			win.className = 'race-window ' + (crowded ? (w.stop % 2 ? 'lane-a' : 'lane-b') : 'lane-one') + (w.stop === 1 ? ' next' : '');
 			win.style.left = pct(w.earliest - 1);
-			win.style.width = 'calc(' + pct(w.latest - w.earliest + 1) + ' + 2px)';
-			win.title = 'Stop ' + w.stop + ': any lap from ' + w.earliest + ' to ' + w.latest;
-			win.appendChild(cell('span', String(w.stop), 'race-window-no'));
+			win.style.width = 'calc(' + widthPct(w.earliest - 1, w.latest) + ' + 2px)';
+			win.title = 'Stop ' + w.no + ': any lap from ' + w.earliest + ' to ' + w.latest;
+			if (driveStopNote(s, w)) {
+				win.className += ' over-max';
+				win.title += ' (' + driveStopNote(s, w) + ', by lap ' + s.drive.changeLap + ')';
+			}
+			win.appendChild(cell('span', String(w.no), 'race-window-no'));
 			if (w.earliest !== w.latest) { win.appendChild(cell('span', String(w.earliest), 'race-window-from')); }
 			win.appendChild(cell('span', String(w.latest), 'race-window-to'));
 			track.appendChild(win);
 		});
-		s.pitLaps.forEach(function (lap) {
+		s.pitLaps.forEach(function (lap, i) {
 			var mark = document.createElement('div');
 			mark.className = 'race-pit';
 			mark.style.left = pct(lap - 0.5);
-			mark.title = 'Stopped on lap ' + lap;
+			mark.title = 'Stop ' + (i + 1) + ', lap ' + lap;
 			track.appendChild(mark);
 		});
 		var now = document.createElement('div');
@@ -942,40 +1071,15 @@
 		legend.appendChild(cell('span', 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run, ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
 		if (mode() === 'race') {
 			var winText = windows.length
-				? windows.slice(0, 3).map(function (w) { return 'Stop ' + w.stop + ': laps ' + w.earliest + '–' + w.latest; }).join(' · ')
+				? windows.slice(0, 3).map(function (w) {
+					var over = driveStopNote(s, w);
+					return 'Stop ' + w.no + ': laps ' + w.earliest + '–' + w.latest + (over ? ' (' + over + ')' : '');
+				}).join(' · ')
 					+ (windows.length > 3 ? ' · +' + (windows.length - 3) + ' more' : '')
 				: (s.timeLeftMs > 0 ? 'Enough fuel to the flag' : 'Race over');
 			legend.appendChild(cell('span', winText + ' (at ' + (s.burnRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap)', 'race-windows'));
 		}
 		box.appendChild(legend);
-	}
-
-	// Where each whole hour of the clock falls, in laps: from the laps run
-	// (and forecast rows), then at the average green lap past the last row.
-	function hourMarks(s, rows, total) {
-		var out = [];
-		var lengthMs = s.elapsedMs + Math.max(s.timeLeftMs, 0);
-		var racing = (rows || []).filter(function (r) { return !r.isPace && r.lap_ms; });
-		var avg = s.avgGreenMs || (s.plan && s.plan.targetMs) || null;
-		for (var h = 1; h * 3600000 < lengthMs; h++) {
-			var at = h * 3600000;
-			var lap = null;
-			var prevElapsed = 0;
-			for (var i = 0; i < racing.length; i++) {
-				var r = racing[i];
-				if (r.elapsedMs >= at) {
-					lap = r.raceLap - 1 + (at - prevElapsed) / Math.max(r.elapsedMs - prevElapsed, 1);
-					break;
-				}
-				prevElapsed = r.elapsedMs;
-			}
-			if (lap === null && avg) {
-				var lastLap = racing.length ? racing[racing.length - 1].raceLap : 0;
-				lap = lastLap + (at - prevElapsed) / avg;
-			}
-			if (lap !== null && lap < total) { out.push({ hour: h, lap: lap }); }
-		}
-		return out;
 	}
 
 	// ── Practice runs ───────────────────────────────────────────────────────
@@ -1788,6 +1892,10 @@
 		picks.forEach(function (ms, k) { sum += ms * weights[k]; wsum += weights[k]; });
 		return sum / wsum;
 	}
+	// The green flag by the clock (the sheet's green time), or null when not set.
+	function greenFlagMs() {
+		return state.plan.race_start_at ? Date.parse(String(state.plan.race_start_at).replace(' ', 'T') + 'Z') : null;
+	}
 	// When the last lap ended. If the green flag time is set and the lap times
 	// add up to within a minute of when the last lap was typed, that's exact;
 	// otherwise use when it was typed (a few seconds late, but always there).
@@ -1796,7 +1904,7 @@
 		if (!real.length) { return null; }
 		var last = real[real.length - 1];
 		var typed = last.entered_ms ? Number(last.entered_ms) : null;
-		var start = state.plan.race_start_at ? Date.parse(String(state.plan.race_start_at).replace(' ', 'T') + 'Z') : null;
+		var start = greenFlagMs();
 		if (start && !last.isPace) {
 			var byTimes = start + last.elapsedMs;
 			if (!typed || Math.abs(byTimes - typed) < 60000) { return byTimes; }
@@ -1869,6 +1977,8 @@
 				[name, ''],
 				[d.laps, 'num'],
 				[fmtClock(d.driveMs), 'num'],
+				[fmtClock(d.longestMs), 'num'],
+				[fmtClock(d.currentMs), 'num'],
 				[fmt(d.bestMs), 'num'],
 				[fmt(d.avgGreenMs), 'num'],
 				[d.fuelPerLap === null ? '' : (d.fuelPerLap / U.litresPerUnit).toFixed(2), 'num'],
@@ -2136,11 +2246,13 @@
 	}
 
 	// Lengths count up between polls; ongoing ones stop counting once the data is stale.
-	function tickFlags() {
-		var now = serverNow();
+	function flagsUntil() {
 		var t = state.telemetry;
-		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
-		var until = seen !== null && seen > FLAG_STALE_S ? now - seen * 1000 : now;
+		var seen = t && t.last_seen_at ? Date.parse(String(t.last_seen_at).replace(' ', 'T') + 'Z') : null;
+		return S.liveUntil(serverNow(), isFinite(seen) ? seen : null, FLAG_STALE_S);
+	}
+	function tickFlags() {
+		var until = flagsUntil();
 		document.querySelectorAll('[data-since]').forEach(function (el) {
 			el.textContent = clockLen(until - Number(el.getAttribute('data-since')));
 		});
@@ -2254,18 +2366,27 @@
 			o.value = d.id;
 			f.driver.appendChild(o);
 		});
-		f.driver.value = defaultDriver();
+		prefillDriver();
 	}
 
-	// The add-lap form's driver: the row before the one being entered, unless
-	// that row is a pit stop (the driver may have changed there).
+	// The add-lap form's driver. A row holds the data as the car crosses the
+	// line, so a pit stop row is the incoming driver's: left blank for the crew
+	// to name. Any other row takes the row before it, a pit stop row included.
+	// What the form fills in itself is marked (driverPrefilled) so the server
+	// stores it as a carried copy, not as the crew's choice.
+	var driverPrefilled = null;
 	function defaultDriver() {
 		var waiting = waitingTelemetryRow();
 		if (waiting && waiting.driver_person_id) { return waiting.driver_person_id; }
+		if (f.pit.checked || (waiting && Number(waiting.is_pit))) { return ''; }
 		var before = waiting ? waiting.seq : nextSeq();
 		var prev = merged().filter(function (r) { return r.seq < before; })
 			.sort(function (a, b) { return b.seq - a.seq; })[0];
-		return prev && !Number(prev.is_pit) && prev.driver_person_id ? prev.driver_person_id : '';
+		return prev && prev.driver_person_id ? prev.driver_person_id : '';
+	}
+	function prefillDriver() {
+		f.driver.value = defaultDriver();
+		driverPrefilled = f.driver.value || null;
 	}
 
 	function setFlag(flag) {
@@ -2413,6 +2534,7 @@
 			// that lap, not the one the flag buttons were left on.
 			flag: !state.editingId && waiting && Number(waiting.telemetry_flag) && state.flag !== 'P' ? waiting.flag : state.flag,
 			driver_person_id: f.driver.value || null,
+			driver_prefilled: !state.editingId && driverPrefilled !== null && f.driver.value === driverPrefilled ? 1 : 0,
 			lap_ms: lapMs,
 			is_pit: pit ? 1 : 0,
 			// The pit tick this browser had for the row: the server tells a real
@@ -2440,7 +2562,7 @@
 	function resetForm() {
 		state.editingId = null;
 		state.editSeen = null;
-		f.driver.value = defaultDriver();
+		prefillDriver();
 		f.lap.value = '';
 		f.pit.checked = false;
 		f.full.checked = true;
@@ -2461,6 +2583,7 @@
 		state.editSeen = { flag: lap.flag || null, is_pit: Number(lap.is_pit) || 0 };
 		setFlag(lap.flag || 'G');
 		f.driver.value = lap.driver_person_id || '';
+		driverPrefilled = null;
 		f.lap.value = lap.lap_ms === null || lap.lap_ms === undefined ? '' : S.fmtMs(lap.lap_ms, false, 3);
 		f.pit.checked = !!Number(lap.is_pit);
 		f.full.checked = !Number(lap.is_pit) || !!Number(lap.full_tank);
@@ -2501,7 +2624,11 @@
 		f.fs.setAttribute('aria-pressed', f.fs.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
 		f.lap.focus();
 	});
-	f.pit.addEventListener('change', function () { showPitFields(f.pit.checked); });
+	f.driver.addEventListener('change', function () { driverPrefilled = null; });
+	f.pit.addEventListener('change', function () {
+		showPitFields(f.pit.checked);
+		if (!state.editingId && driverPrefilled === (f.driver.value || null)) { prefillDriver(); }
+	});
 	if (f.full) { f.full.addEventListener('change', function () { showPitFields(f.pit.checked); }); }
 	if (f.tireset) {
 		f.tireset.addEventListener('change', function () {
