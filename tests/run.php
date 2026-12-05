@@ -35,6 +35,7 @@ use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\Bridge;
 use RaceWorks\FuelCommands;
+use RaceWorks\DashBackfill;
 use RaceWorks\Debrief;
 use RaceWorks\Garage;
 use RaceWorks\LapFlags;
@@ -2561,6 +2562,59 @@ for ($n = 0; $n <= Telemetry::PENDING_MAX; $n++) {
 $pgPending = array_map(fn ($l) => (int) $l['lap_no'], (new \ReflectionMethod(Telemetry::class, 'pendingLaps'))->invoke($tA, $a->find('strategy_plans', $pf), $pfCar));
 check(count($pgPending) === Telemetry::PENDING_MAX && $pgPending[0] === 1001 && end($pgPending) === 1000 + Telemetry::PENDING_MAX,
 	'past the retry cap the newest laps are re-tried, in order, and the oldest waits (' . ($pgPending[0] ?? '-') . '..' . (end($pgPending) ?: '-') . ')');
+
+// ── Backfilling Used dash from bridge readings ───────────────────────────────
+
+// Race1's first stint: the injector count at the line for laps the link missed (1, 12), next to laps it filled (4)
+// and the refuel stop (25).
+$dbEvent = $a->insert('events', ['name' => 'Backfill', 'start_date' => '2026-12-05', 'end_date' => '2026-12-05']);
+$dbPlan = $a->insert('strategy_plans', ['event_id' => $dbEvent, 'name' => 'Race1 backfill', 'race_length_ms' => 28800000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3.8, 'target_lap_ms' => 150000]);
+$dbRow = fn (int $seq, array $more = []) => $a->insert('strategy_laps', ['plan_id' => $dbPlan, 'seq' => $seq, 'flag' => 'G'] + $more);
+foreach ([1, 2, 12, 27] as $seq) {
+	$dbRow($seq);
+}
+$dbRow(4, ['dash_fuel_used_l' => 18.50, 'telemetry_fuel_done' => 1]);
+$dbRow(25, ['is_pit' => 1]);
+$dbRow(26, ['deleted_at' => '2026-12-05 16:31:00']);
+$dbReadings = [
+	['seq' => 1, 'dash_used_l' => 9.46, 'estimated' => false, 'gap_s' => 0.1],
+	['seq' => 4, 'dash_used_l' => 18.52, 'estimated' => false, 'gap_s' => 2.1],
+	['seq' => 12, 'dash_used_l' => 37.61, 'estimated' => true, 'gap_s' => 9.6],
+	['seq' => 2, 'dash_used_l' => 12.51, 'estimated' => true, 'gap_s' => 31.0],
+	['seq' => 25, 'dash_used_l' => 71.26],
+	['seq' => 26, 'dash_used_l' => 3.85],
+	['seq' => 27, 'dash_used_l' => 6.50],
+	['seq' => 999, 'dash_used_l' => 50.0],
+];
+$dbDash = fn () => $a->all('SELECT seq, dash_fuel_used_l AS d, telemetry_fuel_done AS t FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $dbPlan]);
+$dbRev = fn () => (int) $a->value('SELECT revision FROM strategy_plans WHERE id = :p AND team_id = :team_id', ['p' => $dbPlan]);
+$dbBefore = [$dbDash(), $dbRev()];
+$dbDry = DashBackfill::run($a, $dbPlan, $dbReadings, false);
+$dbActions = array_map(fn ($r) => $r['seq'] . ':' . ($r['reason'] ?? 'fill'), $dbDry);
+check($dbActions === ['1:fill', '4:has a value', '12:fill', '2:estimated from samples more than 30 s from the line', '25:pit row', '26:no row', '27:fill', '999:no row'],
+	'a backfill fills only blank, non-pit rows that exist, and drops estimates far from a sample (' . implode(' ', $dbActions) . ')');
+check([$dbDash(), $dbRev()] === $dbBefore, 'a dry run writes nothing');
+
+// The crew types lap 27's reading between the dry run and the real one: theirs stays.
+$a->execute('UPDATE strategy_laps SET dash_fuel_used_l = 6.00 WHERE team_id = :team_id AND plan_id = :p AND seq = 27', ['p' => $dbPlan]);
+$dbApplied = DashBackfill::run($a, $dbPlan, $dbReadings, true);
+$dbAfter = array_column($dbDash(), null, 'seq');
+check(array_column(array_filter($dbApplied, fn ($r) => $r['action'] === 'fill'), 'seq') === [1, 12]
+	&& $dbAfter[1]['d'] === '9.46' && (int) $dbAfter[1]['t'] === 1 && $dbAfter[12]['d'] === '37.61' && (int) $dbAfter[12]['t'] === 1
+	&& $dbAfter[27]['d'] === '6.00' && $dbAfter[4]['d'] === '18.50' && $dbAfter[2]['d'] === null && $dbAfter[25]['d'] === null
+	&& $dbRev() === $dbBefore[1] + 1,
+	'applying fills the blank cells as telemetry\'s, keeps a value typed since the dry run, and bumps the plan once (' . json_encode($dbAfter) . ')');
+check((int) $a->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_laps' AND action = 'update' AND changes LIKE '%dash_fuel_used_l%' AND entity_id IN (SELECT id FROM strategy_laps WHERE plan_id = :p)", ['p' => $dbPlan]) === 2,
+	'each filled cell is in the audit log');
+$dbAgain = DashBackfill::run($a, $dbPlan, $dbReadings, true);
+check(!in_array('fill', array_column($dbAgain, 'action'), true) && $dbRev() === $dbBefore[1] + 1, 'running it again changes nothing');
+$dbOther = null;
+try {
+	DashBackfill::run($b, $dbPlan, $dbReadings, false);
+} catch (\InvalidArgumentException $e) {
+	$dbOther = $e->getMessage();
+}
+check($dbOther !== null, "another team's plan can't be backfilled");
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
