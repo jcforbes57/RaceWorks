@@ -28,9 +28,11 @@ final class LapDriver {
 	 * The crew set a row's driver: the rows after it with no driver take it,
 	 * through the next pit stop row (inclusive: the stop lap is still the same
 	 * driver's) and stopping at the first row that already has a driver.
-	 * Returns how many rows changed.
+	 * When the crew changed the row from $was, the rows after it that still
+	 * carry $was (copies from before the change) are corrected too: a
+	 * correction fixes the run of the same driver. Returns how many rows changed.
 	 */
-	public static function cascade(Scope $s, string $planId, string $rowId): int {
+	public static function cascade(Scope $s, string $planId, string $rowId, ?string $was = null): int {
 		$row = $s->find('strategy_laps', $rowId);
 		if ($row === null || $row['driver_person_id'] === null || $row['deleted_at'] !== null || (int) $row['is_pit'] === 1) {
 			return 0;
@@ -41,7 +43,7 @@ final class LapDriver {
 		);
 		$changed = 0;
 		foreach ($next as $n) {
-			if ($n['driver_person_id'] !== null) {
+			if ($n['driver_person_id'] !== null && $n['driver_person_id'] !== $was) {
 				break;
 			}
 			$s->update('strategy_laps', $n['id'], ['driver_person_id' => $row['driver_person_id']], false);

@@ -466,61 +466,7 @@ final class StrategyController {
 		$absorbed = [];
 
 		scope()->transaction(function ($s) use ($incoming, $plan, $people, &$saved, &$rejected, &$absorbed) {
-			$created = [];
-			$driverSet = [];
-			// Lock the plan row first: telemetry filling this sheet takes the
-			// same lock, so a lap save and a fill never interleave.
-			$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
-			foreach ($incoming as $lap) {
-				$row = is_array($lap) ? $this->cleanLap($lap, $people) : null;
-				if ($row === null) {
-					$rejected[] = is_array($lap) ? ($lap['id'] ?? null) : null;
-					continue;
-				}
-				$existing = $s->find('strategy_laps', $row['id']);
-				if ($existing !== null && $existing['plan_id'] !== $plan['id']) {
-					$rejected[] = $row['id'];
-					continue;
-				}
-				if ($existing !== null) {
-					if ($row['driver_person_id'] !== null && $row['driver_person_id'] !== $existing['driver_person_id']) {
-						$driverSet[] = $row['id'];
-					}
-					$s->update('strategy_laps', $row['id'], array_diff_key(Telemetry::keepFilled($row, $existing, Auth::userId(),
-						isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
-						isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null), ['id' => 1]), false);
-				} else {
-					$row = Telemetry::absorbTwin($s, $plan['id'], $row, $absorbed);
-					if (!array_key_exists('lap_source', $row)) {
-						$row['lap_source'] = $row['lap_ms'] === null ? null : Timing::MANUAL;
-					}
-					$s->insert('strategy_laps', $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()], false);
-					$created[$row['id']] = $row;
-					if ($row['driver_person_id'] !== null) {
-						$driverSet[] = $row['id'];
-					}
-				}
-				$saved[] = $row['id'];
-			}
-			// New rows sent with no driver take the previous row's (in seq order, so a
-			// batch carries it down); then each driver the crew set fills the blanks after it.
-			uasort($created, fn ($x, $y) => $x['seq'] <=> $y['seq']);
-			foreach ($created as $c) {
-				if ($c['driver_person_id'] === null) {
-					$d = LapDriver::forNewRow($s, $plan['id'], (int) $c['seq']);
-					if ($d !== null) {
-						$s->update('strategy_laps', $c['id'], ['driver_person_id' => $d], false);
-					}
-				}
-			}
-			foreach ($driverSet as $rid) {
-				LapDriver::cascade($s, $plan['id'], $rid);
-			}
-			Telemetry::reconcile($s, $plan['id']);
-			$s->execute(
-				'UPDATE strategy_plans SET revision = revision + 1, editor_seen_at = :now WHERE id = :id AND team_id = :team_id',
-				['id' => $plan['id'], 'now' => Time::nowUtc()],
-			);
+			$this->storeLaps($s, $plan, $incoming, $people, $saved, $rejected, $absorbed);
 		});
 		RunSheetTires::rebuild(scope(), $plan['id']);
 		self::syncTrackSession(scope(), $plan);
@@ -535,6 +481,70 @@ final class StrategyController {
 			// The saved rows as stored now, with anything telemetry filled.
 			'laps' => array_values(array_filter($this->laps($plan['id']), fn ($l) => in_array($l['id'], $saved, true))),
 		]);
+	}
+
+	/**
+	 * Store one saveLaps batch inside the plan's transaction: lock the plan,
+	 * write each lap, then settle drivers (LapDriver) and reconcile.
+	 *
+	 * @param array<string, int> $people
+	 */
+	public function storeLaps(Scope $s, array $plan, array $incoming, array $people, array &$saved, array &$rejected, array &$absorbed): void {
+		$created = [];
+		$driverSet = [];
+		// Lock the plan row first: telemetry filling this sheet takes the
+		// same lock, so a lap save and a fill never interleave.
+		$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
+		foreach ($incoming as $lap) {
+			$row = is_array($lap) ? $this->cleanLap($lap, $people) : null;
+			if ($row === null) {
+				$rejected[] = is_array($lap) ? ($lap['id'] ?? null) : null;
+				continue;
+			}
+			$existing = $s->find('strategy_laps', $row['id']);
+			if ($existing !== null && $existing['plan_id'] !== $plan['id']) {
+				$rejected[] = $row['id'];
+				continue;
+			}
+			if ($existing !== null) {
+				if ($row['driver_person_id'] !== null && $row['driver_person_id'] !== $existing['driver_person_id']) {
+					$driverSet[$row['id']] = $existing['driver_person_id'];
+				}
+				$s->update('strategy_laps', $row['id'], array_diff_key(Telemetry::keepFilled($row, $existing, Auth::userId(),
+					isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
+					isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null), ['id' => 1]), false);
+			} else {
+				$row = Telemetry::absorbTwin($s, $plan['id'], $row, $absorbed);
+				if (!array_key_exists('lap_source', $row)) {
+					$row['lap_source'] = $row['lap_ms'] === null ? null : Timing::MANUAL;
+				}
+				$s->insert('strategy_laps', $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()], false);
+				$created[$row['id']] = $row;
+				if ($row['driver_person_id'] !== null) {
+					$driverSet[$row['id']] = null;
+				}
+			}
+			$saved[] = $row['id'];
+		}
+		// New rows sent with no driver take the previous row's (in seq order, so a
+		// batch carries it down); then each driver the crew set fills the blanks after it.
+		uasort($created, fn ($x, $y) => $x['seq'] <=> $y['seq']);
+		foreach ($created as $c) {
+			if ($c['driver_person_id'] === null) {
+				$d = LapDriver::forNewRow($s, $plan['id'], (int) $c['seq']);
+				if ($d !== null) {
+					$s->update('strategy_laps', $c['id'], ['driver_person_id' => $d], false);
+				}
+			}
+		}
+		foreach ($driverSet as $rid => $was) {
+			LapDriver::cascade($s, $plan['id'], $rid, $was);
+		}
+		Telemetry::reconcile($s, $plan['id']);
+		$s->execute(
+			'UPDATE strategy_plans SET revision = revision + 1, editor_seen_at = :now WHERE id = :id AND team_id = :team_id',
+			['id' => $plan['id'], 'now' => Time::nowUtc()],
+		);
 	}
 
 	/**
