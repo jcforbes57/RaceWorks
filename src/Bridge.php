@@ -28,15 +28,18 @@ final class Bridge {
 
 	// ── What to follow ──────────────────────────────────────────────────────
 
-	/** GET /api/bridge: the team's cars with a Podium device, events around today, and a pasted cookie waiting to be collected. */
-	public function follow(?int $nowMs = null): array {
+	/**
+	 * GET /api/bridge: the team's cars with a Podium device, events around today, and a pasted cookie waiting to be collected.
+	 * `$bridgeId` is the asking install, which is offered fuel commands for the cars it sends fuel counters for.
+	 */
+	public function follow(?int $nowMs = null, ?string $bridgeId = null): array {
 		$nowUtc = Telemetry::dt($nowMs ?? (int) floor(microtime(true) * 1000));
 		$team = $this->s->one('SELECT id, name FROM teams WHERE id = :team_id');
 		$cars = $this->s->all(
 			"SELECT id AS asset_id, nickname AS name, COALESCE(default_number, '') AS number, podium_device
 			 FROM assets WHERE team_id = :team_id AND podium_device IS NOT NULL AND podium_device <> '' ORDER BY nickname, id",
 		);
-		$commands = FuelCommands::pendingByCar($this->s);
+		$commands = FuelCommands::pendingByCar($this->s, $bridgeId);
 		foreach ($cars as &$car) {
 			$car['commands'] = $commands[$car['asset_id']] ?? [];
 		}
@@ -120,7 +123,7 @@ final class Bridge {
 				'json' => json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
 			],
 		);
-		FuelCommands::ack($this->s, $body['commands'] ?? null);
+		FuelCommands::ack($this->s, $body['commands'] ?? null, $bridgeId);
 		$taken = $body['cookie_taken'] ?? null;
 		if (is_string($taken) && $taken !== '') {
 			$this->s->execute('DELETE FROM bridge_cookies WHERE team_id = :team_id AND id = :id', ['id' => $taken]);

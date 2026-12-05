@@ -19,14 +19,19 @@ use RaceWorks\Core\Uuid;
  */
 final class FuelCommands {
 	public const KINDS = ['refuel', 'undo'];
-	/** A command the bridge has not acked by now is failed: nobody is going to apply it. */
-	public const STALE_S = 3600;
+	/**
+	 * A command the bridge has not acked by now is failed: nobody is going to
+	 * apply it, and the bridge itself refuses one older than 3 minutes (60 s poll,
+	 * 30 s report, margin), so a later arrival would only be refused.
+	 */
+	public const STALE_S = 300;
 	private const MESSAGE_MAX = 250;
 
 	/**
 	 * Store a command for one of the team's cars (one with a Podium device).
-	 * A command of the same kind still pending for the car is returned instead
-	 * of a second one: a double click or two screens must not refuel twice.
+	 * When the newest pending command for the car is the same kind it is
+	 * returned instead of a second one: a double click or two screens must not
+	 * refuel twice.
 	 *
 	 * @throws \InvalidArgumentException for an unknown kind or a car that can't take one
 	 */
@@ -40,11 +45,13 @@ final class FuelCommands {
 				throw new \InvalidArgumentException('This car has no Podium device, so no bridge follows it.');
 			}
 			self::expire($s);
-			$pending = $s->value(
-				"SELECT id FROM fuel_commands WHERE team_id = :team_id AND asset_id = :asset AND kind = :kind AND status = 'pending' ORDER BY created_at LIMIT 1",
-				['asset' => $assetId, 'kind' => $kind],
+			// A repeat of the newest pending command is the same press; refuel, undo,
+			// refuel is three commands, applied in that order.
+			$newest = $s->one(
+				"SELECT id, kind FROM fuel_commands WHERE team_id = :team_id AND asset_id = :asset AND status = 'pending' ORDER BY created_at DESC, id DESC LIMIT 1",
+				['asset' => $assetId],
 			);
-			return $pending ?? $s->insert('fuel_commands', [
+			return $newest !== null && $newest['kind'] === $kind ? $newest['id'] : $s->insert('fuel_commands', [
 				'asset_id' => $assetId, 'kind' => $kind, 'status' => 'pending', 'created_by' => $userId,
 				'created_at' => gmdate('Y-m-d H:i:s') . substr(sprintf('%.3f', microtime(true)), -4),
 			], false);
@@ -54,16 +61,36 @@ final class FuelCommands {
 	/** Fail the commands nobody picked up. */
 	public static function expire(Scope $s): void {
 		$s->execute(
-			"UPDATE fuel_commands SET status = 'failed', message = 'The bridge did not pick this up (is it running?).', updated_at = UTC_TIMESTAMP()
+			"UPDATE fuel_commands SET status = 'failed', message = 'Expired, press again: the bridge did not pick this up (is it running?).', updated_at = UTC_TIMESTAMP()
 			 WHERE team_id = :team_id AND status = 'pending' AND created_at < DATE_SUB(UTC_TIMESTAMP(3), INTERVAL " . self::STALE_S . ' SECOND)',
 		);
 	}
 
-	/** The pending commands by car, oldest first, as GET /api/bridge lists them. @return array<string, list<array>> */
-	public static function pendingByCar(Scope $s): array {
+	/**
+	 * The car's fuel bridge: the install that first sent for its current Podium
+	 * session, whose counters the sheet reads (null while none has).
+	 */
+	public static function fuelBridgeFor(Scope $s, string $assetId): ?string {
+		return $s->value(
+			'SELECT fuel_bridge_id FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :asset ORDER BY last_seen_at DESC, created_at DESC LIMIT 1',
+			['asset' => $assetId],
+		);
+	}
+
+	/**
+	 * The pending commands by car, oldest first, as GET /api/bridge lists them to
+	 * the bridge `$bridgeId`: only for cars whose fuel bridge it is (or has none
+	 * yet), so a second laptop never takes a command meant for the first.
+	 * @return array<string, list<array>>
+	 */
+	public static function pendingByCar(Scope $s, ?string $bridgeId): array {
 		self::expire($s);
 		$out = [];
 		foreach ($s->all("SELECT id, asset_id, kind, created_at FROM fuel_commands WHERE team_id = :team_id AND status = 'pending' ORDER BY created_at, id") as $r) {
+			$fuelBridge = self::fuelBridgeFor($s, $r['asset_id']);
+			if ($fuelBridge !== null && $fuelBridge !== $bridgeId) {
+				continue;
+			}
 			$out[$r['asset_id']][] = ['id' => $r['id'], 'kind' => $r['kind'], 'created_utc' => Telemetry::dtToMs($r['created_at'])];
 		}
 		return $out;
@@ -71,9 +98,10 @@ final class FuelCommands {
 
 	/**
 	 * Record the bridge's acks ([{id, status: applied|failed, message, applied_utc}]).
-	 * Only a pending command of this team changes, once.
+	 * Only a pending command of this team changes, once, and only on the report of
+	 * the car's fuel bridge.
 	 */
-	public static function ack(Scope $s, mixed $acks): void {
+	public static function ack(Scope $s, mixed $acks, ?string $bridgeId): void {
 		if (!is_array($acks)) {
 			return;
 		}
@@ -81,6 +109,11 @@ final class FuelCommands {
 			$id = is_array($a) ? ($a['id'] ?? null) : null;
 			$status = is_array($a) ? ($a['status'] ?? null) : null;
 			if (!is_string($id) || !Uuid::valid($id) || !in_array($status, ['applied', 'failed'], true)) {
+				continue;
+			}
+			$car = $s->value('SELECT asset_id FROM fuel_commands WHERE team_id = :team_id AND id = :id', ['id' => $id]);
+			$fuelBridge = $car === null ? null : self::fuelBridgeFor($s, $car);
+			if ($car === null || ($fuelBridge !== null && $fuelBridge !== $bridgeId)) {
 				continue;
 			}
 			$at = is_numeric($a['applied_utc'] ?? null) && $a['applied_utc'] > 946684800000 && $a['applied_utc'] < (time() + 86400) * 1000 ? (int) $a['applied_utc'] : (int) floor(microtime(true) * 1000);
@@ -123,11 +156,14 @@ final class FuelCommands {
 	 * the reading is cleared: the bridge's count is not trusted from the undo
 	 * until the next refuel either.
 	 *
-	 * @param array{refuels_channel: string, count: float, used_channel: string, unit: string} $undo
+	 * The stop must come from the same bridge as the undo lap: another install's
+	 * counter has its own numbering.
+	 *
+	 * @param array{refuels_channel: string, count: float, used_channel: string, unit: string, bridge_id: ?string} $undo
 	 */
 	public static function undoStop(Scope $s, string $planId, int $undoSeq, array $undo): void {
 		$rows = $s->all(
-			'SELECT sl.id, sl.seq, sl.is_pit, sl.telemetry_pit, sl.telemetry_pit_crew, sl.dash_fuel_used_l, sl.telemetry_fuel_before_l, sl.notes, tl.stats_json
+			'SELECT sl.id, sl.seq, sl.is_pit, sl.telemetry_pit, sl.telemetry_pit_crew, sl.dash_fuel_used_l, sl.telemetry_fuel_before_l, sl.notes, tl.stats_json, tl.bridge_id
 			 FROM strategy_laps sl LEFT JOIN telemetry_laps tl ON tl.id = sl.telemetry_lap_id AND tl.team_id = sl.team_id
 			 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND sl.seq <= :seq ORDER BY sl.seq DESC',
 			['plan' => $planId, 'seq' => $undoSeq],
@@ -135,7 +171,8 @@ final class FuelCommands {
 		$stop = null;
 		foreach ($rows as $r) {
 			$last = (json_decode((string) $r['stats_json'], true) ?: [])[$undo['refuels_channel']]['last'] ?? null;
-			if ((int) $r['telemetry_pit'] === 1 && (int) $r['telemetry_pit_crew'] === 0 && is_numeric($last) && (float) $last === $undo['count']) {
+			if ((int) $r['telemetry_pit'] === 1 && (int) $r['telemetry_pit_crew'] === 0 && is_numeric($last) && (float) $last === $undo['count']
+				&& $r['bridge_id'] === ($undo['bridge_id'] ?? null)) {
 				$stop = $r;
 				break;
 			}
@@ -153,8 +190,13 @@ final class FuelCommands {
 				continue;
 			}
 			$line = Telemetry::litres((json_decode((string) $r['stats_json'], true) ?: [])[$undo['used_channel']]['last'] ?? null, $undo['unit']);
-			// The stop's own row holds the reading before the fill, which the undo leaves right.
-			if ($line === null || !$same($r['dash_fuel_used_l'], $line) || ($r['id'] === $stop['id'] && $same($r['dash_fuel_used_l'], $before))) {
+			if ($line === null) {
+				continue;
+			}
+			// The stop's own row holds the reading before the fill, and the restored count at its
+			// line is that plus what burned to the line; other rows hold the line reading itself.
+			$holdsBefore = $r['id'] === $stop['id'] && $before !== null && $same($r['dash_fuel_used_l'], $before);
+			if (!$holdsBefore && !$same($r['dash_fuel_used_l'], $line)) {
 				continue;
 			}
 			Telemetry::write($s, 'strategy_laps', $r['id'], ['dash_fuel_used_l' => $before === null ? null : round($line + $before, 2)]);

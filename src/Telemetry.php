@@ -457,7 +457,11 @@ final class Telemetry {
 	/** Default channels podium-tap sends for the fuel count (each can be set per car). */
 	public const DEFAULT_REFUELS_CHANNEL = 'calc_fuel_refuels';
 	public const DEFAULT_TRUSTED_CHANNEL = 'calc_fuel_trusted';
-	/** Cumulative refuels taken back with "Undo last refuel"; the refuel count itself never goes down. */
+	/**
+	 * Cumulative refuels taken back with "Undo last refuel"; the refuel count itself never goes down.
+	 * A fixed name, unlike the refuels channel: it is podium-tap's own counter with no per-car
+	 * mapping, and a car whose refuels channel is renamed has no undo netting (undone reads as 0).
+	 */
 	public const DEFAULT_UNDONE_CHANNEL = 'calc_fuel_undone';
 
 	/** Channels left out of the logger columns: clocks, not measurements. */
@@ -539,26 +543,36 @@ final class Telemetry {
 
 		// The car's previous lap from a fuel laptop: another laptop's refuel
 		// count is a different counter.
-		$prev = $lap['asset_id'] === null ? null : $this->s->value(
-			'SELECT tl.stats_json FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id AND ts.team_id = tl.team_id
-			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.end_at < :end AND tl.bridge_id = ts.fuel_bridge_id
+		// Partial laps never fill a row, so a refuel or undo that fell in one is
+		// seen from the next full lap: compare with the last full lap, and read
+		// the fill's "before" from the partial laps between them too.
+		$prev = $lap['asset_id'] === null ? null : $this->s->one(
+			'SELECT tl.stats_json, tl.end_at FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id AND ts.team_id = tl.team_id
+			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.end_at < :end AND tl.bridge_id = ts.fuel_bridge_id AND tl.partial = 0
 			 ORDER BY tl.end_at DESC LIMIT 1',
 			['asset' => $lap['asset_id'], 'end' => $lap['end_at']],
 		);
-		$prevStats = json_decode((string) $prev, true) ?: [];
+		$prevStats = json_decode((string) ($prev['stats_json'] ?? ''), true) ?: [];
+		$between = $prev === null ? [] : array_map(fn ($j) => json_decode((string) $j, true) ?: [], $this->s->column(
+			'SELECT tl.stats_json FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id AND ts.team_id = tl.team_id
+			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.end_at < :end AND tl.end_at > :prev AND tl.bridge_id = ts.fuel_bridge_id AND tl.partial = 1',
+			['asset' => $lap['asset_id'], 'end' => $lap['end_at'], 'prev' => $prev['end_at']],
+		));
 		$prevRefuels = $prevStats[$refCh]['last'] ?? null;
 		if (is_numeric($refuels) && is_numeric($prevRefuels) && (float) $refuels < (float) $prevRefuels) {
 			return ['ok' => true] + self::NO_FUEL;
 		}
 		$undone = $stats[self::DEFAULT_UNDONE_CHANNEL]['last'] ?? null;
-		$prevUndone = $prevStats[self::DEFAULT_UNDONE_CHANNEL]['last'] ?? null;
+		// A lap from before podium-tap sent the channel counts as none undone.
+		$prevUndone = $prev === null ? null : ($prevStats[self::DEFAULT_UNDONE_CHANNEL]['last'] ?? 0);
 		$undoDelta = is_numeric($undone) && is_numeric($prevUndone) ? max(0.0, (float) $undone - (float) $prevUndone) : 0.0;
 		$net = (is_numeric($refuels) && is_numeric($prevRefuels) ? (float) $refuels - (float) $prevRefuels : 0.0) - $undoDelta;
 		$refuel = $net > 0;
 		$trustedAll = is_numeric($trust['min'] ?? null) && (float) $trust['min'] === 1.0;
 		$out = ['ok' => true, 'refuel' => $refuel, 'at_line' => null, 'before' => null, 'after' => null, 'undo' => null];
 		if ($net < 0 && is_numeric($stats[$refCh]['first'] ?? null)) {
-			$out['undo'] = ['refuels_channel' => $refCh, 'count' => (float) $stats[$refCh]['first'], 'used_channel' => $ch, 'unit' => $unit];
+			$out['undo'] = ['refuels_channel' => $refCh, 'count' => (float) $stats[$refCh]['first'], 'used_channel' => $ch, 'unit' => $unit,
+				'bridge_id' => $lap['bridge_id'] ?? null];
 		}
 		if (!$refuel) {
 			$out['at_line'] = $trustedAll ? self::litres($used['last'] ?? null, $unit) : null;
@@ -568,6 +582,13 @@ final class Telemetry {
 		$beforeCandidates = [];
 		if (is_numeric($prevStats[$ch]['last'] ?? null)) {
 			$beforeCandidates[] = (float) $prevStats[$ch]['last'];
+		}
+		foreach ($between as $p) {
+			// A partial lap's highest reading counts only if the count held throughout it.
+			$prevTrusted = $prevTrusted && is_numeric($p[$trustCh]['min'] ?? null) && (float) $p[$trustCh]['min'] === 1.0;
+			if (is_numeric($p[$ch]['max'] ?? null)) {
+				$beforeCandidates[] = (float) $p[$ch]['max'];
+			}
 		}
 		if (is_numeric($used['min'] ?? null) && is_numeric($used['first'] ?? null) && (float) $used['min'] < (float) $used['first'] && is_numeric($used['max'] ?? null)) {
 			$beforeCandidates[] = (float) $used['max'];
