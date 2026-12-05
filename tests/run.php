@@ -1424,8 +1424,10 @@ check(count($gRows($u1)) === 1, 'start gate: a batch with only samples releases 
 [$u2Car, $u2] = $hSetup('HHDKEY', '8813', $hNow - 600000);
 $tA->ingest(['event_device_id' => 'ed-HHDKEY', 'items' => [$gLap(1, $hNow - 590000, $hNow - 490000)]]);
 $a->update('strategy_plans', $u2, ['race_start_at' => Telemetry::dt($hNow - 1500000)]);
-$st = $tA->statusForPlan($a->find('strategy_plans', $u2));
-check(count($gRows($u2)) === 1 && $st['held'] === 0, 'start gate: the status poll releases them too');
+$tA->statusForPlan($a->find('strategy_plans', $u2));
+check($gRows($u2) === [], 'start gate: the status poll only reads, it releases nothing');
+$tA->ingest(['event_device_id' => 'ed-HHDKEY', 'items' => [['kind' => 'sample', 'utc' => $hNow - 1000, 'data' => ['Speed' => 1.0]]]]);
+check(count($gRows($u2)) === 1, 'start gate: the next sample batch releases them');
 
 // Lap 1 is in but nobody released yet, and a later lap arrives: the earlier laps go first, in order.
 [$o1Car, $o1] = $hSetup('HHEKEY', '8814', $hNow - 900000);
@@ -1496,6 +1498,26 @@ $tA->ingest(['event_device_id' => 'ed-XX2KEY', 'items' => [$gLap(61, $hNow - 200
 check(count($gRows($x2)) === 2, 'start gate: once the leader has 2 laps and no lap of ours exists, the held laps fill by the schedule');
 check($tA->statusForPlan($a->find('strategy_plans', $x2))['no_official_lap'] === '979', 'start gate: the status names the car with no official lap');
 // Nothing held: a poll or a sample batch takes no plan lock.
+
+// Cost: once the start is decided, grid and pace laps that can never fill cost nothing per sample batch.
+$qCount = fn () => (int) db()->pdo()->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+$x3s = $hNow - 900000;
+[$x3Car, $x3] = $hSetup('XX3KEY', '8923', $x3s);
+$tA->ingest(['event_device_id' => 'ed-XX3KEY', 'items' => [$gLap(1, $x3s - 400000, $x3s - 300000), $gLap(2, $x3s - 300000, $x3s - 200000), $gLap(3, $x3s - 200000, $x3s - 100000), $gLap(4, $x3s - 100000, $x3s), $gLap(5, $x3s, $x3s + 100000)]]);
+$rOff($x3, $x3Car, '8923', '1', [['lap' => 1, 'lap_ms' => 100000, 'total_ms' => 1, 'crossed_ms' => $x3s + 100000]]);
+$sampleBatch = ['event_device_id' => 'ed-XX3KEY', 'items' => [['kind' => 'sample', 'utc' => $hNow, 'data' => ['Speed' => 100]]]];
+$tA->ingest($sampleBatch);
+$c0 = $qCount();
+$tA->ingest($sampleBatch);
+$held = $qCount() - $c0 - 1;
+[$x4Car, $x4] = $gSetup('XX4KEY');
+$tA->ingest(['event_device_id' => 'ed-XX4KEY', 'items' => [['kind' => 'sample', 'utc' => $hNow, 'data' => ['Speed' => 100]]]]);
+$c1 = $qCount();
+$tA->ingest(['event_device_id' => 'ed-XX4KEY', 'items' => [['kind' => 'sample', 'utc' => $hNow + 1000, 'data' => ['Speed' => 100]]]]);
+$base = $qCount() - $c1 - 1;
+check($held <= $base + 6, "start gate: a sample batch after the start is decided costs about the no-hold baseline ({$held} vs {$base} queries)");
+$x3Locks = array_column($a->all('SELECT seq FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p ORDER BY seq', ['p' => $x3]), 'seq');
+check(count($x3Locks) === 1, 'start gate: only lap 1 is on the sheet');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

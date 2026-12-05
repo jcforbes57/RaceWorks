@@ -31,7 +31,7 @@ use RaceWorks\Core\Scope;
  * While the event follows a Race Monitor race and lap 1 hasn't arrived, laps
  * are held (see held()), not judged by the schedule: a late start would let
  * pace laps through. Telemetry::releaseHeldForAsset() decides them when lap 1
- * arrives (Timing::record), on any telemetry batch or status poll once the wait is over.
+ * arrives (Timing::record), on any telemetry batch once the wait is over.
  * Official timing's laps aren't gated: Race Monitor only counts laps from the
  * start.
  */
@@ -121,8 +121,33 @@ final class StartGate {
 		if ($scheduled === null || $race === null || Telemetry::dtToMs((string) $lap['end_at']) < $scheduled - self::HOLD_BEFORE_MS || $this->officialStart($plan, $scheduled) !== null) {
 			return false;
 		}
+		return !$this->waitOver($plan, $race, $scheduled, $now);
+	}
+
+	/** Whether the wait for lap 1 has ended by the schedule: Race Monitor silent, the session over, or the leader well under way. */
+	private function waitOver(array $plan, string $race, int $scheduled, int $now): bool {
 		$over = $now >= $scheduled + self::HOLD_AFTER_MS && ($now >= $scheduled + (int) $plan['race_length_ms'] || $this->silent($race, $now));
-		return !$over && !$this->leaderStarted($race, $scheduled, $now);
+		return $over || $this->leaderStarted($race, $scheduled, $now);
+	}
+
+	/**
+	 * The earliest end time (ms) of a telemetry lap that can still be filled
+	 * or held: laps that ended before the decided start never can, so releases
+	 * leave them alone. Before a start is decided, from half an hour before the
+	 * schedule.
+	 */
+	public function pendingFrom(array $plan, ?int $nowMs = null): int {
+		$scheduled = Telemetry::dtToMs((string) $plan['race_start_at']);
+		$from = $scheduled - self::HOLD_BEFORE_MS;
+		$race = $this->raceOf($plan);
+		$official = $this->officialStart($plan, $scheduled);
+		if ($official !== null) {
+			return max($from, $official['ms'] - $official['tolerance']);
+		}
+		if ($race !== null && $this->waitOver($plan, $race, $scheduled, $nowMs ?? (int) floor(microtime(true) * 1000))) {
+			return max($from, $scheduled);
+		}
+		return $from;
 	}
 
 	/**

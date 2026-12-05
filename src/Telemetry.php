@@ -178,11 +178,17 @@ final class Telemetry {
 			}
 		});
 		// Laps held for a race's official lap 1 go first when they can be decided now (lap 1 is in, or the wait is over): any batch checks.
-		$batchLaps = array_column(array_column($fills, 0), 'id');
+		// The batch's own laps are stored by now, so the release fills them with the held ones, in order, in one locked transaction:
+		// lap 1 arriving between the two can't put rows out of order.
+		$released = [];
 		foreach (array_unique(array_filter([...array_column($fills, 1), $sessionAsset])) as $assetId) {
-			$this->releaseHeldForAsset($assetId, $batchLaps);
+			$released = array_merge($released, $this->releaseHeldForAsset($assetId));
 		}
+		$counts['filled'] += count(array_intersect($released, array_column(array_column($fills, 0), 'id')));
 		foreach ($fills as [$lap, $assetId, $fuelOk]) {
+			if (in_array($lap['id'], $released, true)) {
+				continue;
+			}
 			if ($this->fill($lap, $assetId, $fuelOk)) {
 				$counts['filled']++;
 			}
@@ -198,7 +204,7 @@ final class Telemetry {
 	 * @return list<array>
 	 */
 	private function pendingLaps(array $plan, string $assetId): array {
-		$from = max(self::dtToMs((string) $plan['race_start_at']) - StartGate::HOLD_BEFORE_MS, $plan['telemetry_from_at'] ? self::dtToMs((string) $plan['telemetry_from_at']) : 0);
+		$from = max((new StartGate($this->s))->pendingFrom($plan), $plan['telemetry_from_at'] ? self::dtToMs((string) $plan['telemetry_from_at']) : 0);
 		return $this->s->all(
 			'SELECT tl.*, ts.fuel_bridge_id FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id AND ts.team_id = tl.team_id
 			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.partial = 0 AND tl.end_at >= :from
@@ -226,23 +232,23 @@ final class Telemetry {
 	 * in order, as they would have filled. Per sheet, in one transaction that
 	 * starts by locking the plan row, as fill() does, so no lap fills between.
 	 */
-	public function releaseHeldForAsset(string $assetId, array $exceptLapIds = [], ?string $planId = null): int {
-		$filled = 0;
+	public function releaseHeldForAsset(string $assetId, ?string $planId = null): array {
+		$filled = [];
 		foreach ($this->holdingPlans($assetId, $planId) as $plan) {
 			// Nothing waiting: no lock, no re-judging.
 			if ($this->pendingLaps($plan, $assetId) === []) {
 				continue;
 			}
-			$filled += (int) self::ingestTransaction($this->s, function () use ($plan, $assetId, $exceptLapIds) {
+			$filled = array_merge($filled, self::ingestTransaction($this->s, function () use ($plan, $assetId) {
 				$locked = $this->s->one('SELECT * FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
-				$n = 0;
+				$ids = [];
 				foreach ($locked === null ? [] : $this->pendingLaps($locked, $assetId) as $lap) {
-					if (!in_array($lap['id'], $exceptLapIds, true) && $this->fill($lap, $assetId, $lap['bridge_id'] === $lap['fuel_bridge_id'])) {
-						$n++;
+					if ($this->fill($lap, $assetId, $lap['bridge_id'] === $lap['fuel_bridge_id'])) {
+						$ids[] = $lap['id'];
 					}
 				}
-				return $n;
-			});
+				return $ids;
+			}));
 		}
 		return $filled;
 	}
@@ -1125,9 +1131,6 @@ final class Telemetry {
 		}
 		$status['car'] = $car['nickname'];
 		$status['alarm'] = (new Bridge($this->s))->alarmFor($car['id']);
-		if ($status['fill'] && $plan['race_start_at']) {
-			$this->releaseHeldForAsset($car['id'], [], $plan['id']);
-		}
 		$session = $this->s->one(
 			'SELECT id, last_seen_at, other_bridge_at FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :asset
 			 ORDER BY last_seen_at DESC LIMIT 1',
