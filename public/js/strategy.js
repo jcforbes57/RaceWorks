@@ -1777,6 +1777,7 @@
 		if (t.logger_import) { text += ' Logger data holds an import (' + t.logger_import + '), so it shows instead of live channels.'; }
 		box.textContent = text;
 		box.className = stale ? 'stale' : '';
+		renderFuelCommands(t);
 		// The light: green while data arrives, amber when it's quiet or not trusted.
 		var light = $('light-telemetry');
 		if (light) {
@@ -1785,6 +1786,48 @@
 			light.setAttribute('data-detail', text.replace(/^Telemetry: /, ''));
 		}
 	}
+
+	// ── Refuelled now / Undo last refuel ────────────────────────────────────
+	// A press stores a command for the podium-tap bridge, which applies it to the
+	// car's fuel counters and says so in its next report (about 30 s at most).
+	// The sheet shows the latest one: waiting, applied, or why it failed.
+
+	var FUEL_COMMAND_NAMES = { refuel: 'Refuelled now', undo: 'Undo last refuel' };
+
+	function renderFuelCommands(t) {
+		var box = $('fuel-command-status');
+		if (!box) { return; }
+		var c = t && t.fuel_commands && t.fuel_commands[0];
+		if (!c) { box.textContent = ''; box.className = ''; return; }
+		var s = ago(c.created_at);
+		var when = s === null ? '' : ' ' + (s < 90 ? s + ' s' : Math.round(s / 60) + ' min') + ' ago';
+		var what = FUEL_COMMAND_NAMES[c.kind] || c.kind;
+		box.textContent = c.status === 'pending' ? what + when + ': waiting for the bridge to apply it.'
+			: c.status === 'applied' ? what + when + ': ' + (c.message || 'applied') + '.'
+			: what + when + ' failed: ' + (c.message || 'not applied') + '.';
+		box.className = c.status === 'applied' ? '' : (c.status === 'failed' ? 'fuel-cmd-failed' : 'stale');
+	}
+
+	Array.prototype.forEach.call(document.querySelectorAll('.fuel-cmd[data-url]'), function (button) {
+		button.addEventListener('click', function () {
+			var kind = button.getAttribute('data-kind');
+			var sure = kind === 'undo'
+				? 'Undo the last refuel? Dash used goes back to what it was before that refuel, and the stop it ticked is unticked.'
+				: 'Mark the car as refuelled now? Dash used restarts at 0 on the car\u2019s next lap.';
+			if (!window.confirm(sure) || button.disabled) { return; }
+			button.disabled = true;
+			RW.postJSON(button.getAttribute('data-url'), { kind: kind })
+				.then(function (res) {
+					button.disabled = false;
+					if (res.telemetry) { state.telemetry = res.telemetry; }
+					render();
+				})
+				.catch(function (err) {
+					button.disabled = false;
+					window.alert((err && err.data && err.data.error) || 'Couldn\u2019t send that. Check the connection.');
+				});
+		});
+	});
 
 	// ── Feed lights (telemetry, live timing) ────────────────────────────────
 	// Each light is the sheet's switch for one source of lap times: filled dot

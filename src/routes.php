@@ -186,6 +186,7 @@ return function (Router $r): void {
 	$r->get('/strategy/{id}/logger', [StrategyController::class, 'logger']);
 	$r->post('/strategy/{id}/logger', [StrategyController::class, 'logger'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/telemetry', [StrategyController::class, 'telemetry'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/fuel-command', [StrategyController::class, 'fuelCommand'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/timing', [StrategyController::class, 'timing'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/timing-fill', [StrategyController::class, 'timingFill'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/logger/delete', [StrategyController::class, 'deleteLogger'], ['perm' => 'strategy.edit']);
