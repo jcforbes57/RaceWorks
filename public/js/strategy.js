@@ -1883,6 +1883,10 @@
 		if (f.car && f.car.level !== 'none' && f.car.level !== 'info') {
 			items.push({ kind: 'car', level: f.car.level, label: f.car.label + (t.car ? ' · ' + t.car : ''), since: f.car.start_ms, state: f.car.state });
 		}
+		// The flag station the car is passing: shown while it's a caution, never counted as a caution lap.
+		if (f.local && ['yellow', 'purple', 'red', 'black'].indexOf(f.local.level) >= 0) {
+			items.push({ kind: 'local', level: f.local.level, label: f.local.label + ' · flag station', since: f.local.start_ms });
+		}
 		if (f.device && f.device.level === 'warn') {
 			items.push({ kind: 'device', level: 'warn', label: f.device.label, since: f.device.start_ms });
 		}
@@ -1962,7 +1966,7 @@
 			tr.appendChild(cell('td', flagTimeFmt.format(new Date(i.start_ms)), 'num'));
 			var what = cell('td');
 			what.appendChild(cell('span', i.label, 'fchip fchip-' + i.level));
-			if (i.scope !== 'track') { what.appendChild(cell('span', i.scope === 'car' || /speeding/.test(i.state) ? ' our car' : ' flag receiver', 'muted')); }
+			if (i.scope !== 'track') { what.appendChild(cell('span', i.scope === 'car' || /speeding/.test(i.state) ? ' our car' : (i.scope === 'local' ? ' flag station' : ' flag receiver'), 'muted')); }
 			tr.appendChild(what);
 			var len = cell('td', clockLen((i.end_ms || now) - i.start_ms), 'num');
 			if (i.end_ms === null) { len.setAttribute('data-since', i.start_ms); }

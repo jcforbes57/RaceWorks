@@ -20,6 +20,8 @@ final class Bridge {
 	/** Podium's sign-in cookie lasts this long from when the bridge saved it. */
 	public const COOKIE_DAYS = 7;
 	public const MAX_ITEMS = 2000;
+	/** A new flag ends the period before it, whose tail was only a guess: laps from this far before it are judged again. */
+	private const REJUDGE_BEFORE_MS = 900_000;
 
 	public function __construct(private Scope $s) {
 	}
@@ -162,6 +164,7 @@ final class Bridge {
 			throw new \InvalidArgumentException('A batch needs a list of items (at most ' . self::MAX_ITEMS . ').');
 		}
 		$out = ['laps' => 0, 'filled' => 0, 'ignored' => 0, 'flags' => 0];
+		$newFlags = [];   // race => earliest start of a flag stored now
 		$now = (int) floor(microtime(true) * 1000);
 		$telemetry = new Telemetry($this->s);
 		$timing = new Timing($this->s);
@@ -195,12 +198,17 @@ final class Bridge {
 					Timing::noteSession($this->s, $this->s->find('strategy_plans', $sheet), $session, (string) $item['class']);
 				}
 			} elseif ($kind === 'official_flag' && is_numeric($item['start_utc'] ?? null) && $item['start_utc'] >= $now - 7 * 86_400_000 && $item['start_utc'] <= $now + 120_000 && trim((string) ($item['flag'] ?? '')) !== '') {
-				$out['flags'] += $this->s->execute(
+				$added = $this->s->execute(
 					'INSERT IGNORE INTO timing_flags (id, team_id, race, session_key, flag, started_at, created_at, updated_at)
 					 VALUES (:id, :team_id, :race, :session, :flag, :at, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
 					['id' => \RaceWorks\Core\Uuid::v7(), 'race' => mb_substr((string) $item['race'], 0, 20), 'session' => $session,
 						'flag' => mb_substr(trim((string) $item['flag']), 0, 20), 'at' => Telemetry::dt((int) $item['start_utc'])],
 				);
+				if ($added > 0) {
+					$race = mb_substr((string) $item['race'], 0, 20);
+					$newFlags[$race] = min($newFlags[$race] ?? PHP_INT_MAX, (int) $item['start_utc']);
+				}
+				$out['flags'] += $added;
 			} else {
 				$out['ignored']++;
 			}
@@ -216,6 +224,16 @@ final class Bridge {
 			// The sheet these laps filled (or would) learns which timing session it saw, judged at the lap's crossing.
 			if ($plan !== null) {
 				Timing::noteSession($this->s, $this->s->find('strategy_plans', $plan['id']), $b['session'], null, intdiv(max(array_column($b['laps'], 'crossed_ms')), 1000));
+			}
+		}
+		// A new official flag can change laps already filled from the FT200's flags.
+		$lapFlags = new LapFlags($this->s);
+		foreach ($newFlags as $race => $since) {
+			foreach ($this->s->column(
+				'SELECT sp.id FROM strategy_plans sp JOIN events e ON e.id = sp.event_id AND e.team_id = sp.team_id WHERE sp.team_id = :team_id AND e.race_monitor_race = :race',
+				['race' => $race],
+			) as $planId) {
+				$lapFlags->rejudge($planId, $since - self::REJUDGE_BEFORE_MS);
 			}
 		}
 		return $out;
