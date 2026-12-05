@@ -36,6 +36,11 @@ final class Bridge {
 			"SELECT id AS asset_id, nickname AS name, COALESCE(default_number, '') AS number, podium_device
 			 FROM assets WHERE team_id = :team_id AND podium_device IS NOT NULL AND podium_device <> '' ORDER BY nickname, id",
 		);
+		$commands = FuelCommands::pendingByCar($this->s);
+		foreach ($cars as &$car) {
+			$car['commands'] = $commands[$car['asset_id']] ?? [];
+		}
+		unset($car);
 		$events = [];
 		$rows = $this->s->all(
 			'SELECT e.id, e.name, e.start_date, e.end_date, e.race_monitor_race, COALESCE(t.timezone, tm.timezone) AS zone
@@ -115,6 +120,7 @@ final class Bridge {
 				'json' => json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
 			],
 		);
+		FuelCommands::ack($this->s, $body['commands'] ?? null);
 		$taken = $body['cookie_taken'] ?? null;
 		if (is_string($taken) && $taken !== '') {
 			$this->s->execute('DELETE FROM bridge_cookies WHERE team_id = :team_id AND id = :id', ['id' => $taken]);

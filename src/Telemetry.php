@@ -457,6 +457,8 @@ final class Telemetry {
 	/** Default channels podium-tap sends for the fuel count (each can be set per car). */
 	public const DEFAULT_REFUELS_CHANNEL = 'calc_fuel_refuels';
 	public const DEFAULT_TRUSTED_CHANNEL = 'calc_fuel_trusted';
+	/** Cumulative refuels taken back with "Undo last refuel"; the refuel count itself never goes down. */
+	public const DEFAULT_UNDONE_CHANNEL = 'calc_fuel_undone';
 
 	/** Channels left out of the logger columns: clocks, not measurements. */
 	private const NOT_LOGGER_CHANNELS = ['Utc', 'Interval'];
@@ -497,7 +499,7 @@ final class Telemetry {
 		});
 	}
 
-	private const NO_FUEL = ['ok' => false, 'refuel' => false, 'at_line' => null, 'before' => null, 'after' => null];
+	private const NO_FUEL = ['ok' => false, 'refuel' => false, 'at_line' => null, 'before' => null, 'after' => null, 'undo' => null];
 
 	/**
 	 * What the lap says about fuel, from podium-tap's channels on the car:
@@ -515,7 +517,12 @@ final class Telemetry {
 	 *   last (the fill registered on the crossing), when trusted up to the
 	 *   fill; after: the count at the line, when trusted at the line.
 	 *
-	 * @return array{refuel: bool, at_line: ?float, before: ?float, after: ?float}
+	 * - A refuel taken back (the undone count went up) nets against the
+	 *   refuels: refuel and undo within the lap is no stop. More undos than
+	 *   refuels returns `undo`, for FuelCommands::undoStop() to find the
+	 *   stop it undid.
+	 *
+	 * @return array{refuel: bool, at_line: ?float, before: ?float, after: ?float, undo: ?array}
 	 */
 	private function fuelReading(array $lap, array $car): array {
 		$ch = $car['podium_fuel_used_channel'] ?? null;
@@ -543,9 +550,16 @@ final class Telemetry {
 		if (is_numeric($refuels) && is_numeric($prevRefuels) && (float) $refuels < (float) $prevRefuels) {
 			return ['ok' => true] + self::NO_FUEL;
 		}
-		$refuel = is_numeric($refuels) && is_numeric($prevRefuels) && (float) $refuels > (float) $prevRefuels;
+		$undone = $stats[self::DEFAULT_UNDONE_CHANNEL]['last'] ?? null;
+		$prevUndone = $prevStats[self::DEFAULT_UNDONE_CHANNEL]['last'] ?? null;
+		$undoDelta = is_numeric($undone) && is_numeric($prevUndone) ? max(0.0, (float) $undone - (float) $prevUndone) : 0.0;
+		$net = (is_numeric($refuels) && is_numeric($prevRefuels) ? (float) $refuels - (float) $prevRefuels : 0.0) - $undoDelta;
+		$refuel = $net > 0;
 		$trustedAll = is_numeric($trust['min'] ?? null) && (float) $trust['min'] === 1.0;
-		$out = ['ok' => true, 'refuel' => $refuel, 'at_line' => null, 'before' => null, 'after' => null];
+		$out = ['ok' => true, 'refuel' => $refuel, 'at_line' => null, 'before' => null, 'after' => null, 'undo' => null];
+		if ($net < 0 && is_numeric($stats[$refCh]['first'] ?? null)) {
+			$out['undo'] = ['refuels_channel' => $refCh, 'count' => (float) $stats[$refCh]['first'], 'used_channel' => $ch, 'unit' => $unit];
+		}
 		if (!$refuel) {
 			$out['at_line'] = $trustedAll ? self::litres($used['last'] ?? null, $unit) : null;
 			return $out;
@@ -628,7 +642,7 @@ final class Telemetry {
 	 * before the fill and both readings kept; reconcile() then moves it to
 	 * the crew's in-lap if they ticked one.
 	 *
-	 * @param array{refuel: bool, at_line: ?float, before: ?float, after: ?float} $fuel
+	 * @param array{refuel: bool, at_line: ?float, before: ?float, after: ?float, undo: ?array} $fuel
 	 */
 	public function fillStrategy(array $lap, array $plan, array $fuel): bool {
 		if ((int) $lap['partial'] === 1) {
@@ -642,6 +656,7 @@ final class Telemetry {
 				return false;
 			}
 			self::write($this->s, 'strategy_laps', $linked['id'], self::fuelValues($fuel, $linked, (int) $lap['laps_skipped']));
+			$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], (int) $linked['seq'], $fuel['undo']);
 			self::reconcile($this->s, $plan['id']);
 			$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
 			return true;
@@ -704,6 +719,7 @@ final class Telemetry {
 			}
 			$this->s->insert('strategy_laps', $values + ['id' => Uuid::v7(), 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag], false);
 		}
+		$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], $seq, $fuel['undo']);
 		self::reconcile($this->s, $plan['id']);
 		$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
 		\RaceWorks\Controllers\StrategyController::syncTrackSession($this->s, $plan, false);
@@ -1032,6 +1048,7 @@ final class Telemetry {
 			'fuel_untrusted' => false,
 			'second_bridge' => false,
 			'alarm' => null,
+			'fuel_commands' => [],
 			'flags' => null,
 			'incidents' => [],
 		];
@@ -1051,6 +1068,7 @@ final class Telemetry {
 		}
 		$status['car'] = $car['nickname'];
 		$status['alarm'] = (new Bridge($this->s))->alarmFor($car['id']);
+		$status['fuel_commands'] = FuelCommands::recent($this->s, $car['id']);
 		$session = $this->s->one(
 			'SELECT id, last_seen_at, other_bridge_at FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :asset
 			 ORDER BY last_seen_at DESC LIMIT 1',

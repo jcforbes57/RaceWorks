@@ -11,6 +11,7 @@ use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
+use RaceWorks\FuelCommands;
 use RaceWorks\FuelJugs;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
@@ -542,6 +543,31 @@ final class StrategyController {
 		}
 		$this->bumpPlan($id);
 		return $this->fillReply($request, $id, $message);
+	}
+
+	/**
+	 * "Refuelled now" and "Undo last refuel": store the command for the sheet's
+	 * car, for the podium-tap bridge to apply (FuelCommands). Anyone with
+	 * strategy.edit may press them, whoever is in control of the lap log: they
+	 * change the car's fuel counters, not the log.
+	 */
+	public function fuelCommand(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$assetId = $plan['entry_id'] ? scope()->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
+		$kind = (string) ($request->json()['kind'] ?? '');
+		if ($assetId === null) {
+			return Response::json(['error' => 'Choose the car for this run sheet first.'], 422);
+		}
+		try {
+			FuelCommands::create(scope(), $assetId, $kind, Auth::userId());
+		} catch (\InvalidArgumentException $e) {
+			return Response::json(['error' => $e->getMessage()], 422);
+		}
+		return Response::json([
+			'ok' => true,
+			'message' => $kind === 'undo' ? 'Undo sent to the bridge.' : 'Refuelled now sent to the bridge.',
+			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+		]);
 	}
 
 	/**

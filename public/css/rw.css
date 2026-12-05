@@ -704,6 +704,9 @@ table.grid tr.warn td { color: var(--orange); }
 	color: var(--text); font: inherit; font-weight: 600; white-space: nowrap;
 }
 button.feed-light { cursor: pointer; }
+.fuel-cmd-row .fuel-cmd { padding: 2px 10px; font-size: 0.8rem; }
+.fuel-cmd-row .fuel-cmd:disabled { opacity: 0.5; cursor: wait; }
+.fuel-cmd-row .fuel-cmd-failed { color: var(--red, #c0392b); }
 button.feed-light:hover { border-color: var(--lit); }
 button.feed-light:focus-visible { outline: 2px solid var(--green-hi); outline-offset: 2px; }
 .feed-light[data-busy] { opacity: 0.6; cursor: progress; }
