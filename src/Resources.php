@@ -310,6 +310,10 @@ final class Resources {
 						'help' => 'Counts refuels (blank = calc_fuel_refuels): a lap where it goes up is ticked as the stop.'],
 					'podium_fuel_trusted_channel' => ['label' => 'Telemetry: fuel count trusted channel', 'max' => 40, 'placeholder' => 'calc_fuel_trusted', 'suggest' => Telemetry::channelNames($row['id'] ?? null),
 						'help' => '1 while the fuel used count can be trusted (blank = calc_fuel_trusted). Dash used is filled only for laps it stays 1.'],
+					'live_youtube_url' => ['label' => 'YouTube live URL', 'max' => 255, 'placeholder' => 'https://www.youtube.com/live/…',
+						'help' => 'The car\'s current live stream, embedded on its public live page. A /channel/UC… link shows whatever the channel is streaming, so it needn\'t change from one stream to the next.'],
+					'live_slug' => ['label' => 'Live page name', 'max' => 40, 'placeholder' => '979',
+						'help' => 'Public link name: /live/979. Letters, numbers and dashes; unique across every team using this RaceWorks. Works only while the car\'s public link is on (the car\'s page turns it on and off).'],
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				] + ($row !== null ? ['is_active' => ['label' => 'Active', 'type' => 'checkbox', 'check_label' => 'Show in pick lists']] : []),
 				'defaults' => fn () => ['kind' => 'car', 'base_km' => 0],
@@ -327,6 +331,19 @@ final class Resources {
 						['d' => $data['podium_device'], 'id' => $row['id'] ?? ''],
 					) !== null) {
 						$errors['podium_device'] = 'Another vehicle already has this Podium device.';
+					}
+					if (($data['live_slug'] ?? null) !== null) {
+						$slug = \RaceWorks\Live::cleanSlug((string) $data['live_slug']);
+						if ($slug === null) {
+							$errors['live_slug'] = 'Use letters, numbers and dashes (up to 40), starting with a letter or number.';
+						} elseif (\RaceWorks\Live::slugTaken($slug, $row['id'] ?? '')) {
+							$errors['live_slug'] = 'Another car already has this live page name.';
+						} else {
+							$data['live_slug'] = $slug;
+						}
+					}
+					if (($data['live_youtube_url'] ?? null) !== null && !preg_match('#^https?://#i', (string) $data['live_youtube_url'])) {
+						$errors['live_youtube_url'] = 'Paste the stream\'s web address, starting with https://';
 					}
 					return $data;
 				},

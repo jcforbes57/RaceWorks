@@ -1267,5 +1267,183 @@ check(isset($none['error']) && !isset($none['races']), 'finder: no list and no c
 $empty = RaceMonitorFinder::races(fn () => '<html>changed</html>');
 check(isset($empty['error']) && (int) db()->value('SELECT COUNT(*) FROM weather_cache WHERE position_key = :k', ['k' => RaceMonitorFinder::CACHE_KEY]) === 0, 'finder: a page that parses to no races is an error and is not cached');
 
+// ── Live: standings, the public JSON and its links ──────────────────────────
+
+use RaceWorks\Controllers\LiveController;
+use RaceWorks\Core\Request;
+use RaceWorks\Live;
+use RaceWorks\TrackOutline;
+
+Live::$cacheDir = sys_get_temp_dir() . '/rw-live-' . getmypid();
+$lvNow = (int) floor(microtime(true) * 1000);
+$lvToday = gmdate('Y-m-d', intdiv($lvNow, 1000));
+$lvTrack = $a->insert('tracks', ['name' => 'Circuit of the Test', 'short_name' => 'COTT', 'timezone' => 'UTC']);
+$lvCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Live car', 'base_km' => 0, 'podium_device' => 'LIVEKEY', 'default_number' => '979',
+	'live_youtube_url' => 'https://www.youtube.com/live/8aOSqT4Tcws']);
+$lvEvent = $a->insert('events', ['name' => 'Live race', 'start_date' => $lvToday, 'end_date' => $lvToday, 'race_monitor_race' => '7777', 'track_id' => $lvTrack]);
+$lvEntry = $a->insert('event_entries', ['event_id' => $lvEvent, 'asset_id' => $lvCar, 'race_number' => '979']);
+$lvKey = 'rm:7777:3';
+$lvStanding = fn (array $over = [], int $at = 0) => $over + ['kind' => 'standing', 'race' => '7777', 'session_key' => $lvKey, 'session_name' => 'Saturday - 8 hour Race', 'car' => '979',
+	'class' => 'GTO', 'position' => 12, 'position_of' => 78, 'class_position' => 3, 'class_of' => 14, 'laps' => 12,
+	'ahead' => ['car' => '91', 'ms' => 2300], 'behind' => ['car' => '77', 'ms' => 1500], 'time_left_s' => 28430, 'laps_to_go' => null, 'at_utc' => $at ?: $lvNow - 2000];
+
+// Standings: stored per car and session, the newest kept.
+$r = (new Bridge($a))->timing(['items' => [$lvStanding(), $lvStanding(['car' => '000']), $lvStanding(['race' => '1'])]]);
+check($r['ignored'] === 2 && (int) $a->value('SELECT COUNT(*) FROM timing_standings WHERE team_id = :team_id') === 1, 'standing: kept for our car; an unknown car or race is ignored');
+(new Bridge($a))->timing(['items' => [$lvStanding(['position' => 11, 'laps' => 13], $lvNow - 1000)]]);
+$lvRow = $a->one('SELECT * FROM timing_standings WHERE team_id = :team_id AND asset_id = :a', ['a' => $lvCar]);
+check((int) $a->value('SELECT COUNT(*) FROM timing_standings WHERE team_id = :team_id') === 1 && (int) $lvRow['position_overall'] === 11 && (int) $lvRow['laps'] === 13 && $lvRow['ahead_car'] === '91' && (int) $lvRow['behind_ms'] === 1500, 'standing: the latest per car and session replaces the one before');
+(new Bridge($a))->timing(['items' => [$lvStanding(['position' => 40, 'laps' => 2], $lvNow - 30000)]]);
+check((int) $a->value('SELECT position_overall FROM timing_standings WHERE team_id = :team_id') === 11, 'standing: one that arrives late, older than the kept one, is dropped');
+(new Bridge($a))->timing(['items' => [$lvStanding(['session_key' => 'rm:7777:4'], $lvNow - 1500), $lvStanding(['position' => 'x', 'ahead' => null, 'laps_to_go' => 9999999], $lvNow - 500)]]);
+check((int) $a->value('SELECT COUNT(*) FROM timing_standings WHERE team_id = :team_id') === 2 && $a->value("SELECT ahead_car FROM timing_standings WHERE team_id = :team_id AND session_key = 'rm:7777:3'") === null, 'standing: one row per timing session; junk fields and a missing neighbour are stored as null');
+check((int) $b->value('SELECT COUNT(*) FROM timing_standings WHERE team_id = :team_id') === 0, 'standing: another team has none');
+(new Bridge($a))->timing(['items' => [$lvStanding(['position' => 11, 'laps' => 13, 'ahead' => ['car' => '91', 'ms' => 2300], 'laps_to_go' => null], $lvNow - 400)]]);
+
+// Official laps, class best, flags and the driver, as RaceWorks already stores them.
+$lvLap = fn (int $n, int $ms) => ['kind' => 'official_lap', 'race' => '7777', 'session_key' => $lvKey, 'session_name' => 'Saturday - 8 hour Race', 'car' => '979',
+	'lap' => $n, 'lap_ms' => $ms, 'total_ms' => $n * 140000, 'crossed_utc' => $lvNow - 600000 + $n * 1000];
+(new Bridge($a))->timing(['items' => [$lvLap(11, 146203), $lvLap(12, 141003), $lvLap(13, 150100),
+	['kind' => 'class_best', 'race' => '7777', 'session_key' => $lvKey, 'class' => 'GTO', 'ms' => 139800, 'car' => '12', 'name' => 'Someone', 'for_car' => '979'],
+	['kind' => 'official_flag', 'race' => '7777', 'session_key' => $lvKey, 'flag' => 'Yellow', 'start_utc' => $lvNow - 100000],
+	['kind' => 'official_flag', 'race' => '7777', 'session_key' => $lvKey, 'flag' => 'Green', 'start_utc' => $lvNow - 50000]]]);
+$lvPerson = $a->insert('people', ['first_name' => 'Preston', 'last_name' => 'Brown', 'is_crew' => 1]);
+$lvPlan = $a->insert('strategy_plans', ['event_id' => $lvEvent, 'entry_id' => $lvEntry, 'name' => 'Live sheet', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$a->insert('strategy_laps', ['plan_id' => $lvPlan, 'seq' => 1, 'driver_person_id' => $lvPerson, 'lap_ms' => 140000, 'fuel_in_car_l' => 61.5, 'notes' => 'SECRETNOTE']);
+
+// Telemetry: channels, a fuel channel that must never show, flags, and one clean lap's GPS for the outline.
+$lvChannels = [['name' => 'Latitude', 'units' => 'deg'], ['name' => 'Longitude', 'units' => 'deg'], ['name' => 'Speed', 'units' => 'mph'], ['name' => 'RPM', 'units' => ''],
+	['name' => 'dash_fuel_l', 'units' => 'L'], ['name' => 'OilTemp', 'units' => 'C']];
+$lvPoint = fn (int $i, int $n) => [30.1319 + 0.004 * sin(2 * M_PI * $i / $n), -97.6398 + 0.006 * cos(2 * M_PI * $i / $n)];
+$lvSample = function (int $atMs, int $i, int $n) use ($lvPoint) {
+	[$la, $lo] = $lvPoint($i, $n);
+	return ['kind' => 'sample', 'utc' => $atMs, 'data' => ['Utc' => $atMs, 'Latitude' => $la, 'Longitude' => $lo, 'Speed' => 112.44, 'RPM' => 7450.4, 'dash_fuel_l' => 61.5, 'OilTemp' => 99]];
+};
+$lvItems = [['kind' => 'session', 'event_device_id' => 'lv-ed', 'device' => ['id' => 'lv-dev', 'name' => 'Live GT4', 'streamingKey' => 'LIVEKEY'], 'channels' => $lvChannels]];
+$lvLapMs = 120000;
+$lvStart = $lvNow - 20 * 60000;
+for ($lap = 1; $lap <= 3; $lap++) {   // three whole laps of 120 one-second fixes, an hour into the day
+	$s0 = $lvStart + ($lap - 1) * $lvLapMs;
+	for ($i = 0; $i < 120; $i++) {
+		$lvItems[] = $lvSample($s0 + $i * 1000, $i, 120);
+	}
+	$lvItems[] = ['kind' => 'lap', 'lap' => $lap, 'lap_time_s' => $lap === 2 ? 118.2 : 120.0, 'start_utc' => $s0, 'end_utc' => $s0 + $lvLapMs - 1, 'partial' => $lap === 1, 'laps_skipped' => 0];
+}
+$lvItems[] = $lvSample($lvNow - 3000, 7, 120);
+$lvItems[] = ['kind' => 'flag', 'scope' => 'track', 'state' => 'code35', 'label' => 'Code 35', 'level' => 'purple', 'code' => 35, 'start_utc' => $lvNow - 60000];
+$lvItems[] = ['kind' => 'flag', 'scope' => 'local', 'state' => 'yellow', 'label' => 'Yellow', 'level' => 'yellow', 'code' => 1, 'start_utc' => $lvNow - 30000];
+(new Telemetry($a))->ingest(['event_device_id' => 'lv-ed', 'items' => $lvItems]);
+
+// Links: off until made; a token and the car's number as the friendly name.
+check(Live::resolve(db(), 'anything') === null && $a->value('SELECT live_token FROM assets WHERE team_id = :team_id AND id = :id', ['id' => $lvCar]) === null, 'live: a car has no public link until one is made');
+Live::enable($a, $lvCar);
+$lvCarRow = $a->find('assets', $lvCar);
+$lvToken = $lvCarRow['live_token'];
+check(Live::isToken($lvToken) && $lvCarRow['live_slug'] === '979', 'live: turning it on makes a 32-character token and claims the car\'s number as its name');
+check(Live::resolve(db(), $lvToken)['id'] === $lvCar && Live::resolve(db(), '979')['id'] === $lvCar && Live::resolve(db(), $lvToken, true)['id'] === $lvCar && Live::resolve(db(), '979', true) === null, 'live: the token or the name finds the car; the overlay takes the token only');
+Live::enable($a, $lvCar);
+check($a->value('SELECT live_token FROM assets WHERE team_id = :team_id AND id = :id', ['id' => $lvCar]) === $lvToken, 'live: turning it on again keeps the token');
+$lvCarB = $b->insert('assets', ['kind' => 'car', 'nickname' => 'B 979', 'base_km' => 0, 'default_number' => '979']);
+Live::enable($b, $lvCarB);
+$lvB = $b->find('assets', $lvCarB);
+check($lvB['live_slug'] === null && Live::isToken($lvB['live_token']) && Live::resolve(db(), '979')['id'] === $lvCar, 'live: a number another team already uses is not claimed, and it still names the first car');
+check(Live::slugTaken('979', $lvCarB) && !Live::slugTaken('979', $lvCar) && Live::cleanSlug(str_repeat('a', 32)) === null && Live::cleanSlug('Bad Name') === null && Live::cleanSlug(' 979 ') === '979', 'live: names are unique across teams and can\'t look like a token');
+check(Live::resolve(db(), str_repeat('0', 32)) === null && Live::resolve(db(), 'nope') === null && Live::resolve(db(), "979'; --") === null, 'live: unknown links find nothing');
+
+// The JSON.
+$lvCarRow = $a->find('assets', $lvCar) + ['team_name' => 'Team A'];
+$lvJson = Live::json($lvCarRow, $lvNow);
+$lv = json_decode($lvJson, true);
+check($lv['v'] === 1 && $lv['updated_utc'] === $lvNow && $lv['car'] === ['number' => '979', 'name' => 'Team A', 'class' => 'GTO'], 'live JSON: version, time and the car');
+check($lv['driver'] === 'Preston Brown', 'live JSON: the driver is whoever the run sheet\'s latest lap names');
+check($lv['session'] === ['name' => 'Saturday - 8 hour Race', 'kind' => 'race', 'time_left_s' => 28430, 'laps_to_go' => null], 'live JSON: the session');
+check($lv['position'] === ['overall' => 11, 'overall_of' => 78, 'class' => 3, 'class_of' => 14], 'live JSON: positions and counts, overall and in class');
+check($lv['lap'] === ['number' => 13, 'last_ms' => 150100, 'best_ms' => 141003, 'class_best_ms' => 139800, 'class_best_car' => '12'], 'live JSON: laps, official last and best, and the class best');
+check($lv['gap'] === ['ahead' => ['car' => '91', 'ms' => 2300], 'behind' => ['car' => '77', 'ms' => 1500]], 'live JSON: gaps in class');
+check($lv['flag'] === ['official' => 'Green', 'local' => 'Yellow', 'code35' => true], 'live JSON: the latest official flag, and the FT200\'s local flag and Code 35');
+check($lv['telemetry']['speed_mph'] === 112.4 && $lv['telemetry']['rpm'] === 7450 && $lv['telemetry']['utc'] === $lvNow - 3000, 'live JSON: speed, RPM and when');
+check(abs($lv['map']['car']['lat'] - $lvPoint(7, 120)[0]) < 1e-5 && $lv['map']['car']['utc'] === $lvNow - 3000 && $lv['map']['track'] === 'cott', 'live JSON: the car\'s latest GPS fix and the track');
+check(is_array($lv['map']['outline']) && count($lv['map']['outline']) >= 40 && count($lv['map']['outline']) <= 400, 'live JSON: the track outline from a clean lap, at most 400 points');
+check($lv['video'] === ['youtube_url' => 'https://www.youtube.com/live/8aOSqT4Tcws', 'embed_url' => 'https://www.youtube.com/embed/8aOSqT4Tcws?autoplay=1&mute=1'], 'live JSON: the stream');
+
+// Nothing else gets out: no fuel, pit or strategy, no other channel, no notes.
+$lvAllKeys = function (array $a) use (&$lvAllKeys): array {
+	$k = [];
+	foreach ($a as $key => $v) {
+		$k[] = (string) $key;
+		if (is_array($v) && !array_is_list($v)) {
+			$k = array_merge($k, $lvAllKeys($v));
+		}
+	}
+	return $k;
+};
+check(array_keys($lv) === ['v', 'updated_utc', 'car', 'driver', 'session', 'flag', 'position', 'lap', 'gap', 'map', 'telemetry', 'video'], 'live JSON: exactly the contract\'s top-level fields');
+check(array_keys($lv['telemetry']) === ['speed_mph', 'rpm', 'utc'], 'live JSON: telemetry is speed and RPM only');
+$lvLeaky = array_filter($lvAllKeys($lv), fn ($k) => preg_match('/fuel|pit|strateg|stint|tire|tank|oil|temp|note|window/i', $k));
+check($lvLeaky === [], 'live JSON: no field is named for fuel, pit, strategy, tires or another channel');
+check(!preg_match('/dash_fuel|61\.5|OilTemp|SECRETNOTE|LIVEKEY|rwt_|podium/i', $lvJson), 'live JSON: no fuel level, other channel value, note or Podium device appears');
+check(!str_contains($lvJson, $lvToken) && !str_contains($lvJson, $teamA), 'live JSON: neither the token nor the team\'s id is in it');
+
+// Stale data is left out.
+$lvOld = json_decode(Live::json($lvCarRow, $lvNow + 40000), true);
+check($lvOld['telemetry'] === null && $lvOld['map']['car'] === null && $lvOld['position']['overall'] === 11, 'live JSON: a telemetry sample over 30 s old is left out, the standing stays');
+$lvLater = json_decode(Live::json($lvCarRow, $lvNow + 4 * 3_600_000), true);
+check($lvLater['position']['overall'] === null && $lvLater['lap']['last_ms'] === null && $lvLater['driver'] === null && $lvLater['flag']['official'] === null, 'live JSON: four hours on, the finished session\'s standing, laps, flag and driver are gone');
+$lvNobody = json_decode(Live::json($lvB + ['team_name' => 'Team B'], $lvNow), true);
+check($lvNobody['position']['overall'] === null && $lvNobody['driver'] === null && $lvNobody['telemetry'] === null && $lvNobody['map']['outline'] === null && $lvNobody['video']['youtube_url'] === null, 'live JSON: a car with no data gives nulls, and shows nothing of another team\'s car');
+
+// Caching: one build a second however many ask.
+Live::json($lvCarRow, $lvNow);
+$a->execute("UPDATE timing_standings SET position_overall = 5 WHERE team_id = :team_id AND session_key = 'rm:7777:3'");
+check(Live::json($lvCarRow, $lvNow + 100) === $lvJson && json_decode(Live::json($lvCarRow, $lvNow + 900), true)['position']['overall'] === 11, 'live JSON cache: within a second the same answer is served without rebuilding');
+$lvFile = Live::$cacheDir . '/live-' . $lvCar . '.json';
+check(json_decode(Live::json($lvCarRow, $lvNow + 1100), true)['position']['overall'] === 5, 'live JSON cache: a second later it is rebuilt');
+$lvCache = (new LiveController())->json(new Request('GET', '/api/live/979.json'), '979');
+check($lvCache->status === 200 && ($lvCache->headers['Cache-Control'] ?? '') === 'public, max-age=1' && str_contains($lvCache->headers['Content-Type'], 'application/json') && ($lvCache->headers['Access-Control-Allow-Origin'] ?? '') === '*', 'live JSON: served with a one-second cache header');
+check(json_decode($lvCache->body, true)['v'] === 1 && json_decode((new LiveController())->json(new Request('GET', '/x'), $lvToken)->body, true)['car']['number'] === '979', 'live JSON: reachable by name and by token');
+
+// The outline is kept per track: built once, then read.
+check(count(json_decode((string) $a->value('SELECT outline_json FROM track_outlines WHERE team_id = :team_id AND track_id = :t', ['t' => $lvTrack]), true)) === count($lv['map']['outline']), 'outline: kept per track');
+$a->execute('DELETE FROM telemetry_laps WHERE team_id = :team_id');
+check(TrackOutline::forTrack($a, $lvTrack, $lvNow)[0] === $lv['map']['outline'][0], 'outline: once built it needs no lap');
+$lvTrack2 = $a->insert('tracks', ['name' => 'No laps here', 'timezone' => 'UTC']);
+check(TrackOutline::forTrack($a, $lvTrack2, $lvNow) === null && $a->value('SELECT outline_json FROM track_outlines WHERE team_id = :team_id AND track_id = :t', ['t' => $lvTrack2]) === null, 'outline: no clean lap gives null, and the try is recorded');
+$lvBig = [];
+for ($i = 0; $i < 2000; $i++) {
+	$lvBig[] = [30 + 0.01 * sin($i / 40), -97 + 0.01 * cos($i / 40)];
+}
+$lvSimple = TrackOutline::simplify($lvBig, 400);
+check(count($lvSimple) <= 400 && count($lvSimple) > 50 && $lvSimple[0] === [round($lvBig[0][0], 5), round($lvBig[0][1], 5)] && count(TrackOutline::simplify(array_slice($lvBig, 0, 100), 400)) === 100, 'outline: simplified to at most 400 points, keeping the lap\'s start; a short lap is kept whole');
+
+// Revoking, replacing, and the pages.
+$lvManage = fn (string $action) => (new LiveController())->manage(new Request('POST', '/assets/x/live', [], ['action' => $action]), $lvCar);
+$lvOverlay = fn (string $key) => (new LiveController())->overlay(new Request('GET', '/x'), $key);
+check(str_contains($lvOverlay($lvToken)->body, 'data-bind') && str_contains($lvOverlay($lvToken)->body, '/api/live/' . $lvToken . '.json') && str_contains((new LiveController())->page(new Request('GET', '/x'), '979')->body, 'youtube.com/embed/8aOSqT4Tcws'), 'pages: the overlay and the live page render for a live link');
+check(throws(fn () => $lvOverlay('979')), 'pages: the overlay does not open by the friendly name');
+$lvPage = (new LiveController())->page(new Request('GET', '/x'), '979')->body;
+check(!preg_match('/rwt_|LIVEKEY|61\.5|SECRETNOTE/', $lvPage) && !str_contains($lvPage, $lvToken), 'pages: the live page by name carries no token or private value');
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+Live::rotate($a, $lvCar);
+$lvToken2 = $a->value('SELECT live_token FROM assets WHERE team_id = :team_id AND id = :id', ['id' => $lvCar]);
+check($lvToken2 !== $lvToken && Live::resolve(db(), $lvToken) === null && Live::resolve(db(), $lvToken2)['id'] === $lvCar && Live::resolve(db(), '979')['id'] === $lvCar && !is_file($lvFile), 'revoke: a new overlay link stops the old token (and its cached copy) and keeps the name');
+check(throws(fn () => $lvOverlay($lvToken)) && (new LiveController())->json(new Request('GET', '/x'), $lvToken)->status === 404, 'revoke: the old token\'s overlay and JSON are gone');
+$lvTurnOff = $lvManage('revoke');
+check($lvTurnOff->status === 303 && $a->value('SELECT live_token FROM assets WHERE team_id = :team_id AND id = :id', ['id' => $lvCar]) === null, 'revoke: turning it off clears the token');
+check(Live::resolve(db(), '979') === null && Live::resolve(db(), $lvToken2) === null && (new LiveController())->json(new Request('GET', '/x'), '979')->status === 404 && throws(fn () => (new LiveController())->page(new Request('GET', '/x'), '979')), 'revoke: the live page, the name, the overlay and the JSON all stop at once');
+check(Live::resolve(db(), (string) $lvB['live_token'])['id'] === $lvCarB, 'revoke: another team\'s link is untouched');
+$lvManage('enable');
+check(Live::resolve(db(), '979')['id'] === $lvCar && $a->value('SELECT live_token FROM assets WHERE team_id = :team_id AND id = :id', ['id' => $lvCar]) !== $lvToken2, 'revoke: turning it back on makes a different token');
+
+// The stream's address.
+check(Live::embedUrl('https://www.youtube.com/watch?v=8aOSqT4Tcws&t=5') === 'https://www.youtube.com/embed/8aOSqT4Tcws?autoplay=1&mute=1'
+	&& Live::embedUrl('https://youtu.be/8aOSqT4Tcws') === 'https://www.youtube.com/embed/8aOSqT4Tcws?autoplay=1&mute=1'
+	&& Live::embedUrl('https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv') === 'https://www.youtube.com/embed/live_stream?channel=UCabcdefghijklmnopqrstuv&autoplay=1&mute=1'
+	&& Live::embedUrl('https://evil.example/watch?v=8aOSqT4Tcws') === null && Live::embedUrl('javascript:alert(1)') === null && Live::embedUrl('') === null && Live::embedUrl(null) === null, 'stream: YouTube links become embed addresses; anything else gives none');
+$lvRun = (array) Live::channels([['name' => 'GPS_Latitude'], ['name' => 'Lng'], ['name' => 'Speed', 'units' => 'km/h'], ['name' => 'EngineRPM']]);
+check($lvRun['lat'] === 'GPS_Latitude' && $lvRun['lon'] === 'Lng' && $lvRun['rpm'] === 'EngineRPM' && abs($lvRun['speed_to_mph'] - 0.621371) < 1e-6, 'channels: the logger\'s names and the speed unit are found from the stored channels');
+@array_map('unlink', glob(Live::$cacheDir . '/*') ?: []);
+@rmdir(Live::$cacheDir);
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
