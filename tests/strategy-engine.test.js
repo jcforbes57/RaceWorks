@@ -706,6 +706,55 @@ test('stop time: nothing to say without a window', () => {
 test('caution flag wording', () => {
 	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
 	['Green', 'Red', 'Checkered', '', null].forEach((t) => assert.ok(!S.isCautionFlagText(t), String(t)));
+// ── Live fuel between lap crossings ─────────────────────────────────────
+const NOW = Date.parse('2026-12-05T16:22:50Z');
+const liveSample = (o) => Object.assign({ utc: '2026-12-05 16:22:45', used_l: 3.0, refuels: 1, trusted: 1, lap_refuels: 1 }, o || {});
+function liveRun(sample, extra) {
+	const spec = [['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 6.0 }]];
+	const result = S.compute(imsPlan, laps(spec));
+	return { result, live: S.liveFuel(imsPlan, result, sample, NOW, extra) };
+}
+
+test('live: a refuel newer than the last row reads capacity minus litres used since', () => {
+	const { result, live } = liveRun(liveSample({ refuels: 2, lap_refuels: 1, used_l: 3.0 }));
+	assert.ok(live, 'a live reading');
+	assert.strictEqual(live.refuelSeen, true);
+	assert.strictEqual(live.refuelUtc, '2026-12-05 16:22:45');
+	near(live.fuelLeft, 79.5 - 3.0, 1e-9, 'fuel left');
+	near(live.lapsToReserve, (79.5 - 3.0 - 2.0) / result.summary.burnRate, 1e-9, 'laps to reserve');
+	assert.strictEqual(live.pitByLap, result.summary.lap + Math.floor(live.lapsToReserve));
+	assert.ok(Array.isArray(live.windows), 'windows follow');
+	assert.ok(live.fuelLeft > result.summary.fuelLeft, 'higher than the pre-stop row figure');
+});
+
+test('live: litres the crew entered for the coming stop are added to the fuel left, not capacity', () => {
+	const plan = Object.assign({}, imsPlan, { start_fuel_l: 20, fuel_stops: [{ stop_no: 1, litres: 30 }] });
+	const result = S.compute(plan, laps([['G', '1:36']]));
+	const live = S.liveFuel(plan, result, liveSample({ refuels: 2, lap_refuels: 1, used_l: 1 }), NOW);
+	near(live.fuelLeft, result.summary.fuelLeft + 30 - 1, 1e-9, 'row fuel + entered litres - used');
+});
+
+test('live: untrusted gives null', () => {
+	const { live } = liveRun(liveSample({ refuels: 2, lap_refuels: 1, trusted: 0 }));
+	assert.strictEqual(live, null);
+});
+
+test('live: same stint reads the stint start minus litres used', () => {
+	const { result, live } = liveRun(liveSample({ refuels: 1, lap_refuels: 1, used_l: 8.5 }));
+	assert.ok(live);
+	assert.strictEqual(live.refuelSeen, false);
+	near(live.fuelLeft, 79.5 - 8.5, 1e-9, 'start fuel (full tank) minus used');
+	assert.ok(result.summary.stintStartFuel !== undefined);
+});
+
+test('live: a stale sample gives null', () => {
+	const { live } = liveRun(liveSample({ utc: '2026-12-05 16:21:30' }));
+	assert.strictEqual(live, null);
+});
+
+test('live: no sample, or no laps yet, gives null', () => {
+	assert.strictEqual(S.liveFuel(imsPlan, S.compute(imsPlan, laps([['G', '1:36']])), null, NOW), null);
+	assert.strictEqual(S.liveFuel(imsPlan, S.compute(imsPlan, []), liveSample(), NOW), null);
 });
 
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

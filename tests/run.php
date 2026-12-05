@@ -762,6 +762,20 @@ $tA->ingest(['event_device_id' => 'ed-gap-2', 'items' => [$fuelLap(10, [2.0, 4.6
 $fr = $fuelRows();
 check($fr[9] === [null, 0], 'a refuel count going backwards isn\'t trusted');
 
+// The newest live sample's fuel channels ride in the status, for the readout between lap crossings.
+$liveAt = $t0 + 11 * 101000;
+$tA->ingest(['event_device_id' => 'ed-gap-2', 'items' => [['kind' => 'sample', 'utc' => $liveAt, 'data' => ['calc_fuel_used_l' => 2.5, 'calc_fuel_refuels' => 3, 'calc_fuel_trusted' => 1]]]]);
+$liveStatus = fn (int $nowMs) => $tA->statusForPlan($a->find('strategy_plans', $fuelPlan), $nowMs)['live_fuel'];
+$lf = $liveStatus($liveAt + 5000);
+check(is_array($lf) && $lf['used_l'] === 2.5 && $lf['refuels'] === 3 && $lf['trusted'] === 1 && $lf['utc'] === Telemetry::dt($liveAt), 'live fuel: the newest sample\'s used, refuels and trusted');
+check($lf['lap_refuels'] === 0, 'live fuel: the refuel count at the end of the newest lap, to tell a newer refuel');
+check($liveStatus($liveAt + 90000) === null, 'live fuel: a sample older than a minute is null');
+$tA->ingest(['event_device_id' => 'ed-gap-2', 'items' => [['kind' => 'sample', 'utc' => $liveAt + 5000, 'data' => ['calc_fuel_used_l' => 2.6]]]]);
+check($liveStatus($liveAt + 6000) === null, 'live fuel: a sample without the refuel and trusted channels is null');
+$a->update('assets', $fuelCar, ['podium_fuel_used_channel' => null]);
+check($liveStatus($liveAt + 6000) === null, 'live fuel: a car with no fuel channel is null');
+$a->update('assets', $fuelCar, ['podium_fuel_used_channel' => 'calc_fuel_used_l']);
+
 // Two laptops on one car: fuel follows the first bridge seen; the other's laps don't fill Dash used or stops.
 $bCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '984', 'base_km' => 0, 'podium_device' => 'two-dev', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
 $bEntry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $bCar]);

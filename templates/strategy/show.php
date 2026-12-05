@@ -88,6 +88,7 @@ $carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry
 <div class="lap-clock" id="lap-clock" aria-label="Where the car should be on this lap"></div>
 
 <div class="readout mode-<?= e($mode) ?>" id="readout" aria-live="polite"></div>
+<p class="live-fuel-note" id="live-fuel-note" hidden></p>
 
 <section class="tires-panel" id="tires-panel" aria-label="Tires"></section>
 
