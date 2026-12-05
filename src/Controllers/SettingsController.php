@@ -278,7 +278,7 @@ final class SettingsController {
 			'title' => 'Telemetry keys',
 			'keys' => scope()->all('SELECT id, name, last_used_at, revoked_at, created_at FROM telemetry_keys WHERE team_id = :team_id ORDER BY revoked_at IS NOT NULL, created_at DESC'),
 			'notice' => $this->takeNewKey(),
-			'ingestUrl' => DocController::absoluteUrl('/api/telemetry'),
+			'baseUrl' => rtrim(DocController::absoluteUrl('/'), '/'),
 			'reports' => $bridge->reports(),
 			'cookiePastedAt' => $bridge->pendingCookiePastedAt(),
 		]);
@@ -287,7 +287,7 @@ final class SettingsController {
 	public function addTelemetryKey(Request $request): Response {
 		$name = mb_substr($request->str('name'), 0, 80);
 		if ($name === '') {
-			flash('Name the key after where it will be used, e.g. "Pit laptop".', 'error');
+			flash('Name the key after where it will be used, e.g. "Telemetry server".', 'error');
 			return redirect('/settings/telemetry');
 		}
 		$raw = Telemetry::newKey();

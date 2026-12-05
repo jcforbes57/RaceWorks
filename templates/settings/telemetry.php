@@ -1,16 +1,142 @@
 <?= partial('settings/_tabs', ['title' => $title, 'active' => 'telemetry']) ?>
-<p class="lead">Live car telemetry comes from Podium through the podium-tap program on a pit laptop. Give it the address below and a key from this page. Then set each car's Podium device on the car's page, and click the <strong>Telemetry</strong> light on the run sheet to switch it on.</p>
-
 <?php if ($notice): ?>
 	<div class="notice notice-ok">
-		<p>Key <strong><?= e($notice['name']) ?></strong> created. Put it in podium-tap's config as <code>key</code>:</p>
+		<p>Key <strong><?= e($notice['name']) ?></strong> created. Put it in the bridge's config under <code>[raceworks]</code> as <code>key</code>:</p>
 		<p><code data-select-all><?= e($notice['key']) ?></code></p>
 		<p class="small">This is shown once. Only a fingerprint of it is stored; if it's lost, revoke it and make another.</p>
 	</div>
 <?php endif; ?>
 
-<p>Send to <code data-select-all><?= e($ingestUrl) ?></code></p>
+<p class="lead">The <strong>RaceWorks Data Bridge</strong> runs around the clock on a server, so nothing runs in the pit and no run sheet has to be open.</p>
+<div class="tap-flow" aria-label="Car logger to Podium, and Race Monitor, through the Data Bridge into RaceWorks">
+	<div class="tap-src"><b><span class="tap-ico">◉</span>Car → Podium</b><span>laps · fuel · every channel</span></div>
+	<div class="tap-src"><b><span class="tap-ico">⚑</span>Race Monitor</b><span>official laps · class bests · flags</span></div>
+	<div class="tap-arrow tap-arrow-1" aria-hidden="true"></div>
+	<div class="tap-hub"><b><span class="tap-ico">⇄</span>Data Bridge</b><span>server, 24/7</span></div>
+	<div class="tap-arrow tap-arrow-2" aria-hidden="true"></div>
+	<div class="tap-dst"><b>RaceWorks</b><span>lap log · logger data · flags</span></div>
+</div>
 
+<?php
+// The bridge's reports as the panel shows them: ms epoch → local time, and how stale.
+$ago = function (?string $utc): string {
+	$s = $utc ? max(0, time() - (int) strtotime($utc . ' UTC')) : null;
+	return $s === null ? 'never' : ($s < 90 ? $s . ' s ago' : ($s < 5400 ? round($s / 60) . ' min ago' : round($s / 3600) . ' h ago'));
+};
+$msTime = fn ($ms) => is_numeric($ms) && $ms > 0 ? fmt_dt(gmdate('Y-m-d H:i:s', intdiv((int) $ms, 1000)), null, 'M j, g:i:s A') : '';
+?>
+
+<h2>Status</h2>
+<?php if (!$reports): ?>
+	<p class="muted">The bridge hasn't reported yet. See Setup below.</p>
+<?php endif; ?>
+<?php
+// Each state as a tone (ok / idle / warn / bad) and words; the raw state stays in the title.
+$tone = [
+	'ok' => ['ok', 'Signed in'], 'no_cookie' => ['bad', 'No sign-in'], 'refused' => ['bad', 'Sign-in refused'], 'error' => ['bad', 'Error'],
+	'streaming' => ['ok', 'Streaming'], 'offline' => ['idle', 'Logger offline'], 'no_event' => ['idle', 'No Podium event'],
+	'live' => ['ok', 'Live'], 'waiting' => ['idle', 'No session live'],
+];
+$rmTone = ['refused' => ['bad', 'Refused: approved sites only']];
+$word = fn (string $state, array $map = []) => $map[$state] ?? $tone[$state] ?? ['idle', $state !== '' ? $state : 'unknown'];
+$flagClass = fn (string $f) => match (strtolower($f)) {
+	'green' => 'flag-g', 'yellow', 'caution', 'fcy', 'code 35', 'code35' => 'flag-y', 'red' => 'flag-r',
+	'black' => 'flag-b', 'white' => 'flag-w', 'finish', 'checkered', 'chequered' => 'flag-c', default => 'flag-x',
+};
+$flagSvg = '<svg class="tap-flagico" viewBox="0 0 20 20" aria-hidden="true"><defs><pattern id="tapchk" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="4" fill="#fff"/><rect width="2" height="2" fill="#000"/><rect x="2" y="2" width="2" height="2" fill="#000"/></pattern></defs><path d="M4 1.5v17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path class="cloth" d="M5 2.5c3-1.4 5 1.4 8 0s3.5-.4 3.5-.4v8.4s-1 .9-3.5.4-5-1.4-8 0z"/></svg>';
+?>
+<?php foreach ($reports as $r):
+	$rep = $r['report'];
+	$podium = $rep['podium'] ?? [];
+	$state = (string) ($r['podium_state'] ?? '');
+	$left = $r['cookie_expires_at'] ? strtotime($r['cookie_expires_at'] . ' UTC') - time() : null;
+	$signinBad = $state === 'refused' || $state === 'no_cookie' || ($left !== null && $left < 0);
+	$signinWarn = !$signinBad && $left !== null && $left < 2 * 86400;
+	$since = $r['reported_at'] ? time() - (int) strtotime($r['reported_at'] . ' UTC') : null;
+	$stale = $since === null || $since > 120;
+	$cars = $rep['cars'] ?? [];
+	$races = $rep['race_monitor'] ?? [];
+	[$pt, $pw] = $word($state);
+	if ($signinWarn) { $pt = 'warn'; }
+	if ($left !== null && $left < 0) { [$pt, $pw] = ['bad', 'Sign-in expired']; }
+	$tones = [$pt];
+	foreach ($cars as $c) { $tones[] = !empty($c['alarm']) ? 'warn' : $word((string) ($c['state'] ?? ''))[0]; }
+	foreach ($races as $m) { $tones[] = $word((string) ($m['state'] ?? ''), $rmTone)[0]; }
+	$overall = $stale || in_array('bad', $tones, true) ? 'bad' : (in_array('warn', $tones, true) ? 'warn' : 'ok');
+	$overallWords = $stale ? 'Not reporting' : ['bad' => 'Needs attention', 'warn' => 'Check', 'ok' => 'All good'][$overall];
+	$daysPct = $left === null ? 0 : max(0, min(100, (int) round($left / (7 * 86400) * 100)));
+?>
+	<section class="tap-board tap-board-<?= $overall ?>">
+		<header class="tap-head">
+			<span class="tap-light tap-<?= $overall ?>"></span>
+			<b><?= e($overallWords) ?></b>
+			<span class="small muted">Data Bridge <code><?= e(mb_substr((string) $r['bridge_id'], 0, 8)) ?></code> · reported <?= e($ago($r['reported_at'])) ?> · v<?= e((string) ($r['version'] ?? '?')) ?></span>
+		</header>
+		<?php if ($stale): ?><p class="tap-note tap-bad-text small">Silent for over 2 minutes: the bridge may be stopped or can't reach RaceWorks. Tiles show its last report.</p><?php endif; ?>
+		<div class="tap-tiles">
+			<div class="tap-tile tap-<?= $pt ?>" title="<?= e($state) ?>">
+				<div class="tap-tile-top"><span class="tap-ico">⚿</span>Podium sign-in</div>
+				<div class="tap-big"><?= e($pw) ?></div>
+				<?php if ($r['cookie_expires_at']): ?>
+					<div class="tap-bar" title="<?= $daysPct ?>% of 7 days left"><span style="width: <?= $daysPct ?>%"></span></div>
+					<div class="tap-sub">expires <?= e(fmt_dt($r['cookie_expires_at'], null, 'M j, g:i A')) ?><?= $left !== null && $left >= 0 && $left < 2 * 86400 ? ' · ' . max(1, (int) floor($left / 3600)) . ' h left' : '' ?></div>
+				<?php endif; ?>
+				<?php if ($signinBad || $signinWarn): ?><div class="tap-act">Paste a new one below</div><?php endif; ?>
+				<?php if (!empty($podium['error'])): ?><div class="tap-sub tap-bad-text"><?= e((string) $podium['error']) ?></div><?php endif; ?>
+			</div>
+			<?php foreach ($cars as $c): [$ct, $cw] = $word((string) ($c['state'] ?? '')); if (!empty($c['alarm'])) { $ct = 'warn'; } ?>
+				<div class="tap-tile tap-<?= $ct ?>" title="<?= e((string) ($c['state'] ?? '')) ?>">
+					<div class="tap-tile-top"><span class="tap-ico">◉</span>Car <?= e((string) ($c['number'] ?? '')) ?></div>
+					<div class="tap-big"><?= e($cw) ?></div>
+					<div class="tap-sub"><?= e((string) ($c['event_name'] ?? 'no event')) ?></div>
+					<div class="tap-sub"><?= ($t = $msTime($c['last_lap_utc'] ?? null)) !== '' ? 'last lap ' . e($t) : 'no lap yet' ?><?= !empty($c['lap_channel']) ? ' · ' . e((string) $c['lap_channel']) : '' ?></div>
+					<?php if (!empty($c['alarm'])): ?><div class="tap-act">⚠ <?= e((string) $c['alarm']) ?></div><?php endif; ?>
+				</div>
+			<?php endforeach; ?>
+			<?php foreach ($races as $m): [$mt, $mw] = $word((string) ($m['state'] ?? ''), $rmTone); $flag = (string) ($m['flag'] ?? ''); ?>
+				<div class="tap-tile tap-<?= $mt ?>" title="<?= e((string) ($m['state'] ?? '')) ?>">
+					<div class="tap-tile-top"><span class="tap-ico">⚑</span>Race Monitor <?= e((string) ($m['race'] ?? '')) ?></div>
+					<div class="tap-big"><?= e($mw) ?><?php if ($flag !== ''): ?><span class="tap-flag <?= $flagClass($flag) ?>" title="<?= e($flag) ?> flag"><?= $flagSvg ?><?= e($flag) ?></span><?php endif; ?></div>
+					<?php if (($m['session_name'] ?? '') !== ''): ?><div class="tap-sub"><?= e((string) $m['session_name']) ?></div><?php endif; ?>
+					<?php if (($t = $msTime($m['last_line_utc'] ?? null)) !== ''): ?><div class="tap-sub">last data <?= e($t) ?></div><?php endif; ?>
+				</div>
+			<?php endforeach; ?>
+		</div>
+	</section>
+<?php endforeach; ?>
+
+<details class="tap-setup"<?= $reports ? '' : ' open' ?>>
+	<summary><h2>Setup</h2></summary>
+	<ol>
+		<li>Create a key below. Put it and <code data-select-all><?= e($baseUrl) ?></code> in the bridge's <code>config.toml</code> under <code>[raceworks]</code> as <code>key</code> and <code>url</code> (the program is still named podium-tap there).</li>
+		<li>Each car's page: <strong>Podium device</strong> = the streaming key typed into its logger, not a Podium event link (those change daily).</li>
+		<li>Each event: <strong>Race Monitor race</strong> = the race's link or number.</li>
+		<li>Paste a <strong>Podium sign-in</strong> below; again when Status asks (every 7 days).</li>
+		<li>Run sheet: the <strong>Telemetry</strong> and <strong>Live timing</strong> lights turn filling the lap log from each feed on or off.</li>
+	</ol>
+</details>
+
+
+<h2>Podium sign-in</h2>
+<p class="small">A Podium cookie that lasts 7 days; the bridge renews it while it runs. Paste one when the status above says so. It's stored encrypted and deleted once the bridge collects it (within a minute).</p>
+<form method="post" action="<?= e(url('/settings/telemetry/cookie')) ?>" class="inline-fields">
+	<?= csrf_field() ?>
+	<input name="cookie" maxlength="4000" required autocomplete="off" spellcheck="false" placeholder="podium_refresh_token value" aria-label="podium_refresh_token value">
+	<button type="submit" class="btn btn-primary">Save sign-in</button>
+</form>
+<?php if ($cookiePastedAt): ?><p class="small">A sign-in pasted <?= e(fmt_dt($cookiePastedAt, null, 'M j, g:i A')) ?> is waiting for the bridge to collect it.</p><?php endif; ?>
+<details>
+	<summary class="small">How to get the value</summary>
+	<ol class="small">
+		<li>In a browser signed in to <code>app.podium.live</code>, open DevTools and go to the Network tab.</li>
+		<li>Filter for <code>graphql</code> and click any request.</li>
+		<li>Under Request Headers, find <code>cookie</code> and copy what follows <code>podium_refresh_token=</code> (up to the next <code>;</code>).</li>
+	</ol>
+	<p class="small">The Application → Cookies list often doesn't show it, because the cookie belongs to <code>api.podium.live</code>.</p>
+</details>
+
+<h2>Keys</h2>
+<p class="small">The bridge sends with a key from here. Name it after where it runs.</p>
 <?php if ($keys): ?>
 <div class="table-scroll">
 <table class="grid">
@@ -40,76 +166,7 @@
 <h2>New key</h2>
 <form method="post" action="<?= e(url('/settings/telemetry')) ?>" class="inline-fields">
 	<?= csrf_field() ?>
-	<input name="name" maxlength="80" required placeholder="Pit laptop" aria-label="Key name">
+	<input name="name" maxlength="80" required placeholder="Telemetry server" aria-label="Key name">
 	<button type="submit" class="btn btn-primary">Create key</button>
 </form>
 
-<h2>Podium sign-in</h2>
-<?php
-// The bridge's reports as the panel shows them: ms epoch → local time, and how stale.
-$ago = function (?string $utc): string {
-	$s = $utc ? max(0, time() - (int) strtotime($utc . ' UTC')) : null;
-	return $s === null ? 'never' : ($s < 90 ? $s . ' s ago' : ($s < 5400 ? round($s / 60) . ' min ago' : round($s / 3600) . ' h ago'));
-};
-$msTime = fn ($ms) => is_numeric($ms) && $ms > 0 ? fmt_dt(gmdate('Y-m-d H:i:s', intdiv((int) $ms, 1000)), null, 'M j, g:i:s A') : '';
-?>
-<p>Podium signs in with a cookie that lasts 7 days. Paste its value here and the bridge collects it on its next check; it is stored encrypted and deleted from here once the bridge has it. A new paste replaces any earlier one that hasn't been collected.</p>
-<form method="post" action="<?= e(url('/settings/telemetry/cookie')) ?>" class="inline-fields">
-	<?= csrf_field() ?>
-	<input name="cookie" maxlength="4000" required autocomplete="off" spellcheck="false" placeholder="podium_refresh_token value" aria-label="podium_refresh_token value">
-	<button type="submit" class="btn btn-primary">Save sign-in</button>
-</form>
-<?php if ($cookiePastedAt): ?><p class="small">A sign-in pasted <?= e(fmt_dt($cookiePastedAt, null, 'M j, g:i A')) ?> is waiting for a bridge to collect it.</p><?php endif; ?>
-<details>
-	<summary class="small">How to get the value</summary>
-	<ol class="small">
-		<li>In a browser signed in to <code>app.podium.live</code>, open DevTools and go to the Network tab.</li>
-		<li>Filter for <code>graphql</code> and click any request.</li>
-		<li>Under Request Headers, find <code>cookie</code> and copy what follows <code>podium_refresh_token=</code> (up to the next <code>;</code>).</li>
-	</ol>
-	<p class="small">The Application → Cookies list often doesn't show it, because the cookie belongs to <code>api.podium.live</code>.</p>
-</details>
-
-<h2>Bridge status</h2>
-<?php if (!$reports): ?>
-	<p class="muted">No bridge has reported yet.</p>
-<?php endif; ?>
-<?php foreach ($reports as $r):
-	$rep = $r['report'];
-	$podium = $rep['podium'] ?? [];
-	$state = (string) ($r['podium_state'] ?? '');
-	$left = $r['cookie_expires_at'] ? strtotime($r['cookie_expires_at'] . ' UTC') - time() : null;
-	$warn = $state === 'refused' || $state === 'no_cookie' || ($left !== null && $left < 2 * 86400);
-?>
-	<div class="table-scroll">
-	<table class="grid">
-		<thead><tr><th colspan="5">Bridge <code><?= e(mb_substr((string) $r['bridge_id'], 0, 8)) ?></code> · reported <?= e($ago($r['reported_at'])) ?> · version <?= e((string) ($r['version'] ?? '?')) ?></th></tr></thead>
-		<tbody>
-		<tr<?= $warn ? ' class="warn"' : '' ?>>
-			<td>Podium</td>
-			<td colspan="4"><?= e($state ?: 'unknown') ?><?= !empty($podium['error']) ? ' (' . e((string) $podium['error']) . ')' : '' ?>
-				<?php if ($r['cookie_expires_at']): ?>· sign-in expires <?= e(fmt_dt($r['cookie_expires_at'], null, 'M j, g:i A')) ?><?= $left !== null && $left < 0 ? ' (expired)' : ($left < 2 * 86400 ? ' (' . max(1, (int) floor($left / 3600)) . ' h left: paste a new one)' : '') ?>
-				<?php elseif ($state === 'no_cookie'): ?>· no sign-in: paste one above<?php endif; ?></td>
-		</tr>
-		<?php foreach (($rep['cars'] ?? []) as $c): ?>
-			<tr<?= !empty($c['alarm']) ? ' class="warn"' : '' ?>>
-				<td>Car <?= e((string) ($c['number'] ?? '')) ?></td>
-				<td><?= e((string) ($c['state'] ?? '')) ?></td>
-				<td><?= e((string) ($c['event_name'] ?? 'no event')) ?></td>
-				<td class="small"><?= ($t = $msTime($c['last_lap_utc'] ?? null)) !== '' ? 'last lap ' . e($t) : 'no lap yet' ?></td>
-				<td class="small"><?= e((string) ($c['alarm'] ?? '')) ?></td>
-			</tr>
-		<?php endforeach; ?>
-		<?php foreach (($rep['race_monitor'] ?? []) as $m): ?>
-			<tr<?= in_array($m['state'] ?? '', ['refused', 'error'], true) ? ' class="warn"' : '' ?>>
-				<td>Race Monitor <?= e((string) ($m['race'] ?? '')) ?></td>
-				<td><?= e((string) ($m['state'] ?? '')) ?></td>
-				<td><?= e((string) ($m['session_name'] ?? '')) ?></td>
-				<td class="small"><?= ($t = $msTime($m['last_line_utc'] ?? null)) !== '' ? 'last data ' . e($t) : '' ?></td>
-				<td class="small"><?= e((string) ($m['flag'] ?? '')) ?></td>
-			</tr>
-		<?php endforeach; ?>
-		</tbody>
-	</table>
-	</div>
-<?php endforeach; ?>

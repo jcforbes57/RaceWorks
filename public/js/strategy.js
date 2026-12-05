@@ -1935,12 +1935,12 @@
 		if (t.held) { text += ' Waiting for official lap 1: ' + t.held + (t.held === 1 ? ' lap' : ' laps') + ' held.'; }
 		if (t.pre_start) { text += ' Lap ' + t.pre_start.lap + ' is a pre-start lap (before the start at ' + flagTimeFmt.format(new Date(t.pre_start.start_ms)) + '): a pace row.'; }
 		if (t.fuel_untrusted) {
-			text += ' Fuel count not trusted (an outage or a laptop restart): Dash used waits for the next refuel.';
+			text += ' Fuel count not trusted (an outage or a data bridge restart): Dash used waits for the next refuel.';
 			stale = true;
 		}
 		// The bridge's own alarm (e.g. the car is moving but no lap counted) outranks samples arriving.
 		if (t.alarm) { text += ' Bridge: ' + t.alarm + '.'; stale = true; }
-		if (t.second_bridge) { text += ' A second laptop is sending for this car: ignored for fuel.'; }
+		if (t.second_bridge) { text += ' A second data bridge is sending for this car: ignored for fuel.'; }
 		if (t.logger_import) { text += ' Logger data holds an import (' + t.logger_import + '), so it shows instead of live channels.'; }
 		box.textContent = text;
 		box.className = stale ? 'stale' : '';
