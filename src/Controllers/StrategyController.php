@@ -218,7 +218,7 @@ final class StrategyController {
 				$entry = $basics['entry_id'] && isset($entries[$basics['entry_id']]) ? $basics['entry_id'] : null;
 				$number = $entry ? scope()->value('SELECT race_number FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $entry]) : null;
 				$copy = $prev ? array_intersect_key($prev, array_flip(['reserve_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l',
-					'full_fill_seconds', 'jug_fill_l', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'stint_rule_text', 'track_length_km',
+					'full_fill_seconds', 'jug_fill_l', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'max_drive_ms', 'drive_warn_ms', 'stint_rule_text', 'track_length_km',
 					'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'caution_lap_factor', 'caution_fuel_factor', 'caution_laps', 'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa',
 					'cold_min_rear_kpa', 'hot_min_kpa', 'transit_fuel_l'])) : ['reserve_l' => 0];
 				$made = scope()->transaction(function ($s) use ($sessions, $eventId, $entry, $number, $tank, $rate, $lapMs, $copy, $setTires, $zone) {
@@ -510,13 +510,25 @@ final class StrategyController {
 				if ($row['driver_person_id'] !== null && $row['driver_person_id'] !== $existing['driver_person_id']) {
 					$driverSet[$row['id']] = $existing['driver_person_id'];
 				}
+				if ($row['driver_person_id'] === $existing['driver_person_id']) {
+					unset($row['driver_carried']);
+				}
 				$s->update('strategy_laps', $row['id'], array_diff_key(Telemetry::keepFilled($row, $existing, Auth::userId(),
 					isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
 					isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null), ['id' => 1]), false);
+				if ((int) $existing['is_pit'] === 0 && (int) ($s->find('strategy_laps', $row['id'])['is_pit'] ?? 0) === 1) {
+					LapDriver::pitTicked($s, $row['id']);
+				} elseif ((int) $existing['is_pit'] === 1 && empty($row['is_pit'])) {
+					LapDriver::pitUnticked($s, $row['id']);
+				}
 			} else {
 				$row = Telemetry::absorbTwin($s, $plan['id'], $row, $absorbed);
 				if (!array_key_exists('lap_source', $row)) {
 					$row['lap_source'] = $row['lap_ms'] === null ? null : Timing::MANUAL;
+				}
+				if ((int) $row['is_pit'] === 1 && (int) $row['driver_carried'] === 1) {
+					$row['driver_person_id'] = null;
+					$row['driver_carried'] = 0;
 				}
 				$s->insert('strategy_laps', $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()], false);
 				$created[$row['id']] = $row;
@@ -531,9 +543,9 @@ final class StrategyController {
 		uasort($created, fn ($x, $y) => $x['seq'] <=> $y['seq']);
 		foreach ($created as $c) {
 			if ($c['driver_person_id'] === null) {
-				$d = LapDriver::forNewRow($s, $plan['id'], (int) $c['seq']);
+				$d = LapDriver::forNewRow($s, $plan['id'], (int) $c['seq'], !empty($c['is_pit']));
 				if ($d !== null) {
-					$s->update('strategy_laps', $c['id'], ['driver_person_id' => $d], false);
+					$s->update('strategy_laps', $c['id'], ['driver_person_id' => $d, 'driver_carried' => 1], false);
 				}
 			}
 		}
@@ -993,7 +1005,7 @@ final class StrategyController {
 	private function planPayload(array $plan, int $loggerAfterMs = 0): array {
 		$keys = ['id', 'name', 'mode', 'race_start_at', 'race_length_ms', 'track_length_km', 'tank_capacity_l', 'reserve_l', 'start_fuel_l',
 			'fuel_per_lap_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l', 'target_lap_ms', 'full_fill_seconds',
-			'jug_fill_l', 'required_stops', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'stint_rule_text', 'session_id',
+			'jug_fill_l', 'required_stops', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'max_drive_ms', 'drive_warn_ms', 'stint_rule_text', 'session_id',
 			'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'caution_lap_factor', 'caution_fuel_factor', 'caution_laps',
 			'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa',
 			'transit_fuel_l', 'intended_laps', 'pumpout_l', 'dash_start_l', 'dash_end_l',
@@ -1441,6 +1453,8 @@ final class StrategyController {
 			'seq' => $seq,
 			'flag' => $flag,
 			'driver_person_id' => ($driver === '' ? null : $driver),
+			// The form filled the driver in itself (copied from the row before): a carried copy.
+			'driver_carried' => $driver !== null && $driver !== '' && !empty($lap['driver_prefilled']) ? 1 : 0,
 			'lap_ms' => $lapMs === false ? null : $lapMs,
 			'is_pit' => empty($lap['is_pit']) ? 0 : 1,
 			'full_tank' => empty($lap['is_pit']) || empty($lap['full_tank']) ? 0 : 1,

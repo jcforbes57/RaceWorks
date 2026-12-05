@@ -65,7 +65,7 @@ test('notes are trimmed, blank becomes null', () => {
 test('driver and flag set their fields; blank driver is null', () => {
 	assert.strictEqual(IE.applyEdit(lap(), 'driver', 'd2', ctx).lap.driver_person_id, 'd2');
 	assert.strictEqual(IE.applyEdit(lap(), 'driver', '', ctx).lap.driver_person_id, null);
-	assert.strictEqual(IE.applyEdit(lap(), 'driver', 'd2', ctx).lap.driver_prefilled, false);
+	assert.strictEqual(IE.applyEdit(lap(), 'driver', 'd2', ctx).lap.driver_prefilled, 0);
 	assert.strictEqual(IE.applyEdit(lap(), 'flag', 'GY', ctx).lap.flag, 'GY');
 });
 

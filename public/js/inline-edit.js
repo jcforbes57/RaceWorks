@@ -122,7 +122,7 @@
 			break;
 		case 'notes': next.notes = String(raw || '').trim() || null; break;
 		// A driver picked in the table is the crew's choice, never a carried-forward pre-fill.
-		case 'driver': next.driver_person_id = raw || null; next.driver_prefilled = false; break;
+		case 'driver': next.driver_person_id = raw || null; next.driver_prefilled = 0; break;
 		case 'flag': next.flag = raw; break;
 		case 'incl': next.excluded = raw ? 0 : 1; break;
 		case 'pit':

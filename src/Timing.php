@@ -127,6 +127,8 @@ final class Timing {
 			}
 		}
 		if ($out['filled'] > 0) {
+			// A stop waiting for its lap (it came after the last crossing) goes on the new rows.
+			(new Telemetry($this->s))->applyPitStops($assetId);
 			$fresh = $this->s->find('strategy_plans', $plan['id']);
 			\RaceWorks\Controllers\StrategyController::syncTrackSession($this->s, $fresh, false);
 		}
@@ -369,11 +371,11 @@ final class Timing {
 				$flag = $before['flag'] ?? 'G';
 				$flag = $flag === 'P' ? 'G' : $flag;
 				for ($missed = $maxSeq + 1; $missed < $seq; $missed++) {
-					$this->s->insert('strategy_laps', ['plan_id' => $planId, 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1,
-						'driver_person_id' => LapDriver::forNewRow($this->s, $planId, $missed)], false);
+					$this->s->insert('strategy_laps', ['plan_id' => $planId, 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1]
+						+ LapDriver::newRowValues($this->s, $planId, $missed), false);
 				}
-				$this->s->insert('strategy_laps', $values + ['plan_id' => $planId, 'seq' => $seq, 'flag' => $flag,
-					'driver_person_id' => LapDriver::forNewRow($this->s, $planId, $seq)], false);
+				$this->s->insert('strategy_laps', $values + ['plan_id' => $planId, 'seq' => $seq, 'flag' => $flag]
+					+ LapDriver::newRowValues($this->s, $planId, $seq, !empty($values['is_pit'])), false);
 			}
 			$this->s->execute(
 				'UPDATE strategy_plans SET revision = revision + 1, timing_session = COALESCE(timing_session, :session) WHERE id = :id AND team_id = :team_id',
