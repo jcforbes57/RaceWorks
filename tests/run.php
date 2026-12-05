@@ -1438,7 +1438,12 @@ check($rows10() === [[7.8, 0, 0, null], [3.1, 0, 0, null]], 'partial: a paddock 
 $send11(1, [0, 2.6], [1, 1], [0, 0], [0, 0]);
 $send11(2, [0.0, 0.5], [1, 1], [1, 1], [0, 0], 0, true, null, null, 7_200_000);
 $send11(3, [0.5, 3.1], [1, 1], [1, 1], [0, 0], 0, false, null, null, 7_200_000);
-check(count($rows11()) === 2 && $rows11()[1][1] === 0, 'partial: skipping partial laps stops at a half hour gap');
+check(count($rows11()) === 2 && $rows11()[1][1] === 1, 'partial: a long repair stop (2 h) with a lap-counter reset still ticks its stop on the next full lap');
+[$q3, $send12, $rows12] = $undoCar('1001', 'undo-dev-12', 40_000_000);
+$send12(1, [0, 2.6], [1, 1], [0, 0], [0, 0]);
+$send12(2, [0.0, 0.5], [1, 1], [1, 1], [0, 0], 0, true, null, null, 25_200_000);
+$send12(3, [0.5, 3.1], [1, 1], [1, 1], [0, 0], 0, false, null, null, 25_200_000);
+check(count($rows12()) === 2 && $rows12()[1][1] === 0, 'partial: skipping partial laps stops at the six hour bound');
 
 // Round 2: the server's clock, and undo targets.
 $srv = (new Bridge($a))->follow();

@@ -456,8 +456,8 @@ final class Telemetry {
 
 	/** Default channels podium-tap sends for the fuel count (each can be set per car). */
 	public const DEFAULT_REFUELS_CHANNEL = 'calc_fuel_refuels';
-	/** How far back a partial lap is looked through for the last full lap of its session. */
-	public const PARTIAL_SKIP_S = 1800;
+	/** How far back a partial lap is looked through for the last full lap of its session: an endurance race's length, so a long repair stop followed by a counter reset still ticks its stop. */
+	public const PARTIAL_SKIP_S = 21600;
 	public const DEFAULT_TRUSTED_CHANNEL = 'calc_fuel_trusted';
 	/**
 	 * Cumulative refuels taken back with "Undo last refuel"; the refuel count itself never goes down.
