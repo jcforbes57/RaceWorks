@@ -578,10 +578,10 @@ check(LapDriver::cascade($a, $cp, $cpRow[1]) === 2 && $cpDrivers() === [$drvA, $
 $a->update('strategy_laps', $cpRow[4], ['driver_person_id' => $drvA], false);
 check(LapDriver::cascade($a, $cp, $cpRow[4]) === 1 && $cpDrivers() === [$drvA, $drvA, $drvA, $drvA, $drvA, $drvB, null], 'it stops at a row that already has a driver and never overwrites one');
 $a->update('strategy_laps', $cpRow[1], ['driver_person_id' => $drvB], false);
-LapDriver::cascade($a, $cp, $cpRow[1]);
-check($cpDrivers() === [$drvB, $drvA, $drvA, $drvA, $drvA, $drvB, null], 'changing a driver does not rewrite rows that have one');
+check(LapDriver::cascade($a, $cp, $cpRow[1]) === 0 && $cpDrivers() === [$drvB, $drvA, $drvA, $drvA, $drvA, $drvB, null], 'without the old driver, changing a driver does not rewrite rows that have one');
+check(LapDriver::cascade($a, $cp, $cpRow[1], $drvA) === 2 && $cpDrivers() === [$drvB, $drvB, $drvB, $drvA, $drvA, $drvB, null], 'a correction also fixes the carried copies of the old driver, up to the pit row, and stops after it');
 $a->update('strategy_laps', $cpRow[1], ['driver_person_id' => null], false);
-check(LapDriver::cascade($a, $cp, $cpRow[1]) === 0 && $cpDrivers() === [null, $drvA, $drvA, $drvA, $drvA, $drvB, null], 'clearing a driver does not cascade');
+check(LapDriver::cascade($a, $cp, $cpRow[1]) === 0 && $cpDrivers() === [null, $drvB, $drvB, $drvA, $drvA, $drvB, null], 'clearing a driver does not cascade');
 check(LapDriver::forNewRow($a, $cp, 5) === $drvA && LapDriver::forNewRow($a, $cp, 4) === null && LapDriver::forNewRow($a, $cp, 1) === null, 'a new row takes the previous row\'s driver, none after a pit row or with no row before');
 
 // "Add lap" fills the earliest waiting row: the missed lap's blank row first.
@@ -961,6 +961,36 @@ check($fixed['lap_source'] === 'manual' && (int) $same['lap_ms'] === 100000 && $
 $r = $timing->record($tmPlanRow(), $tmCar, '62', 'rm:2:6', 'Practice 2', [['lap' => 1, 'lap_ms' => 99000, 'total_ms' => 99000, 'crossed_ms' => $T + 900000]]);
 check($r['filled'] === 0 && str_contains((string) $r['note'], 'Practice 2') && count($tmRows()) === 5, 'laps from another timing session don\'t fill a sheet already filling from one');
 check((int) $b->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id') === 0, 'another team sees none of it');
+
+// saveLaps' batch: new rows carry the driver, a crew edit cascades, a correction fixes the run.
+$ctl = new \RaceWorks\Controllers\StrategyController();
+$people = [$drvA => 0, $drvB => 1];
+$sl = fn (string $pl, array $laps) => (function () use ($ctl, $a, $pl, $laps, $people) {
+	$saved = $rej = $abs = [];
+	$a->transaction(function ($sc) use ($ctl, $pl, $laps, $people, &$saved, &$rej, &$abs) {
+		$ctl->storeLaps($sc, ['id' => $pl], $laps, $people, $saved, $rej, $abs);
+	});
+	return [$saved, $rej];
+})();
+$slLap = fn (string $id, int $n, array $x = []) => ['id' => $id, 'seq' => $n, 'flag' => 'G'] + $x;
+$slPlan = fn () => $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'SL', 'race_length_ms' => 900000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$slDrivers = fn (string $pl) => array_map(fn ($r) => $r['driver_person_id'], $a->all('SELECT driver_person_id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pl]));
+$sp = $slPlan();
+$ids = array_map(fn () => Uuid::v7(), range(0, 5));
+[$saved] = $sl($sp, [$slLap($ids[0], 1, ['driver_person_id' => $drvA]), $slLap($ids[2], 3), $slLap($ids[1], 2)]);
+check(count($saved) === 3 && $slDrivers($sp) === [$drvA, $drvA, $drvA], 'saveLaps: new rows with no driver take the previous row\'s, a batch carrying it down in seq order');
+[$saved] = $sl($sp, [$slLap($ids[3], 4, ['is_pit' => 1]), $slLap($ids[4], 5)]);
+check($slDrivers($sp) === [$drvA, $drvA, $drvA, $drvA, null], 'saveLaps: the pit row takes the driver, the row after it stays blank');
+$sl($sp, [$slLap($ids[1], 2, ['driver_person_id' => $drvB])]);
+check($slDrivers($sp) === [$drvA, $drvB, $drvB, $drvB, null], 'saveLaps: editing a driver corrects the carried copies of the old one up to the pit row');
+$sl($sp, [$slLap($ids[1], 2, ['driver_person_id' => null])]);
+check($slDrivers($sp) === [$drvA, null, $drvB, $drvB, null], 'saveLaps: clearing a driver clears that row only and does not cascade');
+$sp2 = $slPlan();
+$ids2 = array_map(fn () => Uuid::v7(), range(0, 3));
+$sl($sp2, [$slLap($ids2[0], 1, ['driver_person_id' => $drvA]), $slLap($ids2[1], 2, ['driver_person_id' => $drvA]), $slLap($ids2[2], 3, ['driver_person_id' => $drvB]), $slLap($ids2[3], 4, ['driver_person_id' => $drvA])]);
+$sl($sp2, [$slLap($ids2[0], 1, ['driver_person_id' => $drvB])]);
+check($slDrivers($sp2) === [$drvB, $drvB, $drvB, $drvA], 'saveLaps: a correction stops at a row with a different driver');
 
 // Official timing's new rows carry the previous driver forward, except after a pit stop.
 $tmDrv = $a->insert('people', ['first_name' => 'Cy', 'is_crew' => 1]);
