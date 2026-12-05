@@ -88,6 +88,10 @@
 			stopCostMs: (num(p.pit_lane_ms) || 0) + Math.max(num(p.min_stop_ms) || 0, fill && fill > 0 ? fill * 1000 : 0),
 			minDriveMs: num(p.min_drive_ms),
 			maxStintMs: num(p.max_stint_ms),
+			// Longest a driver may stay in the car (blank = no limit), and how
+			// long before it the driver time turns amber.
+			maxDriveMs: num(p.max_drive_ms),
+			driveWarnMs: num(p.drive_warn_ms) !== null ? num(p.drive_warn_ms) : DRIVE_WARN_MS,
 			fueling: p.fueling === 'jugs' ? 'jugs' : 'rig',
 			// Colour bands for fuel left and laps to reserve (plan settings).
 			thresholds: {
@@ -485,7 +489,163 @@
 		summary.pitLaps = rows.filter(function (r) { return r.isPit; }).map(function (r) { return r.raceLap; });
 		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap);
 		summary.runs = runsOf(rows, p);
+		summary.drive = driveNow(rows, summary, p);
 		return { rows: rows, summary: summary };
+	}
+
+	/** Driver time turns amber this long before the max, unless the plan says otherwise. */
+	var DRIVE_WARN_MS = 30 * 60000;
+
+	/**
+	 * Unbroken time in the car, per driver: each stretch runs from the lap a
+	 * driver got in to the lap they got out. Unlike the stint, a fuel stop
+	 * where the same driver stays in doesn't end it, and the stop lap (with its
+	 * time in the pits) counts. ms is time in the car, pace laps included
+	 * (the max drive time rule); raceMs leaves them out (the stats' drive
+	 * time, race time only). rows lists the indexes of the rows it covers.
+	 * A pit row is the driver it names: the crew may put either the driver
+	 * getting out or the one getting in on it.
+	 *
+	 * Rows with no driver are the neighbouring driver's: after a stop they
+	 * belong to the next driver entered (the change was at that stop); with
+	 * no stop between, or with no later driver yet, to the driver before.
+	 * blankLaps counts the no-driver rows at the end that were guessed so.
+	 * Takes compute() rows; predicted rows are left out. A row with no lap
+	 * time (a timing dropout) counts at fallbackMs, the average lap:
+	 * estimatedLaps counts those.
+	 */
+	function driveStretches(rows, fallbackMs) {
+		var out = [];
+		var cur = null;
+		var pending = [];          // rows with no driver since the last row that had one
+		var add = function (st, r) {
+			var ms = num(r.lap_ms);
+			if (ms === null) {
+				ms = fallbackMs || 0;
+				st.estimatedLaps += 1;
+			}
+			st.ms += ms;
+			st.raceMs += r.isPace ? 0 : ms;
+			st.laps += 1;
+			st.rows.push(r.index);
+			st.firstLabel = st.firstLabel === null ? r.label : st.firstLabel;
+			st.lastLabel = r.label;
+		};
+		var start = function (driverId) {
+			cur = { driverId: driverId, ms: 0, raceMs: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0, estimatedLaps: 0, rows: [] };
+			out.push(cur);
+		};
+		rows.forEach(function (row, index) {
+			if (row.predicted) {
+				return;
+			}
+			var r = { index: index, lap_ms: row.lap_ms, isPace: row.isPace, isPit: row.isPit, label: row.label };
+			var d = row.driver_person_id || null;
+			if (d === null) {
+				pending.push(r);
+				return;
+			}
+			if (cur === null || d !== cur.driverId) {
+				// The new driver's rows start after the last stop among the
+				// rows with no driver (or the stop row that ended the last run).
+				// With nobody before, the rows with no driver are the first driver's.
+				var cut = !cur || cur.endedAtPit ? 0 : -1;
+				pending.forEach(function (b, i) { if (b.isPit) { cut = i + 1; } });
+				var before = cut < 0 ? pending : pending.slice(0, cut);
+				if (cur) {
+					before.forEach(function (b) { add(cur, b); });
+				} else if (before.length) {
+					start(null);
+					before.forEach(function (b) { add(cur, b); });
+				}
+				start(d);
+				pending.slice(cut < 0 ? pending.length : cut).forEach(function (b) { add(cur, b); });
+			} else {
+				pending.forEach(function (b) { add(cur, b); });
+			}
+			pending = [];
+			add(cur, r);
+			cur.endedAtPit = !!r.isPit;
+		});
+		if (pending.length) {
+			if (!cur) {
+				start(null);
+			}
+			pending.forEach(function (b) { add(cur, b); });
+			cur.blankLaps = pending.length;
+		}
+		out.forEach(function (st) { delete st.endedAtPit; });
+		return out;
+	}
+
+	/** The lap time to assume where none is known: the average green lap, else the plan's target, else 0. */
+	function paceMs(s, p) {
+		return Math.round(s.avgGreenMs || p.targetMs || 0);
+	}
+
+	/**
+	 * The current driver's time, its colour state ('none' with no max,
+	 * 'ok', 'near' within the warning, 'over' at or past max) and, with a
+	 * max, when to change:
+	 * - leftMs, the time to max: by the clock, the deadline is the last
+	 *   crossing plus leftMs whatever the pace. afterFlag when that is after
+	 *   the flag.
+	 * - changeLap, an estimate: the last lap the driver can finish inside max
+	 *   at the forecast's pace (average green lap, plus the stop time at the
+	 *   latest lap of each window, the driver staying in); changeInMs how long
+	 *   after the latest row that lap ends. changeNow when not even the next
+	 *   lap fits. Null with no pace yet.
+	 * - A stop whose window opens after that lap is overBeforeStop; one whose
+	 *   window holds it is inWindowStop.
+	 */
+	function driveNow(rows, s, p) {
+		var all = driveStretches(rows, paceMs(s, p));
+		var cur = all.length ? all[all.length - 1] : { driverId: null, ms: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0, estimatedLaps: 0 };
+		var max = p.maxDriveMs;
+		var d = {
+			driverId: cur.driverId, ms: cur.ms, laps: cur.laps, firstLabel: cur.firstLabel,
+			blankLaps: cur.blankLaps, unknown: cur.blankLaps > 0 || cur.driverId === null, estimatedLaps: cur.estimatedLaps,
+			maxMs: max, warnMs: p.driveWarnMs, leftMs: null, afterFlag: false, state: 'none',
+			changeLap: null, changeInMs: null, changeNow: false, overBeforeStop: null, inWindowStop: null
+		};
+		if (!max) {
+			return d;
+		}
+		d.leftMs = Math.max(max - cur.ms, 0);
+		d.afterFlag = d.leftMs >= s.timeLeftMs;
+		d.state = cur.ms >= max ? 'over' : (max - cur.ms <= p.driveWarnMs ? 'near' : 'ok');
+		var lapMs = paceMs(s, p);
+		if (d.state === 'over' || d.afterFlag || !lapMs) {
+			return d;
+		}
+		var pits = {};
+		(s.windows || []).forEach(function (w) { pits[w.latest] = true; });
+		var ms = cur.ms;
+		var ahead = 0;
+		for (var lap = s.lap + 1; lap <= s.finishLap; lap++) {
+			var next = lapMs + (pits[lap] ? p.stopCostMs || 0 : 0);
+			if (ms + next > max) {
+				break;
+			}
+			ms += next;
+			ahead += next;
+			d.changeLap = lap;
+			d.changeInMs = ahead;
+		}
+		d.changeNow = d.changeLap === null;
+		var by = d.changeNow ? s.lap : d.changeLap;
+		(s.windows || []).some(function (w) {
+			if (w.earliest > by) {
+				d.overBeforeStop = w.stop;
+				return true;
+			}
+			if (w.latest >= by) {
+				d.inWindowStop = w.stop;
+				return true;
+			}
+			return false;
+		});
+		return d;
 	}
 
 	/** A live fuel sample older than this (ms) says nothing about the car now. */
@@ -703,13 +863,18 @@
 	 * credited to whoever drove each of those laps.
 	 */
 	function stats(plan, laps) {
-		var rows = compute(plan, laps).rows;
+		var computed = compute(plan, laps);
+		var rows = computed.rows;
+		// Who drove each row, and drive time per driver, from the stretches:
+		// the same attribution as the driver time card.
+		var stretches = driveStretches(rows, paceMs(computed.summary, normalisePlan(plan)));
+		var driverAt = {};
 		var by = {};
 		var overall = { laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
 		function bucket(id) {
 			var key = id || '';
 			if (!by[key]) {
-				by[key] = { driverId: id || null, laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
+				by[key] = { driverId: id || null, laps: 0, driveMs: 0, longestMs: null, currentMs: null, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
 			}
 			return by[key];
 		}
@@ -719,28 +884,33 @@
 				return;
 			}
 			var rate = litres / covered.length;
-			covered.forEach(function (r) {
-				var b = bucket(r.driver_person_id);
+			covered.forEach(function (k) {
+				var b = bucket(driverAt[k]);
 				b.fuelL += rate;
 				b.fuelLaps += 1;
 				overall.fuelL += rate;
 				overall.fuelLaps += 1;
 			});
 		}
+		stretches.forEach(function (st, i) {
+			st.rows.forEach(function (k) { driverAt[k] = st.driverId; });
+			var b = bucket(st.driverId);
+			b.driveMs += st.raceMs;
+			overall.driveMs += st.raceMs;
+			b.longestMs = Math.max(b.longestMs || 0, st.ms);
+			if (i === stretches.length - 1) {
+				b.currentMs = st.ms;
+			}
+		});
 		var stint = [];
 		var best = null;          // { upTo, litres } for the current stint
 		var prevPit = false;
-		rows.forEach(function (r) {
-			var b = bucket(r.driver_person_id);
+		rows.forEach(function (r, index) {
+			var b = bucket(driverAt[index]);
 			var ms = num(r.lap_ms);
 			if (!r.isPace) {
 				b.laps += 1;
 				overall.laps += 1;
-				if (ms !== null) {
-					// Drive time is race time: pace laps don't count, as for min drive rules.
-					b.driveMs += ms;
-					overall.driveMs += ms;
-				}
 				if (ms !== null && !r.excluded) {
 					if (b.bestMs === null || ms < b.bestMs) { b.bestMs = ms; }
 					if (overall.bestMs === null || ms < overall.bestMs) { overall.bestMs = ms; }
@@ -751,7 +921,7 @@
 				}
 			}
 			prevPit = r.isPit;
-			stint.push(r);
+			stint.push(index);
 			if (r.usedDash !== null && r.usedDash !== undefined) {
 				best = { upTo: stint.length, litres: r.usedDash };
 			}
@@ -1183,23 +1353,34 @@
 
 	/**
 	 * A clock time in the track's time zone with its label ("14:55 CST").
-	 * An unset or unknown zone falls back to the browser's, still labelled.
+	 * An unset or unknown zone falls back to the browser's, still labelled. Given
+	 * a reference time (now), a time on a later local day than it carries "+1".
 	 */
-	function clockText(ms, zone) {
+	function clockText(ms, zone, refMs) {
 		var opts = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' };
-		var parts;
-		try {
-			parts = new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: zone || undefined }, opts)).formatToParts(new Date(ms));
-		} catch (e) {
-			parts = new Intl.DateTimeFormat('en-US', opts).formatToParts(new Date(ms));
-		}
-		var get = function (type) {
+		var fmt = function (at, o) {
+			try {
+				return new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: zone || undefined }, o)).formatToParts(new Date(at));
+			} catch (e) {
+				return new Intl.DateTimeFormat('en-US', o).formatToParts(new Date(at));
+			}
+		};
+		var get = function (parts, type) {
 			for (var i = 0; i < parts.length; i++) { if (parts[i].type === type) { return parts[i].value; } }
 			return '';
 		};
-		var clock = get('hour') + ':' + get('minute');
-		var label = get('timeZoneName');
-		return { clock: clock, zone: label, text: clock + ' ' + label };
+		var parts = fmt(ms, opts);
+		var clock = get(parts, 'hour') + ':' + get(parts, 'minute');
+		var label = get(parts, 'timeZoneName');
+		var day = '';
+		if (refMs !== undefined && refMs !== null) {
+			var dayOf = function (at) {
+				var p = fmt(at, { year: 'numeric', month: '2-digit', day: '2-digit' });
+				return get(p, 'year') + get(p, 'month') + get(p, 'day');
+			};
+			day = dayOf(ms) > dayOf(refMs) ? ' +1' : '';
+		}
+		return { clock: clock, zone: label, text: clock + ' ' + label + day };
 	}
 
 	/** "PIT IN 6": laps from the last lap done to the last lap of the next stop window. */
@@ -1246,9 +1427,25 @@
 			if (t.alarm) { chips.push({ id: 'bridge', level: 'red', label: 'Bridge: ' + t.alarm, source: 'telemetry' }); }
 			if (t.secondBridge) { chips.push({ id: 'second', level: 'amber', label: 'Second bridge', source: 'telemetry' }); }
 		}
+		if (t && t.set && t.held > 0) {
+			chips.push({ id: 'held', level: 'amber', label: 'Waiting for official lap 1 (' + t.held + ' held)', source: 'telemetry' });
+		}
 		var l = feeds && feeds.timing;
-		if (l && l.set && l.on && (l.state === 'wait' || l.state === 'bad')) {
-			chips.push({ id: 'timing', level: l.state === 'bad' ? 'red' : 'amber', label: 'Timing: not connected', source: 'timing' });
+		if (l && l.set && l.on) {
+			if (l.rejected) {
+				chips.push({ id: 'timing-rejected', level: 'red', label: 'Timing: laps rejected', source: 'timing' });
+			} else if (l.state === 'bad') {
+				chips.push({ id: 'timing', level: 'red', label: 'Timing: no connection', source: 'timing' });
+			} else if (l.state === 'wait') {
+				if (l.kind === 'stale') {
+					chips.push({ id: 'timing', level: 'amber', label: 'Timing: stale ' + shortAge(l.ageS), source: 'timing' });
+				} else if (l.kind === 'nosession') {
+					// Between sessions is normal; it is a problem only when this sheet's session should be live.
+					if (l.expected) { chips.push({ id: 'timing', level: 'amber', label: 'Timing: no session', source: 'timing' }); }
+				} else {
+					chips.push({ id: 'timing', level: 'amber', label: 'Timing: connecting', source: 'timing' });
+				}
+			}
 		}
 		return chips;
 	}
@@ -1282,6 +1479,7 @@
 		compute: compute,
 		liveFuel: liveFuel,
 		forecast: forecast,
+		driveStretches: driveStretches,
 		stats: stats,
 		pressureMethod: pressureMethod,
 		fuelPlan: fuelPlan,

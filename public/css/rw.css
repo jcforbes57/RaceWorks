@@ -739,7 +739,7 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .readout.panels .pn.stops .big { color: var(--green-hi); }
 .readout.panels .pn.stops.soon .big { color: var(--orange); }
 .readout.panels .pn.stops.now .big { color: var(--red); }
-.band { display: inline-block; padding: 0 7px; border-radius: 3px; font-weight: 700; }
+.readout.panels .band { display: inline-block; padding: 0 7px; border-radius: 3px; font-weight: 700; }
 .readout.panels .pn.fuel .big { display: flex; align-items: baseline; gap: 8px; }
 .readout.panels .pn.fuel .big .band { font-size: 1.6rem; line-height: 1.2; }
 .readout.panels .pn.fuel .big .band.res { font-size: 0.86rem; line-height: 1.4; }
@@ -748,8 +748,8 @@ table.rates-grid td input { width: 5.5rem; text-align: right; font-family: var(-
 .readout.panels .pn.pace .subs .sep { margin: 0 3px; }
 .readout.panels .pn .subs .best { color: #b39ddb; font-weight: 700; }
 .readout.panels .pn .subs .best .k { font-weight: 400; }
-.tires { cursor: help; border-bottom: 1px dotted var(--text-3); }
-.corners { display: none; color: var(--text-3); font-size: 0.64rem; }
+.readout.panels .tires { cursor: help; border-bottom: 1px dotted var(--text-3); }
+.readout.panels .corners { display: none; color: var(--text-3); font-size: 0.64rem; }
 .readout.panels .pn.pace summary { display: none; list-style: none; }
 .readout.panels .pn.pace summary::-webkit-details-marker { display: none; }
 .readout.panels .pn.drv .big { font-size: 1.6rem; }
@@ -815,7 +815,7 @@ body.pin-on .flag-banner { top: var(--pin-h, 30px); }
 	.readout.panels .pn.pace .big { font-size: 2.3rem; }
 	.readout.panels .pn .subs, .readout.panels .pn.pace .subs { font-size: 0.8rem; }
 	.readout.panels, .hdr { gap: 12px; }
-	.corners { display: block; }
+	.readout.panels .corners { display: block; }
 	.pinned { font-size: 0.85rem; padding: 0 28px; }
 	.hdr .race-window.next .race-window-no { display: inline; }
 }
@@ -1328,7 +1328,7 @@ input.under-min, .calc-val.under-min { color: var(--red) !important; border-colo
 .calc-val.warn-text { color: var(--red); font-family: var(--font); font-size: 0.72rem; text-align: left; min-width: 0; }
 
 /* Stats under the sheet. */
-.race-stats { margin: 22px 0 10px; max-width: 760px; }
+.race-stats { margin: 22px 0 10px; max-width: 920px; }
 .stats-grid td.num { font-family: var(--mono); }
 .stats-grid tr.total td { border-top: 1px solid var(--line-strong); font-weight: 700; color: var(--text); }
 
@@ -1343,6 +1343,7 @@ input.under-min, .calc-val.under-min { color: var(--red) !important; border-colo
 .race-window.lane-a { top: 2px; }
 .race-window.lane-b { bottom: 2px; }
 .race-window.next { background: rgba(255, 107, 53, 0.4); }
+.race-window.over-max { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
 .race-window-no { position: absolute; left: 3px; top: 50%; transform: translateY(-50%); font: 700 0.62rem var(--mono); color: var(--orange); }
 /* Earliest lap just left of each window, latest just right of it. */
 .race-window-from, .race-window-to { position: absolute; top: 50%; transform: translateY(-50%); font: 700 0.66rem var(--mono); color: var(--orange); white-space: nowrap; }
@@ -1588,10 +1589,10 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 .live-code35 { margin-top: 8px; }
 .live-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 0.85rem; }
 /* Time until the next stop: two columns wide, the clock times under the countdown. */
-.readout > div.stop-time { grid-column: span 2; }
-.readout > div.stop-time .sub { display: block; font-family: var(--mono); font-size: 0.78rem; color: var(--text-2); }
-.readout > div.stop-time .opens:empty { display: none; }
-.readout > div.stop-time .opens { font-size: 0.7rem; color: var(--text-3); }
+.readout > div.stop-time, .readout > div.drive-time { grid-column: span 2; }
+.readout > div.stop-time .sub, .readout > div.drive-time .sub { display: block; font-family: var(--mono); font-size: 0.78rem; color: var(--text-2); }
+.readout > div.stop-time .opens:empty, .readout > div.drive-time .sub:empty { display: none; }
+.readout > div.stop-time .opens, .readout > div.drive-time .opens { font-size: 0.7rem; color: var(--text-3); }
 /* ── Settings → Telemetry: Data Bridge flow and status ───────────────────── */
 .tap-flow { display: grid; grid-template-columns: minmax(0, 1fr) 30px minmax(0, 0.7fr) 30px minmax(0, 0.8fr); grid-template-rows: auto auto; gap: 6px 0; align-items: center; margin: 4px 0 18px; font-size: 0.8rem; }
 .tap-flow > div { display: grid; gap: 1px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--line); }
@@ -1663,3 +1664,15 @@ details.tap-setup[open] > summary h2::after { content: " ▾"; }
 	.tap-tiles { grid-template-columns: 1fr 1fr; }
 	.tap-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
+
+/* Pin the header: strip, chips, panels and timeline stay at the top while the
+   laps scroll under them (the toggle in the strip and the ⋯ menu; strategy.js
+   sets --hdr-h to the header's height). Off on a phone. */
+.pin-btn { padding: 6px 9px; line-height: 0; }
+.pin-btn[aria-pressed="true"] { color: var(--green-hi); border-color: var(--green-hi); }
+.menu-pop .mi:disabled { opacity: 0.5; cursor: default; }
+body.hdr-pinned .hdr { position: sticky; top: 0; z-index: 45; background: var(--bg); padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+body.hdr-pinned .pinned { display: none; }
+body.hdr-pinned .flag-banner { top: var(--hdr-h, 0px); }
+body.hdr-pinned.run-sheet .sheet-wrap { position: sticky; top: var(--hdr-h, 0px); z-index: 1; background: var(--bg); max-height: calc(100dvh - var(--hdr-h, 0px)); }
+@media (max-width: 760px) { .pin-btn { display: none; } }

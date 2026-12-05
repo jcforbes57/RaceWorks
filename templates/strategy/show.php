@@ -67,6 +67,9 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 			<button type="button" class="btn btn-s fuel-cmd" id="fuel-undo" data-kind="undo" data-url="<?= e(url('/strategy/' . $plan['id'] . '/fuel-command')) ?>" title="Undo last refuel: take back the last refuel the bridge counted (the wheel button, the tank level or Refuelled now). Dash used goes back and its stop is unticked">Undo</button>
 		</span>
 		<?php endif; ?>
+		<button type="button" class="btn pin-btn" id="pinbtn" aria-pressed="false" title="Pin the whole header to the top of the window while the laps scroll under it">
+			<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 1h6v1.5l-1 1v3.2l2.2 2.3V10H8.7V15H7.3V10H3.8V9l2.2-2.3V3.5l-1-1z" fill="currentColor"/></svg>
+		</button>
 		<span class="menu" id="menu">
 			<button type="button" class="btn" id="menubtn" aria-label="More" aria-haspopup="true" aria-expanded="false">⋯</button>
 			<div class="menu-pop" role="menu">
@@ -85,6 +88,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 				<a role="menuitem" href="<?= e(url('/checklists', ['plan_id' => $plan['id']])) ?>">Checklists</a>
 				<a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'] . '/logger')) ?>">Logger data</a>
 				<hr>
+				<button type="button" class="mi" role="menuitem" id="menu-pin" data-phone-note="Pin header (not on a phone: no room left for the laps)">Pin header</button>
 				<button type="button" class="mi" role="menuitem" id="menu-tires">Starting tires…</button>
 				<button type="button" class="mi" role="menuitem" id="download-csv">Download CSV</button>
 				<a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'] . '/export')) ?>" title="Each lap's time from official timing, telemetry and typing, and how official and telemetry compare">Timing CSV</a>
@@ -261,12 +265,12 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 	<h2>Stats</h2>
 	<div class="table-scroll">
 	<table class="grid stats-grid">
-		<thead><tr><th>Driver</th><th class="num">Laps</th><th class="num">Drive time</th><th class="num">Best lap</th><th class="num">Avg green</th><th class="num"><?= e($fuel) ?>/lap</th><th class="num">Laps measured</th></tr></thead>
+		<thead><tr><th>Driver</th><th class="num">Laps</th><th class="num">Drive time</th><th class="num">Longest stretch</th><th class="num">In car now</th><th class="num">Best lap</th><th class="num">Avg green</th><th class="num"><?= e($fuel) ?>/lap</th><th class="num">Laps measured</th></tr></thead>
 		<tbody id="stats-body"></tbody>
 	</table>
 	</div>
 	<p class="empty" id="stats-empty">No laps yet.</p>
-	<p class="hint">Drive time is the driver's race lap times added up (pace laps not counted). Avg green leaves out yellow, pace, in- and out-laps. <?= e($fuel) ?>/lap is measured, never the planned rate: from fuel put back in at a full-to-full stop, or the latest dash reading in a stint, shared across the laps driven in it (pace laps included, since they burn fuel). Laps measured is how many laps that covers.</p>
+	<p class="hint">Drive time is the driver's race lap times added up (pace laps not counted). Longest stretch is the most time in the car without getting out, and In car now the current driver's: fuel stops where the driver stays in don't break a stretch, and pace laps count (the max drive time rule, as the Driver time card). Avg green leaves out yellow, pace, in- and out-laps. <?= e($fuel) ?>/lap is measured, never the planned rate: from fuel put back in at a full-to-full stop, or the latest dash reading in a stint, shared across the laps driven in it (pace laps included, since they burn fuel). Laps measured is how many laps that covers.</p>
 </section>
 
 <?php if ($mode === 'race'): ?>
