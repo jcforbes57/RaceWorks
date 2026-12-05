@@ -894,8 +894,8 @@
 		if (!box) { return; }
 		box.textContent = '';
 		var total = Math.max(s.finishLap || 0, s.lap, 1);
-		var ends = S.lapEndsMs(rows);
 		var avgMs = s.avgGreenMs || (s.plan && s.plan.targetMs) || 0;
+		var ends = S.lapEndsMs(rows, avgMs);
 		var lapMs = function (lap) { return S.lapToMs(ends, lap, avgMs); };
 		var axisMs = Math.max(s.elapsedMs + Math.max(s.timeLeftMs, 0), lapMs(total), 1);
 		var frac = function (lap) { return Math.max(0, Math.min(1, lapMs(lap) / axisMs)); };
@@ -920,9 +920,9 @@
 		};
 		// A red flag whose time is known (the flags log) is drawn at that time and as long as it lasted,
 		// in place of the red laps it falls in; otherwise a red lap is red from crossing to crossing.
-		var reds = ((state.telemetry && state.telemetry.incidents) || []).filter(function (i) { return i.level === 'red'; })
-			.map(function (i) { var at = S.periodLaps(rows, i); return at && { from: at.from, to: at.to, ms: (i.end_ms || serverNow()) - i.start_ms }; })
-			.filter(Boolean);
+		var crossing = lastCrossingMs(rows);
+		var greenAt = greenFlagMs() || (crossing && s.lap > 0 ? crossing - ends[s.lap] : null);
+		var reds = S.redPeriods((state.telemetry && state.telemetry.incidents) || [], ends, greenAt, serverNow(), avgMs);
 		S.flagSpans(rows).forEach(function (f) {
 			if (f.band === 'red' && reds.some(function (r) { return r.from < f.to && r.to > f.from; })) { return; }
 			var first = Math.floor(f.from) + 1;
@@ -930,7 +930,7 @@
 			flagSpan(f.from, Math.min(f.to, s.lap), f.band, (f.band === 'red' ? 'Red flag' : 'Caution') + ', lap ' + first + (last > first ? '–' + last : ''));
 		});
 		reds.forEach(function (r) {
-			flagSpan(r.from, Math.min(r.to, s.lap), 'red', 'Red flag, ' + fmtClock(r.ms) + ', lap ' + (Math.floor(r.from) + 1));
+			flagSpan(r.from, r.to, 'red', 'Red flag, ' + fmtClock(r.ms) + (r.open ? ' (in progress)' : '') + ', lap ' + (Math.floor(r.from) + 1));
 		});
 		// The lap in progress takes live timing's flag, so a caution shows before the lap completes.
 		var o = state.official || {};
@@ -1803,6 +1803,10 @@
 		picks.forEach(function (ms, k) { sum += ms * weights[k]; wsum += weights[k]; });
 		return sum / wsum;
 	}
+	// The green flag by the clock (the sheet's green time), or null when not set.
+	function greenFlagMs() {
+		return state.plan.race_start_at ? Date.parse(String(state.plan.race_start_at).replace(' ', 'T') + 'Z') : null;
+	}
 	// When the last lap ended. If the green flag time is set and the lap times
 	// add up to within a minute of when the last lap was typed, that's exact;
 	// otherwise use when it was typed (a few seconds late, but always there).
@@ -1811,7 +1815,7 @@
 		if (!real.length) { return null; }
 		var last = real[real.length - 1];
 		var typed = last.entered_ms ? Number(last.entered_ms) : null;
-		var start = state.plan.race_start_at ? Date.parse(String(state.plan.race_start_at).replace(' ', 'T') + 'Z') : null;
+		var start = greenFlagMs();
 		if (start && !last.isPace) {
 			var byTimes = start + last.elapsedMs;
 			if (!typed || Math.abs(byTimes - typed) < 60000) { return byTimes; }

@@ -407,16 +407,49 @@ test('race laps on a time axis: a long red-flag lap takes its real time', () => 
 	assert.strictEqual(S.lapToMs(ends, 0, 100000), 0);
 });
 
-test('a flag period by the clock lands at its time inside the lap that held it', () => {
-	const t0 = Date.parse('2026-12-05T15:00:00Z');
-	const rows = S.compute(imsPlan, laps([['P', '5:00', null, { entered_ms: t0 }], ['G', '2:00', null, { entered_ms: t0 + 120000 }],
-		['R', '18:40', null, { entered_ms: t0 + 1240000 }], ['Y', '4:00', null, { entered_ms: t0 + 1480000 }]])).rows;
-	const red = S.periodLaps(rows, { start_ms: t0 + 180000, end_ms: t0 + 180000 + 898000 });
-	near(red.from, 1 + 60000 / 1120000, 1e-9, 'starts a minute into lap 2');
-	near(red.to, 1 + 958000 / 1120000, 1e-9, 'ends 14:58 later');
-	near(S.lapToMs(S.lapEndsMs(rows), red.to, 0) - S.lapToMs(S.lapEndsMs(rows), red.from, 0), 898000, 1e-6, 'as wide as it lasted on a time axis');
-	assert.strictEqual(S.periodLaps(rows, { start_ms: t0 + 9999999, end_ms: t0 + 99999999 }), null, 'after the laps run: not placed');
-	assert.strictEqual(S.periodLaps(laps([['G', '2:00']]), { start_ms: 1, end_ms: 2 }), null, 'rows without crossing times: not placed');
+test('a lap with no lap time takes the fallback lap time on the axis, so its flag shows', () => {
+	const rows = S.compute(imsPlan, laps([['G', '2:00'], ['Y', ''], ['G', '2:00']])).rows;
+	assert.deepStrictEqual(S.lapEndsMs(rows, 100000), [0, 120000, 220000, 340000]);
+	assert.deepStrictEqual(S.lapEndsMs(rows), [0, 120000, 120000, 240000], 'no fallback: as the race clock adds up');
+});
+
+test('race time back to laps: the inverse of lapToMs, past the end at the given lap time', () => {
+	const ends = [0, 120000, 1240000, 1480000];
+	assert.strictEqual(S.msToLap(ends, 680000, 100000), 1.5);
+	assert.strictEqual(S.msToLap(ends, 1480000 + 200000, 100000), 5);
+	assert.strictEqual(S.msToLap(ends, 0, 100000), 0);
+	assert.strictEqual(S.msToLap(ends, -5000, 100000), 0, 'before the green flag: lap 0');
+});
+
+test('red flags from the flags log: track scope only, at their race time and as long as they lasted', () => {
+	const ends = [0, 120000, 1240000, 1480000];
+	const start = Date.parse('2026-12-05T15:00:00Z');   // green flag by the clock
+	const red = { scope: 'track', level: 'red', start_ms: start + 180000, end_ms: start + 180000 + 898000 };
+	const car = { scope: 'car', level: 'red', label: 'Emergency 25 g', start_ms: start + 1300000, end_ms: null };
+	const yellow = { scope: 'track', level: 'yellow', start_ms: start + 1300000, end_ms: start + 1400000 };
+	const out = S.redPeriods([red, car, yellow], ends, start, start + 1500000, 100000);
+	assert.strictEqual(out.length, 1, 'a car-scope red (emergency g) and a yellow are not red flags');
+	near(out[0].from, 1 + 60000 / 1120000, 1e-9, 'starts a minute into lap 2');
+	near(out[0].to, 1 + 958000 / 1120000, 1e-9, 'ends 14:58 later');
+	assert.deepStrictEqual([out[0].ms, out[0].open], [898000, false]);
+});
+
+test('a red flag still out runs from its start to now, past the last crossing', () => {
+	const ends = [0, 120000, 240000];
+	const start = Date.parse('2026-12-05T15:00:00Z');
+	const out = S.redPeriods([{ scope: 'track', level: 'red', start_ms: start + 300000, end_ms: null }], ends, start, start + 600000, 100000);
+	assert.strictEqual(out.length, 1);
+	near(out[0].from, 2.6, 1e-9, 'a minute after the lap 2 crossing');
+	near(out[0].to, 5.6, 1e-9, 'to now, at the fallback lap time');
+	assert.deepStrictEqual([out[0].ms, out[0].open], [300000, true]);
+});
+
+test('red flags: one before the green flag is cut at the start; none without a clock anchor', () => {
+	const start = Date.parse('2026-12-05T15:00:00Z');
+	const out = S.redPeriods([{ scope: 'track', level: 'red', start_ms: start - 60000, end_ms: start + 60000 }], [0, 120000], start, start + 200000, 100000);
+	assert.deepStrictEqual([out[0].from, out[0].ms], [0, 60000]);
+	assert.deepStrictEqual(S.redPeriods([{ scope: 'track', level: 'red', start_ms: start - 90000, end_ms: start - 60000 }], [0, 120000], start, start + 200000, 100000), []);
+	assert.deepStrictEqual(S.redPeriods([{ scope: 'track', level: 'red', start_ms: 1, end_ms: 2 }], [0, 120000], null, 3, 100000), []);
 });
 
 test('dash rows carry the average L/lap since the fill', () => {

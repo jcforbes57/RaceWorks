@@ -1028,14 +1028,17 @@
 
 	/**
 	 * When each race lap ends in race time, for placing laps on a time axis:
-	 * [0, end of lap 1, end of lap 2, …] from the rows' elapsed time (laps
-	 * run, then predicted ones). Pace rows add no race time and are skipped.
+	 * [0, end of lap 1, end of lap 2, …], adding up the lap times of the
+	 * laps run, then predicted ones. Pace rows add no race time and are
+	 * skipped. A lap with no time takes fallbackMs (the average lap), so a
+	 * flag typed on it still shows; without one it adds nothing.
 	 */
-	function lapEndsMs(rows) {
+	function lapEndsMs(rows, fallbackMs) {
 		var ends = [0];
 		(rows || []).forEach(function (r) {
-			if (!r.isPace && r.raceLap > 0 && r.elapsedMs !== undefined) {
-				ends[r.raceLap] = r.elapsedMs;
+			if (!r.isPace && r.raceLap > 0) {
+				var ms = num(r.lap_ms);
+				ends[r.raceLap] = (ends[r.raceLap - 1] || 0) + (ms !== null ? ms : fallbackMs || 0);
 			}
 		});
 		return ends;
@@ -1054,42 +1057,44 @@
 		return ends[n] + (ends[n + 1] - ends[n]) * (Math.max(lap, 0) - n);
 	}
 
-	/**
-	 * Where a flag period known by the clock ({start_ms, end_ms}, end null
-	 * while it lasts) falls in race laps: {from, to} as fractional laps, from
-	 * the laps run with their crossing times (entered_ms), lap n running from
-	 * the crossing before it to its own. Null when it doesn't overlap them.
-	 */
-	function periodLaps(rows, period) {
-		var spans = [];      // each race lap run: {n, start, end} by the clock
-		var prevEnd = null;
-		(rows || []).forEach(function (r) {
-			if (r.predicted || r.isPace || !(r.raceLap > 0)) {
-				return;
-			}
-			var end = r.entered_ms ? Number(r.entered_ms) : null;
-			var start = prevEnd !== null ? prevEnd : (end !== null ? end - (num(r.lap_ms) || 0) : null);
-			if (end !== null && start !== null) {
-				spans.push({ n: r.raceLap, start: start, end: end });
-			}
-			prevEnd = end;
-		});
-		if (!spans.length) {
-			return null;
+	/** The (fractional) race lap at a race time: the inverse of lapToMs. */
+	function msToLap(ends, ms, lapMs) {
+		var last = ends.length - 1;
+		if (ms <= 0) {
+			return 0;
 		}
-		var at = function (ms) {
-			for (var i = 0; i < spans.length; i++) {
-				var l = spans[i];
-				if (ms <= l.end) {
-					return ms <= l.start ? l.n - 1 : l.n - 1 + (ms - l.start) / Math.max(l.end - l.start, 1);
-				}
-			}
-			return null;
-		};
-		var lastEnd = spans[spans.length - 1].end;
-		var from = at(period.start_ms);
-		var to = at(period.end_ms === null || period.end_ms === undefined ? lastEnd : Math.min(period.end_ms, lastEnd));
-		return from === null || to === null || to <= from ? null : { from: from, to: to };
+		if (ms >= ends[last]) {
+			return last + (lapMs > 0 ? (ms - ends[last]) / lapMs : 0);
+		}
+		var n = 1;
+		while (ends[n] < ms) {
+			n++;
+		}
+		return n - 1 + (ms - ends[n - 1]) / Math.max(ends[n] - ends[n - 1], 1);
+	}
+
+	/**
+	 * The red flags in the flags log, for the race timeline: [{from, to, ms,
+	 * open}] in race laps. Only track-scope reds are red flags (car-scope
+	 * "red" levels are the car's own alerts, such as an emergency g event),
+	 * the same rule as the server's lap flags. startMs is the green flag by
+	 * the clock; a period's race time is its clock time less that, so it lands
+	 * by the lap times, not by when rows were typed. A red still out runs to
+	 * nowMs, past the last crossing at lapMs a lap; ms is the length drawn.
+	 */
+	function redPeriods(incidents, ends, startMs, nowMs, lapMs) {
+		if (!startMs) {
+			return [];
+		}
+		return (incidents || []).filter(function (i) { return i.scope === 'track' && i.level === 'red'; })
+			.map(function (i) {
+				var open = i.end_ms === null || i.end_ms === undefined;
+				var fromMs = Math.max(i.start_ms - startMs, 0);
+				var toMs = (open ? nowMs : i.end_ms) - startMs;
+				return toMs <= fromMs ? null
+					: { from: msToLap(ends, fromMs, lapMs), to: msToLap(ends, toMs, lapMs), ms: toMs - fromMs, open: open };
+			})
+			.filter(Boolean);
 	}
 
 	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, caution), or null. */
@@ -1306,7 +1311,8 @@
 		liveFlagBand: liveFlagBand,
 		flagSpans: flagSpans,
 		lapEndsMs: lapEndsMs,
-		periodLaps: periodLaps,
+		msToLap: msToLap,
+		redPeriods: redPeriods,
 		lapToMs: lapToMs,
 		compute: compute,
 		liveFuel: liveFuel,
