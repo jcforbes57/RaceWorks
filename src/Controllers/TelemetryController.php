@@ -10,7 +10,7 @@ use RaceWorks\Core\Scope;
 use RaceWorks\Telemetry;
 
 /**
- * POST /api/telemetry: batches from the podium-tap bridge on the pit laptop.
+ * POST /api/telemetry: batches from the podium-tap bridge.
  *
  * There is no signed-in user. The X-Podium-Tap-Key header names the team
  * (Settings → Telemetry keys), and everything is written through a Scope for
