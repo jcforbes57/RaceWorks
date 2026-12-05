@@ -1928,7 +1928,7 @@
 		if (t.fill) { text += ' Filling the lap log.'; }
 		if (t.no_official_lap !== null && t.no_official_lap !== undefined) { text += ' No official lap for #' + t.no_official_lap + ' yet: filling from telemetry.'; }
 		if (t.held) { text += ' Waiting for official lap 1: ' + t.held + (t.held === 1 ? ' lap' : ' laps') + ' held.'; }
-		if (t.skipped) { text += ' Lap ' + t.skipped.lap + ' skipped: before the start (' + flagTimeFmt.format(new Date(t.skipped.start_ms)) + ').'; }
+		if (t.pre_start) { text += ' Lap ' + t.pre_start.lap + ' is a pre-start lap (before the start at ' + flagTimeFmt.format(new Date(t.pre_start.start_ms)) + '): a pace row.'; }
 		if (t.fuel_untrusted) {
 			text += ' Fuel count not trusted (an outage or a laptop restart): Dash used waits for the next refuel.';
 			stale = true;

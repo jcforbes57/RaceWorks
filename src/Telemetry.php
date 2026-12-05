@@ -911,11 +911,16 @@ final class Telemetry {
 			$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
 			return true;
 		}
-		// A lap from before the session's start is the grid, formation or a pace lap: not a row.
 		$gate = new StartGate($this->s);
-		if ($gate->held($plan, $lap) || $gate->skip($plan, $lap) !== null) {
+		if ($gate->held($plan, $lap)) {
 			return false;
 		}
+		// A lap from before the session's start (the grid, formation or a pace
+		// lap) fills a pace row (flag P) ahead of lap 1: it burns fuel and wears
+		// the car, but isn't a race lap. After a known start, laps are race laps
+		// even when the row before is a pace row.
+		$preStart = $gate->preStart($plan, $lap) !== null;
+		$started = !$preStart && $gate->start($plan, $lap) !== null;
 		$rows = $this->s->all(
 			'SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $plan['id']],
@@ -928,9 +933,11 @@ final class Telemetry {
 				$lastFilled = max($lastFilled, (int) $r['seq']);
 			}
 		}
-		// Laps the bridge missed that were from before the start take no row.
-		$missed = (int) $lap['laps_skipped'] - $gate->missedBefore($plan, $lap);
-		$firstSeq = max($lastFilled, (int) $plan['telemetry_seq_base']) + 1 + $missed;
+		// Laps the bridge missed take blank rows; those from before the start are pace rows.
+		$missed = (int) $lap['laps_skipped'];
+		$missedPre = $preStart ? $missed : $gate->missedBefore($plan, $lap);
+		$next = max($lastFilled, (int) $plan['telemetry_seq_base']) + 1;
+		$firstSeq = $next + $missed;
 		$target = null;
 		// Official timing already filled this lap (paired by when it crossed the line): that row.
 		$official = $this->s->value('SELECT id FROM timing_laps WHERE team_id = :team_id AND telemetry_lap_id = :lap', ['lap' => $lap['id']]);
@@ -947,7 +954,16 @@ final class Telemetry {
 				break;
 			}
 		}
-		$seq = $target !== null ? (int) $target['seq'] : max($maxSeq + 1, $firstSeq);
+		$placeFrom = $maxSeq + 1;
+		if ($preStart && $target !== null && $target['flag'] !== 'P') {
+			// A row the crew typed for a race lap: the pre-start lap goes in ahead of it.
+			$this->s->execute(
+				'UPDATE strategy_laps SET seq = seq + :n WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL AND seq >= :from',
+				['n' => $missed + 1, 'plan' => $plan['id'], 'from' => $next],
+			);
+			[$target, $placeFrom] = [null, $next];
+		}
+		$seq = $target !== null ? (int) $target['seq'] : max($placeFrom, $firstSeq);
 		$before = null;
 		foreach ($rows as $r) {
 			if ((int) $r['seq'] < $seq && ($before === null || (int) $r['seq'] > (int) $before['seq'])) {
@@ -964,15 +980,19 @@ final class Telemetry {
 		// none: LapFlags); a pace lap the crew marked stays one.
 		$raceFlag = $lap['start_at'] === null ? null
 			: (new LapFlags($this->s))->forLap($plan, $lap['session_id'], self::dtToMs($lap['start_at']), self::dtToMs($lap['end_at']));
-		if ($raceFlag !== null && ($target['flag'] ?? null) !== 'P') {
+		if ($preStart) {
+			$values['flag'] = 'P';
+		} elseif ($raceFlag !== null && ($target['flag'] ?? null) !== 'P') {
 			$values += ['flag' => $raceFlag, 'telemetry_flag' => 1];
 		}
 		if ($target !== null) {
 			self::write($this->s, 'strategy_laps', $target['id'], $values);
 		} else {
 			$flag = $before['flag'] ?? 'G';
-			for ($missed = $maxSeq + 1; $missed < $seq; $missed++) {
-				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1], false);
+			$flag = $started && $flag === 'P' ? 'G' : $flag;
+			for ($blank = $placeFrom; $blank < $seq; $blank++) {
+				$blankFlag = $blank - $next < $missedPre ? 'P' : $flag;
+				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $blank, 'flag' => $blankFlag, 'telemetry_placeholder' => 1], false);
 			}
 			$this->s->insert('strategy_laps', $values + ['id' => Uuid::v7(), 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag], false);
 		}
@@ -1306,7 +1326,7 @@ final class Telemetry {
 			'live_fuel' => null,
 			'second_bridge' => false,
 			'alarm' => null,
-			'skipped' => null,
+			'pre_start' => null,
 			'held' => 0,
 			'no_official_lap' => null,
 			'fuel_commands' => [],
@@ -1350,9 +1370,9 @@ final class Telemetry {
 					$status['fuel_untrusted'] = !is_numeric($trust) || (float) $trust !== 1.0;
 				}
 				unset($last['stats_json']);
-				// Why the last lap isn't on the sheet: it is from before the start.
-				$green = $status['fill'] && (int) $last['partial'] === 0 ? (new StartGate($this->s))->skip($plan, $last) : null;
-				$status['skipped'] = $green === null ? null : ['lap' => (int) $last['lap_no'], 'start_ms' => $green];
+				// Why the last lap is a pace row: it is from before the start.
+				$green = $status['fill'] && (int) $last['partial'] === 0 ? (new StartGate($this->s))->preStart($plan, $last) : null;
+				$status['pre_start'] = $green === null ? null : ['lap' => (int) $last['lap_no'], 'start_ms' => $green];
 				unset($last['start_at'], $last['session_id'], $last['partial']);
 			}
 			$status['last_lap'] = $last;
