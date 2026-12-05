@@ -68,6 +68,7 @@ final class Bridge {
 		}
 		return [
 			'v' => 1,
+			'server_utc' => (int) floor(microtime(true) * 1000),
 			'team' => $team,
 			'poll_s' => self::POLL_S,
 			'cars' => $cars,

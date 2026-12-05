@@ -1320,8 +1320,8 @@ $undoCar = function (string $n, string $dev, int $offset, string $bridge = 'A') 
 	$plan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'Race ' . $n, 'race_length_ms' => 3600000,
 		'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
 	$tA->ingest(['bridge_id' => $bridge, 'event_device_id' => 'ed-' . $dev, 'items' => [['kind' => 'session', 'device' => ['id' => $dev]]]]);
-	$send = fn (int $lap, array $used, array $trust, array $refuels, ?array $undone, int $skipped = 0, bool $partial = false, string $by = null, string $ed = null) => $tA->ingest(['bridge_id' => $by ?? $bridge, 'event_device_id' => $ed ?? 'ed-' . $dev, 'items' => [
-		$lapItem($lap, $t0 + $offset + $lap * 101000, ['laps_skipped' => $skipped, 'partial' => $partial, 'stats' => $undoStats($used, $trust, $refuels, $undone)])]]);
+	$send = fn (int $lap, array $used, array $trust, array $refuels, ?array $undone, int $skipped = 0, bool $partial = false, string $by = null, string $ed = null, int $shift = 0) => $tA->ingest(['bridge_id' => $by ?? $bridge, 'event_device_id' => $ed ?? 'ed-' . $dev, 'items' => [
+		$lapItem($lap, $t0 + $offset + $shift + $lap * 101000, ['laps_skipped' => $skipped, 'partial' => $partial, 'stats' => $undoStats($used, $trust, $refuels, $undone)])]]);
 	$rows = fn () => array_map(fn ($r) => [$r['dash_fuel_used_l'] === null ? null : round((float) $r['dash_fuel_used_l'], 2), (int) $r['is_pit'], (int) $r['telemetry_pit'], $r['notes']],
 		$a->all('SELECT dash_fuel_used_l, is_pit, telemetry_pit, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $plan]));
 	return [$plan, $send, $rows];
@@ -1425,6 +1425,36 @@ check(count(array_unique([$m1a, $m1b, $m1c])) === 3 && $m1d === $m1c
 	&& array_column(array_column((new Bridge($a))->follow()['cars'], 'commands', 'asset_id')[$m1Car], 'kind') === ['refuel', 'undo', 'refuel'],
 	'commands: refuel, undo, refuel are three commands in order; a repeat of the newest is the same command');
 
+
+
+// Round 2: partial laps are skipped only within the session, and not across a long gap.
+[$q1, $send10, $rows10] = $undoCar('999', 'undo-dev-10', 14_000_000);
+$send10(1, [5.0, 7.8], [1, 1], [0, 0], [0, 0]);
+$tA->ingest(['bridge_id' => 'A', 'event_device_id' => 'ed-undo-dev-10-race', 'items' => [['kind' => 'session', 'device' => ['id' => 'undo-dev-10']]]]);
+$send10(1, [0.0, 0.5], [1, 1], [1, 1], [0, 0], 0, true, null, 'ed-undo-dev-10-race', 20_000_000);
+$send10(2, [0.5, 3.1], [1, 1], [1, 1], [0, 0], 0, false, null, 'ed-undo-dev-10-race', 20_000_000);
+check($rows10() === [[7.8, 0, 0, null], [3.1, 0, 0, null]], 'partial: a paddock fill between sessions is not a stop on the next session\'s sheet (' . json_encode($rows10()) . ')');
+[$q2, $send11, $rows11] = $undoCar('1000', 'undo-dev-11', 30_000_000);
+$send11(1, [0, 2.6], [1, 1], [0, 0], [0, 0]);
+$send11(2, [0.0, 0.5], [1, 1], [1, 1], [0, 0], 0, true, null, null, 7_200_000);
+$send11(3, [0.5, 3.1], [1, 1], [1, 1], [0, 0], 0, false, null, null, 7_200_000);
+check(count($rows11()) === 2 && $rows11()[1][1] === 0, 'partial: skipping partial laps stops at a half hour gap');
+
+// Round 2: the server's clock, and undo targets.
+$srv = (new Bridge($a))->follow();
+check(abs($srv['server_utc'] - (int) floor(microtime(true) * 1000)) < 5000, 'commands: GET /api/bridge carries the server\'s time');
+$tgCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Target car', 'base_km' => 0, 'podium_device' => 'tg-dev']);
+$tgReport = fn (int $refuels) => $bgReport(['bridge_id' => 'tg-bridge', 'cars' => [['asset_id' => $tgCar, 'fuel' => ['refuels' => $refuels, 'undone' => 0]]]]);
+$tgTarget = fn () => array_column(array_column((new Bridge($a))->follow()['cars'], 'commands', 'asset_id')[$tgCar] ?? [], 'target', 'id');
+$tg0 = FuelCommands::create($a, $tgCar, 'undo', $editor);
+check($tgTarget() === [$tg0 => null], 'commands: with no report from the bridge an undo carries no target');
+$a->execute("UPDATE fuel_commands SET status = 'failed' WHERE team_id = :team_id AND asset_id = :c", ['c' => $tgCar]);
+(new Bridge($a))->report($tgReport(4));
+$tg1 = FuelCommands::create($a, $tgCar, 'undo', $editor);
+check($tgTarget() === [$tg1 => 4], 'commands: an undo carries the refuel count the bridge last reported');
+$tg2 = FuelCommands::create($a, $tgCar, 'refuel', $editor);
+$tg3 = FuelCommands::create($a, $tgCar, 'undo', $editor);
+check($tgTarget() === [$tg1 => 4, $tg3 => null] && $a->find('fuel_commands', $tg2)['kind'] === 'refuel', 'commands: with commands still pending the count it will target is unknown, so no target');
 
 // refuels going up with a matching undo is no refuel; one without an undone channel behaves as before.
 check(Telemetry::DEFAULT_UNDONE_CHANNEL === 'calc_fuel_undone', 'undo: the channel is calc_fuel_undone');

@@ -51,11 +51,33 @@ final class FuelCommands {
 				"SELECT id, kind FROM fuel_commands WHERE team_id = :team_id AND asset_id = :asset AND status = 'pending' ORDER BY created_at DESC, id DESC LIMIT 1",
 				['asset' => $assetId],
 			);
+			// An undo names the refuel it is for, when the bridge's last report says which
+			// (and nothing is pending ahead of it that could change that).
+			$target = $kind === 'undo' && $newest === null ? self::reportedRefuels($s, $assetId) : null;
 			return $newest !== null && $newest['kind'] === $kind ? $newest['id'] : $s->insert('fuel_commands', [
-				'asset_id' => $assetId, 'kind' => $kind, 'status' => 'pending', 'created_by' => $userId,
+				'asset_id' => $assetId, 'kind' => $kind, 'status' => 'pending', 'created_by' => $userId, 'target' => $target,
 				'created_at' => gmdate('Y-m-d H:i:s') . substr(sprintf('%.3f', microtime(true)), -4),
 			], false);
 		});
+	}
+
+	/** The refuel count the car's fuel bridge reported last (calc_fuel_refuels, within the report's freshness), or null. */
+	public static function reportedRefuels(Scope $s, string $assetId): ?int {
+		$fuelBridge = self::fuelBridgeFor($s, $assetId);
+		$rows = $s->all(
+			'SELECT bridge_id, report_json FROM bridge_reports WHERE team_id = :team_id AND reported_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL ' . Bridge::REPORT_FRESH_S . ' SECOND) ORDER BY reported_at DESC',
+		);
+		foreach ($rows as $r) {
+			if ($fuelBridge !== null && $r['bridge_id'] !== $fuelBridge) {
+				continue;
+			}
+			foreach ((json_decode((string) $r['report_json'], true)['cars'] ?? []) as $car) {
+				if (($car['asset_id'] ?? null) === $assetId && is_numeric($car['fuel']['refuels'] ?? null)) {
+					return (int) $car['fuel']['refuels'];
+				}
+			}
+		}
+		return null;
 	}
 
 	/** Fail the commands nobody picked up. */
@@ -86,12 +108,13 @@ final class FuelCommands {
 	public static function pendingByCar(Scope $s, ?string $bridgeId): array {
 		self::expire($s);
 		$out = [];
-		foreach ($s->all("SELECT id, asset_id, kind, created_at FROM fuel_commands WHERE team_id = :team_id AND status = 'pending' ORDER BY created_at, id") as $r) {
+		foreach ($s->all("SELECT id, asset_id, kind, target, created_at FROM fuel_commands WHERE team_id = :team_id AND status = 'pending' ORDER BY created_at, id") as $r) {
 			$fuelBridge = self::fuelBridgeFor($s, $r['asset_id']);
 			if ($fuelBridge !== null && $fuelBridge !== $bridgeId) {
 				continue;
 			}
-			$out[$r['asset_id']][] = ['id' => $r['id'], 'kind' => $r['kind'], 'created_utc' => Telemetry::dtToMs($r['created_at'])];
+			$out[$r['asset_id']][] = ['id' => $r['id'], 'kind' => $r['kind'], 'created_utc' => Telemetry::dtToMs($r['created_at'])]
+				+ ($r['kind'] === 'undo' ? ['target' => $r['target'] === null ? null : (int) $r['target']] : []);
 		}
 		return $out;
 	}

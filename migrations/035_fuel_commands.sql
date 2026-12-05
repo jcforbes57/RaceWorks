@@ -4,13 +4,15 @@
 -- A command is pending until a bridge status report acks its id: applied, or
 -- failed with the bridge's reason (message). Pending commands are listed per
 -- car in GET /api/bridge. created_by is the signed-in user who pressed the
--- button.
+-- button. target is, for an undo, the refuel count the bridge last reported
+-- when it was pressed: the bridge undoes only that refuel.
 CREATE TABLE IF NOT EXISTS fuel_commands (
 	id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 	team_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 	asset_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 	kind VARCHAR(10) CHARACTER SET ascii NOT NULL,
 	status VARCHAR(10) CHARACTER SET ascii NOT NULL DEFAULT 'pending',
+	target INT NULL,
 	message VARCHAR(255) NULL,
 	created_by CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
 	applied_at DATETIME(3) NULL,

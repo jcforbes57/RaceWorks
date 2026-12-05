@@ -456,6 +456,8 @@ final class Telemetry {
 
 	/** Default channels podium-tap sends for the fuel count (each can be set per car). */
 	public const DEFAULT_REFUELS_CHANNEL = 'calc_fuel_refuels';
+	/** How far back a partial lap is looked through for the last full lap of its session. */
+	public const PARTIAL_SKIP_S = 1800;
 	public const DEFAULT_TRUSTED_CHANNEL = 'calc_fuel_trusted';
 	/**
 	 * Cumulative refuels taken back with "Undo last refuel"; the refuel count itself never goes down.
@@ -544,19 +546,31 @@ final class Telemetry {
 		// The car's previous lap from a fuel laptop: another laptop's refuel
 		// count is a different counter.
 		// Partial laps never fill a row, so a refuel or undo that fell in one is
-		// seen from the next full lap: compare with the last full lap, and read
-		// the fill's "before" from the partial laps between them too.
+		// seen from the next full lap: when the car's latest lap is partial, compare
+		// with the last full lap of the same Podium session within PARTIAL_SKIP_S
+		// (the first lap of every session is partial, and a fill between sessions
+		// belongs to that boundary, not to the next session's first row); otherwise
+		// with the latest lap. The fill's "before" is read from the partial laps between.
 		$prev = $lap['asset_id'] === null ? null : $this->s->one(
-			'SELECT tl.stats_json, tl.end_at FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id AND ts.team_id = tl.team_id
-			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.end_at < :end AND tl.bridge_id = ts.fuel_bridge_id AND tl.partial = 0
+			'SELECT tl.stats_json, tl.end_at, tl.partial, tl.session_id FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id AND ts.team_id = tl.team_id
+			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.end_at < :end AND tl.bridge_id = ts.fuel_bridge_id
 			 ORDER BY tl.end_at DESC LIMIT 1',
 			['asset' => $lap['asset_id'], 'end' => $lap['end_at']],
 		);
+		if ($prev !== null && (int) $prev['partial'] === 1 && $prev['session_id'] === $lap['session_id']) {
+			$full = $this->s->one(
+				'SELECT tl.stats_json, tl.end_at, tl.partial, tl.session_id FROM telemetry_laps tl
+				 WHERE tl.team_id = :team_id AND tl.session_id = :s AND tl.end_at < :end AND tl.end_at >= DATE_SUB(:end2, INTERVAL ' . self::PARTIAL_SKIP_S . ' SECOND)
+				   AND tl.bridge_id = :bridge AND tl.partial = 0 ORDER BY tl.end_at DESC LIMIT 1',
+				['s' => $lap['session_id'], 'end' => $lap['end_at'], 'end2' => $lap['end_at'], 'bridge' => $lap['bridge_id']],
+			);
+			$prev = $full ?? $prev;
+		}
 		$prevStats = json_decode((string) ($prev['stats_json'] ?? ''), true) ?: [];
 		$between = $prev === null ? [] : array_map(fn ($j) => json_decode((string) $j, true) ?: [], $this->s->column(
-			'SELECT tl.stats_json FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id AND ts.team_id = tl.team_id
-			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.end_at < :end AND tl.end_at > :prev AND tl.bridge_id = ts.fuel_bridge_id AND tl.partial = 1',
-			['asset' => $lap['asset_id'], 'end' => $lap['end_at'], 'prev' => $prev['end_at']],
+			'SELECT tl.stats_json FROM telemetry_laps tl
+			 WHERE tl.team_id = :team_id AND tl.session_id = :s AND tl.end_at < :end AND tl.end_at > :prev AND tl.bridge_id = :bridge AND tl.partial = 1',
+			['s' => $prev['session_id'], 'end' => $lap['end_at'], 'prev' => $prev['end_at'], 'bridge' => $lap['bridge_id']],
 		));
 		$prevRefuels = $prevStats[$refCh]['last'] ?? null;
 		if (is_numeric($refuels) && is_numeric($prevRefuels) && (float) $refuels < (float) $prevRefuels) {
