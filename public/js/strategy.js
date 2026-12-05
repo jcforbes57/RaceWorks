@@ -644,12 +644,16 @@
 		if (!d || !d.laps) { return null; }
 		if (d.changeAtPit) {
 			// Each row is the car at the line, so a pit row holds the driver who got in: until the crew names them, whose time it is isn't known.
-			// name/time/max feed the header's Driver panel and pinned line, as in the normal case below.
+			// name/time/max feed the header's Driver panel and pinned line, as in the normal case below;
+			// stayed is the worst case, the driver before having stayed in, and the colour is by it.
+			var stayed = d.stayedDriverId ? driverNames[d.stayedDriverId] || 'Driver' : null;
+			var worst = stayed ? 'if ' + stayed + ' stayed in: ' + hoursMinutes(d.stayedMs) + (d.maxMs ? ' / ' + hoursMinutes(d.maxMs) : '') : '';
 			return {
 				text: 'driver change?',
-				name: 'Driver?', time: 'change?', max: '',
-				cls: 'warn', sub: 'pit at lap ' + d.changeAtPit + ': name who got in there', note: '',
+				name: 'Driver?', time: 'change?', max: '', stayed: worst,
+				cls: { over: 'bad' }[d.stayedState] || 'warn', sub: '(pit at lap ' + d.changeAtPit + ')' + (worst ? ' · ' + worst : ''), note: 'name who got in on that row',
 				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver. A pit row holds the driver getting in; enter them there and the drive time picks up from that stop.'
+					+ (stayed ? ' Until then the time shown is ' + stayed + '’s if they stayed in.' : '')
 			};
 		}
 		var name = d.driverId ? (driverNames[d.driverId] || 'Driver') : 'Driver?';
