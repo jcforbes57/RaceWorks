@@ -2646,6 +2646,16 @@ check($pnLRows === [1 => 'logger one', 2 => null, 3 => 'blank three', 4 => 'logg
 	'planned notes: telemetry\'s rows, and the blank row it leaves for a skipped lap, take theirs (' . json_encode($pnLRows) . ')');
 check((int) $a->value('SELECT COUNT(*) FROM lap_notes_planned WHERE team_id = :team_id AND plan_id = :p', ['p' => $pnLPlan]) === 0, 'planned notes: telemetry used them up');
 
+// The crew's lap form on a row telemetry already made (with a planned note folded in) keeps that text.
+$pnFormPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'PNF', 'race_length_ms' => 900000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($T - 3600000)]);
+PlannedNotes::set($a, $pnFormPlan, 1, 'planned one');
+PlannedNotes::set($a, $pnFormPlan, 2, 'planned two');
+(new Timing($a))->record($a->find('strategy_plans', $pnFormPlan), $pnCar, '64', 'rm:64:9', 'Race', array_map(fn (int $n) => ['lap' => $n, 'lap_ms' => 100000, 'total_ms' => $n * 100000, 'crossed_ms' => $T + $n * 100000], [1, 2]));
+$sl($pnFormPlan, [$slLap(Uuid::v7(), 1, ['notes' => 'typed one', 'lap_ms' => 99000]), $slLap(Uuid::v7(), 2)]);
+$fRows = array_column($a->all('SELECT seq, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnFormPlan]), 'notes', 'seq');
+check($fRows === [1 => 'planned one · typed one', 2 => 'planned two'], 'planned notes: a note typed in the lap form goes after the planned note already on that row, and a form lap with none keeps it (' . json_encode($fRows) . ')');
+
 // Deleting a lap does not move notes: they stick to the seq.
 PlannedNotes::set($a, $pnPlan, 20, 'stays on 20');
 $sl($pnPlan, [$slLap(Uuid::v7(), 3, ['deleted' => true])]);

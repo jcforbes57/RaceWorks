@@ -1551,9 +1551,14 @@ final class Telemetry {
 		} else {
 			$row['lap_source'] = $typed === null ? null : Timing::MANUAL;
 		}
-		foreach (['dash_fuel_used_l', 'entered_ms', 'notes'] as $col) {
+		foreach (['dash_fuel_used_l', 'entered_ms'] as $col) {
 			$row[$col] ??= $twin[$col];
 		}
+		// Notes typed in the form go after the waiting row's (a planned note folded into it, say), not over them.
+		$typedNote = trim((string) ($row['notes'] ?? ''));
+		$twinNote = trim((string) ($twin['notes'] ?? ''));
+		$row['notes'] = $typedNote === '' || $typedNote === $twinNote ? ($twin['notes'] ?? $row['notes'] ?? null)
+			: ($twinNote === '' ? $row['notes'] : PlannedNotes::merge($twinNote, $typedNote));
 		if ((int) $twin['is_pit'] === 1 && empty($row['is_pit'])) {
 			$row['is_pit'] = 1;
 			$row['full_tank'] = (int) $twin['full_tank'];
