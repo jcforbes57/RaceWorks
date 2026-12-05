@@ -1,0 +1,75 @@
+/* Overlay look B (TV broadcast): ported from the approved mock-up. Fonts: overlay-fonts.css. */
+:root{--ink:#0d1420;--ink2:#162133;--ink3:#22314a;--hl:#e8eef8;--dim:#9fb0c8;--accent:#ff6b35;--cls:#2fb5ff;
+ --yellow:#f2c418;--red:#ff4b4b;--purple:#7c3aed;--green:#3ccf6e;
+ --cond:"Barlow Condensed",Arial Narrow,sans-serif;--body:Barlow,Arial,sans-serif}
+html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:transparent}
+body{font-family:var(--cond);color:var(--hl);position:relative;font-variant-numeric:tabular-nums}
+.skew{transform:skewX(-12deg)} .unskew{transform:skewX(12deg)}
+
+/* Session clock, top centre */
+#clock{display:flex;align-items:stretch;height:64px;
+ filter:drop-shadow(0 4px 14px rgba(0,0,0,.55))}
+#clock>div{display:flex;align-items:center;padding:0 26px}
+#clock .sess{background:var(--ink);font-weight:700;font-size:28px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+#clock .time{background:var(--ink2);font-weight:800;font-size:44px;min-width:180px;justify-content:center}
+#clock .fl{background:var(--green);color:#04170b;font-weight:800;font-size:28px;letter-spacing:.08em;min-width:120px;justify-content:center}
+
+/* Class timing tower, left */
+#tower{width:400px;filter:drop-shadow(0 4px 14px rgba(0,0,0,.55))}
+#tower .hdr{display:flex;align-items:center;background:var(--ink);height:56px;border-left:8px solid var(--cls)}
+#tower .hdr .c{font-weight:800;font-size:34px;padding:0 14px;color:var(--cls);font-style:italic}
+#tower .hdr .lap{margin-left:auto;padding:0 16px;font-weight:700;font-size:28px;color:var(--dim)}
+#tower .hdr .lap b{color:var(--hl);font-weight:800}
+#tower .row{display:flex;align-items:center;height:58px;background:rgba(13,20,32,.9);border-top:2px solid var(--ink3)}
+#tower .row .p{width:62px;text-align:center;font-weight:800;font-size:34px}
+#tower .row .n{width:92px;font-weight:800;font-size:34px;font-style:italic}
+#tower .row .nm{flex:1;font-family:var(--body);font-weight:600;font-size:22px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tower .row .g{width:118px;text-align:right;padding-right:16px;font-weight:700;font-size:32px}
+#tower .row.us{background:var(--accent);color:#1a0800;height:66px}
+#tower .row.us .nm{color:#1a0800}
+#tower .row.us .p,#tower .row.us .n{font-size:40px}
+#tower .foot{display:flex;justify-content:space-between;background:var(--ink);height:48px;align-items:center;padding:0 16px;font-size:26px;font-weight:700;color:var(--dim);border-top:2px solid var(--ink3)}
+#tower .foot b{color:var(--hl);font-weight:800}
+
+/* Lower third */
+#l3{display:flex;align-items:stretch;height:132px;filter:drop-shadow(0 6px 18px rgba(0,0,0,.6))}
+#l3 .num{width:150px;background:var(--accent);color:#1a0800;display:flex;align-items:center;justify-content:center;font-weight:800;font-style:italic;font-size:84px;letter-spacing:-.02em}
+#l3 .id{background:var(--ink);padding:14px 30px 0 24px;min-width:420px}
+#l3 .drv{font-weight:800;font-size:54px;line-height:1;text-transform:uppercase;letter-spacing:.01em}
+#l3 .team{font-family:var(--body);font-size:24px;font-weight:600;color:var(--dim);margin-top:8px;display:flex;gap:12px;align-items:center}
+#l3 .tag{background:var(--cls);color:#001726;font-family:var(--cond);font-weight:800;font-size:24px;padding:0 10px;letter-spacing:.06em}
+#l3 .times{display:flex;background:var(--ink2)}
+#l3 .t{padding:16px 22px 0;border-left:2px solid var(--ink3);min-width:150px}
+#l3 .t .k{font-weight:700;font-size:24px;letter-spacing:.1em;color:var(--dim);text-transform:uppercase}
+#l3 .t .v{font-weight:800;font-size:44px;margin-top:4px}
+#l3 .t.cb .v{color:#c3a3ff}
+#l3 .t .s{font-family:var(--body);font-weight:600;font-size:22px;color:var(--dim)}
+#l3 .pos{background:var(--hl);color:var(--ink);padding:14px 22px 0;text-align:center}
+#l3 .pos .k{font-weight:800;font-size:24px;letter-spacing:.1em}
+#l3 .pos .v{font-weight:800;font-size:64px;line-height:1;font-style:italic}
+
+/* Predicted lap bug, sitting on the lower third */
+#lower{display:flex;flex-direction:column;align-items:flex-start}
+#pred{margin-left:150px;display:inline-flex;align-items:stretch;height:62px;filter:drop-shadow(0 4px 14px rgba(0,0,0,.55))}
+#pred .k{display:flex;align-items:center;background:var(--ink);padding:0 18px;font-weight:700;font-size:26px;letter-spacing:.1em;color:var(--dim)}
+#pred .v{display:flex;align-items:center;background:var(--ink2);padding:0 20px;font-weight:800;font-size:48px}
+#pred .dl{display:flex;align-items:center;padding:0 18px;font-weight:800;font-size:40px;min-width:110px;justify-content:center}
+#pred .dl.faster{background:var(--green);color:#04170b}#pred .dl.slower{background:var(--red);color:#1a0000}#pred .dl.even{background:var(--ink3)}
+/* Map plate, bottom right */
+#mapp{width:400px;background:rgba(13,20,32,.88);filter:drop-shadow(0 6px 18px rgba(0,0,0,.6))}
+#mapp .top{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;background:var(--ink);font-weight:800;font-size:26px;letter-spacing:.08em}
+#mapp .top span:last-child{color:var(--dim);font-weight:700}
+#mapp .tele{display:flex;border-top:2px solid var(--ink3)}
+#mapp .tele div{flex:1;padding:6px 16px;font-weight:800;font-size:36px}
+#mapp .tele small{font-size:24px;color:var(--dim);font-weight:700;margin-left:6px}
+#mapp .tele div+div{border-left:2px solid var(--ink3)}
+
+/* Caution: a full-width band under the clock, and the furniture turns flag-coloured */
+#band{position:absolute;left:0;right:0;top:110px;height:70px;display:none;align-items:center;justify-content:center;gap:40px;
+ font-weight:800;font-style:italic;font-size:48px;letter-spacing:.14em;color:#111;
+ background:repeating-linear-gradient(-60deg,var(--fc) 0 46px,color-mix(in srgb,var(--fc) 82%,#000) 46px 92px)}
+body.loud #band{display:flex}
+body.loud #clock .fl{background:var(--fc);color:#111}
+body.loud #tower .hdr{border-left-color:var(--fc)}
+body.code35 #band{color:#fff}
+body.code35 #clock .fl{color:#fff}

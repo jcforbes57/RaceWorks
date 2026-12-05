@@ -23,6 +23,7 @@ use RaceWorks\Controllers\FuelController;
 use RaceWorks\Controllers\GarageController;
 use RaceWorks\Controllers\ImportController;
 use RaceWorks\Controllers\JobsController;
+use RaceWorks\Controllers\LiveController;
 use RaceWorks\Controllers\SetupsController;
 use RaceWorks\Controllers\PeopleController;
 use RaceWorks\Controllers\RaceMonitorController;
@@ -51,6 +52,12 @@ return function (Router $r): void {
 	// Pit clock by unlisted link, for a screen in the pit box without an account.
 	$r->get('/c/{token}', [ClockController::class, 'shared'], ['public' => true]);
 	$r->get('/c/{token}/data', [ClockController::class, 'sharedData'], ['public' => true]);
+
+	// A car's public live page, overlay and JSON: no sign-in, only while its public link is on.
+	$r->get('/live/{key}', [LiveController::class, 'page'], ['public' => true]);
+	$r->get('/live/{key}/overlay', [LiveController::class, 'overlay'], ['public' => true]);
+	$r->get('/api/live/{key}.json', [LiveController::class, 'json'], ['public' => true]);
+	$r->post('/assets/{id}/live', [LiveController::class, 'manage'], ['perm' => 'core.edit']);
 
 	// Database updates after a deploy
 	$r->get('/setup/migrate', [SetupController::class, 'migrateForm'], ['perm' => 'team.manage']);

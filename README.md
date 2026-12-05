@@ -72,7 +72,7 @@ migrations/        numbered .sql files that build and change the database
 config/            config.example.php (your real config.php is never committed)
 storage/           logs and uploads (not web-reachable)
 bin/               dev-router.php for local use, migrate.php for the command line
-docs/              architecture, data model, deploy steps, strategy formulas, telemetry
+docs/              architecture, data model, deploy steps, strategy formulas, telemetry, public live page
 tests/             run.php (PHP + database), strategy-engine.test.js (Node)
 ```
 
