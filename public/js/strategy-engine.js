@@ -217,6 +217,8 @@
 		var dashHigh = null;             // the highest dash reading since the last stop or restart: {row, litres}
 		var fuelUncertain = false;       // a stop nobody ticked is guessed at: fuel left is a floor
 		var dashBase = 0;                // sinceStop where the dash count last started
+		var dashBaseUsed = 0;            // the dash reading the count started from (a restart's reading)
+		var estSince = 0;                // litres the rates say were burnt since the dash count started
 		var lastRates = ratesFor({ flag: 'G' }, p);
 
 		var ordered = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
@@ -231,6 +233,7 @@
 			var rates = ratesFor(lap, p);
 			lastRates = rates;
 			var excluded = !!Number(lap.excluded);
+			estSince += rates.burn;
 			var row = Object.assign({}, lap);
 			row.fuelSource = null;
 
@@ -267,17 +270,24 @@
 				row.dashAfterFill = true;
 				dashUsed = null;
 			} else if (dashUsed !== null && !isPit && dashHigh !== null && dashUsed < dashHigh.litres - DASH_DROP_L) {
-				row.dashRestart = { label: dashHigh.row.label, litres: dashHigh.litres };
-				restart = true;
-				// How much went in is unknown: assume none, so fuel left never reads
-				// above the truth. Later readings count the burn from here.
-				stintStartFuel = fuel + dashUsed;
-				fuelUncertain = true;
-				dashBase = sinceStop;
-				dashReadings = [];
-				dashHigh = { row: row, litres: dashUsed };
+				if (dashFitsLaps(dashUsed, estSince) && !dashFitsLaps(dashHigh.litres, dashHigh.est)) {
+					// The earlier, higher reading was the odd one: this one fits the laps run.
+					dashHigh = { row: row, litres: dashUsed, est: estSince };
+				} else {
+					row.dashRestart = { label: dashHigh.row.label, litres: dashHigh.litres };
+					restart = true;
+					// How much went in is unknown: assume none, so fuel left never reads
+					// above the truth. Later readings count the burn from here.
+					stintStartFuel = fuel + dashUsed;
+					fuelUncertain = true;
+					dashBase = sinceStop + 1;
+					dashBaseUsed = dashUsed;
+					estSince = 0;
+					dashReadings = [];
+					dashHigh = { row: row, litres: dashUsed, est: 0 };
+				}
 			} else if (dashUsed !== null && (dashHigh === null || dashUsed >= dashHigh.litres)) {
-				dashHigh = { row: row, litres: dashUsed };
+				dashHigh = { row: row, litres: dashUsed, est: estSince };
 			}
 			var estUsed = usedThisStint;    // what the rates alone said
 			var dashLeft = null;
@@ -285,10 +295,12 @@
 				dashLeft = stintStartFuel - dashUsed;
 				fuel = dashLeft;
 				usedThisStint = dashUsed;
-				dashRate = dashUsed / (sinceStop - dashBase + 1);
-				row.dashRate = dashRate;
 				row.dashLaps = sinceStop - dashBase + 1;
-				row.dashRecent = recentDashRate(dashReadings, row.dashLaps, dashUsed);
+				if (row.dashLaps > 0) {
+					dashRate = (dashUsed - dashBaseUsed) / row.dashLaps;
+					row.dashRate = dashRate;
+					row.dashRecent = recentDashRate(dashReadings, row.dashLaps, dashUsed);
+				}
 				dashReadings.push({ n: row.dashLaps, used: dashUsed, row: row });
 				if (!isPit) {
 					row.fuelSource = 'dash';
@@ -406,12 +418,14 @@
 				usedThisStint = 0;
 				sinceStop = 0;
 				dashBase = 0;
+				dashBaseUsed = 0;
+				estSince = 0;
 				fuelUncertain = false;
 				dashReadings = [];
 				dashHigh = null;
 				if (afterFill !== null) {
 					// The reading at the line that ended the stop is the new stint's first lap.
-					dashHigh = { row: row, litres: afterFill };
+					dashHigh = { row: row, litres: afterFill, est: 0 };
 					dashBase = -1;
 					usedThisStint = afterFill;
 					fuel = stintStartFuel - afterFill;
@@ -725,6 +739,16 @@
 	 * short stint); one that continues the rising count is the
 	 * in-lap's, before the fill. Nothing to compare with means in-lap.
 	 */
+	/**
+	 * Whether a dash reading is about what the laps run since the count started
+	 * should have burnt (the plan's rates): within the larger of DASH_DROP_L and
+	 * a quarter of it. Used to tell which of two readings is the odd one when the
+	 * count goes down.
+	 */
+	function dashFitsLaps(litres, estimated) {
+		return Math.abs(litres - estimated) <= Math.max(DASH_DROP_L, 0.25 * estimated);
+	}
+
 	function dashReadingIsAfterFill(isPit, litres, stintHigh) {
 		return !!isPit && stintHigh !== null && (litres < stintHigh - DASH_DROP_L || litres < stintHigh / 2);
 	}
@@ -986,6 +1010,7 @@
 		});
 		var stint = [];
 		var best = null;          // { upTo, litres } for the current stint
+		var baseUsed = 0;         // the dash reading the current count started from
 		var prevPit = false;
 		rows.forEach(function (r, index) {
 			var b = bucket(driverAt[index]);
@@ -1011,10 +1036,14 @@
 				if (best) { credit(stint, best.upTo, best.litres); }
 				stint = [];
 				best = null;
+				// A restart's own reading counts from a fill nobody saw: it is only the baseline for the laps after it.
+				baseUsed = r.dashRestart ? r.usedDash : 0;
 			}
-			stint.push(index);
-			if (r.usedDash !== null && r.usedDash !== undefined) {
-				best = { upTo: stint.length, litres: r.usedDash };
+			if (!r.dashRestart) {
+				stint.push(index);
+				if (r.usedDash !== null && r.usedDash !== undefined) {
+					best = { upTo: stint.length, litres: r.usedDash - baseUsed };
+				}
 			}
 			if (r.isPit && !r.dashAfterFill) {
 				if (r.measuredRate) {
@@ -1023,6 +1052,7 @@
 				if (best) { credit(stint, best.upTo, best.litres); }
 				stint = [];
 				best = null;
+				baseUsed = 0;
 			}
 		});
 		if (best) { credit(stint, best.upTo, best.litres); }

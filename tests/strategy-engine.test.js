@@ -486,6 +486,8 @@ const race1Dash = () => {
 	for (let i = 0; i < 10; i++) { spec.push(['G', '2:30', 'cody', i === 9 ? { dash_fuel_used_l: 30.0 } : {}]); }
 	return laps(spec);
 };
+// n green laps with dash readings at the given lap numbers.
+const dashAt = (n, at) => laps(Array.from({ length: n }, (_, i) => ['G', '2:30', 'cody', at[i + 1] !== undefined ? { dash_fuel_used_l: at[i + 1] } : {}]));
 const bigTank = Object.assign({}, imsPlan, { tank_capacity_l: 100, race_length_ms: 6 * 3600000 });
 
 test('a pit row\'s reading, lower than the stint\'s, was read after the fill: it starts the new stint', () => {
@@ -528,31 +530,39 @@ test('a pit row\'s reading that continues the stint\'s rising count is the in-la
 });
 
 test('a drop of more than 5 L on a row that is not a stop restarts the count and is flagged', () => {
-	const spec = [['G', '2:30', null, { dash_fuel_used_l: 10 }], ['G', '2:30', null, { dash_fuel_used_l: 20 }], ['G', '2:30', null, { dash_fuel_used_l: 40 }],
-		['G', '2:30', null, { dash_fuel_used_l: 5 }], ['G', '2:30', null, { dash_fuel_used_l: 7.5 }]];
-	const r = S.compute(bigTank, laps(spec));
-	assert.deepStrictEqual(r.rows[3].dashRestart, { label: '3', litres: 40 });
-	assert.ok(r.rows[3].fuelLeft <= r.rows[2].fuelLeft, 'no fuel is assumed added: never above the fuel before the drop');
-	near(r.rows[3].fuelLeft, r.rows[2].fuelLeft - (r.rows[2].fuelLeft - r.rows[3].fuelLeft), 1e-9);
-	assert.ok(r.rows[2].fuelLeft - r.rows[3].fuelLeft < 5, 'one lap of burn');
-	assert.strictEqual(r.rows[3].fuelUncertain, true);
-	assert.strictEqual(r.rows[4].fuelUncertain, true, 'stays uncertain until a stop is ticked');
-	assert.ok(!r.rows[2].fuelUncertain);
-	near(r.rows[3].dashRate, 5, 1e-9);
-	assert.strictEqual(r.rows[4].dashRestart, undefined);
-	near(r.rows[4].dashRate, 3.75, 1e-9, 'laps counted since the restart');
-	near(r.rows[4].fuelLeft, r.rows[3].fuelLeft - 2.5, 1e-9, 'later readings count the burn from the restart');
-	const c = S.stats(bigTank, laps(spec)).drivers[0];
-	near(c.fuelPerLap, (40 + 7.5) / 5, 1e-9, 'each stretch credited its own litres');
+	const spec = dashAt(23, { 10: 20, 20: 40, 21: 3, 22: 5, 23: 7 });
+	const r = S.compute(bigTank, spec);
+	assert.deepStrictEqual(r.rows[20].dashRestart, { label: '20', litres: 40 });
+	assert.ok(r.rows[20].fuelLeft <= r.rows[19].fuelLeft, 'no fuel is assumed added: never above the fuel before the drop');
+	assert.ok(r.rows[19].fuelLeft - r.rows[20].fuelLeft < 5, 'one lap of burn');
+	assert.strictEqual(r.rows[20].fuelUncertain, true);
+	assert.strictEqual(r.rows[22].fuelUncertain, true, 'stays uncertain until a stop is ticked');
+	assert.ok(!r.rows[19].fuelUncertain);
+	assert.strictEqual(r.rows[20].dashRate, undefined, 'no laps since the restart yet');
+	assert.strictEqual(r.rows[21].dashRestart, undefined);
+	near(r.rows[21].dashRate, 2, 1e-9);
+	near(r.rows[22].dashRate, 2, 1e-9, 'laps and litres counted since the restart');
+	near(r.rows[22].fuelLeft, r.rows[21].fuelLeft - 2, 1e-9, 'later readings count the burn from the restart');
+	const c = S.stats(bigTank, spec).drivers[0];
+	near(c.fuelPerLap, (40 + 4) / 22, 1e-9, '40 L over the first 20 laps, then 4 L over the 2 laps after the restart');
+	assert.strictEqual(c.fuelLaps, 22);
 });
 
 test('a splash missed at 40 L used never reads above the truth, and is not a full tank', () => {
 	const plan = Object.assign({}, bigTank, { start_fuel_l: 100 });
-	const spec = [['G', '2:30', null, { dash_fuel_used_l: 20 }], ['G', '2:30', null, { dash_fuel_used_l: 40 }], ['G', '2:30', null, { dash_fuel_used_l: 3 }]];
-	const r = S.compute(plan, laps(spec)).rows;
+	const r = S.compute(plan, dashAt(21, { 10: 20, 20: 40, 21: 3 })).rows;
 	const truth = 100 - 40 + 10 - 3;
-	assert.ok(r[2].fuelLeft <= truth, 'reads ' + r[2].fuelLeft + ', truth ' + truth);
-	assert.ok(r[2].fuelLeft < 100 - 3 - 20, 'nowhere near the full-tank assumption');
+	assert.ok(r[20].fuelLeft <= truth, 'reads ' + r[20].fuelLeft + ', truth ' + truth);
+	assert.ok(r[20].fuelLeft < 100 - 3 - 20, 'nowhere near the full-tank assumption');
+});
+
+test('a high outlier earlier in the stint is not mistaken for a missed stop when the next reading fits the laps run', () => {
+	const spec = dashAt(10, { 5: 40, 10: 20 });
+	const rows = S.compute(bigTank, spec).rows;
+	assert.strictEqual(rows[9].dashRestart, undefined);
+	assert.ok(!rows[9].fuelUncertain);
+	near(rows[9].dashRate, 2, 1e-9, '20 L over 10 laps');
+	assert.ok(S.stats(bigTank, spec).drivers[0].fuelPerLap < 4, 'not 40-odd L credited to a few laps');
 });
 
 test('a drop of 5 L or less is kept as data and does not lower the high', () => {
