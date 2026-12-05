@@ -111,7 +111,8 @@ final class Telemetry {
 		// then each lap fills the run sheet in a transaction of its own that
 		// starts by locking the sheet (fill()).
 		$fills = [];
-		self::ingestTransaction($this->s, function () use ($edId, $items, $bridge, &$counts, &$fills) {
+		$sessionAsset = null;
+		self::ingestTransaction($this->s, function () use ($edId, $items, $bridge, &$counts, &$fills, &$sessionAsset) {
 			$sessionItem = null;
 			foreach ($items as $item) {
 				if (is_array($item) && ($item['kind'] ?? null) === 'session') {
@@ -120,6 +121,7 @@ final class Telemetry {
 			}
 			$session = $this->session($edId, $sessionItem);
 			$fuelFromThisBridge = $this->pinBridge($session, $bridge);
+			$sessionAsset = $session['asset_id'];
 			$lastSampleMs = $this->lastSampleMs($session['id']);
 			$seenMs = null;
 
@@ -175,9 +177,9 @@ final class Telemetry {
 				);
 			}
 		});
-		// Laps held for a race's official lap 1 go first when they can be decided now (its 20 minutes are up).
+		// Laps held for a race's official lap 1 go first when they can be decided now (lap 1 is in, or the wait is over): any batch checks.
 		$batchLaps = array_column(array_column($fills, 0), 'id');
-		foreach (array_unique(array_column($fills, 1)) as $assetId) {
+		foreach (array_unique(array_filter([...array_column($fills, 1), $sessionAsset])) as $assetId) {
 			$this->releaseHeldForAsset($assetId, $batchLaps);
 		}
 		foreach ($fills as [$lap, $assetId, $fuelOk]) {
@@ -206,26 +208,37 @@ final class Telemetry {
 		);
 	}
 
-	/** Sheets of the car (fill on, following a Race Monitor race) whose start is near enough that laps may be held. */
+	/** Sheets of the car (fill on, following a Race Monitor race) from half an hour before their start to half an hour after their session ends. */
 	private function holdingPlans(string $assetId, ?string $planId = null): array {
 		return $this->s->all(
 			"SELECT sp.* FROM strategy_plans sp JOIN event_entries en ON en.id = sp.entry_id AND en.team_id = sp.team_id JOIN events e ON e.id = sp.event_id AND e.team_id = sp.team_id
 			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.telemetry_fill = 1 AND e.race_monitor_race IS NOT NULL AND e.race_monitor_race <> ''
-				AND sp.race_start_at IS NOT NULL AND sp.race_start_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 80 MINUTE) AND sp.race_start_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 MINUTE)"
+				AND sp.race_start_at IS NOT NULL AND sp.race_start_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 MINUTE)
+				AND DATE_ADD(sp.race_start_at, INTERVAL (sp.race_length_ms DIV 1000) + 1800 SECOND) >= UTC_TIMESTAMP()"
 				. ($planId === null ? '' : ' AND sp.id = :plan'),
 			['asset' => $assetId] + ($planId === null ? [] : ['plan' => $planId]),
 		);
 	}
 
-	/** Decide the laps the green gate held for this car, now that something may have changed: in order, as they would have filled. */
+	/**
+	 * Decide the laps the start gate held for this car, now that something may
+	 * have changed (lap 1 came, the wait ran out, or more of the batch is in):
+	 * in order, as they would have filled. Per sheet, in one transaction that
+	 * starts by locking the plan row, as fill() does, so no lap fills between.
+	 */
 	public function releaseHeldForAsset(string $assetId, array $exceptLapIds = [], ?string $planId = null): int {
 		$filled = 0;
 		foreach ($this->holdingPlans($assetId, $planId) as $plan) {
-			foreach ($this->pendingLaps($plan, $assetId) as $lap) {
-				if (!in_array($lap['id'], $exceptLapIds, true) && $this->fill($lap, $assetId, $lap['bridge_id'] === $lap['fuel_bridge_id'])) {
-					$filled++;
+			$filled += (int) self::ingestTransaction($this->s, function () use ($plan, $assetId, $exceptLapIds) {
+				$locked = $this->s->one('SELECT * FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
+				$n = 0;
+				foreach ($locked === null ? [] : $this->pendingLaps($locked, $assetId) as $lap) {
+					if (!in_array($lap['id'], $exceptLapIds, true) && $this->fill($lap, $assetId, $lap['bridge_id'] === $lap['fuel_bridge_id'])) {
+						$n++;
+					}
 				}
-			}
+				return $n;
+			});
 		}
 		return $filled;
 	}
@@ -710,7 +723,9 @@ final class Telemetry {
 				$lastFilled = max($lastFilled, (int) $r['seq']);
 			}
 		}
-		$firstSeq = max($lastFilled, (int) $plan['telemetry_seq_base']) + 1 + (int) $lap['laps_skipped'];
+		// Laps the bridge missed that were from before the start take no row.
+		$missed = (int) $lap['laps_skipped'] - $gate->missedBefore($plan, $lap);
+		$firstSeq = max($lastFilled, (int) $plan['telemetry_seq_base']) + 1 + $missed;
 		$target = null;
 		// Official timing already filled this lap (paired by when it crossed the line): that row.
 		$official = $this->s->value('SELECT id FROM timing_laps WHERE team_id = :team_id AND telemetry_lap_id = :lap', ['lap' => $lap['id']]);
@@ -738,7 +753,7 @@ final class Telemetry {
 		$values = self::lapTimeValues($target, $lap['lap_ms']) + [
 			'entered_ms' => $target['entered_ms'] ?? self::dtToMs($lap['end_at']),
 			'telemetry_lap_id' => $lap['id'],
-		] + ($fuel['ok'] ? self::fuelValues($fuel, $target ?? [], (int) $lap['laps_skipped']) : []);
+		] + ($fuel['ok'] ? self::fuelValues($fuel, $target ?? [], $missed) : []);
 		// Race control's flags over the lap win over the sheet's flag, as the
 		// logger's lap time does (Race Monitor's first, the FT200's where it has
 		// none: LapFlags); a pace lap the crew marked stays one.
@@ -1105,6 +1120,9 @@ final class Telemetry {
 		}
 		$status['car'] = $car['nickname'];
 		$status['alarm'] = (new Bridge($this->s))->alarmFor($car['id']);
+		if ($status['fill'] && $plan['race_start_at']) {
+			$this->releaseHeldForAsset($car['id'], [], $plan['id']);
+		}
 		$session = $this->s->one(
 			'SELECT id, last_seen_at, other_bridge_at FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :asset
 			 ORDER BY last_seen_at DESC LIMIT 1',

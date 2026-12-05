@@ -1374,5 +1374,66 @@ check($gRows($h4) === [], 'start gate: a refuel lap is held too');
 $h4Rows = $gRows($h4);
 check(count($h4Rows) === 1 && (int) $h4Rows[0]['is_pit'] === 1 && (float) $h4Rows[0]['telemetry_fuel_before_l'] === 9.0 && (float) $h4Rows[0]['telemetry_fuel_after_l'] === 1.1, 'start gate: released with the refuel stop ticked');
 
+// Records that cover missed laps: only the missed laps after the start take rows.
+[$m1Car, $m1] = $gSetup('RA1KEY', ['race_start_at' => Telemetry::dt($gStart)]);
+$tA->ingest(['event_device_id' => 'ed-RA1KEY', 'items' => [$gLap(1, $t0, $gStart - 50000),
+	$lapItem(3, $gStart + 100200, ['start_utc' => $gStart - 50000, 'lap_time_s' => 100.0, 'laps_skipped' => 1]), $gLap(4, $gStart + 100200, $gStart + 200200)]]);
+check(array_map('intval', array_column($gRows($m1), 'seq')) === [1, 2], 'start gate: a record covering the last pace lap and lap 1 (a missed crossing) fills row 1, not row 2');
+check((int) $a->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND telemetry_placeholder = 1', ['p' => $m1]) === 0, 'start gate: the missed pace lap adds no blank row');
+$mSched = $hNow - 900000;
+[$m2Car, $m2] = $hSetup('HH7KEY', '8807', $mSched);
+$a->update('strategy_plans', $m2, ['timing_fill' => 0]);
+$tA->ingest(['event_device_id' => 'ed-HH7KEY', 'items' => [$gLap(1, $mSched - 2000000, $mSched + 100000),
+	$lapItem(2, $mSched + 400000, ['start_utc' => $mSched + 100000, 'lap_time_s' => 200.0, 'laps_skipped' => 1]), $gLap(3, $mSched + 400000, $mSched + 500000)]]);
+$hOfficial($m2, $m2Car, '8807', 200000, $mSched + 400000 - 3000);
+check(array_map('intval', array_column($gRows($m2), 'seq')) === [1, 2] && (int) $gRows($m2)[0]['lap_ms'] === 200000, 'start gate: with a Race Monitor race, a record spanning a pace lap and lap 1 is row 1');
+
+// Our own session's lap 1 only.
+[$s1Car, $s1] = $hSetup('HH8KEY', '8808', $hNow - 900000);
+$a->update('strategy_plans', $s1, ['timing_session' => 'rm:8808:2']);
+$tA->ingest(['event_device_id' => 'ed-HH8KEY', 'items' => [$gLap(1, $hNow - 700000, $hNow - 500000)]]);
+(new Timing($a))->record(null, $s1Car, '08', 'rm:8808:1', 'Qualifying', [['lap' => 1, 'lap_ms' => 200000, 'total_ms' => 200000, 'crossed_ms' => $hNow - 500000 - 1000]]);
+check($gRows($s1) === [] && ($tA->statusForPlan($a->find('strategy_plans', $s1))['held'] ?? null) === 1, 'start gate: another session\'s lap 1 in the same race is not our start');
+(new Timing($a))->record(null, $s1Car, '08', 'rm:8808:2', 'Race', [['lap' => 1, 'lap_ms' => 200000, 'total_ms' => 200000, 'crossed_ms' => $hNow - 500000 - 1000]]);
+check(count($gRows($s1)) === 1, 'start gate: the sheet\'s own session\'s lap 1 is');
+[$s2Car, $s2] = $hSetup('HH9KEY', '8809', $hNow - 900000);
+$tA->ingest(['event_device_id' => 'ed-HH9KEY', 'items' => [$gLap(1, $hNow - 700000, $hNow - 500000)]]);
+(new Timing($a))->record(null, $s2Car, '09', 'rm:8809:0', 'Warmup', [['lap' => 1, 'lap_ms' => 200000, 'total_ms' => 200000, 'crossed_ms' => $hNow - 900000 - 7200000 + 100000]]);
+check($gRows($s2) === [], 'start gate: with no session linked, a lap 1 from long before the scheduled start (a warmup) is not the start');
+
+// The timeout waits while Race Monitor is alive for the race.
+[$t1Car, $t1] = $hSetup('HHAKEY', '8810', $hNow - 1500000);
+$a->insert('timing_flags', ['race' => '8810', 'session_key' => 'rm:8810:1', 'flag' => 'Yellow', 'started_at' => Telemetry::dt($hNow - 60000)], false);
+$tA->ingest(['event_device_id' => 'ed-HHAKEY', 'items' => [$gLap(1, $hNow - 300000, $hNow - 200000)]]);
+check($gRows($t1) === [], 'start gate: 25 minutes past the schedule with Race Monitor still sending, the lap is still held');
+$a->execute("UPDATE timing_flags SET started_at = :at WHERE team_id = :team_id AND race = '8810'", ['at' => Telemetry::dt($hNow - 1200000)]);
+$tA->ingest(['event_device_id' => 'ed-HHAKEY', 'items' => [$gLap(2, $hNow - 200000, $hNow - 100000)]]);
+check(count($gRows($t1)) === 2, 'start gate: once Race Monitor has been quiet 10 minutes the schedule is used and the held laps fill');
+[$t2Car, $t2] = $hSetup('HHBKEY', '8811', $hNow - 1500000);
+$a->update('strategy_plans', $t2, ['race_length_ms' => 1000000]);
+$a->insert('timing_flags', ['race' => '8811', 'session_key' => 'rm:8811:1', 'flag' => 'Yellow', 'started_at' => Telemetry::dt($hNow - 60000)], false);
+$tA->ingest(['event_device_id' => 'ed-HHBKEY', 'items' => [$gLap(1, $hNow - 300000, $hNow - 200000)]]);
+check(count($gRows($t2)) === 1, 'start gate: past the end of the session nothing is held, however alive Race Monitor is');
+
+// Held laps are released by any ingest and by the status poll.
+[$u1Car, $u1] = $hSetup('HHCKEY', '8812', $hNow - 600000);
+$tA->ingest(['event_device_id' => 'ed-HHCKEY', 'items' => [$gLap(1, $hNow - 590000, $hNow - 490000)]]);
+$a->update('strategy_plans', $u1, ['race_start_at' => Telemetry::dt($hNow - 1500000)]);
+$tA->ingest(['event_device_id' => 'ed-HHCKEY', 'items' => [['kind' => 'sample', 'utc' => $hNow - 1000, 'data' => ['Utc' => $hNow - 1000, 'speed' => 1.0]]]]);
+check(count($gRows($u1)) === 1, 'start gate: a batch with only samples releases the held laps');
+[$u2Car, $u2] = $hSetup('HHDKEY', '8813', $hNow - 600000);
+$tA->ingest(['event_device_id' => 'ed-HHDKEY', 'items' => [$gLap(1, $hNow - 590000, $hNow - 490000)]]);
+$a->update('strategy_plans', $u2, ['race_start_at' => Telemetry::dt($hNow - 1500000)]);
+$st = $tA->statusForPlan($a->find('strategy_plans', $u2));
+check(count($gRows($u2)) === 1 && $st['held'] === 0, 'start gate: the status poll releases them too');
+
+// Lap 1 is in but nobody released yet, and a later lap arrives: the earlier laps go first, in order.
+[$o1Car, $o1] = $hSetup('HHEKEY', '8814', $hNow - 900000);
+$oSched = $hNow - 900000;
+$tA->ingest(['event_device_id' => 'ed-HHEKEY', 'items' => [$gLap(1, $oSched + 100000, $oSched + 300000), $gLap(2, $oSched + 300000, $oSched + 400000)]]);
+$a->insert('timing_laps', ['asset_id' => $o1Car, 'session_key' => 'rm:8814:1', 'car_number' => '14', 'lap_no' => 1, 'lap_ms' => 200000, 'crossed_at' => Telemetry::dt($oSched + 300000 - 1000)], false);
+$tA->ingest(['event_device_id' => 'ed-HHEKEY', 'items' => [$gLap(3, $oSched + 400000, $oSched + 500000)]]);
+check(array_map('intval', array_column($gRows($o1), 'lap_ms')) === [200000, 100000, 100000], 'start gate: a lap arriving while earlier ones are still held is placed after them');
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

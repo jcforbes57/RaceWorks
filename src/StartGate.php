@@ -14,16 +14,16 @@ use RaceWorks\Core\Scope;
  * green flag: it is where Race Monitor starts counting our car's laps.
  *
  * The start, best source first:
- *   1. Our car's official lap 1 for the sheet's Race Monitor session (the one
- *      whose lap 1 crossed nearest the scheduled start, within 3 hours; with
- *      no schedule, the session the sheet already follows). The telemetry lap
+ *   1. Our car's official lap 1 for the sheet's own Race Monitor session (the
+ *      one it follows; with none yet, the lap 1 nearest the scheduled start,
+ *      within 3 hours and not before half an hour ahead of it). The telemetry lap
  *      paired with it (same crossing) is lap 1; laps that ended before it are
  *      skipped. Unpaired, its crossing on the telemetry clock (the car's usual
  *      clock offset) stands in, and laps ending more than the pairing window
  *      before it are skipped.
  *   2. The scheduled start, when the event has a Race Monitor race but lap 1
- *      hasn't come within 20 minutes of it (Race Monitor down, or the car
- *      never counted): laps that ended before it are skipped.
+ *      hasn't come and the wait is over (see held()): laps that ended before it
+ *      are skipped.
  *   3. The scheduled start, when the event has no Race Monitor race: laps that
  *      started before it (2 s tolerance) are skipped.
  * With none of them, nothing is known and laps fill as they always did.
@@ -31,7 +31,7 @@ use RaceWorks\Core\Scope;
  * While the event follows a Race Monitor race and lap 1 hasn't arrived, laps
  * are held (see held()), not judged by the schedule: a late start would let
  * pace laps through. Telemetry::releaseHeldForAsset() decides them when lap 1
- * arrives (Timing::record), or on the next lap after the 20 minutes are up.
+ * arrives (Timing::record), on any telemetry batch or status poll once the wait is over.
  * Official timing's laps aren't gated: Race Monitor only counts laps from the
  * start.
  */
@@ -41,42 +41,104 @@ final class StartGate {
 	/** Laps are held from this long before the scheduled start until this long after it. */
 	public const HOLD_BEFORE_MS = 1_800_000;
 	public const HOLD_AFTER_MS = 1_200_000;
+	private const SILENT_MS = 600_000;
 
 	public function __construct(private Scope $s) {
 	}
 
-	/** The moment the lap was judged against when it must be skipped (it is before the start), else null. */
+	/** The moment the lap was judged against when it must be skipped (its last lap is before the start), else null. */
 	public function skip(array $plan, array $lap): ?int {
-		$end = Telemetry::dtToMs((string) $lap['end_at']);
+		[$ref, $before] = $this->judge($plan, $lap);
+		if ($ref === null) {
+			return null;
+		}
+		// A single lap starts where the record says; of several, the last one starts a lap time before the end.
+		$start = (int) ($lap['laps_skipped'] ?? 0) === 0 && $lap['start_at'] !== null ? Telemetry::dtToMs((string) $lap['start_at']) : $this->lastLapStart($lap);
+		return $before($start, Telemetry::dtToMs((string) $lap['end_at'])) ? $ref : null;
+	}
+
+	/**
+	 * How many of the laps a record covers beyond its last (laps_skipped: the
+	 * bridge missed those crossings) are from before the start. Their times
+	 * aren't known: the record's span before its last lap is shared equally.
+	 */
+	public function missedBefore(array $plan, array $lap): int {
+		$missed = (int) ($lap['laps_skipped'] ?? 0);
+		$last = $this->lastLapStart($lap);
+		if ($missed < 1 || $last === null || $lap['start_at'] === null) {
+			return 0;
+		}
+		[$ref, $before] = $this->judge($plan, $lap);
+		if ($ref === null) {
+			return 0;
+		}
+		$from = Telemetry::dtToMs((string) $lap['start_at']);
+		$each = ($last - $from) / $missed;
+		$n = 0;
+		for ($i = 0; $i < $missed; $i++) {
+			$n += $before((int) round($from + $i * $each), (int) round($from + ($i + 1) * $each)) ? 1 : 0;
+		}
+		return $n;
+	}
+
+	private function lastLapStart(array $lap): ?int {
+		return $lap['lap_ms'] !== null ? Telemetry::dtToMs((string) $lap['end_at']) - (int) $lap['lap_ms'] : ($lap['start_at'] !== null ? Telemetry::dtToMs((string) $lap['start_at']) : null);
+	}
+
+	/**
+	 * The start the sheet is judged by and how a lap (its start and end) is
+	 * before it: [ref ms, fn(?int start, int end): bool], or [null, null].
+	 */
+	private function judge(array $plan, array $lap): array {
 		$scheduled = $plan['race_start_at'] ? Telemetry::dtToMs((string) $plan['race_start_at']) : null;
 		$official = $this->officialStart($plan, $scheduled);
 		if ($official !== null) {
-			return $end < $official['ms'] - $official['tolerance'] ? $official['ms'] : null;
+			return [$official['ms'], fn (?int $start, int $end) => $end < $official['ms'] - $official['tolerance']];
 		}
 		if ($scheduled === null) {
-			return null;
+			return [null, null];
 		}
-		if ($this->raceOf($plan)) {
-			return $end < $scheduled ? $scheduled : null;
+		if ($this->raceOf($plan) !== null) {
+			return [$scheduled, fn (?int $start, int $end) => $end < $scheduled];
 		}
-		$start = $lap['start_at'] !== null ? Telemetry::dtToMs((string) $lap['start_at'])
-			: ($lap['lap_ms'] !== null ? $end - (int) $lap['lap_ms'] : null);
-		return $start !== null && $start < $scheduled - self::TOLERANCE_MS ? $scheduled : null;
+		return [$scheduled, fn (?int $start, int $end) => $start !== null && $start < $scheduled - self::TOLERANCE_MS];
 	}
 
 	/**
 	 * Whether the lap waits for our official lap 1: the event follows a Race
-	 * Monitor race, a start is scheduled, lap 1 hasn't been received, the lap
-	 * ends from half an hour before the schedule on, and it is less than 20
-	 * minutes after the scheduled start.
+	 * Monitor race, a start is scheduled, lap 1 hasn't been received, and the
+	 * lap ends from half an hour before the schedule on. The wait ends 20
+	 * minutes after the scheduled start if Race Monitor has sent nothing for
+	 * the race for 10 minutes (it is down, or the car never counted), and
+	 * whatever it is sending, when the session is over.
 	 */
 	public function held(array $plan, array $lap, ?int $nowMs = null): bool {
 		$scheduled = $plan['race_start_at'] ? Telemetry::dtToMs((string) $plan['race_start_at']) : null;
 		$now = $nowMs ?? (int) floor(microtime(true) * 1000);
-		return $scheduled !== null && $now < $scheduled + self::HOLD_AFTER_MS
-			&& Telemetry::dtToMs((string) $lap['end_at']) >= $scheduled - self::HOLD_BEFORE_MS
-			&& $this->raceOf($plan) !== null
-			&& $this->officialStart($plan, $scheduled) === null;
+		$race = $this->raceOf($plan);
+		if ($scheduled === null || $race === null || Telemetry::dtToMs((string) $lap['end_at']) < $scheduled - self::HOLD_BEFORE_MS || $this->officialStart($plan, $scheduled) !== null) {
+			return false;
+		}
+		$over = $now >= $scheduled + self::HOLD_AFTER_MS && ($now >= $scheduled + (int) $plan['race_length_ms'] || $this->silent($race, $now));
+		return !$over;
+	}
+
+	/** Whether Race Monitor has sent nothing for the race for 10 minutes: flags, our laps, or the bridge's own report of the feed. */
+	private function silent(string $race, int $nowMs): bool {
+		$last = 0;
+		$flag = $this->s->value('SELECT MAX(started_at) FROM timing_flags WHERE team_id = :team_id AND race = :race', ['race' => $race]);
+		$lap = $this->s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND session_key LIKE :like', ['like' => 'rm:' . $race . ':%']);
+		foreach ([$flag, $lap] as $at) {
+			$last = $at === null ? $last : max($last, Telemetry::dtToMs((string) $at));
+		}
+		foreach ($this->s->column('SELECT report_json FROM bridge_reports WHERE team_id = :team_id AND reported_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)') as $json) {
+			foreach ((json_decode((string) $json, true)['race_monitor'] ?? []) as $m) {
+				if ((string) ($m['race'] ?? '') === $race && is_numeric($m['last_line_utc'] ?? null)) {
+					$last = max($last, (int) $m['last_line_utc']);
+				}
+			}
+		}
+		return $nowMs - $last >= self::SILENT_MS;
 	}
 
 	private function raceOf(array $plan): ?string {
@@ -98,19 +160,22 @@ final class StartGate {
 			"SELECT * FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND lap_no = 1 AND session_key LIKE :like ORDER BY crossed_at",
 			['asset' => $asset, 'like' => 'rm:' . $race . ':%'],
 		);
+		// The sheet's own session when it follows one; else the lap 1 nearest the scheduled start, from half an hour before it
+		// (a warmup's or qualifying's lap 1 in the same race is not ours).
 		$lap = null;
-		if ($scheduled !== null) {
-			$bestD = self::OFFICIAL_WINDOW_MS + 1;
-			foreach ($firsts as $f) {
-				$d = abs(Telemetry::dtToMs((string) $f['crossed_at']) - $scheduled);
-				if ($d < $bestD) {
-					[$lap, $bestD] = [$f, $d];
-				}
-			}
-		} else {
-			$known = $plan['timing_session'] ?? $plan['timing_seen_session'] ?? null;
+		$known = $plan['timing_session'] ?? $plan['timing_seen_session'] ?? null;
+		if ($known !== null) {
 			foreach ($firsts as $f) {
 				$lap = $f['session_key'] === $known ? $f : $lap;
+			}
+		} elseif ($scheduled !== null) {
+			$bestD = self::OFFICIAL_WINDOW_MS + 1;
+			foreach ($firsts as $f) {
+				$at = Telemetry::dtToMs((string) $f['crossed_at']);
+				$d = abs($at - $scheduled);
+				if ($at >= $scheduled - self::HOLD_BEFORE_MS && $d < $bestD) {
+					[$lap, $bestD] = [$f, $d];
+				}
 			}
 		}
 		if ($lap === null) {
