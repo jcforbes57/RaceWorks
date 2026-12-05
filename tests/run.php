@@ -1473,6 +1473,8 @@ check(Live::embedUrl('https://www.youtube.com/watch?v=8aOSqT4Tcws&t=5') === 'htt
 	&& Live::embedUrl('https://youtu.be/8aOSqT4Tcws') === 'https://www.youtube.com/embed/8aOSqT4Tcws?autoplay=1&mute=1'
 	&& Live::embedUrl('https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv') === 'https://www.youtube.com/embed/live_stream?channel=UCabcdefghijklmnopqrstuv&autoplay=1&mute=1'
 	&& Live::embedUrl('https://evil.example/watch?v=8aOSqT4Tcws') === null && Live::embedUrl('javascript:alert(1)') === null && Live::embedUrl('') === null && Live::embedUrl(null) === null, 'stream: YouTube links become embed addresses; anything else gives none');
+$lv979 = Live::channels(array_map(fn ($n) => ['name' => $n], ['Battery', 'ecu_RPM', 'psm_speed', 'psm_wheelsp', 'Latitude', 'Longitude', 'Speed', 'PredTime', 'LapDelta', 'ecu_toil']));
+check($lv979['lat'] === 'Latitude' && $lv979['lon'] === 'Longitude' && $lv979['speed'] === 'Speed' && $lv979['rpm'] === 'ecu_RPM' && $lv979['pred'] === 'PredTime' && $lv979['delta'] === 'LapDelta', 'channels: the 979\'s names (GPS Speed over psm_speed, ecu_RPM) are matched');
 $lvRun = (array) Live::channels([['name' => 'GPS_Latitude'], ['name' => 'Lng'], ['name' => 'Speed', 'units' => 'km/h'], ['name' => 'EngineRPM']]);
 check($lvRun['lat'] === 'GPS_Latitude' && $lvRun['lon'] === 'Lng' && $lvRun['rpm'] === 'EngineRPM' && abs($lvRun['speed_to_mph'] - 0.621371) < 1e-6, 'channels: the logger\'s names and the speed unit are found from the stored channels');
 @array_map('unlink', glob(Live::$cacheDir . '/*') ?: []);

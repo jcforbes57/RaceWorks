@@ -366,7 +366,7 @@ final class Live {
 				in_array($unit, ['kt', 'kts', 'knots'], true) => 1.150779,
 				default => 1.0,
 			},
-			'rpm' => $pick(['/^rpm$/i', '/^engine[_ ]?rpm$/i', '/^rpm[_ ]/i']),
+			'rpm' => $pick(['/^rpm$/i', '/^(ecu|engine)[_ ]?rpm$/i', '/^rpm[_ ]/i']),
 			'pred' => $pick(['/^pred(icted)?[_ ]?(lap)?[_ ]?time$/i']),
 			'delta' => $pick(['/^lap[_ ]?delta$/i']),
 		];
