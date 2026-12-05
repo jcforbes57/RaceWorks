@@ -265,14 +265,18 @@
 			// typo and stay as data without lowering the stint's high.
 			var afterFill = null;
 			var restart = false;
+			var noRise = false;
+			var nowN = sinceStop - dashBase + 1;
 			if (dashUsed !== null && dashReadingIsAfterFill(isPit, dashUsed, dashHigh ? dashHigh.litres : null)) {
 				afterFill = dashUsed;
 				row.dashAfterFill = true;
 				dashUsed = null;
 			} else if (dashUsed !== null && !isPit && dashHigh !== null && dashUsed < dashHigh.litres - DASH_DROP_L) {
-				if (dashFitsLaps(dashUsed, estSince) && !dashFitsLaps(dashHigh.litres, dashHigh.est)) {
+				if (dashFitsLaps(dashUsed, dashExpected(dashReadings, dashHigh.n, nowN, estSince)) && !dashFitsLaps(dashHigh.litres, dashExpected(dashReadings, dashHigh.n, dashHigh.n, dashHigh.est))) {
 					// The earlier, higher reading was the odd one: this one fits the laps run.
-					dashHigh = { row: row, litres: dashUsed, est: estSince };
+					// Fuel left still never rises on a lower reading: only the high one is corrected.
+					noRise = true;
+					dashHigh = { row: row, litres: dashUsed, est: estSince, n: nowN };
 				} else {
 					row.dashRestart = { label: dashHigh.row.label, litres: dashHigh.litres };
 					restart = true;
@@ -284,17 +288,20 @@
 					dashBaseUsed = dashUsed;
 					estSince = 0;
 					dashReadings = [];
-					dashHigh = { row: row, litres: dashUsed, est: 0 };
+					dashHigh = { row: row, litres: dashUsed, est: 0, n: 0 };
 				}
 			} else if (dashUsed !== null && (dashHigh === null || dashUsed >= dashHigh.litres)) {
-				dashHigh = { row: row, litres: dashUsed, est: estSince };
+				dashHigh = { row: row, litres: dashUsed, est: estSince, n: nowN };
 			}
 			var estUsed = usedThisStint;    // what the rates alone said
 			var dashLeft = null;
 			if (dashUsed !== null && !(inCar !== null && !isPit)) {
 				dashLeft = stintStartFuel - dashUsed;
+				if (noRise && dashLeft > fuel) {
+					dashLeft = fuel;
+				}
 				fuel = dashLeft;
-				usedThisStint = dashUsed;
+				usedThisStint = noRise ? stintStartFuel - fuel : dashUsed;
 				row.dashLaps = sinceStop - dashBase + 1;
 				if (row.dashLaps > 0) {
 					dashRate = (dashUsed - dashBaseUsed) / row.dashLaps;
@@ -425,7 +432,7 @@
 				dashHigh = null;
 				if (afterFill !== null) {
 					// The reading at the line that ended the stop is the new stint's first lap.
-					dashHigh = { row: row, litres: afterFill, est: 0 };
+					dashHigh = { row: row, litres: afterFill, est: 0, n: 1 };
 					dashBase = -1;
 					usedThisStint = afterFill;
 					fuel = stintStartFuel - afterFill;
@@ -745,6 +752,20 @@
 	 * a quarter of it. Used to tell which of two readings is the odd one when the
 	 * count goes down.
 	 */
+	/**
+	 * What the dash should read at lap count atN of the stint's count: this
+	 * stint's own rate from the readings before lap count beforeN (at least 2),
+	 * else the plan's rates (planEst, litres since the count began).
+	 */
+	function dashExpected(readings, beforeN, atN, planEst) {
+		var earlier = readings.filter(function (r) { return r.n < beforeN; });
+		if (earlier.length < 2) { return planEst; }
+		var first = earlier[0];
+		var last = earlier[earlier.length - 1];
+		if (last.n <= first.n) { return planEst; }
+		return last.used + (last.used - first.used) / (last.n - first.n) * (atN - last.n);
+	}
+
 	function dashFitsLaps(litres, estimated) {
 		return Math.abs(litres - estimated) <= Math.max(DASH_DROP_L, 0.25 * estimated);
 	}
