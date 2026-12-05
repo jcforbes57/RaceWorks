@@ -2598,9 +2598,12 @@ $rows = $pnLaps();
 check(count($saved) === 3 && $rows[0]['notes'] === 'late exit · check mirrors' && $rows[1]['notes'] === 'cold tires' && $rows[2]['notes'] === 'mine', 'planned notes: a lap typed in the form gets the planned note after its own notes');
 check($pnNote(1) === null && $pnNote(2) === null && $pnNote(9) === 'later' && $pnCount() === 1, 'planned notes: a used note is deleted and other laps\' notes stay');
 $firstId = $a->value('SELECT id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 1 AND deleted_at IS NULL', ['p' => $pnPlan]);
-check(PlannedNotes::set($a, $pnPlan, 1, 'again') === false && $pnNote(1) === null, 'planned notes: a lap that has its row refuses a planned note');
+check(PlannedNotes::set($a, $pnPlan, 1, 'again') === 'row' && $pnNote(1) === null && $pnLaps()[0]['notes'] === 'late exit · check mirrors · again',
+	'planned notes: a note saved after its lap\'s row appeared is appended to that row\'s notes, not kept or lost');
+PlannedNotes::set($a, $pnPlan, 1, '  ');
+check($pnLaps()[0]['notes'] === 'late exit · check mirrors · again' && $pnNote(1) === null, 'planned notes: clearing a seq that has a row leaves the row\'s notes alone');
 $sl($pnPlan, [$slLap($firstId, 1, ['notes' => 'edited'])]);
-check($pnLaps()[0]['notes'] === 'edited', 'planned notes: editing a row afterwards does not touch notes');
+check($pnLaps()[0]['notes'] === 'edited', 'planned notes: the row\'s own edit replaces its notes as usual');
 
 // An insert that fails takes the delete with it.
 try {

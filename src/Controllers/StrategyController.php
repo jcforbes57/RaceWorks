@@ -501,12 +501,12 @@ final class StrategyController {
 		if (!is_int($seq) || $seq < 1 || $seq > 5000 || ($note !== null && !is_string($note))) {
 			return Response::json(['error' => 'Send a lap number and a note.'], 400);
 		}
-		if (!PlannedNotes::set(scope(), $plan['id'], $seq, $note)) {
-			return Response::json(['error' => 'lap_exists', 'message' => 'That lap now has its own row: edit its note there.'], 409);
-		}
+		$where = PlannedNotes::set(scope(), $plan['id'], $seq, $note);
 		$this->bumpPlan($plan['id']);
 		return Response::json([
 			'ok' => true,
+			// 'row': the lap's row appeared first and took the text as part of its notes.
+			'appended' => $where === 'row',
 			'revision' => (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]),
 			'planned_notes' => (object) PlannedNotes::forPlan(scope(), $plan['id']),
 		]);

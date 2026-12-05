@@ -388,7 +388,14 @@
 		var caret = inlineCaret();
 		var lastReal = null;
 		// An open inline editor follows its lap through the redraw; a lap that is gone takes it with it.
-		if (inline.open && IE.reanchor(rows, inline.open) < 0) { dropInline(); }
+		if (inline.open && IE.reanchor(rows, inline.open) < 0) {
+			// A forecast lap whose row just arrived: what was typed goes to that lap's notes, not away.
+			var gone = inline.open;
+			var ahead = /^forecast-(\d+)$/.exec(gone.id);
+			var typed = ahead && gone.key === 'notes' && gone.el && state.editor.is_me ? gone.el.value : null;
+			dropInline();
+			if (typed !== null) { setTimeout(function () { savePlannedNote(Number(ahead[1]), typed, null, gone.id); }, 0); }
+		}
 		var colKeyList = COLS.map(colKey);
 		var runsByNo = {};
 		if (mode() === 'practice' && lastSummary && lastSummary.runs) {
@@ -3227,15 +3234,14 @@
 		RW.postJSON('/strategy/' + planId + '/planned-note', { seq: seq, note: text })
 			.then(function (res) {
 				state.planned = res.planned_notes;
-				adoptRevision(res.revision);
+				adoptRevision(res.revision, !!res.appended);
 				render();
 			})
 			.catch(function (err) {
 				var lost = err.status === 409 && err.data && err.data.editor;
 				if (lost) { state.editor = err.data.editor; }
 				if (was) { state.planned[seq] = was; } else { delete state.planned[seq]; }
-				state.problem = lost ? 'You are no longer in control. That note was not saved.'
-					: err.status === 409 ? 'That lap now has its own row: edit its note there.' : 'Offline. That note was not saved.';
+				state.problem = lost ? 'You are no longer in control. That note was not saved.' : 'Offline. That note was not saved.';
 				render();
 				poll();
 			});

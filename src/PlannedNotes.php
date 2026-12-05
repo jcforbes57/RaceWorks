@@ -28,13 +28,25 @@ final class PlannedNotes {
 		return $out;
 	}
 
-	/** Set the note for a seq, or clear it with null/blank. Returns false when a live lap row already holds that seq. */
-	public static function set(Scope $s, string $planId, int $seq, ?string $note): bool {
-		$note = $note === null ? '' : trim($note);
-		$note = mb_substr($note, 0, self::MAX);
+	/**
+	 * Set the note for a seq, or clear it with null/blank. Returns 'planned' when
+	 * it is kept as a planned note, 'row' when the lap's row appeared first and
+	 * the text was appended to that row's notes instead.
+	 *
+	 * The plan row is locked first, as storeLaps and the fills do, so a note
+	 * saved as a row is created lands on the row or is folded into it, never
+	 * orphaned under a seq that already has one.
+	 */
+	public static function set(Scope $s, string $planId, int $seq, ?string $note): string {
+		$note = mb_substr(trim((string) $note), 0, self::MAX);
 		return $s->transaction(function () use ($s, $planId, $seq, $note) {
-			if ($s->value('SELECT COUNT(*) FROM strategy_laps WHERE plan_id = :plan AND team_id = :team_id AND seq = :seq AND deleted_at IS NULL', ['plan' => $planId, 'seq' => $seq]) > 0) {
-				return false;
+			$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $planId]);
+			$lap = $s->one('SELECT id, notes FROM strategy_laps WHERE plan_id = :plan AND team_id = :team_id AND seq = :seq AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1', ['plan' => $planId, 'seq' => $seq]);
+			if ($lap !== null) {
+				if ($note !== '') {
+					$s->update('strategy_laps', $lap['id'], ['notes' => self::merge($lap['notes'], $note)]);
+				}
+				return 'row';
 			}
 			$row = $s->one('SELECT id FROM lap_notes_planned WHERE plan_id = :plan AND seq = :seq AND team_id = :team_id FOR UPDATE', ['plan' => $planId, 'seq' => $seq]);
 			if ($note === '') {
@@ -46,7 +58,7 @@ final class PlannedNotes {
 			} else {
 				$s->insert('lap_notes_planned', ['plan_id' => $planId, 'seq' => $seq, 'note' => $note, 'updated_by' => Auth::userId()]);
 			}
-			return true;
+			return 'planned';
 		});
 	}
 
