@@ -3734,6 +3734,37 @@ $snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
 $snLast = $a->value("SELECT id FROM sentinel_commands WHERE team_id = :team_id AND status = 'pending'", []);
 $snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snLast, 'status' => 'failed', 'message' => 'the car is moving: speed 42 mph 3 s ago']]);
 check(Sentinel::view($a, $stCar)['apply_needs_confirm'] === true, 'sentinel view: a refused unconfirmed Apply asks for the confirmation next time');
+// Whether telemetry shows the car standing, for Apply's stream-risk warning.
+$mvCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Motion car', 'base_km' => 0]);
+$mvNow = (int) floor(microtime(true) * 1000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === 'idle', 'sentinel motion: no telemetry at all is idle');
+$mvSession = $a->insert('telemetry_sessions', ['asset_id' => $mvCar, 'podium_event_device_id' => 'ed-motion', 'channels_json' => json_encode([['name' => 'Speed', 'units' => 'mph']]), 'last_seen_at' => gmdate('Y-m-d H:i:s')]);
+$mvAt = fn (int $ms) => gmdate('Y-m-d H:i:s', intdiv($ms, 1000)) . sprintf('.%03d', $ms % 1000);
+$mvSamples = function (array $speeds, int $endAgoMs, int $stepMs = 1000) use ($mvSession, $teamA, $mvNow, $mvAt): void {
+	db()->run('DELETE FROM telemetry_samples WHERE session_id = :s', ['s' => $mvSession]);
+	foreach (array_values($speeds) as $i => $v) {
+		$at = $mvNow - $endAgoMs - (count($speeds) - 1 - $i) * $stepMs;
+		db()->run('INSERT INTO telemetry_samples (session_id, at, team_id, data_json) VALUES (:s, :at, :t, :d)', ['s' => $mvSession, 'at' => $mvAt($at), 't' => $teamA, 'd' => json_encode($v === null ? [] : ['Speed' => $v])]);
+	}
+};
+$mvSamples(array_fill(0, 36, 0), 2000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === 'standing', 'sentinel motion: 35 s of samples at 0 mph, the latest 2 s old, is standing');
+$mvSamples(array_merge([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3], array_fill(0, 15, 0)), 2000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: one sample at 3 mph in the last 30 s is not standing');
+$mvSamples(array_fill(0, 20, 0), 2000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: only 20 s of samples is not standing');
+$mvSamples(array_fill(0, 6, 0), 2000, 7000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: samples more than 5 s apart are not standing');
+$mvSamples(array_fill(0, 36, 0), 15000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: the latest sample 15 s old is not standing (nor idle)');
+$mvSamples(array_merge(array_fill(0, 20, 0), [null], array_fill(0, 15, 0)), 2000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: a sample with no speed is not standing');
+$mvSamples(array_fill(0, 36, 0), 11 * 60 * 1000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === 'idle', 'sentinel motion: nothing for over 10 min is idle');
+$mvSamples(array_fill(0, 36, 0), 2000);
+$a->update('telemetry_sessions', $mvSession, ['channels_json' => json_encode([['name' => 'RPM', 'units' => '']])]);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: no speed channel is not standing');
+check(array_key_exists('motion', Sentinel::view($a, $stCar)), 'sentinel view: carries motion for Apply');
 // Apply needs drift.
 $snReport('zeus-bridge', [$snEntry('ok')]);
 check($snPost($stEng, 'apply')->status === 422 && Stream::view($a, Stream::record($a, $stCar))['sentinel']['drift'] === 0, 'sentinel apply: refused when the last read shows nothing differs');

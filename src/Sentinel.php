@@ -9,7 +9,7 @@ use RaceWorks\Core\Uuid;
 /**
  * The car's Sentinel (in-car video) settings, read and applied by the
  * podium-tap bridge (docs/stream.md "Sentinel"; podium-tap
- * docs/raceworks-api.md section 5).
+ * docs/raceworks-api.md section 6).
  *
  * The bridge holds the Sentinel login and the wanted values; RaceWorks keeps
  * the latest `sentinel` entry of its status report per car, shows want / have
@@ -25,6 +25,13 @@ final class Sentinel {
 	/** Where someone presses Start after a save. */
 	public const START_URL = 'https://scc.candelaria-racing.com/';
 	private const MESSAGE_MAX = 250;
+	/** Standing: speed under 1 mph on every sample of the last 30 s, the latest under 10 s old, no gap over 5 s. */
+	private const STAND_S = 30;
+	private const STAND_FRESH_S = 10;
+	private const STAND_GAP_S = 5;
+	private const STAND_MPH = 1.0;
+	/** Idle: no telemetry from the car for this long. */
+	private const IDLE_S = 600;
 	private const MAX_SETTINGS = 40;
 
 	// ── From the bridge ─────────────────────────────────────────────────────
@@ -231,9 +238,52 @@ final class Sentinel {
 				'created_utc' => gmdate('Y-m-d\TH:i:s\Z', intdiv(Telemetry::dtToMs($c['created_at']), 1000)),
 			], $commands),
 			'pending' => array_values(array_unique(array_column(array_filter($commands, fn ($c) => $c['status'] === 'pending'), 'kind'))),
+			'motion' => self::motion($s, $assetId, $now * 1000),
 			// The bridge refused the last Apply, sent without the stream-risk confirmation: offer it with one.
 			'apply_needs_confirm' => $lastApply !== null && $lastApply['status'] === 'failed' && !(bool) $lastApply['confirm_stream_risk'],
 		];
+	}
+
+	/**
+	 * What the car's telemetry says about it moving, for whether Apply must
+	 * warn about the stream: 'standing' (every sample of the last 30 s under
+	 * 1 mph, the latest under 10 s old, none more than 5 s apart), 'idle' (no
+	 * telemetry for over 10 min: whether the car is stopped is then for the
+	 * stream status to say), or null when it can't tell (moving, a gap, no
+	 * speed channel). Null means warn. The bridge checks again for itself.
+	 */
+	public static function motion(Scope $s, string $assetId, int $nowMs): ?string {
+		$session = $s->one('SELECT id, channels_json FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :a ORDER BY last_seen_at DESC LIMIT 1', ['a' => $assetId]);
+		$latest = $session === null ? null : $s->value('SELECT MAX(at) FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s', ['s' => $session['id']]);
+		$latestMs = $latest === null ? null : Live::dtMs((string) $latest);
+		if ($latestMs === null || $nowMs - $latestMs > self::IDLE_S * 1000) {
+			return 'idle';
+		}
+		if ($nowMs - $latestMs > self::STAND_FRESH_S * 1000) {
+			return null;
+		}
+		$ch = Live::channels(json_decode((string) $session['channels_json'], true) ?: []);
+		if ($ch['speed'] === null) {
+			return null;
+		}
+		$from = $latestMs - self::STAND_S * 1000;
+		$rows = $s->all(
+			'SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at >= :from ORDER BY at',
+			['s' => $session['id'], 'from' => gmdate('Y-m-d H:i:s', intdiv($from - self::STAND_GAP_S * 1000, 1000))],
+		);
+		$prev = null;
+		foreach ($rows as $r) {
+			$at = Live::dtMs((string) $r['at']);
+			$v = (json_decode((string) $r['data_json'], true) ?: [])[$ch['speed']] ?? null;
+			if (!is_numeric($v) || abs((float) $v * $ch['speed_to_mph']) >= self::STAND_MPH) {
+				return null;
+			}
+			if ($prev === null ? $at > $from : $at - $prev > self::STAND_GAP_S * 1000) {
+				return null;
+			}
+			$prev = $at;
+		}
+		return $prev === null ? null : 'standing';
 	}
 
 	/** One audit entry in words, or null when it isn't a Sentinel one. */

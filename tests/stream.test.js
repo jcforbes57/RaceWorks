@@ -233,11 +233,20 @@ test('sentinel: Apply lists only what differs, values as on/off', () => {
 });
 
 test('sentinel: Apply names the stream risk while the car feed is up, or after an unconfirmed Apply was refused', () => {
+	// Unsure: warn.
 	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN() }, { car_feed: { up: true } }), 0), true);
-	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN() }, { car_feed: { up: false } }), 0), false);
-	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN() }, { car_feed: { up: true } }), 60), false);
-	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ apply_needs_confirm: true }) }, { car_feed: { up: false } }), 0), true);
-	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN(), status: null }), 0), false);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN() }, { car_feed: { up: false } }), 0), true);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN(), status: null }), 0), true);
+	// Telemetry shows it standing: no warning, even with the feed up, while that read is under 10 s old.
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'standing' }) }, { car_feed: { up: true } }), 0), false);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'standing' }) }, { car_feed: { up: true } }), 11), true);
+	// No telemetry for 10 min: no warning only with a fresh status showing the car feed down.
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'idle' }) }, { car_feed: { up: false } }), 0), false);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'idle' }) }, { car_feed: { up: true } }), 0), true);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'idle' }) }, { car_feed: { up: false } }), 60), true);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'idle' }), status: null }), 0), true);
+	// The bridge refused one sent without it: warn.
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'standing', apply_needs_confirm: true }) }, { car_feed: { up: false } }), 0), true);
 });
 
 test('ago: seconds, minutes, hours', () => {
