@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
-use RaceWorks\Core\Uuid;
 
 /**
  * The run sheet's "Refuelled now" and "Undo last refuel" buttons, and what the
@@ -125,25 +124,16 @@ final class FuelCommands {
 	 * the car's fuel bridge.
 	 */
 	public static function ack(Scope $s, mixed $acks, ?string $bridgeId): void {
-		if (!is_array($acks)) {
-			return;
-		}
-		foreach (array_slice($acks, 0, 100) as $a) {
-			$id = is_array($a) ? ($a['id'] ?? null) : null;
-			$status = is_array($a) ? ($a['status'] ?? null) : null;
-			if (!is_string($id) || !Uuid::valid($id) || !in_array($status, ['applied', 'failed'], true)) {
-				continue;
-			}
-			$car = $s->value('SELECT asset_id FROM fuel_commands WHERE team_id = :team_id AND id = :id', ['id' => $id]);
+		foreach (Bridge::acks($acks, self::MESSAGE_MAX) as $a) {
+			$car = $s->value('SELECT asset_id FROM fuel_commands WHERE team_id = :team_id AND id = :id', ['id' => $a['id']]);
 			$fuelBridge = $car === null ? null : self::fuelBridgeFor($s, $car);
 			if ($car === null || ($fuelBridge !== null && $fuelBridge !== $bridgeId)) {
 				continue;
 			}
-			$at = is_numeric($a['applied_utc'] ?? null) && $a['applied_utc'] > 946684800000 && $a['applied_utc'] < (time() + 86400) * 1000 ? (int) $a['applied_utc'] : (int) floor(microtime(true) * 1000);
 			$s->execute(
 				"UPDATE fuel_commands SET status = :status, message = :message, applied_at = :at, updated_at = UTC_TIMESTAMP()
 				 WHERE team_id = :team_id AND id = :id AND status = 'pending'",
-				['status' => $status, 'message' => mb_substr(trim((string) ($a['message'] ?? '')), 0, self::MESSAGE_MAX) ?: null, 'at' => Telemetry::dt($at), 'id' => $id],
+				['status' => $a['status'], 'message' => $a['message'], 'at' => $a['at'], 'id' => $a['id']],
 			);
 		}
 	}

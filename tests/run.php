@@ -3625,6 +3625,96 @@ $stBefore = $a->find('assets', $stCar);
 check($stSeq() === $stSeqE + 1, 'car form: changing the overlay look there tells the host too');
 ($stAssetsDef['after_save'])($stCar, ['live_look' => 'b', 'live_layout' => null, 'tank_capacity_l' => $stBefore['tank_capacity_l']], $stBefore, null, []);
 check($stSeq() === $stSeqE + 1, 'car form: saving with the same overlay does not');
+
+// ── Sentinel: the bridge's read of the car's in-car video settings, Check now and Apply ──
+use RaceWorks\Sentinel;
+
+$a->update('assets', $stCar, ['podium_device' => 'SENTDEV']);
+$snNow = (int) floor(microtime(true) * 1000);
+$snEntry = fn (string $state, array $over = []) => $over + [
+	'asset_id' => $stCar, 'number' => '979', 'serial' => 'PROD-1054', 'state' => $state, 'checked_utc' => $snNow - 60000, 'error' => null,
+	'settings' => [
+		['key' => 'streaming_endpoint', 'label' => 'Destination', 'ok' => $state !== 'drift', 'want' => 'zeus ingest · rtmp://203.0.113.7:1935/live2/•••', 'have' => 'YouTube · rtmp://a.rtmp.youtube.com/live2/•••'],
+		['key' => 'add_gps_overlay', 'label' => 'GPS overlay', 'ok' => $state !== 'drift', 'want' => false, 'have' => $state === 'drift'],
+		['key' => 'auto_start_speed_threshold', 'label' => 'Auto-start speed (mph)', 'ok' => true, 'want' => 20, 'have' => 20],
+	],
+	'system_operations' => 'save', 'start_needed' => true,
+	'device' => ['status' => 'UNKNOWN', 'last_seen_utc' => null, 'frames_streamed' => 0],
+	'last_apply' => null,
+];
+$snReport = fn (string $bridge, array $entries, array $acks = []) => (new Bridge($a))->report(['bridge_id' => $bridge, 'cars' => [], 'sentinel' => $entries, 'commands' => $acks]);
+
+// Before any bridge reports it: no Sentinel, and the buttons are refused.
+check(Sentinel::view($a, $stCar) === null && Stream::view($a, Stream::record($a, $stCar))['sentinel'] === null, 'sentinel: none until a bridge reports it');
+check(throws(fn () => Sentinel::command($a, $stCar, 'sentinel_check', false, null)), 'sentinel: Check now is refused while no bridge reports the car\'s Sentinel');
+
+// The report is kept per car, reduced to the shown fields; a stream key that slipped through is masked.
+$snReport('zeus-bridge', [
+	$snEntry('drift', ['error' => 'Sentinel said: bad rtmp://1.2.3.4:1935/live2/REALKEY123 here', 'secret_extra' => 'never']),
+	['asset_id' => $stB, 'state' => 'ok'], ['asset_id' => 'not-a-uuid', 'state' => 'ok'], ['asset_id' => null, 'state' => 'ok'],
+]);
+$snSt = Sentinel::status($a, $stCar);
+check($snSt['state'] === 'drift' && $snSt['bridge_id'] === 'zeus-bridge' && count($snSt['settings']) === 3 && $snSt['start_needed'] === true && !array_key_exists('secret_extra', $snSt), 'sentinel store: the car\'s entry is kept with its bridge, only the known fields');
+check(!str_contains((string) $snSt['error'], 'REALKEY123') && str_contains((string) $snSt['error'], 'rtmp://1.2.3.4:1935/live2/•••'), 'sentinel store: an unredacted rtmp key is masked before it is stored');
+check((int) db()->value('SELECT COUNT(*) FROM sentinel_status') === 1, 'sentinel store: entries for another team\'s car or no car are dropped');
+check(Sentinel::clean(['state' => 'weird', 'settings' => 'x', 'start_needed' => 'yes'])['state'] === 'unknown' && Sentinel::clean(['settings' => 'x'])['settings'] === [] && Sentinel::clean(['start_needed' => 'yes'])['start_needed'] === false, 'sentinel clean: wrong types are dropped, an unknown state is unknown');
+check(Sentinel::mask('zeus ingest · rtmp://h:1935/live2/abc') === 'zeus ingest · rtmp://h:1935/live2/•••' && Sentinel::mask('rtmp://h:1935/live2/•••') === 'rtmp://h:1935/live2/•••' && Sentinel::mask('no url here') === 'no url here', 'sentinel mask: the last path segment of an rtmp URL');
+
+// The page sees it with the stream: drift, start needed; the light warns.
+$snView = Stream::view($a, Stream::record($a, $stCar))['sentinel'];
+check($snView['state'] === 'drift' && $snView['drift'] === 2 && $snView['start_needed'] === true && $snView['start_url'] === Sentinel::START_URL && $snView['stale'] === false && $snView['checked_age_s'] >= 59 && $snView['pending'] === [], 'sentinel view: drift counted, start needed, fresh');
+check(Sentinel::view($a, $stCar, time() + Sentinel::STALE_S + 120)['stale'] === true, 'sentinel view: a read older than 15 min is stale');
+check(str_contains($stCall('GET', '/assets/' . $stCar . '/stream.json', $stView)->body, '"sentinel":{"state":"drift"') && str_contains($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng)->body, '"start_needed":true'), 'sentinel: stream.json and the run sheet\'s poll carry it, for viewers too');
+check(str_contains($stPage($stEng), 'class="sentinel-panel" data-can-edit="1"') && str_contains($stPage($stView), 'class="sentinel-panel"></div>'), 'sentinel: the Stream page has the section, with the buttons for editors only');
+
+// Check now and Apply: sheet-edit permission, JSON, audited, one per press.
+$snPost = fn (?string $sess, string $kind, array $body = []) => $stCall('POST', '/assets/' . $stCar . '/sentinel/' . $kind, $sess, null, json_encode($body));
+check($snPost($stView, 'check')->status === 403 && $snPost($stEng, 'check', [])->status === 200, 'sentinel check: a viewer cannot; an engineer can');
+check($stCall('POST', '/assets/' . $stCar . '/sentinel/check', $stEng, null, '{}', null)->status === 419, 'sentinel check: the form token is needed');
+$snPost($stEng, 'check');
+check((int) $a->value("SELECT COUNT(*) FROM sentinel_commands WHERE team_id = :team_id AND kind = 'sentinel_check'", []) === 1, 'sentinel check: a second press while one is pending is the same command');
+check(Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'Sentinel Check now sent', 'sentinel check: audited on the stream');
+$snApply = $snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
+check($snApply->status === 200 && $stJ($snApply)['stream']['sentinel']['pending'] === ['sentinel_apply', 'sentinel_check'], 'sentinel apply: queued; the answer shows both waiting');
+$snPost($stEng, 'apply', ['confirm_stream_risk' => true]);
+check((int) $a->value("SELECT COUNT(*) FROM sentinel_commands WHERE team_id = :team_id AND kind = 'sentinel_apply'", []) === 2 && Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'Sentinel Apply sent (stream risk confirmed)', 'sentinel apply: a confirmed apply is a new command, audited as such');
+
+// GET /api/bridge: offered only to the bridge that reports the car's Sentinel, after the fuel commands.
+$snCar = fn (array $follow) => array_values(array_filter($follow['cars'], fn ($c) => $c['asset_id'] === $stCar))[0] ?? null;
+$snCmds = $snCar((new Bridge($a))->follow(null, 'zeus-bridge'))['commands'];
+check(array_column($snCmds, 'kind') === ['sentinel_check', 'sentinel_apply', 'sentinel_apply'] && $snCmds[1]['confirm_stream_risk'] === false && $snCmds[2]['confirm_stream_risk'] === true && !array_key_exists('confirm_stream_risk', $snCmds[0]) && is_int($snCmds[0]['created_utc']), 'bridge follow: the Sentinel bridge gets check and apply, apply with confirm_stream_risk');
+check($snCar((new Bridge($a))->follow(null, 'laptop'))['commands'] === [] && $snCar((new Bridge($a))->follow(null))['commands'] === [], 'bridge follow: another bridge is not offered them');
+
+// Acks: only from the car's Sentinel bridge; the message masked.
+$snIds = array_column($snCmds, 'id');
+(new Bridge($a))->report(['bridge_id' => 'laptop', 'cars' => [], 'commands' => [['id' => $snIds[0], 'status' => 'applied', 'message' => 'checked']]]);
+check($a->find('sentinel_commands', $snIds[0])['status'] === 'pending', 'sentinel ack: another bridge\'s ack is ignored');
+$snReport('zeus-bridge', [$snEntry('drift')], [
+	['id' => $snIds[0], 'status' => 'applied', 'message' => 'checked: 2 settings differ', 'applied_utc' => $snNow],
+	['id' => $snIds[1], 'status' => 'failed', 'message' => 'the car is moving: rtmp://h:1935/live2/SECRETKEY'],
+]);
+check($a->find('sentinel_commands', $snIds[0])['status'] === 'applied' && $a->find('sentinel_commands', $snIds[0])['message'] === 'checked: 2 settings differ' && $a->find('sentinel_commands', $snIds[1])['status'] === 'failed' && !str_contains((string) $a->find('sentinel_commands', $snIds[1])['message'], 'SECRETKEY'), 'sentinel ack: applied and failed are recorded, messages masked');
+$snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snIds[0], 'status' => 'failed', 'message' => 'again']]);
+check($a->find('sentinel_commands', $snIds[0])['status'] === 'applied', 'sentinel ack: each command is acked once');
+// The confirmed apply is still pending; once it fails too, the next Apply is offered with the confirmation.
+$snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snIds[2], 'status' => 'applied', 'message' => 'saved GPS overlay, Destination. Press Start in Sentinel.']]);
+check(Sentinel::view($a, $stCar)['apply_needs_confirm'] === false && Sentinel::view($a, $stCar)['commands'][0]['message'] === 'saved GPS overlay, Destination. Press Start in Sentinel.', 'sentinel view: the last Apply\'s message, shown under the buttons');
+$snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
+$snLast = $a->value("SELECT id FROM sentinel_commands WHERE team_id = :team_id AND status = 'pending'", []);
+$snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snLast, 'status' => 'failed', 'message' => 'the car is moving: speed 42 mph 3 s ago']]);
+check(Sentinel::view($a, $stCar)['apply_needs_confirm'] === true, 'sentinel view: a refused unconfirmed Apply asks for the confirmation next time');
+// Apply needs drift.
+$snReport('zeus-bridge', [$snEntry('ok')]);
+check($snPost($stEng, 'apply')->status === 422 && Stream::view($a, Stream::record($a, $stCar))['sentinel']['drift'] === 0, 'sentinel apply: refused when the last read shows nothing differs');
+// Expiry: one nobody acked in 5 minutes fails.
+$snPost($stEng, 'check');
+$snOld = $a->value("SELECT id FROM sentinel_commands WHERE team_id = :team_id AND status = 'pending'", []);
+db()->run("UPDATE sentinel_commands SET created_at = DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 301 SECOND) WHERE status = 'pending'");
+Sentinel::view($a, $stCar);
+check($a->find('sentinel_commands', $snOld)['status'] === 'failed' && str_contains((string) $a->find('sentinel_commands', $snOld)['message'], 'Expired') && $snCar((new Bridge($a))->follow(null, 'zeus-bridge'))['commands'] === [], 'sentinel: a command nobody picked up in 5 min fails and is no longer offered');
+// Fuel acks still work beside Sentinel ones (one shared reading of the acks).
+check(Bridge::acks([['id' => $snIds[0], 'status' => 'applied', 'message' => str_repeat('x', 300), 'applied_utc' => 5], ['id' => 'x', 'status' => 'applied'], ['id' => $snIds[1], 'status' => 'odd']], 250)[0]['message'] === str_repeat('x', 250) && count(Bridge::acks([['id' => 'x', 'status' => 'applied'], ['id' => $snIds[1], 'status' => 'odd']], 250)) === 0, 'bridge acks: checked once for both kinds of command');
+$a->update('assets', $stCar, ['podium_device' => null]);
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));

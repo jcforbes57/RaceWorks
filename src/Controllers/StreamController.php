@@ -203,6 +203,30 @@ final class StreamController {
 		}
 	}
 
+	/**
+	 * POST /assets/{id}/sentinel/check and /sentinel/apply (strategy.edit; JSON,
+	 * apply with confirm_stream_risk): queue the command for the car's bridge.
+	 * Answers the car's stream (with its Sentinel) as stream.json does.
+	 */
+	public function sentinel(Request $request, string $id, string $kind): Response {
+		[$car, $record] = $this->carAndRecord($id);
+		$input = $request->json() ?: $request->allPost();
+		try {
+			\RaceWorks\Sentinel::command(scope(), $car['id'], 'sentinel_' . $kind, in_array($input['confirm_stream_risk'] ?? null, [true, 1, '1', 'true'], true), Auth::userId());
+		} catch (\InvalidArgumentException $e) {
+			return Response::json(['error' => $e->getMessage()], 422);
+		}
+		return Response::json(['ok' => true, 'stream' => $record === null ? null : Stream::view(scope(), Stream::record(scope(), $car['id']))]);
+	}
+
+	public function sentinelCheck(Request $request, string $id): Response {
+		return $this->sentinel($request, $id, 'check');
+	}
+
+	public function sentinelApply(Request $request, string $id): Response {
+		return $this->sentinel($request, $id, 'apply');
+	}
+
 	/** POST /assets/{id}/stream/overlay (strategy.edit): `look` and `pos` (the HUD's place on look C). */
 	public function overlay(Request $request, string $id): Response {
 		[$car] = $this->carAndRecord($id);

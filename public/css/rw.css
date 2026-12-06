@@ -1936,9 +1936,9 @@ body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky;
 .stream-panel .sp-rows { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0; }
 .stream-panel .sp-rows dt { color: var(--text-3); }
 .stream-panel .sp-rows dd { margin: 0; color: var(--text); }
-.stream-panel .tone-ok { color: var(--green-hi); }
-.stream-panel .tone-warn { color: var(--yellow); }
-.stream-panel .tone-bad { color: var(--red); }
+.stream-panel .tone-ok, .stream-panel .sp-rows dd.tone-ok { color: var(--green-hi); }
+.stream-panel .tone-warn, .stream-panel .sp-rows dd.tone-warn { color: var(--yellow); }
+.stream-panel .tone-bad, .stream-panel .sp-rows dd.tone-bad { color: var(--red); }
 .stream-panel .sp-error { margin: 8px 0 0; }
 .stream-panel .sp-modes, .stream-panel .sp-arm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .stream-panel .sp-arm { margin-top: 6px; padding-top: 0; border-top: 0; color: var(--text-2); font-size: 0.74rem; }
@@ -1961,7 +1961,7 @@ body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky;
 @media (max-width: 600px) {
 	.stream-page .stream-feeds thead { display: none; }
 	.stream-page .stream-feeds tr { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name readers" "for for" "made made" "act act"; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-	.stream-page .stream-feeds td { display: block; border: 0; padding: 0; background: none; }
+	.stream-page table.stream-feeds tbody tr td { display: block; border: 0; padding: 0; background: none; }
 	.stream-page .stream-feeds td:empty { display: none; }
 	.stream-page .stream-feeds .f-name { grid-area: name; }
 	.stream-page .stream-feeds .f-readers { grid-area: readers; }
@@ -1970,4 +1970,33 @@ body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky;
 	.stream-page .stream-feeds td.act { grid-area: act; text-align: left; margin-top: 6px; }
 	.stream-page .stream-feeds td.act .inline-form:first-of-type { margin-left: 12px; }
 	.stream-page .stream-feeds .feed-link-out { min-width: 0; }
+}
+/* Sentinel: a ⚠ badge on the Stream light while Sentinel differs from what is wanted or can't be signed in to. */
+.feed-light[data-warn="1"]::after { content: "\26a0"; color: var(--orange); margin-left: 4px; font-size: 0.8rem; }
+.stream-panel .sp-start, .sentinel-panel .sn-start { margin: 6px 0 0; font-size: 0.85rem; }
+.stream-panel .sp-start a, .sentinel-panel .sn-start a { color: inherit; text-decoration: underline; }
+.stream-page .sentinel-panel { max-width: 820px; font-size: 0.9rem; }
+.sentinel-panel .tone-ok { color: var(--green-hi); }
+.sentinel-panel .tone-warn { color: var(--yellow); }
+.sentinel-panel .tone-bad { color: var(--red); }
+.sentinel-panel .sn-summary { margin: 0 0 8px; font-weight: 600; }
+.sentinel-panel .sn-table tr.sn-off td:first-child { color: var(--text); font-weight: 600; }
+.sentinel-panel .sn-commands { margin: 8px 0; }
+.sentinel-panel .sn-acts { display: flex; gap: 8px; margin: 8px 0; }
+.sentinel-panel .sn-confirm { border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg-raise); padding: 10px 14px; margin: 8px 0; }
+.sentinel-panel .sn-confirm-head { margin: 0 0 4px; font-weight: 600; }
+.sentinel-panel .sn-changes { margin: 0 0 8px; padding-left: 20px; }
+.sentinel-panel .sn-risk { color: var(--red); font-weight: 600; margin: 0 0 6px; }
+.sentinel-panel .sn-confirm .btn { margin-right: 8px; }
+/* On a phone each Sentinel setting is a stacked row: name and ok, then wanted and has. */
+@media (max-width: 600px) {
+	.sentinel-panel .sn-table thead { display: none; }
+	.sentinel-panel .sn-table tr { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "label ok" "want want" "have have"; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+	.sentinel-panel table.sn-table tbody tr td { display: block; border: 0; padding: 0; background: none; overflow-wrap: anywhere; }
+	.sentinel-panel .sn-table .sn-label { grid-area: label; }
+	.sentinel-panel .sn-table .sn-ok { grid-area: ok; }
+	.sentinel-panel .sn-table .sn-want { grid-area: want; }
+	.sentinel-panel .sn-table .sn-have { grid-area: have; }
+	.sentinel-panel .sn-table .sn-want::before { content: "wanted  "; color: var(--text-3); }
+	.sentinel-panel .sn-table .sn-have::before { content: "has  "; color: var(--text-3); }
 }

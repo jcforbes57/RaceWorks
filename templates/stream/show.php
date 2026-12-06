@@ -62,6 +62,10 @@ RW_STREAM_KEY=<?= e($newKey) ?></pre>
 	<div class="stream-panel" data-stream="<?= e(json_encode($stream)) ?>" data-poll-url="<?= e(url('/assets/' . $asset['id'] . '/stream.json')) ?>"<?= $edit ? ' data-can-edit="1"' : '' ?>></div>
 	<p class="hint">The host reports every 5 seconds; a report older than <?= (int) $stream['stale_s'] ?> seconds is shown as stale. A mode asked for here is applied by the host within a few seconds. Live starts the public broadcast: it asks first, naming the car and its YouTube watch link<?= $stream['live_url'] ? ' (<code>' . e($stream['live_url']) . '</code>)' : ' (none set yet: see YouTube below)' ?>. Arm times are in <?= e($stream['zone']) ?> (<?= e($stream['zone_abbr']) ?>).</p>
 
+	<div class="section-head" id="sentinel"><h2>Sentinel</h2></div>
+	<div class="sentinel-panel"<?= $edit ? ' data-can-edit="1"' : '' ?>></div>
+	<p class="hint">The in-car video unit's settings, as the bridge on the stream host last read them (every 5 minutes, or on Check now), against what the bridge's config wants. RaceWorks never changes them on its own: Apply saves the wanted values, after showing what changes. Sentinel only uses saved settings once someone presses Start in it.</p>
+
 	<div class="section-head" id="youtube"><h2>YouTube</h2></div>
 	<dl class="kv">
 		<dt>Stream key</dt>

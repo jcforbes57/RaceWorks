@@ -53,10 +53,10 @@
 		return !!(s && s.seq > 0 && (!st || st.applied_seq === null || st.applied_seq < s.seq));
 	}
 
-	/** The light: {state, word, on, pending}. */
+	/** The light: {state, word, on, pending, warn}. */
 	function light(s, elapsed, nowMs) {
 		var a = age(s, elapsed);
-		var out = { state: 'stale', word: 'no host', on: false, pending: pending(s) };
+		var out = { state: 'stale', word: 'no host', on: false, pending: pending(s), warn: warn(s) };
 		if (a === null) { return out; }
 		if (a > staleS(s)) { out.word = 'stale'; return out; }
 		var st = s.status;
@@ -73,6 +73,12 @@
 		}
 		if (out.pending) { out.word += ' …'; }
 		return out;
+	}
+
+	/** Whether the light carries the ⚠ badge: Sentinel differs from what is wanted, or can't be signed in to. Never blocks anything. */
+	function warn(s) {
+		var sen = s && s.sentinel;
+		return !!(sen && (sen.state === 'drift' || sen.state === 'login_failed'));
 	}
 
 	function yesNo(v, yes, no) { return v === true ? yes : (v === false ? no : 'unknown'); }
@@ -107,7 +113,72 @@
 		}
 		var c = settings(s);
 		if (c) { out.push(['Settings', c[0], c[1]]); }
+		if (s.sentinel) {
+			var sum = sentinelSummary(s.sentinel, elapsed);
+			out.push(['Sentinel', sum[0], sum[1]]);
+		}
 		return out;
+	}
+
+	/** A Sentinel value as shown: true/false as on/off, null as a dash. */
+	function value(v) {
+		if (v === true) { return 'on'; }
+		if (v === false) { return 'off'; }
+		return v === null || v === undefined || v === '' ? '\u2013' : String(v);
+	}
+
+	/** "3 min ago" for a number of seconds. */
+	function ago(sec) {
+		if (sec === null || sec === undefined) { return 'never'; }
+		return sec < 90 ? Math.round(sec) + ' s ago' : (sec < 5400 ? Math.round(sec / 60) + ' min ago' : (sec / 3600).toFixed(1) + ' h ago');
+	}
+
+	/** Sentinel in one line, [text, tone]: its state, and how old the read is when stale. */
+	function sentinelSummary(sen, elapsed) {
+		var a = sen.checked_age_s === null || sen.checked_age_s === undefined ? null : sen.checked_age_s + (elapsed || 0);
+		var stale = a === null || a > (sen.stale_s || 900);
+		var text, tone;
+		if (sen.state === 'drift') {
+			text = '\u26a0 ' + sen.drift + (sen.drift === 1 ? ' setting differs' : ' settings differ') + ' from what is wanted';
+			tone = 'bad';
+		} else if (sen.state === 'login_failed') {
+			text = '\u26a0 the bridge can\u2019t sign in to Sentinel (check its login in the bridge config)';
+			tone = 'bad';
+		} else if (sen.state === 'error') {
+			text = 'couldn\u2019t read: ' + (sen.error || 'error');
+			tone = 'warn';
+		} else if (sen.state === 'ok') {
+			text = 'as wanted';
+			tone = stale ? '' : 'ok';
+		} else {
+			text = 'not read yet';
+			tone = 'warn';
+		}
+		if (a !== null && (stale || sen.state !== 'ok')) { text += '; read ' + ago(a) + (stale ? ' (stale)' : ''); }
+		return [text, tone];
+	}
+
+	/** The amber line while Sentinel has saved settings nobody has started it with, or null. */
+	function startLine(sen) {
+		return sen && sen.start_needed ? 'Sentinel has saved settings it has not started with: press Start at' : null;
+	}
+
+	/** What Apply would change: ["GPS overlay: on → off", …], the settings that differ. */
+	function applyChanges(sen) {
+		return (sen && sen.settings || []).filter(function (r) { return r.ok === false; }).map(function (r) {
+			return r.label + ': ' + value(r.have) + ' \u2192 ' + value(r.want);
+		});
+	}
+
+	/**
+	 * Whether Apply must name the risk to the car's stream and send
+	 * confirm_stream_risk: the car feed is up on a fresh report, or the bridge
+	 * refused the last Apply that was sent without it (the car was moving).
+	 */
+	function applyRisk(s, elapsed) {
+		var a = age(s, elapsed);
+		var feedUp = a !== null && a <= staleS(s) && !!(s.status.car_feed && s.status.car_feed.up);
+		return feedUp || !!(s.sentinel && s.sentinel.apply_needs_confirm);
 	}
 
 	function readersText(n) {
@@ -162,5 +233,6 @@
 	}
 
 	return { staleS: staleS, MODES: MODES, duration: duration, since: since, age: age, pending: pending, light: light, rows: rows, liveConfirm: liveConfirm,
-		settings: settings, onAir: onAir, feedReaders: feedReaders, legacyFeed: legacyFeed };
+		settings: settings, onAir: onAir, feedReaders: feedReaders, legacyFeed: legacyFeed,
+		warn: warn, value: value, ago: ago, sentinelSummary: sentinelSummary, startLine: startLine, applyChanges: applyChanges, applyRisk: applyRisk };
 }));

@@ -457,6 +457,9 @@ final class Stream {
 		if (isset($c['key'])) {
 			return 'host key ' . $c['key'];
 		}
+		if (($sentinel = Sentinel::describeAudit($c)) !== null) {
+			return $sentinel;
+		}
 		if (isset($c['youtube_key'])) {
 			return 'YouTube stream key ' . $c['youtube_key'];
 		}
@@ -558,6 +561,7 @@ final class Stream {
 			'status_age_s' => $at === null ? null : max(0, $now - $at),
 			'stale_s' => self::STALE_S,
 			'page' => '/assets/' . $record['asset_id'] . '/stream',
+			'sentinel' => Sentinel::view($s, $record['asset_id'], $now),
 		];
 	}
 

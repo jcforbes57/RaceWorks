@@ -77,6 +77,8 @@ return function (Router $r): void {
 	$r->post('/assets/{id}/stream/feeds/{feed}/revoke', [StreamController::class, 'revokeFeed'], ['perm' => 'strategy.edit']);
 	$r->post('/assets/{id}/stream/feeds/{feed}/link', [StreamController::class, 'feedLink'], ['perm' => 'strategy.edit']);
 	$r->post('/assets/{id}/stream/overlay', [StreamController::class, 'overlay'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/sentinel/check', [StreamController::class, 'sentinelCheck'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/sentinel/apply', [StreamController::class, 'sentinelApply'], ['perm' => 'strategy.edit']);
 
 	// Database updates after a deploy
 	$r->get('/setup/migrate', [SetupController::class, 'migrateForm'], ['perm' => 'team.manage']);

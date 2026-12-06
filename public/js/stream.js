@@ -33,9 +33,31 @@
 		} catch (e) { return d.toLocaleString(); }
 	}
 
+	/** The amber "press Start in Sentinel" line, with the link, in `box` (hidden while not needed). */
+	function startLineEl(cls) {
+		var p = el('p', cls + ' tone-warn');
+		p.hidden = true;
+		p.appendChild(el('span'));
+		p.appendChild(document.createTextNode(' '));
+		var a = el('a', null, 'scc.candelaria-racing.com');
+		a.target = '_blank';
+		a.rel = 'noopener';
+		p.appendChild(a);
+		return p;
+	}
+	function paintStartLine(p, sen) {
+		var line = C.startLine(sen);
+		p.hidden = !line;
+		if (line) {
+			p.firstChild.textContent = line;
+			p.querySelector('a').href = sen.start_url;
+		}
+	}
+
 	function build(panel) {
 		panel.textContent = '';
 		panel.appendChild(el('dl', 'sp-rows'));
+		panel.appendChild(startLineEl('sp-start'));
 		panel.appendChild(el('p', 'sp-error field-error'));
 		panel.querySelector('.sp-error').hidden = true;
 		if (panel.getAttribute('data-can-edit') !== '1') { return; }
@@ -103,9 +125,10 @@
 		if (light) {
 			light.setAttribute('data-state', l.state);
 			light.setAttribute('data-on', l.on ? '1' : '0');
+			light.setAttribute('data-warn', l.warn ? '1' : '0');
 			var word = light.querySelector('.feed-word');
 			if (word) { word.textContent = l.word; }
-			light.title = 'Stream ' + l.word + (l.pending ? ' (mode change not applied yet)' : '') + ' (click for detail' + (document.querySelector('.stream-panel[data-can-edit="1"]') ? ' and the mode buttons' : '') + ')';
+			light.title = 'Stream ' + l.word + (l.pending ? ' (mode change not applied yet)' : '') + (l.warn ? ' (Sentinel needs attention)' : '') + ' (click for detail' + (document.querySelector('.stream-panel[data-can-edit="1"]') ? ' and the mode buttons' : '') + ')';
 		}
 		paintSettings(elapsed);
 		var rows = C.rows(cur, elapsed, now, fmtTime);
@@ -120,6 +143,7 @@
 			Array.prototype.forEach.call(panel.querySelectorAll('.sp-modes .sp-mode'), function (b) {
 				b.setAttribute('aria-pressed', cur.seq > 0 && b.getAttribute('data-mode') === cur.mode ? 'true' : 'false');
 			});
+			paintStartLine(panel.querySelector('.sp-start'), cur.sentinel);
 			var armBtn = panel.querySelector('.sp-arm .sp-mode');
 			if (armBtn) { armBtn.setAttribute('aria-pressed', cur.seq > 0 && cur.mode === 'arm' ? 'true' : 'false'); }
 		});
@@ -175,6 +199,122 @@
 			});
 	});
 
+
+	// ── The Stream page's Sentinel section ──────────────────────────────────
+	// Want / have per setting from the bridge's last read, Check now and Apply
+	// (sheet-edit permission). Apply first shows what it changes and, when the
+	// car feed is up (or the bridge refused an unconfirmed Apply), names the
+	// risk to the car's stream; that confirmation sends confirm_stream_risk.
+	var senPanel = document.querySelector('.sentinel-panel');
+	var sen = null;
+	function buildSentinel() {
+		var p = senPanel;
+		p.appendChild(el('p', 'sn-summary'));
+		p.appendChild(startLineEl('sn-start'));
+		var wrap = el('div', 'table-scroll');
+		var table = el('table', 'grid sn-table');
+		table.innerHTML = '<thead><tr><th>Setting</th><th>Wanted</th><th>Sentinel has</th><th></th></tr></thead><tbody></tbody>';
+		wrap.appendChild(table);
+		p.appendChild(wrap);
+		p.appendChild(el('p', 'sn-device small muted'));
+		p.appendChild(el('ul', 'plain sn-commands small'));
+		var err = el('p', 'field-error sn-error');
+		err.hidden = true;
+		p.appendChild(err);
+		if (p.getAttribute('data-can-edit') !== '1') { return; }
+		var acts = el('div', 'sn-acts');
+		var check = el('button', 'btn btn-small sn-check', 'Check now');
+		check.type = 'button';
+		check.addEventListener('click', function () { sendSentinel('check', false); });
+		var apply = el('button', 'btn btn-small sn-apply', 'Apply');
+		apply.type = 'button';
+		apply.addEventListener('click', openConfirm);
+		acts.appendChild(check);
+		acts.appendChild(apply);
+		p.appendChild(acts);
+		var box = el('div', 'sn-confirm');
+		box.hidden = true;
+		box.appendChild(el('p', 'sn-confirm-head', 'Apply these settings to Sentinel?'));
+		box.appendChild(el('ul', 'sn-changes'));
+		box.appendChild(el('p', 'sn-risk', 'Saving may stop the car’s stream mid-session (not yet tried on a live car). Apply only if that is acceptable now.'));
+		box.appendChild(el('p', 'small muted', 'The bridge backs Sentinel’s settings up first, saves only these, and checks them. Then someone must press Start in Sentinel.'));
+		var go = el('button', 'btn btn-small btn-danger sn-go', 'Apply now');
+		go.type = 'button';
+		go.addEventListener('click', function () { box.hidden = true; sendSentinel('apply', box.getAttribute('data-risk') === '1'); });
+		var cancel = el('button', 'btn btn-small sn-cancel', 'Cancel');
+		cancel.type = 'button';
+		cancel.addEventListener('click', function () { box.hidden = true; });
+		box.appendChild(go);
+		box.appendChild(cancel);
+		p.appendChild(box);
+	}
+
+	function openConfirm() {
+		var box = senPanel.querySelector('.sn-confirm');
+		var list = box.querySelector('.sn-changes');
+		list.textContent = '';
+		C.applyChanges(sen).forEach(function (t) { list.appendChild(el('li', null, t)); });
+		var risk = C.applyRisk(cur, (Date.now() - receivedAt) / 1000);
+		box.setAttribute('data-risk', risk ? '1' : '0');
+		box.querySelector('.sn-risk').hidden = !risk;
+		box.hidden = false;
+	}
+
+	function sendSentinel(kind, risk) {
+		var err = senPanel.querySelector('.sn-error');
+		err.hidden = true;
+		var buttons = senPanel.querySelectorAll('.sn-acts button');
+		Array.prototype.forEach.call(buttons, function (b) { b.disabled = true; });
+		RW.postJSON('/assets/' + cur.asset_id + '/sentinel/' + kind, { confirm_stream_risk: risk })
+			.then(function (res) { set(res.stream); })
+			.catch(function (e) { refuse(err, (e && e.data && e.data.error) || 'Couldn’t send that. Check the connection.'); })
+			.then(function () { paintSentinel(); });
+	}
+
+	function paintSentinel() {
+		if (!senPanel) { return; }
+		sen = cur && cur.sentinel;
+		var elapsed = (Date.now() - receivedAt) / 1000;
+		var summary = senPanel.querySelector('.sn-summary');
+		var body = senPanel.querySelector('.sn-table tbody');
+		body.textContent = '';
+		senPanel.querySelector('.sn-table').hidden = !sen || !sen.settings.length;
+		if (!sen) {
+			summary.textContent = 'No bridge reports this car’s Sentinel. The bridge on the stream host reads it when its config has a [sentinel] table.';
+			summary.className = 'sn-summary muted';
+			Array.prototype.forEach.call(senPanel.querySelectorAll('.sn-acts button'), function (b) { b.disabled = true; });
+			return;
+		}
+		var sum = C.sentinelSummary(sen, elapsed);
+		summary.textContent = (sen.serial ? sen.serial + ': ' : '') + sum[0];
+		summary.className = 'sn-summary' + (sum[1] ? ' tone-' + sum[1] : '');
+		paintStartLine(senPanel.querySelector('.sn-start'), sen);
+		sen.settings.forEach(function (r) {
+			var tr = el('tr', r.ok === false ? 'sn-off' : null);
+			tr.appendChild(el('td', 'sn-label', r.label));
+			tr.appendChild(el('td', 'sn-want mono small', C.value(r.want)));
+			tr.appendChild(el('td', 'sn-have mono small', C.value(r.have)));
+			tr.appendChild(el('td', 'sn-ok ' + (r.ok === false ? 'tone-bad' : 'tone-ok'), r.ok === false ? '⚠ differs' : (r.ok === true ? 'ok' : '')));
+			body.appendChild(tr);
+		});
+		var d = sen.device;
+		senPanel.querySelector('.sn-device').textContent = d ? 'Device: ' + (d.status || 'unknown') + (d.last_seen_utc ? ', last seen ' + fmtTime(d.last_seen_utc) : '') + (typeof d.frames_streamed === 'number' ? ', ' + d.frames_streamed + ' frames streamed' : '') : '';
+		var list = senPanel.querySelector('.sn-commands');
+		list.textContent = '';
+		sen.commands.slice(0, 3).forEach(function (c) {
+			var li = el('li', c.status === 'failed' ? 'tone-bad' : (c.status === 'pending' ? 'tone-warn' : null),
+				c.label + (c.by ? ' by ' + c.by : '') + ', ' + fmtTime(c.created_utc) + ': ' + (c.status === 'pending' ? 'waiting for the bridge (it asks every minute)' : c.status) + (c.message ? ' — ' + c.message : ''));
+			list.appendChild(li);
+		});
+		var check = senPanel.querySelector('.sn-check');
+		var apply = senPanel.querySelector('.sn-apply');
+		if (check) {
+			check.disabled = sen.pending.indexOf('sentinel_check') >= 0;
+			apply.disabled = sen.state !== 'drift' || sen.pending.indexOf('sentinel_apply') >= 0;
+			apply.title = sen.state === 'drift' ? 'Save the wanted values to Sentinel (asks first)' : 'Nothing differs from what is wanted';
+		}
+	}
+
 	var shown = {};
 	function set(s) {
 		if (!s || (cur && s.seq < cur.seq)) { return; }
@@ -191,8 +331,10 @@
 			shown[i] = s.seq + ':' + s.arm_local;
 		});
 		paint();
+		paintSentinel();
 	}
 
+	if (senPanel) { buildSentinel(); }
 	panels.forEach(function (panel) {
 		build(panel);
 		var first = panel.getAttribute('data-stream');

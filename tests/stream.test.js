@@ -181,4 +181,67 @@ test('legacyFeed: the hand-made feed shows only while the host reports it on', (
 	assert.strictEqual(C.legacyFeed(stream({ status: null })), null);
 });
 
+const SEN = (over) => Object.assign({
+	state: 'drift', serial: 'PROD-1054', checked_age_s: 120, stale_s: 900, error: null, drift: 2, start_needed: false, start_url: 'https://scc.candelaria-racing.com/',
+	settings: [
+		{ key: 'streaming_endpoint', label: 'Destination', ok: false, want: 'zeus ingest · rtmp://h/live2/•••', have: 'YouTube · rtmp://a/live2/•••' },
+		{ key: 'add_gps_overlay', label: 'GPS overlay', ok: false, want: false, have: true },
+		{ key: 'auto_start_speed_threshold', label: 'Auto-start speed (mph)', ok: true, want: 20, have: 20 },
+	],
+	commands: [], pending: [], apply_needs_confirm: false,
+}, over);
+
+test('sentinel: the light warns on drift and a failed login, not otherwise', () => {
+	assert.strictEqual(C.light(stream({ sentinel: SEN() }), 0, NOW).warn, true);
+	assert.strictEqual(C.light(stream({ sentinel: SEN({ state: 'login_failed' }) }), 0, NOW).warn, true);
+	assert.strictEqual(C.light(stream({ sentinel: SEN({ state: 'ok', drift: 0 }) }), 0, NOW).warn, false);
+	assert.strictEqual(C.light(stream({ sentinel: SEN({ state: 'error' }) }), 0, NOW).warn, false);
+	assert.strictEqual(C.light(stream({ sentinel: null }), 0, NOW).warn, false);
+	assert.strictEqual(C.light(stream({ sentinel: SEN(), status: null }), 0, NOW).warn, true);
+});
+
+test('sentinel summary: drift and login failure in red, as wanted in green, stale says so', () => {
+	assert.deepStrictEqual(C.sentinelSummary(SEN(), 0), ['⚠ 2 settings differ from what is wanted; read 2 min ago', 'bad']);
+	assert.strictEqual(C.sentinelSummary(SEN({ drift: 1 }), 0)[0].indexOf('1 setting differs'), 2);
+	assert.strictEqual(C.sentinelSummary(SEN({ state: 'login_failed' }), 0)[1], 'bad');
+	assert.deepStrictEqual(C.sentinelSummary(SEN({ state: 'ok' }), 0), ['as wanted', 'ok']);
+	assert.deepStrictEqual(C.sentinelSummary(SEN({ state: 'ok', checked_age_s: 1000 }), 0), ['as wanted; read 17 min ago (stale)', '']);
+	assert.deepStrictEqual(C.sentinelSummary(SEN({ state: 'error', error: 'Sentinel down' }), 0), ['couldn’t read: Sentinel down; read 2 min ago', 'warn']);
+	assert.deepStrictEqual(C.sentinelSummary(SEN({ state: 'unknown', checked_age_s: null }), 0), ['not read yet', 'warn']);
+});
+
+test('sentinel: the popover and page rows carry a Sentinel row', () => {
+	const r = Object.fromEntries(C.rows(stream({ sentinel: SEN() }), 0, NOW).map((x) => [x[0], x.slice(1)]));
+	assert.strictEqual(r.Sentinel[1], 'bad');
+	assert.strictEqual(C.rows(stream({ sentinel: null }), 0, NOW).some((x) => x[0] === 'Sentinel'), false);
+});
+
+test('sentinel: the press-Start line only while start_needed', () => {
+	assert.strictEqual(C.startLine(SEN()), null);
+	assert.ok(C.startLine(SEN({ start_needed: true })).indexOf('press Start') >= 0);
+	assert.strictEqual(C.startLine(null), null);
+});
+
+test('sentinel: Apply lists only what differs, values as on/off', () => {
+	assert.deepStrictEqual(C.applyChanges(SEN()), ['Destination: YouTube · rtmp://a/live2/••• → zeus ingest · rtmp://h/live2/•••', 'GPS overlay: on → off']);
+	assert.deepStrictEqual(C.applyChanges(SEN({ settings: [] })), []);
+	assert.strictEqual(C.value(null), '–');
+	assert.strictEqual(C.value(20), '20');
+});
+
+test('sentinel: Apply names the stream risk while the car feed is up, or after an unconfirmed Apply was refused', () => {
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN() }, { car_feed: { up: true } }), 0), true);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN() }, { car_feed: { up: false } }), 0), false);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN() }, { car_feed: { up: true } }), 60), false);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ apply_needs_confirm: true }) }, { car_feed: { up: false } }), 0), true);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN(), status: null }), 0), false);
+});
+
+test('ago: seconds, minutes, hours', () => {
+	assert.strictEqual(C.ago(30), '30 s ago');
+	assert.strictEqual(C.ago(600), '10 min ago');
+	assert.strictEqual(C.ago(7200), '2.0 h ago');
+	assert.strictEqual(C.ago(null), 'never');
+});
+
 console.log(passed + ' passed');
