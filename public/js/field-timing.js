@@ -200,7 +200,22 @@
 		document.dispatchEvent(new CustomEvent('rw:timing', { detail: live ? {
 			live: true, stale: !!stale, flag: flag, timeToGo: session.timeToGo || '', session: session.name || ''
 		} : { live: false } }));
+		// The live session for the rest of the sheet (gaps box, strategy, rivals, track map); null while there's none.
+		document.dispatchEvent(new CustomEvent('rw:field', { detail: { session: live ? session : null, car: boot.car || null } }));
 	}
+
+	/**
+	 * The live session for other parts of the sheet: one socket serves them all.
+	 * read() returns the current session each call (a new race instance replaces it); callers read it, never feed it.
+	 */
+	window.RWField = {
+		read: function () {
+			return {
+				session: session, car: boot.car || null, ours: boot.ours || [],
+				live: on && lastData > 0, stale: lastData > 0 && Date.now() - lastData > STALE_S * 1000
+			};
+		}
+	};
 
 	function queueRender() {
 		if (renderQueued) { return; }
