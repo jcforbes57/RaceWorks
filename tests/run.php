@@ -2944,6 +2944,20 @@ check($tsTry($tsDoc + ['version' => $tsV1]) === [TrackSectors::CONFLICT] && Trac
 $tsTry($tsDoc);
 check($tsTry(['boundaries' => [], 'corners' => []]) === [] && TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false)['sectors'][0]['share'] === 1.0, 'sectors: saving nothing clears them, leaving one sector, the whole lap');
 $tsTry($tsDoc);
+// The version is checked under a lock on the track row: while another connection holds it, a save waits (here: times out) instead of passing the check.
+$tsOther = new \RaceWorks\Core\Db($host, 3306, $name, $user, $pass);
+$tsOther->pdo()->beginTransaction();
+$tsOther->all('SELECT id FROM tracks WHERE id = :t FOR UPDATE', ['t' => $tsTrack]);
+db()->run('SET SESSION innodb_lock_wait_timeout = 1');
+$tsBlocked = false;
+try {
+	$tsTry($tsDoc + ['version' => TrackSectors::version($a, $a->find('tracks', $tsTrack))]);
+} catch (\Throwable $e) {
+	$tsBlocked = str_contains($e->getMessage(), 'Lock wait timeout');
+}
+$tsOther->pdo()->rollBack();
+db()->run('SET SESSION innodb_lock_wait_timeout = 50');
+check($tsBlocked, 'sectors: save locks the track row before it checks the version');
 
 // A row id from the editor is kept when free; one already held (by this or another team) is never reused.
 $tsMine = $a->value('SELECT id FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t LIMIT 1', ['t' => $tsTrack]);

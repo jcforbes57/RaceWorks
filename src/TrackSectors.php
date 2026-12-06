@@ -263,9 +263,6 @@ final class TrackSectors {
 	 * @return list<string>
 	 */
 	public static function save(Scope $s, array $track, array $doc, int $nowMs): array {
-		if (isset($doc['version']) && !hash_equals(self::version($s, $track), (string) $doc['version'])) {
-			return [self::CONFLICT];
-		}
 		$errors = [];
 		$marks = $doc['boundaries'] ?? [];
 		$corners = $doc['corners'] ?? [];
@@ -340,7 +337,12 @@ final class TrackSectors {
 			return $errors;
 		}
 
-		$s->transaction(function (Scope $s) use ($track, $cleanMarks, $cleanCorners, $lastName) {
+		return $s->transaction(function (Scope $s) use ($track, $cleanMarks, $cleanCorners, $lastName, $doc) {
+			// The track row is locked first, so of two saves racing from the same version one waits, then sees the other's change and is refused.
+			$fresh = $s->one('SELECT * FROM tracks WHERE team_id = :team_id AND id = :t FOR UPDATE', ['t' => $track['id']]);
+			if ($fresh === null || (isset($doc['version']) && !hash_equals(self::version($s, $fresh), (string) $doc['version']))) {
+				return [self::CONFLICT];
+			}
 			$s->execute('UPDATE tracks SET last_sector_name = :n WHERE team_id = :team_id AND id = :t', ['n' => $lastName, 't' => $track['id']]);
 			$s->execute('DELETE FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $track['id']]);
 			$s->execute('DELETE FROM track_corners WHERE team_id = :team_id AND track_id = :t', ['t' => $track['id']]);
@@ -351,8 +353,8 @@ final class TrackSectors {
 				$s->insert('track_corners', ['id' => self::freeId($s, 'track_corners', $c['id']), 'track_id' => $track['id'], 'number' => $c['number'], 'name' => $c['name'], 'lat' => round($c['lat'], 6), 'lon' => round($c['lon'], 6), 'confirmed' => $c['confirmed']], false);
 			}
 			$s->audit('tracks', $track['id'], 'update', ['sectors' => [null, count($cleanMarks) . ' boundaries, ' . count($cleanCorners) . ' corners']]);
+			return [];
 		});
-		return [];
 	}
 
 	/** The id the editor made for a row if it is a UUID nobody holds yet (ids are global, so another team's row can't be clobbered or collided with), else null for a new one. */
