@@ -3024,6 +3024,14 @@ check($tsMap['sectors'] !== null && count($tsMap['sectors']['boundaries']) === 1
 $tsPlanNone = $a->insert('strategy_plans', ['event_id' => $tsEventNo, 'name' => 'No track', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
 check(TrackMap::forPlan($a, $a->find('strategy_plans', $tsPlanNone), $tsNow)['sectors'] === null, 'map.json: an event with no track has no sectors');
 check(\RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'custom', 'lapSectors' => false]) === ['preset' => 'custom', 'lapSectors' => false] && \RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'custom', 'lapSectors' => 'no']) === null, 'prefs: the "Lap timeline sectors" choice is a saved on/off flag');
+// The editor page: anyone signed in sees the map; the tools and Save are for those who edit tracks.
+$tsPageE = $tsCall('GET', '/tracks/' . $tsTrack . '/sectors', $tsEngineer)->body;
+$tsPageV = $tsCall('GET', '/tracks/' . $tsTrack . '/sectors', $tsViewer)->body;
+check(str_contains($tsPageE, 'id="sector-editor"') && str_contains($tsPageE, 'id="se-save"') && str_contains($tsPageE, 'data-save="/tracks/' . $tsTrack . '/sectors"') && str_contains($tsPageE, 'data-tool="corner"'), 'editor page: an engineer gets the tools and Save');
+check(str_contains($tsPageV, 'id="sector-editor"') && !str_contains($tsPageV, 'id="se-save"') && !str_contains($tsPageV, 'data-save=') && !str_contains($tsPageV, 'data-tool='), 'editor page: a viewer gets the map and the lists, read-only');
+check(str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsEngineer)->body, '/tracks/' . $tsTrack . '/sectors') && str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsViewer)->body, 'View sectors'), 'track page: links to the editor, or to the read-only view');
+$tsSheet = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer)->body;
+check(str_contains($tsSheet, 'id="lap-clock" data-map-url="/strategy/' . $tsPlan . '/map.json"') && str_contains($tsSheet, 'js/lap-sectors-core.js') && str_contains($tsSheet, 'js/lap-sectors.js'), 'run sheet: the lap clock knows where its map data is and loads the sector scripts');
 // Deleting a track takes its sectors and corners with it.
 $a->delete('tracks', $tsTrackNoMap);
 check((int) $a->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrackNoMap]) === 0, 'sectors: deleting a track deletes its marks');

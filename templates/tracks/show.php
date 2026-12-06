@@ -5,6 +5,7 @@
 		<div class="meta"><?= e(trim($track['city'] . ($track['state'] ? ', ' . $track['state'] : ''))) ?><span class="sep">/</span><?= e($track['timezone']) ?></div>
 	</div>
 	<div class="actions">
+		<a class="btn" href="<?= e(url('/tracks/' . $track['id'] . '/sectors')) ?>"><?= can('core.edit') ? 'Sectors and corners' : 'View sectors' ?></a>
 		<?php if (can('core.edit')): ?><a class="btn" href="<?= e(url('/tracks/' . $track['id'] . '/edit')) ?>">Edit track</a><?php endif; ?>
 	</div>
 </div>

@@ -2364,6 +2364,7 @@
 			// Only Race Monitor's word is "Finished"; the sheet's own clock only says it has run out.
 			var overText = !over ? '' : (end.official ? (mode() === 'race' ? 'Finished' : 'Session over') + ' (' + OVER_WHY[end.why] + ')'
 				: 'Session over by the sheet\u2019s clock (' + OVER_WHY[end.why] + ')');
+			if (window.RWLapSectors) { window.RWLapSectors.release(); }
 			if (dot) { dot.style.left = '0%'; }
 			if (line) { line.classList.remove('due'); }
 			if (text) { text.textContent = over ? overText : 'Lap clock starts when the next lap is entered'; }
@@ -2386,7 +2387,10 @@
 			line.classList.add('flag-' + group);
 			dot.style.left = Math.max(0, Math.min(1, frac)) * 100 + '%';
 			line.classList.toggle('due', frac >= 1);
-			text.textContent = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + ' ' + due + ' · expecting ' + fmt(expected) + ' (' + group + ')';
+			// By distance when the track has sectors and the car's GPS is fresh: the dot and the text are the sector bar's then.
+			if (!(window.RWLapSectors && window.RWLapSectors.apply({ nowMs: serverNow(), stintKey: lastSummary ? lastSummary.stops : 0 }))) {
+				text.textContent = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + ' ' + due + ' · expecting ' + fmt(expected) + ' (' + group + ')';
+			}
 		}
 		if (bar) { bar.classList.toggle('due', since >= expected); }
 		if (lbl) {
