@@ -154,6 +154,7 @@ final class ResourceController {
 			if ($r === null) {
 				flash('There is nothing to undo any more.', 'warn');
 			} elseif ($r[1] > 0) {
+				// Counted by family: a chosen heading is one job, whatever its sub-jobs.
 				flash(($r[0] > 0 ? 'Undone, except ' : 'Not undone: ') . plural($r[1], $def['label'], $def['plural'] ?? null) . ' changed since.', 'warn');
 			} else {
 				flash('Undone.');

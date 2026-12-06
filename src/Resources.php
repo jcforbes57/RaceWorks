@@ -38,7 +38,8 @@ use RaceWorks\Core\Units;
  *               their values before and after); touches: fn(Scope, ids) for
  *               the rows run may change besides the chosen ones; group: the
  *               column that makes rows one family for Undo (a job's
- *               parent_id); confirm: ask first;
+ *               parent_id); after_undo: fn(Scope, ids) run after an Undo
+ *               put rows back; confirm: ask first;
  *               kind: 'danger' for what can't be undone (a delete), which
  *               rw.css styles as such ([data-kind]).
  *   plural      the label for several, when adding "s" is wrong (people)
@@ -165,6 +166,13 @@ final class Resources {
 		];
 		// Ticking a job moves its sub-jobs and its heading too: all of them are
 		// recorded, so Undo puts back exactly what changed.
+		// After an Undo: each restored job's heading is done exactly when its
+		// sub-jobs are, whatever a teammate ticked in between.
+		$jobsResync = function (Scope $s, array $ids): void {
+			foreach (array_unique(array_filter(array_column(BulkUndo::read($s, 'jobs', ['parent_id'], $ids), 'parent_id'))) as $parentId) {
+				\RaceWorks\Jobs::syncParent($s, $parentId);
+			}
+		};
 		$jobFamily = function (Scope $s, array $ids): array {
 			$in = [];
 			$params = [];
@@ -846,9 +854,9 @@ final class Resources {
 				},
 				'trail' => fn (?array $row, ?array $parent) => [['Jobs', '/jobs'], [$parent['title'] ?? 'Job list', '/job-lists/' . ($parent['id'] ?? $row['list_id'] ?? '')]],
 				'bulk' => [
-					'done' => ['label' => 'Done', 'done' => 'marked done', 'columns' => ['status', 'done_at', 'done_by'], 'touches' => $jobFamily, 'group' => 'parent_id',
+					'done' => ['label' => 'Done', 'done' => 'marked done', 'columns' => ['status', 'done_at', 'done_by'], 'touches' => $jobFamily, 'group' => 'parent_id', 'after_undo' => $jobsResync,
 						'run' => fn (Scope $s, array $row) => \RaceWorks\Jobs::setDone($s, $row, true)],
-					'undone' => ['label' => 'Not done', 'done' => 'marked not done', 'columns' => ['status', 'done_at', 'done_by'], 'touches' => $jobFamily, 'group' => 'parent_id',
+					'undone' => ['label' => 'Not done', 'done' => 'marked not done', 'columns' => ['status', 'done_at', 'done_by'], 'touches' => $jobFamily, 'group' => 'parent_id', 'after_undo' => $jobsResync,
 						'run' => fn (Scope $s, array $row) => \RaceWorks\Jobs::setDone($s, $row, false)],
 					'delete' => ['label' => 'Delete', 'done' => 'deleted', 'run' => 'delete', 'confirm' => true, 'kind' => 'danger'],
 				],

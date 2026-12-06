@@ -79,10 +79,11 @@ final class BulkUndo {
 	}
 
 	/**
-	 * Put back what $token recorded, once. Returns [rows put back, rows left
-	 * as they are because they (or their family) changed since], or null
-	 * when there is nothing to undo (used, too old, another team's or
-	 * another resource's).
+	 * Put back what $token recorded, once. Returns [families put back,
+	 * families left as they are because a row in them changed since], or
+	 * null when there is nothing to undo (used, too old, another team's or
+	 * another resource's). Then the spec's after_undo(Scope, ids put back)
+	 * runs (jobs: a heading follows its sub-jobs again).
 	 */
 	public static function apply(Scope $s, string $resource, array $def, string $token): ?array {
 		$saved = $token !== '' ? $s->find('bulk_undo', $token) : null;
@@ -109,7 +110,10 @@ final class BulkUndo {
 			}
 			return $out;
 		};
+		// Strict compares below are safe: PDO returns every column as a string
+		// or null, and the JSON record keeps strings and nulls as they were.
 		$now = self::read($s, $def['table'], $columns, array_keys($data['rows']));
+		$restored = [];
 		$back = 0;
 		$left = 0;
 		foreach ($data['families'] as $ids) {
@@ -123,13 +127,18 @@ final class BulkUndo {
 				}
 			}
 			if (!$untouched) {
-				$left += count($ids);
+				$left++;
 				continue;
 			}
 			foreach ($ids as $id) {
 				$s->update($def['table'], $id, $values($data['rows'][$id]['before']));
-				$back++;
+				$restored[] = $id;
 			}
+			$back++;
+		}
+		$after = $def['bulk'][$data['action']]['after_undo'] ?? null;
+		if ($after && $restored) {
+			$after($s, $restored);
 		}
 		return [$back, $left];
 	}

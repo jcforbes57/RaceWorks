@@ -3515,8 +3515,18 @@ $lsK = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Lone K', 'sort_orde
 $lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsH3, $lsK], 'back' => $lsBack], $lsEng);
 $lsT = $lsToken();
 \RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsE), false);   // a teammate reopens one sub-job: its heading reopens too
-check($lsUndo('jobs', $lsT) === [1, 3], 'a family with one changed row is left whole; the rest is undone');
+check($lsUndo('jobs', $lsT) === [1, 1], 'a family with one changed row is left whole (counted once); the rest is undone');
 check($lsStatus($lsK) === 'todo' && $lsStatus($lsE) === 'todo' && $lsStatus($lsF) === 'done' && $lsStatus($lsH3) === 'todo', '... Lone K reopened; Sub F keeps the tick, so the heading still agrees with its sub-jobs');
+
+$lsH4 = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Heading 4', 'sort_order' => 70]);
+$lsSA = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH4, 'title' => 'Sub A', 'sort_order' => 10]);
+$lsSB = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH4, 'title' => 'Sub B', 'sort_order' => 20]);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsSA], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsSB), true);   // a teammate ticks Sub B: the heading closes
+check($lsStatus($lsH4) === 'done', '(the heading closed with its last sub-job)');
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => $lsBack], $lsEng);
+check($lsStatus($lsSA) === 'todo' && $lsStatus($lsSB) === 'done' && $lsStatus($lsH4) === 'todo', 'Undo reopens Sub A, and its heading reopens with it');
 
 $lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsK], 'back' => $lsBack], $lsEng);
 $lsT = $lsToken();
