@@ -2753,9 +2753,9 @@
 		// A flag banner sticks at the top; the pinned header and the lap box sit below it, pinned or not.
 		var ban = $('flag-banner');
 		document.documentElement.style.setProperty('--ban-h', ban && !ban.hidden ? ban.offsetHeight + 'px' : '0px');
-		// The lap entry line stays on screen under the lap box: the box gives up its height.
+		// The lap entry line stays on screen under the lap box, pinned or not: the box gives up its height.
 		var entry = $('lap-entry');
-		document.documentElement.style.setProperty('--entry-h', on && entry && !entry.hidden ? entry.offsetHeight + 'px' : '0px');
+		document.documentElement.style.setProperty('--entry-h', entry && !entry.hidden ? entry.offsetHeight + 'px' : '0px');
 		pinVisibility();
 	}
 	function togglePin() {

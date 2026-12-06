@@ -824,6 +824,8 @@ body.pin-on .flag-banner { top: var(--pin-h, 30px); }
 @media screen {
 	.run-sheet .sheet-wrap { position: sticky; top: var(--ban-h, 0px); z-index: 1; background: var(--bg); }
 	body.pin-on:not(.hdr-pinned).run-sheet .sheet-wrap { top: calc(var(--pin-h, 30px) + var(--ban-h, 0px)); }
+	/* room for the lap entry line under the stuck list, so it never covers the latest laps */
+	body:not(.hdr-pinned).run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px) - var(--ban-h, 0px) - var(--entry-h, 0px) - 10px); }
 	.run-sheet .lap-entry, .run-sheet .sheet-below { position: relative; z-index: 2; background: var(--bg); }
 	.run-sheet .sheet-below { display: flow-root; }
 	/* fills the entry line's bottom margin, which would otherwise show a strip of laps */
