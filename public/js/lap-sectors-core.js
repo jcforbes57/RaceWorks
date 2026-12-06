@@ -55,14 +55,14 @@
 
 	/**
 	 * Whether the lap timeline can be drawn by distance now, and if not why not:
-	 * 'off' (the layout choice is off), 'no-sectors' (the track has no boundaries),
+	 * 'off' (the layout choice is off), 'no-sectors' (the track has neither boundaries nor corners: with corners only, the bar is one sector with the corner ticks),
 	 * 'no-outline', 'no-gps' (no fix), 'stale' (the fix is old), 'off-track' (the fix is nowhere near the outline).
-	 * o: { on, boundaries (count), hasOutline, fix: { utc } | null, nowMs, offsetM }
+	 * o: { on, boundaries (count), corners (count, optional), hasOutline, fix: { utc } | null, nowMs, offsetM }
 	 */
 	function mode(o) {
 		var reason = null;
 		if (!o.on) { reason = 'off'; }
-		else if (!(o.boundaries > 0)) { reason = 'no-sectors'; }
+		else if (!(o.boundaries > 0 || o.corners > 0)) { reason = 'no-sectors'; }
 		else if (!o.hasOutline) { reason = 'no-outline'; }
 		else if (!o.fix || !(o.fix.utc > 0)) { reason = 'no-gps'; }
 		else if (o.nowMs - o.fix.utc > FIX_FRESH_MS) { reason = 'stale'; }

@@ -47,7 +47,7 @@
 	var asked = 0;
 	function want() {
 		if (!layoutOn() || !shown()) { return false; }
-		if (fracs.length) { return true; }
+		if (fracs.length || corners.length) { return true; }
 		if (Date.now() - asked < IDLE_POLL_MS) { return false; }
 		return true;
 	}
@@ -66,7 +66,7 @@
 		}
 		corners = d.corners || [];
 		fix = d.car || null;
-		if (track && fracs.length && fix && fix.utc > lastFixUtc) {
+		if (track && (fracs.length || corners.length) && fix && fix.utc > lastFixUtc) {
 			lastFixUtc = fix.utc;
 			var xy = T.toXY(track, fix.lat, fix.lon);
 			tracker.feed(T.project(track, xy[0], xy[1]).frac, fix.utc);
@@ -152,7 +152,7 @@
 		var dot = box.querySelector('.lap-clock-dot');
 		if (!line || !dot) { return false; }
 		var prog = track && fix ? LS.progress(T, track, fix, ctx.nowMs) : null;
-		var m = LS.mode({ on: layoutOn(), boundaries: fracs.length, hasOutline: !!track, fix: fix, nowMs: ctx.nowMs, offsetM: prog ? prog.offsetM : 0 });
+		var m = LS.mode({ on: layoutOn(), boundaries: fracs.length, corners: corners.length, hasOutline: !!track, fix: fix, nowMs: ctx.nowMs, offsetM: prog ? prog.offsetM : 0 });
 		if (m.mode !== 'sectors' || !tracker) { release(line); return false; }
 		tracker.setStint(ctx.stintKey);
 		var v = tracker.view(ctx.nowMs);

@@ -249,6 +249,8 @@ test('progress: the fix projected onto the outline and moved on by its speed ove
 	near(LS.progress(T, track, { lat: 3 * deg, lon: 500 * deg, utc: 10_000 }, 12_000).frac, 1 / 6, 1e-6, 'no speed: where the fix was');
 });
 
+const cornerFixture = JSON.parse(require('fs').readFileSync(__dirname + '/fixtures/cota-corners.json', 'utf8'));
+const cotaCorners = cornerFixture.corners.map((c) => ({ number: c.number, name: null, frac: c.frac, confirmed: false, predicted: true }));
 const base = { on: true, boundaries: 2, hasOutline: true, fix: { utc: 100_000 }, nowMs: 102_000, offsetM: 4 };
 test('mode: sectors only with the choice on, boundaries, an outline and a fresh fix on the track', () => {
 	assert.deepStrictEqual(LS.mode(base), { mode: 'sectors', reason: null });
@@ -257,6 +259,23 @@ test('mode: sectors only with the choice on, boundaries, an outline and a fresh 
 		LS.mode({ ...base, fix: null }), LS.mode({ ...base, nowMs: 100_000 + LS.FIX_FRESH_MS + 1 }), LS.mode({ ...base, offsetM: LS.OFF_TRACK_M + 1 })
 	].map((m) => m.mode + ':' + m.reason), ['time:off', 'time:no-sectors', 'time:no-outline', 'time:no-gps', 'time:stale', 'time:off-track']);
 	assert.strictEqual(LS.mode({ ...base, nowMs: 100_000 + LS.FIX_FRESH_MS }).mode, 'sectors', 'exactly at the limit is still fresh');
+});
+
+test('corners but no sector lines: the bar is drawn, as one sector with the corner ticks; neither: the time bar as before', () => {
+	assert.deepStrictEqual(LS.mode({ ...base, boundaries: 0, corners: 16 }), { mode: 'sectors', reason: null });
+	assert.deepStrictEqual(LS.mode({ ...base, boundaries: 0, corners: 0 }), { mode: 'time', reason: 'no-sectors' });
+	assert.deepStrictEqual(LS.mode({ ...base, boundaries: 0 }), { mode: 'time', reason: 'no-sectors' });
+	assert.deepStrictEqual(LS.sectorEdges([]), [{ n: 1, start: 0, end: 1 }], 'one sector spans the lap');
+	const ticks = LS.cornerTicks(cotaCorners, 0);
+	assert.strictEqual(ticks.length, cornerFixture.corners.length, 'every corner is ticked');
+	assert.strictEqual(LS.mode({ ...base, boundaries: 0, corners: 16, fix: null }).reason, 'no-gps', 'the other fallbacks still apply');
+});
+
+test('a tracker with no boundaries times the whole lap as its one sector', () => {
+	const tr = LS.createTracker([]);
+	tr.feed(0.9, 0); tr.feed(0.99, 9000); tr.feed(0.05, 15000); tr.feed(0.5, 40000); tr.feed(0.99, 80000); tr.feed(0.02, 82000);
+	const v = tr.view(82000);
+	assert.strictEqual(v.sectors.length, 1);
 });
 
 test('formatting', () => {
@@ -283,8 +302,6 @@ test('the bundled COTA outline: the server\'s lap length and the browser\'s agre
 });
 
 // Corner ticks on the lap bar.
-const cornerFixture = JSON.parse(require('fs').readFileSync(__dirname + '/fixtures/cota-corners.json', 'utf8'));
-const cotaCorners = cornerFixture.corners.map((c) => ({ number: c.number, name: null, frac: c.frac, confirmed: false, predicted: true }));
 
 test('COTA\'s predicted corners (the server\'s detection, tests/fixtures/cota-corners.json) come out numbered in lap order, one tick each', () => {
 	const ticks = LS.cornerTicks(cotaCorners.slice().reverse(), 0);
