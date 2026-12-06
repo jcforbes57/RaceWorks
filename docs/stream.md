@@ -53,7 +53,7 @@ RaceWorks keeps the body as sent with its receive time: `200 {"ok":true}`; `413`
 ### People to RaceWorks
 
 - `POST /assets/{asset_id}/stream/mode` (session, form token, `strategy.edit`; JSON body `mode`, `arm_at` for arm as `YYYY-MM-DDTHH:MM` local, `confirm` `1` for live). Bumps `seq`, writes the audit entry, answers `{"ok":true,"stream":{...}}` or `422 {"error":...}`.
-- `POST /assets/{asset_id}/stream/key` (same checks): make the record or replace its key. Replacing is refused while the latest fresh status says the broadcast is live or standby (set Hold or Idle first): a host whose key stops working keeps its mode, and RaceWorks could not stop it.
+- `POST /assets/{asset_id}/stream/key` (same checks): make the record or replace its key. Replacing is refused unless the latest fresh status shows the host on hold or idle with the broadcast off; with no fresh status it is refused when arm, auto or live is asked for (set Hold or Idle first): a host whose key stops working keeps its mode, and RaceWorks could not stop it.
 
 The mode buttons need `strategy.edit` but do not follow the run sheet's editing lock: anyone with the permission can change the mode, whoever holds the lock.
 - `GET /assets/{asset_id}/stream.json` (signed in): the stream as the page polls it. It never contains the key or its hash.

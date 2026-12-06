@@ -3454,7 +3454,12 @@ check($stVw['stale_s'] === Stream::STALE_S && Stream::STALE_S >= 2 * 5 + 10, 'st
 $stViewLive = ['status_age_s' => 3, 'status' => ['broadcast' => ['state' => 'live']]];
 check(Stream::rotationBlock($stViewLive) !== null && str_contains(Stream::rotationBlock($stViewLive), 'Hold or Idle'), 'stream key: refused while live, saying what to do');
 check(Stream::rotationBlock(['status_age_s' => 3, 'status' => ['broadcast' => ['state' => 'standby']]]) !== null, 'stream key: refused while on standby');
-check(Stream::rotationBlock(['status_age_s' => 3, 'status' => ['broadcast' => ['state' => 'off']]]) === null && Stream::rotationBlock(['status_age_s' => null, 'status' => null]) === null && Stream::rotationBlock(['status_age_s' => Stream::STALE_S + 1] + $stViewLive) === null, 'stream key: allowed when off, with no status, or when the status is stale');
+$stRot = fn (string $want, ?int $age, ?string $hostMode, string $bc = 'off') => Stream::rotationBlock(['mode' => $want, 'status_age_s' => $age, 'status' => $age === null ? null : ['mode' => $hostMode, 'broadcast' => ['state' => $bc]]]);
+check($stRot('hold', 3, 'armed') !== null && $stRot('hold', 3, 'auto') !== null && $stRot('hold', 3, 'live') !== null, 'stream key: refused while the host is armed, on auto or live, even if the broadcast is off');
+check($stRot('hold', 3, 'hold') === null && $stRot('hold', 3, 'idle') === null, 'stream key: allowed while the host is on hold or idle');
+check($stRot('hold', 3, 'hold', 'live') !== null, 'stream key: refused when the mode is hold but the broadcast still shows live');
+check($stRot('arm', Stream::STALE_S + 1, 'hold') !== null && $stRot('auto', null, null) !== null && $stRot('live', null, null) !== null, 'stream key: with no fresh status, refused when arm, auto or live is asked for');
+check($stRot('hold', Stream::STALE_S + 1, 'armed') === null && $stRot('idle', null, null) === null, 'stream key: with no fresh status, allowed when hold or idle is asked for');
 $stKeyBefore = Stream::record($a, $stCar)['key_hash'];
 $stKeyPost = $stCall('POST', '/assets/' . $stCar . '/stream/key', $stEng, null, '{}');
 check($stVw['status']['broadcast']['state'] === 'standby' && $stKeyPost->status === 303 && Stream::record($a, $stCar)['key_hash'] === $stKeyBefore, 'stream key: the POST does not rotate while the fresh status is standby');

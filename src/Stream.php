@@ -92,16 +92,23 @@ final class Stream {
 
 	/**
 	 * Why the host key must not be replaced right now, or null. A host that
-	 * loses its key keeps its mode, so a broadcast that is live or standing by
-	 * could not be stopped from RaceWorks afterwards.
+	 * loses its key keeps its mode and could not be stopped from RaceWorks, so
+	 * only a host seen on hold or idle (broadcast off), or one nothing was asked
+	 * of, may lose it.
 	 */
 	public static function rotationBlock(?array $view): ?string {
-		$state = $view['status']['broadcast']['state'] ?? null;
 		$age = $view['status_age_s'] ?? null;
-		if ($age === null || $age > self::STALE_S || !in_array($state, ['live', 'standby'], true)) {
-			return null;
+		$fresh = $age !== null && $age <= self::STALE_S && is_array($view['status'] ?? null);
+		$hint = ' Set Hold or Idle first, then make the new host key. (If the host has gone quiet, wait for it to report again.)';
+		if ($fresh) {
+			$mode = $view['status']['mode'] ?? null;
+			$state = $view['status']['broadcast']['state'] ?? null;
+			if (in_array($state, ['live', 'standby'], true)) {
+				return 'The broadcast is ' . $state . '.' . $hint;
+			}
+			return in_array($mode, ['hold', 'idle'], true) ? null : 'The host is on ' . ($mode ?? 'an unknown mode') . ', and could go live later.' . $hint;
 		}
-		return 'The broadcast is ' . $state . ': set Hold or Idle first, then make the new host key. (If this status is out of date, wait ' . self::STALE_S . ' seconds for the host to report again.)';
+		return in_array($view['mode'] ?? null, ['arm', 'auto', 'live'], true) ? 'There is no recent report from the host, and ' . $view['mode'] . ' is asked for.' . $hint : null;
 	}
 
 	/**
