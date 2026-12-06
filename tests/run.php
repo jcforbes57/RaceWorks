@@ -726,15 +726,37 @@ $tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [['kind' => 'session'
 $w1 = $tA->statusForPlan($a->find('strategy_plans', $wRace1));
 check(array_column($w1['incidents'], 'state') === ['fcy'], 'a sheet shows the incidents of its own session, not a red flag long after it ends');
 check(($w1['flags']['track']['state'] ?? null) === 'green' && $w1['flags']['track']['end_ms'] === $t0 + 3 * 3600000, 'a sheet\'s flag is the last one of its session, ending when the next one came');
-$w2 = $tA->statusForPlan($a->find('strategy_plans', $wRace2));
+$w2 = $tA->statusForPlan($a->find('strategy_plans', $wRace2), $t0 + 86400000 - 7200000);
 check($w2['incidents'] === [] && $w2['flags'] === null, 'before its session, a sheet shows no flags or incidents from the race before');
 // The bridge re-sends the flag showing when it starts up for the session: a period of this session, not the last race's.
 $tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [$flagItem('track', 'none', 'none', $t0 + 86400000 - 900000, 'No flag'),
 	$flagItem('track', 'green', 'green', $t0 + 86400000 - 300000, 'Green'),
 	$flagItem('track', 'fcy', 'yellow', $t0 + 86400000 + 900000, 'Full Course Yellow')]]);
-$w2 = $tA->statusForPlan($a->find('strategy_plans', $wRace2));
+$w2 = $tA->statusForPlan($a->find('strategy_plans', $wRace2), $t0 + 86400000 + 1000000);
 check(array_column($w2['incidents'], 'start_ms') === [$t0 + 86400000 + 900000] && ($w2['flags']['track']['state'] ?? null) === 'fcy', 'once its session is on, the sheet shows its own flags');
 check(array_column($tA->statusForPlan($a->find('strategy_plans', $wRace1))['incidents'], 'state') === ['fcy'], 'the earlier sheet still shows only its own incidents');
+
+// The last lap and live fuel on the status line are the sheet's session's too; last_seen_at stays the car's.
+$a->update('assets', $wCar, ['podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$wSample = fn (int $atMs) => ['kind' => 'sample', 'utc' => $atMs, 'data' => ['calc_fuel_used_l' => 12.5, 'calc_fuel_refuels' => 1, 'calc_fuel_trusted' => 1]];
+$tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [$lapItem(36, $t0 + 3000000), $wSample($t0 + 3010000)]]);
+$w1 = $tA->statusForPlan($a->find('strategy_plans', $wRace1), $t0 + 3020000);
+check((int) ($w1['last_lap']['lap_no'] ?? 0) === 36 && ($w1['live_fuel']['used_l'] ?? null) === 12.5, 'during its session, the sheet shows the car\'s last lap and live fuel');
+$tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [$wSample($t0 + 86400000 - 3600000)]]);
+$w2 = $tA->statusForPlan($a->find('strategy_plans', $wRace2), $t0 + 86400000 - 3590000);
+check($w2['last_lap'] === null && $w2['live_fuel'] === null && $w2['pre_start'] === null && $w2['fuel_untrusted'] === false,
+	'before its session, a sheet shows no last lap or live fuel from the race before');
+check($w2['last_seen_at'] !== null && Telemetry::dtToMs((string) $w2['last_seen_at']) === $t0 + 86400000 - 3600000, 'before its session, the sheet still says when the car\'s data last came');
+$tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [$lapItem(1, $t0 + 86400000 + 120000), $wSample($t0 + 86400000 + 125000)]]);
+$w2 = $tA->statusForPlan($a->find('strategy_plans', $wRace2), $t0 + 86400000 + 130000);
+check((int) ($w2['last_lap']['lap_no'] ?? 0) === 1 && $w2['live_fuel'] !== null, 'once its session is on, the sheet shows its own last lap and live fuel');
+$w1 = $tA->statusForPlan($a->find('strategy_plans', $wRace1), $t0 + 86400000 + 130000);
+check((int) ($w1['last_lap']['lap_no'] ?? 0) === 36 && $w1['live_fuel'] === null && array_column($w1['incidents'], 'state') === ['fcy'],
+	'the earlier sheet keeps its own last lap, and no live fuel, while the next race runs');
+// A new Podium event device for the next race: the earlier sheet still reads the telemetry session that was on during it.
+$tA->ingest(['event_device_id' => 'ed-weekend-2', 'items' => [['kind' => 'session', 'device' => ['id' => 'win-dev', 'streamingKey' => 'WINKEY']], $lapItem(2, $t0 + 86400000 + 240000)]]);
+$w1 = $tA->statusForPlan($a->find('strategy_plans', $wRace1), $t0 + 86400000 + 250000);
+check((int) ($w1['last_lap']['lap_no'] ?? 0) === 36 && array_column($w1['incidents'], 'state') === ['fcy'], 'after its session, a sheet reads the telemetry session that was on during it, not a newer one');
 
 // ── Telemetry: concurrency, dates, limits ───────────────────────────────────
 

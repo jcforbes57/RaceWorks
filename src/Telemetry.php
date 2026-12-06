@@ -1718,7 +1718,19 @@ final class Telemetry {
 		$status['car'] = $car['nickname'];
 		$status['alarm'] = (new Bridge($this->s))->alarmFor($car['id']);
 		$status['fuel_commands'] = FuelCommands::recent($this->s, $car['id']);
-		$session = $this->s->one(
+		// A sheet with a start time shows only laps, fuel and flags from its own
+		// session (Timing::sessionWindowMs()): the car's telemetry session can
+		// span a weekend of sheets. last_seen_at stays the car's latest, so the
+		// crew can see the bridge is up before the session.
+		$nowMs ??= (int) floor(microtime(true) * 1000);
+		$window = Timing::sessionWindowMs($plan);
+		$past = $window !== null && $nowMs >= $window[1];
+		// Once the sheet's session is over, the telemetry session that was on during it, not a later one.
+		$session = ($past ? $this->s->one(
+			'SELECT id, last_seen_at, other_bridge_at FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :asset AND last_seen_at >= :from
+			 ORDER BY last_seen_at LIMIT 1',
+			['asset' => $car['id'], 'from' => self::dt($window[0])],
+		) : null) ?? $this->s->one(
 			'SELECT id, last_seen_at, other_bridge_at FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :asset
 			 ORDER BY last_seen_at DESC LIMIT 1',
 			['asset' => $car['id']],
@@ -1727,8 +1739,9 @@ final class Telemetry {
 			$status['last_seen_at'] = $session['last_seen_at'];
 			$status['second_bridge'] = $session['other_bridge_at'] !== null;
 			$last = $this->s->one(
-				'SELECT lap_no, lap_ms, start_at, end_at, session_id, partial, stats_json FROM telemetry_laps WHERE team_id = :team_id AND session_id = :s ORDER BY end_at DESC LIMIT 1',
-				['s' => $session['id']],
+				'SELECT lap_no, lap_ms, start_at, end_at, session_id, partial, stats_json FROM telemetry_laps WHERE team_id = :team_id AND session_id = :s'
+				. ($window === null ? '' : ' AND end_at >= :from AND end_at < :to') . ' ORDER BY end_at DESC LIMIT 1',
+				['s' => $session['id']] + ($window === null ? [] : ['from' => self::dt($window[0]), 'to' => self::dt($window[1])]),
 			);
 			$lapStats = $last === null ? [] : (json_decode((string) $last['stats_json'], true) ?: []);
 			if ($last !== null) {
@@ -1744,7 +1757,7 @@ final class Telemetry {
 				unset($last['start_at'], $last['session_id'], $last['partial']);
 			}
 			$status['last_lap'] = $last;
-			$status['live_fuel'] = $this->liveFuel($session['id'], $car, $lapStats, $nowMs ?? (int) floor(microtime(true) * 1000));
+			$status['live_fuel'] = $window !== null && ($nowMs < $window[0] || $past) ? null : $this->liveFuel($session['id'], $car, $lapStats, $nowMs);
 			[$status['flags'], $status['incidents']] = $this->flagStatus($session['id'], $plan);
 			if ($status['fill'] && $plan['race_start_at']) {
 				$gate = new StartGate($this->s);
