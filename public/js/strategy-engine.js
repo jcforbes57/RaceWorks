@@ -1590,16 +1590,6 @@
 	 * still running, it is not over: lastLap is true and the lap clock counts.
 	 * Returns { over, official, why, lastLap, endMs }.
 	 */
-	/**
-	 * Whether the lap clock's tick must draw the sheet again: Race Monitor's
-	 * finish came or went since the sheet was drawn ($drawnOver, the
-	 * official it was drawn with). A result without official counts as not
-	 * finished, so the tick of a sheet that is not over never redraws it.
-	 */
-	function raceOverChanged(end, drawnOver) {
-		return !!(end && end.official) !== !!drawnOver;
-	}
-
 	function sessionOver(inp) {
 		var crossing = num(inp.lastCrossingMs);
 		var rmEnd = num(inp.endMs);
@@ -1633,6 +1623,16 @@
 			return res(true, false, 'parked', false, end);
 		}
 		return res(false, false, '', past || checkered, end);
+	}
+
+	/**
+	 * Whether the lap clock's tick must draw the sheet again: Race Monitor's
+	 * finish came or went since the sheet was drawn ($drawnOver, the
+	 * official it was drawn with). A result without official counts as not
+	 * finished, so the tick of a sheet that is not over never redraws it.
+	 */
+	function raceOverChanged(end, drawnOver) {
+		return !!(end && end.official) !== !!drawnOver;
 	}
 
 	/**
