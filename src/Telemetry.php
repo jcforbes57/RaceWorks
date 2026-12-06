@@ -740,8 +740,8 @@ final class Telemetry {
 				// The note a row got while the stop waited behind it is done with.
 				$waiting = sprintf(self::STOP_WAITING_NOTE, gmdate('H:i:s', intdiv($startMs, 1000)));
 				foreach ($rows as $r) {
-					if ($r['notes'] === $waiting) {
-						self::write($this->s, 'strategy_laps', $r['id'], ['notes' => null]);
+					if (PlannedNotes::without($r['notes'], $waiting) !== $r['notes']) {
+						self::write($this->s, 'strategy_laps', $r['id'], ['notes' => PlannedNotes::without($r['notes'], $waiting)]);
 						$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
 					}
 				}
@@ -1238,10 +1238,10 @@ final class Telemetry {
 			$flag = $started && $flag === 'P' ? 'G' : $flag;
 			for ($blank = $placeFrom; $blank < $seq; $blank++) {
 				$pace = $blank - $next < $missedPre;
-				$this->s->insert('strategy_laps', ['plan_id' => $plan['id'], 'seq' => $blank, 'flag' => $pace ? 'P' : $flag, 'telemetry_placeholder' => 1]
+				PlannedNotes::insertLap($this->s, ['plan_id' => $plan['id'], 'seq' => $blank, 'flag' => $pace ? 'P' : $flag, 'telemetry_placeholder' => 1]
 					+ LapDriver::newRowValues($this->s, $plan['id'], $blank) + ($pace ? ['telemetry_flag' => 1] : []), false);
 			}
-			$this->s->insert('strategy_laps', $values + ['id' => $rowId, 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag]
+			PlannedNotes::insertLap($this->s, $values + ['id' => $rowId, 'plan_id' => $plan['id'], 'seq' => $seq, 'flag' => $flag]
 				+ LapDriver::newRowValues($this->s, $plan['id'], $seq, !empty($values['is_pit'])), false);
 		}
 		$this->keepRefuel($fuel, $lap, $plan, $here, $pace, $rowId);
@@ -1551,9 +1551,14 @@ final class Telemetry {
 		} else {
 			$row['lap_source'] = $typed === null ? null : Timing::MANUAL;
 		}
-		foreach (['dash_fuel_used_l', 'entered_ms', 'notes'] as $col) {
+		foreach (['dash_fuel_used_l', 'entered_ms'] as $col) {
 			$row[$col] ??= $twin[$col];
 		}
+		// Notes typed in the form go after the waiting row's (a planned note folded into it, say), not over them.
+		$typedNote = trim((string) ($row['notes'] ?? ''));
+		$twinNote = trim((string) ($twin['notes'] ?? ''));
+		$row['notes'] = $typedNote === '' || $typedNote === $twinNote ? ($twin['notes'] ?? $row['notes'] ?? null)
+			: ($twinNote === '' ? $row['notes'] : PlannedNotes::merge($twinNote, $typedNote));
 		if ((int) $twin['is_pit'] === 1 && empty($row['is_pit'])) {
 			$row['is_pit'] = 1;
 			$row['full_tank'] = (int) $twin['full_tank'];

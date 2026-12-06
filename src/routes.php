@@ -174,6 +174,7 @@ return function (Router $r): void {
 	$r->get('/strategy/{id}', [StrategyController::class, 'show']);
 	$r->get('/strategy/{id}/state', [StrategyController::class, 'state']);
 	$r->post('/strategy/{id}/laps', [StrategyController::class, 'saveLaps'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/planned-note', [StrategyController::class, 'savePlannedNote'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/summary', [StrategyController::class, 'summary'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/weather', [StrategyController::class, 'weather']);
 	$r->get('/strategy/{id}/race-control', [StrategyController::class, 'raceControl']);

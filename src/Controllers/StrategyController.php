@@ -14,6 +14,7 @@ use RaceWorks\Core\Uuid;
 use RaceWorks\FuelCommands;
 use RaceWorks\FuelJugs;
 use RaceWorks\LapDriver;
+use RaceWorks\PlannedNotes;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
 use RaceWorks\RunSheetTires;
@@ -367,6 +368,7 @@ final class StrategyController {
 				'revision' => (int) $plan['revision'],
 				'plan' => $this->planPayload($plan),
 				'laps' => $this->laps($plan['id']),
+				'plannedNotes' => (object) PlannedNotes::forPlan(scope(), $plan['id']),
 				'runs' => $this->runs($plan['id']),
 				'nowMs' => self::nowMs(),
 				'canRuns' => can('strategy.edit') || can('garage.edit'),
@@ -409,6 +411,7 @@ final class StrategyController {
 				? (int) $request->query('logger_after', 0) : 0;
 			$payload['plan'] = $this->planPayload($plan, $after);
 			$payload['laps'] = $this->laps($plan['id']);
+			$payload['planned_notes'] = (object) PlannedNotes::forPlan(scope(), $plan['id']);
 			$payload['runs'] = $this->runs($plan['id']);
 		}
 		return Response::json($payload);
@@ -479,8 +482,33 @@ final class StrategyController {
 			'saved' => $saved,
 			'rejected' => array_values(array_filter($rejected)),
 			'absorbed' => $absorbed,
+			'planned_notes' => (object) PlannedNotes::forPlan(scope(), $plan['id']),
 			// The saved rows as stored now, with anything telemetry filled.
 			'laps' => array_values(array_filter($this->laps($plan['id']), fn ($l) => in_array($l['id'], $saved, true))),
+		]);
+	}
+
+	/** Set or clear the note on a lap that has no row yet: {seq, note}. */
+	public function savePlannedNote(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$editor = $this->editorInfo($plan);
+		if (!$editor['is_me']) {
+			return Response::json(['error' => 'not_editor', 'editor' => $editor], 409);
+		}
+		$body = $request->json();
+		$seq = $body['seq'] ?? null;
+		$note = $body['note'] ?? null;
+		if (!is_int($seq) || $seq < 1 || $seq > 5000 || ($note !== null && !is_string($note))) {
+			return Response::json(['error' => 'Send a lap number and a note.'], 400);
+		}
+		$where = PlannedNotes::set(scope(), $plan['id'], $seq, $note);
+		$this->bumpPlan($plan['id']);
+		return Response::json([
+			'ok' => true,
+			// 'row': the lap's row appeared first and took the text as part of its notes.
+			'appended' => $where === 'row',
+			'revision' => (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]),
+			'planned_notes' => (object) PlannedNotes::forPlan(scope(), $plan['id']),
 		]);
 	}
 
@@ -531,7 +559,7 @@ final class StrategyController {
 					$row['driver_person_id'] = null;
 					$row['driver_carried'] = 0;
 				}
-				$s->insert('strategy_laps', $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()], false);
+				PlannedNotes::insertLap($s, $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()]);
 				$created[$row['id']] = $row;
 				if ($row['driver_person_id'] !== null) {
 					$driverSet[$row['id']] = null;

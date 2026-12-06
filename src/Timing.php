@@ -600,10 +600,10 @@ final class Timing {
 				$flag = $before['flag'] ?? 'G';
 				$flag = $flag === 'P' ? 'G' : $flag;
 				for ($missed = $maxSeq + 1; $missed < $seq; $missed++) {
-					$this->s->insert('strategy_laps', ['plan_id' => $planId, 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1]
+					PlannedNotes::insertLap($this->s, ['plan_id' => $planId, 'seq' => $missed, 'flag' => $flag, 'telemetry_placeholder' => 1]
 						+ LapDriver::newRowValues($this->s, $planId, $missed), false);
 				}
-				$this->s->insert('strategy_laps', $values + ['plan_id' => $planId, 'seq' => $seq, 'flag' => $flag]
+				PlannedNotes::insertLap($this->s, $values + ['plan_id' => $planId, 'seq' => $seq, 'flag' => $flag]
 					+ LapDriver::newRowValues($this->s, $planId, $seq, !empty($values['is_pit'])), false);
 			}
 			$this->s->execute(

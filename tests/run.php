@@ -42,6 +42,7 @@ use RaceWorks\RaceMonitorFinder;
 use RaceWorks\StartGate;
 use RaceWorks\Telemetry;
 use RaceWorks\LapDriver;
+use RaceWorks\PlannedNotes;
 use RaceWorks\Timing;
 
 $host = getenv('RW_TEST_DB_HOST') ?: '127.0.0.1';
@@ -2561,6 +2562,112 @@ for ($n = 0; $n <= Telemetry::PENDING_MAX; $n++) {
 $pgPending = array_map(fn ($l) => (int) $l['lap_no'], (new \ReflectionMethod(Telemetry::class, 'pendingLaps'))->invoke($tA, $a->find('strategy_plans', $pf), $pfCar));
 check(count($pgPending) === Telemetry::PENDING_MAX && $pgPending[0] === 1001 && end($pgPending) === 1000 + Telemetry::PENDING_MAX,
 	'past the retry cap the newest laps are re-tried, in order, and the oldest waits (' . ($pgPending[0] ?? '-') . '..' . (end($pgPending) ?: '-') . ')');
+
+// ── Planned notes: a note on a lap with no row yet ───────────────────────────
+$pnRouter = new \RaceWorks\Core\Router();
+(require __DIR__ . '/../src/routes.php')($pnRouter);
+$pnRoute = $pnRouter->match(new \RaceWorks\Core\Request('POST', '/strategy/abc/planned-note'));
+check($pnRoute !== null && ($pnRoute['options']['perm'] ?? null) === 'strategy.edit' && empty($pnRoute['options']['public']) && ($pnRoute['options']['csrf'] ?? true) !== false,
+	'planned notes: the endpoint is a POST that needs strategy.edit and the form token');
+check(\RaceWorks\Core\Perm::roleCan('engineer', 'strategy.edit') && !\RaceWorks\Core\Perm::roleCan('viewer', 'strategy.edit'), 'planned notes: crew roles that can edit the sheet can write them, a viewer cannot');
+
+$pnPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'PN', 'race_length_ms' => 900000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pnNote = fn (int $seq) => $a->value('SELECT note FROM lap_notes_planned WHERE team_id = :team_id AND plan_id = :p AND seq = :q', ['p' => $pnPlan, 'q' => $seq]);
+check(PlannedNotes::set($a, $pnPlan, 5, '  box this lap  ') && $pnNote(5) === 'box this lap', 'planned notes: a note is stored trimmed, per plan and seq');
+PlannedNotes::set($a, $pnPlan, 5, 'driver change');
+check($pnNote(5) === 'driver change' && (int) $a->value('SELECT COUNT(*) FROM lap_notes_planned WHERE team_id = :team_id AND plan_id = :p', ['p' => $pnPlan]) === 1, 'planned notes: setting a seq again replaces its note');
+check(throws(fn () => $a->insert('lap_notes_planned', ['plan_id' => $pnPlan, 'seq' => 5, 'note' => 'dup'], false)), 'planned notes: one note per plan and seq');
+check(PlannedNotes::forPlan($a, $pnPlan) === [5 => 'driver change'] && PlannedNotes::forPlan($b, $pnPlan) === [], 'planned notes: another team sees none of them');
+check((int) $a->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :team_id AND entity_type = 'lap_notes_planned' AND entity_id = :id", ['id' => $a->value('SELECT id FROM lap_notes_planned WHERE team_id = :team_id AND seq = 5')]) === 2, 'planned notes: setting and changing one is in the change log');
+PlannedNotes::set($a, $pnPlan, 5, '   ');
+check($pnNote(5) === null, 'planned notes: a blank note clears it');
+check(strlen((string) (PlannedNotes::set($a, $pnPlan, 6, str_repeat('x', 400)) ? $pnNote(6) : '')) === 255, 'planned notes: a note is cut to the notes column\'s 255');
+PlannedNotes::set($a, $pnPlan, 6, null);
+
+// Every path that creates a row folds the seq's planned note into it, in the same transaction.
+$pnLaps = fn () => $a->all('SELECT seq, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnPlan]);
+$pnCount = fn () => (int) $a->value('SELECT COUNT(*) FROM lap_notes_planned WHERE team_id = :team_id AND plan_id = :p', ['p' => $pnPlan]);
+
+// The lap form (saveLaps): the note is appended after what was typed; a lap with none keeps its own.
+PlannedNotes::set($a, $pnPlan, 1, 'check mirrors');
+PlannedNotes::set($a, $pnPlan, 2, 'cold tires');
+PlannedNotes::set($a, $pnPlan, 9, 'later');
+[$saved] = $sl($pnPlan, [$slLap(Uuid::v7(), 1, ['notes' => 'late exit']), $slLap(Uuid::v7(), 2), $slLap(Uuid::v7(), 3, ['notes' => 'mine'])]);
+$rows = $pnLaps();
+check(count($saved) === 3 && $rows[0]['notes'] === 'late exit · check mirrors' && $rows[1]['notes'] === 'cold tires' && $rows[2]['notes'] === 'mine', 'planned notes: a lap typed in the form gets the planned note after its own notes');
+check($pnNote(1) === null && $pnNote(2) === null && $pnNote(9) === 'later' && $pnCount() === 1, 'planned notes: a used note is deleted and other laps\' notes stay');
+$firstId = $a->value('SELECT id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 1 AND deleted_at IS NULL', ['p' => $pnPlan]);
+check(PlannedNotes::set($a, $pnPlan, 1, 'again') === 'row' && $pnNote(1) === null && $pnLaps()[0]['notes'] === 'late exit · check mirrors · again',
+	'planned notes: a note saved after its lap\'s row appeared is appended to that row\'s notes, not kept or lost');
+PlannedNotes::set($a, $pnPlan, 1, '  ');
+check($pnLaps()[0]['notes'] === 'late exit · check mirrors · again' && $pnNote(1) === null, 'planned notes: clearing a seq that has a row leaves the row\'s notes alone');
+$sl($pnPlan, [$slLap($firstId, 1, ['notes' => 'edited'])]);
+check($pnLaps()[0]['notes'] === 'edited', 'planned notes: the row\'s own edit replaces its notes as usual');
+
+// An insert that fails takes the delete with it.
+try {
+	$a->transaction(function ($sc) use ($pnPlan, $pnNote) {
+		PlannedNotes::insertLap($sc, ['plan_id' => $pnPlan, 'seq' => 9, 'flag' => 'BAD-FLAG-VALUE']);
+	});
+} catch (\Throwable $e) {
+}
+check($pnNote(9) === 'later', 'planned notes: when the row can\'t be inserted the planned note is kept');
+
+// Official timing: the lap row, and the blank rows it leaves for missed laps.
+$pnCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'PN', 'base_km' => 0]);
+$pnEvent = $a->insert('events', ['name' => 'PN timing', 'start_date' => gmdate('Y-m-d', intdiv($T, 1000) - 86400), 'end_date' => gmdate('Y-m-d', intdiv($T, 1000) + 86400)]);
+$pnEntry = $a->insert('event_entries', ['event_id' => $pnEvent, 'asset_id' => $pnCar, 'race_number' => '64']);
+$pnTPlan = $a->insert('strategy_plans', ['event_id' => $pnEvent, 'entry_id' => $pnEntry, 'name' => 'PNT', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($T - 3600000)]);
+PlannedNotes::set($a, $pnTPlan, 1, 'official one');
+PlannedNotes::set($a, $pnTPlan, 3, 'on a missed lap');
+PlannedNotes::set($a, $pnTPlan, 4, 'official four');
+$pnTRows = fn () => $a->all('SELECT seq, notes, telemetry_placeholder FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnTPlan]);
+(new Timing($a))->record($a->find('strategy_plans', $pnTPlan), $pnCar, '64', 'rm:64:1', 'Race', array_map(fn (int $n) => ['lap' => $n, 'lap_ms' => 100000, 'total_ms' => $n * 100000, 'crossed_ms' => $T + $n * 100000], [1, 4]));
+$rows = $pnTRows();
+check(count($rows) === 4 && $rows[0]['notes'] === 'official one' && $rows[2]['notes'] === 'on a missed lap' && (int) $rows[2]['telemetry_placeholder'] === 1 && $rows[3]['notes'] === 'official four',
+	'planned notes: official timing\'s row, and the blank row it leaves for a missed lap, take theirs (' . json_encode($rows) . ')');
+check((int) $a->value('SELECT COUNT(*) FROM lap_notes_planned WHERE team_id = :team_id AND plan_id = :p', ['p' => $pnTPlan]) === 0, 'planned notes: official timing used them up');
+
+// Telemetry fill: laps from the logger, and the blank rows it leaves for laps it skipped.
+$pnLCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '982', 'base_km' => 0, 'podium_device' => 'PNKEY']);
+$pnLEvent = $a->insert('events', ['name' => 'PN logger', 'start_date' => '2026-11-29', 'end_date' => '2026-12-01']);
+$pnLEntry = $a->insert('event_entries', ['event_id' => $pnLEvent, 'asset_id' => $pnLCar]);
+$pnLPlan = $a->insert('strategy_plans', ['event_id' => $pnLEvent, 'entry_id' => $pnLEntry, 'name' => 'PNL', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
+foreach ([1 => 'logger one', 3 => 'blank three', 4 => 'logger four'] as $q => $txt) {
+	PlannedNotes::set($a, $pnLPlan, $q, $txt);
+}
+$tA->ingest(['event_device_id' => 'ed-pnl', 'items' => [['kind' => 'session', 'device' => ['id' => 'pnl-dev', 'streamingKey' => 'PNKEY']],
+	$lapItem(1, $t0 + 100500), $lapItem(2, $t0 + 201000), $lapItem(4, $t0 + 400000, ['laps_skipped' => 1])]]);
+$pnLRows = array_column($a->all('SELECT seq, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnLPlan]), 'notes', 'seq');
+check($pnLRows === [1 => 'logger one', 2 => null, 3 => 'blank three', 4 => 'logger four'],
+	'planned notes: telemetry\'s rows, and the blank row it leaves for a skipped lap, take theirs (' . json_encode($pnLRows) . ')');
+check((int) $a->value('SELECT COUNT(*) FROM lap_notes_planned WHERE team_id = :team_id AND plan_id = :p', ['p' => $pnLPlan]) === 0, 'planned notes: telemetry used them up');
+
+// The crew's lap form on a row telemetry already made (with a planned note folded in) keeps that text.
+$pnFormPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'PNF', 'race_length_ms' => 900000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($T - 3600000)]);
+PlannedNotes::set($a, $pnFormPlan, 1, 'planned one');
+PlannedNotes::set($a, $pnFormPlan, 2, 'planned two');
+(new Timing($a))->record($a->find('strategy_plans', $pnFormPlan), $pnCar, '64', 'rm:64:9', 'Race', array_map(fn (int $n) => ['lap' => $n, 'lap_ms' => 100000, 'total_ms' => $n * 100000, 'crossed_ms' => $T + $n * 100000], [1, 2]));
+$sl($pnFormPlan, [$slLap(Uuid::v7(), 1, ['notes' => 'typed one', 'lap_ms' => 99000]), $slLap(Uuid::v7(), 2)]);
+$fRows = array_column($a->all('SELECT seq, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnFormPlan]), 'notes', 'seq');
+check($fRows === [1 => 'planned one · typed one', 2 => 'planned two'], 'planned notes: a note typed in the lap form goes after the planned note already on that row, and a form lap with none keeps it (' . json_encode($fRows) . ')');
+
+check(PlannedNotes::merge('box', 'box') === 'box' && PlannedNotes::merge('late exit · box', 'box') === 'late exit · box' && PlannedNotes::merge('box · late', 'box') === 'box · late · box' && PlannedNotes::merge(null, 'box') === 'box' && PlannedNotes::merge('a', 'b') === 'a · b',
+	'planned notes: merge adds text once, not again when the notes already are or end with it');
+check(PlannedNotes::without('refuel detected', 'refuel detected') === null
+	&& PlannedNotes::without('refuel detected · box', 'refuel detected') === 'box'
+	&& PlannedNotes::without('box · refuel detected · cold', 'refuel detected') === 'box · cold'
+	&& PlannedNotes::without('box', 'refuel detected') === 'box' && PlannedNotes::without(null, 'x') === null,
+	'planned notes: without() takes an automatic note out of a joined note, whole or in part');
+
+// Deleting a lap does not move notes: they stick to the seq.
+PlannedNotes::set($a, $pnPlan, 20, 'stays on 20');
+$sl($pnPlan, [$slLap(Uuid::v7(), 3, ['deleted' => true])]);
+check($pnNote(20) === 'stays on 20', 'planned notes: deleting a lap leaves other seqs\' notes where they are');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
