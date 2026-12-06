@@ -131,8 +131,13 @@
 			var entry = { i: i, raw: raw, dash: dash, kind: null, estimated: false };
 			if (raw !== null && dash !== null && Math.abs(dash - raw) < SAME_L) {
 				entry.kind = 'telemetry';
+			} else if (raw === null && dash !== null && Number(lap.telemetry_fuel_done) === 1) {
+				// Telemetry wrote this row's fuel but no counter was kept (rows from before
+				// the counter column): its Used dash is taken for the counter.
+				entry.kind = 'telemetry';
+				entry.raw = raw = dash;
 			} else if (dash !== null && !refuelRow) {
-				// Telemetry writes Used dash only with a counter, so a value with none was typed.
+				// A value telemetry has not written, or one that differs from its counter, was typed.
 				entry.kind = 'typed';
 			}
 			cur.rows.push(entry);

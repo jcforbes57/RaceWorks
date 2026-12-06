@@ -42,6 +42,7 @@ function rows(specs) {
 		r.dash_fuel_used_l = x.dash !== undefined ? x.dash : (x.raw === undefined ? null : x.raw);
 		r.telemetry_fuel_before_l = x.before === undefined ? null : x.before;
 		r.telemetry_fuel_after_l = x.after === undefined ? null : x.after;
+		r.telemetry_fuel_done = x.done ? 1 : 0;
 		return r;
 	});
 }
@@ -164,6 +165,18 @@ test('a typed reading in a stint with no counter at all stands, and calibrates n
 	const r = S.compute(plan, rows([{ raw: 10, dash: 9.5 }, { pit: true, dash: 20 }, { dash: 3 }, { dash: 6 }]));
 	assert.deepStrictEqual(r.rows.slice(2).map((x) => x.usedDash), [3, 6]);
 	assert.ok(r.rows.slice(2).every((x) => x.dashAnchor === undefined));
+});
+
+test('rows telemetry filled before the counter was kept (done, no counter) are telemetry, not typed', () => {
+	const r = S.compute(plan, rows([{ dash: 10, done: true }, { dash: 20, done: true }, { dash: 30, done: true }]));
+	assert.deepStrictEqual(r.rows.map((x) => x.usedDash), [10, 20, 30]);
+	assert.ok(r.rows.every((x) => x.dashAnchor === undefined));
+	assert.strictEqual(r.summary.dashCal, null, 'nothing to calibrate against');
+	// A typed reading among them (telemetry never filled its fuel) pairs with their counter.
+	const t = S.compute(plan, rows([{ dash: 10, done: true }, { dash: 20, done: true }, { dash: 30, done: true }, { dash: 38 }, { dash: 50, done: true }]));
+	near(t.summary.dashCal.k, 38 / 40, 1e-9, 'k from the counter interpolated at the typed lap');
+	near(t.rows[4].usedDash, 38 + 10 * 0.95, 0.005, 'the later telemetry row is anchored');
+	assert.strictEqual(t.rows[3].usedDash, 38, 'the typed reading stands');
 });
 
 test('rows without the kept counter (older sheets) stand as stored', () => {
