@@ -26,6 +26,32 @@
 	}
 	function key(r) { return [r.time, r.cars.join('/'), r.note, r.penalty].join('|'); }
 	function cars(list) { return list.map(function (c) { return '#' + c; }).join(' / '); }
+	/** "T5" from the sheet's corner ("5", "T5", "Turn 5"; anything else as typed). */
+	function turn(corner) {
+		var c = String(corner || '').trim();
+		return c === '' ? '' : (/^\d+[a-z]?$/i.test(c) ? 'T' + c : c.replace(/^turn\s*/i, 'T'));
+	}
+	/** Where and with whom, for our car's banner: "T5 · with #44 / #12". */
+	function where(r, ourCar) {
+		var others = (r.cars || []).filter(function (c) { return String(c) !== String(ourCar); });
+		return [turn(r.corner), others.length ? 'with ' + cars(others) : ''].filter(Boolean).join(' · ');
+	}
+	/**
+	 * Clicking our car's banner jumps to that message in the log below: the
+	 * filter is set to show it if it hides it, and the row flashes.
+	 */
+	function jumpTo(r) {
+		if (!section.offsetParent) { return; }   // hidden in ⋯ → Layout
+		if (filter === 'calls' && r.kind !== 'warning' && r.kind !== 'penalty') { setFilter('all'); }
+		var row = body.querySelector('tr[data-key="' + CSS.escape(key(r)) + '"]');
+		var target = row || section;
+		target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+		if (row) {
+			row.classList.remove('rc-jump');
+			void row.offsetWidth;   // restart the flash on a second click
+			row.classList.add('rc-jump');
+		}
+	}
 
 	function drawStrip() {
 		strip.textContent = '';
@@ -33,14 +59,21 @@
 		if (!sums.length) { strip.hidden = true; return; }
 		strip.hidden = false;
 		sums.forEach(function (s) {
-			var box = el('div', 'rc-car' + (s.penalties.length ? ' has-penalty' : ''));
+			var box = el('button', 'rc-car' + (s.penalties.length ? ' has-penalty' : ''));
+			box.type = 'button';
+			box.title = section.offsetParent ? 'Show in the race control log' : 'Turn on Race control in ⋯ → Layout to see the log';
 			box.appendChild(el('strong', 'rc-num', '#' + s.car));
 			s.penalties.forEach(function (p) {
-				box.appendChild(el('span', 'rc-chip penalty', p.action + ' · ' + p.note + ' · ' + p.time));
+				var at = where(p, s.car);
+				box.appendChild(el('span', 'rc-chip penalty', p.action + ' · ' + p.note + (at ? ' · ' + at : '') + ' · ' + p.time));
 			});
 			if (s.warnings) { box.appendChild(el('span', 'rc-chip warning', s.warnings + (s.warnings === 1 ? ' warning' : ' warnings'))); }
 			var l = s.latest;
-			if (l) { box.appendChild(el('span', 'rc-latest', 'Latest ' + l.time + ': ' + l.note + (l.penalty ? ' → ' + l.penalty : ''))); }
+			if (l) {
+				var at = where(l, s.car);
+				box.appendChild(el('span', 'rc-latest', 'Latest ' + l.time + ': ' + l.note + (at ? ' (' + at + ')' : '') + (l.penalty ? ' → ' + l.penalty : '')));
+			}
+			box.addEventListener('click', function () { jumpTo(l || s.penalties[0] || {}); });
 			strip.appendChild(box);
 		});
 	}
@@ -57,8 +90,9 @@
 		rows.forEach(function (r) { var k = key(r); if (seen && !seen[k]) { fresh[k] = true; } });
 		shown.forEach(function (r) {
 			var tr = el('tr', 'rc-' + r.kind + (r.ours ? ' rc-ours-row' : '') + (fresh[key(r)] ? ' rc-new' : ''));
+			tr.setAttribute('data-key', key(r));
 			tr.appendChild(el('td', 'nowrap', r.time));
-			tr.appendChild(el('td', 'num', r.corner));
+			tr.appendChild(el('td', 'rc-turn', r.corner));
 			tr.appendChild(el('td', 'nowrap mono', cars(r.cars)));
 			var what = el('td', '', r.note);
 			if (r.notes) { what.appendChild(el('span', 'sub', r.notes)); }
@@ -97,12 +131,13 @@
 		drawLog();
 	}
 
+	function setFilter(f) {
+		filter = f;
+		section.querySelectorAll('[data-rc-filter]').forEach(function (x) { x.setAttribute('aria-pressed', x.dataset.rcFilter === f ? 'true' : 'false'); });
+		drawLog();
+	}
 	section.querySelectorAll('[data-rc-filter]').forEach(function (b) {
-		b.addEventListener('click', function () {
-			filter = b.dataset.rcFilter;
-			section.querySelectorAll('[data-rc-filter]').forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
-			drawLog();
-		});
+		b.addEventListener('click', function () { setFilter(b.dataset.rcFilter); });
 	});
 
 	function load() {

@@ -1422,6 +1422,8 @@ final class Telemetry {
 				}
 			}
 		}
+		// A pit lap telemetry added gets its jug-weights stop.
+		FuelJugs::ensureStops($s, $planId);
 	}
 
 	public const DASH_TELEMETRY = 'telemetry';

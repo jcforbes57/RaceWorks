@@ -476,6 +476,7 @@ final class StrategyController {
 		});
 		RunSheetTires::rebuild(scope(), $plan['id']);
 		RunSheetTires::syncInstalled(scope(), $plan['id']);
+		FuelJugs::ensureStops(scope(), $plan['id']);
 		self::syncTrackSession(scope(), $plan);
 		$this->saveSummary($plan['id'], $request->json()['summary'] ?? null);
 		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
@@ -971,7 +972,7 @@ final class StrategyController {
 				if ($r['kind'] === 'warning') {
 					$summary[$car]['warnings']++;
 				} elseif ($r['kind'] === 'penalty') {
-					$summary[$car]['penalties'][] = ['time' => $r['time'], 'note' => $r['note'], 'action' => $r['penalty']];
+					$summary[$car]['penalties'][] = ['time' => $r['time'], 'note' => $r['note'], 'action' => $r['penalty'], 'penalty' => $r['penalty'], 'corner' => $r['corner'], 'cars' => $r['cars'], 'kind' => $r['kind']];
 				}
 				$summary[$car]['latest'] ??= $r;   // newest first
 			}
