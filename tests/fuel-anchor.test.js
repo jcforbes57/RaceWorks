@@ -138,6 +138,34 @@ test('a typed value far off the counter (a typo) neither anchors nor calibrates'
 	assert.strictEqual(r.summary.dashCal, null);
 });
 
+test('a typed reading in a link hole anchors to the counter interpolated by lap between readings either side', () => {
+	const r = S.compute(plan, rows([{ raw: 10 }, { raw: 20 }, { dash: 28 }, {}, { raw: 40 }, { raw: 50 }]));
+	const raw2 = 20 + (40 - 20) * 1 / 3;
+	const k = 28 / raw2;
+	assert.strictEqual(r.rows[2].usedDash, 28, 'the typed reading stands');
+	near(r.summary.dashCal.k, k, 1e-9, 'k from the estimated counter');
+	near(r.rows[4].usedDash, 28 + (40 - raw2) * k, 0.005, 'telemetry resumes from the typed reading');
+	near(r.rows[5].usedDash, 28 + (50 - raw2) * k, 0.005, 'and carries on from it');
+	assert.strictEqual(A.describe(r.rows[4].dashAnchor, (v) => v.toFixed(2)),
+		'telemetry 40.00, anchored to 28.00 typed on lap 3 (raw at lap 3 estimated: 26.67), \u00d71.050 calibration');
+});
+
+test('a typed reading in a link hole with counter readings only after it extrapolates back at their burn per lap', () => {
+	const r = S.compute(plan, rows([{ dash: 9.5 }, { raw: 20 }, { raw: 30 }]));
+	near(r.summary.dashCal.k, 0.95, 1e-9, 'counter estimated at 10 on lap 1');
+	near(r.rows[1].usedDash, 9.5 + 10 * 0.95, 0.005, 'lap 2');
+	near(r.rows[2].usedDash, 9.5 + 20 * 0.95, 0.005, 'lap 3');
+	assert.ok(/raw at lap 1 estimated: 10\.00/.test(A.describe(r.rows[2].dashAnchor, (v) => v.toFixed(2))));
+	const one = S.compute(plan, rows([{ dash: 9.5 }, {}, { raw: 30 }]));
+	near(one.summary.dashCal.k, 0.95, 1e-9, 'one reading after: from the 0 at the fill');
+});
+
+test('a typed reading in a stint with no counter at all stands, and calibrates nothing', () => {
+	const r = S.compute(plan, rows([{ raw: 10, dash: 9.5 }, { pit: true, dash: 20 }, { dash: 3 }, { dash: 6 }]));
+	assert.deepStrictEqual(r.rows.slice(2).map((x) => x.usedDash), [3, 6]);
+	assert.ok(r.rows.slice(2).every((x) => x.dashAnchor === undefined));
+});
+
 test('rows without the kept counter (older sheets) stand as stored', () => {
 	const r = S.compute(plan, rows([{ dash: 3 }, { dash: 6 }, { dash: 9 }]));
 	assert.deepStrictEqual(r.rows.map((x) => x.usedDash), [3, 6, 9]);

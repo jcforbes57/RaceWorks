@@ -77,6 +77,39 @@
 	}
 
 	/**
+	 * The counter at a stint row that has none (a typed reading in a link hole):
+	 * linear by lap between the nearest counter readings either side in the
+	 * stint; with readings on one side only, carried on at the stint's counter
+	 * burn per lap (two readings on that side, or one and the 0 at the fill);
+	 * null with no reading in the stint.
+	 */
+	function estimateRaw(rows, pos) {
+		var known = function (e) { return e.raw !== null && !e.estimated; };
+		var before = [];
+		var after = [];
+		rows.forEach(function (e, p) {
+			if (known(e) && p !== pos) {
+				(p < pos ? before : after).push({ p: p, raw: e.raw });
+			}
+		});
+		var a = before[before.length - 1];
+		var b = after[0];
+		if (a && b) {
+			return a.raw + (b.raw - a.raw) * (pos - a.p) / (b.p - a.p);
+		}
+		var side = a ? before.slice(-2) : after.slice(0, 2);
+		if (side.length === 0) {
+			return null;
+		}
+		var from = side.length === 2 ? side[0] : { p: -1, raw: 0 };
+		var to = side.length === 2 ? side[1] : side[0];
+		var perLap = (to.raw - from.raw) / (to.p - from.p);
+		var near = a || b;
+		var est = near.raw + perLap * (pos - near.p);
+		return est > 0 ? est : null;
+	}
+
+	/**
 	 * Effective Used dash for each lap, in the order given (the engine's seq order).
 	 * Returns { rows, k }: rows[i] is null where the row's Used dash stands as
 	 * stored, else { used, raw, k, kRaw, clamped, anchor: {index, typed, raw} | null }.
@@ -94,14 +127,13 @@
 				lastRaw = null;
 			}
 			var dash = num(lap.dash_fuel_used_l);
-			var entry = { i: i, raw: raw, dash: dash, kind: null };
-			if (raw !== null && dash !== null) {
-				if (Math.abs(dash - raw) < SAME_L) {
-					entry.kind = 'telemetry';
-				} else if (raw > 0 && dash / raw >= PAIR_MIN && dash / raw <= PAIR_MAX) {
-					entry.kind = 'typed';
-					cur.pairs.push({ typed: dash, raw: raw, index: i });
-				}
+			var refuelRow = !Number(lap.is_pit) && num(lap.telemetry_fuel_after_l) !== null;
+			var entry = { i: i, raw: raw, dash: dash, kind: null, estimated: false };
+			if (raw !== null && dash !== null && Math.abs(dash - raw) < SAME_L) {
+				entry.kind = 'telemetry';
+			} else if (dash !== null && !refuelRow) {
+				// Telemetry writes Used dash only with a counter, so a value with none was typed.
+				entry.kind = 'typed';
 			}
 			cur.rows.push(entry);
 			if (raw !== null) {
@@ -111,6 +143,23 @@
 			if (Number(lap.is_pit) || num(lap.telemetry_fuel_after_l) !== null) {
 				cur = null;
 			}
+		});
+
+		stints.forEach(function (st) {
+			st.rows.forEach(function (e, pos) {
+				if (e.kind !== 'typed') {
+					return;
+				}
+				if (e.raw === null) {
+					e.raw = estimateRaw(st.rows, pos);
+					e.estimated = e.raw !== null;
+				}
+				if (e.raw !== null && e.raw > 0 && e.dash / e.raw >= PAIR_MIN && e.dash / e.raw <= PAIR_MAX) {
+					st.pairs.push({ typed: e.dash, raw: e.raw, index: e.i });
+				} else {
+					e.kind = null;
+				}
+			});
 		});
 
 		var out = laps.map(function () { return null; });
@@ -129,7 +178,7 @@
 			var at = null;
 			st.rows.forEach(function (e) {
 				if (e.kind === 'typed') {
-					at = { index: e.i, typed: e.dash, raw: e.raw };
+					at = { index: e.i, typed: e.dash, raw: e.raw, estimated: e.estimated };
 					return;
 				}
 				if (e.kind !== 'telemetry') {
@@ -163,7 +212,8 @@
 	function describe(info, show) {
 		var text = 'telemetry ' + show(info.raw);
 		if (info.anchor) {
-			text += ', anchored to ' + show(info.anchor.typed) + ' typed on lap ' + info.anchor.label;
+			text += ', anchored to ' + show(info.anchor.typed) + ' typed on lap ' + info.anchor.label
+				+ (info.anchor.estimated ? ' (raw at lap ' + info.anchor.label + ' estimated: ' + show(info.anchor.raw) + ')' : '');
 		}
 		return text + ', ' + kText(info.k) + ' calibration' + (info.fromEarlier ? ' from an earlier stint' : '') + clampNote(info);
 	}
