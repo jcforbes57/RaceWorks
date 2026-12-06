@@ -196,6 +196,61 @@ check(abs($garage->usage([$odoPad])[$odoPad]['km'] - 45.0) < 0.001, 'odometer: a
 check(abs($garage->usage([$odoPad], '2026-08-02 16:00:00')[$odoPad]['km'] - 45.0) < 0.001 && abs($garage->usage([$odoPad], '2026-08-02 12:00:00')[$odoPad]['km']) < 0.001, 'odometer: distance up to a moment (for the wear chart)');
 check(\RaceWorks\Odometer::check($a, $car, $a->insert('odometer_readings', ['asset_id' => $car, 'read_at' => '2026-08-04 00:00:00', 'odometer_km' => 4990])) !== null, 'odometer: a reading lower than an earlier one is flagged');
 
+// ── Run sheet tire changes move the Garage's "installed on car" tires ────────
+// Car S starts the race on S-1 (mounted on wheel W-1) at FL and pits on lap 3
+// for S-2 (mounted on W-2).
+$sCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Sync car', 'base_km' => 0]);
+$wheelType = $a->insert('part_types', ['name' => 'Sync wheel', 'category' => 'wheel']);
+[$s1, $s2] = [$a->insert('parts', ['part_type_id' => $tireType, 'serial' => 'S-1', 'initial_km' => 0]), $a->insert('parts', ['part_type_id' => $tireType, 'serial' => 'S-2', 'initial_km' => 0])];
+[$w1, $w2] = [$a->insert('parts', ['part_type_id' => $wheelType, 'serial' => 'W-1', 'initial_km' => 0]), $a->insert('parts', ['part_type_id' => $wheelType, 'serial' => 'W-2', 'initial_km' => 0])];
+$a->insert('tire_mounts', ['tire_part_id' => $s1, 'wheel_part_id' => $w1, 'mounted_at' => '2026-09-01 00:00:00']);
+$a->insert('tire_mounts', ['tire_part_id' => $s2, 'wheel_part_id' => $w2, 'mounted_at' => '2026-09-01 00:00:00']);
+$sEv = $a->insert('events', ['name' => 'Sync race', 'start_date' => '2026-09-05', 'end_date' => '2026-09-05', 'layout_id' => $layout]);
+$sEntry = $a->insert('event_entries', ['event_id' => $sEv, 'asset_id' => $sCar]);
+$sheetOf = fn ($name, $start) => $a->insert('strategy_plans', ['event_id' => $sEv, 'entry_id' => $sEntry, 'name' => $name, 'mode' => 'race', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000, 'race_start_at' => $start, 'start_tires' => json_encode(['set_id' => null, 'tires' => ['FL' => $s1]])]);
+$onCar = fn ($cat) => $a->value("SELECT p.serial FROM installations i JOIN parts p ON p.id = i.part_id JOIN part_types t ON t.id = p.part_type_id
+	WHERE i.team_id = :team_id AND i.asset_id = :car AND i.position = 'FL' AND i.removed_at IS NULL AND t.category = :cat", ['car' => $sCar, 'cat' => $cat]);
+$race = $sheetOf('Race2', '2026-09-05 14:00:00');
+check(\RaceWorks\RunSheetTires::syncInstalled($a, $race) === 0 && $onCar('tire') === null, 'tire sync: a sheet with no laps yet changes nothing');
+$lapAt = fn ($n) => (strtotime('2026-09-05 14:00:00') + $n * 95) * 1000;
+foreach ([1, 2, 3, 4] as $n) {
+	$a->insert('strategy_laps', ['plan_id' => $race, 'seq' => $n, 'flag' => 'G', 'lap_ms' => 95000, 'entered_ms' => $lapAt($n), 'is_pit' => $n === 3 ? 1 : 0,
+		'stop_data' => $n === 3 ? json_encode(['tires' => ['FL' => $s2]]) : null]);
+}
+\RaceWorks\RunSheetTires::syncInstalled($a, $race);
+check($onCar('tire') === 'S-2' && $onCar('wheel') === 'W-2', 'tire sync: the pit stop\'s tire (and its wheel) is on the car');
+$s1Install = $a->one('SELECT * FROM installations WHERE team_id = :team_id AND part_id = :p', ['p' => $s1]);
+check($s1Install['installed_at'] === '2026-09-05 14:00:00' && $s1Install['removed_at'] === gmdate('Y-m-d H:i:s', intdiv($lapAt(3), 1000)), 'tire sync: the start tire ran from the green flag to the stop lap');
+check($a->value('SELECT install_note FROM installations WHERE team_id = :team_id AND part_id = :p', ['p' => $s2]) === 'Run sheet Race2, stop on lap 3', 'tire sync: the install says which sheet and lap');
+$count = fn () => (int) $a->value('SELECT COUNT(*) FROM installations WHERE team_id = :team_id AND asset_id = :car', ['car' => $sCar]);
+$before = $count();
+\RaceWorks\RunSheetTires::syncInstalled($a, $race);
+check($count() === $before, 'tire sync: saving again adds nothing');
+
+// An older sheet edited later doesn't rewind the car; a planned sheet without laps doesn't count.
+$old = $sheetOf('Race1', '2026-09-04 14:00:00');
+$a->insert('strategy_laps', ['plan_id' => $old, 'seq' => 1, 'flag' => 'G', 'lap_ms' => 95000, 'entered_ms' => $lapAt(-90000)]);
+$sheetOf('Race3', '2026-09-06 14:00:00');
+check(\RaceWorks\RunSheetTires::syncInstalled($a, $old) === 0 && $onCar('tire') === 'S-2', 'tire sync: an older sheet leaves the car alone');
+
+// Undoing the stop puts S-1/W-1 back as if the stop never happened.
+$a->execute("UPDATE strategy_laps SET is_pit = 0, stop_data = NULL WHERE team_id = :team_id AND plan_id = :p AND seq = 3", ['p' => $race]);
+\RaceWorks\RunSheetTires::syncInstalled($a, $race);
+check($onCar('tire') === 'S-1' && $onCar('wheel') === 'W-1', 'tire sync: undoing the stop puts the start tire and wheel back');
+check((int) $a->value('SELECT COUNT(*) FROM installations WHERE team_id = :team_id AND part_id IN (:a, :b)', ['a' => $s2, 'b' => $w2]) === 0
+	&& $a->value('SELECT removed_at FROM installations WHERE team_id = :team_id AND part_id = :p', ['p' => $s1]) === null, 'tire sync: undo leaves no trace of the stop (one open stint, not three)');
+
+// Two stops (S-2 on lap 2, S-3 on lap 4); undoing only the second leaves S-2 on.
+$s3 = $a->insert('parts', ['part_type_id' => $tireType, 'serial' => 'S-3', 'initial_km' => 0]);
+$a->execute("UPDATE strategy_laps SET is_pit = 1, stop_data = :d WHERE team_id = :team_id AND plan_id = :p AND seq = 2", ['p' => $race, 'd' => json_encode(['tires' => ['FL' => $s2]])]);
+$a->execute("UPDATE strategy_laps SET is_pit = 1, stop_data = :d WHERE team_id = :team_id AND plan_id = :p AND seq = 4", ['p' => $race, 'd' => json_encode(['tires' => ['FL' => $s3]])]);
+\RaceWorks\RunSheetTires::syncInstalled($a, $race);
+check($onCar('tire') === 'S-3' && $a->value('SELECT removed_at FROM installations WHERE team_id = :team_id AND part_id = :p', ['p' => $s2]) !== null, 'tire sync: two stops in a row, each tire gets its stint');
+$a->execute("UPDATE strategy_laps SET is_pit = 0, stop_data = NULL WHERE team_id = :team_id AND plan_id = :p AND seq = 4", ['p' => $race]);
+\RaceWorks\RunSheetTires::syncInstalled($a, $race);
+check($onCar('tire') === 'S-2' && $onCar('wheel') === 'W-2', 'tire sync: undoing the second stop leaves the first stop\'s tire on');
+
 // Sub-jobs: "-" lines nest under the heading above; a heading follows its sub-jobs.
 $jl = $a->insert('job_lists', ['title' => 'Unpack & Setup']);
 foreach (['Unpack Trailer - Items to Garage:', '-Tire carts', '-Tool box', 'Unpack Trailer - Items to Pit Lane:', '-Timing stand', '-Fire extinguisher', 'Fuel up'] as $n => $t) {
