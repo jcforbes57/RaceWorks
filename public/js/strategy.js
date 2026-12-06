@@ -844,13 +844,14 @@
 	/**
 	 * A figure in a header box's lines, the one style for all of them: the
 	 * label in normal weight (.k), the value bold (.v). valueFirst gives
-	 * "3.18 meas" rather than "best 2:27.095"; vcls colours the value.
+	 * "1.2 laps left" rather than "best 2:27.095"; vcls colours the value,
+	 * kcls styles the label (a driver's name is .who).
 	 */
-	function kv(label, value, valueFirst, vcls) {
+	function kv(label, value, valueFirst, vcls, kcls) {
 		var sp = document.createElement('span');
 		sp.className = 'kv';
 		var v = cell('span', value, 'v' + (vcls ? ' ' + vcls : ''));
-		var k = label ? cell('span', label, 'k') : null;
+		var k = label ? cell('span', label, 'k' + (kcls ? ' ' + kcls : '')) : null;
 		if (k && !valueFirst) { sp.appendChild(k); sp.appendChild(document.createTextNode(' ')); }
 		sp.appendChild(v);
 		if (k && valueFirst) { sp.appendChild(document.createTextNode(' ')); sp.appendChild(k); }
@@ -943,7 +944,7 @@
 			box.appendChild(st);
 			if (fin.drivers.length) {
 				var dt = panel('drv fin', 'Drive time', 'race total');
-				subLines(dt, fin.drivers.map(function (d) { return [kv(d.name, fmtClock(d.ms))]; }));
+				subLines(dt, fin.drivers.map(function (d) { return [kv(d.name, fmtClock(d.ms), false, '', 'who')]; }));
 				box.appendChild(dt);
 			}
 			box.classList.toggle('n4', !fin.drivers.length);
@@ -999,23 +1000,30 @@
 		if (lbg) { lapsChip.style.background = lbg.bg; lapsChip.style.color = lbg.fg; }
 		fb.appendChild(fuelChip);
 		fb.appendChild(lapsChip);
-		// Short labels keep the card as short as the others; each figure's tooltip has the full wording.
+		// Short labels, each before its value, keep the card as short as the
+		// others; units stay on the card and each figure's tooltip has the full wording.
 		var rate = function (v) { return (v / U.litresPerUnit).toFixed(2); };
 		var titled = function (sp, title) { sp.title = title; return sp; };
-		var fuelLines = [[]];
-		if (s.measuredRate !== null) { fuelLines[0].push(titled(kv('meas', rate(s.measuredRate), true), U.fuel + '/lap measured')); }
-		if (s.dashRate !== null) { fuelLines[0].push(titled(kv('dash', rate(s.dashRate), true), U.fuel + '/lap from the dash readings')); }
+		var figs = [];
+		// The rates' unit leads the first of them: "L/lap meas 3.18  dash 2.67".
+		var perLap = U.fuel + '/lap ';
+		if (s.measuredRate !== null) { figs.push(titled(kv(perLap + 'meas', rate(s.measuredRate)), U.fuel + '/lap measured')); }
+		if (s.dashRate !== null) { figs.push(titled(kv((s.measuredRate !== null ? '' : perLap) + 'dash', rate(s.dashRate)), U.fuel + '/lap from the dash readings')); }
 		var dashCal = window.RWFuelAnchor.headerText(s.dashCal);
-		if (dashCal) { fuelLines[0].push(titled(kv('cal', dashCal.text.replace(/^dash cal /, '')), 'Dash ' + dashCal.text.replace(/^dash /, '') + ': ' + dashCal.title)); }
-		var jugMode = s.fueling === 'jugs';
-		var jugLine = [];
-		if (jugMode) { jugLine.push(titled(kv('jugs full', jugs(s.jugsToFull)), 'Jugs to full'), titled(kv('end', n1(s.jugsToEnd)), 'Jugs to the end of the race')); }
-		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
-			jugLine.push(titled(kv('finish', '+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel), 'Add now to finish'));
-			if (jugMode && s.jugsToFinish !== null) { jugLine.push(titled(kv('jugs', jugs(s.jugsToFinish), true), 'Jugs to finish')); }
-			else if (s.secondsToAddToFinish !== null) { jugLine.push(titled(kv('fill', n1(s.secondsToAddToFinish) + ' s', true), 'Fill time to finish')); }
+		// The calibration scales the headline figure, so it sits in the box's label line, after "Fuel".
+		if (dashCal) {
+			var lblEl = fuelPn.querySelector('.lbl');
+			lblEl.insertBefore(titled(kv('cal', dashCal.text.replace(/^dash cal /, '')), 'Dash ' + dashCal.text.replace(/^dash /, '') + ': ' + dashCal.title), lblEl.querySelector('i'));
 		}
-		fuelLines.push(jugLine);
+		var jugMode = s.fueling === 'jugs';
+		if (jugMode) { figs.push(titled(kv('jugs full', jugs(s.jugsToFull)), 'Jugs to full'), titled(kv('jugs end', n1(s.jugsToEnd)), 'Jugs to the end of the race')); }
+		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
+			figs.push(titled(kv('add', '+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel), 'Add now to finish'));
+			if (jugMode && s.jugsToFinish !== null) { figs.push(titled(kv('add jugs', jugs(s.jugsToFinish)), 'Jugs to add now to finish')); }
+			else if (s.secondsToAddToFinish !== null) { figs.push(titled(kv('fill', n1(s.secondsToAddToFinish) + ' s'), 'Fill time to finish')); }
+		}
+		// One line that wraps where it must packs the figures into the fewest lines.
+		var fuelLines = [figs];
 		subLines(fuelPn, fuelLines.filter(function (l) { return l.length; }));
 		liveTag(fuelPn);
 		if (!fin) { box.appendChild(fuelPn); }

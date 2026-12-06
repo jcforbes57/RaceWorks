@@ -742,6 +742,8 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 /* Every figure in the boxes' lines (kv() in strategy.js): label normal, value bold. */
 .readout.panels .pn .subs .k { font-weight: 400; }
 .readout.panels .pn .subs .v { color: var(--text); font-weight: 700; }
+.readout.panels .pn .lbl .kv { margin: 0 auto 0 8px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.readout.panels .pn .lbl .kv .v { color: var(--text); font: 700 0.7rem var(--mono); }
 .readout.panels .pn .subs .sep { color: var(--text-3); margin: 0 5px; }
 .readout.panels .pn .subs .who { color: var(--text); font-weight: 700; font-family: var(--font); }
 .readout.panels .pn .subs .good { color: var(--green-hi); }
