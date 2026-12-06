@@ -51,7 +51,11 @@ test('a corner number must be whole, 1 to 999 and not used by another corner', (
 
 test('the payload is what the server reads: names blanked, numbers numeric, confirmed boolean', () => {
 	const p = C.payload([{ id: 'x', name: null, lat: 1, lon: 2, frac: 0.4 }], [{ id: 'y', number: '4', name: undefined, lat: 3, lon: 4, confirmed: 1, frac: 0.1 }]);
-	assert.deepStrictEqual(p, { boundaries: [{ id: 'x', name: '', lat: 1, lon: 2 }], corners: [{ id: 'y', number: 4, name: '', lat: 3, lon: 4, confirmed: true }] });
+	assert.deepStrictEqual(p, { sector_names: [], boundaries: [{ id: 'x', name: '', lat: 1, lon: 2 }], corners: [{ id: 'y', number: 4, name: '', lat: 3, lon: 4, confirmed: true }] });
+});
+
+test('sector names go with the payload, blanks as empty strings', () => {
+	assert.deepStrictEqual(C.payload([], [], ['Esses', null, 'Back']).sector_names, ['Esses', '', 'Back']);
 });
 
 test('describe: metres and share of the lap', () => {

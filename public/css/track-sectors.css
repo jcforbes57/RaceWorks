@@ -36,3 +36,4 @@
 .se-corner.sel .se-ring { stroke: var(--orange); stroke-width: 2; }
 .se-corner.sel .se-cross { stroke: var(--orange); }
 .se-ghost { opacity: 0.6; pointer-events: none; }
+.se-table td input { width: calc(100% - 18px); padding: 2px 6px; font-size: 0.8rem; }

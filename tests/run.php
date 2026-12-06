@@ -2900,6 +2900,13 @@ check(count($tsFull['corners']) === 2 && $tsFull['corners'][0]['number'] === 1 &
 check(count(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, true)['corners']) === 1, 'sectors: only confirmed corners are served on air');
 check(count($tsFull['outline']) <= 400 && $tsFull['outline_source'] === 'bundled' && $tsFull['slug'] === 'cota', 'sectors: the document carries the outline (at most 400 points) and the track slug');
 
+// Sector names are by position, null when unset.
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsDoc + ['sector_names' => ['Turns 1-6', '', ' Back ', 'extra', '']], $tsNow) === [], 'sectors: names save');
+$tsNamed = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
+check(array_column($tsNamed['sectors'], 'name') === ['Turns 1-6', null, 'Back'] && $tsNamed['sector_names'] === ['Turns 1-6', null, 'Back', 'extra'], 'sectors: sector names are by position, blank is null, extras are kept in sector_names only');
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsDoc, $tsNow) === [] && array_column(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false)['sectors'], 'name') === [null, null, null], 'sectors: saving without names clears them');
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), ['sector_names' => 'x'], $tsNow) !== [], 'sectors: names must be a list');
+
 // Validation: nothing is written when anything is wrong.
 $tsBefore = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
 $tsTry = fn (array $doc) => TrackSectors::save($a, $a->find('tracks', $tsTrack), $doc, $tsNow);
@@ -2969,8 +2976,8 @@ $tsJ = fn ($r) => json_decode($r->body, true);
 $tsApi = $tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA);
 $tsDocApi = $tsJ($tsApi);
 check($tsApi->status === 200 && $tsDocApi['v'] === 1 && $tsDocApi['slug'] === 'cota' && $tsDocApi['id'] === $tsTrack, 'api: the bridge key reads a track by slug');
-check(array_keys($tsDocApi) === ['v', 'id', 'slug', 'name', 'short_name', 'outline', 'outline_source', 'length_m', 'boundaries', 'sectors', 'corners'], 'api: the document has exactly the contracted keys, in order');
-check(array_keys($tsDocApi['boundaries'][0]) === ['n', 'id', 'name', 'lat', 'lon', 'distance_m', 'frac'] && array_keys($tsDocApi['sectors'][0]) === ['n', 'start_m', 'end_m', 'length_m', 'share'] && array_keys($tsDocApi['corners'][0]) === ['id', 'number', 'name', 'confirmed', 'lat', 'lon', 'distance_m', 'frac'], 'api: boundary, sector and corner objects have the contracted keys');
+check(array_keys($tsDocApi) === ['v', 'id', 'slug', 'name', 'short_name', 'outline', 'outline_source', 'length_m', 'boundaries', 'sectors', 'sector_names', 'corners'], 'api: the document has exactly the contracted keys, in order');
+check(array_keys($tsDocApi['boundaries'][0]) === ['n', 'id', 'name', 'lat', 'lon', 'distance_m', 'frac'] && array_keys($tsDocApi['sectors'][0]) === ['n', 'name', 'start_m', 'end_m', 'length_m', 'share'] && array_keys($tsDocApi['corners'][0]) === ['id', 'number', 'name', 'confirmed', 'lat', 'lon', 'distance_m', 'frac'], 'api: boundary, sector and corner objects have the contracted keys');
 check(count($tsDocApi['corners']) === 1 && $tsDocApi['corners'][0]['confirmed'] === true && $tsDocApi['corners'][0]['number'] === 2, 'api: only confirmed corners are served');
 check($tsJ($tsCall('GET', '/api/tracks/' . $tsTrack . '.json', null, $rawKeyA)) === $tsDocApi, 'api: by id is the same document as by slug');
 check($tsCall('GET', '/api/tracks/cota.json', $tsViewer)->status === 200 && $tsJ($tsCall('GET', '/api/tracks/cota.json', $tsViewer)) === $tsDocApi, 'api: a signed-in viewer reads it too');

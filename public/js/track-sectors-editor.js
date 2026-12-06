@@ -36,6 +36,7 @@
 	var marksLayer = null;
 	var ghost = null;
 	var boundaries = [];    // { id, name, lat, lon, frac }
+	var sectorNames = [];   // by position in lap order
 	var corners = [];       // { id, number, name, lat, lon, confirmed, frac }
 	var tool = 'select';
 	var selected = null;    // { kind: 'b' | 'c', id }
@@ -61,6 +62,7 @@
 		lengthM = track ? track.length : 0;
 		boundaries = (doc.boundaries || []).map(function (b) { return place({ id: b.id, name: b.name || '', lat: b.lat, lon: b.lon }); });
 		corners = (doc.corners || []).map(function (c) { return place({ id: c.id, number: c.number, name: c.name || '', lat: c.lat, lon: c.lon, confirmed: !!c.confirmed }); });
+		sectorNames = (doc.sector_names || []).slice();
 		selected = null;
 		if (!track) {
 			svg.setAttribute('hidden', '');
@@ -197,7 +199,9 @@
 			var sw = document.createElement('span');
 			sw.className = 'sw se-sw' + (i % PALETTE);
 			name.appendChild(sw);
-			name.appendChild(document.createTextNode('Sector ' + s.n));
+			var nm = input('text', sectorNames[i] || '', 'Name of sector ' + s.n, { placeholder: 'Sector ' + s.n, maxlength: '60' });
+			nm.addEventListener('input', function () { sectorNames[i] = nm.value; setDirty(true); });
+			name.appendChild(nm);
 			var d = document.createElement('td');
 			d.className = 'num';
 			d.textContent = C.describe(s);
@@ -347,7 +351,7 @@
 		if (!editable || !dirty) { return; }
 		saveBtn.disabled = true;
 		status('Saving…');
-		RW.postJSON(saveUrl, C.payload(boundaries, corners)).then(function (doc) {
+		RW.postJSON(saveUrl, C.payload(boundaries, corners, sectorNames)).then(function (doc) {
 			var keep = selected;
 			load(doc);
 			selected = keep;

@@ -210,7 +210,8 @@ final class TrackSectors {
 			'outline_source' => $source,
 			'length_m' => $length,
 			'boundaries' => $marks,
-			'sectors' => $length !== null ? self::sectors($marks, $length) : [],
+			'sectors' => $length !== null ? self::sectors($marks, $length, self::names($track)) : [],
+			'sector_names' => self::names($track),
 			'corners' => $corners,
 		];
 	}
@@ -219,14 +220,15 @@ final class TrackSectors {
 	 * N boundaries in lap order make N+1 sectors: the first starts on the line, the last ends on it.
 	 *
 	 * @param list<array> $marks lap order, with distance_m
-	 * @return list<array{n: int, start_m: float, end_m: float, length_m: float, share: float}>
+	 * @return list<array{n: int, name: ?string, start_m: float, end_m: float, length_m: float, share: float}>
 	 */
-	public static function sectors(array $marks, float $length): array {
+	public static function sectors(array $marks, float $length, array $names = []): array {
 		$edges = array_merge([0.0], array_map(fn ($m) => (float) $m['distance_m'], $marks), [$length]);
 		$out = [];
 		for ($i = 0; $i < count($edges) - 1; $i++) {
 			$out[] = [
 				'n' => $i + 1,
+				'name' => $names[$i] ?? null,
 				'start_m' => round($edges[$i], 1),
 				'end_m' => round($edges[$i + 1], 1),
 				'length_m' => round($edges[$i + 1] - $edges[$i], 1),
@@ -293,6 +295,15 @@ final class TrackSectors {
 			}
 		}
 
+		$names = $doc['sector_names'] ?? [];
+		if (!is_array($names) || count($names) > self::MAX_MARKS + 1) {
+			return ['sector_names must be a list of at most ' . (self::MAX_MARKS + 1) . ' names.'];
+		}
+		$cleanNames = array_map(fn ($n) => self::name($n), array_values($names));
+		while ($cleanNames && end($cleanNames) === null) {
+			array_pop($cleanNames);
+		}
+
 		$cleanCorners = [];
 		$seen = [];
 		foreach (array_values($corners) as $i => $c) {
@@ -317,7 +328,8 @@ final class TrackSectors {
 			return $errors;
 		}
 
-		$s->transaction(function (Scope $s) use ($track, $cleanMarks, $cleanCorners) {
+		$s->transaction(function (Scope $s) use ($track, $cleanMarks, $cleanCorners, $cleanNames) {
+			$s->execute('UPDATE tracks SET sector_names = :n WHERE team_id = :team_id AND id = :t', ['n' => $cleanNames ? json_encode($cleanNames, JSON_UNESCAPED_UNICODE) : null, 't' => $track['id']]);
 			$s->execute('DELETE FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $track['id']]);
 			$s->execute('DELETE FROM track_corners WHERE team_id = :team_id AND track_id = :t', ['t' => $track['id']]);
 			foreach ($cleanMarks as $m) {
@@ -337,6 +349,12 @@ final class TrackSectors {
 			return null;
 		}
 		return $s->db()->value("SELECT COUNT(*) FROM `{$table}` WHERE id = :id", ['id' => $id]) ? null : $id;
+	}
+
+	/** The track's sector names by position (null where unnamed). @return list<?string> */
+	public static function names(array $track): array {
+		$list = json_decode((string) ($track['sector_names'] ?? ''), true);
+		return is_array($list) ? array_map(fn ($n) => is_string($n) && $n !== '' ? $n : null, array_values($list)) : [];
 	}
 
 	/** @return ?array{0: float, 1: float} */

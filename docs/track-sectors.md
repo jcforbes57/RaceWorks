@@ -5,6 +5,7 @@ A person defines them once per track (**Tracks → the track → Sectors and cor
 ## Model
 
 - `track_sector_marks`: a sector boundary, a point (lat/lon) on the track's outline with an optional name.
+- `tracks.sector_names`: optional sector names by position in lap order (JSON list).
 - `track_corners`: number (unique per track), optional name, lat/lon, `confirmed`.
 - The start/finish line is the implicit first boundary, so N marks make N+1 sectors. Order along the lap is worked out from the outline, never stored.
 - A mark is snapped to the nearest point on the outline when it is placed (in the browser, and again on the server). Distances are metres from the line along the outline: the outline laid flat about its first point (x = (lon - lon0) x 111320 x cos(lat0), y = (lat - lat0) x 111320), lap length including the closing segment back to the line, the same sums as `public/js/track-map-core.js`.
@@ -25,12 +26,13 @@ Header `X-Podium-Tap-Key: <rwt_ telemetry key>` (as `/api/telemetry`) or a signe
   "outline_source": "bundled",
   "length_m": 5426.2,
   "boundaries": [{"n": 1, "id": "<uuid>", "name": "Example S1/S2", "lat": 30.1351, "lon": -97.6336, "distance_m": 1750.0, "frac": 0.322515}],
-  "sectors": [{"n": 1, "start_m": 0.0, "end_m": 1750.0, "length_m": 1750.0, "share": 0.3225}, "..."],
+  "sectors": [{"n": 1, "name": null, "start_m": 0.0, "end_m": 1750.0, "length_m": 1750.0, "share": 0.3225}, "..."],
+  "sector_names": [],
   "corners": [{"id": "<uuid>", "number": 1, "name": null, "confirmed": true, "lat": 30.1302, "lon": -97.6371, "distance_m": 362.4, "frac": 0.066787}]
 }
 ```
 
-`outline`: at most 400 points, the first on the start/finish line, the loop closing back to it; null with `length_m` while the track has none. `boundaries` are in lap order (`n` from 1); `sectors` has one more entry than `boundaries` (empty without an outline); `corners` are the confirmed ones by distance. `frac` = `distance_m` / `length_m`.
+`outline`: at most 400 points, the first on the start/finish line, the loop closing back to it; null with `length_m` while the track has none. `boundaries` are in lap order (`n` from 1); `sectors` has one more entry than `boundaries` (empty without an outline); `sectors[].name` is the optional name of that sector (null when unset) and `sector_names` the same list as stored (may be longer than `sectors`); `corners` are the confirmed ones by distance. `frac` = `distance_m` / `length_m`.
 
 The run sheet's `/strategy/{id}/map.json` also carries `sectors: {length_m, boundaries: [{n, name, frac, distance_m}]}` (null when none), so the lap timeline needs no second request.
 

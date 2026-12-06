@@ -51,8 +51,9 @@
 	}
 
 	/** What the server is sent. */
-	function payload(boundaries, corners) {
+	function payload(boundaries, corners, sectorNames) {
 		return {
+			sector_names: (sectorNames || []).map(function (n) { return n || ''; }),
 			boundaries: boundaries.map(function (b) { return { id: b.id, name: b.name || '', lat: b.lat, lon: b.lon }; }),
 			corners: corners.map(function (c) { return { id: c.id, number: Number(c.number), name: c.name || '', lat: c.lat, lon: c.lon, confirmed: !!c.confirmed }; })
 		};

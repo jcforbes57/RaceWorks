@@ -37,3 +37,7 @@ CREATE TABLE IF NOT EXISTS track_corners (
 	CONSTRAINT fk_track_corners_team FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE,
 	CONSTRAINT fk_track_corners_track FOREIGN KEY (track_id) REFERENCES tracks (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Optional names for the sectors, by position in lap order (a JSON list: index 0 is the sector from the line to the
+-- first boundary). Kept by position, so adding a line doesn't rename anything.
+ALTER TABLE tracks ADD COLUMN sector_names TEXT NULL;
