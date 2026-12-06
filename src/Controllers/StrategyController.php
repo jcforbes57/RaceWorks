@@ -966,7 +966,7 @@ final class StrategyController {
 				if ($r['kind'] === 'warning') {
 					$summary[$car]['warnings']++;
 				} elseif ($r['kind'] === 'penalty') {
-					$summary[$car]['penalties'][] = ['time' => $r['time'], 'note' => $r['note'], 'action' => $r['penalty']];
+					$summary[$car]['penalties'][] = ['time' => $r['time'], 'note' => $r['note'], 'action' => $r['penalty'], 'penalty' => $r['penalty'], 'corner' => $r['corner'], 'cars' => $r['cars'], 'kind' => $r['kind']];
 				}
 				$summary[$car]['latest'] ??= $r;   // newest first
 			}
