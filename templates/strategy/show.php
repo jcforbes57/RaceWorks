@@ -348,6 +348,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 <script src="<?= e(asset('js/strategy-rivals.js')) ?>" defer></script>
 <script src="<?= e(asset('js/inline-edit.js')) ?>" defer></script>
 <script src="<?= e(asset('js/sheet-layout.js')) ?>" defer></script>
+<script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>
 <script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/lap-sectors-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/lap-sectors.js')) ?>" defer></script>

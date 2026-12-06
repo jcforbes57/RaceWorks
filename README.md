@@ -52,6 +52,7 @@ node tests/sheet-layout.test.js
 node tests/track-map.test.js
 node tests/track-sectors.test.js
 node tests/lap-sectors.test.js
+node tests/map-feed.test.js
 ```
 
 `run.php` needs a MySQL user that can create and drop a scratch database (`RW_TEST_DB_HOST`, `RW_TEST_DB_USER`, `RW_TEST_DB_PASS`; it skips cleanly without one). It checks team isolation, derived mileage, encryption, and time/unit conversions. The Node test checks the strategy math against the numbers in the IMS strategy spreadsheet.

@@ -21,11 +21,13 @@ use RaceWorks\Core\Scope;
  * sectors, in order along the lap whatever order they were placed in.
  */
 final class TrackSectors {
+	/** What save() answers when the editor's copy is out of date. */
+	public const CONFLICT = 'Someone else changed this track\'s sectors since you opened it. Reload the page to see their changes before saving yours.';
 	public const API_VERSION = 1;
 	public const MAX_MARKS = 30;
 	public const MAX_CORNERS = 60;
 	/** A mark closer than this to the line or to another mark is the same boundary. */
-	public const MIN_GAP_M = 10.0;
+	public const MIN_GAP_M = 30.0;
 	private const M_PER_DEG = 111320.0;
 
 	/**
@@ -124,6 +126,12 @@ final class TrackSectors {
 			'marks' => $s->all('SELECT id, name, lat, lon FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t ORDER BY created_at, id', ['t' => $trackId]),
 			'corners' => $s->all('SELECT id, number, name, lat, lon, confirmed FROM track_corners WHERE team_id = :team_id AND track_id = :t ORDER BY number', ['t' => $trackId]),
 		];
+	}
+
+	/** A fingerprint of what is stored for a track (boundaries, corners, sector names): the editor sends back the one it loaded and save() refuses if it moved. */
+	public static function version(Scope $s, array $track): string {
+		$st = self::stored($s, $track['id']);
+		return substr(sha1(json_encode([$st['marks'], $st['corners'], $track['sector_names'] ?? null])), 0, 16);
 	}
 
 	/**
@@ -247,6 +255,9 @@ final class TrackSectors {
 	 * @return list<string>
 	 */
 	public static function save(Scope $s, array $track, array $doc, int $nowMs): array {
+		if (isset($doc['version']) && !hash_equals(self::version($s, $track), (string) $doc['version'])) {
+			return [self::CONFLICT];
+		}
 		$errors = [];
 		$marks = $doc['boundaries'] ?? [];
 		$corners = $doc['corners'] ?? [];

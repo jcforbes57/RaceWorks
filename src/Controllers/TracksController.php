@@ -63,7 +63,7 @@ final class TracksController {
 	/** What the editor loads: every corner, confirmed or not. */
 	public function sectorsJson(Request $request, string $id): Response {
 		$track = scope()->findOrFail('tracks', $id);
-		return Response::json(TrackSectors::document(scope(), $track, (int) round(microtime(true) * 1000), false));
+		return Response::json(TrackSectors::document(scope(), $track, (int) round(microtime(true) * 1000), false) + ['version' => TrackSectors::version(scope(), $track)]);
 	}
 
 	public function saveSectors(Request $request, string $id): Response {
@@ -71,9 +71,10 @@ final class TracksController {
 		$now = (int) round(microtime(true) * 1000);
 		$errors = TrackSectors::save(scope(), $track, $request->json() ?? [], $now);
 		if ($errors) {
-			return Response::json(['error' => implode(' ', $errors), 'errors' => $errors], 422);
+			return Response::json(['error' => implode(' ', $errors), 'errors' => $errors], $errors === [TrackSectors::CONFLICT] ? 409 : 422);
 		}
-		return Response::json(['ok' => true] + TrackSectors::document(scope(), $track, $now, false));
+		$track = scope()->findOrFail('tracks', $id);
+		return Response::json(['ok' => true] + TrackSectors::document(scope(), $track, $now, false) + ['version' => TrackSectors::version(scope(), $track)]);
 	}
 
 	public function series(Request $request): string {

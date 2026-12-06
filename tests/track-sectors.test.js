@@ -58,6 +58,11 @@ test('sector names go with the payload, blanks as empty strings', () => {
 	assert.deepStrictEqual(C.payload([], [], ['Esses', null, 'Back']).sector_names, ['Esses', '', 'Back']);
 });
 
+test('the loaded version goes back with the payload, and is left out when there is none', () => {
+	assert.strictEqual(C.payload([], [], [], 'abc').version, 'abc');
+	assert.strictEqual('version' in C.payload([], [], []), false);
+});
+
 test('describe: metres and share of the lap', () => {
 	assert.strictEqual(C.describe({ lengthM: 1088.4, share: 0.2005 }), '1,088 m · 20.1%');
 });

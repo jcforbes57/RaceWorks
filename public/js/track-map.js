@@ -71,18 +71,17 @@
 
 	// ── Server data ─────────────────────────────────────────────────────────
 
-	function poll() {
-		if (!isOpen() || document.hidden) { return; }
-		var asked = Date.now();
-		RW.getJSON(url).then(function (d) {
-			fetchFailed = false;
-			data = d;
-			if (d.now_ms) { skewMs = d.now_ms - Math.round((asked + Date.now()) / 2); }
-			var key = (d.outline || []).length ? d.outline_source + ':' + d.outline.length + ':' + d.outline[0].join(',') : '';
-			if (key !== trackKey) { trackKey = key; track = key ? T.build(d.outline) : null; drawTrack(); }
-			draw();
-		}).catch(function () { fetchFailed = true; draw(); });
+	function onData(d, skew) {
+		fetchFailed = false;
+		data = d;
+		if (skew !== null) { skewMs = skew; }
+		var key = (d.outline || []).length ? d.outline_source + ':' + d.outline.length + ':' + d.outline[0].join(',') : '';
+		if (key !== trackKey) { trackKey = key; track = key ? T.build(d.outline) : null; drawTrack(); }
+		draw();
 	}
+	function onError() { fetchFailed = true; draw(); }
+	function poll() { if (window.RWMapFeed) { window.RWMapFeed.poll(); } }
+	if (window.RWMapFeed) { window.RWMapFeed.subscribe(url, { want: isOpen, onData: onData, onError: onError }); }
 
 	// ── The outline ─────────────────────────────────────────────────────────
 
@@ -269,8 +268,6 @@
 			if (box.open) { poll(); }
 		});
 	}
-	document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); } });
 	poll();
-	setInterval(poll, POLL_MS);
 	setInterval(draw, DRAW_MS);
 })();

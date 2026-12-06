@@ -34,6 +34,8 @@
 	var OFF_TRACK_M = 150;
 	/** A fix this far behind the last (as a fraction of the lap) is noise, not the car going backwards. */
 	var JITTER = 0.02;
+	/** Fixes further apart than this are a hole (link down, tab hidden): the lap in progress is not timed through it. */
+	var MAX_FIX_GAP_MS = 5000;
 	/** Laps kept per stint. */
 	var MAX_LAPS = 60;
 
@@ -141,7 +143,10 @@
 			if (utc <= last.utc) { return; }
 			var a = last, d = frac - a.frac;
 			last = b;
-			if (d >= 0 && d < 0.5) {
+			if (utc - a.utc > MAX_FIX_GAP_MS) {
+				cur.valid = false;
+				if (d < -0.5) { cur = fresh(null); }
+			} else if (d >= 0 && d < 0.5) {
 				crossBoundaries(a.frac, frac, a, b);
 			} else if (d < -0.5) {
 				// Through the line: the rest of the lap, the line itself, then the start of the next.
@@ -207,7 +212,7 @@
 	}
 
 	return {
-		FIX_FRESH_MS: FIX_FRESH_MS, OFF_TRACK_M: OFF_TRACK_M, MAX_LAPS: MAX_LAPS,
+		FIX_FRESH_MS: FIX_FRESH_MS, MAX_FIX_GAP_MS: MAX_FIX_GAP_MS, OFF_TRACK_M: OFF_TRACK_M, MAX_LAPS: MAX_LAPS,
 		cleanFracs: cleanFracs, sectorEdges: sectorEdges, mode: mode, progress: progress, createTracker: createTracker, fmtSplit: fmtSplit, fmtDelta: fmtDelta
 	};
 }));

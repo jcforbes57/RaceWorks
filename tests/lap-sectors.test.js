@@ -40,16 +40,16 @@ test('edges: boundaries are put in lap order and bad ones dropped', () => {
 test('a crossing is timed by interpolating between the two fixes either side of the boundary', () => {
 	const tr = LS.createTracker([0.5]);
 	tr.feed(0.9, 1000);       // the lap's start is not seen: it is discarded
-	tr.feed(0.1, 11_000);     // 0.9 -> 1.1: the line is halfway, 5000 ms in
-	tr.feed(0.4, 21_000);
-	tr.feed(0.6, 31_000);     // boundary at 0.5: halfway between 20 s and 30 s
-	const v = tr.view(31_000);
-	near(v.startMs, 6000, 1e-6);
-	near(v.crossings[0], 26_000, 1e-6);
-	near(v.sectors[0].splitMs, 20_000, 1e-6, 'sector 1 split');
+	tr.feed(0.1, 5000);       // 0.9 -> 1.1: the line is halfway, 3000 ms
+	tr.feed(0.4, 9000);
+	tr.feed(0.6, 13_000);     // boundary at 0.5: halfway between 9 s and 13 s
+	const v = tr.view(13_000);
+	near(v.startMs, 3000, 1e-6);
+	near(v.crossings[0], 11_000, 1e-6);
+	near(v.sectors[0].splitMs, 8000, 1e-6, 'sector 1 split');
 	assert.strictEqual(v.sectors[0].state, 'done');
 	assert.strictEqual(v.sectors[1].state, 'current');
-	near(v.sectors[1].elapsedMs, 5000, 1e-6);
+	near(v.sectors[1].elapsedMs, 2000, 1e-6);
 });
 
 test('a lap completes at the line: its splits add up to its total, and it is kept', () => {
@@ -173,14 +173,45 @@ test('a fix that jumps (off, pit, GPS glitch) spoils the lap in progress but not
 	assert.strictEqual(tr.view(t + 3000).valid, true);
 });
 
+test('a hole between fixes spoils the lap in progress: no interpolating through it', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 32, 28]);
+	tr.feed(0.2, t + 1000);
+	tr.feed(0.25, t + 106000);                    // 105 s without a fix, a quarter of a lap further
+	assert.strictEqual(tr.view(t + 106000).valid, false);
+	tr.feed(0.9, t + 120000);
+	tr.feed(0.001, t + 125000);                   // through the line: this lap is not kept
+	assert.strictEqual(tr.laps().length, 1);
+	assert.strictEqual(tr.view(t + 125000).valid, true, 'the next lap starts clean');
+});
+
+test('a hole that ends back past where it began records no lap and no sector', () => {
+	const tr = started();
+	tr.feed(0.30, T0 + 1000);
+	tr.feed(0.35, T0 + 106000);                   // the car stopped and the link was down
+	tr.feed(0.9, T0 + 108000);
+	tr.feed(0.01, T0 + 110000);
+	assert.strictEqual(tr.laps().length, 0);
+});
+
+test('a hidden tab (no fixes for seconds) is a hole; a normal 2 s gap is not', () => {
+	const tr = started();
+	tr.feed(0.10, T0 + 1000);
+	tr.feed(0.11, T0 + 3000);
+	assert.strictEqual(tr.view(T0 + 3000).valid, true);
+	tr.feed(0.13, T0 + 3000 + LS.MAX_FIX_GAP_MS + 1);
+	assert.strictEqual(tr.view(T0 + 13000).valid, false);
+});
+
 test('noise on a stopped car neither invalidates the lap nor re-crosses a boundary', () => {
 	const tr = started();
 	tr.feed(0.0, T0);
-	tr.feed(0.33, T0 + 30_000);
-	tr.feed(0.34, T0 + 31_000);
-	tr.feed(0.332, T0 + 32_000);
-	tr.feed(0.345, T0 + 33_000);
-	const v = tr.view(T0 + 33_000);
+	tr.feed(0.15, T0 + 4000);
+	tr.feed(0.33, T0 + 8000);
+	tr.feed(0.34, T0 + 9000);
+	tr.feed(0.332, T0 + 10_000);
+	tr.feed(0.345, T0 + 11_000);
+	const v = tr.view(T0 + 11_000);
 	assert.strictEqual(v.valid, true);
 	assert.strictEqual(v.crossings.length, 1);
 });
@@ -188,11 +219,11 @@ test('noise on a stopped car neither invalidates the lap nor re-crosses a bounda
 test('fixes out of order or repeated are ignored', () => {
 	const tr = started();
 	tr.feed(0.0, T0);
-	tr.feed(0.2, T0 + 20_000);
-	tr.feed(0.1, T0 + 10_000);
-	tr.feed(0.2, T0 + 20_000);
-	tr.feed(0.5, T0 + 50_000);
-	const v = tr.view(T0 + 50_000);
+	tr.feed(0.2, T0 + 4000);
+	tr.feed(0.1, T0 + 2000);
+	tr.feed(0.2, T0 + 4000);
+	tr.feed(0.5, T0 + 8000);
+	const v = tr.view(T0 + 8000);
 	assert.strictEqual(v.crossings.length, 1);
 	assert.strictEqual(v.valid, true);
 });
@@ -201,8 +232,7 @@ test('with no boundaries the lap is one sector and laps still time round', () =>
 	const tr = LS.createTracker([]);
 	tr.feed(0.97, T0 - 1000);
 	tr.feed(0.0, T0);
-	tr.feed(0.4, T0 + 40_000);
-	tr.feed(0.8, T0 + 80_000);
+	for (let s = 4; s <= 96; s += 4) { tr.feed(s / 100, T0 + s * 1000); }
 	tr.feed(0.99, T0 + 99_000);
 	tr.feed(0.01, T0 + 101_000);
 	assert.strictEqual(tr.laps()[0].totalMs, 100_000);

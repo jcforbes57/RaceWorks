@@ -14,7 +14,7 @@
 	'use strict';
 
 	/** A boundary closer than this to the line or to another is the same boundary (TrackSectors::MIN_GAP_M). */
-	var MIN_GAP_M = 10;
+	var MIN_GAP_M = 30;
 	var MAX_MARKS = 30;
 	var MAX_CORNERS = 60;
 
@@ -51,12 +51,14 @@
 	}
 
 	/** What the server is sent. */
-	function payload(boundaries, corners, sectorNames) {
-		return {
+	function payload(boundaries, corners, sectorNames, version) {
+		var out = {
 			sector_names: (sectorNames || []).map(function (n) { return n || ''; }),
 			boundaries: boundaries.map(function (b) { return { id: b.id, name: b.name || '', lat: b.lat, lon: b.lon }; }),
 			corners: corners.map(function (c) { return { id: c.id, number: Number(c.number), name: c.name || '', lat: c.lat, lon: c.lon, confirmed: !!c.confirmed }; })
 		};
+		if (version) { out.version = version; }
+		return out;
 	}
 
 	/** Sector length for display: "1,088 m · 20.1%". */

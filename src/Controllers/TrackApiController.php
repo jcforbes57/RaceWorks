@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace RaceWorks\Controllers;
 
+use RaceWorks\Core\App;
 use RaceWorks\Core\Auth;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
@@ -73,6 +74,8 @@ final class TrackApiController {
 		if (!Auth::check($request) || Auth::teamId() === null) {
 			return Response::json(['error' => 'Send the X-Podium-Tap-Key header or sign in.'], 401);
 		}
-		return scope();
+		// The same gates every signed-in page has: pending migrations, a forced password change, no team.
+		$stop = App::sessionGate($request, null);
+		return $stop ?? scope();
 	}
 }

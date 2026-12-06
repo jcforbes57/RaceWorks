@@ -36,6 +36,7 @@
 	var marksLayer = null;
 	var ghost = null;
 	var boundaries = [];    // { id, name, lat, lon, frac }
+	var version = '';       // of the stored copy this was loaded from; save() refuses if it has moved
 	var sectorNames = [];   // by position in lap order
 	var corners = [];       // { id, number, name, lat, lon, confirmed, frac }
 	var tool = 'select';
@@ -63,6 +64,7 @@
 		boundaries = (doc.boundaries || []).map(function (b) { return place({ id: b.id, name: b.name || '', lat: b.lat, lon: b.lon }); });
 		corners = (doc.corners || []).map(function (c) { return place({ id: c.id, number: c.number, name: c.name || '', lat: c.lat, lon: c.lon, confirmed: !!c.confirmed }); });
 		sectorNames = (doc.sector_names || []).slice();
+		version = doc.version || '';
 		selected = null;
 		if (!track) {
 			svg.setAttribute('hidden', '');
@@ -330,7 +332,7 @@
 		var ll = T.toLatLon(track, p.point[0], p.point[1]);
 		if (tool === 'sector') {
 			if (boundaries.length >= C.MAX_MARKS) { status('At most ' + C.MAX_MARKS + ' sector lines.', true); return; }
-			if (C.tooClose(p.frac, boundaries.map(function (b) { return b.frac; }), lengthM)) { status('Too close to the start/finish line or another sector line.', true); return; }
+			if (C.tooClose(p.frac, boundaries.map(function (b) { return b.frac; }), lengthM)) { status('Too close (under ' + C.MIN_GAP_M + ' m) to the start/finish line or another sector line.', true); return; }
 			var b = { id: RW.uuid(), name: '', lat: +ll[0].toFixed(6), lon: +ll[1].toFixed(6), frac: p.frac };
 			boundaries.push(b);
 			selected = { kind: 'b', id: b.id };
@@ -351,7 +353,7 @@
 		if (!editable || !dirty) { return; }
 		saveBtn.disabled = true;
 		status('Saving…');
-		RW.postJSON(saveUrl, C.payload(boundaries, corners, sectorNames)).then(function (doc) {
+		RW.postJSON(saveUrl, C.payload(boundaries, corners, sectorNames, version)).then(function (doc) {
 			var keep = selected;
 			load(doc);
 			selected = keep;

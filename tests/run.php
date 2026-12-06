@@ -2916,7 +2916,24 @@ check($tsTry(['boundaries' => [['lat' => 'x', 'lon' => 1]]]) !== [] && $tsTry(['
 check($tsTry(['corners' => [['number' => 3, 'lat' => 30.1, 'lon' => -97.6], ['number' => 3, 'lat' => 30.2, 'lon' => -97.6]]]) !== [], 'sectors: two corners with one number are refused');
 check($tsTry(['corners' => [['number' => 0, 'lat' => 30.1, 'lon' => -97.6]]]) !== [] && $tsTry(['corners' => [['number' => 'x', 'lat' => 30.1, 'lon' => -97.6]]]) !== [], 'sectors: a corner number must be a whole number from 1');
 check($tsTry(['boundaries' => array_fill(0, 31, ['lat' => 30.1, 'lon' => -97.6])]) !== [] && $tsTry(['boundaries' => 'x']) !== [], 'sectors: too many boundaries, or not a list, is refused');
+$tsM = fn (float $m) => $tsAt($m / $tsFlat['length']);
+$tsPt = fn (array $p) => ['lat' => $p['lat'], 'lon' => $p['lon']];
+check($tsTry(['boundaries' => [$tsPt($tsM(20))]]) !== [] && $tsTry(['boundaries' => [$tsPt($tsM($tsFlat['length'] - 20))]]) !== [], 'sectors: a boundary 20 m from the line, either side, is refused (the bridge needs 30 m)');
+check($tsTry(['boundaries' => [$tsPt($tsM(1000)), $tsPt($tsM(1025))]]) !== [], 'sectors: two boundaries 25 m apart are refused');
+check($tsTry(['boundaries' => [$tsPt($tsM(1000)), $tsPt($tsM(1040))]]) === [], 'sectors: boundaries 40 m apart, and 1 km from the line, save');
+check(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false) !== $tsBefore, 'sectors: (that save changed the stored set)');
+$tsTry($tsDoc);
+$tsBefore = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
 check(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false) === $tsBefore, 'sectors: a refused save leaves what was stored');
+
+// Two editors: a save carrying a stale version is refused and changes nothing.
+$tsV1 = TrackSectors::version($a, $a->find('tracks', $tsTrack));
+check($tsTry($tsDoc + ['version' => $tsV1]) === [], 'sectors: a save with the current version goes through');
+$tsTry(['boundaries' => [$tsPt($tsM(1000))]]);
+$tsV2 = TrackSectors::version($a, $a->find('tracks', $tsTrack));
+check($tsV2 !== $tsV1, 'sectors: the version moves when the stored set does');
+check($tsTry($tsDoc + ['version' => $tsV1]) === [TrackSectors::CONFLICT] && TrackSectors::version($a, $a->find('tracks', $tsTrack)) === $tsV2, 'sectors: a save with an out-of-date version is refused and writes nothing');
+$tsTry($tsDoc);
 check($tsTry(['boundaries' => [], 'corners' => []]) === [] && TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false)['sectors'][0]['share'] === 1.0, 'sectors: saving nothing clears them, leaving one sector, the whole lap');
 $tsTry($tsDoc);
 
@@ -3025,6 +3042,15 @@ $tsSaved = $tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null
 check($tsSaved->status === 200 && count($tsJ($tsSaved)['boundaries']) === 1 && $tsJ($tsSaved)['boundaries'][0]['name'] === 'S1/S2', 'editor: an engineer saves, and gets the document back');
 check(count($tsJ($tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA))['sectors']) === 2, 'editor: the API serves what was saved');
 check($tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null, json_encode(['corners' => [['number' => 1, 'lat' => 1, 'lon' => 1], ['number' => 1, 'lat' => 2, 'lon' => 2]]]))->status === 422, 'editor: a bad save is 422 with the reason');
+$tsStale = $tsJ($tsCall('GET', '/tracks/' . $tsTrack . '/sectors.json', $tsEngineer));
+check(isset($tsStale['version']) && !array_key_exists('version', $tsJ($tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA))), 'editor: the editor\'s document has a version, the API\'s does not');
+check($tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null, json_encode(['version' => $tsStale['version'], 'boundaries' => []]))->status === 200, 'editor: a save with the loaded version goes through');
+$tsLate = $tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null, json_encode(['version' => $tsStale['version'], 'boundaries' => []]));
+check($tsLate->status === 409, 'editor: a second editor saving from the old copy gets 409');
+$tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null, $tsBody);
+db()->run('UPDATE users SET force_password_change = 1 WHERE email = :e', ['e' => 'ts-viewer@example.com']);
+check($tsCall('GET', '/api/tracks/cota.json', $tsViewer)->status === 303, 'api: a signed-in user who must change their password is sent there, as on every page');
+db()->run('UPDATE users SET force_password_change = 0 WHERE email = :e', ['e' => 'ts-viewer@example.com']);
 check($tsCall('POST', '/tracks/' . $tsTrackNoMap . '/sectors', $tsEngineer, null, '{}')->status === 200, 'editor: saving an empty set clears a track');
 check((int) $a->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :team_id AND entity_type = 'tracks' AND entity_id = :id", ['id' => $tsTrack]) >= 1, 'editor: saves are recorded in the change log');
 $tsRoutes = new \RaceWorks\Core\Router();
