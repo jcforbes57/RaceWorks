@@ -1756,3 +1756,4 @@ body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky;
 .sp-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.85rem; margin-bottom: 4px; }
 .sp-key i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
 .sp-tip { position: absolute; pointer-events: none; background: var(--bg-field); border: 1px solid var(--line-strong); padding: 4px 8px; font-size: 0.8rem; border-radius: var(--radius); white-space: nowrap; z-index: 5; }
+.strategy-panel .sp-warn { color: var(--yellow); margin: 4px 0 8px; }

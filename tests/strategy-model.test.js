@@ -115,6 +115,39 @@ test('a wear term below 0 is noise: taken as 0 and said so', () => {
 	assert.strictEqual(f.source.fuel, 'fit');
 });
 
+test('the wear term is reported unclamped with its standard error', () => {
+	const r = race({ b: 0.03 });
+	const f = M.fit(M.greenLaps(r.rows, r.driverAt), DRIVERS);
+	near(f.wear.b, 0.03, 0.01, 'wear');
+	assert.ok(f.wear.se > 0 && f.wear.se < 0.01, 'se ' + f.wear.se);
+	assert.strictEqual(f.wear.zero, false);
+	const z = M.fit(M.greenLaps(race({ b: -0.002 }).rows, race().driverAt), DRIVERS);
+	assert.ok(z.wear.b < 0, 'unclamped: below 0 is kept for the chart');
+	assert.strictEqual(z.b, 0, 'the projection uses 0');
+});
+
+test('confound check: no driver on both new and old tires says so, naming who ran what', () => {
+	const laps = [];
+	for (let i = 1; i <= 20; i++) { laps.push({ driverId: 'c', tireAge: i }); laps.push({ driverId: 'p', tireAge: 60 + i }); }
+	const c = M.confound(laps, DRIVERS);
+	assert.strictEqual(c.ok, false);
+	assert.ok(/Preston Brown only ran old ones/.test(c.note), c.note);
+	assert.ok(/Cody Smith only ran new ones/.test(c.note), c.note);
+	laps.push({ driverId: 'c', tireAge: 70 });
+	assert.strictEqual(M.confound(laps, DRIVERS).ok, true);
+});
+
+test('stints: grouped per stint, fuel-corrected, with a 3-lap rolling median', () => {
+	const laps = [10, 11, 12, 13].map((x, i) => ({ driverId: 'p', stint: 2, tireAge: x, fuelLaps: i + 1, lapS: [150, 152, 150.5, 151][i], label: 'L' + i }));
+	laps.push({ driverId: 'c', stint: 2, tireAge: 14, fuelLaps: 5, lapS: 149, label: 'L4' });
+	const st = M.stints(laps, -0.05);
+	assert.strictEqual(st.length, 1);
+	assert.strictEqual(st[0].driverId, 'p', 'most laps');
+	assert.strictEqual(st[0].from, 10); assert.strictEqual(st[0].to, 14);
+	near(st[0].points[0].y, 150.05, 1e-9, 'corrected');
+	near(st[0].median[1].y, 150.65, 1e-9, 'median of 150.05, 152.1, 150.65');
+});
+
 test('thin data falls back to the defaults by first name', () => {
 	const r = race({ len: 3 });
 	const f = M.fit(M.greenLaps(r.rows, r.driverAt), DRIVERS.concat([{ id: 'x', name: 'Zed' }]));
@@ -138,8 +171,9 @@ function oneStintLeft(extra) {
 	const f = M.fit([], DRIVERS);    // Race1 defaults
 	return Object.assign({
 		fit: f,
-		drivers: [{ id: 'c', name: 'Cody', drivenS: 900 }, { id: 'm', name: 'Max', drivenS: 900 }, { id: 'p', name: 'Preston', drivenS: 900 }],
+		drivers: [{ id: 'c', name: 'Cody' }, { id: 'm', name: 'Max' }, { id: 'p', name: 'Preston' }],
 		currentId: 'p',
+		currentStretchS: 0,
 		maxDriveS: 3 * 3600,
 		timeLeftS: 9120,
 		car: { lapsDone: 0, fuelLaps: 30, tireAge: 30 },
@@ -169,9 +203,37 @@ test('one stint left: Cody gains a place over Preston continuing, Max does not',
 	assert.strictEqual(p.rows[0].ids[0], 'c', 'best first');
 });
 
+test('a field at our own pace keeps our place: gaps, laps down and time to the flag line up', () => {
+	const f = { a: 0, b: 0, drivers: { x: { offset: 150, se: 0.2, source: 'fit' } }, source: { tire: 'fit', fuel: 'fit' } };
+	// We have 100 laps, crossed 20 s ago; 2 h to the flag from now. Cars: ahead by 30 s, a lap up, behind by 10 s, a lap down.
+	const raceNow = 15000, flag = raceNow + 7200, our = raceNow - 20;
+	const rivals = [
+		{ car: 'A', laps: 100, toFlagS: flag - (our - 30), paceS: 150, stopsLeft: 2 },
+		{ car: 'B', laps: 101, toFlagS: flag - (our - 5), paceS: 150, stopsLeft: 2 },
+		{ car: 'C', laps: 100, toFlagS: flag - (our + 10), paceS: 150, stopsLeft: 2 },
+		{ car: 'D', laps: 99, toFlagS: flag - (our - 60), paceS: 150, stopsLeft: 2 }
+	];
+	const p = M.project({ fit: f, drivers: [{ id: 'x', name: 'X' }], currentId: 'x', currentStretchS: 0, maxDriveS: null,
+		timeLeftS: flag - our, car: { lapsDone: 100, fuelLaps: 0, tireAge: 0 }, pit: { toStop: 20, stintLaps: 25, stopS: 60 }, rivals });
+	const r = p.rows[0];
+	assert.strictEqual(r.position, 3, 'behind A and B, ahead of C and D');
+	near(r.ahead.gapS, 30, 0.5, 'still 30 s behind A');
+	assert.strictEqual(r.ahead.car, 'A');
+	assert.strictEqual(r.behind.car, 'C');
+	near(r.behind.gapS, 10, 0.5, 'still 10 s ahead of C');
+});
+
+test('drive time is consecutive: a driver with 2.5 h earlier in the day can still finish alone', () => {
+	// Cody has been in for 2.5 h of a 3 h limit, 1 h to go; Max drove 2.5 h earlier and is fresh.
+	const p = M.project(oneStintLeft({ currentId: 'c', currentStretchS: 2.5 * 3600, timeLeftS: 3600, pit: { toStop: null, stintLaps: 80, stopS: 60 } }));
+	const m = p.rows.filter(r => r.ids[0] === 'm')[0];
+	assert.deepStrictEqual(m.ids, ['m'], 'Max alone');
+	const c = p.rows.filter(r => r.ids[0] === 'c')[0];
+	assert.deepStrictEqual(c.ids, ['c', 'm'], 'Cody has 30 min left: paired');
+});
+
 test('drive time: a driver who can’t reach the flag is paired with the quickest who can', () => {
-	const inp = oneStintLeft();
-	inp.drivers[0].drivenS = 3 * 3600 - 1800;     // Cody: 30 min left
+	const inp = oneStintLeft({ maxDriveS: 5400 });   // 1.5 h at a time, 2.5 h to go
 	const p = M.project(inp);
 	const c = p.rows.filter(r => r.ids[0] === 'c')[0];
 	assert.deepStrictEqual(c.ids, ['c', 'm']);
@@ -180,9 +242,7 @@ test('drive time: a driver who can’t reach the flag is paired with the quickes
 });
 
 test('drive time: nobody with time left → impossible, with a reason', () => {
-	const inp = oneStintLeft();
-	inp.drivers.forEach(d => { d.drivenS = 3 * 3600 - 600; });
-	const p = M.project(inp);
+	const p = M.project(oneStintLeft({ maxDriveS: 3000 }));
 	p.rows.forEach(r => { assert.strictEqual(r.position, null); assert.ok(/drive time/.test(r.note)); });
 });
 

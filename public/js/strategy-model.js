@@ -49,7 +49,8 @@
 	 * Green laps from the engine's computed rows.
 	 * rows: RWStrategy.compute(...).rows; driverAt: row index → driver id.
 	 * Each lap: { driverId, lapS, fuelLaps (laps since the fill, this one
-	 * included), tireAge (laps on the tires, this one included), index }.
+	 * included), tireAge (laps on the tires, this one included), index,
+	 * stint (0 from the start, +1 after each pit row), label (the lap's name) }.
 	 * Out-laps, in-laps, pace and caution laps, excluded laps and laps more
 	 * than outlierS over the driver's average are left out.
 	 */
@@ -58,6 +59,7 @@
 		var outlier = num(opts.outlierS) !== null ? num(opts.outlierS) : DEFAULTS.outlierS;
 		var out = [];
 		var sinceFill = 0;
+		var stint = 0;
 		var prevPit = false;
 		(rows || []).forEach(function (r, i) {
 			if (r.predicted) { return; }
@@ -66,9 +68,10 @@
 			var id = driverAt ? driverAt[i] : r.driver_person_id;
 			var ok = !r.isPace && !r.isPit && !prevPit && (r.flag || 'G') === 'G' && !r.excluded && ms !== null && ms > 0 && id;
 			if (ok) {
-				out.push({ driverId: id, lapS: ms / 1000, fuelLaps: sinceFill, tireAge: num(r.lapsOnTires) || sinceFill, index: i });
+				out.push({ driverId: id, lapS: ms / 1000, fuelLaps: sinceFill, tireAge: num(r.lapsOnTires) !== null ? num(r.lapsOnTires) : sinceFill,
+					index: i, stint: stint, label: r.label !== undefined && r.label !== null ? String(r.label) : String(i + 1) });
 			}
-			if (r.isPit) { sinceFill = 0; }
+			if (r.isPit) { sinceFill = 0; stint += 1; }
 			prevPit = !!r.isPit;
 		});
 		// Outliers: slower than the driver's own average by more than outlierS.
@@ -110,7 +113,9 @@
 				for (var j = 0; j < m; j++) { A[i][j] += x[i] * x[j]; }
 			}
 		});
-		return solve(A, b);
+		var x = solve(A, b);
+		if (x) { x.normal = A; }
+		return x;
 	}
 
 	function corr(xs, ys) {
@@ -126,8 +131,11 @@
 	 * Fit lap = offset[driver] + a·fuelLaps + b·tireAge.
 	 *
 	 * drivers: [{ id, name }] (names pick the default offsets).
-	 * Returns { a, b, source: { fuel, tire }, drivers: { id: { offset,
+	 * Returns { a, b, wear, source: { fuel, tire }, drivers: { id: { offset,
 	 * laps, source: 'fit' | 'default' | 'none', se } }, rmse, n, laps, note }.
+	 * b is what the projection uses (never below 0); wear is the tire term as
+	 * fitted, unclamped: { b, se, zero (within 2 standard errors of 0) }, or
+	 * null when it couldn't be fitted.
 	 *
 	 * The tire term is fitted only when tire age moves apart from laps
 	 * since the fill (tires not changed at every fuel stop); otherwise b
@@ -150,7 +158,7 @@
 		laps.forEach(function (l) { count[l.driverId] = (count[l.driverId] || 0) + 1; });
 		var fitted = drivers.filter(function (dr) { return (count[dr.id] || 0) >= d.minLaps; });
 		var use = laps.filter(function (l) { return fitted.some(function (dr) { return dr.id === l.driverId; }); });
-		var out = { a: d.a, b: d.b, source: { fuel: 'default', tire: 'default' }, drivers: {}, rmse: null, n: use.length, laps: laps, note: '' };
+		var out = { a: d.a, b: d.b, wear: null, source: { fuel: 'default', tire: 'default' }, drivers: {}, rmse: null, n: use.length, laps: laps, note: '' };
 		var notes = [];
 		var sol = null;
 		var tireFree = false;
@@ -167,6 +175,21 @@
 				return leastSquares(X, use.map(function (l) { return l.lapS - (tire ? 0 : d.b * l.tireAge); }));
 			};
 			sol = tireFree ? solveWith(true) : null;
+			if (sol) {
+				// The wear term as fitted, before any clamping, with its standard error.
+				var k = fitted.length + 1;
+				var sse = 0;
+				use.forEach(function (l) {
+					var i = fitted.findIndex(function (dr) { return dr.id === l.driverId; });
+					var e = l.lapS - (sol[i] + sol[k - 1] * l.fuelLaps + sol[k] * l.tireAge);
+					sse += e * e;
+				});
+				var unit = sol.map(function (v, j) { return j === k ? 1 : 0; });
+				var inv = solve(sol.normal, unit);
+				var s2 = sse / Math.max(use.length - sol.length, 1);
+				out.wear = { b: sol[k], se: inv ? Math.sqrt(Math.max(inv[k], 0) * s2) : null };
+				out.wear.zero = out.wear.se === null || Math.abs(out.wear.b) < 2 * out.wear.se;
+			}
 			// Tire age that tracks a driver (each always on old or new tires) can't be fitted either.
 			if (!sol) { tireFree = false; sol = solveWith(false); }
 			// Tires don't get quicker with age: a negative wear term is noise, so it is taken as 0.
@@ -210,6 +233,59 @@
 		});
 		out.note = notes.join('; ');
 		return out;
+	}
+
+	/**
+	 * Can driver pace be told apart from tire wear? Only if some driver ran
+	 * both new-ish tires (under newLaps) and old ones (over oldLaps).
+	 * Returns { ok, note, by: { id: { fresh, old, name } } }.
+	 */
+	function confound(laps, drivers, newLaps, oldLaps) {
+		newLaps = newLaps || 30;
+		oldLaps = oldLaps || 60;
+		var by = {};
+		(drivers || []).forEach(function (d) { by[d.id] = { fresh: 0, old: 0, name: d.name }; });
+		(laps || []).forEach(function (l) {
+			var b = by[l.driverId];
+			if (!b) { return; }
+			if (l.tireAge < newLaps) { b.fresh += 1; }
+			if (l.tireAge > oldLaps) { b.old += 1; }
+		});
+		var ids = Object.keys(by).filter(function (id) { return by[id].fresh + by[id].old > 0; });
+		var ok = ids.some(function (id) { return by[id].fresh > 0 && by[id].old > 0; });
+		var only = ids.map(function (id) {
+			var b = by[id];
+			return b.fresh && !b.old ? b.name + ' only ran new ones' : (!b.fresh && b.old ? b.name + ' only ran old ones' : null);
+		}).filter(Boolean);
+		return { ok: ok, by: by, note: ok ? '' : 'Can’t separate driver pace from tire wear yet: no driver has run both new (under ' + newLaps + ' laps) and old (over ' + oldLaps + ' laps) tires' + (only.length ? ' (' + only.join('; ') + ')' : '') };
+	}
+
+	/**
+	 * Green laps grouped by stint for the chart: x = laps on the tires,
+	 * y = lap time with the fuel effect a taken out, and a 3-lap rolling
+	 * median through them. The stint's driver is whoever drove most of it.
+	 * Returns [{ stint, driverId, from, to, points: [{ x, y, rawS, label,
+	 * fuelLaps, driverId }], median: [{ x, y }] }].
+	 */
+	function stints(laps, a) {
+		var by = {};
+		var order = [];
+		(laps || []).forEach(function (l) {
+			if (!by[l.stint]) { by[l.stint] = []; order.push(l.stint); }
+			by[l.stint].push(l);
+		});
+		return order.map(function (k) {
+			var ls = by[k].slice().sort(function (p, q) { return p.tireAge - q.tireAge; });
+			var count = {};
+			ls.forEach(function (l) { count[l.driverId] = (count[l.driverId] || 0) + 1; });
+			var driverId = Object.keys(count).sort(function (p, q) { return count[q] - count[p]; })[0];
+			var points = ls.map(function (l) { return { x: l.tireAge, y: l.lapS - a * l.fuelLaps, rawS: l.lapS, label: l.label, fuelLaps: l.fuelLaps, driverId: l.driverId }; });
+			var median = points.map(function (p, i) {
+				var w = points.slice(Math.max(i - 1, 0), i + 2).map(function (q) { return q.y; }).sort(function (u, v) { return u - v; });
+				return { x: p.x, y: w.length === 2 ? (w[0] + w[1]) / 2 : w[Math.floor(w.length / 2)] };
+			});
+			return { stint: k, driverId: driverId, from: points[0].x, to: points[points.length - 1].x, points: points, median: median };
+		});
 	}
 
 	/** Predicted green lap (s) for a driver at a fuel and tire age. */
@@ -270,9 +346,10 @@
 	 *
 	 * input:
 	 *   fit           from fit()
-	 *   drivers       [{ id, name, drivenS }]  (drive time so far)
+	 *   drivers       [{ id, name }]
 	 *   currentId     the driver in the car now
-	 *   maxDriveS     per-driver limit (null: none)
+	 *   currentStretchS  how long they have been in the car without getting out
+	 *   maxDriveS     the most a driver may stay in the car at a time (null: none)
 	 *   timeLeftS     race time to the flag from our last crossing
 	 *   car           { lapsDone, fuelLaps, tireAge }
 	 *   pit           { toStop (laps to the next fuel stop, null: none left),
@@ -294,7 +371,8 @@
 		if (!(input.timeLeftS > 0)) { return { rows: [], why: 'the race is over (no time left to the flag)' }; }
 		if (input.timeLeftS < Math.min.apply(null, drivers.map(function (d) { return f.drivers[d.id].offset; }))) { return { rows: [], why: 'less than a lap to the flag: nothing left to choose' }; }
 		var maxS = num(input.maxDriveS);
-		var leftOf = function (d) { return maxS ? Math.max(maxS - (d.drivenS || 0), 0) : Infinity; };
+		// The limit is on consecutive time in the car: the driver in it has max − their current stretch, everyone else a fresh max.
+		var leftOf = function (d) { return maxS ? Math.max(maxS - (d.id === input.currentId ? (num(input.currentStretchS) || 0) : 0), 0) : Infinity; };
 		var cur = drivers.filter(function (d) { return d.id === input.currentId; })[0] || null;
 		var pit = input.pit || { toStop: null, stintLaps: null, stopS: 0 };
 		var nameOf = function (id) { return (drivers.filter(function (d) { return d.id === id; })[0] || {}).name || 'Driver'; };
@@ -415,6 +493,8 @@
 		greenLaps: greenLaps,
 		fit: fit,
 		lapAt: lapAt,
+		confound: confound,
+		stints: stints,
 		runFor: runFor,
 		project: project,
 		tiresNow: tiresNow,
