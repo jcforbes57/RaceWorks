@@ -3316,5 +3316,158 @@ Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 
+// ── Stream admin: a car's stream, run from RaceWorks (docs/stream.md) ────────────
+use RaceWorks\Stream;
+
+$stCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Stream car', 'default_number' => '979', 'base_km' => 0, 'live_youtube_url' => 'https://www.youtube.com/live/abc123']);
+$stCarNo = $a->insert('assets', ['kind' => 'car', 'nickname' => 'No stream', 'base_km' => 0]);
+$stEng = $tsUser('engineer', 'st-eng@example.com');
+$stView = $tsUser('viewer', 'st-view@example.com');
+$stCall = function (string $method, string $path, ?string $session, ?string $bearer = null, ?string $body = null, ?string $csrf = 'auto') {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = $session !== null ? 'rw_session=' . $session : '';
+	$server = ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json'];
+	if ($bearer !== null) {
+		$server['HTTP_AUTHORIZATION'] = 'Bearer ' . $bearer;
+	}
+	if ($session !== null && $method === 'POST' && $csrf === 'auto') {
+		$server['HTTP_X_CSRF_TOKEN'] = hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key());
+	}
+	$req = new Request($method, $path, [], [], $server);
+	if ($body !== null) {
+		(new ReflectionProperty($req, 'rawBody'))->setValue($req, $body);
+	}
+	try {
+		return \RaceWorks\Core\App::handle($req);
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+	}
+};
+$stJ = fn ($r) => json_decode($r->body, true);
+
+// No record yet: 404 for a host with any key, 401 with none; the sheet has no light.
+check($stCall('GET', '/api/stream/' . $stCar, null, 'rws_x')->status === 404, 'stream api: a car with no stream record is 404');
+check($stCall('GET', '/api/stream/' . $stCar, null)->status === 401, 'stream api: no key is 401');
+check($stCall('GET', '/api/stream/not-an-id', null, 'rws_x')->status === 404, 'stream api: a non-id is 404');
+
+// Setting up needs the sheet-edit permission and the form token; it makes the record with a hashed key, shown once.
+check($stCall('POST', '/assets/' . $stCar . '/stream/key', $stView, null, '{}')->status === 403, 'stream key: a viewer cannot set up the stream');
+check($stCall('POST', '/assets/' . $stCar . '/stream/key', $stEng, null, '{}', null)->status === 419, 'stream key: the form token is required');
+check($stCall('GET', '/assets/' . $stCar . '/stream', $stView)->status === 200 && !str_contains($stCall('GET', '/assets/' . $stCar . '/stream', $stView)->body, 'Set up the stream</button>'), 'stream page: a viewer sees it, without the set-up button');
+check(str_contains($stCall('GET', '/assets/' . $stCar . '/stream', $stEng)->body, 'Set up the stream'), 'stream page: an engineer is offered the set-up');
+$stKeyRes = Stream::newHostKey($a, $a->find('assets', $stCar));
+$stRec = Stream::record($a, $stCar);
+check($stRec !== null && $stRec['key_hash'] === hash('sha256', $stKeyRes) && !str_contains(json_encode($stRec), $stKeyRes) && $stRec['mode'] === 'hold' && (int) $stRec['seq'] === 0, 'stream key: the record stores only the key\'s hash; it starts on hold at seq 0');
+check(str_starts_with($stKeyRes, 'rws_') && Stream::newHostKey($a, $a->find('assets', $stCar)) !== $stKeyRes, 'stream key: rotating makes a different key');
+$stKey = Stream::newHostKey($a, $a->find('assets', $stCar));
+check($stCall('GET', '/api/stream/' . $stCar, null, $stKeyRes)->status === 401, 'stream api: the replaced key stops working');
+$stKeyLogs = $a->column("SELECT changes FROM audit_log WHERE team_id = :team_id AND entity_type = 'car_streams' AND entity_id = :id", ['id' => $stRec['id']]);
+check(count($stKeyLogs) === 3 && !str_contains(implode('', $stKeyLogs), $stKey) && !str_contains(implode('', $stKeyLogs), hash('sha256', $stKey)), 'stream key: creating and rotating are audited, without the key or its hash');
+
+// GET: exactly the contract's JSON.
+$stGet = $stCall('GET', '/api/stream/' . $stCar, null, $stKey);
+check($stGet->status === 200 && $stJ($stGet) === ['v' => 1, 'seq' => 0, 'mode' => 'hold', 'arm_at_utc' => null, 'set_by' => null, 'set_at_utc' => null], 'stream api: GET gives the contract body (seq 0, hold, nobody has asked yet)');
+check($stCall('GET', '/api/stream/' . $stCar, null, 'rws_wrong')->status === 401 && $stCall('GET', '/api/stream/' . $stCarNo, null, $stKey)->status === 404, 'stream api: a wrong key is 401; a car with no stream is 404');
+check($stCall('GET', '/api/stream/' . $stCar, $stEng)->status === 401, 'stream api: a signed-in session is not a host key');
+$stB = $b->insert('assets', ['kind' => 'car', 'nickname' => 'B stream', 'base_km' => 0]);
+$stBKey = Stream::newHostKey($b, $b->find('assets', $stB));
+check($stCall('GET', '/api/stream/' . $stCar, null, $stBKey)->status === 401 && $stCall('GET', '/api/stream/' . $stB, null, $stKey)->status === 401, 'stream api: another car\'s key never opens this car');
+$stWrites = (int) db()->value('SELECT COUNT(*) FROM audit_log');
+$stUpd = db()->value('SELECT updated_at FROM car_streams WHERE asset_id = :a', ['a' => $stCar]);
+for ($i = 0; $i < 5; $i++) {
+	$stCall('GET', '/api/stream/' . $stCar, null, $stKey);
+}
+check((int) db()->value('SELECT COUNT(*) FROM audit_log') === $stWrites && db()->value('SELECT updated_at FROM car_streams WHERE asset_id = :a', ['a' => $stCar]) === $stUpd, 'stream api: polling writes nothing');
+
+// Mode: session + token + sheet-edit permission; seq goes up on every change, with an audit entry each time.
+$stMode = fn (?string $sess, array $body, ?string $csrf = 'auto') => $stCall('POST', '/assets/' . $stCar . '/stream/mode', $sess, null, json_encode($body), $csrf);
+check($stMode($stView, ['mode' => 'auto'])->status === 403, 'stream mode: a viewer cannot change it');
+check($stMode($stEng, ['mode' => 'auto'], null)->status === 419, 'stream mode: no form token is refused (419)');
+check((int) Stream::record($a, $stCar)['seq'] === 0, 'stream mode: refused requests change nothing');
+$r1 = $stMode($stEng, ['mode' => 'auto']);
+check($r1->status === 200 && $stJ($r1)['stream']['mode'] === 'auto' && $stJ($r1)['stream']['seq'] === 1, 'stream mode: an engineer sets auto and seq goes to 1');
+$stGet = $stJ($stCall('GET', '/api/stream/' . $stCar, null, $stKey));
+check($stGet['seq'] === 1 && $stGet['mode'] === 'auto' && $stGet['arm_at_utc'] === null && $stGet['set_by'] === 'st-eng@example.com' && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', $stGet['set_at_utc']) === 1, 'stream api: GET follows the change, with who and when (UTC, Z)');
+$stMode($stEng, ['mode' => 'hold']);
+$stMode($stEng, ['mode' => 'hold']);
+check((int) Stream::record($a, $stCar)['seq'] === 3, 'stream mode: every request bumps seq, even to the same mode');
+check($stJ($stMode($stEng, ['mode' => 'bogus']))['error'] === 'Unknown mode.' && $stMode($stEng, ['mode' => 'bogus'])->status === 422 && (int) Stream::record($a, $stCar)['seq'] === 3, 'stream mode: an unknown mode is refused');
+check($stMode($stEng, ['mode' => 'live'])->status === 422 && Stream::record($a, $stCar)['mode'] === 'hold', 'stream mode: live without the confirmation is refused');
+check($stMode($stEng, ['mode' => 'live', 'confirm' => '1'])->status === 200 && Stream::record($a, $stCar)['mode'] === 'live', 'stream mode: live with the confirmation goes through');
+// Arm: local time in the car's zone (team America/New_York here), refused when past or missing.
+check($stMode($stEng, ['mode' => 'arm'])->status === 422 && $stMode($stEng, ['mode' => 'arm', 'arm_at' => 'garbage'])->status === 422, 'stream arm: no time, or an unreadable one, is refused');
+$stPast = $stMode($stEng, ['mode' => 'arm', 'arm_at' => Time::local(gmdate('Y-m-d H:i:s', time() - 7200), 'America/New_York', 'Y-m-d\TH:i')]);
+check($stPast->status === 422 && str_contains($stJ($stPast)['error'], 'passed') && Stream::record($a, $stCar)['mode'] === 'live', 'stream arm: a time in the past is refused and nothing changes');
+$stFuture = Time::local(gmdate('Y-m-d H:i:s', time() + 7200), 'America/New_York', 'Y-m-d\TH:i');
+$stArm = $stMode($stEng, ['mode' => 'arm', 'arm_at' => $stFuture]);
+$stGet = $stJ($stCall('GET', '/api/stream/' . $stCar, null, $stKey));
+check($stArm->status === 200 && $stGet['mode'] === 'arm' && Time::toUtc($stFuture, 'America/New_York') === gmdate('Y-m-d H:i:s', strtotime($stGet['arm_at_utc'])) && $stGet['seq'] === 5, 'stream arm: local time becomes arm_at_utc in the contract body');
+check($stJ($stArm)['stream']['arm_local'] === $stFuture && $stJ($stArm)['stream']['zone'] === 'America/New_York', 'stream arm: the sheet gets the arm time back in local time and the zone');
+$stMode($stEng, ['mode' => 'auto', 'arm_at' => $stFuture]);
+check($stJ($stCall('GET', '/api/stream/' . $stCar, null, $stKey))['arm_at_utc'] === null, 'stream mode: arm_at is kept only for arm');
+// An event at another track: the arm time is typed in that track's zone.
+$stTrack = $a->insert('tracks', ['name' => 'Pacific track', 'timezone' => 'America/Los_Angeles']);
+$stEv = $a->insert('events', ['name' => 'Now at Pacific', 'start_date' => gmdate('Y-m-d', time() - 86400), 'end_date' => gmdate('Y-m-d', time() + 86400), 'track_id' => $stTrack]);
+$a->insert('event_entries', ['event_id' => $stEv, 'asset_id' => $stCar]);
+check(Stream::zoneFor($a, $stCar) === 'America/Los_Angeles' && Stream::zoneFor($a, $stCarNo) === 'America/New_York', 'stream zone: the car\'s current event\'s track zone, else the team\'s');
+$stFutureLa = Time::local(gmdate('Y-m-d H:i:s', time() + 7200), 'America/Los_Angeles', 'Y-m-d\TH:i');
+$stMode($stEng, ['mode' => 'arm', 'arm_at' => $stFutureLa]);
+check(Time::toUtc($stFutureLa, 'America/Los_Angeles') === gmdate('Y-m-d H:i:s', strtotime($stJ($stCall('GET', '/api/stream/' . $stCar, null, $stKey))['arm_at_utc'])), 'stream arm: typed in the event\'s zone');
+// Audit.
+$stLog = Stream::auditEntries($a, $stRec['id']);
+check(count($stLog) >= 9 && $stLog[0]['user_name'] === 'st-eng@example.com' && $stLog[0]['changes']['mode'][1] === 'arm' && str_contains(Stream::describeAudit($stLog[0], 'America/Los_Angeles'), 'mode auto → arm at '), 'stream audit: each mode change names who, the old and new mode and the arm time');
+check(str_contains(Stream::describeAudit(end($stLog), 'America/New_York'), 'host key'), 'stream audit: the key events read as such');
+check(count(Stream::auditEntries($a, $stRec['id'], 3)) === 3, 'stream audit: the list is limited');
+// Another team's engineer cannot touch the car.
+$stBSess = (function () use ($teamB) {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => 'st-b@example.com', 'name' => 'B eng', 'password_hash' => 'x', 'created_at' => $now, 'updated_at' => $now]);
+	db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamB, 'user_id' => $uid, 'role' => 'engineer', 'created_at' => $now, 'updated_at' => $now]);
+	$raw = bin2hex(random_bytes(32));
+	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamB, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't', 'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+	return $raw;
+})();
+check($stMode($stBSess, ['mode' => 'auto'])->status === 404 && $stCall('GET', '/assets/' . $stCar . '/stream.json', $stBSess)->status === 404, 'stream mode: another team\'s engineer gets 404');
+
+// Status: stored as sent, at most 8 KiB, objects only, with the host's key.
+$stStatus = ['v' => 1, 'applied_seq' => 7, 'mode' => 'armed', 'mode_set_by' => 'raceworks seq 7 (st-eng)',
+	'broadcast' => ['state' => 'standby', 'since_utc' => gmdate('Y-m-d\TH:i:s\Z', time() - 90), 'arm_at_utc' => null, 'arm_expires_utc' => null],
+	'car_feed' => ['up' => true, 'last_frame_utc' => gmdate('Y-m-d\TH:i:s\Z')], 'youtube' => ['connected' => true, 'fps' => 29.9, 'kbps' => 4600],
+	'program_feed' => ['enabled' => true, 'readers' => 1], 'secret_extra' => 'never shown'];
+$stBody = json_encode($stStatus);
+check($stCall('POST', '/api/stream/' . $stCar . '/status', null, 'rws_wrong', $stBody)->status === 401 && $stCall('POST', '/api/stream/' . $stCar . '/status', null, null, $stBody)->status === 401 && $stCall('POST', '/api/stream/' . $stCarNo . '/status', null, $stKey, $stBody)->status === 404, 'stream status: wrong key and no key are 401, no stream is 404');
+check(Stream::record($a, $stCar)['status_json'] === null, 'stream status: refused posts store nothing');
+$stPost = $stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, $stBody);
+check($stPost->status === 200 && $stJ($stPost) === ['ok' => true] && Stream::record($a, $stCar)['status_json'] === $stBody && Stream::record($a, $stCar)['status_at'] !== null, 'stream status: the host\'s body is stored as it was sent, with its receive time (no form token needed)');
+check($stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, str_repeat('x', 8193))->status === 413 && Stream::record($a, $stCar)['status_json'] === $stBody, 'stream status: over 8 KiB is refused and the last status stays');
+$stBig = json_encode(['v' => 1, 'pad' => str_repeat('x', 8192 - 20)]);
+check(strlen($stBig) <= 8192 && $stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, $stBig)->status === 200 && Stream::record($a, $stCar)['status_json'] === $stBig, 'stream status: exactly at the cap is kept');
+check($stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, 'not json')->status === 400 && $stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, '[1,2]')->status === 400 && Stream::record($a, $stCar)['status_json'] === $stBig, 'stream status: a body that is not a JSON object is 400');
+$stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, $stBody);
+// The page and the sheet get the reduced status: only the fields shown.
+$stVw = Stream::view($a, Stream::record($a, $stCar));
+check($stVw['status']['applied_seq'] === 7 && $stVw['status']['youtube'] === ['connected' => true, 'fps' => 29.9, 'kbps' => 4600] && !str_contains(json_encode($stVw), 'secret_extra') && !array_key_exists('key_hash', $stVw) && $stVw['has_key'] === true && $stVw['status_age_s'] < 5, 'stream view: only the shown status fields reach the page; no key or hash');
+check(Stream::view($a, Stream::record($a, $stCar), time() + 40)['status_age_s'] >= 40, 'stream view: the age of the status is when it was received');
+// The run sheet: a Stream light for a car with a stream, nothing for one without; the poll carries the stream.
+$stEvent = $a->insert('events', ['name' => 'Stream race', 'start_date' => '2026-12-04', 'end_date' => '2026-12-06']);
+$stEntry = $a->insert('event_entries', ['event_id' => $stEvent, 'asset_id' => $stCar]);
+$stEntryNo = $a->insert('event_entries', ['event_id' => $stEvent, 'asset_id' => $stCarNo]);
+$stPlan = $a->insert('strategy_plans', ['event_id' => $stEvent, 'entry_id' => $stEntry, 'name' => 'Race', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+$stPlanNo = $a->insert('strategy_plans', ['event_id' => $stEvent, 'entry_id' => $stEntryNo, 'name' => 'Race no stream', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+$stSheet = $stCall('GET', '/strategy/' . $stPlan, $stEng)->body;
+check(str_contains($stSheet, 'id="light-stream"') && str_contains($stSheet, 'id="pop-light-stream"') && str_contains($stSheet, 'js/stream-core.js') && str_contains($stSheet, 'data-can-edit="1"') && str_contains($stSheet, '/assets/' . $stCar . '/stream'), 'run sheet: a car with a stream gets the Stream light, its popover and the scripts');
+check(!str_contains($stCall('GET', '/strategy/' . $stPlanNo, $stEng)->body, 'light-stream'), 'run sheet: a car with no stream has no Stream light');
+check(!str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer)->body, 'data-can-edit="1"') && str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer)->body, 'id="light-stream"'), 'run sheet: a viewer sees the light and status, without the mode buttons');
+$stState = $stJ($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng));
+check($stState['stream']['mode'] === 'arm' && $stState['stream']['status']['broadcast']['state'] === 'standby' && $stState['stream']['page'] === '/assets/' . $stCar . '/stream', 'run sheet: the state poll carries the stream (no second poll)');
+check($stJ($stCall('GET', '/strategy/' . $stPlanNo . '/state', $stEng))['stream'] === null, 'run sheet: the state poll has stream null for a car without one');
+check(!str_contains($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng)->body, $stKey) && !str_contains($stSheet, $stKey), 'run sheet: the host key is nowhere on the sheet or its poll');
+// The car page links to the Stream page.
+check(str_contains($stCall('GET', '/assets/' . $stCar, $tsViewer)->body, '/assets/' . $stCar . '/stream'), 'car page: links to the Stream page');
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = '';
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

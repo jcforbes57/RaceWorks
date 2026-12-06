@@ -18,6 +18,7 @@ use RaceWorks\PlannedNotes;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
 use RaceWorks\RunSheetTires;
+use RaceWorks\Stream;
 use RaceWorks\Telemetry;
 use RaceWorks\Timing;
 
@@ -355,6 +356,7 @@ final class StrategyController {
 			] : null,
 			'zone' => Lookup::eventZone($event),
 			'telemetry' => $telemetry,
+			'stream' => Stream::forPlan(scope(), $plan),
 			'rateRows' => scope()->all(
 				'SELECT ea.id, ea.fuel_green_l, ea.fuel_caution_l, ea.fuel_save_l, p.first_name, p.last_name, p.nickname
 				 FROM event_assignments ea JOIN people p ON p.id = ea.person_id
@@ -405,6 +407,8 @@ final class StrategyController {
 			'editor' => $this->editorInfo($plan),
 			'nowMs' => self::nowMs(),
 			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+			// The car's stream (null when it has none): the Stream light and its popover.
+			'stream' => Stream::forPlan(scope(), $plan),
 		];
 		if ((int) $request->query('rev', -1) !== (int) $plan['revision']) {
 			// A sheet showing live logger columns says how far it has them,

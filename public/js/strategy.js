@@ -3838,6 +3838,7 @@
 				var wasMe = state.editor.is_me;
 				state.editor = res.editor;
 				if (res.telemetry) { state.telemetry = res.telemetry; }
+				if (res.stream) { document.dispatchEvent(new CustomEvent('rw:stream', { detail: res.stream })); }
 				if (res.laps && res.revision >= state.revision) {
 					state.server = {};
 					res.laps.forEach(function (l) { state.server[l.id] = l; });

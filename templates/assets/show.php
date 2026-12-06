@@ -117,6 +117,11 @@ use RaceWorks\Core\Units;
 	<?php endif; ?>
 <?php endif; ?>
 
+<?php if ($asset['kind'] === 'car'): ?>
+	<div class="section-head" id="stream"><h2>Stream</h2></div>
+	<p><a href="<?= e(url('/assets/' . $asset['id'] . '/stream')) ?>">Stream page</a>: the stream's status and mode (hold, arm, auto, live), the host key and the action log.</p>
+<?php endif; ?>
+
 <div class="cols">
 	<div>
 		<h2>Details</h2>

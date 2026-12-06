@@ -158,6 +158,7 @@ telemetry_keys (name, key_hash, last_used_at, revoked_at)
 bridge_reports (bridge_id, version, podium_state, cookie_saved_at, report_json, reported_at; one per team and bridge install)
 bridge_cookies (value_enc, pasted_at; the pending Podium sign-in, one per team)
 fuel_commands (asset_id, kind refuel|undo, status pending|applied|failed, message, created_by, applied_at; "Refuelled now" / "Undo last refuel" for the bridge)
+car_streams (asset_id, host_name, key_hash, mode hold|arm|auto|live|idle, arm_at_utc, seq, set_by, set_at, status_json, status_at; one per car, see docs/stream.md)
 timing_flags (race, session_key, flag, started_at)
 assets.podium_device, podium_fuel_used_channel + _unit, podium_fuel_refuels_channel, podium_fuel_trusted_channel
 telemetry_sessions (podium_event_device_id, asset_id?, channels_json, fuel_bridge_id, other_bridge_at, last_seen_at)

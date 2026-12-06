@@ -32,6 +32,7 @@ use RaceWorks\Controllers\ResourceController;
 use RaceWorks\Controllers\SettingsController;
 use RaceWorks\Controllers\SetupController;
 use RaceWorks\Controllers\StrategyController;
+use RaceWorks\Controllers\StreamController;
 use RaceWorks\Controllers\TelemetryController;
 use RaceWorks\Controllers\TracksController;
 use RaceWorks\Controllers\TrackMapController;
@@ -61,6 +62,14 @@ return function (Router $r): void {
 	$r->get('/live/{key}/overlay', [LiveController::class, 'overlay'], ['public' => true]);
 	$r->get('/api/live/{key}.json', [LiveController::class, 'json'], ['public' => true]);
 	$r->post('/assets/{id}/live', [LiveController::class, 'manage'], ['perm' => 'core.edit']);
+
+	// A car's stream (docs/stream.md): the stream host's bearer-key endpoints, and the people's pages.
+	$r->get('/api/stream/{id}', [StreamController::class, 'desired'], ['public' => true]);
+	$r->post('/api/stream/{id}/status', [StreamController::class, 'status'], ['public' => true, 'csrf' => false]);
+	$r->get('/assets/{id}/stream', [StreamController::class, 'show']);
+	$r->get('/assets/{id}/stream.json', [StreamController::class, 'json']);
+	$r->post('/assets/{id}/stream/mode', [StreamController::class, 'mode'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/key', [StreamController::class, 'key'], ['perm' => 'strategy.edit']);
 
 	// Database updates after a deploy
 	$r->get('/setup/migrate', [SetupController::class, 'migrateForm'], ['perm' => 'team.manage']);

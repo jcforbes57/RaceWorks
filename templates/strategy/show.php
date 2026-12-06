@@ -57,6 +57,9 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 		<span class="dots2" id="feed-lights">
 			<?= $light('light-telemetry', 'Telemetry', (bool) $plan['telemetry_fill'], $telemetryReady ? 'Telemetry' : 'not set up for this car', $telemetryReady) ?>
 			<?= $light('light-timing', 'Live timing', (bool) $plan['timing_fill'], $timingReady ? 'Race Monitor' : 'no Race Monitor race on the event', $timingReady) ?>
+			<?php if ($stream): ?>
+			<button type="button" class="feed-light" id="light-stream" data-state="stale" data-on="0" data-pop="pop-light-stream" aria-haspopup="true" aria-expanded="false"><span class="feed-dot" aria-hidden="true"></span>Stream <small class="feed-word">…</small></button>
+			<?php endif; ?>
 		</span>
 		<span class="vsep"></span>
 		<span class="control-state" id="control" aria-live="polite"></span>
@@ -114,6 +117,13 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 		<p id="timing-status"><?php if (!$timingReady): ?>Live timing: paste the event's Race Monitor link on the event to use it.<?= $editEvent ?><?php elseif (empty($fieldTiming['car'])): ?>Race Monitor: give this car its race number on the event roster to fill laps from it.<?php else: ?><?= $plan['timing_fill'] ? 'Race Monitor fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Race Monitor: off for this run sheet.' ?><?php endif; ?></p>
 		<?= $feedSwitch('light-timing', 'timing-fill', (bool) $plan['timing_fill'], $timingReady) ?>
 	</div>
+	<?php if ($stream): ?>
+	<div class="feed-pop" id="pop-light-stream" role="dialog" aria-label="Stream" hidden>
+		<h4>Stream · <?= e($stream['car']) ?> · <?= e($stream['host']) ?></h4>
+		<div class="stream-panel" data-stream="<?= e(json_encode($stream)) ?>"<?= can('strategy.edit') ? ' data-can-edit="1"' : '' ?>></div>
+		<p class="sp-link"><a href="<?= e(url($stream['page'])) ?>">Stream page</a>: the action log and the host key</p>
+	</div>
+	<?php endif; ?>
 	<span id="fuel-command-status" class="fuel-cmd-status" aria-live="polite" hidden></span>
 
 	<!-- Race control for our cars, from the series' sheet (public/js/race-control.js) -->
@@ -355,6 +365,10 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 <script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/lap-sectors-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/lap-sectors.js')) ?>" defer></script>
+<?php if ($stream): ?>
+<script src="<?= e(asset('js/stream-core.js')) ?>" defer></script>
+<script src="<?= e(asset('js/stream.js')) ?>" defer></script>
+<?php endif; ?>
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
 <script src="<?= e(asset('js/race-control.js')) ?>" defer></script>
