@@ -202,8 +202,8 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 <section class="fuel-plan" id="fuel-plan" aria-label="Fuel plan"></section>
 
 <?php if ($mode === 'race'): ?>
-<!-- Strategy: driver choice, tire wear, tires now?, fuel save?, rivals (public/js/strategy-model.js + strategy-panel.js) -->
-<details class="plan-details strategy-panel" id="strategy-panel" open>
+<!-- Strategy: driver choice, tire wear, tires now?, fuel save?, rivals (public/js/strategy-model.js + strategy-panel.js), collapsed by default -->
+<details class="plan-details strategy-panel" id="strategy-panel">
 	<summary>Strategy <span class="muted small" id="sp-status"></span></summary>
 	<h3>Driver choice</h3>
 	<div id="sp-drivers"></div>

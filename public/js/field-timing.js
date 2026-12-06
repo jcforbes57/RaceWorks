@@ -58,8 +58,8 @@
 	var lastSend = 0;
 	var renderQueued = false;
 	var timingStatus = document.getElementById('timing-status');
-	// The live session, for the Strategy panel and rivals code: read it, never feed it.
-	window.RWField = { session: session, car: boot.car, ours: boot.ours };
+	// The live session (a new one on every reconnect: call session()), for the Strategy panel and rivals code: read it, never feed it.
+	window.RWField = { session: function () { return session; }, car: boot.car, ours: boot.ours };
 
 	function el(tag, cls, text) {
 		var e = document.createElement(tag);

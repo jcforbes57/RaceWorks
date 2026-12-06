@@ -1,5 +1,5 @@
 /*
- * The Strategy panel on the run sheet: who should drive the rest of the
+ * The Strategy panel on the run sheet (collapsed until opened; nothing is computed while closed): who should drive the rest of the
  * race, tire wear, tires-or-not at a stop, fuel save to skip a stop, and a
  * mount for the rivals module (#strategy-rivals, filled by rivals code).
  *
@@ -60,7 +60,7 @@
 		var sh = window.RWSheet;
 		if (!sh || !sh.plan) { return { why: 'waiting for the run sheet' }; }
 		var plan = sh.plan;
-		var laps = sh.laps || [];
+		var laps = (typeof sh.laps === 'function' ? sh.laps() : sh.laps) || [];
 		var comp = S.compute(plan, laps);
 		var np = S.normalisePlan(plan);
 		var stretches = S.driveStretches(comp.rows, Math.round(comp.summary.avgGreenMs || np.targetMs || 0));
@@ -77,10 +77,15 @@
 		return { plan: plan, np: np, comp: comp, s: comp.summary, drivers: drivers, current: current, fit: fit, green: green };
 	}
 
-	/** Recent green pace of a field car (s/lap): median of its last 8 laps, slow ones dropped. */
+	/** Recent green pace of a field car (s/lap): its last 8 laps, those over the median + 5 s dropped. */
 	function recentPace(session, number) {
 		var xs = session.crossings(number).slice(-8).map(function (x) { return x.lapMs / 1000; }).filter(function (v) { return v > 0; });
-		if (xs.length < 3) { return null; }
+		if (xs.length < 3) {
+			// Just connected (Race Monitor sends no history): the last lap if it looks like a racing lap, else best + 3%.
+			var c = session.byNumber(number);
+			if (!c || !(c.bestMs > 0)) { return null; }
+			return c.lastMs > 0 && c.lastMs <= c.bestMs * 1.1 ? c.lastMs / 1000 : c.bestMs * 1.03 / 1000;
+		}
 		xs.sort(function (a, b) { return a - b; });
 		var med = xs[Math.floor(xs.length / 2)];
 		var keep = xs.filter(function (v) { return v <= med + 5; });
@@ -92,13 +97,16 @@
 	 * source } or { why }. Rivals use RWRivals (it estimates their stops)
 	 * when that module is loaded; else their recent pace and our stop count.
 	 */
-	function fieldInputs(stopsLeftUs) {
+	function fieldInputs(stopsLeftUs, sheetLeftS) {
 		var F = window.RWField;
-		if (!F || !F.session) { return { why: 'no live timing (Live timing is off, or there is no Race Monitor session)' }; }
-		var session = F.session;
+		var session = F && (typeof F.session === 'function' ? F.session() : F.session);
+		if (!session) { return { why: 'no live timing (Live timing is off, or there is no Race Monitor session)' }; }
 		var us = F.car ? session.byNumber(F.car) : null;
 		if (!us) { return { why: 'no live timing: our car isn’t in the Race Monitor session' }; }
+		// Race Monitor's time to go; a race that doesn't send one (00:00:00 while running) uses the sheet's.
 		var togo = hms(session.timeToGo);
+		var clock = 'Race Monitor';
+		if (!togo && !/finish|checker/i.test(session.flag || '') && sheetLeftS > 0) { togo = sheetLeftS; clock = 'run sheet'; }
 		if (session.startedAt === null || togo === null || us.totalMs === null) { return { why: 'no live timing: waiting for the race clock' }; }
 		var now = Date.now();
 		var raceNowS = (now - session.startedAt) / 1000;
@@ -108,7 +116,7 @@
 		var byCar = {};
 		if (window.RWRivals && typeof window.RWRivals.analyse === 'function') {
 			try {
-				(window.RWRivals.analyse(session, F.car, now, session.startedAt + flagRaceS * 1000) || []).forEach(function (r) { byCar[String(r.car)] = r; });
+				(window.RWRivals.analyse(session, F.car, now, session.startedAt + flagRaceS * 1000) || []).forEach(function (r) { if (!r.us) { byCar[String(r.car)] = r; } });
 				source = 'rivals';
 			} catch (e) { byCar = {}; }
 		}
@@ -120,7 +128,7 @@
 				stopsLeft: rv && rv.stopsLeftEst !== undefined && rv.stopsLeftEst !== null ? rv.stopsLeftEst : stopsLeftUs,
 				confidence: rv ? rv.confidence : null });
 		});
-		return { us: us, rivals: rivals, toFlagS: flagRaceS - us.totalMs / 1000, source: source, position: session.order(us.classId).indexOf(us) + 1, className: session.classes[us.classId] || '' };
+		return { us: us, rivals: rivals, toFlagS: flagRaceS - us.totalMs / 1000, source: source, clock: clock, position: session.order(us.classId).indexOf(us) + 1, className: session.classes[us.classId] || '' };
 	}
 
 	// ── Driver choice ───────────────────────────────────────────────────────
@@ -149,9 +157,14 @@
 		var best = p.rows.filter(function (r) { return r.position !== null; })[0];
 		if (best && live) {
 			var base = p.baseline;
-			head.textContent = (base && best.ids[0] !== base.ids[0] && best.position < base.position)
-				? best.label + ' to the flag: P' + best.position + ' in class, ' + (base.position - best.position) + ' better than ' + base.label + ' staying in (' + best.confidence + ').'
-				: 'Driver choice doesn’t change the projected class position' + (best ? ' (P' + best.position + ')' : '') + '.';
+			var worse = p.rows.filter(function (r) { return r.position !== null && r.position > best.position; });
+			if (base && best.ids[0] !== base.ids[0] && best.position < base.position) {
+				head.textContent = best.label + ' to the flag: P' + best.position + ' in class, ' + (base.position - best.position) + ' better than ' + base.label + ' staying in (' + best.confidence + ').';
+			} else if (worse.length) {
+				head.textContent = best.label + (base && best === base ? ' staying in' : '') + ' is best: P' + best.position + ' in class (' + best.confidence + '); ' + worse.map(function (r) { return r.label + ' P' + r.position; }).join(', ') + '.';
+			} else {
+				head.textContent = 'Driver choice doesn’t change the projected class position (P' + best.position + ').';
+			}
 		} else {
 			head.textContent = p.why || '';
 		}
@@ -188,7 +201,7 @@
 		var f = inp.fit;
 		node.appendChild(el('p', 'hint', 'From now to the flag at green pace: the driver in the car stays until the next fuel stop, then the chosen driver drives to the flag (paired with the quickest driver with time left if the max drive time runs out). Pace = driver offset ' +
 			'+ fuel ' + f.a.toFixed(4) + ' s/lap since the fill (' + f.source.fuel + ') + tires ' + f.b.toFixed(4) + ' s/lap of tire age (' + f.source.tire + '), from ' + f.n + ' green laps' + (f.rmse ? ', ±' + f.rmse.toFixed(2) + ' s per lap' : '') + '. ' +
-			(live ? 'Class cars from Race Monitor' + (field.source === 'rivals' ? ' with the rivals module’s stop estimates' : ': recent pace, assuming they stop as often as we do') + '. Gaps are at the flag. ' : '') +
+			(live ? 'Time to the flag from the ' + field.clock + ' clock. Class cars from Race Monitor' + (field.source === 'rivals' ? ' with the rivals module’s stop estimates' : ': recent pace, assuming they stop as often as we do') + '. Gaps are at the flag. ' : '') +
 			'Confidence: likely = margin over twice the pace uncertainty, lean = over once, toss-up = less.' + (f.note ? ' Note: ' + f.note + '.' : '')));
 	}
 
@@ -301,6 +314,7 @@
 		var r = M.fuelSave({ lapsToGo: lapsToGo, fuelLeftL: inp.s.fuelLeft, reserveL: inp.np.reserve, capacityL: inp.np.capacity, rateL: rate,
 			stopsLeft: inp.s.stopsLeft, stopS: (inp.np.stopCostMs || 0) / 1000, costPerTenthS: settings.saveCostS });
 		if (r.why) { node.appendChild(el('p', 'empty', r.why)); return; }
+		if (r.saveL <= 0) { node.appendChild(el('p', 'sp-lead', 'No saving needed: the fuel aboard and ' + (inp.s.stopsLeft - 1) + ' more fill' + (inp.s.stopsLeft - 1 === 1 ? '' : 's') + ' reach the flag at ' + rate.toFixed(2) + ' L/lap (' + lapsToGo.toFixed(0) + ' laps to go).')); return; }
 		node.appendChild(el('p', 'sp-lead ' + (r.worth ? 'sp-up' : 'sp-down'),
 			'Save ' + r.saveL.toFixed(2) + ' L/lap (' + r.pct.toFixed(0) + '%, ' + rate.toFixed(2) + ' → ' + r.newRateL.toFixed(2) + ') for ' + lapsToGo.toFixed(0) + ' laps to make ' + (inp.s.stopsLeft - 1) + ' stop' + (inp.s.stopsLeft - 1 === 1 ? '' : 's') + ' instead of ' + inp.s.stopsLeft +
 			': costs ' + fmtS(r.costS, 0) + ' on track, saves ' + fmtS(r.gainS, 0) + ' in the pits → ' + (r.worth ? 'gain ' + fmtS(r.netS, 0) : 'lose ' + fmtS(-r.netS, 0)) + '.' + (r.pct > 15 ? ' A save that big is probably not drivable.' : '')));
@@ -321,7 +335,7 @@
 		try { inp = sheetInputs(); } catch (e) { inp = { why: 'couldn’t read the run sheet (' + e.message + ')' }; }
 		if (inp.why) { ['sp-drivers', 'sp-chart', 'sp-tires-now', 'sp-fuel-save'].forEach(function (id) { empty($(id), inp.why); }); return; }
 		var field;
-		try { field = fieldInputs(inp.s.stopsLeft || 0); } catch (e) { field = { why: 'no live timing (' + e.message + ')' }; }
+		try { field = fieldInputs(inp.s.stopsLeft || 0, (inp.s.timeLeftMs || 0) / 1000); } catch (e) { field = { why: 'no live timing (' + e.message + ')' }; }
 		// Laps to go at the average green lap, on the official clock when it's live.
 		var leftMs = field.why ? inp.s.timeLeftMs : field.toFlagS * 1000;
 		var lapsToGo = leftMs > 0 && inp.s.avgGreenMs ? leftMs / inp.s.avgGreenMs : null;
@@ -330,6 +344,17 @@
 			try { p[1](); } catch (e) { empty($(p[0]), 'Couldn’t work this out (' + e.message + ').'); }
 		});
 		$('sp-status').textContent = field.why ? field.why : 'Live: ' + (field.className ? field.className + ', ' : '') + 'P' + field.position + ' in class now';
+		// The Rivals section is the rivals module's (strategy-rivals.js): it finds the session and forecast itself.
+		var mount = $('strategy-rivals');
+		if (mount && window.RWRivals && typeof window.RWRivals.render === 'function') {
+			var F = window.RWField;
+			var ctx = {};
+			if (!field.why) {
+				var ses = typeof F.session === 'function' ? F.session() : F.session;
+				ctx = { session: ses, ourCarNo: F.car, nowMs: Date.now(), raceEndMs: Date.now() + (field.toFlagS - ((Date.now() - ses.startedAt) / 1000 - field.us.totalMs / 1000)) * 1000 };
+			}
+			try { window.RWRivals.render(mount, ctx); } catch (e) { empty(mount, 'Rivals couldn’t be drawn (' + e.message + ').'); }
+		}
 	}
 
 	document.addEventListener('rw:sheet', refresh);
