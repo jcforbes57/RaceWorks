@@ -1415,6 +1415,8 @@
 		// The next-lap marker rides on the now line: "L118 70s" (the lap and its countdown).
 		var nowLbl = cell('span', '', 'race-now-lbl');
 		nowLbl.style.left = pct(s.lap);
+		// Near the right edge the label sits left of the line, inside the bar.
+		if (parseFloat(pct(s.lap)) > 85) { nowLbl.classList.add('flip'); }
 		track.appendChild(nowLbl);
 
 		var legend = document.createElement('div');

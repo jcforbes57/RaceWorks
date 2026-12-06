@@ -787,6 +787,7 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .hdr .race-now { top: -5px; bottom: -5px; box-shadow: 0 0 0 1px #000; }
 .hdr .race-now-lbl { position: absolute; top: -12px; margin-left: 5px; font: 700 0.6rem/10px var(--mono); color: var(--text); white-space: nowrap; z-index: 2; background: var(--bg); padding: 0 2px; }
 .hdr .race-bar.due .race-now-lbl { color: var(--orange); }
+.hdr .race-now-lbl.flip { margin-left: 0; transform: translateX(calc(-100% - 5px)); }
 .hdr .race-legend { margin: 3px 0 0; font-size: 0.7rem; color: var(--text-3); flex-wrap: nowrap; }
 .hdr .race-legend .race-windows { color: var(--text-3); }
 
