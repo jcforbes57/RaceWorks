@@ -233,4 +233,51 @@ test('dashSource: who wrote each Used dash, for the bold typed cells (Race1 laps
 	assert.strictEqual(old.rows[0].dashSource, null);
 });
 
+// A stop the crew ticked that the bridge didn't see: its counter carries on
+// from the in-lap (30 L) instead of going back near 0.
+function missedFill(after) {
+	const specs = [];
+	for (let lap = 1; lap <= 10; lap++) { specs.push({ raw: Math.round(lap * 3 * 100) / 100, pit: lap === 10 }); }
+	for (let lap = 11; lap <= 14; lap++) { specs.push({ raw: after(lap - 10) }); }
+	return S.compute(plan, rows(specs));
+}
+
+test('a missed fill: the next stint counts from the in-lap reading, not from 0', () => {
+	const r = missedFill((n) => 30 + n * 3);
+	near(byLabel(r, 11).usedDash, 3, 0.01, 'first lap after the stop');
+	near(byLabel(r, 14).usedDash, 12, 0.01, 'four laps after the stop');
+	near(byLabel(r, 14).fuelLeft, 86 - 12, 0.01, 'fuel left from a full tank at the stop');
+	assert.strictEqual(byLabel(r, 14).dashAnchor.carried, 30, 'marked as carried from the in-lap');
+	assert.ok(/didn\u2019t restart at the stop/.test(A.describe(byLabel(r, 14).dashAnchor, (v) => v.toFixed(2))), 'and says so');
+	assert.strictEqual(byLabel(r, 14).dash_fuel_used_l, 42, 'the stored counter is untouched');
+});
+
+test('a fill the bridge saw (the count went back near 0) is left as it is', () => {
+	const r = missedFill((n) => n * 3);
+	near(byLabel(r, 14).usedDash, 12, 0.01, 'counter as sent');
+	assert.strictEqual(byLabel(r, 14).dashAnchor, undefined, 'nothing carried');
+});
+
+test('a typed reading after a missed fill pairs with the counter from the in-lap', () => {
+	const specs = [];
+	for (let lap = 1; lap <= 10; lap++) { specs.push({ raw: lap * 3, pit: lap === 10 }); }
+	specs.push({ raw: 33 }, { raw: 36, dash: 5.9, source: 'typed' }, { raw: 39 });
+	const r = S.compute(plan, rows(specs));
+	assert.ok(!byLabel(r, 12).dashAnchor || !byLabel(r, 12).dashAnchor.check, 'the typed 5.9 against 6 since the in-lap is not a "check" reading');
+	near(byLabel(r, 13).usedDash, 5.9 + 3 * (5.9 / 6), 0.02, 'telemetry after it anchors to it');
+});
+
+test('live fuel after a missed fill counts from the in-lap reading', () => {
+	const specs = [];
+	for (let lap = 1; lap <= 10; lap++) { specs.push({ raw: lap * 3, pit: lap === 10 }); }
+	const r = S.compute(plan, rows(specs));    // on the out-lap: the stop is the newest row
+	const live = S.liveFuel(plan, r, { utc: '2026-12-05 20:00:00', used_l: 31.5, refuels: 1, trusted: 1, lap_refuels: 1 }, Date.parse('2026-12-05T20:00:10Z'));
+	near(live.fuelLeft, r.summary.stintStartFuel - 1.5, 0.01, '1.5 L since the in-lap, not 31.5');
+	const r2 = S.compute(plan, rows(specs.concat([{ raw: 33 }])));   // a lap into the new stint
+	const live2 = S.liveFuel(plan, r2, { utc: '2026-12-05 20:00:00', used_l: 34.2, refuels: 1, trusted: 1, lap_refuels: 1 }, Date.parse('2026-12-05T20:00:10Z'));
+	near(live2.fuelLeft, r2.summary.stintStartFuel - 4.2, 0.01, 'still counted from the in-lap');
+	const ok = S.liveFuel(plan, r, { utc: '2026-12-05 20:00:00', used_l: 1.5, refuels: 1, trusted: 1, lap_refuels: 1 }, Date.parse('2026-12-05T20:00:10Z'));
+	near(ok.fuelLeft, r.summary.stintStartFuel - 1.5, 0.01, 'a count that did restart is taken as it is');
+});
+
 console.log(`${passed} fuel anchor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

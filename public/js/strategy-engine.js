@@ -574,6 +574,7 @@
 			stintStartFuel: stintStartFuel,
 			dashRate: dashRate,
 			dashCal: anchored.k,
+			dashCarry: anchored.carry,
 			measuredRate: measuredRate,
 			jugsToFull: p.jugFill ? Math.max(p.capacity - fuel, 0) / p.jugFill : null,
 			jugsToEnd: last ? last.jugsToEnd : null,
@@ -913,6 +914,12 @@
 		var p = normalisePlan(plan);
 		var s = result.summary;
 		var refuelSeen = num(live.refuels) !== null && num(live.lap_refuels) !== null && num(live.refuels) > num(live.lap_refuels);
+		// A stop the bridge missed: its count carries on from the in-lap's
+		// reading, so what's been used since the fill is the count above it.
+		var carry = num(s.dashCarry);
+		if (!refuelSeen && carry !== null && usedL >= carry - 1) {
+			usedL -= carry;
+		}
 		var fuel;
 		if (refuelSeen) {
 			var entered = p.jugStops[s.stops + 1];
