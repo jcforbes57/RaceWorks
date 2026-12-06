@@ -617,7 +617,9 @@ final class Resources {
 					'retired_on' => ['label' => 'Retired on', 'type' => 'date', 'help' => 'Set when the part is scrapped or sold'],
 					'retired_reason' => ['label' => 'Retired because', 'max' => 255],
 				],
-				'defaults' => fn ($parent, $request) => ['part_type_id' => $request->query('type'), 'initial_km' => 0],
+				// The serial starts as the next in the type's series (PartNaming): 979-T24FL → 979-T25FL.
+				'defaults' => fn ($parent, $request) => ['part_type_id' => $request->query('type'), 'initial_km' => 0]
+					+ ($request->query('type') ? ['serial' => \RaceWorks\PartNaming::nextSerial(scope(), (string) $request->query('type'))] : []),
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
 					$dupe = scope()->value(
 						'SELECT id FROM parts WHERE team_id = :team_id AND part_type_id = :type AND serial = :serial',

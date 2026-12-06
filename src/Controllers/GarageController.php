@@ -11,6 +11,7 @@ use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Garage;
 use RaceWorks\Lookup;
+use RaceWorks\PartNaming;
 
 /**
  * Garage: serialized parts, sets, installs and wear readings.
@@ -444,7 +445,25 @@ final class GarageController {
 			'fields' => $fields,
 			'values' => ['part_type_id' => $request->query('type'), 'purchased_on' => Time::local(Time::nowUtc(), tz(), 'Y-m-d')],
 			'errors' => [],
+			'naming' => self::namingBoot(),
 		]);
+	}
+
+	/**
+	 * What the Add parts page suggests, per part type (public/js/garage-bulk.js):
+	 * the next set name per axle, how corners are joined to it, the type's
+	 * positions and whether it comes in axle sets.
+	 */
+	private static function namingBoot(): array {
+		$suggest = PartNaming::suggestions(scope());
+		$types = [];
+		foreach (scope()->all('SELECT id, category, positions FROM part_types WHERE team_id = :team_id') as $t) {
+			$types[$t['id']] = [
+				'positions' => array_values(array_filter(array_map('trim', explode(',', (string) $t['positions'])))),
+				'axleSets' => in_array($t['category'], Garage::AXLE_CATEGORIES, true),
+			] + ($suggest[$t['id']] ?? ['sets' => [], 'joiner' => '']);
+		}
+		return $types;
 	}
 
 	public function bulkSave(Request $request): Response|string {
@@ -487,7 +506,7 @@ final class GarageController {
 			$errors['serials'] = 'Already in RaceWorks: ' . implode(', ', $taken);
 		}
 		if ($errors) {
-			return view('garage/bulk', ['title' => 'Add parts', 'nav' => 'garage', 'fields' => $fields, 'values' => $request->allPost(), 'errors' => $errors]);
+			return view('garage/bulk', ['title' => 'Add parts', 'nav' => 'garage', 'fields' => $fields, 'values' => $request->allPost(), 'errors' => $errors, 'naming' => self::namingBoot()]);
 		}
 
 		$type = scope()->findOrFail('part_types', $data['part_type_id']);
