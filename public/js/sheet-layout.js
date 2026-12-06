@@ -254,6 +254,19 @@
 		root.classList.remove('lay-focused', 'lay-dense', 'lay-custom');
 		root.classList.add('lay-' + vis.preset);
 		fit($('readout'));
+		pauseHidden();
+	}
+
+	// The track map polls only while its <details> is open, and display:none doesn't close it: close it while hidden, and reopen it when shown again.
+	function pauseHidden() {
+		var map = $('track-map');
+		if (!map || map.tagName !== 'DETAILS') { return; }
+		if (!vis.panels.trackMap) {
+			if (map.open) { map.dataset.layClosed = '1'; map.open = false; }
+		} else if (map.dataset.layClosed) {
+			delete map.dataset.layClosed;
+			map.open = true;
+		}
 	}
 
 	/** Size the readout's columns to the boxes showing (the CSS reads --lay-cols). */
