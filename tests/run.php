@@ -708,6 +708,108 @@ check(array_column($fStatus['incidents'], 'state') === ['meatball', 'fcy', 'fcy'
 check($fStatus['incidents'][2]['laps'] === [2, 3] && $fStatus['incidents'][2]['end_ms'] === $t0 + 260000, 'an incident says which of the sheet\'s laps it covered and when it ended');
 check($tA->statusForPlan($a->find('strategy_plans', $plan))['flags'] === null, 'a car with no flag data has none in its status');
 
+// Two sheets of one car, a day apart, fed by one telemetry session (one Podium
+// event device for the weekend): each sheet shows only its own time's laps,
+// fuel and flags, from half an hour before its start until the next sheet's
+// time starts.
+$min = 60000;
+$day = 86400000;
+$wCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '982', 'base_km' => 0, 'podium_device' => 'WINKEY', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$wEvent = $a->insert('events', ['name' => 'Two races', 'start_date' => '2026-11-29', 'end_date' => '2026-12-04']);
+$wEntry = $a->insert('event_entries', ['event_id' => $wEvent, 'asset_id' => $wCar]);
+$wPlan = fn (string $name, int $startMs, string $entry) => $a->insert('strategy_plans', ['event_id' => $wEvent, 'entry_id' => $entry, 'name' => $name, 'race_length_ms' => 3600000,
+	'race_start_at' => Telemetry::dt($startMs), 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$wRace1 = $wPlan('Race1', $t0, $wEntry);
+$wRace2 = $wPlan('Race2', $t0 + $day, $wEntry);
+$wStatus = fn (string $plan, int $nowMs) => $tA->statusForPlan($a->find('strategy_plans', $plan), $nowMs);
+$wSample = fn (int $atMs) => ['kind' => 'sample', 'utc' => $atMs, 'data' => ['calc_fuel_used_l' => 12.5, 'calc_fuel_refuels' => 1, 'calc_fuel_trusted' => 1]];
+$track = fn (array $st) => $st['flags']['track']['state'] ?? null;
+// Race1 overruns its planned hour: red flag at 52 min, green again at 92.
+$tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [['kind' => 'session', 'device' => ['id' => 'win-dev', 'streamingKey' => 'WINKEY']],
+	$flagItem('track', 'green', 'green', $t0 - 10 * $min, 'Green'),
+	$flagItem('track', 'fcy', 'yellow', $t0 + 20 * $min, 'Full Course Yellow'),
+	$flagItem('track', 'green', 'green', $t0 + 25 * $min, 'Green'),
+	$flagItem('track', 'red', 'red', $t0 + 52 * $min, 'Red flag'),
+	$flagItem('track', 'green', 'green', $t0 + 92 * $min, 'Green'),
+	$lapItem(50, $t0 + 50 * $min), $lapItem(51, $t0 + 93 * $min), $wSample($t0 + 93 * $min + 10000)]]);
+$w1 = $wStatus($wRace1, $t0 + 94 * $min);
+check((int) ($w1['last_lap']['lap_no'] ?? 0) === 51 && ($w1['live_fuel']['used_l'] ?? null) === 12.5 && $track($w1) === 'green',
+	'a race running past its planned end still shows its laps, live fuel and flags');
+check(array_column($w1['incidents'], 'state') === ['red', 'fcy'], 'a sheet shows its own incidents');
+
+// Before Race2's time: nothing of Race1's but the car's last data.
+$tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [$wSample($t0 + $day - 60 * $min)]]);
+$w2 = $wStatus($wRace2, $t0 + $day - 60 * $min + 10000);
+check($w2['incidents'] === [] && $w2['flags'] === null && $w2['last_lap'] === null && $w2['live_fuel'] === null && $w2['pre_start'] === null && $w2['fuel_untrusted'] === false,
+	'before its session, a sheet shows no flags, incidents, last lap or live fuel from the race before');
+check($w2['last_seen_at'] !== null && Telemetry::dtToMs((string) $w2['last_seen_at']) === $t0 + $day - 60 * $min, 'before its session, the sheet still says when the car\'s data last came');
+
+// A yellow out from just before Race2's time is still out at its start: Race2's current flag, but Race1's incident.
+// Laps on either side of the edge between the two sheets' times: [from, to).
+$edge = $t0 + $day - 30 * $min;
+$tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [$flagItem('track', 'fcy', 'yellow', $edge - $min, 'Full Course Yellow'),
+	$lapItem(52, $edge - 1), $lapItem(1, $edge)]]);
+$w2 = $wStatus($wRace2, $edge + 5 * $min);
+check($track($w2) === 'fcy' && $w2['incidents'] === [], 'a flag out since shortly before a sheet\'s time is its current flag, not its incident');
+check((int) ($w2['last_lap']['lap_no'] ?? 0) === 1, 'a lap ending as a sheet\'s time starts is the sheet\'s');
+$w1 = $wStatus($wRace1, $edge + 5 * $min);
+check((int) ($w1['last_lap']['lap_no'] ?? 0) === 52 && $w1['live_fuel'] === null, 'a lap ending just before the next sheet\'s time is the earlier sheet\'s; it has no live fuel once that time starts');
+check(array_column($w1['incidents'], 'state') === ['fcy', 'red', 'fcy'], 'the earlier sheet keeps its own incidents');
+$tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [$wSample($edge - 5000)]]);
+check($wStatus($wRace1, $edge - 1)['live_fuel'] !== null, 'live fuel shows until the next sheet\'s time starts');
+
+// A new Podium event device for Race2: Race1's sheet still reads the telemetry session it was on.
+$tA->ingest(['event_device_id' => 'ed-weekend-2', 'items' => [['kind' => 'session', 'device' => ['id' => 'win-dev', 'streamingKey' => 'WINKEY']], $lapItem(2, $edge + 4 * $min)]]);
+$w1 = $wStatus($wRace1, $edge + 5 * $min);
+check((int) ($w1['last_lap']['lap_no'] ?? 0) === 52 && count($w1['incidents']) === 3, 'after its time, a sheet reads the telemetry session that was on during it, not a newer one');
+
+// Practice on one event device, ending 25 min before the race, then the race on another:
+// once the race's time is over, the race sheet still reads the race's session.
+$pCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '983', 'base_km' => 0, 'podium_device' => 'PRACKEY']);
+$pEntry = $a->insert('event_entries', ['event_id' => $wEvent, 'asset_id' => $pCar]);
+$pStart = $t0 + 2 * $day;
+$pRace = $wPlan('Race', $pStart, $pEntry);
+$wPlan('Next day', $pStart + $day, $pEntry);
+$pDev = ['kind' => 'session', 'device' => ['id' => 'prac-dev', 'streamingKey' => 'PRACKEY']];
+$tA->ingest(['event_device_id' => 'ed-prac', 'items' => [$pDev, $lapItem(9, $pStart - 25 * $min)]]);
+$tA->ingest(['event_device_id' => 'ed-race', 'items' => [$pDev, $flagItem('track', 'fcy', 'yellow', $pStart + 20 * $min, 'Full Course Yellow'),
+	$flagItem('track', 'green', 'green', $pStart + 25 * $min, 'Green'), $lapItem(30, $pStart + 50 * $min)]]);
+$during = $wStatus($pRace, $pStart + 55 * $min);
+$after = $wStatus($pRace, $pStart + 2 * $day);
+check((int) ($during['last_lap']['lap_no'] ?? 0) === 30 && (int) ($after['last_lap']['lap_no'] ?? 0) === 30 && count($after['incidents']) === 1,
+	'a practice session seen just before the race is not the race sheet\'s session afterwards');
+
+// A tight schedule: the car's next sheet starts 75 min after a 1 h race. The race shows until its planned end and half an hour.
+$tCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '985', 'base_km' => 0, 'podium_device' => 'TIGHTKEY', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$tEntry = $a->insert('event_entries', ['event_id' => $wEvent, 'asset_id' => $tCar]);
+$tStart = $t0 + 3 * $day;
+$tRace = $wPlan('Sprint 1', $tStart, $tEntry);
+$wPlan('Sprint 2', $tStart + 75 * $min, $tEntry);
+$tA->ingest(['event_device_id' => 'ed-tight', 'items' => [['kind' => 'session', 'device' => ['id' => 'tight-dev', 'streamingKey' => 'TIGHTKEY']],
+	$lapItem(20, $tStart + 50 * $min), $wSample($tStart + 54 * $min)]]);
+$tSt = $wStatus($tRace, $tStart + 55 * $min);
+check((int) ($tSt['last_lap']['lap_no'] ?? 0) === 20 && $tSt['live_fuel'] !== null, 'a race whose next sheet starts soon after still shows its last lap and live fuel');
+
+// Race1 ends on a red flag and nothing follows it: Race2 never shows that red, before or after its green,
+// even when the bridge re-sends it on starting up (folded into Race1's period). The banner shows no flag until race control's next change.
+$rCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '984', 'base_km' => 0, 'podium_device' => 'REDKEY']);
+$rEntry = $a->insert('event_entries', ['event_id' => $wEvent, 'asset_id' => $rCar]);
+$rStart = $t0 + 5 * $day;
+$rRace1 = $wPlan('Red 1', $rStart, $rEntry);
+$rRace2 = $wPlan('Red 2', $rStart + $day, $rEntry);
+$tA->ingest(['event_device_id' => 'ed-red', 'items' => [['kind' => 'session', 'device' => ['id' => 'red-dev', 'streamingKey' => 'REDKEY']],
+	$flagItem('track', 'green', 'green', $rStart - 5 * $min, 'Green'), $flagItem('track', 'red', 'red', $rStart + 50 * $min, 'Red flag')]]);
+$r2 = $wStatus($rRace2, $rStart + $day - 180 * $min);
+check($r2['flags'] === null && $r2['incidents'] === [], 'hours before its session, the last race\'s final red is not on the sheet');
+$tA->ingest(['event_device_id' => 'ed-red', 'items' => [$flagItem('track', 'red', 'red', $rStart + $day - 40 * $min, 'Red flag')]]);
+$r2 = $wStatus($rRace2, $rStart + $day - 20 * $min);
+check($r2['flags'] === null && $r2['incidents'] === [], 'a red re-sent at start-up, folded into the last race\'s, is not the sheet\'s flag or incident');
+$tA->ingest(['event_device_id' => 'ed-red', 'items' => [$flagItem('track', 'green', 'green', $rStart + $day - 2 * $min, 'Green'),
+	$flagItem('track', 'fcy', 'yellow', $rStart + $day + 10 * $min, 'Full Course Yellow'), $flagItem('track', 'green', 'green', $rStart + $day + 15 * $min, 'Green')]]);
+$r2 = $wStatus($rRace2, $rStart + $day + 20 * $min);
+check(array_column($r2['incidents'], 'state') === ['fcy'] && $track($r2) === 'green', 'after its green, the sheet\'s incidents are its own, without the last race\'s red');
+check(array_column($wStatus($rRace1, $rStart + $day + 20 * $min)['incidents'], 'state') === ['red'], 'the red stays the earlier sheet\'s incident');
+
 // ── Telemetry: concurrency, dates, limits ───────────────────────────────────
 
 // Race: the editor saves lap 1 (holding the sheet's lock) while that lap arrives from
@@ -2841,6 +2943,263 @@ foreach (['GET', 'POST'] as $m) {
 // Deleting a login takes its preferences with it.
 db()->run('DELETE FROM users WHERE id = :u', ['u' => $upU2]);
 check((int) db()->value('SELECT COUNT(*) FROM user_prefs WHERE user_id = :u', ['u' => $upU2]) === 0, 'user prefs: deleting a login deletes its preferences');
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = '';
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+// ── Track sectors and corners (migration 046, src/TrackSectors.php, /api/tracks) ──
+use RaceWorks\TrackSectors;
+
+check((int) db()->value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = :d AND table_name IN ('track_sector_marks', 'track_corners')", ['d' => $name]) === 2, 'sectors: migration 046 creates the marks and corners tables');
+$tsTrack = $a->insert('tracks', ['name' => 'Circuit of the Americas', 'short_name' => 'COTA', 'timezone' => 'America/Chicago']);
+$tsTrackNoMap = $a->insert('tracks', ['name' => 'Nowhere Raceway', 'timezone' => 'America/Chicago']);
+$tsOutline = TrackMap::bundledByName(['COTA']);
+$tsFlat = TrackSectors::flatten($tsOutline);
+check($tsFlat !== null && $tsFlat['length'] > 5000 && $tsFlat['length'] < 6500, 'sectors: the bundled COTA outline is about 5.5 km round');
+check(TrackSectors::flatten([[1.0, 2.0], [1.0, 2.1]]) === null, 'sectors: fewer than 3 outline points has no length');
+
+// The point a fraction of the lap round, as the editor would click it (a little off the line).
+$tsAt = function (float $frac, float $offLat = 0.00003) use ($tsFlat) {
+	$d = $frac * $tsFlat['length'];
+	$pts = $tsFlat['pts'];
+	for ($i = count($pts) - 1; $i >= 0; $i--) {
+		if ($tsFlat['cum'][$i] <= $d) {
+			$j = ($i + 1) % count($pts);
+			$segEnd = $i === count($pts) - 1 ? $tsFlat['length'] : $tsFlat['cum'][$i + 1];
+			$t = ($d - $tsFlat['cum'][$i]) / ($segEnd - $tsFlat['cum'][$i]);
+			$x = $pts[$i][0] + ($pts[$j][0] - $pts[$i][0]) * $t;
+			$y = $pts[$i][1] + ($pts[$j][1] - $pts[$i][1]) * $t;
+			return ['lat' => $tsFlat['lat0'] + $y / 111320 + $offLat, 'lon' => $tsFlat['lon0'] + $x / (111320 * $tsFlat['k'])];
+		}
+	}
+};
+$tsP = TrackSectors::project($tsFlat, $tsAt(0.4)['lat'], $tsAt(0.4)['lon']);
+check(abs($tsP['m'] / $tsFlat['length'] - 0.4) < 0.002 && $tsP['offset_m'] < 5, 'sectors: a click near the line projects to its distance along the lap');
+$tsSnap = TrackSectors::project($tsFlat, $tsP['lat'], $tsP['lon']);
+check(abs($tsSnap['m'] - $tsP['m']) < 0.01 && $tsSnap['offset_m'] < 0.01, 'sectors: a snapped point projects onto itself');
+$tsLine = TrackSectors::project($tsFlat, $tsOutline[0][0], $tsOutline[0][1]);
+check($tsLine['m'] < 0.01 || $tsFlat['length'] - $tsLine['m'] < 0.01, 'sectors: the start/finish line is distance 0');
+
+// Saving: out of order, with names, snapped, replacing what was there.
+$tsDoc = ['boundaries' => [
+	['name' => 'Back straight', 'lat' => $tsAt(0.66)['lat'], 'lon' => $tsAt(0.66)['lon']],
+	['name' => '', 'lat' => $tsAt(0.33)['lat'], 'lon' => $tsAt(0.33)['lon']],
+], 'corners' => [
+	['number' => 2, 'name' => 'Esses', 'lat' => $tsAt(0.1)['lat'], 'lon' => $tsAt(0.1)['lon'], 'confirmed' => true],
+	['number' => 1, 'name' => ' ', 'lat' => $tsAt(0.05)['lat'], 'lon' => $tsAt(0.05)['lon'], 'confirmed' => false],
+]];
+$tsNow = 1_800_000_000_000;
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsDoc, $tsNow) === [], 'sectors: a valid set saves');
+$tsFull = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
+check(count($tsFull['boundaries']) === 2 && $tsFull['boundaries'][0]['n'] === 1 && $tsFull['boundaries'][0]['distance_m'] < $tsFull['boundaries'][1]['distance_m'], 'sectors: boundaries come back in lap order whatever order they were placed in');
+check(abs($tsFull['boundaries'][0]['frac'] - 0.33) < 0.003 && abs($tsFull['boundaries'][1]['frac'] - 0.66) < 0.003 && $tsFull['boundaries'][0]['name'] === null && $tsFull['boundaries'][1]['name'] === 'Back straight', 'sectors: distances are worked out from the outline, a blank name is null');
+check(count($tsFull['sectors']) === 3 && $tsFull['sectors'][0]['start_m'] === 0.0 && $tsFull['sectors'][2]['end_m'] === $tsFull['length_m'], 'sectors: two boundaries make three sectors from the line round to the line');
+check(abs(array_sum(array_column($tsFull['sectors'], 'length_m')) - $tsFull['length_m']) < 0.2 && abs(array_sum(array_column($tsFull['sectors'], 'share')) - 1) < 0.001, 'sectors: the sectors add up to the lap');
+check($tsFull['boundaries'][0]['frac'] === round($tsFull['boundaries'][0]['distance_m'] / $tsFull['length_m'], 6) || abs($tsFull['boundaries'][0]['frac'] - $tsFull['boundaries'][0]['distance_m'] / $tsFull['length_m']) < 1e-4, 'sectors: frac is distance over the lap length');
+$tsSnapped = TrackSectors::project($tsFlat, (float) $tsFull['boundaries'][0]['lat'], (float) $tsFull['boundaries'][0]['lon']);
+check($tsSnapped['offset_m'] < 0.5, 'sectors: a saved boundary sits on the outline (snapped when placed)');
+check(count($tsFull['corners']) === 2 && $tsFull['corners'][0]['number'] === 1 && $tsFull['corners'][0]['name'] === null && $tsFull['corners'][1]['name'] === 'Esses', 'sectors: corners come back in lap order with blank names null');
+check(count(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, true)['corners']) === 1, 'sectors: only confirmed corners are served on air');
+check(count($tsFull['outline']) <= 400 && $tsFull['outline_source'] === 'bundled' && $tsFull['slug'] === 'cota', 'sectors: the document carries the outline (at most 400 points) and the track slug');
+
+// A sector's name belongs to the boundary that closes it (the last one to the track), so another line never renames a stretch.
+$tsPt0 = fn (float $frac) => ['lat' => $tsAt($frac)['lat'], 'lon' => $tsAt($frac)['lon']];
+$tsNm = fn (array $marks, ?string $last) => ['boundaries' => array_map(fn ($m) => $tsPt0($m[0]) + ['sector_name' => $m[1]], $marks), 'last_sector_name' => $last];
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsNm([[0.66, 'B'], [0.33, ' A ']], 'C'), $tsNow) === [], 'sectors: named sectors save');
+$tsNamed = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
+check(array_column($tsNamed['sectors'], 'name') === ['A', 'B', 'C'] && $tsNamed['sector_names'] === ['A', 'B', 'C'], 'sectors: names follow lap order whatever order the lines were sent in; sector_names is the same list');
+$tsIds = array_column($tsNamed['boundaries'], 'id');
+$tsSplit = $tsNm([[0.15, ''], [0.33, 'A'], [0.66, 'B']], 'C');
+$tsSplit['boundaries'][1]['id'] = $tsIds[0];
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsSplit, $tsNow) === [], 'sectors: a line added inside the first sector saves');
+$tsSplitDoc = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
+check(array_column($tsSplitDoc['sectors'], 'name') === [null, 'A', 'B', 'C'], 'sectors: splitting a sector leaves the new piece unnamed and every other name on its own stretch');
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsNm([[0.15, ''], [0.33, 'A'], [0.66, 'B']], null), $tsNow) === [] && TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false)['sector_names'] === [null, 'A', 'B'], 'sectors: no last name, trailing nulls are left off sector_names');
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsDoc, $tsNow) === [] && array_column(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false)['sectors'], 'name') === [null, null, null], 'sectors: saving without names clears them');
+
+// Validation: nothing is written when anything is wrong.
+$tsBefore = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
+$tsTry = fn (array $doc) => TrackSectors::save($a, $a->find('tracks', $tsTrack), $doc, $tsNow);
+check($tsTry(['boundaries' => [['lat' => $tsAt(0.5)['lat'], 'lon' => $tsAt(0.5)['lon']], ['lat' => $tsAt(0.5, 0.00001)['lat'], 'lon' => $tsAt(0.5)['lon']]]]) !== [], 'sectors: two boundaries on the same spot are refused');
+check($tsTry(['boundaries' => [['lat' => $tsOutline[0][0], 'lon' => $tsOutline[0][1]]]]) !== [], 'sectors: a boundary on the start/finish line is refused (it is the implicit first one)');
+check($tsTry(['boundaries' => [['lat' => 'x', 'lon' => 1]]]) !== [] && $tsTry(['boundaries' => [['lat' => 95, 'lon' => 1]]]) !== [], 'sectors: a boundary with no usable position is refused');
+check($tsTry(['corners' => [['number' => 3, 'lat' => 30.1, 'lon' => -97.6], ['number' => 3, 'lat' => 30.2, 'lon' => -97.6]]]) !== [], 'sectors: two corners with one number are refused');
+check($tsTry(['corners' => [['number' => 0, 'lat' => 30.1, 'lon' => -97.6]]]) !== [] && $tsTry(['corners' => [['number' => 'x', 'lat' => 30.1, 'lon' => -97.6]]]) !== [], 'sectors: a corner number must be a whole number from 1');
+check($tsTry(['boundaries' => array_fill(0, 31, ['lat' => 30.1, 'lon' => -97.6])]) !== [] && $tsTry(['boundaries' => 'x']) !== [], 'sectors: too many boundaries, or not a list, is refused');
+$tsM = fn (float $m) => $tsAt($m / $tsFlat['length']);
+$tsPt = fn (array $p) => ['lat' => $p['lat'], 'lon' => $p['lon']];
+check($tsTry(['boundaries' => [$tsPt($tsM(20))]]) !== [] && $tsTry(['boundaries' => [$tsPt($tsM($tsFlat['length'] - 20))]]) !== [], 'sectors: a boundary 20 m from the line, either side, is refused (the bridge needs 30 m)');
+check($tsTry(['boundaries' => [$tsPt($tsM(1000)), $tsPt($tsM(1025))]]) !== [], 'sectors: two boundaries 25 m apart are refused');
+check($tsTry(['boundaries' => [$tsPt($tsM(1000)), $tsPt($tsM(1040))]]) === [], 'sectors: boundaries 40 m apart, and 1 km from the line, save');
+check(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false) !== $tsBefore, 'sectors: (that save changed the stored set)');
+$tsTry($tsDoc);
+$tsBefore = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
+check(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false) === $tsBefore, 'sectors: a refused save leaves what was stored');
+
+// Two editors: a save carrying a stale version is refused and changes nothing.
+$tsV1 = TrackSectors::version($a, $a->find('tracks', $tsTrack));
+check($tsTry($tsDoc + ['version' => $tsV1]) === [], 'sectors: a save with the current version goes through');
+$tsTry(['boundaries' => [$tsPt($tsM(1000))]]);
+$tsV2 = TrackSectors::version($a, $a->find('tracks', $tsTrack));
+check($tsV2 !== $tsV1, 'sectors: the version moves when the stored set does');
+check($tsTry($tsDoc + ['version' => $tsV1]) === [TrackSectors::CONFLICT] && TrackSectors::version($a, $a->find('tracks', $tsTrack)) === $tsV2, 'sectors: a save with an out-of-date version is refused and writes nothing');
+$tsTry($tsDoc);
+check($tsTry(['boundaries' => [], 'corners' => []]) === [] && TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false)['sectors'][0]['share'] === 1.0, 'sectors: saving nothing clears them, leaving one sector, the whole lap');
+$tsTry($tsDoc);
+// The version is checked under a lock on the track row: while another connection holds it, a save waits (here: times out) instead of passing the check.
+$tsOther = new \RaceWorks\Core\Db($host, 3306, $name, $user, $pass);
+$tsOther->pdo()->beginTransaction();
+$tsOther->all('SELECT id FROM tracks WHERE id = :t FOR UPDATE', ['t' => $tsTrack]);
+db()->run('SET SESSION innodb_lock_wait_timeout = 1');
+$tsBlocked = false;
+try {
+	$tsTry($tsDoc + ['version' => TrackSectors::version($a, $a->find('tracks', $tsTrack))]);
+} catch (\Throwable $e) {
+	$tsBlocked = str_contains($e->getMessage(), 'Lock wait timeout');
+}
+$tsOther->pdo()->rollBack();
+db()->run('SET SESSION innodb_lock_wait_timeout = 50');
+check($tsBlocked, 'sectors: save locks the track row before it checks the version');
+
+// A row id from the editor is kept when free; one already held (by this or another team) is never reused.
+$tsMine = $a->value('SELECT id FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t LIMIT 1', ['t' => $tsTrack]);
+$tsTheirs = $b->insert('tracks', ['name' => 'B track', 'timezone' => 'Europe/London']);
+$b->insert('track_sector_marks', ['id' => '01a2aaaa-0000-7000-8000-000000000001', 'track_id' => $tsTheirs, 'lat' => 1, 'lon' => 1], false);
+check($tsTry(['boundaries' => [['id' => '01a2aaaa-0000-7000-8000-000000000001', 'lat' => $tsAt(0.4)['lat'], 'lon' => $tsAt(0.4)['lon']]]]) === [] && (int) $b->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id') === 1 && $a->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrack]) == 1, 'sectors: an id another team already holds is not reused, and its row is untouched');
+check($tsTry(['boundaries' => [['id' => '01a2bbbb-0000-7000-8000-000000000002', 'lat' => $tsAt(0.4)['lat'], 'lon' => $tsAt(0.4)['lon']]]]) === [] && $a->value('SELECT id FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrack]) === '01a2bbbb-0000-7000-8000-000000000002', 'sectors: a free id from the editor is kept');
+$tsTry($tsDoc);
+
+// A track with no outline yet: stored as placed, no distances.
+check(TrackSectors::save($a, $a->find('tracks', $tsTrackNoMap), ['boundaries' => [['lat' => 30.1, 'lon' => -97.6], ['lat' => 30.2, 'lon' => -97.5]]], $tsNow) === [], 'sectors: a track with no outline still saves its marks');
+$tsNoMap = TrackSectors::document($a, $a->find('tracks', $tsTrackNoMap), $tsNow, true);
+check($tsNoMap['outline'] === null && $tsNoMap['length_m'] === null && $tsNoMap['sectors'] === [] && $tsNoMap['boundaries'][0]['distance_m'] === null, 'sectors: with no outline there are no distances or sectors');
+
+// Team isolation.
+check($b->find('tracks', $tsTrack) === null && TrackSectors::find($b, $tsTrack) === null && TrackSectors::find($b, 'cota') === null, 'sectors: another team cannot find the track by id or slug');
+check((int) $b->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrack]) === 0, 'sectors: team B sees none of team A\'s marks');
+check(TrackSectors::find($a, 'cota')['id'] === $tsTrack && TrackSectors::find($a, 'Circuit of the Americas')['id'] === $tsTrack && TrackSectors::find($a, $tsTrack)['id'] === $tsTrack && TrackSectors::find($a, 'nope') === null, 'sectors: a track is found by id, short-name slug or name slug');
+
+// The API and the editor's routes, through the whole app.
+$tsUser = function (string $role, string $email) use ($teamA) {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'x', 'created_at' => $now, 'updated_at' => $now]);
+	db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamA, 'user_id' => $uid, 'role' => $role, 'created_at' => $now, 'updated_at' => $now]);
+	$raw = bin2hex(random_bytes(32));
+	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamA, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+		'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+	return $raw;
+};
+$tsViewer = $tsUser('viewer', 'ts-viewer@example.com');
+$tsEngineer = $tsUser('engineer', 'ts-eng@example.com');
+$tsCall = function (string $method, string $path, ?string $session, ?string $key = null, ?string $body = null, array $query = []) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = $session !== null ? 'rw_session=' . $session : '';
+	$server = ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json'];
+	if ($key !== null) {
+		$server['HTTP_X_PODIUM_TAP_KEY'] = $key;
+	}
+	if ($session !== null && $method === 'POST') {
+		$server['HTTP_X_CSRF_TOKEN'] = hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key());
+	}
+	$req = new Request($method, $path, $query, [], $server);
+	if ($body !== null) {
+		(new ReflectionProperty($req, 'rawBody'))->setValue($req, $body);
+	}
+	try {
+		return \RaceWorks\Core\App::handle($req);
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+	}
+};
+$tsJ = fn ($r) => json_decode($r->body, true);
+
+$tsApi = $tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA);
+$tsDocApi = $tsJ($tsApi);
+check($tsApi->status === 200 && $tsDocApi['v'] === 1 && $tsDocApi['slug'] === 'cota' && $tsDocApi['id'] === $tsTrack, 'api: the bridge key reads a track by slug');
+check(array_keys($tsDocApi) === ['v', 'id', 'slug', 'name', 'short_name', 'outline', 'outline_source', 'length_m', 'boundaries', 'sectors', 'sector_names', 'corners'], 'api: the document has exactly the contracted keys, in order');
+check(array_keys($tsDocApi['boundaries'][0]) === ['n', 'id', 'name', 'lat', 'lon', 'distance_m', 'frac'] && array_keys($tsDocApi['sectors'][0]) === ['n', 'name', 'start_m', 'end_m', 'length_m', 'share'] && array_keys($tsDocApi['corners'][0]) === ['id', 'number', 'name', 'confirmed', 'lat', 'lon', 'distance_m', 'frac'], 'api: boundary, sector and corner objects have the contracted keys');
+check(count($tsDocApi['corners']) === 1 && $tsDocApi['corners'][0]['confirmed'] === true && $tsDocApi['corners'][0]['number'] === 2, 'api: only confirmed corners are served');
+check($tsJ($tsCall('GET', '/api/tracks/' . $tsTrack . '.json', null, $rawKeyA)) === $tsDocApi, 'api: by id is the same document as by slug');
+check($tsCall('GET', '/api/tracks/cota.json', $tsViewer)->status === 200 && $tsJ($tsCall('GET', '/api/tracks/cota.json', $tsViewer)) === $tsDocApi, 'api: a signed-in viewer reads it too');
+check($tsCall('GET', '/api/tracks/cota.json', null)->status === 401, 'api: no key and no sign-in is 401');
+check($tsCall('GET', '/api/tracks/cota.json', null, 'rwt_wrong')->status === 401 && $tsCall('GET', '/api/tracks/cota.json', null, $rawKeyOld)->status === 401, 'api: an unknown or revoked key is 401');
+check($tsCall('GET', '/api/tracks/cota.json', $tsViewer, 'rwt_wrong')->status === 401, 'api: a bad key is not rescued by a session');
+$tsRawB = Telemetry::newKey();
+$b->insert('telemetry_keys', ['name' => 'B', 'key_hash' => Telemetry::keyHash($tsRawB)], false);
+check($tsCall('GET', '/api/tracks/cota.json', null, $tsRawB)->status === 404 && $tsCall('GET', '/api/tracks/' . $tsTrack . '.json', null, $tsRawB)->status === 404, 'api: another team\'s key gets 404 for our track');
+check($tsCall('GET', '/api/tracks/nope.json', null, $rawKeyA)->status === 404, 'api: an unknown track is 404');
+$tsList = $tsJ($tsCall('GET', '/api/tracks.json', null, $rawKeyA));
+$tsListed = array_column($tsList['tracks'], null, 'slug');
+check($tsListed['cota']['boundaries'] === 2 && $tsListed['cota']['corners'] === 1 && count(array_filter($tsList['tracks'], fn ($t) => $t['id'] === $trackB)) === 0, 'api: the track list counts boundaries and confirmed corners, for this team only');
+
+// Finding the track of an event or run sheet.
+$tsEvent = $a->insert('events', ['name' => 'WRL COTA', 'start_date' => '2026-12-04', 'end_date' => '2026-12-06', 'track_id' => $tsTrack]);
+$tsEventNo = $a->insert('events', ['name' => 'No track', 'start_date' => '2026-12-04', 'end_date' => '2026-12-06']);
+$tsPlan = $a->insert('strategy_plans', ['event_id' => $tsEvent, 'name' => 'Race', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+check($tsJ($tsCall('GET', '/api/tracks.json', null, $rawKeyA, null, ['event' => $tsEvent])) === $tsDocApi, 'api: ?event= finds the event\'s track');
+check($tsJ($tsCall('GET', '/api/tracks.json', null, $rawKeyA, null, ['plan' => $tsPlan])) === $tsDocApi, 'api: ?plan= finds the run sheet\'s track');
+check($tsCall('GET', '/api/tracks.json', null, $rawKeyA, null, ['event' => $tsEventNo])->status === 404 && $tsCall('GET', '/api/tracks.json', null, $tsRawB, null, ['event' => $tsEvent])->status === 404, 'api: an event with no track, or another team\'s, is 404');
+$tsFollow = (new Bridge($a))->follow($tsNow = (int) floor(microtime(true) * 1000));
+$tsFollowEv = array_values(array_filter($tsFollow['events'], fn ($e) => $e['id'] === $tsEvent));
+check($tsFollowEv === [] || $tsFollowEv[0]['track'] === ['id' => $tsTrack, 'slug' => 'cota', 'name' => 'Circuit of the Americas'], 'bridge: GET /api/bridge names each event\'s track by id and slug');
+
+// Editor routes: any role reads, only those who edit tracks write; the form token is required.
+$tsBody = json_encode(['boundaries' => [['name' => 'S1/S2', 'lat' => $tsAt(0.5)['lat'], 'lon' => $tsAt(0.5)['lon']]], 'corners' => [['number' => 1, 'lat' => $tsAt(0.02)['lat'], 'lon' => $tsAt(0.02)['lon'], 'confirmed' => true]]]);
+check($tsCall('GET', '/tracks/' . $tsTrack . '/sectors.json', $tsViewer)->status === 200 && count($tsJ($tsCall('GET', '/tracks/' . $tsTrack . '/sectors.json', $tsViewer))['corners']) === 2, 'editor: a viewer reads the track\'s sectors, unconfirmed corners included');
+check($tsCall('GET', '/tracks/' . $tsTrack . '/sectors.json', null)->status === 401, 'editor: the editor\'s data needs a sign-in');
+check($tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsViewer, null, $tsBody)->status === 403, 'editor: a viewer cannot save sectors');
+check(count($tsJ($tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA))['boundaries']) === 2, 'editor: a refused save changed nothing');
+$tsNoCsrf = (function () use ($tsEngineer, $tsTrack, $tsBody) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $tsEngineer;
+	$req = new Request('POST', '/tracks/' . $tsTrack . '/sectors', [], [], ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json']);
+	(new ReflectionProperty($req, 'rawBody'))->setValue($req, $tsBody);
+	try {
+		return \RaceWorks\Core\App::handle($req);
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+	}
+})();
+check($tsNoCsrf->status >= 400 && count($tsJ($tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA))['boundaries']) === 2, 'editor: saving without the form token is refused');
+$tsSaved = $tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null, $tsBody);
+check($tsSaved->status === 200 && count($tsJ($tsSaved)['boundaries']) === 1 && $tsJ($tsSaved)['boundaries'][0]['name'] === 'S1/S2', 'editor: an engineer saves, and gets the document back');
+check(count($tsJ($tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA))['sectors']) === 2, 'editor: the API serves what was saved');
+check($tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null, json_encode(['corners' => [['number' => 1, 'lat' => 1, 'lon' => 1], ['number' => 1, 'lat' => 2, 'lon' => 2]]]))->status === 422, 'editor: a bad save is 422 with the reason');
+$tsStale = $tsJ($tsCall('GET', '/tracks/' . $tsTrack . '/sectors.json', $tsEngineer));
+check(isset($tsStale['version']) && !array_key_exists('version', $tsJ($tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA))), 'editor: the editor\'s document has a version, the API\'s does not');
+check($tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null, json_encode(['version' => $tsStale['version'], 'boundaries' => []]))->status === 200, 'editor: a save with the loaded version goes through');
+$tsLate = $tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null, json_encode(['version' => $tsStale['version'], 'boundaries' => []]));
+check($tsLate->status === 409, 'editor: a second editor saving from the old copy gets 409');
+$tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null, $tsBody);
+db()->run('UPDATE users SET force_password_change = 1 WHERE email = :e', ['e' => 'ts-viewer@example.com']);
+check($tsCall('GET', '/api/tracks/cota.json', $tsViewer)->status === 303, 'api: a signed-in user who must change their password is sent there, as on every page');
+db()->run('UPDATE users SET force_password_change = 0 WHERE email = :e', ['e' => 'ts-viewer@example.com']);
+check($tsCall('POST', '/tracks/' . $tsTrackNoMap . '/sectors', $tsEngineer, null, '{}')->status === 200, 'editor: saving an empty set clears a track');
+check((int) $a->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :team_id AND entity_type = 'tracks' AND entity_id = :id", ['id' => $tsTrack]) >= 1, 'editor: saves are recorded in the change log');
+$tsRoutes = new \RaceWorks\Core\Router();
+(require __DIR__ . '/../src/routes.php')($tsRoutes);
+$tsR = $tsRoutes->match(new Request('GET', '/api/tracks/cota.json'));
+check($tsR !== null && !empty($tsR['options']['public']) && $tsR['params']['id'] === 'cota', 'api route: public (the handler authenticates) and takes a slug');
+$tsR = $tsRoutes->match(new Request('POST', '/tracks/abc/sectors'));
+check($tsR !== null && $tsR['options']['perm'] === 'core.edit', 'editor route: saving needs the permission to edit tracks');
+// The run sheet's map.json carries the boundaries for the lap timeline.
+$tsMap = TrackMap::forPlan($a, $a->find('strategy_plans', $tsPlan), $tsNow);
+check($tsMap['sectors'] !== null && count($tsMap['sectors']['boundaries']) === 1 && $tsMap['sectors']['length_m'] === $tsFull['length_m'] && array_keys($tsMap['sectors']['boundaries'][0]) === ['n', 'name', 'frac', 'distance_m'] && abs($tsMap['sectors']['boundaries'][0]['frac'] - 0.5) < 0.003, 'map.json: the run sheet\'s map carries the track\'s sector boundaries (fraction of the lap and metres)');
+$tsPlanNone = $a->insert('strategy_plans', ['event_id' => $tsEventNo, 'name' => 'No track', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+check(TrackMap::forPlan($a, $a->find('strategy_plans', $tsPlanNone), $tsNow)['sectors'] === null, 'map.json: an event with no track has no sectors');
+check(\RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'custom', 'lapSectors' => false]) === ['preset' => 'custom', 'lapSectors' => false] && \RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'custom', 'lapSectors' => 'no']) === null, 'prefs: the "Lap timeline sectors" choice is a saved on/off flag');
+// The editor page: anyone signed in sees the map; the tools and Save are for those who edit tracks.
+$tsPageE = $tsCall('GET', '/tracks/' . $tsTrack . '/sectors', $tsEngineer)->body;
+$tsPageV = $tsCall('GET', '/tracks/' . $tsTrack . '/sectors', $tsViewer)->body;
+check(str_contains($tsPageE, 'id="sector-editor"') && str_contains($tsPageE, 'id="se-save"') && str_contains($tsPageE, 'data-save="/tracks/' . $tsTrack . '/sectors"') && str_contains($tsPageE, 'data-tool="corner"'), 'editor page: an engineer gets the tools and Save');
+check(str_contains($tsPageV, 'id="sector-editor"') && !str_contains($tsPageV, 'id="se-save"') && !str_contains($tsPageV, 'data-save=') && !str_contains($tsPageV, 'data-tool='), 'editor page: a viewer gets the map and the lists, read-only');
+check(str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsEngineer)->body, '/tracks/' . $tsTrack . '/sectors') && str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsViewer)->body, 'View sectors'), 'track page: links to the editor, or to the read-only view');
+$tsSheet = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer)->body;
+check(str_contains($tsSheet, 'id="lap-clock" data-map-url="/strategy/' . $tsPlan . '/map.json"') && str_contains($tsSheet, 'js/lap-sectors-core.js') && str_contains($tsSheet, 'js/lap-sectors.js'), 'run sheet: the lap clock knows where its map data is and loads the sector scripts');
+// Deleting a track takes its sectors and corners with it.
+$a->delete('tracks', $tsTrackNoMap);
+check((int) $a->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrackNoMap]) === 0, 'sectors: deleting a track deletes its marks');
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));

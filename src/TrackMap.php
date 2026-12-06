@@ -27,7 +27,7 @@ final class TrackMap {
 	public static ?string $bundledDir = null;
 
 	/**
-	 * @return array{track: ?string, outline: ?list<array{0: float, 1: float}>, outline_source: ?string,
+	 * @return array{track: ?string, outline: ?list<array{0: float, 1: float}>, outline_source: ?string, sectors: ?array,
 	 *   car: ?array{lat: float, lon: float, utc: int, speed_mps: ?float}, now_ms: int, empty: ?string}
 	 */
 	public static function forPlan(Scope $s, array $plan, int $nowMs): array {
@@ -36,27 +36,42 @@ final class TrackMap {
 		$assetId = $plan['entry_id'] ? $s->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $plan['entry_id']]) : null;
 		$car = $assetId ? self::latestFix($s, (string) $assetId, $nowMs) : null;
 
-		$outline = null;
-		$source = null;
-		$bundled = $track ? self::bundledByName([(string) $track['short_name'], (string) $track['name']]) : null;
-		if ($bundled !== null) {
-			[$outline, $source] = [$bundled, 'bundled'];
-		} elseif ($track && ($kept = TrackOutline::forTrack($s, $track['id'], $nowMs)) !== null) {
-			[$outline, $source] = [$kept, 'telemetry'];
-		} elseif ($car !== null && ($near = self::bundledNear($car['lat'], $car['lon'])) !== null) {
-			[$outline, $source] = [$near, 'bundled'];
-		}
+		[$outline, $source] = self::outlineFor($s, $track, $car, $nowMs);
 
 		return [
 			'track' => $track['name'] ?? null,
 			'outline' => $outline,
 			'outline_source' => $source,
+			// The track's sector boundaries along that outline (null: none placed), for the lap timeline.
+			'sectors' => $track ? TrackSectors::boundariesFor($s, $track['id'], $outline) : null,
 			'car' => $car,
 			'now_ms' => $nowMs,
 			'empty' => $outline !== null ? null : ($track === null
 				? 'Set the event\'s track to draw the map.'
 				: 'No outline for ' . $track['name'] . ' yet: it is drawn from one clean lap of our car\'s GPS once the logger has sent one.'),
 		];
+	}
+
+	/**
+	 * The outline for a track and where it came from ('bundled' or 'telemetry'), or [null, null].
+	 * $car (a fix) lets a bundled outline be found by the car being on it when the track has no
+	 * outline of its own.
+	 *
+	 * @param ?array{id: string, name: string, short_name: ?string} $track
+	 * @return array{0: ?list<array{0: float, 1: float}>, 1: ?string}
+	 */
+	public static function outlineFor(Scope $s, ?array $track, ?array $car, int $nowMs): array {
+		$bundled = $track ? self::bundledByName([(string) $track['short_name'], (string) $track['name']]) : null;
+		if ($bundled !== null) {
+			return [$bundled, 'bundled'];
+		}
+		if ($track && ($kept = TrackOutline::forTrack($s, $track['id'], $nowMs)) !== null) {
+			return [$kept, 'telemetry'];
+		}
+		if ($car !== null && ($near = self::bundledNear($car['lat'], $car['lon'])) !== null) {
+			return [$near, 'bundled'];
+		}
+		return [null, null];
 	}
 
 	/** Every bundled track: [match words, outline]. @return list<array{match: list<string>, outline: list<array>}> */

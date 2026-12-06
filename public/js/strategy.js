@@ -362,7 +362,7 @@
 			result = mode() === 'race' ? S.forecast(state.plan, merged()) : S.compute(state.plan, merged());
 			lastSummary = result.summary;
 			// Once the car has taken the checker nothing more is coming: no forecast rows.
-			state.raceOver = raceOverNow(result.rows).official;
+			state.raceOver = !!raceOverNow(result.rows).official;
 			if (state.raceOver) { result.rows = result.rows.filter(function (r) { return !r.predicted; }); }
 			result.rows.forEach(function (r) { if (r.predicted) { r.notes = state.planned[r.seq] || null; } });
 			sheetRows = result.rows;
@@ -841,6 +841,22 @@
 		});
 		return sp;
 	}
+	/**
+	 * A figure in a header box's lines, the one style for all of them: the
+	 * label in normal weight (.k), the value bold (.v). valueFirst gives
+	 * "1.2 laps left" rather than "best 2:27.095"; vcls colours the value,
+	 * kcls styles the label (a driver's name is .who).
+	 */
+	function kv(label, value, valueFirst, vcls, kcls) {
+		var sp = document.createElement('span');
+		sp.className = 'kv';
+		var v = cell('span', value, 'v' + (vcls ? ' ' + vcls : ''));
+		var k = label ? cell('span', label, 'k' + (kcls ? ' ' + kcls : '')) : null;
+		if (k && !valueFirst) { sp.appendChild(k); sp.appendChild(document.createTextNode(' ')); }
+		sp.appendChild(v);
+		if (k && valueFirst) { sp.appendChild(document.createTextNode(' ')); sp.appendChild(k); }
+		return sp;
+	}
 	/** Lines of figures, a dot between those on one line. */
 	function subLines(pn, lines) {
 		var d = document.createElement('div');
@@ -918,17 +934,17 @@
 			var done = panel('race fin', 'Race', OVER_WHY[raceOverNow(sheetRows).why] || 'finished');
 			bigLine(done, 'FINISHED');
 			var fl = [];
-			if (fin.classPos) { fl.push([seg(['P' + fin.classPos], ' in ' + (fin.className || 'class') + (fin.overall ? ' (P' + fin.overall + ' overall)' : ''))]); }
-			fl.push([seg([String(fin.laps)], ' laps'), seg(['best'], ' ' + (fmt(fin.bestMs) || '—'))]);
+			if (fin.classPos) { fl.push([kv('in ' + (fin.className || 'class') + (fin.overall ? ' (P' + fin.overall + ' overall)' : ''), 'P' + fin.classPos, true)]); }
+			fl.push([kv('laps', String(fin.laps), true), kv('best', fmt(fin.bestMs) || '—')]);
 			subLines(done, fl);
 			box.appendChild(done);
 			var st = panel('stops fin', 'Stops', 'whole race');
 			bigLine(st, String(fin.stops), fin.stops === 1 ? 'stop' : 'stops');
-			if (fin.fuelUsed !== null) { subLines(st, [[seg([fuel(fin.fuelUsed) + ' ' + U.fuel], ' fuel used')]]); }
+			if (fin.fuelUsed !== null) { subLines(st, [[kv('fuel used', fuel(fin.fuelUsed) + ' ' + U.fuel, true)]]); }
 			box.appendChild(st);
 			if (fin.drivers.length) {
 				var dt = panel('drv fin', 'Drive time', 'race total');
-				subLines(dt, fin.drivers.map(function (d) { return [seg([d.name, 'who'], ' ' + fmtClock(d.ms))]; }));
+				subLines(dt, fin.drivers.map(function (d) { return [kv(d.name, fmtClock(d.ms), false, '', 'who')]; }));
 				box.appendChild(dt);
 			}
 			box.classList.toggle('n4', !fin.drivers.length);
@@ -938,9 +954,9 @@
 		var rb = bigLine(race, '', 'to go');
 		rb.id = 'ro-race-big';
 		rb.insertBefore(document.createTextNode(''), rb.firstChild);
-		var raceLines = [[seg('lap ', [String(s.lap)], ' ', ['/ ~' + (ofLaps || '?')]), seg([n1(s.lapsLeftAvg)], ' ', ['laps left'])]];
+		var raceLines = [[kv('lap', s.lap + ' / ~' + (ofLaps || '?')), kv('laps left', n1(s.lapsLeftAvg), true)]];
 		if (s.minDriveLeftMs !== null) {
-			raceLines.push([seg(['min drive left'], ' ', [s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met'])]);
+			raceLines.push([kv('min drive left', s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met')]);
 		}
 		subLines(race, raceLines);
 		if (!fin) { box.appendChild(race); paintRaceClock(s); }
@@ -954,11 +970,11 @@
 		var stopsLeft = s.stopsLeft === null ? '' : String(s.stopsLeft) + (s.requiredStopsLeft > (s.stopsLeft || 0) ? ' (rules ' + s.requiredStopsLeft + ')' : '');
 		if (pi.kind === 'none') {
 			bigLine(stops, !s.burnRate ? '—' : (s.timeLeftMs > 0 ? 'NO STOP' : 'RACE OVER'));
-			subLines(stops, [[seg(!s.burnRate ? 'no fuel rate yet' : (s.timeLeftMs > 0 ? 'fuel lasts to the flag' : ''))], [seg([stopsLeft], ' ', ['stops left'])]]);
+			subLines(stops, [[seg(!s.burnRate ? 'no fuel rate yet' : (s.timeLeftMs > 0 ? 'fuel lasts to the flag' : ''))], [kv('stops left', stopsLeft, true)]]);
 		} else {
 			bigLine(stops, pi.kind === 'now' ? 'PIT NOW' : 'PIT IN ' + pi.laps, pi.kind === 'now' ? '' : (pi.laps === 1 ? 'lap' : 'laps'));
 			var w = s.windows[0];
-			var lines = [[seg(['window ' + (w.earliest === w.latest ? 'lap' : 'laps')], ' ', [w.earliest === w.latest ? String(w.latest) : w.earliest + '–' + w.latest])]];
+			var lines = [[kv('window ' + (w.earliest === w.latest ? 'lap' : 'laps'), w.earliest === w.latest ? String(w.latest) : w.earliest + '–' + w.latest)]];
 			if (sx) {
 				var clockSp = cell('span', sx.text, 'stop-time ' + sx.cls);
 				clockSp.id = 'ro-stop';
@@ -967,7 +983,7 @@
 			}
 			var closesSp = cell('span', sx ? sx.closes : '', 'stop-closes');
 			closesSp.id = 'ro-stop-closes';
-			lines.push([closesSp, seg([stopsLeft], ' ', ['stops left'])]);
+			lines.push([closesSp, kv('stops left', stopsLeft, true)]);
 			subLines(stops, lines);
 		}
 		liveTag(stops);
@@ -984,20 +1000,30 @@
 		if (lbg) { lapsChip.style.background = lbg.bg; lapsChip.style.color = lbg.fg; }
 		fb.appendChild(fuelChip);
 		fb.appendChild(lapsChip);
+		// Short labels, each before its value, keep the card as short as the
+		// others; units stay on the card and each figure's tooltip has the full wording.
 		var rate = function (v) { return (v / U.litresPerUnit).toFixed(2); };
-		var fuelLines = [[]];
-		if (s.measuredRate !== null) { fuelLines[0].push(seg([rate(s.measuredRate)], ' ', [U.fuel + '/lap measured'])); }
-		if (s.dashRate !== null) { fuelLines[0].push(seg([rate(s.dashRate)], ' ', [U.fuel + '/lap dash'])); }
+		var titled = function (sp, title) { sp.title = title; return sp; };
+		var figs = [];
+		// The rates' unit leads the first of them: "L/lap meas 3.18  dash 2.67".
+		var perLap = U.fuel + '/lap ';
+		if (s.measuredRate !== null) { figs.push(titled(kv(perLap + 'meas', rate(s.measuredRate)), U.fuel + '/lap measured')); }
+		if (s.dashRate !== null) { figs.push(titled(kv((s.measuredRate !== null ? '' : perLap) + 'dash', rate(s.dashRate)), U.fuel + '/lap from the dash readings')); }
 		var dashCal = window.RWFuelAnchor.headerText(s.dashCal);
-		if (dashCal) { var calSeg = seg([dashCal.text]); calSeg.title = dashCal.title; fuelLines[0].push(calSeg); }
-		var jugMode = s.fueling === 'jugs';
-		if (jugMode) { fuelLines.push([seg([jugs(s.jugsToFull)], ' ', ['jugs to full']), seg([n1(s.jugsToEnd)], ' ', ['jugs to end'])]); }
-		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
-			var finish = [seg(['add now to finish'], ' ', [fuel(s.fuelToAddToFinish) + ' ' + U.fuel])];
-			if (jugMode && s.jugsToFinish !== null) { finish.push(seg([jugs(s.jugsToFinish)], ' ', ['jugs to finish'])); }
-			else if (s.secondsToAddToFinish !== null) { finish.push(seg([n1(s.secondsToAddToFinish) + ' s'], ' ', ['fill time'])); }
-			fuelLines.push(finish);
+		// The calibration scales the headline figure, so it sits in the box's label line, after "Fuel".
+		if (dashCal) {
+			var lblEl = fuelPn.querySelector('.lbl');
+			lblEl.insertBefore(titled(kv('cal', dashCal.text.replace(/^dash cal /, '')), 'Dash ' + dashCal.text.replace(/^dash /, '') + ': ' + dashCal.title), lblEl.querySelector('i'));
 		}
+		var jugMode = s.fueling === 'jugs';
+		if (jugMode) { figs.push(titled(kv('jugs full', jugs(s.jugsToFull)), 'Jugs to full'), titled(kv('jugs end', n1(s.jugsToEnd)), 'Jugs to the end of the race')); }
+		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
+			figs.push(titled(kv('add', '+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel), 'Add now to finish'));
+			if (jugMode && s.jugsToFinish !== null) { figs.push(titled(kv('add jugs', jugs(s.jugsToFinish)), 'Jugs to add now to finish')); }
+			else if (s.secondsToAddToFinish !== null) { figs.push(titled(kv('fill', n1(s.secondsToAddToFinish) + ' s'), 'Fill time to finish')); }
+		}
+		// One line that wraps where it must packs the figures into the fewest lines.
+		var fuelLines = [figs];
 		subLines(fuelPn, fuelLines.filter(function (l) { return l.length; }));
 		liveTag(fuelPn);
 		if (!fin) { box.appendChild(fuelPn); }
@@ -1043,13 +1069,13 @@
 		if (s.tires && Object.keys(s.tires).length) {
 			var tn = cell('span', setLabel(s.tireSetId, s.tires), 'tires');
 			tn.title = tiresTitle(s.tires);
-			tiresSp = seg(tn, ' ', ['·'], ' ' + s.lapsOnTires + ' ', ['laps']);
+			tiresSp = seg(tn, ' ', ['·'], ' ', kv('laps', String(s.lapsOnTires), true));
 		}
 		var paceLines = [
-			[seg(['avg green'], ' ' + fmt(s.avgGreenMs)), seg(['best'], ' ' + fmt(s.bestMs))],
-			[seg(['stint'], ' ', [fmtClock(s.stintMs), stintCls])]
+			[kv('avg green', fmt(s.avgGreenMs)), kv('best', fmt(s.bestMs))],
+			[kv('stint', fmtClock(s.stintMs), false, stintCls)]
 		];
-		paceLines[0][1].className = 'best';
+		paceLines[0][1].classList.add('best');
 		if (tiresSp) { paceLines[1].push(tiresSp); }
 		subLines(inner, paceLines);
 		if (s.tires && Object.keys(s.tires).length) {
@@ -2319,7 +2345,7 @@
 	 */
 	function raceOverNow(rows) {
 		var real = (rows || []).filter(function (r) { return !r.predicted; });
-		if (!real.length || !lastSummary) { return { over: false, why: '' }; }
+		if (!real.length || !lastSummary) { return { over: false, official: false, why: '' }; }
 		var o = state.official;
 		var flag = o && o.live && !o.stale ? o.flag : '';
 		var last = real[real.length - 1];
@@ -2355,15 +2381,16 @@
 		var from = lastCrossingMs(clockRows);
 		var end = raceOverNow(clockRows);
 		var over = end.over;
-		if (end.official !== !!state.raceOver) {
+		if (S.raceOverChanged(end, state.raceOver)) {
 			// Race Monitor's finish came (or went) with no new lap to trigger a draw: draw the sheet again.
-			state.raceOver = end.official;
+			state.raceOver = !!end.official;
 			setTimeout(render, 0);
 		}
 		if (!expected || !from || over) {
 			// Only Race Monitor's word is "Finished"; the sheet's own clock only says it has run out.
 			var overText = !over ? '' : (end.official ? (mode() === 'race' ? 'Finished' : 'Session over') + ' (' + OVER_WHY[end.why] + ')'
 				: 'Session over by the sheet\u2019s clock (' + OVER_WHY[end.why] + ')');
+			if (window.RWLapSectors) { window.RWLapSectors.release(); }
 			if (dot) { dot.style.left = '0%'; }
 			if (line) { line.classList.remove('due'); }
 			if (text) { text.textContent = over ? overText : 'Lap clock starts when the next lap is entered'; }
@@ -2386,7 +2413,10 @@
 			line.classList.add('flag-' + group);
 			dot.style.left = Math.max(0, Math.min(1, frac)) * 100 + '%';
 			line.classList.toggle('due', frac >= 1);
-			text.textContent = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + ' ' + due + ' · expecting ' + fmt(expected) + ' (' + group + ')';
+			// By distance when the track has sectors and the car's GPS is fresh: the dot and the text are the sector bar's then.
+			if (!(window.RWLapSectors && window.RWLapSectors.apply({ nowMs: serverNow(), stintKey: lastSummary ? lastSummary.stops : 0 }))) {
+				text.textContent = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + ' ' + due + ' · expecting ' + fmt(expected) + ' (' + group + ')';
+			}
 		}
 		if (bar) { bar.classList.toggle('due', since >= expected); }
 		if (lbl) {
@@ -2732,12 +2762,12 @@
 		}
 		var hdr = $('hdr');
 		document.documentElement.style.setProperty('--hdr-h', on && hdr ? hdr.offsetHeight + 'px' : '0px');
-		// A flag banner sticks above the pinned header; the header and the lap box sit below it.
+		// A flag banner sticks at the top; the pinned header and the lap box sit below it, pinned or not.
 		var ban = $('flag-banner');
-		document.documentElement.style.setProperty('--ban-h', on && ban && !ban.hidden ? ban.offsetHeight + 'px' : '0px');
-		// The lap entry line stays on screen under the lap box: the box gives up its height.
+		document.documentElement.style.setProperty('--ban-h', ban && !ban.hidden ? ban.offsetHeight + 'px' : '0px');
+		// The lap entry line stays on screen under the lap box, pinned or not: the box gives up its height.
 		var entry = $('lap-entry');
-		document.documentElement.style.setProperty('--entry-h', on && entry && !entry.hidden ? entry.offsetHeight + 'px' : '0px');
+		document.documentElement.style.setProperty('--entry-h', entry && !entry.hidden ? entry.offsetHeight + 'px' : '0px');
 		pinVisibility();
 	}
 	function togglePin() {
@@ -2749,7 +2779,7 @@
 	if ($('menu-pin')) { $('menu-pin').addEventListener('click', togglePin); }
 	if (phoneQuery.addEventListener) { phoneQuery.addEventListener('change', applyPin); }
 	if (window.ResizeObserver && $('hdr')) {
-		var pinWatch = new ResizeObserver(function () { if (document.body.classList.contains('hdr-pinned')) { applyPin(); } });
+		var pinWatch = new ResizeObserver(applyPin);
 		pinWatch.observe($('hdr'));
 		if ($('flag-banner')) { pinWatch.observe($('flag-banner')); }
 		if ($('lap-entry')) { pinWatch.observe($('lap-entry')); }

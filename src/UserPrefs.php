@@ -19,7 +19,7 @@ final class UserPrefs {
 	public const MAX_BYTES = 4096;
 	private const PRESETS = ['focused', 'dense', 'custom'];
 	private const MAPS = ['boxes', 'panels', 'columns'];
-	private const FLAGS = ['timeline', 'lapClock'];
+	private const FLAGS = ['timeline', 'lapClock', 'lapSectors'];
 	private const MAX_ENTRIES = 64;
 
 	/** The stored value for a user, or null when none was saved (or it no longer validates). */

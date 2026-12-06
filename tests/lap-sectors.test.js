@@ -1,0 +1,285 @@
+// Tests for public/js/lap-sectors-core.js: the run sheet's lap timeline split at the track's sector boundaries
+// (projecting GPS fixes onto the outline, split times, and when to fall back to the time-based bar). Run: node tests/lap-sectors.test.js
+const assert = require('assert');
+const T = require('../public/js/track-map-core.js');
+const LS = require('../public/js/lap-sectors-core.js');
+let passed = 0;
+function test(name, fn) {
+	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
+}
+function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + ' expected ' + b + ' ±' + tol + ', got ' + a); }
+
+// A 1000 m × 500 m rectangle on the equator, 3000 m round, line at the south-west corner, running east first.
+const deg = 1 / 111320;
+const rect = [[0, 0], [0, 1000 * deg], [500 * deg, 1000 * deg], [500 * deg, 0]];
+const track = T.build(rect);
+const FR = [1 / 3, 2 / 3];   // boundaries at 1000 m and 2000 m
+
+// Drive a car round the rect at constant speed, one fix per second, feeding the tracker. Returns the tracker.
+function drive(tracker, { laps = 1, speed = 30, startFrac = 0, t0 = 1_000_000, stepMs = 1000 } = {}) {
+	let t = t0, f = startFrac;
+	const end = startFrac + laps;
+	while (f < end) {
+		tracker.feed(f % 1, t);
+		f += speed * stepMs / 1000 / track.length;
+		t += stepMs;
+	}
+	return tracker;
+}
+
+test('edges: N boundaries make N+1 sectors from the line round to the line', () => {
+	const e = LS.sectorEdges(FR);
+	assert.deepStrictEqual(e.map((s) => [s.start, s.end]), [[0, 1 / 3], [1 / 3, 2 / 3], [2 / 3, 1]]);
+	assert.deepStrictEqual(LS.sectorEdges([]).map((s) => [s.start, s.end]), [[0, 1]]);
+});
+
+test('edges: boundaries are put in lap order and bad ones dropped', () => {
+	assert.deepStrictEqual(LS.cleanFracs([0.7, 0.2, 0, 1, NaN, null, 0.2, 1.5, -1]), [0.2, 0.7]);
+});
+
+test('a crossing is timed by interpolating between the two fixes either side of the boundary', () => {
+	const tr = LS.createTracker([0.5]);
+	tr.feed(0.9, 1000);       // the lap's start is not seen: it is discarded
+	tr.feed(0.1, 5000);       // 0.9 -> 1.1: the line is halfway, 3000 ms
+	tr.feed(0.4, 9000);
+	tr.feed(0.6, 13_000);     // boundary at 0.5: halfway between 9 s and 13 s
+	const v = tr.view(13_000);
+	near(v.startMs, 3000, 1e-6);
+	near(v.crossings[0], 11_000, 1e-6);
+	near(v.sectors[0].splitMs, 8000, 1e-6, 'sector 1 split');
+	assert.strictEqual(v.sectors[0].state, 'done');
+	assert.strictEqual(v.sectors[1].state, 'current');
+	near(v.sectors[1].elapsedMs, 2000, 1e-6);
+});
+
+test('a lap completes at the line: its splits add up to its total, and it is kept', () => {
+	const tr = LS.createTracker(FR);
+	// 30 m/s round 3000 m is a 100 s lap, 33.333 s a sector. Start 100 m before the line so the tracker sees the lap begin.
+	drive(tr, { laps: 2.5, speed: 30, startFrac: 0.97 });
+	const laps = tr.laps();
+	assert.strictEqual(laps.length, 2, 'the partial first lap is not kept; laps two and three... two whole laps seen');
+	laps.forEach((l) => {
+		near(l.totalMs, 100_000, 5, 'lap');
+		assert.strictEqual(l.splits.length, 3);
+		near(l.splits[0] + l.splits[1] + l.splits[2], l.totalMs, 1e-6);
+		l.splits.forEach((s) => near(s, 33_333, 5));
+	});
+});
+
+test('a lap joined part-way is not kept; the first full lap after it is', () => {
+	const tr = LS.createTracker(FR);
+	drive(tr, { laps: 1.2, speed: 30, startFrac: 0.5 });
+	assert.strictEqual(tr.laps().length, 0);
+	const v = tr.view(1_000_000 + 60_000);
+	assert.ok(v.startMs !== null);
+});
+
+test('view: done, current and ahead sectors, with the time in the current one', () => {
+	const tr = LS.createTracker(FR);
+	drive(tr, { laps: 0.55, speed: 30, startFrac: 0.97 });
+	// The line was passed 100 m... the car has since run 0.55 - 0.03 = 0.52 of a lap: sector 1 done, sector 2 current.
+	const last = 1_000_000 + Math.floor(0.55 * 3000 / 30) * 1000;
+	const v = tr.view(last);
+	assert.deepStrictEqual(v.sectors.map((s) => s.state), ['done', 'current', 'ahead']);
+	near(v.sectors[0].splitMs, 33_333, 5);
+	assert.ok(v.sectors[1].elapsedMs > 0 && v.sectors[1].elapsedMs < 33_333);
+	assert.strictEqual(v.sectors[0].cls, '', 'no earlier lap: no colour');
+});
+
+// One lap with whole-second sector times, a fix every second, the line passed at t0 (ms). Returns the time the lap ends.
+function runLap(tr, t0, secs) {
+	const knots = [[0, 0], [secs[0], 1 / 3], [secs[0] + secs[1], 2 / 3], [secs[0] + secs[1] + secs[2], 1]];
+	const total = knots[3][0];
+	for (let s = 0; s <= total; s++) {
+		let k = 1;
+		while (knots[k][0] < s) { k++; }
+		const [s0, f0] = knots[k - 1], [s1, f1] = knots[k];
+		const f = f0 + (f1 - f0) * (s - s0) / (s1 - s0);
+		tr.feed(s === total ? 0 : f, t0 + s * 1000);
+	}
+	return t0 + total * 1000;
+}
+const T0 = 1_000_000;
+function started() { const tr = LS.createTracker(FR); tr.feed(0.97, T0 - 1000); return tr; }
+
+test('whole-second laps give exact splits, and the lap total is their sum', () => {
+	const tr = started();
+	runLap(tr, T0, [30, 32, 28]);
+	const l = tr.laps()[0];
+	assert.deepStrictEqual(l.splits, [30000, 32000, 28000]);
+	assert.strictEqual(l.totalMs, 90000);
+	assert.deepStrictEqual(l.rated.map((r) => r.cls), ['', '', ''], 'the first lap has nothing to compare with');
+});
+
+test('colours: purple beats every earlier lap\'s sector, green beats the best lap\'s, yellow is slower, level is plain', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 32, 28]);          // A: 90 s
+	t = runLap(tr, t, [31, 31, 29]);               // B: 91 s: S1 slower than A, S2 faster
+	assert.deepStrictEqual(tr.laps()[1].rated.map((r) => r.cls), ['yellow', 'purple', 'yellow'], 'against A (the best lap): S1 +1 s, S2 -1 s (purple: faster than any lap so far), S3 +1 s');
+	assert.deepStrictEqual(tr.laps()[1].rated.map((r) => r.deltaMs), [1000, -1000, 1000]);
+	// C is running: its S1 is compared with the best lap (A: 30 s), purple only if under every earlier S1 (30 s, 31 s).
+	runLap(tr, t, [29, 32, 28]);
+	const c = tr.laps()[2].rated;
+	assert.deepStrictEqual(c.map((r) => r.cls), ['purple', '', ''], 'S1 beats both laps; S2 and S3 equal the best lap\'s: plain (S2 is not purple: B ran 31)');
+	assert.deepStrictEqual(c[1].deltaMs, 0);
+});
+
+test('green: faster than the best lap\'s sector but not the fastest ever in it', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 33, 28]);          // A: 91 s, the best lap so far
+	t = runLap(tr, t, [28, 30, 40]);               // B: 98 s, fast S1 and S2, slow S3 (not the best lap)
+	// Now A (91 s) is still the best lap. C: S1 29 (slower than B's 28 so not purple, faster than A's 30), S2 31.
+	runLap(tr, t, [29, 31, 28]);
+	assert.deepStrictEqual(tr.laps()[2].rated.map((r) => r.cls), ['green', 'green', ''], 'S1/S2 beat the best lap but B holds the best sectors; S3 matches A');
+	// B's S3 was 40: slower than A's 28 -> yellow when it was rated.
+	assert.strictEqual(tr.laps()[1].rated[2].cls, 'yellow');
+});
+
+test('view in the middle of a lap rates the sectors done so far against the stint\'s best lap', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 32, 28]);
+	// Next lap: S1 in 29 s (done), now 5 s into S2.
+	for (let s = 0; s <= 34; s++) {
+		const f = s <= 29 ? s / 29 / 3 : 1 / 3 + (s - 29) / 32 / 3;
+		tr.feed(f, t + s * 1000);
+	}
+	const v = tr.view(t + 34_000);
+	assert.deepStrictEqual(v.sectors.map((s) => s.state), ['done', 'current', 'ahead']);
+	assert.strictEqual(v.sectors[0].splitMs, 29000);
+	assert.strictEqual(v.sectors[0].deltaMs, -1000);
+	assert.strictEqual(v.sectors[0].cls, 'purple');
+	near(v.sectors[1].elapsedMs, 5000, 1);
+	near(v.lapMs, 34_000, 1);
+});
+
+test('a new stint clears the reference; the same key changes nothing', () => {
+	const tr = started();
+	tr.setStint('a');
+	runLap(tr, T0, [30, 32, 28]);
+	tr.setStint('a');
+	assert.strictEqual(tr.laps().length, 1);
+	tr.setStint('b');
+	assert.strictEqual(tr.laps().length, 0);
+});
+
+test('a fix that jumps (off, pit, GPS glitch) spoils the lap in progress but not the next', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 32, 28]);
+	tr.feed(0.2, t + 1000);
+	tr.feed(0.9, t + 2000);                       // a jump of 0.7 of a lap in a second
+	assert.strictEqual(tr.view(t + 2000).valid, false);
+	tr.feed(0.001, t + 3000);                     // through the line: the lap is not kept
+	assert.strictEqual(tr.laps().length, 1);
+	assert.strictEqual(tr.view(t + 3000).valid, true);
+});
+
+test('a hole between fixes spoils the lap in progress: no interpolating through it', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 32, 28]);
+	tr.feed(0.2, t + 1000);
+	tr.feed(0.25, t + 106000);                    // 105 s without a fix, a quarter of a lap further
+	assert.strictEqual(tr.view(t + 106000).valid, false);
+	tr.feed(0.9, t + 120000);
+	tr.feed(0.001, t + 125000);                   // through the line: this lap is not kept
+	assert.strictEqual(tr.laps().length, 1);
+	assert.strictEqual(tr.view(t + 125000).valid, true, 'the next lap starts clean');
+});
+
+test('a hole that ends back past where it began records no lap and no sector', () => {
+	const tr = started();
+	tr.feed(0.30, T0 + 1000);
+	tr.feed(0.35, T0 + 106000);                   // the car stopped and the link was down
+	tr.feed(0.9, T0 + 108000);
+	tr.feed(0.01, T0 + 110000);
+	assert.strictEqual(tr.laps().length, 0);
+});
+
+test('a hidden tab (no fixes for seconds) is a hole; a normal 2 s gap is not', () => {
+	const tr = started();
+	tr.feed(0.10, T0 + 1000);
+	tr.feed(0.11, T0 + 3000);
+	assert.strictEqual(tr.view(T0 + 3000).valid, true);
+	tr.feed(0.13, T0 + 3000 + LS.MAX_FIX_GAP_MS + 1);
+	assert.strictEqual(tr.view(T0 + 13000).valid, false);
+});
+
+test('noise on a stopped car neither invalidates the lap nor re-crosses a boundary', () => {
+	const tr = started();
+	tr.feed(0.0, T0);
+	tr.feed(0.15, T0 + 4000);
+	tr.feed(0.33, T0 + 8000);
+	tr.feed(0.34, T0 + 9000);
+	tr.feed(0.332, T0 + 10_000);
+	tr.feed(0.345, T0 + 11_000);
+	const v = tr.view(T0 + 11_000);
+	assert.strictEqual(v.valid, true);
+	assert.strictEqual(v.crossings.length, 1);
+});
+
+test('fixes out of order or repeated are ignored', () => {
+	const tr = started();
+	tr.feed(0.0, T0);
+	tr.feed(0.2, T0 + 4000);
+	tr.feed(0.1, T0 + 2000);
+	tr.feed(0.2, T0 + 4000);
+	tr.feed(0.5, T0 + 8000);
+	const v = tr.view(T0 + 8000);
+	assert.strictEqual(v.crossings.length, 1);
+	assert.strictEqual(v.valid, true);
+});
+
+test('with no boundaries the lap is one sector and laps still time round', () => {
+	const tr = LS.createTracker([]);
+	tr.feed(0.97, T0 - 1000);
+	tr.feed(0.0, T0);
+	for (let s = 4; s <= 96; s += 4) { tr.feed(s / 100, T0 + s * 1000); }
+	tr.feed(0.99, T0 + 99_000);
+	tr.feed(0.01, T0 + 101_000);
+	assert.strictEqual(tr.laps()[0].totalMs, 100_000);
+	assert.deepStrictEqual(tr.laps()[0].splits, [100_000]);
+});
+
+test('progress: the fix projected onto the outline and moved on by its speed over its age', () => {
+	const fix = { lat: 3 * deg, lon: 500 * deg, utc: 10_000, speed_mps: 50 };
+	const p = LS.progress(T, track, fix, 10_000);
+	near(p.frac, 1 / 6, 1e-6);
+	near(p.offsetM, 3, 1e-6);
+	near(LS.progress(T, track, fix, 12_000).frac, 1 / 6 + 100 / 3000, 1e-6, 'two seconds on at 50 m/s');
+	near(LS.progress(T, track, fix, 60_000).frac, 1 / 6 + 400 / 3000, 1e-6, 'at most 8 s of age is made up');
+	near(LS.progress(T, track, { lat: 3 * deg, lon: 500 * deg, utc: 10_000 }, 12_000).frac, 1 / 6, 1e-6, 'no speed: where the fix was');
+});
+
+const base = { on: true, boundaries: 2, hasOutline: true, fix: { utc: 100_000 }, nowMs: 102_000, offsetM: 4 };
+test('mode: sectors only with the choice on, boundaries, an outline and a fresh fix on the track', () => {
+	assert.deepStrictEqual(LS.mode(base), { mode: 'sectors', reason: null });
+	assert.deepStrictEqual([
+		LS.mode({ ...base, on: false }), LS.mode({ ...base, boundaries: 0 }), LS.mode({ ...base, hasOutline: false }),
+		LS.mode({ ...base, fix: null }), LS.mode({ ...base, nowMs: 100_000 + LS.FIX_FRESH_MS + 1 }), LS.mode({ ...base, offsetM: LS.OFF_TRACK_M + 1 })
+	].map((m) => m.mode + ':' + m.reason), ['time:off', 'time:no-sectors', 'time:no-outline', 'time:no-gps', 'time:stale', 'time:off-track']);
+	assert.strictEqual(LS.mode({ ...base, nowMs: 100_000 + LS.FIX_FRESH_MS }).mode, 'sectors', 'exactly at the limit is still fresh');
+});
+
+test('formatting', () => {
+	assert.strictEqual(LS.fmtSplit(34512), '34.512');
+	assert.strictEqual(LS.fmtSplit(62341), '1:02.341');
+	assert.strictEqual(LS.fmtSplit(5000), '5.000');
+	assert.strictEqual(LS.fmtSplit(null), '\u2013');
+	assert.strictEqual(LS.fmtDelta(123), '+0.123');
+	assert.strictEqual(LS.fmtDelta(-1500), '\u22121.500');
+	assert.strictEqual(LS.fmtDelta(0), '+0.000');
+	assert.strictEqual(LS.fmtDelta(null), '');
+});
+
+// The distances the server works out (src/TrackSectors.php) are the ones this reads off the same outline.
+test('the bundled COTA outline: the server\'s lap length and the browser\'s agree', () => {
+	const cota = JSON.parse(require('fs').readFileSync(__dirname + '/../src/tracks/cota.json', 'utf8')).outline;
+	const t = T.build(cota);
+	const fixture = JSON.parse(require('fs').readFileSync(__dirname + '/fixtures/cota-sectors.json', 'utf8'));
+	near(t.length, fixture.length_m, 0.1, 'lap length');
+	fixture.boundaries.forEach((b) => {
+		const xy = T.toXY(t, b.lat, b.lon);
+		near(T.project(t, xy[0], xy[1]).frac * t.length, b.distance_m, 0.6, 'boundary ' + b.n);
+	});
+});
+
+console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

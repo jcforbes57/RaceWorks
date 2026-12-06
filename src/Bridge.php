@@ -46,7 +46,7 @@ final class Bridge {
 		unset($car);
 		$events = [];
 		$rows = $this->s->all(
-			'SELECT e.id, e.name, e.start_date, e.end_date, e.race_monitor_race, COALESCE(t.timezone, tm.timezone) AS zone
+			'SELECT e.id, e.name, e.start_date, e.end_date, e.race_monitor_race, e.track_id, t.name AS track_name, t.short_name AS track_short, COALESCE(t.timezone, tm.timezone) AS zone
 			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id JOIN teams tm ON tm.id = e.team_id
 			 WHERE e.team_id = :team_id AND e.start_date <= DATE_ADD(UTC_DATE(), INTERVAL 3 DAY) AND e.end_date >= DATE_SUB(UTC_DATE(), INTERVAL 3 DAY)
 			 ORDER BY e.start_date, e.id',
@@ -58,6 +58,8 @@ final class Bridge {
 			$events[] = [
 				'id' => $e['id'], 'name' => $e['name'], 'starts_on' => $e['start_date'], 'ends_on' => $e['end_date'],
 				'timezone' => $e['zone'], 'race_monitor_race' => $e['race_monitor_race'] ?: null,
+				// The event's track, for GET /api/tracks/{slug}.json (sectors and corners).
+				'track' => $e['track_id'] ? ['id' => $e['track_id'], 'slug' => TrackSectors::slugOf(['name' => $e['track_name'], 'short_name' => $e['track_short']]), 'name' => $e['track_name']] : null,
 				'entries' => $this->s->all(
 					"SELECT en.asset_id, COALESCE(NULLIF(en.race_number, ''), a.default_number, '') AS number
 					 FROM event_entries en JOIN assets a ON a.id = en.asset_id AND a.team_id = en.team_id

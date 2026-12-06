@@ -87,17 +87,36 @@
 		return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 	}
 
-	/** The fraction of the lap at the outline point nearest [x, y] (projected onto its segment). */
-	function fractionAt(track, x, y) {
-		var pts = track.pts, n = pts.length, best = Infinity, at = 0;
+	/**
+	 * The outline point nearest [x, y] (projected onto its segment):
+	 * { frac: the fraction of the lap there, offset: metres from [x, y] to it, point: [x, y] of it }.
+	 */
+	function project(track, x, y) {
+		var pts = track.pts, n = pts.length, best = Infinity, at = 0, pt = pts[0];
 		for (var i = 0; i < n; i++) {
 			var a = pts[i], b = pts[(i + 1) % n];
 			var dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy;
 			var t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / len2)) : 0;
 			var d = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
-			if (d < best) { best = d; at = track.cum[i] + t * Math.sqrt(len2); }
+			if (d < best) { best = d; at = track.cum[i] + t * Math.sqrt(len2); pt = [a[0] + t * dx, a[1] + t * dy]; }
 		}
-		return at / track.length;
+		return { frac: (at / track.length) % 1, offset: best, point: pt };
+	}
+
+	/** The fraction of the lap at the outline point nearest [x, y]. */
+	function fractionAt(track, x, y) { return project(track, x, y).frac; }
+
+	/** [x, y] metres on the track's flat plane → [lat, lon]. */
+	function toLatLon(track, x, y) {
+		return [track.lat0 + y / M_PER_DEG, track.lon0 + x / (M_PER_DEG * track.k)];
+	}
+
+	/** The direction of travel at a fraction of the lap, as a unit [dx, dy] (east, north). */
+	function headingAt(track, frac) {
+		var e = 0.002 * 5000 / Math.max(track.length, 1) + 1e-6;
+		var a = pointAt(track, frac - e), b = pointAt(track, frac + e);
+		var len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+		return [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
 	}
 
 	/**
@@ -180,7 +199,7 @@
 
 	return {
 		CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
-		build: build, toXY: toXY, pointAt: pointAt, fractionAt: fractionAt, aheadOf: aheadOf,
+		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
 		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution
 	};
 }));

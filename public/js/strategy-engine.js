@@ -1626,6 +1626,16 @@
 	}
 
 	/**
+	 * Whether the lap clock's tick must draw the sheet again: Race Monitor's
+	 * finish came or went since the sheet was drawn ($drawnOver, the
+	 * official it was drawn with). A result without official counts as not
+	 * finished, so the tick of a sheet that is not over never redraws it.
+	 */
+	function raceOverChanged(end, drawnOver) {
+		return !!(end && end.official) !== !!drawnOver;
+	}
+
+	/**
 	 * Until when something still going (a flag with no end) counts: now, or
 	 * when telemetry was last seen once that is more than staleS ago.
 	 */
@@ -2047,6 +2057,7 @@
 		raceClockStart: raceClockStart,
 		liveUntil: liveUntil,
 		sessionOver: sessionOver,
+		raceOverChanged: raceOverChanged,
 		redPeriods: redPeriods,
 		lapToMs: lapToMs,
 		compute: compute,

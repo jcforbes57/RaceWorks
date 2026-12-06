@@ -17,8 +17,8 @@
 (function () {
 	'use strict';
 	var box = document.getElementById('track-map');
-	var T = window.TrackMapCore;
-	if (!box || !T) { return; }
+	var T = window.TrackMapCore, D = window.TrackMapDraw;
+	if (!box || !T || !D) { return; }
 	var NS = 'http://www.w3.org/2000/svg';
 	var POLL_MS = 1000;
 	var DRAW_MS = 500;
@@ -71,37 +71,25 @@
 
 	// ── Server data ─────────────────────────────────────────────────────────
 
-	function poll() {
-		if (!isOpen() || document.hidden) { return; }
-		var asked = Date.now();
-		RW.getJSON(url).then(function (d) {
-			fetchFailed = false;
-			data = d;
-			if (d.now_ms) { skewMs = d.now_ms - Math.round((asked + Date.now()) / 2); }
-			var key = (d.outline || []).length ? d.outline_source + ':' + d.outline.length + ':' + d.outline[0].join(',') : '';
-			if (key !== trackKey) { trackKey = key; track = key ? T.build(d.outline) : null; drawTrack(); }
-			draw();
-		}).catch(function () { fetchFailed = true; draw(); });
+	function onData(d, skew) {
+		fetchFailed = false;
+		data = d;
+		if (skew !== null) { skewMs = skew; }
+		var key = (d.outline || []).length ? d.outline_source + ':' + d.outline.length + ':' + d.outline[0].join(',') : '';
+		if (key !== trackKey) { trackKey = key; track = key ? T.build(d.outline) : null; drawTrack(); }
+		draw();
 	}
+	function onError() { fetchFailed = true; draw(); }
+	function poll() { if (window.RWMapFeed) { window.RWMapFeed.poll(); } }
+	if (window.RWMapFeed) { window.RWMapFeed.subscribe(url, { want: isOpen, onData: onData, onError: onError }); }
 
 	// ── The outline ─────────────────────────────────────────────────────────
 
 	function drawTrack() {
-		svg.textContent = '';
 		layer = null;
-		if (!track) { return; }
-		var xs = track.pts.map(function (p) { return p[0]; }), ys = track.pts.map(function (p) { return -p[1]; });
-		var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs), minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
-		size = Math.max(maxX - minX, maxY - minY, 1);
-		var pad = size * 0.05;
-		svg.setAttribute('viewBox', [minX - pad, minY - pad, maxX - minX + 2 * pad, maxY - minY + 2 * pad].map(function (v) { return v.toFixed(1); }).join(' '));
-		var d = 'M' + track.pts.map(function (p) { return p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1); }).join('L') + 'Z';
-		svg.appendChild(el('path', { 'class': 'tm-road-edge', d: d, 'stroke-width': (size * 0.022).toFixed(1) }));
-		svg.appendChild(el('path', { 'class': 'tm-road', d: d, 'stroke-width': (size * 0.014).toFixed(1) }));
-		// The start/finish line: across the track at its first point.
-		var a = track.pts[0], b = track.pts[1], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-		var nx = -(b[1] - a[1]) / len * size * 0.02, ny = (b[0] - a[0]) / len * size * 0.02;
-		svg.appendChild(el('line', { 'class': 'tm-sf', x1: (a[0] - nx).toFixed(1), y1: (-(a[1] - ny)).toFixed(1), x2: (a[0] + nx).toFixed(1), y2: (-(a[1] + ny)).toFixed(1), 'stroke-width': (size * 0.006).toFixed(1) }));
+		var drawn = D.drawRoad(svg, track);
+		if (!drawn) { return; }
+		size = drawn.size;
 		layer = el('g', { 'class': 'tm-cars' });
 		svg.appendChild(layer);
 	}
@@ -280,8 +268,6 @@
 			if (box.open) { poll(); }
 		});
 	}
-	document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); } });
 	poll();
-	setInterval(poll, POLL_MS);
 	setInterval(draw, DRAW_MS);
 })();

@@ -125,7 +125,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 	<p class="live-fuel-note" id="live-fuel-note" hidden></p>
 
 	<div class="tl race-bar" id="race-bar" aria-label="Race progress and fuel stop windows"></div>
-	<div class="lap-clock" id="lap-clock" aria-label="Where the car should be on this lap"></div>
+	<div class="lap-clock" id="lap-clock" data-map-url="<?= e('/strategy/' . $plan['id'] . '/map.json') ?>" aria-label="Where the car should be on this lap"></div>
 </div>
 
 <section class="tires-panel" id="tires-panel" aria-label="Tires" hidden></section>
@@ -200,6 +200,8 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 	<p class="field-error" id="f-error" hidden></p>
 </form>
 
+<!-- Everything below the lap list slides up over it as the page scrolls (rw.css: .sheet-below) -->
+<div class="sheet-below">
 <?php if ($mode === 'practice'): ?>
 <section class="run-panel" id="run-panel" aria-live="polite"></section>
 <?php endif; ?>
@@ -341,6 +343,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 		</form>
 	<?php endif; ?>
 </details>
+</div>
 
 <script type="application/json" id="strategy-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
 <script src="<?= e(asset('js/fuel-anchor.js')) ?>" defer></script>
@@ -348,6 +351,10 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 <script src="<?= e(asset('js/strategy-rivals.js')) ?>" defer></script>
 <script src="<?= e(asset('js/inline-edit.js')) ?>" defer></script>
 <script src="<?= e(asset('js/sheet-layout.js')) ?>" defer></script>
+<script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>
+<script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>
+<script src="<?= e(asset('js/lap-sectors-core.js')) ?>" defer></script>
+<script src="<?= e(asset('js/lap-sectors.js')) ?>" defer></script>
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
 <script src="<?= e(asset('js/race-control.js')) ?>" defer></script>

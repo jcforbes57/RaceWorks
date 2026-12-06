@@ -734,11 +734,16 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .readout.panels .pn .subs { margin-top: 3px; font: 0.73rem/1.55 var(--mono); color: var(--text-2); }
 .readout.panels .pn .subs span { white-space: nowrap; }
 /* Each line of figures wraps on its own; a single figure only shortens (…) when it is wider than the whole panel. */
-.readout.panels .pn .subs .ln { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.readout.panels .pn .subs .ln { display: flex; flex-wrap: wrap; column-gap: 10px; }
 .readout.panels .pn .subs .ln > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .readout.panels .pn .subs .opens:empty, .readout.panels .pn .subs .stop-closes:empty { display: none; }
 @media (min-width: 761px) { .readout.panels > .pn { min-height: 118px; } }
 .readout.panels .pn .subs .k { color: var(--text-3); font-family: var(--font); }
+/* Every figure in the boxes' lines (kv() in strategy.js): label normal, value bold. */
+.readout.panels .pn .subs .k { font-weight: 400; }
+.readout.panels .pn .subs .v { color: var(--text); font-weight: 700; }
+.readout.panels .pn .lbl .kv { margin: 0 auto 0 8px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.readout.panels .pn .lbl .kv .v { color: var(--text); font: 700 0.7rem var(--mono); }
 .readout.panels .pn .subs .sep { color: var(--text-3); margin: 0 5px; }
 .readout.panels .pn .subs .who { color: var(--text); font-weight: 700; font-family: var(--font); }
 .readout.panels .pn .subs .good { color: var(--green-hi); }
@@ -757,6 +762,7 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .readout.panels .pn.pace .subs .sep { margin: 0 3px; }
 .readout.panels .pn .subs .best { color: #b39ddb; font-weight: 700; }
 .readout.panels .pn .subs .best .k { font-weight: 400; }
+.readout.panels .pn .subs .best .v { color: inherit; }
 .readout.panels .tires { cursor: help; border-bottom: 1px dotted var(--text-3); }
 .readout.panels .corners { display: none; color: var(--text-3); font-size: 0.64rem; }
 .readout.panels .pn.pace summary { display: none; list-style: none; }
@@ -812,8 +818,21 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .pinned .dot[data-on="0"] { background: transparent; border: 2px solid var(--text-3); box-sizing: border-box; }
 body.pin-on .flag-banner { top: var(--pin-h, 30px); }
 
-/* The lap table fills the screen below the pinned line */
-.run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px) - 10px); margin-top: 8px; }
+/* The lap table fills the screen below the pinned line and flag banner */
+.run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px) - var(--ban-h, 0px) - 10px); margin-top: 8px; }
+/* The lap list sticks below the pinned line and flag banner while the page
+   scrolls, and what follows it (the lap entry line, then .sheet-below) slides
+   up over it, so its column headers stay on screen as long as any lap row is. */
+@media screen {
+	.run-sheet .sheet-wrap { position: sticky; top: var(--ban-h, 0px); z-index: 1; background: var(--bg); }
+	body.pin-on:not(.hdr-pinned).run-sheet .sheet-wrap { top: calc(var(--pin-h, 30px) + var(--ban-h, 0px)); }
+	/* room for the lap entry line under the stuck list, so it never covers the latest laps */
+	body:not(.hdr-pinned).run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px) - var(--ban-h, 0px) - var(--entry-h, 0px) - 10px); }
+	.run-sheet .lap-entry, .run-sheet .sheet-below { position: relative; z-index: 2; background: var(--bg); }
+	.run-sheet .sheet-below { display: flow-root; }
+	/* fills the entry line's bottom margin, which would otherwise show a strip of laps */
+	body:not(.hdr-pinned).run-sheet .lap-entry { box-shadow: 0 12px 0 var(--bg); }
+}
 
 /* Wide screens can breathe */
 @media (min-width: 1600px) {
@@ -830,6 +849,18 @@ body.pin-on .flag-banner { top: var(--pin-h, 30px); }
 	.hdr .race-window.next .race-window-no { display: inline; }
 }
 @media (max-width: 1100px) { .strat-weather .wx-icon { display: none; } }
+/* Six boxes across a tablet or small laptop: smaller headlines so none runs past its box. */
+@media (min-width: 761px) and (max-width: 1100px) {
+	.readout.panels .pn .big { font-size: 1.45rem; }
+	.readout.panels .pn.drv .big, .readout.panels .pn.pace .big { font-size: 1.35rem; }
+	.readout.panels .pn.fuel .big { gap: 2px 5px; flex-wrap: wrap; }
+	.readout.panels .pn.drv .big { white-space: normal; }
+	.readout.panels .pn.drv .big small { display: inline-block; white-space: nowrap; }
+	.readout.panels .pn.fuel .big .band { font-size: 1.25rem; padding: 0 5px; }
+	.readout.panels .pn.fuel .big .band.res { font-size: 0.78rem; }
+	.readout.panels .pn .big small { margin-left: 2px; }
+	.readout.panels .pn .subs { font-size: 0.68rem; }
+}
 @media (min-width: 761px) and (max-width: 1320px) { .strat-weather .wx-icon, .strat-weather .wx-rain.lo { display: none; } .strip { gap: 10px; } }
 
 /* Phone: a condensed strip, stacked panels, Pace collapsed, the table in its own scroll box */
@@ -869,7 +900,7 @@ body.pin-on .flag-banner { top: var(--pin-h, 30px); }
 	.pinned { padding: 0 8px; gap: 6px; font-size: 0.66rem; }
 	.pinned .rm-flag { padding: 4px 6px; font-size: 0.58rem; }
 	.pinned .opt, .pinned .lv, .pinned .u { display: none; }
-	.run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px)); }
+	.run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px) - var(--ban-h, 0px)); }
 }
 .telemetry-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
 .telemetry-state .stale { color: var(--orange); }
@@ -1729,7 +1760,7 @@ body.hdr-pinned .hdr { position: sticky; top: var(--ban-h, 0px); z-index: 45; ba
 body.hdr-pinned .pinned { display: none; }
 body.hdr-pinned .flag-banner { top: 0; z-index: 46; }
 body.hdr-pinned.run-sheet .sheet-wrap { position: sticky; top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); z-index: 1; background: var(--bg); max-height: calc(100dvh - var(--ban-h, 0px) - var(--hdr-h, 0px) - var(--entry-h, 0px)); scroll-padding: 34px 0 8px; }
-body.hdr-pinned.run-sheet .lap-entry { max-height: 45dvh; overflow-y: auto; position: sticky; bottom: 0; z-index: 2; background: var(--bg); margin-bottom: 0; scroll-margin-top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); }
+body.hdr-pinned.run-sheet .lap-entry { max-height: 45dvh; overflow-y: auto; position: sticky; bottom: 0; z-index: 3; background: var(--bg); margin-bottom: 0; scroll-margin-top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); }
 @media (max-width: 760px) { .pin-btn { display: none; } }
 
 /* The lap clock: a line under the timeline with a dot for where the car should be on this lap, the lap's due time on the right. */
@@ -1743,6 +1774,28 @@ body.hdr-pinned.run-sheet .lap-entry { max-height: 45dvh; overflow-y: auto; posi
 .lap-clock.flag-yellow .lap-clock-line { border-color: var(--yellow); }
 .lap-clock.due .lap-clock-dot { background: var(--orange); }
 .lap-clock.due .lap-clock-text { color: var(--orange); }
+
+/* The lap clock split at the track's sector boundaries (public/js/lap-sectors.js): the bar is by distance and the dot is the car. */
+.lap-clock.lc-sectors { flex-wrap: wrap; row-gap: 6px; }
+.lap-clock.lc-sectors .lap-clock-line { height: 22px; border-radius: 4px; overflow: visible; }
+.lc-seg { position: absolute; top: 0; bottom: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 6px; overflow: hidden; font: 0.68rem var(--mono); color: var(--text-3); white-space: nowrap; border-radius: 3px; transition: background 0.3s; }
+.lc-seg .lc-n { color: var(--text-2); }
+.lc-seg.lc-current { background: rgba(255, 255, 255, 0.05); }
+.lc-seg.lc-done { background: rgba(255, 255, 255, 0.10); color: var(--text); }
+.lc-seg.lc-done.lc-green { background: rgba(70, 200, 110, 0.28); }
+.lc-seg.lc-done.lc-yellow { background: rgba(240, 200, 60, 0.28); }
+.lc-seg.lc-done.lc-purple { background: rgba(176, 108, 255, 0.40); }
+.lc-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text-2); }
+.lap-clock.lc-sectors .lap-clock-dot { z-index: 2; }
+.lc-chips { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 4px 14px; font: 0.75rem var(--mono); color: var(--text-2); }
+.lc-chip b { color: var(--text-3); font-weight: 600; margin-right: 2px; }
+.lc-chip i { font-style: normal; }
+.lc-chip.lc-current { color: var(--text); }
+.lc-chip.lc-ahead { color: var(--text-3); }
+.lc-chip.lc-done.lc-green, .lc-chip.lc-done.lc-green i { color: var(--green-hi); }
+.lc-chip.lc-done.lc-yellow, .lc-chip.lc-done.lc-yellow i { color: var(--yellow); }
+.lc-chip.lc-done.lc-purple, .lc-chip.lc-done.lc-purple i { color: #c79bff; }
+.lc-chip.lc-tail { margin-left: auto; color: var(--text-3); }
 @media (max-width: 700px) {
 	.lap-clock { flex-wrap: wrap; }
 	.lap-clock-text { min-width: 0; text-align: left; }

@@ -147,4 +147,33 @@ test('our GPS dot: projected onto the outline and moved on by speed x age', () =
 	assert.deepStrictEqual(at(3 * deg, 500 * deg, null, 2000), [500, 3], 'no speed: the fix as it is');
 });
 
+
+test('project: the nearest outline point, how far off it was, and the fraction there', () => {
+	const t = T.build(rect);
+	const p = T.project(t, 500, 40);
+	near(p.frac, 1 / 6, 1e-6);
+	near(p.offset, 40, 1e-6);
+	assert.deepStrictEqual(p.point.map(Math.round), [500, 0]);
+	assert.strictEqual(T.fractionAt(t, 500, 40), p.frac);
+	assert.ok(T.project(t, -0.0001, -0.0001).frac < 1e-6, 'on the line it is 0, never 1');
+});
+
+test('toLatLon turns a flat point back into the lat/lon it came from', () => {
+	const ll = [30.1319, -97.6399];
+	const t = T.build([ll, [30.1329, -97.6389], [30.1339, -97.6409]]);
+	const xy = T.toXY(t, 30.1325, -97.6395);
+	const back = T.toLatLon(t, xy[0], xy[1]);
+	near(back[0], 30.1325, 1e-9);
+	near(back[1], -97.6395, 1e-9);
+});
+
+test('headingAt: a unit vector along the way the lap runs', () => {
+	const t = T.build(rect);
+	const h = T.headingAt(t, 1 / 6);
+	near(h[0], 1, 1e-6); near(h[1], 0, 1e-6);
+	const up = T.headingAt(t, 0.4);
+	near(up[1], 1, 1e-6);
+	near(Math.hypot(...T.headingAt(t, 0.5)), 1, 1e-9);
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

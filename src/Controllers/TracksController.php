@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace RaceWorks\Controllers;
 
 use RaceWorks\Core\Request;
+use RaceWorks\Core\Response;
+use RaceWorks\TrackSectors;
 
 final class TracksController {
 	public function index(Request $request): string {
@@ -45,6 +47,34 @@ final class TracksController {
 			'events' => $events,
 			'totals' => $totals,
 		]);
+	}
+
+	/** The sector and corner editor: a large map of the track (public/js/track-sectors-editor.js). */
+	public function sectors(Request $request, string $id): string {
+		$track = scope()->findOrFail('tracks', $id);
+		return view('tracks/sectors', [
+			'title' => $track['name'] . ' · Sectors and corners',
+			'nav' => 'tracks',
+			'wide' => true,
+			'track' => $track,
+		]);
+	}
+
+	/** What the editor loads: every corner, confirmed or not. */
+	public function sectorsJson(Request $request, string $id): Response {
+		$track = scope()->findOrFail('tracks', $id);
+		return Response::json(TrackSectors::document(scope(), $track, (int) round(microtime(true) * 1000), false) + ['version' => TrackSectors::version(scope(), $track)]);
+	}
+
+	public function saveSectors(Request $request, string $id): Response {
+		$track = scope()->findOrFail('tracks', $id);
+		$now = (int) round(microtime(true) * 1000);
+		$errors = TrackSectors::save(scope(), $track, $request->json() ?? [], $now);
+		if ($errors) {
+			return Response::json(['error' => implode(' ', $errors), 'errors' => $errors], $errors === [TrackSectors::CONFLICT] ? 409 : 422);
+		}
+		$track = scope()->findOrFail('tracks', $id);
+		return Response::json(['ok' => true] + TrackSectors::document(scope(), $track, $now, false) + ['version' => TrackSectors::version(scope(), $track)]);
 	}
 
 	public function series(Request $request): string {
