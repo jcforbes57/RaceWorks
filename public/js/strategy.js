@@ -431,7 +431,7 @@
 			moving.moved = arrived.moved;
 			moving.el.value = arrived.value;
 			// The cap is on the typing only: the row's notes in front don't use it up.
-			moving.el.maxLength = arrived.offset + IE.NOTE_MAX;
+			moving.el.maxLength = arrived.offset + IE.NOTE_TYPED_MAX;
 			paintNoteCount(moving);
 			if (caret) { caret = { start: caret.start + arrived.offset, end: caret.end + arrived.offset }; }
 		} else if (inline.open && IE.reanchor(rows, inline.open) < 0) {
@@ -3334,6 +3334,7 @@
 		f.pit.checked = false;
 		f.full.checked = true;
 		f.incar.value = f.added.value = f.plugged.value = f.dash.value = f.notes.value = '';
+		f.notes.maxLength = IE.NOTE_TYPED_MAX;
 		fillStop(null);
 		showPitFields(false);
 		f.submit.textContent = 'Add lap';
@@ -3361,6 +3362,8 @@
 		f.plugged.value = lap.seconds_plugged === null || lap.seconds_plugged === undefined ? '' : lap.seconds_plugged;
 		f.dash.value = state.editDashText = IE.dashOpening(lap, inlineText);
 		f.notes.value = lap.notes || '';
+		// Editing a lap's notes in the form is the whole notes; a new lap's note is one typed piece.
+		f.notes.maxLength = IE.NOTE_ROW_MAX;
 		fillStop(lap);
 		showPitFields(f.pit.checked);
 		f.submit.textContent = 'Update lap';
@@ -3602,7 +3605,8 @@
 	// Near the notes limit, how many characters are left to type (IE.noteLeft).
 	function paintNoteCount(o) {
 		if (!o.count || !o.el) { return; }
-		var left = IE.noteLeft(o.el.value, o.moved);
+		var row = sheetRow(o.id);
+		var left = IE.noteLeft(o.el.value, o.moved, !!(row && row.predicted));
 		o.count.hidden = left > 30;
 		o.count.textContent = left > 0 ? left + ' left' : 'Limit reached';
 	}
@@ -3635,7 +3639,8 @@
 			el = document.createElement(o.key === 'notes' ? 'textarea' : 'input');
 			if (o.key === 'notes') {
 				el.rows = 1;
-				el.maxLength = IE.NOTE_MAX;
+				// A real lap's cell is the whole notes; a forecast lap's note is one typed piece.
+				el.maxLength = lap.predicted ? IE.NOTE_TYPED_MAX : IE.NOTE_ROW_MAX;
 				o.count = cell('div', '', 'ie-count');
 				o.count.hidden = true;
 			} else { el.type = 'text'; }
@@ -3731,6 +3736,8 @@
 	function restoreInline(caret) {
 		var o = inline.open;
 		if (!o) { return; }
+		// The cell was built off the page, where a textarea has no height to fit to: fit it now it is placed.
+		if (o.el && o.el.isConnected) { fitTextarea(o.el); }
 		var td = o.pop && cellEl(o.id, o.key);
 		if (td) { placePopover(o, td); }
 		if (caret && o.el && o.el.isConnected) {

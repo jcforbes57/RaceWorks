@@ -2883,28 +2883,44 @@ check($pnRow(5) === 'refuel detected', 'planned notes: typed text cleared: only 
 $pnCases = json_decode(file_get_contents(__DIR__ . '/fixtures/without-planned.json'), true)['cases'];
 $pnBad = array_values(array_filter($pnCases, fn ($c) => PlannedNotes::withoutPlanned($c['notes'], $c['planned']) !== $c['want']));
 check(count($pnCases) >= 10 && $pnBad === [], 'planned notes: withoutPlanned runs the shared case table (as the JS twin does)' . ($pnBad ? ': ' . $pnBad[0]['why'] : ''));
-// Text a person typed is never cut or dropped to fit the 255-character column (code points): automatic and planned text give way.
+// Text a person typed is never cut or dropped: each typed piece is capped at 255 where it is typed, a lap's notes hold 1000
+// (migration 050), so the pieces of one lap fit side by side. Past 1000, automatic and planned text give way.
 $pnT250 = str_repeat('T', 250);
+check(PlannedNotes::MAX === 1000 && PlannedNotes::TYPED_MAX === 255, 'notes: a lap holds 1000 characters, each typed piece 255');
 $sl($pnPlan, [$slLap(Uuid::v7(), 6)]);
 $a->execute("UPDATE strategy_laps SET notes = 'refuel detected' WHERE team_id = :team_id AND plan_id = :p AND seq = 6", ['p' => $pnPlan]);
 PlannedNotes::set($a, $pnPlan, 6, $pnT250, '');
-check(str_ends_with((string) $pnRow(6), $pnT250) && mb_strlen((string) $pnRow(6)) <= 255 && str_starts_with((string) $pnRow(6), 're'),
-	'notes at the limit: 250 typed onto a "refuel detected" row keeps all 250, the automatic note gives way (' . mb_strlen((string) $pnRow(6)) . ')');
+check($pnRow(6) === 'refuel detected · ' . $pnT250, 'notes: 250 typed onto a "refuel detected" row: both whole');
+$pnFull = str_repeat('r', 250) . ' · bo';
 $sl($pnPlan, [$slLap(Uuid::v7(), 7)]);
-$a->execute('UPDATE strategy_laps SET notes = :n WHERE team_id = :team_id AND plan_id = :p AND seq = 7', ['p' => $pnPlan, 'n' => str_repeat('r', 250) . ' · bo']);
+$a->execute('UPDATE strategy_laps SET notes = :n WHERE team_id = :team_id AND plan_id = :p AND seq = 7', ['p' => $pnPlan, 'n' => $pnFull]);
 PlannedNotes::set($a, $pnPlan, 7, 'Hit by 120', 'box now');
-check(str_ends_with((string) $pnRow(7), ' · Hit by 120') && mb_strlen((string) $pnRow(7)) === 255, 'notes at the limit: typing onto a row already at 255 keeps the typing whole, the row\'s old notes give way');
+check($pnRow(7) === $pnFull . ' · Hit by 120', 'notes: typing onto a row of 255: both kept, nothing cut');
 $pnFill = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'PN long', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
 $pnLongPlanned = str_repeat('p', 253);
 PlannedNotes::set($a, $pnFill, 1, $pnLongPlanned);
 $sl($pnFill, [$slLap(Uuid::v7(), 1, ['notes' => 'Driver says the brakes are fading into T1'])]);
-$pnFillNotes = (string) $a->value('SELECT notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 1', ['p' => $pnFill]);
-check(str_starts_with($pnFillNotes, 'Driver says the brakes are fading into T1 · p') && mb_strlen($pnFillNotes) === 255,
-	'notes at the limit: a lap-form note with a 253-character planned note keeps the form note whole, the planned note is cut');
-check(PlannedNotes::appendTyped(str_repeat('🏁', 250), 'ok') === str_repeat('🏁', 250) . ' · ok' && PlannedNotes::appendTyped(str_repeat('🏁', 255), 'ok') === str_repeat('🏁', 250) . ' · ok'
-	&& PlannedNotes::foldPlanned('form note', str_repeat('p', 255)) === 'form note · ' . str_repeat('p', 243) && PlannedNotes::foldPlanned(str_repeat('f', 255), 'planned') === str_repeat('f', 255)
-	&& PlannedNotes::appendTyped(str_repeat('a', 10), str_repeat('t', 255)) === str_repeat('t', 255),
-	'notes at the limit: characters are code points; a full row of typed text drops the planned note; typed text of the full length drops the automatic one');
+check($a->value('SELECT notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 1', ['p' => $pnFill]) === 'Driver says the brakes are fading into T1 · ' . $pnLongPlanned,
+	'notes: a lap-form note with a 253-character planned note: both whole');
+// Review round 4 (merge4): two full typed pieces never cut each other.
+$pnForm = 'F' . str_repeat('f', 198) . 'Z';
+check(PlannedNotes::appendTyped($pnForm, str_repeat('t', 100)) === $pnForm . ' · ' . str_repeat('t', 100)
+	&& PlannedNotes::foldPlanned(str_repeat('o', 200), str_repeat('n', 100)) === str_repeat('o', 200) . ' · ' . str_repeat('n', 100)
+	&& PlannedNotes::foldPlanned('Driver says the brakes are fading into T1', str_repeat('p', 254)) === 'Driver says the brakes are fading into T1 · ' . str_repeat('p', 254)
+	&& PlannedNotes::appendTyped(str_repeat('a', 255), str_repeat('t', 255)) === str_repeat('a', 255) . ' · ' . str_repeat('t', 255),
+	'notes: a lap-form note, a planned note and a typed note of up to 255 each are kept whole together');
+$pnFm = PlannedNotes::foldPlanned(str_repeat('o', 200), str_repeat('n', 100));
+check(PlannedNotes::foldPlanned($pnFm, str_repeat('n', 100)) === $pnFm, 'notes: folding the same planned note again changes nothing');
+// Past the 1000 a lap holds (four full pieces): the automatic or planned text gives way, never the typed.
+check(PlannedNotes::appendTyped(str_repeat('🏁', 1000), 'ok') === str_repeat('🏁', 995) . ' · ok' && PlannedNotes::foldPlanned(str_repeat('f', 1000), 'planned') === str_repeat('f', 1000)
+	&& mb_strlen(PlannedNotes::foldPlanned(str_repeat('f', 900), str_repeat('p', 255))) === 1000,
+	'notes: past 1000 characters (code points) the planned or automatic text gives way');
+// The lap save keeps a whole cell of up to 1000 (a moved editor whose row note was edited too saves the whole cell).
+$pnWhole = 'refuel ok · ' . str_repeat('T', 249) . 'END';
+$sl($pnPlan, [$slLap(Uuid::v7(), 21, ['notes' => $pnWhole])]);
+check($pnRow(21) === $pnWhole, 'notes: a whole-cell save of 264 characters is stored whole');
+$sl($pnPlan, [$slLap(Uuid::v7(), 22, ['notes' => str_repeat('n', 1000)])]);
+check(mb_strlen((string) $pnRow(22)) === 1000, 'notes: the column holds 1000 characters');
 
 // An insert that fails takes the delete with it.
 try {

@@ -227,12 +227,29 @@ test('a moved note keeps the typed text whole, whatever the row already holds', 
 	assert.deepStrictEqual(IE.movedNoteSave(b.moved, b.value + ' this lap'), { seq: 164, note: 'Hit by 120 this lap', replaces: 'box now' });
 });
 
-test('noteLeft: the 255 cap counts only the typing, in code points', () => {
-	assert.strictEqual(IE.noteLeft('x'.repeat(250), null), 5);
-	assert.strictEqual(IE.noteLeft('\u{1F3C1}'.repeat(250), null), 5, 'emoji count one each');
+test('noteLeft: a typed piece is capped at 255, a lap\'s whole notes at 1000, in code points', () => {
+	assert.strictEqual(IE.noteLeft('x'.repeat(250), null, true), 5, 'a forecast lap\'s note: one typed piece');
+	assert.strictEqual(IE.noteLeft('\u{1F3C1}'.repeat(250), null, true), 5, 'emoji count one each');
+	assert.strictEqual(IE.noteLeft('x'.repeat(250), null, false), 750, 'a real lap\'s cell: the whole notes');
 	const b = IE.arrivedNote([{ id: 'l164', seq: 164, notes: 'r'.repeat(250) }], { id: 'forecast-164', key: 'notes', opening: '' }, 'abc');
-	assert.strictEqual(IE.noteLeft(b.value, b.moved), 252, 'the row\'s 250 in front use none of it');
-	assert.strictEqual(IE.noteLeft('', null), 255);
+	assert.strictEqual(IE.noteLeft(b.value, b.moved, false), 252, 'moved: only the typing counts, the row\'s 250 in front use none of it');
+	assert.strictEqual(IE.noteLeft('', null, false), 1000);
+});
+
+// Review round 4 (notes4): the crew corrects the row's own note in a moved editor, so the save is a whole-cell edit.
+test('a moved editor whose row note is edited too saves the whole cell with every typed character', () => {
+	const typed = 'T'.repeat(249) + 'END';
+	const a = IE.arrivedNote([{ id: 'l5', seq: 5, notes: 'refuel detected' }], { id: 'forecast-5', key: 'notes', opening: '' }, typed);
+	const edited = a.value.replace('refuel detected', 'refuel ok');
+	assert.strictEqual(IE.movedNoteSave(a.moved, edited), null, 'a whole-cell edit');
+	const res = IE.applyEdit(lap({ notes: 'refuel detected' }), 'notes', edited, ctx);
+	assert.strictEqual(res.lap.notes, 'refuel ok · ' + typed, 'all of it, END included');
+});
+
+test('notes over 1000 characters are refused, never cut', () => {
+	const res = IE.applyEdit(lap({ notes: null }), 'notes', 'x'.repeat(1001), ctx);
+	assert.ok(res.error && /1 too many/.test(res.error), res.error);
+	assert.strictEqual(IE.applyEdit(lap({ notes: null }), 'notes', '\u{1F3C1}'.repeat(1000), ctx).lap.notes.length, 2000, '1000 emoji fit');
 });
 
 test('arrivedNote: only a note editor on a forecast lap moves', () => {

@@ -87,7 +87,11 @@
 	// PlannedNotes::withoutPlanned (src/PlannedNotes.php); both run the cases
 	// in tests/fixtures/without-planned.json.
 	var NOTE_JOIN = ' \u00b7 ';
-	var NOTE_MAX = 255;
+	// A lap's notes hold up to NOTE_ROW_MAX characters; each piece a person
+	// types (the lap form, a note on a forecast lap, the typing in a moved
+	// editor) up to NOTE_TYPED_MAX. PlannedNotes::MAX / TYPED_MAX on the server.
+	var NOTE_ROW_MAX = 1000;
+	var NOTE_TYPED_MAX = 255;
 	function withoutPlanned(notes, planned) {
 		notes = String(notes || '').trim();
 		planned = String(planned || '').trim();
@@ -101,14 +105,16 @@
 	// Characters as the server counts them (code points, not UTF-16 units).
 	function noteLength(text) { return Array.from(String(text || '')).length; }
 
-	// How many more characters can be typed in a notes editor: NOTE_MAX less
-	// what was typed. In a moved editor (arrivedNote's moved) the row's own
-	// notes in front don't count: the typed text is the only thing capped, and
-	// the server makes room for it.
-	function noteLeft(value, moved) {
+	// How many more characters can be typed in a notes editor. A real lap's
+	// cell holds the whole notes (NOTE_ROW_MAX); a forecast lap's note is one
+	// typed piece (NOTE_TYPED_MAX). In a moved editor (arrivedNote's moved)
+	// only the typing after the row's own notes counts, against NOTE_TYPED_MAX.
+	function noteLeft(value, moved, predicted) {
 		var v = String(value === null || value === undefined ? '' : value);
-		var prefix = moved && v.slice(0, moved.prefix.length) === moved.prefix ? moved.prefix : '';
-		return NOTE_MAX - noteLength(v.slice(prefix.length));
+		if (moved && v.slice(0, moved.prefix.length) === moved.prefix) {
+			return NOTE_TYPED_MAX - noteLength(v.slice(moved.prefix.length));
+		}
+		return (predicted ? NOTE_TYPED_MAX : NOTE_ROW_MAX) - noteLength(v);
 	}
 
 	// A note being typed on a forecast lap whose row has just arrived (the lap
@@ -226,7 +232,12 @@
 			if (Number.isNaN(litres)) { return { error: FUEL_ERROR }; }
 			next[key === 'added' ? 'fuel_added_l' : 'dash_fuel_used_l'] = litres;
 			break;
-		case 'notes': next.notes = String(raw || '').trim() || null; break;
+		case 'notes':
+			var notes = String(raw || '').trim();
+			// Never cut on save: too long is refused, so nothing typed is lost.
+			if (noteLength(notes) > NOTE_ROW_MAX) { return { error: 'Notes hold up to ' + NOTE_ROW_MAX + ' characters: ' + (noteLength(notes) - NOTE_ROW_MAX) + ' too many.' }; }
+			next.notes = notes || null;
+			break;
 		// A driver picked in the table is the crew's choice, never a carried-forward pre-fill.
 		case 'driver': next.driver_person_id = raw || null; next.driver_prefilled = 0; break;
 		case 'flag': next.flag = raw; break;
@@ -249,6 +260,6 @@
 		return { lap: next, changed: changed };
 	}
 
-	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, arrivedNote: arrivedNote, movedNoteSave: movedNoteSave, withoutPlanned: withoutPlanned, noteLeft: noteLeft, NOTE_MAX: NOTE_MAX, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
+	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, arrivedNote: arrivedNote, movedNoteSave: movedNoteSave, withoutPlanned: withoutPlanned, noteLeft: noteLeft, NOTE_ROW_MAX: NOTE_ROW_MAX, NOTE_TYPED_MAX: NOTE_TYPED_MAX, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
 		seenOf: seenOf, withSeen: withSeen, applyEdit: applyEdit };
 });

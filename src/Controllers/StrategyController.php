@@ -1549,7 +1549,7 @@ final class StrategyController {
 			'seconds_plugged' => $number('seconds_plugged', 3600),
 			'dash_fuel_used_l' => $number('dash_fuel_used_l', 500),
 			'stop_data' => empty($lap['is_pit']) ? null : $this->cleanStop($lap['stop_data'] ?? null),
-			'notes' => mb_substr(trim((string) ($lap['notes'] ?? '')), 0, 255) ?: null,
+			'notes' => mb_substr(trim((string) ($lap['notes'] ?? '')), 0, PlannedNotes::MAX) ?: null,
 			'deleted_at' => empty($lap['deleted']) ? null : Time::nowUtc(),
 		];
 	}

@@ -16,7 +16,10 @@ use RaceWorks\Core\Scope;
  * seq before it, never moves a note to another number.
  */
 final class PlannedNotes {
-	public const MAX = 255;
+	/** A lap's notes (strategy_laps.notes): room for several typed pieces. */
+	public const MAX = 1000;
+	/** One piece of text a person types (the lap form, a note editor, lap_notes_planned.note). */
+	public const TYPED_MAX = 255;
 	private const JOIN = ' · ';
 
 	/** [seq => note] for a plan. */
@@ -41,7 +44,7 @@ final class PlannedNotes {
 	 * orphaned under a seq that already has one.
 	 */
 	public static function set(Scope $s, string $planId, int $seq, ?string $note, ?string $replaces = null): string {
-		$note = mb_substr(trim((string) $note), 0, self::MAX);
+		$note = mb_substr(trim((string) $note), 0, self::TYPED_MAX);
 		$replaces = trim((string) $replaces);
 		return $s->transaction(function () use ($s, $planId, $seq, $note, $replaces) {
 			$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $planId]);
