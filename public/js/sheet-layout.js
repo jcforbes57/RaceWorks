@@ -281,8 +281,8 @@
 		if (s.trend && s.trend.dir !== 'steady') { ln.appendChild(el('span', s.trend.tone, s.trend.text)); }
 		return ln;
 	}
-	function paintGaps() {
-		var pn = $('ro-gaps');
+	function paintGaps(target) {
+		var pn = target && target.nodeType ? target : $('ro-gaps');
 		if (!pn) { return; }
 		var p;
 		try { p = gapsParts(window.RMonitor, window.RWField ? window.RWField.read() : null); } catch (e) { p = { state: 'none', text: 'No live timing' }; }
@@ -310,11 +310,11 @@
 	function gapsPanel() {
 		var pn = el('div', 'pn gaps');
 		pn.id = 'ro-gaps';
-		paintGaps();
+		paintGaps(pn);
 		return pn;
 	}
-	document.addEventListener('rw:field', paintGaps);
-	setInterval(paintGaps, 5000);   // the age of the data moves on between lines
+	document.addEventListener('rw:field', function () { paintGaps(); });
+	setInterval(function () { paintGaps(); }, 5000);   // the age of the data moves on between lines
 
 	// Saving.
 	function setStatus(text) {
