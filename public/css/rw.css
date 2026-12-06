@@ -1713,7 +1713,7 @@ body.hdr-pinned .hdr { position: sticky; top: var(--ban-h, 0px); z-index: 45; ba
 body.hdr-pinned .pinned { display: none; }
 body.hdr-pinned .flag-banner { top: 0; z-index: 46; }
 body.hdr-pinned.run-sheet .sheet-wrap { position: sticky; top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); z-index: 1; background: var(--bg); max-height: calc(100dvh - var(--ban-h, 0px) - var(--hdr-h, 0px) - var(--entry-h, 0px)); scroll-padding: 34px 0 8px; }
-body.hdr-pinned.run-sheet .lap-entry { position: sticky; bottom: 0; z-index: 2; background: var(--bg); margin-bottom: 0; scroll-margin-top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); }
+body.hdr-pinned.run-sheet .lap-entry { max-height: 45dvh; overflow-y: auto; position: sticky; bottom: 0; z-index: 2; background: var(--bg); margin-bottom: 0; scroll-margin-top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); }
 @media (max-width: 760px) { .pin-btn { display: none; } }
 
 /* The lap clock: a line under the timeline with a dot for where the car should be on this lap, the lap's due time on the right. */
@@ -1731,3 +1731,5 @@ body.hdr-pinned.run-sheet .lap-entry { position: sticky; bottom: 0; z-index: 2; 
 	.lap-clock { flex-wrap: wrap; }
 	.lap-clock-text { min-width: 0; text-align: left; }
 }
+/* The Add lap / Complete lap row stays in view while a long entry form (pit fields, corners, setup) scrolls. */
+body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky; bottom: 0; background: var(--bg); padding-top: 4px; }
