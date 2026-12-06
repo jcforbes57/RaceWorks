@@ -59,20 +59,41 @@ test('the bundled COTA outline: starts on the line, about 5.4 km round, closes o
 	assert.ok(Math.hypot(last[0], last[1]) < 30, 'the lap ends where it starts');
 });
 
-test('expected lap: median of recent green laps; pit, caution and slow laps left out', () => {
+test('expected lap: median of recent green laps; pit, caution and off laps left out', () => {
 	const laps = [130000, 131000, 129500, 210000, 130500, 180000, 132000].map((ms) => ({ lapMs: ms }));
-	assert.strictEqual(T.expectedLapMs(laps, 129000), 130500, 'median of the five green laps');
-	laps.push({ lapMs: 128000, green: false });
-	assert.strictEqual(T.expectedLapMs(laps, 129000), 130500, 'a lap run under a caution is left out even when quick');
-	assert.strictEqual(T.expectedLapMs([{ lapMs: 150000 }, { lapMs: 152000 }], null), 151000, 'no best yet: the quickest lap here');
+	// The pit lap (210 s, over 1.6x best) is left out; of the last five, the 180 s off is over 1.15x their median.
+	assert.strictEqual(T.expectedLapMs(laps, 129000), 130750, 'median of 131, 129.5, 130.5 and 132');
+	laps.push({ lapMs: 100000, green: false });
+	assert.strictEqual(T.expectedLapMs(laps, 129000), 130750, 'a lap run under a caution is left out even when quick');
+	assert.strictEqual(T.expectedLapMs([{ lapMs: 150000 }, { lapMs: 152000 }], null), 151000, 'no best yet: the laps alone');
 	assert.strictEqual(T.expectedLapMs([{ lapMs: 306540 }], 130883), 130883, 'only a pit lap known (a session just joined): the best lap');
-	assert.strictEqual(T.expectedLapMs([{ lapMs: 128000, green: false }], 130000), 130000, 'only a caution lap known: the best lap');
+	assert.strictEqual(T.expectedLapMs([{ lapMs: 140000, green: false }], 130000), 140000, 'only a caution lap known, near green pace: the latest lap');
+	assert.strictEqual(T.expectedLapMs([{ lapMs: 230000, green: false }], 130000), 130000, 'only a slow caution lap known: the best lap');
 	assert.strictEqual(T.expectedLapMs([], 129000), 129000, 'no laps: the best lap');
 	assert.strictEqual(T.expectedLapMs([], null), null);
 	assert.strictEqual(T.expectedLapMs([{ lapMs: 0 }, { lapMs: null }], null), null, 'no usable lap and no best');
 	const many = [];
 	for (let i = 0; i < 20; i++) { many.push({ lapMs: i < 10 ? 140000 : 130000 }); }
 	assert.strictEqual(T.expectedLapMs(many, 129000), 130000, 'only the most recent laps count');
+});
+
+test('expected lap: follows the driver in the car, not the car\'s best', () => {
+	// The car's best is 120 s (its fastest driver); the driver in now laps 165-170 s.
+	const slow = [165000, 170000, 166000, 169000, 167000, 168000, 166500].map((ms) => ({ lapMs: ms }));
+	const exp = T.expectedLapMs(slow, 120000);
+	near(exp, 167000, 500, 'placed by about 167 s');
+	assert.deepStrictEqual(T.estimate(1000 + 150000, 1000, exp, false, false).state, 'est', 'at 150 s into the lap still running, not held at the line');
+	assert.notStrictEqual(T.estimate(1000 + 185000, 1000, exp, false, false).state, 'overdue', 'a 185 s lap (1.54x best) is not "in the pits"');
+	assert.strictEqual(T.estimate(1000 + 1.5 * exp, 1000, exp, false, false).state, 'overdue', 'overdue is 1.5x the expected lap');
+
+	// A fast stint, then a driver change to the slow driver: adapts within 3 laps.
+	const stint = [121000, 123000, 122000, 125000, 124000, 122500, 123500].map((ms) => ({ lapMs: ms }));
+	const after = (n) => T.expectedLapMs(stint.concat(slow.slice(0, n)), 120000);
+	near(after(0), 123500, 1000, 'the fast driver');
+	assert.ok(after(3) >= 165000, 'three laps into the slow stint: the slow driver (' + after(3) + ')');
+	assert.ok(after(3) <= 170000);
+	const pitIn = stint.concat([{ lapMs: 250000 }], slow.slice(0, 3));
+	assert.ok(T.expectedLapMs(pitIn, 120000) >= 165000, 'the stop lap between them is ignored');
 });
 
 test('estimate: fraction of the expected lap since the last crossing', () => {

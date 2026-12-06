@@ -9,7 +9,8 @@
  * it has run: 0 is the line, 0.5 halfway round by distance.
  *
  * Cars without GPS are estimated from timing: (now − their last line
- * crossing) ÷ their expected lap, the median of their recent green laps.
+ * crossing) ÷ their expected lap, the median of their recent green laps
+ * (expectedLapMs: the current driver's pace, not the car's best).
  * The estimate stops at CLAMP until the car crosses the line again, so a
  * slow lap never shows it past the line. Under green, a car that far
  * overdue (OVERDUE × its expected lap) is in the pits or stopped: it is
@@ -35,8 +36,10 @@
 	var DEAD_RECKON_MAX_MS = 8000;
 	/** A lap slower than this times the car's best is not a green lap (pit, caution, off). */
 	var GREEN_SLOW = 1.15;
-	/** How many recent laps the expected lap is the median of. */
-	var RECENT = 7;
+	/** A lap slower than this times the car's best is a pit stop or a repair, never a driver's pace. */
+	var PIT_LAP = 1.6;
+	/** How many recent laps the expected lap comes from: few enough that a driver change shows within 3 laps. */
+	var RECENT = 5;
 	var M_PER_DEG = 111320;
 
 	/**
@@ -116,20 +119,32 @@
 	}
 
 	/**
-	 * The lap a car is expected to run now: the median of its last RECENT
-	 * green laps. laps: oldest first, { lapMs, green } where green false is a
-	 * lap run under a caution (unknown counts as green). Laps slower than
-	 * GREEN_SLOW times the car's best (bestMs, else the quickest here) are
-	 * pit and caution laps and are left out. With none left (on joining a
-	 * session Race Monitor sends only each car's latest lap, often a pit
-	 * lap), the car's best lap. Null with no lap to go on.
+	 * The lap a car is expected to run now, for whoever is driving it:
+	 * laps: oldest first, { lapMs, green } where green false is a lap run
+	 * under a caution (unknown counts as green). Of its last RECENT green
+	 * laps under PIT_LAP × its best, those over GREEN_SLOW × their own median
+	 * (an off, traffic) are dropped and the median of the rest is the
+	 * expected lap. Judged against those laps themselves, not the car's best,
+	 * because the best is its fastest driver's and a slower driver's laps are
+	 * the car's real pace now. With no such lap (on joining a session Race
+	 * Monitor sends only each car's latest lap, often a pit lap): the latest
+	 * lap if within GREEN_SLOW × best, else the best. Null with nothing.
+	 *
+	 * The median-of-their-own-median step is the same rule as baseLap in
+	 * public/js/strategy-rivals.js (slowFieldFactor 1.15): the two must agree
+	 * on what a car's green lap is.
 	 */
 	function expectedLapMs(laps, bestMs) {
-		var times = (laps || []).filter(function (l) { return l && l.lapMs > 0 && l.green !== false; }).map(function (l) { return l.lapMs; });
-		if (!times.length) { return bestMs > 0 ? bestMs : null; }
-		var best = bestMs > 0 ? Math.min(bestMs, Math.min.apply(null, times)) : Math.min.apply(null, times);
-		var green = times.filter(function (t) { return t <= best * GREEN_SLOW; }).slice(-RECENT);
-		return green.length ? Math.round(median(green)) : bestMs > 0 ? bestMs : null;
+		var all = (laps || []).filter(function (l) { return l && l.lapMs > 0; });
+		var recent = all.filter(function (l) { return l.green !== false && !(bestMs > 0 && l.lapMs > bestMs * PIT_LAP); })
+			.map(function (l) { return l.lapMs; }).slice(-RECENT);
+		if (recent.length) {
+			var mid = median(recent);
+			return Math.round(median(recent.filter(function (t) { return t <= mid * GREEN_SLOW; })));
+		}
+		var latest = all.length ? all[all.length - 1].lapMs : null;
+		if (latest !== null && bestMs > 0 && latest <= bestMs * GREEN_SLOW) { return latest; }
+		return bestMs > 0 ? bestMs : latest;
 	}
 
 	/**
@@ -160,7 +175,7 @@
 	}
 
 	return {
-		CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
+		CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
 		build: build, toXY: toXY, pointAt: pointAt, fractionAt: fractionAt, aheadOf: aheadOf,
 		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution
 	};
