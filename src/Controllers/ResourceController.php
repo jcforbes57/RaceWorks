@@ -7,6 +7,7 @@ use RaceWorks\Core\Form;
 use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
+use RaceWorks\BulkUndo;
 use RaceWorks\Resources;
 
 /**
@@ -138,25 +139,35 @@ final class ResourceController {
 
 	/**
 	 * The same action on several rows (a list's select mode, or one row's
-	 * swipe): POST action, ids[] and back (the page to return to). All or
-	 * nothing; the flash says how many and offers the opposite action as Undo.
+	 * swipe): POST action, ids[] and back (the page to return to). In one
+	 * transaction; a row its delete check refuses is skipped and named in the
+	 * flash, the rest are done. An action with 'columns' can be undone: the
+	 * flash's Undo posts action=undo with the token BulkUndo kept.
 	 */
 	public function bulk(Request $request, string $name): Response {
 		$def = Resources::get($name);
 		require_can($def['perm']);
 		$action = $request->str('action');
+		$back = safe_next($request->str('back'), '/');
+		if ($action === 'undo' && isset($def['bulk'])) {
+			$n = scope()->transaction(fn ($s) => BulkUndo::apply($s, $name, $def['table'], $request->str('token')));
+			flash($n === null ? 'There is nothing to undo any more.' : 'Undone.', $n === null ? 'warn' : 'ok');
+			return redirect($back);
+		}
 		$spec = $def['bulk'][$action] ?? null;
 		if ($spec === null) {
 			throw new HttpException(404);
 		}
-		$back = safe_next($request->str('back'), '/');
 		$ids = array_values(array_unique(array_filter((array) $request->post('ids', []), fn ($v) => is_string($v) && $v !== '')));
 		if (!$ids || count($ids) > self::BULK_MAX) {
 			flash($ids ? 'Choose at most ' . self::BULK_MAX . ' at a time.' : 'Nothing was chosen.', 'warn');
 			return redirect($back);
 		}
 		$parentKey = $def['parent']['key'] ?? null;
-		[$done, $blocked] = scope()->transaction(function () use ($def, $spec, $ids, $parentKey): array {
+		[$done, $blocked, $changed] = scope()->transaction(function () use ($def, $spec, $ids, $parentKey): array {
+			$undoable = isset($spec['columns']);
+			$touched = $undoable ? (isset($spec['touches']) ? ($spec['touches'])(scope(), $ids) : $ids) : [];
+			$before = $undoable ? BulkUndo::read(scope(), $def['table'], $spec['columns'], $touched) : [];
 			$done = 0;
 			$blocked = [];
 			foreach ($ids as $id) {
@@ -177,19 +188,20 @@ final class ResourceController {
 				}
 				$done++;
 			}
-			return [$done, $blocked];
+			$changed = $undoable ? BulkUndo::changed($before, BulkUndo::read(scope(), $def['table'], $spec['columns'], $touched)) : [];
+			return [$done, $blocked, $changed];
 		});
 		$what = fn (int $n) => plural($n, $def['label'], isset($def['plural']) ? $def['plural'] : null);
 		if ($blocked) {
 			flash(ucfirst($what($done)) . ' ' . $spec['done'] . '; ' . count($blocked) . ' not: ' . implode(' ', array_unique($blocked)), 'warn');
 		} else {
-			$undo = isset($spec['undo']) ? ['action' => '/' . $name . '/bulk', 'fields' => ['action' => $spec['undo'], 'ids' => $ids, 'back' => $back]] : null;
+			$undo = $changed ? ['action' => '/' . $name . '/bulk', 'fields' => ['action' => 'undo', 'token' => BulkUndo::save(scope(), $name, $changed), 'back' => $back]] : null;
 			flash(ucfirst($what($done)) . ' ' . $spec['done'] . '.', 'ok', $undo);
 		}
 		return redirect($back);
 	}
 
-	/** The most rows one bulk action takes (and an Undo fits in the flash cookie). */
+	/** The most rows one bulk action takes. */
 	public const BULK_MAX = 60;
 
 	/**

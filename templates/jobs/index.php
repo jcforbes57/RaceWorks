@@ -8,7 +8,7 @@ $row = function (array $l) use ($edit) {
 	$archive = $l['archived_at'] ? 'restore' : 'archive';
 	$acts = $edit && !$l['is_template'] ? [$archive] : [];
 	ob_start(); ?>
-	<tr<?= row_attrs($l['id'], $acts, '/job-lists/' . $l['id']) ?>>
+	<tr<?= row_attrs($l['id'], $l['title'], $acts, '/job-lists/' . $l['id']) ?>>
 		<td><a href="<?= e(url('/job-lists/' . $l['id'])) ?>"><?= e($l['title']) ?></a>
 			<span class="sub"><?= e(implode(' · ', array_filter([$l['event_name'], $l['nickname']]))) ?></span></td>
 		<td class="num nowrap"><?= e($l['done']) ?> / <?= e($l['total']) ?>
@@ -58,7 +58,7 @@ $row = function (array $l) use ($edit) {
 		<?php else: ?>
 			<ul class="plain job-list"<?= list_attrs('jobs', $edit ? ['done', 'undone'] : [], '/jobs') ?>>
 				<?php foreach ($mine as $j): ?>
-					<li class="job"<?= row_attrs($j['id'], $edit ? [$j['status'] === 'done' ? 'undone' : 'done'] : [], '/job-lists/' . $j['list_id']) ?>>
+					<li class="job"<?= row_attrs($j['id'], $j['title'], $edit ? [$j['status'] === 'done' ? 'undone' : 'done'] : [], '/job-lists/' . $j['list_id']) ?>>
 						<?php if (can('jobs.edit')): ?><?= job_tick($j, '/jobs') ?><?php endif; ?>
 						<span><?= e($j['title']) ?><span class="sub"><?= e($j['list_title']) ?><?= $j['parent_title'] ? ' › ' . e($j['parent_title']) : '' ?><?= $j['due_date'] ? ' · due ' . e(fmt_date($j['due_date'], 'M j')) : '' ?></span></span>
 					</li>

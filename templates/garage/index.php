@@ -34,7 +34,7 @@ $unit = distance_unit();
 		</tr></thead>
 		<tbody<?= list_attrs('parts', can('garage.edit') ? ['retire', 'unretire'] : []) ?>>
 		<?php foreach ($parts as $p): ?>
-			<tr<?= $p['status'] === 'retired' ? ' class="dim"' : '' ?><?= row_attrs($p['id'], [$p['status'] === 'retired' ? 'unretire' : 'retire'], '/parts/' . $p['id']) ?>>
+			<tr<?= $p['status'] === 'retired' ? ' class="dim"' : '' ?><?= row_attrs($p['id'], $p['serial'], [$p['status'] === 'retired' ? 'unretire' : 'retire'], '/parts/' . $p['id']) ?>>
 				<td><a class="mono" href="<?= e(url('/parts/' . $p['id'])) ?>"><?= e($p['serial']) ?></a><?php if ($p['flags']): ?><span class="sub flag-note"><?= e(implode(' · ', $p['flags'])) ?></span><?php endif; ?></td>
 				<td><?= e($p['type_name']) ?><?php if ($p['size']): ?><span class="sub"><?= e($p['size']) ?></span><?php endif; ?></td>
 				<td class="hide-sm"><?= e(trim($p['brand'] . ' ' . $p['model'])) ?></td>

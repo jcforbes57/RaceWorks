@@ -19,8 +19,8 @@ if (!BASE || !KEY) { console.error('Set RW_URL and RW_KEY'); process.exit(2); }
 function finger(page, cdp) {
 	const point = (x, y) => [{ x: x, y: y, id: 1 }];
 	return {
-		async drag(x, y, dx, dy, ms) {
-			const steps = 8;
+		async drag(x, y, dx, dy, ms, steps) {
+			steps = steps || 8;
 			await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(x, y) });
 			for (let i = 1; i <= steps; i++) {
 				await page.waitForTimeout(ms / steps);
@@ -61,6 +61,13 @@ const marked = (page) => page.evaluate(() => window.__noReload === true);
 	// Enough rows for the page to scroll on a phone.
 	await page.fill('#q-title', Array.from({ length: 12 }, (_, i) => 'Filler ' + String.fromCharCode(97 + i)).join('\n'));
 	await submitAndWait(page, () => page.click('.quick-add [type=submit]'));
+	// A heading with two sub-jobs, one of them already done.
+	await page.fill('#q-title', 'Heading H');
+	await submitAndWait(page, () => page.click('.quick-add [type=submit]'));
+	await submitAndWait(page, () => page.click('.job-list > [data-row]:has-text("Heading H") .job-edit'));
+	await page.fill('#sub-title', 'Sub C\nSub D');
+	await submitAndWait(page, () => page.locator('#sub-title').locator('xpath=ancestor::form').locator('[type=submit]').click());
+	await submitAndWait(page, () => page.click('.subjobs [data-row]:has-text("Sub C") .tick'));
 	const row = (n) => page.locator('.job-list > [data-row]').filter({ hasText: 'Job ' + n }).first();
 	const isDone = async (n) => (await row(n).locator('.tick.on').count()) === 1;
 
@@ -73,6 +80,71 @@ const marked = (page) => page.evaluate(() => window.__noReload === true);
 		assert.strictEqual(await isDone(1), true, 'Job 1 is done');
 		assert.strictEqual(await marked(page), true, 'no reload');
 		assert.strictEqual(await len(page), before, 'no history entry');
+		assert.match(await page.textContent('.flash'), /1 job marked done/, 'the flash says what the swipe did');
+		await submitAndWait(page, () => page.click('.flash .flash-undo'));
+		assert.strictEqual(await isDone(1), false, 'and its Undo takes it back');
+		// Done again, for the tests below.
+		const c2 = await centre(row(1));
+		await submitAndWait(page, () => touch.drag(c2.x - 120, c2.y, 280, 0, 160));
+		assert.strictEqual(await isDone(1), true);
+	});
+
+	await test('a short fast flick only shows the actions; it never ticks', async () => {
+		await page.goto(listUrl);
+		const c = await centre(row(3));
+		// 30% of the row in about 36 ms: three quick moves, as a real flick.
+		await touch.drag(c.x - 60, c.y, c.width * 0.3, 0, 36, 3);
+		await page.waitForSelector('.row-sheet');
+		await page.waitForTimeout(300);
+		assert.strictEqual(await isDone(3), false);
+		assert.strictEqual(await page.locator('.flash').count(), 0, 'nothing was sent');
+		await page.click('.row-sheet button:text("Cancel")');
+	});
+
+	await test('Undo after a heading\'s Done reopens only what that Done changed', async () => {
+		await page.goto(listUrl);
+		const heading = page.locator('.job-list > [data-row]:has-text("Heading H")');
+		const sub = (t) => heading.locator('.job-subs > [data-row]').filter({ hasText: t });
+		assert.strictEqual(await sub('Sub C').locator('.tick.on').count(), 1, 'Sub C was done before');
+		await page.click('.list-tools button:text("Select")');
+		await page.getByRole('checkbox', { name: 'Select Heading H' }).check();
+		await submitAndWait(page, () => page.click('.bulk-bar button:text("Done")'));
+		assert.strictEqual(await sub('Sub D').locator('.tick.on').count(), 1, 'Done ticked Sub D');
+		await submitAndWait(page, () => page.click('.flash .flash-undo'));
+		assert.strictEqual(await sub('Sub D').locator('.tick.on').count(), 0, 'Undo reopened Sub D');
+		assert.strictEqual(await sub('Sub C').locator('.tick.on').count(), 1, 'Sub C stays done');
+		assert.strictEqual(await heading.locator(':scope > .job .tick.on').count(), 0, 'the heading is open again');
+	});
+
+	await test('select mode: a checkbox per row, named for it, usable from the keyboard', async () => {
+		await page.goto(listUrl);
+		await page.click('.list-tools button:text("Select")');
+		const boxes = await page.$$eval('.job-list .row-check', (bs) => bs.map((b) => b.getAttribute('aria-label')));
+		assert.ok(boxes.includes('Select Job 4') && boxes.includes('Select Sub D'), boxes.join(', '));
+		assert.strictEqual(await page.locator('.job-list [aria-selected]').count(), 0, 'no aria-selected on plain rows');
+		assert.strictEqual(await page.evaluate(() => document.activeElement.className), 'row-check', 'the first checkbox has the focus');
+		const live = await page.$('.bulk-bar .bulk-count');
+		await page.keyboard.press('Space');
+		assert.match(await page.textContent('.bulk-bar .bulk-count'), /^1 selected$/);
+		assert.ok(await live.evaluate((el) => document.body.contains(el)), 'the live count is the same element, updated');
+		await page.keyboard.press('Space');
+		assert.match(await page.textContent('.bulk-bar .bulk-count'), /^0 selected$/);
+		await page.keyboard.press('Escape');
+		assert.strictEqual(await page.locator('.row-check').count(), 0, 'Escape leaves select mode');
+	});
+
+	await test('a failed bulk action\'s banner sits above the select bar', async () => {
+		await page.goto(listUrl);
+		await page.route('**/jobs/bulk', (r) => r.abort());
+		await page.click('.list-tools button:text("Select")');
+		await page.getByRole('checkbox', { name: 'Select Job 4' }).check();
+		await page.click('.bulk-bar button:text("Done")');
+		await page.waitForSelector('.flash-float');
+		const b = (await page.$eval('.flash-float', (el) => el.getBoundingClientRect().bottom));
+		const t = (await page.$eval('.bulk-bar', (el) => el.getBoundingClientRect().top));
+		assert.ok(b <= t, 'banner bottom ' + b + ' above bar top ' + t);
+		await page.unroute('**/jobs/bulk');
+		await page.keyboard.press('Escape');
 	});
 
 	await test('a vertical drag scrolls and changes nothing', async () => {
@@ -95,6 +167,7 @@ const marked = (page) => page.evaluate(() => window.__noReload === true);
 		if (SHOTS) { await page.screenshot({ path: SHOTS + '/lists-swipe-sheet-phone.png' }); }
 		await page.click('.row-sheet button:text("Cancel")');
 		assert.strictEqual(await page.locator('.row-sheet').count(), 0);
+		assert.ok(await row(2).evaluate((r) => r.contains(document.activeElement)), 'Cancel returns the focus to the row');
 		await touch.drag(c.x + 60, c.y, -300, 0, 120);
 		await page.waitForSelector('.row-sheet');
 		assert.strictEqual(await row(2).count(), 1, 'even a full swipe left only offers Delete');
@@ -148,7 +221,7 @@ const marked = (page) => page.evaluate(() => window.__noReload === true);
 		assert.match(await page.textContent('.flash'), /1 job list archived/);
 		assert.strictEqual(await page.locator('details.plan-details').count(), 1, 'it is under Archived');
 		await submitAndWait(page, () => page.click('.flash .flash-undo'));
-		assert.match(await page.textContent('.flash'), /1 job list restored/);
+		assert.match(await page.textContent('.flash'), /Undone/);
 		assert.strictEqual(await page.locator('details.plan-details').count(), 0);
 	});
 

@@ -112,6 +112,7 @@
 		var list = closestList(row);
 		if (!row || !list) { return; }
 		if (list.classList.contains('selecting')) {
+			if (e.target.closest('.row-check')) { return; }   // its own change event selects
 			e.preventDefault();
 			toggleRow(list, row);
 			return;
@@ -199,7 +200,7 @@
 		};
 		var out = C.swipeOutcome({ dx: t.dx, width: t.row.getBoundingClientRect().width, ms: e.timeStamp - t.t, right: side('right'), left: side('left') });
 		if (out.kind === 'run') {
-			formsOf(t.row, out.side)[0].requestSubmit();
+			runRowAction(t.row, formsOf(t.row, out.side)[0]);
 		} else if (out.kind === 'reveal') {
 			openSheet(t.row, formsOf(t.row, out.side));
 		}
@@ -215,14 +216,42 @@
 
 	// ── The sheet a swipe opens: that side's actions, then Cancel ─────────
 
-	var sheet = null;
-	function closeSheet() {
+	// A row action from a swipe: through the list's bulk action when the form
+	// names one (data-bulk-run), so the flash offers Undo; else the form itself.
+	function runRowAction(row, form) {
+		var list = closestList(row);
+		var action = form.getAttribute('data-bulk-run');
+		var offered = list ? JSON.parse(list.getAttribute('data-bulk') || '{}') : {};
+		if (action && offered[action]) {
+			runBulk(list, action, offered[action], [row]);
+		} else {
+			form.requestSubmit();
+		}
+	}
+
+	// Focus goes back to the row the sheet was for: its first control, or
+	// the row itself.
+	function focusRow(row) {
+		if (!row || !document.body.contains(row)) { return; }
+		var el = row.querySelector('a[href], button:not([disabled]), input:not([type=hidden])');
+		if (!el || !el.getClientRects().length) {
+			row.setAttribute('tabindex', '-1');
+			el = row;
+		}
+		el.focus({ preventScroll: true });
+	}
+
+	var sheet = null, sheetRow = null;
+	function closeSheet(returnFocus) {
 		if (!sheet) { return; }
 		sheet.remove();
 		sheet = null;
+		if (returnFocus) { focusRow(sheetRow); }
+		sheetRow = null;
 	}
 	function openSheet(row, forms) {
-		closeSheet();
+		closeSheet(false);
+		sheetRow = row;
 		sheet = document.createElement('div');
 		sheet.className = 'row-sheet';
 		sheet.setAttribute('role', 'dialog');
@@ -233,14 +262,14 @@
 			b.className = 'btn';
 			b.setAttribute('data-kind', form.getAttribute('data-kind') || 'normal');
 			b.textContent = labelOf(form);
-			b.addEventListener('click', function () { closeSheet(); form.requestSubmit(); });
+			b.addEventListener('click', function () { closeSheet(true); runRowAction(row, form); });
 			sheet.appendChild(b);
 		});
 		var cancel = document.createElement('button');
 		cancel.type = 'button';
 		cancel.className = 'btn';
 		cancel.textContent = 'Cancel';
-		cancel.addEventListener('click', closeSheet);
+		cancel.addEventListener('click', function () { closeSheet(true); });
 		sheet.appendChild(cancel);
 		document.body.appendChild(sheet);
 		sheet.querySelector('button').focus();
@@ -248,34 +277,65 @@
 
 	// ── Select mode and the bulk bar ──────────────────────────────────────
 
-	var bar = null, selecting = null;
+	// Each selectable row gets a real checkbox, "Select {title}", so the
+	// keyboard and screen readers select the same rows a finger does.
+	var bar = null, barCount = null, barActions = null, selecting = null;
 	function selected(list) { return rowsOf(list).filter(function (r) { return r.classList.contains('selected'); }); }
+	function selectable(list) { return rowsOf(list).filter(function (r) { return r.hasAttribute('data-actions'); }); }
+	function checkOf(row) {
+		var box = row.querySelector('.row-check');
+		return box && box.closest('[data-row]') === row ? box : null;
+	}
+	function setSelected(row, on) {
+		row.classList.toggle('selected', on);
+		var box = checkOf(row);
+		if (box) { box.checked = on; }
+	}
 
 	function enterSelect(list, row) {
 		if (selecting && selecting !== list) { leaveSelect(); }
-		closeSheet();
+		closeSheet(false);
 		selecting = list;
 		list.classList.add('selecting');
-		rowsOf(list).forEach(function (r) { r.setAttribute('aria-selected', 'false'); });
-		if (row) { toggleRow(list, row); } else { drawBar(); }
+		selectable(list).forEach(function (r) {
+			var box = document.createElement('input');
+			box.type = 'checkbox';
+			box.className = 'row-check';
+			box.setAttribute('aria-label', 'Select ' + (r.getAttribute('data-title') || ''));
+			box.addEventListener('change', function () { setSelected(r, box.checked); drawBar(); });
+			// In the row's first cell, or its first box (a job's line, not its sub-jobs).
+			var host = r.tagName === 'TR' ? r.cells[0] : (r.firstElementChild && r.firstElementChild.tagName === 'DIV' ? r.firstElementChild : r);
+			host.insertBefore(box, host.firstChild);
+		});
+		if (row) {
+			toggleRow(list, row);
+		} else {
+			drawBar();
+			var first = selectable(list)[0];
+			if (first && checkOf(first)) { checkOf(first).focus(); }
+		}
 	}
 
 	function leaveSelect() {
 		if (!selecting) { return; }
 		selecting.classList.remove('selecting');
-		rowsOf(selecting).forEach(function (r) { r.classList.remove('selected'); r.removeAttribute('aria-selected'); });
+		rowsOf(selecting).forEach(function (r) {
+			r.classList.remove('selected');
+			var box = checkOf(r);
+			if (box) { box.remove(); }
+		});
 		selecting = null;
-		if (bar) { bar.remove(); bar = null; }
+		if (bar) { bar.remove(); bar = barCount = barActions = null; }
 	}
 
 	function toggleRow(list, row) {
 		if (!row.hasAttribute('data-actions')) { return; }
-		var on = !row.classList.contains('selected');
-		row.classList.toggle('selected', on);
-		row.setAttribute('aria-selected', on ? 'true' : 'false');
+		setSelected(row, !row.classList.contains('selected'));
 		drawBar();
 	}
 
+	// The bar is built once per select mode; its count is one live region
+	// whose text changes (a new element each time would not be announced).
 	function drawBar() {
 		var list = selecting;
 		if (!list) { return; }
@@ -287,35 +347,38 @@
 			bar.className = 'bulk-bar';
 			bar.setAttribute('role', 'toolbar');
 			bar.setAttribute('aria-label', 'Selected rows');
+			bar.setAttribute('data-bottom-bar', '');
+			barCount = document.createElement('span');
+			barCount.className = 'bulk-count';
+			barCount.setAttribute('aria-live', 'polite');
+			barActions = document.createElement('span');
+			barActions.className = 'bulk-actions';
+			bar.appendChild(barCount);
+			bar.appendChild(barActions);
 			document.body.appendChild(bar);
 		}
-		bar.textContent = '';
-		var count = document.createElement('span');
-		count.className = 'bulk-count';
-		count.setAttribute('aria-live', 'polite');
-		count.textContent = rows.length + ' selected';
-		bar.appendChild(count);
-		var add = function (label, cls, fn, kind) {
+		barCount.textContent = rows.length + ' selected';
+		barActions.textContent = '';
+		var add = function (label, fn, kind) {
 			var b = document.createElement('button');
 			b.type = 'button';
-			b.className = cls;
-			if (kind) { b.setAttribute('data-kind', kind); }
+			b.className = 'btn';
+			if (kind) { b.setAttribute('data-kind', kind); }   // its look (rw.css [data-kind])
 			b.textContent = label;
 			b.addEventListener('click', fn);
-			bar.appendChild(b);
+			barActions.appendChild(b);
 		};
-		var selectable = rowsOf(list).filter(function (r) { return r.hasAttribute('data-actions'); });
-		if (rows.length < selectable.length) {
-			add('Select all', 'btn', function () {
-				selectable.forEach(function (r) { r.classList.add('selected'); r.setAttribute('aria-selected', 'true'); });
+		var all = selectable(list);
+		if (rows.length < all.length) {
+			add('Select all', function () {
+				all.forEach(function (r) { setSelected(r, true); });
 				drawBar();
 			});
 		}
 		actions.forEach(function (a) {
-			// Its look comes from its kind (rw.css: [data-kind]).
-			add(offered[a].label, 'btn', function () { runBulk(list, a, offered[a], selected(list)); }, offered[a].kind);
+			add(offered[a].label, function () { runBulk(list, a, offered[a], selected(list)); }, offered[a].kind);
 		});
-		add('Cancel', 'btn', leaveSelect);
+		add('Cancel', leaveSelect);
 	}
 
 	function runBulk(list, action, spec, rows) {
@@ -345,7 +408,7 @@
 
 	document.addEventListener('keydown', function (e) {
 		if (e.key !== 'Escape') { return; }
-		if (sheet) { closeSheet(); } else if (selecting) { leaveSelect(); }
+		if (sheet) { closeSheet(true); } else if (selecting) { leaveSelect(); }
 	});
 
 	// ── Reorder: drag a row by its handle (job lists) ─────────────────────

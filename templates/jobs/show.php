@@ -10,7 +10,7 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 	$subs = $children[$j['id']] ?? [];
 	$draggable = $edit && ($sub || $j['status'] !== 'done');
 	ob_start(); ?>
-	<li class="job-node<?= $subs ? ' has-subs' : '' ?>"<?= row_attrs($j['id'], $canTick ? [$j['status'] === 'done' ? 'undone' : 'done', 'delete'] : ($edit ? ['delete'] : []), $edit ? '/jobs/' . $j['id'] . '/edit' : '') ?><?= $draggable ? ' data-drag' : '' ?>>
+	<li class="job-node<?= $subs ? ' has-subs' : '' ?>"<?= row_attrs($j['id'], $j['title'], $canTick ? [$j['status'] === 'done' ? 'undone' : 'done', 'delete'] : ($edit ? ['delete'] : []), $edit ? '/jobs/' . $j['id'] . '/edit' : '') ?><?= $draggable ? ' data-drag' : '' ?>>
 		<div class="job<?= $j['status'] === 'done' ? ' is-done' : '' ?>">
 			<?php if ($draggable): ?><span class="drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span><?php elseif ($edit): ?><span class="drag-handle off" aria-hidden="true"></span><?php endif; ?>
 			<?php if ($canTick): ?><?= job_tick($j, $back, (bool) $subs) ?><?php endif; ?>

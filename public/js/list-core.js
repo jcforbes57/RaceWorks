@@ -19,7 +19,8 @@
 		SLOP_PX: 10,          // a hold that moves further is a scroll
 		REVEAL: 0.25,         // share of the row's width that shows its actions
 		FULL: 0.6,            // ... that runs an action that can be undone
-		FLING: 0.8,           // px/ms: a quick flick counts as a full swipe
+		FLING: 0.8,           // px/ms: a quick flick counts as a full swipe ...
+		FLING_MIN: 0.45,      // ... once it has covered this share of the row
 		EDGE_PX: 24           // the screen edges belong to the browser's own Back swipe
 	};
 
@@ -49,7 +50,7 @@
 		var share = Math.abs(s.dx) / s.width;
 		var fling = s.ms > 0 && Math.abs(s.dx) / s.ms >= T.FLING;
 		if (share < T.REVEAL) { return { kind: 'none', side: side }; }
-		if ((share >= T.FULL || fling) && acts.undo) { return { kind: 'run', side: side }; }
+		if ((share >= T.FULL || (fling && share >= T.FLING_MIN)) && acts.undo) { return { kind: 'run', side: side }; }
 		return { kind: 'reveal', side: side };
 	}
 

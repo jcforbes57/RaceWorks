@@ -39,8 +39,11 @@ test('a full swipe runs an action that can be undone, and only shows one that ca
 	assert.deepStrictEqual(swipe(-300, 500), { kind: 'reveal', side: 'left' }, 'Delete asks first, whatever the swipe');
 });
 
-test('a quick flick counts as a full swipe, but never below a quarter', () => {
-	assert.deepStrictEqual(swipe(120, 100), { kind: 'run', side: 'right' });
+test('a quick flick counts as a full swipe once it covers almost half the row', () => {
+	assert.deepStrictEqual(swipe(180, 100), { kind: 'run', side: 'right' }, '46%, fast');
+	assert.deepStrictEqual(swipe(104, 36), { kind: 'reveal', side: 'right' }, 'a short fast flick (27%) only shows the actions');
+	assert.deepStrictEqual(swipe(170, 100), { kind: 'reveal', side: 'right' }, '44%, fast');
+	assert.deepStrictEqual(swipe(180, 400), { kind: 'reveal', side: 'right' }, '46%, slow');
 	assert.deepStrictEqual(swipe(60, 20), { kind: 'none', side: 'right' });
 });
 

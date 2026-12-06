@@ -29,12 +29,14 @@ use RaceWorks\Core\Units;
  *   prepare     fn(array $data, ?array $row, ?array $parent, array &$errors): array
  *               last chance to adjust or reject data before saving
  *   after_save  fn(string $id, array $data, ?array $row, ?array $parent, array $extra)
- *   bulk        [action => [label, done, run, undo?, confirm?]]: what a list of
- *               these can do to several rows at once (POST /{name}/bulk,
- *               ResourceController::bulk). label: the button; done: the
- *               flash ("3 jobs marked done"); run: fn(Scope, array $row) or
- *               'delete' (the same delete as the form's); undo: the action
- *               that takes it back, offered in the flash; confirm: ask first;
+ *   bulk        [action => [label, done, run, columns?, touches?, confirm?, kind?]]:
+ *               what a list of these can do to several rows at once (POST
+ *               /{name}/bulk, ResourceController::bulk). label: the button;
+ *               done: the flash ("3 jobs marked done"); run: fn(Scope, array
+ *               $row) or 'delete' (the same delete as the form's); columns:
+ *               what run may change, which makes it undoable (BulkUndo keeps
+ *               their old values); touches: fn(Scope, ids) for the rows run
+ *               may change besides the chosen ones; confirm: ask first;
  *               kind: 'danger' for what can't be undone (a delete), which
  *               rw.css styles as such ([data-kind]).
  *   plural      the label for several, when adding "s" is wrong (people)
@@ -148,17 +150,31 @@ final class Resources {
 		// Bulk actions shared by several resources: retire / put back, inactive / active.
 		$today = fn () => Time::local(Time::nowUtc(), tz(), 'Y-m-d');
 		$retire = fn (string $table) => [
-			'retire' => ['label' => 'Retire', 'done' => 'retired', 'undo' => 'unretire',
+			'retire' => ['label' => 'Retire', 'done' => 'retired', 'columns' => ['retired_on'],
 				'run' => fn (Scope $s, array $row) => $s->update($table, $row['id'], ['retired_on' => $today()])],
-			'unretire' => ['label' => 'Put back in use', 'done' => 'put back in use', 'undo' => 'retire',
+			'unretire' => ['label' => 'Put back in use', 'done' => 'put back in use', 'columns' => ['retired_on'],
 				'run' => fn (Scope $s, array $row) => $s->update($table, $row['id'], ['retired_on' => null])],
 		];
 		$active = fn (string $table) => [
-			'inactive' => ['label' => 'Set inactive', 'done' => 'set inactive', 'undo' => 'active',
+			'inactive' => ['label' => 'Set inactive', 'done' => 'set inactive', 'columns' => ['is_active'],
 				'run' => fn (Scope $s, array $row) => $s->update($table, $row['id'], ['is_active' => 0])],
-			'active' => ['label' => 'Set active', 'done' => 'set active', 'undo' => 'inactive',
+			'active' => ['label' => 'Set active', 'done' => 'set active', 'columns' => ['is_active'],
 				'run' => fn (Scope $s, array $row) => $s->update($table, $row['id'], ['is_active' => 1])],
 		];
+		// Ticking a job moves its sub-jobs and its heading too: all of them are
+		// recorded, so Undo puts back exactly what changed.
+		$jobFamily = function (Scope $s, array $ids): array {
+			$in = [];
+			$params = [];
+			foreach (array_values($ids) as $i => $id) {
+				$in[] = ':j' . $i;
+				$params['j' . $i] = $id;
+			}
+			$in = implode(',', $in);
+			$parents = array_filter(array_column($s->all("SELECT parent_id FROM jobs WHERE team_id = :team_id AND id IN ($in)", $params), 'parent_id'));
+			$family = array_column($s->all("SELECT id FROM jobs WHERE team_id = :team_id AND (id IN ($in) OR parent_id IN ($in))", $params), 'id');
+			return array_values(array_unique(array_merge($family, $parents)));
+		};
 
 		// Events / {event} [/ {tab}]: the trail for anything that belongs to an event.
 		$eventTrail = fn (string $tab, string $label) => function (?array $row, ?array $parent) use ($tab, $label): array {
@@ -751,9 +767,9 @@ final class Resources {
 				],
 				'trail' => fn (?array $row) => array_merge([['Jobs', '/jobs']], $row ? [[$row['title'], '/job-lists/' . $row['id']]] : []),
 				'bulk' => [
-					'archive' => ['label' => 'Archive', 'done' => 'archived', 'undo' => 'restore',
+					'archive' => ['label' => 'Archive', 'done' => 'archived', 'columns' => ['archived_at'],
 						'run' => fn (Scope $s, array $row) => $s->update('job_lists', $row['id'], ['archived_at' => Time::nowUtc()])],
-					'restore' => ['label' => 'Restore', 'done' => 'restored', 'undo' => 'archive',
+					'restore' => ['label' => 'Restore', 'done' => 'restored', 'columns' => ['archived_at'],
 						'run' => fn (Scope $s, array $row) => $s->update('job_lists', $row['id'], ['archived_at' => null])],
 				],
 				'after_delete' => fn () => '/jobs',
@@ -828,9 +844,9 @@ final class Resources {
 				},
 				'trail' => fn (?array $row, ?array $parent) => [['Jobs', '/jobs'], [$parent['title'] ?? 'Job list', '/job-lists/' . ($parent['id'] ?? $row['list_id'] ?? '')]],
 				'bulk' => [
-					'done' => ['label' => 'Done', 'done' => 'marked done', 'undo' => 'undone',
+					'done' => ['label' => 'Done', 'done' => 'marked done', 'columns' => ['status', 'done_at', 'done_by'], 'touches' => $jobFamily,
 						'run' => fn (Scope $s, array $row) => \RaceWorks\Jobs::setDone($s, $row, true)],
-					'undone' => ['label' => 'Not done', 'done' => 'marked not done', 'undo' => 'done',
+					'undone' => ['label' => 'Not done', 'done' => 'marked not done', 'columns' => ['status', 'done_at', 'done_by'], 'touches' => $jobFamily,
 						'run' => fn (Scope $s, array $row) => \RaceWorks\Jobs::setDone($s, $row, false)],
 					'delete' => ['label' => 'Delete', 'done' => 'deleted', 'run' => 'delete', 'confirm' => true, 'kind' => 'danger'],
 				],

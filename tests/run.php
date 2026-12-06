@@ -3413,8 +3413,9 @@ check(str_contains($la, 'data-list="jobs"') && str_contains($la, 'data-bulk-acti
 $laOffer = json_decode(html_entity_decode(preg_replace('/.*data-bulk="([^"]*)".*/s', '$1', $la)), true);
 check($laOffer === ['done' => ['label' => 'Done', 'confirm' => false, 'kind' => 'normal'], 'delete' => ['label' => 'Delete', 'confirm' => true, 'kind' => 'danger']], 'list: select mode offers the named actions, with labels; Delete asks first and is a danger action');
 check(list_attrs('job-lists') === ' data-list="job-lists"', 'list: no bulk actions, no bulk attributes (tap to open still works)');
-check(row_attrs('r<1>', ['done', 'delete'], '/jobs/r1/edit') === ' data-row="r&lt;1&gt;" data-actions="done delete" data-open="/jobs/r1/edit"', 'row: id escaped, its actions, the page it opens');
-check(row_attrs('r2') === ' data-row="r2"', 'row: nothing to do or open, only its id');
+check(row_attrs('r<1>', 'Bleed & check', ['done', 'delete'], '/jobs/r1/edit') === ' data-row="r&lt;1&gt;" data-title="Bleed &amp; check" data-actions="done delete" data-open="/jobs/r1/edit"', 'row: id and title escaped, its actions, the page it opens');
+check(row_attrs('r2', 'Two') === ' data-row="r2" data-title="Two"', 'row: nothing to do or open, only its id and name');
+check(str_contains(job_tick(['id' => 'j1', 'status' => 'todo'], '/x'), 'data-bulk-run="done"') && str_contains(job_tick(['id' => 'j1', 'status' => 'done'], '/x'), 'data-bulk-run="undone"'), 'a swiped tick runs the list\'s Done / Not done, which offers Undo');
 $ra = row_action('/jobs/j1/delete', 'Delete', ['class' => 'linkish danger', 'confirm' => 'Delete "A"?', 'swipe' => 'left']);
 check(str_contains(row_action('/x', 'Delete', ['swipe' => 'left', 'kind' => 'danger']), 'data-swipe="left" data-kind="danger"'), 'row action: its kind goes on the form, for the swipe sheet');
 check(str_contains($ra, '<form method="post" action="/jobs/j1/delete" class="inline-form" data-confirm="Delete &quot;A&quot;?" data-swipe="left">') && !str_contains($ra, 'data-undo'), 'row action: a left swipe offers Delete, which asks first and never runs on a full swipe');
@@ -3422,17 +3423,18 @@ check(str_contains(job_tick(['id' => 'j1', 'status' => 'todo'], '/jobs'), 'data-
 $pbIds = post_button('/x/bulk', 'Go', 'btn', null, ['ids' => ['a', 'b&c'], 'action' => 'done']);
 check(str_contains($pbIds, 'name="ids[]" value="a"') && str_contains($pbIds, 'name="ids[]" value="b&amp;c"') && str_contains($pbIds, 'name="action" value="done"'), 'post_button: a list value posts as name[]');
 
-// Each bulk action is complete, and its Undo is an action of the same resource.
+// Each bulk action is complete; everything but a delete can be undone; deletes, and only deletes, are danger.
 $bulkBad = [];
 foreach (Resources::names() as $n) {
 	foreach (Resources::get($n)['bulk'] ?? [] as $act => $spec) {
-		if (!isset($spec['label'], $spec['done'], $spec['run']) || (isset($spec['undo']) && !isset(Resources::get($n)['bulk'][$spec['undo']])) || (isset($spec['undo']) && !empty($spec['confirm']))
-			|| (($spec['run'] === 'delete') !== (($spec['kind'] ?? 'normal') === 'danger'))) {
+		$isDelete = $spec['run'] === 'delete';
+		if (!isset($spec['label'], $spec['done'], $spec['run']) || $act === 'undo' || $isDelete === isset($spec['columns'])
+			|| (isset($spec['columns']) && !empty($spec['confirm'])) || ($isDelete !== (($spec['kind'] ?? 'normal') === 'danger'))) {
 			$bulkBad[] = $n . '.' . $act;
 		}
 	}
 }
-check($bulkBad === [], 'every bulk action has a label, a flash word and a run; its undo exists; an undoable action never asks; deletes, and only deletes, are danger: ' . implode(', ', $bulkBad));
+check($bulkBad === [], 'every bulk action has a label, a flash word and a run; all but deletes record what they change and never ask; deletes are danger: ' . implode(', ', $bulkBad));
 
 // Through the whole app, as a logged-in engineer.
 $lsEng = $tsUser('engineer', 'ls-eng@example.com');
@@ -3471,6 +3473,30 @@ check($lsStatus($lsLone) === 'done', 'bulk: more than the most at a time changes
 $lsPost('/jobs/bulk', ['action' => 'delete', 'ids' => [$lsHead, $lsSub1], 'back' => $lsBack], $lsEng);
 check($a->find('jobs', $lsHead) === null && $a->find('jobs', $lsSub1) === null && $a->find('jobs', $lsLone) !== null, 'bulk delete: a job and one of its sub-jobs chosen together both go, the rest stay');
 
+// Undo puts back exactly what changed: no cascade, the old stamps.
+$lsToken = fn () => (string) db()->value('SELECT id FROM bulk_undo WHERE team_id = :t ORDER BY created_at DESC, id DESC LIMIT 1', ['t' => $teamA]);
+$lsDoneAt = fn (string $id) => db()->value('SELECT done_at FROM jobs WHERE id = :id', ['id' => $id]);
+$lsH = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Heading 2', 'sort_order' => 30]);
+$lsC = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH, 'title' => 'Sub C', 'sort_order' => 10]);
+$lsD = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH, 'title' => 'Sub D', 'sort_order' => 20]);
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsC), true);
+$a->update('jobs', $lsC, ['done_at' => '2026-11-30 10:00:00']);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsH], 'back' => $lsBack], $lsEng);
+check($lsStatus($lsH) === 'done' && $lsStatus($lsD) === 'done', 'bulk done on a heading ticks its open sub-jobs');
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsToken(), 'back' => $lsBack], $lsEng);
+check($lsStatus($lsH) === 'todo' && $lsStatus($lsD) === 'todo' && $lsStatus($lsC) === 'done' && $lsDoneAt($lsC) === '2026-11-30 10:00:00', 'Undo reopens the heading and the sub-job it ticked; the one done before stays done, with its own time');
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsD], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => $lsBack], $lsEng);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsLone], 'back' => $lsBack], $lsEng);
+check($lsStatus($lsD) === 'todo' && $lsStatus($lsH) === 'todo' && $a->find('bulk_undo', $lsT) === null, 'Undo of the last sub-job also reopens the heading it closed; the token is used up');
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsD], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+check($lsPost('/job-lists/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => '/jobs'], $lsEng)->status === 303 && $lsStatus($lsD) === 'done', 'a token only undoes on its own resource');
+$b->insert('bulk_undo', ['id' => $lsT2 = \RaceWorks\Core\Uuid::v7(), 'resource' => 'jobs', 'rows_json' => json_encode([$lsD => ['status' => 'todo', 'done_at' => null, 'done_by' => null]])], false);
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsT2, 'back' => $lsBack], $lsEng);
+check($lsStatus($lsD) === 'done', 'another team\'s token does nothing');
+
 $lsPost('/job-lists/bulk', ['action' => 'archive', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);
 check($a->find('job_lists', $lsList)['archived_at'] !== null, 'bulk: a job list archives');
 $lsPost('/job-lists/bulk', ['action' => 'restore', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);
@@ -3480,6 +3506,10 @@ $lsPost('/parts/bulk', ['action' => 'retire', 'ids' => [$lsPart], 'back' => '/ga
 $lsRetired = $a->find('parts', $lsPart)['retired_on'];
 $lsPost('/parts/bulk', ['action' => 'unretire', 'ids' => [$lsPart], 'back' => '/garage'], $lsEng);
 check($lsRetired !== null && $a->find('parts', $lsPart)['retired_on'] === null, 'bulk: a part retires today and is put back in use');
+$a->update('parts', $lsPart, ['retired_on' => '2026-10-01']);
+$lsPost('/parts/bulk', ['action' => 'unretire', 'ids' => [$lsPart], 'back' => '/garage'], $lsEng);
+$lsPost('/parts/bulk', ['action' => 'undo', 'token' => $lsToken(), 'back' => '/garage'], $lsEng);
+check($a->find('parts', $lsPart)['retired_on'] === '2026-10-01', 'Undo of Put back in use restores the original retire date');
 Auth::reset();
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 

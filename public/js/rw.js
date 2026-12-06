@@ -289,6 +289,9 @@
 		};
 		if (p.reload) { button('Reload', function () { location.reload(); }); }
 		button('Dismiss', function () { box.remove(); });
+		// Above a bar fixed at the bottom (a list's select bar), not over it.
+		var under = document.querySelector('[data-bottom-bar]');
+		if (under) { box.style.bottom = (under.offsetHeight + 8) + 'px'; }
 		document.body.appendChild(box);
 	}
 

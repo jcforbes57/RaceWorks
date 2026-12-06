@@ -40,7 +40,7 @@
 			}
 			$axleSet = in_array($s['category'], \RaceWorks\Garage::AXLE_CATEGORIES, true);
 		?>
-			<tr<?= $s['retired_on'] ? ' class="dim"' : '' ?><?= row_attrs($s['id'], [$s['retired_on'] ? 'unretire' : 'retire'], '/sets/' . $s['id']) ?>>
+			<tr<?= $s['retired_on'] ? ' class="dim"' : '' ?><?= row_attrs($s['id'], $s['name'], [$s['retired_on'] ? 'unretire' : 'retire'], '/sets/' . $s['id']) ?>>
 				<td><a href="<?= e(url('/sets/' . $s['id'])) ?>"><?= e($s['name']) ?></a><?= $s['retired_on'] ? ' <span class="st st-retired">retired</span>' : '' ?></td>
 				<td><?= e($s['type_name']) ?><?php if ($axleSet): ?><span class="sub"><?= $s['axle'] ? e(ucfirst($s['axle'])) . ' axle' : '<span class="warn-text">Front and rear: split into axle sets</span>' ?></span><?php endif; ?></td>
 				<td class="mono small"><?= e(implode(' ', array_map(fn ($p) => ($p['set']['slot'] ? $p['set']['slot'] . ':' : '') . $p['serial'], $members))) ?: '<span class="muted">empty</span>' ?></td>

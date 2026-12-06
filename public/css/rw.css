@@ -599,6 +599,9 @@ textarea { line-height: 1.45; resize: vertical; }
 	background: var(--bg-raise); border-top: 1px solid var(--line-strong); box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.6);
 }
 .bulk-bar .bulk-count { flex: 1 0 auto; color: var(--text-2); font-size: 0.85rem; }
+.bulk-bar .bulk-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Select mode's checkbox, first in each row; the whole row is its target too. */
+.row-check { flex: none; width: 22px; height: 22px; margin: 2px 10px 0 0; accent-color: var(--green); vertical-align: middle; }
 .bulk-bar .btn { min-height: 44px; }
 body:has(.bulk-bar) { padding-bottom: 72px; }
 .list-tools { display: flex; justify-content: flex-end; gap: 6px; margin: 4px 0; }

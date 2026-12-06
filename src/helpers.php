@@ -229,7 +229,8 @@ function job_tick(array $job, string $back, bool $hasSubs = false): string {
 		'hidden' => ['back' => $back],
 		'button' => ['aria-label' => ($done ? 'Mark not done' : 'Mark done') . ($hasSubs ? ' (with its sub-jobs)' : '')],
 		'swipe' => 'right',
-		'undo' => true,   // ticking again takes it back
+		'undo' => true,
+		'bulk' => $done ? 'undone' : 'done',
 	]);
 }
 
@@ -264,11 +265,12 @@ function list_attrs(string $resource, array $bulk = [], ?string $back = null, st
 }
 
 /**
- * Attributes for one row: its id, which of its list's bulk actions apply to
- * it ($actions), and the page a tap on the row opens ($open).
+ * Attributes for one row: its id, its name (select mode's checkbox reads
+ * "Select {title}"), which of its list's bulk actions apply to it
+ * ($actions), and the page a tap on the row opens ($open).
  */
-function row_attrs(string $id, array $actions = [], string $open = ''): string {
-	return ' data-row="' . e($id) . '"'
+function row_attrs(string $id, string $title, array $actions = [], string $open = ''): string {
+	return ' data-row="' . e($id) . '" data-title="' . e($title) . '"'
 		. ($actions ? ' data-actions="' . e(implode(' ', $actions)) . '"' : '')
 		. ($open !== '' ? ' data-open="' . e(url($open)) . '"' : '');
 }
@@ -280,7 +282,9 @@ function row_attrs(string $id, array $actions = [], string $open = ''): string {
  *   'undo' => true: safe to run on a full swipe without asking (the flash
  *   offers Undo, or the action is its own opposite, like a tick);
  *   'kind' => 'danger': can't be undone; styled as such where lists.js
- *   shows it ([data-kind] in rw.css).
+ *   shows it ([data-kind] in rw.css);
+ *   'bulk' => action: a swipe runs this bulk action of the list on the row
+ *   instead of the form (so the flash offers Undo; a tap still posts the form).
  */
 function row_action(string $action, string $label, array $o = []): string {
 	$form = isset($o['swipe']) ? ['data-swipe' => $o['swipe']] : [];
@@ -289,6 +293,9 @@ function row_action(string $action, string $label, array $o = []): string {
 	}
 	if (isset($o['kind'])) {
 		$form['data-kind'] = $o['kind'];
+	}
+	if (isset($o['bulk'])) {
+		$form['data-bulk-run'] = $o['bulk'];
 	}
 	return post_button($action, $label, $o['class'] ?? 'linkish', $o['confirm'] ?? null, $o['hidden'] ?? [], $o['button'] ?? [], $form);
 }
