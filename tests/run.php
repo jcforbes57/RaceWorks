@@ -2845,5 +2845,185 @@ Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 
+// ── Track sectors and corners (migration 046, src/TrackSectors.php, /api/tracks) ──
+use RaceWorks\TrackSectors;
+
+check((int) db()->value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = :d AND table_name IN ('track_sector_marks', 'track_corners')", ['d' => $name]) === 2, 'sectors: migration 046 creates the marks and corners tables');
+$tsTrack = $a->insert('tracks', ['name' => 'Circuit of the Americas', 'short_name' => 'COTA', 'timezone' => 'America/Chicago']);
+$tsTrackNoMap = $a->insert('tracks', ['name' => 'Nowhere Raceway', 'timezone' => 'America/Chicago']);
+$tsOutline = TrackMap::bundledByName(['COTA']);
+$tsFlat = TrackSectors::flatten($tsOutline);
+check($tsFlat !== null && $tsFlat['length'] > 5000 && $tsFlat['length'] < 6500, 'sectors: the bundled COTA outline is about 5.5 km round');
+check(TrackSectors::flatten([[1.0, 2.0], [1.0, 2.1]]) === null, 'sectors: fewer than 3 outline points has no length');
+
+// The point a fraction of the lap round, as the editor would click it (a little off the line).
+$tsAt = function (float $frac, float $offLat = 0.00003) use ($tsFlat) {
+	$d = $frac * $tsFlat['length'];
+	$pts = $tsFlat['pts'];
+	for ($i = count($pts) - 1; $i >= 0; $i--) {
+		if ($tsFlat['cum'][$i] <= $d) {
+			$j = ($i + 1) % count($pts);
+			$segEnd = $i === count($pts) - 1 ? $tsFlat['length'] : $tsFlat['cum'][$i + 1];
+			$t = ($d - $tsFlat['cum'][$i]) / ($segEnd - $tsFlat['cum'][$i]);
+			$x = $pts[$i][0] + ($pts[$j][0] - $pts[$i][0]) * $t;
+			$y = $pts[$i][1] + ($pts[$j][1] - $pts[$i][1]) * $t;
+			return ['lat' => $tsFlat['lat0'] + $y / 111320 + $offLat, 'lon' => $tsFlat['lon0'] + $x / (111320 * $tsFlat['k'])];
+		}
+	}
+};
+$tsP = TrackSectors::project($tsFlat, $tsAt(0.4)['lat'], $tsAt(0.4)['lon']);
+check(abs($tsP['m'] / $tsFlat['length'] - 0.4) < 0.002 && $tsP['offset_m'] < 5, 'sectors: a click near the line projects to its distance along the lap');
+$tsSnap = TrackSectors::project($tsFlat, $tsP['lat'], $tsP['lon']);
+check(abs($tsSnap['m'] - $tsP['m']) < 0.01 && $tsSnap['offset_m'] < 0.01, 'sectors: a snapped point projects onto itself');
+$tsLine = TrackSectors::project($tsFlat, $tsOutline[0][0], $tsOutline[0][1]);
+check($tsLine['m'] < 0.01 || $tsFlat['length'] - $tsLine['m'] < 0.01, 'sectors: the start/finish line is distance 0');
+
+// Saving: out of order, with names, snapped, replacing what was there.
+$tsDoc = ['boundaries' => [
+	['name' => 'Back straight', 'lat' => $tsAt(0.66)['lat'], 'lon' => $tsAt(0.66)['lon']],
+	['name' => '', 'lat' => $tsAt(0.33)['lat'], 'lon' => $tsAt(0.33)['lon']],
+], 'corners' => [
+	['number' => 2, 'name' => 'Esses', 'lat' => $tsAt(0.1)['lat'], 'lon' => $tsAt(0.1)['lon'], 'confirmed' => true],
+	['number' => 1, 'name' => ' ', 'lat' => $tsAt(0.05)['lat'], 'lon' => $tsAt(0.05)['lon'], 'confirmed' => false],
+]];
+$tsNow = 1_800_000_000_000;
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsDoc, $tsNow) === [], 'sectors: a valid set saves');
+$tsFull = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
+check(count($tsFull['boundaries']) === 2 && $tsFull['boundaries'][0]['n'] === 1 && $tsFull['boundaries'][0]['distance_m'] < $tsFull['boundaries'][1]['distance_m'], 'sectors: boundaries come back in lap order whatever order they were placed in');
+check(abs($tsFull['boundaries'][0]['frac'] - 0.33) < 0.003 && abs($tsFull['boundaries'][1]['frac'] - 0.66) < 0.003 && $tsFull['boundaries'][0]['name'] === null && $tsFull['boundaries'][1]['name'] === 'Back straight', 'sectors: distances are worked out from the outline, a blank name is null');
+check(count($tsFull['sectors']) === 3 && $tsFull['sectors'][0]['start_m'] === 0.0 && $tsFull['sectors'][2]['end_m'] === $tsFull['length_m'], 'sectors: two boundaries make three sectors from the line round to the line');
+check(abs(array_sum(array_column($tsFull['sectors'], 'length_m')) - $tsFull['length_m']) < 0.2 && abs(array_sum(array_column($tsFull['sectors'], 'share')) - 1) < 0.001, 'sectors: the sectors add up to the lap');
+check($tsFull['boundaries'][0]['frac'] === round($tsFull['boundaries'][0]['distance_m'] / $tsFull['length_m'], 6) || abs($tsFull['boundaries'][0]['frac'] - $tsFull['boundaries'][0]['distance_m'] / $tsFull['length_m']) < 1e-4, 'sectors: frac is distance over the lap length');
+$tsSnapped = TrackSectors::project($tsFlat, (float) $tsFull['boundaries'][0]['lat'], (float) $tsFull['boundaries'][0]['lon']);
+check($tsSnapped['offset_m'] < 0.5, 'sectors: a saved boundary sits on the outline (snapped when placed)');
+check(count($tsFull['corners']) === 2 && $tsFull['corners'][0]['number'] === 1 && $tsFull['corners'][0]['name'] === null && $tsFull['corners'][1]['name'] === 'Esses', 'sectors: corners come back in lap order with blank names null');
+check(count(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, true)['corners']) === 1, 'sectors: only confirmed corners are served on air');
+check(count($tsFull['outline']) <= 400 && $tsFull['outline_source'] === 'bundled' && $tsFull['slug'] === 'cota', 'sectors: the document carries the outline (at most 400 points) and the track slug');
+
+// Validation: nothing is written when anything is wrong.
+$tsBefore = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
+$tsTry = fn (array $doc) => TrackSectors::save($a, $a->find('tracks', $tsTrack), $doc, $tsNow);
+check($tsTry(['boundaries' => [['lat' => $tsAt(0.5)['lat'], 'lon' => $tsAt(0.5)['lon']], ['lat' => $tsAt(0.5, 0.00001)['lat'], 'lon' => $tsAt(0.5)['lon']]]]) !== [], 'sectors: two boundaries on the same spot are refused');
+check($tsTry(['boundaries' => [['lat' => $tsOutline[0][0], 'lon' => $tsOutline[0][1]]]]) !== [], 'sectors: a boundary on the start/finish line is refused (it is the implicit first one)');
+check($tsTry(['boundaries' => [['lat' => 'x', 'lon' => 1]]]) !== [] && $tsTry(['boundaries' => [['lat' => 95, 'lon' => 1]]]) !== [], 'sectors: a boundary with no usable position is refused');
+check($tsTry(['corners' => [['number' => 3, 'lat' => 30.1, 'lon' => -97.6], ['number' => 3, 'lat' => 30.2, 'lon' => -97.6]]]) !== [], 'sectors: two corners with one number are refused');
+check($tsTry(['corners' => [['number' => 0, 'lat' => 30.1, 'lon' => -97.6]]]) !== [] && $tsTry(['corners' => [['number' => 'x', 'lat' => 30.1, 'lon' => -97.6]]]) !== [], 'sectors: a corner number must be a whole number from 1');
+check($tsTry(['boundaries' => array_fill(0, 31, ['lat' => 30.1, 'lon' => -97.6])]) !== [] && $tsTry(['boundaries' => 'x']) !== [], 'sectors: too many boundaries, or not a list, is refused');
+check(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false) === $tsBefore, 'sectors: a refused save leaves what was stored');
+check($tsTry(['boundaries' => [], 'corners' => []]) === [] && TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false)['sectors'][0]['share'] === 1.0, 'sectors: saving nothing clears them, leaving one sector, the whole lap');
+$tsTry($tsDoc);
+
+// A track with no outline yet: stored as placed, no distances.
+check(TrackSectors::save($a, $a->find('tracks', $tsTrackNoMap), ['boundaries' => [['lat' => 30.1, 'lon' => -97.6], ['lat' => 30.2, 'lon' => -97.5]]], $tsNow) === [], 'sectors: a track with no outline still saves its marks');
+$tsNoMap = TrackSectors::document($a, $a->find('tracks', $tsTrackNoMap), $tsNow, true);
+check($tsNoMap['outline'] === null && $tsNoMap['length_m'] === null && $tsNoMap['sectors'] === [] && $tsNoMap['boundaries'][0]['distance_m'] === null, 'sectors: with no outline there are no distances or sectors');
+
+// Team isolation.
+check($b->find('tracks', $tsTrack) === null && TrackSectors::find($b, $tsTrack) === null && TrackSectors::find($b, 'cota') === null, 'sectors: another team cannot find the track by id or slug');
+check((int) $b->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id') === 0, 'sectors: team B sees none of team A\'s marks');
+check(TrackSectors::find($a, 'cota')['id'] === $tsTrack && TrackSectors::find($a, 'Circuit of the Americas')['id'] === $tsTrack && TrackSectors::find($a, $tsTrack)['id'] === $tsTrack && TrackSectors::find($a, 'nope') === null, 'sectors: a track is found by id, short-name slug or name slug');
+
+// The API and the editor's routes, through the whole app.
+$tsUser = function (string $role, string $email) use ($teamA) {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'x', 'created_at' => $now, 'updated_at' => $now]);
+	db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamA, 'user_id' => $uid, 'role' => $role, 'created_at' => $now, 'updated_at' => $now]);
+	$raw = bin2hex(random_bytes(32));
+	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamA, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+		'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+	return $raw;
+};
+$tsViewer = $tsUser('viewer', 'ts-viewer@example.com');
+$tsEngineer = $tsUser('engineer', 'ts-eng@example.com');
+$tsCall = function (string $method, string $path, ?string $session, ?string $key = null, ?string $body = null, array $query = []) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = $session !== null ? 'rw_session=' . $session : '';
+	$server = ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json'];
+	if ($key !== null) {
+		$server['HTTP_X_PODIUM_TAP_KEY'] = $key;
+	}
+	if ($session !== null && $method === 'POST') {
+		$server['HTTP_X_CSRF_TOKEN'] = hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key());
+	}
+	$req = new Request($method, $path, $query, [], $server);
+	if ($body !== null) {
+		(new ReflectionProperty($req, 'rawBody'))->setValue($req, $body);
+	}
+	try {
+		return \RaceWorks\Core\App::handle($req);
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+	}
+};
+$tsJ = fn ($r) => json_decode($r->body, true);
+
+$tsApi = $tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA);
+$tsDocApi = $tsJ($tsApi);
+check($tsApi->status === 200 && $tsDocApi['v'] === 1 && $tsDocApi['slug'] === 'cota' && $tsDocApi['id'] === $tsTrack, 'api: the bridge key reads a track by slug');
+check(array_keys($tsDocApi) === ['v', 'id', 'slug', 'name', 'short_name', 'outline', 'outline_source', 'length_m', 'boundaries', 'sectors', 'corners'], 'api: the document has exactly the contracted keys, in order');
+check(array_keys($tsDocApi['boundaries'][0]) === ['n', 'id', 'name', 'lat', 'lon', 'distance_m', 'frac'] && array_keys($tsDocApi['sectors'][0]) === ['n', 'start_m', 'end_m', 'length_m', 'share'] && array_keys($tsDocApi['corners'][0]) === ['id', 'number', 'name', 'confirmed', 'lat', 'lon', 'distance_m', 'frac'], 'api: boundary, sector and corner objects have the contracted keys');
+check(count($tsDocApi['corners']) === 1 && $tsDocApi['corners'][0]['confirmed'] === true && $tsDocApi['corners'][0]['number'] === 2, 'api: only confirmed corners are served');
+check($tsJ($tsCall('GET', '/api/tracks/' . $tsTrack . '.json', null, $rawKeyA)) === $tsDocApi, 'api: by id is the same document as by slug');
+check($tsCall('GET', '/api/tracks/cota.json', $tsViewer)->status === 200 && $tsJ($tsCall('GET', '/api/tracks/cota.json', $tsViewer)) === $tsDocApi, 'api: a signed-in viewer reads it too');
+check($tsCall('GET', '/api/tracks/cota.json', null)->status === 401, 'api: no key and no sign-in is 401');
+check($tsCall('GET', '/api/tracks/cota.json', null, 'rwt_wrong')->status === 401 && $tsCall('GET', '/api/tracks/cota.json', null, $rawKeyOld)->status === 401, 'api: an unknown or revoked key is 401');
+check($tsCall('GET', '/api/tracks/cota.json', $tsViewer, 'rwt_wrong')->status === 401, 'api: a bad key is not rescued by a session');
+$tsRawB = Telemetry::newKey();
+$b->insert('telemetry_keys', ['name' => 'B', 'key_hash' => Telemetry::keyHash($tsRawB)], false);
+check($tsCall('GET', '/api/tracks/cota.json', null, $tsRawB)->status === 404 && $tsCall('GET', '/api/tracks/' . $tsTrack . '.json', null, $tsRawB)->status === 404, 'api: another team\'s key gets 404 for our track');
+check($tsCall('GET', '/api/tracks/nope.json', null, $rawKeyA)->status === 404, 'api: an unknown track is 404');
+$tsList = $tsJ($tsCall('GET', '/api/tracks.json', null, $rawKeyA));
+$tsListed = array_column($tsList['tracks'], null, 'slug');
+check($tsListed['cota']['boundaries'] === 2 && $tsListed['cota']['corners'] === 1 && count(array_filter($tsList['tracks'], fn ($t) => $t['id'] === $trackB)) === 0, 'api: the track list counts boundaries and confirmed corners, for this team only');
+
+// Finding the track of an event or run sheet.
+$tsEvent = $a->insert('events', ['name' => 'WRL COTA', 'start_date' => '2026-12-04', 'end_date' => '2026-12-06', 'track_id' => $tsTrack]);
+$tsEventNo = $a->insert('events', ['name' => 'No track', 'start_date' => '2026-12-04', 'end_date' => '2026-12-06']);
+$tsPlan = $a->insert('strategy_plans', ['event_id' => $tsEvent, 'name' => 'Race', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+check($tsJ($tsCall('GET', '/api/tracks.json', null, $rawKeyA, null, ['event' => $tsEvent])) === $tsDocApi, 'api: ?event= finds the event\'s track');
+check($tsJ($tsCall('GET', '/api/tracks.json', null, $rawKeyA, null, ['plan' => $tsPlan])) === $tsDocApi, 'api: ?plan= finds the run sheet\'s track');
+check($tsCall('GET', '/api/tracks.json', null, $rawKeyA, null, ['event' => $tsEventNo])->status === 404 && $tsCall('GET', '/api/tracks.json', null, $tsRawB, null, ['event' => $tsEvent])->status === 404, 'api: an event with no track, or another team\'s, is 404');
+$tsFollow = (new Bridge($a))->follow($tsNow = (int) floor(microtime(true) * 1000));
+$tsFollowEv = array_values(array_filter($tsFollow['events'], fn ($e) => $e['id'] === $tsEvent));
+check($tsFollowEv === [] || $tsFollowEv[0]['track'] === ['id' => $tsTrack, 'slug' => 'cota', 'name' => 'Circuit of the Americas'], 'bridge: GET /api/bridge names each event\'s track by id and slug');
+
+// Editor routes: any role reads, only those who edit tracks write; the form token is required.
+$tsBody = json_encode(['boundaries' => [['name' => 'S1/S2', 'lat' => $tsAt(0.5)['lat'], 'lon' => $tsAt(0.5)['lon']]], 'corners' => [['number' => 1, 'lat' => $tsAt(0.02)['lat'], 'lon' => $tsAt(0.02)['lon'], 'confirmed' => true]]]);
+check($tsCall('GET', '/tracks/' . $tsTrack . '/sectors.json', $tsViewer)->status === 200 && count($tsJ($tsCall('GET', '/tracks/' . $tsTrack . '/sectors.json', $tsViewer))['corners']) === 2, 'editor: a viewer reads the track\'s sectors, unconfirmed corners included');
+check($tsCall('GET', '/tracks/' . $tsTrack . '/sectors.json', null)->status === 401, 'editor: the editor\'s data needs a sign-in');
+check($tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsViewer, null, $tsBody)->status === 403, 'editor: a viewer cannot save sectors');
+check(count($tsJ($tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA))['boundaries']) === 2, 'editor: a refused save changed nothing');
+$tsNoCsrf = (function () use ($tsEngineer, $tsTrack, $tsBody) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $tsEngineer;
+	$req = new Request('POST', '/tracks/' . $tsTrack . '/sectors', [], [], ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json']);
+	(new ReflectionProperty($req, 'rawBody'))->setValue($req, $tsBody);
+	try {
+		return \RaceWorks\Core\App::handle($req);
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+	}
+})();
+check($tsNoCsrf->status >= 400 && count($tsJ($tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA))['boundaries']) === 2, 'editor: saving without the form token is refused');
+$tsSaved = $tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null, $tsBody);
+check($tsSaved->status === 200 && count($tsJ($tsSaved)['boundaries']) === 1 && $tsJ($tsSaved)['boundaries'][0]['name'] === 'S1/S2', 'editor: an engineer saves, and gets the document back');
+check(count($tsJ($tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA))['sectors']) === 2, 'editor: the API serves what was saved');
+check($tsCall('POST', '/tracks/' . $tsTrack . '/sectors', $tsEngineer, null, json_encode(['corners' => [['number' => 1, 'lat' => 1, 'lon' => 1], ['number' => 1, 'lat' => 2, 'lon' => 2]]]))->status === 422, 'editor: a bad save is 422 with the reason');
+check($tsCall('POST', '/tracks/' . $tsTrackNoMap . '/sectors', $tsEngineer, null, '{}')->status === 200, 'editor: saving an empty set clears a track');
+check((int) $a->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :team_id AND entity_type = 'tracks' AND entity_id = :id", ['id' => $tsTrack]) >= 1, 'editor: saves are recorded in the change log');
+$tsRoutes = new \RaceWorks\Core\Router();
+(require __DIR__ . '/../src/routes.php')($tsRoutes);
+$tsR = $tsRoutes->match(new Request('GET', '/api/tracks/cota.json'));
+check($tsR !== null && !empty($tsR['options']['public']) && $tsR['params']['id'] === 'cota', 'api route: public (the handler authenticates) and takes a slug');
+$tsR = $tsRoutes->match(new Request('POST', '/tracks/abc/sectors'));
+check($tsR !== null && $tsR['options']['perm'] === 'core.edit', 'editor route: saving needs the permission to edit tracks');
+// Deleting a track takes its sectors and corners with it.
+$a->delete('tracks', $tsTrackNoMap);
+check((int) $a->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrackNoMap]) === 0, 'sectors: deleting a track deletes its marks');
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = '';
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
