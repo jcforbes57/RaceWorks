@@ -2718,33 +2718,28 @@ check(count($recs13) === 1 && $recs13[0]['source'] === 'bridge' && (int) $recs13
 	'stop time: a refuel inside the bridge\'s stop keeps its count and fuel after on that one record');
 check($sStamp(5)['stop_offset_ms'] === null, 'stop time: none on a lap with no stop');
 
-// The driver's dash reset after a stop (the MRK press): kept on the stop it names, the latest press standing.
-$sReset = fn (string $rowId) => $a->one('SELECT dash_reset_at, used_at_dash_reset_l FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND strategy_lap_id = :r', ['c' => $sCar, 'r' => $rowId]);
+// The driver's dash reset after a stop (the MRK press): one per car and time, the stop's latest press standing.
+$sStateLaps = fn () => (new \ReflectionMethod(\RaceWorks\Controllers\StrategyController::class, 'laps'))->invoke(new \RaceWorks\Controllers\StrategyController(), $sPlan);
+$sReset = fn (string $rowId) => array_values(array_filter($sStateLaps(), fn ($l) => $l['id'] === $rowId))[0]['telemetry_dash_reset_l'];
+$sPresses = fn () => (int) $a->value('SELECT COUNT(*) FROM telemetry_dash_resets WHERE team_id = :team_id AND asset_id = :c', ['c' => $sCar]);
 $sPress = fn (int $at, float $used, ?int $pit) => ['kind' => 'dash_reset', 'car' => '979', 'utc' => $at, 'used_l' => $used, 'total_l' => 500.0, 'speed_mph' => 56.5, 'pit_start_utc' => $pit];
 $res = $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 345000, 0.505, $S0 + 305000)]]);
-check(($res['dash_resets'] ?? null) === 1 && (float) $sReset($r4['id'])['used_at_dash_reset_l'] === 0.505, 'dash reset: a press after the stop\'s item is kept on the stop it names');
-$res = $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 341000, 0.9, $S0 + 305000)]]);
-check((float) $sReset($r4['id'])['used_at_dash_reset_l'] === 0.505, 'dash reset: an earlier press arriving late changes nothing');
-// A bridge that crashed resends what it had sent: the same press (car, utc) again is the same press.
-$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 345000, 0.505, $S0 + 305000), $sPress($S0 + 345000, 0.505, $S0 + 305000)]]);
-$sR4 = $sReset($r4['id']);
-check((float) $sR4['used_at_dash_reset_l'] === 0.505 && (int) $a->value('SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND strategy_lap_id = :r', ['c' => $sCar, 'r' => $r4['id']]) === 1,
-	'dash reset: a resent press changes nothing');
-$res = $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 350000, 0.3, null), $sPress($S0 + 350000, 0.3, $S0 + 1)]]);
-check(($res['ignored'] ?? null) === 2 && ($res['dash_resets'] ?? null) === 0, 'dash reset: a press naming no stop, or one never stored, is ignored');
-// A press during the stop comes just before its pit_stop item, which carries the press it saw (an earlier one).
-$res = $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 595000, 0.072, $S0 + 560000),
+check(($res['dash_resets'] ?? null) === 1 && (float) $sReset($r4['id']) === 0.505 && $sReset($sStamp(5)['id']) === null, 'dash reset: a press after the stop\'s item goes on the row of the stop it names');
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 341000, 0.9, $S0 + 305000)]]);
+check((float) $sReset($r4['id']) === 0.505, 'dash reset: an earlier press arriving late doesn\'t replace the latest');
+// A bridge that crashed resends what it had sent: the same press (car, time) is the same press, its latest copy winning.
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 345000, 0.505, $S0 + 305000), $sPress($S0 + 345000, 0.51, $S0 + 305000)]]);
+check((float) $sReset($r4['id']) === 0.51 && $sPresses() === 2, 'dash reset: a resent press is the same press, its latest copy winning');
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 345000, 0.51, $S0 + 560000)]]);
+check((float) $sReset($r4['id']) === 0.9 && (float) $sReset($r6['id']) === 0.51, 'dash reset: a copy naming another stop moves it there');
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 345000, 0.505, $S0 + 305000)]]);
+// A press naming no stop (before the race) is kept but goes on no row; one claiming an impossible burn is ignored.
+$res = $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 9000, 0.3, null), $sPress($S0 + 9500, 250.0, null)]]);
+check(($res['dash_resets'] ?? null) === 1 && ($res['ignored'] ?? null) === 1, 'dash reset: a press with no stop is kept, an impossible one ignored');
+// A press during the stop comes just before its pit_stop item, which carries the press it saw (an earlier one): the latest stands.
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 595000, -0.02, $S0 + 560000),
 	$sStop($S0 + 560000, $S0 + 590000) + ['dash_reset_utc' => $S0 + 592000, 'used_at_dash_reset_l' => 0.058]]]);
-check((float) $sReset($r6['id'])['used_at_dash_reset_l'] === 0.072, 'dash reset: in one batch, the item and the pit_stop\'s own press: the latest stands');
-// A stop not stored yet: its press, ahead of it in the batch, still finds it.
-$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 5040000, 0.652, $S0 + 5000000), $sStop($S0 + 5000000, $S0 + 5030000)]]);
-check((float) $a->value('SELECT used_at_dash_reset_l FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND start_at = :s', ['c' => $sCar, 's' => gmdate('Y-m-d H:i:s', intdiv($S0 + 5000000, 1000)) . '.' . sprintf('%03d', ($S0 + 5000000) % 1000)]) === 0.652,
-	'dash reset: a press sent just before its stop\'s item is kept on it');
-$a->execute('DELETE FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND applied_at IS NULL', ['c' => $sCar]);
-$sStateLaps = (new \ReflectionMethod(\RaceWorks\Controllers\StrategyController::class, 'laps'))->invoke(new \RaceWorks\Controllers\StrategyController(), $sPlan);
-$sStateRow = fn (string $id) => array_values(array_filter($sStateLaps, fn ($l) => $l['id'] === $id))[0];
-check((float) $sStateRow($r4['id'])['telemetry_dash_reset_l'] === 0.505 && $sStateRow($sStamp(5)['id'])['telemetry_dash_reset_l'] === null,
-	'dash reset: the run sheet\'s laps carry it on the stop\'s row');
+check((float) $sReset($r6['id']) === -0.02 && (float) $sReset($r4['id']) === 0.505, 'dash reset: the pit_stop\'s own press and a later item: the latest stands, a small negative included');
 
 // Undo last refuel: a refuel still waiting for its lap is cancelled.
 $sStatsU = fn (float $refuels, float $undone) => $sStats($refuels) + ['calc_fuel_undone' => $counter($undone)];

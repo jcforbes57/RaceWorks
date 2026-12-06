@@ -592,7 +592,9 @@ final class Telemetry {
 					'trusted' => empty($item['trusted']) ? 0 : 1, 'used' => self::litres($item['used_before_l'] ?? null, 'L'),
 					'lat' => $num('lat', 90), 'lon' => $num('lon', 180), 'dist' => $num('dist_from_line_m', 100000)],
 			);
-			$this->storeDashReset($session['asset_id'], $startMs, $item['dash_reset_utc'] ?? null, $item['used_at_dash_reset_l'] ?? null);
+			if (($item['dash_reset_utc'] ?? null) !== null) {
+				$this->storeDashReset($session['asset_id'], $startMs, $item['dash_reset_utc'], $item['used_at_dash_reset_l'] ?? null);
+			}
 			return true;
 		}
 		$this->s->execute(
@@ -608,46 +610,46 @@ final class Telemetry {
 				'lat' => $num('lat', 90), 'lon' => $num('lon', 180), 'dist' => $num('dist_from_line_m', 100000),
 			],
 		);
-		$this->storeDashReset($session['asset_id'], $startMs, $item['dash_reset_utc'] ?? null, $item['used_at_dash_reset_l'] ?? null);
+		if (($item['dash_reset_utc'] ?? null) !== null) {
+			$this->storeDashReset($session['asset_id'], $startMs, $item['dash_reset_utc'], $item['used_at_dash_reset_l'] ?? null);
+		}
 		return true;
 	}
 
 	/**
 	 * Store a dash_reset item (the driver reset the dash's fuel count: the MRK
-	 * press) on the bridge's pit stop it names by pit_start_utc. False when it
-	 * names none, the stop isn't stored, or the item is unusable: a press with
-	 * no stop (before the race, a stop the bridge didn't track) has no fill to
-	 * count from.
+	 * press). It names its stop by pit_start_utc (null for a press with no
+	 * stop, such as one before the race). False when unusable.
 	 */
 	private function dashReset(array $session, array $item): bool {
-		$pitMs = self::utcMs($item['pit_start_utc'] ?? null);
-		if ($session['asset_id'] === null || $pitMs === null) {
+		if ($session['asset_id'] === null) {
 			return false;
 		}
-		return $this->storeDashReset($session['asset_id'], $pitMs, $item['utc'] ?? null, $item['used_l'] ?? null);
+		return $this->storeDashReset($session['asset_id'], self::utcMs($item['pit_start_utc'] ?? null), $item['utc'] ?? null, $item['used_l'] ?? null);
 	}
 
+	/** The litres a press may say were used from the fill to it: slightly negative when pressed just before the fill counted. */
+	private const DASH_RESET_MIN_L = -10.0;
+	private const DASH_RESET_MAX_L = 200.0;
+
 	/**
-	 * The reset point of the car's stop that started at $pitMs: when the press
-	 * began and the bridge's fuel used since the fill then. The latest press
-	 * stands (the dash counts from the last one); an older one changes nothing,
-	 * and a press the bridge sends again (same car and time, after a crash) is
-	 * the same press: storing it again is idempotent.
+	 * Keep a press of the car's dash reset, one per car and time: the same
+	 * press sent again (a retried batch, a bridge resending after a crash) is
+	 * the same press, and its latest copy wins, stop and litres alike. The
+	 * run sheet takes a stop's latest press (StrategyController::laps).
 	 */
-	private function storeDashReset(string $assetId, int $pitMs, mixed $utc, mixed $used): bool {
+	private function storeDashReset(string $assetId, ?int $pitMs, mixed $utc, mixed $used): bool {
 		$atMs = self::utcMs($utc);
 		$litres = is_numeric($used) ? (float) $used : null;
-		if ($atMs === null || $litres === null || $litres < 0 || $litres > 100) {
+		if ($atMs === null || $litres === null || $litres < self::DASH_RESET_MIN_L || $litres > self::DASH_RESET_MAX_L) {
 			return false;
 		}
-		return $this->s->execute(
-			'UPDATE telemetry_pit_stops SET dash_reset_at = :at, used_at_dash_reset_l = :used
-			 WHERE team_id = :team_id AND asset_id = :asset AND start_at = :start AND (dash_reset_at IS NULL OR dash_reset_at <= :at2)',
-			['asset' => $assetId, 'start' => self::dt($pitMs), 'at' => self::dt($atMs), 'at2' => self::dt($atMs), 'used' => round($litres, 3)],
-		) > 0 || $this->s->value(
-			'SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :asset AND start_at = :start',
-			['asset' => $assetId, 'start' => self::dt($pitMs)],
-		) > 0;
+		$this->s->execute(
+			'INSERT INTO telemetry_dash_resets (team_id, asset_id, at, pit_start_at, used_l) VALUES (:team_id, :asset, :at, :pit, :used)
+			 ON DUPLICATE KEY UPDATE pit_start_at = VALUES(pit_start_at), used_l = VALUES(used_l), updated_at = CURRENT_TIMESTAMP',
+			['asset' => $assetId, 'at' => self::dt($atMs), 'pit' => $pitMs === null ? null : self::dt($pitMs), 'used' => round($litres, 3)],
+		);
+		return true;
 	}
 
 	/**

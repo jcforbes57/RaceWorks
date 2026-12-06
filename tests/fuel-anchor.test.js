@@ -472,4 +472,13 @@ test('a reset point on a stop whose fill the bridge missed is not used', () => {
 	near(byLabel(S.compute(plan, rs), 22).fuelLeft, byLabel(S.compute(plan, rows(specs)), 22).fuelLeft, 1e-9, 'as with none');
 });
 
+test('a press just before the fill counted (a small negative reset) is still the reset', () => {
+	const rs = rows(lineStint([{ raw: 5.46, dash: 5.5, source: 'typed' }]));
+	rs[20].telemetry_dash_reset_l = '-0.02';
+	const r = S.compute(plan, rs);
+	const k = 5.5 / (5.46 + 0.02);
+	near(byLabel(r, 22).fuelLeft, 86 - (5.5 + Math.round(-0.02 * k * 100) / 100), 0.001, 'typed less the litres before the fill counted');
+	near(byLabel(r, 22).dashReading, 5.5, 0.001, 'opens on what was typed');
+});
+
 console.log(`${passed} fuel anchor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
