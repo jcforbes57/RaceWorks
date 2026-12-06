@@ -362,7 +362,7 @@
 			result = mode() === 'race' ? S.forecast(state.plan, merged()) : S.compute(state.plan, merged());
 			lastSummary = result.summary;
 			// Once the car has taken the checker nothing more is coming: no forecast rows.
-			state.raceOver = raceOverNow(result.rows).official;
+			state.raceOver = !!raceOverNow(result.rows).official;
 			if (state.raceOver) { result.rows = result.rows.filter(function (r) { return !r.predicted; }); }
 			result.rows.forEach(function (r) { if (r.predicted) { r.notes = state.planned[r.seq] || null; } });
 			sheetRows = result.rows;
@@ -2319,7 +2319,7 @@
 	 */
 	function raceOverNow(rows) {
 		var real = (rows || []).filter(function (r) { return !r.predicted; });
-		if (!real.length || !lastSummary) { return { over: false, why: '' }; }
+		if (!real.length || !lastSummary) { return { over: false, official: false, why: '' }; }
 		var o = state.official;
 		var flag = o && o.live && !o.stale ? o.flag : '';
 		var last = real[real.length - 1];
@@ -2355,9 +2355,9 @@
 		var from = lastCrossingMs(clockRows);
 		var end = raceOverNow(clockRows);
 		var over = end.over;
-		if (end.official !== !!state.raceOver) {
+		if (S.raceOverChanged(end, state.raceOver)) {
 			// Race Monitor's finish came (or went) with no new lap to trigger a draw: draw the sheet again.
-			state.raceOver = end.official;
+			state.raceOver = !!end.official;
 			setTimeout(render, 0);
 		}
 		if (!expected || !from || over) {

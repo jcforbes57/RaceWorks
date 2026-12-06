@@ -1669,6 +1669,38 @@ test('problemChips: a note from the server about our laps is an amber chip', () 
 
 // ── Session over (sessionOver) ─────────────────────────────────────────
 
+// The run sheet's draw and lap clock tick (strategy.js render / tickLapClock):
+// a draw notes official, and a tick that sees it change schedules another draw.
+function ticksRedraw(end, ticks) {
+	let drawn = !!end.official;   // the draw
+	let redraws = 0;
+	for (let i = 0; i < ticks; i++) {
+		if (S.raceOverChanged(end, drawn)) {
+			redraws++;
+			drawn = !!end.official;   // the scheduled draw
+		}
+	}
+	return redraws;
+}
+
+test('raceOverChanged: a sheet with only predicted rows (no official in the result) never redraws from the lap clock', () => {
+	assert.strictEqual(ticksRedraw({ over: false, official: false, why: '' }, 50), 0);
+	assert.strictEqual(ticksRedraw({ over: false, why: '' }, 50), 0);
+	assert.strictEqual(S.raceOverChanged({ over: false, why: '' }, undefined), false);
+});
+
+test('raceOverChanged: Race Monitor\'s finish arriving or going redraws once', () => {
+	assert.strictEqual(S.raceOverChanged({ over: true, official: true, why: 'checkered' }, false), true);
+	assert.strictEqual(S.raceOverChanged({ over: false, official: false, why: '' }, true), true);
+	assert.strictEqual(S.raceOverChanged({ over: true, official: true, why: 'checkered' }, true), false);
+	let drawn = false;
+	let redraws = 0;
+	for (const end of [{ official: false }, { official: true }, { official: true }, { official: true }]) {
+		if (S.raceOverChanged(end, drawn)) { redraws++; drawn = !!end.official; }
+	}
+	assert.strictEqual(redraws, 1);
+});
+
 test('sessionOver: checkered flag counts once OUR car crosses after it turned checkered', () => {
 	const flagAt = 5e6;
 	// The leader took it; we are still on our last lap: not over, the lap clock counts.
