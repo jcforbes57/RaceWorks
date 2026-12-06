@@ -2917,7 +2917,7 @@
 			var el = cell('div', null, 'fb fb-' + it.level + ' fb-' + it.kind + (it.state ? ' fb-' + it.state : ''));
 			el.appendChild(cell('span', null, 'fb-cloth'));
 			el.appendChild(cell('span', it.label, 'fb-label'));
-			var time = cell('span', clockLen(serverNow() - it.since), 'fb-time');
+			var time = cell('span', flagLen(it.since), 'fb-time');
 			time.setAttribute('data-since', it.since);
 			el.appendChild(time);
 			box.appendChild(el);
@@ -2935,10 +2935,13 @@
 		var seen = t && t.last_seen_at ? Date.parse(String(t.last_seen_at).replace(' ', 'T') + 'Z') : null;
 		return S.liveUntil(serverNow(), isFinite(seen) ? seen : null, FLAG_STALE_S);
 	}
+	// How long an ongoing flag has lasted: the one rule for the first draw and every tick.
+	function flagLen(since) {
+		return clockLen(flagsUntil() - Number(since));
+	}
 	function tickFlags() {
-		var until = flagsUntil();
 		document.querySelectorAll('[data-since]').forEach(function (el) {
-			el.textContent = clockLen(until - Number(el.getAttribute('data-since')));
+			el.textContent = flagLen(el.getAttribute('data-since'));
 		});
 	}
 
@@ -2948,7 +2951,7 @@
 		var incidents = (state.telemetry && state.telemetry.incidents) || [];
 		box.hidden = !incidents.length;
 		if (!incidents.length) { return; }
-		var now = serverNow();
+		var now = flagsUntil();
 		// Totals per kind of caution, for the line above the table.
 		var totals = {};
 		var order = [];
@@ -2977,7 +2980,7 @@
 			what.appendChild(cell('span', i.label, 'fchip fchip-' + i.level));
 			if (i.scope !== 'track') { what.appendChild(cell('span', i.scope === 'car' || /speeding/.test(i.state) ? ' our car' : (i.scope === 'local' ? ' flag station' : ' flag receiver'), 'muted')); }
 			tr.appendChild(what);
-			var len = cell('td', clockLen((i.end_ms || now) - i.start_ms), 'num');
+			var len = cell('td', i.end_ms ? clockLen(i.end_ms - i.start_ms) : flagLen(i.start_ms), 'num');
 			if (i.end_ms === null) { len.setAttribute('data-since', i.start_ms); }
 			tr.appendChild(len);
 			tr.appendChild(cell('td', i.laps ? (i.laps[0] === i.laps[1] ? 'lap ' + i.laps[0] : 'laps ' + i.laps[0] + '–' + i.laps[1]) : '', 'num'));
