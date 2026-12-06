@@ -1953,6 +1953,7 @@ body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky;
 .stream-page .stream-form { max-width: 720px; margin-bottom: 6px; }
 .stream-page .stream-feeds { max-width: 980px; }
 .stream-page .stream-feeds td.act { text-align: right; }
+.stream-page .stream-feeds td.needs-link { color: var(--orange); white-space: nowrap; }
 .stream-page .stream-feeds td.act .inline-form { margin-left: 8px; }
 .stream-page .stream-feeds .feed-link-out { display: block; width: 100%; min-width: 260px; margin-top: 6px; font-family: var(--mono, monospace); font-size: 0.8rem; }
 .stream-page .stream-feeds .feed-link-out[hidden] { display: none; }

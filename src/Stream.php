@@ -238,8 +238,9 @@ final class Stream {
 	/**
 	 * Set or replace the car's YouTube stream key. It is stored encrypted and
 	 * never shown again; the audit says only that it was set or replaced.
-	 * $onAir: the host reports the broadcast live or standing by, when
-	 * replacing a key restarts the encoder (a short drop), so it needs confirming.
+	 * $onAir: the host reports the broadcast live or standing by. Setting or
+	 * replacing the key then restarts the encoder (a short drop: the host swaps
+	 * to a key it is sent whenever it differs from its own), so it needs confirming.
 	 * @throws \InvalidArgumentException with the reason when the key is refused
 	 */
 	public static function setYoutubeKey(Scope $s, array $record, #[\SensitiveParameter] string $key, ?string $userId, bool $onAir, bool $confirmed): void {
@@ -248,8 +249,8 @@ final class Stream {
 			throw new \InvalidArgumentException('That doesn\'t look like a YouTube stream key: paste the key from YouTube Studio (Go live → Stream key), 8 to 128 letters, numbers, dashes, dots or underscores, no spaces.');
 		}
 		$replacing = $record['youtube_key_enc'] !== null;
-		if ($replacing && $onAir && !$confirmed) {
-			throw new \InvalidArgumentException('The broadcast is on air: replacing the key restarts the encoder, a short drop on YouTube. Confirm to go ahead.');
+		if ($onAir && !$confirmed) {
+			throw new \InvalidArgumentException('The broadcast is on air: ' . ($replacing ? 'replacing' : 'setting') . ' the key restarts the encoder, a short drop on YouTube. Confirm to go ahead.');
 		}
 		$s->transaction(function () use ($s, $record, $key, $userId, $replacing) {
 			$s->execute(
@@ -267,15 +268,17 @@ final class Stream {
 
 	/**
 	 * The car's YouTube watch link (assets.live_youtube_url, which the public
-	 * live page embeds). Blank clears it.
+	 * live page embeds). Blank clears it; one without its scheme (as rw.js
+	 * sends it) gets https:// back.
 	 * @throws \InvalidArgumentException when it is not a web address
 	 */
 	public static function setWatchUrl(Scope $s, string $assetId, string $url): void {
 		$url = trim($url);
-		if ($url !== '' && (!preg_match('#^https?://\S+$#i', $url) || strlen($url) > 255)) {
-			throw new \InvalidArgumentException('Paste the stream\'s web address, starting with https:// (up to 255 characters).');
+		$clean = $url === '' ? null : \RaceWorks\Core\Form::webAddress($url);
+		if ($url !== '' && ($clean === null || strlen($clean) > 255)) {
+			throw new \InvalidArgumentException('Paste the stream\'s web address, e.g. https://www.youtube.com/live/… (up to 255 characters).');
 		}
-		$s->update('assets', $assetId, ['live_youtube_url' => $url === '' ? null : $url]);
+		$s->update('assets', $assetId, ['live_youtube_url' => $clean]);
 		Live::forget($assetId);
 	}
 
@@ -284,14 +287,33 @@ final class Stream {
 		return 'pgm-' . rtrim(strtr(base64_encode(random_bytes(24)), '+/', '-_'), '=');
 	}
 
-	/** The car's pull feeds, live ones first, with who made and revoked them. Never their paths. */
+	/**
+	 * The car's pull feeds, live ones first, with who made and revoked them, and
+	 * whether a live one's path can still be decrypted (`readable`: after an
+	 * app_key change it can't, the host is not sent it, and it needs a new
+	 * link). Never their paths.
+	 */
 	public static function feeds(Scope $s, string $recordId): array {
-		return $s->all(
-			'SELECT f.id, f.name, f.for_whom, f.created_at, f.link_replaced_at, f.revoked_at, cu.name AS created_by_name, ru.name AS revoked_by_name
+		$rows = $s->all(
+			'SELECT f.id, f.name, f.for_whom, f.path_enc, f.created_at, f.link_replaced_at, f.revoked_at, cu.name AS created_by_name, ru.name AS revoked_by_name
 			 FROM car_stream_feeds f LEFT JOIN users cu ON cu.id = f.created_by LEFT JOIN users ru ON ru.id = f.revoked_by
 			 WHERE f.team_id = :team_id AND f.stream_id = :s ORDER BY f.revoked_at IS NOT NULL, f.revoked_at DESC, f.created_at, f.id',
 			['s' => $recordId],
 		);
+		foreach ($rows as &$r) {
+			$r['readable'] = $r['revoked_at'] !== null || Crypto::decrypt($r['path_enc']) !== null;
+			unset($r['path_enc']);
+		}
+		return $rows;
+	}
+
+	/** How many live feeds can't be decrypted any more (they need a new link). */
+	public static function unreadableFeeds(Scope $s, string $recordId): int {
+		$n = 0;
+		foreach ($s->column('SELECT path_enc FROM car_stream_feeds WHERE team_id = :team_id AND stream_id = :s AND revoked_at IS NULL', ['s' => $recordId]) as $enc) {
+			$n += Crypto::decrypt($enc) === null ? 1 : 0;
+		}
+		return $n;
 	}
 
 	/**
@@ -319,14 +341,19 @@ final class Stream {
 				'path_enc' => Crypto::encrypt(self::newFeedPath()), 'created_by' => $userId,
 			], false);
 			self::bumpConfig($s, $record['id']);
-			$s->audit(self::AUDIT_TYPE, $record['id'], 'update', array_filter(['feed' => 'created', 'name' => $name, 'for' => $forWhom === '' ? null : $forWhom]));
+			// "For" may hold contact details, which only editors see: it stays out of the log.
+			$s->audit(self::AUDIT_TYPE, $record['id'], 'update', ['feed' => 'created', 'name' => $name]);
 			return $id;
 		});
 	}
 
-	/** A live (not revoked) feed of the record, or the reason there is none. */
-	private static function liveFeed(Scope $s, array $record, string $feedId): array {
-		$feed = $s->one('SELECT * FROM car_stream_feeds WHERE team_id = :team_id AND stream_id = :s AND id = :id', ['s' => $record['id'], 'id' => $feedId]);
+	/**
+	 * A live (not revoked) feed of the record, or the reason there is none.
+	 * $lock: read it FOR UPDATE (inside the caller's transaction), so a replace
+	 * and a revoke of the same feed run one after the other.
+	 */
+	private static function liveFeed(Scope $s, array $record, string $feedId, bool $lock = false): array {
+		$feed = $s->one('SELECT * FROM car_stream_feeds WHERE team_id = :team_id AND stream_id = :s AND id = :id' . ($lock ? ' FOR UPDATE' : ''), ['s' => $record['id'], 'id' => $feedId]);
 		if ($feed === null) {
 			throw new \InvalidArgumentException('No such pull feed.');
 		}
@@ -338,9 +365,9 @@ final class Stream {
 
 	/** Give a feed a new secret path: the old link stops working once the host applies it. */
 	public static function replaceFeedLink(Scope $s, array $record, string $feedId): void {
-		$feed = self::liveFeed($s, $record, $feedId);
-		$s->transaction(function () use ($s, $record, $feed) {
-			$s->execute('UPDATE car_stream_feeds SET path_enc = :p, link_replaced_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id AND team_id = :team_id', ['p' => Crypto::encrypt(self::newFeedPath()), 'id' => $feed['id']]);
+		$s->transaction(function () use ($s, $record, $feedId) {
+			$feed = self::liveFeed($s, $record, $feedId, true);
+			$s->execute('UPDATE car_stream_feeds SET path_enc = :p, link_replaced_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id AND team_id = :team_id AND revoked_at IS NULL', ['p' => Crypto::encrypt(self::newFeedPath()), 'id' => $feed['id']]);
 			self::bumpConfig($s, $record['id']);
 			$s->audit(self::AUDIT_TYPE, $record['id'], 'update', ['feed' => 'link replaced', 'name' => $feed['name']]);
 		});
@@ -348,9 +375,9 @@ final class Stream {
 
 	/** Revoke a feed for good: its path is wiped, so the link can never come back. */
 	public static function revokeFeed(Scope $s, array $record, string $feedId, ?string $userId): void {
-		$feed = self::liveFeed($s, $record, $feedId);
-		$s->transaction(function () use ($s, $record, $feed, $userId) {
-			$s->execute('UPDATE car_stream_feeds SET path_enc = NULL, revoked_at = UTC_TIMESTAMP(), revoked_by = :by, updated_at = UTC_TIMESTAMP() WHERE id = :id AND team_id = :team_id', ['by' => $userId, 'id' => $feed['id']]);
+		$s->transaction(function () use ($s, $record, $feedId, $userId) {
+			$feed = self::liveFeed($s, $record, $feedId, true);
+			$s->execute('UPDATE car_stream_feeds SET path_enc = NULL, revoked_at = UTC_TIMESTAMP(), revoked_by = :by, updated_at = UTC_TIMESTAMP() WHERE id = :id AND team_id = :team_id AND revoked_at IS NULL', ['by' => $userId, 'id' => $feed['id']]);
 			self::bumpConfig($s, $record['id']);
 			$s->audit(self::AUDIT_TYPE, $record['id'], 'update', ['feed' => 'revoked', 'name' => $feed['name']]);
 		});
@@ -363,9 +390,12 @@ final class Stream {
 	 */
 	public static function feedLink(Scope $s, array $record, string $feedId): string {
 		$feed = self::liveFeed($s, $record, $feedId);
-		$base = self::summary($record['status_json'])['pull_base'] ?? null;
+		$age = $record['status_at'] === null ? null : time() - strtotime($record['status_at'] . ' UTC');
+		$base = $age !== null && $age <= self::STALE_S ? (self::summary($record['status_json'])['pull_base'] ?? null) : null;
 		if ($base === null) {
-			throw new \InvalidArgumentException('The host has not reported its address yet, so there is no link to copy. Try again once its status shows.');
+			throw new \InvalidArgumentException($age === null || $age <= self::STALE_S
+				? 'The host has not reported its address yet, so there is no link to copy. Try again once its status shows.'
+				: 'The host has not reported for ' . $age . ' s, so its address may have changed. Try again once it reports.');
 		}
 		$path = Crypto::decrypt($feed['path_enc']);
 		if ($path === null) {
@@ -383,8 +413,9 @@ final class Stream {
 
 	/**
 	 * Set the car's overlay look and, on look C, where the HUD sits ('' = the
-	 * look's default). Other layout settings stay; blocks the new look doesn't
-	 * have are dropped. Shared with the car's own OBS overlay page.
+	 * look's default). Other layout settings stay, those of the other look too,
+	 * so switching looks and back loses nothing. Shared with the car's own OBS
+	 * overlay page.
 	 * @return bool whether anything changed
 	 * @throws \InvalidArgumentException when the look or position is unknown
 	 */
@@ -395,7 +426,7 @@ final class Stream {
 		if ($pos !== '' && !in_array($pos, Live::POSITIONS, true)) {
 			throw new \InvalidArgumentException('Unknown position.');
 		}
-		$layout = array_intersect_key(Live::layout($car), array_flip(Live::BLOCKS[$look]));
+		$layout = Live::layout($car);
 		if ($look === 'c') {
 			unset($layout['hud']['pos']);
 			if ($pos !== '') {
@@ -464,7 +495,7 @@ final class Stream {
 			return 'YouTube stream key ' . $c['youtube_key'];
 		}
 		if (isset($c['feed'])) {
-			return 'pull feed "' . ($c['name'] ?? '?') . '" ' . $c['feed'] . (isset($c['for']) ? ' (for ' . $c['for'] . ')' : '');
+			return 'pull feed "' . ($c['name'] ?? '?') . '" ' . $c['feed'];
 		}
 		if (isset($c['overlay'])) {
 			$parts = [];
@@ -524,7 +555,7 @@ final class Stream {
 			'youtube' => ['connected' => $bool($yt['connected'] ?? null), 'fps' => $num($yt['fps'] ?? null), 'kbps' => $num($yt['kbps'] ?? null)],
 			'program_feed' => ['enabled' => $bool($pf['enabled'] ?? null), 'readers' => is_int($pf['readers'] ?? null) ? $pf['readers'] : null],
 			'config' => ['applied_seq' => is_int($cfg['applied_seq'] ?? null) ? $cfg['applied_seq'] : null, 'error' => $str($cfg['error'] ?? null, 200)],
-			'pull_base' => $base !== null && preg_match('#^rtmps?://[A-Za-z0-9.:\[\]-]+$#', $base) ? $base : null,
+			'pull_base' => $base !== null && preg_match('#^rtmps?://[A-Za-z0-9.:\[\]-]+\z#', $base) ? $base : null,
 			'pull_feeds' => $feeds,
 			'overlay' => ['look' => $str(is_array($d['overlay'] ?? null) ? ($d['overlay']['look'] ?? null) : null, 1)],
 		];
@@ -557,6 +588,7 @@ final class Stream {
 			'config_seq' => (int) $record['config_seq'],
 			'youtube_key' => $record['youtube_key_enc'] !== null,
 			'feed_max_readers' => self::FEED_MAX_READERS,
+			'feeds_unreadable' => self::unreadableFeeds($s, $record['id']),
 			'status' => self::summary($record['status_json']),
 			'status_age_s' => $at === null ? null : max(0, $now - $at),
 			'stale_s' => self::STALE_S,

@@ -10,6 +10,9 @@
  * MODE "editor": ARG is a plan id. Saves lap 1 the way the sheet does (plan
  *   row locked first) and holds the lock for a second before committing.
  * MODE "lap": ARG is an event device id. Sends one lap.
+ * MODE "feed-revoke": ARG is a pull feed id. Revokes it the way
+ *   Stream::revokeFeed does (row locked first) and holds the lock for a
+ *   second before committing.
  */
 
 declare(strict_types=1);
@@ -43,6 +46,13 @@ try {
 			usleep(1_000_000);
 		});
 		echo $stamp(), " editor saved\n";
+	} elseif ($mode === 'feed-revoke') {
+		$s->transaction(function () use ($s, $arg) {
+			$s->one('SELECT id FROM car_stream_feeds WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $arg]);
+			$s->execute('UPDATE car_stream_feeds SET path_enc = NULL, revoked_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id AND team_id = :team_id AND revoked_at IS NULL', ['id' => $arg]);
+			usleep(1_000_000);
+		});
+		echo $stamp(), " feed revoked\n";
 	} else {
 		usleep(300_000);
 		$r = $t->ingest(['event_device_id' => $arg, 'items' => [$lap]]);
