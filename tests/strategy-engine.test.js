@@ -1834,6 +1834,29 @@ test('sessionState: an earlier red stopped the clock, a 6-min repair 15 min past
 	assert.strictEqual(late({ lastCrossingMs: sched4h + 22 * MIN, timeLeftMs: 13 * MIN, nowMs: sched4h + 22.5 * MIN }).state, 'running');
 });
 
+// Review round 2: an on-time green, a 30-min red that stopped the official clock (its lap time counts on the
+// sheet's clock), then a 16-min repair 10 min past the schedule. The real end is the schedule + 30 min.
+test('sessionState: a red that stopped the clock moves both ends later by its length: a repair after it stays running', () => {
+	const repair = (over) => late(Object.assign({ lastCrossingMs: sched4h + 10 * MIN, timeLeftMs: -10 * MIN, minStopMs: 5 * MIN,
+		redStoppedMs: S.redStoppedMs([{ scope: 'track', level: 'red', start_ms: 1e9, end_ms: 1e9 + 30 * MIN }]) }, over));
+	assert.strictEqual(repair({ nowMs: sched4h + 26 * MIN }).state, 'running', '16-min repair 10 min past the schedule');
+	assert.strictEqual(repair({ nowMs: sched4h + 29 * MIN }).state, 'running', '19 min quiet, past the quiet window but inside the 30 min the red added');
+	assert.strictEqual(repair({ nowMs: sched4h + 30 * MIN + 1000, lastCrossingMs: sched4h + 30 * MIN - 1000, timeLeftMs: -30 * MIN }).state, 'running', 'the checker lap at the real end');
+	assert.strictEqual(repair({ nowMs: sched4h + 46 * MIN, lastCrossingMs: sched4h + 30 * MIN, timeLeftMs: -30 * MIN }).state, 'finished', 'quiet 16 min after the real end');
+	assert.strictEqual(repair({ nowMs: sched4h + 26 * MIN, redStoppedMs: 0 }).state, 'finished', 'without the red\'s time it would end mid-repair');
+});
+
+test('redStoppedMs: the closed track reds\' length; an open one, a car alert or a yellow adds nothing', () => {
+	assert.strictEqual(S.redStoppedMs([
+		{ scope: 'track', level: 'red', start_ms: 0, end_ms: 30 * MIN },
+		{ scope: 'track', level: 'red', start_ms: 40 * MIN, end_ms: 45 * MIN },
+		{ scope: 'track', level: 'red', start_ms: 50 * MIN, end_ms: null },
+		{ scope: 'car', level: 'red', start_ms: 0, end_ms: MIN },
+		{ scope: 'track', level: 'yellow', start_ms: 0, end_ms: MIN }
+	]), 35 * MIN);
+	assert.strictEqual(S.redStoppedMs(null), 0);
+});
+
 test('sessionState: no time left known: the schedule alone never ends it', () => {
 	assert.strictEqual(late({ lastCrossingMs: sched4h - 10 * MIN, timeLeftMs: null, nowMs: sched4h + 3 * 60 * MIN }).state, 'running');
 });

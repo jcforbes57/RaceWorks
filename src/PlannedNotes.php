@@ -70,37 +70,47 @@ final class PlannedNotes {
 		});
 	}
 
-	/** Existing notes, then the planned one, joined and cut to the column's length. */
+	/**
+	 * Existing notes, then the planned one, joined. Over the column's length
+	 * the existing notes give way, never the planned note: it is always whole
+	 * at the end, so withoutPlanned can take it back out exactly.
+	 */
 	public static function merge(?string $existing, string $planned): string {
 		$existing = trim((string) $existing);
+		$planned = mb_substr(trim($planned), 0, self::MAX);
 		// Text the notes already are, or end with, is not added again.
 		if ($existing === $planned || str_ends_with($existing, self::JOIN . $planned)) {
 			return $existing;
 		}
-		return mb_substr($existing === '' ? $planned : $existing . self::JOIN . $planned, 0, self::MAX);
+		if ($existing === '') {
+			return $planned;
+		}
+		$room = self::MAX - mb_strlen(self::JOIN) - mb_strlen($planned);
+		if ($room <= 0) {
+			return $planned;
+		}
+		$kept = rtrim(mb_substr($existing, 0, $room));
+		return $kept === '' ? $planned : $kept . self::JOIN . $planned;
 	}
 
 	/**
-	 * $notes with a planned note folded into it ("notes · planned", cut at
-	 * MAX by merge) taken back out; null when nothing is left. The JS twin
-	 * is RWInlineEdit.withoutPlanned (public/js/inline-edit.js).
+	 * $notes with a planned note merged into it ("notes · planned") taken
+	 * back out; '' when nothing is left. Only an exact last segment is taken:
+	 * anything else is the row's own text. The JS twin is
+	 * RWInlineEdit.withoutPlanned (public/js/inline-edit.js); both run the
+	 * cases in tests/fixtures/without-planned.json.
 	 */
-	public static function withoutPlanned(?string $notes, string $planned): ?string {
+	public static function withoutPlanned(?string $notes, string $planned): string {
 		$notes = trim((string) $notes);
 		$planned = trim($planned);
-		if ($planned === '' || $notes === '') {
-			return $notes === '' ? null : $notes;
+		if ($planned === '') {
+			return $notes;
 		}
 		if ($notes === $planned) {
-			return null;
+			return '';
 		}
 		if (str_ends_with($notes, self::JOIN . $planned)) {
-			return mb_substr($notes, 0, mb_strlen($notes) - mb_strlen(self::JOIN . $planned));
-		}
-		$at = mb_strrpos($notes, self::JOIN);
-		$tail = $at === false ? '' : mb_substr($notes, $at + mb_strlen(self::JOIN));
-		if (mb_strlen($notes) >= self::MAX && $tail !== '' && str_starts_with($planned, $tail)) {
-			return mb_substr($notes, 0, $at);
+			return substr($notes, 0, strlen($notes) - strlen(self::JOIN . $planned));
 		}
 		return $notes;
 	}

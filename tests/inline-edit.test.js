@@ -208,15 +208,17 @@ test('a saved planned note the server folded into the arriving row is what the t
 	assert.strictEqual(IE.arrivedNote([{ id: 'l164', seq: 164, notes: 'refuel detected · box' }], editor, '').value, 'refuel detected · ', 'cleared: only the row\'s own note left');
 });
 
-test('a folded note cut at 255 is still recognised, and the moved text never passes 255', () => {
-	const long = 'r'.repeat(250);
-	const folded = (long + ' · box now').slice(0, 255);
-	const a = IE.arrivedNote([{ id: 'l164', seq: 164, notes: folded }], { id: 'forecast-164', key: 'notes', opening: 'box now' }, 'box now!');
-	assert.strictEqual(a.value, (long + ' · box now!').slice(0, 255));
-	assert.ok(a.value.length <= 255);
-	assert.strictEqual(a.value.indexOf('box now'), a.value.lastIndexOf('box now'), 'the planned text only once');
-	assert.strictEqual(IE.withoutPlanned(folded, 'box now'), long);
-	assert.strictEqual(IE.withoutPlanned('a · b', 'c'), 'a · b');
+test('withoutPlanned: the shared case table (the PHP twin runs the same cases)', () => {
+	const table = require('./fixtures/without-planned.json');
+	table.cases.forEach((c) => assert.strictEqual(IE.withoutPlanned(c.notes, c.planned), c.want, c.why));
+});
+
+test('the moved text never passes 255 characters, counted as code points', () => {
+	const a = IE.arrivedNote([{ id: 'l164', seq: 164, notes: 'r'.repeat(250) }], { id: 'forecast-164', key: 'notes', opening: '' }, 'box now');
+	assert.strictEqual(Array.from(a.value).length, 255);
+	const e = IE.arrivedNote([{ id: 'l164', seq: 164, notes: '\u{1F3C1}'.repeat(250) }], { id: 'forecast-164', key: 'notes', opening: '' }, 'ok');
+	assert.strictEqual(Array.from(e.value).length, 255, 'emoji: 255 of them, not 255 UTF-16 units');
+	assert.ok(e.value.endsWith(' · ok'));
 });
 
 test('arrivedNote: only a note editor on a forecast lap moves', () => {

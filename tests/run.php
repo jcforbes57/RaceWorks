@@ -2880,10 +2880,13 @@ PlannedNotes::set($a, $pnPlan, 5, 'box now', 'box');
 check($pnRow(5) === 'refuel detected · box now', 'planned notes: the typed text takes the place of the planned text it was edited from, the row\'s own note stays');
 PlannedNotes::set($a, $pnPlan, 5, '', 'box now');
 check($pnRow(5) === 'refuel detected', 'planned notes: typed text cleared: only the row\'s own note is left');
-$pnLong = str_repeat('r', 250);
-check(PlannedNotes::withoutPlanned(mb_substr($pnLong . ' · box now', 0, 255), 'box now') === $pnLong && PlannedNotes::withoutPlanned('a · b', 'c') === 'a · b'
-	&& PlannedNotes::withoutPlanned('box', 'box') === null && PlannedNotes::withoutPlanned('refuel detected', '') === 'refuel detected',
-	'planned notes: a folded note is taken back out, also when merge cut it at 255');
+$pnCases = json_decode(file_get_contents(__DIR__ . '/fixtures/without-planned.json'), true)['cases'];
+$pnBad = array_values(array_filter($pnCases, fn ($c) => PlannedNotes::withoutPlanned($c['notes'], $c['planned']) !== $c['want']));
+check(count($pnCases) >= 10 && $pnBad === [], 'planned notes: withoutPlanned runs the shared case table (as the JS twin does)' . ($pnBad ? ': ' . $pnBad[0]['why'] : ''));
+$pnMerged = PlannedNotes::merge(str_repeat('r', 250), 'box now');
+check(mb_strlen($pnMerged) === 255 && str_ends_with($pnMerged, ' · box now') && PlannedNotes::withoutPlanned($pnMerged, 'box now') === str_repeat('r', 245)
+	&& PlannedNotes::merge(str_repeat('🏁', 250), 'ok') === str_repeat('🏁', 250) . ' · ok' && PlannedNotes::merge('', 'box') === 'box' && PlannedNotes::merge('a · box', 'box') === 'a · box',
+	'planned notes: over 255 characters (code points) the row\'s own notes give way, so the planned note is always whole at the end');
 
 // An insert that fails takes the delete with it.
 try {

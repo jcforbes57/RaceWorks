@@ -80,9 +80,12 @@
 		return -1;
 	}
 
-	// A planned note folded into a row's notes ("notes · planned", cut at
-	// NOTE_MAX like the server does) taken back out: the notes without it.
-	// The JS twin of PlannedNotes::withoutPlanned (src/PlannedNotes.php).
+	// A planned note merged into a row's notes ("notes · planned") taken back
+	// out; '' when nothing is left. Only an exact last segment is taken: the
+	// server's merge always keeps the planned note whole at the end, and
+	// anything else is the row's own text. The JS twin of
+	// PlannedNotes::withoutPlanned (src/PlannedNotes.php); both run the cases
+	// in tests/fixtures/without-planned.json.
 	var NOTE_JOIN = ' \u00b7 ';
 	var NOTE_MAX = 255;
 	function withoutPlanned(notes, planned) {
@@ -93,12 +96,12 @@
 		if (notes.slice(-(NOTE_JOIN.length + planned.length)) === NOTE_JOIN + planned) {
 			return notes.slice(0, notes.length - NOTE_JOIN.length - planned.length);
 		}
-		var at = notes.lastIndexOf(NOTE_JOIN);
-		var tail = at >= 0 ? notes.slice(at + NOTE_JOIN.length) : '';
-		if (notes.length >= NOTE_MAX && tail && planned.indexOf(tail) === 0) {
-			return notes.slice(0, at);
-		}
 		return notes;
+	}
+	// The first NOTE_MAX characters, counted as the server counts them (code points, not UTF-16 units).
+	function clampNote(text) {
+		var chars = Array.from(text);
+		return chars.length > NOTE_MAX ? chars.slice(0, NOTE_MAX).join('') : text;
 	}
 
 	// A note being typed on a forecast lap whose row has just arrived (the lap
@@ -126,7 +129,7 @@
 		var prefix = base ? base + NOTE_JOIN : '';
 		return {
 			id: row.id,
-			value: (prefix + (text.trim() ? text : '')).slice(0, NOTE_MAX),
+			value: clampNote(prefix + (text.trim() ? text : '')),
 			offset: prefix.length,
 			opening: notes,
 			moved: { seq: Number(m[1]), prefix: prefix, replaces: open }

@@ -2402,6 +2402,7 @@
 			expectedLapMs: expectedLapMs(rows, last.flag || 'G'),
 			scheduledEndMs: green && length > 0 ? green + length : null,
 			minStopMs: state.plan.min_stop_ms,
+			redStoppedMs: S.redStoppedMs(state.telemetry && state.telemetry.incidents),
 			redFlag: (liveFlagLetter() || last.flag) === 'R' || S.redOpen(state.telemetry && state.telemetry.incidents),
 			retired: retired
 		});

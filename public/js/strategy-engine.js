@@ -1657,6 +1657,9 @@
 	 * in: sessionOver's inputs, plus
 	 *   scheduledEndMs  wall clock of the green flag + the race length (null: not set)
 	 *   minStopMs       the plan's minimum stop (null: none)
+	 *   redStoppedMs    how long the closed red flags lasted (redStoppedMs of
+	 *                   the flags log): a red stops the official clock, so
+	 *                   the race ends that much later than either clock says
 	 *   redFlag         the car is under a red flag now (a red can run past
 	 *                   the scheduled end with the official clock stopped)
 	 *   retired         { lap, atMs } once the crew marked the car retired, else null
@@ -1664,8 +1667,10 @@
 	 * Mid-race stops and repairs never end the session. The scheduled end
 	 * alone proves nothing (a late green, or a red that stopped the official
 	 * clock, runs the race past it), so the sheet's clock end must have
-	 * passed too: it counts the laps actually run, so it absorbs both. With
-	 * no time left known there is no such end. A stale or absent live feed
+	 * passed too: it counts from the laps actually run, which absorbs a late
+	 * green. A red's lap time counts on the sheet's clock while the official
+	 * one stood still, so both ends move later by the reds' length. With no
+	 * time left known there is no such end. A stale or absent live feed
 	 * is never taken as a sign of the end; Race Monitor's clock end, when it
 	 * is still ahead, and a red flag keep the session running.
 	 *
@@ -1701,8 +1706,8 @@
 		if (crossing === null || sched === null || now === null || left === null || !(lap > 0) || inp.redFlag) {
 			return out;
 		}
-		var sheetEnd = crossing + left;
-		if (now > Math.max(sched, sheetEnd) && now - crossing > endQuietMs(lap, inp.minStopMs)
+		var end = Math.max(sched, crossing + left) + Math.max(num(inp.redStoppedMs) || 0, 0);
+		if (now > end && now - crossing > endQuietMs(lap, inp.minStopMs)
 			&& !(rmEnd !== null && rmEnd > now)) {
 			return ended('finished', 'scheduled');
 		}
@@ -1716,6 +1721,15 @@
 	 */
 	function endQuietMs(lapMs, minStopMs) {
 		return Math.max(2 * lapMs, (num(minStopMs) || 0) + lapMs, 15 * 60000);
+	}
+
+	/** How long the track red flags in the flags log lasted, the closed ones only (an open one is redOpen). */
+	function redStoppedMs(incidents) {
+		return (incidents || []).reduce(function (t, i) {
+			var from = num(i.start_ms);
+			var to = num(i.end_ms);
+			return i.scope === 'track' && i.level === 'red' && from !== null && to !== null && to > from ? t + to - from : t;
+		}, 0);
 	}
 
 	/** A track red flag in the flags log with no end yet (the flags log's incidents). */
@@ -2198,6 +2212,7 @@
 		sessionEnded: sessionEnded,
 		endQuietMs: endQuietMs,
 		redOpen: redOpen,
+		redStoppedMs: redStoppedMs,
 		sessionView: sessionView,
 		finalLap: finalLap,
 		redPeriods: redPeriods,
