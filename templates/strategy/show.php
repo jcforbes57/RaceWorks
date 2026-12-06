@@ -201,6 +201,23 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 
 <section class="fuel-plan" id="fuel-plan" aria-label="Fuel plan"></section>
 
+<?php if ($mode === 'race'): ?>
+<!-- Strategy: driver choice, tire wear, tires now?, fuel save?, rivals (public/js/strategy-model.js + strategy-panel.js) -->
+<details class="plan-details strategy-panel" id="strategy-panel" open>
+	<summary>Strategy <span class="muted small" id="sp-status"></span></summary>
+	<h3>Driver choice</h3>
+	<div id="sp-drivers"></div>
+	<h3>Tire degradation</h3>
+	<div class="sp-chart" id="sp-chart"></div>
+	<h3>Tires now?</h3>
+	<div id="sp-tires-now"></div>
+	<h3>Fuel save to skip a stop?</h3>
+	<div id="sp-fuel-save"></div>
+	<h3>Rivals</h3>
+	<div id="strategy-rivals"><p class="empty">Rivals analysis appears here when it is available.</p></div>
+</details>
+<?php endif; ?>
+
 <section class="tire-pressures" id="tire-pressures" aria-label="Tire pressures"></section>
 
 <section class="stops-log" id="stops-log" hidden>
@@ -327,4 +344,8 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 <?php if (!empty($fieldTiming)): ?>
 <script src="<?= e(asset('js/rmonitor.js')) ?>" defer></script>
 <script src="<?= e(asset('js/field-timing.js')) ?>" defer></script>
+<?php endif; ?>
+<?php if ($mode === 'race'): ?>
+<script src="<?= e(asset('js/strategy-model.js')) ?>" defer></script>
+<script src="<?= e(asset('js/strategy-panel.js')) ?>" defer></script>
 <?php endif; ?>

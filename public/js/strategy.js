@@ -371,6 +371,9 @@
 		safely('fuel plan', function () { renderFuelPlan(result.summary); });
 		safely('lap clock', function () { renderLapClock(result.rows); });
 		safely('plan', function () { renderPlan(result.summary.plan); });
+		// The Strategy panel (strategy-panel.js) reads the sheet from here.
+		window.RWSheet = { plan: state.plan, laps: merged(), drivers: boot.drivers };
+		document.dispatchEvent(new CustomEvent('rw:sheet'));
 		return result;
 	}
 

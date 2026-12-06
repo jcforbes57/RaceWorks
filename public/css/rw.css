@@ -1736,3 +1736,23 @@ body.hdr-pinned.run-sheet .lap-entry { max-height: 45dvh; overflow-y: auto; posi
 }
 /* The Add lap / Complete lap row stays in view while a long entry form (pit fields, corners, setup) scrolls. */
 body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky; bottom: 0; background: var(--bg); padding-top: 4px; }
+
+/* Strategy panel (public/js/strategy-panel.js) */
+.strategy-panel h3 { font-size: 0.95rem; margin: 14px 0 6px; color: var(--text); }
+.strategy-panel .sp-lead { margin: 4px 0 8px; }
+.strategy-panel .sp-up { color: var(--green-hi); }
+.strategy-panel .sp-down { color: var(--orange); }
+.strategy-panel .sp-base td { background: var(--bg-raise); }
+.strategy-panel .sp-setting { display: inline-block; margin: 2px 0 6px; font-size: 0.85rem; color: var(--text-2, #9c9c9c); }
+.strategy-panel .sp-setting input { width: 4.5em; margin-left: 4px; padding: 2px 6px; font-size: 0.85rem; }
+.sp-chart { position: relative; max-width: 720px; }
+.sp-svg { width: 100%; height: auto; display: block; }
+.sp-svg .sp-grid { stroke: #303030; stroke-width: 1; }
+.sp-svg .sp-axis { stroke: #474747; stroke-width: 1; }
+.sp-svg .sp-tick, .sp-svg .sp-label { fill: #9c9c9c; font-size: 11px; font-family: var(--font); }
+.sp-svg .sp-label { fill: var(--text); }
+.sp-svg .sp-dot { opacity: 0.75; stroke: var(--bg); stroke-width: 1; }
+.sp-svg .sp-fit { stroke-width: 2; }
+.sp-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.85rem; margin-bottom: 4px; }
+.sp-key i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.sp-tip { position: absolute; pointer-events: none; background: var(--bg-field); border: 1px solid var(--line-strong); padding: 4px 8px; font-size: 0.8rem; border-radius: var(--radius); white-space: nowrap; z-index: 5; }
