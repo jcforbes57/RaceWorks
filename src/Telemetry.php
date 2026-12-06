@@ -423,24 +423,26 @@ final class Telemetry {
 	 * A session's flag periods, oldest first: each with start_ms and end_ms
 	 * (when the next period of its scope started; null while it lasts). A
 	 * period repeating the state before it (a bridge restart sends the
-	 * current state again) is folded into that one.
+	 * current state again) is folded into that one. With $fromMs, only flags
+	 * from then on: a state re-sent after it starts a period of its own.
 	 *
 	 * @param string[] $scopes
 	 * @return list<array{scope: string, state: string, label: string, level: string, start_ms: int, end_ms: ?int}>
 	 */
-	public function flagPeriods(string $sessionId, array $scopes = ['track', 'car', 'device']): array {
+	public function flagPeriods(string $sessionId, array $scopes = ['track', 'car', 'device'], ?int $fromMs = null): array {
 		if (!$scopes) {
 			return [];
 		}
 		$in = [];
-		$params = ['s' => $sessionId];
+		$params = ['s' => $sessionId] + ($fromMs === null ? [] : ['from' => self::dt($fromMs)]);
 		foreach (array_values($scopes) as $i => $scope) {
 			$in[] = ":scope{$i}";
 			$params["scope{$i}"] = $scope;
 		}
 		$rows = $this->s->all(
 			'SELECT scope, state, label, level, started_at FROM telemetry_flags
-			 WHERE team_id = :team_id AND session_id = :s AND scope IN (' . implode(', ', $in) . ') ORDER BY started_at, scope',
+			 WHERE team_id = :team_id AND session_id = :s AND scope IN (' . implode(', ', $in) . ')'
+			 . ($fromMs === null ? '' : ' AND started_at >= :from') . ' ORDER BY started_at, scope',
 			$params,
 		);
 		$out = [];
@@ -1743,7 +1745,7 @@ final class Telemetry {
 			}
 			$status['last_lap'] = $last;
 			$status['live_fuel'] = $this->liveFuel($session['id'], $car, $lapStats, $nowMs ?? (int) floor(microtime(true) * 1000));
-			[$status['flags'], $status['incidents']] = $this->flagStatus($session['id'], $plan['id']);
+			[$status['flags'], $status['incidents']] = $this->flagStatus($session['id'], $plan);
 			if ($status['fill'] && $plan['race_start_at']) {
 				$gate = new StartGate($this->s);
 				$status['no_official_lap'] = $gate->noOfficialLap($plan) ? (string) ($car['race_number'] ?? '') : null;
@@ -1800,11 +1802,19 @@ final class Telemetry {
 	 * What the run sheet shows of race control's flags: the current period of
 	 * each scope (null with no flag data at all), and the incidents, newest
 	 * first, each with the sheet's laps it covered (first and last seq).
+	 * A sheet with a start time sees only the flags that started while its
+	 * own session was on (Timing::sessionWindowMs()): the car's telemetry
+	 * session can span a whole weekend of races.
 	 *
 	 * @return array{0: ?array, 1: list<array>}
 	 */
-	private function flagStatus(string $sessionId, string $planId): array {
-		$periods = $this->flagPeriods($sessionId, ['track', 'car', 'device', 'local']);
+	private function flagStatus(string $sessionId, array $plan): array {
+		$planId = $plan['id'];
+		$window = Timing::sessionWindowMs($plan);
+		$periods = $this->flagPeriods($sessionId, ['track', 'car', 'device', 'local'], $window[0] ?? null);
+		if ($window !== null) {
+			$periods = array_values(array_filter($periods, fn ($p) => $p['start_ms'] < $window[1]));
+		}
 		if (!$periods) {
 			return [null, []];
 		}

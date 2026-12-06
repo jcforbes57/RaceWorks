@@ -188,18 +188,36 @@ final class Timing {
 		);
 	}
 
+	/** How long before its start and after its planned end (ms) a sheet's session counts as on. */
+	public const SESSION_MARGIN_MS = 1_800_000;
+
+	/**
+	 * When a run sheet's own session is on, in ms: from SESSION_MARGIN_MS
+	 * before its start to SESSION_MARGIN_MS after its planned end. Null with
+	 * no start time.
+	 *
+	 * @return ?array{0: int, 1: int}
+	 */
+	public static function sessionWindowMs(array $plan): ?array {
+		if (empty($plan['race_start_at'])) {
+			return null;
+		}
+		$start = Telemetry::dtToMs((string) $plan['race_start_at']);
+		return [$start - self::SESSION_MARGIN_MS, $start + (int) $plan['race_length_ms'] + self::SESSION_MARGIN_MS];
+	}
+
 	/**
 	 * Note the timing session a run sheet is about, for the debrief: only
-	 * while the sheet's own session is on (30 min either side), or, with no
+	 * while the sheet's own session is on (sessionWindowMs()), or, with no
 	 * start time, the first one it saw. $class (our class, when sent) is kept
 	 * with it. $atSec is the moment the session is judged at (the bridge passes
 	 * the lap's crossing; the browser's laps are live, so now). Shared by the browser's laps and the bridge's.
 	 */
 	public static function noteSession(Scope $s, array $plan, string $sessionKey, ?string $class = null, ?int $atSec = null): void {
-		$at = $atSec ?? time();
-		$start = $plan['race_start_at'] ? strtotime($plan['race_start_at'] . ' UTC') : null;
-		$covers = $start === null ? $plan['timing_seen_session'] === null
-			: $at >= $start - 1800 && $at <= $start + intdiv((int) $plan['race_length_ms'], 1000) + 1800;
+		$atMs = ($atSec ?? time()) * 1000;
+		$window = self::sessionWindowMs($plan);
+		$covers = $window === null ? $plan['timing_seen_session'] === null
+			: $atMs >= $window[0] && $atMs <= $window[1];
 		if ($covers && ($plan['timing_seen_session'] !== $sessionKey || $class !== null)) {
 			$s->execute(
 				'UPDATE strategy_plans SET timing_seen_session = :key, timing_class = COALESCE(:class, timing_class) WHERE id = :id AND team_id = :team_id',
