@@ -188,7 +188,9 @@
 			}
 			var dash = num(lap.dash_fuel_used_l);
 			var src = sourceOf(lap, laps[i + 1]);
-			var entry = { i: i, raw: raw, dash: dash, kind: src.kind, typed: src.kind === 'typed', estimated: false };
+			// typed: read from the car's dash, so it counts from the driver's reset (also on an out-lap row,
+			// whose reading starts a new count and so has no kind of its own).
+			var entry = { i: i, raw: raw, dash: dash, kind: src.kind, typed: src.kind === 'typed' || lap.dash_fuel_source === 'typed', estimated: false };
 			if (src.rawIsDash) {
 				full = dash;
 				entry.raw = raw = dash === null || !cur.base ? dash : Math.round((dash - cur.base) * 100) / 100;
@@ -324,7 +326,12 @@
 	 */
 	function dashReset(lap, prev, next, current) {
 		var own = num(lap.telemetry_dash_reset_l);
-		var seen = num(lap.telemetry_fuel_after_l) !== null || (Number(lap.is_pit) && next && !Number(next.is_pit) && num(next.telemetry_fuel_after_l) !== null);
+		var outLap = Number(lap.is_pit) && next && !Number(next.is_pit) && num(next.telemetry_fuel_after_l) !== null;
+		if (own === null && outLap) {
+			// The crew ticked the in-lap and the stop's record sits on the out-lap: its reset is this stop's.
+			own = num(next.telemetry_dash_reset_l);
+		}
+		var seen = num(lap.telemetry_fuel_after_l) !== null || outLap;
 		if (own !== null && seen) {
 			return own;
 		}

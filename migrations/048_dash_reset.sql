@@ -21,3 +21,6 @@ CREATE TABLE IF NOT EXISTS telemetry_dash_resets (
 	CONSTRAINT fk_telemetry_dash_resets_team FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE,
 	CONSTRAINT fk_telemetry_dash_resets_asset FOREIGN KEY (asset_id) REFERENCES assets (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The run sheet looks up each row's stop (and through it the dash reset) by the row it went on.
+ALTER TABLE telemetry_pit_stops ADD KEY ix_telemetry_pit_stops_row (team_id, strategy_lap_id);

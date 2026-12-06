@@ -481,4 +481,22 @@ test('a press just before the fill counted (a small negative reset) is still the
 	near(byLabel(r, 22).dashReading, 5.5, 0.001, 'opens on what was typed');
 });
 
+test('the crew\'s in-lap with the stop record (and its reset) on the out-lap: the out-lap counts from that reset too', () => {
+	const specs = [];
+	for (let lap = 1; lap <= 20; lap++) { specs.push({ raw: lap * 3 }); }
+	specs.push({ pit: true, dash: 61.49, source: 'telemetry', done: true });
+	specs.push({ raw: 2.51, before: 61.49, after: 2.51, source: 'telemetry', done: true });
+	specs.push({ raw: 5.46, dash: 4.8, source: 'typed' });
+	const rs = rows(specs);
+	rs[21].telemetry_dash_reset_l = '0.5';
+	const r = S.compute(plan, rs);
+	near(byLabel(r, 22).dashReading, 2.01, 0.001, 'the out-lap as the dash read it: 2.51 less the 0.5 before the reset');
+	const k = 4.8 / (5.46 - 0.5);
+	near(byLabel(r, 23).fuelLeft, 86 - (4.8 + Math.round(0.5 * k * 100) / 100), 0.001, 'the lap after counts from the same reset');
+	// A dash reading typed on the out-lap itself counts from the reset as well.
+	const typed = rows(specs.slice(0, 21).concat([{ raw: 2.51, dash: 2.0, before: 61.49, after: 2.51, source: 'typed' }]));
+	typed[21].telemetry_dash_reset_l = '0.5';
+	near(byLabel(S.compute(plan, typed), 22).fuelLeft, 86 - 2.5, 0.001, 'typed 2.0 on the out-lap: 2.5 since the fill');
+});
+
 console.log(`${passed} fuel anchor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
