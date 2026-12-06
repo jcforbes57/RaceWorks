@@ -3316,5 +3316,90 @@ Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 
+// ── Navigation: page headers, the up-link, forms without history ─────────────
+use RaceWorks\Core\Response;
+use RaceWorks\Resources;
+
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+// The up-link goes to the last item of the trail; ancestors come before it.
+$up = nav_up([['Garage', '/garage'], ['Sets & <wheels>', '/garage/sets?type=t1']]);
+check(str_contains($up, '<a class="up" href="/garage/sets?type=t1" tabindex="-1" aria-hidden="true">'), 'the chevron goes to the parent');
+check(str_contains($up, '<a href="/garage/sets?type=t1" class="parent" rel="up">Sets &amp; &lt;wheels&gt;</a>'), 'the parent link is the last item, escaped');
+check(str_contains($up, '<span class="anc"><a href="/garage">Garage</a>'), 'ancestors come before the parent');
+check(strpos($up, '/garage"') < strpos($up, 'class="parent"'), 'the trail reads top first');
+check(nav_up([]) === '', 'no trail, no up-link');
+check(str_contains(nav_up([['Ev', '/events/1/strategy']], true), 'class="nav-up nav-up-compact"'), 'the run sheet strip gets the compact up-link');
+
+$head = page_head('Brake <service>', [['Jobs', '/jobs']], ['meta' => '<b>3</b> of 5 done', 'actions' => '<a class="btn">Edit</a>', 'after_title' => ' <span class="mode-tag">template</span>']);
+check(str_contains($head, '<h1>Brake &lt;service&gt; <span class="mode-tag">template</span></h1>'), 'the title is escaped; the tag after it is not');
+check(str_contains($head, '<div class="meta"><b>3</b> of 5 done</div>') && str_contains($head, '<div class="actions"><a class="btn">Edit</a></div>'), 'meta and actions are placed as given');
+check(strpos($head, 'nav-up') < strpos($head, '<h1>'), 'the up-link sits above the title');
+$top = page_head('Jobs', [], ['actions' => '  ', 'meta' => '']);
+check(!str_contains($top, 'nav-up') && !str_contains($top, 'class="actions"') && !str_contains($top, 'class="meta"'), 'a top-level page has no up-link, and empty meta or actions leave no box');
+check(str_contains(page_head('Team', [], ['eyebrow' => 'Settings']), '<div class="eyebrow">Settings</div><h1>Team</h1>'), 'an eyebrow sits above the title');
+check(str_contains(page_head('S1', [], ['meta_id' => 'se-summary', 'title_class' => 'mono']), '<h1 class="mono">S1</h1><div class="meta" id="se-summary"></div>'), 'a script-filled meta line keeps its id even when empty');
+
+$tabs = section_tabs(['a' => ['/x', 'A'], 'b' => ['/y', 'B & C']], 'b', 'Things');
+check(str_contains($tabs, '<nav class="tabs" aria-label="Things">') && str_contains($tabs, '<a href="/y" class="active" aria-current="page">B &amp; C</a>') && str_contains($tabs, '<a href="/x">A</a>'), 'section tabs mark only the current one');
+
+$tick = job_tick(['id' => 'j1', 'status' => 'done'], '/job-lists/l1', true);
+check(str_contains($tick, 'action="/jobs/j1/toggle"') && str_contains($tick, 'name="back" value="/job-lists/l1"') && str_contains($tick, 'class="tick on" aria-label="Mark not done (with its sub-jobs)"'), 'a done job\'s tick un-ticks it and comes back to the list');
+check(str_contains(job_tick(['id' => 'j2', 'status' => 'todo'], '/jobs'), 'class="tick" aria-label="Mark done"'), 'an open job\'s tick marks it done');
+
+// A redirect for a form rw.js sent itself: 204 + X-RW-Location, never a Location the browser would follow.
+$r = Response::redirect('/job-lists/l1#j2')->forScript();
+check($r->status === 204 && $r->body === '' && ($r->headers['X-RW-Location'] ?? null) === '/job-lists/l1#j2' && !isset($r->headers['Location']), 'a redirect becomes 204 with X-RW-Location');
+$page = new Response('<p>errors</p>', 422);
+check($page->forScript() === $page, 'a page (form errors) is sent as it is');
+$json = Response::json(['ok' => true]);
+check($json->forScript() === $json, 'JSON is sent as it is');
+check(Response::redirect('/x')->status === 303 && isset(Response::redirect('/x')->headers['Location']), 'without the header, redirects are unchanged');
+
+// Every add/edit form has a trail, and Save/Cancel go to its last page: the
+// same places the forms went before trails existed.
+$noTrail = array_filter(Resources::names(), fn ($n) => !isset(Resources::get($n)['trail']) || isset(Resources::get($n)['back']));
+check($noTrail === [], 'every resource has a trail and no separate back: ' . implode(', ', $noTrail));
+$evRow = ['id' => 'e1', 'name' => 'COTA 6h'];
+$navEvent = $a->insert('events', ['name' => 'Nav test', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02']);
+$cases = [
+	['tracks', null, null, '/tracks'], ['tracks', ['id' => 't1', 'name' => 'VIR'], null, '/tracks/t1'],
+	['layouts', null, ['id' => 't1', 'name' => 'VIR'], '/tracks/t1'],
+	['series', null, null, '/series'],
+	['people', null, null, '/people'], ['people', ['id' => 'p1', 'first_name' => 'A', 'last_name' => 'B', 'nickname' => null], null, '/people/p1'],
+	['assets', null, null, '/assets'], ['assets', ['id' => 'a1', 'nickname' => '979'], null, '/assets/a1'],
+	['events', null, null, '/events'], ['events', $evRow, null, '/events/e1'],
+	['entries', null, $evRow, '/events/e1'], ['assignments', null, $evRow, '/events/e1/roster'], ['sessions', null, $evRow, '/events/e1/sessions'],
+	['links', null, $evRow, '/events/e1/logistics'], ['travel', null, $evRow, '/events/e1/logistics'], ['lodging', null, $evRow, '/events/e1/logistics'],
+	['days', null, $evRow, '/events/e1/logistics'], ['schedule', null, $evRow, '/events/e1/logistics'], ['meals', null, $evRow, '/events/e1/logistics'],
+	['blocks', null, $evRow, '/events/e1/logistics'], ['blocks', null, null, '/settings/blocks'],
+	['guests', null, ['id' => 'lo1', 'event_id' => $navEvent], '/events/' . $navEvent . '/logistics'],
+	['part-types', null, null, '/garage/types'], ['fuel-jugs', null, null, '/garage/jugs'],
+	['parts', null, null, '/garage'], ['parts', ['id' => 'pa1', 'serial' => 'S-1'], null, '/parts/pa1'],
+	['sets', null, null, '/garage/sets'], ['sets', ['id' => 's1', 'name' => 'Front A'], null, '/sets/s1'],
+	['job-lists', null, null, '/jobs'], ['job-lists', ['id' => 'l1', 'title' => 'Prep'], null, '/job-lists/l1'],
+	['jobs', null, ['id' => 'l1', 'title' => 'Prep'], '/job-lists/l1'],
+	['checklist-templates', null, null, '/checklists'], ['setup-templates', null, null, '/setups/templates'],
+	['plans', null, $evRow, '/events/e1/strategy'], ['plans', ['id' => 'pl1', 'name' => 'Race'], $evRow, '/strategy/pl1'],
+];
+foreach ($cases as [$name, $row, $parent, $want]) {
+	$got = Resources::back(Resources::get($name), $row, $parent);
+	check($got === $want, "{$name} form goes back to {$want} (got {$got})");
+}
+$guestTrail = (Resources::get('guests')['trail'])(null, ['id' => 'lo1', 'event_id' => $navEvent]);
+check(array_column($guestTrail, 0) === ['Events', 'Nav test', 'Logistics'], 'a room assignment\'s trail names its event');
+$jobTrail = (Resources::get('jobs')['trail'])(['id' => 'j1', 'list_id' => 'l1'], ['id' => 'l1', 'title' => 'Prep']);
+check($jobTrail === [['Jobs', '/jobs'], ['Prep', '/job-lists/l1']], 'a job\'s edit page goes up to its list');
+
+// Every page with a parent says so through page_head/nav_up: no template
+// writes its own header or crumbs.
+$handMade = [];
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(RW_ROOT . '/templates')) as $f) {
+	if ($f->isFile() && preg_match('/class="(page-head|crumbs)"/', (string) file_get_contents($f->getPathname()))) {
+		$handMade[] = substr($f->getPathname(), strlen(RW_ROOT) + 1);
+	}
+}
+check($handMade === [], 'no template builds its own page header: ' . implode(', ', $handMade));
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

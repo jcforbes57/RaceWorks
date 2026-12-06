@@ -1,9 +1,4 @@
-<div class="page-head">
-	<div>
-		<h1>Run Sheets</h1>
-		<div class="meta">Live lap logs with fuel for practice/testing, qualifying and races (with stint and pit strategy)</div>
-	</div>
-</div>
+<?= page_head('Run Sheets', [], ['meta' => 'Live lap logs with fuel for practice/testing, qualifying and races (with stint and pit strategy)']) ?>
 
 <?php if (!$events): ?>
 	<p class="empty">Run sheets belong to an event. <?php if (can('core.edit')): ?><a href="<?= e(url('/events/new')) ?>">Add an event</a> first.<?php endif; ?></p>

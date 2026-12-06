@@ -1,13 +1,7 @@
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/setups')) ?>">Setups</a></div>
-		<h1>Setup sheet templates</h1>
-		<div class="meta">The fields on each car's sheet</div>
-	</div>
-	<div class="actions">
-		<?php if (can('setups.edit')): ?><a class="btn btn-primary" href="<?= e(url('/setup-templates/new')) ?>">New template</a><?php endif; ?>
-	</div>
-</div>
+<?= page_head('Setup sheet templates', [['Setups', '/setups']], [
+	'meta' => 'The fields on each car\'s sheet',
+	'actions' => can('setups.edit') ? '<a class="btn btn-primary" href="' . e(url('/setup-templates/new')) . '">New template</a>' : '',
+]) ?>
 <p class="lead">A template is plain text: <code>## Section</code> lines, then one field per line as <code>Label | unit | corners</code> (or <code>axle</code>, or nothing for a single value). The first setup you record creates a standard one if none exists.</p>
 <?php if (!$templates): ?>
 	<p class="empty">No templates yet.</p>

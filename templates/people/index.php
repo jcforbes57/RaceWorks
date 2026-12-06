@@ -1,12 +1,7 @@
-<div class="page-head">
-	<div>
-		<h1>People</h1>
-		<div class="meta"><?= e(plural(count($people), 'person', 'people')) ?></div>
-	</div>
-	<div class="actions">
-		<?php if (can('core.edit')): ?><a class="btn btn-primary" href="<?= e(url('/people/new')) ?>">Add person</a><?php endif; ?>
-	</div>
-</div>
+<?= page_head('People', [], [
+	'meta' => e(plural(count($people), 'person', 'people')),
+	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/people/new')) . '">Add person</a>' : '',
+]) ?>
 
 <nav class="tabs" aria-label="Filter people">
 	<?php foreach ($filters as $key => $label): ?>

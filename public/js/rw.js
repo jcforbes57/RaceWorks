@@ -5,8 +5,14 @@
  *   data-autosubmit      on a <select>: submit its form when changed
  *   data-select-all      on an element: select its text when clicked
  *   (every POST form)    links lose their "https://" before sending (stripSchemes)
+ *   (every POST form)    sent with fetch, so an action that comes back to the
+ *                        same page reloads it in place instead of adding a
+ *                        history entry (see "Forms without history" below)
+ *   data-rw-native       on a <form>: leave it to the browser
+ *   data-rw-stay         on a <form>: wherever it redirects, replace this page
  *
- * Also exposes window.RW with helpers other scripts use (uuid, postJSON).
+ * Also exposes window.RW with helpers other scripts use (uuid, postJSON,
+ * send, follow).
  */
 (function () {
 	'use strict';
@@ -79,7 +85,204 @@
 		});
 	}
 
-	window.RW = { uuid: uuid, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta };
+	// ── Forms without history ───────────────────────────────────────────────
+	//
+	// Ticking a job used to post, redirect back to the same page, and leave
+	// one more copy of the page in the history, so Back walked through the
+	// list N times. Here the form goes by fetch with X-RW-Nav: 1; the server
+	// answers a redirect with 204 + X-RW-Location (Response::forScript), and
+	// public/js/nav-core.js decides: the same page reloads in place (scroll
+	// and focus kept), another page is a normal navigation. Without fetch
+	// the browser posts as before.
+
+	var RESTORE_KEY = 'rw-nav-restore';
+
+	function busy(form, on) {
+		if (on) {
+			form.setAttribute('aria-busy', 'true');
+		} else {
+			form.removeAttribute('aria-busy');
+		}
+		Array.prototype.forEach.call(form.querySelectorAll('button[type=submit], button:not([type]), input[type=submit]'), function (b) {
+			if (on) {
+				b.setAttribute('data-rw-was-disabled', b.disabled ? '1' : '');
+				b.disabled = true;
+			} else if (b.hasAttribute('data-rw-was-disabled')) {
+				b.disabled = b.getAttribute('data-rw-was-disabled') === '1';
+				b.removeAttribute('data-rw-was-disabled');
+			}
+		});
+	}
+
+	// The form's fields as the browser would send them, including the button
+	// that was pressed. A form with no file field goes url-encoded, like a
+	// plain browser post.
+	function body(form, submitter) {
+		var data;
+		try {
+			data = new FormData(form, submitter || undefined);
+		} catch (e) {
+			data = new FormData(form);
+			if (submitter && submitter.name) { data.append(submitter.name, submitter.value); }
+		}
+		if ((form.getAttribute('enctype') || '').toLowerCase() === 'multipart/form-data') { return data; }
+		var params = new URLSearchParams();
+		data.forEach(function (value, key) { params.append(key, typeof value === 'string' ? value : value.name); });
+		return params;
+	}
+
+	/**
+	 * Send a POST form the way the submit handler does and say what to do
+	 * next, without doing it: resolves {kind, url, status, html} (kinds in
+	 * nav-core.js). Rejects when the request never got an answer.
+	 */
+	function send(form, submitter) {
+		// getAttribute: a field named "action" shadows form.action.
+		var action = new URL(form.getAttribute('action') || location.href, location.href).href;
+		return fetch(action, {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'X-RW-Nav': '1', 'Accept': 'text/html' },
+			body: body(form, submitter)
+		}).then(function (res) {
+			return res.text().then(function (text) {
+				var result = window.RWNav.classify(location.href, {
+					status: res.status,
+					location: res.headers.get('X-RW-Location'),
+					redirected: res.redirected,
+					url: res.url,
+					contentType: res.headers.get('Content-Type'),
+					disposition: res.headers.get('Content-Disposition'),
+					stay: form.hasAttribute('data-rw-stay')
+				});
+				result.status = res.status;
+				result.html = text;
+				return result;
+			});
+		});
+	}
+
+	// Something to find the focused control by after the reload: its id, or
+	// its form's action plus its name.
+	function focusKey() {
+		var el = document.activeElement;
+		if (!el || el === document.body) { return null; }
+		if (el.id) { return { id: el.id }; }
+		var form = el.form || (el.closest && el.closest('form'));
+		return form ? { action: form.getAttribute('action') || '', name: el.getAttribute('name') || '', tag: el.tagName } : null;
+	}
+
+	function findFocus(key) {
+		if (key.id) { return document.getElementById(key.id); }
+		var forms = document.querySelectorAll('form');
+		for (var i = 0; i < forms.length; i++) {
+			if ((forms[i].getAttribute('action') || '') !== key.action) { continue; }
+			var all = forms[i].querySelectorAll(key.tag || '*');
+			for (var j = 0; j < all.length; j++) {
+				if ((all[j].getAttribute('name') || '') === key.name) { return all[j]; }
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Act on what send() resolved with: the default for every form. focus:
+	 * focusKey() from before the send (the pressed button is disabled while
+	 * sending, which takes the focus away from it).
+	 */
+	function follow(result, form, focus) {
+		if (result.kind === 'replace') {
+			try {
+				sessionStorage.setItem(RESTORE_KEY, JSON.stringify({ href: result.url, y: window.scrollY, focus: focus === undefined ? focusKey() : focus, t: Date.now() }));
+			} catch (e) { /* private mode: the browser's own reload scroll still applies */ }
+			history.replaceState(history.state, '', result.url);
+			location.reload();
+		} else if (result.kind === 'assign') {
+			location.assign(result.url);
+		} else if (result.kind === 'document') {
+			// Form errors and error pages: show the page the server sent,
+			// at this address, with no new history entry.
+			document.open();
+			document.write(result.html);
+			document.close();
+		} else {
+			if (form) { busy(form, false); }
+			if (window.console) { console.warn('RaceWorks: no page to show for this reply (' + result.status + ')'); }
+		}
+	}
+
+	function problem(message) {
+		var old = document.querySelector('.flash');
+		if (old) { old.remove(); }
+		var box = document.createElement('div');
+		box.className = 'flash flash-error';
+		box.setAttribute('role', 'alert');
+		var wrap = document.createElement('div');
+		wrap.className = 'wrap';
+		wrap.textContent = message;
+		box.appendChild(wrap);
+		var bar = document.querySelector('.topbar');
+		if (bar && bar.parentNode) {
+			bar.parentNode.insertBefore(box, bar.nextSibling);
+		} else {
+			document.body.insertBefore(box, document.body.firstChild);
+		}
+	}
+
+	// On window, so it runs after every other submit handler (data-confirm
+	// below, the run sheet's own forms) and leaves alone what they took.
+	window.addEventListener('submit', function (e) {
+		var form = e.target;
+		if (!window.RWNav || !window.fetch || !window.FormData || !window.URLSearchParams || !form.getAttribute) { return; }
+		var take = window.RWNav.shouldIntercept({
+			method: form.getAttribute('method') || 'get',
+			target: form.getAttribute('target') || '',
+			native: form.hasAttribute('data-rw-native'),
+			defaultPrevented: e.defaultPrevented,
+			busy: form.hasAttribute('aria-busy')
+		});
+		if (!take) {
+			if (form.hasAttribute('aria-busy')) { e.preventDefault(); }   // a second tap while sending
+			return;
+		}
+		e.preventDefault();
+		var focus = focusKey();
+		// send() reads the fields now, before busy() disables the buttons.
+		send(form, e.submitter || null).then(function (result) {
+			follow(result, form, focus);
+		}, function () {
+			busy(form, false);
+			problem('No connection: this may not have been saved. Check, then try again.');
+		});
+		busy(form, true);
+	});
+
+	// Back to a page kept in the browser's memory: forms sent from it are
+	// not busy any more.
+	window.addEventListener('pageshow', function (e) {
+		if (!e.persisted) { return; }
+		Array.prototype.forEach.call(document.querySelectorAll('form[aria-busy]'), function (f) { busy(f, false); });
+	});
+
+	// After an in-place reload: put the scroll and focus back.
+	(function restore() {
+		var saved = null;
+		try {
+			saved = JSON.parse(sessionStorage.getItem(RESTORE_KEY) || 'null');
+			sessionStorage.removeItem(RESTORE_KEY);
+		} catch (e) { return; }
+		var state = window.RWNav && window.RWNav.restoreState(saved, Date.now(), location.href);
+		if (!state) { return; }
+		var apply = function () { window.scrollTo(0, state.scrollY); };
+		apply();
+		window.addEventListener('load', apply);
+		if (state.focus) {
+			var el = findFocus(state.focus);
+			if (el && el.focus) { el.focus({ preventScroll: true }); }
+		}
+	})();
+
+	window.RW = { uuid: uuid, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta, send: send, follow: follow };
 
 	document.addEventListener('submit', function (e) {
 		var form = e.target;
@@ -109,7 +312,10 @@
 
 	document.addEventListener('change', function (e) {
 		if (e.target.matches && e.target.matches('select[data-autosubmit]')) {
-			e.target.form.submit();
+			// requestSubmit runs the submit handlers (confirm, no-history send);
+			// submit() would skip them.
+			var form = e.target.form;
+			if (form.requestSubmit) { form.requestSubmit(); } else { form.submit(); }
 		}
 	});
 

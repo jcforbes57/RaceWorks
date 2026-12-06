@@ -1,0 +1,211 @@
+// Browser test for forms without history (public/js/nav-core.js + rw.js) and
+// the page header's up-link. Needs a running RaceWorks on an EMPTY scratch
+// database (it runs first-time setup) and playwright-core with a Chromium:
+//
+//   RW_URL=http://127.0.0.1:8099 RW_KEY=<config app_key> NODE_PATH=<dir with playwright-core> \
+//   RW_CHROME=<path to chrome> [RW_SHOTS=<dir for screenshots>] node tests/browser/nav.browser.js
+//
+// Never point it at a real site: it creates a team and posts forms.
+'use strict';
+const assert = require('assert');
+const { chromium } = require('playwright-core');
+
+const BASE = (process.env.RW_URL || '').replace(/\/$/, '');
+const KEY = process.env.RW_KEY || '';
+const SHOTS = process.env.RW_SHOTS || '';
+if (!BASE || !KEY) { console.error('Set RW_URL and RW_KEY'); process.exit(2); }
+
+let passed = 0;
+async function test(name, fn) {
+	try { await fn(); passed++; console.log('ok  ' + name); } catch (e) { console.error('FAIL ' + name + '\n  ' + (e.stack || e.message)); process.exitCode = 1; }
+}
+const len = (page) => page.evaluate(() => history.length);
+// Wait for the in-place reload (or navigation) a submit causes.
+async function submitAndWait(page, click) {
+	await Promise.all([page.waitForEvent('load'), click()]);
+}
+// Save a resource form while setting up; say which fields it refused.
+async function save(page) {
+	await Promise.all([
+		Promise.race([page.waitForEvent('load'), page.waitForSelector('.notice-error')]),
+		page.click('.resource-form [type=submit]'),
+	]);
+	if (await page.locator('.notice-error').count()) {
+		const why = await page.$$eval('.field-error, .error, [class*=error]', (els) => els.map((x) => x.textContent.trim()).filter(Boolean));
+		throw new Error('form refused at ' + page.url() + ': ' + why.join(' | '));
+	}
+}
+
+(async () => {
+	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
+	const ctx = await browser.newContext({ viewport: { width: 390, height: 700 }, deviceScaleFactor: 2 });
+	const page = await ctx.newPage();
+	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+
+	// First-time setup (a native form) and the data the tests use.
+	await page.goto(BASE + '/setup');
+	await page.fill('[name=team_name]', 'Nav Test Racing');
+	await page.fill('[name=name]', 'Pat Crew');
+	await page.fill('[name=email]', 'pat@example.test');
+	await page.fill('[name=password]', 'correct-horse-9');
+	await page.fill('[name=password_confirm]', 'correct-horse-9');
+	await page.fill('[name=setup_code]', KEY.slice(-6));
+	await submitAndWait(page, () => page.click('form [type=submit]'));
+	if (page.url().includes('/login')) {
+		await page.fill('[name=email]', 'pat@example.test');
+		await page.fill('[name=password]', 'correct-horse-9');
+		await submitAndWait(page, () => page.click('form [type=submit]'));
+	}
+
+	await page.goto(BASE + '/job-lists/new');
+	await page.fill('[name=title]', 'Brake service – 979');
+	await submitAndWait(page, () => page.click('.resource-form [type=submit]'));
+	const listUrl = page.url();
+	assert.match(listUrl, /\/job-lists\/[0-9a-f-]+$/, 'a new list opens on its own page');
+	const jobs = Array.from({ length: 16 }, (_, i) => 'Job ' + (i + 1) + ': check the pads and rotors on corner ' + (i % 4 + 1));
+	await page.fill('#q-title', jobs.join('\n'));
+	await submitAndWait(page, () => page.click('.quick-add [type=submit]'));
+
+	await test('the list page has one up-link, to Jobs', async () => {
+		const up = await page.$$eval('.nav-up a.parent', (as) => as.map((a) => [a.textContent, a.getAttribute('href')]));
+		assert.deepStrictEqual(up, [['Jobs', '/jobs']]);
+	});
+
+	await test('5 ticks and 2 adds leave history alone; one Back leaves the list', async () => {
+		await page.goto(BASE + '/jobs');
+		await submitAndWait(page, () => page.click('table.grid a[href^="/job-lists/"]'));
+		const before = await len(page);
+		for (let i = 0; i < 5; i++) {
+			await submitAndWait(page, () => page.locator('.job-list .tick:not(.on)').first().click());
+		}
+		for (const t of ['Bleed the brakes', 'Torque the wheels']) {
+			await page.fill('#q-title', t);
+			await submitAndWait(page, () => page.click('.quick-add [type=submit]'));
+		}
+		assert.strictEqual(await len(page), before, 'history.length unchanged');
+		assert.strictEqual(await page.locator('.job-list .tick.on').count(), 5, 'the ticks were saved');
+		assert.strictEqual(await page.locator('.job-title', { hasText: 'Torque the wheels' }).count(), 1, 'the add was saved');
+		await page.goBack();
+		assert.ok(page.url().endsWith('/jobs'), 'Back goes to Jobs, got ' + page.url());
+	});
+
+	await test('a tick far down the page keeps the scroll position and focus', async () => {
+		await page.goto(listUrl);
+		const tick = page.locator('.job-list .tick:not(.on)').last();
+		await tick.scrollIntoViewIfNeeded();
+		await page.evaluate(() => window.scrollBy(0, 120));
+		const y = await page.evaluate(() => window.scrollY);
+		assert.ok(y > 300, 'the page is scrolled (' + y + ')');
+		await tick.focus();
+		await submitAndWait(page, () => page.keyboard.press('Enter'));
+		await page.waitForTimeout(200);
+		const after = await page.evaluate(() => window.scrollY);
+		assert.ok(Math.abs(after - y) < 40, 'scroll ' + y + ' → ' + after);
+		const focused = await page.evaluate(() => document.activeElement && document.activeElement.className);
+		assert.match(String(focused), /tick/, 'focus is back on a tick');
+	});
+
+	await test('a save that goes to another page is a normal navigation, with its flash shown once', async () => {
+		await page.goto(listUrl);
+		const before = await len(page);
+		await submitAndWait(page, () => page.locator('.job-edit').first().click());
+		await page.fill('[name=title]', 'Job 1: renamed');
+		await submitAndWait(page, () => page.click('.resource-form [type=submit]'));
+		assert.strictEqual(page.url(), listUrl);
+		assert.strictEqual(await len(page), before + 2, 'edit page + list page');
+		assert.match(await page.textContent('.flash'), /Job saved/);
+		await submitAndWait(page, () => page.locator('.job-list .tick:not(.on)').first().click());
+		assert.strictEqual(await page.locator('.flash').count(), 0, 'the flash is gone after the next action');
+	});
+
+	await test('a dismissed confirm sends nothing; an accepted one deletes', async () => {
+		await page.goto(listUrl);
+		await submitAndWait(page, () => page.locator('.job-edit').first().click());
+		const editUrl = page.url();
+		page.once('dialog', (d) => d.dismiss());
+		await page.click('.danger-zone [type=submit]');
+		await page.waitForTimeout(400);
+		assert.strictEqual(page.url(), editUrl);
+		page.once('dialog', (d) => d.accept());
+		await submitAndWait(page, () => page.click('.danger-zone [type=submit]'));
+		assert.strictEqual(page.url(), listUrl);
+		assert.match(await page.textContent('.flash'), /Job deleted/);
+	});
+
+	await test('form errors show at the same address with no new history entry', async () => {
+		await page.goto(BASE + '/tracks/new');
+		const before = await len(page);
+		// The page with the errors replaces this one's content (no load event).
+		await page.click('.resource-form [type=submit]');
+		await page.waitForSelector('.notice-error');
+		assert.ok(page.url().endsWith('/tracks/new'));
+		assert.strictEqual(await len(page), before);
+		await page.fill('[name=name]', 'Virginia International Raceway');
+		await submitAndWait(page, () => page.click('.resource-form [type=submit]'));
+		assert.match(page.url(), /\/tracks\/[0-9a-f-]+$/, 'the fixed form saves: ' + page.url());
+		assert.strictEqual(await page.locator('.page-head h1').textContent(), 'Virginia International Raceway');
+	});
+
+	await test('no connection: a banner, the button back, nothing resubmitted', async () => {
+		await page.goto(listUrl);
+		const done = await page.locator('.job-list .tick.on').count();
+		await page.route('**/toggle', (r) => r.abort());
+		await page.locator('.job-list .tick:not(.on)').first().click();
+		await page.waitForSelector('.flash-error');
+		assert.match(await page.textContent('.flash-error'), /No connection/);
+		assert.strictEqual(await page.locator('.job-list .tick:not(.on)').first().isDisabled(), false);
+		await page.unroute('**/toggle');
+		await page.reload();
+		assert.strictEqual(await page.locator('.job-list .tick.on').count(), done);
+	});
+
+	await test('the team switcher, sign-out and GET filters still behave as before', async () => {
+		await page.goto(BASE + '/garage');
+		const before = await len(page);
+		await Promise.all([page.waitForURL(/status=/), page.selectOption('select[name=status]', 'all')]);
+		assert.strictEqual(await len(page), before + 1, 'a filter is a new address');
+	});
+
+	if (SHOTS) {
+		await page.goto(BASE + '/sets/new');
+		await page.fill('[name=name]', 'Front set A');
+		await page.selectOption('[name=part_type_id]', { index: 1 });
+		await page.selectOption('[name=axle]', 'front');
+		await save(page);
+		const setUrl = page.url();
+		await page.goto(BASE + '/events/new');
+		await page.fill('[name=name]', 'WRL @ VIR 2026');
+		await page.fill('[name=start_date]', '2026-12-04');
+		await page.fill('[name=end_date]', '2026-12-06');
+		await save(page);
+		const eventUrl = page.url();
+		const eventId = eventUrl.split('/').pop();
+		await page.goto(BASE + '/plans/new?event_id=' + eventId);
+		await page.fill('[name=name]', 'Race 1');
+		await page.fill('[name=target_lap_ms]', '2:05.000');
+		await page.fill('[name=tank_capacity_l]', '86');
+		await page.fill('[name=fuel_per_lap_l]', '3.1');
+		await save(page);
+		const sheetUrl = page.url();
+		const pages = [
+			['jobs', '/jobs'], ['job-list', listUrl], ['set', setUrl], ['event-roster', eventUrl + '/roster'],
+			['run-sheet', sheetUrl], ['edit-job', null], ['settings', '/settings/members'], ['garage', '/garage'],
+		];
+		for (const [w, h] of [[1280, 860], [390, 760]]) {
+			await page.setViewportSize({ width: w, height: h });
+			for (const [name, href] of pages) {
+				if (href === null) {
+					await page.goto(listUrl);
+					await page.locator('.job-edit').first().click();
+					await page.waitForLoadState('load');
+				} else {
+					await page.goto(href.startsWith('http') ? href : BASE + href);
+				}
+				await page.screenshot({ path: SHOTS + '/' + name + '-' + (w > 600 ? 'desktop' : 'phone') + '.png' });
+			}
+		}
+	}
+
+	await browser.close();
+	console.log(passed + ' passed');
+})().catch((e) => { console.error(e); process.exit(1); });

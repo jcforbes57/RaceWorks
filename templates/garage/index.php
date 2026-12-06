@@ -1,20 +1,15 @@
 <?php
 $unit = distance_unit();
 ?>
-<div class="page-head">
-	<div>
-		<h1>Garage</h1>
-		<div class="meta">Serialized consumables · distance comes from sessions run while installed</div>
-	</div>
-	<div class="actions">
-		<?php if (can('garage.edit')): ?>
-			<a class="btn" href="<?= e(url('/garage/wear')) ?>">Enter tread</a>
-			<a class="btn" href="<?= e(url('/garage/install')) ?>">Install</a>
-			<a class="btn btn-primary" href="<?= e(url('/garage/bulk', ['type' => $type ?: null])) ?>">Add parts</a>
-		<?php endif; ?>
-	</div>
-</div>
-<?= partial('garage/_nav', ['active' => 'parts']) ?>
+<?= page_head('Garage', [], [
+	'meta' => 'Serialized consumables · distance comes from sessions run while installed',
+	'actions' => can('garage.edit')
+		? '<a class="btn" href="' . e(url('/garage/wear')) . '">Enter tread</a>'
+			. '<a class="btn" href="' . e(url('/garage/install')) . '">Install</a>'
+			. '<a class="btn btn-primary" href="' . e(url('/garage/bulk', ['type' => $type ?: null])) . '">Add parts</a>'
+		: '',
+]) ?>
+<?= section_tabs(\RaceWorks\Controllers\GarageController::TABS, 'parts', 'Garage') ?>
 
 <form method="get" action="<?= e(url('/garage')) ?>" class="filters">
 	<select name="type" data-autosubmit aria-label="Part type">

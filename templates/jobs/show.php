@@ -13,12 +13,7 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 	<li class="job-node<?= $subs ? ' has-subs' : '' ?>" data-id="<?= e($j['id']) ?>"<?= $draggable ? ' data-drag' : '' ?>>
 		<div class="job<?= $j['status'] === 'done' ? ' is-done' : '' ?>">
 			<?php if ($draggable): ?><span class="drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span><?php elseif ($edit): ?><span class="drag-handle off" aria-hidden="true"></span><?php endif; ?>
-			<?php if ($canTick): ?>
-				<form method="post" action="<?= e(url('/jobs/' . $j['id'] . '/toggle')) ?>" class="inline-form">
-					<?= csrf_field() ?><input type="hidden" name="back" value="<?= e($back) ?>">
-					<button type="submit" class="tick<?= $j['status'] === 'done' ? ' on' : '' ?>" aria-label="<?= $j['status'] === 'done' ? 'Mark not done' : 'Mark done' ?><?= $subs ? ' (with its sub-jobs)' : '' ?>"></button>
-				</form>
-			<?php endif; ?>
+			<?php if ($canTick): ?><?= job_tick($j, $back, (bool) $subs) ?><?php endif; ?>
 			<span class="job-text">
 				<span class="job-title"><?= e($j['title']) ?></span><?php if ($subs): ?> <span class="muted small"><?= count(array_filter($subs, fn ($x) => $x['status'] === 'done')) ?>/<?= count($subs) ?></span><?php endif; ?><?php if ($j['status'] === 'doing'): ?> <span class="st st-spare">in progress</span><?php endif; ?>
 				<span class="sub">
@@ -41,24 +36,23 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 	<?php return (string) ob_get_clean();
 };
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/jobs')) ?>">Jobs</a><?= $list['is_template'] ? ' / Template' : '' ?></div>
-		<h1><?= e($list['title']) ?></h1>
-		<div class="meta">
-			<?php if ($event): ?><a href="<?= e(url('/events/' . $event['id'])) ?>"><?= e($event['name']) ?></a><span class="sep">/</span><?php endif; ?>
-			<?php if ($asset): ?><a href="<?= e(url('/assets/' . $asset['id'])) ?>"><?= e($asset['nickname']) ?></a><span class="sep">/</span><?php endif; ?>
-			<?= e(count($done)) ?> of <?= e(count($work)) ?> done
-		</div>
-	</div>
-	<div class="actions">
-		<?php if ($edit): ?>
-			<?php if (!$list['is_template']): ?><?= post_button('/job-lists/' . $list['id'] . '/archive', $list['archived_at'] ? 'Restore' : 'Archive', 'btn') ?><?php endif; ?>
-			<?php if ($jobs): ?><button type="button" class="btn reorder-toggle" aria-pressed="false">Reorder</button><?php endif; ?>
-			<a class="btn" href="<?= e(url('/job-lists/' . $list['id'] . '/edit')) ?>">Edit list</a>
-		<?php endif; ?>
-	</div>
-</div>
+<?php ob_start(); ?>
+	<?php if ($event): ?><a href="<?= e(url('/events/' . $event['id'])) ?>"><?= e($event['name']) ?></a><span class="sep">/</span><?php endif; ?>
+	<?php if ($asset): ?><a href="<?= e(url('/assets/' . $asset['id'])) ?>"><?= e($asset['nickname']) ?></a><span class="sep">/</span><?php endif; ?>
+	<?= e(count($done)) ?> of <?= e(count($work)) ?> done
+<?php $meta = ob_get_clean(); ?>
+<?php ob_start(); ?>
+	<?php if ($edit): ?>
+		<?php if (!$list['is_template']): ?><?= post_button('/job-lists/' . $list['id'] . '/archive', $list['archived_at'] ? 'Restore' : 'Archive', 'btn') ?><?php endif; ?>
+		<?php if ($jobs): ?><button type="button" class="btn reorder-toggle" aria-pressed="false">Reorder</button><?php endif; ?>
+		<a class="btn" href="<?= e(url('/job-lists/' . $list['id'] . '/edit')) ?>">Edit list</a>
+	<?php endif; ?>
+<?php $actions = ob_get_clean(); ?>
+<?= page_head($list['title'], [['Jobs', '/jobs']], [
+	'after_title' => $list['is_template'] ? ' <span class="mode-tag">template</span>' : '',
+	'meta' => $meta,
+	'actions' => $actions,
+]) ?>
 
 <?php if ($list['is_template'] && $edit): ?>
 	<form method="post" action="<?= e(url('/job-lists/' . $list['id'] . '/copy')) ?>" class="inline-fields use-template">
@@ -107,16 +101,5 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 <?php if ($edit && $jobs): ?><script src="<?= e(asset('js/job-sort.js')) ?>" defer></script><?php endif; ?>
 
 <?php if ($edit): ?>
-	<form method="post" action="<?= e(url('/job-lists/' . $list['id'] . '/add')) ?>" class="inline-fields quick-add">
-		<?= csrf_field() ?>
-		<div class="field">
-			<label for="q-title">Add jobs</label>
-			<textarea id="q-title" name="title" rows="2" placeholder="One job per line" required></textarea>
-		</div>
-		<div class="field field-who">
-			<label for="q-who">For</label>
-			<select id="q-who" name="assignee_person_id"><option value="">Anyone</option><?php foreach ($people as $id => $label): ?><option value="<?= e($id) ?>"><?= e($label) ?></option><?php endforeach; ?></select>
-		</div>
-		<div class="field tiny"><button type="submit" class="btn">Add</button></div>
-	</form>
+	<?= partial('jobs/_quick_add', ['listId' => $list['id'], 'id' => 'q-title', 'label' => 'Add jobs', 'placeholder' => 'One job per line', 'people' => $people]) ?>
 <?php endif; ?>

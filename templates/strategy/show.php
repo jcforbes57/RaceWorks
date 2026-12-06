@@ -45,7 +45,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 <div class="hdr" id="hdr">
 	<div class="strip" id="strip">
 		<span class="name">
-			<span class="crumb"><a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>" title="Events / <?= e($event['name']) ?> / Run sheets"><?= e($event['name']) ?></a> /</span>
+			<?= nav_up([[$event['name'], '/events/' . $event['id'] . '/strategy']], true) ?>
 			<h1><?= e($plan['name']) ?></h1><span class="mode-tag mode-<?= e($mode) ?>"><?= e($modeName) ?></span>
 			<?php if ($entry): ?><span class="car"><?= e(($entry['race_number'] ? '#' . $entry['race_number'] . ' · ' : '') . $entry['nickname']) ?></span><?php endif; ?>
 		</span>

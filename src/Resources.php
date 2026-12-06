@@ -28,7 +28,9 @@ use RaceWorks\Core\Units;
  *   prepare     fn(array $data, ?array $row, ?array $parent, array &$errors): array
  *               last chance to adjust or reject data before saving
  *   after_save  fn(string $id, array $data, ?array $row, ?array $parent, array $extra)
- *   back        fn(?array $row, ?array $parent): where to go after saving/cancelling
+ *   trail       fn(?array $row, ?array $parent): [[label, path], ...] from the
+ *               section down to the page the form belongs to: the form's
+ *               up-link, and its last path is where Save and Cancel go (back())
  *   after_delete fn(array $row): where to go after deleting
  *   delete_check fn(array $row): ?string  reason the record can't be deleted
  *
@@ -112,6 +114,12 @@ final class Resources {
 		];
 	}
 
+	/** Where a form goes after Save or Cancel: the last page of its trail. */
+	public static function back(array $def, ?array $row, ?array $parent): string {
+		$trail = ($def['trail'])($row, $parent);
+		return (string) end($trail)[1];
+	}
+
 	public static function get(string $name): array {
 		$all = self::all();
 		if (!isset($all[$name])) {
@@ -127,7 +135,12 @@ final class Resources {
 
 	private static function define(): array {
 		$eventZone = fn (?array $parent, ?array $row = null) => Lookup::eventZone($parent);
-		$eventBack = fn (string $tab) => fn (?array $row, ?array $parent) => '/events/' . ($parent['id'] ?? $row['event_id'] ?? '') . ($tab !== '' ? '/' . $tab : '');
+		// Events / {event} [/ {tab}]: the trail for anything that belongs to an event.
+		$eventTrail = fn (string $tab, string $label) => function (?array $row, ?array $parent) use ($tab, $label): array {
+			$id = (string) ($parent['id'] ?? $row['event_id'] ?? '');
+			$trail = [['Events', '/events'], [$parent['name'] ?? 'Event', '/events/' . $id]];
+			return $tab === '' ? $trail : array_merge($trail, [[$label, '/events/' . $id . '/' . $tab]]);
+		};
 
 		return [
 			// ── Core ───────────────────────────────────────────────────────────
@@ -179,7 +192,7 @@ final class Resources {
 						]);
 					}
 				},
-				'back' => fn (?array $row) => $row ? '/tracks/' . $row['id'] : '/tracks',
+				'trail' => fn (?array $row) => array_merge([['Tracks', '/tracks']], $row ? [[$row['name'], '/tracks/' . $row['id']]] : []),
 				'after_delete' => fn () => '/tracks',
 				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM events WHERE team_id = :team_id AND track_id = :id', ['id' => $row['id']]) > 0
 					? 'Events use this track. Change or delete those events first.' : null,
@@ -208,7 +221,7 @@ final class Resources {
 						);
 					}
 				},
-				'back' => fn (?array $row, ?array $parent) => '/tracks/' . ($parent['id'] ?? ''),
+				'trail' => fn (?array $row, ?array $parent) => [['Tracks', '/tracks'], [$parent['name'] ?? 'Track', '/tracks/' . ($parent['id'] ?? '')]],
 			],
 
 			'series' => [
@@ -237,7 +250,7 @@ final class Resources {
 					'tire_rules' => ['label' => 'Rules: tire allocation and notes', 'type' => 'textarea', 'wide' => true, 'rows' => 5,
 						'placeholder' => "Dry practice: 12 registered sets + joker\nDry Q+R: 3 sets + joker; R1 tire must be the Q tire"],
 				],
-				'back' => fn () => '/series',
+				'trail' => fn () => [['Events', '/events'], ['Series', '/series']],
 			],
 
 			'people' => [
@@ -270,7 +283,7 @@ final class Resources {
 					] + ($row !== null ? ['is_active' => ['label' => 'Active', 'type' => 'checkbox', 'check_label' => 'Show in pick lists']] : []);
 				},
 				'defaults' => fn () => ['is_crew' => 1],
-				'back' => fn (?array $row) => $row ? '/people/' . $row['id'] : '/people',
+				'trail' => fn (?array $row) => array_merge([['People', '/people']], $row ? [[person_name($row), '/people/' . $row['id']]] : []),
 				'after_delete' => fn () => '/people',
 			],
 
@@ -358,7 +371,7 @@ final class Resources {
 					}
 					return $data;
 				},
-				'back' => fn (?array $row) => $row ? '/assets/' . $row['id'] : '/assets',
+				'trail' => fn (?array $row) => array_merge([['Fleet', '/assets']], $row ? [[$row['nickname'], '/assets/' . $row['id']]] : []),
 				'after_delete' => fn () => '/assets',
 			],
 
@@ -433,7 +446,7 @@ final class Resources {
 						scope()->update('events', $id, ['race_control_tabs' => $tabs ? json_encode($tabs) : null], false);
 					}
 				},
-				'back' => fn (?array $row) => $row ? '/events/' . $row['id'] : '/events',
+				'trail' => fn (?array $row) => array_merge([['Events', '/events']], $row ? [[$row['name'], '/events/' . $row['id']]] : []),
 				'after_delete' => fn () => '/events',
 			],
 
@@ -465,7 +478,7 @@ final class Resources {
 					}
 					return $data;
 				},
-				'back' => $eventBack(''),
+				'trail' => $eventTrail('', ''),
 			],
 
 			'assignments' => [
@@ -501,7 +514,7 @@ final class Resources {
 					$data['sort_order'] ??= 10;
 					return $data;
 				},
-				'back' => $eventBack('roster'),
+				'trail' => $eventTrail('roster', 'Roster'),
 			],
 
 			'sessions' => [
@@ -570,7 +583,7 @@ final class Resources {
 						'laps' => 0,
 					];
 				},
-				'back' => $eventBack('sessions'),
+				'trail' => $eventTrail('sessions', 'Sessions'),
 			],
 
 			// ── Garage ─────────────────────────────────────────────────────────
@@ -593,7 +606,7 @@ final class Resources {
 					$data['sort_order'] ??= 10;
 					return $data;
 				},
-				'back' => fn () => '/garage/types',
+				'trail' => fn () => [['Garage', '/garage'], ['Part types', '/garage/types']],
 				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM parts WHERE team_id = :team_id AND part_type_id = :id', ['id' => $row['id']]) > 0
 					? 'Parts of this type exist. Retire or delete them first.' : null,
 			],
@@ -631,7 +644,7 @@ final class Resources {
 					$data['initial_km'] ??= 0;
 					return $data;
 				},
-				'back' => fn (?array $row) => $row ? '/parts/' . $row['id'] : '/garage',
+				'trail' => fn (?array $row) => array_merge([['Garage', '/garage']], $row ? [[$row['serial'], '/parts/' . $row['id']]] : []),
 				'after_delete' => fn () => '/garage',
 			],
 
@@ -659,7 +672,7 @@ final class Resources {
 					}
 					return $data;
 				},
-				'back' => fn (?array $row) => $row ? '/sets/' . $row['id'] : '/garage/sets',
+				'trail' => fn (?array $row) => array_merge([['Garage', '/garage'], ['Sets', '/garage/sets']], $row ? [[$row['name'], '/sets/' . $row['id']]] : []),
 				'after_delete' => fn () => '/garage/sets',
 			],
 
@@ -684,7 +697,7 @@ final class Resources {
 					$data['sort_order'] ??= 0;
 					return $data;
 				},
-				'back' => fn () => '/garage/jugs',
+				'trail' => fn () => [['Garage', '/garage'], ['Fuel jugs', '/garage/jugs']],
 				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM fuel_stop_jugs WHERE team_id = :team_id AND jug_id = :id', ['id' => $row['id']]) > 0
 					? 'This jug has been weighed at a stop, so it is kept for that record. Untick "In use" to hide it.' : null,
 			],
@@ -706,7 +719,7 @@ final class Resources {
 					'asset_id' => $request->query('asset_id'),
 					'is_template' => $request->query('template') ? 1 : 0,
 				],
-				'back' => fn (?array $row) => $row ? '/job-lists/' . $row['id'] : '/jobs',
+				'trail' => fn (?array $row) => array_merge([['Jobs', '/jobs']], $row ? [[$row['title'], '/job-lists/' . $row['id']]] : []),
 				'after_delete' => fn () => '/jobs',
 			],
 
@@ -777,7 +790,7 @@ final class Resources {
 					}
 					return $data;
 				},
-				'back' => fn (?array $row, ?array $parent) => '/job-lists/' . ($parent['id'] ?? $row['list_id'] ?? ''),
+				'trail' => fn (?array $row, ?array $parent) => [['Jobs', '/jobs'], [$parent['title'] ?? 'Job list', '/job-lists/' . ($parent['id'] ?? $row['list_id'] ?? '')]],
 			],
 
 			// ── Checklist templates ────────────────────────────────────────────
@@ -798,7 +811,7 @@ final class Resources {
 					$data['is_template'] = 1;
 					return $data;
 				},
-				'back' => fn () => '/checklists',
+				'trail' => fn () => [['Jobs', '/jobs'], ['Checklists', '/checklists']],
 			],
 
 			// ── Setups ─────────────────────────────────────────────────────────
@@ -820,7 +833,7 @@ final class Resources {
 					}
 					return $data;
 				},
-				'back' => fn () => '/setups/templates',
+				'trail' => fn () => [['Setups', '/setups'], ['Templates', '/setups/templates']],
 				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM setups WHERE team_id = :team_id AND template_id = :id', ['id' => $row['id']]) > 0
 					? 'Setups were recorded with this template, so it is kept for their history.' : null,
 			],
@@ -842,7 +855,7 @@ final class Resources {
 					$data['sort_order'] ??= 10;
 					return $data;
 				},
-				'back' => $eventBack('logistics'),
+				'trail' => $eventTrail('logistics', 'Logistics'),
 			],
 
 			'blocks' => [
@@ -866,7 +879,7 @@ final class Resources {
 					$data['sort_order'] ??= 10;
 					return $data;
 				},
-				'back' => fn (?array $row, ?array $parent) => $parent ? '/events/' . $parent['id'] . '/logistics' : '/settings/blocks',
+				'trail' => fn (?array $row, ?array $parent) => $parent ? $eventTrail('logistics', 'Logistics')($row, $parent) : [['Settings', '/settings'], ['Doc text', '/settings/blocks']],
 			],
 
 			'travel' => [
@@ -891,7 +904,7 @@ final class Resources {
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
 				'defaults' => fn () => ['mode' => 'tow'],
-				'back' => $eventBack('logistics'),
+				'trail' => $eventTrail('logistics', 'Logistics'),
 			],
 
 			'lodging' => [
@@ -914,7 +927,7 @@ final class Resources {
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true, 'help' => 'Shown in the event doc, e.g. "Everyone has their own bedroom"'],
 				],
 				'defaults' => fn () => ['kind' => 'hotel'],
-				'back' => $eventBack('logistics'),
+				'trail' => $eventTrail('logistics', 'Logistics'),
 			],
 
 			'guests' => [
@@ -937,7 +950,7 @@ final class Resources {
 					}
 					return $data;
 				},
-				'back' => fn (?array $row, ?array $parent) => '/events/' . ($parent['event_id'] ?? '') . '/logistics',
+				'trail' => fn (?array $row, ?array $parent) => $eventTrail('logistics', 'Logistics')(null, scope()->find('events', (string) ($parent['event_id'] ?? ''))),
 			],
 
 			'days' => [
@@ -949,7 +962,7 @@ final class Resources {
 					'day_date' => ['label' => 'Date', 'type' => 'select', 'required' => true, 'options' => Lookup::eventDates($parent)],
 					'title' => ['label' => 'Title', 'required' => true, 'max' => 160, 'placeholder' => 'Max Track Time, Load-in, Tech & Registration'],
 				],
-				'back' => $eventBack('logistics'),
+				'trail' => $eventTrail('logistics', 'Logistics'),
 			],
 
 			'schedule' => [
@@ -971,7 +984,7 @@ final class Resources {
 					'notes' => ['label' => 'Notes', 'max' => 255, 'wide' => true],
 				],
 				'defaults' => fn (?array $parent) => ['on_clock' => 0, 'is_internal' => 1, 'starts_at' => Time::toUtc(($parent['start_date'] ?? date('Y-m-d')) . 'T08:00', Lookup::eventZone($parent))],
-				'back' => $eventBack('logistics'),
+				'trail' => $eventTrail('logistics', 'Logistics'),
 			],
 
 			'meals' => [
@@ -998,7 +1011,7 @@ final class Resources {
 					}
 					return $data;
 				},
-				'back' => $eventBack('logistics'),
+				'trail' => $eventTrail('logistics', 'Logistics'),
 			],
 
 			// ── Strategy ───────────────────────────────────────────────────────
@@ -1127,7 +1140,7 @@ final class Resources {
 						\RaceWorks\Controllers\StrategyController::syncTrackSession(scope(), scope()->find('strategy_plans', $id));
 					}
 				},
-				'back' => fn (?array $row, ?array $parent) => $row ? '/strategy/' . $row['id'] : '/events/' . ($parent['id'] ?? '') . '/strategy',
+				'trail' => fn (?array $row, ?array $parent) => array_merge($eventTrail('strategy', 'Run sheets')($row, $parent), $row ? [[$row['name'], '/strategy/' . $row['id']]] : []),
 				'after_delete' => fn (array $row) => '/events/' . $row['event_id'] . '/strategy',
 			],
 		];

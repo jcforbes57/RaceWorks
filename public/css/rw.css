@@ -228,15 +228,36 @@ body.bare main.bare-main { max-width: 560px; margin: 0 auto; padding: 48px 20px 
 	flex-wrap: wrap;
 }
 .page-head .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.crumbs, .eyebrow {
+/* Page header: the up-link to the parent page (nav_up() in src/helpers.php).
+   The chevron and the parent link both go up; ancestors show only where
+   there's room. The chevron's tap area is 44 px without changing its look. */
+.nav-up, .eyebrow {
 	font-size: 0.72rem;
 	text-transform: uppercase;
 	letter-spacing: 0.1em;
 	color: var(--text-3);
 	margin-bottom: 4px;
 }
-.crumbs a { color: var(--text-3); }
-.crumbs a:hover { color: var(--orange-hi); }
+.nav-up { display: flex; align-items: baseline; flex-wrap: wrap; }
+.nav-up a { color: var(--text-3); }
+.nav-up a:hover { color: var(--orange-hi); }
+.nav-up .sep { margin: 0 6px; }
+.nav-up .up {
+	position: relative;
+	font-size: 1.1rem;
+	line-height: 1;
+	margin-right: 6px;
+	letter-spacing: 0;
+}
+.nav-up .up::before { content: ""; position: absolute; inset: -14px -12px; }
+.nav-up .parent { position: relative; }
+.nav-up .parent::before { content: ""; position: absolute; inset: -12px -6px; }
+@media (max-width: 640px) {
+	.nav-up .anc { display: none; }
+}
+/* The run sheet's strip: the chevron always, the event's name where there's room. */
+.nav-up-compact { display: inline-flex; margin: 0; font-size: 0.7rem; }
+.nav-up-compact .anc, .nav-up-compact .parent { display: none; }
 .meta { color: var(--text-2); font-size: 0.9rem; margin-top: 4px; }
 .meta .sep { color: var(--text-3); margin: 0 6px; }
 
@@ -654,8 +675,6 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .strip .name { display: flex; align-items: baseline; gap: 8px; color: var(--text); flex: 0 0 auto; }
 .strip .name h1 { font-size: 1.15rem; margin: 0; line-height: 1; }
 .strip .name .mode-tag { margin: 0; align-self: center; }
-.strip .crumb { display: none; font-size: 0.7rem; color: var(--text-3); }
-.strip .crumb a { color: var(--text-3); }
 .strip .sp { flex: 1 1 0; min-width: 0; }
 .vsep { width: 1px; align-self: stretch; margin: 6px 0; background: var(--line-strong); }
 .strip .rm-flag { padding: 6px 10px; font-size: 0.7rem; line-height: 1; letter-spacing: 0.1em; }
@@ -846,7 +865,7 @@ body.pin-on .flag-banner { top: var(--pin-h, 30px); }
 /* Wide screens can breathe */
 @media (min-width: 1600px) {
 	.strip { gap: 16px; font-size: 0.8rem; }
-	.strip .crumb { display: inline; }
+	.nav-up-compact .parent { display: inline; }
 	.readout.panels .pn { padding: 10px 16px 11px; }
 	.readout.panels .pn .big { font-size: 2.3rem; }
 	.readout.panels .pn.drv .big { font-size: 2.1rem; }

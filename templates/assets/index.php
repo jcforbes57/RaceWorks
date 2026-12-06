@@ -6,15 +6,10 @@ foreach ($assets as $a) {
 }
 $kinds['inactive'] = 'Inactive';
 ?>
-<div class="page-head">
-	<div>
-		<h1>Fleet</h1>
-		<div class="meta">Cars, trucks and trailers</div>
-	</div>
-	<div class="actions">
-		<?php if (can('core.edit')): ?><a class="btn btn-primary" href="<?= e(url('/assets/new')) ?>">Add vehicle</a><?php endif; ?>
-	</div>
-</div>
+<?= page_head('Fleet', [], [
+	'meta' => 'Cars, trucks and trailers',
+	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/assets/new')) . '">Add vehicle</a>' : '',
+]) ?>
 
 <?php if (!$assets): ?>
 	<p class="empty">Nothing here yet.<?php if (can('import.run')): ?> Add a car, or <a href="<?= e(url('/import', ['type' => 'assets'])) ?>">import your cars spreadsheet</a>.<?php endif; ?></p>

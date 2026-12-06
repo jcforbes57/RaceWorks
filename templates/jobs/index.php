@@ -14,19 +14,13 @@ $row = function (array $l) {
 	<?php return ob_get_clean();
 };
 ?>
-<div class="page-head">
-	<div>
-		<h1>Jobs</h1>
-		<div class="meta">Prep lists, between-session work, teardown</div>
-	</div>
-	<div class="actions">
-		<a class="btn" href="<?= e(url('/checklists')) ?>">Checklists</a>
-		<?php if (can('jobs.edit')): ?>
-			<a class="btn" href="<?= e(url('/job-lists/new', ['template' => 1])) ?>">New template</a>
-			<a class="btn btn-primary" href="<?= e(url('/job-lists/new')) ?>">New list</a>
-		<?php endif; ?>
-	</div>
-</div>
+<?= page_head('Jobs', [], [
+	'meta' => 'Prep lists, between-session work, teardown',
+	'actions' => '<a class="btn" href="' . e(url('/checklists')) . '">Checklists</a>'
+		. (can('jobs.edit')
+			? '<a class="btn" href="' . e(url('/job-lists/new', ['template' => 1])) . '">New template</a><a class="btn btn-primary" href="' . e(url('/job-lists/new')) . '">New list</a>'
+			: ''),
+]) ?>
 
 <div class="cols-main">
 	<div>
@@ -61,12 +55,7 @@ $row = function (array $l) {
 			<ul class="plain job-list">
 				<?php foreach ($mine as $j): ?>
 					<li class="job">
-						<?php if (can('jobs.edit')): ?>
-							<form method="post" action="<?= e(url('/jobs/' . $j['id'] . '/toggle')) ?>" class="inline-form">
-								<?= csrf_field() ?><input type="hidden" name="back" value="/jobs">
-								<button type="submit" class="tick" aria-label="Mark done"></button>
-							</form>
-						<?php endif; ?>
+						<?php if (can('jobs.edit')): ?><?= job_tick($j, '/jobs') ?><?php endif; ?>
 						<span><?= e($j['title']) ?><span class="sub"><?= e($j['list_title']) ?><?= $j['parent_title'] ? ' › ' . e($j['parent_title']) : '' ?><?= $j['due_date'] ? ' · due ' . e(fmt_date($j['due_date'], 'M j')) : '' ?></span></span>
 					</li>
 				<?php endforeach; ?>

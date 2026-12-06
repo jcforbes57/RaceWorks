@@ -1,13 +1,8 @@
-<div class="page-head">
-	<div>
-		<h1>Setups</h1>
-		<div class="meta">Every save is a new version, so the history of changes is never lost</div>
-	</div>
-	<div class="actions">
-		<a class="btn" href="<?= e(url('/setups/templates')) ?>">Sheet templates</a>
-		<?php if (can('setups.edit')): ?><a class="btn btn-primary" href="<?= e(url('/setups/new')) ?>">New setup</a><?php endif; ?>
-	</div>
-</div>
+<?= page_head('Setups', [], [
+	'meta' => 'Every save is a new version, so the history of changes is never lost',
+	'actions' => '<a class="btn" href="' . e(url('/setups/templates')) . '">Sheet templates</a>'
+		. (can('setups.edit') ? '<a class="btn btn-primary" href="' . e(url('/setups/new')) . '">New setup</a>' : ''),
+]) ?>
 
 <h2>Current setup by car</h2>
 <?php if (!$cars): ?>

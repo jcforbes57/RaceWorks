@@ -180,8 +180,12 @@ function csrf_field(): string {
 	return '<input type="hidden" name="_csrf" value="' . e(Csrf::token()) . '">';
 }
 
-/** A one-button form for actions like Delete (POST, never a GET link). */
-function post_button(string $action, string $label, string $class = 'btn', ?string $confirm = null, array $hidden = []): string {
+/**
+ * A one-button form for actions like Delete (POST, never a GET link).
+ * $button: extra attributes for the button, e.g. ['aria-label' => ...] when
+ * the label is empty (the job tick).
+ */
+function post_button(string $action, string $label, string $class = 'btn', ?string $confirm = null, array $hidden = [], array $button = []): string {
 	$html = '<form method="post" action="' . e(url($action)) . '" class="inline-form"';
 	if ($confirm !== null) {
 		$html .= ' data-confirm="' . e($confirm) . '"';
@@ -190,7 +194,97 @@ function post_button(string $action, string $label, string $class = 'btn', ?stri
 	foreach ($hidden as $name => $value) {
 		$html .= '<input type="hidden" name="' . e($name) . '" value="' . e($value) . '">';
 	}
-	return $html . '<button type="submit" class="' . e($class) . '">' . e($label) . '</button></form>';
+	$attrs = '';
+	foreach ($button as $name => $value) {
+		$attrs .= ' ' . e($name) . '="' . e($value) . '"';
+	}
+	return $html . '<button type="submit" class="' . e($class) . '"' . $attrs . '>' . e($label) . '</button></form>';
+}
+
+/**
+ * The tick box that marks a job done or not done; $back is the page to come
+ * back to (the list, Jobs, or a job's edit page).
+ */
+function job_tick(array $job, string $back, bool $hasSubs = false): string {
+	$done = $job['status'] === 'done';
+	return post_button('/jobs/' . $job['id'] . '/toggle', '', 'tick' . ($done ? ' on' : ''), null, ['back' => $back], [
+		'aria-label' => ($done ? 'Mark not done' : 'Mark done') . ($hasSubs ? ' (with its sub-jobs)' : ''),
+	]);
+}
+
+// ── Page header and section tabs ─────────────────────────────────────────────
+//
+// Every page's header comes from page_head(), so how "up" looks and works is
+// decided here once. Up means the page's logical parent (a job list's parent
+// is Jobs), never the browser history.
+
+/**
+ * The up-link: a chevron to the parent, then the trail from the section root
+ * down to that parent. On a phone only "‹ Parent" shows (rw.css "Page header").
+ *
+ * $trail: [[label, path], ...], top first; the last item is the parent. A
+ * path may carry a query ("/garage?type=..."). No trail, no link.
+ * $compact: the run sheet's one-line strip, which sets its own type sizes.
+ */
+function nav_up(array $trail, bool $compact = false): string {
+	$trail = array_values($trail);
+	if (!$trail) {
+		return '';
+	}
+	$last = count($trail) - 1;
+	$link = fn (array $item, string $attrs = '') => '<a href="' . e(url($item[1])) . '"' . $attrs . '>' . e($item[0]) . '</a>';
+	// The chevron repeats the parent link as a bigger touch target; screen
+	// readers and the keyboard get the parent link alone.
+	$html = '<nav class="nav-up' . ($compact ? ' nav-up-compact' : '') . '" aria-label="Breadcrumb">'
+		. '<a class="up" href="' . e(url($trail[$last][1])) . '" tabindex="-1" aria-hidden="true">‹</a>';
+	foreach ($trail as $i => $item) {
+		$html .= $i < $last
+			? '<span class="anc">' . $link($item) . '<span class="sep">/</span></span>'
+			: $link($item, ' class="parent" rel="up"');
+	}
+	return $html . '</nav>';
+}
+
+/**
+ * A page's header: up-link, title, then meta and actions.
+ *
+ * $o (all optional):
+ *   'meta'        HTML under the title (the caller escapes it)
+ *   'meta_id'     id for the meta line, for pages whose script fills it in
+ *   'actions'     HTML for the buttons on the right
+ *   'after_title' HTML inside the <h1> after the title (status tags)
+ *   'title_class' class for the <h1> ("mono" for serial numbers)
+ *   'eyebrow'     small text above the title (Settings, the dashboard's date)
+ */
+function page_head(string $title, array $trail = [], array $o = []): string {
+	$html = '<div class="page-head"><div class="page-title">' . nav_up($trail);
+	if (($o['eyebrow'] ?? '') !== '') {
+		$html .= '<div class="eyebrow">' . e($o['eyebrow']) . '</div>';
+	}
+	$html .= '<h1' . (($o['title_class'] ?? '') !== '' ? ' class="' . e($o['title_class']) . '"' : '') . '>'
+		. e($title) . ($o['after_title'] ?? '') . '</h1>';
+	$metaId = (string) ($o['meta_id'] ?? '');
+	if (trim((string) ($o['meta'] ?? '')) !== '' || $metaId !== '') {
+		$html .= '<div class="meta"' . ($metaId !== '' ? ' id="' . e($metaId) . '"' : '') . '>' . ($o['meta'] ?? '') . '</div>';
+	}
+	$html .= '</div>';
+	if (trim((string) ($o['actions'] ?? '')) !== '') {
+		$html .= '<div class="actions">' . $o['actions'] . '</div>';
+	}
+	return $html . '</div>';
+}
+
+/**
+ * Tabs across a section (an event's pages, Settings, Garage).
+ * $items: [key => [path, label]]; $active: the current key; $label names the
+ * nav for screen readers.
+ */
+function section_tabs(array $items, string $active, string $label): string {
+	$html = '<nav class="tabs" aria-label="' . e($label) . '">';
+	foreach ($items as $key => [$path, $text]) {
+		$html .= '<a href="' . e(url($path)) . '"' . ((string) $key === $active ? ' class="active" aria-current="page"' : '') . '>' . e($text) . '</a>';
+	}
+	return $html . '</nav>';
 }
 
 /** JSON for a data-* attribute or inline script, safely escaped. */

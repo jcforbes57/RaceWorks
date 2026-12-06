@@ -1,13 +1,8 @@
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/people')) ?>">People</a></div>
-		<h1><?= e(person_name($person)) ?><?php if (!$person['is_active']): ?> <span class="st st-retired">inactive</span><?php endif; ?></h1>
-		<div class="meta"><?= e(implode(' · ', array_filter([$person['primary_role'], $person['secondary_role']]))) ?></div>
-	</div>
-	<div class="actions">
-		<?php if (can('core.edit')): ?><a class="btn" href="<?= e(url('/people/' . $person['id'] . '/edit')) ?>">Edit</a><?php endif; ?>
-	</div>
-</div>
+<?= page_head(person_name($person), [['People', '/people']], [
+	'after_title' => $person['is_active'] ? '' : ' <span class="st st-retired">inactive</span>',
+	'meta' => e(implode(' · ', array_filter([$person['primary_role'], $person['secondary_role']]))),
+	'actions' => can('core.edit') ? '<a class="btn" href="' . e(url('/people/' . $person['id'] . '/edit')) . '">Edit</a>' : '',
+]) ?>
 
 <div class="cols">
 	<div>

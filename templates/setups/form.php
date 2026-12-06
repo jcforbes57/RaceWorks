@@ -1,13 +1,8 @@
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/setups')) ?>">Setups</a> / <a href="<?= e(url('/assets/' . $asset['id'])) ?>"><?= e($asset['nickname']) ?></a></div>
-		<h1><?= e($title) ?></h1>
-		<div class="meta">
-			<?php if ($basedOn): ?>Starting from <a href="<?= e(url('/setups/' . $basedOn['id'])) ?>"><?= e($basedOn['name']) ?></a> (<?= e(fmt_dt($basedOn['created_at'], null, 'M j g:i A')) ?>). Saving keeps that version and adds a new one.
-			<?php else: ?>Sheet: <?= e($template['name']) ?><?php endif; ?>
-		</div>
-	</div>
-</div>
+<?= page_head($title, [['Setups', '/setups'], [$asset['nickname'], '/assets/' . $asset['id']]], [
+	'meta' => $basedOn
+		? 'Starting from <a href="' . e(url('/setups/' . $basedOn['id'])) . '">' . e($basedOn['name']) . '</a> (' . e(fmt_dt($basedOn['created_at'], null, 'M j g:i A')) . '). Saving keeps that version and adds a new one.'
+		: 'Sheet: ' . e($template['name']),
+]) ?>
 
 <?php if (!empty($errors['_form'])): ?><p class="notice notice-warn"><?= e($errors['_form']) ?></p><?php endif; ?>
 

@@ -1,9 +1,4 @@
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/setups')) ?>">&larr; Setups</a></div>
-		<h1>New setup</h1>
-	</div>
-</div>
+<?= page_head('New setup', [['Setups', '/setups']]) ?>
 <?php if (!$cars): ?>
 	<p class="empty">Add a car to the fleet first.</p>
 <?php else: ?>

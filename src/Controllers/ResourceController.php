@@ -40,7 +40,7 @@ final class ResourceController {
 				});
 				flash(ucfirst($def['label']) . ' added.');
 				$row = $scope->find($def['table'], $id);
-				return redirect(($def['back'])($row, $parent));
+				return redirect(Resources::back($def, $row, $parent));
 			}
 			$values = $request->allPost();
 		} else {
@@ -58,7 +58,7 @@ final class ResourceController {
 			'errors' => $errors,
 			'ctx' => $ctx,
 			'action' => '/' . $name . '/new',
-			'cancel' => ($def['back'])(null, $parent),
+			'cancel' => Resources::back($def, null, $parent),
 		]);
 	}
 
@@ -83,7 +83,7 @@ final class ResourceController {
 					}
 				});
 				flash(ucfirst($def['label']) . ' saved.');
-				return redirect(($def['back'])($scope->find($def['table'], $id), $parent));
+				return redirect(Resources::back($def, $scope->find($def['table'], $id), $parent));
 			}
 			$values = $request->allPost();
 		} else {
@@ -101,7 +101,7 @@ final class ResourceController {
 			'errors' => $errors,
 			'ctx' => $ctx,
 			'action' => '/' . $name . '/' . $id . '/edit',
-			'cancel' => ($def['back'])($row, $parent),
+			'cancel' => Resources::back($def, $row, $parent),
 			'deleteAction' => '/' . $name . '/' . $id . '/delete',
 			'deleteBlocked' => $deleteBlocked,
 		]);
@@ -120,7 +120,7 @@ final class ResourceController {
 		}
 		scope()->delete($def['table'], $id);
 		flash(ucfirst($def['label']) . ' deleted.');
-		$to = isset($def['after_delete']) ? ($def['after_delete'])($row) : ($def['back'])(null, $parent);
+		$to = isset($def['after_delete']) ? ($def['after_delete'])($row) : Resources::back($def, null, $parent);
 		return redirect($to);
 	}
 

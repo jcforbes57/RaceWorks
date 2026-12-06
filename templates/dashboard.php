@@ -1,12 +1,7 @@
-<div class="page-head">
-	<div>
-		<div class="eyebrow"><?= e(date('l, F j', strtotime($today))) ?></div>
-		<h1><?= e(team()['name'] ?? 'RaceWorks') ?></h1>
-	</div>
-	<div class="actions">
-		<?php if (can('core.edit')): ?><a class="btn btn-primary" href="<?= e(url('/events/new')) ?>">Add event</a><?php endif; ?>
-	</div>
-</div>
+<?= page_head(team()['name'] ?? 'RaceWorks', [], [
+	'eyebrow' => date('l, F j', strtotime($today)),
+	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/events/new')) . '">Add event</a>' : '',
+]) ?>
 
 <div class="cols-main">
 	<div>

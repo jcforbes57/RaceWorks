@@ -1,12 +1,7 @@
-<div class="page-head">
-	<div>
-		<h1>Garage</h1>
-	</div>
-	<div class="actions">
-		<?php if (can('garage.edit')): ?><a class="btn btn-primary" href="<?= e(url('/part-types/new')) ?>">Add part type</a><?php endif; ?>
-	</div>
-</div>
-<?= partial('garage/_nav', ['active' => 'types']) ?>
+<?= page_head('Garage', [], [
+	'actions' => can('garage.edit') ? '<a class="btn btn-primary" href="' . e(url('/part-types/new')) . '">Add part type</a>' : '',
+]) ?>
+<?= section_tabs(\RaceWorks\Controllers\GarageController::TABS, 'types', 'Garage') ?>
 <p class="lead">Each type sets where its parts mount on a car and when to flag them: past an expected distance, or worn below a minimum.</p>
 <table class="grid">
 	<thead><tr><th>Type</th><th>Measured as</th><th>Positions</th><th class="num">Expected life</th><th class="num">Minimum</th><th class="num">In use</th><th class="act"></th></tr></thead>
