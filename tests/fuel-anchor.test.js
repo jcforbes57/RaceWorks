@@ -1,0 +1,221 @@
+/*
+ * Tests for public/js/fuel-anchor.js through the engine (Used dash anchored to
+ * typed readings, counter calibrated against them). Run with:
+ *
+ *     node tests/fuel-anchor.test.js
+ */
+'use strict';
+
+const assert = require('assert');
+const S = require('../public/js/strategy-engine.js');
+const A = require('../public/js/fuel-anchor.js');
+
+let passed = 0;
+function test(name, fn) {
+	try {
+		fn();
+		passed++;
+	} catch (e) {
+		console.error('FAIL: ' + name);
+		console.error(e.message);
+		process.exitCode = 1;
+	}
+}
+const near = (actual, expected, tolerance, label) =>
+	assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: expected ${expected}, got ${actual}`);
+
+const plan = {
+	race_length_ms: 24 * 3600000,
+	track_length_km: 3.925,
+	tank_capacity_l: 86,
+	reserve_l: 4,
+	fuel_per_lap_l: 2.9,
+	target_lap_ms: 150000,
+	required_stops: 0,
+};
+
+// Rows from specs: { raw, dash, pit, before, after } with dash defaulting to raw (what telemetry writes).
+function rows(specs) {
+	return specs.map((x, i) => {
+		const r = { id: 'lap-' + i, seq: i + 1, flag: 'G', lap_ms: 150000, driver_person_id: 'cody', is_pit: x.pit ? 1 : 0 };
+		r.telemetry_fuel_used_l = x.raw === undefined ? null : x.raw;
+		r.dash_fuel_used_l = x.dash !== undefined ? x.dash : (x.raw === undefined ? null : x.raw);
+		r.telemetry_fuel_before_l = x.before === undefined ? null : x.before;
+		r.telemetry_fuel_after_l = x.after === undefined ? null : x.after;
+		r.telemetry_fuel_done = x.done ? 1 : 0;
+		r.dash_fuel_source = x.source || null;
+		return r;
+	});
+}
+const byLabel = (result, label) => result.rows.find((r) => r.label === String(label));
+
+// Race1: a fill on lap 145, then the counter 2.877 L/lap; lap 158 typed 35.80 where
+// the counter said 37.40; laps 157 and 159-161 as telemetry wrote them.
+function race1() {
+	const specs = [];
+	for (let lap = 1; lap <= 161; lap++) {
+		if (lap === 145) { specs.push({ pit: true }); continue; }
+		const raw = lap < 145 ? null : { 157: 34.52, 158: 37.4, 159: 40.52, 160: 43.42, 161: 46.3 }[lap] || Math.round((lap - 145) * 2.877 * 100) / 100;
+		specs.push(lap === 158 ? { raw: raw, dash: 35.8 } : { raw: raw });
+	}
+	return S.compute(plan, rows(specs));
+}
+
+test('Race1: telemetry after a typed reading is typed + its own burn × typed/raw', () => {
+	const r = race1();
+	const k = 35.8 / 37.4;
+	near(byLabel(r, 159).usedDash, 35.8 + (40.52 - 37.4) * k, 0.01, 'lap 159');
+	near(byLabel(r, 160).usedDash, 35.8 + (43.42 - 37.4) * k, 0.01, 'lap 160');
+	near(byLabel(r, 161).usedDash, 35.8 + (46.3 - 37.4) * k, 0.01, 'lap 161');
+	assert.strictEqual(byLabel(r, 158).usedDash, 35.8, 'the typed reading stands');
+	assert.strictEqual(byLabel(r, 158).dashAnchor, undefined, 'and is not marked');
+	assert.strictEqual(byLabel(r, 158).dash_fuel_used_l, 35.8);
+	assert.strictEqual(byLabel(r, 159).dash_fuel_used_l, 40.52, 'the stored value is untouched');
+	near(byLabel(r, 157).usedDash, 34.52 * k, 0.01, 'before the reading: the counter scaled');
+	near(r.summary.dashCal.k, 0.957, 0.001, 'header k');
+	assert.strictEqual(A.describe(byLabel(r, 159).dashAnchor, (v) => v.toFixed(2)),
+		'telemetry 40.52, anchored to 35.80 typed on lap 158, ×0.957 calibration');
+	assert.strictEqual(A.headerText(r.summary.dashCal).text, 'dash cal ×0.96');
+	// Fuel left follows the anchored value: 86 L at the fill minus Used dash.
+	near(byLabel(r, 161).fuelLeft, 86 - byLabel(r, 161).usedDash, 0.01, 'fuel left');
+});
+
+test('a stint with no typed reading anywhere: the counter as written, no calibration', () => {
+	const r = S.compute(plan, rows([{ raw: 2.9 }, { raw: 5.8 }, { raw: 8.7 }]));
+	assert.deepStrictEqual(r.rows.map((x) => x.usedDash), [2.9, 5.8, 8.7]);
+	assert.ok(r.rows.every((x) => x.dashAnchor === undefined));
+	assert.strictEqual(r.summary.dashCal, null);
+	assert.strictEqual(A.headerText(null), null);
+});
+
+test('several readings: k is the least-squares fit through the origin; each row anchors to the latest', () => {
+	const r = S.compute(plan, rows([{ raw: 5 }, { raw: 10, dash: 9.6 }, { raw: 15 }, { raw: 20, dash: 19 }, { raw: 25 }]));
+	const k = (10 * 9.6 + 20 * 19) / (10 * 10 + 20 * 20);
+	near(r.summary.dashCal.k, k, 1e-9, 'k');
+	assert.strictEqual(r.summary.dashCal.pairs, 2);
+	near(r.rows[0].usedDash, 5 * k, 0.005, 'before any reading');
+	near(r.rows[2].usedDash, 9.6 + 5 * k, 0.005, 'after the first');
+	near(r.rows[4].usedDash, 19 + 5 * k, 0.005, 'after the second');
+	assert.strictEqual(r.rows[4].dashAnchor.anchor.label, '4');
+});
+
+test('a fill resets the stint: the next stint takes k from the last one with readings, not its anchor', () => {
+	const r = S.compute(plan, rows([{ raw: 10, dash: 9.5 }, { raw: 20 }, { pit: true, raw: 0.5, dash: 30, before: 30 }, { raw: 3 }, { raw: 6 }]));
+	const k = 9.5 / 10;
+	near(r.rows[2].usedDash, 9.5 + 20 * k, 0.005, 'the pit row\'s reading before the fill is anchored too');
+	near(r.rows[3].usedDash, 3 * k, 0.005, 'new stint: counter × k');
+	assert.strictEqual(r.rows[3].dashAnchor.anchor, null);
+	assert.strictEqual(r.rows[3].dashAnchor.fromEarlier, true);
+	assert.ok(/from an earlier stint/.test(A.describe(r.rows[3].dashAnchor, (v) => v.toFixed(2))));
+	assert.strictEqual(r.summary.dashCal.fromEarlier, true);
+});
+
+test('the counter falling with no stop ticked starts a new stint too', () => {
+	const r = S.compute(plan, rows([{ raw: 30, dash: 28.5 }, { raw: 33 }, { raw: 2 }, { raw: 5 }]));
+	near(r.rows[3].usedDash, 5 * 0.95, 0.005, 'counted from the drop, not the old anchor');
+});
+
+test('a crew pit row before telemetry\'s refuel lap pairs with that lap\'s reading before the fill', () => {
+	const r = S.compute(plan, rows([{ raw: 10, dash: 9 }, { raw: 20 }, { pit: true, raw: 29, dash: 30.2 }, { raw: 1.2, dash: 0.4, before: 30.2, after: 0.4 }, { raw: 3 }]));
+	near(r.rows[2].usedDash, 9 + (30.2 - 10) * 0.9, 0.005, 'the pit row holds telemetry\'s reading, anchored');
+	assert.strictEqual(r.rows[3].usedDash, 0.4, 'the out-lap\'s after-fill reading stands');
+	near(r.summary.dashCal.k, 0.9, 1e-9, 'the pit row is not taken for a typed reading');
+});
+
+test('k stays inside [0.85, 1.15]: a reading at the edge calibrates, one past it is not used', () => {
+	const edge = S.compute(plan, rows([{ raw: 10, dash: 8.5 }, { raw: 12 }]));
+	near(edge.summary.dashCal.k, 0.85, 1e-9, 'at the edge');
+	assert.strictEqual(edge.summary.dashCal.clamped, false);
+	near(edge.rows[1].usedDash, 8.5 + 2 * 0.85, 0.005, 'anchored');
+	const past = S.compute(plan, rows([{ raw: 10, dash: 8.4 }, { raw: 12 }]));
+	assert.strictEqual(past.summary.dashCal, null, 'past it: no calibration');
+	assert.strictEqual(past.rows[1].usedDash, 12, 'and no anchor');
+});
+
+test('a typed reading outside the band (a typo) stands on its row, flagged to check, and anchors nothing', () => {
+	// 15 laps at 2.9 L/lap; lap 10 typed 18.7 where the counter read 29.0 (meant 27.8).
+	const specs = [];
+	for (let n = 1; n <= 15; n++) { specs.push(n === 10 ? { raw: 29.0, dash: 18.7, source: 'typed' } : { raw: Math.round(n * 2.9 * 100) / 100, source: 'telemetry' }); }
+	const r = S.compute(plan, rows(specs));
+	assert.strictEqual(r.rows[9].usedDash, 18.7, 'the typed value stands');
+	assert.strictEqual(r.rows[9].dashAnchor.check, true, 'flagged');
+	assert.ok(/^Check reading: typed 18\.70 against the counter's 29\.00, \u00d70\.645, outside 0\.85\u20131\.15/.test(A.describe(r.rows[9].dashAnchor, (v) => v.toFixed(2))));
+	assert.strictEqual(r.rows[14].usedDash, 43.5, 'later telemetry is the counter, not anchored on the typo');
+	const clean = S.compute(plan, rows(specs.map((x, i) => (i === 9 ? { raw: 29.0, source: 'telemetry' } : x))));
+	assert.deepStrictEqual(r.rows.slice(10).map((x) => x.usedDash), clean.rows.slice(10).map((x) => x.usedDash), 'later Used dash as if the typo were never typed');
+	assert.strictEqual(r.summary.dashCal, null);
+	const zero = S.compute(plan, rows([{ raw: 10, dash: 1 }, { raw: 12 }]));
+	assert.strictEqual(zero.rows[0].usedDash, 1);
+	assert.strictEqual(zero.rows[0].dashAnchor.check, true);
+	assert.strictEqual(zero.rows[1].usedDash, 12);
+});
+
+test('a typed reading in a link hole anchors to the counter interpolated by lap between readings either side', () => {
+	const r = S.compute(plan, rows([{ raw: 10 }, { raw: 20 }, { dash: 28 }, {}, { raw: 40 }, { raw: 50 }]));
+	const raw2 = 20 + (40 - 20) * 1 / 3;
+	const k = 28 / raw2;
+	assert.strictEqual(r.rows[2].usedDash, 28, 'the typed reading stands');
+	near(r.summary.dashCal.k, k, 1e-9, 'k from the estimated counter');
+	near(r.rows[4].usedDash, 28 + (40 - raw2) * k, 0.005, 'telemetry resumes from the typed reading');
+	near(r.rows[5].usedDash, 28 + (50 - raw2) * k, 0.005, 'and carries on from it');
+	assert.strictEqual(A.describe(r.rows[4].dashAnchor, (v) => v.toFixed(2)),
+		'telemetry 40.00, anchored to 28.00 typed on lap 3 (raw at lap 3 estimated: 26.67), \u00d71.050 calibration');
+});
+
+test('a typed reading in a link hole with counter readings only after it extrapolates back at their burn per lap', () => {
+	const r = S.compute(plan, rows([{ dash: 9.5 }, { raw: 20 }, { raw: 30 }]));
+	near(r.summary.dashCal.k, 0.95, 1e-9, 'counter estimated at 10 on lap 1');
+	near(r.rows[1].usedDash, 9.5 + 10 * 0.95, 0.005, 'lap 2');
+	near(r.rows[2].usedDash, 9.5 + 20 * 0.95, 0.005, 'lap 3');
+	assert.ok(/raw at lap 1 estimated: 10\.00/.test(A.describe(r.rows[2].dashAnchor, (v) => v.toFixed(2))));
+	const one = S.compute(plan, rows([{ dash: 9.5 }, {}, { raw: 30 }]));
+	near(one.summary.dashCal.k, 0.95, 1e-9, 'one reading after: from the 0 at the fill');
+});
+
+test('a typed reading in a stint with no counter at all stands, and calibrates nothing', () => {
+	const r = S.compute(plan, rows([{ raw: 10, dash: 9.5 }, { pit: true, dash: 20 }, { dash: 3 }, { dash: 6 }]));
+	assert.deepStrictEqual(r.rows.slice(2).map((x) => x.usedDash), [3, 6]);
+	assert.ok(r.rows.slice(2).every((x) => x.dashAnchor === undefined));
+});
+
+test('rows telemetry filled before the counter was kept (done, no counter) are telemetry, not typed', () => {
+	const r = S.compute(plan, rows([{ dash: 10, done: true }, { dash: 20, done: true }, { dash: 30, done: true }]));
+	assert.deepStrictEqual(r.rows.map((x) => x.usedDash), [10, 20, 30]);
+	assert.ok(r.rows.every((x) => x.dashAnchor === undefined));
+	assert.strictEqual(r.summary.dashCal, null, 'nothing to calibrate against');
+	// A typed reading among them (telemetry never filled its fuel) pairs with their counter.
+	const t = S.compute(plan, rows([{ dash: 10, done: true }, { dash: 20, done: true }, { dash: 30, done: true }, { dash: 38 }, { dash: 50, done: true }]));
+	near(t.summary.dashCal.k, 38 / 40, 1e-9, 'k from the counter interpolated at the typed lap');
+	near(t.rows[4].usedDash, 38 + 10 * 0.95, 0.005, 'the later telemetry row is anchored');
+	assert.strictEqual(t.rows[3].usedDash, 38, 'the typed reading stands');
+});
+
+test('dash_fuel_source decides: typed over a telemetry-filled row with no counter is typed; telemetry is telemetry', () => {
+	// Lap 3 typed on a lap telemetry filled (done) without a trusted counter: typed, counter estimated.
+	const r = S.compute(plan, rows([{ raw: 10, source: 'telemetry' }, { raw: 20, source: 'telemetry' }, { dash: 28, done: true, source: 'typed' }, { raw: 40, source: 'telemetry' }]));
+	near(r.summary.dashCal.k, 28 / 30, 1e-9, 'pairs with the interpolated counter');
+	near(r.rows[3].usedDash, 28 + 10 * 28 / 30, 0.005, 'anchored to it');
+	// A typed value equal to the counter is still typed.
+	const eq = S.compute(plan, rows([{ raw: 10, dash: 10, source: 'typed' }, { raw: 20, source: 'telemetry' }]));
+	assert.strictEqual(eq.summary.dashCal.k, 1);
+	assert.strictEqual(eq.rows[1].usedDash, 20, 'k 1: anchoring on it changes no value');
+	assert.strictEqual(eq.rows[1].dashAnchor.anchor.typed, 10);
+	// Telemetry's value that differs from the kept counter (a pit row's reading before the fill) is not a typed reading.
+	const tel = S.compute(plan, rows([{ raw: 10, dash: 9, source: 'typed' }, { raw: 20, source: 'telemetry' }, { pit: true, raw: 0.5, dash: 30, source: 'telemetry' }]));
+	near(tel.summary.dashCal.k, 0.9, 1e-9, 'only the typed row pairs');
+	near(tel.rows[2].usedDash, 9 + 20 * 0.9, 0.005, 'the pit row is anchored as telemetry');
+});
+
+test('legacy rows (no source): the value decides, as before', () => {
+	const r = S.compute(plan, rows([{ raw: 10, dash: 9.5 }, { raw: 20 }, { dash: 28, done: true }]));
+	near(r.summary.dashCal.k, 0.95, 1e-9, 'a value off its counter is typed; done with no counter is telemetry');
+	near(r.rows[2].usedDash, 9.5 + 18 * 0.95, 0.005, 'telemetry with its own value as the counter');
+});
+
+test('rows without the kept counter (older sheets) stand as stored', () => {
+	const r = S.compute(plan, rows([{ dash: 3 }, { dash: 6 }, { dash: 9 }]));
+	assert.deepStrictEqual(r.rows.map((x) => x.usedDash), [3, 6, 9]);
+	assert.strictEqual(r.summary.dashCal, null);
+});
+
+console.log(`${passed} fuel anchor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

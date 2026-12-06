@@ -19,11 +19,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory();
+		module.exports = factory(require('./fuel-anchor.js'));
 	} else {
-		root.RWStrategy = factory();
+		root.RWStrategy = factory(root.RWFuelAnchor);
 	}
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (FuelAnchor) {
 	'use strict';
 
 	function num(v) {
@@ -224,6 +224,8 @@
 
 		var ordered = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
 			.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+		// Used dash from the fuel counter, anchored to typed readings and calibrated (fuel-anchor.js).
+		var anchored = FuelAnchor.anchor(ordered);
 
 		ordered.forEach(function (lap, index) {
 			var flag = lap.flag || 'G';
@@ -263,6 +265,10 @@
 			// from there. On a pit lap it's read on the in-lap, before the fill.
 			// A "fuel in car" reading on the same lap is more direct and wins.
 			var dashUsed = num(lap.dash_fuel_used_l);
+			if (anchored.rows[index]) {
+				row.dashAnchor = anchored.rows[index];
+				dashUsed = row.dashAnchor.used;
+			}
 			row.usedDash = dashUsed;
 			// The dash only counts up between fills. A pit row's reading lower than
 			// the stint's was read after the fill (the car crosses the line after
@@ -527,6 +533,11 @@
 			prevPit = isPit;
 		});
 
+		rows.forEach(function (r) {
+			if (r.dashAnchor && r.dashAnchor.anchor) {
+				r.dashAnchor.anchor.label = rows[r.dashAnchor.anchor.index].label;
+			}
+		});
 		var last = rows.length ? rows[rows.length - 1] : null;
 		var pre = planSummary(plan);
 		var summary = {
@@ -559,6 +570,7 @@
 			minDriveLeftMs: p.minDriveMs !== null ? Math.max(p.minDriveMs - (last ? last.stintMs : 0), 0) : null,
 			stintStartFuel: stintStartFuel,
 			dashRate: dashRate,
+			dashCal: anchored.k,
 			measuredRate: measuredRate,
 			jugsToFull: p.jugFill ? Math.max(p.capacity - fuel, 0) / p.jugFill : null,
 			jugsToEnd: last ? last.jugsToEnd : null,

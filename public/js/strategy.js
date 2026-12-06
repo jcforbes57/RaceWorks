@@ -241,8 +241,10 @@
 			function (r) { return r.fuelUncertain ? 'Stop not ticked? Assuming no fuel added: tick the stop and enter the fill.' : ''; }],
 		usedEst: ['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
 		usedDash: ['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
-			function (r) { return 'dash' + (r.dashRestart || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : ''); }, null,
+			function (r) { return 'dash' + (r.dashRestart || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : '') + (!r.dashAnchor ? '' : r.dashAnchor.check ? (r.dashAfterFill ? '' : ' dash-check') : ' dash-anchored'); }, null,
 			function (r) {
+				var anchorTip = r.dashAnchor && !(r.dashAnchor.check && r.dashAfterFill) ? window.RWFuelAnchor.describe(r.dashAnchor, function (v) { return (v / U.litresPerUnit).toFixed(2); }) : '';
+				if (anchorTip) { return anchorTip + (r.dashRestart || r.dashAfterFill || !r.dashRate ? '' : '. ' + (r.dashRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill'); }
 				if (r.dashRestart) {
 					return 'Dash went down from ' + fuel(r.dashRestart.litres) + ' ' + U.fuel + ' (lap ' + r.dashRestart.label + '): stop not ticked? Assuming no fuel added: tick the stop and enter the fill.';
 				}
@@ -917,6 +919,8 @@
 		var fuelLines = [[]];
 		if (s.measuredRate !== null) { fuelLines[0].push(seg([rate(s.measuredRate)], ' ', [U.fuel + '/lap measured'])); }
 		if (s.dashRate !== null) { fuelLines[0].push(seg([rate(s.dashRate)], ' ', [U.fuel + '/lap dash'])); }
+		var dashCal = window.RWFuelAnchor.headerText(s.dashCal);
+		if (dashCal) { var calSeg = seg([dashCal.text]); calSeg.title = dashCal.title; fuelLines[0].push(calSeg); }
 		var jugMode = s.fueling === 'jugs';
 		if (jugMode) { fuelLines.push([seg([jugs(s.jugsToFull)], ' ', ['jugs to full']), seg([n1(s.jugsToEnd)], ' ', ['jugs to end'])]); }
 		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
@@ -3023,9 +3027,10 @@
 			fuel_in_car_l: f.pit.checked && !f.full.checked ? toLitres(f.incar.value) : null,
 			fuel_added_l: f.pit.checked ? toLitres(f.added.value) : null,
 			seconds_plugged: f.pit.checked ? numOrNull(f.plugged.value) : null,
-			dash_fuel_used_l: toLitres(f.dash.value)
+			dash_fuel_used_l: null
 		};
 		var editingLap = state.editingId ? find(state.editingId) : null;
+		values.dash_fuel_used_l = IE.dashToSave(editingLap, f.dash.value, state.editDashText || '', { toLitres: toLitres });
 		var stop = f.pit.checked ? readStop(editingLap && editingLap.stop_data) : null;
 		values.stop_data = stop;
 		for (var k in values) {
@@ -3103,7 +3108,7 @@
 		f.incar.value = lap.fuel_in_car_l === null || lap.fuel_in_car_l === undefined ? '' : fuel(Number(lap.fuel_in_car_l));
 		f.added.value = lap.fuel_added_l === null || lap.fuel_added_l === undefined ? '' : fuel(Number(lap.fuel_added_l));
 		f.plugged.value = lap.seconds_plugged === null || lap.seconds_plugged === undefined ? '' : lap.seconds_plugged;
-		f.dash.value = lap.dash_fuel_used_l === null || lap.dash_fuel_used_l === undefined ? '' : fuel(Number(lap.dash_fuel_used_l));
+		f.dash.value = state.editDashText = IE.dashOpening(lap, inlineText);
 		f.notes.value = lap.notes || '';
 		fillStop(lap);
 		showPitFields(f.pit.checked);
@@ -3176,8 +3181,13 @@
 	var FLAG_CHOICES = [['G', 'Green'], ['Y', 'Yellow'], ['GY', 'Green, then yellow'], ['YG', 'Yellow, then green'], ['R', 'Red flag'], ['B', 'Black flag'], ['P', 'Pace lap']];
 	// open: the editor's cell {id, key, kind, seen, el, pop, error}. flash: the cell just saved.
 	var inline = { open: null, draft: null, flash: null, rendering: false, tip: null };
-	var inlineCtx = { parseMs: function (t) { return S.parseMs(t); }, toLitres: toLitres, numOrNull: numOrNull };
-	var inlineText = { fmtMs: function (ms) { return fmt(ms); }, fuel: fuel };
+	// Used dash as the sheet shows it, where that is not the stored value (anchored to a typed reading).
+	function shownDash(lap) {
+		var r = sheetRow(lap.id);
+		return r && r.dashAnchor && !r.dashAnchor.check ? r.dashAnchor.used : null;
+	}
+	var inlineCtx = { parseMs: function (t) { return S.parseMs(t); }, toLitres: toLitres, numOrNull: numOrNull, fuel: fuel, shownDash: shownDash };
+	var inlineText = { fmtMs: function (ms) { return fmt(ms); }, fuel: fuel, shownDash: shownDash };
 
 	function colKey(c) {
 		for (var k in COL) { if (COL[k] === c) { return k; } }

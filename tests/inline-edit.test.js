@@ -26,7 +26,8 @@ function test(name, fn) {
 const ctx = {
 	parseMs: S.parseMs,
 	toLitres: (t) => { t = String(t || '').trim().replace(',', '.'); if (t === '') { return null; } const v = Number(t); return isFinite(v) ? v : NaN; },
-	numOrNull: (t) => { t = String(t || '').trim().replace(',', '.'); if (t === '') { return null; } const v = Number(t); return isFinite(v) ? v : NaN; }
+	numOrNull: (t) => { t = String(t || '').trim().replace(',', '.'); if (t === '') { return null; } const v = Number(t); return isFinite(v) ? v : NaN; },
+	fuel: (l) => l.toFixed(1)
 };
 const lap = (o) => Object.assign({ id: 'a', seq: 3, flag: 'G', driver_person_id: 'd1', lap_ms: 95500, is_pit: 0, full_tank: 0, excluded: 0,
 	fuel_in_car_l: null, fuel_added_l: null, seconds_plugged: null, dash_fuel_used_l: null, notes: null, stop_data: null }, o || {});
@@ -51,6 +52,37 @@ test('used dash parses a number, blank clears it, text is refused', () => {
 	assert.strictEqual(IE.applyEdit(lap(), 'usedDash', '2,5', ctx).lap.dash_fuel_used_l, 2.5);
 	assert.strictEqual(IE.applyEdit(lap({ dash_fuel_used_l: 2 }), 'usedDash', '', ctx).lap.dash_fuel_used_l, null);
 	assert.strictEqual(IE.applyEdit(lap(), 'usedDash', 'x', ctx).error, 'Fuel and seconds must be numbers.');
+});
+
+test('used dash left as it opened saves the stored value: no rounding, no change', () => {
+	const stored = lap({ dash_fuel_used_l: '37.42' });
+	assert.strictEqual(IE.initialText(stored, 'usedDash', ctx), '37.4');
+	const same = IE.applyEdit(stored, 'usedDash', '37.4', ctx);
+	assert.strictEqual(same.lap.dash_fuel_used_l, '37.42');
+	assert.strictEqual(same.changed, false);
+	assert.strictEqual(IE.applyEdit(stored, 'usedDash', ' 37.4 ', ctx).changed, false, 'surrounding spaces');
+	assert.strictEqual(IE.applyEdit(stored, 'usedDash', '37.5', ctx).lap.dash_fuel_used_l, 37.5, 'an edit saves what was typed');
+});
+
+test('used dash opens on the value the sheet shows (anchored), and an edit of it is what was typed', () => {
+	const shown = Object.assign({}, ctx, { shownDash: (l) => (l.id === 'a' ? 38.79 : null) });
+	const stored = lap({ dash_fuel_used_l: '40.52' });
+	assert.strictEqual(IE.initialText(stored, 'usedDash', shown), '38.8');
+	const same = IE.applyEdit(stored, 'usedDash', '38.8', shown);
+	assert.strictEqual(same.changed, false, 'leaving the shown value saves nothing');
+	assert.strictEqual(same.lap.dash_fuel_used_l, '40.52');
+	assert.strictEqual(IE.applyEdit(stored, 'usedDash', '38.6', shown).lap.dash_fuel_used_l, 38.6);
+	assert.strictEqual(IE.initialText(stored, 'usedDash', Object.assign({}, ctx, { shownDash: () => null })), '40.5', 'not anchored: the stored value');
+});
+
+test('lap form: dashToSave sends the stored value when the text is what the form opened with', () => {
+	const stored = lap({ dash_fuel_used_l: '37.42' });
+	const opening = IE.dashOpening(stored, ctx);
+	assert.strictEqual(IE.dashToSave(stored, '37.4', opening, ctx), '37.42', 'unchanged (a pit row saved for its Fuel added)');
+	assert.strictEqual(IE.dashToSave(stored, '36', opening, ctx), 36);
+	assert.strictEqual(IE.dashToSave(stored, '', opening, ctx), null, 'cleared');
+	assert.strictEqual(IE.dashToSave(null, '12.3', '', ctx), 12.3, 'a new row');
+	assert.strictEqual(IE.dashToSave(lap(), '', '', ctx), null, 'blank stays blank');
 });
 
 test('added litres edits fuel_added_l', () => {

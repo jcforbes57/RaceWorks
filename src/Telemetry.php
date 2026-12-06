@@ -725,7 +725,7 @@ final class Telemetry {
 							$values['telemetry_fuel_after_l'] = $stop['used_after_l'];
 						}
 					}
-					self::write($this->s, 'strategy_laps', $target['id'], $values);
+					self::write($this->s, 'strategy_laps', $target['id'], self::dashSource($values, $target, self::DASH_TELEMETRY));
 					LapDriver::pitTicked($this->s, $target['id']);
 					$target['is_pit'] = 1;
 					self::reconcile($this->s, $planId);
@@ -1328,7 +1328,8 @@ final class Telemetry {
 	}
 
 	/**
-	 * The fuel a lap puts on its row: Dash used where blank, and on a refuel
+	 * The fuel a lap puts on its row: the counter at the line
+	 * (telemetry_fuel_used_l, always), Dash used where blank, and on a refuel
 	 * lap the stop. The stop is ticked as telemetry's (telemetry_pit) unless
 	 * the crew already ticked this row, which stays theirs. Not "full tank":
 	 * with Fuel added blank the sheet assumes a full fill anyway, and typed
@@ -1338,17 +1339,18 @@ final class Telemetry {
 	 * @param array{ok: bool, refuel: bool, at_line: ?float, before: ?float, after: ?float} $fuel
 	 */
 	private static function fuelValues(array $fuel, array $row, int $lapsSkipped, bool $pace = false): array {
-		$values = ['telemetry_fuel_done' => 1];
+		// The counter itself is always kept, so a typed Used dash can be paired with it.
+		$values = ['telemetry_fuel_done' => 1, 'telemetry_fuel_used_l' => $fuel['at_line']];
 		$notes = $row['notes'] ?? null;
 		if (!$fuel['refuel']) {
 			$values['dash_fuel_used_l'] = $row['dash_fuel_used_l'] ?? $fuel['at_line'];
-			return $values;
+			return self::dashSource($values, $row, self::DASH_TELEMETRY);
 		}
 		if ($lapsSkipped > 0) {
 			$values['notes'] = $notes ?? self::REFUEL_MISSED_NOTE;
 			return $values;
 		}
-		$values['dash_fuel_used_l'] = $row['dash_fuel_used_l'] ?? $fuel['before'];
+		$values = self::dashSource($values + ['dash_fuel_used_l' => $row['dash_fuel_used_l'] ?? $fuel['before']], $row, self::DASH_TELEMETRY);
 		$values['notes'] = $notes ?? self::REFUEL_NOTE;
 		$values['telemetry_fuel_before_l'] = $fuel['before'];
 		$values['telemetry_fuel_after_l'] = $fuel['after'];
@@ -1397,23 +1399,47 @@ final class Telemetry {
 			$mine = $r['dash_fuel_used_l'] === null;
 			if ($crewStop && (int) $r['is_pit'] === 1) {
 				$mine = $mine || $same($r['dash_fuel_used_l'], $r['telemetry_fuel_before_l']);
-				self::write($s, 'strategy_laps', $r['id'], ['is_pit' => 0] + ($mine ? ['dash_fuel_used_l' => $r['telemetry_fuel_after_l']] : []));
+				self::write($s, 'strategy_laps', $r['id'], self::dashSource(['is_pit' => 0] + ($mine ? ['dash_fuel_used_l' => $r['telemetry_fuel_after_l']] : []), $r, self::DASH_TELEMETRY));
 				LapDriver::pitUnticked($s, $r['id']);
 				if ($p['dash_fuel_used_l'] === null && $r['telemetry_fuel_before_l'] !== null) {
-					self::write($s, 'strategy_laps', $p['id'], ['dash_fuel_used_l' => $r['telemetry_fuel_before_l']]);
+					self::write($s, 'strategy_laps', $p['id'], self::dashSource(['dash_fuel_used_l' => $r['telemetry_fuel_before_l']], $p, self::DASH_TELEMETRY));
 					$rows[$i - 1]['dash_fuel_used_l'] = $r['telemetry_fuel_before_l'];
 				}
 			} elseif (!$crewStop && (int) $r['is_pit'] === 0) {
 				$mine = $mine || $same($r['dash_fuel_used_l'], $r['telemetry_fuel_after_l']);
-				self::write($s, 'strategy_laps', $r['id'], ['is_pit' => 1, 'full_tank' => 0] + ($mine ? ['dash_fuel_used_l' => $r['telemetry_fuel_before_l']] : []));
+				self::write($s, 'strategy_laps', $r['id'], self::dashSource(['is_pit' => 1, 'full_tank' => 0] + ($mine ? ['dash_fuel_used_l' => $r['telemetry_fuel_before_l']] : []), $r, self::DASH_TELEMETRY));
 				LapDriver::pitTicked($s, $r['id']);
 				// The crew unticked the row the stop had moved to: take back the
 				// reading put there, unless it has been changed since.
 				if ($p !== null && $r['telemetry_fuel_before_l'] !== null && $same($p['dash_fuel_used_l'], $r['telemetry_fuel_before_l'])) {
-					self::write($s, 'strategy_laps', $p['id'], ['dash_fuel_used_l' => null]);
+					self::write($s, 'strategy_laps', $p['id'], self::dashSource(['dash_fuel_used_l' => null], $p, self::DASH_TELEMETRY));
 				}
 			}
 		}
+	}
+
+	public const DASH_TELEMETRY = 'telemetry';
+	public const DASH_TYPED = 'typed';
+
+	/**
+	 * Stamp who wrote Used dash (strategy_laps.dash_fuel_source) on values about
+	 * to be written over $existing (null or [] for a new row): $by when the value
+	 * is set or changed, NULL when it is cleared, and left alone when it is the
+	 * value already there (a save carrying it back, telemetry filling around a
+	 * typed reading). Every writer of dash_fuel_used_l goes through here.
+	 */
+	public static function dashSource(array $values, ?array $existing, string $by): array {
+		if (!array_key_exists('dash_fuel_used_l', $values)) {
+			return $values;
+		}
+		$new = $values['dash_fuel_used_l'];
+		$old = $existing['dash_fuel_used_l'] ?? null;
+		if ($new === null) {
+			$values['dash_fuel_source'] = null;
+		} elseif ($old === null || abs((float) $new - (float) $old) >= 0.005) {
+			$values['dash_fuel_source'] = $by;
+		}
+		return $values;
 	}
 
 	/**
@@ -1554,6 +1580,8 @@ final class Telemetry {
 		foreach (['dash_fuel_used_l', 'entered_ms'] as $col) {
 			$row[$col] ??= $twin[$col];
 		}
+		// Used dash taken from the waiting row keeps its source; a different one was typed.
+		$row = self::dashSource($row, $twin, self::DASH_TYPED) + ['dash_fuel_source' => $twin['dash_fuel_source'] ?? null];
 		// Notes typed in the form go after the waiting row's (a planned note folded into it, say), not over them.
 		$typedNote = trim((string) ($row['notes'] ?? ''));
 		$twinNote = trim((string) ($twin['notes'] ?? ''));
@@ -1563,7 +1591,7 @@ final class Telemetry {
 			$row['is_pit'] = 1;
 			$row['full_tank'] = (int) $twin['full_tank'];
 		}
-		foreach (['telemetry_pit', 'telemetry_pit_crew', 'telemetry_fuel_before_l', 'telemetry_fuel_after_l', 'telemetry_fuel_done'] as $col) {
+		foreach (['telemetry_pit', 'telemetry_pit_crew', 'telemetry_fuel_before_l', 'telemetry_fuel_after_l', 'telemetry_fuel_used_l', 'telemetry_fuel_done'] as $col) {
 			$row[$col] = $twin[$col];
 		}
 		// The flag race control showed over the lap, not the one the editor's flag buttons were on.

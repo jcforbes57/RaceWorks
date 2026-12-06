@@ -1173,6 +1173,8 @@ table.sheet td.calc { color: var(--text-2); }
    from the estimate by a litre or more. */
 table.sheet td.dash { color: var(--text); font-weight: 600; }
 table.sheet td.dash-off { color: var(--orange); }
+table.sheet td.dash-anchored { text-decoration: underline dotted; text-underline-offset: 2px; font-style: italic; }
+table.sheet td.dash-check { color: var(--orange); outline: 1px dashed var(--orange); outline-offset: -2px; }
 /* Forecast rows: what the rest of the race looks like if nothing changes. */
 table.sheet tr.predicted td { background: var(--bg-field); color: var(--text-3); font-style: italic; }
 /* A stop the plan predicts, not a pit lap: dashed, muted, never the pit row's orange. */
