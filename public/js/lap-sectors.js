@@ -47,7 +47,7 @@
 	var asked = 0;
 	function want() {
 		if (!layoutOn() || !shown()) { return false; }
-		if (fracs.length || corners.length) { return true; }
+		if (fracs.length) { return true; }
 		if (Date.now() - asked < IDLE_POLL_MS) { return false; }
 		return true;
 	}
@@ -66,7 +66,7 @@
 		}
 		corners = d.corners || [];
 		fix = d.car || null;
-		if (track && (fracs.length || corners.length) && fix && fix.utc > lastFixUtc) {
+		if (track && fracs.length && fix && fix.utc > lastFixUtc) {
 			lastFixUtc = fix.utc;
 			var xy = T.toXY(track, fix.lat, fix.lon);
 			tracker.feed(T.project(track, xy[0], xy[1]).frac, fix.utc);
@@ -125,11 +125,16 @@
 		line.insertBefore(layer, line.querySelector('.lap-clock-dot'));
 	}
 
-	function release(line) {
-		box.classList.remove('lc-sectors', 'lc-has-corners');
+	function removeCorners(line) {
 		cornersDrawn = '';
+		box.classList.remove('lc-has-corners');
 		var cl = line.querySelector('.lc-corners');
 		if (cl) { cl.remove(); }
+	}
+
+	/** Take the sector bar away (the time-based bar shows again); the corner ticks stay. */
+	function releaseSectors(line) {
+		box.classList.remove('lc-sectors');
 		if (drawn) {
 			line.querySelectorAll('.lc-seg, .lc-tick').forEach(function (n) { n.remove(); });
 			var chips = box.querySelector('.lc-chips');
@@ -139,6 +144,12 @@
 			var text = box.querySelector('.lap-clock-text');
 			if (text) { text.hidden = false; }
 		}
+	}
+
+	/** Take everything away. */
+	function release(line) {
+		releaseSectors(line);
+		removeCorners(line);
 	}
 
 	/**
@@ -152,14 +163,15 @@
 		var dot = box.querySelector('.lap-clock-dot');
 		if (!line || !dot) { return false; }
 		var prog = track && fix ? LS.progress(T, track, fix, ctx.nowMs) : null;
-		var m = LS.mode({ on: layoutOn(), boundaries: fracs.length, corners: corners.length, hasOutline: !!track, fix: fix, nowMs: ctx.nowMs, offsetM: prog ? prog.offsetM : 0 });
-		if (m.mode !== 'sectors' || !tracker) { release(line); return false; }
+		var m = LS.mode({ on: layoutOn(), boundaries: fracs.length, hasOutline: !!track, fix: fix, nowMs: ctx.nowMs, offsetM: prog ? prog.offsetM : 0 });
+		// The corner ticks are drawn under the bar whichever bar shows, while the layout choice is on.
+		if (layoutOn() && corners.length) { drawCorners(line); } else { removeCorners(line); }
+		if (m.mode !== 'sectors' || !tracker) { releaseSectors(line); return false; }
 		tracker.setStint(ctx.stintKey);
 		var v = tracker.view(ctx.nowMs);
 		var edges = LS.sectorEdges(fracs);
 		if (drawn !== edges.map(function (e) { return e.start; }).join(',')) { build(line, edges); }
 		box.classList.add('lc-sectors');
-		drawCorners(line);
 		dot.style.left = prog.frac * 100 + '%';
 
 		var chips = box.querySelector('.lc-chips');

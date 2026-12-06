@@ -261,21 +261,21 @@ test('mode: sectors only with the choice on, boundaries, an outline and a fresh 
 	assert.strictEqual(LS.mode({ ...base, nowMs: 100_000 + LS.FIX_FRESH_MS }).mode, 'sectors', 'exactly at the limit is still fresh');
 });
 
-test('corners but no sector lines: the bar is drawn, as one sector with the corner ticks; neither: the time bar as before', () => {
-	assert.deepStrictEqual(LS.mode({ ...base, boundaries: 0, corners: 16 }), { mode: 'sectors', reason: null });
-	assert.deepStrictEqual(LS.mode({ ...base, boundaries: 0, corners: 0 }), { mode: 'time', reason: 'no-sectors' });
+test('corners but no sector lines: no sector bar (the time-based bar stays), the ticks are still the same', () => {
 	assert.deepStrictEqual(LS.mode({ ...base, boundaries: 0 }), { mode: 'time', reason: 'no-sectors' });
-	assert.deepStrictEqual(LS.sectorEdges([]), [{ n: 1, start: 0, end: 1 }], 'one sector spans the lap');
-	const ticks = LS.cornerTicks(cotaCorners, 0);
-	assert.strictEqual(ticks.length, cornerFixture.corners.length, 'every corner is ticked');
-	assert.strictEqual(LS.mode({ ...base, boundaries: 0, corners: 16, fix: null }).reason, 'no-gps', 'the other fallbacks still apply');
+	assert.strictEqual(LS.cornerTicks(cotaCorners, 0).length, cornerFixture.corners.length, 'every corner is ticked whichever bar shows');
 });
 
-test('a tracker with no boundaries times the whole lap as its one sector', () => {
+test('a tracker with no boundaries records the lap as its one sector', () => {
 	const tr = LS.createTracker([]);
-	tr.feed(0.9, 0); tr.feed(0.99, 9000); tr.feed(0.05, 15000); tr.feed(0.5, 40000); tr.feed(0.99, 80000); tr.feed(0.02, 82000);
-	const v = tr.view(82000);
-	assert.strictEqual(v.sectors.length, 1);
+	tr.feed(0.97, T0 - 1000);
+	tr.feed(0.0, T0);
+	for (let s = 4; s <= 96; s += 4) { tr.feed(s / 100, T0 + s * 1000); }
+	tr.feed(0.99, T0 + 99_000);
+	tr.feed(0.01, T0 + 101_000);
+	assert.strictEqual(tr.laps().length, 1);
+	assert.strictEqual(tr.view(T0 + 101_000).lastLap.totalMs, 100_000);
+	assert.strictEqual(tr.view(T0 + 101_000).sectors.length, 1);
 });
 
 test('formatting', () => {

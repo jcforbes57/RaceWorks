@@ -44,7 +44,7 @@ $canEdit = can('core.edit');
 		<div id="se-bounds" class="se-list"></div>
 		<div id="se-suggested-box" hidden>
 			<h2>Suggested corners</h2>
-			<p class="hint">Found from the track's outline where it bends. They are only suggestions: accept the ones that are right, then rename, renumber or add what is missing. Saving keeps just the corners you accepted or placed.</p>
+			<p class="hint">Found from the track's outline where it bends. They are only suggestions: accepting one places and numbers it but does not confirm it; tick <b>ok</b> on each corner you have checked to put it on air. Rename, renumber or add what is missing. Saving keeps just the corners you accepted or placed.</p>
 			<div id="se-suggested" class="se-list"></div>
 		</div>
 		<h2>Corners</h2>

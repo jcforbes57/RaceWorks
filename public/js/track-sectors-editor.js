@@ -167,12 +167,12 @@
 		return g;
 	}
 
-	/** Turn a suggestion into a corner of ours (confirmed: accepting it is the person's say-so); its own number if free. */
+	/** Turn a suggestion into a corner of ours, placed and numbered but not confirmed (that stays the corner's own "ok" tick); its own number if free. */
 	function accept(c) {
 		if (corners.length >= C.MAX_CORNERS) { status('At most ' + C.MAX_CORNERS + ' corners.', true); return; }
 		suggested = suggested.filter(function (x) { return x !== c; });
-		var n = C.numberFree(corners, c.number) ? c.number : C.nextNumber(corners);
-		var made = { id: RW.uuid(), number: n, name: '', lat: c.lat, lon: c.lon, confirmed: true, frac: c.frac };
+		var n = C.numberFree(corners, c.number) ? c.number : C.nextNumber(corners.concat(suggested));
+		var made = { id: RW.uuid(), number: n, name: '', lat: c.lat, lon: c.lon, confirmed: false, frac: c.frac };
 		corners.push(made);
 		selected = { kind: 'c', id: made.id };
 		setDirty(true);
@@ -379,7 +379,8 @@
 		}
 	}
 	function onUp() {
-		if (drag && drag.moved) { setDirty(true); }
+		if (!drag) { return; }   // nothing was pressed: a render here would detach the suggested ring a click is about to land on
+		if (drag.moved) { setDirty(true); }
 		drag = null;
 		render();
 	}
@@ -404,7 +405,7 @@
 			selected = { kind: 'b', id: b.id };
 		} else {
 			if (corners.length >= C.MAX_CORNERS) { status('At most ' + C.MAX_CORNERS + ' corners.', true); return; }
-			var c = { id: RW.uuid(), number: C.nextNumber(corners), name: '', lat: +ll[0].toFixed(6), lon: +ll[1].toFixed(6), confirmed: false, frac: p.frac };
+			var c = { id: RW.uuid(), number: C.nextNumber(corners.concat(suggested)), name: '', lat: +ll[0].toFixed(6), lon: +ll[1].toFixed(6), confirmed: false, frac: p.frac };
 			corners.push(c);
 			selected = { kind: 'c', id: c.id };
 		}
