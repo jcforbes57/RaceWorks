@@ -365,6 +365,8 @@ final class StrategyController {
 				'planId' => $plan['id'],
 				'me' => Auth::userId(),
 				'canEdit' => can('strategy.edit'),
+				// This person's saved run-sheet layout (null: the default), for public/js/sheet-layout.js.
+				'layout' => Auth::userId() !== null ? \RaceWorks\UserPrefs::get(db(), Auth::userId(), \RaceWorks\UserPrefs::SHEET_LAYOUT) : null,
 				'revision' => (int) $plan['revision'],
 				'plan' => $this->planPayload($plan),
 				'laps' => $this->laps($plan['id']),
