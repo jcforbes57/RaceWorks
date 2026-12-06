@@ -200,6 +200,8 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 	<p class="field-error" id="f-error" hidden></p>
 </form>
 
+<!-- Everything below the lap list slides up over it as the page scrolls (rw.css: .sheet-below) -->
+<div class="sheet-below">
 <?php if ($mode === 'practice'): ?>
 <section class="run-panel" id="run-panel" aria-live="polite"></section>
 <?php endif; ?>
@@ -341,6 +343,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 		</form>
 	<?php endif; ?>
 </details>
+</div>
 
 <script type="application/json" id="strategy-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
 <script src="<?= e(asset('js/fuel-anchor.js')) ?>" defer></script>
