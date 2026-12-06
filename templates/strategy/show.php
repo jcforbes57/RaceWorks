@@ -271,14 +271,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 	</table>
 	</div>
 	<p class="empty" id="stats-empty">No laps yet.</p>
-	<p class="hint" id="suggest-hint" hidden>Suggested <?= e($fuel) ?>/lap from dash readings (Sugg.): suggestions only, nothing changes until you save the rates.</p>
-	<div class="table-scroll" id="suggest-wrap" hidden>
-	<table class="grid stats-grid suggest-grid">
-		<thead><tr><th>Driver</th><th class="num">Green</th><th class="num">Sugg.</th><th class="num">Yellow</th><th class="num">Sugg.</th></tr></thead>
-		<tbody id="suggest-body"></tbody>
-	</table>
-	</div>
-	<p class="hint">Drive time is the driver's race lap times added up (pace laps not counted). Longest stretch is the most time in the car without getting out, and In car now the current driver's: fuel stops where the driver stays in don't break a stretch, and pace laps count (the max drive time rule, as the Driver time card). A pit row is the driver getting in; when the stop's time is known the lap is split at it, the part before the stop going to the driver getting out. Avg green leaves out yellow, pace, in- and out-laps. <?= e($fuel) ?>/lap is measured, never the planned rate: from fuel put back in at a full-to-full stop, or the latest dash reading in a stint, shared across the laps driven in it (pace laps included, since they burn fuel). Laps measured is how many laps that covers. The suggested table is measured from pairs of dash readings in a stint with the same flag on every lap between (at least 2 pairs and 8 laps in total; one more than 20% from the measured figure is marked "check"); they are suggestions only: Use puts one in the driver's rate box above, and Save rates applies it.</p>
+	<p class="hint">Drive time is the driver's race lap times added up (pace laps not counted). Longest stretch is the most time in the car without getting out, and In car now the current driver's: fuel stops where the driver stays in don't break a stretch, and pace laps count (the max drive time rule, as the Driver time card). A pit row is the driver getting in; when the stop's time is known the lap is split at it, the part before the stop going to the driver getting out. Avg green leaves out yellow, pace, in- and out-laps. <?= e($fuel) ?>/lap is measured, never the planned rate: from fuel put back in at a full-to-full stop, or the latest dash reading in a stint, shared across the laps driven in it (pace laps included, since they burn fuel). Laps measured is how many laps that covers. The suggested columns in the driver fuel rates table are measured from pairs of dash readings in a stint with the same flag on every lap between (at least 2 pairs and 8 laps in total; one more than 20% from the measured figure is marked "check"); they are suggestions only: Use puts one in the driver's rate box, and Save rates applies it.</p>
 </section>
 
 <?php if ($mode === 'race'): ?>
@@ -296,11 +289,12 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 	<?php else: ?>
 		<form method="post" action="<?= e(url('/strategy/' . $plan['id'] . '/drivers')) ?>">
 			<?= csrf_field() ?>
+			<div class="table-scroll">
 			<table class="grid rates-grid">
-				<thead><tr><th>Driver</th><th class="num">Green</th><th class="num">Yellow</th><th class="num">Fuel save</th></tr></thead>
+				<thead><tr><th>Driver</th><th class="num">Green</th><th class="num">Sugg.</th><th class="num">Yellow</th><th class="num">Sugg.</th><th class="num">Fuel save</th></tr></thead>
 				<tbody>
 				<?php foreach ($rateRows as $r): ?>
-					<tr>
+					<tr data-rates-key="<?= e($r['id']) ?>">
 						<td><?= e(person_name($r, true)) ?></td>
 						<?php foreach (['green', 'caution', 'save'] as $k): ?>
 							<?php $v = $r['fuel_' . $k . '_l'] !== null ? rtrim(rtrim(number_format((float) \RaceWorks\Core\Units::litresTo((float) $r['fuel_' . $k . '_l'], fuel_unit()), 3, '.', ''), '0'), '.') : ''; ?>
@@ -311,11 +305,14 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 									<?= e($v) ?>
 								<?php endif; ?>
 							</td>
+							<?php if ($k !== 'save'): ?><td class="num suggest" data-suggest="<?= $k ?>">&mdash;</td><?php endif; ?>
 						<?php endforeach; ?>
 					</tr>
 				<?php endforeach; ?>
 				</tbody>
 			</table>
+			</div>
+			<p class="hint">Sugg. is <?= e(fuel_unit()) ?>/lap from dash readings: suggestions only, nothing changes until you save the rates.</p>
 			<?php if (can('strategy.edit')): ?><div class="form-actions"><button type="submit" class="btn">Save rates</button></div><?php endif; ?>
 		</form>
 	<?php endif; ?>
