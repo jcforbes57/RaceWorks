@@ -37,6 +37,10 @@
 		['timeline', 'Timeline', '#race-bar'],
 		['lapClock', 'Lap clock line', '#lap-clock']
 	];
+	// Choices that change how something draws rather than hiding it, so they add no CSS.
+	var BEHAVIOURS = [
+		['lapSectors', 'Lap timeline sectors']
+	];
 	var PANELS = [
 		['fuelPlan', 'Fuel plan', '#fuel-plan'],
 		['pressures', 'Tire pressures', '#tire-pressures'],
@@ -68,11 +72,11 @@
 	var PRESETS = {
 		dense: {
 			label: 'Dense',
-			boxes: keys(BOXES), timeline: true, lapClock: true, panels: keys(PANELS), columns: keys(COLUMNS)
+			boxes: keys(BOXES), timeline: true, lapClock: true, lapSectors: true, panels: keys(PANELS), columns: keys(COLUMNS)
 		},
 		focused: {
 			label: 'Focused',
-			boxes: ['race', 'stops', 'fuel', 'drv'], timeline: true, lapClock: true, panels: ['strategy'],
+			boxes: ['race', 'stops', 'fuel', 'drv'], timeline: true, lapClock: true, lapSectors: true, panels: ['strategy'],
 			columns: ['lap', 'driver', 'flag', 'lapTime', 'fuelLeft', 'lapsToRes', 'notes']
 		}
 	};
@@ -85,7 +89,7 @@
 	}
 	function expand(p) {
 		return {
-			boxes: mapOf(keys(BOXES), p.boxes), timeline: !!p.timeline, lapClock: !!p.lapClock,
+			boxes: mapOf(keys(BOXES), p.boxes), timeline: !!p.timeline, lapClock: !!p.lapClock, lapSectors: p.lapSectors !== false,
 			panels: mapOf(keys(PANELS), p.panels), columns: mapOf(keys(COLUMNS), p.columns)
 		};
 	}
@@ -95,7 +99,7 @@
 			if (!m || typeof m !== 'object') { return; }
 			Object.keys(base[g]).forEach(function (k) { if (typeof m[k] === 'boolean') { base[g][k] = m[k]; } });
 		});
-		['timeline', 'lapClock'].forEach(function (k) { if (saved && typeof saved[k] === 'boolean') { base[k] = saved[k]; } });
+		['timeline', 'lapClock', 'lapSectors'].forEach(function (k) { if (saved && typeof saved[k] === 'boolean') { base[k] = saved[k]; } });
 		return base;
 	}
 
@@ -121,7 +125,7 @@
 	/** The document to save for a visibility: just the name for a preset, everything for custom. */
 	function toSaved(vis) {
 		if (vis.preset !== 'custom') { return { preset: vis.preset }; }
-		return { preset: 'custom', boxes: vis.boxes, timeline: vis.timeline, lapClock: vis.lapClock, panels: vis.panels, columns: vis.columns };
+		return { preset: 'custom', boxes: vis.boxes, timeline: vis.timeline, lapClock: vis.lapClock, lapSectors: vis.lapSectors, panels: vis.panels, columns: vis.columns };
 	}
 
 	/** One choice changed: the result is a custom layout. group is boxes, panels, columns, or 'flag' for timeline/lapClock. */
@@ -222,7 +226,7 @@
 	}
 
 	var api = {
-		BOXES: BOXES, TOGGLES: TOGGLES, PANELS: PANELS, COLUMNS: COLUMNS, PRESETS: PRESETS,
+		BOXES: BOXES, TOGGLES: TOGGLES, BEHAVIOURS: BEHAVIOURS, PANELS: PANELS, COLUMNS: COLUMNS, PRESETS: PRESETS,
 		resolve: resolve, toSaved: toSaved, toggle: toggle, asCustom: asCustom, columnShown: columnShown, visibleKeys: visibleKeys,
 		hiddenSelectors: hiddenSelectors, cssFor: cssFor, gridFor: gridFor, gapsParts: gapsParts
 	};
@@ -367,6 +371,7 @@
 
 	function change(next) {
 		vis = next;
+		document.dispatchEvent(new CustomEvent('rw:layout', { detail: vis }));
 		saved = toSaved(vis);
 		applyStyle();
 		buildMenu();
@@ -414,7 +419,7 @@
 		});
 		host.appendChild(presets);
 		host.appendChild(section('Header boxes', BOXES.map(function (b) { return check('boxes', b[0], b[1], vis.boxes[b[0]]); })
-			.concat(TOGGLES.map(function (t) { return check(null, t[0], t[1], vis[t[0]], true); }))));
+			.concat(TOGGLES.concat(BEHAVIOURS).map(function (t) { return check(null, t[0], t[1], vis[t[0]], true); }))));
 		host.appendChild(section('Panels below the table', PANELS.map(function (p) { return check('panels', p[0], p[1], vis.panels[p[0]]); })));
 		var cols = pageColumns || COLUMNS;
 		host.appendChild(section('Lap table columns', cols.map(function (c) { return check('columns', c[0], c[1], vis.columns[c[0]] !== false); })));

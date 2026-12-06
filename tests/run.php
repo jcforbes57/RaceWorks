@@ -3018,6 +3018,12 @@ $tsR = $tsRoutes->match(new Request('GET', '/api/tracks/cota.json'));
 check($tsR !== null && !empty($tsR['options']['public']) && $tsR['params']['id'] === 'cota', 'api route: public (the handler authenticates) and takes a slug');
 $tsR = $tsRoutes->match(new Request('POST', '/tracks/abc/sectors'));
 check($tsR !== null && $tsR['options']['perm'] === 'core.edit', 'editor route: saving needs the permission to edit tracks');
+// The run sheet's map.json carries the boundaries for the lap timeline.
+$tsMap = TrackMap::forPlan($a, $a->find('strategy_plans', $tsPlan), $tsNow);
+check($tsMap['sectors'] !== null && count($tsMap['sectors']['boundaries']) === 1 && $tsMap['sectors']['length_m'] === $tsFull['length_m'] && array_keys($tsMap['sectors']['boundaries'][0]) === ['n', 'name', 'frac', 'distance_m'] && abs($tsMap['sectors']['boundaries'][0]['frac'] - 0.5) < 0.003, 'map.json: the run sheet\'s map carries the track\'s sector boundaries (fraction of the lap and metres)');
+$tsPlanNone = $a->insert('strategy_plans', ['event_id' => $tsEventNo, 'name' => 'No track', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+check(TrackMap::forPlan($a, $a->find('strategy_plans', $tsPlanNone), $tsNow)['sectors'] === null, 'map.json: an event with no track has no sectors');
+check(\RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'custom', 'lapSectors' => false]) === ['preset' => 'custom', 'lapSectors' => false] && \RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'custom', 'lapSectors' => 'no']) === null, 'prefs: the "Lap timeline sectors" choice is a saved on/off flag');
 // Deleting a track takes its sectors and corners with it.
 $a->delete('tracks', $tsTrackNoMap);
 check((int) $a->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrackNoMap]) === 0, 'sectors: deleting a track deletes its marks');

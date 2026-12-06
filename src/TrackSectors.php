@@ -135,6 +135,35 @@ final class TrackSectors {
 	 */
 	public static function document(Scope $s, array $track, int $nowMs, bool $confirmedOnly): array {
 		[$outline, $source] = TrackMap::outlineFor($s, $track, null, $nowMs);
+		return self::build($s, $track, $outline, $source, $confirmedOnly);
+	}
+
+	/**
+	 * Just the boundaries in lap order, for the run sheet's lap timeline (which already has the outline
+	 * from the map): { length_m, boundaries: [{n, name, frac, distance_m}] }, or null without an outline
+	 * or any boundary.
+	 *
+	 * @param ?list<array{0: float, 1: float}> $outline
+	 */
+	public static function boundariesFor(Scope $s, string $trackId, ?array $outline): ?array {
+		$flat = $outline !== null ? self::flatten($outline) : null;
+		$rows = $flat !== null ? $s->all('SELECT name, lat, lon FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $trackId]) : [];
+		if ($flat === null || !$rows) {
+			return null;
+		}
+		$marks = [];
+		foreach ($rows as $r) {
+			$m = self::project($flat, (float) $r['lat'], (float) $r['lon'])['m'];
+			$marks[] = ['name' => $r['name'] !== null && $r['name'] !== '' ? $r['name'] : null, 'frac' => round($m / $flat['length'], 6), 'distance_m' => round($m, 1)];
+		}
+		usort($marks, fn ($a, $b) => $a['distance_m'] <=> $b['distance_m']);
+		foreach ($marks as $i => &$m) {
+			$m = ['n' => $i + 1] + $m;
+		}
+		return ['length_m' => round($flat['length'], 1), 'boundaries' => $marks];
+	}
+
+	private static function build(Scope $s, array $track, ?array $outline, ?string $source, bool $confirmedOnly): array {
 		if ($outline !== null && count($outline) > TrackOutline::MAX_POINTS) {
 			$outline = TrackOutline::simplify($outline, TrackOutline::MAX_POINTS);
 		}
