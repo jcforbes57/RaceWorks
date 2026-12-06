@@ -26,7 +26,8 @@ function test(name, fn) {
 const ctx = {
 	parseMs: S.parseMs,
 	toLitres: (t) => { t = String(t || '').trim().replace(',', '.'); if (t === '') { return null; } const v = Number(t); return isFinite(v) ? v : NaN; },
-	numOrNull: (t) => { t = String(t || '').trim().replace(',', '.'); if (t === '') { return null; } const v = Number(t); return isFinite(v) ? v : NaN; }
+	numOrNull: (t) => { t = String(t || '').trim().replace(',', '.'); if (t === '') { return null; } const v = Number(t); return isFinite(v) ? v : NaN; },
+	fuel: (l) => l.toFixed(1)
 };
 const lap = (o) => Object.assign({ id: 'a', seq: 3, flag: 'G', driver_person_id: 'd1', lap_ms: 95500, is_pit: 0, full_tank: 0, excluded: 0,
 	fuel_in_car_l: null, fuel_added_l: null, seconds_plugged: null, dash_fuel_used_l: null, notes: null, stop_data: null }, o || {});
@@ -51,6 +52,46 @@ test('used dash parses a number, blank clears it, text is refused', () => {
 	assert.strictEqual(IE.applyEdit(lap(), 'usedDash', '2,5', ctx).lap.dash_fuel_used_l, 2.5);
 	assert.strictEqual(IE.applyEdit(lap({ dash_fuel_used_l: 2 }), 'usedDash', '', ctx).lap.dash_fuel_used_l, null);
 	assert.strictEqual(IE.applyEdit(lap(), 'usedDash', 'x', ctx).error, 'Fuel and seconds must be numbers.');
+});
+
+test('used dash left as it opened saves the stored value: no rounding, no change', () => {
+	const stored = lap({ dash_fuel_used_l: '37.42' });
+	assert.strictEqual(IE.initialText(stored, 'usedDash', ctx), '37.4');
+	const same = IE.applyEdit(stored, 'usedDash', '37.4', ctx);
+	assert.strictEqual(same.lap.dash_fuel_used_l, '37.42');
+	assert.strictEqual(same.changed, false);
+	assert.strictEqual(IE.applyEdit(stored, 'usedDash', ' 37.4 ', ctx).changed, false, 'surrounding spaces');
+	assert.strictEqual(IE.applyEdit(stored, 'usedDash', '37.5', ctx).lap.dash_fuel_used_l, 37.5, 'an edit saves what was typed');
+});
+
+test('used dash opens on the value the sheet shows (anchored), and an edit of it is what was typed', () => {
+	const shown = Object.assign({}, ctx, { shownDash: (l) => (l.id === 'a' ? 38.79 : null) });
+	const stored = lap({ dash_fuel_used_l: '40.52' });
+	assert.strictEqual(IE.initialText(stored, 'usedDash', shown), '38.8');
+	const same = IE.applyEdit(stored, 'usedDash', '38.8', shown);
+	assert.strictEqual(same.changed, false, 'leaving the shown value saves nothing');
+	assert.strictEqual(same.lap.dash_fuel_used_l, '40.52');
+	assert.strictEqual(IE.applyEdit(stored, 'usedDash', '38.6', shown).lap.dash_fuel_used_l, 38.6);
+	assert.strictEqual(IE.initialText(stored, 'usedDash', Object.assign({}, ctx, { shownDash: () => null })), '40.5', 'not anchored: the stored value');
+});
+
+test('used dash compares with the text the editor opened with, not what it would open with now', () => {
+	const stored = lap({ dash_fuel_used_l: '40.52' });
+	const later = Object.assign({}, ctx, { shownDash: () => 38.6 });  // k moved while the cell was open
+	const same = IE.applyEdit(stored, 'usedDash', '38.8', later, '38.8');
+	assert.strictEqual(same.changed, false, 'left as opened: nothing saved');
+	assert.strictEqual(same.lap.dash_fuel_used_l, '40.52');
+	assert.strictEqual(IE.applyEdit(stored, 'usedDash', '38.6', later, '38.8').lap.dash_fuel_used_l, 38.6, 'a change is still what was typed');
+});
+
+test('lap form: dashToSave sends the stored value when the text is what the form opened with', () => {
+	const stored = lap({ dash_fuel_used_l: '37.42' });
+	const opening = IE.dashOpening(stored, ctx);
+	assert.strictEqual(IE.dashToSave(stored, '37.4', opening, ctx), '37.42', 'unchanged (a pit row saved for its Fuel added)');
+	assert.strictEqual(IE.dashToSave(stored, '36', opening, ctx), 36);
+	assert.strictEqual(IE.dashToSave(stored, '', opening, ctx), null, 'cleared');
+	assert.strictEqual(IE.dashToSave(null, '12.3', '', ctx), 12.3, 'a new row');
+	assert.strictEqual(IE.dashToSave(lap(), '', '', ctx), null, 'blank stays blank');
 });
 
 test('added litres edits fuel_added_l', () => {
@@ -159,13 +200,20 @@ test('the Lap number cell opens the whole lap form, in every mode, on real rows 
 	assert.ok(!IE.tabOrder(['lap', 'notes'], { id: 'a' }).includes('lap'));
 });
 
+test('a forecast lap can be given a note and nothing else', () => {
+	const row = { id: 'forecast-9', predicted: true };
+	assert.strictEqual(IE.kindOf('notes', row), 'text');
+	['lap', 'driver', 'flag', 'lapTime', 'sinceStop', 'added', 'usedDash', 'incl', 'stop'].forEach((k) => assert.strictEqual(IE.kindOf(k, row), null, k));
+});
+
 test('tab past the last cell of a row goes to the next row\'s first, and back to the previous row\'s last', () => {
 	const rows = [{ id: 'a', isPit: false }, { id: 'b', isPit: true }, { id: 'p', predicted: true }];
 	const ks = ['lap', 'driver', 'notes'];
 	assert.deepStrictEqual(IE.nextCell(ks, rows, 'a', 'driver', 1), { id: 'a', key: 'notes' });
 	assert.deepStrictEqual(IE.nextCell(ks, rows, 'a', 'notes', 1), { id: 'b', key: 'driver' });
 	assert.deepStrictEqual(IE.nextCell(ks, rows, 'b', 'driver', -1), { id: 'a', key: 'notes' });
-	assert.strictEqual(IE.nextCell(ks, rows, 'b', 'notes', 1), null, 'predicted rows are not editable');
+	assert.deepStrictEqual(IE.nextCell(ks, rows, 'b', 'notes', 1), { id: 'p', key: 'notes' }, 'a forecast row only has its notes to edit');
+	assert.strictEqual(IE.nextCell(ks, rows, 'p', 'notes', 1), null);
 	assert.strictEqual(IE.nextCell(ks, rows, 'a', 'driver', -1), null);
 });
 

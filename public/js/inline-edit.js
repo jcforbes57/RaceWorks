@@ -27,7 +27,9 @@
 
 	function kindOf(key, row) {
 		var kind = KINDS[key] || null;
-		if (!kind || !row || row.predicted) { return null; }
+		if (!kind || !row) { return null; }
+		// A forecast lap has no row to edit, but its note is kept by lap number and can be typed ahead.
+		if (row.predicted) { return key === 'notes' ? kind : null; }
 		// Fuel added is typed on a pit lap; on any other lap the Since stop cell turns the stop on.
 		if (key === 'added' && !row.isPit) { return null; }
 		return kind;
@@ -80,11 +82,30 @@
 
 	var blank = function (v) { return v === null || v === undefined; };
 
-	// ctx: { fmtMs(ms), fuel(litres) }
+	// Used dash as an editor opens it: the value the sheet shows (ctx.shownDash,
+	// the anchored one where there is one), else the stored one. ctx: { fuel, shownDash? }
+	function dashOpening(lap, ctx) {
+		var v = ctx.shownDash ? ctx.shownDash(lap) : null;
+		v = blank(v) ? lap.dash_fuel_used_l : v;
+		return blank(v) ? '' : ctx.fuel(Number(v));
+	}
+
+	// Litres to save for Used dash typed as `text` into an editor opened on
+	// `opening`: the stored value itself when the text is unchanged, so opening
+	// and leaving the editor never rounds it or makes it a typed reading.
+	// lap null: a new row. ctx: { toLitres }
+	function dashToSave(lap, text, opening, ctx) {
+		if (lap && String(text === null || text === undefined ? '' : text).trim() === String(opening).trim()) {
+			return blank(lap.dash_fuel_used_l) ? null : lap.dash_fuel_used_l;
+		}
+		return ctx.toLitres(text);
+	}
+
+	// ctx: { fmtMs(ms), fuel(litres), shownDash?(lap) }
 	function initialText(lap, key, ctx) {
 		switch (key) {
 		case 'lapTime': return blank(lap.lap_ms) ? '' : ctx.fmtMs(lap.lap_ms);
-		case 'usedDash': return blank(lap.dash_fuel_used_l) ? '' : ctx.fuel(Number(lap.dash_fuel_used_l));
+		case 'usedDash': return dashOpening(lap, ctx);
 		case 'added': return blank(lap.fuel_added_l) ? '' : ctx.fuel(Number(lap.fuel_added_l));
 		case 'notes': return lap.notes || '';
 		case 'driver': return lap.driver_person_id || '';
@@ -102,9 +123,10 @@
 
 	var FUEL_ERROR = 'Fuel and seconds must be numbers.';
 
-	// Typed value -> { lap, changed } or { error }. ctx: { parseMs, toLitres }.
+	// Typed value -> { lap, changed } or { error }. ctx: { parseMs, toLitres, fuel, shownDash? }.
+	// opening: the text the editor opened with (else what it would open with now).
 	// The input lap is not modified.
-	function applyEdit(lap, key, raw, ctx) {
+	function applyEdit(lap, key, raw, ctx, opening) {
 		var next = Object.assign({}, lap);
 		switch (key) {
 		case 'lapTime':
@@ -116,7 +138,7 @@
 			break;
 		case 'usedDash':
 		case 'added':
-			var litres = ctx.toLitres(raw);
+			var litres = key === 'usedDash' ? dashToSave(lap, raw, opening !== undefined ? opening : dashOpening(lap, ctx), ctx) : ctx.toLitres(raw);
 			if (Number.isNaN(litres)) { return { error: FUEL_ERROR }; }
 			next[key === 'added' ? 'fuel_added_l' : 'dash_fuel_used_l'] = litres;
 			break;
@@ -143,6 +165,6 @@
 		return { lap: next, changed: changed };
 	}
 
-	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, initialText: initialText,
+	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
 		seenOf: seenOf, withSeen: withSeen, applyEdit: applyEdit };
 });

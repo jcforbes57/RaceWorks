@@ -35,6 +35,7 @@ use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\Bridge;
 use RaceWorks\FuelCommands;
+use RaceWorks\DashBackfill;
 use RaceWorks\Debrief;
 use RaceWorks\Garage;
 use RaceWorks\LapFlags;
@@ -42,6 +43,7 @@ use RaceWorks\RaceMonitorFinder;
 use RaceWorks\StartGate;
 use RaceWorks\Telemetry;
 use RaceWorks\LapDriver;
+use RaceWorks\PlannedNotes;
 use RaceWorks\Timing;
 
 $host = getenv('RW_TEST_DB_HOST') ?: '127.0.0.1';
@@ -465,6 +467,7 @@ $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(4, $t0 + 220000)]
 $rows = $logRows();
 check(count($rows) === 3 && (int) $rows[2]['seq'] === 3 && (int) $rows[2]['lap_ms'] === 100500, 'with no row waiting, telemetry adds the next row with the lap time');
 check((float) $rows[2]['dash_fuel_used_l'] === 10.4, 'dash used is the fuel-used channel at the line');
+check((float) $rows[2]['telemetry_fuel_used_l'] === 10.4 && $rows[2]['dash_fuel_source'] === 'telemetry', 'the counter at the line is kept beside it, and Used dash is marked telemetry\'s');
 check((int) $rows[2]['entered_ms'] === $t0 + 220000, 'the row\'s lap clock time is when the car crossed the line');
 check($rows[2]['created_by'] === null && $rows[2]['fuel_in_car_l'] === null && (int) $rows[2]['is_pit'] === 0, 'telemetry adds the row unclaimed, and never ticks a pit stop');
 check($rows[0]['lap_ms'] === null && $rows[0]['telemetry_lap_id'] === null, 'rows before the fill started are not touched');
@@ -481,11 +484,13 @@ check($live['cursor'] === $t0 + 220000, 'the cursor is the end of the newest lap
 check($tA->liveLogger($planRow, ['ecu_toil'], $live['cursor'])['laps'] === [], 'asking after the cursor sends nothing already sent');
 
 // The logger's GPS lap time replaces a typed stopwatch time; everything else typed is kept.
-$typed4 = $a->insert('strategy_laps', ['plan_id' => $plan, 'seq' => 4, 'flag' => 'G', 'lap_ms' => 101000, 'entered_ms' => $t0 + 321000, 'notes' => 'traffic', 'created_by' => $editor], false);
+$typed4 = $a->insert('strategy_laps', ['plan_id' => $plan, 'seq' => 4, 'flag' => 'G', 'lap_ms' => 101000, 'dash_fuel_used_l' => 12.5, 'dash_fuel_source' => 'typed', 'entered_ms' => $t0 + 321000, 'notes' => 'traffic', 'created_by' => $editor], false);
 $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(5, $t0 + 320000)]]);
 $row4 = $a->find('strategy_laps', $typed4);
 check((int) $row4['lap_ms'] === 100500 && $row4['telemetry_lap_id'] !== null, 'the logger\'s lap time replaces a typed one; the row is linked');
-check((float) $row4['dash_fuel_used_l'] === 13.0 && (int) $row4['entered_ms'] === $t0 + 321000 && $row4['notes'] === 'traffic', 'blank fields are filled; typed lap clock time and notes are kept');
+check((float) $row4['dash_fuel_used_l'] === 12.5 && (int) $row4['entered_ms'] === $t0 + 321000 && $row4['notes'] === 'traffic', 'typed Used dash, lap clock time and notes are kept');
+check((float) $row4['telemetry_fuel_used_l'] === 13.0 && (int) $row4['telemetry_fuel_done'] === 1, 'the counter at the line is kept on a row whose Used dash was typed');
+check($row4['dash_fuel_source'] === 'typed', 'the ingest leaves a typed Used dash typed');
 check(Telemetry::lapTime(101000, 100500) === 100500 && Telemetry::lapTime(101000, null) === 101000, 'lap time precedence: the logger\'s, else the typed one');
 
 $count = count($logRows());
@@ -1067,6 +1072,21 @@ $ids2 = array_map(fn () => Uuid::v7(), range(0, 3));
 $sl($sp2, [$slLap($ids2[0], 1, ['driver_person_id' => $drvA]), $slLap($ids2[1], 2, ['driver_person_id' => $drvA]), $slLap($ids2[2], 3, ['driver_person_id' => $drvB]), $slLap($ids2[3], 4, ['driver_person_id' => $drvA])]);
 $sl($sp2, [$slLap($ids2[0], 1, ['driver_person_id' => $drvB])]);
 check($slDrivers($sp2) === [$drvB, $drvB, $drvB, $drvA], 'saveLaps: a correction stops at a row with a different driver');
+
+// Who wrote Used dash: a save that sets or changes it is typed; one carrying the stored value back keeps its source.
+$dp = $slPlan();
+$dIds = array_map(fn () => Uuid::v7(), range(0, 3));
+foreach ([[0, 1, 10.0], [1, 2, 20.0]] as [$k, $n, $v]) {
+	$a->insert('strategy_laps', ['id' => $dIds[$k], 'plan_id' => $dp, 'seq' => $n, 'flag' => 'G', 'dash_fuel_used_l' => $v, 'dash_fuel_source' => 'telemetry', 'telemetry_fuel_used_l' => $v, 'telemetry_fuel_done' => 1], false);
+}
+$dSrc = fn () => array_map(fn ($r) => [$r['dash_fuel_used_l'] === null ? null : (float) $r['dash_fuel_used_l'], $r['dash_fuel_source']],
+	$a->all('SELECT dash_fuel_used_l, dash_fuel_source FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $dp]));
+$sl($dp, [$slLap($dIds[0], 1, ['dash_fuel_used_l' => 9.6]), $slLap($dIds[1], 2, ['dash_fuel_used_l' => 20.0, 'notes' => 'traffic']), $slLap($dIds[2], 3, ['dash_fuel_used_l' => 29.0])]);
+check($dSrc() === [[9.6, 'typed'], [20.0, 'telemetry'], [29.0, 'typed']], 'dash source: typing over telemetry\'s value is typed; saving it unchanged keeps telemetry; a new typed row is typed');
+$sl($dp, [$slLap($dIds[0], 1, ['dash_fuel_used_l' => 9.6, 'notes' => 'x']), $slLap($dIds[2], 3, ['dash_fuel_used_l' => null])]);
+check($dSrc() === [[9.6, 'typed'], [20.0, 'telemetry'], [null, null]], 'dash source: a typed value saved again stays typed; clearing it clears the source');
+check(Telemetry::dashSource(['dash_fuel_used_l' => 9.6], ['dash_fuel_used_l' => '9.60'], 'telemetry') === ['dash_fuel_used_l' => 9.6]
+	&& Telemetry::dashSource(['notes' => 'x'], ['dash_fuel_used_l' => 1.0], 'typed') === ['notes' => 'x'], 'dash source: the same value, or no Used dash in the write, leaves the source alone');
 
 // Official timing's new rows carry the previous driver forward.
 $tmDrv = $a->insert('people', ['first_name' => 'Cy', 'is_crew' => 1]);
@@ -1770,6 +1790,7 @@ use RaceWorks\Controllers\LiveController;
 use RaceWorks\Core\Request;
 use RaceWorks\Live;
 use RaceWorks\TrackOutline;
+use RaceWorks\TrackMap;
 
 Live::$cacheDir = sys_get_temp_dir() . '/rw-live-' . getmypid();
 $lvNow = (int) floor(microtime(true) * 1000);
@@ -1946,6 +1967,31 @@ for ($i = 0; $i < 2000; $i++) {
 $lvSimple = TrackOutline::simplify($lvBig, 400);
 check(count($lvSimple) <= 400 && count($lvSimple) > 50 && $lvSimple[0] === [round($lvBig[0][0], 5), round($lvBig[0][1], 5)] && count(TrackOutline::simplify(array_slice($lvBig, 0, 100), 400)) === 100, 'outline: simplified to at most 400 points, keeping the lap\'s start; a short lap is kept whole');
 
+// The run sheet's track map: the outline and our car's GPS (TrackMap); other cars are placed in the browser.
+$tmPlan = $a->find('strategy_plans', $lvPlan);
+$tm = TrackMap::forPlan($a, $tmPlan, $lvNow);
+check($tm['track'] === 'Circuit of the Test' && $tm['outline_source'] === 'telemetry' && $tm['outline'] === TrackOutline::forTrack($a, $lvTrack, $lvNow) && $tm['empty'] === null, 'track map: a track with no bundled outline uses the one kept from our telemetry');
+check(abs($tm['car']['lat'] - $lvPoint(7, 120)[0]) < 1e-5 && abs($tm['car']['lon'] - $lvPoint(7, 120)[1]) < 1e-5 && $tm['car']['utc'] === $lvNow - 3000 && $tm['car']['speed_mps'] === 50.3 && $tm['now_ms'] === $lvNow, 'track map: our car\'s newest GPS fix, when, and its speed in m/s (112.44 mph)');
+check(TrackMap::forPlan($a, $tmPlan, $lvNow + Live::SAMPLE_FRESH_MS + 5000)['car'] === null, 'track map: a fix older than the freshness window is not shown as where the car is');
+check(TrackMap::slug(' Circuit of the Americas ') === 'circuit-of-the-americas' && TrackMap::bundledByName(['', 'COTA']) !== null && TrackMap::bundledByName(['Circuit of the Americas']) !== null && TrackMap::bundledByName(['Road Atlanta', '']) === null, 'track map: bundled outlines are found by the track\'s name or short name');
+$tmCota = TrackMap::bundledByName(['COTA']);
+check(count($tmCota) >= TrackOutline::MIN_POINTS && count($tmCota) <= TrackOutline::MAX_POINTS && abs($tmCota[0][0] - 30.1319) < 0.0005 && abs($tmCota[0][1] + 97.6399) < 0.0005, 'track map: the bundled COTA outline starts on the start/finish line');
+check(TrackMap::bundledNear(30.1330, -97.6410) === $tmCota && TrackMap::bundledNear(34.1460, -83.8140) === null, 'track map: a bundled outline is also found by our car being on it');
+$a->update('tracks', $lvTrack, ['short_name' => 'COTA']);
+$tmB = TrackMap::forPlan($a, $tmPlan, $lvNow);
+check($tmB['outline_source'] === 'bundled' && $tmB['outline'] === $tmCota, 'track map: a bundled outline (a whole GPS lap with no gaps) comes before one from telemetry');
+$a->update('tracks', $lvTrack, ['short_name' => 'COTT']);
+$tmEvent2 = $a->insert('events', ['name' => 'No outline', 'start_date' => $lvToday, 'end_date' => $lvToday, 'track_id' => $lvTrack2]);
+$tmPlan2 = $a->insert('strategy_plans', ['event_id' => $tmEvent2, 'name' => 'No outline', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$tmNone = TrackMap::forPlan($a, $a->find('strategy_plans', $tmPlan2), $lvNow);
+check($tmNone['outline'] === null && $tmNone['car'] === null && str_contains((string) $tmNone['empty'], 'No laps here'), 'track map: no outline and no car says why the map is empty');
+$tmEvent3 = $a->insert('events', ['name' => 'No track', 'start_date' => $lvToday, 'end_date' => $lvToday]);
+$tmPlan3 = $a->insert('strategy_plans', ['event_id' => $tmEvent3, 'entry_id' => null, 'name' => 'No track', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+check(str_contains((string) TrackMap::forPlan($a, $a->find('strategy_plans', $tmPlan3), $lvNow)['empty'], 'event\'s track'), 'track map: an event with no track says to set one');
+check(TrackMap::forPlan($b, $tmPlan, $lvNow)['car'] === null, 'track map: another team sees none of our car\'s GPS');
+$tmPanel = partial('strategy/_track_map', ['plan' => $tmPlan, 'car' => '979']);
+check(str_contains($tmPanel, 'data-url="/strategy/' . $lvPlan . '/map.json"') && str_contains($tmPanel, '<details class="track-map"') && str_contains($tmPanel, '/strategy/' . $lvPlan . '/map"') && str_contains($tmPanel, 'track-map-core.js'), 'track map: the run sheet\'s panel, collapsible, with its data URL and pop-out link');
+
 // Revoking, replacing, and the pages.
 $lvManage = fn (string $action) => (new LiveController())->manage(new Request('POST', '/assets/x/live', [], ['action' => $action]), $lvCar);
 $lvOverlay = fn (string $key) => (new LiveController())->overlay(new Request('GET', '/x'), $key);
@@ -2047,6 +2093,8 @@ check($rows1() === [[2.6, 0, 0, null], [3.0, 1, 1, 'refuel detected'], [3.6, 0, 
 $send1(4, [3.6, 9.2], [1, 1], [1, 1], [0, 1]);
 check($rows1() === [[2.6, 0, 0, null], [4.0, 0, 0, null], [6.6, 0, 0, null], [9.2, 0, 0, null]],
 	'undo: the stop the undone refuel ticked is unticked, and Dash used of the laps since is refilled from the restored count');
+check(array_map(fn ($v) => (float) $v, $a->column('SELECT telemetry_fuel_used_l FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $u1])) === [2.6, 4.0, 6.6, 9.2],
+	'undo: the kept counter is the restored count too');
 check($a->one('SELECT telemetry_fuel_before_l, telemetry_fuel_after_l FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 2', ['p' => $u1]) === ['telemetry_fuel_before_l' => null, 'telemetry_fuel_after_l' => null], 'undo: the unticked stop forgets its before/after readings');
 $send1(5, [9.2, 11.8], [1, 1], [1, 1], [1, 1]);
 check($rows1()[4] === [11.8, 0, 0, null], 'undo: later laps carry on from the restored count with no further change');
@@ -2561,6 +2609,241 @@ for ($n = 0; $n <= Telemetry::PENDING_MAX; $n++) {
 $pgPending = array_map(fn ($l) => (int) $l['lap_no'], (new \ReflectionMethod(Telemetry::class, 'pendingLaps'))->invoke($tA, $a->find('strategy_plans', $pf), $pfCar));
 check(count($pgPending) === Telemetry::PENDING_MAX && $pgPending[0] === 1001 && end($pgPending) === 1000 + Telemetry::PENDING_MAX,
 	'past the retry cap the newest laps are re-tried, in order, and the oldest waits (' . ($pgPending[0] ?? '-') . '..' . (end($pgPending) ?: '-') . ')');
+
+// ── Planned notes: a note on a lap with no row yet ───────────────────────────
+$pnRouter = new \RaceWorks\Core\Router();
+(require __DIR__ . '/../src/routes.php')($pnRouter);
+$pnRoute = $pnRouter->match(new \RaceWorks\Core\Request('POST', '/strategy/abc/planned-note'));
+check($pnRoute !== null && ($pnRoute['options']['perm'] ?? null) === 'strategy.edit' && empty($pnRoute['options']['public']) && ($pnRoute['options']['csrf'] ?? true) !== false,
+	'planned notes: the endpoint is a POST that needs strategy.edit and the form token');
+check(\RaceWorks\Core\Perm::roleCan('engineer', 'strategy.edit') && !\RaceWorks\Core\Perm::roleCan('viewer', 'strategy.edit'), 'planned notes: crew roles that can edit the sheet can write them, a viewer cannot');
+
+$pnPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'PN', 'race_length_ms' => 900000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pnNote = fn (int $seq) => $a->value('SELECT note FROM lap_notes_planned WHERE team_id = :team_id AND plan_id = :p AND seq = :q', ['p' => $pnPlan, 'q' => $seq]);
+check(PlannedNotes::set($a, $pnPlan, 5, '  box this lap  ') && $pnNote(5) === 'box this lap', 'planned notes: a note is stored trimmed, per plan and seq');
+PlannedNotes::set($a, $pnPlan, 5, 'driver change');
+check($pnNote(5) === 'driver change' && (int) $a->value('SELECT COUNT(*) FROM lap_notes_planned WHERE team_id = :team_id AND plan_id = :p', ['p' => $pnPlan]) === 1, 'planned notes: setting a seq again replaces its note');
+check(throws(fn () => $a->insert('lap_notes_planned', ['plan_id' => $pnPlan, 'seq' => 5, 'note' => 'dup'], false)), 'planned notes: one note per plan and seq');
+check(PlannedNotes::forPlan($a, $pnPlan) === [5 => 'driver change'] && PlannedNotes::forPlan($b, $pnPlan) === [], 'planned notes: another team sees none of them');
+check((int) $a->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :team_id AND entity_type = 'lap_notes_planned' AND entity_id = :id", ['id' => $a->value('SELECT id FROM lap_notes_planned WHERE team_id = :team_id AND seq = 5')]) === 2, 'planned notes: setting and changing one is in the change log');
+PlannedNotes::set($a, $pnPlan, 5, '   ');
+check($pnNote(5) === null, 'planned notes: a blank note clears it');
+check(strlen((string) (PlannedNotes::set($a, $pnPlan, 6, str_repeat('x', 400)) ? $pnNote(6) : '')) === 255, 'planned notes: a note is cut to the notes column\'s 255');
+PlannedNotes::set($a, $pnPlan, 6, null);
+
+// Every path that creates a row folds the seq's planned note into it, in the same transaction.
+$pnLaps = fn () => $a->all('SELECT seq, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnPlan]);
+$pnCount = fn () => (int) $a->value('SELECT COUNT(*) FROM lap_notes_planned WHERE team_id = :team_id AND plan_id = :p', ['p' => $pnPlan]);
+
+// The lap form (saveLaps): the note is appended after what was typed; a lap with none keeps its own.
+PlannedNotes::set($a, $pnPlan, 1, 'check mirrors');
+PlannedNotes::set($a, $pnPlan, 2, 'cold tires');
+PlannedNotes::set($a, $pnPlan, 9, 'later');
+[$saved] = $sl($pnPlan, [$slLap(Uuid::v7(), 1, ['notes' => 'late exit']), $slLap(Uuid::v7(), 2), $slLap(Uuid::v7(), 3, ['notes' => 'mine'])]);
+$rows = $pnLaps();
+check(count($saved) === 3 && $rows[0]['notes'] === 'late exit · check mirrors' && $rows[1]['notes'] === 'cold tires' && $rows[2]['notes'] === 'mine', 'planned notes: a lap typed in the form gets the planned note after its own notes');
+check($pnNote(1) === null && $pnNote(2) === null && $pnNote(9) === 'later' && $pnCount() === 1, 'planned notes: a used note is deleted and other laps\' notes stay');
+$firstId = $a->value('SELECT id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 1 AND deleted_at IS NULL', ['p' => $pnPlan]);
+check(PlannedNotes::set($a, $pnPlan, 1, 'again') === 'row' && $pnNote(1) === null && $pnLaps()[0]['notes'] === 'late exit · check mirrors · again',
+	'planned notes: a note saved after its lap\'s row appeared is appended to that row\'s notes, not kept or lost');
+PlannedNotes::set($a, $pnPlan, 1, '  ');
+check($pnLaps()[0]['notes'] === 'late exit · check mirrors · again' && $pnNote(1) === null, 'planned notes: clearing a seq that has a row leaves the row\'s notes alone');
+$sl($pnPlan, [$slLap($firstId, 1, ['notes' => 'edited'])]);
+check($pnLaps()[0]['notes'] === 'edited', 'planned notes: the row\'s own edit replaces its notes as usual');
+
+// An insert that fails takes the delete with it.
+try {
+	$a->transaction(function ($sc) use ($pnPlan, $pnNote) {
+		PlannedNotes::insertLap($sc, ['plan_id' => $pnPlan, 'seq' => 9, 'flag' => 'BAD-FLAG-VALUE']);
+	});
+} catch (\Throwable $e) {
+}
+check($pnNote(9) === 'later', 'planned notes: when the row can\'t be inserted the planned note is kept');
+
+// Official timing: the lap row, and the blank rows it leaves for missed laps.
+$pnCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'PN', 'base_km' => 0]);
+$pnEvent = $a->insert('events', ['name' => 'PN timing', 'start_date' => gmdate('Y-m-d', intdiv($T, 1000) - 86400), 'end_date' => gmdate('Y-m-d', intdiv($T, 1000) + 86400)]);
+$pnEntry = $a->insert('event_entries', ['event_id' => $pnEvent, 'asset_id' => $pnCar, 'race_number' => '64']);
+$pnTPlan = $a->insert('strategy_plans', ['event_id' => $pnEvent, 'entry_id' => $pnEntry, 'name' => 'PNT', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($T - 3600000)]);
+PlannedNotes::set($a, $pnTPlan, 1, 'official one');
+PlannedNotes::set($a, $pnTPlan, 3, 'on a missed lap');
+PlannedNotes::set($a, $pnTPlan, 4, 'official four');
+$pnTRows = fn () => $a->all('SELECT seq, notes, telemetry_placeholder FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnTPlan]);
+(new Timing($a))->record($a->find('strategy_plans', $pnTPlan), $pnCar, '64', 'rm:64:1', 'Race', array_map(fn (int $n) => ['lap' => $n, 'lap_ms' => 100000, 'total_ms' => $n * 100000, 'crossed_ms' => $T + $n * 100000], [1, 4]));
+$rows = $pnTRows();
+check(count($rows) === 4 && $rows[0]['notes'] === 'official one' && $rows[2]['notes'] === 'on a missed lap' && (int) $rows[2]['telemetry_placeholder'] === 1 && $rows[3]['notes'] === 'official four',
+	'planned notes: official timing\'s row, and the blank row it leaves for a missed lap, take theirs (' . json_encode($rows) . ')');
+check((int) $a->value('SELECT COUNT(*) FROM lap_notes_planned WHERE team_id = :team_id AND plan_id = :p', ['p' => $pnTPlan]) === 0, 'planned notes: official timing used them up');
+
+// Telemetry fill: laps from the logger, and the blank rows it leaves for laps it skipped.
+$pnLCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '982', 'base_km' => 0, 'podium_device' => 'PNKEY']);
+$pnLEvent = $a->insert('events', ['name' => 'PN logger', 'start_date' => '2026-11-29', 'end_date' => '2026-12-01']);
+$pnLEntry = $a->insert('event_entries', ['event_id' => $pnLEvent, 'asset_id' => $pnLCar]);
+$pnLPlan = $a->insert('strategy_plans', ['event_id' => $pnLEvent, 'entry_id' => $pnLEntry, 'name' => 'PNL', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'telemetry_fill' => 1, 'telemetry_from_at' => Telemetry::dt($t0)]);
+foreach ([1 => 'logger one', 3 => 'blank three', 4 => 'logger four'] as $q => $txt) {
+	PlannedNotes::set($a, $pnLPlan, $q, $txt);
+}
+$tA->ingest(['event_device_id' => 'ed-pnl', 'items' => [['kind' => 'session', 'device' => ['id' => 'pnl-dev', 'streamingKey' => 'PNKEY']],
+	$lapItem(1, $t0 + 100500), $lapItem(2, $t0 + 201000), $lapItem(4, $t0 + 400000, ['laps_skipped' => 1])]]);
+$pnLRows = array_column($a->all('SELECT seq, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnLPlan]), 'notes', 'seq');
+check($pnLRows === [1 => 'logger one', 2 => null, 3 => 'blank three', 4 => 'logger four'],
+	'planned notes: telemetry\'s rows, and the blank row it leaves for a skipped lap, take theirs (' . json_encode($pnLRows) . ')');
+check((int) $a->value('SELECT COUNT(*) FROM lap_notes_planned WHERE team_id = :team_id AND plan_id = :p', ['p' => $pnLPlan]) === 0, 'planned notes: telemetry used them up');
+
+// The crew's lap form on a row telemetry already made (with a planned note folded in) keeps that text.
+$pnFormPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'PNF', 'race_length_ms' => 900000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($T - 3600000)]);
+PlannedNotes::set($a, $pnFormPlan, 1, 'planned one');
+PlannedNotes::set($a, $pnFormPlan, 2, 'planned two');
+(new Timing($a))->record($a->find('strategy_plans', $pnFormPlan), $pnCar, '64', 'rm:64:9', 'Race', array_map(fn (int $n) => ['lap' => $n, 'lap_ms' => 100000, 'total_ms' => $n * 100000, 'crossed_ms' => $T + $n * 100000], [1, 2]));
+$sl($pnFormPlan, [$slLap(Uuid::v7(), 1, ['notes' => 'typed one', 'lap_ms' => 99000]), $slLap(Uuid::v7(), 2)]);
+$fRows = array_column($a->all('SELECT seq, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnFormPlan]), 'notes', 'seq');
+check($fRows === [1 => 'planned one · typed one', 2 => 'planned two'], 'planned notes: a note typed in the lap form goes after the planned note already on that row, and a form lap with none keeps it (' . json_encode($fRows) . ')');
+
+check(PlannedNotes::merge('box', 'box') === 'box' && PlannedNotes::merge('late exit · box', 'box') === 'late exit · box' && PlannedNotes::merge('box · late', 'box') === 'box · late · box' && PlannedNotes::merge(null, 'box') === 'box' && PlannedNotes::merge('a', 'b') === 'a · b',
+	'planned notes: merge adds text once, not again when the notes already are or end with it');
+check(PlannedNotes::without('refuel detected', 'refuel detected') === null
+	&& PlannedNotes::without('refuel detected · box', 'refuel detected') === 'box'
+	&& PlannedNotes::without('box · refuel detected · cold', 'refuel detected') === 'box · cold'
+	&& PlannedNotes::without('box', 'refuel detected') === 'box' && PlannedNotes::without(null, 'x') === null,
+	'planned notes: without() takes an automatic note out of a joined note, whole or in part');
+
+// Deleting a lap does not move notes: they stick to the seq.
+PlannedNotes::set($a, $pnPlan, 20, 'stays on 20');
+$sl($pnPlan, [$slLap(Uuid::v7(), 3, ['deleted' => true])]);
+check($pnNote(20) === 'stays on 20', 'planned notes: deleting a lap leaves other seqs\' notes where they are');
+// ── Backfilling Used dash from bridge readings ───────────────────────────────
+
+// Race1's first stint: the injector count at the line for laps the link missed (1, 12), next to laps it filled (4)
+// and the refuel stop (25).
+$dbEvent = $a->insert('events', ['name' => 'Backfill', 'start_date' => '2026-12-05', 'end_date' => '2026-12-05']);
+$dbPlan = $a->insert('strategy_plans', ['event_id' => $dbEvent, 'name' => 'Race1 backfill', 'race_length_ms' => 28800000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3.8, 'target_lap_ms' => 150000]);
+$dbRow = fn (int $seq, array $more = []) => $a->insert('strategy_laps', ['plan_id' => $dbPlan, 'seq' => $seq, 'flag' => 'G'] + $more);
+foreach ([1, 2, 12, 27] as $seq) {
+	$dbRow($seq);
+}
+$dbRow(4, ['dash_fuel_used_l' => 18.50, 'telemetry_fuel_done' => 1]);
+$dbRow(25, ['is_pit' => 1]);
+$dbRow(26, ['deleted_at' => '2026-12-05 16:31:00']);
+$dbReadings = [
+	['seq' => 1, 'dash_used_l' => 9.46, 'estimated' => false, 'gap_s' => 0.1],
+	['seq' => 4, 'dash_used_l' => 18.52, 'estimated' => false, 'gap_s' => 2.1],
+	['seq' => 12, 'dash_used_l' => 37.61, 'estimated' => true, 'gap_s' => 9.6],
+	['seq' => 2, 'dash_used_l' => 12.51, 'estimated' => true, 'gap_s' => 31.0],
+	['seq' => 25, 'dash_used_l' => 71.26],
+	['seq' => 26, 'dash_used_l' => 3.85],
+	['seq' => 27, 'dash_used_l' => 6.50],
+	['seq' => 999, 'dash_used_l' => 50.0],
+];
+$dbDash = fn () => $a->all('SELECT seq, dash_fuel_used_l AS d, telemetry_fuel_done AS t FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $dbPlan]);
+$dbRev = fn () => (int) $a->value('SELECT revision FROM strategy_plans WHERE id = :p AND team_id = :team_id', ['p' => $dbPlan]);
+$dbBefore = [$dbDash(), $dbRev()];
+$dbDry = DashBackfill::run($a, $dbPlan, $dbReadings, false);
+$dbActions = array_map(fn ($r) => $r['seq'] . ':' . ($r['reason'] ?? 'fill'), $dbDry);
+check($dbActions === ['1:fill', '4:has a value', '12:fill', '2:estimated from samples more than 30 s from the line', '25:pit row', '26:no row', '27:fill', '999:no row'],
+	'a backfill fills only blank, non-pit rows that exist, and drops estimates far from a sample (' . implode(' ', $dbActions) . ')');
+check([$dbDash(), $dbRev()] === $dbBefore, 'a dry run writes nothing');
+
+// The crew types lap 27's reading between the dry run and the real one: theirs stays.
+$a->execute('UPDATE strategy_laps SET dash_fuel_used_l = 6.00 WHERE team_id = :team_id AND plan_id = :p AND seq = 27', ['p' => $dbPlan]);
+$dbApplied = DashBackfill::run($a, $dbPlan, $dbReadings, true);
+$dbAfter = array_column($dbDash(), null, 'seq');
+check(array_column(array_filter($dbApplied, fn ($r) => $r['action'] === 'fill'), 'seq') === [1, 12]
+	&& $dbAfter[1]['d'] === '9.46' && (int) $dbAfter[1]['t'] === 1 && $dbAfter[12]['d'] === '37.61' && (int) $dbAfter[12]['t'] === 1
+	&& $dbAfter[27]['d'] === '6.00' && $dbAfter[4]['d'] === '18.50' && $dbAfter[2]['d'] === null && $dbAfter[25]['d'] === null
+	&& $dbRev() === $dbBefore[1] + 1,
+	'applying fills the blank cells as telemetry\'s, keeps a value typed since the dry run, and bumps the plan once (' . json_encode($dbAfter) . ')');
+check((int) $a->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_laps' AND action = 'update' AND changes LIKE '%dash_fuel_used_l%' AND entity_id IN (SELECT id FROM strategy_laps WHERE plan_id = :p)", ['p' => $dbPlan]) === 2,
+	'each filled cell is in the audit log');
+check($a->value('SELECT dash_fuel_source FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 12', ['p' => $dbPlan]) === 'telemetry',
+	'a backfilled cell is marked as telemetry\'s, so the fuel anchor counts it as the counter, not a typed reading');
+$dbAgain = DashBackfill::run($a, $dbPlan, $dbReadings, true);
+check(!in_array('fill', array_column($dbAgain, 'action'), true) && $dbRev() === $dbBefore[1] + 1, 'running it again changes nothing');
+$dbOther = null;
+try {
+	DashBackfill::run($b, $dbPlan, $dbReadings, false);
+} catch (\InvalidArgumentException $e) {
+	$dbOther = $e->getMessage();
+}
+check($dbOther !== null, "another team's plan can't be backfilled");
+
+
+// ── Per-user preferences: the run sheet layout (migration 044) ───────────────
+$upCols = array_column(db()->all("SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_prefs'"), 'c');
+check(count(array_intersect(['user_id', 'pref_key', 'json', 'updated_at'], $upCols)) === 4, 'user prefs: migration 044 makes user_prefs (user_id, pref_key, json, updated_at)');
+$upKey = db()->all("SELECT NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_prefs' AND INDEX_NAME = 'PRIMARY' ORDER BY SEQ_IN_INDEX");
+check(count($upKey) === 2 && (int) $upKey[0]['NON_UNIQUE'] === 0, 'user prefs: one row per user and key');
+
+$upMakeUser = function (string $email) use ($teamA): array {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'x', 'created_at' => $now, 'updated_at' => $now]);
+	db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamA, 'user_id' => $uid, 'role' => 'viewer', 'created_at' => $now, 'updated_at' => $now]);
+	$raw = bin2hex(random_bytes(32));
+	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamA, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+		'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+	return [$uid, $raw];
+};
+[$upU1, $upRaw1] = $upMakeUser('prefs1@example.com');
+[$upU2, $upRaw2] = $upMakeUser('prefs2@example.com');
+
+// One simulated request through the whole app: signed in as $raw (or not), with or without the form token.
+$upCall = function (string $method, ?string $raw, ?string $body, bool $csrf = true) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = $raw !== null ? 'rw_session=' . $raw : '';
+	$server = ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json'];
+	if ($csrf && $raw !== null) {
+		$server['HTTP_X_CSRF_TOKEN'] = hash_hmac('sha256', 'csrf|' . hash('sha256', $raw), app_key());
+	}
+	$req = new Request($method, '/me/prefs/sheet-layout', [], [], $server);
+	if ($body !== null) {
+		(new ReflectionProperty($req, 'rawBody'))->setValue($req, $body);
+	}
+	return \RaceWorks\Core\App::handle($req);
+};
+$upJson = fn ($resp) => json_decode($resp->body, true);
+$upSaved = ['preset' => 'custom', 'boxes' => ['race' => true, 'gaps' => false], 'timeline' => false, 'panels' => ['stats' => false], 'columns' => ['notes' => true, 'incl' => false]];
+
+check($upCall('GET', null, null)->status === 401, 'prefs endpoint: signed out is refused');
+check(throws(fn () => $upCall('POST', null, json_encode(['layout' => $upSaved]), false)), 'prefs endpoint: signed out can\'t save');
+check($upJson($upCall('GET', $upRaw1, null))['layout'] === null, 'prefs endpoint: nothing saved reads as null');
+check(throws(fn () => $upCall('POST', $upRaw1, json_encode(['layout' => $upSaved]), false)), 'prefs endpoint: a save without the form token is refused (419)');
+check($upCall('POST', $upRaw1, json_encode(['layout' => $upSaved]))->status === 200, 'prefs endpoint: a signed-in user with the token saves (no editor lock needed)');
+$upGot = $upJson($upCall('GET', $upRaw1, null))['layout'];
+check($upGot['preset'] === 'custom' && $upGot['boxes'] === ['race' => true, 'gaps' => false] && $upGot['timeline'] === false && $upGot['columns']['incl'] === false, 'prefs endpoint: what was saved comes back (' . json_encode($upGot) . ')');
+check($upJson($upCall('GET', $upRaw2, null))['layout'] === null, 'prefs endpoint: another user does not see it');
+$upCall('POST', $upRaw2, json_encode(['layout' => ['preset' => 'focused']]));
+check($upJson($upCall('GET', $upRaw1, null))['layout']['preset'] === 'custom' && $upJson($upCall('GET', $upRaw2, null))['layout']['preset'] === 'focused', 'prefs endpoint: each user keeps their own layout');
+$upCall('POST', $upRaw1, json_encode(['layout' => ['preset' => 'dense']]));
+check((int) db()->value('SELECT COUNT(*) FROM user_prefs WHERE user_id = :u', ['u' => $upU1]) === 1 && $upJson($upCall('GET', $upRaw1, null))['layout'] === ['preset' => 'dense'], 'prefs endpoint: saving again replaces the row');
+
+// Bad documents and the size limit.
+check($upCall('POST', $upRaw1, json_encode(['layout' => ['preset' => 'wild']]))->status === 422, 'prefs endpoint: an unknown preset is refused');
+check($upCall('POST', $upRaw1, json_encode(['layout' => ['preset' => 'custom', 'boxes' => ['a b' => true]]]))->status === 422, 'prefs endpoint: a bad key name is refused');
+check($upCall('POST', $upRaw1, json_encode(['layout' => ['preset' => 'custom', 'boxes' => ['race' => 'yes']]]))->status === 422, 'prefs endpoint: a non-boolean choice is refused');
+check($upCall('POST', $upRaw1, '{"nope":1}')->status === 422 && $upCall('POST', $upRaw1, 'not json')->status === 422, 'prefs endpoint: a body without a layout is refused');
+$upBig = ['preset' => 'custom', 'columns' => array_fill_keys(array_map(fn ($i) => 'c' . $i, range(1, 65)), true)];
+check($upCall('POST', $upRaw1, json_encode(['layout' => $upBig]))->status === 422, 'prefs endpoint: more than 64 choices in a group is refused');
+check($upCall('POST', $upRaw1, json_encode(['layout' => ['preset' => 'dense'], 'pad' => str_repeat('x', 5000)]))->status === 413, 'prefs endpoint: a body over 4 KB is refused');
+check($upJson($upCall('GET', $upRaw1, null))['layout'] === ['preset' => 'dense'], 'prefs endpoint: refused saves leave the stored layout alone');
+check(\RaceWorks\UserPrefs::clean('other-key', ['preset' => 'dense']) === null, 'prefs: only known keys are stored');
+
+// The routes: any signed-in role, form token required (the defaults).
+$upRouter = new \RaceWorks\Core\Router();
+(require __DIR__ . '/../src/routes.php')($upRouter);
+foreach (['GET', 'POST'] as $m) {
+	$route = $upRouter->match(new Request($m, '/me/prefs/sheet-layout'));
+	check($route !== null && empty($route['options']['public']) && ($route['options']['csrf'] ?? true) !== false && !isset($route['options']['perm']), "prefs routes: {$m} needs sign-in, any role, and the form token");
+}
+// Deleting a login takes its preferences with it.
+db()->run('DELETE FROM users WHERE id = :u', ['u' => $upU2]);
+check((int) db()->value('SELECT COUNT(*) FROM user_prefs WHERE user_id = :u', ['u' => $upU2]) === 0, 'user prefs: deleting a login deletes its preferences');
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = '';
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

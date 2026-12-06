@@ -345,6 +345,7 @@ test('forecast fills the race with predicted laps and stops that reach the flag'
 	const predicted = f.rows.filter(r => r.predicted);
 	assert.strictEqual(f.rows.length - predicted.length, 30, 'real laps first');
 	assert.strictEqual(predicted.length, 45, 'predicted to the flag');
+	assert.ok(predicted.every(r => r.id === 'forecast-' + r.seq), 'a forecast row\'s id follows its lap number, so an open editor stays on that lap as laps arrive');
 	const pit = predicted.find(r => r.isPit);
 	assert.strictEqual(pit.raceLap, f.summary.windows[0].latest, 'predicted stop at the latest lap of the window');
 	assert.ok(f.rows[f.rows.length - 1].fuelLeft >= 2, 'still above reserve at the flag');
@@ -691,12 +692,18 @@ test('recent dash rate: a pit row\'s after-fill reading is the new stint\'s firs
 	assert.strictEqual(rows[6].dashRecent.laps, 3);
 });
 
-test('recent dash rate: flagged noisy when it differs from the stint rate by more than 25%', () => {
+test('recent dash rate: noisy when it differs from the stint rate by more than 25%, with the percentage and the cause', () => {
 	const spec = [['G', '1:36', null, { dash_fuel_used_l: 30 }], ['G', '1:36'], ['G', '1:36'], ['G', '1:36', null, { dash_fuel_used_l: 36 }], ['G', '1:36', null, { dash_fuel_used_l: 40 }]];
-	const rows = S.compute(imsPlan, laps(spec)).rows;
-	assert.strictEqual(rows[3].dashRecent.noisy, true, '2 L/lap recent against 9 stint');
+	const rec = S.compute(imsPlan, laps(spec)).rows[3].dashRecent;
+	assert.strictEqual(rec.noisy, true, '2 L/lap recent against 9 stint');
+	assert.strictEqual(rec.diffPct, 78);
+	assert.strictEqual(rec.cautionLaps, false);
+	assert.strictEqual(rec.wholeLitres, true);
 	const even = S.compute(imsPlan, laps([['G', '1:36', null, { dash_fuel_used_l: 3 }], ['G', '1:36', null, { dash_fuel_used_l: 6 }], ['G', '1:36', null, { dash_fuel_used_l: 9 }]])).rows;
 	assert.strictEqual(even[2].dashRecent.noisy, false);
+	const yel = S.compute(imsPlan, laps([['G', '1:36', null, { dash_fuel_used_l: 6 }], ['Y', '1:36'], ['Y', '1:36', null, { dash_fuel_used_l: 8.5 }], ['Y', '1:36', null, { dash_fuel_used_l: 9.7 }]])).rows;
+	assert.strictEqual(yel[3].dashRecent.cautionLaps, true, 'a caution lap in the window');
+	assert.strictEqual(yel[3].dashRecent.wholeLitres, false);
 });
 
 test('recent dash rate: readings do not cross a stop', () => {
@@ -1658,6 +1665,68 @@ test('problemChips: a note from the server about our laps is an amber chip', () 
 	assert.deepStrictEqual(S.problemChips(f), [{ id: 'timing-note', level: 'amber', label: 'Timing: Lap 12 is missing from official timing', source: 'timing' }]);
 	f.timing.note = 'x'.repeat(80);
 	assert.ok(S.problemChips(f)[0].label.length <= 50);
+});
+
+// ── Session over (sessionOver) ─────────────────────────────────────────
+
+test('sessionOver: checkered flag counts once OUR car crosses after it turned checkered', () => {
+	const flagAt = 5e6;
+	// The leader took it; we are still on our last lap: not over, the lap clock counts.
+	const running = S.sessionOver({ flag: 'Finish', checkeredAtMs: flagAt, lastCrossingMs: flagAt - 60000, timeLeftMs: 20000, nowMs: flagAt + 30000, expectedLapMs: 150000 });
+	assert.strictEqual(running.over, false);
+	assert.strictEqual(running.lastLap, true);
+	const done = S.sessionOver({ flag: 'Checkered ', checkeredAtMs: flagAt, lastCrossingMs: flagAt + 90000, timeLeftMs: 0, nowMs: flagAt + 91000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([done.over, done.official, done.why], [true, true, 'checkered']);
+	// Opened after the race: the flag is out and our last crossing was long ago.
+	const late = S.sessionOver({ flag: 'Finish', checkeredAtMs: flagAt, lastCrossingMs: flagAt - 3600000, timeLeftMs: 33000, nowMs: flagAt + 1000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([late.over, late.official, late.why], [true, true, 'checkered']);
+	// A checkered flag with no time it turned is not enough.
+	assert.strictEqual(S.sessionOver({ flag: 'Finish', checkeredAtMs: null, lastCrossingMs: 1e6, timeLeftMs: 600000, nowMs: 1e6 + 1000, expectedLapMs: 150000 }).official, false);
+});
+
+test('sessionOver: crossing at or after Race Monitor\'s clock end is the official finish', () => {
+	// Race1: the laps add up to 33 s left, but Race Monitor's clock ended 83 s before our crossing.
+	const r = S.sessionOver({ lastCrossingMs: 5e6, endMs: 5e6 - 83000, timeLeftMs: 33000, nowMs: 5e6 + 5000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([r.over, r.official, r.why], [true, true, 'checker']);
+});
+
+test('sessionOver: from the sheet\'s clock alone it is over but never official', () => {
+	const r = S.sessionOver({ lastCrossingMs: 1e6, timeLeftMs: -78000, nowMs: 1e6 + 1000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([r.over, r.official, r.why], [true, false, 'checker']);
+	const parked = S.sessionOver({ lastCrossingMs: 1e6, timeLeftMs: 33000, nowMs: 1e6 + 301000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([parked.over, parked.official, parked.why], [true, false, 'parked']);
+});
+
+test('sessionOver: time ran out but the last lap is still running: not over, the lap clock counts', () => {
+	const r = S.sessionOver({ lastCrossingMs: 1e6, timeLeftMs: 33000, nowMs: 1e6 + 140000, expectedLapMs: 150000 });
+	assert.strictEqual(r.over, false);
+	assert.strictEqual(r.lastLap, true, 'on the last lap');
+	assert.strictEqual(S.sessionOver({ lastCrossingMs: 1e6, timeLeftMs: 600000, nowMs: 1e6 + 140000, expectedLapMs: 150000 }).lastLap, false, 'clock still running');
+	// The same silence mid-race is not over: a long stop.
+	assert.strictEqual(S.sessionOver({ lastCrossingMs: 1e6, timeLeftMs: 3600000, nowMs: 1e6 + 900000, expectedLapMs: 150000 }).over, false);
+	assert.strictEqual(S.sessionOver({ lastCrossingMs: null, timeLeftMs: 0, nowMs: 5 }).over, false, 'no laps: never over');
+});
+
+test('sessionOver: a 30-min red that stops the official clock never makes an official finish early', () => {
+	// 4 h race of 150 s laps; lap 50 is a red flag lap of 30 min + 150 s. The official clock stops for the red,
+	// so the real end is 30 min later than the lap sum says.
+	const start = 1e9, raceMs = 4 * 3600000, lapMs = 150000, redMs = 1800000;
+	const realEnd = start + raceMs + redMs;
+	let elapsed = 0, firstSheet = null, firstOfficial = null, officialWithRm = null;
+	for (let lap = 1; lap <= 200 && elapsed < raceMs + redMs + lapMs; lap++) {
+		elapsed += lap === 50 ? lapMs + redMs : lapMs;
+		const crossing = start + elapsed;
+		for (let now = crossing + 1000; now < crossing + lapMs; now += 5000) {
+			const sheet = S.sessionOver({ flag: '', lastCrossingMs: crossing, endMs: null, timeLeftMs: raceMs - elapsed, nowMs: now, expectedLapMs: lapMs });
+			if (sheet.over && firstSheet === null) { firstSheet = crossing; }
+			if (sheet.official && firstOfficial === null) { firstOfficial = crossing; }
+			const rm = S.sessionOver({ flag: '', lastCrossingMs: crossing, endMs: realEnd, timeLeftMs: raceMs - elapsed, nowMs: now, expectedLapMs: lapMs });
+			if (rm.official && officialWithRm === null) { officialWithRm = crossing; }
+		}
+	}
+	assert.ok(firstSheet !== null && firstSheet < realEnd - 25 * 60000, 'the sheet\'s clock runs out about 30 min early');
+	assert.strictEqual(firstOfficial, null, 'but that is never official: nothing is hidden');
+	assert.ok(officialWithRm >= realEnd && officialWithRm < realEnd + lapMs, 'with Race Monitor\'s end: the first crossing after it');
 });
 
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

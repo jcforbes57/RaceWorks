@@ -43,6 +43,8 @@
 		problem: null,
 		offline: false,
 		runs: boot.runs || [],
+		// Notes typed on laps with no row yet, by lap number.
+		planned: boot.plannedNotes || {},
 		// Server clock minus this device's clock, so every screen's lap clock agrees.
 		clockOffset: boot.nowMs ? boot.nowMs - Date.now() : 0,
 		collapsedRuns: {},
@@ -148,6 +150,11 @@
 	function fmt(ms) { return ms === null || ms === undefined ? '' : S.fmtMs(ms, false, 3); }
 	function fmtClock(ms) { return ms === null || ms === undefined ? '' : S.fmtMs(ms, true, 0); }
 	function n1(v) { return v === null || v === undefined || !isFinite(v) ? '' : v.toFixed(1); }
+	/** A Used dash tooltip, with who wrote the reading first (bold in the table when typed). */
+	function withDashSource(r, tip) {
+		var who = r.dashSource === 'typed' ? 'Typed by hand' : (r.dashSource === 'telemetry' ? 'From the car\u2019s telemetry' : '');
+		return who && tip ? who + '. ' + tip : (who || tip);
+	}
 	function fuel(litres) { return litres === null || litres === undefined ? '' : (litres / U.litresPerUnit).toFixed(1); }
 	function toLitres(text) {
 		var t = String(text || '').trim().replace(',', '.');
@@ -239,8 +246,10 @@
 			function (r) { return r.fuelUncertain ? 'Stop not ticked? Assuming no fuel added: tick the stop and enter the fill.' : ''; }],
 		usedEst: ['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
 		usedDash: ['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
-			function (r) { return 'dash' + (r.dashRestart || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : ''); }, null,
-			function (r) {
+			function (r) { return 'dash' + (r.dashSource === 'typed' ? ' dash-typed' : '') + (r.dashRestart || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : '') + (!r.dashAnchor ? '' : r.dashAnchor.check ? (r.dashAfterFill ? '' : ' dash-check') : ' dash-anchored'); }, null,
+			function (r) { return withDashSource(r, (function () {
+				var anchorTip = r.dashAnchor && !(r.dashAnchor.check && r.dashAfterFill) ? window.RWFuelAnchor.describe(r.dashAnchor, function (v) { return (v / U.litresPerUnit).toFixed(2); }) : '';
+				if (anchorTip) { return anchorTip + (r.dashRestart || r.dashAfterFill || !r.dashRate ? '' : '. ' + (r.dashRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill'); }
 				if (r.dashRestart) {
 					return 'Dash went down from ' + fuel(r.dashRestart.litres) + ' ' + U.fuel + ' (lap ' + r.dashRestart.label + '): stop not ticked? Assuming no fuel added: tick the stop and enter the fill.';
 				}
@@ -252,8 +261,8 @@
 				if (!r.dashRecent) {
 					return rate(r.dashRate) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill (stint: too few readings for recent)';
 				}
-				return rate(r.dashRecent.rate) + ' ' + U.fuel + '/lap since lap ' + r.dashRecent.fromLabel + ' (' + r.dashRecent.laps + ' laps) \u00b7 stint ' + rate(r.dashRate) + ' over ' + r.dashLaps + ' laps' + (r.dashRecent.noisy ? ' (recent window noisy: whole-litre dash)' : '');
-			}],
+				return rate(r.dashRecent.rate) + ' ' + U.fuel + '/lap since lap ' + r.dashRecent.fromLabel + ' (' + r.dashRecent.laps + ' laps) \u00b7 stint ' + rate(r.dashRate) + ' over ' + r.dashLaps + ' laps' + (r.dashRecent.noisy ? ' (' + (r.dashRecent.cautionLaps ? 'recent includes caution laps' : 'recent differs from stint by ' + (r.dashRecent.diffPct === null ? 'a lot' : r.dashRecent.diffPct + '%') + (r.dashRecent.wholeLitres ? ': whole-litre dash' : '')) + ')' : '');
+			}())); }],
 		lapsToRes: ['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
 		timeToRes: ['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
 		jugsToFull: ['Jugs to full', function (r) { return jugs(r.jugsToFull); }, function () { return 'calc jugs'; }],
@@ -269,7 +278,7 @@
 		tires: ['Tires', function (r) { return setLabel(r.tireSetId, r.tires); }, function (r) { return 'calc tires' + (r.tireChange ? ' tire-change' : ''); }, null,
 			function (r) { return r.tires && Object.keys(r.tires).length ? tiresTitle(r.tires) + ' · lap ' + r.lapsOnTires + ' on these' : ''; }],
 		stop: ['Stop', function (r) { return stopSummary(r); }, function () { return 'calc stop-cell'; }, null, function (r) { return stopTitle(r); }],
-		notes: ['Notes', function (r) { return r.notes || ''; }, function () { return 'notes'; }]
+		notes: ['Notes', function (r) { return r.notes || ''; }, function () { return 'notes'; }, null, function (r) { return r.notes || ''; }]
 	};
 	function buildCols(jugMode) {
 		var names;
@@ -352,8 +361,14 @@
 			// Race mode fills in the rest of the race; the others show laps run only.
 			result = mode() === 'race' ? S.forecast(state.plan, merged()) : S.compute(state.plan, merged());
 			lastSummary = result.summary;
+			// Once the car has taken the checker nothing more is coming: no forecast rows.
+			state.raceOver = raceOverNow(result.rows).official;
+			if (state.raceOver) { result.rows = result.rows.filter(function (r) { return !r.predicted; }); }
+			result.rows.forEach(function (r) { if (r.predicted) { r.notes = state.planned[r.seq] || null; } });
 			sheetRows = result.rows;
 			lastResult = result;
+			// The forecast, for the Rivals panel (strategy-rivals.js).
+			document.dispatchEvent(new CustomEvent('rw:forecast', { detail: { summary: result.summary, plan: state.plan } }));
 		});
 		if (!result) { return null; }
 		safely('progress bar', function () { renderBar(result.summary, result.rows); });
@@ -368,6 +383,11 @@
 		safely('fuel plan', function () { renderFuelPlan(result.summary); });
 		safely('lap clock', function () { renderLapClock(result.rows); });
 		safely('plan', function () { renderPlan(result.summary.plan); });
+		// The Strategy panel (strategy-panel.js) reads the sheet from here: laps() is only called while it is open.
+		safely('strategy panel', function () {
+			window.RWSheet = { plan: state.plan, laps: merged, drivers: boot.drivers, tireSets: (boot.tires && boot.tires.sets) || [] };
+			document.dispatchEvent(new CustomEvent('rw:sheet'));
+		});
 		return result;
 	}
 
@@ -376,7 +396,14 @@
 		var head = $('sheet-head');
 		if (head.childElementCount !== COLS.length) {
 			head.textContent = '';
-			COLS.forEach(function (c) { head.appendChild(cell('th', c[0], c === COL.notes ? 'l' : '')); });
+			COLS.forEach(function (c) {
+				var th = cell('th', c[0], c === COL.notes ? 'l' : '');
+				if (colKey(c)) { th.dataset.col = colKey(c); }
+				head.appendChild(th);
+			});
+		}
+		if (window.RWLayout) {
+			RWLayout.setColumns(COLS.filter(colKey).map(function (c) { return [colKey(c), c[0].replace(/ (L|gal|lb|kg)$/, '')]; }));
 		}
 		var body = $('sheet-body');
 		var frag = document.createDocumentFragment();
@@ -385,7 +412,14 @@
 		var caret = inlineCaret();
 		var lastReal = null;
 		// An open inline editor follows its lap through the redraw; a lap that is gone takes it with it.
-		if (inline.open && IE.reanchor(rows, inline.open) < 0) { dropInline(); }
+		if (inline.open && IE.reanchor(rows, inline.open) < 0) {
+			// A forecast lap whose row just arrived: what was typed goes to that lap's notes, not away.
+			var gone = inline.open;
+			var ahead = /^forecast-(\d+)$/.exec(gone.id);
+			var typed = ahead && gone.key === 'notes' && gone.el && state.editor.is_me && gone.el.value.trim() !== String(gone.opening || '').trim() ? gone.el.value : null;
+			dropInline();
+			if (typed !== null) { setTimeout(function () { savePlannedNote(Number(ahead[1]), typed, null, gone.id); }, 0); }
+		}
 		var colKeyList = COLS.map(colKey);
 		var runsByNo = {};
 		if (mode() === 'practice' && lastSummary && lastSummary.runs) {
@@ -408,7 +442,7 @@
 			if (r.predicted) { classes.push('predicted'); }
 			if (state.outbox[r.id]) { classes.push('pending'); }
 			tr.className = classes.join(' ');
-			if (!r.predicted) { tr.dataset.lapId = r.id; }
+			tr.dataset.lapId = r.id;
 			COLS.forEach(function (c, ci) {
 				var key = colKeyList[ci];
 				var td = cell('td', c[1](r), c[2] ? c[2](r) : '');
@@ -526,6 +560,7 @@
 	document.addEventListener('rw:timing', function (e) {
 		var was = state.official.live && hmsToMs(state.official.timeToGo) !== null;
 		state.official = e.detail || { live: false };
+		noteOfficialEnd(state.official);
 		safely('stop time', tickStopTime);
 		var o = state.official;
 		var liveBand = mode() === 'race' && o.live && !o.stale ? S.liveFlagBand(o.flag) : null;
@@ -845,12 +880,59 @@
 		big.parentNode.title = x.title;
 	}
 
+	/**
+	 * The finish, once the session is over: positions from Race Monitor when
+	 * its session is still in memory (not after a reload), laps, best lap,
+	 * stops, fuel used and each driver's drive time from the sheet.
+	 */
+	function finishInfo(s) {
+		var out = { laps: s.lap, bestMs: s.bestMs, stops: s.stops, classPos: null, className: '', overall: null, fuelUsed: null, drivers: [] };
+		var F = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
+		var us = F && F.session && F.car ? F.session.byNumber(F.car) : null;
+		if (us && us.position) {
+			var list = F.session.order(us.classId);
+			out.classPos = list.indexOf(us) + 1;
+			out.className = F.session.classes[us.classId] || '';
+			// Overall only when there is more than our class on track.
+			out.overall = F.session.order().length > list.length ? us.position : null;
+		}
+		var real = (sheetRows || []).filter(function (r) { return !r.predicted; });
+		var start = S.normalisePlan(state.plan).startFuel;
+		var added = real.reduce(function (t, r) { return t + (Number(r.fuelAdded) || 0); }, 0);
+		if (start !== null && s.fuelLeft !== null && s.fuelLeft !== undefined) { out.fuelUsed = start + added - s.fuelLeft; }
+		S.stats(state.plan, merged()).drivers.forEach(function (d) {
+			if (d.driverId && d.driveMs > 0) { out.drivers.push({ name: driverNames[d.driverId] || 'Driver', ms: d.driveMs }); }
+		});
+		return out;
+	}
+
 	function racePanels(box, s) {
 		var p = s.plan;
+		var fin = state.raceOver ? finishInfo(s) : null;
 		var ofLaps = s.lap > 0 && s.finishLap ? s.finishLap : (p.totalLaps ? Math.round(p.totalLaps) : null);
 		box.classList.add('panels');
 		box.textContent = '';
 
+		if (fin) {
+			// Finished: the result in place of the clock, the stop call, fuel and the driver's time.
+			var done = panel('race fin', 'Race', OVER_WHY[raceOverNow(sheetRows).why] || 'finished');
+			bigLine(done, 'FINISHED');
+			var fl = [];
+			if (fin.classPos) { fl.push([seg(['P' + fin.classPos], ' in ' + (fin.className || 'class') + (fin.overall ? ' (P' + fin.overall + ' overall)' : ''))]); }
+			fl.push([seg([String(fin.laps)], ' laps'), seg(['best'], ' ' + (fmt(fin.bestMs) || '—'))]);
+			subLines(done, fl);
+			box.appendChild(done);
+			var st = panel('stops fin', 'Stops', 'whole race');
+			bigLine(st, String(fin.stops), fin.stops === 1 ? 'stop' : 'stops');
+			if (fin.fuelUsed !== null) { subLines(st, [[seg([fuel(fin.fuelUsed) + ' ' + U.fuel], ' fuel used')]]); }
+			box.appendChild(st);
+			if (fin.drivers.length) {
+				var dt = panel('drv fin', 'Drive time', 'race total');
+				subLines(dt, fin.drivers.map(function (d) { return [seg([d.name, 'who'], ' ' + fmtClock(d.ms))]; }));
+				box.appendChild(dt);
+			}
+			box.classList.toggle('n4', !fin.drivers.length);
+		}
 		var race = panel('race', 'Race', '');
 		race.querySelector('i').id = 'ro-race-note';
 		var rb = bigLine(race, '', 'to go');
@@ -861,8 +943,7 @@
 			raceLines.push([seg(['min drive left'], ' ', [s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met'])]);
 		}
 		subLines(race, raceLines);
-		box.appendChild(race);
-		paintRaceClock(s);
+		if (!fin) { box.appendChild(race); paintRaceClock(s); }
 
 		// Stops
 		var pi = S.pitIn(s);
@@ -890,7 +971,7 @@
 			subLines(stops, lines);
 		}
 		liveTag(stops);
-		box.appendChild(stops);
+		if (!fin) { box.appendChild(stops); }
 
 		// Fuel: the two bands keep their colours.
 		var fuelPn = panel('fuel', 'Fuel', 'laps to reserve');
@@ -907,6 +988,8 @@
 		var fuelLines = [[]];
 		if (s.measuredRate !== null) { fuelLines[0].push(seg([rate(s.measuredRate)], ' ', [U.fuel + '/lap measured'])); }
 		if (s.dashRate !== null) { fuelLines[0].push(seg([rate(s.dashRate)], ' ', [U.fuel + '/lap dash'])); }
+		var dashCal = window.RWFuelAnchor.headerText(s.dashCal);
+		if (dashCal) { var calSeg = seg([dashCal.text]); calSeg.title = dashCal.title; fuelLines[0].push(calSeg); }
 		var jugMode = s.fueling === 'jugs';
 		if (jugMode) { fuelLines.push([seg([jugs(s.jugsToFull)], ' ', ['jugs to full']), seg([n1(s.jugsToEnd)], ' ', ['jugs to end'])]); }
 		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
@@ -917,10 +1000,10 @@
 		}
 		subLines(fuelPn, fuelLines.filter(function (l) { return l.length; }));
 		liveTag(fuelPn);
-		box.appendChild(fuelPn);
+		if (!fin) { box.appendChild(fuelPn); }
 
 		// Driver: only when the engine reports drive time (summary.drive).
-		var dv = S.driverView(s.drive);
+		var dv = fin ? null : S.driverView(s.drive);
 		if (dv) {
 			var drv = panel('drv ' + dv.state, 'Driver', 'consecutive');
 			// The wording (clock deadline, "if green", "~", no-driver notes) is driveParts': one place decides.
@@ -940,7 +1023,7 @@
 			subLines(drv, dlines);
 			box.appendChild(drv);
 		}
-		box.classList.toggle('n4', !dv);
+		if (!fin) { box.classList.toggle('n4', !dv); }
 
 		// Pace: a collapsible block on a phone.
 		var pace = document.createElement('div');
@@ -979,6 +1062,12 @@
 		pace.appendChild(det);
 		box.appendChild(pace);
 
+		// Gaps: from the live session (public/js/sheet-layout.js), so it draws with the rest.
+		if (window.RWLayout) {
+			box.appendChild(RWLayout.gapsPanel());
+			RWLayout.fit(box);
+		}
+
 		pinData = { s: s, pi: pi, dv: dv, dp: dv ? driveParts(s) : null };
 		paintPinned();
 	}
@@ -1001,7 +1090,8 @@
 		}
 		var pi = pinData.pi;
 		var pit = cell('span', '', 'pit' + (pi.kind === 'now' ? ' now' : (pi.soon && pi.kind === 'in' ? ' soon' : '')));
-		if (pi.kind === 'in') {
+		if (state.raceOver) { pit.appendChild(cell('b', 'FINISHED')); }
+		else if (pi.kind === 'in') {
 			pit.appendChild(cell('b', 'PIT IN ' + pi.laps));
 			pit.appendChild(document.createTextNode(' '));
 			var wcp = S.windowClock(stopEstimate(s), boot.zone, serverNow());
@@ -1327,17 +1417,21 @@
 		// The next-lap marker rides on the now line: "L118 70s" (the lap and its countdown).
 		var nowLbl = cell('span', '', 'race-now-lbl');
 		nowLbl.style.left = pct(s.lap);
+		// Near the right edge the label sits left of the line, inside the bar.
+		if (parseFloat(pct(s.lap)) > 85) { nowLbl.classList.add('flip'); }
 		track.appendChild(nowLbl);
 
 		var legend = document.createElement('div');
 		legend.className = 'race-legend';
-		legend.appendChild(cell('span', 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run · ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
+		var fin = !!state.raceOver;
+		legend.appendChild(cell('span', fin ? 'Lap ' + s.lap + ' · ' + fmtClock(s.elapsedMs) + ' run · finished'
+			: 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run · ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
 		var right = cell('span', '', 'race-windows');
 		right.appendChild(cell('span', '', 'race-expect'));
 		right.appendChild(document.createTextNode(
-			(mode() === 'race' && !windows.length ? (s.timeLeftMs > 0 ? ' · enough fuel to the flag' : ' · race over') : '')
+			fin ? '' : (mode() === 'race' && !windows.length ? (s.timeLeftMs > 0 ? ' · enough fuel to the flag' : ' · race over') : '')
 			+ (mode() === 'race' && s.burnRate ? ' · ' + (s.burnRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap' : '')));
-		var overStops = windows.map(function (w) { return driveStopNote(s, w); }).filter(Boolean);
+		var overStops = fin ? [] : windows.map(function (w) { return driveStopNote(s, w); }).filter(Boolean);
 		if (overStops.length) { right.appendChild(cell('span', ' · ' + overStops.join(' · '), 'drv-over-note')); }
 		legend.appendChild(right);
 		box.appendChild(legend);
@@ -2195,6 +2289,51 @@
 		return null;
 	}
 	var clockRows = [];
+	/**
+	 * What Race Monitor has shown in this session: when its clock reaches 0
+	 * (from a running time to go; some races send 00:00:00 all race long),
+	 * and when its flag first turned checkered. Kept per session (its id) and
+	 * dropped when Race Monitor isn't live, so an old session's end never
+	 * finishes this one.
+	 */
+	function noteOfficialEnd(o) {
+		if (!o || !o.live) { state.rmEnd = null; return; }
+		// Keyed on Race Monitor's session id ($B), the name when that isn't to hand.
+		var F = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
+		var key = F && F.session && F.session.sessionId ? 'id:' + F.session.sessionId : 'name:' + String(o.session || '');
+		if (!state.rmEnd || state.rmEnd.session !== key) { state.rmEnd = { session: key, endMs: null, checkeredAtMs: null }; }
+		if (o.stale) { return; }
+		var togo = hmsToMs(o.timeToGo);
+		if (togo !== null && togo > 0) { state.rmEnd.endMs = serverNow() + togo; }
+		if (/finish|checker/i.test(String(o.flag || ''))) {
+			if (state.rmEnd.checkeredAtMs === null) { state.rmEnd.checkeredAtMs = serverNow(); }
+		} else {
+			state.rmEnd.checkeredAtMs = null;
+		}
+	}
+	var OVER_WHY = { checkered: 'checkered flag', checker: 'crossed after the clock ran out', parked: 'the clock ran out and no lap since' };
+	/**
+	 * Is the session over? RWStrategy.sessionOver decides, from Race
+	 * Monitor's flag (while live), our last crossing, where the clock ends
+	 * (Race Monitor's when seen, else the sheet's) and the expected lap.
+	 */
+	function raceOverNow(rows) {
+		var real = (rows || []).filter(function (r) { return !r.predicted; });
+		if (!real.length || !lastSummary) { return { over: false, why: '' }; }
+		var o = state.official;
+		var flag = o && o.live && !o.stale ? o.flag : '';
+		var last = real[real.length - 1];
+		var rm = state.rmEnd || {};
+		return S.sessionOver({
+			flag: flag,
+			checkeredAtMs: rm.checkeredAtMs || null,
+			lastCrossingMs: lastCrossingMs(rows),
+			endMs: rm.endMs || null,
+			timeLeftMs: lastSummary.timeLeftMs,
+			nowMs: serverNow(),
+			expectedLapMs: expectedLapMs(rows, last.flag || 'G')
+		});
+	}
 	function renderLapClock(rows) { clockRows = rows; tickLapClock(); }
 	function tickLapClock() {
 		// Two views of the same clock: the line under the timeline with the
@@ -2214,17 +2353,26 @@
 		var flag = liveFlagLetter() || (state.editor.is_me ? state.flag : (real.length ? real[real.length - 1].flag : 'G'));
 		var expected = expectedLapMs(clockRows, flag);
 		var from = lastCrossingMs(clockRows);
-		var over = lastSummary && lastSummary.timeLeftMs <= 0 && real.length;
+		var end = raceOverNow(clockRows);
+		var over = end.over;
+		if (end.official !== !!state.raceOver) {
+			// Race Monitor's finish came (or went) with no new lap to trigger a draw: draw the sheet again.
+			state.raceOver = end.official;
+			setTimeout(render, 0);
+		}
 		if (!expected || !from || over) {
+			// Only Race Monitor's word is "Finished"; the sheet's own clock only says it has run out.
+			var overText = !over ? '' : (end.official ? (mode() === 'race' ? 'Finished' : 'Session over') + ' (' + OVER_WHY[end.why] + ')'
+				: 'Session over by the sheet\u2019s clock (' + OVER_WHY[end.why] + ')');
 			if (dot) { dot.style.left = '0%'; }
 			if (line) { line.classList.remove('due'); }
-			if (text) { text.textContent = over ? 'Session over' : 'Lap clock starts when the next lap is entered'; }
+			if (text) { text.textContent = over ? overText : 'Lap clock starts when the next lap is entered'; }
 			if (bar) { bar.classList.remove('due'); }
 			if (lbl) {
-				lbl.textContent = '';
-				lbl.title = over ? 'Session over' : 'The lap clock starts when the next lap is entered';
+				lbl.textContent = end.official ? 'FIN' : '';
+				lbl.title = over ? overText : 'The lap clock starts when the next lap is entered';
 			}
-			if (expectEl) { expectEl.textContent = over ? 'session over' : ''; }
+			if (expectEl) { expectEl.textContent = over ? (end.official && mode() === 'race' ? 'finished' : 'session over') : ''; }
 			return;
 		}
 		var group = FLAG_GROUP[flag] || 'green';
@@ -2254,26 +2402,18 @@
 		return s.dropped ? ' (' + s.dropped + ' sample' + (s.dropped === 1 ? '' : 's') + ' over 6 laps left out)' : '';
 	}
 	function renderSuggestions(st) {
-		var wrap = $('suggest-wrap');
-		var tb = $('suggest-body');
-		if (!wrap || !tb) { return; }
-		tb.textContent = '';
-		var p = S.normalisePlan(state.plan);
-		st.drivers.concat([Object.assign({ name: 'All drivers' }, st.overall)]).forEach(function (d, i, all) {
-			var mine = (p.driverRates || {})[d.driverId] || {};
-			var green = pnum(mine.green_l) !== null ? pnum(mine.green_l) : p.green;
-			var caution = pnum(mine.caution_l) !== null ? pnum(mine.caution_l) : (p.cautionExplicit !== null ? p.cautionExplicit : green);
-			var tr = document.createElement('tr');
-			if (i === all.length - 1) { tr.className = 'total'; }
-			tr.appendChild(cell('td', d.name || (d.driverId ? (driverNames[d.driverId] || 'Driver') : 'No driver')));
-			tr.appendChild(cell('td', i === all.length - 1 ? '' : (green / U.litresPerUnit).toFixed(2), 'num'));
-			tr.appendChild(suggestCell(d, 'green', 'green'));
-			tr.appendChild(cell('td', i === all.length - 1 ? '' : (caution / U.litresPerUnit).toFixed(2), 'num'));
-			tr.appendChild(suggestCell(d, 'yellow', 'caution'));
-			tb.appendChild(tr);
+		st.drivers.forEach(function (d) {
+			var who = (boot.drivers || []).filter(function (x) { return x.id === d.driverId; })[0];
+			var tr = who && who.rates_key ? document.querySelector('#driver-rates tr[data-rates-key="' + who.rates_key + '"]') : null;
+			if (!tr) { return; }
+			[['green', 'green'], ['yellow', 'caution']].forEach(function (c) {
+				var old = tr.querySelector('td[data-suggest="' + c[1] + '"]');
+				if (!old) { return; }
+				var td = suggestCell(d, c[0], c[1]);
+				td.setAttribute('data-suggest', c[1]);
+				old.replaceWith(td);
+			});
 		});
-		wrap.hidden = !st.drivers.length;
-		$('suggest-hint').hidden = wrap.hidden;
 	}
 	function suggestCell(d, cond, rateKey) {
 		var td = cell('td', '', 'num suggest');
@@ -3021,9 +3161,10 @@
 			fuel_in_car_l: f.pit.checked && !f.full.checked ? toLitres(f.incar.value) : null,
 			fuel_added_l: f.pit.checked ? toLitres(f.added.value) : null,
 			seconds_plugged: f.pit.checked ? numOrNull(f.plugged.value) : null,
-			dash_fuel_used_l: toLitres(f.dash.value)
+			dash_fuel_used_l: null
 		};
 		var editingLap = state.editingId ? find(state.editingId) : null;
+		values.dash_fuel_used_l = IE.dashToSave(editingLap, f.dash.value, state.editDashText || '', { toLitres: toLitres });
 		var stop = f.pit.checked ? readStop(editingLap && editingLap.stop_data) : null;
 		values.stop_data = stop;
 		for (var k in values) {
@@ -3101,7 +3242,7 @@
 		f.incar.value = lap.fuel_in_car_l === null || lap.fuel_in_car_l === undefined ? '' : fuel(Number(lap.fuel_in_car_l));
 		f.added.value = lap.fuel_added_l === null || lap.fuel_added_l === undefined ? '' : fuel(Number(lap.fuel_added_l));
 		f.plugged.value = lap.seconds_plugged === null || lap.seconds_plugged === undefined ? '' : lap.seconds_plugged;
-		f.dash.value = lap.dash_fuel_used_l === null || lap.dash_fuel_used_l === undefined ? '' : fuel(Number(lap.dash_fuel_used_l));
+		f.dash.value = state.editDashText = IE.dashOpening(lap, inlineText);
 		f.notes.value = lap.notes || '';
 		fillStop(lap);
 		showPitFields(f.pit.checked);
@@ -3174,8 +3315,13 @@
 	var FLAG_CHOICES = [['G', 'Green'], ['Y', 'Yellow'], ['GY', 'Green, then yellow'], ['YG', 'Yellow, then green'], ['R', 'Red flag'], ['B', 'Black flag'], ['P', 'Pace lap']];
 	// open: the editor's cell {id, key, kind, seen, el, pop, error}. flash: the cell just saved.
 	var inline = { open: null, draft: null, flash: null, rendering: false, tip: null };
-	var inlineCtx = { parseMs: function (t) { return S.parseMs(t); }, toLitres: toLitres, numOrNull: numOrNull };
-	var inlineText = { fmtMs: function (ms) { return fmt(ms); }, fuel: fuel };
+	// Used dash as the sheet shows it, where that is not the stored value (anchored to a typed reading).
+	function shownDash(lap) {
+		var r = sheetRow(lap.id);
+		return r && r.dashAnchor && !r.dashAnchor.check ? r.dashAnchor.used : null;
+	}
+	var inlineCtx = { parseMs: function (t) { return S.parseMs(t); }, toLitres: toLitres, numOrNull: numOrNull, fuel: fuel, shownDash: shownDash };
+	var inlineText = { fmtMs: function (ms) { return fmt(ms); }, fuel: fuel, shownDash: shownDash };
 
 	function colKey(c) {
 		for (var k in COL) { if (COL[k] === c) { return k; } }
@@ -3197,15 +3343,44 @@
 	// value is refused, else {saved} (false when nothing changed). `seen` is
 	// what the browser had for the flag and pit tick when the editor opened.
 	// `before` runs just ahead of the save, whose redraw must not see the editor.
-	function saveCell(id, key, value, seen, before) {
+	function saveCell(id, key, value, seen, before, opening) {
 		var lap = find(id);
-		if (!lap) { return { saved: false }; }
-		var res = IE.applyEdit(lap, key, value, inlineCtx);
+		if (!lap) {
+			var ahead = sheetRow(id);
+			return ahead && ahead.predicted && key === 'notes' ? savePlannedNote(ahead.seq, value, before, id) : { saved: false };
+		}
+		var res = IE.applyEdit(lap, key, value, inlineCtx, opening);
 		if (res.error) { return { error: res.error }; }
 		if (!res.changed) { return { saved: false }; }
 		if (before) { before(); }
 		inline.flash = { id: id, key: key };
 		queue(IE.withSeen(res.lap, seen || IE.seenOf(lap)));
+		return { saved: true };
+	}
+
+	// A note on a lap with no row yet is saved at once, by lap number; it is not queued with the laps.
+	function savePlannedNote(seq, value, before, id) {
+		var text = String(value || '').trim().slice(0, 255);
+		var was = state.planned[seq] || '';
+		if (text === was) { return { saved: false }; }
+		if (before) { before(); }
+		inline.flash = { id: id, key: 'notes' };
+		if (text) { state.planned[seq] = text; } else { delete state.planned[seq]; }
+		render();
+		RW.postJSON('/strategy/' + planId + '/planned-note', { seq: seq, note: text })
+			.then(function (res) {
+				state.planned = res.planned_notes;
+				adoptRevision(res.revision, !!res.appended);
+				render();
+			})
+			.catch(function (err) {
+				var lost = err.status === 409 && err.data && err.data.editor;
+				if (lost) { state.editor = err.data.editor; }
+				if (was) { state.planned[seq] = was; } else { delete state.planned[seq]; }
+				state.problem = lost ? 'You are no longer in control. That note was not saved.' : 'Offline. That note was not saved.';
+				render();
+				poll();
+			});
 		return { saved: true };
 	}
 
@@ -3219,7 +3394,7 @@
 	function closeInline(save) {
 		var o = inline.open;
 		if (!o) { return true; }
-		var res = save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline) : { saved: false };
+		var res = save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline, o.opening) : { saved: false };
 		if (res.error) {
 			o.error = res.error;
 			paintInlineError();
@@ -3248,7 +3423,7 @@
 
 	function openInline(id, key, kind) {
 		if (!closeInline(true)) { return; }
-		var lap = find(id);
+		var lap = find(id) || sheetRow(id);
 		if (!lap) { return; }
 		hideTip();
 		inline.open = { id: id, key: key, kind: kind, seen: IE.seenOf(lap), el: null, pop: null, error: '' };
@@ -3259,7 +3434,7 @@
 	function editNext(dir) {
 		var o = inline.open;
 		var row = o && sheetRow(o.id);
-		var to = row ? IE.nextCell(COLS.map(colKey), sheetRows, o.id, o.key, dir) : null;
+		var to = row ? IE.nextCell(window.RWLayout ? RWLayout.keysShown(COLS.map(colKey)) : COLS.map(colKey), sheetRows, o.id, o.key, dir) : null;
 		if (!closeInline(true)) { return; }
 		if (to) { openInline(to.id, to.key, IE.kindOf(to.key, sheetRow(to.id))); }
 	}
@@ -3289,11 +3464,18 @@
 			placePopover(o, td);
 			if (o.kind === 'pit') { syncPitBoxes(o, lap); }
 		} else {
-			if (!o.el) { o.el = buildInput(o, lap); }
+			if (!o.el) { o.el = buildInput(o, lap); o.opening = o.el.value; }
 			td.textContent = '';
 			td.appendChild(o.el);
+			fitTextarea(o.el);
 		}
 		if (o.error) { paintInlineError(); }
+	}
+
+	function fitTextarea(el) {
+		if (el.tagName !== 'TEXTAREA') { return; }
+		el.style.height = 'auto';
+		el.style.height = el.scrollHeight + 'px';
 	}
 
 	function buildInput(o, lap) {
@@ -3314,8 +3496,9 @@
 			el.addEventListener('pointerdown', function () { delete el.dataset.keyed; });
 			el.addEventListener('change', function () { if (!el.dataset.keyed) { closeInline(true); } });
 		} else {
-			el = document.createElement('input');
-			el.type = 'text';
+			// Notes wrap onto further lines, so the editor grows in height, never in width.
+			el = document.createElement(o.key === 'notes' ? 'textarea' : 'input');
+			if (o.key === 'notes') { el.rows = 1; el.maxLength = 255; } else { el.type = 'text'; }
 			el.value = IE.initialText(lap, o.key, inlineText);
 			if (o.kind === 'fuel') { el.inputMode = 'decimal'; }
 			el.setAttribute('enterkeyhint', 'done');
@@ -3323,6 +3506,7 @@
 			el.spellcheck = false;
 			el.addEventListener('input', function () {
 				if (o.error) { o.error = ''; paintInlineError(); }
+				fitTextarea(el);
 			});
 		}
 		el.className = 'ie-input ie-' + o.key;
@@ -3616,6 +3800,7 @@
 					state.clockOffset = res.nowMs - (asked + Date.now()) / 2;
 				}
 				if (res.runs) { state.runs = res.runs; }
+				if (res.planned_notes) { state.planned = res.planned_notes; }
 				var wasMe = state.editor.is_me;
 				state.editor = res.editor;
 				if (res.telemetry) { state.telemetry = res.telemetry; }

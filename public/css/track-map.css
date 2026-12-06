@@ -1,0 +1,37 @@
+/* The track map (templates/strategy/_track_map.php, public/js/track-map.js). */
+.track-map { margin: 22px 0; }
+.track-map .tm-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.track-map summary.tm-head { cursor: pointer; list-style: none; }
+.track-map summary.tm-head::-webkit-details-marker { display: none; }
+.track-map summary.tm-head h2::before { content: "\25B8"; display: inline-block; width: 1em; color: var(--text-3); }
+.track-map[open] summary.tm-head h2::before { content: "\25BE"; }
+.track-map .tm-head h2, .track-map .tm-head h1 { margin: 0; }
+.track-map .tm-pop { margin-left: auto; }
+.track-map .tm-classes { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.track-map .tm-classes .btn[aria-pressed="true"] { border-color: var(--orange); color: var(--text); }
+.track-map .tm-stage { background: var(--bg-raise); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; }
+.track-map .tm-svg { display: block; width: 100%; height: auto; max-height: 70vh; }
+.track-map.tm-full .tm-svg { height: calc(100vh - 230px); max-height: none; min-height: 360px; }
+.track-map .tm-empty { margin: 24px 12px; }
+.track-map .tm-notes { margin: 6px 0 0; }
+
+.tm-road-edge { fill: none; stroke: #2c2f36; stroke-linejoin: round; }
+.tm-road { fill: none; stroke: #4a4f5a; stroke-linejoin: round; }
+.tm-sf { stroke: var(--text); }
+
+/* Cars: our class solid, other classes faded, our car orange and on top. */
+.tm-car circle { fill: #3d8bfd; stroke: #0c0c0c; }
+.tm-car.tm-other circle { fill: #8a8f99; opacity: 0.5; }
+.tm-car.tm-us circle { fill: var(--orange); stroke: var(--text); }
+/* Estimated from timing: a dashed ring. */
+.tm-car.tm-est circle { stroke: var(--text); stroke-dasharray: 3 2; fill-opacity: 0.7; }
+.tm-car.tm-other.tm-est circle { stroke: #8a8f99; }
+.tm-car.tm-us.tm-est circle { stroke: var(--orange); fill-opacity: 0.55; }
+.tm-car.tm-held circle { fill-opacity: 0.4; }
+.tm-car text {
+	display: none; fill: var(--text); text-anchor: middle; font-family: var(--mono); font-weight: 700;
+	paint-order: stroke; stroke: #000; stroke-linejoin: round; pointer-events: none;
+}
+.tm-car:hover text, .tm-car.tm-label text { display: inline; }
+.tm-car.tm-us text { fill: var(--orange); }
+.tm-car:hover circle { stroke: var(--yellow); }

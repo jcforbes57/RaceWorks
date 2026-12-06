@@ -19,11 +19,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory();
+		module.exports = factory(require('./fuel-anchor.js'));
 	} else {
-		root.RWStrategy = factory();
+		root.RWStrategy = factory(root.RWFuelAnchor);
 	}
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (FuelAnchor) {
 	'use strict';
 
 	function num(v) {
@@ -186,7 +186,7 @@
 				best = { back: back, r: r };
 			}
 		});
-		return best === null ? null : { rate: (used - best.r.used) / best.back, laps: best.back, fromLabel: best.r.row.label };
+		return best === null ? null : { rate: (used - best.r.used) / best.back, laps: best.back, fromLabel: best.r.row.label, fromIndex: best.r.i, fromUsed: best.r.used };
 	}
 
 	function compute(plan, laps) {
@@ -224,6 +224,8 @@
 
 		var ordered = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
 			.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+		// Used dash from the fuel counter, anchored to typed readings and calibrated (fuel-anchor.js).
+		var anchored = FuelAnchor.anchor(ordered);
 
 		ordered.forEach(function (lap, index) {
 			var flag = lap.flag || 'G';
@@ -263,7 +265,14 @@
 			// from there. On a pit lap it's read on the in-lap, before the fill.
 			// A "fuel in car" reading on the same lap is more direct and wins.
 			var dashUsed = num(lap.dash_fuel_used_l);
+			if (anchored.rows[index]) {
+				row.dashAnchor = anchored.rows[index];
+				dashUsed = row.dashAnchor.used;
+			}
 			row.usedDash = dashUsed;
+			// Who wrote the reading: the sheet shows a typed one in bold.
+			var dashSrc = num(lap.dash_fuel_used_l) !== null ? FuelAnchor.sourceOf(lap, ordered[index + 1]) : null;
+			row.dashSource = dashSrc && dashSrc.sure ? dashSrc.kind : null;
 			// The dash only counts up between fills. A pit row's reading lower than
 			// the stint's was read after the fill (the car crosses the line after
 			// the stop), so it starts the new stint: handled after the stop below.
@@ -314,9 +323,16 @@
 					dashRate = (dashUsed - dashBaseUsed) / row.dashLaps;
 					row.dashRate = dashRate;
 					row.dashRecent = recentDashRate(dashReadings, row.dashLaps, dashUsed);
-					if (row.dashRecent) { row.dashRecent.noisy = Math.abs(row.dashRecent.rate - dashRate) > 0.25 * dashRate; }
+					if (row.dashRecent) {
+						var rec = row.dashRecent;
+						rec.diffPct = dashRate > 0 ? Math.round(Math.abs(rec.rate - dashRate) / dashRate * 100) : null;
+						rec.noisy = rec.diffPct === null || rec.diffPct > 25;
+						var recentWindow = ordered.slice(rec.fromIndex + 1, index + 1);
+						rec.cautionLaps = recentWindow.some(function (w) { return (w.flag || 'G') !== 'G' || !!Number(w.fuel_save); });
+						rec.wholeLitres = Math.abs(dashUsed - Math.round(dashUsed)) < 0.001 && Math.abs(rec.fromUsed - Math.round(rec.fromUsed)) < 0.001;
+					}
 				}
-				dashReadings.push({ n: row.dashLaps, used: dashUsed, row: row });
+				dashReadings.push({ n: row.dashLaps, used: dashUsed, row: row, i: index });
 				if (!isPit) {
 					row.fuelSource = 'dash';
 				}
@@ -449,7 +465,7 @@
 					dashRate = afterFill;
 					row.dashRate = dashRate;
 					row.dashLaps = 1;
-					dashReadings.push({ n: 1, used: afterFill, row: row });
+					dashReadings.push({ n: 1, used: afterFill, row: row, i: index });
 				} else {
 					// A typed "fuel in car" is the fuel at the line already (F = M).
 					if (row.fuelSource !== 'reading') {
@@ -520,6 +536,11 @@
 			prevPit = isPit;
 		});
 
+		rows.forEach(function (r) {
+			if (r.dashAnchor && r.dashAnchor.anchor) {
+				r.dashAnchor.anchor.label = rows[r.dashAnchor.anchor.index].label;
+			}
+		});
 		var last = rows.length ? rows[rows.length - 1] : null;
 		var pre = planSummary(plan);
 		var summary = {
@@ -552,6 +573,7 @@
 			minDriveLeftMs: p.minDriveMs !== null ? Math.max(p.minDriveMs - (last ? last.stintMs : 0), 0) : null,
 			stintStartFuel: stintStartFuel,
 			dashRate: dashRate,
+			dashCal: anchored.k,
 			measuredRate: measuredRate,
 			jugsToFull: p.jugFill ? Math.max(p.capacity - fuel, 0) / p.jugFill : null,
 			jugsToEnd: last ? last.jugsToEnd : null,
@@ -1051,7 +1073,7 @@
 		for (var i = 1; i <= n; i++) {
 			var isPit = !!pits[s.lap + i];
 			synth.push({
-				id: 'forecast-' + i,
+				id: 'forecast-' + (maxSeq + i),
 				seq: maxSeq + i,
 				flag: 'G',
 				lap_ms: avgG + (isPit ? pitExtra : 0),
@@ -1544,6 +1566,66 @@
 	}
 
 	/**
+	 * Is the session over (the car has taken the checker, or parked after the
+	 * clock ran out)? One rule for every part of the sheet that asks.
+	 *
+	 * in: { flag (Race Monitor's flag text while live, else ''),
+	 *       checkeredAtMs (wall clock when that flag first turned checkered),
+	 *       lastCrossingMs (wall clock of our last line crossing, null: none),
+	 *       endMs (wall clock when Race Monitor's clock reaches 0, from its
+	 *              running time to go in this session; null when not seen),
+	 *       timeLeftMs (the sheet's time left at the last crossing),
+	 *       nowMs, expectedLapMs }
+	 *
+	 * official (Race Monitor says so; the sheet may hide what's still coming):
+	 *   'checkered'  our crossing after the flag turned checkered, or the
+	 *                flag out and no crossing of ours for 2 expected laps
+	 *   'checker'    our crossing at or after Race Monitor's clock end
+	 * from the sheet alone (only the lap clock may say so: the sheet's clock
+	 * adds up lap times, so a red flag that stops the official clock, or a
+	 * lap counted twice, puts it ahead):
+	 *   'checker'    our crossing at or after the sheet's clock end
+	 *   'parked'     past the end and no crossing for 2 expected laps
+	 * With the clock run out (or the checkered flag out) and our last lap
+	 * still running, it is not over: lastLap is true and the lap clock counts.
+	 * Returns { over, official, why, lastLap, endMs }.
+	 */
+	function sessionOver(inp) {
+		var crossing = num(inp.lastCrossingMs);
+		var rmEnd = num(inp.endMs);
+		var checkered = /finish|checker/.test(String(inp.flag || '').toLowerCase());
+		var flagAt = num(inp.checkeredAtMs);
+		var res = function (over, official, why, lastLap, end) { return { over: over, official: official, why: why, lastLap: lastLap, endMs: end }; };
+		if (crossing === null) {
+			return res(false, false, '', false, rmEnd);
+		}
+		if (checkered && flagAt !== null && crossing >= flagAt) {
+			return res(true, true, 'checkered', false, rmEnd);
+		}
+		if (rmEnd !== null && crossing >= rmEnd) {
+			return res(true, true, 'checker', false, rmEnd);
+		}
+		var now = num(inp.nowMs);
+		var lap = num(inp.expectedLapMs);
+		// The flag is out and we haven't crossed for 2 laps (opened after the race, or parked): finished.
+		if (checkered && lap > 0 && now !== null && now - crossing > 2 * lap) {
+			return res(true, true, 'checkered', false, rmEnd);
+		}
+		var end = rmEnd;
+		if (end === null && num(inp.timeLeftMs) !== null) {
+			end = crossing + num(inp.timeLeftMs);
+		}
+		if (end !== null && rmEnd === null && crossing >= end) {
+			return res(true, false, 'checker', false, end);
+		}
+		var past = end !== null && now !== null && now > end;
+		if (past && lap > 0 && now - crossing > 2 * lap) {
+			return res(true, false, 'parked', false, end);
+		}
+		return res(false, false, '', past || checkered, end);
+	}
+
+	/**
 	 * Until when something still going (a flag with no end) counts: now, or
 	 * when telemetry was last seen once that is more than staleS ago.
 	 */
@@ -1956,6 +2038,7 @@
 		stopKind: stopKind,
 		stopTime: stopTime,
 		isCautionFlagText: isCautionFlagText,
+		median: median,
 		flagBand: flagBand,
 		liveFlagBand: liveFlagBand,
 		flagSpans: flagSpans,
@@ -1963,6 +2046,7 @@
 		msToLap: msToLap,
 		raceClockStart: raceClockStart,
 		liveUntil: liveUntil,
+		sessionOver: sessionOver,
 		redPeriods: redPeriods,
 		lapToMs: lapToMs,
 		compute: compute,
