@@ -998,6 +998,15 @@ table.grid tr.warn td { color: var(--orange); }
 .ft-trend.bad { color: var(--orange); }
 .ft-ghost { border-left-color: var(--yellow); }
 .field-timing .table-scroll { max-height: 480px; overflow-y: auto; }
+/* Rivals: in-class stops and yellow pits (public/js/strategy-rivals.js), under the Field. */
+.rivals-panel { margin: 0 0 22px; }
+.rivals-panel > summary { cursor: pointer; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-2); padding: 8px 0; }
+.rivals-verdict { margin: 8px 0; }
+.rivals-verdict.good { color: var(--green-hi); }
+.rivals-verdict.warn { color: var(--orange); }
+.rivals-table td.good { color: var(--green-hi); }
+.rivals-table td.bad { color: var(--orange); }
+.rivals-table .rivals-conf-low { color: var(--text-3); }
 .ft-table thead th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
 .ft-table tr.ft-us-row td { background: var(--green-tint); font-weight: 700; }
 .ft-table tr.ft-us-row td:first-child { box-shadow: inset 3px 0 0 var(--green); }
