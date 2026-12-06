@@ -321,14 +321,22 @@ final class TrackSectors {
 			$s->execute('DELETE FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $track['id']]);
 			$s->execute('DELETE FROM track_corners WHERE team_id = :team_id AND track_id = :t', ['t' => $track['id']]);
 			foreach ($cleanMarks as $m) {
-				$s->insert('track_sector_marks', ['id' => $m['id'], 'track_id' => $track['id'], 'name' => $m['name'], 'lat' => round($m['lat'], 6), 'lon' => round($m['lon'], 6)], false);
+				$s->insert('track_sector_marks', ['id' => self::freeId($s, 'track_sector_marks', $m['id']), 'track_id' => $track['id'], 'name' => $m['name'], 'lat' => round($m['lat'], 6), 'lon' => round($m['lon'], 6)], false);
 			}
 			foreach ($cleanCorners as $c) {
-				$s->insert('track_corners', ['id' => $c['id'], 'track_id' => $track['id'], 'number' => $c['number'], 'name' => $c['name'], 'lat' => round($c['lat'], 6), 'lon' => round($c['lon'], 6), 'confirmed' => $c['confirmed']], false);
+				$s->insert('track_corners', ['id' => self::freeId($s, 'track_corners', $c['id']), 'track_id' => $track['id'], 'number' => $c['number'], 'name' => $c['name'], 'lat' => round($c['lat'], 6), 'lon' => round($c['lon'], 6), 'confirmed' => $c['confirmed']], false);
 			}
 			$s->audit('tracks', $track['id'], 'update', ['sectors' => [null, count($cleanMarks) . ' boundaries, ' . count($cleanCorners) . ' corners']]);
 		});
 		return [];
+	}
+
+	/** The id the editor made for a row if it is a UUID nobody holds yet (ids are global, so another team's row can't be clobbered or collided with), else null for a new one. */
+	private static function freeId(Scope $s, string $table, mixed $id): ?string {
+		if (!is_string($id) || !\RaceWorks\Core\Uuid::valid($id)) {
+			return null;
+		}
+		return $s->db()->value("SELECT COUNT(*) FROM `{$table}` WHERE id = :id", ['id' => $id]) ? null : $id;
 	}
 
 	/** @return ?array{0: float, 1: float} */

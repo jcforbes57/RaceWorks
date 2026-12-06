@@ -2913,6 +2913,14 @@ check(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false) ==
 check($tsTry(['boundaries' => [], 'corners' => []]) === [] && TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false)['sectors'][0]['share'] === 1.0, 'sectors: saving nothing clears them, leaving one sector, the whole lap');
 $tsTry($tsDoc);
 
+// A row id from the editor is kept when free; one already held (by this or another team) is never reused.
+$tsMine = $a->value('SELECT id FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t LIMIT 1', ['t' => $tsTrack]);
+$tsTheirs = $b->insert('tracks', ['name' => 'B track', 'timezone' => 'Europe/London']);
+$b->insert('track_sector_marks', ['id' => '01a2aaaa-0000-7000-8000-000000000001', 'track_id' => $tsTheirs, 'lat' => 1, 'lon' => 1], false);
+check($tsTry(['boundaries' => [['id' => '01a2aaaa-0000-7000-8000-000000000001', 'lat' => $tsAt(0.4)['lat'], 'lon' => $tsAt(0.4)['lon']]]]) === [] && (int) $b->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id') === 1 && $a->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrack]) == 1, 'sectors: an id another team already holds is not reused, and its row is untouched');
+check($tsTry(['boundaries' => [['id' => '01a2bbbb-0000-7000-8000-000000000002', 'lat' => $tsAt(0.4)['lat'], 'lon' => $tsAt(0.4)['lon']]]]) === [] && $a->value('SELECT id FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrack]) === '01a2bbbb-0000-7000-8000-000000000002', 'sectors: a free id from the editor is kept');
+$tsTry($tsDoc);
+
 // A track with no outline yet: stored as placed, no distances.
 check(TrackSectors::save($a, $a->find('tracks', $tsTrackNoMap), ['boundaries' => [['lat' => 30.1, 'lon' => -97.6], ['lat' => 30.2, 'lon' => -97.5]]], $tsNow) === [], 'sectors: a track with no outline still saves its marks');
 $tsNoMap = TrackSectors::document($a, $a->find('tracks', $tsTrackNoMap), $tsNow, true);
@@ -2920,7 +2928,7 @@ check($tsNoMap['outline'] === null && $tsNoMap['length_m'] === null && $tsNoMap[
 
 // Team isolation.
 check($b->find('tracks', $tsTrack) === null && TrackSectors::find($b, $tsTrack) === null && TrackSectors::find($b, 'cota') === null, 'sectors: another team cannot find the track by id or slug');
-check((int) $b->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id') === 0, 'sectors: team B sees none of team A\'s marks');
+check((int) $b->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrack]) === 0, 'sectors: team B sees none of team A\'s marks');
 check(TrackSectors::find($a, 'cota')['id'] === $tsTrack && TrackSectors::find($a, 'Circuit of the Americas')['id'] === $tsTrack && TrackSectors::find($a, $tsTrack)['id'] === $tsTrack && TrackSectors::find($a, 'nope') === null, 'sectors: a track is found by id, short-name slug or name slug');
 
 // The API and the editor's routes, through the whole app.
