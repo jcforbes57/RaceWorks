@@ -251,6 +251,25 @@ $a->execute("UPDATE strategy_laps SET is_pit = 0, stop_data = NULL WHERE team_id
 \RaceWorks\RunSheetTires::syncInstalled($a, $race);
 check($onCar('tire') === 'S-2' && $onCar('wheel') === 'W-2', 'tire sync: undoing the second stop leaves the first stop\'s tire on');
 
+// ── Jug weights: a pit lap on the run sheet gets its stop without "New stop" ─
+$stopsOf = fn ($plan) => array_map('intval', $a->column('SELECT stop_no FROM fuel_stops WHERE team_id = :team_id AND plan_id = :p ORDER BY stop_no', ['p' => $plan]));
+$hadJugs = (bool) $a->value('SELECT 1 FROM fuel_jugs WHERE team_id = :team_id AND is_active = 1 LIMIT 1');
+check($hadJugs || (\RaceWorks\FuelJugs::ensureStops($a, $race) === 0 && $stopsOf($race) === []), 'jug stops: nothing for a team with no jugs');
+$a->insert('fuel_jugs', ['label' => 'J1', 'capacity_l' => 20, 'empty_kg' => 2.5]);
+// $race has one pit lap now (lap 2, from the tire tests above).
+check(\RaceWorks\FuelJugs::ensureStops($a, $race) === 1 && $stopsOf($race) === [1], 'jug stops: one pit lap, one stop');
+check(\RaceWorks\FuelJugs::ensureStops($a, $race) === 0, 'jug stops: running again adds nothing');
+$a->execute("UPDATE strategy_laps SET is_pit = 1 WHERE team_id = :team_id AND plan_id = :p AND seq = 4", ['p' => $race]);
+\RaceWorks\FuelJugs::ensureStops($a, $race);
+check($stopsOf($race) === [1, 2], 'jug stops: a second pit lap adds stop 2');
+$a->insert('fuel_stops', ['plan_id' => $race, 'stop_no' => 3]);  // tapped New stop before the car came in
+$a->execute("UPDATE strategy_laps SET is_pit = 1 WHERE team_id = :team_id AND plan_id = :p AND seq = 1", ['p' => $race]);
+\RaceWorks\FuelJugs::ensureStops($a, $race);
+check($stopsOf($race) === [1, 2, 3], 'jug stops: a stop made early with New stop counts for the next pit lap');
+$a->execute("UPDATE strategy_laps SET is_pit = 0 WHERE team_id = :team_id AND plan_id = :p AND seq IN (1, 4)", ['p' => $race]);
+\RaceWorks\FuelJugs::ensureStops($a, $race);
+check($stopsOf($race) === [1, 2, 3], 'jug stops: un-ticking a pit lap never deletes a stop (it may hold weights)');
+
 // Sub-jobs: "-" lines nest under the heading above; a heading follows its sub-jobs.
 $jl = $a->insert('job_lists', ['title' => 'Unpack & Setup']);
 foreach (['Unpack Trailer - Items to Garage:', '-Tire carts', '-Tool box', 'Unpack Trailer - Items to Pit Lane:', '-Timing stand', '-Fire extinguisher', 'Fuel up'] as $n => $t) {
@@ -601,6 +620,13 @@ check((float) $refuelRow['dash_fuel_used_l'] === 16.1 && $refuelRow['notes'] ===
 check((float) $refuelRow['telemetry_fuel_before_l'] === 16.1 && (float) $refuelRow['telemetry_fuel_after_l'] === 0.4, 'the readings before and after the fill are kept on the row');
 $kept = Telemetry::keepFilled(['notes' => null, 'lap_ms' => null, 'dash_fuel_used_l' => null, 'entered_ms' => null] + $refuelRow, $refuelRow, $editor);
 check($kept['notes'] === 'refuel detected', 'completing the row without notes keeps telemetry\'s note');
+check((float) $kept['dash_fuel_used_l'] === 16.1, 'a blank Used dash from a browser that never saw the reading keeps telemetry\'s');
+// A wrong number typed over telemetry's reading, then blanked by someone who saw it: telemetry's comes back.
+$typedOver = ['dash_fuel_used_l' => '22.00', 'dash_fuel_source' => 'typed'] + $refuelRow;
+$cleared = Telemetry::keepFilled(['dash_fuel_used_l' => null] + $typedOver, $typedOver, $editor, null, null, 22.0);
+check((float) $cleared['dash_fuel_used_l'] === 16.1 && !empty($cleared['_dash_restored']), 'blanking a typed Used dash on a telemetry lap puts telemetry\'s reading back (before the fill, on a pit lap)');
+$stale = Telemetry::keepFilled(['dash_fuel_used_l' => null] + $typedOver, $typedOver, $editor, null, null, 19.5);
+check((float) $stale['dash_fuel_used_l'] === 22.0, 'a blank from a browser that saw a different value keeps what\'s stored');
 
 // The fuel went in on the out-lap (pit box past the line) and the crew ticked the in-lap first.
 $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(7, $t0 + 520000, ['stats' => ['calc_fuel_used_l' => ['min' => 0.4, 'max' => 3.0, 'avg' => 1, 'first' => 0.4, 'last' => 3.0, 'n' => 1000], 'calc_fuel_trusted' => $trusted, 'calc_fuel_refuels' => $counter(1)]])]]);

@@ -114,11 +114,15 @@
 		return '';
 	}
 
-	// The flag and pit tick the browser had when the editor opened: the server
-	// tells a real change from a copy that predates telemetry's.
-	function seenOf(lap) { return { flag: lap.flag || null, is_pit: Number(lap.is_pit) || 0 }; }
+	// The flag, pit tick and Used dash the browser had when the editor opened:
+	// the server tells a real change from a copy that predates telemetry's
+	// (a blank Used dash clears it only when the browser had seen the value).
+	function seenOf(lap) {
+		return { flag: lap.flag || null, is_pit: Number(lap.is_pit) || 0, dash: blank(lap.dash_fuel_used_l) ? null : Number(lap.dash_fuel_used_l) };
+	}
 	function withSeen(lap, seen) {
-		return Object.assign({}, lap, { is_pit_seen: seen ? seen.is_pit : null, flag_seen: seen ? seen.flag || null : null });
+		return Object.assign({}, lap, { is_pit_seen: seen ? seen.is_pit : null, flag_seen: seen ? seen.flag || null : null,
+			dash_seen: seen && seen.dash !== undefined ? seen.dash : null });
 	}
 
 	var FUEL_ERROR = 'Fuel and seconds must be numbers.';

@@ -95,6 +95,39 @@ final class FuelJugs {
 	}
 
 	/**
+	 * One jug-weights stop per pit lap on the run sheet: when the sheet has
+	 * more pit laps than the plan has stops, add the missing ones (empty,
+	 * numbered on from the last), so nobody has to tap New stop. Stop N goes
+	 * with the Nth pit lap, as everywhere else on the page.
+	 *
+	 * Only ever adds: a stop weighed ahead of the car coming in (New stop
+	 * tapped early) is already there and counts, and a stop whose pit lap is
+	 * later un-ticked keeps whatever weights it has. Nothing happens for a
+	 * team with no jugs. Returns how many stops were added.
+	 */
+	public static function ensureStops(Scope $s, string $planId): int {
+		if (!$s->value('SELECT 1 FROM fuel_jugs WHERE team_id = :team_id AND is_active = 1 LIMIT 1')) {
+			return 0;
+		}
+		$pits = (int) $s->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL AND is_pit = 1', ['plan' => $planId]);
+		$have = (int) $s->value('SELECT COALESCE(MAX(stop_no), 0) FROM fuel_stops WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $planId]);
+		$added = 0;
+		for ($no = $have + 1; $no <= $pits; $no++) {
+			try {
+				$s->insert('fuel_stops', ['plan_id' => $planId, 'stop_no' => $no]);
+				$added++;
+			} catch (\PDOException $e) {
+				// Telemetry and a lap save adding the same stop at once: the
+				// unique (plan_id, stop_no) key lets one win; the stop exists.
+				if ($e->getCode() !== '23000') {
+					throw $e;
+				}
+			}
+		}
+		return $added;
+	}
+
+	/**
 	 * Every fuel stop of a plan with its totals, oldest first.
 	 * @return array<int, array> stop rows plus 'calc' (see stop())
 	 */
