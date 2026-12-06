@@ -1563,6 +1563,51 @@
 	}
 
 	/**
+	 * Is the session over (the car has taken the checker, or parked after the
+	 * clock ran out)? One rule for every part of the sheet that asks.
+	 *
+	 * in: { flag (Race Monitor's flag text, '' when not live),
+	 *       lastCrossingMs (wall clock of our last line crossing, null: none),
+	 *       endMs (wall clock when the race clock reaches 0: Race Monitor's
+	 *              time to go when it was seen, else null),
+	 *       timeLeftMs (the sheet's time left at the last crossing),
+	 *       nowMs, expectedLapMs }
+	 * The clock end is endMs when known, else the last crossing plus the
+	 * sheet's time left there. Over when:
+	 *   'checkered'  Race Monitor shows the finish / checkered flag
+	 *   'checker'    our last crossing came at or after the clock end
+	 *   'parked'     the clock has ended and no crossing for 2 expected laps
+	 * With the clock run out and the last lap still running, it is not over:
+	 * the lap clock keeps counting. Returns { over, why, lastLap, endMs }.
+	 */
+	function sessionOver(inp) {
+		var flag = String(inp.flag || '').toLowerCase();
+		if (/finish|checker/.test(flag)) {
+			return { over: true, why: 'checkered', lastLap: false, endMs: num(inp.endMs) };
+		}
+		var crossing = num(inp.lastCrossingMs);
+		if (crossing === null) {
+			return { over: false, why: '', lastLap: false, endMs: num(inp.endMs) };
+		}
+		var end = num(inp.endMs);
+		if (end === null && num(inp.timeLeftMs) !== null) {
+			end = crossing + num(inp.timeLeftMs);
+		}
+		if (end === null) {
+			return { over: false, why: '', lastLap: false, endMs: null };
+		}
+		if (crossing >= end) {
+			return { over: true, why: 'checker', lastLap: false, endMs: end };
+		}
+		var now = num(inp.nowMs);
+		var lap = num(inp.expectedLapMs);
+		if (now !== null && now > end && lap > 0 && now - crossing > 2 * lap) {
+			return { over: true, why: 'parked', lastLap: false, endMs: end };
+		}
+		return { over: false, why: '', lastLap: now !== null && now > end, endMs: end };
+	}
+
+	/**
 	 * Until when something still going (a flag with no end) counts: now, or
 	 * when telemetry was last seen once that is more than staleS ago.
 	 */
@@ -1983,6 +2028,7 @@
 		msToLap: msToLap,
 		raceClockStart: raceClockStart,
 		liveUntil: liveUntil,
+		sessionOver: sessionOver,
 		redPeriods: redPeriods,
 		lapToMs: lapToMs,
 		compute: compute,

@@ -1667,4 +1667,38 @@ test('problemChips: a note from the server about our laps is an amber chip', () 
 	assert.ok(S.problemChips(f)[0].label.length <= 50);
 });
 
+// ── Session over (sessionOver) ─────────────────────────────────────────
+
+test('sessionOver: Race Monitor\'s finish / checkered flag ends it', () => {
+	assert.strictEqual(S.sessionOver({ flag: 'Finish', lastCrossingMs: 1000, timeLeftMs: 600000, nowMs: 2000, expectedLapMs: 150000 }).why, 'checkered');
+	assert.strictEqual(S.sessionOver({ flag: 'Checkered ', lastCrossingMs: null }).over, true);
+	assert.strictEqual(S.sessionOver({ flag: 'Green', lastCrossingMs: 1000, timeLeftMs: 600000, nowMs: 2000, expectedLapMs: 150000 }).over, false);
+});
+
+test('sessionOver: time runs out, then the car crosses the line: over (took the checker)', () => {
+	// The sheet's own clock: time left at the last crossing is already 0 or less.
+	assert.strictEqual(S.sessionOver({ lastCrossingMs: 1e6, timeLeftMs: -78000, nowMs: 1e6 + 1000, expectedLapMs: 150000 }).why, 'checker');
+	// Race Monitor's clock end seen live: we crossed after it, though the laps add up to 33 s left (Race1).
+	const r = S.sessionOver({ lastCrossingMs: 5e6, endMs: 5e6 - 83000, timeLeftMs: 33000, nowMs: 5e6 + 5000, expectedLapMs: 150000 });
+	assert.strictEqual(r.over, true);
+	assert.strictEqual(r.why, 'checker');
+});
+
+test('sessionOver: time ran out but the last lap is still running: not over, the lap clock counts', () => {
+	const r = S.sessionOver({ lastCrossingMs: 1e6, timeLeftMs: 33000, nowMs: 1e6 + 140000, expectedLapMs: 150000 });
+	assert.strictEqual(r.over, false);
+	assert.strictEqual(r.lastLap, true, 'on the last lap');
+	assert.strictEqual(S.sessionOver({ lastCrossingMs: 1e6, timeLeftMs: 600000, nowMs: 1e6 + 140000, expectedLapMs: 150000 }).lastLap, false, 'clock still running');
+});
+
+test('sessionOver: clock ended and no crossing for two expected laps: parked, over', () => {
+	const r = S.sessionOver({ lastCrossingMs: 1e6, timeLeftMs: 33000, nowMs: 1e6 + 301000, expectedLapMs: 150000 });
+	assert.strictEqual(r.over, true);
+	assert.strictEqual(r.why, 'parked');
+	// The same silence mid-race (clock still running) is not "over": a long stop or a red flag.
+	assert.strictEqual(S.sessionOver({ lastCrossingMs: 1e6, timeLeftMs: 3600000, nowMs: 1e6 + 900000, expectedLapMs: 150000 }).over, false);
+	// No laps yet, no clock: never over.
+	assert.strictEqual(S.sessionOver({ lastCrossingMs: null, timeLeftMs: 0, nowMs: 5 }).over, false);
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
