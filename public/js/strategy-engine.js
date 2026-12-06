@@ -1566,45 +1566,60 @@
 	 * Is the session over (the car has taken the checker, or parked after the
 	 * clock ran out)? One rule for every part of the sheet that asks.
 	 *
-	 * in: { flag (Race Monitor's flag text, '' when not live),
+	 * in: { flag (Race Monitor's flag text while live, else ''),
+	 *       checkeredAtMs (wall clock when that flag first turned checkered),
 	 *       lastCrossingMs (wall clock of our last line crossing, null: none),
-	 *       endMs (wall clock when the race clock reaches 0: Race Monitor's
-	 *              time to go when it was seen, else null),
+	 *       endMs (wall clock when Race Monitor's clock reaches 0, from its
+	 *              running time to go in this session; null when not seen),
 	 *       timeLeftMs (the sheet's time left at the last crossing),
 	 *       nowMs, expectedLapMs }
-	 * The clock end is endMs when known, else the last crossing plus the
-	 * sheet's time left there. Over when:
-	 *   'checkered'  Race Monitor shows the finish / checkered flag
-	 *   'checker'    our last crossing came at or after the clock end
-	 *   'parked'     the clock has ended and no crossing for 2 expected laps
-	 * With the clock run out and the last lap still running, it is not over:
-	 * the lap clock keeps counting. Returns { over, why, lastLap, endMs }.
+	 *
+	 * official (Race Monitor says so; the sheet may hide what's still coming):
+	 *   'checkered'  our crossing after the flag turned checkered, or the
+	 *                flag out and no crossing of ours for 2 expected laps
+	 *   'checker'    our crossing at or after Race Monitor's clock end
+	 * from the sheet alone (only the lap clock may say so: the sheet's clock
+	 * adds up lap times, so a red flag that stops the official clock, or a
+	 * lap counted twice, puts it ahead):
+	 *   'checker'    our crossing at or after the sheet's clock end
+	 *   'parked'     past the end and no crossing for 2 expected laps
+	 * With the clock run out (or the checkered flag out) and our last lap
+	 * still running, it is not over: lastLap is true and the lap clock counts.
+	 * Returns { over, official, why, lastLap, endMs }.
 	 */
 	function sessionOver(inp) {
-		var flag = String(inp.flag || '').toLowerCase();
-		if (/finish|checker/.test(flag)) {
-			return { over: true, why: 'checkered', lastLap: false, endMs: num(inp.endMs) };
-		}
 		var crossing = num(inp.lastCrossingMs);
+		var rmEnd = num(inp.endMs);
+		var checkered = /finish|checker/.test(String(inp.flag || '').toLowerCase());
+		var flagAt = num(inp.checkeredAtMs);
+		var res = function (over, official, why, lastLap, end) { return { over: over, official: official, why: why, lastLap: lastLap, endMs: end }; };
 		if (crossing === null) {
-			return { over: false, why: '', lastLap: false, endMs: num(inp.endMs) };
+			return res(false, false, '', false, rmEnd);
 		}
-		var end = num(inp.endMs);
-		if (end === null && num(inp.timeLeftMs) !== null) {
-			end = crossing + num(inp.timeLeftMs);
+		if (checkered && flagAt !== null && crossing >= flagAt) {
+			return res(true, true, 'checkered', false, rmEnd);
 		}
-		if (end === null) {
-			return { over: false, why: '', lastLap: false, endMs: null };
-		}
-		if (crossing >= end) {
-			return { over: true, why: 'checker', lastLap: false, endMs: end };
+		if (rmEnd !== null && crossing >= rmEnd) {
+			return res(true, true, 'checker', false, rmEnd);
 		}
 		var now = num(inp.nowMs);
 		var lap = num(inp.expectedLapMs);
-		if (now !== null && now > end && lap > 0 && now - crossing > 2 * lap) {
-			return { over: true, why: 'parked', lastLap: false, endMs: end };
+		// The flag is out and we haven't crossed for 2 laps (opened after the race, or parked): finished.
+		if (checkered && lap > 0 && now !== null && now - crossing > 2 * lap) {
+			return res(true, true, 'checkered', false, rmEnd);
 		}
-		return { over: false, why: '', lastLap: now !== null && now > end, endMs: end };
+		var end = rmEnd;
+		if (end === null && num(inp.timeLeftMs) !== null) {
+			end = crossing + num(inp.timeLeftMs);
+		}
+		if (end !== null && rmEnd === null && crossing >= end) {
+			return res(true, false, 'checker', false, end);
+		}
+		var past = end !== null && now !== null && now > end;
+		if (past && lap > 0 && now - crossing > 2 * lap) {
+			return res(true, false, 'parked', false, end);
+		}
+		return res(false, false, '', past || checkered, end);
 	}
 
 	/**

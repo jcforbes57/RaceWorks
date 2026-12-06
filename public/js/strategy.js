@@ -357,7 +357,7 @@
 			result = mode() === 'race' ? S.forecast(state.plan, merged()) : S.compute(state.plan, merged());
 			lastSummary = result.summary;
 			// Once the car has taken the checker nothing more is coming: no forecast rows.
-			state.raceOver = raceOverNow(result.rows).over;
+			state.raceOver = raceOverNow(result.rows).official;
 			if (state.raceOver) { result.rows = result.rows.filter(function (r) { return !r.predicted; }); }
 			result.rows.forEach(function (r) { if (r.predicted) { r.notes = state.planned[r.seq] || null; } });
 			sheetRows = result.rows;
@@ -555,10 +555,7 @@
 	document.addEventListener('rw:timing', function (e) {
 		var was = state.official.live && hmsToMs(state.official.timeToGo) !== null;
 		state.official = e.detail || { live: false };
-		// When Race Monitor's clock reaches 0, on the wall clock (it stops under a red flag, so it beats the schedule).
-		// Only a running clock counts: some races send 00:00:00 all race long.
-		var togo = state.official.live && !state.official.stale ? hmsToMs(state.official.timeToGo) : null;
-		if (togo !== null && togo > 0) { state.officialEndMs = serverNow() + togo; }
+		noteOfficialEnd(state.official);
 		safely('stop time', tickStopTime);
 		var o = state.official;
 		var liveBand = mode() === 'race' && o.live && !o.stale ? S.liveFlagBand(o.flag) : null;
@@ -2287,7 +2284,27 @@
 		return null;
 	}
 	var clockRows = [];
-	var OVER_WHY = { checkered: 'checkered flag', checker: 'took the checker', parked: 'the clock ran out and no lap since' };
+	/**
+	 * What Race Monitor has shown in this session: when its clock reaches 0
+	 * (from a running time to go; some races send 00:00:00 all race long),
+	 * and when its flag first turned checkered. Kept per session and
+	 * dropped when Race Monitor isn't live, so an old session's end never
+	 * finishes this one.
+	 */
+	function noteOfficialEnd(o) {
+		if (!o || !o.live) { state.rmEnd = null; return; }
+		var key = String(o.session || '');
+		if (!state.rmEnd || state.rmEnd.session !== key) { state.rmEnd = { session: key, endMs: null, checkeredAtMs: null }; }
+		if (o.stale) { return; }
+		var togo = hmsToMs(o.timeToGo);
+		if (togo !== null && togo > 0) { state.rmEnd.endMs = serverNow() + togo; }
+		if (/finish|checker/i.test(String(o.flag || ''))) {
+			if (state.rmEnd.checkeredAtMs === null) { state.rmEnd.checkeredAtMs = serverNow(); }
+		} else {
+			state.rmEnd.checkeredAtMs = null;
+		}
+	}
+	var OVER_WHY = { checkered: 'checkered flag', checker: 'crossed after the clock ran out', parked: 'the clock ran out and no lap since' };
 	/**
 	 * Is the session over? RWStrategy.sessionOver decides, from Race
 	 * Monitor's flag (while live), our last crossing, where the clock ends
@@ -2299,10 +2316,12 @@
 		var o = state.official;
 		var flag = o && o.live && !o.stale ? o.flag : '';
 		var last = real[real.length - 1];
+		var rm = state.rmEnd || {};
 		return S.sessionOver({
 			flag: flag,
+			checkeredAtMs: rm.checkeredAtMs || null,
 			lastCrossingMs: lastCrossingMs(rows),
-			endMs: state.officialEndMs || null,
+			endMs: rm.endMs || null,
 			timeLeftMs: lastSummary.timeLeftMs,
 			nowMs: serverNow(),
 			expectedLapMs: expectedLapMs(rows, last.flag || 'G')
@@ -2329,22 +2348,24 @@
 		var from = lastCrossingMs(clockRows);
 		var end = raceOverNow(clockRows);
 		var over = end.over;
-		if (over !== !!state.raceOver) {
-			// Over (or not) since the last draw, with no new lap to trigger one: draw the sheet again.
-			state.raceOver = over;
+		if (end.official !== !!state.raceOver) {
+			// Race Monitor's finish came (or went) with no new lap to trigger a draw: draw the sheet again.
+			state.raceOver = end.official;
 			setTimeout(render, 0);
 		}
 		if (!expected || !from || over) {
-			var overText = over ? (mode() === 'race' ? 'Finished' : 'Session over') + ' (' + OVER_WHY[end.why] + ')' : '';
+			// Only Race Monitor's word is "Finished"; the sheet's own clock only says it has run out.
+			var overText = !over ? '' : (end.official ? (mode() === 'race' ? 'Finished' : 'Session over') + ' (' + OVER_WHY[end.why] + ')'
+				: 'Session over by the sheet\u2019s clock (' + OVER_WHY[end.why] + ')');
 			if (dot) { dot.style.left = '0%'; }
 			if (line) { line.classList.remove('due'); }
 			if (text) { text.textContent = over ? overText : 'Lap clock starts when the next lap is entered'; }
 			if (bar) { bar.classList.remove('due'); }
 			if (lbl) {
-				lbl.textContent = over ? 'FIN' : '';
+				lbl.textContent = end.official ? 'FIN' : '';
 				lbl.title = over ? overText : 'The lap clock starts when the next lap is entered';
 			}
-			if (expectEl) { expectEl.textContent = over ? (mode() === 'race' ? 'finished' : 'session over') : ''; }
+			if (expectEl) { expectEl.textContent = over ? (end.official && mode() === 'race' ? 'finished' : 'session over') : ''; }
 			return;
 		}
 		var group = FLAG_GROUP[flag] || 'green';
