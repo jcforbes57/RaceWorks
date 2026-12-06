@@ -24,6 +24,7 @@ use RaceWorks\Controllers\GarageController;
 use RaceWorks\Controllers\ImportController;
 use RaceWorks\Controllers\JobsController;
 use RaceWorks\Controllers\LiveController;
+use RaceWorks\Controllers\MeController;
 use RaceWorks\Controllers\SetupsController;
 use RaceWorks\Controllers\PeopleController;
 use RaceWorks\Controllers\RaceMonitorController;
@@ -64,6 +65,10 @@ return function (Router $r): void {
 	$r->post('/setup/migrate', [SetupController::class, 'migrate'], ['perm' => 'team.manage']);
 
 	$r->get('/', [DashboardController::class, 'index']);
+
+	// The signed-in person's own settings (any role; they follow the login, not the team).
+	$r->get('/me/prefs/sheet-layout', [MeController::class, 'sheetLayout']);
+	$r->post('/me/prefs/sheet-layout', [MeController::class, 'sheetLayout']);
 
 	// ── Add / edit / delete for everything in src/Resources.php ───────────────
 	// Registered before the detail pages below so "/tracks/new" is never

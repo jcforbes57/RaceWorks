@@ -2669,5 +2669,80 @@ PlannedNotes::set($a, $pnPlan, 20, 'stays on 20');
 $sl($pnPlan, [$slLap(Uuid::v7(), 3, ['deleted' => true])]);
 check($pnNote(20) === 'stays on 20', 'planned notes: deleting a lap leaves other seqs\' notes where they are');
 
+
+// ── Per-user preferences: the run sheet layout (migration 044) ───────────────
+$upCols = array_column(db()->all("SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_prefs'"), 'c');
+check(count(array_intersect(['user_id', 'pref_key', 'json', 'updated_at'], $upCols)) === 4, 'user prefs: migration 044 makes user_prefs (user_id, pref_key, json, updated_at)');
+$upKey = db()->all("SELECT NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_prefs' AND INDEX_NAME = 'PRIMARY' ORDER BY SEQ_IN_INDEX");
+check(count($upKey) === 2 && (int) $upKey[0]['NON_UNIQUE'] === 0, 'user prefs: one row per user and key');
+
+$upMakeUser = function (string $email) use ($teamA): array {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'x', 'created_at' => $now, 'updated_at' => $now]);
+	db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamA, 'user_id' => $uid, 'role' => 'viewer', 'created_at' => $now, 'updated_at' => $now]);
+	$raw = bin2hex(random_bytes(32));
+	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamA, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+		'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+	return [$uid, $raw];
+};
+[$upU1, $upRaw1] = $upMakeUser('prefs1@example.com');
+[$upU2, $upRaw2] = $upMakeUser('prefs2@example.com');
+
+// One simulated request through the whole app: signed in as $raw (or not), with or without the form token.
+$upCall = function (string $method, ?string $raw, ?string $body, bool $csrf = true) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = $raw !== null ? 'rw_session=' . $raw : '';
+	$server = ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json'];
+	if ($csrf && $raw !== null) {
+		$server['HTTP_X_CSRF_TOKEN'] = hash_hmac('sha256', 'csrf|' . hash('sha256', $raw), app_key());
+	}
+	$req = new Request($method, '/me/prefs/sheet-layout', [], [], $server);
+	if ($body !== null) {
+		(new ReflectionProperty($req, 'rawBody'))->setValue($req, $body);
+	}
+	return \RaceWorks\Core\App::handle($req);
+};
+$upJson = fn ($resp) => json_decode($resp->body, true);
+$upSaved = ['preset' => 'custom', 'boxes' => ['race' => true, 'gaps' => false], 'timeline' => false, 'panels' => ['stats' => false], 'columns' => ['notes' => true, 'incl' => false]];
+
+check($upCall('GET', null, null)->status === 401, 'prefs endpoint: signed out is refused');
+check(throws(fn () => $upCall('POST', null, json_encode(['layout' => $upSaved]), false)), 'prefs endpoint: signed out can\'t save');
+check($upJson($upCall('GET', $upRaw1, null))['layout'] === null, 'prefs endpoint: nothing saved reads as null');
+check(throws(fn () => $upCall('POST', $upRaw1, json_encode(['layout' => $upSaved]), false)), 'prefs endpoint: a save without the form token is refused (419)');
+check($upCall('POST', $upRaw1, json_encode(['layout' => $upSaved]))->status === 200, 'prefs endpoint: a signed-in user with the token saves (no editor lock needed)');
+$upGot = $upJson($upCall('GET', $upRaw1, null))['layout'];
+check($upGot['preset'] === 'custom' && $upGot['boxes'] === ['race' => true, 'gaps' => false] && $upGot['timeline'] === false && $upGot['columns']['incl'] === false, 'prefs endpoint: what was saved comes back (' . json_encode($upGot) . ')');
+check($upJson($upCall('GET', $upRaw2, null))['layout'] === null, 'prefs endpoint: another user does not see it');
+$upCall('POST', $upRaw2, json_encode(['layout' => ['preset' => 'focused']]));
+check($upJson($upCall('GET', $upRaw1, null))['layout']['preset'] === 'custom' && $upJson($upCall('GET', $upRaw2, null))['layout']['preset'] === 'focused', 'prefs endpoint: each user keeps their own layout');
+$upCall('POST', $upRaw1, json_encode(['layout' => ['preset' => 'dense']]));
+check((int) db()->value('SELECT COUNT(*) FROM user_prefs WHERE user_id = :u', ['u' => $upU1]) === 1 && $upJson($upCall('GET', $upRaw1, null))['layout'] === ['preset' => 'dense'], 'prefs endpoint: saving again replaces the row');
+
+// Bad documents and the size limit.
+check($upCall('POST', $upRaw1, json_encode(['layout' => ['preset' => 'wild']]))->status === 422, 'prefs endpoint: an unknown preset is refused');
+check($upCall('POST', $upRaw1, json_encode(['layout' => ['preset' => 'custom', 'boxes' => ['a b' => true]]]))->status === 422, 'prefs endpoint: a bad key name is refused');
+check($upCall('POST', $upRaw1, json_encode(['layout' => ['preset' => 'custom', 'boxes' => ['race' => 'yes']]]))->status === 422, 'prefs endpoint: a non-boolean choice is refused');
+check($upCall('POST', $upRaw1, '{"nope":1}')->status === 422 && $upCall('POST', $upRaw1, 'not json')->status === 422, 'prefs endpoint: a body without a layout is refused');
+$upBig = ['preset' => 'custom', 'columns' => array_fill_keys(array_map(fn ($i) => 'c' . $i, range(1, 65)), true)];
+check($upCall('POST', $upRaw1, json_encode(['layout' => $upBig]))->status === 422, 'prefs endpoint: more than 64 choices in a group is refused');
+check($upCall('POST', $upRaw1, json_encode(['layout' => ['preset' => 'dense'], 'pad' => str_repeat('x', 5000)]))->status === 413, 'prefs endpoint: a body over 4 KB is refused');
+check($upJson($upCall('GET', $upRaw1, null))['layout'] === ['preset' => 'dense'], 'prefs endpoint: refused saves leave the stored layout alone');
+check(\RaceWorks\UserPrefs::clean('other-key', ['preset' => 'dense']) === null, 'prefs: only known keys are stored');
+
+// The routes: any signed-in role, form token required (the defaults).
+$upRouter = new \RaceWorks\Core\Router();
+(require __DIR__ . '/../src/routes.php')($upRouter);
+foreach (['GET', 'POST'] as $m) {
+	$route = $upRouter->match(new Request($m, '/me/prefs/sheet-layout'));
+	check($route !== null && empty($route['options']['public']) && ($route['options']['csrf'] ?? true) !== false && !isset($route['options']['perm']), "prefs routes: {$m} needs sign-in, any role, and the form token");
+}
+// Deleting a login takes its preferences with it.
+db()->run('DELETE FROM users WHERE id = :u', ['u' => $upU2]);
+check((int) db()->value('SELECT COUNT(*) FROM user_prefs WHERE user_id = :u', ['u' => $upU2]) === 0, 'user prefs: deleting a login deletes its preferences');
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = '';
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

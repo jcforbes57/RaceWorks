@@ -379,7 +379,14 @@
 		var head = $('sheet-head');
 		if (head.childElementCount !== COLS.length) {
 			head.textContent = '';
-			COLS.forEach(function (c) { head.appendChild(cell('th', c[0], c === COL.notes ? 'l' : '')); });
+			COLS.forEach(function (c) {
+				var th = cell('th', c[0], c === COL.notes ? 'l' : '');
+				if (colKey(c)) { th.dataset.col = colKey(c); }
+				head.appendChild(th);
+			});
+		}
+		if (window.RWLayout) {
+			RWLayout.setColumns(COLS.filter(colKey).map(function (c) { return [colKey(c), c[0].replace(/ (L|gal|lb|kg)$/, '')]; }));
 		}
 		var body = $('sheet-body');
 		var frag = document.createDocumentFragment();
@@ -988,6 +995,12 @@
 		det.addEventListener('toggle', function () { state.paceOpen = det.open; });
 		pace.appendChild(det);
 		box.appendChild(pace);
+
+		// Gaps: from the live session (public/js/sheet-layout.js), so it draws with the rest.
+		if (window.RWLayout) {
+			box.appendChild(RWLayout.gapsPanel());
+			RWLayout.fit(box);
+		}
 
 		pinData = { s: s, pi: pi, dv: dv, dp: dv ? driveParts(s) : null };
 		paintPinned();
@@ -3290,7 +3303,7 @@
 	function editNext(dir) {
 		var o = inline.open;
 		var row = o && sheetRow(o.id);
-		var to = row ? IE.nextCell(COLS.map(colKey), sheetRows, o.id, o.key, dir) : null;
+		var to = row ? IE.nextCell(window.RWLayout ? RWLayout.keysShown(COLS.map(colKey)) : COLS.map(colKey), sheetRows, o.id, o.key, dir) : null;
 		if (!closeInline(true)) { return; }
 		if (to) { openInline(to.id, to.key, IE.kindOf(to.key, sheetRow(to.id))); }
 	}

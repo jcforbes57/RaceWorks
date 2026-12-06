@@ -82,6 +82,11 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 					<?php foreach (entry_crew($plan['entry_id']) as $role => $who): ?><br><?= e($role) ?> <?= e($who) ?><?php endforeach; ?>
 				</div>
 				<hr>
+				<details class="layout-menu" id="layout-menu">
+					<summary role="menuitem">Layout</summary>
+					<div id="layout-menu-body"></div>
+				</details>
+				<hr>
 				<?php if (can('strategy.edit')): ?><a role="menuitem" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Settings</a><?php endif; ?>
 				<?php if ($event['fueling'] === 'jugs'): ?><a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a><?php endif; ?>
 				<?php if (can('notes.add')): ?><a role="menuitem" href="<?= e(url('/events/' . $event['id'] . '/notes', ['plan' => $plan['id']])) ?>" target="_blank" rel="noopener" title="Write an event note about this session (opens in a new tab, so this sheet keeps running)">Note</a><?php endif; ?>
@@ -321,6 +326,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 <script type="application/json" id="strategy-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
 <script src="<?= e(asset('js/strategy-engine.js')) ?>" defer></script>
 <script src="<?= e(asset('js/inline-edit.js')) ?>" defer></script>
+<script src="<?= e(asset('js/sheet-layout.js')) ?>" defer></script>
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
 <script src="<?= e(asset('js/race-control.js')) ?>" defer></script>
