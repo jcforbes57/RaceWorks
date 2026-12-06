@@ -274,7 +274,11 @@
 	if (box.tagName === 'DETAILS') {
 		// Closed until someone opens it (then remembered either way): closed, it neither polls nor draws.
 		box.open = store(KEY_OPEN) === '1';
-		box.addEventListener('toggle', function () { store(KEY_OPEN, box.open ? '1' : '0'); if (box.open) { poll(); } });
+		box.addEventListener('toggle', function () {
+			// A sheet layout that hides the panel closes it (sheet-layout.js sets data-lay-closed): that is not the user's choice.
+			if (!box.dataset.layClosed) { store(KEY_OPEN, box.open ? '1' : '0'); }
+			if (box.open) { poll(); }
+		});
 	}
 	document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); } });
 	poll();

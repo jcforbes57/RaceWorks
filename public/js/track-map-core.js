@@ -130,9 +130,13 @@
 	 * Monitor sends only each car's latest lap, often a pit lap): the latest
 	 * lap if within GREEN_SLOW × best, else the best. Null with nothing.
 	 *
-	 * The median-of-their-own-median step is the same rule as baseLap in
-	 * public/js/strategy-rivals.js (slowFieldFactor 1.15): the two must agree
-	 * on what a car's green lap is.
+	 * The drop-over-1.15x-their-own-median step is baseLap's in
+	 * public/js/strategy-rivals.js (slowFieldFactor 1.15); keep the two in
+	 * step. They differ on purpose in which laps go in: baseLap takes all of
+	 * a car's laps, this takes the last RECENT (to follow a driver change)
+	 * and first cuts laps over PIT_LAP × best. Without that cut, right after
+	 * joining a session the only lap known is often a pit lap, and the car
+	 * would be expected to lap that slowly.
 	 */
 	function expectedLapMs(laps, bestMs) {
 		var all = (laps || []).filter(function (l) { return l && l.lapMs > 0; });
