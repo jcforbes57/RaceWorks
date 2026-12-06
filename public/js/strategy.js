@@ -360,14 +360,16 @@
 		safely('problems', renderProblems);
 		safely('flags', renderFlags);
 		safely('lap entry', labelSubmit);
+		safely('retire item', paintRetireItem);
 		var result = null;
 		safely('sheet', function () {
 			// Race mode fills in the rest of the race; the others show laps run only.
 			result = mode() === 'race' ? S.forecast(state.plan, merged()) : S.compute(state.plan, merged());
 			lastSummary = result.summary;
-			// Once the car has taken the checker nothing more is coming: no forecast rows.
-			state.raceOver = !!raceOverNow(result.rows).official;
-			if (state.raceOver) { result.rows = result.rows.filter(function (r) { return !r.predicted; }); }
+			// Once the session has ended (finished or retired) nothing more is coming: no forecast rows.
+			state.session = raceOverNow(result.rows);
+			state.raceOver = S.sessionEnded(state.session);
+			result = S.sessionView(result, state.session);
 			result.rows.forEach(function (r) { if (r.predicted) { r.notes = state.planned[r.seq] || null; } });
 			sheetRows = result.rows;
 			lastResult = result;
@@ -605,7 +607,7 @@
 	// Clock times are the track's ("14:55 CST"); the browser's zone when the track has none.
 	function clockOfDay(ms) { return S.clockText(ms, boot.zone, serverNow()).text; }
 	function stopEstimate(s) {
-		if (!s || mode() !== 'race' || !s.windows || !s.windows.length) { return null; }
+		if (!s || mode() !== 'race' || state.raceOver || !s.windows || !s.windows.length) { return null; }
 		var o = state.official || { live: false };
 		var official = o.live ? hmsToMs(o.timeToGo) : null;
 		var p = S.normalisePlan(state.plan);
@@ -906,7 +908,10 @@
 	 * stops, fuel used and each driver's drive time from the sheet.
 	 */
 	function finishInfo(s) {
-		var out = { laps: s.lap, bestMs: s.bestMs, stops: s.stops, classPos: null, className: '', overall: null, fuelUsed: null, drivers: [] };
+		// The final lap: the retired lap when the crew marked one, else the last lap run.
+		var last = S.finalLap(sheetRows, state.session);
+		var out = { laps: last ? last.lap : s.lap, runMs: last ? last.elapsedMs : null, lastAtMs: last ? crossingMsOf(last.row) : null,
+			bestMs: s.bestMs, stops: s.stops, classPos: null, className: '', overall: null, fuelUsed: null, drivers: [] };
 		var F = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
 		var us = F && F.session && F.car ? F.session.byNumber(F.car) : null;
 		if (us && us.position) {
@@ -934,12 +939,14 @@
 		box.textContent = '';
 
 		if (fin) {
-			// Finished: the result in place of the clock, the stop call, fuel and the driver's time.
-			var done = panel('race fin', 'Race', OVER_WHY[raceOverNow(sheetRows).why] || 'finished');
-			bigLine(done, 'FINISHED');
+			// Finished or retired: the result in place of the clock, the stop call, fuel and the driver's time.
+			var st0 = state.session || {};
+			var done = panel('race fin', 'Race', st0.state === 'retired' && st0.retiredAtMs ? 'marked retired ' + clockOfDay(st0.retiredAtMs) : (OVER_WHY[st0.why] || 'finished'));
+			bigLine(done, st0.state === 'retired' ? 'RETIRED' : 'FINISHED');
 			var fl = [];
 			if (fin.classPos) { fl.push([kv('in ' + (fin.className || 'class') + (fin.overall ? ' (P' + fin.overall + ' overall)' : ''), 'P' + fin.classPos, true)]); }
-			fl.push([kv('laps', String(fin.laps), true), kv('best', fmt(fin.bestMs) || '—')]);
+			fl.push([kv('lap', String(fin.laps)), kv('run', fin.runMs !== null ? fmtClock(fin.runMs) : '—')]);
+			fl.push([kv('last lap at', fin.lastAtMs ? clockOfDay(fin.lastAtMs) : '—'), kv('best', fmt(fin.bestMs) || '—')]);
 			subLines(done, fl);
 			box.appendChild(done);
 			var st = panel('stops fin', 'Stops', 'whole race');
@@ -1120,7 +1127,7 @@
 		}
 		var pi = pinData.pi;
 		var pit = cell('span', '', 'pit' + (pi.kind === 'now' ? ' now' : (pi.soon && pi.kind === 'in' ? ' soon' : '')));
-		if (state.raceOver) { pit.appendChild(cell('b', 'FINISHED')); }
+		if (state.raceOver) { pit.appendChild(cell('b', state.session && state.session.state === 'retired' ? 'RETIRED' : 'FINISHED')); }
 		else if (pi.kind === 'in') {
 			pit.appendChild(cell('b', 'PIT IN ' + pi.laps));
 			pit.appendChild(document.createTextNode(' '));
@@ -1415,7 +1422,7 @@
 
 		// The stop windows sit on the bar in one lane, labelled "stop·from–to"
 		// when the window is wide enough to hold it (the title always has it).
-		var windows = mode() === 'race' ? (s.windows || []) : [];
+		var windows = mode() === 'race' && !state.raceOver ? (s.windows || []) : [];
 		windows.forEach(function (w) {
 			var range = w.earliest === w.latest ? String(w.latest) : w.earliest + '–' + w.latest;
 			var win = document.createElement('div');
@@ -1454,7 +1461,8 @@
 		var legend = document.createElement('div');
 		legend.className = 'race-legend';
 		var fin = !!state.raceOver;
-		legend.appendChild(cell('span', fin ? 'Lap ' + s.lap + ' · ' + fmtClock(s.elapsedMs) + ' run · finished'
+		var finWord = state.session && state.session.state === 'retired' ? 'retired' : 'finished';
+		legend.appendChild(cell('span', fin ? 'Lap ' + s.lap + ' · ' + fmtClock(s.elapsedMs) + ' run · ' + finWord
 			: 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run · ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
 		var right = cell('span', '', 'race-windows');
 		right.appendChild(cell('span', '', 'race-expect'));
@@ -2287,12 +2295,14 @@
 	// otherwise use when it was typed (a few seconds late, but always there).
 	function lastCrossingMs(rows) {
 		var real = rows.filter(function (r) { return !r.predicted; });
-		if (!real.length) { return null; }
-		var last = real[real.length - 1];
-		var typed = last.entered_ms ? Number(last.entered_ms) : null;
+		return real.length ? crossingMsOf(real[real.length - 1]) : null;
+	}
+	// When a real lap ended, by the same rule.
+	function crossingMsOf(row) {
+		var typed = row.entered_ms ? Number(row.entered_ms) : null;
 		var start = greenFlagMs();
-		if (start && !last.isPace) {
-			var byTimes = start + last.elapsedMs;
+		if (start && !row.isPace) {
+			var byTimes = start + row.elapsedMs;
 			if (!typed || Math.abs(byTimes - typed) < 60000) { return byTimes; }
 		}
 		return typed;
@@ -2341,27 +2351,43 @@
 			state.rmEnd.checkeredAtMs = null;
 		}
 	}
-	var OVER_WHY = { checkered: 'checkered flag', checker: 'crossed after the clock ran out', parked: 'the clock ran out and no lap since' };
+	var OVER_WHY = { checkered: 'checkered flag', checker: 'crossed after the clock ran out', parked: 'the clock ran out and no lap since',
+		scheduled: 'the scheduled end has passed', retired: 'marked retired' };
+	// The crew's "Mark car retired" (the plan's retired_lap and retired_at), or null.
+	function retiredMark() {
+		var p = state.plan;
+		if (!p || p.retired_lap === null || p.retired_lap === undefined) { return null; }
+		return { lap: Number(p.retired_lap), atMs: p.retired_at ? Date.parse(String(p.retired_at).replace(' ', 'T') + 'Z') : null };
+	}
 	/**
-	 * Is the session over? RWStrategy.sessionOver decides, from Race
-	 * Monitor's flag (while live), our last crossing, where the clock ends
-	 * (Race Monitor's when seen, else the sheet's) and the expected lap.
+	 * Where the session stands: RWStrategy.sessionState decides (running,
+	 * finished or retired), from Race Monitor's flag (while live), our last
+	 * crossing, where the clock ends (Race Monitor's when seen, else the
+	 * sheet's), the scheduled end, the expected lap and the crew's retired mark.
 	 */
 	function raceOverNow(rows) {
 		var real = (rows || []).filter(function (r) { return !r.predicted; });
-		if (!real.length || !lastSummary) { return { over: false, official: false, why: '' }; }
+		var retired = retiredMark();
+		if (!real.length || !lastSummary) {
+			return retired ? S.sessionState({ lastCrossingMs: null, retired: retired }) : { state: 'running', over: false, official: false, why: '' };
+		}
 		var o = state.official;
 		var flag = o && o.live && !o.stale ? o.flag : '';
 		var last = real[real.length - 1];
 		var rm = state.rmEnd || {};
-		return S.sessionOver({
+		var green = greenFlagMs();
+		var length = Number(state.plan.race_length_ms) || 0;
+		return S.sessionState({
 			flag: flag,
 			checkeredAtMs: rm.checkeredAtMs || null,
 			lastCrossingMs: lastCrossingMs(rows),
 			endMs: rm.endMs || null,
 			timeLeftMs: lastSummary.timeLeftMs,
 			nowMs: serverNow(),
-			expectedLapMs: expectedLapMs(rows, last.flag || 'G')
+			expectedLapMs: expectedLapMs(rows, last.flag || 'G'),
+			scheduledEndMs: green && length > 0 ? green + length : null,
+			redFlag: (liveFlagLetter() || last.flag) === 'R',
+			retired: retired
 		});
 	}
 	function renderLapClock(rows) { clockRows = rows; tickLapClock(); }
@@ -2386,13 +2412,16 @@
 		var end = raceOverNow(clockRows);
 		var over = end.over;
 		if (S.raceOverChanged(end, state.raceOver)) {
-			// Race Monitor's finish came (or went) with no new lap to trigger a draw: draw the sheet again.
-			state.raceOver = !!end.official;
+			// The session ended (or started again) with no new lap to trigger a draw: draw the sheet again.
+			state.raceOver = S.sessionEnded(end);
 			setTimeout(render, 0);
 		}
+		var ended = S.sessionEnded(end);
+		var retired = end.state === 'retired';
 		if (!expected || !from || over) {
-			// Only Race Monitor's word is "Finished"; the sheet's own clock only says it has run out.
-			var overText = !over ? '' : (end.official ? (mode() === 'race' ? 'Finished' : 'Session over') + ' (' + OVER_WHY[end.why] + ')'
+			// Only an ended session is "Finished" or "Retired"; the sheet's own clock only says it has run out.
+			var overText = !over ? '' : (retired ? 'Retired' + (end.retiredLap ? ' on lap ' + end.retiredLap : '')
+				: ended ? (mode() === 'race' ? 'Finished' : 'Session over') + ' (' + OVER_WHY[end.why] + ')'
 				: 'Session over by the sheet\u2019s clock (' + OVER_WHY[end.why] + ')');
 			if (window.RWLapSectors) { window.RWLapSectors.release(); }
 			if (dot) { dot.style.left = '0%'; }
@@ -2400,10 +2429,10 @@
 			if (text) { text.textContent = over ? overText : 'Lap clock starts when the next lap is entered'; }
 			if (bar) { bar.classList.remove('due'); }
 			if (lbl) {
-				lbl.textContent = end.official ? 'FIN' : '';
+				lbl.textContent = retired ? 'RET' : (ended ? 'FIN' : '');
 				lbl.title = over ? overText : 'The lap clock starts when the next lap is entered';
 			}
-			if (expectEl) { expectEl.textContent = over ? (end.official && mode() === 'race' ? 'finished' : 'session over') : ''; }
+			if (expectEl) { expectEl.textContent = over ? (ended && mode() === 'race' ? (retired ? 'retired' : 'finished') : 'session over') : ''; }
 			return;
 		}
 		var group = FLAG_GROUP[flag] || 'green';
@@ -2745,6 +2774,37 @@
 			if (lastSummary) { renderTires(lastSummary); }
 			closePops();
 			if (!panelBox.hidden) { panelBox.scrollIntoView({ block: 'nearest' }); }
+		});
+	}
+
+	// Mark car retired / Car back in the race: the plan's retired_lap and retired_at, for every sheet.
+	function paintRetireItem() {
+		var item = $('menu-retire');
+		if (item) { item.textContent = retiredMark() ? 'Car back in the race' : 'Mark car retired\u2026'; }
+	}
+	if ($('menu-retire')) {
+		$('menu-retire').addEventListener('click', function () {
+			closePops();
+			var body;
+			if (retiredMark()) {
+				if (!window.confirm('Put the car back in the race? The clock, the stop call and the forecast come back.')) { return; }
+				body = { lap: null };
+			} else {
+				var real = sheetRows.filter(function (r) { return !r.predicted; });
+				var lastLap = real.length ? real[real.length - 1].raceLap : 0;
+				var typed = window.prompt('Retired on lap (default: the last lap):', String(lastLap));
+				if (typed === null) { return; }
+				var lap = typed.trim() === '' ? lastLap : Number(typed.trim());
+				if (!Number.isInteger(lap) || lap < 0 || lap > 5000) { window.alert('A lap number, please.'); return; }
+				body = { lap: lap };
+			}
+			RW.postJSON('/strategy/' + planId + '/retired', body)
+				.then(function (res) {
+					state.plan = res.plan;
+					adoptRevision(res.revision);
+					render();
+				})
+				.catch(function () { window.alert('Could not save. Check the connection.'); });
 		});
 	}
 

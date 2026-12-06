@@ -1051,7 +1051,7 @@ final class StrategyController {
 			'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'caution_lap_factor', 'caution_fuel_factor', 'caution_laps',
 			'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa',
 			'transit_fuel_l', 'intended_laps', 'pumpout_l', 'dash_start_l', 'dash_end_l',
-			'summary_best_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill'];
+			'summary_best_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill', 'retired_lap', 'retired_at'];
 		$payload = array_intersect_key($plan, array_flip($keys));
 		$payload['start_tires'] = $plan['start_tires'] ? json_decode($plan['start_tires'], true) : null;
 		$event = scope()->find('events', $plan['event_id']);
@@ -1162,6 +1162,29 @@ final class StrategyController {
 		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
 		$fresh = $this->plan($id);
 		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh), 'warning' => $warning]);
+	}
+
+	/**
+	 * "Mark car retired" (the sheet's menu): {lap} marks the car retired on
+	 * that race lap, now; {lap: null} puts it back in the race. Audited as a
+	 * plan update; every sheet picks it up with the next revision.
+	 */
+	public function saveRetired(Request $request, string $id): Response {
+		$this->plan($id);
+		$body = $request->json();
+		if (!array_key_exists('lap', $body)) {
+			return Response::json(['error' => 'Send the lap the car retired on, or null.'], 400);
+		}
+		$lap = $body['lap'];
+		if ($lap !== null && (!is_int($lap) || $lap < 0 || $lap > 5000)) {
+			return Response::json(['error' => 'The lap is a whole number from 0 to 5000.'], 400);
+		}
+		scope()->update('strategy_plans', $id, $lap === null
+			? ['retired_lap' => null, 'retired_at' => null]
+			: ['retired_lap' => $lap, 'retired_at' => Time::nowUtc()]);
+		$this->bumpPlan($id);
+		$fresh = $this->plan($id);
+		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh)]);
 	}
 
 	/** The car this run sheet is for, or null. */

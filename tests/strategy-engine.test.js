@@ -1761,4 +1761,115 @@ test('sessionOver: a 30-min red that stops the official clock never makes an off
 	assert.ok(officialWithRm >= realEnd && officialWithRm < realEnd + lapMs, 'with Race Monitor\'s end: the first crossing after it');
 });
 
+// ── Session state (sessionState: running / finished / retired) ─────────
+
+// Race2: 7 h race, green 8:00, car hit and parked after lap 119 at 5:44 in; the sheet opened at 6 PM.
+const race2 = (over) => Object.assign({
+	flag: '', checkeredAtMs: null, endMs: null,
+	lastCrossingMs: 1e9 + 20645000, timeLeftMs: 4554000,
+	scheduledEndMs: 1e9 + 7 * 3600000, nowMs: 1e9 + 10 * 3600000, expectedLapMs: 150000,
+	redFlag: false, retired: null
+}, over);
+
+test('sessionState: Race2 opened hours after the scheduled end: finished, with nothing from Race Monitor', () => {
+	const st = S.sessionState(race2());
+	assert.deepStrictEqual([st.state, st.why, st.over, st.lastLap], ['finished', 'scheduled', true, false]);
+	assert.strictEqual(S.sessionEnded(st), true);
+});
+
+test('sessionState: before the scheduled end a car that has gone quiet is still running (a long stop)', () => {
+	const st = S.sessionState(race2({ nowMs: 1e9 + 6 * 3600000 }));
+	assert.strictEqual(st.state, 'running');
+	assert.strictEqual(S.sessionEnded(st), false);
+});
+
+test('sessionState: past the scheduled end, a car still crossing, a red flag or Race Monitor\'s clock still running keep it running', () => {
+	const sched = 1e9 + 7 * 3600000;
+	assert.strictEqual(S.sessionState(race2({ lastCrossingMs: sched + 60000, nowMs: sched + 120000 })).state, 'running', 'crossed a lap ago');
+	assert.strictEqual(S.sessionState(race2({ redFlag: true })).state, 'running', 'red flag');
+	assert.strictEqual(S.sessionState(race2({ endMs: 1e9 + 11 * 3600000 })).state, 'running', 'Race Monitor still counting');
+	assert.strictEqual(S.sessionState(race2({ scheduledEndMs: null })).state, 'running', 'no green time on the sheet');
+	assert.strictEqual(S.sessionState(race2({ expectedLapMs: null })).state, 'running', 'no expected lap');
+	assert.strictEqual(S.sessionState(race2({ lastCrossingMs: null })).state, 'running', 'no laps');
+});
+
+test('sessionState: a red that stopped the official clock: running until the car stops crossing after the real end', () => {
+	const start = 1e9, raceMs = 4 * 3600000, lapMs = 150000, redMs = 1800000;
+	const realEnd = start + raceMs + redMs;
+	let elapsed = 0, firstEnded = null, lastCrossing = null;
+	for (let lap = 1; lap <= 200 && elapsed < raceMs + redMs; lap++) {
+		elapsed += lap === 50 ? lapMs + redMs : lapMs;
+		const crossing = start + elapsed;
+		lastCrossing = crossing;
+		for (let now = crossing + 1000; now < crossing + lapMs; now += 5000) {
+			const st = S.sessionState({ lastCrossingMs: crossing, timeLeftMs: raceMs - elapsed, nowMs: now, expectedLapMs: lapMs, scheduledEndMs: start + raceMs });
+			if (st.state !== 'running' && firstEnded === null) { firstEnded = now; }
+		}
+	}
+	assert.strictEqual(firstEnded, null, 'never ended while the car laps past the scheduled end');
+	assert.ok(lastCrossing >= realEnd);
+	const after = S.sessionState({ lastCrossingMs: lastCrossing, timeLeftMs: -redMs, nowMs: lastCrossing + 2 * lapMs + 1000, expectedLapMs: lapMs, scheduledEndMs: start + raceMs });
+	assert.strictEqual(after.state, 'finished', 'quiet for 2 laps after the checker');
+});
+
+test('sessionState: Race Monitor\'s official finish is finished, with its reason', () => {
+	const flagAt = 5e6;
+	const st = S.sessionState({ flag: 'Finish', checkeredAtMs: flagAt, lastCrossingMs: flagAt + 90000, timeLeftMs: 0, nowMs: flagAt + 91000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([st.state, st.why, st.official], ['finished', 'checkered', true]);
+	// The leader took the flag, we are on our last lap: running, the lap clock counts.
+	const last = S.sessionState({ flag: 'Finish', checkeredAtMs: flagAt, lastCrossingMs: flagAt - 60000, timeLeftMs: 20000, nowMs: flagAt + 30000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([last.state, last.lastLap], ['running', true]);
+});
+
+test('sessionState: the sheet\'s own clock running out is not an end (the lap clock alone says so)', () => {
+	const st = S.sessionState({ lastCrossingMs: 1e6, timeLeftMs: 33000, nowMs: 1e6 + 301000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([st.state, st.over, st.official, st.why], ['running', true, false, 'parked']);
+	assert.strictEqual(S.sessionEnded(st), false);
+});
+
+test('sessionState: the crew\'s retired mark wins, mid-race or with no laps; taken back, the sheet runs again', () => {
+	const mid = race2({ nowMs: 1e9 + 20645000 + 60000 });
+	assert.strictEqual(S.sessionState(mid).state, 'running');
+	const st = S.sessionState(Object.assign({}, mid, { retired: { lap: 119, atMs: 1e9 + 21000000 } }));
+	assert.deepStrictEqual([st.state, st.why, st.retiredLap, st.retiredAtMs, st.over], ['retired', 'retired', 119, 1e9 + 21000000, true]);
+	assert.strictEqual(S.sessionState({ lastCrossingMs: null, retired: { lap: 0, atMs: null } }).state, 'retired');
+	assert.strictEqual(S.sessionState(Object.assign({}, mid, { retired: null })).state, 'running');
+	assert.strictEqual(S.sessionState(Object.assign({}, mid, { retired: { lap: null } })).state, 'running', 'no lap: not a mark');
+});
+
+test('raceOverChanged: a session state ending or coming back redraws once, running never does', () => {
+	const running = S.sessionState(race2({ nowMs: 1e9 + 6 * 3600000 }));
+	const ended = S.sessionState(race2());
+	assert.strictEqual(S.raceOverChanged(running, false), false);
+	assert.strictEqual(S.raceOverChanged(ended, false), true);
+	assert.strictEqual(S.raceOverChanged(ended, true), false);
+	assert.strictEqual(S.raceOverChanged(running, true), true);
+});
+
+test('sessionView: a running sheet is the forecast exactly as it was; an ended one keeps its real rows untouched and drops the forecast', () => {
+	const spec = Array.from({ length: 12 }, (_, i) => ['G', '1:36', null, i === 7 ? { is_pit: 1, full_tank: 1 } : undefined]);
+	const result = S.forecast(imsPlan, laps(spec));
+	const snapshot = JSON.stringify(result);
+	assert.ok(result.rows.some((r) => r.predicted), 'the fixture has forecast rows');
+	const running = S.sessionView(result, { state: 'running', over: false, official: false });
+	assert.strictEqual(running, result, 'the same object');
+	assert.strictEqual(JSON.stringify(running), snapshot, 'nothing changed in it');
+	const ended = S.sessionView(result, { state: 'finished' });
+	assert.strictEqual(ended.rows.length, 12);
+	assert.ok(ended.rows.every((r, i) => r === result.rows[i]), 'the real rows are the same objects');
+	assert.strictEqual(ended.summary, result.summary);
+	assert.strictEqual(JSON.stringify(result), snapshot, 'the forecast itself is left alone');
+	assert.strictEqual(S.sessionView(result, { state: 'retired' }).rows.length, 12);
+});
+
+test('finalLap: the last lap run, or the retired lap with its own run time', () => {
+	const rows = S.forecast(imsPlan, laps(Array.from({ length: 10 }, () => ['G', '1:40']))).rows;
+	const fin = S.finalLap(rows, { state: 'finished' });
+	assert.deepStrictEqual([fin.lap, fin.elapsedMs], [10, 1000000]);
+	const ret = S.finalLap(rows, { state: 'retired', retiredLap: 6 });
+	assert.deepStrictEqual([ret.lap, ret.elapsedMs], [6, 600000]);
+	assert.strictEqual(S.finalLap(rows, { state: 'retired', retiredLap: 40 }).lap, 10, 'a lap not run yet: the last lap run');
+	assert.strictEqual(S.finalLap([], { state: 'finished' }), null);
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
