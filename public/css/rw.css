@@ -724,7 +724,16 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 /* Panels */
 .readout.panels { display: grid; grid-template-columns: var(--lay-cols, minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.15fr) minmax(0, 0.9fr) minmax(0, 1fr)); gap: 8px; margin: 0; }
 .readout.panels.n4 { grid-template-columns: var(--lay-cols, minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(0, 1.3fr) minmax(0, 1fr)); }
-.readout.panels > .pn { background: var(--bg-raise); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px 9px; min-width: 0; position: relative; }
+.readout.panels > .pn { background: var(--bg-raise); border: 3px solid var(--line-strong); border-radius: var(--radius); padding: 6px 10px 7px; min-width: 0; position: relative; }
+/* Each box keeps its own colour by name (not by position), so hiding a box in
+   the Layout menu doesn't shift the colours. The Driver box's near/over
+   warning borders below win over its colour here. */
+.readout.panels > .pn.race { border-color: var(--green-hi); }
+.readout.panels > .pn.stops { border-color: var(--orange); }
+.readout.panels > .pn.fuel { border-color: var(--cyan); }
+.readout.panels > .pn.pace { border-color: var(--yellow); }
+.readout.panels > .pn.drv { border-color: #9575cd; }
+.readout.panels > .pn.gaps { border-color: #e57373; }
 .readout.panels .pn .lbl { display: flex; justify-content: space-between; font: 600 0.62rem var(--font); text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-3); }
 .readout.panels .pn .lbl i { font-style: normal; letter-spacing: 0; text-transform: none; color: var(--text-3); font-weight: 500; }
 .readout.panels .pn .big { font: 700 1.9rem/1.15 var(--mono); color: var(--text); white-space: nowrap; margin-top: 2px; }
