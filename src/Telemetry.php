@@ -249,14 +249,15 @@ final class Telemetry {
 	 * Sheets of the car (fill on, following a Race Monitor race) while their
 	 * planned session is on (Timing::sessionWindowMs()). Ends at the planned
 	 * end, not the next sheet: laps must never wait for an official lap 1
-	 * indefinitely, and by then lap 1 has come or never will.
+	 * indefinitely, and by then lap 1 has come or never will. The end instant
+	 * itself still holds (>=), unlike sessionWindowMs()'s half-open end.
 	 */
 	private function holdingPlans(string $assetId, ?string $planId = null): array {
 		return $this->s->all(
 			"SELECT sp.* FROM strategy_plans sp JOIN event_entries en ON en.id = sp.entry_id AND en.team_id = sp.team_id JOIN events e ON e.id = sp.event_id AND e.team_id = sp.team_id
 			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.telemetry_fill = 1 AND e.race_monitor_race IS NOT NULL AND e.race_monitor_race <> ''
 				AND sp.race_start_at IS NOT NULL AND sp.race_start_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . intdiv(Timing::SESSION_MARGIN_MS, 1000) . " SECOND)
-				AND DATE_ADD(sp.race_start_at, INTERVAL (sp.race_length_ms DIV 1000) + " . intdiv(Timing::SESSION_MARGIN_MS, 1000) . " SECOND) > UTC_TIMESTAMP()"
+				AND DATE_ADD(sp.race_start_at, INTERVAL (sp.race_length_ms DIV 1000) + " . intdiv(Timing::SESSION_MARGIN_MS, 1000) . " SECOND) >= UTC_TIMESTAMP()"
 				. ($planId === null ? '' : ' AND sp.id = :plan'),
 			['asset' => $assetId] + ($planId === null ? [] : ['plan' => $planId]),
 		);
@@ -1823,9 +1824,13 @@ final class Telemetry {
 	 * What the run sheet shows of race control's flags: the current period of
 	 * each scope (null with no flag data at all), and the incidents, newest
 	 * first, each with the sheet's laps it covered (first and last seq).
-	 * With $window (Timing::shownWindowMs()), only the periods out at some
-	 * time in it, including one still out from before it: the car's telemetry
-	 * session can span a whole weekend of races.
+	 * With $window (Timing::shownWindowMs()), only what belongs to the
+	 * sheet's time: the car's telemetry session can span a whole weekend of
+	 * races. Incidents are the periods that started in it. The current flag
+	 * may also be one still out from shortly before it (started within
+	 * Timing::SESSION_MARGIN_MS of its start), never an older one: the last
+	 * race's final red, with nothing after it, is no flag for this sheet
+	 * until race control's next change.
 	 *
 	 * @param ?array{0: int, 1: ?int} $window
 	 * @return array{0: ?array, 1: list<array>}
@@ -1833,7 +1838,8 @@ final class Telemetry {
 	private function flagStatus(string $sessionId, string $planId, ?array $window): array {
 		$periods = $this->flagPeriods($sessionId, ['track', 'car', 'device', 'local']);
 		if ($window !== null) {
-			$periods = array_values(array_filter($periods, fn ($p) => self::overlaps($p, $window[0], $window[1] ?? PHP_INT_MAX)));
+			$carryFrom = $window[0] - Timing::SESSION_MARGIN_MS;
+			$periods = array_values(array_filter($periods, fn ($p) => $p['start_ms'] >= $carryFrom && self::overlaps($p, $window[0], $window[1] ?? PHP_INT_MAX)));
 		}
 		if (!$periods) {
 			return [null, []];
@@ -1853,7 +1859,7 @@ final class Telemetry {
 		unset($l);
 		$incidents = [];
 		foreach (array_reverse($periods) as $p) {
-			if (!in_array($p['level'], self::INCIDENT_LEVELS, true)) {
+			if (!in_array($p['level'], self::INCIDENT_LEVELS, true) || ($window !== null && $p['start_ms'] < $window[0])) {
 				continue;
 			}
 			$from = $to = null;

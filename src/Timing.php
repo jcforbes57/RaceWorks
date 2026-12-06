@@ -212,9 +212,11 @@ final class Timing {
 	/**
 	 * The car's telemetry a run sheet shows, in ms, half-open [from, to):
 	 * from sessionWindowMs()'s start until the car's next sheet's window
-	 * starts, or open-ended (to null) while there is none. Not the planned
-	 * end: a red flag that stops the clock, or a late start, runs a race past
-	 * it. Null with no start time.
+	 * starts, but never before sessionWindowMs()'s end, so a tight schedule
+	 * can't blank a race that is on (the two sheets' times may overlap); open-
+	 * ended (to null) while there is no next sheet. Not the planned end alone:
+	 * a red flag that stops the clock, or a late start, runs a race past it.
+	 * Null with no start time.
 	 *
 	 * @return ?array{0: int, 1: ?int}
 	 */
@@ -230,7 +232,7 @@ final class Timing {
 			 WHERE sp.team_id = :team_id AND sp.id <> :id AND sp.race_start_at > :start',
 			['entry' => $plan['entry_id'], 'id' => $plan['id'], 'start' => $plan['race_start_at']],
 		);
-		return [$window[0], $next === null ? null : Telemetry::dtToMs((string) $next) - self::SESSION_MARGIN_MS];
+		return [$window[0], $next === null ? null : max(Telemetry::dtToMs((string) $next) - self::SESSION_MARGIN_MS, $window[1])];
 	}
 
 	/**
