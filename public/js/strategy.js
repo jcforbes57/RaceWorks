@@ -984,20 +984,23 @@
 		if (lbg) { lapsChip.style.background = lbg.bg; lapsChip.style.color = lbg.fg; }
 		fb.appendChild(fuelChip);
 		fb.appendChild(lapsChip);
+		// Short labels keep the card as short as the others; each figure's tooltip has the full wording.
 		var rate = function (v) { return (v / U.litresPerUnit).toFixed(2); };
+		var titled = function (sp, title) { sp.title = title; return sp; };
 		var fuelLines = [[]];
-		if (s.measuredRate !== null) { fuelLines[0].push(seg([rate(s.measuredRate)], ' ', [U.fuel + '/lap measured'])); }
-		if (s.dashRate !== null) { fuelLines[0].push(seg([rate(s.dashRate)], ' ', [U.fuel + '/lap dash'])); }
+		if (s.measuredRate !== null) { fuelLines[0].push(titled(seg([rate(s.measuredRate)], ' ', ['meas']), U.fuel + '/lap measured')); }
+		if (s.dashRate !== null) { fuelLines[0].push(titled(seg([rate(s.dashRate)], ' ', ['dash']), U.fuel + '/lap from the dash readings')); }
 		var dashCal = window.RWFuelAnchor.headerText(s.dashCal);
-		if (dashCal) { var calSeg = seg([dashCal.text]); calSeg.title = dashCal.title; fuelLines[0].push(calSeg); }
+		if (dashCal) { fuelLines[0].push(titled(seg([dashCal.text.replace(/^dash /, '')]), 'Dash ' + dashCal.text.replace(/^dash /, '') + ': ' + dashCal.title)); }
 		var jugMode = s.fueling === 'jugs';
-		if (jugMode) { fuelLines.push([seg([jugs(s.jugsToFull)], ' ', ['jugs to full']), seg([n1(s.jugsToEnd)], ' ', ['jugs to end'])]); }
+		var jugLine = [];
+		if (jugMode) { jugLine.push(titled(seg(['jugs full'], ' ', [jugs(s.jugsToFull)]), 'Jugs to full'), titled(seg(['end'], ' ', [n1(s.jugsToEnd)]), 'Jugs to the end of the race')); }
 		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
-			var finish = [seg(['add now to finish'], ' ', [fuel(s.fuelToAddToFinish) + ' ' + U.fuel])];
-			if (jugMode && s.jugsToFinish !== null) { finish.push(seg([jugs(s.jugsToFinish)], ' ', ['jugs to finish'])); }
-			else if (s.secondsToAddToFinish !== null) { finish.push(seg([n1(s.secondsToAddToFinish) + ' s'], ' ', ['fill time'])); }
-			fuelLines.push(finish);
+			jugLine.push(titled(seg(['finish'], ' ', ['+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel]), 'Add now to finish'));
+			if (jugMode && s.jugsToFinish !== null) { jugLine.push(titled(seg([jugs(s.jugsToFinish)], ' ', ['jugs']), 'Jugs to finish')); }
+			else if (s.secondsToAddToFinish !== null) { jugLine.push(titled(seg([n1(s.secondsToAddToFinish) + ' s'], ' ', ['fill']), 'Fill time to finish')); }
 		}
+		fuelLines.push(jugLine);
 		subLines(fuelPn, fuelLines.filter(function (l) { return l.length; }));
 		liveTag(fuelPn);
 		if (!fin) { box.appendChild(fuelPn); }
