@@ -209,6 +209,7 @@
 	 * read() returns the current session each call (a new race instance replaces it); callers read it, never feed it.
 	 */
 	window.RWField = {
+		session: function () { return session; },
 		read: function () {
 			return {
 				session: session, car: boot.car || null, ours: boot.ours || [],
