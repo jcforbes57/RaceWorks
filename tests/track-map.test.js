@@ -1,0 +1,98 @@
+// Tests for public/js/track-map-core.js (placing cars on the run sheet's track map). Run: node tests/track-map.test.js
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const T = require('../public/js/track-map-core.js');
+let passed = 0;
+function test(name, fn) {
+	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
+}
+function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + ' expected ' + b + ' ±' + tol + ', got ' + a); }
+
+// A 1000 m × 500 m rectangle on the equator (no longitude squeeze): 3000 m round,
+// starting at the south-west corner and running east first.
+const deg = 1 / 111320;
+const rect = [[0, 0], [0, 1000 * deg], [500 * deg, 1000 * deg], [500 * deg, 0]];
+
+test('arc length: the lap length includes the closing segment back to the line', () => {
+	const t = T.build(rect);
+	near(t.length, 3000, 0.01);
+	assert.deepStrictEqual(t.cum.map(Math.round), [0, 1000, 1500, 2500]);
+});
+
+test('arc length: a fraction is placed by distance along the lap, not by point count', () => {
+	const t = T.build(rect);
+	const at = (f) => T.pointAt(t, f).map((v) => Math.round(v));
+	assert.deepStrictEqual(at(0), [0, 0], 'the line');
+	assert.deepStrictEqual(at(1 / 6), [500, 0], 'halfway along the first side');
+	assert.deepStrictEqual(at(0.5), [1000, 500], 'the far corner, 1500 m round');
+	assert.deepStrictEqual(at(0.9), [0, 300], 'on the closing segment');
+	assert.deepStrictEqual(at(1.25), at(0.25), 'wraps past a lap');
+});
+
+test('arc length: uneven point spacing does not bend the pace', () => {
+	// The first side split into many points, the rest one segment each: 0.1 must still be 300 m in.
+	const dense = [[0, 0]];
+	for (let m = 50; m < 1000; m += 50) { dense.push([0, m * deg]); }
+	dense.push(...rect.slice(1));
+	const t = T.build(dense);
+	near(t.length, 3000, 0.01);
+	near(T.pointAt(t, 0.1)[0], 300, 0.5);
+	near(T.pointAt(t, 0.6)[0], 700, 0.5, 'on the long top side');
+});
+
+test('build: longitude is squeezed by cos(latitude); too few points gives null', () => {
+	const lat = 60;
+	const t = T.build([[lat, 0], [lat, 1000 * deg / 0.5], [lat + 500 * deg, 1000 * deg / 0.5]]);
+	near(t.pts[1][0], 1000, 0.5, 'at 60° a degree of longitude is half as long');
+	assert.strictEqual(T.build([[0, 0], [0, 1]]), null);
+	assert.strictEqual(T.build(null), null);
+	assert.strictEqual(T.build([[0, 0], [NaN, 1], [1, 1]]), null, 'bad points are dropped first');
+});
+
+test('the bundled COTA outline: starts on the line, about 5.4 km round, closes on itself', () => {
+	const cota = JSON.parse(fs.readFileSync(path.join(__dirname, '../src/tracks/cota.json'), 'utf8'));
+	const t = T.build(cota.outline);
+	assert.ok(cota.outline.length <= 400 && cota.outline.length >= 40);
+	near(t.length, 5450, 120, 'COTA is 5513 m');
+	const last = t.pts[t.pts.length - 1];
+	assert.ok(Math.hypot(last[0], last[1]) < 30, 'the lap ends where it starts');
+});
+
+test('expected lap: median of recent green laps; pit, caution and slow laps left out', () => {
+	const laps = [130000, 131000, 129500, 210000, 130500, 180000, 132000].map((ms) => ({ lapMs: ms }));
+	assert.strictEqual(T.expectedLapMs(laps, 129000), 130500, 'median of the five green laps');
+	laps.push({ lapMs: 128000, green: false });
+	assert.strictEqual(T.expectedLapMs(laps, 129000), 130500, 'a lap run under a caution is left out even when quick');
+	assert.strictEqual(T.expectedLapMs([{ lapMs: 150000 }, { lapMs: 152000 }], null), 151000, 'no best yet: the quickest lap here');
+	assert.strictEqual(T.expectedLapMs([{ lapMs: 306540 }], 130883), 130883, 'only a pit lap known (a session just joined): the best lap');
+	assert.strictEqual(T.expectedLapMs([{ lapMs: 128000, green: false }], 130000), 130000, 'only a caution lap known: the best lap');
+	assert.strictEqual(T.expectedLapMs([], 129000), 129000, 'no laps: the best lap');
+	assert.strictEqual(T.expectedLapMs([], null), null);
+	assert.strictEqual(T.expectedLapMs([{ lapMs: 0 }, { lapMs: null }], null), null, 'no usable lap and no best');
+	const many = [];
+	for (let i = 0; i < 20; i++) { many.push({ lapMs: i < 10 ? 140000 : 130000 }); }
+	assert.strictEqual(T.expectedLapMs(many, 129000), 130000, 'only the most recent laps count');
+});
+
+test('estimate: fraction of the expected lap since the last crossing', () => {
+	assert.deepStrictEqual(T.estimate(1000 + 65000, 1000, 130000, false), { frac: 0.5, state: 'est' });
+	assert.deepStrictEqual(T.estimate(1000, 1000, 130000, false), { frac: 0, state: 'est' });
+	assert.deepStrictEqual(T.estimate(500, 1000, 130000, false), { frac: 0, state: 'est' }, 'a clock a little behind the crossing is the line');
+	assert.strictEqual(T.estimate(5000, null, 130000, false), null, 'no crossing yet');
+	assert.strictEqual(T.estimate(5000, 1000, null, false), null, 'no lap to go on');
+});
+
+test('estimate: clamped at 0.99 until the next crossing', () => {
+	assert.deepStrictEqual(T.estimate(1000 + 130000 * 0.99, 1000, 130000, false), { frac: T.CLAMP, state: 'held' });
+	assert.deepStrictEqual(T.estimate(1000 + 140000, 1000, 130000, false), { frac: 0.99, state: 'held' }, 'a slow lap never passes the line');
+	assert.deepStrictEqual(T.estimate(1000 + 130000 * 1.49, 1000, 130000, false), { frac: 0.99, state: 'held' });
+});
+
+test('estimate: overdue under green is dropped from the map; under a caution it is held at the clamp', () => {
+	assert.deepStrictEqual(T.estimate(1000 + 130000 * 1.5, 1000, 130000, false), { frac: 0.99, state: 'overdue' });
+	assert.deepStrictEqual(T.estimate(1000 + 130000 * 3, 1000, 130000, true), { frac: 0.99, state: 'held' });
+	assert.deepStrictEqual(T.estimate(1000 + 65000, 1000, 130000, true), { frac: 0.5, state: 'est' }, 'mid-lap under a caution still moves');
+});
+
+console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

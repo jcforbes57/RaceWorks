@@ -33,6 +33,7 @@ use RaceWorks\Controllers\SetupController;
 use RaceWorks\Controllers\StrategyController;
 use RaceWorks\Controllers\TelemetryController;
 use RaceWorks\Controllers\TracksController;
+use RaceWorks\Controllers\TrackMapController;
 use RaceWorks\Core\Router;
 use RaceWorks\Resources;
 
@@ -178,6 +179,8 @@ return function (Router $r): void {
 	$r->post('/strategy/{id}/summary', [StrategyController::class, 'summary'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/weather', [StrategyController::class, 'weather']);
 	$r->get('/strategy/{id}/race-control', [StrategyController::class, 'raceControl']);
+	$r->get('/strategy/{id}/map', [TrackMapController::class, 'page']);
+	$r->get('/strategy/{id}/map.json', [TrackMapController::class, 'json']);
 	$r->post('/strategy/{id}/control', [StrategyController::class, 'control'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/export', [StrategyController::class, 'export']);
 	$r->post('/strategy/{id}/session', [StrategyController::class, 'logSession'], ['perm' => 'strategy.edit']);
