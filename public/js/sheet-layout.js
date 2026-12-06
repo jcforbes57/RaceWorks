@@ -304,7 +304,7 @@
 		var who = el('span', 'who', '#' + s.number);
 		if (s.name) { who.title = s.name; }
 		ln.appendChild(who);
-		ln.appendChild(el('span', '', s.gapText));
+		ln.appendChild(el('span', 'v', s.gapText));
 		if (s.trend && s.trend.dir !== 'steady') { ln.appendChild(el('span', s.trend.tone, s.trend.text)); }
 		return ln;
 	}

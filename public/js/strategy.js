@@ -841,6 +841,21 @@
 		});
 		return sp;
 	}
+	/**
+	 * A figure in a header box's lines, the one style for all of them: the
+	 * label in normal weight (.k), the value bold (.v). valueFirst gives
+	 * "3.18 meas" rather than "best 2:27.095"; vcls colours the value.
+	 */
+	function kv(label, value, valueFirst, vcls) {
+		var sp = document.createElement('span');
+		sp.className = 'kv';
+		var v = cell('span', value, 'v' + (vcls ? ' ' + vcls : ''));
+		var k = label ? cell('span', label, 'k') : null;
+		if (k && !valueFirst) { sp.appendChild(k); sp.appendChild(document.createTextNode(' ')); }
+		sp.appendChild(v);
+		if (k && valueFirst) { sp.appendChild(document.createTextNode(' ')); sp.appendChild(k); }
+		return sp;
+	}
 	/** Lines of figures, a dot between those on one line. */
 	function subLines(pn, lines) {
 		var d = document.createElement('div');
@@ -918,17 +933,17 @@
 			var done = panel('race fin', 'Race', OVER_WHY[raceOverNow(sheetRows).why] || 'finished');
 			bigLine(done, 'FINISHED');
 			var fl = [];
-			if (fin.classPos) { fl.push([seg(['P' + fin.classPos], ' in ' + (fin.className || 'class') + (fin.overall ? ' (P' + fin.overall + ' overall)' : ''))]); }
-			fl.push([seg([String(fin.laps)], ' laps'), seg(['best'], ' ' + (fmt(fin.bestMs) || '—'))]);
+			if (fin.classPos) { fl.push([kv('in ' + (fin.className || 'class') + (fin.overall ? ' (P' + fin.overall + ' overall)' : ''), 'P' + fin.classPos, true)]); }
+			fl.push([kv('laps', String(fin.laps), true), kv('best', fmt(fin.bestMs) || '—')]);
 			subLines(done, fl);
 			box.appendChild(done);
 			var st = panel('stops fin', 'Stops', 'whole race');
 			bigLine(st, String(fin.stops), fin.stops === 1 ? 'stop' : 'stops');
-			if (fin.fuelUsed !== null) { subLines(st, [[seg([fuel(fin.fuelUsed) + ' ' + U.fuel], ' fuel used')]]); }
+			if (fin.fuelUsed !== null) { subLines(st, [[kv('fuel used', fuel(fin.fuelUsed) + ' ' + U.fuel, true)]]); }
 			box.appendChild(st);
 			if (fin.drivers.length) {
 				var dt = panel('drv fin', 'Drive time', 'race total');
-				subLines(dt, fin.drivers.map(function (d) { return [seg([d.name, 'who'], ' ' + fmtClock(d.ms))]; }));
+				subLines(dt, fin.drivers.map(function (d) { return [kv(d.name, fmtClock(d.ms))]; }));
 				box.appendChild(dt);
 			}
 			box.classList.toggle('n4', !fin.drivers.length);
@@ -938,9 +953,9 @@
 		var rb = bigLine(race, '', 'to go');
 		rb.id = 'ro-race-big';
 		rb.insertBefore(document.createTextNode(''), rb.firstChild);
-		var raceLines = [[seg('lap ', [String(s.lap)], ' ', ['/ ~' + (ofLaps || '?')]), seg([n1(s.lapsLeftAvg)], ' ', ['laps left'])]];
+		var raceLines = [[kv('lap', s.lap + ' / ~' + (ofLaps || '?')), kv('laps left', n1(s.lapsLeftAvg), true)]];
 		if (s.minDriveLeftMs !== null) {
-			raceLines.push([seg(['min drive left'], ' ', [s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met'])]);
+			raceLines.push([kv('min drive left', s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met')]);
 		}
 		subLines(race, raceLines);
 		if (!fin) { box.appendChild(race); paintRaceClock(s); }
@@ -954,11 +969,11 @@
 		var stopsLeft = s.stopsLeft === null ? '' : String(s.stopsLeft) + (s.requiredStopsLeft > (s.stopsLeft || 0) ? ' (rules ' + s.requiredStopsLeft + ')' : '');
 		if (pi.kind === 'none') {
 			bigLine(stops, !s.burnRate ? '—' : (s.timeLeftMs > 0 ? 'NO STOP' : 'RACE OVER'));
-			subLines(stops, [[seg(!s.burnRate ? 'no fuel rate yet' : (s.timeLeftMs > 0 ? 'fuel lasts to the flag' : ''))], [seg([stopsLeft], ' ', ['stops left'])]]);
+			subLines(stops, [[seg(!s.burnRate ? 'no fuel rate yet' : (s.timeLeftMs > 0 ? 'fuel lasts to the flag' : ''))], [kv('stops left', stopsLeft, true)]]);
 		} else {
 			bigLine(stops, pi.kind === 'now' ? 'PIT NOW' : 'PIT IN ' + pi.laps, pi.kind === 'now' ? '' : (pi.laps === 1 ? 'lap' : 'laps'));
 			var w = s.windows[0];
-			var lines = [[seg(['window ' + (w.earliest === w.latest ? 'lap' : 'laps')], ' ', [w.earliest === w.latest ? String(w.latest) : w.earliest + '–' + w.latest])]];
+			var lines = [[kv('window ' + (w.earliest === w.latest ? 'lap' : 'laps'), w.earliest === w.latest ? String(w.latest) : w.earliest + '–' + w.latest)]];
 			if (sx) {
 				var clockSp = cell('span', sx.text, 'stop-time ' + sx.cls);
 				clockSp.id = 'ro-stop';
@@ -967,7 +982,7 @@
 			}
 			var closesSp = cell('span', sx ? sx.closes : '', 'stop-closes');
 			closesSp.id = 'ro-stop-closes';
-			lines.push([closesSp, seg([stopsLeft], ' ', ['stops left'])]);
+			lines.push([closesSp, kv('stops left', stopsLeft, true)]);
 			subLines(stops, lines);
 		}
 		liveTag(stops);
@@ -988,17 +1003,17 @@
 		var rate = function (v) { return (v / U.litresPerUnit).toFixed(2); };
 		var titled = function (sp, title) { sp.title = title; return sp; };
 		var fuelLines = [[]];
-		if (s.measuredRate !== null) { fuelLines[0].push(titled(seg([rate(s.measuredRate)], ' ', ['meas']), U.fuel + '/lap measured')); }
-		if (s.dashRate !== null) { fuelLines[0].push(titled(seg([rate(s.dashRate)], ' ', ['dash']), U.fuel + '/lap from the dash readings')); }
+		if (s.measuredRate !== null) { fuelLines[0].push(titled(kv('meas', rate(s.measuredRate), true), U.fuel + '/lap measured')); }
+		if (s.dashRate !== null) { fuelLines[0].push(titled(kv('dash', rate(s.dashRate), true), U.fuel + '/lap from the dash readings')); }
 		var dashCal = window.RWFuelAnchor.headerText(s.dashCal);
-		if (dashCal) { fuelLines[0].push(titled(seg([dashCal.text.replace(/^dash /, '')]), 'Dash ' + dashCal.text.replace(/^dash /, '') + ': ' + dashCal.title)); }
+		if (dashCal) { fuelLines[0].push(titled(kv('cal', dashCal.text.replace(/^dash cal /, '')), 'Dash ' + dashCal.text.replace(/^dash /, '') + ': ' + dashCal.title)); }
 		var jugMode = s.fueling === 'jugs';
 		var jugLine = [];
-		if (jugMode) { jugLine.push(titled(seg(['jugs full'], ' ', [jugs(s.jugsToFull)]), 'Jugs to full'), titled(seg(['end'], ' ', [n1(s.jugsToEnd)]), 'Jugs to the end of the race')); }
+		if (jugMode) { jugLine.push(titled(kv('jugs full', jugs(s.jugsToFull)), 'Jugs to full'), titled(kv('end', n1(s.jugsToEnd)), 'Jugs to the end of the race')); }
 		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
-			jugLine.push(titled(seg(['finish'], ' ', ['+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel]), 'Add now to finish'));
-			if (jugMode && s.jugsToFinish !== null) { jugLine.push(titled(seg([jugs(s.jugsToFinish)], ' ', ['jugs']), 'Jugs to finish')); }
-			else if (s.secondsToAddToFinish !== null) { jugLine.push(titled(seg([n1(s.secondsToAddToFinish) + ' s'], ' ', ['fill']), 'Fill time to finish')); }
+			jugLine.push(titled(kv('finish', '+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel), 'Add now to finish'));
+			if (jugMode && s.jugsToFinish !== null) { jugLine.push(titled(kv('jugs', jugs(s.jugsToFinish), true), 'Jugs to finish')); }
+			else if (s.secondsToAddToFinish !== null) { jugLine.push(titled(kv('fill', n1(s.secondsToAddToFinish) + ' s', true), 'Fill time to finish')); }
 		}
 		fuelLines.push(jugLine);
 		subLines(fuelPn, fuelLines.filter(function (l) { return l.length; }));
@@ -1046,13 +1061,13 @@
 		if (s.tires && Object.keys(s.tires).length) {
 			var tn = cell('span', setLabel(s.tireSetId, s.tires), 'tires');
 			tn.title = tiresTitle(s.tires);
-			tiresSp = seg(tn, ' ', ['·'], ' ' + s.lapsOnTires + ' ', ['laps']);
+			tiresSp = seg(tn, ' ', ['·'], ' ', kv('laps', String(s.lapsOnTires), true));
 		}
 		var paceLines = [
-			[seg(['avg green'], ' ' + fmt(s.avgGreenMs)), seg(['best'], ' ' + fmt(s.bestMs))],
-			[seg(['stint'], ' ', [fmtClock(s.stintMs), stintCls])]
+			[kv('avg green', fmt(s.avgGreenMs)), kv('best', fmt(s.bestMs))],
+			[kv('stint', fmtClock(s.stintMs), false, stintCls)]
 		];
-		paceLines[0][1].className = 'best';
+		paceLines[0][1].classList.add('best');
 		if (tiresSp) { paceLines[1].push(tiresSp); }
 		subLines(inner, paceLines);
 		if (s.tires && Object.keys(s.tires).length) {

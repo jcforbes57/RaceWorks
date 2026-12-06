@@ -734,11 +734,14 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .readout.panels .pn .subs { margin-top: 3px; font: 0.73rem/1.55 var(--mono); color: var(--text-2); }
 .readout.panels .pn .subs span { white-space: nowrap; }
 /* Each line of figures wraps on its own; a single figure only shortens (…) when it is wider than the whole panel. */
-.readout.panels .pn .subs .ln { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.readout.panels .pn .subs .ln { display: flex; flex-wrap: wrap; column-gap: 10px; }
 .readout.panels .pn .subs .ln > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .readout.panels .pn .subs .opens:empty, .readout.panels .pn .subs .stop-closes:empty { display: none; }
 @media (min-width: 761px) { .readout.panels > .pn { min-height: 118px; } }
 .readout.panels .pn .subs .k { color: var(--text-3); font-family: var(--font); }
+/* Every figure in the boxes' lines (kv() in strategy.js): label normal, value bold. */
+.readout.panels .pn .subs .k { font-weight: 400; }
+.readout.panels .pn .subs .v { color: var(--text); font-weight: 700; }
 .readout.panels .pn .subs .sep { color: var(--text-3); margin: 0 5px; }
 .readout.panels .pn .subs .who { color: var(--text); font-weight: 700; font-family: var(--font); }
 .readout.panels .pn .subs .good { color: var(--green-hi); }
@@ -757,6 +760,7 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .readout.panels .pn.pace .subs .sep { margin: 0 3px; }
 .readout.panels .pn .subs .best { color: #b39ddb; font-weight: 700; }
 .readout.panels .pn .subs .best .k { font-weight: 400; }
+.readout.panels .pn .subs .best .v { color: inherit; }
 .readout.panels .tires { cursor: help; border-bottom: 1px dotted var(--text-3); }
 .readout.panels .corners { display: none; color: var(--text-3); font-size: 0.64rem; }
 .readout.panels .pn.pace summary { display: none; list-style: none; }
