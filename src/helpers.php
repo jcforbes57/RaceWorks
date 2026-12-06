@@ -115,6 +115,16 @@ function redirect(string $to): Response {
 }
 
 /** Only allow redirecting back to our own pages (never to another site). */
+/** This page's path inside the app, with its query: for "come back here" fields. */
+function here(): string {
+	$uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+	$base = base_path();
+	if ($base !== '' && str_starts_with($uri, $base . '/')) {
+		$uri = substr($uri, strlen($base));
+	}
+	return safe_next($uri, '/');
+}
+
 function safe_next(?string $next, string $fallback = '/'): string {
 	$next = (string) $next;
 	if ($next === '' || $next[0] !== '/' || str_starts_with($next, '//') || str_contains($next, '\\')) {
@@ -167,8 +177,9 @@ function partial(string $template, array $data = []): string {
 	return View::partial($template, $data);
 }
 
-function flash(string $message, string $type = 'ok'): void {
-	Flash::set($message, $type);
+/** A message for the next page; $undo: a form it offers as Undo (Flash::set). */
+function flash(string $message, string $type = 'ok', ?array $undo = null): void {
+	Flash::set($message, $type, $undo);
 }
 
 function csrf_token(): string {
@@ -183,16 +194,22 @@ function csrf_field(): string {
 /**
  * A one-button form for actions like Delete (POST, never a GET link).
  * $button: extra attributes for the button, e.g. ['aria-label' => ...] when
- * the label is empty (the job tick).
+ * the label is empty (the job tick); $form: extra attributes for the form
+ * (row_action() uses it). A $hidden value that is a list posts as name[].
  */
-function post_button(string $action, string $label, string $class = 'btn', ?string $confirm = null, array $hidden = [], array $button = []): string {
+function post_button(string $action, string $label, string $class = 'btn', ?string $confirm = null, array $hidden = [], array $button = [], array $form = []): string {
 	$html = '<form method="post" action="' . e(url($action)) . '" class="inline-form"';
 	if ($confirm !== null) {
 		$html .= ' data-confirm="' . e($confirm) . '"';
 	}
+	foreach ($form as $name => $value) {
+		$html .= ' ' . e($name) . '="' . e($value) . '"';
+	}
 	$html .= '>' . csrf_field();
 	foreach ($hidden as $name => $value) {
-		$html .= '<input type="hidden" name="' . e($name) . '" value="' . e($value) . '">';
+		foreach (is_array($value) ? $value : [$value] as $one) {
+			$html .= '<input type="hidden" name="' . e(is_array($value) ? $name . '[]' : $name) . '" value="' . e($one) . '">';
+		}
 	}
 	$attrs = '';
 	foreach ($button as $name => $value) {
@@ -207,9 +224,73 @@ function post_button(string $action, string $label, string $class = 'btn', ?stri
  */
 function job_tick(array $job, string $back, bool $hasSubs = false): string {
 	$done = $job['status'] === 'done';
-	return post_button('/jobs/' . $job['id'] . '/toggle', '', 'tick' . ($done ? ' on' : ''), null, ['back' => $back], [
-		'aria-label' => ($done ? 'Mark not done' : 'Mark done') . ($hasSubs ? ' (with its sub-jobs)' : ''),
+	return row_action('/jobs/' . $job['id'] . '/toggle', '', [
+		'class' => 'tick' . ($done ? ' on' : ''),
+		'hidden' => ['back' => $back],
+		'button' => ['aria-label' => ($done ? 'Mark not done' : 'Mark done') . ($hasSubs ? ' (with its sub-jobs)' : '')],
+		'swipe' => 'right',
+		'undo' => true,   // ticking again takes it back
 	]);
+}
+
+// ── Editable lists ───────────────────────────────────────────────────────────
+//
+// A page only says what its lists and rows can do; public/js/lists.js turns
+// that into swipe, long-press select, tap-to-open and reorder, and rw.css
+// "Lists" sizes the targets for fingers. Everything stays a plain form or
+// link, so a mouse, the keyboard and a browser without JS reach it all.
+
+/**
+ * Attributes for a list's container (<ul>, <tbody>).
+ * $resource: its rows' resource in src/Resources.php; $bulk: the bulk
+ * actions select mode offers (keys of the resource's 'bulk'); $back: the
+ * page bulk actions come back to (this one by default); $reorder: the path
+ * that saves a new order after a drag (lists.js "Reorder").
+ */
+function list_attrs(string $resource, array $bulk = [], ?string $back = null, string $reorder = ''): string {
+	$html = ' data-list="' . e($resource) . '"';
+	if ($bulk) {
+		$specs = \RaceWorks\Resources::get($resource)['bulk'];
+		$offer = [];
+		foreach ($bulk as $action) {
+			$offer[$action] = ['label' => $specs[$action]['label'], 'confirm' => !empty($specs[$action]['confirm']), 'kind' => $specs[$action]['kind'] ?? 'normal'];
+		}
+		$html .= ' data-bulk-action="' . e(url('/' . $resource . '/bulk')) . '" data-bulk="' . json_attr($offer) . '" data-back="' . e($back ?? here()) . '"';
+	}
+	if ($reorder !== '') {
+		$html .= ' data-reorder="' . e($reorder) . '"';
+	}
+	return $html;
+}
+
+/**
+ * Attributes for one row: its id, which of its list's bulk actions apply to
+ * it ($actions), and the page a tap on the row opens ($open).
+ */
+function row_attrs(string $id, array $actions = [], string $open = ''): string {
+	return ' data-row="' . e($id) . '"'
+		. ($actions ? ' data-actions="' . e(implode(' ', $actions)) . '"' : '')
+		. ($open !== '' ? ' data-open="' . e(url($open)) . '"' : '');
+}
+
+/**
+ * A row's action button (a post_button) that a swipe on the row also offers.
+ * $o: 'class', 'confirm', 'hidden', 'button' (as post_button), and
+ *   'swipe' => 'left' | 'right': the side whose swipe offers it;
+ *   'undo' => true: safe to run on a full swipe without asking (the flash
+ *   offers Undo, or the action is its own opposite, like a tick);
+ *   'kind' => 'danger': can't be undone; styled as such where lists.js
+ *   shows it ([data-kind] in rw.css).
+ */
+function row_action(string $action, string $label, array $o = []): string {
+	$form = isset($o['swipe']) ? ['data-swipe' => $o['swipe']] : [];
+	if (!empty($o['undo'])) {
+		$form['data-undo'] = '1';
+	}
+	if (isset($o['kind'])) {
+		$form['data-kind'] = $o['kind'];
+	}
+	return post_button($action, $label, $o['class'] ?? 'linkish', $o['confirm'] ?? null, $o['hidden'] ?? [], $o['button'] ?? [], $form);
 }
 
 // ── Page header and section tabs ─────────────────────────────────────────────

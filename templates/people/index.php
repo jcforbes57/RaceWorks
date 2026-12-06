@@ -15,9 +15,9 @@
 	<div class="table-scroll">
 	<table class="grid">
 		<thead><tr><th>Name</th><th>Role</th><th>Phone</th><th class="hide-sm">Email</th><th class="hide-sm">Is</th><th class="num">Events</th></tr></thead>
-		<tbody>
+		<tbody<?= list_attrs('people', can('core.edit') ? ['inactive', 'active'] : []) ?>>
 		<?php foreach ($people as $p): ?>
-			<tr>
+			<tr<?= row_attrs($p['id'], [$p['is_active'] ? 'inactive' : 'active'], '/people/' . $p['id']) ?>>
 				<td><a href="<?= e(url('/people/' . $p['id'])) ?>"><?= e(person_name($p)) ?></a><?php if ($p['nickname']): ?><span class="sub">“<?= e($p['nickname']) ?>”</span><?php endif; ?></td>
 				<td><?= e($p['primary_role']) ?><?php if ($p['secondary_role']): ?><span class="sub"><?= e($p['secondary_role']) ?></span><?php endif; ?></td>
 				<td class="nowrap"><?php if ($p['phone']): ?><a href="tel:<?= e(preg_replace('/[^0-9+]/', '', $p['phone'])) ?>"><?= e($p['phone']) ?></a><?php endif; ?></td>

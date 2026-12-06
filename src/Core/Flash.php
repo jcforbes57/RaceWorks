@@ -14,11 +14,15 @@ final class Flash {
 	private const COOKIE = 'rw_flash';
 	private static ?array $pending = null;
 
-	public static function set(string $message, string $type = 'ok'): void {
+	/**
+	 * $undo: ['action' => path, 'fields' => [...]], a form the message offers
+	 * as an Undo button (the opposite of what was just done).
+	 */
+	public static function set(string $message, string $type = 'ok', ?array $undo = null): void {
 		if (headers_sent() || PHP_SAPI === 'cli') {
 			return;
 		}
-		setcookie(self::COOKIE, (string) json_encode(['t' => $type, 'm' => $message]), [
+		setcookie(self::COOKIE, (string) json_encode(['t' => $type, 'm' => $message] + ($undo ? ['u' => $undo] : [])), [
 			'expires' => time() + 60,
 			'path' => cookie_path(),
 			'secure' => is_https(),
@@ -45,7 +49,19 @@ final class Flash {
 			return null;
 		}
 		$type = in_array($data['t'] ?? '', ['ok', 'warn', 'error'], true) ? $data['t'] : 'ok';
-		self::$pending = ['type' => $type, 'message' => (string) $data['m']];
+		$undo = self::undo($data['u'] ?? null);
+		self::$pending = ['type' => $type, 'message' => (string) $data['m'], 'undo' => $undo];
 		return self::$pending;
+	}
+
+	/** An undo form from the cookie, only if it posts to one of our own pages. */
+	private static function undo(mixed $u): ?array {
+		if (!is_array($u) || !is_string($u['action'] ?? null) || !is_array($u['fields'] ?? null)) {
+			return null;
+		}
+		if (safe_next($u['action'], '') === '') {
+			return null;
+		}
+		return ['action' => $u['action'], 'fields' => $u['fields']];
 	}
 }

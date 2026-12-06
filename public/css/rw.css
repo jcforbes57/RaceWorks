@@ -345,10 +345,12 @@ body.bare main.bare-main { max-width: 560px; margin: 0 auto; padding: 48px 20px 
 	white-space: nowrap;
 }
 .btn:hover { border-color: var(--orange-hi); color: var(--orange-hi); }
-.btn-primary { background: var(--green-deep); border-color: var(--green-deep); color: #fff; }
-.btn-primary:hover { background: #2e7d32; border-color: #2e7d32; color: #fff; }
-.btn-danger { color: var(--red); border-color: #4d1c1c; }
-.btn-danger:hover { color: #fff; background: #7a1d1d; border-color: #7a1d1d; }
+/* data-kind: an action's look from what kind it is (lists.js's bars and
+   sheets; Resources 'bulk' kind). A delete is danger everywhere. */
+.btn-primary, .btn[data-kind="normal"] { background: var(--green-deep); border-color: var(--green-deep); color: #fff; }
+.btn-primary:hover, .btn[data-kind="normal"]:hover { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+.btn-danger, .btn[data-kind="danger"] { color: var(--red); border-color: #4d1c1c; }
+.btn-danger:hover, .btn[data-kind="danger"]:hover { color: #fff; background: #7a1d1d; border-color: #7a1d1d; }
 .btn-small { padding: 4px 9px; font-size: 0.68rem; }
 .btn-block { width: 100%; }
 .btn[disabled] { opacity: 0.45; cursor: not-allowed; }
@@ -555,6 +557,68 @@ textarea { line-height: 1.45; resize: vertical; }
 .wear-grid td input { width: 5.5rem; text-align: right; }
 .wear-grid td .prev { display: block; color: var(--text-3); font-size: 0.74rem; text-align: right; margin-top: 2px; }
 
+/* 11a. Lists (public/js/lists.js, list_attrs() / row_attrs() / row_action()) --
+   Any [data-list]: tap a row to open it, swipe it for its actions, hold it
+   (or "Select") to pick several, "Reorder" to drag. */
+[data-row][data-open] { cursor: pointer; }
+/* A row action only a swipe offers: a mouse or keyboard reaches the same
+   action through Select (or the row's own page). */
+.swipe-only { display: none; }
+[data-list] [data-row] { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+@media (pointer: coarse) {
+	/* Sideways is the row's (swipe); up and down still scroll the page.
+	   Table rows ignore touch-action, so their cells carry it. */
+	[data-list] [data-row], [data-list] tr[data-row] > td { touch-action: pan-y; }
+	/* Fingers: every control in a row is at least 44 px to hit. */
+	[data-list] .tick, [data-list] .job-edit, [data-list] .linkish { position: relative; }
+	[data-list] .tick::before, [data-list] .job-edit::before, [data-list] .linkish::before {
+		content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%);
+	}
+}
+/* A swipe moves the row (table rows: their cells) with the finger and shows
+   the side it uncovers in the action's colour. */
+[data-row].swiping { background: var(--bg-raise); }
+[data-row].swiping > *, [data-row].swiping > td { transform: translateX(var(--swipe-x, 0)); }
+[data-row].swipe-right { box-shadow: inset 6px 0 0 var(--green-deep); }
+[data-row].swipe-left { box-shadow: inset -6px 0 0 var(--red); }
+.row-sheet {
+	position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+	display: flex; flex-direction: column; gap: 8px;
+	padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+	background: var(--bg-raise); border-top: 1px solid var(--line-strong); box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.6);
+}
+.row-sheet .btn { min-height: 44px; justify-content: center; }
+/* Select mode: rows are picked, not opened; the bar holds what to do to them. */
+[data-list].selecting [data-row][data-actions] { cursor: pointer; }
+[data-list].selecting [data-row].selected { background: var(--green-tint); box-shadow: inset 4px 0 0 var(--green); }
+[data-list].selecting form, [data-list].selecting a { pointer-events: none; }
+.bulk-bar {
+	position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+	display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+	padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+	background: var(--bg-raise); border-top: 1px solid var(--line-strong); box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.6);
+}
+.bulk-bar .bulk-count { flex: 1 0 auto; color: var(--text-2); font-size: 0.85rem; }
+.bulk-bar .btn { min-height: 44px; }
+body:has(.bulk-bar) { padding-bottom: 72px; }
+.list-tools { display: flex; justify-content: flex-end; gap: 6px; margin: 4px 0; }
+.list-tools .btn { min-height: 32px; }
+@media (pointer: coarse) { .list-tools .btn { min-height: 44px; } }
+.flash-undo { margin-left: 10px; font-weight: 600; }
+/* Reorder: a handle per row. A mouse drags it any time; a finger only in
+   Reorder mode, so scrolling the list can't move a row by accident. */
+.drag-handle { flex: none; width: 18px; padding-top: 6px; color: var(--text-3); cursor: grab; touch-action: none; user-select: none; text-align: center; }
+.drag-handle.off { cursor: default; }
+.reorder-toggle { display: none; }
+@media (pointer: coarse) {
+	.reorder-toggle { display: inline-flex; }
+	[data-list]:not(.reordering) .drag-handle { display: none; }
+	[data-list].reordering .drag-handle { width: 44px; min-height: 44px; font-size: 1.2rem; padding-top: 8px; }
+	[data-list].reordering [data-drag] > .job { background: var(--bg-raise); }
+}
+.reorder-toggle[aria-pressed="true"] { background: var(--green-deep); border-color: var(--green-deep); color: #fff; }
+[data-row].dragging { opacity: 0.85; background: var(--bg-raise); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); position: relative; z-index: 5; }
+
 /* 11b. Jobs ------------------------------------------------------------ */
 .job-list { margin: 4px 0 18px; }
 /* Sub-jobs sit indented under their job; the row keeps its own style.
@@ -564,21 +628,6 @@ ul.job-subs { margin: 0 0 0 64px; border-left: 2px solid var(--line-strong); pad
 .job-subs .job { padding: 6px 0; }
 .job-subs .job-node:last-child > .job { border-bottom: 0; }
 .job-node.has-subs > .job .job-title { font-weight: 600; }
-/* Drag to reorder (public/js/job-sort.js): a handle per row, works with touch. */
-.drag-handle { flex: none; width: 18px; padding-top: 6px; color: var(--text-3); cursor: grab; touch-action: none; user-select: none; text-align: center; }
-.drag-handle.off { cursor: default; }
-/* Touch screens: no handles until "Reorder" is tapped, so a finger scrolling
-   the list can't move a job by accident. A mouse keeps them always. */
-.reorder-toggle { display: none; }
-@media (pointer: coarse) {
-	.reorder-toggle { display: inline-flex; }
-	.job-list:not(.reordering) .drag-handle { display: none; }
-	.job-list.reordering .drag-handle { width: 30px; font-size: 1.2rem; padding-top: 2px; }
-	.job-list.reordering .job-node[data-drag] > .job { background: var(--bg-raise); }
-}
-.reorder-toggle[aria-pressed="true"] { background: var(--green-deep); border-color: var(--green-deep); color: #fff; }
-.job-node.dragging { opacity: 0.85; background: var(--bg-raise); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); position: relative; z-index: 5; }
-.job-node.drop-gap { height: 0; border-top: 2px solid var(--green); }
 .subjobs { margin-top: 24px; }
 .save-template { margin: 0 0 14px; }
 .save-template summary { cursor: pointer; color: var(--text-3); font-size: 0.85rem; }

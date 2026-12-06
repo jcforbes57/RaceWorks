@@ -12,7 +12,7 @@
  *   data-rw-stay         on a <form>: wherever it redirects, replace this page
  *
  * Also exposes window.RW with helpers other scripts use (uuid, postJSON,
- * send, follow).
+ * send, follow, submit).
  */
 (function () {
 	'use strict';
@@ -42,6 +42,13 @@
 
 	function url(path) {
 		return (meta('rw-base') || '') + path;
+	}
+
+	// Why a postJSON/getJSON call failed, in words for the person: no
+	// connection, an expired page, or what the server said.
+	function errorText(err) {
+		if (err && err.status && err.data && err.data.error) { return err.data.error + ' Reload the page and try again.'; }
+		return window.RWNav.problemFor(err && err.status ? err.status : 0).text;
 	}
 
 	// POST JSON with the form token in a header (the server checks it like a
@@ -189,6 +196,8 @@
 	// on screen above the one that was sent (the sent one may itself move:
 	// a ticked job goes to the bottom), else the sent one. Found again after
 	// the reload by its action and its place among forms with that action.
+	// A form that isn't on the page (lists.js's bulk form): the first form
+	// on screen.
 	function formsWith(action) {
 		return Array.prototype.filter.call(document.querySelectorAll('form'), function (f) { return (f.getAttribute('action') || '') === action; });
 	}
@@ -197,19 +206,25 @@
 		return el && el !== document.body ? el : null;
 	}
 	function findAnchor(key) {
+		if (key.list !== undefined) { return document.querySelectorAll('[data-list]')[key.list] || null; }
 		return shown(formsWith(key.action)[key.n] || null);
 	}
 	/** Something on screen near form and where it is now, to keep it there after the page changes. */
 	function anchorOf(form) {
-		var sent = form && form.getAttribute ? shown(form) : null;
-		if (!sent) { return null; }
-		var sentTop = sent.getBoundingClientRect().top;
-		var best = form, bestTop = sentTop;
+		var sent = form && form.getAttribute && document.body.contains(form) ? shown(form) : null;
+		var sentTop = sent ? sent.getBoundingClientRect().top : Infinity;
+		var best = null, bestTop = 0;
 		Array.prototype.forEach.call(document.querySelectorAll('form[action]'), function (f) {
 			if (f === form || !f.getClientRects().length) { return; }
 			var top = f.getBoundingClientRect().top;
-			if (top >= 0 && top < sentTop && (best === form || top > bestTop)) { best = f; bestTop = top; }
+			if (top < 0 || top >= sentTop) { return; }
+			if (!best || (sent ? top > bestTop : top < bestTop)) { best = f; bestTop = top; }
 		});
+		if (!best) {
+			if (!sent) { return null; }
+			best = form;
+			bestTop = sentTop;
+		}
 		var action = best.getAttribute('action') || '';
 		return { key: { action: action, n: Math.max(0, formsWith(action).indexOf(best)) }, top: bestTop };
 	}
@@ -294,16 +309,34 @@
 			return;
 		}
 		e.preventDefault();
+		submit(form, e.submitter || null);
+	});
+
+	/**
+	 * Send a form and act on the reply: busy while sending, the no-connection
+	 * line on failure. replace(result, focus, anchor): what to do when the
+	 * reply is this same page (default: follow(), the in-place reload);
+	 * lists.js swaps the list instead. anchor: what to keep in place on the
+	 * screen (default anchorOf(form) from before the send).
+	 */
+	function submit(form, submitter, replace, anchor) {
 		var focus = focusKey();
+		anchor = anchor || anchorOf(form);
 		// send() reads the fields now, before busy() disables the buttons.
-		send(form, e.submitter || null).then(function (result) {
+		// The form stays busy while the page reloads or changes (follow() frees
+		// it when nothing happens), so a second tap can't send it twice.
+		var sent = send(form, submitter).then(function (result) {
+			if (result.kind === 'replace' && replace) {
+				return Promise.resolve(replace(result, focus, anchor)).then(function () { busy(form, false); });
+			}
 			follow(result, form, focus);
 		}, function () {
 			busy(form, false);
 			problem(window.RWNav.problemFor(0));
 		});
 		busy(form, true);
-	});
+		return sent;
+	}
 
 	// Back to a page kept in the browser's memory: forms sent from it are
 	// not busy any more.
@@ -331,7 +364,8 @@
 	})();
 
 	window.RW = { uuid: uuid, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta, send: send, follow: follow,
-		problem: problem, anchorOf: anchorOf, keepAnchor: keepAnchor };
+		submit: submit, problem: problem, focusKey: focusKey, findFocus: findFocus, errorText: errorText,
+		anchorOf: anchorOf, keepAnchor: keepAnchor };
 
 	document.addEventListener('submit', function (e) {
 		var form = e.target;

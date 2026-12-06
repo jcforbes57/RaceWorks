@@ -10,7 +10,7 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 	$subs = $children[$j['id']] ?? [];
 	$draggable = $edit && ($sub || $j['status'] !== 'done');
 	ob_start(); ?>
-	<li class="job-node<?= $subs ? ' has-subs' : '' ?>" data-id="<?= e($j['id']) ?>"<?= $draggable ? ' data-drag' : '' ?>>
+	<li class="job-node<?= $subs ? ' has-subs' : '' ?>"<?= row_attrs($j['id'], $canTick ? [$j['status'] === 'done' ? 'undone' : 'done', 'delete'] : ($edit ? ['delete'] : []), $edit ? '/jobs/' . $j['id'] . '/edit' : '') ?><?= $draggable ? ' data-drag' : '' ?>>
 		<div class="job<?= $j['status'] === 'done' ? ' is-done' : '' ?>">
 			<?php if ($draggable): ?><span class="drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span><?php elseif ($edit): ?><span class="drag-handle off" aria-hidden="true"></span><?php endif; ?>
 			<?php if ($canTick): ?><?= job_tick($j, $back, (bool) $subs) ?><?php endif; ?>
@@ -25,7 +25,8 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 				</span>
 				<?php if ($j['details']): ?><span class="sub"><?= e_lines($j['details']) ?></span><?php endif; ?>
 			</span>
-			<?php if ($edit): ?><a class="small job-edit" href="<?= e(url('/jobs/' . $j['id'] . '/edit')) ?>"><?= $sub ? 'edit' : 'edit · sub-jobs' ?></a><?php endif; ?>
+			<?php if ($edit): ?><a class="small job-edit" href="<?= e(url('/jobs/' . $j['id'] . '/edit')) ?>"><?= $sub ? 'edit' : 'edit · sub-jobs' ?></a>
+				<?= row_action('/jobs/' . $j['id'] . '/delete', 'Delete', ['class' => 'linkish danger swipe-only', 'kind' => 'danger', 'confirm' => 'Delete "' . $j['title'] . '"' . ($subs ? ' and its sub-jobs' : '') . '?', 'swipe' => 'left']) ?><?php endif; ?>
 		</div>
 		<?php if ($subs): ?>
 			<ul class="plain job-subs" data-sortable data-parent="<?= e($j['id']) ?>">
@@ -44,7 +45,6 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 <?php ob_start(); ?>
 	<?php if ($edit): ?>
 		<?php if (!$list['is_template']): ?><?= post_button('/job-lists/' . $list['id'] . '/archive', $list['archived_at'] ? 'Restore' : 'Archive', 'btn') ?><?php endif; ?>
-		<?php if ($jobs): ?><button type="button" class="btn reorder-toggle" aria-pressed="false">Reorder</button><?php endif; ?>
 		<a class="btn" href="<?= e(url('/job-lists/' . $list['id'] . '/edit')) ?>">Edit list</a>
 	<?php endif; ?>
 <?php $actions = ob_get_clean(); ?>
@@ -95,10 +95,9 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 		<?= post_button('/job-lists/' . $list['id'] . '/nest', 'Make "-" lines sub-jobs', 'linkish') ?></p>
 <?php endif; ?>
 
-<ul class="plain job-list" data-sortable data-parent="" data-order-path="<?= e('/job-lists/' . $list['id'] . '/order') ?>">
+<ul class="plain job-list" data-sortable data-parent=""<?= list_attrs('jobs', $canTick ? ['done', 'undone', 'delete'] : ($edit ? ['delete'] : []), $back, $edit ? '/job-lists/' . $list['id'] . '/order' : '') ?>>
 	<?php foreach ($top as $j) { echo $row($j, false); } ?>
 </ul>
-<?php if ($edit && $jobs): ?><script src="<?= e(asset('js/job-sort.js')) ?>" defer></script><?php endif; ?>
 
 <?php if ($edit): ?>
 	<?= partial('jobs/_quick_add', ['listId' => $list['id'], 'id' => 'q-title', 'label' => 'Add jobs', 'placeholder' => 'One job per line', 'people' => $people]) ?>

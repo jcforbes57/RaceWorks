@@ -2,14 +2,18 @@
 $active = array_filter($lists, fn ($l) => !$l['is_template'] && !$l['archived_at']);
 $templates = array_filter($lists, fn ($l) => $l['is_template']);
 $archived = array_filter($lists, fn ($l) => !$l['is_template'] && $l['archived_at']);
-$row = function (array $l) {
+$edit = can('jobs.edit');
+$row = function (array $l) use ($edit) {
 	$pct = $l['total'] ? round($l['done'] / $l['total'] * 100) : 0;
+	$archive = $l['archived_at'] ? 'restore' : 'archive';
+	$acts = $edit && !$l['is_template'] ? [$archive] : [];
 	ob_start(); ?>
-	<tr>
+	<tr<?= row_attrs($l['id'], $acts, '/job-lists/' . $l['id']) ?>>
 		<td><a href="<?= e(url('/job-lists/' . $l['id'])) ?>"><?= e($l['title']) ?></a>
 			<span class="sub"><?= e(implode(' · ', array_filter([$l['event_name'], $l['nickname']]))) ?></span></td>
 		<td class="num nowrap"><?= e($l['done']) ?> / <?= e($l['total']) ?>
 			<?php if ($l['total']): ?><span class="pct-bar"><span style="width:<?= e($pct) ?>%"></span></span><?php endif; ?></td>
+		<?php if ($acts): ?><td class="act swipe-only"><?= row_action('/job-lists/bulk', ucfirst($archive), ['hidden' => ['action' => $archive, 'ids' => [$l['id']], 'back' => '/jobs'], 'swipe' => 'left', 'undo' => true]) ?></td><?php endif; ?>
 	</tr>
 	<?php return ob_get_clean();
 };
@@ -28,20 +32,20 @@ $row = function (array $l) {
 		<?php if (!$active): ?>
 			<p class="empty">No open lists. Start one, or use a template below.</p>
 		<?php else: ?>
-			<table class="grid"><tbody><?php foreach ($active as $l) { echo $row($l); } ?></tbody></table>
+			<table class="grid"><tbody<?= list_attrs('job-lists', $edit ? ['archive'] : [], '/jobs') ?>><?php foreach ($active as $l) { echo $row($l); } ?></tbody></table>
 		<?php endif; ?>
 
 		<h2>Templates</h2>
 		<?php if (!$templates): ?>
 			<p class="empty">Templates are lists you reuse every event, like "Pre-race prep" or "Post-race teardown".</p>
 		<?php else: ?>
-			<table class="grid"><tbody><?php foreach ($templates as $l) { echo $row($l); } ?></tbody></table>
+			<table class="grid"><tbody data-list="job-lists"><?php foreach ($templates as $l) { echo $row($l); } ?></tbody></table>
 		<?php endif; ?>
 
 		<?php if ($archived): ?>
 			<details class="plan-details">
 				<summary>Archived (<?= e(count($archived)) ?>)</summary>
-				<table class="grid"><tbody><?php foreach ($archived as $l) { echo $row($l); } ?></tbody></table>
+				<table class="grid"><tbody<?= list_attrs('job-lists', $edit ? ['restore'] : [], '/jobs') ?>><?php foreach ($archived as $l) { echo $row($l); } ?></tbody></table>
 			</details>
 		<?php endif; ?>
 	</div>
@@ -52,9 +56,9 @@ $row = function (array $l) {
 		<?php elseif (!$mine): ?>
 			<p class="empty">Nothing assigned to you.</p>
 		<?php else: ?>
-			<ul class="plain job-list">
+			<ul class="plain job-list"<?= list_attrs('jobs', $edit ? ['done', 'undone'] : [], '/jobs') ?>>
 				<?php foreach ($mine as $j): ?>
-					<li class="job">
+					<li class="job"<?= row_attrs($j['id'], $edit ? [$j['status'] === 'done' ? 'undone' : 'done'] : [], '/job-lists/' . $j['list_id']) ?>>
 						<?php if (can('jobs.edit')): ?><?= job_tick($j, '/jobs') ?><?php endif; ?>
 						<span><?= e($j['title']) ?><span class="sub"><?= e($j['list_title']) ?><?= $j['parent_title'] ? ' › ' . e($j['parent_title']) : '' ?><?= $j['due_date'] ? ' · due ' . e(fmt_date($j['due_date'], 'M j')) : '' ?></span></span>
 					</li>

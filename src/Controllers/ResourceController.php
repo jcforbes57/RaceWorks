@@ -113,16 +113,84 @@ final class ResourceController {
 		$row = scope()->findOrFail($def['table'], $id);
 		$parentKey = $def['parent']['key'] ?? null;
 		$parent = $parentKey ? $this->parent($def, (string) ($row[$parentKey] ?? '')) : null;
-		$blocked = isset($def['delete_check']) ? ($def['delete_check'])($row) : null;
+		[$blocked, $to] = self::deleteRow($def, $row, $parent);
 		if ($blocked !== null) {
 			flash($blocked, 'error');
 			return redirect('/' . $name . '/' . $id . '/edit');
 		}
-		scope()->delete($def['table'], $id);
 		flash(ucfirst($def['label']) . ' deleted.');
-		$to = isset($def['after_delete']) ? ($def['after_delete'])($row) : Resources::back($def, null, $parent);
 		return redirect($to);
 	}
+
+	/**
+	 * Delete one row the way the form's Delete does: its check first, then
+	 * whatever follows a delete. Returns [why it can't be deleted or null,
+	 * the page to go to after].
+	 */
+	private static function deleteRow(array $def, array $row, ?array $parent): array {
+		$blocked = isset($def['delete_check']) ? ($def['delete_check'])($row) : null;
+		if ($blocked !== null) {
+			return [$blocked, null];
+		}
+		scope()->delete($def['table'], $row['id']);
+		return [null, isset($def['after_delete']) ? ($def['after_delete'])($row) : Resources::back($def, null, $parent)];
+	}
+
+	/**
+	 * The same action on several rows (a list's select mode, or one row's
+	 * swipe): POST action, ids[] and back (the page to return to). All or
+	 * nothing; the flash says how many and offers the opposite action as Undo.
+	 */
+	public function bulk(Request $request, string $name): Response {
+		$def = Resources::get($name);
+		require_can($def['perm']);
+		$action = $request->str('action');
+		$spec = $def['bulk'][$action] ?? null;
+		if ($spec === null) {
+			throw new HttpException(404);
+		}
+		$back = safe_next($request->str('back'), '/');
+		$ids = array_values(array_unique(array_filter((array) $request->post('ids', []), fn ($v) => is_string($v) && $v !== '')));
+		if (!$ids || count($ids) > self::BULK_MAX) {
+			flash($ids ? 'Choose at most ' . self::BULK_MAX . ' at a time.' : 'Nothing was chosen.', 'warn');
+			return redirect($back);
+		}
+		$parentKey = $def['parent']['key'] ?? null;
+		[$done, $blocked] = scope()->transaction(function () use ($def, $spec, $ids, $parentKey): array {
+			$done = 0;
+			$blocked = [];
+			foreach ($ids as $id) {
+				// Gone already (a sub-job whose job was deleted just before), or not this team's.
+				$row = scope()->find($def['table'], $id);
+				if ($row === null) {
+					continue;
+				}
+				if ($spec['run'] === 'delete') {
+					$parent = $parentKey ? $this->parent($def, (string) ($row[$parentKey] ?? '')) : null;
+					[$why] = self::deleteRow($def, $row, $parent);
+					if ($why !== null) {
+						$blocked[] = $why;
+						continue;
+					}
+				} else {
+					($spec['run'])(scope(), $row);
+				}
+				$done++;
+			}
+			return [$done, $blocked];
+		});
+		$what = fn (int $n) => plural($n, $def['label'], isset($def['plural']) ? $def['plural'] : null);
+		if ($blocked) {
+			flash(ucfirst($what($done)) . ' ' . $spec['done'] . '; ' . count($blocked) . ' not: ' . implode(' ', array_unique($blocked)), 'warn');
+		} else {
+			$undo = isset($spec['undo']) ? ['action' => '/' . $name . '/bulk', 'fields' => ['action' => $spec['undo'], 'ids' => $ids, 'back' => $back]] : null;
+			flash(ucfirst($what($done)) . ' ' . $spec['done'] . '.', 'ok', $undo);
+		}
+		return redirect($back);
+	}
+
+	/** The most rows one bulk action takes (and an Undo fits in the flash cookie). */
+	public const BULK_MAX = 60;
 
 	/**
 	 * Child records arrive with their parent's id (?event_id=...). Check it

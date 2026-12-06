@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Perm;
+use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 
@@ -28,6 +29,15 @@ use RaceWorks\Core\Units;
  *   prepare     fn(array $data, ?array $row, ?array $parent, array &$errors): array
  *               last chance to adjust or reject data before saving
  *   after_save  fn(string $id, array $data, ?array $row, ?array $parent, array $extra)
+ *   bulk        [action => [label, done, run, undo?, confirm?]]: what a list of
+ *               these can do to several rows at once (POST /{name}/bulk,
+ *               ResourceController::bulk). label: the button; done: the
+ *               flash ("3 jobs marked done"); run: fn(Scope, array $row) or
+ *               'delete' (the same delete as the form's); undo: the action
+ *               that takes it back, offered in the flash; confirm: ask first;
+ *               kind: 'danger' for what can't be undone (a delete), which
+ *               rw.css styles as such ([data-kind]).
+ *   plural      the label for several, when adding "s" is wrong (people)
  *   trail       fn(?array $row, ?array $parent): [[label, path], ...] from the
  *               section down to the page the form belongs to: the form's
  *               up-link, and its last path is where Save and Cancel go (back())
@@ -135,6 +145,21 @@ final class Resources {
 
 	private static function define(): array {
 		$eventZone = fn (?array $parent, ?array $row = null) => Lookup::eventZone($parent);
+		// Bulk actions shared by several resources: retire / put back, inactive / active.
+		$today = fn () => Time::local(Time::nowUtc(), tz(), 'Y-m-d');
+		$retire = fn (string $table) => [
+			'retire' => ['label' => 'Retire', 'done' => 'retired', 'undo' => 'unretire',
+				'run' => fn (Scope $s, array $row) => $s->update($table, $row['id'], ['retired_on' => $today()])],
+			'unretire' => ['label' => 'Put back in use', 'done' => 'put back in use', 'undo' => 'retire',
+				'run' => fn (Scope $s, array $row) => $s->update($table, $row['id'], ['retired_on' => null])],
+		];
+		$active = fn (string $table) => [
+			'inactive' => ['label' => 'Set inactive', 'done' => 'set inactive', 'undo' => 'active',
+				'run' => fn (Scope $s, array $row) => $s->update($table, $row['id'], ['is_active' => 0])],
+			'active' => ['label' => 'Set active', 'done' => 'set active', 'undo' => 'inactive',
+				'run' => fn (Scope $s, array $row) => $s->update($table, $row['id'], ['is_active' => 1])],
+		];
+
 		// Events / {event} [/ {tab}]: the trail for anything that belongs to an event.
 		$eventTrail = fn (string $tab, string $label) => function (?array $row, ?array $parent) use ($tab, $label): array {
 			$id = (string) ($parent['id'] ?? $row['event_id'] ?? '');
@@ -284,6 +309,8 @@ final class Resources {
 				},
 				'defaults' => fn () => ['is_crew' => 1],
 				'trail' => fn (?array $row) => array_merge([['People', '/people']], $row ? [[person_name($row), '/people/' . $row['id']]] : []),
+				'plural' => 'people',
+				'bulk' => $active('people'),
 				'after_delete' => fn () => '/people',
 			],
 
@@ -372,6 +399,7 @@ final class Resources {
 					return $data;
 				},
 				'trail' => fn (?array $row) => array_merge([['Fleet', '/assets']], $row ? [[$row['nickname'], '/assets/' . $row['id']]] : []),
+				'bulk' => $active('assets'),
 				'after_delete' => fn () => '/assets',
 			],
 
@@ -645,6 +673,7 @@ final class Resources {
 					return $data;
 				},
 				'trail' => fn (?array $row) => array_merge([['Garage', '/garage']], $row ? [[$row['serial'], '/parts/' . $row['id']]] : []),
+				'bulk' => $retire('parts'),
 				'after_delete' => fn () => '/garage',
 			],
 
@@ -673,6 +702,7 @@ final class Resources {
 					return $data;
 				},
 				'trail' => fn (?array $row) => array_merge([['Garage', '/garage'], ['Sets', '/garage/sets']], $row ? [[$row['name'], '/sets/' . $row['id']]] : []),
+				'bulk' => $retire('part_sets'),
 				'after_delete' => fn () => '/garage/sets',
 			],
 
@@ -720,6 +750,12 @@ final class Resources {
 					'is_template' => $request->query('template') ? 1 : 0,
 				],
 				'trail' => fn (?array $row) => array_merge([['Jobs', '/jobs']], $row ? [[$row['title'], '/job-lists/' . $row['id']]] : []),
+				'bulk' => [
+					'archive' => ['label' => 'Archive', 'done' => 'archived', 'undo' => 'restore',
+						'run' => fn (Scope $s, array $row) => $s->update('job_lists', $row['id'], ['archived_at' => Time::nowUtc()])],
+					'restore' => ['label' => 'Restore', 'done' => 'restored', 'undo' => 'archive',
+						'run' => fn (Scope $s, array $row) => $s->update('job_lists', $row['id'], ['archived_at' => null])],
+				],
 				'after_delete' => fn () => '/jobs',
 			],
 
@@ -791,6 +827,13 @@ final class Resources {
 					return $data;
 				},
 				'trail' => fn (?array $row, ?array $parent) => [['Jobs', '/jobs'], [$parent['title'] ?? 'Job list', '/job-lists/' . ($parent['id'] ?? $row['list_id'] ?? '')]],
+				'bulk' => [
+					'done' => ['label' => 'Done', 'done' => 'marked done', 'undo' => 'undone',
+						'run' => fn (Scope $s, array $row) => \RaceWorks\Jobs::setDone($s, $row, true)],
+					'undone' => ['label' => 'Not done', 'done' => 'marked not done', 'undo' => 'done',
+						'run' => fn (Scope $s, array $row) => \RaceWorks\Jobs::setDone($s, $row, false)],
+					'delete' => ['label' => 'Delete', 'done' => 'deleted', 'run' => 'delete', 'confirm' => true, 'kind' => 'danger'],
+				],
 			],
 
 			// ── Checklist templates ────────────────────────────────────────────

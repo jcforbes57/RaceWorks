@@ -36,6 +36,8 @@ $menu = [
 	<link rel="stylesheet" href="<?= e(asset('css/rw.css')) ?>">
 	<script src="<?= e(asset('js/nav-core.js')) ?>" defer></script>
 	<script src="<?= e(asset('js/rw.js')) ?>" defer></script>
+	<script src="<?= e(asset('js/list-core.js')) ?>" defer></script>
+	<script src="<?= e(asset('js/lists.js')) ?>" defer></script>
 	<?= $head ?? '' ?>
 </head>
 <body class="<?= e($bodyClass ?? '') ?>">
@@ -73,7 +75,7 @@ $menu = [
 	</div>
 </header>
 <?php if ($flashMessage): ?>
-	<div class="flash flash-<?= e($flashMessage['type']) ?>" role="status"><div class="wrap"><?= e($flashMessage['message']) ?></div></div>
+	<div class="flash flash-<?= e($flashMessage['type']) ?>" role="status"><div class="wrap"><?= e($flashMessage['message']) ?><?php if (!empty($flashMessage['undo'])): ?> <?= post_button($flashMessage['undo']['action'], 'Undo', 'linkish flash-undo', null, $flashMessage['undo']['fields']) ?><?php endif; ?></div></div>
 <?php endif; ?>
 <main class="wrap<?= !empty($wide) ? ' wrap-wide' : '' ?>" id="main">
 <?= $content ?>

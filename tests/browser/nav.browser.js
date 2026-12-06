@@ -15,26 +15,7 @@ const KEY = process.env.RW_KEY || '';
 const SHOTS = process.env.RW_SHOTS || '';
 if (!BASE || !KEY) { console.error('Set RW_URL and RW_KEY'); process.exit(2); }
 
-let passed = 0;
-async function test(name, fn) {
-	try { await fn(); passed++; console.log('ok  ' + name); } catch (e) { console.error('FAIL ' + name + '\n  ' + (e.stack || e.message)); process.exitCode = 1; }
-}
-const len = (page) => page.evaluate(() => history.length);
-// Wait for the in-place reload (or navigation) a submit causes.
-async function submitAndWait(page, click) {
-	await Promise.all([page.waitForEvent('load'), click()]);
-}
-// Save a resource form while setting up; say which fields it refused.
-async function save(page) {
-	await Promise.all([
-		Promise.race([page.waitForEvent('load'), page.waitForSelector('.notice-error')]),
-		page.click('.resource-form [type=submit]'),
-	]);
-	if (await page.locator('.notice-error').count()) {
-		const why = await page.$$eval('.field-error, .error, [class*=error]', (els) => els.map((x) => x.textContent.trim()).filter(Boolean));
-		throw new Error('form refused at ' + page.url() + ': ' + why.join(' | '));
-	}
-}
+const { test, counts, len, submitAndWait, save, firstRun } = require('./_lib.js');
 
 (async () => {
 	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
@@ -42,20 +23,7 @@ async function save(page) {
 	const page = await ctx.newPage();
 	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
 
-	// First-time setup (a native form) and the data the tests use.
-	await page.goto(BASE + '/setup');
-	await page.fill('[name=team_name]', 'Nav Test Racing');
-	await page.fill('[name=name]', 'Pat Crew');
-	await page.fill('[name=email]', 'pat@example.test');
-	await page.fill('[name=password]', 'correct-horse-9');
-	await page.fill('[name=password_confirm]', 'correct-horse-9');
-	await page.fill('[name=setup_code]', KEY.slice(-6));
-	await submitAndWait(page, () => page.click('form [type=submit]'));
-	if (page.url().includes('/login')) {
-		await page.fill('[name=email]', 'pat@example.test');
-		await page.fill('[name=password]', 'correct-horse-9');
-		await submitAndWait(page, () => page.click('form [type=submit]'));
-	}
+	await firstRun(page, BASE, KEY);
 
 	await page.goto(BASE + '/job-lists/new');
 	await page.fill('[name=title]', 'Brake service – 979');
@@ -279,5 +247,5 @@ async function save(page) {
 	});
 
 	await browser.close();
-	console.log(passed + ' passed');
+	console.log(counts.passed + ' passed');
 })().catch((e) => { console.error(e); process.exit(1); });

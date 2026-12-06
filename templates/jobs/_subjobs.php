@@ -19,9 +19,9 @@ $back = '/jobs/' . $job['id'] . '/edit';
 	<?php if (!$subs): ?>
 		<p class="hint">Break this job into steps. It ticks itself when they're all done.</p>
 	<?php else: ?>
-		<ul class="plain job-list">
+		<ul class="plain job-list"<?= list_attrs('jobs', ['done', 'undone', 'delete'], $back) ?>>
 			<?php foreach ($subs as $sj): ?>
-				<li class="job<?= $sj['status'] === 'done' ? ' is-done' : '' ?>">
+				<li class="job<?= $sj['status'] === 'done' ? ' is-done' : '' ?>"<?= row_attrs($sj['id'], [$sj['status'] === 'done' ? 'undone' : 'done', 'delete'], '/jobs/' . $sj['id'] . '/edit') ?>>
 					<?= job_tick($sj, $back) ?>
 					<span class="job-text"><span class="job-title"><?= e($sj['title']) ?></span>
 						<?php if ($sj['status'] === 'done' && $sj['done_at']): ?><span class="sub">done <?= e(fmt_dt($sj['done_at'], null, 'M j g:i A')) ?><?= $sj['done_by_name'] ? ' by ' . e($sj['done_by_name']) : '' ?></span><?php endif; ?></span>
