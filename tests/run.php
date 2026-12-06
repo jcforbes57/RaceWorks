@@ -2758,6 +2758,8 @@ check(array_column(array_filter($dbApplied, fn ($r) => $r['action'] === 'fill'),
 	'applying fills the blank cells as telemetry\'s, keeps a value typed since the dry run, and bumps the plan once (' . json_encode($dbAfter) . ')');
 check((int) $a->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_laps' AND action = 'update' AND changes LIKE '%dash_fuel_used_l%' AND entity_id IN (SELECT id FROM strategy_laps WHERE plan_id = :p)", ['p' => $dbPlan]) === 2,
 	'each filled cell is in the audit log');
+check($a->value('SELECT dash_fuel_source FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 12', ['p' => $dbPlan]) === 'telemetry',
+	'a backfilled cell is marked as telemetry\'s, so the fuel anchor counts it as the counter, not a typed reading');
 $dbAgain = DashBackfill::run($a, $dbPlan, $dbReadings, true);
 check(!in_array('fill', array_column($dbAgain, 'action'), true) && $dbRev() === $dbBefore[1] + 1, 'running it again changes nothing');
 $dbOther = null;

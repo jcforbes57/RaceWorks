@@ -49,7 +49,7 @@ final class DashBackfill {
 				$out[] = ['seq' => $seq, 'value' => $value, 'estimated' => $estimated, 'action' => $reason === null ? 'fill' : 'skip',
 					'reason' => $reason, 'current' => $row['dash_fuel_used_l'] ?? null];
 				if ($reason === null && $apply) {
-					$s->update('strategy_laps', $row['id'], ['dash_fuel_used_l' => $value, 'telemetry_fuel_done' => 1]);
+					$s->update('strategy_laps', $row['id'], Telemetry::dashSource(['dash_fuel_used_l' => $value, 'telemetry_fuel_done' => 1], $row, 'telemetry'));
 					$filled++;
 				}
 			}
