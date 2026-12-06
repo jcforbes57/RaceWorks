@@ -2883,10 +2883,28 @@ check($pnRow(5) === 'refuel detected', 'planned notes: typed text cleared: only 
 $pnCases = json_decode(file_get_contents(__DIR__ . '/fixtures/without-planned.json'), true)['cases'];
 $pnBad = array_values(array_filter($pnCases, fn ($c) => PlannedNotes::withoutPlanned($c['notes'], $c['planned']) !== $c['want']));
 check(count($pnCases) >= 10 && $pnBad === [], 'planned notes: withoutPlanned runs the shared case table (as the JS twin does)' . ($pnBad ? ': ' . $pnBad[0]['why'] : ''));
-$pnMerged = PlannedNotes::merge(str_repeat('r', 250), 'box now');
-check(mb_strlen($pnMerged) === 255 && str_ends_with($pnMerged, ' · box now') && PlannedNotes::withoutPlanned($pnMerged, 'box now') === str_repeat('r', 245)
-	&& PlannedNotes::merge(str_repeat('🏁', 250), 'ok') === str_repeat('🏁', 250) . ' · ok' && PlannedNotes::merge('', 'box') === 'box' && PlannedNotes::merge('a · box', 'box') === 'a · box',
-	'planned notes: over 255 characters (code points) the row\'s own notes give way, so the planned note is always whole at the end');
+// Text a person typed is never cut or dropped to fit the 255-character column (code points): automatic and planned text give way.
+$pnT250 = str_repeat('T', 250);
+$sl($pnPlan, [$slLap(Uuid::v7(), 6)]);
+$a->execute("UPDATE strategy_laps SET notes = 'refuel detected' WHERE team_id = :team_id AND plan_id = :p AND seq = 6", ['p' => $pnPlan]);
+PlannedNotes::set($a, $pnPlan, 6, $pnT250, '');
+check(str_ends_with((string) $pnRow(6), $pnT250) && mb_strlen((string) $pnRow(6)) <= 255 && str_starts_with((string) $pnRow(6), 're'),
+	'notes at the limit: 250 typed onto a "refuel detected" row keeps all 250, the automatic note gives way (' . mb_strlen((string) $pnRow(6)) . ')');
+$sl($pnPlan, [$slLap(Uuid::v7(), 7)]);
+$a->execute('UPDATE strategy_laps SET notes = :n WHERE team_id = :team_id AND plan_id = :p AND seq = 7', ['p' => $pnPlan, 'n' => str_repeat('r', 250) . ' · bo']);
+PlannedNotes::set($a, $pnPlan, 7, 'Hit by 120', 'box now');
+check(str_ends_with((string) $pnRow(7), ' · Hit by 120') && mb_strlen((string) $pnRow(7)) === 255, 'notes at the limit: typing onto a row already at 255 keeps the typing whole, the row\'s old notes give way');
+$pnFill = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'PN long', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pnLongPlanned = str_repeat('p', 253);
+PlannedNotes::set($a, $pnFill, 1, $pnLongPlanned);
+$sl($pnFill, [$slLap(Uuid::v7(), 1, ['notes' => 'Driver says the brakes are fading into T1'])]);
+$pnFillNotes = (string) $a->value('SELECT notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 1', ['p' => $pnFill]);
+check(str_starts_with($pnFillNotes, 'Driver says the brakes are fading into T1 · p') && mb_strlen($pnFillNotes) === 255,
+	'notes at the limit: a lap-form note with a 253-character planned note keeps the form note whole, the planned note is cut');
+check(PlannedNotes::appendTyped(str_repeat('🏁', 250), 'ok') === str_repeat('🏁', 250) . ' · ok' && PlannedNotes::appendTyped(str_repeat('🏁', 255), 'ok') === str_repeat('🏁', 250) . ' · ok'
+	&& PlannedNotes::foldPlanned('form note', str_repeat('p', 255)) === 'form note · ' . str_repeat('p', 243) && PlannedNotes::foldPlanned(str_repeat('f', 255), 'planned') === str_repeat('f', 255)
+	&& PlannedNotes::appendTyped(str_repeat('a', 10), str_repeat('t', 255)) === str_repeat('t', 255),
+	'notes at the limit: characters are code points; a full row of typed text drops the planned note; typed text of the full length drops the automatic one');
 
 // An insert that fails takes the delete with it.
 try {
@@ -2939,8 +2957,10 @@ $sl($pnFormPlan, [$slLap(Uuid::v7(), 1, ['notes' => 'typed one', 'lap_ms' => 990
 $fRows = array_column($a->all('SELECT seq, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnFormPlan]), 'notes', 'seq');
 check($fRows === [1 => 'planned one · typed one', 2 => 'planned two'], 'planned notes: a note typed in the lap form goes after the planned note already on that row, and a form lap with none keeps it (' . json_encode($fRows) . ')');
 
-check(PlannedNotes::merge('box', 'box') === 'box' && PlannedNotes::merge('late exit · box', 'box') === 'late exit · box' && PlannedNotes::merge('box · late', 'box') === 'box · late · box' && PlannedNotes::merge(null, 'box') === 'box' && PlannedNotes::merge('a', 'b') === 'a · b',
-	'planned notes: merge adds text once, not again when the notes already are or end with it');
+foreach (['foldPlanned', 'appendTyped'] as $pnFn) {
+	check(PlannedNotes::$pnFn('box', 'box') === 'box' && PlannedNotes::$pnFn('late exit · box', 'box') === 'late exit · box' && PlannedNotes::$pnFn('box · late', 'box') === 'box · late · box' && PlannedNotes::$pnFn(null, 'box') === 'box' && PlannedNotes::$pnFn('a', 'b') === 'a · b',
+		'planned notes: ' . $pnFn . ' adds text once, not again when the notes already are or end with it');
+}
 check(PlannedNotes::without('refuel detected', 'refuel detected') === null
 	&& PlannedNotes::without('refuel detected · box', 'refuel detected') === 'box'
 	&& PlannedNotes::without('box · refuel detected · cold', 'refuel detected') === 'box · cold'

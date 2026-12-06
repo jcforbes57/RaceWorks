@@ -213,12 +213,26 @@ test('withoutPlanned: the shared case table (the PHP twin runs the same cases)',
 	table.cases.forEach((c) => assert.strictEqual(IE.withoutPlanned(c.notes, c.planned), c.want, c.why));
 });
 
-test('the moved text never passes 255 characters, counted as code points', () => {
-	const a = IE.arrivedNote([{ id: 'l164', seq: 164, notes: 'r'.repeat(250) }], { id: 'forecast-164', key: 'notes', opening: '' }, 'box now');
-	assert.strictEqual(Array.from(a.value).length, 255);
-	const e = IE.arrivedNote([{ id: 'l164', seq: 164, notes: '\u{1F3C1}'.repeat(250) }], { id: 'forecast-164', key: 'notes', opening: '' }, 'ok');
-	assert.strictEqual(Array.from(e.value).length, 255, 'emoji: 255 of them, not 255 UTF-16 units');
-	assert.ok(e.value.endsWith(' · ok'));
+// Text a person typed is never cut or dropped: the server makes room for it (PlannedNotes::appendTyped).
+test('a moved note keeps the typed text whole, whatever the row already holds', () => {
+	const typed = 'T'.repeat(250);
+	const a = IE.arrivedNote([{ id: 'l164', seq: 164, notes: 'refuel detected' }], { id: 'forecast-164', key: 'notes', opening: '' }, typed);
+	assert.strictEqual(a.value, 'refuel detected · ' + typed, 'the editor holds the row\'s note and all 250 typed');
+	assert.deepStrictEqual(IE.movedNoteSave(a.moved, a.value), { seq: 164, note: typed, replaces: '' }, 'all 250 go to the server');
+	// The row is already at 255 (a long note, or an older fold cut at 255).
+	const full = 'r'.repeat(250) + ' · bo';
+	const b = IE.arrivedNote([{ id: 'l164', seq: 164, notes: full }], { id: 'forecast-164', key: 'notes', opening: 'box now' }, 'Hit by 120');
+	assert.strictEqual(b.value, full + ' · Hit by 120');
+	assert.strictEqual(b.offset, full.length + 3, 'the caret stays inside the value');
+	assert.deepStrictEqual(IE.movedNoteSave(b.moved, b.value + ' this lap'), { seq: 164, note: 'Hit by 120 this lap', replaces: 'box now' });
+});
+
+test('noteLeft: the 255 cap counts only the typing, in code points', () => {
+	assert.strictEqual(IE.noteLeft('x'.repeat(250), null), 5);
+	assert.strictEqual(IE.noteLeft('\u{1F3C1}'.repeat(250), null), 5, 'emoji count one each');
+	const b = IE.arrivedNote([{ id: 'l164', seq: 164, notes: 'r'.repeat(250) }], { id: 'forecast-164', key: 'notes', opening: '' }, 'abc');
+	assert.strictEqual(IE.noteLeft(b.value, b.moved), 252, 'the row\'s 250 in front use none of it');
+	assert.strictEqual(IE.noteLeft('', null), 255);
 });
 
 test('arrivedNote: only a note editor on a forecast lap moves', () => {

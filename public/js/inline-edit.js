@@ -98,10 +98,17 @@
 		}
 		return notes;
 	}
-	// The first NOTE_MAX characters, counted as the server counts them (code points, not UTF-16 units).
-	function clampNote(text) {
-		var chars = Array.from(text);
-		return chars.length > NOTE_MAX ? chars.slice(0, NOTE_MAX).join('') : text;
+	// Characters as the server counts them (code points, not UTF-16 units).
+	function noteLength(text) { return Array.from(String(text || '')).length; }
+
+	// How many more characters can be typed in a notes editor: NOTE_MAX less
+	// what was typed. In a moved editor (arrivedNote's moved) the row's own
+	// notes in front don't count: the typed text is the only thing capped, and
+	// the server makes room for it.
+	function noteLeft(value, moved) {
+		var v = String(value === null || value === undefined ? '' : value);
+		var prefix = moved && v.slice(0, moved.prefix.length) === moved.prefix ? moved.prefix : '';
+		return NOTE_MAX - noteLength(v.slice(prefix.length));
 	}
 
 	// A note being typed on a forecast lap whose row has just arrived (the lap
@@ -110,10 +117,11 @@
 	// text (a "refuel detected"), and the server folds a saved planned note
 	// into it; the planned text the editor opened with is what the typed text
 	// replaces. Returns { id, value, offset, opening, moved }: the row, the
-	// text the editor holds now (the row's own notes, then the typing), how
-	// far the typed text moved right (for the caret), the row's notes as they
-	// are, and what movedNoteSave needs to save it. null when the editor is
-	// not a note on a forecast lap, or its lap has no row yet.
+	// text the editor holds now (the row's own notes, then the typing, never
+	// cut: the server makes room for typed text), how far the typed text
+	// moved right (for the caret), the row's notes as they are, and what
+	// movedNoteSave needs to save it. null when the editor is not a note on
+	// a forecast lap, or its lap has no row yet.
 	function arrivedNote(rows, editor, typed) {
 		var m = editor && editor.key === 'notes' ? /^forecast-(\d+)$/.exec(String(editor.id)) : null;
 		if (!m) { return null; }
@@ -129,7 +137,7 @@
 		var prefix = base ? base + NOTE_JOIN : '';
 		return {
 			id: row.id,
-			value: clampNote(prefix + (text.trim() ? text : '')),
+			value: prefix + (text.trim() ? text : ''),
 			offset: prefix.length,
 			opening: notes,
 			moved: { seq: Number(m[1]), prefix: prefix, replaces: open }
@@ -241,6 +249,6 @@
 		return { lap: next, changed: changed };
 	}
 
-	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, arrivedNote: arrivedNote, movedNoteSave: movedNoteSave, withoutPlanned: withoutPlanned, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
+	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, arrivedNote: arrivedNote, movedNoteSave: movedNoteSave, withoutPlanned: withoutPlanned, noteLeft: noteLeft, NOTE_MAX: NOTE_MAX, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
 		seenOf: seenOf, withSeen: withSeen, applyEdit: applyEdit };
 });

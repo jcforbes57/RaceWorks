@@ -49,7 +49,7 @@ final class PlannedNotes {
 			if ($lap !== null) {
 				$notes = $replaces !== '' ? self::withoutPlanned($lap['notes'], $replaces) : $lap['notes'];
 				if ($note !== '') {
-					$notes = self::merge($notes, $note);
+					$notes = self::appendTyped($notes, $note);
 				}
 				if ($notes !== $lap['notes']) {
 					$s->update('strategy_laps', $lap['id'], ['notes' => $notes === '' ? null : $notes]);
@@ -71,32 +71,53 @@ final class PlannedNotes {
 	}
 
 	/**
-	 * Existing notes, then the planned one, joined. Over the column's length
-	 * the existing notes give way, never the planned note: it is always whole
-	 * at the end, so withoutPlanned can take it back out exactly.
+	 * Text a person typed, after a row's notes. Text a person typed is never
+	 * cut or dropped here: when the two don't fit the column, the notes
+	 * (automatic text such as "refuel detected", or a planned note folded in
+	 * earlier) give way, cut from their end or dropped. Text the notes
+	 * already are, or end with, is not added again.
 	 */
-	public static function merge(?string $existing, string $planned): string {
-		$existing = trim((string) $existing);
-		$planned = mb_substr(trim($planned), 0, self::MAX);
-		// Text the notes already are, or end with, is not added again.
-		if ($existing === $planned || str_ends_with($existing, self::JOIN . $planned)) {
-			return $existing;
-		}
-		if ($existing === '') {
-			return $planned;
-		}
-		$room = self::MAX - mb_strlen(self::JOIN) - mb_strlen($planned);
-		if ($room <= 0) {
-			return $planned;
-		}
-		$kept = rtrim(mb_substr($existing, 0, $room));
-		return $kept === '' ? $planned : $kept . self::JOIN . $planned;
+	public static function appendTyped(?string $notes, string $typed): string {
+		return self::fit($notes, $typed, true);
 	}
 
 	/**
-	 * $notes with a planned note merged into it ("notes · planned") taken
+	 * A planned note, after a row's own notes (what was typed in the lap
+	 * form, or automatic text): the row's notes stay whole and the planned
+	 * note gives way, cut from its end or dropped, when the two don't fit.
+	 */
+	public static function foldPlanned(?string $notes, string $planned): string {
+		return self::fit($notes, $planned, false);
+	}
+
+	/** "first · second" within MAX characters (code points); $keepSecond: which one stays whole. */
+	private static function fit(?string $first, string $second, bool $keepSecond): string {
+		$first = trim((string) $first);
+		$second = trim($second);
+		if ($second === '' || $first === $second || str_ends_with($first, self::JOIN . $second)) {
+			return $first;
+		}
+		if ($first === '') {
+			return mb_substr($second, 0, self::MAX);
+		}
+		$whole = $first . self::JOIN . $second;
+		if (mb_strlen($whole) <= self::MAX) {
+			return $whole;
+		}
+		$join = mb_strlen(self::JOIN);
+		if ($keepSecond) {
+			$second = mb_substr($second, 0, self::MAX);
+			$cut = rtrim(mb_substr($first, 0, max(self::MAX - $join - mb_strlen($second), 0)));
+			return $cut === '' ? $second : $cut . self::JOIN . $second;
+		}
+		$cut = rtrim(mb_substr($second, 0, max(self::MAX - $join - mb_strlen($first), 0)));
+		return $cut === '' ? mb_substr($first, 0, self::MAX) : $first . self::JOIN . $cut;
+	}
+
+	/**
+	 * $notes with a planned note folded into it ("notes · planned") taken
 	 * back out; '' when nothing is left. Only an exact last segment is taken:
-	 * anything else is the row's own text. The JS twin is
+	 * anything else (a planned note foldPlanned had to cut, too) is left. The JS twin is
 	 * RWInlineEdit.withoutPlanned (public/js/inline-edit.js); both run the
 	 * cases in tests/fixtures/without-planned.json.
 	 */
@@ -132,7 +153,7 @@ final class PlannedNotes {
 		return $s->transaction(function () use ($s, $row) {
 			$planned = $s->one('SELECT id, note FROM lap_notes_planned WHERE plan_id = :plan AND seq = :seq AND team_id = :team_id FOR UPDATE', ['plan' => $row['plan_id'], 'seq' => (int) $row['seq']]);
 			if ($planned !== null) {
-				$row['notes'] = self::merge($row['notes'] ?? null, $planned['note']);
+				$row['notes'] = self::foldPlanned($row['notes'] ?? null, $planned['note']);
 				$s->execute('DELETE FROM lap_notes_planned WHERE id = :id AND team_id = :team_id', ['id' => $planned['id']]);
 			}
 			return $s->insert('strategy_laps', $row, false);

@@ -430,6 +430,9 @@
 			moving.opening = arrived.opening;
 			moving.moved = arrived.moved;
 			moving.el.value = arrived.value;
+			// The cap is on the typing only: the row's notes in front don't use it up.
+			moving.el.maxLength = arrived.offset + IE.NOTE_MAX;
+			paintNoteCount(moving);
 			if (caret) { caret = { start: caret.start + arrived.offset, end: caret.end + arrived.offset }; }
 		} else if (inline.open && IE.reanchor(rows, inline.open) < 0) {
 			// A forecast lap whose row just arrived: what was typed goes to that lap's notes, not away.
@@ -3590,9 +3593,18 @@
 			if (!o.el) { o.el = buildInput(o, lap); o.opening = o.el.value; }
 			td.textContent = '';
 			td.appendChild(o.el);
+			if (o.count) { td.appendChild(o.count); paintNoteCount(o); }
 			fitTextarea(o.el);
 		}
 		if (o.error) { paintInlineError(); }
+	}
+
+	// Near the notes limit, how many characters are left to type (IE.noteLeft).
+	function paintNoteCount(o) {
+		if (!o.count || !o.el) { return; }
+		var left = IE.noteLeft(o.el.value, o.moved);
+		o.count.hidden = left > 30;
+		o.count.textContent = left > 0 ? left + ' left' : 'Limit reached';
 	}
 
 	function fitTextarea(el) {
@@ -3621,7 +3633,12 @@
 		} else {
 			// Notes wrap onto further lines, so the editor grows in height, never in width.
 			el = document.createElement(o.key === 'notes' ? 'textarea' : 'input');
-			if (o.key === 'notes') { el.rows = 1; el.maxLength = 255; } else { el.type = 'text'; }
+			if (o.key === 'notes') {
+				el.rows = 1;
+				el.maxLength = IE.NOTE_MAX;
+				o.count = cell('div', '', 'ie-count');
+				o.count.hidden = true;
+			} else { el.type = 'text'; }
 			el.value = IE.initialText(lap, o.key, inlineText);
 			if (o.kind === 'fuel') { el.inputMode = 'decimal'; }
 			el.setAttribute('enterkeyhint', 'done');
@@ -3630,6 +3647,7 @@
 			el.addEventListener('input', function () {
 				if (o.error) { o.error = ''; paintInlineError(); }
 				fitTextarea(el);
+				paintNoteCount(o);
 			});
 		}
 		el.className = 'ie-input ie-' + o.key;
