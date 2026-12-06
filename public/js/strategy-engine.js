@@ -220,6 +220,11 @@
 		var dashBase = 0;                // sinceStop where the dash count last started
 		var dashBaseUsed = 0;            // the dash reading the count started from (a restart's reading)
 		var estSince = 0;                // litres the rates say were burnt since the dash count started
+		// Litres burnt from the stint's fill to the line it counts from, when the
+		// bridge saw the fill (FuelAnchor.fillToLine); 0 when it counts from the fill.
+		// The dash count (Used dash, dash rate, stint used) runs from that line;
+		// fuel in the car still counts from the fill: stintStartFuel - lineUsed - dashUsed.
+		var lineUsed = 0;
 		var lastRates = ratesFor({ flag: 'G' }, p);
 
 		var ordered = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
@@ -268,11 +273,17 @@
 			if (anchored.rows[index]) {
 				row.dashAnchor = anchored.rows[index];
 				dashUsed = row.dashAnchor.used;
+				if (lineUsed) { row.dashAnchor.line = lineUsed; }
 			}
-			row.usedDash = dashUsed;
 			// Who wrote the reading: the sheet shows a typed one in bold.
 			var dashSrc = num(lap.dash_fuel_used_l) !== null ? FuelAnchor.sourceOf(lap, ordered[index + 1]) : null;
 			row.dashSource = dashSrc && dashSrc.sure ? dashSrc.kind : null;
+			// Readings are litres since the fill; from here on dashUsed is the
+			// stint's count from its line. Used dash shows that, except a typed
+			// reading, which shows as typed: the driver's dash, since the fill.
+			var dash = FuelAnchor.reading(dashUsed, lineUsed);
+			dashUsed = dash ? dash.line : null;
+			row.usedDash = dash === null ? null : (dashSrc && dashSrc.kind === 'typed' ? dash.fill : dash.line);
 			// The dash only counts up between fills. A pit row's reading lower than
 			// the stint's was read after the fill (the car crosses the line after
 			// the stop), so it starts the new stint: handled after the stop below.
@@ -284,7 +295,7 @@
 			var noRise = false;
 			var nowN = sinceStop - dashBase + 1;
 			if (dashUsed !== null && dashReadingIsAfterFill(isPit, dashUsed, dashHigh ? dashHigh.litres : null)) {
-				afterFill = dashUsed;
+				afterFill = dash.fill;
 				row.dashAfterFill = true;
 				dashUsed = null;
 			} else if (dashUsed !== null && !isPit && dashHigh !== null && dashUsed < dashHigh.litres - DASH_DROP_L) {
@@ -296,6 +307,9 @@
 				} else {
 					row.dashRestart = { label: dashHigh.row.label, litres: dashHigh.litres };
 					restart = true;
+					// The count restarted at a fill nobody saw: this reading counts from it.
+					dashUsed = dash.fill;
+					lineUsed = 0;
 					// How much went in is unknown: assume none, so fuel left never reads
 					// above the truth. Later readings count the burn from here.
 					stintStartFuel = fuel + dashUsed;
@@ -312,13 +326,14 @@
 			var estUsed = usedThisStint;    // what the rates alone said
 			var dashLeft = null;
 			if (dashUsed !== null && !(inCar !== null && !isPit)) {
-				dashLeft = stintStartFuel - dashUsed;
+				dashLeft = stintStartFuel - lineUsed - dashUsed;
 				if (noRise && dashLeft > fuel) {
 					dashLeft = fuel;
 				}
 				fuel = dashLeft;
-				usedThisStint = noRise ? stintStartFuel - fuel : dashUsed;
+				usedThisStint = noRise ? stintStartFuel - lineUsed - fuel : dashUsed;
 				row.dashLaps = sinceStop - dashBase + 1;
+				if (lineUsed) { row.dashLapsFromLine = true; }
 				if (row.dashLaps > 0) {
 					dashRate = (dashUsed - dashBaseUsed) / row.dashLaps;
 					row.dashRate = dashRate;
@@ -389,6 +404,9 @@
 			}
 			stintDriver = driver;
 
+			// The reading in the stint's own count (an after-fill pit reading starts the next stint).
+			row.dashLine = afterFill !== null ? afterFill : dashUsed;
+			row.lineAfter = null;
 			var fuelBeforeStop = fuel;
 			var usedBeforeStop = usedThisStint;
 			var added = null;
@@ -455,7 +473,9 @@
 				fuelUncertain = false;
 				dashReadings = [];
 				dashHigh = null;
+				lineUsed = 0;
 				afterFillShare = 1 - beforeShare;
+				var toLine = FuelAnchor.fillToLine(lap);
 				if (afterFill !== null) {
 					// The reading at the line that ended the stop is the new stint's first lap.
 					dashHigh = { row: row, litres: afterFill, est: 0, n: 1 };
@@ -466,7 +486,21 @@
 					row.dashRate = dashRate;
 					row.dashLaps = 1;
 					dashReadings.push({ n: 1, used: afterFill, row: row, i: index });
+				} else if (toLine !== null) {
+					// The bridge saw the fill: what it burnt from there to the line
+					// stays on this lap, and the stint counts from the line. A typed
+					// "fuel in car" is the fuel at the line already (F = M).
+					if (row.fuelSource === 'reading') {
+						stintStartFuel = fuel + toLine;
+					} else {
+						fuel -= toLine;
+					}
+					lineUsed = toLine;
+					row.lineAfter = toLine;
 				} else {
+					// No reading after the fill (a fill the bridge missed, a refuel
+					// only the crew ticked or typed): the rest of the lap is estimated
+					// and the stint counts from the fill.
 					// A typed "fuel in car" is the fuel at the line already (F = M).
 					if (row.fuelSource !== 'reading') {
 						fuel -= rates.burn * afterFillShare;
@@ -475,6 +509,20 @@
 				}
 			} else {
 				sinceStop += 1;
+				var lineHere = FuelAnchor.fillToLine(lap);
+				if (lineHere !== null && !restart) {
+					// A fill the bridge saw on a row that isn't the stop (the crew
+					// ticked the in-lap, or a top-off before the start): the dash
+					// count starts again at this row's line. Fuel left is unchanged.
+					lineUsed = lineHere;
+					usedThisStint = 0;
+					dashBase = sinceStop;
+					dashBaseUsed = 0;
+					estSince = 0;
+					dashReadings = [];
+					dashHigh = null;
+					row.lineRestart = true;
+				}
 			}
 
 			var avgGreen = greenCount > 0 ? greenSum / greenCount : (p.targetMs || null);
@@ -1115,7 +1163,7 @@
 		var readings = [];
 		rows.forEach(function (r, i) {
 			if (r.dashRestart || r.dashAfterFill) { readings = []; }
-			var used = r.usedDash;
+			var used = r.dashLine;
 			if (used !== null && used !== undefined) {
 				var prev = readings.length ? readings[readings.length - 1] : null;
 				var litres = prev === null ? 0 : used - prev.used;
@@ -1136,7 +1184,7 @@
 				}
 				readings.push({ index: i, used: used, odd: prev !== null && used < prev.used });
 			}
-			if (r.isPit && !r.dashAfterFill) { readings = []; }
+			if ((r.isPit && !r.dashAfterFill) || r.lineRestart) { readings = []; }
 		});
 		return out;
 	}
@@ -1240,15 +1288,16 @@
 				stint = [];
 				best = null;
 				// A restart's own reading counts from a fill nobody saw: it is only the baseline for the laps after it.
-				baseUsed = r.dashRestart ? r.usedDash : 0;
+				baseUsed = r.dashRestart ? r.dashLine : 0;
 			}
 			if (!r.dashRestart) {
 				stint.push(index);
-				if (r.usedDash !== null && r.usedDash !== undefined) {
-					best = { upTo: stint.length, litres: r.usedDash - baseUsed };
+				if (r.dashLine !== null && r.dashLine !== undefined) {
+					// A pit lap where the bridge saw the fill also burnt the litres from it to the line.
+					best = { upTo: stint.length, litres: r.dashLine - baseUsed + (r.lineAfter || 0) };
 				}
 			}
-			if (r.isPit && !r.dashAfterFill) {
+			if ((r.isPit && !r.dashAfterFill) || r.lineRestart) {
 				if (r.measuredRate) {
 					best = { upTo: stint.length, litres: r.measuredRate * stint.length };
 				}

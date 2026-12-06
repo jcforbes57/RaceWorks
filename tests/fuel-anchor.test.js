@@ -280,4 +280,110 @@ test('live fuel after a missed fill counts from the in-lap reading', () => {
 	near(ok.fuelLeft, r.summary.stintStartFuel - 1.5, 0.01, 'a count that did restart is taken as it is');
 });
 
+// WRL COTA Race 2, laps 65-66: the bridge saw the fill on pit lap 65, 61.49 L
+// used before it and 2.51 L from the fill to the line; lap 66's counter read
+// 5.46 L since the fill. Laps 1-20 here stand for the stint before, lap 21 is
+// lap 65 and lap 22 is lap 66.
+function lineStint(extra) {
+	const specs = [];
+	for (let lap = 1; lap <= 20; lap++) { specs.push({ raw: lap * 3 }); }
+	specs.push({ pit: true, raw: 2.51, dash: 61.49, source: 'telemetry', before: 61.49, after: 2.51, done: true });
+	return specs.concat(extra);
+}
+
+test('after a fill the bridge saw, the stint counts from the line: lap 66 reads 2.95, fuel left as before', () => {
+	const r = S.compute(plan, rows(lineStint([{ raw: 5.46, source: 'telemetry', done: true }, { raw: 8.4, source: 'telemetry', done: true }])));
+	const pit = byLabel(r, 21);
+	near(pit.usedDash, 61.49, 0.001, 'the pit lap keeps the reading before the fill');
+	near(pit.fuelLeft, 86 - 2.51, 0.001, 'fuel at the end of the pit lap: the fill less the 2.51 L to the line');
+	near(pit.lineAfter, 2.51, 0.001, 'the fill-to-line burn stays on the pit lap');
+	const l66 = byLabel(r, 22);
+	near(l66.usedDash, 2.95, 0.001, 'Used dash counts from the line');
+	near(l66.dashLine, 2.95, 0.001, 'the stint figure');
+	near(l66.usedThisStint, 2.95, 0.001, 'stint used');
+	near(l66.dashRate, 2.95, 0.001, 'one lap since the line at 2.95 L');
+	assert.strictEqual(l66.dashLaps, 1, 'one lap');
+	near(l66.fuelLeft, 86 - 5.46, 0.001, 'fuel left: the fill less all 5.46 L since it, as before');
+	const l67 = byLabel(r, 23);
+	near(l67.usedDash, 5.89, 0.001, 'lap 67 from the line');
+	near(l67.fuelLeft, 86 - 8.4, 0.001, 'lap 67 fuel left');
+	near(r.summary.dashRate, 2.945, 0.001, 'header burn per lap from the line');
+	near(r.summary.fuelLeft, 86 - 8.4, 0.001, 'header fuel left');
+	near(r.summary.stintStartFuel, 86, 0.001, 'the stint starts from the fill');
+	const live = S.liveFuel(plan, r, { utc: '2026-12-05 20:00:00', used_l: 10, refuels: 2, trusted: 1, lap_refuels: 2 }, Date.parse('2026-12-05T20:00:10Z'));
+	near(live.fuelLeft, 86 - 10, 0.01, 'live fuel between laps: the counter since the fill');
+});
+
+test('a typed reading after a fill the bridge saw keeps its meaning (the dash since the fill)', () => {
+	const r = S.compute(plan, rows(lineStint([{ raw: 5.46, dash: 4.8, source: 'typed' }, { raw: 8.4, source: 'telemetry', done: true }])));
+	const l66 = byLabel(r, 22);
+	near(l66.usedDash, 4.8, 0.001, 'shown as typed');
+	near(l66.dashLine, 4.8 - 2.51, 0.001, 'the stint figure counts from the line');
+	near(l66.fuelLeft, 86 - 4.8, 0.001, 'fuel left from the typed reading, as before');
+	near(l66.dashRate, 2.29, 0.001, 'burn from the line');
+	const k = 4.8 / 5.46;
+	const fill67 = Math.round((4.8 + (8.4 - 5.46) * k) * 100) / 100;
+	const l67 = byLabel(r, 23);
+	near(l67.fuelLeft, 86 - fill67, 0.001, 'telemetry anchored to the typed reading, fuel left as before');
+	near(l67.usedDash, fill67 - 2.51, 0.001, 'shown from the line');
+});
+
+test('a fill the bridge missed (no reading after it) keeps counting from the fill', () => {
+	const specs = lineStint([{ raw: 5.46, source: 'telemetry', done: true }]);
+	specs[20].after = undefined;
+	const r = S.compute(plan, rows(specs));
+	const l66 = byLabel(r, 22);
+	near(l66.usedDash, 5.46, 0.001, 'counter as sent');
+	near(l66.dashRate, 5.46, 0.001, 'rate from the fill');
+	near(l66.fuelLeft, 86 - 5.46, 0.001, 'fuel left');
+	assert.strictEqual(byLabel(r, 21).lineAfter, null, 'nothing known after the fill');
+});
+
+test('a refuel the crew typed (no bridge readings) keeps counting from the fill', () => {
+	const specs = lineStint([{ raw: 5.46, source: 'telemetry', done: true }]);
+	specs[20] = { pit: true };
+	const rs = rows(specs);
+	rs[20].fuel_added_l = 58;
+	const r = S.compute(plan, rs);
+	const l66 = byLabel(r, 22);
+	near(l66.usedDash, 5.46, 0.001, 'counter as sent');
+	near(l66.dashRate, 5.46, 0.001, 'rate from the fill');
+	near(l66.fuelLeft, r.summary.stintStartFuel - 5.46, 0.001, 'fuel left from the fill');
+});
+
+test('the crew\'s in-lap with the fill on the out-lap: the stint counts from the out-lap\'s line', () => {
+	const specs = [];
+	for (let lap = 1; lap <= 20; lap++) { specs.push({ raw: lap * 3 }); }
+	specs.push({ pit: true, dash: 61.49, source: 'telemetry', done: true });
+	specs.push({ raw: 2.51, before: 61.49, after: 2.51, source: 'telemetry', done: true });
+	specs.push({ raw: 5.46, source: 'telemetry', done: true });
+	const r = S.compute(plan, rows(specs));
+	near(byLabel(r, 22).usedDash, 2.51, 0.001, 'the out-lap keeps the fill-to-line burn');
+	near(byLabel(r, 22).fuelLeft, 86 - 2.51, 0.001, 'out-lap fuel left');
+	const l = byLabel(r, 23);
+	near(l.usedDash, 2.95, 0.001, 'counts from the out-lap\'s line');
+	near(l.dashRate, 2.95, 0.001, 'one lap at 2.95');
+	near(l.fuelLeft, 86 - 5.46, 0.001, 'fuel left as before');
+	assert.ok(!l.dashRestart, 'not taken for a stop nobody ticked');
+});
+
+test('stats: the fill-to-line burn is the pit lap\'s, the next stint\'s L/lap counts from the line', () => {
+	const rs = rows(lineStint([{ raw: 5.46, source: 'telemetry', done: true }, { raw: 8.4, source: 'telemetry', done: true }]));
+	rs[21].driver_person_id = 'preston';
+	rs[22].driver_person_id = 'preston';
+	const st = S.stats(plan, rs);
+	near(st.drivers.find((d) => d.driverId === 'cody').fuelPerLap, (61.49 + 2.51) / 21, 0.001, 'the stint to the line after the fill');
+	near(st.drivers.find((d) => d.driverId === 'preston').fuelPerLap, (8.4 - 2.51) / 2, 0.001, 'from the line');
+});
+
+test('a top-off on a pace row: lap 1 counts from the pace row\'s line, fuel left from the fill', () => {
+	const rs = rows([{ raw: 0.8, dash: 3, before: 3, after: 0.8, source: 'telemetry', done: true }, { raw: 3.7, source: 'telemetry', done: true }]);
+	rs[0].flag = 'P';
+	const r = S.compute(plan, rs);
+	const l1 = byLabel(r, 1);
+	near(l1.usedDash, 2.9, 0.001, 'lap 1 from the line');
+	near(l1.fuelLeft, r.summary.stintStartFuel - 3.7, 0.001, 'the start fuel less everything since the fill');
+	assert.ok(!l1.dashRestart, 'not taken for a stop nobody ticked');
+});
+
 console.log(`${passed} fuel anchor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

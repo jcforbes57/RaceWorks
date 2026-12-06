@@ -253,7 +253,7 @@
 				// the same whether the reading was typed or came from telemetry.
 				var rates = function () {
 					if (!r.dashRecent) {
-						return rate(r.dashRate) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill (stint: too few readings for recent)';
+						return rate(r.dashRate) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since ' + (r.dashLapsFromLine ? 'the line after the fill' : 'the fill') + ' (stint: too few readings for recent)';
 					}
 					return rate(r.dashRecent.rate) + ' ' + U.fuel + '/lap since lap ' + r.dashRecent.fromLabel + ' (' + r.dashRecent.laps + ' laps) \u00b7 stint ' + rate(r.dashRate) + ' over ' + r.dashLaps + ' laps' + (r.dashRecent.noisy ? ' (' + (r.dashRecent.cautionLaps ? 'recent includes caution laps' : 'recent differs from stint by ' + (r.dashRecent.diffPct === null ? 'a lot' : r.dashRecent.diffPct + '%') + (r.dashRecent.wholeLitres ? ': whole-litre dash' : '')) + ')' : '');
 				};
@@ -3349,10 +3349,12 @@
 	var FLAG_CHOICES = [['G', 'Green'], ['Y', 'Yellow'], ['GY', 'Green, then yellow'], ['YG', 'Yellow, then green'], ['R', 'Red flag'], ['B', 'Black flag'], ['P', 'Pace lap']];
 	// open: the editor's cell {id, key, kind, seen, el, pop, error}. flash: the cell just saved.
 	var inline = { open: null, draft: null, flash: null, rendering: false, tip: null };
-	// Used dash as the sheet shows it, where that is not the stored value (anchored to a typed reading).
+	// Used dash as the sheet shows it, which may not be the stored value: anchored
+	// to a typed reading, or counted from the line after a fill the bridge saw.
+	// Leaving it unchanged keeps the stored value (IE.dashToSave).
 	function shownDash(lap) {
 		var r = sheetRow(lap.id);
-		return r && r.dashAnchor && !r.dashAnchor.check ? r.dashAnchor.used : null;
+		return r && r.usedDash !== null && r.usedDash !== undefined ? r.usedDash : null;
 	}
 	var inlineCtx = { parseMs: function (t) { return S.parseMs(t); }, toLitres: toLitres, numOrNull: numOrNull, fuel: fuel, shownDash: shownDash };
 	var inlineText = { fmtMs: function (ms) { return fmt(ms); }, fuel: fuel, shownDash: shownDash };

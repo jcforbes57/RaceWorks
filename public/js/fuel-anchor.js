@@ -263,6 +263,32 @@
 		return { rows: out, k: lastK, carry: live };
 	}
 
+	/**
+	 * Litres burnt from a fill the bridge saw to the line that ended the lap it
+	 * saw it on (telemetry_fuel_after_l, on that row): the stint after it counts
+	 * from that line, and this burn stays on the lap with the fill. null where
+	 * the bridge saw no fill: a fill it missed, a refuel only the crew ticked or
+	 * typed, rows from before the column. Those stints count from the fill.
+	 */
+	function fillToLine(lap) {
+		return num(lap.telemetry_fuel_after_l);
+	}
+
+	/**
+	 * A reading in litres since the fill (the bridge's counter, an anchored
+	 * value, or a typed dash reading) both ways: { fill, line }. fill is what
+	 * has left the tank since the fill, which fuel in the car counts from; line
+	 * is the stint's own count, from the line it starts at (Used dash, burn per
+	 * lap). line is the stint's fillToLine(), 0 or null when it counts from the fill.
+	 * null for no reading.
+	 */
+	function reading(sinceFill, line) {
+		if (sinceFill === null || sinceFill === undefined) {
+			return null;
+		}
+		return { fill: sinceFill, line: line ? sinceFill - line : sinceFill };
+	}
+
 	function kText(k) {
 		return '\u00d7' + k.toFixed(3);
 	}
@@ -281,7 +307,7 @@
 			return 'Check reading: typed ' + show(info.used) + ' against the counter\'s ' + show(info.raw) + (info.estimated ? ' (estimated)' : '')
 				+ ', ' + kText(info.ratio) + ', outside ' + K_MIN + '\u2013' + K_MAX + ': not used to anchor or calibrate';
 		}
-		var text = 'telemetry ' + show(info.raw);
+		var text = 'telemetry ' + show(info.raw) + (info.line ? ' since the fill (' + show(info.line) + ' of it before the line the stint counts from)' : '');
 		if (info.anchor) {
 			text += ', anchored to ' + show(info.anchor.typed) + ' typed on lap ' + info.anchor.label
 				+ (info.anchor.estimated ? ' (raw at lap ' + info.anchor.label + ' estimated: ' + show(info.anchor.raw) + ')' : '');
@@ -302,5 +328,5 @@
 		};
 	}
 
-	return { anchor: anchor, sourceOf: sourceOf, fitK: fitK, describe: describe, headerText: headerText, K_MIN: K_MIN, K_MAX: K_MAX };
+	return { anchor: anchor, sourceOf: sourceOf, fillToLine: fillToLine, reading: reading, fitK: fitK, describe: describe, headerText: headerText, K_MIN: K_MIN, K_MAX: K_MAX };
 });
