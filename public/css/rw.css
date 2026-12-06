@@ -812,8 +812,19 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .pinned .dot[data-on="0"] { background: transparent; border: 2px solid var(--text-3); box-sizing: border-box; }
 body.pin-on .flag-banner { top: var(--pin-h, 30px); }
 
-/* The lap table fills the screen below the pinned line */
-.run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px) - 10px); margin-top: 8px; }
+/* The lap table fills the screen below the pinned line and flag banner */
+.run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px) - var(--ban-h, 0px) - 10px); margin-top: 8px; }
+/* The lap list sticks below the pinned line and flag banner while the page
+   scrolls, and what follows it (the lap entry line, then .sheet-below) slides
+   up over it, so its column headers stay on screen as long as any lap row is. */
+@media screen {
+	.run-sheet .sheet-wrap { position: sticky; top: var(--ban-h, 0px); z-index: 1; background: var(--bg); }
+	body.pin-on:not(.hdr-pinned).run-sheet .sheet-wrap { top: calc(var(--pin-h, 30px) + var(--ban-h, 0px)); }
+	.run-sheet .lap-entry, .run-sheet .sheet-below { position: relative; z-index: 2; background: var(--bg); }
+	.run-sheet .sheet-below { display: flow-root; }
+	/* fills the entry line's bottom margin, which would otherwise show a strip of laps */
+	body:not(.hdr-pinned).run-sheet .lap-entry { box-shadow: 0 12px 0 var(--bg); }
+}
 
 /* Wide screens can breathe */
 @media (min-width: 1600px) {
@@ -869,7 +880,7 @@ body.pin-on .flag-banner { top: var(--pin-h, 30px); }
 	.pinned { padding: 0 8px; gap: 6px; font-size: 0.66rem; }
 	.pinned .rm-flag { padding: 4px 6px; font-size: 0.58rem; }
 	.pinned .opt, .pinned .lv, .pinned .u { display: none; }
-	.run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px)); }
+	.run-sheet .sheet-wrap { max-height: calc(100dvh - var(--pin-h, 30px) - var(--ban-h, 0px)); }
 }
 .telemetry-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
 .telemetry-state .stale { color: var(--orange); }
@@ -1729,7 +1740,7 @@ body.hdr-pinned .hdr { position: sticky; top: var(--ban-h, 0px); z-index: 45; ba
 body.hdr-pinned .pinned { display: none; }
 body.hdr-pinned .flag-banner { top: 0; z-index: 46; }
 body.hdr-pinned.run-sheet .sheet-wrap { position: sticky; top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); z-index: 1; background: var(--bg); max-height: calc(100dvh - var(--ban-h, 0px) - var(--hdr-h, 0px) - var(--entry-h, 0px)); scroll-padding: 34px 0 8px; }
-body.hdr-pinned.run-sheet .lap-entry { max-height: 45dvh; overflow-y: auto; position: sticky; bottom: 0; z-index: 2; background: var(--bg); margin-bottom: 0; scroll-margin-top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); }
+body.hdr-pinned.run-sheet .lap-entry { max-height: 45dvh; overflow-y: auto; position: sticky; bottom: 0; z-index: 3; background: var(--bg); margin-bottom: 0; scroll-margin-top: calc(var(--ban-h, 0px) + var(--hdr-h, 0px)); }
 @media (max-width: 760px) { .pin-btn { display: none; } }
 
 /* The lap clock: a line under the timeline with a dot for where the car should be on this lap, the lap's due time on the right. */
