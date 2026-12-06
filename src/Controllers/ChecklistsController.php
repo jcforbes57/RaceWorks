@@ -319,6 +319,7 @@ final class ChecklistsController {
 				}
 				scope()->update('strategy_plans', $plan['id'], ['start_tires' => json_encode(['set_id' => $set['id'], 'tires' => $set['tires']])]);
 				RunSheetTires::rebuild(scope(), $plan['id']);
+				RunSheetTires::syncInstalled(scope(), $plan['id']);
 				$this->bump($plan['id']);
 				return $set['name'] . ' set as ' . $plan['name'] . "'s starting tires.";
 			case 'pressures_next':

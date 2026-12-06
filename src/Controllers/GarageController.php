@@ -407,7 +407,7 @@ final class GarageController {
 			$part = $s->find('parts', $tireOn ? $wheelId : $tireId);
 			$asset = $s->find('assets', $from['asset_id']);
 			if ($part && $asset && $part['retired_on'] === null) {
-				self::installOne($s, $part, $asset, $from['position'], max($at, $from['installed_at']), 'Mounted with ' . ($tireOn ? 'its tire' : 'its wheel'));
+				Garage::installOne($s, $part, $asset, $from['position'], max($at, $from['installed_at']), 'Mounted with ' . ($tireOn ? 'its tire' : 'its wheel'));
 			}
 		}
 	}
@@ -634,19 +634,9 @@ final class GarageController {
 				if ($part === null || $part['part_type_id'] !== $type['id'] || $part['retired_on'] !== null) {
 					continue;
 				}
-				if (self::installOne($s, $part, $asset, $pos, $at, $note)) {
-					$count++;
-				}
-				// A tire mounted on a wheel goes on with its wheel (and the reverse).
-				$partnerId = $s->value(
-					'SELECT IF(tire_part_id = :id, wheel_part_id, tire_part_id) FROM tire_mounts
-					 WHERE team_id = :team_id AND dismounted_at IS NULL AND (tire_part_id = :id OR wheel_part_id = :id)',
-					['id' => $partId],
-				);
-				$partner = $partnerId ? $s->find('parts', (string) $partnerId) : null;
-				if ($partner && $partner['retired_on'] === null && self::installOne($s, $partner, $asset, $pos, $at, $note ?? 'With ' . $part['serial'])) {
-					$withPartner++;
-				}
+				[$one, $partner] = Garage::installWithPartner($s, $part, $asset, $pos, $at, $note);
+				$count += $one ? 1 : 0;
+				$withPartner += $partner ? 1 : 0;
 			}
 			return $count;
 		});
@@ -654,42 +644,6 @@ final class GarageController {
 			? plural($count, $type['name']) . ' installed on ' . $asset['nickname'] . ($withPartner ? ', with ' . plural($withPartner, $type['category'] === 'tire' ? 'wheel' : 'tire') . ' mounted to them' : '') . '.'
 			: 'Nothing changed.');
 		return redirect('/assets/' . $asset['id']);
-	}
-
-	/**
-	 * One part onto one corner: close whatever of its type is there, close
-	 * its install elsewhere (it can't be on two cars), then open the new
-	 * one. False when it's already there.
-	 */
-	private static function installOne(\RaceWorks\Core\Scope $s, array $part, array $asset, string $pos, string $at, ?string $note): bool {
-		// What's at this position *of this part type*: a tire and a brake pad
-		// (or a tire and its wheel) can all be at FL; installing one must not
-		// remove the others.
-		$here = $s->one(
-			'SELECT i.* FROM installations i JOIN parts p ON p.id = i.part_id
-			 WHERE i.team_id = :team_id AND i.asset_id = :asset AND i.position = :pos
-			 AND i.removed_at IS NULL AND p.part_type_id = :type',
-			['asset' => $asset['id'], 'pos' => $pos, 'type' => $part['part_type_id']],
-		);
-		if ($here !== null && $here['part_id'] === $part['id']) {
-			return false; // already there
-		}
-		if ($here !== null) {
-			$s->update('installations', $here['id'], ['removed_at' => $at, 'remove_note' => 'Replaced by ' . $part['serial']]);
-		}
-		$elsewhere = $s->one('SELECT * FROM installations WHERE team_id = :team_id AND part_id = :part AND removed_at IS NULL', ['part' => $part['id']]);
-		if ($elsewhere !== null) {
-			$s->update('installations', $elsewhere['id'], ['removed_at' => $at, 'remove_note' => 'Moved to ' . $asset['nickname'] . ' ' . $pos]);
-		}
-		$s->insert('installations', [
-			'part_id' => $part['id'],
-			'asset_id' => $asset['id'],
-			'position' => $pos,
-			'installed_at' => $at,
-			'install_note' => $note,
-			'created_by' => \RaceWorks\Core\Auth::userId(),
-		]);
-		return true;
 	}
 
 	public function remove(Request $request, string $id): Response {

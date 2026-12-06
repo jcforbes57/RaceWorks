@@ -475,6 +475,7 @@ final class StrategyController {
 			$this->storeLaps($s, $plan, $incoming, $people, $saved, $rejected, $absorbed);
 		});
 		RunSheetTires::rebuild(scope(), $plan['id']);
+		RunSheetTires::syncInstalled(scope(), $plan['id']);
 		self::syncTrackSession(scope(), $plan);
 		$this->saveSummary($plan['id'], $request->json()['summary'] ?? null);
 		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
@@ -1419,6 +1420,7 @@ final class StrategyController {
 		scope()->update('strategy_plans', $id, ['start_tires' => $tires ? json_encode($tires) : null]);
 		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
 		RunSheetTires::rebuild(scope(), $id);
+		RunSheetTires::syncInstalled(scope(), $id);
 		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $id]);
 		return Response::json(['ok' => true, 'revision' => $revision, 'plan' => $this->planPayload($this->plan($id))]);
 	}
