@@ -3209,13 +3209,13 @@
 	// value is refused, else {saved} (false when nothing changed). `seen` is
 	// what the browser had for the flag and pit tick when the editor opened.
 	// `before` runs just ahead of the save, whose redraw must not see the editor.
-	function saveCell(id, key, value, seen, before) {
+	function saveCell(id, key, value, seen, before, opening) {
 		var lap = find(id);
 		if (!lap) {
 			var ahead = sheetRow(id);
 			return ahead && ahead.predicted && key === 'notes' ? savePlannedNote(ahead.seq, value, before, id) : { saved: false };
 		}
-		var res = IE.applyEdit(lap, key, value, inlineCtx);
+		var res = IE.applyEdit(lap, key, value, inlineCtx, opening);
 		if (res.error) { return { error: res.error }; }
 		if (!res.changed) { return { saved: false }; }
 		if (before) { before(); }
@@ -3260,7 +3260,7 @@
 	function closeInline(save) {
 		var o = inline.open;
 		if (!o) { return true; }
-		var res = save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline) : { saved: false };
+		var res = save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline, o.opening) : { saved: false };
 		if (res.error) {
 			o.error = res.error;
 			paintInlineError();

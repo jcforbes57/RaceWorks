@@ -124,8 +124,9 @@
 	var FUEL_ERROR = 'Fuel and seconds must be numbers.';
 
 	// Typed value -> { lap, changed } or { error }. ctx: { parseMs, toLitres, fuel, shownDash? }.
+	// opening: the text the editor opened with (else what it would open with now).
 	// The input lap is not modified.
-	function applyEdit(lap, key, raw, ctx) {
+	function applyEdit(lap, key, raw, ctx, opening) {
 		var next = Object.assign({}, lap);
 		switch (key) {
 		case 'lapTime':
@@ -137,7 +138,7 @@
 			break;
 		case 'usedDash':
 		case 'added':
-			var litres = key === 'usedDash' ? dashToSave(lap, raw, dashOpening(lap, ctx), ctx) : ctx.toLitres(raw);
+			var litres = key === 'usedDash' ? dashToSave(lap, raw, opening !== undefined ? opening : dashOpening(lap, ctx), ctx) : ctx.toLitres(raw);
 			if (Number.isNaN(litres)) { return { error: FUEL_ERROR }; }
 			next[key === 'added' ? 'fuel_added_l' : 'dash_fuel_used_l'] = litres;
 			break;

@@ -75,6 +75,15 @@ test('used dash opens on the value the sheet shows (anchored), and an edit of it
 	assert.strictEqual(IE.initialText(stored, 'usedDash', Object.assign({}, ctx, { shownDash: () => null })), '40.5', 'not anchored: the stored value');
 });
 
+test('used dash compares with the text the editor opened with, not what it would open with now', () => {
+	const stored = lap({ dash_fuel_used_l: '40.52' });
+	const later = Object.assign({}, ctx, { shownDash: () => 38.6 });  // k moved while the cell was open
+	const same = IE.applyEdit(stored, 'usedDash', '38.8', later, '38.8');
+	assert.strictEqual(same.changed, false, 'left as opened: nothing saved');
+	assert.strictEqual(same.lap.dash_fuel_used_l, '40.52');
+	assert.strictEqual(IE.applyEdit(stored, 'usedDash', '38.6', later, '38.8').lap.dash_fuel_used_l, 38.6, 'a change is still what was typed');
+});
+
 test('lap form: dashToSave sends the stored value when the text is what the form opened with', () => {
 	const stored = lap({ dash_fuel_used_l: '37.42' });
 	const opening = IE.dashOpening(stored, ctx);
