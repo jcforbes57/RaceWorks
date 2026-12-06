@@ -503,6 +503,7 @@
 		body.textContent = '';
 		body.appendChild(frag);
 		inline.rendering = false;
+		placeDashHint(body);
 		inline.flash = null;
 		if (wrap) { wrap.scrollTop = keepTop; }
 		if (window.pageYOffset !== keepY) { window.scrollTo(window.pageXOffset, keepY); }
@@ -3513,14 +3514,30 @@
 			td.appendChild(o.el);
 			if (o.key === 'usedDash') {
 				// The cell shows Used dash from the line; the editor takes the dash's own number.
-				var hint = td.appendChild(cell('div', DASH_EDIT_HINT, 'ie-hint'));
-				// Keep it on screen: a cell near the right edge pulls it left.
-				var over = hint.getBoundingClientRect().right - (window.innerWidth - 4);
-				if (over > 0) { hint.style.left = -Math.min(over, td.getBoundingClientRect().left - 4) + 'px'; }
+				td.appendChild(cell('div', DASH_EDIT_HINT, 'ie-hint'));
 			}
 			fitTextarea(o.el);
 		}
 		if (o.error) { paintInlineError(); }
+	}
+
+	// The Used dash editor's hint, once the table is in the page: kept inside
+	// the box that clips it (the scrolling lap list, or the page), a cell near
+	// its right edge pulling the hint left.
+	function placeDashHint(root) {
+		var hint = root.querySelector('.ie-hint');
+		if (!hint) { return; }
+		var td = hint.parentNode;
+		var clip = td.parentNode;
+		while (clip && clip !== document.body) {
+			var st = getComputedStyle(clip);
+			if (st.overflowX !== 'visible' || st.overflowY !== 'visible') { break; }
+			clip = clip.parentNode;
+		}
+		var box = clip && clip !== document.body ? clip.getBoundingClientRect() : { left: 0, right: document.documentElement.clientWidth };
+		hint.style.left = '';
+		var over = hint.getBoundingClientRect().right - (box.right - 4);
+		if (over > 0) { hint.style.left = -Math.max(0, Math.min(over, td.getBoundingClientRect().left - box.left - 4)) + 'px'; }
 	}
 
 	function fitTextarea(el) {
