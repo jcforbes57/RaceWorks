@@ -466,6 +466,7 @@ $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(4, $t0 + 220000)]
 $rows = $logRows();
 check(count($rows) === 3 && (int) $rows[2]['seq'] === 3 && (int) $rows[2]['lap_ms'] === 100500, 'with no row waiting, telemetry adds the next row with the lap time');
 check((float) $rows[2]['dash_fuel_used_l'] === 10.4, 'dash used is the fuel-used channel at the line');
+check((float) $rows[2]['telemetry_fuel_used_l'] === 10.4, 'the counter at the line is kept beside it');
 check((int) $rows[2]['entered_ms'] === $t0 + 220000, 'the row\'s lap clock time is when the car crossed the line');
 check($rows[2]['created_by'] === null && $rows[2]['fuel_in_car_l'] === null && (int) $rows[2]['is_pit'] === 0, 'telemetry adds the row unclaimed, and never ticks a pit stop');
 check($rows[0]['lap_ms'] === null && $rows[0]['telemetry_lap_id'] === null, 'rows before the fill started are not touched');
@@ -482,11 +483,12 @@ check($live['cursor'] === $t0 + 220000, 'the cursor is the end of the newest lap
 check($tA->liveLogger($planRow, ['ecu_toil'], $live['cursor'])['laps'] === [], 'asking after the cursor sends nothing already sent');
 
 // The logger's GPS lap time replaces a typed stopwatch time; everything else typed is kept.
-$typed4 = $a->insert('strategy_laps', ['plan_id' => $plan, 'seq' => 4, 'flag' => 'G', 'lap_ms' => 101000, 'entered_ms' => $t0 + 321000, 'notes' => 'traffic', 'created_by' => $editor], false);
+$typed4 = $a->insert('strategy_laps', ['plan_id' => $plan, 'seq' => 4, 'flag' => 'G', 'lap_ms' => 101000, 'dash_fuel_used_l' => 12.5, 'entered_ms' => $t0 + 321000, 'notes' => 'traffic', 'created_by' => $editor], false);
 $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(5, $t0 + 320000)]]);
 $row4 = $a->find('strategy_laps', $typed4);
 check((int) $row4['lap_ms'] === 100500 && $row4['telemetry_lap_id'] !== null, 'the logger\'s lap time replaces a typed one; the row is linked');
-check((float) $row4['dash_fuel_used_l'] === 13.0 && (int) $row4['entered_ms'] === $t0 + 321000 && $row4['notes'] === 'traffic', 'blank fields are filled; typed lap clock time and notes are kept');
+check((float) $row4['dash_fuel_used_l'] === 12.5 && (int) $row4['entered_ms'] === $t0 + 321000 && $row4['notes'] === 'traffic', 'typed Used dash, lap clock time and notes are kept');
+check((float) $row4['telemetry_fuel_used_l'] === 13.0 && (int) $row4['telemetry_fuel_done'] === 1, 'the counter at the line is kept on a row whose Used dash was typed');
 check(Telemetry::lapTime(101000, 100500) === 100500 && Telemetry::lapTime(101000, null) === 101000, 'lap time precedence: the logger\'s, else the typed one');
 
 $count = count($logRows());
@@ -2048,6 +2050,8 @@ check($rows1() === [[2.6, 0, 0, null], [3.0, 1, 1, 'refuel detected'], [3.6, 0, 
 $send1(4, [3.6, 9.2], [1, 1], [1, 1], [0, 1]);
 check($rows1() === [[2.6, 0, 0, null], [4.0, 0, 0, null], [6.6, 0, 0, null], [9.2, 0, 0, null]],
 	'undo: the stop the undone refuel ticked is unticked, and Dash used of the laps since is refilled from the restored count');
+check(array_map(fn ($v) => (float) $v, $a->column('SELECT telemetry_fuel_used_l FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $u1])) === [2.6, 4.0, 6.6, 9.2],
+	'undo: the kept counter is the restored count too');
 check($a->one('SELECT telemetry_fuel_before_l, telemetry_fuel_after_l FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 2', ['p' => $u1]) === ['telemetry_fuel_before_l' => null, 'telemetry_fuel_after_l' => null], 'undo: the unticked stop forgets its before/after readings');
 $send1(5, [9.2, 11.8], [1, 1], [1, 1], [1, 1]);
 check($rows1()[4] === [11.8, 0, 0, null], 'undo: later laps carry on from the restored count with no further change');

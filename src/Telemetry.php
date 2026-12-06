@@ -1328,7 +1328,8 @@ final class Telemetry {
 	}
 
 	/**
-	 * The fuel a lap puts on its row: Dash used where blank, and on a refuel
+	 * The fuel a lap puts on its row: the counter at the line
+ * (telemetry_fuel_used_l, always), Dash used where blank, and on a refuel
 	 * lap the stop. The stop is ticked as telemetry's (telemetry_pit) unless
 	 * the crew already ticked this row, which stays theirs. Not "full tank":
 	 * with Fuel added blank the sheet assumes a full fill anyway, and typed
@@ -1338,7 +1339,8 @@ final class Telemetry {
 	 * @param array{ok: bool, refuel: bool, at_line: ?float, before: ?float, after: ?float} $fuel
 	 */
 	private static function fuelValues(array $fuel, array $row, int $lapsSkipped, bool $pace = false): array {
-		$values = ['telemetry_fuel_done' => 1];
+		// The counter itself is always kept, so a typed Used dash can be paired with it.
+		$values = ['telemetry_fuel_done' => 1, 'telemetry_fuel_used_l' => $fuel['at_line']];
 		$notes = $row['notes'] ?? null;
 		if (!$fuel['refuel']) {
 			$values['dash_fuel_used_l'] = $row['dash_fuel_used_l'] ?? $fuel['at_line'];
@@ -1563,7 +1565,7 @@ final class Telemetry {
 			$row['is_pit'] = 1;
 			$row['full_tank'] = (int) $twin['full_tank'];
 		}
-		foreach (['telemetry_pit', 'telemetry_pit_crew', 'telemetry_fuel_before_l', 'telemetry_fuel_after_l', 'telemetry_fuel_done'] as $col) {
+		foreach (['telemetry_pit', 'telemetry_pit_crew', 'telemetry_fuel_before_l', 'telemetry_fuel_after_l', 'telemetry_fuel_used_l', 'telemetry_fuel_done'] as $col) {
 			$row[$col] = $twin[$col];
 		}
 		// The flag race control showed over the lap, not the one the editor's flag buttons were on.

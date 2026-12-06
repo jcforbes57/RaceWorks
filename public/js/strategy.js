@@ -241,8 +241,10 @@
 			function (r) { return r.fuelUncertain ? 'Stop not ticked? Assuming no fuel added: tick the stop and enter the fill.' : ''; }],
 		usedEst: ['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
 		usedDash: ['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
-			function (r) { return 'dash' + (r.dashRestart || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : ''); }, null,
+			function (r) { return 'dash' + (r.dashRestart || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : '') + (r.dashAnchor ? ' dash-anchored' : ''); }, null,
 			function (r) {
+				var anchorTip = r.dashAnchor ? window.RWFuelAnchor.describe(r.dashAnchor, function (v) { return (v / U.litresPerUnit).toFixed(2); }) : '';
+				if (anchorTip) { return anchorTip + (r.dashRestart || r.dashAfterFill || !r.dashRate ? '' : '. ' + (r.dashRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill'); }
 				if (r.dashRestart) {
 					return 'Dash went down from ' + fuel(r.dashRestart.litres) + ' ' + U.fuel + ' (lap ' + r.dashRestart.label + '): stop not ticked? Assuming no fuel added: tick the stop and enter the fill.';
 				}
@@ -917,6 +919,8 @@
 		var fuelLines = [[]];
 		if (s.measuredRate !== null) { fuelLines[0].push(seg([rate(s.measuredRate)], ' ', [U.fuel + '/lap measured'])); }
 		if (s.dashRate !== null) { fuelLines[0].push(seg([rate(s.dashRate)], ' ', [U.fuel + '/lap dash'])); }
+		var dashCal = window.RWFuelAnchor.headerText(s.dashCal);
+		if (dashCal) { var calSeg = seg([dashCal.text]); calSeg.title = dashCal.title; fuelLines[0].push(calSeg); }
 		var jugMode = s.fueling === 'jugs';
 		if (jugMode) { fuelLines.push([seg([jugs(s.jugsToFull)], ' ', ['jugs to full']), seg([n1(s.jugsToEnd)], ' ', ['jugs to end'])]); }
 		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {

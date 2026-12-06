@@ -244,11 +244,14 @@ final class FuelCommands {
 			}
 			// The stop's own row holds the reading before the fill, and the restored count at its
 			// line is that plus what burned to the line; other rows hold the line reading itself.
+			// The kept counter is restored either way; Used dash only while telemetry's.
+			$restored = $before === null ? null : round($line + $before, 2);
 			$holdsBefore = $r['id'] === $stop['id'] && $before !== null && $same($r['dash_fuel_used_l'], $before);
-			if (!$holdsBefore && !$same($r['dash_fuel_used_l'], $line)) {
-				continue;
+			$values = ['telemetry_fuel_used_l' => $restored];
+			if ($holdsBefore || $same($r['dash_fuel_used_l'], $line)) {
+				$values['dash_fuel_used_l'] = $restored;
 			}
-			Telemetry::write($s, 'strategy_laps', $r['id'], ['dash_fuel_used_l' => $before === null ? null : round($line + $before, 2)]);
+			Telemetry::write($s, 'strategy_laps', $r['id'], $values);
 		}
 	}
 }
