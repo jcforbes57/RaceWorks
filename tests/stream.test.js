@@ -151,6 +151,9 @@ test('settings: applied once the host reports the latest config_seq, pending bef
 	assert.deepStrictEqual(C.settings(stream({ config_seq: 5 }, { config: { applied_seq: 4, error: 'mediamtx reload failed' } })), ['not applied: mediamtx reload failed', 'bad']);
 	const r = Object.fromEntries(C.rows(stream({ config_seq: 4 }, { config: { applied_seq: 4 } }), 0, NOW).map((x) => [x[0], x.slice(1)]));
 	assert.deepStrictEqual(r.Settings, ['applied', 'ok']);
+	assert.strictEqual(r['Pull feeds'], undefined);
+	const bad = Object.fromEntries(C.rows(stream({ config_seq: 4, feeds_unreadable: 2 }), 0, NOW).map((x) => [x[0], x.slice(1)]));
+	assert.deepStrictEqual(bad['Pull feeds'], ['2 feeds need a new link (the app key changed): Replace link', 'bad']);
 });
 
 test('onAir: live or standby on a fresh report only', () => {

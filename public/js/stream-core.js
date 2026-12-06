@@ -107,6 +107,9 @@
 		}
 		var c = settings(s);
 		if (c) { out.push(['Settings', c[0], c[1]]); }
+		if (s.feeds_unreadable > 0) {
+			out.push(['Pull feeds', s.feeds_unreadable + (s.feeds_unreadable === 1 ? ' feed needs' : ' feeds need') + ' a new link (the app key changed): Replace link', 'bad']);
+		}
 		return out;
 	}
 

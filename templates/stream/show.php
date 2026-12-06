@@ -79,25 +79,27 @@ RW_STREAM_KEY=<?= e($newKey) ?></pre>
 			</div>
 			<div class="field tiny"><button type="submit" class="btn"><?= $ytKey['set'] ? 'Replace' : 'Set' ?></button></div>
 		</form>
-		<p class="hint">Write-only: it is stored encrypted, sent only to the stream host, and never shown on any page again. The host restarts its encoder with a new key; while the broadcast is on air that is a short drop, and it asks first.</p>
+		<p class="hint">Write-only: it is stored encrypted, sent only to the stream host, and never shown on any page again. The host restarts its encoder with a key that differs from its own; while the broadcast is on air that is a short drop, so setting or replacing it then asks first.</p>
 	<?php endif; ?>
 	<?php $watchForm(); ?>
 
 	<div class="section-head" id="feeds"><h2>Pull feeds</h2></div>
-	<p class="hint">A pull feed lets someone outside the team (a broadcaster, a sponsor) read the program, overlay included, from the stream host: a secret RTMP link, at most <?= (int) Stream::FEED_MAX_READERS ?> readers at a time. Replace link makes a new one and the old one stops working; Revoke ends it for good.<?= $edit ? ' Copy link gives you the link to hand over.' : '' ?></p>
+	<p class="hint">A pull feed lets someone outside the team (a broadcaster, a sponsor) read the program, overlay included, from the stream host: a secret RTMP link, at most <?= (int) Stream::FEED_MAX_READERS ?> readers at a time. Replace link makes a new one and the old one stops working; Revoke ends it for good.<?= $edit ? ' Copy link gives you the link to hand over. Only editors see who a feed is for.' : '' ?></p>
 	<div class="table-scroll"><table class="grid stream-feeds">
-		<thead><tr><th>Feed</th><th>For</th><th>Made</th><th class="num">Readers</th><?php if ($edit): ?><th></th><?php endif; ?></tr></thead>
+		<thead><tr><th>Feed</th><?php if ($edit): ?><th>For</th><?php endif; ?><th>Made</th><th class="num">Readers</th><?php if ($edit): ?><th></th><?php endif; ?></tr></thead>
 		<tbody<?= list_attrs('car_stream_feeds') ?>>
 		<?php foreach ($feeds as $f): $revoked = $f['revoked_at'] !== null; ?>
 			<tr<?= $revoked ? ' class="dim"' : '' ?><?= $revoked ? '' : row_attrs($f['id'], $f['name']) ?>>
 				<td class="f-name"><?= e($f['name']) ?><?= $revoked ? ' <span class="st st-retired">revoked</span>' : '' ?></td>
-				<td class="f-for"><?= $f['for_whom'] !== null ? e($f['for_whom']) : '<span class="muted">–</span>' ?></td>
+				<?php if ($edit): ?><td class="f-for"><?= $f['for_whom'] !== null ? e($f['for_whom']) : '<span class="muted">–</span>' ?></td><?php endif; ?>
 				<td class="small f-made"><?= e(fmt_dt($f['created_at'], $zone, 'M j, g:i A')) ?><?= $f['created_by_name'] ? ' by ' . e($f['created_by_name']) : '' ?>
 					<?php if ($f['link_replaced_at'] && !$revoked): ?><span class="sub">link replaced <?= e(fmt_dt($f['link_replaced_at'], $zone, 'M j, g:i A')) ?></span><?php endif; ?>
 					<?php if ($revoked): ?><span class="sub">revoked <?= e(fmt_dt($f['revoked_at'], $zone, 'M j, g:i A')) ?><?= $f['revoked_by_name'] ? ' by ' . e($f['revoked_by_name']) : '' ?></span><?php endif; ?></td>
-				<td class="num f-readers"<?= $revoked ? '' : ' data-feed-readers="' . e($f['id']) . '"' ?>><?= $revoked ? '' : '–' ?></td>
+				<?php if ($revoked): ?><td class="num f-readers"></td>
+				<?php elseif (!$f['readable']): ?><td class="num f-readers needs-link" title="Its link can't be read since the app key changed, so the host has dropped it">needs a new link</td>
+				<?php else: ?><td class="num f-readers" data-feed-readers="<?= e($f['id']) ?>">–</td><?php endif; ?>
 				<?php if ($edit): ?><td class="act nowrap"><?php if (!$revoked): ?>
-					<button type="button" class="btn btn-small" data-feed-copy="<?= e($base . '/feeds/' . $f['id'] . '/link') ?>">Copy link</button>
+					<?php if ($f['readable']): ?><button type="button" class="btn btn-small" data-feed-copy="<?= e($base . '/feeds/' . $f['id'] . '/link') ?>">Copy link</button><?php endif; ?>
 					<?= row_action($base . '/feeds/' . $f['id'] . '/replace', 'Replace link', ['swipe' => 'right', 'confirm' => 'Make a new link for "' . $f['name'] . '"? The current link stops working within seconds, cutting off anyone reading it.']) ?>
 					<?= row_action($base . '/feeds/' . $f['id'] . '/revoke', 'Revoke', ['class' => 'linkish danger', 'kind' => 'danger', 'swipe' => 'left', 'confirm' => 'Revoke "' . $f['name'] . '"? Its link stops working within seconds and can never come back.']) ?>
 					<input type="text" class="feed-link-out" readonly hidden aria-label="Link for <?= e($f['name']) ?>">
@@ -106,7 +108,7 @@ RW_STREAM_KEY=<?= e($newKey) ?></pre>
 		<?php endforeach; ?>
 			<tr class="stream-legacy-feed" data-legacy-feed hidden>
 				<td class="f-name">Hand-made feed</td>
-				<td colspan="2" class="small muted f-for">Made on the host (tools/program-feed.sh), not here: revoke it there.</td>
+				<td colspan="<?= $edit ? 2 : 1 ?>" class="small muted f-for">Made on the host (tools/program-feed.sh), not here: revoke it there.</td>
 				<td class="num f-readers" data-legacy-readers>–</td><?php if ($edit): ?><td class="act"></td><?php endif; ?>
 			</tr>
 		</tbody>

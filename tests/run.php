@@ -2136,10 +2136,10 @@ check(!str_contains(json_encode(Live::payload($a, $lvCarRow, $lvNow)), 'PredTime
 check(Live::look($lvCarRow) === 'c' && Live::look(['live_look' => 'b']) === 'b' && Live::look(['live_look' => 'x']) === 'c', 'overlay: the look is C unless the car says B');
 check(Live::cleanLayout('c', '') === [null, null] && Live::cleanLayout('c', '{}') === [null, null], 'overlay layout: blank is the look\'s defaults');
 check(Live::cleanLayout('c', '{"hud": {"pos": "bl", "scale": 0.8, "x": -10}}') === ['{"hud":{"pos":"bl","scale":0.8,"x":-10}}', null], 'overlay layout: a valid placement is kept');
-foreach (['not json', '[1]', '{"tower": {"pos": "tl"}}', '{"hud": {"pos": "middle"}}', '{"hud": {"scale": 5}}', '{"hud": {"x": "10"}}', '{"hud": {"colour": "red"}}', '{"hud": 1}', '{"hud": {"x": 99999}}'] as $bad) {
+foreach (['not json', '[1]', '{"tower": {"pos": "middle"}}', '{"nope": {"pos": "tl"}}', '{"hud": {"pos": "middle"}}', '{"hud": {"scale": 5}}', '{"hud": {"x": "10"}}', '{"hud": {"colour": "red"}}', '{"hud": 1}', '{"hud": {"x": 99999}}'] as $bad) {
 	check(Live::cleanLayout('c', $bad)[1] !== null, 'overlay layout: refused: ' . $bad);
 }
-check(Live::cleanLayout('b', '{"tower": {"pos": "br", "y": -20}, "map": {"scale": 1.5}}')[1] === null && Live::cleanLayout('b', '{"hud": {}}')[1] !== null, 'overlay layout: each look takes its own blocks');
+check(Live::cleanLayout('b', '{"tower": {"pos": "br", "y": -20}, "map": {"scale": 1.5}}')[1] === null && Live::cleanLayout('b', '{"hud": {"pos": "bl"}}') === ['{"hud":{"pos":"bl"}}', null], 'overlay layout: either look\'s blocks are kept, so switching looks loses nothing');
 $lvForm = function (array $in) use (&$lvErr) {
 	return RaceWorks\Resources::get('assets')['prepare']($in + ['kind' => 'car', 'nickname' => 'x', 'live_slug' => null, 'live_youtube_url' => null, 'podium_device' => null], null, null, $lvErr);
 };
@@ -2147,8 +2147,8 @@ $lvErr = [];
 $lvSaved = $lvForm(['live_look' => 'b', 'live_layout' => '{"map": {"pos": "tl"}}']);
 check($lvErr === [] && $lvSaved['live_layout'] === '{"map":{"pos":"tl"}}', 'overlay settings: a good layout saves in its cleaned form');
 $lvErr = [];
-$lvForm(['live_look' => 'c', 'live_layout' => '{"map": {"pos": "tl"}}']);
-check(isset($lvErr['live_layout']), 'overlay settings: a layout for blocks the look lacks is an error on the form');
+$lvForm(['live_look' => 'c', 'live_layout' => '{"maps": {"pos": "tl"}}']);
+check(isset($lvErr['live_layout']), 'overlay settings: a layout for blocks no look has is an error on the form');
 
 // Stale data is left out.
 $lvOld = json_decode(Live::json($lvCarRow, $lvNow + 40000), true);
@@ -3512,9 +3512,11 @@ $stYtKey = 'abcd-efgh-ijkl-mnop-qr7x';
 check($stForm('/assets/' . $stCar . '/stream/youtube', $stView, ['key' => $stYtKey])->status === 403 && $stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey], false)->status === 419 && Stream::record($a, $stCar)['youtube_key_enc'] === null, 'youtube key: a viewer or a post without the form token sets nothing');
 $stVwBefore = Stream::view($a, Stream::record($a, $stCar));
 check(Stream::onAir($stVwBefore), 'youtube key: (the fresh status shows standby: on air)');
-check($stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey])->status === 303, 'youtube key: an engineer sets it');
+$stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey]);
+check(Stream::record($a, $stCar)['youtube_key_enc'] === null && $stSeq() === 0, 'youtube key: even the first key set while on air needs confirming (the host swaps to it, restarting the encoder)');
+check($stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey, 'confirm' => '1'])->status === 303, 'youtube key: an engineer sets it, confirming');
 $stRec = Stream::record($a, $stCar);
-check($stRec['youtube_key_enc'] !== null && !str_contains($stRec['youtube_key_enc'], $stYtKey) && Crypto::decrypt($stRec['youtube_key_enc']) === $stYtKey && $stSeq() === 1, 'youtube key: stored encrypted (first set needs no confirming even on air); config_seq goes to 1');
+check($stRec['youtube_key_enc'] !== null && !str_contains($stRec['youtube_key_enc'], $stYtKey) && Crypto::decrypt($stRec['youtube_key_enc']) === $stYtKey && $stSeq() === 1, 'youtube key: stored encrypted; config_seq goes to 1');
 check($stJ($stCall('GET', '/api/stream/' . $stCar, null, $stKey))['config_seq'] === 1 && !str_contains($stCall('GET', '/api/stream/' . $stCar, null, $stKey)->body, $stYtKey), 'stream api: the poll carries config_seq and never the key');
 $stCfg = $stJ($stConfig());
 check($stCfg['config_seq'] === 1 && $stCfg['youtube']['key'] === $stYtKey && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', (string) $stCfg['youtube']['set_at_utc']) === 1, 'stream config: the host gets the key and when it was set');
@@ -3537,7 +3539,9 @@ try {
 } catch (\InvalidArgumentException $e) {
 	check(!str_contains($e->getTraceAsString(), 'SECRET MARKER') && !str_contains($e->getMessage(), 'SECRET MARKER'), 'youtube key: a refused key is not in the error or its trace (logged as SensitiveParameter)');
 }
-check(throws(fn () => Stream::setYoutubeKey($a, Stream::record($a, $stCar), 'okay-key-but-on-air', null, true, false)) && !throws(fn () => Stream::setYoutubeKey($a, Stream::record($a, $stCar), $stYtKey2, null, false, false)), 'youtube key: on air needs confirming only when replacing; off air it does not');
+check(throws(fn () => Stream::setYoutubeKey($a, Stream::record($a, $stCar), 'okay-key-but-on-air', null, true, false)) && throws(fn () => Stream::setYoutubeKey($a, ['youtube_key_enc' => null] + Stream::record($a, $stCar), 'okay-key-but-on-air', null, true, false)) && !throws(fn () => Stream::setYoutubeKey($a, Stream::record($a, $stCar), $stYtKey2, null, false, false)), 'youtube key: on air, setting or replacing needs confirming; off air it does not');
+$stRefl = (new ReflectionMethod(Crypto::class, 'encrypt'))->getParameters()[0]->getAttributes(\SensitiveParameter::class);
+check(count($stRefl) === 1, 'crypto: what encrypt is given never shows in a trace (SensitiveParameter)');
 $stSeqKey = $stSeq();
 
 // Watch link: on the Stream page (the car form no longer has it); also for a car with no stream.
@@ -3549,6 +3553,10 @@ $stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'http
 check($a->find('assets', $stCarNo)['live_youtube_url'] === 'https://www.youtube.com/channel/UCabc' && str_contains($stCall('GET', '/assets/' . $stCarNo . '/stream', $stEng)->body, 'name="watch_url"'), 'watch link: a car with no stream sets it on its Stream page too');
 $stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => '']);
 check($a->find('assets', $stCarNo)['live_youtube_url'] === null, 'watch link: blank clears it');
+$stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'www.youtube.com/live/stripped99']);
+check($a->find('assets', $stCarNo)['live_youtube_url'] === 'https://www.youtube.com/live/stripped99', 'watch link: as a browser sends it (rw.js strips https://), it gets https:// back');
+$stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'not a web address']);
+check($a->find('assets', $stCarNo)['live_youtube_url'] === 'https://www.youtube.com/live/stripped99' && \RaceWorks\Core\Form::webAddress('http://x.example/a') === 'http://x.example/a', 'watch link: still refused when it is not a web address; http:// is kept');
 check(!str_contains($stCall('GET', '/assets/' . $stCar . '/edit', $stEng)->body, 'live_youtube_url'), 'car form: the YouTube live URL field has moved to the Stream page');
 
 // Pull feeds.
@@ -3565,6 +3573,7 @@ $stEngPage = $stPage($stEng);
 $stViewPage = $stPage($stView);
 check(!str_contains($stEngPage, $stP1) && !str_contains($stViewPage, $stP1) && !str_contains($stCall('GET', '/assets/' . $stCar . '/stream.json', $stEng)->body, $stP1), 'pull feeds: the path is on no page and not in stream.json');
 check(str_contains($stEngPage, 'SV truck, call Dana') && str_contains($stEngPage, 'data-feed-copy=') && str_contains($stViewPage, 'Speedvision') && !str_contains($stViewPage, 'data-feed-copy=') && !str_contains($stViewPage, '/revoke'), 'pull feeds: everyone sees the list; Copy, Replace and Revoke only for editors');
+check(!str_contains($stViewPage, 'SV truck, call Dana') && !str_contains($stAudits(), 'SV truck, call Dana'), 'pull feeds: who a feed is for (contact details) is for editors only, and not in the log');
 check(str_contains($stEngPage, 'data-row="' . $stF1['id'] . '"') && str_contains($stEngPage, 'data-swipe="left"') && str_contains($stEngPage, 'data-legacy-feed'), 'pull feeds: rows are lists.js rows with swipe actions; the hand-made feed has its row');
 // Copy link: only once the host has said where it is; audited.
 $stLinkPost = fn (string $sess, string $feed) => $stCall('POST', '/assets/' . $stCar . '/stream/feeds/' . $feed . '/link', $sess, null, '{}');
@@ -3577,6 +3586,10 @@ check(Stream::summary(json_encode(['pull_base' => 'javascript:alert(1)', 'pull_f
 check($stLinkPost($stView, $stF1['id'])->status === 403, 'feed link: a viewer cannot get it');
 $stLink = $stLinkPost($stEng, $stF1['id']);
 check($stLink->status === 200 && $stJ($stLink) === ['link' => 'rtmp://65.191.8.113:1935/' . $stP1] && str_contains((string) $stLink->headers['Cache-Control'], 'no-store'), 'feed link: an editor gets pull_base/path, not cached');
+db()->run('UPDATE car_streams SET status_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL ' . (Stream::STALE_S + 5) . ' SECOND) WHERE asset_id = :a', ['a' => $stCar]);
+check($stLinkPost($stEng, $stF1['id'])->status === 409 && str_contains($stJ($stLinkPost($stEng, $stF1['id']))['error'], 'may have changed'), 'feed link: none from a stale status (the host may have moved)');
+db()->run('UPDATE car_streams SET status_at = UTC_TIMESTAMP() WHERE asset_id = :a', ['a' => $stCar]);
+check(Stream::summary(json_encode(['pull_base' => "rtmp://1.2.3.4:1935\n"]))['pull_base'] === null, 'stream status: a pull_base with a trailing newline is dropped');
 check(Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'pull feed "Speedvision" link copied', 'feed link: copying is audited');
 // Replace link and revoke.
 $stSeqF = $stSeq();
@@ -3596,6 +3609,20 @@ check($stF1r['path_enc'] === null && $stF1r['revoked_at'] !== null && $stF1r['re
 check($stLinkPost($stEng, $stF1['id'])->status === 409 && throws(fn () => Stream::replaceFeedLink($a, Stream::record($a, $stCar), $stF1['id'])) && throws(fn () => Stream::revokeFeed($a, Stream::record($a, $stCar), $stF1['id'], null)), 'feed revoke: a revoked feed has no link and can\'t be replaced or revoked again');
 check(str_contains($stPage($stEng), 'revoked') && str_contains($stPage($stEng), 'name="for_whom"'), 'feed revoke: shown as revoked; Create comes back under the limit');
 check(throws(fn () => Stream::replaceFeedLink($b, ['id' => $stRec['id']] + Stream::record($a, $stCar), $a->value("SELECT id FROM car_stream_feeds WHERE team_id = :team_id AND revoked_at IS NULL LIMIT 1", []))), 'pull feeds: another team cannot touch them');
+// Replace racing revoke: the replace waits for the revoke's lock, then finds the feed revoked.
+$stRaceFeed = $a->value('SELECT id FROM car_stream_feeds WHERE team_id = :team_id AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1', []);
+$stRaceProc = proc_open([PHP_BINARY, __DIR__ . '/telemetry-worker.php', $host, $user, $pass, $name, $teamA, 'feed-revoke', $stRaceFeed, '0'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $stRacePipes);
+usleep(500_000);
+$stRaceThrew = throws(fn () => Stream::replaceFeedLink($a, Stream::record($a, $stCar), $stRaceFeed));
+$stRaceOut = trim(stream_get_contents($stRacePipes[1]) . stream_get_contents($stRacePipes[2]));
+proc_close($stRaceProc);
+check($stRaceThrew && $a->find('car_stream_feeds', $stRaceFeed)['revoked_at'] !== null && $a->find('car_stream_feeds', $stRaceFeed)['path_enc'] === null, 'feed replace racing a revoke: refused, and the revoked feed keeps no path (' . $stRaceOut . ')');
+// A feed whose path can't be decrypted (after an app_key change) shows as needing a new link, on the page and in the status.
+$stBadFeed = $a->value('SELECT id FROM car_stream_feeds WHERE team_id = :team_id AND revoked_at IS NULL ORDER BY created_at LIMIT 1', []);
+db()->run("UPDATE car_stream_feeds SET path_enc = 'v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' WHERE id = :id", ['id' => $stBadFeed]);
+check(Stream::view($a, Stream::record($a, $stCar))['feeds_unreadable'] === 1 && str_contains($stPage($stEng), 'needs a new link') && !in_array($stBadFeed, array_column($stJ($stConfig())['pull_feeds'], 'id'), true), 'pull feeds: one that can\'t be decrypted needs a new link, on the page and in the status; the host is not sent it');
+Stream::replaceFeedLink($a, Stream::record($a, $stCar), $stBadFeed);
+check(Stream::view($a, Stream::record($a, $stCar))['feeds_unreadable'] === 0, 'pull feeds: Replace link mends it');
 $stAll = $stAudits();
 check(!str_contains($stAll, $stP1) && !str_contains($stAll, $stP1b) && !str_contains($stAll, 'pgm-') && !str_contains($stAll, $stYtKey2), 'audit: no key and no feed path anywhere in the log');
 
@@ -3614,16 +3641,20 @@ $stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' =
 $stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'z', 'pos' => 'bl']);
 check(json_decode($a->find('assets', $stCar)['live_layout'], true) === ['hud' => ['scale' => 0.8], 'flagTab' => ['y' => 10]], 'overlay: an unknown position or look is refused');
 $stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'b', 'pos' => 'tl']);
-check($a->find('assets', $stCar)['live_look'] === 'b' && $a->find('assets', $stCar)['live_layout'] === null && $stJ($stConfig())['overlay'] === ['look' => 'b', 'layout' => null], 'overlay: look B drops the blocks only C has');
+check($a->find('assets', $stCar)['live_look'] === 'b' && json_decode($a->find('assets', $stCar)['live_layout'], true) === ['hud' => ['scale' => 0.8], 'flagTab' => ['y' => 10]] && $stJ($stConfig())['overlay']['look'] === 'b', 'overlay: look B keeps C\'s layout');
+$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'tl']);
+check(json_decode($a->find('assets', $stCar)['live_layout'], true) === ['hud' => ['scale' => 0.8, 'pos' => 'tl'], 'flagTab' => ['y' => 10]], 'overlay: back on look C, its layout is all there');
+check(Live::cleanLayout('b', '{"hud": {"pos": "bl"}, "tower": {"y": 5}}')[1] === null && Live::cleanLayout('c', '{"nope": {}}')[1] !== null, 'overlay layout: either look\'s blocks are kept; unknown blocks are still refused');
+$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'b', 'pos' => '']);
 $stSeqE = $stSeq();
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 $stAssetsDef = \RaceWorks\Resources::get('assets');
 $stBefore = $a->find('assets', $stCar);
-($stAssetsDef['after_save'])($stCar, ['live_look' => 'c', 'live_layout' => null, 'tank_capacity_l' => $stBefore['tank_capacity_l']], $stBefore, null, []);
+($stAssetsDef['after_save'])($stCar, ['live_look' => 'c', 'live_layout' => $stBefore['live_layout'], 'tank_capacity_l' => $stBefore['tank_capacity_l']], $stBefore, null, []);
 check($stSeq() === $stSeqE + 1, 'car form: changing the overlay look there tells the host too');
-($stAssetsDef['after_save'])($stCar, ['live_look' => 'b', 'live_layout' => null, 'tank_capacity_l' => $stBefore['tank_capacity_l']], $stBefore, null, []);
+($stAssetsDef['after_save'])($stCar, ['live_look' => 'b', 'live_layout' => $stBefore['live_layout'], 'tank_capacity_l' => $stBefore['tank_capacity_l']], $stBefore, null, []);
 check($stSeq() === $stSeqE + 1, 'car form: saving with the same overlay does not');
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';

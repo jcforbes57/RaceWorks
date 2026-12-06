@@ -139,10 +139,10 @@
 		}
 		var keyForm = document.querySelector('[data-stream-key-form]');
 		if (keyForm) {
-			var air = C.onAir(cur, elapsed) && cur.youtube_key;
+			var air = C.onAir(cur, elapsed);
 			keyForm.querySelector('input[name="confirm"]').value = air ? '1' : '0';
 			if (air) {
-				keyForm.setAttribute('data-confirm', 'The broadcast is on air. Replacing the YouTube key restarts the encoder: a short drop on YouTube. Replace it now?');
+				keyForm.setAttribute('data-confirm', (cur.youtube_key ? 'The broadcast is on air. Replacing' : 'The broadcast is on air. Setting') + ' the YouTube key restarts the encoder: a short drop on YouTube. Go ahead now?');
 			} else {
 				keyForm.removeAttribute('data-confirm');
 			}

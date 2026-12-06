@@ -237,14 +237,12 @@ final class Form {
 					break;
 
 				case 'url':
-					if (!preg_match('#^https?://#i', $raw)) {
-						$raw = 'https://' . $raw;
-					}
-					if (!filter_var($raw, FILTER_VALIDATE_URL)) {
+					$url = self::webAddress($raw);
+					if ($url === null) {
 						$errors[$name] = "{$label} must be a web address.";
 						break;
 					}
-					$data[$name] = $raw;
+					$data[$name] = $url;
 					break;
 
 				case 'select':
@@ -420,5 +418,18 @@ final class Form {
 	/** Display unit for a 'volume' field: the field's own, else gallons with lb / litres with kg. */
 	private static function volumeUnit(array $f, array $ctx): string {
 		return $f['volume'] ?? Units::jugVolumeUnit($ctx['weight_unit'] ?? 'kg');
+	}
+
+	/**
+	 * A web address as typed, or as rw.js sends it (it strips https:// from
+	 * form fields before submitting, for the host's firewall): https:// put
+	 * back when there is no scheme, then checked. Null when it isn't one.
+	 */
+	public static function webAddress(string $raw): ?string {
+		$raw = trim($raw);
+		if (!preg_match('#^https?://#i', $raw)) {
+			$raw = 'https://' . $raw;
+		}
+		return filter_var($raw, FILTER_VALIDATE_URL) ? $raw : null;
 	}
 }
