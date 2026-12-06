@@ -630,7 +630,9 @@ final class Telemetry {
 	/**
 	 * The reset point of the car's stop that started at $pitMs: when the press
 	 * began and the bridge's fuel used since the fill then. The latest press
-	 * stands (the dash counts from the last one); an older one changes nothing.
+	 * stands (the dash counts from the last one); an older one changes nothing,
+	 * and a press the bridge sends again (same car and time, after a crash) is
+	 * the same press: storing it again is idempotent.
 	 */
 	private function storeDashReset(string $assetId, int $pitMs, mixed $utc, mixed $used): bool {
 		$atMs = self::utcMs($utc);

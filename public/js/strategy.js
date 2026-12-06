@@ -3498,6 +3498,7 @@
 
 	// Builds the editor into the cell the redraw just made. The input element is
 	// kept across redraws, so a half-typed value survives a live update.
+	var DASH_EDIT_HINT = 'Dash used (' + U.fuel + '): as the dash shows, since the driver\u2019s reset';
 	function mountInline(td, r) {
 		var o = inline.open;
 		var lap = find(r.id) || r;
@@ -3510,6 +3511,10 @@
 			if (!o.el) { o.el = buildInput(o, lap); o.opening = o.el.value; }
 			td.textContent = '';
 			td.appendChild(o.el);
+			if (o.key === 'usedDash') {
+				// The cell shows Used dash from the line; the editor takes the dash's own number.
+				td.appendChild(cell('div', DASH_EDIT_HINT, 'ie-hint'));
+			}
 			fitTextarea(o.el);
 		}
 		if (o.error) { paintInlineError(); }
@@ -3553,7 +3558,7 @@
 			});
 		}
 		el.className = 'ie-input ie-' + o.key;
-		el.setAttribute('aria-label', o.key);
+		el.setAttribute('aria-label', o.key === 'usedDash' ? DASH_EDIT_HINT : o.key);
 		el.addEventListener('keydown', onEditorKey);
 		el.addEventListener('blur', function () {
 			// A redraw takes the element out and puts it back; only a real move away saves.

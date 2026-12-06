@@ -2725,6 +2725,11 @@ $res = $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 34
 check(($res['dash_resets'] ?? null) === 1 && (float) $sReset($r4['id'])['used_at_dash_reset_l'] === 0.505, 'dash reset: a press after the stop\'s item is kept on the stop it names');
 $res = $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 341000, 0.9, $S0 + 305000)]]);
 check((float) $sReset($r4['id'])['used_at_dash_reset_l'] === 0.505, 'dash reset: an earlier press arriving late changes nothing');
+// A bridge that crashed resends what it had sent: the same press (car, utc) again is the same press.
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 345000, 0.505, $S0 + 305000), $sPress($S0 + 345000, 0.505, $S0 + 305000)]]);
+$sR4 = $sReset($r4['id']);
+check((float) $sR4['used_at_dash_reset_l'] === 0.505 && (int) $a->value('SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :c AND strategy_lap_id = :r', ['c' => $sCar, 'r' => $r4['id']]) === 1,
+	'dash reset: a resent press changes nothing');
 $res = $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 350000, 0.3, null), $sPress($S0 + 350000, 0.3, $S0 + 1)]]);
 check(($res['ignored'] ?? null) === 2 && ($res['dash_resets'] ?? null) === 0, 'dash reset: a press naming no stop, or one never stored, is ignored');
 // A press during the stop comes just before its pit_stop item, which carries the press it saw (an earlier one).
