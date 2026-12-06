@@ -80,6 +80,38 @@
 		return -1;
 	}
 
+	// A note being typed on a forecast lap whose row has just arrived (the lap
+	// in progress completed while typing): the editor moves onto that row and
+	// the typing carries on there. The row's notes may already hold other
+	// text (a "refuel detected"), and the server folds a saved planned note
+	// into it as "notes · planned"; the planned text the editor opened with is
+	// what the typed text replaces. Returns { id, value, offset, opening }:
+	// the row, the text the editor holds now, how far the typed text moved
+	// right (for the caret) and the row's notes as they are (what a save
+	// compares with). null when the editor is not a note on a forecast lap,
+	// or its lap has no row yet.
+	var NOTE_JOIN = ' \u00b7 ';
+	function arrivedNote(rows, editor, typed) {
+		var m = editor && editor.key === 'notes' ? /^forecast-(\d+)$/.exec(String(editor.id)) : null;
+		if (!m) { return null; }
+		var row = null;
+		for (var i = 0; i < rows.length; i++) {
+			if (!rows[i].predicted && Number(rows[i].seq) === Number(m[1])) { row = rows[i]; }
+		}
+		if (!row) { return null; }
+		var notes = String(row.notes || '').trim();
+		var open = String(editor.opening || '').trim();
+		var base = notes;
+		if (open && notes === open) {
+			base = '';
+		} else if (open && notes.slice(-(NOTE_JOIN.length + open.length)) === NOTE_JOIN + open) {
+			base = notes.slice(0, notes.length - NOTE_JOIN.length - open.length);
+		}
+		var text = String(typed === null || typed === undefined ? '' : typed);
+		var prefix = base && text.trim() ? base + NOTE_JOIN : base;
+		return { id: row.id, value: prefix + (text.trim() ? text : ''), offset: prefix.length, opening: notes };
+	}
+
 	var blank = function (v) { return v === null || v === undefined; };
 
 	// Used dash as an editor opens it: the value the sheet shows (ctx.shownDash,
@@ -169,6 +201,6 @@
 		return { lap: next, changed: changed };
 	}
 
-	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
+	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, arrivedNote: arrivedNote, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
 		seenOf: seenOf, withSeen: withSeen, applyEdit: applyEdit };
 });

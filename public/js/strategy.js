@@ -418,7 +418,19 @@
 		var caret = inlineCaret();
 		var lastReal = null;
 		// An open inline editor follows its lap through the redraw; a lap that is gone takes it with it.
-		if (inline.open && IE.reanchor(rows, inline.open) < 0) {
+		var arrived = inline.open && inline.open.el && state.editor.is_me && IE.reanchor(rows, inline.open) < 0
+			? IE.arrivedNote(rows, inline.open, inline.open.el.value) : null;
+		if (arrived && find(arrived.id)) {
+			// The lap in progress completed while its note was being typed: the
+			// editor moves onto the new row with the text and the caret, and
+			// typing carries on; leaving it saves the row's notes.
+			var moving = inline.open;
+			moving.id = arrived.id;
+			moving.seen = IE.seenOf(find(arrived.id));
+			moving.opening = arrived.opening;
+			moving.el.value = arrived.value;
+			if (caret) { caret = { start: caret.start + arrived.offset, end: caret.end + arrived.offset }; }
+		} else if (inline.open && IE.reanchor(rows, inline.open) < 0) {
 			// A forecast lap whose row just arrived: what was typed goes to that lap's notes, not away.
 			var gone = inline.open;
 			var ahead = /^forecast-(\d+)$/.exec(gone.id);
