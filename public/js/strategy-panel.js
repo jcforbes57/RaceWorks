@@ -241,11 +241,13 @@
 		var colourOf = {};
 		var nameOf = {};
 		inp.drivers.forEach(function (d) { colourOf[d.id] = d.colour; nameOf[d.id] = d.name; });
+		var setName = {};
+		((window.RWSheet && window.RWSheet.tireSets) || []).forEach(function (t) { setName[t.id] = t.name; });
 
 		node.appendChild(el('p', 'sp-lead', wearText(f)));
 		if (!inp.confound.ok) { node.appendChild(el('p', 'sp-warn', inp.confound.note + '.')); }
 
-		var W = 760, H = 300, L = 58, R = 180, T = 10, B = 34;
+		var W = 780, H = 300, L = 58, R = 200, T = 10, B = 34;
 		var xs = [], ys = [];
 		series.forEach(function (st) { st.points.forEach(function (p) { xs.push(p.x); }); st.median.forEach(function (m) { ys.push(m.y); }); });
 		var xMin = Math.max(Math.min.apply(null, xs) - 1, 0), xMax = Math.max.apply(null, xs) + 1;
@@ -275,7 +277,8 @@
 		series.forEach(function (st, n) {
 			var colour = colourOf[st.driverId] || '#9c9c9c';
 			var who = (nameOf[st.driverId] || 'Driver').split(' ')[0];
-			var title = who + ', tires ' + st.from + '→' + st.to;
+			// Tire age runs per set: two stints can share ages on different sets, so the set is named.
+			var title = who + ', ' + (setName[st.tireSetId] ? setName[st.tireSetId] + ' ' : 'tires ') + st.from + '→' + st.to;
 			st.points.forEach(function (p) {
 				var c = svgEl('circle', { cx: x(p.x), cy: y(p.y), r: 2.5, fill: colour, class: 'sp-dot' });
 				dots.appendChild(c);
@@ -299,11 +302,19 @@
 			labels.push({ x: x(lastM.x), y: y(lastM.y), text: title, colour: colour });
 		});
 		// Direct labels in the right margin at each stint's last median, nudged apart so none overlap.
+		// Down from the top keeping 13 px apart, then back up from the bottom if the stack ran off the plot;
+		// a label that still can't fit is left to the legend and the hover text.
+		var GAP = 13;
 		labels.sort(function (p, q) { return p.y - q.y; });
 		var prev = -Infinity;
-		labels.forEach(function (lb) {
-			var ly = Math.max(lb.y, prev + 13);
-			prev = ly;
+		labels.forEach(function (lb) { lb.ly = Math.max(lb.y, prev + GAP); prev = lb.ly; });
+		var floor = H - B;
+		for (var li = labels.length - 1; li >= 0; li--) {
+			labels[li].ly = Math.min(labels[li].ly, floor);
+			floor = labels[li].ly - GAP;
+		}
+		labels.filter(function (lb) { return lb.ly >= T; }).forEach(function (lb) {
+			var ly = lb.ly;
 			lines.appendChild(svgEl('line', { x1: W - R + 6, x2: W - R + 18, y1: ly, y2: ly, stroke: lb.colour, 'stroke-width': 2 }));
 			var t = svgEl('text', { x: W - R + 22, y: ly + 4, class: 'sp-label' });
 			t.textContent = lb.text;

@@ -140,7 +140,9 @@ test('confound check: no driver on both new and old tires says so, naming who ra
 test('stints: grouped per stint, fuel-corrected, with a 3-lap rolling median', () => {
 	const laps = [10, 11, 12, 13].map((x, i) => ({ driverId: 'p', stint: 2, tireAge: x, fuelLaps: i + 1, lapS: [150, 152, 150.5, 151][i], label: 'L' + i }));
 	laps.push({ driverId: 'c', stint: 2, tireAge: 14, fuelLaps: 5, lapS: 149, label: 'L4' });
+	laps.forEach((l, i) => { l.tireSetId = i < 3 ? 'T24' : 'T23'; });
 	const st = M.stints(laps, -0.05);
+	assert.strictEqual(st[0].tireSetId, 'T24', 'the set most of the stint ran on');
 	assert.strictEqual(st.length, 1);
 	assert.strictEqual(st[0].driverId, 'p', 'most laps');
 	assert.strictEqual(st[0].from, 10); assert.strictEqual(st[0].to, 14);

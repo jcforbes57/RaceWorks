@@ -50,7 +50,7 @@
 	 * rows: RWStrategy.compute(...).rows; driverAt: row index → driver id.
 	 * Each lap: { driverId, lapS, fuelLaps (laps since the fill, this one
 	 * included), tireAge (laps on the tires, this one included), index,
-	 * stint (0 from the start, +1 after each pit row), label (the lap's name) }.
+	 * stint (0 from the start, +1 after each pit row), tireSetId, label (the lap's name) }.
 	 * Out-laps, in-laps, pace and caution laps, excluded laps and laps more
 	 * than outlierS over the driver's average are left out.
 	 */
@@ -69,7 +69,7 @@
 			var ok = !r.isPace && !r.isPit && !prevPit && (r.flag || 'G') === 'G' && !r.excluded && ms !== null && ms > 0 && id;
 			if (ok) {
 				out.push({ driverId: id, lapS: ms / 1000, fuelLaps: sinceFill, tireAge: num(r.lapsOnTires) !== null ? num(r.lapsOnTires) : sinceFill,
-					index: i, stint: stint, label: r.label !== undefined && r.label !== null ? String(r.label) : String(i + 1) });
+					index: i, stint: stint, tireSetId: r.tireSetId || null, label: r.label !== undefined && r.label !== null ? String(r.label) : String(i + 1) });
 			}
 			if (r.isPit) { sinceFill = 0; stint += 1; }
 			prevPit = !!r.isPit;
@@ -264,7 +264,7 @@
 	 * Green laps grouped by stint for the chart: x = laps on the tires,
 	 * y = lap time with the fuel effect a taken out, and a 3-lap rolling
 	 * median through them. The stint's driver is whoever drove most of it.
-	 * Returns [{ stint, driverId, from, to, points: [{ x, y, rawS, label,
+	 * Returns [{ stint, driverId, tireSetId (the set most of it ran on), from, to, points: [{ x, y, rawS, label,
 	 * fuelLaps, driverId }], median: [{ x, y }] }].
 	 */
 	function stints(laps, a) {
@@ -279,12 +279,15 @@
 			var count = {};
 			ls.forEach(function (l) { count[l.driverId] = (count[l.driverId] || 0) + 1; });
 			var driverId = Object.keys(count).sort(function (p, q) { return count[q] - count[p]; })[0];
+			var sets = {};
+			ls.forEach(function (l) { if (l.tireSetId) { sets[l.tireSetId] = (sets[l.tireSetId] || 0) + 1; } });
+			var tireSetId = Object.keys(sets).sort(function (p, q) { return sets[q] - sets[p]; })[0] || null;
 			var points = ls.map(function (l) { return { x: l.tireAge, y: l.lapS - a * l.fuelLaps, rawS: l.lapS, label: l.label, fuelLaps: l.fuelLaps, driverId: l.driverId }; });
 			var median = points.map(function (p, i) {
 				var w = points.slice(Math.max(i - 1, 0), i + 2).map(function (q) { return q.y; }).sort(function (u, v) { return u - v; });
 				return { x: p.x, y: w.length === 2 ? (w[0] + w[1]) / 2 : w[Math.floor(w.length / 2)] };
 			});
-			return { stint: k, driverId: driverId, from: points[0].x, to: points[points.length - 1].x, points: points, median: median };
+			return { stint: k, driverId: driverId, tireSetId: tireSetId, from: points[0].x, to: points[points.length - 1].x, points: points, median: median };
 		});
 	}
 
