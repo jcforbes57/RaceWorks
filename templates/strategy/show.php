@@ -218,7 +218,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 	<div id="sp-tires-now"></div>
 	<h3>Fuel save to skip a stop?</h3>
 	<div id="sp-fuel-save"></div>
-	<h3>Rivals</h3>
+	<h3 id="strategy-rivals-h">Rivals</h3>
 	<div id="strategy-rivals"><p class="empty">Rivals analysis appears here when it is available.</p></div>
 </details>
 <?php endif; ?>

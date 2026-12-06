@@ -49,7 +49,8 @@
 		['planNumbers', 'Plan numbers', 'details.plan-details:not(#driver-rates):not(.strategy-panel):not(.rivals-panel):not(#track-map)'],
 		['driverRates', 'Driver fuel rates', '#driver-rates'],
 		['strategy', 'Strategy', '#strategy-panel'],
-		['rivals', 'Rivals', '.rivals-panel'],
+		// Rivals is its own panel, or a section inside Strategy (#strategy-rivals and its heading) when that panel is on the page.
+		['rivals', 'Rivals', '.rivals-panel, #strategy-rivals-h, #strategy-rivals'],
 		['trackMap', 'Track map', '#track-map']
 	];
 	// The keys of strategy.js's COL table, in table order.
