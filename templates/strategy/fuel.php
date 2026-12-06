@@ -27,7 +27,7 @@ $ordinal = fn (int $n) => $n . ([1 => 'st', 2 => 'nd', 3 => 'rd'][$n % 100 >= 11
 <?php if (!$jugs): ?>
 	<p class="empty">No fuel jugs registered yet. <?php if ($edit): ?><a href="<?= e(url('/fuel-jugs/new')) ?>">Add your jugs</a> with their number, size and dry weight.<?php endif; ?></p>
 <?php elseif (!$stops): ?>
-	<p class="empty">No stops yet. Tap <strong>New stop</strong> and weigh each jug before the car comes in.</p>
+	<p class="empty">No stops yet. Each pit lap on the run sheet adds its stop here by itself; to weigh jugs before the car comes in, tap <strong>New stop</strong>.</p>
 <?php endif; ?>
 
 <?php foreach ($stops as $i => $stop): $c = $stop['calc']; $no = (int) $stop['stop_no']; ?>
