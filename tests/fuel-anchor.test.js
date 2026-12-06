@@ -122,22 +122,32 @@ test('a crew pit row before telemetry\'s refuel lap pairs with that lap\'s readi
 	near(r.summary.dashCal.k, 0.9, 1e-9, 'the pit row is not taken for a typed reading');
 });
 
-test('k is clamped to [0.85, 1.15], and the tooltip says so', () => {
-	const r = S.compute(plan, rows([{ raw: 10, dash: 7.5 }, { raw: 12 }]));
-	assert.strictEqual(r.summary.dashCal.k, 0.85);
-	assert.strictEqual(r.summary.dashCal.clamped, true);
-	near(r.rows[1].usedDash, 7.5 + 2 * 0.85, 0.005, 'clamped k');
-	assert.ok(/clamped to 0\.85–1\.15/.test(A.describe(r.rows[1].dashAnchor, (v) => v.toFixed(2))));
-	assert.ok(/!$/.test(A.headerText(r.summary.dashCal).text));
-	const hi = S.compute(plan, rows([{ raw: 10, dash: 12.5 }, { raw: 12 }]));
-	assert.strictEqual(hi.summary.dashCal.k, 1.15);
+test('k stays inside [0.85, 1.15]: a reading at the edge calibrates, one past it is not used', () => {
+	const edge = S.compute(plan, rows([{ raw: 10, dash: 8.5 }, { raw: 12 }]));
+	near(edge.summary.dashCal.k, 0.85, 1e-9, 'at the edge');
+	assert.strictEqual(edge.summary.dashCal.clamped, false);
+	near(edge.rows[1].usedDash, 8.5 + 2 * 0.85, 0.005, 'anchored');
+	const past = S.compute(plan, rows([{ raw: 10, dash: 8.4 }, { raw: 12 }]));
+	assert.strictEqual(past.summary.dashCal, null, 'past it: no calibration');
+	assert.strictEqual(past.rows[1].usedDash, 12, 'and no anchor');
 });
 
-test('a typed value far off the counter (a typo) neither anchors nor calibrates', () => {
-	const r = S.compute(plan, rows([{ raw: 10, dash: 1 }, { raw: 12 }]));
-	assert.strictEqual(r.rows[0].usedDash, 1);
-	assert.strictEqual(r.rows[1].usedDash, 12);
+test('a typed reading outside the band (a typo) stands on its row, flagged to check, and anchors nothing', () => {
+	// 15 laps at 2.9 L/lap; lap 10 typed 18.7 where the counter read 29.0 (meant 27.8).
+	const specs = [];
+	for (let n = 1; n <= 15; n++) { specs.push(n === 10 ? { raw: 29.0, dash: 18.7, source: 'typed' } : { raw: Math.round(n * 2.9 * 100) / 100, source: 'telemetry' }); }
+	const r = S.compute(plan, rows(specs));
+	assert.strictEqual(r.rows[9].usedDash, 18.7, 'the typed value stands');
+	assert.strictEqual(r.rows[9].dashAnchor.check, true, 'flagged');
+	assert.ok(/^Check reading: typed 18\.70 against the counter's 29\.00, \u00d70\.645, outside 0\.85\u20131\.15/.test(A.describe(r.rows[9].dashAnchor, (v) => v.toFixed(2))));
+	assert.strictEqual(r.rows[14].usedDash, 43.5, 'later telemetry is the counter, not anchored on the typo');
+	const clean = S.compute(plan, rows(specs.map((x, i) => (i === 9 ? { raw: 29.0, source: 'telemetry' } : x))));
+	assert.deepStrictEqual(r.rows.slice(10).map((x) => x.usedDash), clean.rows.slice(10).map((x) => x.usedDash), 'later Used dash as if the typo were never typed');
 	assert.strictEqual(r.summary.dashCal, null);
+	const zero = S.compute(plan, rows([{ raw: 10, dash: 1 }, { raw: 12 }]));
+	assert.strictEqual(zero.rows[0].usedDash, 1);
+	assert.strictEqual(zero.rows[0].dashAnchor.check, true);
+	assert.strictEqual(zero.rows[1].usedDash, 12);
 });
 
 test('a typed reading in a link hole anchors to the counter interpolated by lap between readings either side', () => {

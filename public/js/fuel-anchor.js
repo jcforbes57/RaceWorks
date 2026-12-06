@@ -29,11 +29,11 @@
 
 	var K_MIN = 0.85;
 	var K_MAX = 1.15;
-	// A typed reading this far from the counter is a typo or a reading after
-	// a fill, not the counter's drift: it is kept as typed but neither anchors
-	// nor calibrates.
-	var PAIR_MIN = 0.5;
-	var PAIR_MAX = 1.5;
+	// A typed reading further from the counter than k may scale it is a typo or
+	// a reading after a fill, not the counter's drift: it stands on its own row,
+	// flagged to check, and neither anchors nor calibrates.
+	var PAIR_MIN = K_MIN;
+	var PAIR_MAX = K_MAX;
 	// The counter falling by more than this within a stint is a fill nobody ticked.
 	var RAW_DROP_L = 1;
 	var SAME_L = 0.005;
@@ -171,10 +171,12 @@
 					e.raw = estimateRaw(st.rows, pos);
 					e.estimated = e.raw !== null;
 				}
-				if (e.raw !== null && e.raw > 0 && e.dash / e.raw >= PAIR_MIN && e.dash / e.raw <= PAIR_MAX) {
+				if (e.raw === null || e.raw <= 0) {
+					e.kind = null;
+				} else if (e.dash / e.raw >= PAIR_MIN && e.dash / e.raw <= PAIR_MAX) {
 					st.pairs.push({ typed: e.dash, raw: e.raw, index: e.i });
 				} else {
-					e.kind = null;
+					e.kind = 'check';
 				}
 			});
 		});
@@ -194,6 +196,10 @@
 			lastK = kRaw === null ? null : { k: k, kRaw: kRaw, clamped: clamped, pairs: pairs, fromEarlier: own === null };
 			var at = null;
 			st.rows.forEach(function (e) {
+				if (e.kind === 'check') {
+					out[e.i] = { used: e.dash, check: true, raw: e.raw, estimated: e.estimated, ratio: e.dash / e.raw };
+					return;
+				}
 				if (e.kind === 'typed') {
 					at = { index: e.i, typed: e.dash, raw: e.raw, estimated: e.estimated };
 					return;
@@ -227,6 +233,10 @@
 	 * a volume in the page's unit.
 	 */
 	function describe(info, show) {
+		if (info.check) {
+			return 'Check reading: typed ' + show(info.used) + ' against the counter\'s ' + show(info.raw) + (info.estimated ? ' (estimated)' : '')
+				+ ', ' + kText(info.ratio) + ', outside ' + K_MIN + '\u2013' + K_MAX + ': not used to anchor or calibrate';
+		}
 		var text = 'telemetry ' + show(info.raw);
 		if (info.anchor) {
 			text += ', anchored to ' + show(info.anchor.typed) + ' typed on lap ' + info.anchor.label

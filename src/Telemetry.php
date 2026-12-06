@@ -1329,7 +1329,7 @@ final class Telemetry {
 
 	/**
 	 * The fuel a lap puts on its row: the counter at the line
- * (telemetry_fuel_used_l, always), Dash used where blank, and on a refuel
+	 * (telemetry_fuel_used_l, always), Dash used where blank, and on a refuel
 	 * lap the stop. The stop is ticked as telemetry's (telemetry_pit) unless
 	 * the crew already ticked this row, which stays theirs. Not "full tank":
 	 * with Fuel added blank the sheet assumes a full fill anyway, and typed
