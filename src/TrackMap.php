@@ -19,6 +19,7 @@ use RaceWorks\Core\Scope;
 final class TrackMap {
 	/** A bundled outline is this close to our car's fix to be the track it's on. */
 	public const BUNDLED_NEAR_M = 3000;
+	private const MPS_PER_MPH = 0.44704;
 	/** How many of the newest samples are searched for a GPS fix. */
 	private const FIX_TRIES = 5;
 
@@ -27,7 +28,7 @@ final class TrackMap {
 
 	/**
 	 * @return array{track: ?string, outline: ?list<array{0: float, 1: float}>, outline_source: ?string,
-	 *   car: ?array{lat: float, lon: float, utc: int}, now_ms: int, empty: ?string}
+	 *   car: ?array{lat: float, lon: float, utc: int, speed_mps: ?float}, now_ms: int, empty: ?string}
 	 */
 	public static function forPlan(Scope $s, array $plan, int $nowMs): array {
 		$event = $s->one('SELECT track_id FROM events WHERE team_id = :team_id AND id = :id', ['id' => $plan['event_id']]);
@@ -97,7 +98,7 @@ final class TrackMap {
 		return null;
 	}
 
-	/** Our car's newest GPS fix, while it is fresh (Live::SAMPLE_FRESH_MS). */
+	/** Our car's newest GPS fix and its speed in m/s (null without a speed channel), while it is fresh (Live::SAMPLE_FRESH_MS). */
 	private static function latestFix(Scope $s, string $assetId, int $nowMs): ?array {
 		$session = $s->one('SELECT id, channels_json FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :a ORDER BY last_seen_at DESC LIMIT 1', ['a' => $assetId]);
 		if ($session === null) {
@@ -115,7 +116,8 @@ final class TrackMap {
 			$d = json_decode((string) $r['data_json'], true) ?: [];
 			$fix = Live::fix($d[$ch['lat']] ?? null, $d[$ch['lon']] ?? null);
 			if ($fix !== null) {
-				return ['lat' => $fix[0], 'lon' => $fix[1], 'utc' => Live::dtMs((string) $r['at'])];
+				$speed = $ch['speed'] !== null && is_numeric($d[$ch['speed']] ?? null) ? round((float) $d[$ch['speed']] * $ch['speed_to_mph'] * self::MPS_PER_MPH, 1) : null;
+				return ['lat' => $fix[0], 'lon' => $fix[1], 'utc' => Live::dtMs((string) $r['at']), 'speed_mps' => $speed];
 			}
 		}
 		return null;

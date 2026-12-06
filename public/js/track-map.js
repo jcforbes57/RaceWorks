@@ -20,7 +20,7 @@
 	var T = window.TrackMapCore;
 	if (!box || !T) { return; }
 	var NS = 'http://www.w3.org/2000/svg';
-	var POLL_MS = 3000;
+	var POLL_MS = 1000;
 	var DRAW_MS = 500;
 	/** Our car's fix older than this is not where the car is now. */
 	var GPS_FRESH_MS = 15000;
@@ -48,6 +48,11 @@
 	var lapFlags = {};        // car id → { lap: green? }
 	var lastLapSeen = {};     // car id → highest lap seen
 	var flagSession = null;
+	// Cautions seen in this session, { from, to } (to null while out), on this
+	// clock like the crossings. Noted from every rw:field event, so a caution
+	// that ends while the panel is closed still counts.
+	var cautions = [];
+	var cautionSession = null;
 
 	function store(k, v) {
 		try {
@@ -109,6 +114,20 @@
 		return !!flag && ((S && S.isCautionFlagText ? S.isCautionFlagText(flag) : /yellow|caution|fcy|code/i.test(flag)) || /red/i.test(flag));
 	}
 
+	/** Note a caution coming out or ending. */
+	function noteCaution(session) {
+		if (session !== cautionSession) { cautionSession = session; cautions = []; }
+		if (!session) { return; }
+		var out = caution(session), last = cautions[cautions.length - 1];
+		if (out && (!last || last.to !== null)) {
+			cautions.push({ from: Date.now(), to: null });
+			if (cautions.length > 20) { cautions.shift(); }
+		} else if (!out && last && last.to === null) {
+			last.to = Date.now();
+		}
+	}
+	document.addEventListener('rw:field', function () { noteCaution(window.RWField ? window.RWField.read().session : null); });
+
 	/** Note each car's newly completed laps with the flag they finished under. */
 	function noteFlags(session, cars, underCaution) {
 		if (flagSession !== session) { flagSession = session; lapFlags = {}; lastLapSeen = {}; }
@@ -129,7 +148,8 @@
 		if (!xs.length) { return null; }
 		var f = lapFlags[c.id] || {};
 		var expected = T.expectedLapMs(xs.map(function (x) { return { lapMs: x.lapMs, green: f[x.lap] }; }), c.bestMs);
-		return T.estimate(now, xs[xs.length - 1].crossedMs, expected, underCaution);
+		var crossed = xs[xs.length - 1].crossedMs;
+		return T.estimate(now, crossed, expected, underCaution, T.lapInCaution(cautions, crossed));
 	}
 
 	function drawChips(classes, counts, ourClass) {
@@ -172,6 +192,7 @@
 
 		var cars = session ? session.order().filter(function (c) { return c.number !== ''; }) : [];
 		var underCaution = caution(session);
+		noteCaution(session);
 		noteFlags(session, cars, underCaution);
 		var us = session && usNumber ? session.byNumber(usNumber) : null;
 		var ourClass = us ? us.classId : null;
@@ -196,7 +217,7 @@
 			if (e.state === 'overdue') { overdue.push(c); return; }
 			placed.push({ car: c, xy: T.pointAt(track, e.frac), est: true, held: e.state === 'held' });
 		});
-		if (gps) { placed.push({ car: us || { id: '_us', number: usNumber || '', name: '', classId: ourClass }, xy: T.toXY(track, gps.lat, gps.lon), est: false }); }
+		if (gps) { placed.push({ car: us || { id: '_us', number: usNumber || '', name: '', classId: ourClass }, xy: T.aheadOf(track, gps.lat, gps.lon, gps.speed_mps, (now + skewMs) - gps.utc), est: false }); }
 
 		// Others under our class, our class under the cars beside us, our car on top.
 		var rank = function (p) { return p.car === us || p.car.id === '_us' ? 3 : near[p.car.id] ? 2 : p.car.classId === ourClass ? 1 : 0; };
@@ -222,7 +243,7 @@
 		// Under the map: where our car comes from, and who isn't drawn.
 		var notes = [];
 		if (gps) {
-			notes.push('Our car: GPS, ' + Math.max(0, Math.round(((now + skewMs) - gps.utc) / 1000)) + ' s old.');
+			notes.push('Our car: GPS, ' + Math.max(0, Math.round(((now + skewMs) - gps.utc) / 1000)) + ' s old' + (gps.speed_mps > 0 ? ', moved on by its speed.' : '.'));
 		} else if (us) {
 			notes.push('Our car: no GPS fix, so estimated from timing like the others (dashed).');
 		} else if (usNumber) {
@@ -233,7 +254,8 @@
 		} else if (!cars.length) {
 			notes.push('No live timing session: other cars show once Race Monitor sends one (Live timing light).');
 		} else {
-			notes.push('Other cars are estimated from their last line crossing and recent green laps (dashed).' + (underCaution ? ' Under caution: cars due at the line are held just short of it.' : ''));
+			notes.push('Other cars are estimated from their last line crossing and recent green laps (dashed).' + (underCaution ? ' Under caution: cars due at the line are held just short of it.' : '') +
+				(cautions.length ? ' A lap that ran into a caution is reckoned at twice the usual lap until the car crosses the line.' : ''));
 		}
 		var nums = function (list) {
 			var shown = list.slice(0, 12).map(function (c) { return '#' + c.number; }).join(', ');
@@ -250,7 +272,8 @@
 	// ── Open / closed ───────────────────────────────────────────────────────
 
 	if (box.tagName === 'DETAILS') {
-		if (store(KEY_OPEN) === '0') { box.open = false; }
+		// Closed until someone opens it (then remembered either way): closed, it neither polls nor draws.
+		box.open = store(KEY_OPEN) === '1';
 		box.addEventListener('toggle', function () { store(KEY_OPEN, box.open ? '1' : '0'); if (box.open) { poll(); } });
 	}
 	document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); } });

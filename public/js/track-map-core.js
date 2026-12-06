@@ -14,7 +14,13 @@
  * slow lap never shows it past the line. Under green, a car that far
  * overdue (OVERDUE × its expected lap) is in the pits or stopped: it is
  * listed, not drawn. Under a caution every lap is slow, so overdue cars are
- * held at the clamp instead.
+ * held at the clamp instead. A lap that ran into a caution (begun before
+ * the caution ended) is reckoned at CAUTION_PACE times the expected lap
+ * until the car next crosses the line, so the field doesn't read overdue
+ * the moment the flag goes green.
+ *
+ * Our car's GPS fix is a few seconds old when drawn: it is moved on along
+ * the outline by its speed over that age (aheadOf).
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) { module.exports = factory(); } else { root.TrackMapCore = factory(); }
@@ -23,6 +29,10 @@
 
 	var CLAMP = 0.99;
 	var OVERDUE = 1.5;
+	/** Caution laps at COTA ran 1.6–1.9 × green. */
+	var CAUTION_PACE = 2;
+	/** A GPS fix is never moved on by more than this much age. */
+	var DEAD_RECKON_MAX_MS = 8000;
 	/** A lap slower than this times the car's best is not a green lap (pit, caution, off). */
 	var GREEN_SLOW = 1.15;
 	/** How many recent laps the expected lap is the median of. */
@@ -74,6 +84,31 @@
 		return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 	}
 
+	/** The fraction of the lap at the outline point nearest [x, y] (projected onto its segment). */
+	function fractionAt(track, x, y) {
+		var pts = track.pts, n = pts.length, best = Infinity, at = 0;
+		for (var i = 0; i < n; i++) {
+			var a = pts[i], b = pts[(i + 1) % n];
+			var dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy;
+			var t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / len2)) : 0;
+			var d = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+			if (d < best) { best = d; at = track.cum[i] + t * Math.sqrt(len2); }
+		}
+		return at / track.length;
+	}
+
+	/**
+	 * Where a GPS fix puts the car now: projected onto the outline and moved
+	 * on by speed (m/s) × the fix's age (at most DEAD_RECKON_MAX_MS). Without
+	 * a speed it stays where the fix was. Returns [x, y].
+	 */
+	function aheadOf(track, lat, lon, speedMps, ageMs) {
+		var xy = toXY(track, lat, lon);
+		if (!(speedMps > 0) || !(ageMs > 0)) { return xy; }
+		var f = fractionAt(track, xy[0], xy[1]);
+		return pointAt(track, f + speedMps * Math.min(ageMs, DEAD_RECKON_MAX_MS) / 1000 / track.length);
+	}
+
 	function median(xs) {
 		var s = xs.slice().sort(function (a, b) { return a - b; });
 		var m = s.length >> 1;
@@ -102,18 +137,31 @@
 	 *   'est'      running the lap: frac = (now − last crossing) ÷ expected lap
 	 *   'held'     at or past the clamp, held there until it crosses the line
 	 *   'overdue'  under green, OVERDUE laps' worth since its crossing: not drawn
-	 * or null without a crossing or an expected lap.
+	 * or null without a crossing or an expected lap. caution: the flag now is
+	 * a caution. cautionLap: this lap ran into a caution (its crossing came
+	 * before the caution ended, or one is out now), so it is reckoned at
+	 * CAUTION_PACE × the expected lap.
 	 */
-	function estimate(nowMs, lastCrossMs, expectedMs, caution) {
+	function estimate(nowMs, lastCrossMs, expectedMs, caution, cautionLap) {
 		if (!(lastCrossMs > 0) || !(expectedMs > 0)) { return null; }
-		var raw = Math.max(0, (nowMs - lastCrossMs) / expectedMs);
+		var raw = Math.max(0, (nowMs - lastCrossMs) / (cautionLap ? expectedMs * CAUTION_PACE : expectedMs));
 		if (raw >= OVERDUE && !caution) { return { frac: CLAMP, state: 'overdue' }; }
 		if (raw >= CLAMP) { return { frac: CLAMP, state: 'held' }; }
 		return { frac: raw, state: 'est' };
 	}
 
+	/**
+	 * Whether a lap begun at lastCrossMs ran into a caution. periods: the
+	 * cautions seen, { from, to } in ms, to null while one is out. A lap
+	 * overlaps one when it began before that caution ended.
+	 */
+	function lapInCaution(periods, lastCrossMs) {
+		return (periods || []).some(function (p) { return p.to === null || lastCrossMs < p.to; });
+	}
+
 	return {
-		CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW,
-		build: build, toXY: toXY, pointAt: pointAt, expectedLapMs: expectedLapMs, estimate: estimate
+		CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
+		build: build, toXY: toXY, pointAt: pointAt, fractionAt: fractionAt, aheadOf: aheadOf,
+		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution
 	};
 }));

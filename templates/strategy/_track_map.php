@@ -16,7 +16,7 @@ $full = !empty($full);
 		<a class="btn btn-small" href="<?= e(url('/strategy/' . $plan['id'])) ?>">Run sheet</a>
 	</div>
 <?php else: ?>
-<details class="track-map" id="track-map" open data-url="<?= e('/strategy/' . $plan['id'] . '/map.json') ?>" data-car="<?= e((string) ($car ?? '')) ?>">
+<details class="track-map" id="track-map" data-url="<?= e('/strategy/' . $plan['id'] . '/map.json') ?>" data-car="<?= e((string) ($car ?? '')) ?>">
 	<summary class="tm-head">
 		<h2>Track map</h2>
 		<span class="tm-status muted small"></span>

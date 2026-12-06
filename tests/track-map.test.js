@@ -95,4 +95,35 @@ test('estimate: overdue under green is dropped from the map; under a caution it 
 	assert.deepStrictEqual(T.estimate(1000 + 65000, 1000, 130000, true), { frac: 0.5, state: 'est' }, 'mid-lap under a caution still moves');
 });
 
+test('caution end: a lap that ran into the caution is reckoned at twice the expected lap until the car crosses again', () => {
+	const exp = 150000, end = 1000000;
+	const periods = [{ from: 700000, to: end }];
+	// The flag went green at `end`; this car crossed under the caution and has run 1.6 green laps' time since.
+	const crossed = end - 60000, now = crossed + 1.6 * exp;
+	assert.strictEqual(T.lapInCaution(periods, crossed), true);
+	assert.deepStrictEqual(T.estimate(now, crossed, exp, false, false).state, 'overdue', 'the bug: by the green-flag lap alone the field vanishes');
+	assert.deepStrictEqual(T.estimate(now, crossed, exp, false, true), { frac: 0.8, state: 'est' }, 'reckoned at 2x: still on the map, 80% round');
+	assert.deepStrictEqual(T.estimate(crossed + 2.5 * exp, crossed, exp, false, true), { frac: 0.99, state: 'held' }, 'held short of the line past 2x');
+	assert.strictEqual(T.estimate(crossed + 3 * exp, crossed, exp, false, true).state, 'overdue', 'a car stopped through the caution still drops out, at 1.5 x the slowed lap');
+	// A car that crossed after the green flag is back on its green pace.
+	assert.strictEqual(T.lapInCaution(periods, end + 1), false);
+	assert.strictEqual(T.lapInCaution(periods, end), false, 'crossing at the moment it ended: a green lap');
+	assert.strictEqual(T.lapInCaution(periods, 500000), true, 'a lap begun before the caution came out ran into it too');
+	assert.strictEqual(T.lapInCaution([{ from: 700000, to: null }], 900000), true, 'a caution still out');
+	assert.strictEqual(T.lapInCaution([], 900000), false);
+	assert.deepStrictEqual(T.estimate(crossed + exp, crossed, exp, true, true), { frac: 0.5, state: 'est' }, 'under the caution itself: 2x pace too');
+});
+
+test('our GPS dot: projected onto the outline and moved on by speed x age', () => {
+	const t = T.build(rect);
+	near(T.fractionAt(t, 500, 3), 500 / 3000, 1e-6, 'a fix 3 m off the first side');
+	near(T.fractionAt(t, -2, 200), 2800 / 3000, 1e-6, 'on the closing segment');
+	const at = (lat, lon, v, age) => T.aheadOf(t, lat, lon, v, age).map((x) => Math.round(x));
+	assert.deepStrictEqual(at(0, 500 * deg, 50, 2000), [600, 0], '50 m/s for 2 s: 100 m on');
+	assert.deepStrictEqual(at(0, 900 * deg, 50, 4000), [1000, 100], 'round the corner');
+	assert.deepStrictEqual(at(100 * deg, 0, 50, 4000), [100, 0], 'over the line');
+	assert.deepStrictEqual(at(0, 500 * deg, 50, 60000), [900, 0], 'a stale fix moves at most 8 s worth');
+	assert.deepStrictEqual(at(3 * deg, 500 * deg, null, 2000), [500, 3], 'no speed: the fix as it is');
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

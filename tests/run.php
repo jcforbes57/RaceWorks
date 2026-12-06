@@ -1952,7 +1952,7 @@ check(count($lvSimple) <= 400 && count($lvSimple) > 50 && $lvSimple[0] === [roun
 $tmPlan = $a->find('strategy_plans', $lvPlan);
 $tm = TrackMap::forPlan($a, $tmPlan, $lvNow);
 check($tm['track'] === 'Circuit of the Test' && $tm['outline_source'] === 'telemetry' && $tm['outline'] === TrackOutline::forTrack($a, $lvTrack, $lvNow) && $tm['empty'] === null, 'track map: a track with no bundled outline uses the one kept from our telemetry');
-check(abs($tm['car']['lat'] - $lvPoint(7, 120)[0]) < 1e-5 && abs($tm['car']['lon'] - $lvPoint(7, 120)[1]) < 1e-5 && $tm['car']['utc'] === $lvNow - 3000 && $tm['now_ms'] === $lvNow, 'track map: our car\'s newest GPS fix, and when');
+check(abs($tm['car']['lat'] - $lvPoint(7, 120)[0]) < 1e-5 && abs($tm['car']['lon'] - $lvPoint(7, 120)[1]) < 1e-5 && $tm['car']['utc'] === $lvNow - 3000 && $tm['car']['speed_mps'] === 50.3 && $tm['now_ms'] === $lvNow, 'track map: our car\'s newest GPS fix, when, and its speed in m/s (112.44 mph)');
 check(TrackMap::forPlan($a, $tmPlan, $lvNow + Live::SAMPLE_FRESH_MS + 5000)['car'] === null, 'track map: a fix older than the freshness window is not shown as where the car is');
 check(TrackMap::slug(' Circuit of the Americas ') === 'circuit-of-the-americas' && TrackMap::bundledByName(['', 'COTA']) !== null && TrackMap::bundledByName(['Circuit of the Americas']) !== null && TrackMap::bundledByName(['Road Atlanta', '']) === null, 'track map: bundled outlines are found by the track\'s name or short name');
 $tmCota = TrackMap::bundledByName(['COTA']);
