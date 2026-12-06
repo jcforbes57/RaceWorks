@@ -1,0 +1,37 @@
+2026-12-05T22:34:52Z  row   1  fill   9.46 L      would write
+2026-12-05T22:34:52Z  row   2  fill  12.51 L      would write
+2026-12-05T22:34:52Z  row   3  fill  15.51 L      would write
+2026-12-05T22:34:52Z  row   4  skip  18.52 L      has a value (18.50)
+2026-12-05T22:34:52Z  row   5  skip  20.95 L      has a value (21.00)
+2026-12-05T22:34:52Z  row   6  skip  22.96 L      has a value (22.90)
+2026-12-05T22:34:52Z  row   7  skip  24.34 L      has a value (24.40)
+2026-12-05T22:34:52Z  row   8  skip  25.94 L      has a value (25.90)
+2026-12-05T22:34:52Z  row   9  skip  28.89 L      has a value (28.90)
+2026-12-05T22:34:52Z  row  10  skip  31.79 L      has a value (31.80)
+2026-12-05T22:34:52Z  row  11  skip  34.87 L      has a value (34.80)
+2026-12-05T22:34:52Z  row  12  fill  37.61 L      would write
+2026-12-05T22:34:52Z  row  13  skip  40.47 L      has a value (40.50)
+2026-12-05T22:34:52Z  row  14  skip  43.55 L      has a value (43.50)
+2026-12-05T22:34:52Z  row  15  skip  46.49 L      has a value (46.50)
+2026-12-05T22:34:52Z  row  16  skip  49.53 L      has a value (49.50)
+2026-12-05T22:34:52Z  row  17  skip  52.48 L      has a value (52.50)
+2026-12-05T22:34:52Z  row  18  skip  55.30 L      has a value (55.30)
+2026-12-05T22:34:52Z  row  19  skip  58.16 L      has a value (58.20)
+2026-12-05T22:34:52Z  row  20  skip  60.99 L      has a value (61.00)
+2026-12-05T22:34:52Z  row  21  skip  63.93 L est  has a value (63.70)
+2026-12-05T22:34:52Z  row  22  skip  66.84 L      has a value (66.80)
+2026-12-05T22:34:52Z  row  23  skip  69.61 L      has a value (69.60)
+2026-12-05T22:34:52Z  row  24  fill  71.26 L      would write
+2026-12-05T22:34:52Z  row  25  skip   2.24 L      pit row (2.30)
+2026-12-05T22:34:52Z  row  26  skip   3.85 L      has a value (3.90)
+2026-12-05T22:34:52Z  row  27  fill   6.50 L      would write
+2026-12-05T22:34:52Z  row  28  skip   9.38 L      has a value (9.40)
+2026-12-05T22:34:52Z  row  29  skip  12.20 L      has a value (12.20)
+2026-12-05T22:34:52Z  row  30  skip  15.26 L      has a value (15.30)
+2026-12-05T22:34:52Z  row  31  skip  18.28 L est  has a value (18.20)
+2026-12-05T22:34:52Z  row  32  skip  21.11 L      has a value (21.10)
+2026-12-05T22:34:52Z  row  33  skip  23.92 L      has a value (23.90)
+2026-12-05T22:34:52Z  row  34  skip  26.82 L      has a value (26.80)
+2026-12-05T22:34:52Z  row  35  skip  29.66 L      has a value (29.60)
+2026-12-05T22:34:52Z  row  36  skip  32.52 L      has a value (32.50)
+2026-12-05T22:34:52Z  would fill 6 of 36 rows; nothing written (pass --apply to write)
