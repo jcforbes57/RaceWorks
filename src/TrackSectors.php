@@ -123,7 +123,7 @@ final class TrackSectors {
 	 */
 	public static function stored(Scope $s, string $trackId): array {
 		return [
-			'marks' => $s->all('SELECT id, name, lat, lon FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t ORDER BY created_at, id', ['t' => $trackId]),
+			'marks' => $s->all('SELECT id, name, sector_name, lat, lon FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t ORDER BY created_at, id', ['t' => $trackId]),
 			'corners' => $s->all('SELECT id, number, name, lat, lon, confirmed FROM track_corners WHERE team_id = :team_id AND track_id = :t ORDER BY number', ['t' => $trackId]),
 		];
 	}
@@ -131,7 +131,7 @@ final class TrackSectors {
 	/** A fingerprint of what is stored for a track (boundaries, corners, sector names): the editor sends back the one it loaded and save() refuses if it moved. */
 	public static function version(Scope $s, array $track): string {
 		$st = self::stored($s, $track['id']);
-		return substr(sha1(json_encode([$st['marks'], $st['corners'], $track['sector_names'] ?? null])), 0, 16);
+		return substr(sha1(json_encode([$st['marks'], $st['corners'], $track['last_sector_name'] ?? null])), 0, 16);
 	}
 
 	/**
@@ -189,7 +189,9 @@ final class TrackSectors {
 		};
 
 		$marks = [];
+		$closing = [];   // mark id => name of the sector it closes
 		foreach ($stored['marks'] as $m) {
+			$closing[$m['id']] = self::name($m['sector_name'] ?? null);
 			$marks[] = ['id' => $m['id'], 'name' => $m['name'] !== null && $m['name'] !== '' ? $m['name'] : null] + $place($m);
 		}
 		usort($marks, fn ($a, $b) => ($a['distance_m'] ?? 0) <=> ($b['distance_m'] ?? 0));
@@ -197,6 +199,12 @@ final class TrackSectors {
 			$m = ['n' => $i + 1] + $m;
 		}
 		unset($m);
+
+		$names = array_map(fn ($m) => $closing[$m['id']], $marks);
+		$names[] = self::name($track['last_sector_name'] ?? null);
+		while ($names && end($names) === null) {
+			array_pop($names);
+		}
 
 		$corners = [];
 		foreach ($stored['corners'] as $c) {
@@ -218,8 +226,8 @@ final class TrackSectors {
 			'outline_source' => $source,
 			'length_m' => $length,
 			'boundaries' => $marks,
-			'sectors' => $length !== null ? self::sectors($marks, $length, self::names($track)) : [],
-			'sector_names' => self::names($track),
+			'sectors' => $length !== null ? self::sectors($marks, $length, $names) : [],
+			'sector_names' => $names,
 			'corners' => $corners,
 		];
 	}
@@ -289,7 +297,7 @@ final class TrackSectors {
 				$pt = [$p['lat'], $p['lon']];
 				$along = $p['m'];
 			}
-			$cleanMarks[] = ['id' => $m['id'] ?? null, 'name' => self::name($m['name'] ?? null), 'lat' => $pt[0], 'lon' => $pt[1], 'm' => $along];
+			$cleanMarks[] = ['id' => $m['id'] ?? null, 'name' => self::name($m['name'] ?? null), 'sector_name' => self::name($m['sector_name'] ?? null), 'lat' => $pt[0], 'lon' => $pt[1], 'm' => $along];
 		}
 		if ($flat !== null) {
 			usort($cleanMarks, fn ($a, $b) => $a['m'] <=> $b['m']);
@@ -306,14 +314,7 @@ final class TrackSectors {
 			}
 		}
 
-		$names = $doc['sector_names'] ?? [];
-		if (!is_array($names) || count($names) > self::MAX_MARKS + 1) {
-			return ['sector_names must be a list of at most ' . (self::MAX_MARKS + 1) . ' names.'];
-		}
-		$cleanNames = array_map(fn ($n) => self::name($n), array_values($names));
-		while ($cleanNames && end($cleanNames) === null) {
-			array_pop($cleanNames);
-		}
+		$lastName = self::name($doc['last_sector_name'] ?? null);
 
 		$cleanCorners = [];
 		$seen = [];
@@ -339,12 +340,12 @@ final class TrackSectors {
 			return $errors;
 		}
 
-		$s->transaction(function (Scope $s) use ($track, $cleanMarks, $cleanCorners, $cleanNames) {
-			$s->execute('UPDATE tracks SET sector_names = :n WHERE team_id = :team_id AND id = :t', ['n' => $cleanNames ? json_encode($cleanNames, JSON_UNESCAPED_UNICODE) : null, 't' => $track['id']]);
+		$s->transaction(function (Scope $s) use ($track, $cleanMarks, $cleanCorners, $lastName) {
+			$s->execute('UPDATE tracks SET last_sector_name = :n WHERE team_id = :team_id AND id = :t', ['n' => $lastName, 't' => $track['id']]);
 			$s->execute('DELETE FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $track['id']]);
 			$s->execute('DELETE FROM track_corners WHERE team_id = :team_id AND track_id = :t', ['t' => $track['id']]);
 			foreach ($cleanMarks as $m) {
-				$s->insert('track_sector_marks', ['id' => self::freeId($s, 'track_sector_marks', $m['id']), 'track_id' => $track['id'], 'name' => $m['name'], 'lat' => round($m['lat'], 6), 'lon' => round($m['lon'], 6)], false);
+				$s->insert('track_sector_marks', ['id' => self::freeId($s, 'track_sector_marks', $m['id']), 'track_id' => $track['id'], 'name' => $m['name'], 'sector_name' => $m['sector_name'], 'lat' => round($m['lat'], 6), 'lon' => round($m['lon'], 6)], false);
 			}
 			foreach ($cleanCorners as $c) {
 				$s->insert('track_corners', ['id' => self::freeId($s, 'track_corners', $c['id']), 'track_id' => $track['id'], 'number' => $c['number'], 'name' => $c['name'], 'lat' => round($c['lat'], 6), 'lon' => round($c['lon'], 6), 'confirmed' => $c['confirmed']], false);
@@ -360,12 +361,6 @@ final class TrackSectors {
 			return null;
 		}
 		return $s->db()->value("SELECT COUNT(*) FROM `{$table}` WHERE id = :id", ['id' => $id]) ? null : $id;
-	}
-
-	/** The track's sector names by position (null where unnamed). @return list<?string> */
-	public static function names(array $track): array {
-		$list = json_decode((string) ($track['sector_names'] ?? ''), true);
-		return is_array($list) ? array_map(fn ($n) => is_string($n) && $n !== '' ? $n : null, array_values($list)) : [];
 	}
 
 	/** @return ?array{0: float, 1: float} */

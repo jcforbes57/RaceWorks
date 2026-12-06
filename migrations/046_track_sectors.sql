@@ -4,6 +4,9 @@
 -- snapped to the outline when it was placed). The start/finish line is the
 -- implicit first boundary, so N marks make N+1 sectors. Their order along the
 -- lap is worked out from the outline (src/TrackSectors.php), not stored.
+-- sector_name is the optional name of the sector the mark CLOSES (the stretch
+-- ending at it), so adding or moving another line never renames a sector. The
+-- last sector, closed by the start/finish line, is tracks.last_sector_name.
 -- track_corners: a numbered corner, placed by hand. Only confirmed corners are
 -- served to the bridge and the overlay.
 CREATE TABLE IF NOT EXISTS track_sector_marks (
@@ -11,6 +14,7 @@ CREATE TABLE IF NOT EXISTS track_sector_marks (
 	team_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 	track_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 	name VARCHAR(60) NULL,
+	sector_name VARCHAR(60) NULL,
 	lat DECIMAL(9,6) NOT NULL,
 	lon DECIMAL(9,6) NOT NULL,
 	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -38,6 +42,5 @@ CREATE TABLE IF NOT EXISTS track_corners (
 	CONSTRAINT fk_track_corners_track FOREIGN KEY (track_id) REFERENCES tracks (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Optional names for the sectors, by position in lap order (a JSON list: index 0 is the sector from the line to the
--- first boundary). Kept by position, so adding a line doesn't rename anything.
-ALTER TABLE tracks ADD COLUMN sector_names TEXT NULL;
+-- The name of the last sector (the one the start/finish line closes).
+ALTER TABLE tracks ADD COLUMN last_sector_name VARCHAR(60) NULL;

@@ -37,7 +37,7 @@
 	var ghost = null;
 	var boundaries = [];    // { id, name, lat, lon, frac }
 	var version = '';       // of the stored copy this was loaded from; save() refuses if it has moved
-	var sectorNames = [];   // by position in lap order
+	var lastName = '';      // name of the last sector (closed by the start/finish line); every other sector's name is its closing boundary's sectorName
 	var corners = [];       // { id, number, name, lat, lon, confirmed, frac }
 	var tool = 'select';
 	var selected = null;    // { kind: 'b' | 'c', id }
@@ -61,9 +61,11 @@
 	function load(doc) {
 		track = (doc.outline || []).length ? T.build(doc.outline) : null;
 		lengthM = track ? track.length : 0;
-		boundaries = (doc.boundaries || []).map(function (b) { return place({ id: b.id, name: b.name || '', lat: b.lat, lon: b.lon }); });
+		// A sector's name belongs to the boundary that closes it (sector i ends at boundary i), so another line never renames it.
+		var secName = function (i) { var s = (doc.sectors || [])[i]; return s && s.name ? s.name : ''; };
+		boundaries = (doc.boundaries || []).map(function (b, i) { return place({ id: b.id, name: b.name || '', sectorName: secName(i), lat: b.lat, lon: b.lon }); });
+		lastName = secName((doc.boundaries || []).length);
 		corners = (doc.corners || []).map(function (c) { return place({ id: c.id, number: c.number, name: c.name || '', lat: c.lat, lon: c.lon, confirmed: !!c.confirmed }); });
-		sectorNames = (doc.sector_names || []).slice();
 		version = doc.version || '';
 		selected = null;
 		if (!track) {
@@ -201,8 +203,9 @@
 			var sw = document.createElement('span');
 			sw.className = 'sw se-sw' + (i % PALETTE);
 			name.appendChild(sw);
-			var nm = input('text', sectorNames[i] || '', 'Name of sector ' + s.n, { placeholder: 'Sector ' + s.n, maxlength: '60' });
-			nm.addEventListener('input', function () { sectorNames[i] = nm.value; setDirty(true); });
+			var closer = sorted[i];
+			var nm = input('text', (closer ? closer.sectorName : lastName) || '', 'Name of sector ' + s.n, { placeholder: 'Sector ' + s.n, maxlength: '60' });
+			nm.addEventListener('input', function () { if (closer) { closer.sectorName = nm.value; } else { lastName = nm.value; } setDirty(true); });
 			name.appendChild(nm);
 			var d = document.createElement('td');
 			d.className = 'num';
@@ -353,7 +356,7 @@
 		if (!editable || !dirty) { return; }
 		saveBtn.disabled = true;
 		status('Saving…');
-		RW.postJSON(saveUrl, C.payload(boundaries, corners, sectorNames, version)).then(function (doc) {
+		RW.postJSON(saveUrl, C.payload(boundaries, corners, lastName, version)).then(function (doc) {
 			var keep = selected;
 			load(doc);
 			selected = keep;

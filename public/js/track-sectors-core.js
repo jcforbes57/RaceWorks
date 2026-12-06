@@ -51,10 +51,10 @@
 	}
 
 	/** What the server is sent. */
-	function payload(boundaries, corners, sectorNames, version) {
+	function payload(boundaries, corners, lastName, version) {
 		var out = {
-			sector_names: (sectorNames || []).map(function (n) { return n || ''; }),
-			boundaries: boundaries.map(function (b) { return { id: b.id, name: b.name || '', lat: b.lat, lon: b.lon }; }),
+			last_sector_name: lastName || '',
+			boundaries: boundaries.map(function (b) { return { id: b.id, name: b.name || '', sector_name: b.sectorName || '', lat: b.lat, lon: b.lon }; }),
 			corners: corners.map(function (c) { return { id: c.id, number: Number(c.number), name: c.name || '', lat: c.lat, lon: c.lon, confirmed: !!c.confirmed }; })
 		};
 		if (version) { out.version = version; }

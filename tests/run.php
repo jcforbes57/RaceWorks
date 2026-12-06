@@ -2900,12 +2900,20 @@ check(count($tsFull['corners']) === 2 && $tsFull['corners'][0]['number'] === 1 &
 check(count(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, true)['corners']) === 1, 'sectors: only confirmed corners are served on air');
 check(count($tsFull['outline']) <= 400 && $tsFull['outline_source'] === 'bundled' && $tsFull['slug'] === 'cota', 'sectors: the document carries the outline (at most 400 points) and the track slug');
 
-// Sector names are by position, null when unset.
-check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsDoc + ['sector_names' => ['Turns 1-6', '', ' Back ', 'extra', '']], $tsNow) === [], 'sectors: names save');
+// A sector's name belongs to the boundary that closes it (the last one to the track), so another line never renames a stretch.
+$tsPt0 = fn (float $frac) => ['lat' => $tsAt($frac)['lat'], 'lon' => $tsAt($frac)['lon']];
+$tsNm = fn (array $marks, ?string $last) => ['boundaries' => array_map(fn ($m) => $tsPt0($m[0]) + ['sector_name' => $m[1]], $marks), 'last_sector_name' => $last];
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsNm([[0.66, 'B'], [0.33, ' A ']], 'C'), $tsNow) === [], 'sectors: named sectors save');
 $tsNamed = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
-check(array_column($tsNamed['sectors'], 'name') === ['Turns 1-6', null, 'Back'] && $tsNamed['sector_names'] === ['Turns 1-6', null, 'Back', 'extra'], 'sectors: sector names are by position, blank is null, extras are kept in sector_names only');
+check(array_column($tsNamed['sectors'], 'name') === ['A', 'B', 'C'] && $tsNamed['sector_names'] === ['A', 'B', 'C'], 'sectors: names follow lap order whatever order the lines were sent in; sector_names is the same list');
+$tsIds = array_column($tsNamed['boundaries'], 'id');
+$tsSplit = $tsNm([[0.15, ''], [0.33, 'A'], [0.66, 'B']], 'C');
+$tsSplit['boundaries'][1]['id'] = $tsIds[0];
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsSplit, $tsNow) === [], 'sectors: a line added inside the first sector saves');
+$tsSplitDoc = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);
+check(array_column($tsSplitDoc['sectors'], 'name') === [null, 'A', 'B', 'C'], 'sectors: splitting a sector leaves the new piece unnamed and every other name on its own stretch');
+check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsNm([[0.15, ''], [0.33, 'A'], [0.66, 'B']], null), $tsNow) === [] && TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false)['sector_names'] === [null, 'A', 'B'], 'sectors: no last name, trailing nulls are left off sector_names');
 check(TrackSectors::save($a, $a->find('tracks', $tsTrack), $tsDoc, $tsNow) === [] && array_column(TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false)['sectors'], 'name') === [null, null, null], 'sectors: saving without names clears them');
-check(TrackSectors::save($a, $a->find('tracks', $tsTrack), ['sector_names' => 'x'], $tsNow) !== [], 'sectors: names must be a list');
 
 // Validation: nothing is written when anything is wrong.
 $tsBefore = TrackSectors::document($a, $a->find('tracks', $tsTrack), $tsNow, false);

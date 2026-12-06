@@ -51,11 +51,13 @@ test('a corner number must be whole, 1 to 999 and not used by another corner', (
 
 test('the payload is what the server reads: names blanked, numbers numeric, confirmed boolean', () => {
 	const p = C.payload([{ id: 'x', name: null, lat: 1, lon: 2, frac: 0.4 }], [{ id: 'y', number: '4', name: undefined, lat: 3, lon: 4, confirmed: 1, frac: 0.1 }]);
-	assert.deepStrictEqual(p, { sector_names: [], boundaries: [{ id: 'x', name: '', lat: 1, lon: 2 }], corners: [{ id: 'y', number: 4, name: '', lat: 3, lon: 4, confirmed: true }] });
+	assert.deepStrictEqual(p, { last_sector_name: '', boundaries: [{ id: 'x', name: '', sector_name: '', lat: 1, lon: 2 }], corners: [{ id: 'y', number: 4, name: '', lat: 3, lon: 4, confirmed: true }] });
 });
 
-test('sector names go with the payload, blanks as empty strings', () => {
-	assert.deepStrictEqual(C.payload([], [], ['Esses', null, 'Back']).sector_names, ['Esses', '', 'Back']);
+test('sector names go with the boundary that closes them, the last one on its own', () => {
+	const p = C.payload([{ id: 'a', sectorName: 'Esses', lat: 1, lon: 2 }, { id: 'b', lat: 1, lon: 3 }], [], 'Back');
+	assert.deepStrictEqual(p.boundaries.map((b) => b.sector_name), ['Esses', '']);
+	assert.strictEqual(p.last_sector_name, 'Back');
 });
 
 test('the loaded version goes back with the payload, and is left out when there is none', () => {

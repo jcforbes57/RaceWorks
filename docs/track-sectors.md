@@ -5,7 +5,7 @@ A person defines them once per track (**Tracks → the track → Sectors and cor
 ## Model
 
 - `track_sector_marks`: a sector boundary, a point (lat/lon) on the track's outline with an optional name.
-- `tracks.sector_names`: optional sector names by position in lap order (JSON list).
+- `track_sector_marks.sector_name`: the optional name of the sector that mark closes; `tracks.last_sector_name`: the name of the last sector (closed by the start/finish line). A name stays with its stretch of track when other lines are added or moved.
 - `track_corners`: number (unique per track), optional name, lat/lon, `confirmed`.
 - The start/finish line is the implicit first boundary, so N marks make N+1 sectors. Order along the lap is worked out from the outline, never stored.
 - A mark is snapped to the nearest point on the outline when it is placed (in the browser, and again on the server). Distances are metres from the line along the outline: the outline laid flat about its first point (x = (lon - lon0) x 111320 x cos(lat0), y = (lat - lat0) x 111320), lap length including the closing segment back to the line, the same sums as `public/js/track-map-core.js`.
