@@ -33,10 +33,10 @@ One record per car: `host_name` (text, "zeus"), `key_hash` (sha256 of the host k
 
 `GET /api/stream/{asset_id}` with `Authorization: Bearer <host key>`:
 
-    {"v":1, "seq":17, "mode":"arm", "arm_at_utc":"2026-12-07T13:00:00Z",
+    {"v":1, "id":"<the stream record's uuid>", "seq":17, "mode":"arm", "arm_at_utc":"2026-12-07T13:00:00Z",
      "set_by":"Preston Brown", "set_at_utc":"2026-12-06T18:02:11Z"}
 
-`401` for no key or a wrong one (also another car's), `404` for a car with no stream record. Before anyone has asked for anything: `seq` 0, `mode` `hold`, and `set_by`, `set_at_utc` and `arm_at_utc` are `null`. The host applies the mode only when `seq` is greater than the last it applied (kept in its state file), so a local `ovctl` change stands until someone changes the mode in RaceWorks again. On any error or timeout the host keeps its mode and retries. The request reads one row and writes nothing.
+`id` is the stream record's uuid: the host tracks its applied seq per id, so a recreated record works. `401` for no key or a wrong one (also another car's), `404` for a car with no stream record. Before anyone has asked for anything: `seq` 0, `mode` `hold`, and `set_by`, `set_at_utc` and `arm_at_utc` are `null`. The host applies the mode only when `seq` is greater than the last it applied (kept in its state file), so a local `ovctl` change stands until someone changes the mode in RaceWorks again. On any error or timeout the host keeps its mode and retries. The request reads one row and writes nothing.
 
 ### Host to RaceWorks, every 5 s and right after applying a change
 

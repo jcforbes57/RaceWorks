@@ -94,12 +94,12 @@
 		out.push(['Car feed', yesNo(car.up, 'up', 'down') + (car.up && car.last_frame_utc ? ', last frame ' + Math.round(since(car.last_frame_utc, nowMs) || 0) + ' s ago' : ''), car.up === true ? 'ok' : (car.up === false ? 'warn' : '')]);
 		var yt = st.youtube || {};
 		var rate = [];
-		if (typeof yt.kbps === 'number') { rate.push((yt.kbps / 1000).toFixed(1) + ' Mb'); }
+		if (typeof yt.kbps === 'number' && yt.kbps > 0) { rate.push((yt.kbps / 1000).toFixed(1) + ' Mb'); }
 		if (typeof yt.fps === 'number') { rate.push(Math.round(yt.fps) + ' fps'); }
 		out.push(['YouTube', yesNo(yt.connected, 'up', 'down') + (rate.length ? ', ' + rate.join(' ') : ''), yt.connected === true ? 'ok' : (yt.connected === false ? 'warn' : '')]);
 		var pf = st.program_feed || {};
 		if (pf.enabled !== null && pf.enabled !== undefined) {
-			out.push(['Pull feed', pf.enabled ? 'on, ' + (pf.readers || 0) + (pf.readers === 1 ? ' reader' : ' readers') : 'off', '']);
+			out.push(['Pull feed', pf.enabled ? 'on, ' + (typeof pf.readers === 'number' ? pf.readers + (pf.readers === 1 ? ' reader' : ' readers') : '\u2013 readers') : 'off', '']);
 		}
 		return out;
 	}

@@ -3366,7 +3366,7 @@ check(count($stKeyLogs) === 3 && !str_contains(implode('', $stKeyLogs), $stKey) 
 
 // GET: exactly the contract's JSON.
 $stGet = $stCall('GET', '/api/stream/' . $stCar, null, $stKey);
-check($stGet->status === 200 && $stJ($stGet) === ['v' => 1, 'seq' => 0, 'mode' => 'hold', 'arm_at_utc' => null, 'set_by' => null, 'set_at_utc' => null], 'stream api: GET gives the contract body (seq 0, hold, nobody has asked yet)');
+check($stGet->status === 200 && $stJ($stGet) === ['v' => 1, 'id' => $stRec['id'], 'seq' => 0, 'mode' => 'hold', 'arm_at_utc' => null, 'set_by' => null, 'set_at_utc' => null], 'stream api: GET gives the contract body (seq 0, hold, nobody has asked yet)');
 check($stCall('GET', '/api/stream/' . $stCar, null, 'rws_wrong')->status === 401 && $stCall('GET', '/api/stream/' . $stCarNo, null, $stKey)->status === 404, 'stream api: a wrong key is 401; a car with no stream is 404');
 check($stCall('GET', '/api/stream/' . $stCar, $stEng)->status === 401, 'stream api: a signed-in session is not a host key');
 $stB = $b->insert('assets', ['kind' => 'car', 'nickname' => 'B stream', 'base_km' => 0]);

@@ -55,6 +55,7 @@ final class Stream {
 		$who = $record['set_by'] === null ? null : $db->value('SELECT name FROM users WHERE id = :id', ['id' => $record['set_by']]);
 		return [
 			'v' => 1,
+			'id' => $record['id'],
 			'seq' => (int) $record['seq'],
 			'mode' => $record['mode'],
 			'arm_at_utc' => $record['mode'] === 'arm' ? self::iso($record['arm_at_utc']) : null,

@@ -97,6 +97,12 @@ test('rows: feed, YouTube rate and the pull feed', () => {
 	assert.strictEqual(r['Broadcast'][2], 'bad');
 });
 
+test('rows: pull feed readers unknown show a dash; a zero bitrate is not shown', () => {
+	const r = Object.fromEntries(C.rows(stream({}, { youtube: { connected: false, fps: null, kbps: 0 }, program_feed: { enabled: true, readers: null } }), 0, NOW).map((x) => [x[0], x]));
+	assert.strictEqual(r['Pull feed'][1], 'on, \u2013 readers');
+	assert.strictEqual(r['YouTube'][1], 'down');
+});
+
 test('rows: unreported fields say unknown and the pull feed row is left out', () => {
 	const s = stream({}, { car_feed: { up: null }, youtube: { connected: null }, program_feed: { enabled: null } });
 	const r = Object.fromEntries(C.rows(s, 0, NOW).map((x) => [x[0], x]));
