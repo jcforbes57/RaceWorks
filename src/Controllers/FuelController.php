@@ -24,6 +24,8 @@ final class FuelController {
 	public function index(Request $request, string $planId): string {
 		[$plan, $event] = $this->load($planId);
 		$density = fuel_density($event);
+		// Catch up a sheet whose pit laps came in before this existed.
+		FuelJugs::ensureStops(scope(), $planId);
 		$stops = FuelJugs::forPlan(scope(), $planId, $density);
 		return view('strategy/fuel', [
 			'title' => 'Jug weights · ' . $plan['name'],
