@@ -357,6 +357,8 @@
 			result.rows.forEach(function (r) { if (r.predicted) { r.notes = state.planned[r.seq] || null; } });
 			sheetRows = result.rows;
 			lastResult = result;
+			// The forecast, for the Rivals panel (strategy-rivals.js).
+			document.dispatchEvent(new CustomEvent('rw:forecast', { detail: { summary: result.summary, plan: state.plan } }));
 		});
 		if (!result) { return null; }
 		safely('progress bar', function () { renderBar(result.summary, result.rows); });

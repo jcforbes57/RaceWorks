@@ -1963,6 +1963,7 @@
 		stopKind: stopKind,
 		stopTime: stopTime,
 		isCautionFlagText: isCautionFlagText,
+		median: median,
 		flagBand: flagBand,
 		liveFlagBand: liveFlagBand,
 		flagSpans: flagSpans,
