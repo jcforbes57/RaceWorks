@@ -45,6 +45,7 @@ $ordinal = fn (int $n) => $n . ([1 => 'st', 2 => 'nd', 3 => 'rd'][$n % 100 >= 11
 
 		<form method="post" action="<?= e(url('/strategy/' . $plan['id'] . '/fuel/' . $stop['id'])) ?>" class="jug-form" data-draft="rw-jugs-<?= e($stop['id']) ?>">
 			<?= csrf_field() ?>
+			<input type="hidden" name="stop_no" value="<?= e($no) ?>">
 			<div class="table-scroll">
 			<table class="grid jug-grid">
 				<thead><tr>

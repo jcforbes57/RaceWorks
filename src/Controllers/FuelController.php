@@ -51,7 +51,9 @@ final class FuelController {
 	/** Save one stop's weights: w[jug_id][before|after], in the team's weight unit. */
 	public function save(Request $request, string $planId, string $stopId): Response {
 		[$plan] = $this->load($planId);
-		$stop = $this->stop($planId, $stopId);
+		$moved = null;
+		$stop = $this->stopForSave($request, $planId, $stopId, $moved);
+		$stopId = $stop['id'];
 		$unit = weight_unit();
 		$existing = array_column(
 			scope()->all('SELECT * FROM fuel_stop_jugs WHERE team_id = :team_id AND stop_id = :stop', ['stop' => $stopId]),
@@ -100,7 +102,10 @@ final class FuelController {
 		if ($changed) {
 			scope()->audit('fuel_stops', $stopId, 'update', ['name' => 'jug weights for stop ' . $stop['stop_no']]);
 		}
-		flash($bad ? 'Saved, except jug ' . implode(', ', array_unique($bad)) . ': weights must be numbers.' : 'Weights saved for stop ' . $stop['stop_no'] . '.', $bad ? 'warn' : 'ok');
+		$where = $moved !== null
+			? 'Stop ' . ($moved ?: '') . ' was deleted on another device, so these weights were saved as a new stop ' . $stop['stop_no'] . '. Check it is the right stop. '
+			: '';
+		flash($where . ($bad ? 'Saved, except jug ' . implode(', ', array_unique($bad)) . ': weights must be numbers.' : 'Weights saved for stop ' . $stop['stop_no'] . '.'), $bad || $moved !== null ? 'warn' : 'ok');
 		return redirect('/strategy/' . $planId . '/fuel#stop-' . $stopId);
 	}
 
@@ -146,6 +151,32 @@ final class FuelController {
 	private function load(string $planId): array {
 		$plan = scope()->findOrFail('strategy_plans', $planId);
 		return [$plan, scope()->findOrFail('events', $plan['event_id'])];
+	}
+
+	/**
+	 * The stop a weights form was for. If it was deleted on another device
+	 * after this page loaded (its id is gone), the weights are saved as a new
+	 * stop at the end rather than lost to a "not found", and never merged into
+	 * whichever stop took over its number (that would overwrite its readings).
+	 * $moved says which stop the form named, for the message.
+	 */
+	private function stopForSave(Request $request, string $planId, string $stopId, ?int &$moved): array {
+		$stop = scope()->find('fuel_stops', $stopId);
+		if ($stop !== null && $stop['plan_id'] === $planId) {
+			return $stop;
+		}
+		$moved = max(0, (int) $request->post('stop_no', 0));
+		for ($try = 0; $try < 3; $try++) {
+			$next = (int) scope()->value('SELECT COALESCE(MAX(stop_no), 0) FROM fuel_stops WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $planId]) + 1;
+			try {
+				return scope()->findOrFail('fuel_stops', scope()->insert('fuel_stops', ['plan_id' => $planId, 'stop_no' => $next]));
+			} catch (\PDOException $e) {
+				if ($e->getCode() !== '23000') {
+					throw $e;
+				}
+			}
+		}
+		throw new HttpException(409, 'Another device is adding stops at the same moment. Save again.');
 	}
 
 	private function stop(string $planId, string $stopId): array {
