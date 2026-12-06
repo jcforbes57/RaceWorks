@@ -299,8 +299,7 @@ test('after a fill the bridge saw, the stint counts from the line: lap 66 reads 
 	near(pit.lineAfter, 2.51, 0.001, 'the fill-to-line burn stays on the pit lap');
 	const l66 = byLabel(r, 22);
 	near(l66.usedDash, 2.95, 0.001, 'Used dash counts from the line');
-	near(l66.dashLine, 2.95, 0.001, 'the stint figure');
-	near(l66.usedThisStint, 2.95, 0.001, 'stint used');
+		near(l66.usedThisStint, 2.95, 0.001, 'stint used');
 	near(l66.dashRate, 2.95, 0.001, 'one lap since the line at 2.95 L');
 	assert.strictEqual(l66.dashLaps, 1, 'one lap');
 	near(l66.fuelLeft, 86 - 5.46, 0.001, 'fuel left: the fill less all 5.46 L since it, as before');
@@ -314,18 +313,22 @@ test('after a fill the bridge saw, the stint counts from the line: lap 66 reads 
 	near(live.fuelLeft, 86 - 10, 0.01, 'live fuel between laps: the counter since the fill');
 });
 
-test('a typed reading after a fill the bridge saw keeps its meaning (the dash since the fill)', () => {
+test('a typed reading after a fill the bridge saw: stored since the fill, shown from the calibrated line', () => {
 	const r = S.compute(plan, rows(lineStint([{ raw: 5.46, dash: 4.8, source: 'typed' }, { raw: 8.4, source: 'telemetry', done: true }])));
-	const l66 = byLabel(r, 22);
-	near(l66.usedDash, 4.8, 0.001, 'shown as typed');
-	near(l66.dashLine, 4.8 - 2.51, 0.001, 'the stint figure counts from the line');
-	near(l66.fuelLeft, 86 - 4.8, 0.001, 'fuel left from the typed reading, as before');
-	near(l66.dashRate, 2.29, 0.001, 'burn from the line');
 	const k = 4.8 / 5.46;
+	const offset = Math.round(2.51 * k * 100) / 100;
+	near(byLabel(r, 21).lineAfter, offset, 0.001, 'the fill-to-line litres in the dash\'s frame');
+	near(byLabel(r, 21).fuelLeft, 86 - offset, 0.001, 'the pit lap leaves the line with the fill less them');
+	const l66 = byLabel(r, 22);
+	near(l66.usedDash, 4.8 - offset, 0.001, 'shown from the line, like its neighbours');
+	near(l66.dashOffset, offset, 0.001, 'what the editor adds back');
+	near(A.sinceFill(l66.usedDash, l66.dashOffset), 4.8, 0.001, 'which is the typed reading');
+	near(l66.fuelLeft, 86 - 4.8, 0.001, 'fuel left from the typed reading, as before');
+	near(l66.dashRate, 4.8 - offset, 0.001, 'burn from the line');
 	const fill67 = Math.round((4.8 + (8.4 - 5.46) * k) * 100) / 100;
 	const l67 = byLabel(r, 23);
 	near(l67.fuelLeft, 86 - fill67, 0.001, 'telemetry anchored to the typed reading, fuel left as before');
-	near(l67.usedDash, fill67 - 2.51, 0.001, 'shown from the line');
+	near(l67.usedDash, fill67 - offset, 0.001, 'shown from the line');
 });
 
 test('a fill the bridge missed (no reading after it) keeps counting from the fill', () => {
@@ -384,6 +387,58 @@ test('a top-off on a pace row: lap 1 counts from the pace row\'s line, fuel left
 	near(l1.usedDash, 2.9, 0.001, 'lap 1 from the line');
 	near(l1.fuelLeft, r.summary.stintStartFuel - 3.7, 0.001, 'the start fuel less everything since the fill');
 	assert.ok(!l1.dashRestart, 'not taken for a stop nobody ticked');
+});
+
+test('a telemetry stop the crew unticked (a false refuel under red) is no line: the drop restarts the count, as before', () => {
+	const p3 = { mode: 'race', tank_capacity_l: 86, reserve_l: 4, start_fuel_l: 86, fuel_per_lap_l: 3, fuel_per_lap_caution_l: 1.5, race_length_ms: 7 * 3600e3, target_lap_ms: 150000 };
+	const lap = (seq, o) => Object.assign({ id: 'l' + seq, seq, flag: 'G', is_pit: 0, lap_ms: 150000, telemetry_fuel_done: 1, telemetry_lap_id: 't' + seq }, o);
+	const ls = [];
+	for (let i = 1; i <= 10; i++) { ls.push(lap(i, { dash_fuel_used_l: 3 * i, dash_fuel_source: 'telemetry', telemetry_fuel_used_l: 3 * i })); }
+	// The bridge counted a refuel on lap 11 (stopped under red); the crew unticked it: no fuel went in.
+	ls.push(lap(11, { flag: 'R', telemetry_pit: 1, telemetry_pit_crew: 1, dash_fuel_used_l: 32, dash_fuel_source: 'telemetry', telemetry_fuel_before_l: 32, telemetry_fuel_after_l: 1, telemetry_fuel_used_l: 1 }));
+	for (let i = 12; i <= 15; i++) { ls.push(lap(i, { dash_fuel_used_l: 1 + 3 * (i - 11), dash_fuel_source: 'telemetry', telemetry_fuel_used_l: 1 + 3 * (i - 11) })); }
+	const r = S.compute(p3, ls);
+	assert.ok(!r.rows[10].lineRestart, 'lap 11 starts no line');
+	assert.ok(r.rows[11].dashRestart, 'lap 12\'s drop is a restart');
+	near(r.rows[14].fuelLeft, 42, 0.001, 'lap 15: no fuel taken as added (truth 41)');
+	near(r.rows[14].lapsToReserve, 38 / 3, 0.001, 'laps to reserve');
+	const live = S.liveFuel(p3, r, { utc: '2026-12-06 18:00:00', used_l: 14, refuels: 3, lap_refuels: 3, trusted: 1 }, Date.parse('2026-12-06T18:00:05Z'));
+	near(live.fuelLeft, 41, 0.001, 'live fuel');
+});
+
+test('a restart after a stint counted from the line shows its own reading', () => {
+	const specs = [{ raw: 3 }, { pit: true, raw: 2.5, dash: 6, source: 'telemetry', before: 6, after: 2.5, done: true }];
+	for (let lap = 3; lap <= 10; lap++) { specs.push({ raw: 2.5 + 3 * (lap - 2), source: 'telemetry', done: true }); }
+	specs.push({ raw: 3, source: 'telemetry', done: true }, { raw: 6, source: 'telemetry', done: true });   // a fill nobody saw before lap 11's line
+	const r = S.compute(plan, rows(specs));
+	assert.ok(byLabel(r, 11).dashRestart, 'restart');
+	near(byLabel(r, 11).usedDash, 3, 0.001, 'the reading itself, not 0.5');
+	near(byLabel(r, 12).usedDash, 6, 0.001, 'the next row');
+	assert.strictEqual(byLabel(r, 11).dashOffset, 0, 'nothing to add back when edited');
+});
+
+test('stats: a stint measured at its stop (fill to fill) and one from the dash (line to line) lose and double nothing', () => {
+	// Race 2: the stop on lap 41 was measured by jugs and the bridge read 3.02 L from that fill to the
+	// line; the stint after it ran on the dash to the stop on lap 65 (61.49 before the fill, 2.51 after).
+	const specs = [];
+	for (let lap = 1; lap <= 40; lap++) { specs.push({ raw: lap * 2 }); }
+	specs.push({ pit: true, raw: 3.02, dash: 82, source: 'telemetry', before: 82, after: 3.02, done: true });
+	for (let lap = 42; lap <= 64; lap++) { specs.push({ raw: Math.round((3.02 + (lap - 41) * 2.5) * 100) / 100, source: 'telemetry', done: true }); }
+	specs.push({ pit: true, raw: 2.51, dash: 61.49, source: 'telemetry', before: 61.49, after: 2.51, done: true });
+	specs.push({ raw: 5.46, source: 'telemetry', done: true });
+	const rs = rows(specs);
+	rs[40].fuel_added_l = 84;   // the jugs: the whole stint from the start, the fill-to-line part included
+	const bigPlan = Object.assign({}, plan, { start_fuel_l: 86 });
+	rs.forEach((x, i) => { x.driver_person_id = i < 41 ? 'cody' : 'preston'; });
+	const st = S.stats(bigPlan, rs);
+	const r = S.compute(bigPlan, rs);
+	near(r.rows[40].measuredRate * 41, 84, 0.001, 'measured over the stint');
+	// Line to line: the first stint is the jugs; the second from lap 41's line to lap 65's;
+	// lap 66 from lap 65's line. Total: everything that left the tank.
+	const total = 84 + 61.49 + 5.46;
+	near(st.overall.fuelPerLap * st.overall.fuelLaps, total, 0.01, 'every litre credited once');
+	near(st.drivers.find((d) => d.driverId === 'cody').fuelPerLap, (84 + 3.02) / 41, 0.001, 'cody: the jugs and lap 41\'s fill-to-line litres');
+	near(st.drivers.find((d) => d.driverId === 'preston').fuelPerLap, (61.49 - 3.02 + 2.51 + 2.95) / 25, 0.001, 'preston: from lap 41\'s line');
 });
 
 console.log(`${passed} fuel anchor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

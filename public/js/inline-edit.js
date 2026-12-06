@@ -92,13 +92,17 @@
 
 	// Litres to save for Used dash typed as `text` into an editor opened on
 	// `opening`: the stored value itself when the text is unchanged, so opening
-	// and leaving the editor never rounds it or makes it a typed reading.
-	// lap null: a new row. ctx: { toLitres }
+	// and leaving the editor never rounds it or makes it a typed reading. The
+	// sheet shows Used dash from the line the stint counts from; what is stored
+	// is litres since the fill, so a changed value goes back through
+	// ctx.toStored(lap, litres) (RWFuelAnchor.sinceFill with the row's offset).
+	// lap null: a new row, typed as the dash reads. ctx: { toLitres, toStored? }
 	function dashToSave(lap, text, opening, ctx) {
 		if (lap && String(text === null || text === undefined ? '' : text).trim() === String(opening).trim()) {
 			return blank(lap.dash_fuel_used_l) ? null : lap.dash_fuel_used_l;
 		}
-		return ctx.toLitres(text);
+		var litres = ctx.toLitres(text);
+		return lap && !blank(litres) && ctx.toStored ? ctx.toStored(lap, litres) : litres;
 	}
 
 	// ctx: { fmtMs(ms), fuel(litres), shownDash?(lap) }

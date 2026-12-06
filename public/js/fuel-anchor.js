@@ -162,13 +162,15 @@
 		var cur = null;
 		var lastRaw = null;
 		var carry = null;   // the in-lap's counter, when a ticked stop just ended a stint
+		var line = null;    // { i, after }: the row whose line the next stint counts from (fillToLine)
 		laps.forEach(function (lap, i) {
 			var raw = rawOf(lap, laps[i + 1]);
 			if (cur === null || (raw !== null && lastRaw !== null && raw < lastRaw - RAW_DROP_L)) {
-				cur = { rows: [], pairs: [], base: 0, carry: cur === null ? carry : null };
+				cur = { rows: [], pairs: [], base: 0, carry: cur === null ? carry : null, line: cur === null ? line : null };
 				stints.push(cur);
 				lastRaw = null;
 				carry = null;
+				line = null;
 			}
 			// The stint's first counter reading: if the count didn't go back
 			// below the in-lap's, the bridge missed the fill. Count from there.
@@ -197,6 +199,8 @@
 			// A ticked stop the bridge saw (it has the after-fill reading) restarted the count.
 			if (Number(lap.is_pit) || num(lap.telemetry_fuel_after_l) !== null) {
 				carry = Number(lap.is_pit) && num(lap.telemetry_fuel_after_l) === null && full !== null ? full : null;
+				var after = fillToLine(lap, laps[i - 1]);
+				line = after === null ? null : { i: i, after: after };
 				cur = null;
 			}
 		});
@@ -221,6 +225,10 @@
 		});
 
 		var out = laps.map(function () { return null; });
+		// The fill-to-line litres, on the row whose line the next stint counts
+		// from, in that stint's calibrated frame (× its k) like its readings.
+		var lineAfter = laps.map(function () { return null; });
+		var round2 = function (v) { return Math.round(v * 100) / 100; };
 		var prevK = null;
 		var lastK = null;
 		stints.forEach(function (st) {
@@ -233,6 +241,9 @@
 			var clamped = kRaw !== null && k !== kRaw;
 			var pairs = own !== null ? st.pairs.length : 0;
 			lastK = kRaw === null ? null : { k: k, kRaw: kRaw, clamped: clamped, pairs: pairs, fromEarlier: own === null };
+			if (st.line) {
+				lineAfter[st.line.i] = round2(st.line.after * k);
+			}
 			var at = null;
 			st.rows.forEach(function (e) {
 				if (e.kind === 'check') {
@@ -260,33 +271,49 @@
 		// live reading is judged against), for the live fuel between laps.
 		var last = stints[stints.length - 1];
 		var live = carry !== null && carry >= CARRY_MIN_L ? carry : (cur !== null && last && last.base ? last.base : null);
-		return { rows: out, k: lastK, carry: live };
+		if (line !== null) {
+			// The stint after the last row hasn't started: it takes the k that applies now.
+			lineAfter[line.i] = round2(line.after * (lastK ? lastK.k : 1));
+		}
+		return { rows: out, k: lastK, carry: live, lineAfter: lineAfter };
 	}
 
 	/**
 	 * Litres burnt from a fill the bridge saw to the line that ended the lap it
-	 * saw it on (telemetry_fuel_after_l, on that row): the stint after it counts
-	 * from that line, and this burn stays on the lap with the fill. null where
-	 * the bridge saw no fill: a fill it missed, a refuel only the crew ticked or
-	 * typed, rows from before the column. Those stints count from the fill.
+	 * saw it on (telemetry_fuel_after_l), when the stint after this row counts
+	 * from that line; null when it counts from the fill. The line is taken on a
+	 * pit row, on a pace row (a top-off before the start) and on the row right
+	 * after a pit row (the crew's in-lap, the fill seen on the out-lap): there
+	 * the sheet's fuel already counts from that fill. A reading after the fill
+	 * anywhere else (a telemetry stop the crew unticked) is no fill the sheet
+	 * knows of, and neither is a fill the bridge missed or a refuel only the
+	 * crew ticked or typed (no reading): those stints count from the fill.
 	 */
-	function fillToLine(lap) {
-		return num(lap.telemetry_fuel_after_l);
+	function fillToLine(lap, prev) {
+		var after = num(lap.telemetry_fuel_after_l);
+		if (after === null) {
+			return null;
+		}
+		return Number(lap.is_pit) || lap.flag === 'P' || (prev && Number(prev.is_pit)) ? after : null;
 	}
 
 	/**
-	 * A reading in litres since the fill (the bridge's counter, an anchored
-	 * value, or a typed dash reading) both ways: { fill, line }. fill is what
-	 * has left the tank since the fill, which fuel in the car counts from; line
-	 * is the stint's own count, from the line it starts at (Used dash, burn per
-	 * lap). line is the stint's fillToLine(), 0 or null when it counts from the fill.
-	 * null for no reading.
+	 * Used dash in the stint's own count, from the line it starts at, for a
+	 * reading in litres since the fill (the bridge's counter, an anchored value
+	 * or a typed dash reading). offset: the stint's fill-to-line litres in the
+	 * same calibrated frame (anchor().lineAfter), 0 when it counts from the fill.
+	 * The display, the editor and the stats all go through this pair.
 	 */
-	function reading(sinceFill, line) {
-		if (sinceFill === null || sinceFill === undefined) {
-			return null;
-		}
-		return { fill: sinceFill, line: line ? sinceFill - line : sinceFill };
+	function fromLine(sinceFill, offset) {
+		return sinceFill === null || sinceFill === undefined ? null : (offset ? sinceFill - offset : sinceFill);
+	}
+
+	/**
+	 * The inverse of fromLine(): a Used dash shown from the line back to litres
+	 * since the fill, as stored (to the column's 0.01 L).
+	 */
+	function sinceFill(shown, offset) {
+		return shown === null || shown === undefined ? null : (offset ? Math.round((shown + offset) * 100) / 100 : shown);
 	}
 
 	function kText(k) {
@@ -307,7 +334,7 @@
 			return 'Check reading: typed ' + show(info.used) + ' against the counter\'s ' + show(info.raw) + (info.estimated ? ' (estimated)' : '')
 				+ ', ' + kText(info.ratio) + ', outside ' + K_MIN + '\u2013' + K_MAX + ': not used to anchor or calibrate';
 		}
-		var text = 'telemetry ' + show(info.raw) + (info.line ? ' since the fill (' + show(info.line) + ' of it before the line the stint counts from)' : '');
+		var text = 'telemetry ' + show(info.raw);
 		if (info.anchor) {
 			text += ', anchored to ' + show(info.anchor.typed) + ' typed on lap ' + info.anchor.label
 				+ (info.anchor.estimated ? ' (raw at lap ' + info.anchor.label + ' estimated: ' + show(info.anchor.raw) + ')' : '');
@@ -328,5 +355,5 @@
 		};
 	}
 
-	return { anchor: anchor, sourceOf: sourceOf, fillToLine: fillToLine, reading: reading, fitK: fitK, describe: describe, headerText: headerText, K_MIN: K_MIN, K_MAX: K_MAX };
+	return { anchor: anchor, sourceOf: sourceOf, fillToLine: fillToLine, fromLine: fromLine, sinceFill: sinceFill, fitK: fitK, describe: describe, headerText: headerText, K_MIN: K_MIN, K_MAX: K_MAX };
 });

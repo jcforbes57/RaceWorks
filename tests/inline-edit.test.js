@@ -94,6 +94,23 @@ test('lap form: dashToSave sends the stored value when the text is what the form
 	assert.strictEqual(IE.dashToSave(lap(), '', '', ctx), null, 'blank stays blank');
 });
 
+test('Used dash shown from the line: the editor opens on it and saves since the fill', () => {
+	const A = require('../public/js/fuel-anchor.js');
+	// Lap 66: stored 5.46 since the fill, shown 2.95 from the line (offset 2.51).
+	const stored = lap({ dash_fuel_used_l: '5.46' });
+	const near = (a, b, tol, label) => assert.ok(Math.abs(a - b) <= tol, label + ': expected ' + b + ', got ' + a);
+	const lineCtx = Object.assign({}, ctx, { fuel: (l) => l.toFixed(2), shownDash: () => 2.95, toStored: (l, litres) => A.sinceFill(litres, 2.51) });
+	const opening = IE.dashOpening(stored, lineCtx);
+	assert.strictEqual(opening, '2.95', 'opens on the shown value');
+	assert.strictEqual(IE.dashToSave(stored, '2.95', opening, lineCtx), '5.46', 'untouched: the stored value, nothing changes');
+	assert.strictEqual(IE.dashToSave(stored, '3.10', opening, lineCtx), 5.61, 'a change goes back to since the fill');
+	assert.strictEqual(IE.dashToSave(stored, '', opening, lineCtx), null, 'cleared');
+	assert.strictEqual(IE.dashToSave(null, '12.3', '', lineCtx), 12.3, 'a new row is typed as the dash reads');
+	near(IE.applyEdit(stored, 'usedDash', '3.10', lineCtx, opening).lap.dash_fuel_used_l, 5.61, 1e-9, 'in-cell edit too');
+	assert.strictEqual(IE.applyEdit(stored, 'usedDash', '2.95', lineCtx, opening).changed, false, 'in-cell, untouched: nothing saved');
+	near(A.fromLine(A.sinceFill(3.1, 2.51), 2.51), 3.1, 1e-9, 'the pair round-trips');
+});
+
 test('added litres edits fuel_added_l', () => {
 	assert.strictEqual(IE.applyEdit(lap({ is_pit: 1 }), 'added', '40', ctx).lap.fuel_added_l, 40);
 });
