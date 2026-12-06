@@ -476,6 +476,7 @@ final class StrategyController {
 		});
 		RunSheetTires::rebuild(scope(), $plan['id']);
 		RunSheetTires::syncInstalled(scope(), $plan['id']);
+		FuelJugs::ensureStops(scope(), $plan['id']);
 		self::syncTrackSession(scope(), $plan);
 		$this->saveSummary($plan['id'], $request->json()['summary'] ?? null);
 		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
