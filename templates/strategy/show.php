@@ -230,6 +230,8 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 	<div id="stops-list"></div>
 </section>
 
+<?= partial('strategy/_track_map', ['plan' => $plan, 'car' => $entry['race_number'] ?? null]) ?>
+
 <?php if (!empty($fieldTiming)): ?>
 <!-- The field, live from Race Monitor (public/js/rmonitor.js + field-timing.js) -->
 <section class="field-timing" id="field-timing" aria-live="polite">

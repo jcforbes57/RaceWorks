@@ -1,0 +1,125 @@
+<?php
+declare(strict_types=1);
+
+namespace RaceWorks;
+
+use RaceWorks\Core\Scope;
+
+/**
+ * What the run sheet's track map needs from the server (public/js/track-map.js):
+ * the track's outline and our car's latest GPS fix. Every other car is placed
+ * in the browser from Race Monitor's crossings.
+ *
+ * The outline is a bundled one (src/tracks/*.json, drawn from one clean GPS
+ * lap with no gaps, starting on the start/finish line) when the event's track
+ * matches one by name, else the one kept from the team's own telemetry
+ * (TrackOutline), else a bundled one whose line is within BUNDLED_NEAR_M of
+ * our car. Both kinds start where a telemetry lap starts: the line.
+ */
+final class TrackMap {
+	/** A bundled outline is this close to our car's fix to be the track it's on. */
+	public const BUNDLED_NEAR_M = 3000;
+	private const MPS_PER_MPH = 0.44704;
+	/** How many of the newest samples are searched for a GPS fix. */
+	private const FIX_TRIES = 5;
+
+	/** Where the bundled outlines are (tests point it elsewhere). */
+	public static ?string $bundledDir = null;
+
+	/**
+	 * @return array{track: ?string, outline: ?list<array{0: float, 1: float}>, outline_source: ?string,
+	 *   car: ?array{lat: float, lon: float, utc: int, speed_mps: ?float}, now_ms: int, empty: ?string}
+	 */
+	public static function forPlan(Scope $s, array $plan, int $nowMs): array {
+		$event = $s->one('SELECT track_id FROM events WHERE team_id = :team_id AND id = :id', ['id' => $plan['event_id']]);
+		$track = !empty($event['track_id']) ? $s->one('SELECT id, name, short_name FROM tracks WHERE team_id = :team_id AND id = :t', ['t' => $event['track_id']]) : null;
+		$assetId = $plan['entry_id'] ? $s->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $plan['entry_id']]) : null;
+		$car = $assetId ? self::latestFix($s, (string) $assetId, $nowMs) : null;
+
+		$outline = null;
+		$source = null;
+		$bundled = $track ? self::bundledByName([(string) $track['short_name'], (string) $track['name']]) : null;
+		if ($bundled !== null) {
+			[$outline, $source] = [$bundled, 'bundled'];
+		} elseif ($track && ($kept = TrackOutline::forTrack($s, $track['id'], $nowMs)) !== null) {
+			[$outline, $source] = [$kept, 'telemetry'];
+		} elseif ($car !== null && ($near = self::bundledNear($car['lat'], $car['lon'])) !== null) {
+			[$outline, $source] = [$near, 'bundled'];
+		}
+
+		return [
+			'track' => $track['name'] ?? null,
+			'outline' => $outline,
+			'outline_source' => $source,
+			'car' => $car,
+			'now_ms' => $nowMs,
+			'empty' => $outline !== null ? null : ($track === null
+				? 'Set the event\'s track to draw the map.'
+				: 'No outline for ' . $track['name'] . ' yet: it is drawn from one clean lap of our car\'s GPS once the logger has sent one.'),
+		];
+	}
+
+	/** Every bundled track: [match words, outline]. @return list<array{match: list<string>, outline: list<array>}> */
+	private static function bundled(): array {
+		$out = [];
+		foreach (glob((self::$bundledDir ?? __DIR__ . '/tracks') . '/*.json') ?: [] as $file) {
+			$t = json_decode((string) file_get_contents($file), true);
+			if (is_array($t) && is_array($t['outline'] ?? null) && count($t['outline']) >= TrackOutline::MIN_POINTS) {
+				$out[] = ['match' => array_map('strval', (array) ($t['match'] ?? [])), 'outline' => $t['outline']];
+			}
+		}
+		return $out;
+	}
+
+	/** A track's name as the bundled files' match words: lowercase, words joined by '-'. */
+	public static function slug(string $name): string {
+		return trim(strtolower((string) preg_replace('/[^A-Za-z0-9]+/', '-', $name)), '-');
+	}
+
+	/** @param list<string> $names */
+	public static function bundledByName(array $names): ?array {
+		$slugs = array_filter(array_map([self::class, 'slug'], $names));
+		foreach (self::bundled() as $t) {
+			if (array_intersect($slugs, $t['match'])) {
+				return $t['outline'];
+			}
+		}
+		return null;
+	}
+
+	public static function bundledNear(float $lat, float $lon): ?array {
+		foreach (self::bundled() as $t) {
+			[$la, $lo] = $t['outline'][0];
+			$m = hypot(($lat - $la) * 111320, ($lon - $lo) * 111320 * cos(deg2rad($la)));
+			if ($m <= self::BUNDLED_NEAR_M) {
+				return $t['outline'];
+			}
+		}
+		return null;
+	}
+
+	/** Our car's newest GPS fix and its speed in m/s (null without a speed channel), while it is fresh (Live::SAMPLE_FRESH_MS). */
+	private static function latestFix(Scope $s, string $assetId, int $nowMs): ?array {
+		$session = $s->one('SELECT id, channels_json FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :a ORDER BY last_seen_at DESC LIMIT 1', ['a' => $assetId]);
+		if ($session === null) {
+			return null;
+		}
+		$ch = Live::channels(json_decode((string) $session['channels_json'], true) ?: []);
+		if ($ch['lat'] === null || $ch['lon'] === null) {
+			return null;
+		}
+		$rows = $s->all(
+			'SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at >= :since ORDER BY at DESC LIMIT ' . self::FIX_TRIES,
+			['s' => $session['id'], 'since' => Telemetry::dt($nowMs - Live::SAMPLE_FRESH_MS)],
+		);
+		foreach ($rows as $r) {
+			$d = json_decode((string) $r['data_json'], true) ?: [];
+			$fix = Live::fix($d[$ch['lat']] ?? null, $d[$ch['lon']] ?? null);
+			if ($fix !== null) {
+				$speed = $ch['speed'] !== null && is_numeric($d[$ch['speed']] ?? null) ? round((float) $d[$ch['speed']] * $ch['speed_to_mph'] * self::MPS_PER_MPH, 1) : null;
+				return ['lat' => $fix[0], 'lon' => $fix[1], 'utc' => Live::dtMs((string) $r['at']), 'speed_mps' => $speed];
+			}
+		}
+		return null;
+	}
+}

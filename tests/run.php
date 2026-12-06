@@ -1790,6 +1790,7 @@ use RaceWorks\Controllers\LiveController;
 use RaceWorks\Core\Request;
 use RaceWorks\Live;
 use RaceWorks\TrackOutline;
+use RaceWorks\TrackMap;
 
 Live::$cacheDir = sys_get_temp_dir() . '/rw-live-' . getmypid();
 $lvNow = (int) floor(microtime(true) * 1000);
@@ -1965,6 +1966,31 @@ for ($i = 0; $i < 2000; $i++) {
 }
 $lvSimple = TrackOutline::simplify($lvBig, 400);
 check(count($lvSimple) <= 400 && count($lvSimple) > 50 && $lvSimple[0] === [round($lvBig[0][0], 5), round($lvBig[0][1], 5)] && count(TrackOutline::simplify(array_slice($lvBig, 0, 100), 400)) === 100, 'outline: simplified to at most 400 points, keeping the lap\'s start; a short lap is kept whole');
+
+// The run sheet's track map: the outline and our car's GPS (TrackMap); other cars are placed in the browser.
+$tmPlan = $a->find('strategy_plans', $lvPlan);
+$tm = TrackMap::forPlan($a, $tmPlan, $lvNow);
+check($tm['track'] === 'Circuit of the Test' && $tm['outline_source'] === 'telemetry' && $tm['outline'] === TrackOutline::forTrack($a, $lvTrack, $lvNow) && $tm['empty'] === null, 'track map: a track with no bundled outline uses the one kept from our telemetry');
+check(abs($tm['car']['lat'] - $lvPoint(7, 120)[0]) < 1e-5 && abs($tm['car']['lon'] - $lvPoint(7, 120)[1]) < 1e-5 && $tm['car']['utc'] === $lvNow - 3000 && $tm['car']['speed_mps'] === 50.3 && $tm['now_ms'] === $lvNow, 'track map: our car\'s newest GPS fix, when, and its speed in m/s (112.44 mph)');
+check(TrackMap::forPlan($a, $tmPlan, $lvNow + Live::SAMPLE_FRESH_MS + 5000)['car'] === null, 'track map: a fix older than the freshness window is not shown as where the car is');
+check(TrackMap::slug(' Circuit of the Americas ') === 'circuit-of-the-americas' && TrackMap::bundledByName(['', 'COTA']) !== null && TrackMap::bundledByName(['Circuit of the Americas']) !== null && TrackMap::bundledByName(['Road Atlanta', '']) === null, 'track map: bundled outlines are found by the track\'s name or short name');
+$tmCota = TrackMap::bundledByName(['COTA']);
+check(count($tmCota) >= TrackOutline::MIN_POINTS && count($tmCota) <= TrackOutline::MAX_POINTS && abs($tmCota[0][0] - 30.1319) < 0.0005 && abs($tmCota[0][1] + 97.6399) < 0.0005, 'track map: the bundled COTA outline starts on the start/finish line');
+check(TrackMap::bundledNear(30.1330, -97.6410) === $tmCota && TrackMap::bundledNear(34.1460, -83.8140) === null, 'track map: a bundled outline is also found by our car being on it');
+$a->update('tracks', $lvTrack, ['short_name' => 'COTA']);
+$tmB = TrackMap::forPlan($a, $tmPlan, $lvNow);
+check($tmB['outline_source'] === 'bundled' && $tmB['outline'] === $tmCota, 'track map: a bundled outline (a whole GPS lap with no gaps) comes before one from telemetry');
+$a->update('tracks', $lvTrack, ['short_name' => 'COTT']);
+$tmEvent2 = $a->insert('events', ['name' => 'No outline', 'start_date' => $lvToday, 'end_date' => $lvToday, 'track_id' => $lvTrack2]);
+$tmPlan2 = $a->insert('strategy_plans', ['event_id' => $tmEvent2, 'name' => 'No outline', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$tmNone = TrackMap::forPlan($a, $a->find('strategy_plans', $tmPlan2), $lvNow);
+check($tmNone['outline'] === null && $tmNone['car'] === null && str_contains((string) $tmNone['empty'], 'No laps here'), 'track map: no outline and no car says why the map is empty');
+$tmEvent3 = $a->insert('events', ['name' => 'No track', 'start_date' => $lvToday, 'end_date' => $lvToday]);
+$tmPlan3 = $a->insert('strategy_plans', ['event_id' => $tmEvent3, 'entry_id' => null, 'name' => 'No track', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+check(str_contains((string) TrackMap::forPlan($a, $a->find('strategy_plans', $tmPlan3), $lvNow)['empty'], 'event\'s track'), 'track map: an event with no track says to set one');
+check(TrackMap::forPlan($b, $tmPlan, $lvNow)['car'] === null, 'track map: another team sees none of our car\'s GPS');
+$tmPanel = partial('strategy/_track_map', ['plan' => $tmPlan, 'car' => '979']);
+check(str_contains($tmPanel, 'data-url="/strategy/' . $lvPlan . '/map.json"') && str_contains($tmPanel, '<details class="track-map"') && str_contains($tmPanel, '/strategy/' . $lvPlan . '/map"') && str_contains($tmPanel, 'track-map-core.js'), 'track map: the run sheet\'s panel, collapsible, with its data URL and pop-out link');
 
 // Revoking, replacing, and the pages.
 $lvManage = fn (string $action) => (new LiveController())->manage(new Request('POST', '/assets/x/live', [], ['action' => $action]), $lvCar);
