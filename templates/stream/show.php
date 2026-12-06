@@ -37,7 +37,7 @@ RW_STREAM_KEY=<?= e($newKey) ?></pre>
 <?php else: ?>
 	<div class="section-head"><h2>Status</h2></div>
 	<div class="stream-panel" data-stream="<?= e(json_encode($stream)) ?>" data-poll-url="<?= e(url('/assets/' . $asset['id'] . '/stream.json')) ?>"<?= $edit ? ' data-can-edit="1"' : '' ?>></div>
-	<p class="hint">The host reports every 5 seconds; a report older than <?= (int) Stream::STALE_S ?> seconds is shown as stale. A mode asked for here is applied by the host within a few seconds. Live starts the public broadcast: it asks first, naming the car and its YouTube live URL<?= $stream['live_url'] ? ' (<code>' . e($stream['live_url']) . '</code>)' : ' (none set on the car yet)' ?>. Arm times are in <?= e($stream['zone']) ?> (<?= e($stream['zone_abbr']) ?>).</p>
+	<p class="hint">The host reports every 5 seconds; a report older than <?= (int) $stream['stale_s'] ?> seconds is shown as stale. A mode asked for here is applied by the host within a few seconds. Live starts the public broadcast: it asks first, naming the car and its YouTube live URL<?= $stream['live_url'] ? ' (<code>' . e($stream['live_url']) . '</code>)' : ' (none set on the car yet)' ?>. Arm times are in <?= e($stream['zone']) ?> (<?= e($stream['zone_abbr']) ?>).</p>
 
 	<div class="section-head"><h2>Host key</h2></div>
 	<?php if ($edit && !$newKey): ?>
@@ -47,7 +47,7 @@ RW_STREAM_KEY=<?= e($newKey) ?></pre>
 RW_STREAM_ASSET=<?= e($asset['id']) ?>
 
 RW_STREAM_KEY=<em>(the key, shown once when made)</em></pre>
-		<p><?= post_button('/assets/' . $asset['id'] . '/stream/key', $stream['has_key'] ? 'New host key' : 'Make a host key', 'btn', $stream['has_key'] ? 'Make a new host key? The current one stops working at once: put the new one into config.env on the host.' : null) ?></p>
+		<p><?= post_button('/assets/' . $asset['id'] . '/stream/key', $stream['has_key'] ? 'New host key' : 'Make a host key', 'btn', $stream['has_key'] ? 'Make a new host key? The current one stops working at once. The host stays in whatever mode it is in (live stays live), and RaceWorks cannot control it again until the new key is in config.env on the host.' : null) ?></p>
 	<?php elseif (!$edit): ?>
 		<p class="muted">Anyone who can edit the run sheet can make or replace the host key.</p>
 	<?php endif; ?>

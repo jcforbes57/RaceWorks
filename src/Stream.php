@@ -18,8 +18,13 @@ use RaceWorks\Core\Uuid;
  */
 final class Stream {
 	public const MODES = ['hold' => 'Hold', 'arm' => 'Arm', 'auto' => 'Auto', 'live' => 'Live', 'idle' => 'Idle'];
-	/** A status older than this is the host gone quiet: the page shows it dimmed. */
-	public const STALE_S = 15;
+	/**
+	 * A status older than this is the host gone quiet: the page shows it dimmed.
+	 * The host posts every 5 s and the run sheet's editor polls every 10 s, so
+	 * this must stay above 2 x 5 + 10. Sent in every view; the pages use that
+	 * copy, so there is one constant.
+	 */
+	public const STALE_S = 30;
 	public const MAX_STATUS_BYTES = 8192;
 	public const AUDIT_LIMIT = 50;
 	public const AUDIT_TYPE = 'car_streams';
@@ -83,6 +88,20 @@ final class Stream {
 
 	public static function record(Scope $s, string $assetId): ?array {
 		return $s->one('SELECT * FROM car_streams WHERE team_id = :team_id AND asset_id = :a', ['a' => $assetId]);
+	}
+
+	/**
+	 * Why the host key must not be replaced right now, or null. A host that
+	 * loses its key keeps its mode, so a broadcast that is live or standing by
+	 * could not be stopped from RaceWorks afterwards.
+	 */
+	public static function rotationBlock(?array $view): ?string {
+		$state = $view['status']['broadcast']['state'] ?? null;
+		$age = $view['status_age_s'] ?? null;
+		if ($age === null || $age > self::STALE_S || !in_array($state, ['live', 'standby'], true)) {
+			return null;
+		}
+		return 'The broadcast is ' . $state . ': set Hold or Idle first, then make the new host key. (If this status is out of date, wait ' . self::STALE_S . ' seconds for the host to report again.)';
 	}
 
 	/**
@@ -240,12 +259,13 @@ final class Stream {
 			'arm_at_utc' => self::iso($record['arm_at_utc']),
 			'arm_local' => $record['arm_at_utc'] === null ? '' : Time::inputValue($record['arm_at_utc'], $zone),
 			'zone' => $zone,
-			'zone_abbr' => Time::abbreviation($zone),
+			'zone_abbr' => Time::abbreviation($zone, $record['arm_at_utc']),
 			'set_by' => $who === false || $who === null ? null : (string) $who,
 			'set_at_utc' => self::iso($record['set_at']),
 			'has_key' => $record['key_hash'] !== null,
 			'status' => self::summary($record['status_json']),
 			'status_age_s' => $at === null ? null : max(0, $now - $at),
+			'stale_s' => self::STALE_S,
 			'page' => '/assets/' . $record['asset_id'] . '/stream',
 		];
 	}

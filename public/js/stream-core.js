@@ -12,14 +12,15 @@
  *   armed  blue     armed: waiting for the arm time
  *   wait   amber    standby: the broadcast is up and waiting for the car
  *   bad    red      live
- *   stale  dim      no report yet, or none for STALE_S seconds
+ *   stale  dim      no report yet, or none for stale_s seconds (sent with the stream, from
+ *                   Stream::STALE_S: the one limit, above 2 host posts + a sheet poll)
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) { module.exports = factory(); } else { root.StreamCore = factory(); }
 }(typeof self !== 'undefined' ? self : this, function () {
 	'use strict';
 
-	var STALE_S = 15;
+	var STALE_FALLBACK_S = 30;
 	var MODES = [['hold', 'Hold'], ['arm', 'Arm'], ['auto', 'Auto'], ['live', 'Live'], ['idle', 'Idle']];
 
 	function two(n) { return (n < 10 ? '0' : '') + n; }
@@ -43,6 +44,9 @@
 		return s && s.status && s.status_age_s !== null && s.status_age_s !== undefined ? s.status_age_s + (elapsed || 0) : null;
 	}
 
+	/** The limit in seconds past which a report is stale: the server's, else the fallback. */
+	function staleS(s) { return s && typeof s.stale_s === 'number' ? s.stale_s : STALE_FALLBACK_S; }
+
 	/** True while the host has not yet applied the latest mode asked for. */
 	function pending(s) {
 		var st = s && s.status;
@@ -54,7 +58,7 @@
 		var a = age(s, elapsed);
 		var out = { state: 'stale', word: 'no host', on: false, pending: pending(s) };
 		if (a === null) { return out; }
-		if (a > STALE_S) { out.word = 'stale'; return out; }
+		if (a > staleS(s)) { out.word = 'stale'; return out; }
 		var st = s.status;
 		var b = st.broadcast || {};
 		if (b.state === 'live') {
@@ -85,7 +89,7 @@
 			out.push(['Mode', desired, '']);
 			return out;
 		}
-		out.push(['Host', s.host + (a > STALE_S ? ': no report for ' + duration(a) + ' (stale)' : ': reported ' + Math.round(a) + ' s ago'), a > STALE_S ? 'bad' : 'ok']);
+		out.push(['Host', s.host + (a > staleS(s) ? ': no report for ' + duration(a) + ' (stale)' : ': reported ' + Math.round(a) + ' s ago'), a > staleS(s) ? 'bad' : 'ok']);
 		out.push(['Mode', (st.mode || 'unknown') + (st.mode_set_by ? ' (' + st.mode_set_by + ')' : '') + (pending(s) ? '; ' + desired + ', not applied yet' : ''), pending(s) ? 'warn' : '']);
 		var b = st.broadcast || {};
 		var d = since(b.since_utc, nowMs);
@@ -109,5 +113,5 @@
 		return 'Go LIVE for ' + s.car + '?\n\nThis starts the public broadcast' + (s.live_url ? ' at\n' + s.live_url : '. No YouTube live URL is set on the car, so check the stream key on the host first') + '.\n\nTests must never go out on the real broadcast.';
 	}
 
-	return { STALE_S: STALE_S, MODES: MODES, duration: duration, since: since, age: age, pending: pending, light: light, rows: rows, liveConfirm: liveConfirm };
+	return { staleS: staleS, MODES: MODES, duration: duration, since: since, age: age, pending: pending, light: light, rows: rows, liveConfirm: liveConfirm };
 }));

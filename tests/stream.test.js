@@ -48,15 +48,27 @@ test('light: live is red and counts how long it has been live', () => {
 test('light: no report yet, or one older than 15 s, is dim', () => {
 	assert.strictEqual(C.light(stream({ status: null, status_age_s: null }), 0, NOW).state, 'stale');
 	assert.strictEqual(C.light(stream({ status: null, status_age_s: null }), 0, NOW).word, 'no host');
-	assert.strictEqual(C.light(stream({ status_age_s: 15 }), 0, NOW).state, 'idle');
-	assert.strictEqual(C.light(stream({ status_age_s: 16 }), 0, NOW).state, 'stale');
-	assert.strictEqual(C.light(stream({ status_age_s: 16 }), 0, NOW).word, 'stale');
+	assert.strictEqual(C.light(stream({ status_age_s: 30 }), 0, NOW).state, 'idle');
+	assert.strictEqual(C.light(stream({ status_age_s: 31 }), 0, NOW).state, 'stale');
+	assert.strictEqual(C.light(stream({ status_age_s: 31 }), 0, NOW).word, 'stale');
 });
 
 test('light: the status ages on the page between polls', () => {
-	const s = stream({ status_age_s: 10 });
+	const s = stream({ status_age_s: 25 });
 	assert.strictEqual(C.light(s, 4, NOW).state, 'idle');
 	assert.strictEqual(C.light(s, 6, NOW).state, 'stale');
+});
+
+test('light: the editor\'s worst case (a 5 s old report, a 10 s poll, slow round trips) is not stale', () => {
+	assert.strictEqual(C.light(stream({ status_age_s: 5 }), 10 + 2, NOW).state, 'idle');
+});
+
+test('light: the limit is the one the server sends', () => {
+	const s = stream({ status_age_s: 20, stale_s: 45 });
+	assert.strictEqual(C.staleS(s), 45);
+	assert.strictEqual(C.light(s, 20, NOW).state, 'idle');
+	assert.strictEqual(C.light(s, 26, NOW).state, 'stale');
+	assert.strictEqual(C.staleS(stream()), 30);
 });
 
 test('light: a live broadcast the host stopped reporting is dim, not red', () => {

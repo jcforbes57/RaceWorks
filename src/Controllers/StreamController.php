@@ -86,6 +86,12 @@ final class StreamController {
 			flash('Only a car has a stream.', 'error');
 			return redirect('/assets/' . $car['id']);
 		}
+		$record = Stream::record(scope(), $car['id']);
+		$block = $record === null ? null : Stream::rotationBlock(Stream::view(scope(), $record));
+		if ($block !== null) {
+			flash($block, 'error');
+			return redirect('/assets/' . $car['id'] . '/stream');
+		}
 		$raw = Stream::newHostKey(scope(), $car);
 		// The raw key rides to the next page once, encrypted, so a refresh can't make another.
 		if (!headers_sent() && PHP_SAPI !== 'cli') {

@@ -3449,6 +3449,19 @@ $stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, $stBody);
 $stVw = Stream::view($a, Stream::record($a, $stCar));
 check($stVw['status']['applied_seq'] === 7 && $stVw['status']['youtube'] === ['connected' => true, 'fps' => 29.9, 'kbps' => 4600] && !str_contains(json_encode($stVw), 'secret_extra') && !array_key_exists('key_hash', $stVw) && $stVw['has_key'] === true && $stVw['status_age_s'] < 5, 'stream view: only the shown status fields reach the page; no key or hash');
 check(Stream::view($a, Stream::record($a, $stCar), time() + 40)['status_age_s'] >= 40, 'stream view: the age of the status is when it was received');
+check($stVw['stale_s'] === Stream::STALE_S && Stream::STALE_S >= 2 * 5 + 10, 'stream view: sends the one stale limit, above 2 host posts plus a sheet poll');
+// Rotating the host key: refused while the broadcast is live or standing by on a fresh status.
+$stViewLive = ['status_age_s' => 3, 'status' => ['broadcast' => ['state' => 'live']]];
+check(Stream::rotationBlock($stViewLive) !== null && str_contains(Stream::rotationBlock($stViewLive), 'Hold or Idle'), 'stream key: refused while live, saying what to do');
+check(Stream::rotationBlock(['status_age_s' => 3, 'status' => ['broadcast' => ['state' => 'standby']]]) !== null, 'stream key: refused while on standby');
+check(Stream::rotationBlock(['status_age_s' => 3, 'status' => ['broadcast' => ['state' => 'off']]]) === null && Stream::rotationBlock(['status_age_s' => null, 'status' => null]) === null && Stream::rotationBlock(['status_age_s' => Stream::STALE_S + 1] + $stViewLive) === null, 'stream key: allowed when off, with no status, or when the status is stale');
+$stKeyBefore = Stream::record($a, $stCar)['key_hash'];
+$stKeyPost = $stCall('POST', '/assets/' . $stCar . '/stream/key', $stEng, null, '{}');
+check($stVw['status']['broadcast']['state'] === 'standby' && $stKeyPost->status === 303 && Stream::record($a, $stCar)['key_hash'] === $stKeyBefore, 'stream key: the POST does not rotate while the fresh status is standby');
+// An arm time's zone label is the one at that time, not today's.
+$stDst = Stream::record($a, $stCar);
+check(Stream::view($a, ['arm_at_utc' => '2026-07-01 12:00:00'] + $stDst)['zone_abbr'] === Time::abbreviation(Stream::view($a, $stDst)['zone'], '2026-07-01 12:00:00') && Stream::view($a, ['arm_at_utc' => '2026-07-01 12:00:00'] + $stDst)['zone_abbr'] === 'PDT' && Stream::view($a, ['arm_at_utc' => '2026-12-01 12:00:00'] + $stDst)['zone_abbr'] === 'PST', 'stream view: the zone label follows the arm time (DST), not today');
+check(Time::toUtc('2026-12-07T07:60', 'UTC') === null && Time::toUtc('2026-12-07T24:00', 'UTC') === null && Time::toUtc('2026-02-30T07:00', 'UTC') === null && Time::toUtc('2026-12-07T07:59', 'UTC') === '2026-12-07 07:59:00', 'times: out-of-range fields are refused, not rolled forward');
 // The run sheet: a Stream light for a car with a stream, nothing for one without; the poll carries the stream.
 $stEvent = $a->insert('events', ['name' => 'Stream race', 'start_date' => '2026-12-04', 'end_date' => '2026-12-06']);
 $stEntry = $a->insert('event_entries', ['event_id' => $stEvent, 'asset_id' => $stCar]);

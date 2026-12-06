@@ -4,7 +4,7 @@ A car's live stream is run from RaceWorks: anyone who can edit the run sheet (`s
 
 ## What people see
 
-- **Run sheet:** a **Stream** light in the feed strip, next to Telemetry and Live timing, shown only when the sheet's car has a stream record. Colour: grey off/hold/idle/auto, blue armed, amber standby, red live (with how long it has been live), dim when the host's last report is older than 15 s or there is none. A click opens the popover: host, applied mode, broadcast, car feed, YouTube (rate, fps), pull feed, the mode buttons (Hold, Auto, Live, Idle), an **Arm at** time and a link to the Stream page. Viewers see the status without the buttons. A mode asked for but not yet applied by the host shows as "…" on the light and "not applied yet" in the popover.
+- **Run sheet:** a **Stream** light in the feed strip, next to Telemetry and Live timing, shown only when the sheet's car has a stream record. Colour: grey off/hold/idle/auto, blue armed, amber standby, red live (with how long it has been live), dim when the host's last report is older than 30 s or there is none. A click opens the popover: host, applied mode, broadcast, car feed, YouTube (rate, fps), pull feed, the mode buttons (Hold, Auto, Live, Idle), an **Arm at** time and a link to the Stream page. Viewers see the status without the buttons. A mode asked for but not yet applied by the host shows as "…" on the light and "not applied yet" in the popover.
 - **Stream page** (`/assets/{id}/stream`, linked from the car page and the popover): the same status, larger and polled every 3 s; the mode controls; the last 50 stream actions (who, when, old and new mode, the arm time); and, for people who can edit the sheet, the host key (**Set up the stream** / **New host key**) with the `config.env` lines. The key is shown once, right after it is made.
 - **Going live** asks first: "Go LIVE for #979?", naming the car and its YouTube live URL (the car's *YouTube live URL* field). The server refuses `live` without `confirm=1`.
 - **Arm times** are typed in local time: the track's time zone of the car's event that is on now (within a day), else the team's. A time that is not in the future is refused. `arm_at_utc` goes to the host in UTC.
@@ -48,12 +48,14 @@ One record per car: `host_name` (text, "zeus"), `key_hash` (sha256 of the host k
      "youtube":{"connected":true, "fps":29.9, "kbps":4600},
      "program_feed":{"enabled":true, "readers":1}}
 
-RaceWorks keeps the body as sent with its receive time: `200 {"ok":true}`; `413` over 8192 bytes, `400` when it is not a JSON object (the last good status stays). Pages show a status older than 15 s as stale. Only the fields above reach the pages; anything else in the body is stored and never shown. The host never sends secrets.
+RaceWorks keeps the body as sent with its receive time: `200 {"ok":true}`; `413` over 8192 bytes, `400` when it is not a JSON object (the last good status stays). Pages show a status older than 30 s (`Stream::STALE_S`, sent as `stale_s` with every stream; the host posts every 5 s and the sheet's editor polls every 10 s) as stale. Only the fields above reach the pages; anything else in the body is stored and never shown. The host never sends secrets.
 
 ### People to RaceWorks
 
 - `POST /assets/{asset_id}/stream/mode` (session, form token, `strategy.edit`; JSON body `mode`, `arm_at` for arm as `YYYY-MM-DDTHH:MM` local, `confirm` `1` for live). Bumps `seq`, writes the audit entry, answers `{"ok":true,"stream":{...}}` or `422 {"error":...}`.
-- `POST /assets/{asset_id}/stream/key` (same checks): make the record or replace its key.
+- `POST /assets/{asset_id}/stream/key` (same checks): make the record or replace its key. Replacing is refused while the latest fresh status says the broadcast is live or standby (set Hold or Idle first): a host whose key stops working keeps its mode, and RaceWorks could not stop it.
+
+The mode buttons need `strategy.edit` but do not follow the run sheet's editing lock: anyone with the permission can change the mode, whoever holds the lock.
 - `GET /assets/{asset_id}/stream.json` (signed in): the stream as the page polls it. It never contains the key or its hash.
 
 ### Audit
