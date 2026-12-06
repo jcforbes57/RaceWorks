@@ -156,7 +156,8 @@
 		// Shown from the line the stint counts from; the dash itself counts from the fill.
 		if (r.dashOffset && r.usedDash !== null && r.usedDash !== undefined) {
 			var line = 'From the line after the fill: ' + fuel(r.dashOffset) + ' ' + U.fuel + ' were used before it ('
-				+ (r.dashSource === 'typed' ? 'typed ' : '') + fuel(window.RWFuelAnchor.sinceFill(r.usedDash, r.dashOffset)) + ' since the fill)';
+				+ fuel(window.RWFuelAnchor.sinceFill(r.usedDash, r.dashOffset)) + ' since the fill'
+				+ (r.dashReading !== null && r.dashReading !== undefined ? ', ' + fuel(r.dashReading) + ' on the dash' : '') + ')';
 			who = who ? who + '. ' + line : line;
 		}
 		return who && tip ? who + '. ' + tip : (who || tip);
@@ -3204,7 +3205,7 @@
 			dash_fuel_used_l: null
 		};
 		var editingLap = state.editingId ? find(state.editingId) : null;
-		values.dash_fuel_used_l = IE.dashToSave(editingLap, f.dash.value, state.editDashText || '', { toLitres: toLitres, toStored: storedDash });
+		values.dash_fuel_used_l = IE.dashToSave(editingLap, f.dash.value, state.editDashText || '', { toLitres: toLitres });
 		var stop = f.pit.checked ? readStop(editingLap && editingLap.stop_data) : null;
 		values.stop_data = stop;
 		for (var k in values) {
@@ -3355,19 +3356,14 @@
 	var FLAG_CHOICES = [['G', 'Green'], ['Y', 'Yellow'], ['GY', 'Green, then yellow'], ['YG', 'Yellow, then green'], ['R', 'Red flag'], ['B', 'Black flag'], ['P', 'Pace lap']];
 	// open: the editor's cell {id, key, kind, seen, el, pop, error}. flash: the cell just saved.
 	var inline = { open: null, draft: null, flash: null, rendering: false, tip: null };
-	// Used dash as the sheet shows it, which may not be the stored value: anchored
-	// to a typed reading, or counted from the line after a fill the bridge saw.
-	// Leaving it unchanged keeps the stored value (IE.dashToSave).
+	// Used dash as the editor opens it: the row's reading as the car's dash shows
+	// it (anchored to typed readings, counted from the driver's reset), which is
+	// what anybody types there. The cell itself shows it from the line.
 	function shownDash(lap) {
 		var r = sheetRow(lap.id);
-		return r && r.usedDash !== null && r.usedDash !== undefined ? r.usedDash : null;
+		return r && r.dashReading !== null && r.dashReading !== undefined ? r.dashReading : null;
 	}
-	// A Used dash typed over the shown one, back to litres since the fill as stored.
-	function storedDash(lap, litres) {
-		var r = sheetRow(lap.id);
-		return window.RWFuelAnchor.sinceFill(litres, r ? r.dashOffset || 0 : 0);
-	}
-	var inlineCtx = { parseMs: function (t) { return S.parseMs(t); }, toLitres: toLitres, toStored: storedDash, numOrNull: numOrNull, fuel: fuel, shownDash: shownDash };
+	var inlineCtx = { parseMs: function (t) { return S.parseMs(t); }, toLitres: toLitres, numOrNull: numOrNull, fuel: fuel, shownDash: shownDash };
 	var inlineText = { fmtMs: function (ms) { return fmt(ms); }, fuel: fuel, shownDash: shownDash };
 
 	function colKey(c) {

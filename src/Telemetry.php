@@ -105,7 +105,7 @@ final class Telemetry {
 		// A batch that doesn't name its podium-tap install counts as one more
 		// install ('') rather than whichever one the session follows.
 		$bridge = is_string($batch['bridge_id'] ?? null) && preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $batch['bridge_id']) ? $batch['bridge_id'] : '';
-		$counts = ['samples' => 0, 'samples_dropped' => 0, 'flags' => 0, 'laps' => 0, 'filled' => 0, 'pit_stops' => 0, 'ignored' => 0];
+		$counts = ['samples' => 0, 'samples_dropped' => 0, 'flags' => 0, 'laps' => 0, 'filled' => 0, 'pit_stops' => 0, 'dash_resets' => 0, 'ignored' => 0];
 
 		// First the batch itself (session, samples, laps) in one transaction;
 		// then each lap fills the run sheet in a transaction of its own that
@@ -125,6 +125,8 @@ final class Telemetry {
 			$sessionAsset = $session['asset_id'];
 			$lastSampleMs = $this->lastSampleMs($session['id']);
 			$seenMs = null;
+			// A press during a stop comes just before its pit_stop item: resets go after the batch's stops.
+			$resets = [];
 
 			foreach ($items as $item) {
 				$kind = is_array($item) ? ($item['kind'] ?? null) : null;
@@ -174,9 +176,14 @@ final class Telemetry {
 					}
 					$counts['pit_stops']++;
 					$pitAssets[$session['asset_id']] = true;
+				} elseif ($kind === 'dash_reset') {
+					$resets[] = $item;
 				} elseif ($kind !== 'session') {
 					$counts['ignored']++;
 				}
+			}
+			foreach ($resets as $item) {
+				$counts[$this->dashReset($session, $item) ? 'dash_resets' : 'ignored']++;
 			}
 			if ($seenMs !== null) {
 				$this->s->execute(
@@ -585,6 +592,7 @@ final class Telemetry {
 					'trusted' => empty($item['trusted']) ? 0 : 1, 'used' => self::litres($item['used_before_l'] ?? null, 'L'),
 					'lat' => $num('lat', 90), 'lon' => $num('lon', 180), 'dist' => $num('dist_from_line_m', 100000)],
 			);
+			$this->storeDashReset($session['asset_id'], $startMs, $item['dash_reset_utc'] ?? null, $item['used_at_dash_reset_l'] ?? null);
 			return true;
 		}
 		$this->s->execute(
@@ -600,7 +608,44 @@ final class Telemetry {
 				'lat' => $num('lat', 90), 'lon' => $num('lon', 180), 'dist' => $num('dist_from_line_m', 100000),
 			],
 		);
+		$this->storeDashReset($session['asset_id'], $startMs, $item['dash_reset_utc'] ?? null, $item['used_at_dash_reset_l'] ?? null);
 		return true;
+	}
+
+	/**
+	 * Store a dash_reset item (the driver reset the dash's fuel count: the MRK
+	 * press) on the bridge's pit stop it names by pit_start_utc. False when it
+	 * names none, the stop isn't stored, or the item is unusable: a press with
+	 * no stop (before the race, a stop the bridge didn't track) has no fill to
+	 * count from.
+	 */
+	private function dashReset(array $session, array $item): bool {
+		$pitMs = self::utcMs($item['pit_start_utc'] ?? null);
+		if ($session['asset_id'] === null || $pitMs === null) {
+			return false;
+		}
+		return $this->storeDashReset($session['asset_id'], $pitMs, $item['utc'] ?? null, $item['used_l'] ?? null);
+	}
+
+	/**
+	 * The reset point of the car's stop that started at $pitMs: when the press
+	 * began and the bridge's fuel used since the fill then. The latest press
+	 * stands (the dash counts from the last one); an older one changes nothing.
+	 */
+	private function storeDashReset(string $assetId, int $pitMs, mixed $utc, mixed $used): bool {
+		$atMs = self::utcMs($utc);
+		$litres = is_numeric($used) ? (float) $used : null;
+		if ($atMs === null || $litres === null || $litres < 0 || $litres > 100) {
+			return false;
+		}
+		return $this->s->execute(
+			'UPDATE telemetry_pit_stops SET dash_reset_at = :at, used_at_dash_reset_l = :used
+			 WHERE team_id = :team_id AND asset_id = :asset AND start_at = :start AND (dash_reset_at IS NULL OR dash_reset_at <= :at2)',
+			['asset' => $assetId, 'start' => self::dt($pitMs), 'at' => self::dt($atMs), 'at2' => self::dt($atMs), 'used' => round($litres, 3)],
+		) > 0 || $this->s->value(
+			'SELECT COUNT(*) FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :asset AND start_at = :start',
+			['asset' => $assetId, 'start' => self::dt($pitMs)],
+		) > 0;
 	}
 
 	/**

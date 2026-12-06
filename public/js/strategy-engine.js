@@ -274,6 +274,9 @@
 			if (anchored.rows[index]) {
 				row.dashAnchor = anchored.rows[index];
 				dashUsed = row.dashAnchor.used;
+			} else if (anchored.typedFill[index] !== null) {
+				// A typed reading counts from the driver's dash reset: since the fill it is more.
+				dashUsed = anchored.typedFill[index];
 			}
 			// Who wrote the reading: the sheet shows a typed one in bold.
 			var dashSrc = num(lap.dash_fuel_used_l) !== null ? FuelAnchor.sourceOf(lap, ordered[index + 1]) : null;
@@ -321,11 +324,12 @@
 			} else if (dashUsed !== null && (dashHigh === null || dashUsed >= dashHigh.litres)) {
 				dashHigh = { row: row, litres: dashUsed, est: estSince, n: nowN };
 			}
-			// Used dash shows every reading in the stint's count, typed ones too
-			// (the editor converts back: FuelAnchor.sinceFill with dashOffset).
+			// Used dash shows every reading in the stint's count, typed ones too.
 			// A pit row's reading after the fill starts the next stint, which counts from that fill.
 			row.dashOffset = afterFill !== null ? 0 : lineUsed;
 			row.usedDash = afterFill !== null ? afterFill : dashUsed;
+			// The same reading as the dash shows it (from the driver's reset): what the editor opens on.
+			row.dashReading = dashFill === null ? null : FuelAnchor.dashFromFill(dashFill, afterFill !== null || restart ? 0 : anchored.resetK[index]);
 			var estUsed = usedThisStint;    // what the rates alone said
 			var dashLeft = null;
 			if (dashUsed !== null && !(inCar !== null && !isPit)) {

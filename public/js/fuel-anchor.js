@@ -163,10 +163,12 @@
 		var lastRaw = null;
 		var carry = null;   // the in-lap's counter, when a ticked stop just ended a stint
 		var line = null;    // { i, after }: the row whose line the next stint counts from (fillToLine)
+		var reset = 0;      // the bridge's fuel used since the fill when the driver reset the dash (dashReset)
 		laps.forEach(function (lap, i) {
 			var raw = rawOf(lap, laps[i + 1]);
 			if (cur === null || (raw !== null && lastRaw !== null && raw < lastRaw - RAW_DROP_L)) {
-				cur = { rows: [], pairs: [], base: 0, carry: cur === null ? carry : null, line: cur === null ? line : null };
+				// A count that dropped with no stop is a fill nobody saw: no reset point is known for it.
+				cur = { rows: [], pairs: [], base: 0, carry: cur === null ? carry : null, line: cur === null ? line : null, reset: cur === null ? reset : 0 };
 				stints.push(cur);
 				lastRaw = null;
 				carry = null;
@@ -186,7 +188,7 @@
 			}
 			var dash = num(lap.dash_fuel_used_l);
 			var src = sourceOf(lap, laps[i + 1]);
-			var entry = { i: i, raw: raw, dash: dash, kind: src.kind, estimated: false };
+			var entry = { i: i, raw: raw, dash: dash, kind: src.kind, typed: src.kind === 'typed', estimated: false };
 			if (src.rawIsDash) {
 				full = dash;
 				entry.raw = raw = dash === null || !cur.base ? dash : Math.round((dash - cur.base) * 100) / 100;
@@ -201,6 +203,7 @@
 				carry = Number(lap.is_pit) && num(lap.telemetry_fuel_after_l) === null && full !== null ? full : null;
 				var after = fillToLine(lap, laps[i - 1]);
 				line = after === null ? null : { i: i, after: after };
+				reset = dashReset(lap, laps[i - 1], laps[i + 1], reset);
 				cur = null;
 			}
 		});
@@ -214,10 +217,12 @@
 					e.raw = estimateRaw(st.rows, pos);
 					e.estimated = e.raw !== null;
 				}
-				if (e.raw === null || e.raw <= 0) {
+				// The dash counts from the driver's reset: it pairs with the counter since then.
+				var since = e.raw === null ? null : e.raw - st.reset;
+				if (since === null || since <= 0) {
 					e.kind = null;
-				} else if (e.dash / e.raw >= PAIR_MIN && e.dash / e.raw <= PAIR_MAX) {
-					st.pairs.push({ typed: e.dash, raw: e.raw, index: e.i });
+				} else if (e.dash / since >= PAIR_MIN && e.dash / since <= PAIR_MAX) {
+					st.pairs.push({ typed: e.dash, raw: since, index: e.i });
 				} else {
 					e.kind = 'check';
 				}
@@ -228,6 +233,10 @@
 		// The fill-to-line litres, on the row whose line the next stint counts
 		// from, in that stint's calibrated frame (× its k) like its readings.
 		var lineAfter = laps.map(function () { return null; });
+		// A typed reading in litres since the fill (fillFromDash), and each row's
+		// reset point in its stint's calibrated frame (for the editor, dashFromFill).
+		var typedFill = laps.map(function () { return null; });
+		var resetK = laps.map(function () { return 0; });
 		var round2 = function (v) { return Math.round(v * 100) / 100; };
 		var prevK = null;
 		var lastK = null;
@@ -244,20 +253,25 @@
 			if (st.line) {
 				lineAfter[st.line.i] = round2(st.line.after * k);
 			}
+			var rk = round2(st.reset * k);
 			var at = null;
 			st.rows.forEach(function (e) {
+				resetK[e.i] = rk;
+				if (e.typed && e.dash !== null && rk) {
+					typedFill[e.i] = fillFromDash(e.dash, rk);
+				}
 				if (e.kind === 'check') {
-					out[e.i] = { used: e.dash, check: true, raw: e.raw, estimated: e.estimated, ratio: e.dash / e.raw };
+					out[e.i] = { used: fillFromDash(e.dash, rk), check: true, raw: e.raw, estimated: e.estimated, ratio: e.dash / (e.raw - st.reset) };
 					return;
 				}
 				if (e.kind === 'typed') {
-					at = { index: e.i, typed: e.dash, raw: e.raw, estimated: e.estimated };
+					at = { index: e.i, typed: e.dash, fill: fillFromDash(e.dash, rk), raw: e.raw, estimated: e.estimated };
 					return;
 				}
 				if (e.kind !== 'telemetry') {
 					return;
 				}
-				var used = at === null ? e.raw * k : at.typed + (e.raw - at.raw) * k;
+				var used = at === null ? e.raw * k : at.fill + (e.raw - at.raw) * k;
 				used = Math.round(used * 100) / 100;
 				if (at === null && !st.base && Math.abs(used - e.raw) < SAME_L) {
 					return;
@@ -275,7 +289,7 @@
 			// The stint after the last row hasn't started: it takes the k that applies now.
 			lineAfter[line.i] = round2(line.after * (lastK ? lastK.k : 1));
 		}
-		return { rows: out, k: lastK, carry: live, lineAfter: lineAfter };
+		return { rows: out, k: lastK, carry: live, lineAfter: lineAfter, typedFill: typedFill, resetK: resetK };
 	}
 
 	/**
@@ -295,6 +309,41 @@
 			return null;
 		}
 		return Number(lap.is_pit) || lap.flag === 'P' || (prev && Number(prev.is_pit)) ? after : null;
+	}
+
+	/**
+	 * The bridge's fuel used since the fill when the driver reset the dash's
+	 * fuel count after the stop (the MRK press: telemetry_dash_reset_l, on the
+	 * stop's row), for the stint after this row; 0 when none is known. A
+	 * Used dash typed from the dash counts from that reset. It needs the fill
+	 * the bridge saw (a reading after it on this row, or on the next when the
+	 * crew ticked the in-lap): a stint after a fill it missed counts its
+	 * litres from elsewhere. A line row after the crew's in-lap keeps the
+	 * in-lap's reset. With no press seen (older rows, a link hole) the reset
+	 * is taken to be at the fill: the dash is litres since the fill.
+	 */
+	function dashReset(lap, prev, next, current) {
+		var own = num(lap.telemetry_dash_reset_l);
+		var seen = num(lap.telemetry_fuel_after_l) !== null || (Number(lap.is_pit) && next && !Number(next.is_pit) && num(next.telemetry_fuel_after_l) !== null);
+		if (own !== null && seen) {
+			return own;
+		}
+		return own === null && fillToLine(lap, prev) !== null && prev && Number(prev.is_pit) ? current : 0;
+	}
+
+	/**
+	 * A typed Used dash (the driver's dash, counted from the reset) in litres
+	 * since the fill, and back. resetK: the stint's reset point × its k
+	 * (anchor().resetK), 0 when the reset is taken to be at the fill. The
+	 * sheet reads typed readings through fillFromDash; the editor and the lap
+	 * form open on dashFromFill, so what is typed is always a dash reading.
+	 */
+	function fillFromDash(dash, resetK) {
+		return dash === null || dash === undefined ? null : (resetK ? Math.round((dash + resetK) * 100) / 100 : dash);
+	}
+
+	function dashFromFill(fill, resetK) {
+		return fill === null || fill === undefined ? null : (resetK ? Math.round((fill - resetK) * 100) / 100 : fill);
 	}
 
 	/**
@@ -355,5 +404,5 @@
 		};
 	}
 
-	return { anchor: anchor, sourceOf: sourceOf, fillToLine: fillToLine, fromLine: fromLine, sinceFill: sinceFill, fitK: fitK, describe: describe, headerText: headerText, K_MIN: K_MIN, K_MAX: K_MAX };
+	return { anchor: anchor, sourceOf: sourceOf, fillToLine: fillToLine, fromLine: fromLine, sinceFill: sinceFill, fillFromDash: fillFromDash, dashFromFill: dashFromFill, fitK: fitK, describe: describe, headerText: headerText, K_MIN: K_MIN, K_MAX: K_MAX };
 });

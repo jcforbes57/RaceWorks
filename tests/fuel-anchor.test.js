@@ -441,4 +441,35 @@ test('stats: a stint measured at its stop (fill to fill) and one from the dash (
 	near(st.drivers.find((d) => d.driverId === 'preston').fuelPerLap, (61.49 - 3.02 + 2.51 + 2.95) / 25, 0.001, 'preston: from lap 41\'s line');
 });
 
+test('a typed reading counts from the driver\'s dash reset (stop 3: MRK at 0.505 L after the fill)', () => {
+	const specs = lineStint([{ raw: 5.46, dash: 4.8, source: 'typed' }, { raw: 8.4, source: 'telemetry', done: true }]);
+	const rs = rows(specs);
+	rs[20].telemetry_dash_reset_l = '0.505';
+	const r = S.compute(plan, rs);
+	const k = 4.8 / (5.46 - 0.505);   // the typed reading pairs with the counter since the reset
+	const resetK = Math.round(0.505 * k * 100) / 100;
+	const lineK = Math.round(2.51 * k * 100) / 100;
+	const l66 = byLabel(r, 22);
+	near(l66.fuelLeft, 86 - (4.8 + resetK), 0.001, 'fuel left: the fill less the typed reading plus the litres before the reset');
+	near(l66.usedDash, 4.8 + resetK - lineK, 0.001, 'shown from the line');
+	near(l66.dashReading, 4.8, 0.001, 'the editor opens on what the dash read');
+	const fill67 = Math.round((4.8 + resetK + (8.4 - 5.46) * k) * 100) / 100;
+	const l67 = byLabel(r, 23);
+	near(l67.fuelLeft, 86 - fill67, 0.001, 'telemetry anchored to it');
+	near(l67.dashReading, fill67 - resetK, 0.001, 'telemetry as the dash would read it');
+	assert.ok(!l66.dashAnchor || !l66.dashAnchor.check, 'not a check reading');
+	// The same sheet with no reset point: the reset is taken to be at the fill.
+	const plain = S.compute(plan, rows(specs));
+	near(byLabel(plain, 22).fuelLeft, 86 - 4.8, 0.001, 'no press seen: the dash counts from the fill, as before');
+	near(byLabel(plain, 22).dashReading, 4.8, 0.001, 'and opens on what was typed');
+});
+
+test('a reset point on a stop whose fill the bridge missed is not used', () => {
+	const specs = lineStint([{ raw: 5.46, dash: 4.8, source: 'typed' }]);
+	specs[20].after = undefined;
+	const rs = rows(specs);
+	rs[20].telemetry_dash_reset_l = '0.505';
+	near(byLabel(S.compute(plan, rs), 22).fuelLeft, byLabel(S.compute(plan, rows(specs)), 22).fuelLeft, 1e-9, 'as with none');
+});
+
 console.log(`${passed} fuel anchor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
