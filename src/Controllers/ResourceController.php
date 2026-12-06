@@ -150,8 +150,14 @@ final class ResourceController {
 		$action = $request->str('action');
 		$back = safe_next($request->str('back'), '/');
 		if ($action === 'undo' && isset($def['bulk'])) {
-			$n = scope()->transaction(fn ($s) => BulkUndo::apply($s, $name, $def['table'], $request->str('token')));
-			flash($n === null ? 'There is nothing to undo any more.' : 'Undone.', $n === null ? 'warn' : 'ok');
+			$r = scope()->transaction(fn ($s) => BulkUndo::apply($s, $name, $def, $request->str('token')));
+			if ($r === null) {
+				flash('There is nothing to undo any more.', 'warn');
+			} elseif ($r[1] > 0) {
+				flash(($r[0] > 0 ? 'Undone, except ' : 'Not undone: ') . plural($r[1], $def['label'], $def['plural'] ?? null) . ' changed since.', 'warn');
+			} else {
+				flash('Undone.');
+			}
 			return redirect($back);
 		}
 		$spec = $def['bulk'][$action] ?? null;
@@ -195,7 +201,7 @@ final class ResourceController {
 		if ($blocked) {
 			flash(ucfirst($what($done)) . ' ' . $spec['done'] . '; ' . count($blocked) . ' not: ' . implode(' ', array_unique($blocked)), 'warn');
 		} else {
-			$undo = $changed ? ['action' => '/' . $name . '/bulk', 'fields' => ['action' => 'undo', 'token' => BulkUndo::save(scope(), $name, $changed), 'back' => $back]] : null;
+			$undo = $changed ? ['action' => '/' . $name . '/bulk', 'fields' => ['action' => 'undo', 'token' => BulkUndo::save(scope(), $def['table'], $name, $action, $changed, $spec['group'] ?? null), 'back' => $back]] : null;
 			flash(ucfirst($what($done)) . ' ' . $spec['done'] . '.', 'ok', $undo);
 		}
 		return redirect($back);

@@ -3497,6 +3497,46 @@ $b->insert('bulk_undo', ['id' => $lsT2 = \RaceWorks\Core\Uuid::v7(), 'resource' 
 $lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsT2, 'back' => $lsBack], $lsEng);
 check($lsStatus($lsD) === 'done', 'another team\'s token does nothing');
 
+// Undo leaves alone what changed since: a row, or a whole job family.
+$lsUndo = fn (string $name, string $token) => \RaceWorks\BulkUndo::apply($a, $name, Resources::get($name), $token);
+$lsField = fn (string $id, string $col) => db()->value("SELECT $col FROM jobs WHERE id = :id", ['id' => $id]);
+$lsJ = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Teammate job', 'sort_order' => 40]);
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsJ), true);
+$lsPost('/jobs/bulk', ['action' => 'undone', 'ids' => [$lsJ], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsJ), true);   // a teammate ticks it again
+$a->update('jobs', $lsJ, ['done_at' => '2026-12-06 19:00:00']);
+check($lsUndo('jobs', $lsT) === [0, 1] && $lsStatus($lsJ) === 'done' && $lsField($lsJ, 'done_at') === '2026-12-06 19:00:00', 'Undo after a teammate re-ticked the job leaves their tick and time');
+
+$lsH3 = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Heading 3', 'sort_order' => 50]);
+$lsE = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH3, 'title' => 'Sub E', 'sort_order' => 10]);
+$lsF = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH3, 'title' => 'Sub F', 'sort_order' => 20]);
+$lsK = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Lone K', 'sort_order' => 60]);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsH3, $lsK], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsE), false);   // a teammate reopens one sub-job: its heading reopens too
+check($lsUndo('jobs', $lsT) === [1, 3], 'a family with one changed row is left whole; the rest is undone');
+check($lsStatus($lsK) === 'todo' && $lsStatus($lsE) === 'todo' && $lsStatus($lsF) === 'done' && $lsStatus($lsH3) === 'todo', '... Lone K reopened; Sub F keeps the tick, so the heading still agrees with its sub-jobs');
+
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsK], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+$lsRec = json_decode((string) db()->value('SELECT rows_json FROM bulk_undo WHERE id = :id', ['id' => $lsT]), true);
+$lsRec['rows'][$lsK]['before']['title'] = 'Renamed by a forged record';
+db()->update('bulk_undo', ['rows_json' => json_encode($lsRec)], ['id' => $lsT]);
+check($lsUndo('jobs', $lsT) === [1, 0] && $lsStatus($lsK) === 'todo' && $lsField($lsK, 'title') === 'Lone K', 'Undo writes only the action\'s own columns, whatever the record holds');
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsK], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+db()->update('bulk_undo', ['created_at' => gmdate('Y-m-d H:i:s', time() - \RaceWorks\BulkUndo::KEEP_SECONDS - 5)], ['id' => $lsT]);
+check($lsUndo('jobs', $lsT) === null && $lsStatus($lsK) === 'done', 'an Undo older than 10 minutes does nothing');
+
+$lsPost('/job-lists/bulk', ['action' => 'archive', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);
+$lsT = $lsToken();
+$a->update('job_lists', $lsList, ['archived_at' => null]);                    // restored on its own page ...
+$a->update('job_lists', $lsList, ['archived_at' => '2026-12-06 18:57:00']);   // ... and archived again on purpose
+$lsPost('/job-lists/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => '/jobs'], $lsEng);
+check($a->find('job_lists', $lsList)['archived_at'] === '2026-12-06 18:57:00', 'an old Undo of an archive leaves a newer archive alone');
+$a->update('job_lists', $lsList, ['archived_at' => null]);
+
 $lsPost('/job-lists/bulk', ['action' => 'archive', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);
 check($a->find('job_lists', $lsList)['archived_at'] !== null, 'bulk: a job list archives');
 $lsPost('/job-lists/bulk', ['action' => 'restore', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);

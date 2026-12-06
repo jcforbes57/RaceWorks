@@ -35,8 +35,10 @@ use RaceWorks\Core\Units;
  *               done: the flash ("3 jobs marked done"); run: fn(Scope, array
  *               $row) or 'delete' (the same delete as the form's); columns:
  *               what run may change, which makes it undoable (BulkUndo keeps
- *               their old values); touches: fn(Scope, ids) for the rows run
- *               may change besides the chosen ones; confirm: ask first;
+ *               their values before and after); touches: fn(Scope, ids) for
+ *               the rows run may change besides the chosen ones; group: the
+ *               column that makes rows one family for Undo (a job's
+ *               parent_id); confirm: ask first;
  *               kind: 'danger' for what can't be undone (a delete), which
  *               rw.css styles as such ([data-kind]).
  *   plural      the label for several, when adding "s" is wrong (people)
@@ -844,9 +846,9 @@ final class Resources {
 				},
 				'trail' => fn (?array $row, ?array $parent) => [['Jobs', '/jobs'], [$parent['title'] ?? 'Job list', '/job-lists/' . ($parent['id'] ?? $row['list_id'] ?? '')]],
 				'bulk' => [
-					'done' => ['label' => 'Done', 'done' => 'marked done', 'columns' => ['status', 'done_at', 'done_by'], 'touches' => $jobFamily,
+					'done' => ['label' => 'Done', 'done' => 'marked done', 'columns' => ['status', 'done_at', 'done_by'], 'touches' => $jobFamily, 'group' => 'parent_id',
 						'run' => fn (Scope $s, array $row) => \RaceWorks\Jobs::setDone($s, $row, true)],
-					'undone' => ['label' => 'Not done', 'done' => 'marked not done', 'columns' => ['status', 'done_at', 'done_by'], 'touches' => $jobFamily,
+					'undone' => ['label' => 'Not done', 'done' => 'marked not done', 'columns' => ['status', 'done_at', 'done_by'], 'touches' => $jobFamily, 'group' => 'parent_id',
 						'run' => fn (Scope $s, array $row) => \RaceWorks\Jobs::setDone($s, $row, false)],
 					'delete' => ['label' => 'Delete', 'done' => 'deleted', 'run' => 'delete', 'confirm' => true, 'kind' => 'danger'],
 				],
