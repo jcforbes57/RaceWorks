@@ -31,20 +31,28 @@ final class PlannedNotes {
 	/**
 	 * Set the note for a seq, or clear it with null/blank. Returns 'planned' when
 	 * it is kept as a planned note, 'row' when the lap's row appeared first and
-	 * the text was appended to that row's notes instead.
+	 * the text was appended to that row's notes instead. $replaces: planned
+	 * text already folded into the row that this note takes the place of (a
+	 * note still being typed when its lap's row arrived); it is taken out of
+	 * the row's notes first, whatever else they hold now.
 	 *
 	 * The plan row is locked first, as storeLaps and the fills do, so a note
 	 * saved as a row is created lands on the row or is folded into it, never
 	 * orphaned under a seq that already has one.
 	 */
-	public static function set(Scope $s, string $planId, int $seq, ?string $note): string {
+	public static function set(Scope $s, string $planId, int $seq, ?string $note, ?string $replaces = null): string {
 		$note = mb_substr(trim((string) $note), 0, self::MAX);
-		return $s->transaction(function () use ($s, $planId, $seq, $note) {
+		$replaces = trim((string) $replaces);
+		return $s->transaction(function () use ($s, $planId, $seq, $note, $replaces) {
 			$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $planId]);
 			$lap = $s->one('SELECT id, notes FROM strategy_laps WHERE plan_id = :plan AND team_id = :team_id AND seq = :seq AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1', ['plan' => $planId, 'seq' => $seq]);
 			if ($lap !== null) {
+				$notes = $replaces !== '' ? self::withoutPlanned($lap['notes'], $replaces) : $lap['notes'];
 				if ($note !== '') {
-					$s->update('strategy_laps', $lap['id'], ['notes' => self::merge($lap['notes'], $note)]);
+					$notes = self::merge($notes, $note);
+				}
+				if ($notes !== $lap['notes']) {
+					$s->update('strategy_laps', $lap['id'], ['notes' => $notes === '' ? null : $notes]);
 				}
 				return 'row';
 			}
@@ -70,6 +78,31 @@ final class PlannedNotes {
 			return $existing;
 		}
 		return mb_substr($existing === '' ? $planned : $existing . self::JOIN . $planned, 0, self::MAX);
+	}
+
+	/**
+	 * $notes with a planned note folded into it ("notes · planned", cut at
+	 * MAX by merge) taken back out; null when nothing is left. The JS twin
+	 * is RWInlineEdit.withoutPlanned (public/js/inline-edit.js).
+	 */
+	public static function withoutPlanned(?string $notes, string $planned): ?string {
+		$notes = trim((string) $notes);
+		$planned = trim($planned);
+		if ($planned === '' || $notes === '') {
+			return $notes === '' ? null : $notes;
+		}
+		if ($notes === $planned) {
+			return null;
+		}
+		if (str_ends_with($notes, self::JOIN . $planned)) {
+			return mb_substr($notes, 0, mb_strlen($notes) - mb_strlen(self::JOIN . $planned));
+		}
+		$at = mb_strrpos($notes, self::JOIN);
+		$tail = $at === false ? '' : mb_substr($notes, $at + mb_strlen(self::JOIN));
+		if (mb_strlen($notes) >= self::MAX && $tail !== '' && str_starts_with($planned, $tail)) {
+			return mb_substr($notes, 0, $at);
+		}
+		return $notes;
 	}
 
 	/** $notes with the segment $auto taken out of a joined note; null when nothing is left. A note without it comes back as it was. */

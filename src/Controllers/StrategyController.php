@@ -492,7 +492,7 @@ final class StrategyController {
 		]);
 	}
 
-	/** Set or clear the note on a lap that has no row yet: {seq, note}. */
+	/** Set or clear the note on a lap that has no row yet: {seq, note}, or merge it into the row that arrived in place of `replaces`. */
 	public function savePlannedNote(Request $request, string $id): Response {
 		$plan = $this->plan($id);
 		$editor = $this->editorInfo($plan);
@@ -502,10 +502,11 @@ final class StrategyController {
 		$body = $request->json();
 		$seq = $body['seq'] ?? null;
 		$note = $body['note'] ?? null;
-		if (!is_int($seq) || $seq < 1 || $seq > 5000 || ($note !== null && !is_string($note))) {
+		$replaces = $body['replaces'] ?? null;
+		if (!is_int($seq) || $seq < 1 || $seq > 5000 || ($note !== null && !is_string($note)) || ($replaces !== null && !is_string($replaces))) {
 			return Response::json(['error' => 'Send a lap number and a note.'], 400);
 		}
-		$where = PlannedNotes::set(scope(), $plan['id'], $seq, $note);
+		$where = PlannedNotes::set(scope(), $plan['id'], $seq, $note, $replaces);
 		$this->bumpPlan($plan['id']);
 		return Response::json([
 			'ok' => true,

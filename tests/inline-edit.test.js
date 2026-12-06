@@ -187,25 +187,36 @@ test('re-anchoring follows the lap by id when rows move', () => {
 
 // Race1 lap 163: "bug: cant make notes on the current lap". The note is typed on
 // the lap in progress (a forecast row) and the lap completes mid-sentence.
+const arrived = (rows, editor, typed) => { const a = IE.arrivedNote(rows, editor, typed); return a && { id: a.id, value: a.value, offset: a.offset, opening: a.opening }; };
 test('a note typed on the current lap follows it onto its row when the lap completes', () => {
 	const ahead = [{ id: 'l163', seq: 163, notes: null }, { id: 'forecast-164', seq: 164, predicted: true, notes: null }];
 	const editor = { id: 'forecast-164', key: 'notes', opening: '' };
 	assert.strictEqual(IE.arrivedNote(ahead, editor, 'Hit by 120 '), null, 'still in progress: no row yet');
 	const done = [{ id: 'l163', seq: 163, notes: null }, { id: 'l164', seq: 164, notes: null }, { id: 'forecast-165', seq: 165, predicted: true }];
-	assert.deepStrictEqual(IE.arrivedNote(done, editor, 'Hit by 120 '), { id: 'l164', value: 'Hit by 120 ', offset: 0, opening: '' });
+	assert.deepStrictEqual(arrived(done, editor, 'Hit by 120 '), { id: 'l164', value: 'Hit by 120 ', offset: 0, opening: '' });
 	// The row arrived with its own note: kept, the typing goes after it and the caret moves with it.
 	const auto = [{ id: 'l164', seq: 164, notes: 'refuel detected' }];
-	assert.deepStrictEqual(IE.arrivedNote(auto, editor, 'Hit by 120 '), { id: 'l164', value: 'refuel detected · Hit by 120 ', offset: 18, opening: 'refuel detected' });
-	// Nothing typed: the row's notes as they are.
-	assert.deepStrictEqual(IE.arrivedNote(auto, editor, ''), { id: 'l164', value: 'refuel detected', offset: 15, opening: 'refuel detected' });
+	assert.deepStrictEqual(arrived(auto, editor, 'Hit by 120 '), { id: 'l164', value: 'refuel detected · Hit by 120 ', offset: 18, opening: 'refuel detected' });
+	assert.deepStrictEqual(arrived(auto, editor, ''), { id: 'l164', value: 'refuel detected · ', offset: 18, opening: 'refuel detected' }, 'nothing typed yet: ready to type after the row\'s note');
 });
 
 test('a saved planned note the server folded into the arriving row is what the typing replaces', () => {
 	const editor = { id: 'forecast-164', key: 'notes', opening: 'box' };
-	assert.deepStrictEqual(IE.arrivedNote([{ id: 'l164', seq: 164, notes: 'refuel detected · box' }], editor, 'box now'),
+	assert.deepStrictEqual(arrived([{ id: 'l164', seq: 164, notes: 'refuel detected · box' }], editor, 'box now'),
 		{ id: 'l164', value: 'refuel detected · box now', offset: 18, opening: 'refuel detected · box' });
 	assert.strictEqual(IE.arrivedNote([{ id: 'l164', seq: 164, notes: 'box' }], editor, 'box now').value, 'box now');
-	assert.strictEqual(IE.arrivedNote([{ id: 'l164', seq: 164, notes: 'refuel detected · box' }], editor, '').value, 'refuel detected', 'cleared: only the row\'s own note left');
+	assert.strictEqual(IE.arrivedNote([{ id: 'l164', seq: 164, notes: 'refuel detected · box' }], editor, '').value, 'refuel detected · ', 'cleared: only the row\'s own note left');
+});
+
+test('a folded note cut at 255 is still recognised, and the moved text never passes 255', () => {
+	const long = 'r'.repeat(250);
+	const folded = (long + ' · box now').slice(0, 255);
+	const a = IE.arrivedNote([{ id: 'l164', seq: 164, notes: folded }], { id: 'forecast-164', key: 'notes', opening: 'box now' }, 'box now!');
+	assert.strictEqual(a.value, (long + ' · box now!').slice(0, 255));
+	assert.ok(a.value.length <= 255);
+	assert.strictEqual(a.value.indexOf('box now'), a.value.lastIndexOf('box now'), 'the planned text only once');
+	assert.strictEqual(IE.withoutPlanned(folded, 'box now'), long);
+	assert.strictEqual(IE.withoutPlanned('a · b', 'c'), 'a · b');
 });
 
 test('arrivedNote: only a note editor on a forecast lap moves', () => {
@@ -214,6 +225,19 @@ test('arrivedNote: only a note editor on a forecast lap moves', () => {
 	assert.strictEqual(IE.arrivedNote(rows, { id: 'l163', key: 'notes', opening: '' }, 'x'), null);
 	assert.strictEqual(IE.arrivedNote(rows, null, 'x'), null);
 	assert.strictEqual(IE.arrivedNote([{ id: 'forecast-164', seq: 164, predicted: true }], { id: 'forecast-164', key: 'notes', opening: '' }, 'x'), null);
+});
+
+// The review's S3: the row arrives with no notes, telemetry writes "refuel detected" on it while the note is
+// still being typed. The save must merge into the notes as they are then (server side), never overwrite them.
+test('saving a moved note sends only the typing, to be merged on the server, never the whole cell', () => {
+	const a = IE.arrivedNote([{ id: 'l164', seq: 164, notes: null }], { id: 'forecast-164', key: 'notes', opening: '' }, 'Hit by 120 ');
+	assert.deepStrictEqual(IE.movedNoteSave(a.moved, 'Hit by 120 this lap'), { seq: 164, note: 'Hit by 120 this lap', replaces: '' });
+	const b = IE.arrivedNote([{ id: 'l164', seq: 164, notes: 'refuel detected · box' }], { id: 'forecast-164', key: 'notes', opening: 'box' }, 'box now');
+	assert.deepStrictEqual(IE.movedNoteSave(b.moved, 'refuel detected · box now, nose damage'), { seq: 164, note: 'box now, nose damage', replaces: 'box' });
+	assert.deepStrictEqual(IE.movedNoteSave(b.moved, 'refuel detected · '), { seq: 164, note: '', replaces: 'box' });
+	assert.deepStrictEqual(IE.movedNoteSave(b.moved, 'refuel detected'), { seq: 164, note: '', replaces: 'box' }, 'the separator taken off too');
+	assert.strictEqual(IE.movedNoteSave(b.moved, 'fuel ok · box now'), null, 'the row\'s own note edited: a whole-cell edit');
+	assert.strictEqual(IE.movedNoteSave(null, 'x'), null);
 });
 
 test('initial text of each editable cell', () => {

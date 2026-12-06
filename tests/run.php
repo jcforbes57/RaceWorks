@@ -2866,6 +2866,25 @@ check($pnLaps()[0]['notes'] === 'late exit · check mirrors · again' && $pnNote
 $sl($pnPlan, [$slLap($firstId, 1, ['notes' => 'edited'])]);
 check($pnLaps()[0]['notes'] === 'edited', 'planned notes: the row\'s own edit replaces its notes as usual');
 
+// A note still being typed when its lap's row arrived (the sheet moves the editor onto the row): merged into the row's
+// notes as they are when it is saved, so a note the server added meanwhile stays.
+$pnRow = fn (int $seq) => $a->value('SELECT notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = :q AND deleted_at IS NULL', ['p' => $pnPlan, 'q' => $seq]);
+$sl($pnPlan, [$slLap(Uuid::v7(), 4)]);
+$a->execute("UPDATE strategy_laps SET notes = 'refuel detected' WHERE team_id = :team_id AND plan_id = :p AND seq = 4", ['p' => $pnPlan]);
+check(PlannedNotes::set($a, $pnPlan, 4, 'Hit by 120 this lap', '') === 'row' && $pnRow(4) === 'refuel detected · Hit by 120 this lap',
+	'planned notes: a moved note added to a row the server wrote "refuel detected" on meanwhile keeps that note');
+PlannedNotes::set($a, $pnPlan, 5, 'box');
+$sl($pnPlan, [$slLap(Uuid::v7(), 5, ['notes' => 'refuel detected'])]);
+check($pnRow(5) === 'refuel detected · box', 'planned notes: (setup) the planned note folded into the arriving row');
+PlannedNotes::set($a, $pnPlan, 5, 'box now', 'box');
+check($pnRow(5) === 'refuel detected · box now', 'planned notes: the typed text takes the place of the planned text it was edited from, the row\'s own note stays');
+PlannedNotes::set($a, $pnPlan, 5, '', 'box now');
+check($pnRow(5) === 'refuel detected', 'planned notes: typed text cleared: only the row\'s own note is left');
+$pnLong = str_repeat('r', 250);
+check(PlannedNotes::withoutPlanned(mb_substr($pnLong . ' · box now', 0, 255), 'box now') === $pnLong && PlannedNotes::withoutPlanned('a · b', 'c') === 'a · b'
+	&& PlannedNotes::withoutPlanned('box', 'box') === null && PlannedNotes::withoutPlanned('refuel detected', '') === 'refuel detected',
+	'planned notes: a folded note is taken back out, also when merge cut it at 255');
+
 // An insert that fails takes the delete with it.
 try {
 	$a->transaction(function ($sc) use ($pnPlan, $pnNote) {

@@ -80,17 +80,37 @@
 		return -1;
 	}
 
+	// A planned note folded into a row's notes ("notes · planned", cut at
+	// NOTE_MAX like the server does) taken back out: the notes without it.
+	// The JS twin of PlannedNotes::withoutPlanned (src/PlannedNotes.php).
+	var NOTE_JOIN = ' \u00b7 ';
+	var NOTE_MAX = 255;
+	function withoutPlanned(notes, planned) {
+		notes = String(notes || '').trim();
+		planned = String(planned || '').trim();
+		if (!planned) { return notes; }
+		if (notes === planned) { return ''; }
+		if (notes.slice(-(NOTE_JOIN.length + planned.length)) === NOTE_JOIN + planned) {
+			return notes.slice(0, notes.length - NOTE_JOIN.length - planned.length);
+		}
+		var at = notes.lastIndexOf(NOTE_JOIN);
+		var tail = at >= 0 ? notes.slice(at + NOTE_JOIN.length) : '';
+		if (notes.length >= NOTE_MAX && tail && planned.indexOf(tail) === 0) {
+			return notes.slice(0, at);
+		}
+		return notes;
+	}
+
 	// A note being typed on a forecast lap whose row has just arrived (the lap
 	// in progress completed while typing): the editor moves onto that row and
 	// the typing carries on there. The row's notes may already hold other
 	// text (a "refuel detected"), and the server folds a saved planned note
-	// into it as "notes · planned"; the planned text the editor opened with is
-	// what the typed text replaces. Returns { id, value, offset, opening }:
-	// the row, the text the editor holds now, how far the typed text moved
-	// right (for the caret) and the row's notes as they are (what a save
-	// compares with). null when the editor is not a note on a forecast lap,
-	// or its lap has no row yet.
-	var NOTE_JOIN = ' \u00b7 ';
+	// into it; the planned text the editor opened with is what the typed text
+	// replaces. Returns { id, value, offset, opening, moved }: the row, the
+	// text the editor holds now (the row's own notes, then the typing), how
+	// far the typed text moved right (for the caret), the row's notes as they
+	// are, and what movedNoteSave needs to save it. null when the editor is
+	// not a note on a forecast lap, or its lap has no row yet.
 	function arrivedNote(rows, editor, typed) {
 		var m = editor && editor.key === 'notes' ? /^forecast-(\d+)$/.exec(String(editor.id)) : null;
 		if (!m) { return null; }
@@ -101,15 +121,32 @@
 		if (!row) { return null; }
 		var notes = String(row.notes || '').trim();
 		var open = String(editor.opening || '').trim();
-		var base = notes;
-		if (open && notes === open) {
-			base = '';
-		} else if (open && notes.slice(-(NOTE_JOIN.length + open.length)) === NOTE_JOIN + open) {
-			base = notes.slice(0, notes.length - NOTE_JOIN.length - open.length);
-		}
+		var base = withoutPlanned(notes, open);
 		var text = String(typed === null || typed === undefined ? '' : typed);
-		var prefix = base && text.trim() ? base + NOTE_JOIN : base;
-		return { id: row.id, value: prefix + (text.trim() ? text : ''), offset: prefix.length, opening: notes };
+		var prefix = base ? base + NOTE_JOIN : '';
+		return {
+			id: row.id,
+			value: (prefix + (text.trim() ? text : '')).slice(0, NOTE_MAX),
+			offset: prefix.length,
+			opening: notes,
+			moved: { seq: Number(m[1]), prefix: prefix, replaces: open }
+		};
+	}
+
+	// Saving a moved note editor (arrivedNote's moved): the typed text after
+	// the row's own notes goes to the server as a planned note for the seq,
+	// which merges it into the row's notes as they are then (and takes out
+	// the planned text it replaces), so a note the server added meanwhile is
+	// never overwritten. { seq, note, replaces }; null when the row's own
+	// notes in front were edited too: then the whole cell is the edit.
+	function movedNoteSave(moved, value) {
+		var v = String(value === null || value === undefined ? '' : value);
+		if (!moved || v.slice(0, moved.prefix.length) !== moved.prefix) {
+			// The separator alone taken off is not an edit of the notes in front.
+			if (moved && moved.prefix && v === moved.prefix.slice(0, -NOTE_JOIN.length)) { return { seq: moved.seq, note: '', replaces: moved.replaces }; }
+			return null;
+		}
+		return { seq: moved.seq, note: v.slice(moved.prefix.length).trim(), replaces: moved.replaces };
 	}
 
 	var blank = function (v) { return v === null || v === undefined; };
@@ -201,6 +238,6 @@
 		return { lap: next, changed: changed };
 	}
 
-	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, arrivedNote: arrivedNote, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
+	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, arrivedNote: arrivedNote, movedNoteSave: movedNoteSave, withoutPlanned: withoutPlanned, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
 		seenOf: seenOf, withSeen: withSeen, applyEdit: applyEdit };
 });

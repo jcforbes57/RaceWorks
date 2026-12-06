@@ -423,11 +423,12 @@
 		if (arrived && find(arrived.id)) {
 			// The lap in progress completed while its note was being typed: the
 			// editor moves onto the new row with the text and the caret, and
-			// typing carries on; leaving it saves the row's notes.
+			// typing carries on; leaving it merges the typing into the row's notes on the server.
 			var moving = inline.open;
 			moving.id = arrived.id;
 			moving.seen = IE.seenOf(find(arrived.id));
 			moving.opening = arrived.opening;
+			moving.moved = arrived.moved;
 			moving.el.value = arrived.value;
 			if (caret) { caret = { start: caret.start + arrived.offset, end: caret.end + arrived.offset }; }
 		} else if (inline.open && IE.reanchor(rows, inline.open) < 0) {
@@ -3471,15 +3472,20 @@
 	}
 
 	// A note on a lap with no row yet is saved at once, by lap number; it is not queued with the laps.
-	function savePlannedNote(seq, value, before, id) {
+	// replaces (a moved editor, IE.movedNoteSave): the lap's row is there, and the
+	// server merges the text into its notes in place of that planned text.
+	function savePlannedNote(seq, value, before, id, replaces) {
 		var text = String(value || '').trim().slice(0, 255);
-		var was = state.planned[seq] || '';
+		var onRow = replaces !== undefined;
+		var was = onRow ? replaces : (state.planned[seq] || '');
 		if (text === was) { return { saved: false }; }
 		if (before) { before(); }
 		inline.flash = { id: id, key: 'notes' };
-		if (text) { state.planned[seq] = text; } else { delete state.planned[seq]; }
+		if (!onRow) {
+			if (text) { state.planned[seq] = text; } else { delete state.planned[seq]; }
+		}
 		render();
-		RW.postJSON('/strategy/' + planId + '/planned-note', { seq: seq, note: text })
+		RW.postJSON('/strategy/' + planId + '/planned-note', onRow ? { seq: seq, note: text, replaces: replaces } : { seq: seq, note: text })
 			.then(function (res) {
 				state.planned = res.planned_notes;
 				adoptRevision(res.revision, !!res.appended);
@@ -3488,7 +3494,9 @@
 			.catch(function (err) {
 				var lost = err.status === 409 && err.data && err.data.editor;
 				if (lost) { state.editor = err.data.editor; }
-				if (was) { state.planned[seq] = was; } else { delete state.planned[seq]; }
+				if (!onRow) {
+					if (was) { state.planned[seq] = was; } else { delete state.planned[seq]; }
+				}
 				state.problem = lost ? 'You are no longer in control. That note was not saved.' : 'Offline. That note was not saved.';
 				render();
 				poll();
@@ -3506,7 +3514,9 @@
 	function closeInline(save) {
 		var o = inline.open;
 		if (!o) { return true; }
-		var res = save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline, o.opening) : { saved: false };
+		var moved = save && o.el && state.editor.is_me && o.moved ? IE.movedNoteSave(o.moved, o.el.value) : null;
+		var res = moved ? savePlannedNote(moved.seq, moved.note, dropInline, o.id, moved.replaces)
+			: (save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline, o.opening) : { saved: false });
 		if (res.error) {
 			o.error = res.error;
 			paintInlineError();
