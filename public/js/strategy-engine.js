@@ -1647,21 +1647,27 @@
 	 * forecast on the sheet maps to its own display:
 	 *   'running'   nothing changes: the clock, the stop call and the
 	 *               forecast rows as always
-	 *   'finished'  Race Monitor's finish (sessionOver official), or the
-	 *               scheduled end (green flag + race length) has passed and
-	 *               the car has not crossed for 2 expected laps
+	 *   'finished'  Race Monitor's finish (sessionOver official), or both
+	 *               the scheduled end (green flag + race length) and the
+	 *               sheet's own clock end (last crossing + its time left)
+	 *               have passed and the car has been quiet for the end
+	 *               window (endQuietMs)
 	 *   'retired'   the crew marked the car retired
 	 *
 	 * in: sessionOver's inputs, plus
 	 *   scheduledEndMs  wall clock of the green flag + the race length (null: not set)
+	 *   minStopMs       the plan's minimum stop (null: none)
 	 *   redFlag         the car is under a red flag now (a red can run past
 	 *                   the scheduled end with the official clock stopped)
 	 *   retired         { lap, atMs } once the crew marked the car retired, else null
 	 *
-	 * The scheduled end is only trusted once the car has gone quiet: a red
-	 * that stopped the official clock earlier puts the real end later, and
-	 * the car is still crossing then. Race Monitor's own clock end, when it
-	 * is still ahead, also keeps the session running.
+	 * Mid-race stops and repairs never end the session. The scheduled end
+	 * alone proves nothing (a late green, or a red that stopped the official
+	 * clock, runs the race past it), so the sheet's clock end must have
+	 * passed too: it counts the laps actually run, so it absorbs both. With
+	 * no time left known there is no such end. A stale or absent live feed
+	 * is never taken as a sign of the end; Race Monitor's clock end, when it
+	 * is still ahead, and a red flag keep the session running.
 	 *
 	 * Returns sessionOver's result with state, and why: 'retired',
 	 * 'scheduled' or sessionOver's; over is true whenever state is not
@@ -1691,13 +1697,32 @@
 		var now = num(inp.nowMs);
 		var lap = num(inp.expectedLapMs);
 		var rmEnd = num(inp.endMs);
-		if (crossing === null || sched === null || now === null || !(lap > 0) || inp.redFlag) {
+		var left = num(inp.timeLeftMs);
+		if (crossing === null || sched === null || now === null || left === null || !(lap > 0) || inp.redFlag) {
 			return out;
 		}
-		if (now > sched && now - crossing > 2 * lap && !(rmEnd !== null && rmEnd > now)) {
+		var sheetEnd = crossing + left;
+		if (now > Math.max(sched, sheetEnd) && now - crossing > endQuietMs(lap, inp.minStopMs)
+			&& !(rmEnd !== null && rmEnd > now)) {
 			return ended('finished', 'scheduled');
 		}
 		return out;
+	}
+
+	/**
+	 * How long the car must have been quiet (no crossing) before the
+	 * schedule may end the session: longer than any stop or repair, at
+	 * least 2 expected laps, the minimum stop and a lap, and 15 minutes.
+	 */
+	function endQuietMs(lapMs, minStopMs) {
+		return Math.max(2 * lapMs, (num(minStopMs) || 0) + lapMs, 15 * 60000);
+	}
+
+	/** A track red flag in the flags log with no end yet (the flags log's incidents). */
+	function redOpen(incidents) {
+		return (incidents || []).some(function (i) {
+			return i.scope === 'track' && i.level === 'red' && (i.end_ms === null || i.end_ms === undefined);
+		});
 	}
 
 	/** Whether a sessionState (or a bare sessionOver result) says the session has ended. */
@@ -2171,6 +2196,8 @@
 		raceOverChanged: raceOverChanged,
 		sessionState: sessionState,
 		sessionEnded: sessionEnded,
+		endQuietMs: endQuietMs,
+		redOpen: redOpen,
 		sessionView: sessionView,
 		finalLap: finalLap,
 		redPeriods: redPeriods,

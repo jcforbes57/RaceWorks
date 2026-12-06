@@ -1166,11 +1166,16 @@ final class StrategyController {
 
 	/**
 	 * "Mark car retired" (the sheet's menu): {lap} marks the car retired on
-	 * that race lap, now; {lap: null} puts it back in the race. Audited as a
-	 * plan update; every sheet picks it up with the next revision.
+	 * that race lap, now; {lap: null} puts it back in the race. Race sheets
+	 * only; a lap past the last one run is taken as the last one (race laps:
+	 * pace rows don't count, as on the sheet). Audited as a plan update;
+	 * every sheet picks it up with the next revision.
 	 */
 	public function saveRetired(Request $request, string $id): Response {
-		$this->plan($id);
+		$plan = $this->plan($id);
+		if (($plan['mode'] ?? 'race') !== 'race') {
+			return Response::json(['error' => 'Only a race sheet has a retired car.'], 400);
+		}
 		$body = $request->json();
 		if (!array_key_exists('lap', $body)) {
 			return Response::json(['error' => 'Send the lap the car retired on, or null.'], 400);
@@ -1178,6 +1183,10 @@ final class StrategyController {
 		$lap = $body['lap'];
 		if ($lap !== null && (!is_int($lap) || $lap < 0 || $lap > 5000)) {
 			return Response::json(['error' => 'The lap is a whole number from 0 to 5000.'], 400);
+		}
+		if ($lap !== null) {
+			$run = (int) scope()->value("SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL AND COALESCE(flag, 'G') <> 'P'", ['p' => $id]);
+			$lap = min($lap, $run);
 		}
 		scope()->update('strategy_plans', $id, $lap === null
 			? ['retired_lap' => null, 'retired_at' => null]

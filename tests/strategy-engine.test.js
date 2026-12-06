@@ -1793,7 +1793,7 @@ test('sessionState: past the scheduled end, a car still crossing, a red flag or 
 	assert.strictEqual(S.sessionState(race2({ lastCrossingMs: null })).state, 'running', 'no laps');
 });
 
-test('sessionState: a red that stopped the official clock: running until the car stops crossing after the real end', () => {
+test('sessionState: a red that stopped the official clock: running until the car has been quiet for the end window after the real end', () => {
 	const start = 1e9, raceMs = 4 * 3600000, lapMs = 150000, redMs = 1800000;
 	const realEnd = start + raceMs + redMs;
 	let elapsed = 0, firstEnded = null, lastCrossing = null;
@@ -1808,8 +1808,47 @@ test('sessionState: a red that stopped the official clock: running until the car
 	}
 	assert.strictEqual(firstEnded, null, 'never ended while the car laps past the scheduled end');
 	assert.ok(lastCrossing >= realEnd);
-	const after = S.sessionState({ lastCrossingMs: lastCrossing, timeLeftMs: -redMs, nowMs: lastCrossing + 2 * lapMs + 1000, expectedLapMs: lapMs, scheduledEndMs: start + raceMs });
-	assert.strictEqual(after.state, 'finished', 'quiet for 2 laps after the checker');
+	const after = (quietMs) => S.sessionState({ lastCrossingMs: lastCrossing, timeLeftMs: -redMs, nowMs: lastCrossing + quietMs, expectedLapMs: lapMs, scheduledEndMs: start + raceMs }).state;
+	assert.strictEqual(after(2 * lapMs + 1000), 'running', '2 laps quiet after the checker is not yet the end');
+	assert.strictEqual(after(15 * 60000 - 1000), 'running');
+	assert.strictEqual(after(15 * 60000 + 1000), 'finished', 'quiet for 15 minutes after the checker');
+});
+
+// The review's cases (Preston: mid-race repairs must never end things). 4 h race, 2-min laps, no Race Monitor clock end.
+const MIN = 60000;
+const sched4h = Date.UTC(2026, 11, 6, 14, 0, 0) + 4 * 60 * MIN;
+const late = (over) => S.sessionState(Object.assign({ flag: 'green', endMs: null, expectedLapMs: 2 * MIN, scheduledEndMs: sched4h, redFlag: false, retired: null }, over));
+
+test('sessionState: a 20-min late green, a 5-min stop 10 min past the schedule: running (the sheet\'s clock has 12 min left)', () => {
+	assert.strictEqual(late({ lastCrossingMs: sched4h + 8 * MIN, timeLeftMs: 12 * MIN, nowMs: sched4h + 13 * MIN }).state, 'running');
+	// Even a stop long enough to pass the sheet's clock end stays running inside the 15-min window.
+	assert.strictEqual(late({ lastCrossingMs: sched4h + 8 * MIN, timeLeftMs: 12 * MIN, nowMs: sched4h + 22 * MIN }).state, 'running');
+});
+
+test('sessionState: a red flag now past the schedule with no live flag feed (last row green): running', () => {
+	assert.strictEqual(late({ flag: '', lastCrossingMs: sched4h - MIN, timeLeftMs: 30 * MIN, nowMs: sched4h + 10 * MIN }).state, 'running');
+});
+
+test('sessionState: an earlier red stopped the clock, a 6-min repair 15 min past the schedule: running, and still when the lap arrives', () => {
+	assert.strictEqual(late({ lastCrossingMs: sched4h + 15 * MIN, timeLeftMs: 15 * MIN, nowMs: sched4h + 21 * MIN }).state, 'running');
+	assert.strictEqual(late({ lastCrossingMs: sched4h + 22 * MIN, timeLeftMs: 13 * MIN, nowMs: sched4h + 22.5 * MIN }).state, 'running');
+});
+
+test('sessionState: no time left known: the schedule alone never ends it', () => {
+	assert.strictEqual(late({ lastCrossingMs: sched4h - 10 * MIN, timeLeftMs: null, nowMs: sched4h + 3 * 60 * MIN }).state, 'running');
+});
+
+test('endQuietMs: longer than any stop: 2 laps, the minimum stop and a lap, and 15 minutes', () => {
+	assert.strictEqual(S.endQuietMs(150000, null), 15 * MIN);
+	assert.strictEqual(S.endQuietMs(10 * MIN, null), 20 * MIN);
+	assert.strictEqual(S.endQuietMs(150000, 20 * MIN), 20 * MIN + 150000);
+});
+
+test('redOpen: a track red in the flags log with no end yet', () => {
+	assert.strictEqual(S.redOpen([{ scope: 'track', level: 'red', start_ms: 1, end_ms: null }]), true);
+	assert.strictEqual(S.redOpen([{ scope: 'track', level: 'red', start_ms: 1, end_ms: 5 }]), false);
+	assert.strictEqual(S.redOpen([{ scope: 'car', level: 'red', start_ms: 1, end_ms: null }]), false, 'the car\'s own alert is not a red flag');
+	assert.strictEqual(S.redOpen(null), false);
 });
 
 test('sessionState: Race Monitor\'s official finish is finished, with its reason', () => {

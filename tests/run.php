@@ -3315,18 +3315,24 @@ $rtRow = fn () => $a->find('strategy_plans', $tsPlan);
 check(str_contains($tsSheet, 'id="menu-retire"') && !str_contains($tsCall('GET', '/strategy/' . $tsPlan, $tsViewer)->body, 'id="menu-retire"'), 'retired: the sheet menu offers it to editors, not to viewers');
 check($rtPost($tsViewer, '{"lap":5}')->status === 403 && $rtRow()['retired_lap'] === null, 'retired: a viewer cannot mark the car retired');
 check($rtPost($tsEngineer, '{"lap":"x"}')->status === 400 && $rtPost($tsEngineer, '{"lap":-1}')->status === 400 && $rtPost($tsEngineer, '{}')->status === 400 && $rtRow()['retired_lap'] === null, 'retired: a lap that is not a whole number, or none sent, is refused and nothing is stored');
+foreach ([1 => 'G', 2 => 'P', 3 => 'G', 4 => 'Y'] as $rtSeq => $rtFlag) {
+	$a->insert('strategy_laps', ['plan_id' => $tsPlan, 'seq' => $rtSeq, 'flag' => $rtFlag, 'lap_ms' => 95000], false);
+}
 $rtRev = (int) $rtRow()['revision'];
-$rtRes = $rtPost($tsEngineer, '{"lap":119}');
+$rtRes = $rtPost($tsEngineer, '{"lap":2}');
 $rtNow = $rtRow();
-check($rtRes->status === 200 && (int) $rtNow['retired_lap'] === 119 && $rtNow['retired_at'] !== null && abs(strtotime($rtNow['retired_at'] . ' UTC') - time()) < 60 && (int) $rtNow['revision'] === $rtRev + 1
-	&& (int) $tsJ($rtRes)['plan']['retired_lap'] === 119 && (int) $tsJ($rtRes)['revision'] === $rtRev + 1, 'retired: an editor marks the lap and the time, the revision steps and the plan comes back');
+check($rtRes->status === 200 && (int) $rtNow['retired_lap'] === 2 && $rtNow['retired_at'] !== null && abs(strtotime($rtNow['retired_at'] . ' UTC') - time()) < 60 && (int) $rtNow['revision'] === $rtRev + 1
+	&& (int) $tsJ($rtRes)['plan']['retired_lap'] === 2 && (int) $tsJ($rtRes)['revision'] === $rtRev + 1, 'retired: an editor marks the lap and the time, the revision steps and the plan comes back');
+check($rtPost($tsEngineer, '{"lap":119}')->status === 200 && (int) $rtRow()['retired_lap'] === 3, 'retired: a lap past the last one run is the last race lap (the pace row not counted)');
 $rtState = $tsJ($tsCall('GET', '/strategy/' . $tsPlan . '/state', $tsViewer, null, null, ['rev' => '-1']));
-check((int) $rtState['plan']['retired_lap'] === 119 && $rtState['plan']['retired_at'] === $rtNow['retired_at'], 'retired: a viewer\'s sheet gets the mark with the plan');
+check((int) $rtState['plan']['retired_lap'] === 3 && $rtState['plan']['retired_at'] !== null, 'retired: a viewer\'s sheet gets the mark with the plan');
 $rtAudit = $a->all("SELECT changes FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_plans' AND entity_id = :id AND changes LIKE '%retired_lap%' ORDER BY created_at, id", ['id' => $tsPlan]);
-check(count($rtAudit) === 1, 'retired: marking is in the change log');
+check(count($rtAudit) === 2, 'retired: marking (and changing the lap) is in the change log');
 $rtPost($tsEngineer, '{"lap":null}');
-check($rtRow()['retired_lap'] === null && $rtRow()['retired_at'] === null && count($a->all("SELECT id FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_plans' AND entity_id = :id AND changes LIKE '%retired_lap%'", ['id' => $tsPlan])) === 2,
+check($rtRow()['retired_lap'] === null && $rtRow()['retired_at'] === null && count($a->all("SELECT id FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_plans' AND entity_id = :id AND changes LIKE '%retired_lap%'", ['id' => $tsPlan])) === 3,
 	'retired: "Car back in the race" clears it, also in the change log');
+$rtPractice = $a->insert('strategy_plans', ['event_id' => $tsEvent, 'name' => 'FP1', 'mode' => 'practice', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+check($tsCall('POST', '/strategy/' . $rtPractice . '/retired', $tsEngineer, null, '{"lap":1}')->status === 400 && $a->find('strategy_plans', $rtPractice)['retired_lap'] === null, 'retired: only a race sheet takes the mark');
 // Deleting a track takes its sectors and corners with it.
 $a->delete('tracks', $tsTrackNoMap);
 check((int) $a->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrackNoMap]) === 0, 'sectors: deleting a track deletes its marks');

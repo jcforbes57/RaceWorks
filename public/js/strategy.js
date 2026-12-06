@@ -1474,7 +1474,9 @@
 		legend.className = 'race-legend';
 		var fin = !!state.raceOver;
 		var finWord = state.session && state.session.state === 'retired' ? 'retired' : 'finished';
-		legend.appendChild(cell('span', fin ? 'Lap ' + s.lap + ' · ' + fmtClock(s.elapsedMs) + ' run · ' + finWord
+		// The same final lap as the Race card's (the retired lap when one is marked).
+		var finLap = fin ? S.finalLap(rows, state.session) : null;
+		legend.appendChild(cell('span', fin ? 'Lap ' + (finLap ? finLap.lap : s.lap) + ' · ' + fmtClock(finLap ? finLap.elapsedMs : s.elapsedMs) + ' run · ' + finWord
 			: 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run · ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
 		var right = cell('span', '', 'race-windows');
 		right.appendChild(cell('span', '', 'race-expect'));
@@ -2398,7 +2400,8 @@
 			nowMs: serverNow(),
 			expectedLapMs: expectedLapMs(rows, last.flag || 'G'),
 			scheduledEndMs: green && length > 0 ? green + length : null,
-			redFlag: (liveFlagLetter() || last.flag) === 'R',
+			minStopMs: state.plan.min_stop_ms,
+			redFlag: (liveFlagLetter() || last.flag) === 'R' || S.redOpen(state.telemetry && state.telemetry.incidents),
 			retired: retired
 		});
 	}
@@ -2432,7 +2435,7 @@
 		var retired = end.state === 'retired';
 		if (!expected || !from || over) {
 			// Only an ended session is "Finished" or "Retired"; the sheet's own clock only says it has run out.
-			var overText = !over ? '' : (retired ? 'Retired' + (end.retiredLap ? ' on lap ' + end.retiredLap : '')
+			var overText = !over ? '' : (retired ? 'Retired' + (end.retiredLap !== null && end.retiredLap !== undefined ? ' on lap ' + end.retiredLap : '')
 				: ended ? (mode() === 'race' ? 'Finished' : 'Session over') + ' (' + OVER_WHY[end.why] + ')'
 				: 'Session over by the sheet\u2019s clock (' + OVER_WHY[end.why] + ')');
 			if (window.RWLapSectors) { window.RWLapSectors.release(); }
