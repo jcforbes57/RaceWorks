@@ -188,18 +188,65 @@ final class Timing {
 		);
 	}
 
+	/** How long before its start and after its planned end (ms) a sheet's session counts as on. */
+	public const SESSION_MARGIN_MS = 1_800_000;
+
+	/**
+	 * When a run sheet's own session is planned to be on, in ms, half-open
+	 * [from, to): from SESSION_MARGIN_MS before its start to SESSION_MARGIN_MS
+	 * after its planned end. Null with no start time. For deciding things
+	 * that must stop at a known time whatever the car does: which timing
+	 * session the sheet is about (noteSession) and how long laps may wait
+	 * for official lap 1 (Telemetry::holdingPlans, in SQL).
+	 *
+	 * @return ?array{0: int, 1: int}
+	 */
+	public static function sessionWindowMs(array $plan): ?array {
+		if (empty($plan['race_start_at'])) {
+			return null;
+		}
+		$start = Telemetry::dtToMs((string) $plan['race_start_at']);
+		return [$start - self::SESSION_MARGIN_MS, $start + (int) $plan['race_length_ms'] + self::SESSION_MARGIN_MS];
+	}
+
+	/**
+	 * The car's telemetry a run sheet shows, in ms, half-open [from, to):
+	 * from sessionWindowMs()'s start until the car's next sheet's window
+	 * starts, but never before sessionWindowMs()'s end, so a tight schedule
+	 * can't blank a race that is on (the two sheets' times may overlap); open-
+	 * ended (to null) while there is no next sheet. Not the planned end alone:
+	 * a red flag that stops the clock, or a late start, runs a race past it.
+	 * Null with no start time.
+	 *
+	 * @return ?array{0: int, 1: ?int}
+	 */
+	public static function shownWindowMs(Scope $s, array $plan): ?array {
+		$window = self::sessionWindowMs($plan);
+		if ($window === null) {
+			return null;
+		}
+		$next = empty($plan['entry_id']) ? null : $s->value(
+			'SELECT MIN(sp.race_start_at) FROM strategy_plans sp
+			 JOIN event_entries en ON en.id = sp.entry_id AND en.team_id = sp.team_id
+			 JOIN event_entries mine ON mine.id = :entry AND mine.team_id = sp.team_id AND mine.asset_id = en.asset_id
+			 WHERE sp.team_id = :team_id AND sp.id <> :id AND sp.race_start_at > :start',
+			['entry' => $plan['entry_id'], 'id' => $plan['id'], 'start' => $plan['race_start_at']],
+		);
+		return [$window[0], $next === null ? null : max(Telemetry::dtToMs((string) $next) - self::SESSION_MARGIN_MS, $window[1])];
+	}
+
 	/**
 	 * Note the timing session a run sheet is about, for the debrief: only
-	 * while the sheet's own session is on (30 min either side), or, with no
+	 * while the sheet's own session is on (sessionWindowMs()), or, with no
 	 * start time, the first one it saw. $class (our class, when sent) is kept
 	 * with it. $atSec is the moment the session is judged at (the bridge passes
 	 * the lap's crossing; the browser's laps are live, so now). Shared by the browser's laps and the bridge's.
 	 */
 	public static function noteSession(Scope $s, array $plan, string $sessionKey, ?string $class = null, ?int $atSec = null): void {
-		$at = $atSec ?? time();
-		$start = $plan['race_start_at'] ? strtotime($plan['race_start_at'] . ' UTC') : null;
-		$covers = $start === null ? $plan['timing_seen_session'] === null
-			: $at >= $start - 1800 && $at <= $start + intdiv((int) $plan['race_length_ms'], 1000) + 1800;
+		$atMs = ($atSec ?? time()) * 1000;
+		$window = self::sessionWindowMs($plan);
+		$covers = $window === null ? $plan['timing_seen_session'] === null
+			: $atMs >= $window[0] && $atMs < $window[1];
 		if ($covers && ($plan['timing_seen_session'] !== $sessionKey || $class !== null)) {
 			$s->execute(
 				'UPDATE strategy_plans SET timing_seen_session = :key, timing_class = COALESCE(:class, timing_class) WHERE id = :id AND team_id = :team_id',

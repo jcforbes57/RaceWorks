@@ -708,6 +708,108 @@ check(array_column($fStatus['incidents'], 'state') === ['meatball', 'fcy', 'fcy'
 check($fStatus['incidents'][2]['laps'] === [2, 3] && $fStatus['incidents'][2]['end_ms'] === $t0 + 260000, 'an incident says which of the sheet\'s laps it covered and when it ended');
 check($tA->statusForPlan($a->find('strategy_plans', $plan))['flags'] === null, 'a car with no flag data has none in its status');
 
+// Two sheets of one car, a day apart, fed by one telemetry session (one Podium
+// event device for the weekend): each sheet shows only its own time's laps,
+// fuel and flags, from half an hour before its start until the next sheet's
+// time starts.
+$min = 60000;
+$day = 86400000;
+$wCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '982', 'base_km' => 0, 'podium_device' => 'WINKEY', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$wEvent = $a->insert('events', ['name' => 'Two races', 'start_date' => '2026-11-29', 'end_date' => '2026-12-04']);
+$wEntry = $a->insert('event_entries', ['event_id' => $wEvent, 'asset_id' => $wCar]);
+$wPlan = fn (string $name, int $startMs, string $entry) => $a->insert('strategy_plans', ['event_id' => $wEvent, 'entry_id' => $entry, 'name' => $name, 'race_length_ms' => 3600000,
+	'race_start_at' => Telemetry::dt($startMs), 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$wRace1 = $wPlan('Race1', $t0, $wEntry);
+$wRace2 = $wPlan('Race2', $t0 + $day, $wEntry);
+$wStatus = fn (string $plan, int $nowMs) => $tA->statusForPlan($a->find('strategy_plans', $plan), $nowMs);
+$wSample = fn (int $atMs) => ['kind' => 'sample', 'utc' => $atMs, 'data' => ['calc_fuel_used_l' => 12.5, 'calc_fuel_refuels' => 1, 'calc_fuel_trusted' => 1]];
+$track = fn (array $st) => $st['flags']['track']['state'] ?? null;
+// Race1 overruns its planned hour: red flag at 52 min, green again at 92.
+$tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [['kind' => 'session', 'device' => ['id' => 'win-dev', 'streamingKey' => 'WINKEY']],
+	$flagItem('track', 'green', 'green', $t0 - 10 * $min, 'Green'),
+	$flagItem('track', 'fcy', 'yellow', $t0 + 20 * $min, 'Full Course Yellow'),
+	$flagItem('track', 'green', 'green', $t0 + 25 * $min, 'Green'),
+	$flagItem('track', 'red', 'red', $t0 + 52 * $min, 'Red flag'),
+	$flagItem('track', 'green', 'green', $t0 + 92 * $min, 'Green'),
+	$lapItem(50, $t0 + 50 * $min), $lapItem(51, $t0 + 93 * $min), $wSample($t0 + 93 * $min + 10000)]]);
+$w1 = $wStatus($wRace1, $t0 + 94 * $min);
+check((int) ($w1['last_lap']['lap_no'] ?? 0) === 51 && ($w1['live_fuel']['used_l'] ?? null) === 12.5 && $track($w1) === 'green',
+	'a race running past its planned end still shows its laps, live fuel and flags');
+check(array_column($w1['incidents'], 'state') === ['red', 'fcy'], 'a sheet shows its own incidents');
+
+// Before Race2's time: nothing of Race1's but the car's last data.
+$tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [$wSample($t0 + $day - 60 * $min)]]);
+$w2 = $wStatus($wRace2, $t0 + $day - 60 * $min + 10000);
+check($w2['incidents'] === [] && $w2['flags'] === null && $w2['last_lap'] === null && $w2['live_fuel'] === null && $w2['pre_start'] === null && $w2['fuel_untrusted'] === false,
+	'before its session, a sheet shows no flags, incidents, last lap or live fuel from the race before');
+check($w2['last_seen_at'] !== null && Telemetry::dtToMs((string) $w2['last_seen_at']) === $t0 + $day - 60 * $min, 'before its session, the sheet still says when the car\'s data last came');
+
+// A yellow out from just before Race2's time is still out at its start: Race2's current flag, but Race1's incident.
+// Laps on either side of the edge between the two sheets' times: [from, to).
+$edge = $t0 + $day - 30 * $min;
+$tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [$flagItem('track', 'fcy', 'yellow', $edge - $min, 'Full Course Yellow'),
+	$lapItem(52, $edge - 1), $lapItem(1, $edge)]]);
+$w2 = $wStatus($wRace2, $edge + 5 * $min);
+check($track($w2) === 'fcy' && $w2['incidents'] === [], 'a flag out since shortly before a sheet\'s time is its current flag, not its incident');
+check((int) ($w2['last_lap']['lap_no'] ?? 0) === 1, 'a lap ending as a sheet\'s time starts is the sheet\'s');
+$w1 = $wStatus($wRace1, $edge + 5 * $min);
+check((int) ($w1['last_lap']['lap_no'] ?? 0) === 52 && $w1['live_fuel'] === null, 'a lap ending just before the next sheet\'s time is the earlier sheet\'s; it has no live fuel once that time starts');
+check(array_column($w1['incidents'], 'state') === ['fcy', 'red', 'fcy'], 'the earlier sheet keeps its own incidents');
+$tA->ingest(['event_device_id' => 'ed-weekend', 'items' => [$wSample($edge - 5000)]]);
+check($wStatus($wRace1, $edge - 1)['live_fuel'] !== null, 'live fuel shows until the next sheet\'s time starts');
+
+// A new Podium event device for Race2: Race1's sheet still reads the telemetry session it was on.
+$tA->ingest(['event_device_id' => 'ed-weekend-2', 'items' => [['kind' => 'session', 'device' => ['id' => 'win-dev', 'streamingKey' => 'WINKEY']], $lapItem(2, $edge + 4 * $min)]]);
+$w1 = $wStatus($wRace1, $edge + 5 * $min);
+check((int) ($w1['last_lap']['lap_no'] ?? 0) === 52 && count($w1['incidents']) === 3, 'after its time, a sheet reads the telemetry session that was on during it, not a newer one');
+
+// Practice on one event device, ending 25 min before the race, then the race on another:
+// once the race's time is over, the race sheet still reads the race's session.
+$pCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '983', 'base_km' => 0, 'podium_device' => 'PRACKEY']);
+$pEntry = $a->insert('event_entries', ['event_id' => $wEvent, 'asset_id' => $pCar]);
+$pStart = $t0 + 2 * $day;
+$pRace = $wPlan('Race', $pStart, $pEntry);
+$wPlan('Next day', $pStart + $day, $pEntry);
+$pDev = ['kind' => 'session', 'device' => ['id' => 'prac-dev', 'streamingKey' => 'PRACKEY']];
+$tA->ingest(['event_device_id' => 'ed-prac', 'items' => [$pDev, $lapItem(9, $pStart - 25 * $min)]]);
+$tA->ingest(['event_device_id' => 'ed-race', 'items' => [$pDev, $flagItem('track', 'fcy', 'yellow', $pStart + 20 * $min, 'Full Course Yellow'),
+	$flagItem('track', 'green', 'green', $pStart + 25 * $min, 'Green'), $lapItem(30, $pStart + 50 * $min)]]);
+$during = $wStatus($pRace, $pStart + 55 * $min);
+$after = $wStatus($pRace, $pStart + 2 * $day);
+check((int) ($during['last_lap']['lap_no'] ?? 0) === 30 && (int) ($after['last_lap']['lap_no'] ?? 0) === 30 && count($after['incidents']) === 1,
+	'a practice session seen just before the race is not the race sheet\'s session afterwards');
+
+// A tight schedule: the car's next sheet starts 75 min after a 1 h race. The race shows until its planned end and half an hour.
+$tCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '985', 'base_km' => 0, 'podium_device' => 'TIGHTKEY', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
+$tEntry = $a->insert('event_entries', ['event_id' => $wEvent, 'asset_id' => $tCar]);
+$tStart = $t0 + 3 * $day;
+$tRace = $wPlan('Sprint 1', $tStart, $tEntry);
+$wPlan('Sprint 2', $tStart + 75 * $min, $tEntry);
+$tA->ingest(['event_device_id' => 'ed-tight', 'items' => [['kind' => 'session', 'device' => ['id' => 'tight-dev', 'streamingKey' => 'TIGHTKEY']],
+	$lapItem(20, $tStart + 50 * $min), $wSample($tStart + 54 * $min)]]);
+$tSt = $wStatus($tRace, $tStart + 55 * $min);
+check((int) ($tSt['last_lap']['lap_no'] ?? 0) === 20 && $tSt['live_fuel'] !== null, 'a race whose next sheet starts soon after still shows its last lap and live fuel');
+
+// Race1 ends on a red flag and nothing follows it: Race2 never shows that red, before or after its green,
+// even when the bridge re-sends it on starting up (folded into Race1's period). The banner shows no flag until race control's next change.
+$rCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '984', 'base_km' => 0, 'podium_device' => 'REDKEY']);
+$rEntry = $a->insert('event_entries', ['event_id' => $wEvent, 'asset_id' => $rCar]);
+$rStart = $t0 + 5 * $day;
+$rRace1 = $wPlan('Red 1', $rStart, $rEntry);
+$rRace2 = $wPlan('Red 2', $rStart + $day, $rEntry);
+$tA->ingest(['event_device_id' => 'ed-red', 'items' => [['kind' => 'session', 'device' => ['id' => 'red-dev', 'streamingKey' => 'REDKEY']],
+	$flagItem('track', 'green', 'green', $rStart - 5 * $min, 'Green'), $flagItem('track', 'red', 'red', $rStart + 50 * $min, 'Red flag')]]);
+$r2 = $wStatus($rRace2, $rStart + $day - 180 * $min);
+check($r2['flags'] === null && $r2['incidents'] === [], 'hours before its session, the last race\'s final red is not on the sheet');
+$tA->ingest(['event_device_id' => 'ed-red', 'items' => [$flagItem('track', 'red', 'red', $rStart + $day - 40 * $min, 'Red flag')]]);
+$r2 = $wStatus($rRace2, $rStart + $day - 20 * $min);
+check($r2['flags'] === null && $r2['incidents'] === [], 'a red re-sent at start-up, folded into the last race\'s, is not the sheet\'s flag or incident');
+$tA->ingest(['event_device_id' => 'ed-red', 'items' => [$flagItem('track', 'green', 'green', $rStart + $day - 2 * $min, 'Green'),
+	$flagItem('track', 'fcy', 'yellow', $rStart + $day + 10 * $min, 'Full Course Yellow'), $flagItem('track', 'green', 'green', $rStart + $day + 15 * $min, 'Green')]]);
+$r2 = $wStatus($rRace2, $rStart + $day + 20 * $min);
+check(array_column($r2['incidents'], 'state') === ['fcy'] && $track($r2) === 'green', 'after its green, the sheet\'s incidents are its own, without the last race\'s red');
+check(array_column($wStatus($rRace1, $rStart + $day + 20 * $min)['incidents'], 'state') === ['red'], 'the red stays the earlier sheet\'s incident');
+
 // ── Telemetry: concurrency, dates, limits ───────────────────────────────────
 
 // Race: the editor saves lap 1 (holding the sheet's lock) while that lap arrives from
