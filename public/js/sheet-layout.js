@@ -257,17 +257,23 @@
 		pauseHidden();
 	}
 
-	// The track map polls only while its <details> is open, and display:none doesn't close it: close it while hidden, and reopen it when shown again.
+	// These panels (<details>) work only while open, and display:none doesn't close them: close one while it is hidden,
+	// and reopen it when shown again if it was open before. Rivals is drawn later by its own script, so this runs again every few seconds.
+	var PAUSABLE = [['trackMap', '#track-map'], ['strategy', '#strategy-panel'], ['rivals', '.rivals-panel']];
 	function pauseHidden() {
-		var map = $('track-map');
-		if (!map || map.tagName !== 'DETAILS') { return; }
-		if (!vis.panels.trackMap) {
-			if (map.open) { map.dataset.layClosed = '1'; map.open = false; }
-		} else if (map.dataset.layClosed) {
-			delete map.dataset.layClosed;
-			map.open = true;
-		}
+		PAUSABLE.forEach(function (p) {
+			Array.prototype.forEach.call(document.querySelectorAll(p[1]), function (el) {
+				if (el.tagName !== 'DETAILS') { return; }
+				if (!vis.panels[p[0]]) {
+					if (el.open) { el.dataset.layClosed = '1'; el.open = false; }
+				} else if (el.dataset.layClosed) {
+					delete el.dataset.layClosed;
+					el.open = true;
+				}
+			});
+		});
 	}
+	setInterval(pauseHidden, 3000);
 
 	/** Size the readout's columns to the boxes showing (the CSS reads --lay-cols). */
 	function fit(readout) {
