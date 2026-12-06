@@ -39,6 +39,7 @@ use RaceWorks\DashBackfill;
 use RaceWorks\Debrief;
 use RaceWorks\Garage;
 use RaceWorks\LapFlags;
+use RaceWorks\PartNaming;
 use RaceWorks\RaceMonitorFinder;
 use RaceWorks\StartGate;
 use RaceWorks\Telemetry;
@@ -223,6 +224,36 @@ check($names === ['18-R08-11', '18-R08-12', '18-R08-13', '18-R08-14', '18-R08-21
 check($groups['18-R08-23'] === [2, 2], 'each name knows its set and position');
 [$names] = \RaceWorks\Controllers\GarageController::fromPattern('P-{NNN}', 3, 9, false, ['FL']);
 check($names === ['P-009', 'P-010', 'P-011'], 'running numbers pad to the number of Ns');
+
+// Suggested names: the next in the series the team already uses (PartNaming).
+check(PartNaming::next('979-T24', ['979-T24']) === '979-T25', 'naming: 979-T24 is followed by 979-T25');
+check(PartNaming::next('S09', ['S09']) === 'S10' && PartNaming::next('S099', ['S099']) === 'S100', 'naming: zero padding is kept, and grows when it has to');
+check(PartNaming::next('979-T20', ['979-T20', '979-T24', '979-T25', 'Set 3']) === '979-T26', 'naming: one past the highest in the series, not past the newest');
+check(PartNaming::next('Set 2', ['Set 2', '979-T40']) === 'Set 3', 'naming: another series doesn\'t count');
+check(PartNaming::next('A1', ['A1', 'a2']) === 'A3', 'naming: a name already used (any case) is skipped');
+check(PartNaming::next('Slicks', ['Slicks']) === null, 'naming: no number, no suggestion');
+check(PartNaming::joiner('979-T24', ['FL' => '979-T24-FL', 'FR' => '979-T24-FR']) === '-', 'naming: corners joined with a dash');
+check(PartNaming::joiner('979-T24', ['FL' => '979-T24FL']) === '', 'naming: corners straight after the set name');
+check(PartNaming::joiner('979-T24', ['FL' => '979-T24-FL', 'FR' => '979-T24FR']) === null, 'naming: members that disagree say nothing');
+check(PartNaming::joiner('979-T24', ['FL' => 'MICH-88213']) === null, 'naming: serials not named after the set say nothing');
+check(PartNaming::cornerSerials('979-T25', '-', ['FL', 'FR', 'RL', 'RR']) === ['979-T25-FL', '979-T25-FR', '979-T25-RL', '979-T25-RR'], 'naming: a set\'s corner serials');
+
+$nTire = $a->insert('part_types', ['name' => 'Naming tire', 'category' => 'tire', 'positions' => 'FL,FR,RL,RR', 'sort_order' => 90]);
+$nSet = $a->insert('part_sets', ['part_type_id' => $nTire, 'name' => '979-T24']);
+foreach (['FL', 'FR', 'RL', 'RR'] as $pos) {
+	$nPart = $a->insert('parts', ['part_type_id' => $nTire, 'serial' => '979-T24-' . $pos, 'initial_km' => 0]);
+	$a->insert('part_set_members', ['set_id' => $nSet, 'part_id' => $nPart, 'slot' => $pos, 'joined_at' => Time::nowUtc()]);
+}
+$nPad = $a->insert('part_types', ['name' => 'Naming pad', 'category' => 'brake_pad', 'positions' => 'FL,FR,RL,RR', 'sort_order' => 91]);
+$a->insert('part_sets', ['part_type_id' => $nPad, 'axle' => 'front', 'name' => 'PF-3']);
+$a->insert('part_sets', ['part_type_id' => $nPad, 'axle' => 'rear', 'name' => 'PR-07']);
+$sugg = PartNaming::suggestions($a);
+check(($sugg[$nTire]['sets'][''] ?? null) === '979-T25' && $sugg[$nTire]['joiner'] === '-', 'naming: the next tire set is 979-T25, its corners joined like 979-T24\'s');
+check(($sugg[$nPad]['sets']['front'] ?? null) === 'PF-4' && ($sugg[$nPad]['sets']['rear'] ?? null) === 'PR-08', 'naming: pads count up per axle');
+check(PartNaming::nextSerial($a, $nTire) === null, 'naming: a set\'s corners don\'t make a series for single parts');
+$a->insert('parts', ['part_type_id' => $nPad, 'serial' => 'P-09', 'initial_km' => 0]);
+check(PartNaming::nextSerial($a, $nPad) === 'P-10', 'naming: a single part takes the next serial after the type\'s newest loose part');
+check(!isset(PartNaming::suggestions($b)[$nTire]) && !str_contains(json_encode(PartNaming::suggestions($b)), '979-T'), 'naming: another team never sees these names');
 
 // ── Checklist templates ─────────────────────────────────────────────────────
 $ck = \RaceWorks\Checklist::parse("# comment\n## After\nClean car\nPads | input: mm | fields: FA 1, FA 2\nPump out fuel | link: pumpout | note: litres\nTires off | choice: Save, Discard\nNotes | text\nOdd | link: nonsense");
