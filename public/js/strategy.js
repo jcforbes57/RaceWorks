@@ -2292,13 +2292,15 @@
 	/**
 	 * What Race Monitor has shown in this session: when its clock reaches 0
 	 * (from a running time to go; some races send 00:00:00 all race long),
-	 * and when its flag first turned checkered. Kept per session and
+	 * and when its flag first turned checkered. Kept per session (its id) and
 	 * dropped when Race Monitor isn't live, so an old session's end never
 	 * finishes this one.
 	 */
 	function noteOfficialEnd(o) {
 		if (!o || !o.live) { state.rmEnd = null; return; }
-		var key = String(o.session || '');
+		// Keyed on Race Monitor's session id ($B), the name when that isn't to hand.
+		var F = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
+		var key = F && F.session && F.session.sessionId ? 'id:' + F.session.sessionId : 'name:' + String(o.session || '');
 		if (!state.rmEnd || state.rmEnd.session !== key) { state.rmEnd = { session: key, endMs: null, checkeredAtMs: null }; }
 		if (o.stale) { return; }
 		var togo = hmsToMs(o.timeToGo);
