@@ -2,20 +2,18 @@
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/assets')) ?>">Fleet</a></div>
-		<h1><?= e($asset['nickname']) ?><?php if (!$asset['is_active']): ?> <span class="st st-retired">inactive</span><?php endif; ?></h1>
-		<div class="meta"><?= e(trim($asset['year'] . ' ' . $asset['make'] . ' ' . $asset['model'])) ?><?= $asset['default_number'] ? '<span class="sep">/</span>#' . e($asset['default_number']) : '' ?></div>
-	</div>
-	<div class="actions">
-		<?php if (can('garage.edit') && $asset['kind'] === 'car'): ?>
-			<a class="btn" href="<?= e(url('/garage/wear', ['asset_id' => $asset['id']])) ?>">Enter tread</a>
-			<a class="btn" href="<?= e(url('/garage/install', ['asset_id' => $asset['id']])) ?>">Install parts</a>
-		<?php endif; ?>
-		<?php if (can('core.edit')): ?><a class="btn" href="<?= e(url('/assets/' . $asset['id'] . '/edit')) ?>">Edit</a><?php endif; ?>
-	</div>
-</div>
+<?php ob_start(); ?>
+	<?php if (can('garage.edit') && $asset['kind'] === 'car'): ?>
+		<a class="btn" href="<?= e(url('/garage/wear', ['asset_id' => $asset['id']])) ?>">Enter tread</a>
+		<a class="btn" href="<?= e(url('/garage/install', ['asset_id' => $asset['id']])) ?>">Install parts</a>
+	<?php endif; ?>
+	<?php if (can('core.edit')): ?><a class="btn" href="<?= e(url('/assets/' . $asset['id'] . '/edit')) ?>">Edit</a><?php endif; ?>
+<?php $actions = ob_get_clean(); ?>
+<?= page_head($asset['nickname'], [['Fleet', '/assets']], [
+	'after_title' => $asset['is_active'] ? '' : ' <span class="st st-retired">inactive</span>',
+	'meta' => e(trim($asset['year'] . ' ' . $asset['make'] . ' ' . $asset['model'])) . ($asset['default_number'] ? '<span class="sep">/</span>#' . e($asset['default_number']) : ''),
+	'actions' => $actions,
+]) ?>
 
 <?php if ($asset['kind'] === 'car'): ?>
 	<div class="figures">

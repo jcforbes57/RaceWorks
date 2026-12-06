@@ -6,12 +6,7 @@ use RaceWorks\Core\Form;
 
 $parentKey = $def['parent']['key'] ?? null;
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url($cancel)) ?>">&larr; Back</a></div>
-		<h1><?= e($title) ?></h1>
-	</div>
-</div>
+<?= page_head($title, ($def['trail'])($row, $parent)) ?>
 
 <?php if ($errors): ?>
 	<p class="notice notice-error" role="alert">Check the highlighted fields.</p>

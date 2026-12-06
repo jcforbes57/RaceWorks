@@ -3487,5 +3487,277 @@ Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 
+// ── Navigation: page headers, the up-link, forms without history ─────────────
+use RaceWorks\Core\Response;
+use RaceWorks\Resources;
+
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+// The up-link goes to the last item of the trail; ancestors come before it.
+$up = nav_up([['Garage', '/garage'], ['Sets & <wheels>', '/garage/sets?type=t1']]);
+check(str_contains($up, '<a class="up" href="/garage/sets?type=t1" tabindex="-1" aria-hidden="true">'), 'the chevron goes to the parent');
+check(str_contains($up, '<a href="/garage/sets?type=t1" class="parent" rel="up">Sets &amp; &lt;wheels&gt;</a>'), 'the parent link is the last item, escaped');
+check(str_contains($up, '<span class="anc"><a href="/garage">Garage</a>'), 'ancestors come before the parent');
+check(strpos($up, '/garage"') < strpos($up, 'class="parent"'), 'the trail reads top first');
+check(nav_up([]) === '', 'no trail, no up-link');
+$upC = nav_up([['COTA <6h>', '/events/1/strategy']], true);
+check(str_contains($upC, 'class="nav-up nav-up-compact"'), 'the run sheet strip gets the compact up-link');
+check(str_contains($upC, '<a class="up" href="/events/1/strategy" rel="up" aria-label="Up to COTA &lt;6h&gt;">') && str_contains($upC, 'class="parent" tabindex="-1" aria-hidden="true"'), 'compact: the chevron is the keyboard and screen-reader link, named for the parent');
+check(substr_count($up, 'aria-hidden') === 1 && substr_count($upC, 'aria-hidden') === 1, 'exactly one of chevron and parent is hidden from assistive tech');
+
+$head = page_head('Brake <service>', [['Jobs', '/jobs']], ['meta' => '<b>3</b> of 5 done', 'actions' => '<a class="btn">Edit</a>', 'after_title' => ' <span class="mode-tag">template</span>']);
+check(str_contains($head, '<h1>Brake &lt;service&gt; <span class="mode-tag">template</span></h1>'), 'the title is escaped; the tag after it is not');
+check(str_contains($head, '<div class="meta"><b>3</b> of 5 done</div>') && str_contains($head, '<div class="actions"><a class="btn">Edit</a></div>'), 'meta and actions are placed as given');
+check(strpos($head, 'nav-up') < strpos($head, '<h1>'), 'the up-link sits above the title');
+$top = page_head('Jobs', [], ['actions' => '  ', 'meta' => '']);
+check(!str_contains($top, 'nav-up') && !str_contains($top, 'class="actions"') && !str_contains($top, 'class="meta"'), 'a top-level page has no up-link, and empty meta or actions leave no box');
+check(str_contains(page_head('Team', [], ['eyebrow' => 'Settings']), '<div class="eyebrow">Settings</div><h1>Team</h1>'), 'an eyebrow sits above the title');
+check(str_contains(page_head('S1', [], ['meta_id' => 'se-summary', 'title_class' => 'mono']), '<h1 class="mono">S1</h1><div class="meta" id="se-summary"></div>'), 'a script-filled meta line keeps its id even when empty');
+
+$tabs = section_tabs(['a' => ['/x', 'A'], 'b' => ['/y', 'B & C']], 'b', 'Things');
+check(str_contains($tabs, '<nav class="tabs" aria-label="Things">') && str_contains($tabs, '<a href="/y" class="active" aria-current="page">B &amp; C</a>') && str_contains($tabs, '<a href="/x">A</a>'), 'section tabs mark only the current one');
+
+$tick = job_tick(['id' => 'j1', 'status' => 'done'], '/job-lists/l1', true);
+check(str_contains($tick, 'action="/jobs/j1/toggle"') && str_contains($tick, 'name="back" value="/job-lists/l1"') && str_contains($tick, 'class="tick on" aria-label="Mark not done (with its sub-jobs)"'), 'a done job\'s tick un-ticks it and comes back to the list');
+check(str_contains(job_tick(['id' => 'j2', 'status' => 'todo'], '/jobs'), 'class="tick" aria-label="Mark done"'), 'an open job\'s tick marks it done');
+
+// A redirect for a form rw.js sent itself: 204 + X-RW-Location, never a Location the browser would follow.
+$r = Response::redirect('/job-lists/l1#j2')->forScript();
+check($r->status === 204 && $r->body === '' && ($r->headers['X-RW-Location'] ?? null) === '/job-lists/l1#j2' && !isset($r->headers['Location']), 'a redirect becomes 204 with X-RW-Location');
+$page = new Response('<p>errors</p>', 422);
+check($page->forScript() === $page, 'a page (form errors) is sent as it is');
+$json = Response::json(['ok' => true]);
+check($json->forScript() === $json, 'JSON is sent as it is');
+check(Response::redirect('/x')->status === 303 && isset(Response::redirect('/x')->headers['Location']), 'without the header, redirects are unchanged');
+
+// Every add/edit form has a trail, and Save/Cancel go to its last page: the
+// same places the forms went before trails existed.
+$noTrail = array_filter(Resources::names(), fn ($n) => !isset(Resources::get($n)['trail']) || isset(Resources::get($n)['back']));
+check($noTrail === [], 'every resource has a trail and no separate back: ' . implode(', ', $noTrail));
+$evRow = ['id' => 'e1', 'name' => 'COTA 6h'];
+$navEvent = $a->insert('events', ['name' => 'Nav test', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02']);
+$cases = [
+	['tracks', null, null, '/tracks'], ['tracks', ['id' => 't1', 'name' => 'VIR'], null, '/tracks/t1'],
+	['layouts', null, ['id' => 't1', 'name' => 'VIR'], '/tracks/t1'],
+	['series', null, null, '/series'],
+	['people', null, null, '/people'], ['people', ['id' => 'p1', 'first_name' => 'A', 'last_name' => 'B', 'nickname' => null], null, '/people/p1'],
+	['assets', null, null, '/assets'], ['assets', ['id' => 'a1', 'nickname' => '979'], null, '/assets/a1'],
+	['events', null, null, '/events'], ['events', $evRow, null, '/events/e1'],
+	['entries', null, $evRow, '/events/e1'], ['assignments', null, $evRow, '/events/e1/roster'], ['sessions', null, $evRow, '/events/e1/sessions'],
+	['links', null, $evRow, '/events/e1/logistics'], ['travel', null, $evRow, '/events/e1/logistics'], ['lodging', null, $evRow, '/events/e1/logistics'],
+	['days', null, $evRow, '/events/e1/logistics'], ['schedule', null, $evRow, '/events/e1/logistics'], ['meals', null, $evRow, '/events/e1/logistics'],
+	['blocks', null, $evRow, '/events/e1/logistics'], ['blocks', null, null, '/settings/blocks'],
+	['guests', null, ['id' => 'lo1', 'event_id' => $navEvent], '/events/' . $navEvent . '/logistics'],
+	['part-types', null, null, '/garage/types'], ['fuel-jugs', null, null, '/garage/jugs'],
+	['parts', null, null, '/garage'], ['parts', ['id' => 'pa1', 'serial' => 'S-1'], null, '/parts/pa1'],
+	['sets', null, null, '/garage/sets'], ['sets', ['id' => 's1', 'name' => 'Front A'], null, '/sets/s1'],
+	['job-lists', null, null, '/jobs'], ['job-lists', ['id' => 'l1', 'title' => 'Prep'], null, '/job-lists/l1'],
+	['jobs', null, ['id' => 'l1', 'title' => 'Prep'], '/job-lists/l1'],
+	['checklist-templates', null, null, '/checklists'], ['setup-templates', null, null, '/setups/templates'],
+	['plans', null, $evRow, '/events/e1/strategy'], ['plans', ['id' => 'pl1', 'name' => 'Race'], $evRow, '/strategy/pl1'],
+];
+foreach ($cases as [$name, $row, $parent, $want]) {
+	$got = Resources::back(Resources::get($name), $row, $parent);
+	check($got === $want, "{$name} form goes back to {$want} (got {$got})");
+}
+$guestTrail = (Resources::get('guests')['trail'])(null, ['id' => 'lo1', 'event_id' => $navEvent]);
+check(array_column($guestTrail, 0) === ['Events', 'Nav test', 'Logistics'], 'a room assignment\'s trail names its event');
+$jobTrail = (Resources::get('jobs')['trail'])(['id' => 'j1', 'list_id' => 'l1'], ['id' => 'l1', 'title' => 'Prep']);
+check($jobTrail === [['Jobs', '/jobs'], ['Prep', '/job-lists/l1']], 'a job\'s edit page goes up to its list');
+
+// Every page with a parent says so through page_head/nav_up: no template
+// writes its own header or crumbs.
+$handMade = [];
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(RW_ROOT . '/templates')) as $f) {
+	if ($f->isFile() && preg_match('/class="(page-head|crumbs)"/', (string) file_get_contents($f->getPathname()))) {
+		$handMade[] = substr($f->getPathname(), strlen(RW_ROOT) + 1);
+	}
+}
+check($handMade === [], 'no template builds its own page header: ' . implode(', ', $handMade));
+
+// ── Lists: row and list markup, bulk actions, Undo ──────────────────────────
+
+// A list says what it is and what select mode offers; a row, its id, its
+// actions and the page a tap opens.
+$la = list_attrs('jobs', ['done', 'delete'], '/job-lists/l1', '/job-lists/l1/order');
+check(str_contains($la, 'data-list="jobs"') && str_contains($la, 'data-bulk-action="/jobs/bulk"') && str_contains($la, 'data-back="/job-lists/l1"') && str_contains($la, 'data-reorder="/job-lists/l1/order"'), 'list: resource, bulk path, back and reorder path');
+$laOffer = json_decode(html_entity_decode(preg_replace('/.*data-bulk="([^"]*)".*/s', '$1', $la)), true);
+check($laOffer === ['done' => ['label' => 'Done', 'confirm' => false, 'kind' => 'normal'], 'delete' => ['label' => 'Delete', 'confirm' => true, 'kind' => 'danger']], 'list: select mode offers the named actions, with labels; Delete asks first and is a danger action');
+check(list_attrs('job-lists') === ' data-list="job-lists"', 'list: no bulk actions, no bulk attributes (tap to open still works)');
+check(row_attrs('r<1>', 'Bleed & check', ['done', 'delete'], '/jobs/r1/edit') === ' data-row="r&lt;1&gt;" data-title="Bleed &amp; check" data-actions="done delete" data-open="/jobs/r1/edit"', 'row: id and title escaped, its actions, the page it opens');
+check(row_attrs('r2', 'Two') === ' data-row="r2" data-title="Two"', 'row: nothing to do or open, only its id and name');
+check(str_contains(job_tick(['id' => 'j1', 'status' => 'todo'], '/x'), 'data-bulk-run="done"') && str_contains(job_tick(['id' => 'j1', 'status' => 'done'], '/x'), 'data-bulk-run="undone"'), 'a swiped tick runs the list\'s Done / Not done, which offers Undo');
+$ra = row_action('/jobs/j1/delete', 'Delete', ['class' => 'linkish danger', 'confirm' => 'Delete "A"?', 'swipe' => 'left']);
+check(str_contains(row_action('/x', 'Delete', ['swipe' => 'left', 'kind' => 'danger']), 'data-swipe="left" data-kind="danger"'), 'row action: its kind goes on the form, for the swipe sheet');
+check(str_contains($ra, '<form method="post" action="/jobs/j1/delete" class="inline-form" data-confirm="Delete &quot;A&quot;?" data-swipe="left">') && !str_contains($ra, 'data-undo'), 'row action: a left swipe offers Delete, which asks first and never runs on a full swipe');
+check(str_contains(job_tick(['id' => 'j1', 'status' => 'todo'], '/jobs'), 'data-swipe="right" data-undo="1"'), 'the job tick is a right swipe a full swipe may run (ticking again takes it back)');
+$pbIds = post_button('/x/bulk', 'Go', 'btn', null, ['ids' => ['a', 'b&c'], 'action' => 'done']);
+check(str_contains($pbIds, 'name="ids[]" value="a"') && str_contains($pbIds, 'name="ids[]" value="b&amp;c"') && str_contains($pbIds, 'name="action" value="done"'), 'post_button: a list value posts as name[]');
+
+// Each bulk action is complete; everything but a delete can be undone; deletes, and only deletes, are danger.
+$bulkBad = [];
+foreach (Resources::names() as $n) {
+	foreach (Resources::get($n)['bulk'] ?? [] as $act => $spec) {
+		$isDelete = $spec['run'] === 'delete';
+		if (!isset($spec['label'], $spec['done'], $spec['run']) || $act === 'undo' || $isDelete === isset($spec['columns'])
+			|| (isset($spec['columns']) && !empty($spec['confirm'])) || ($isDelete !== (($spec['kind'] ?? 'normal') === 'danger'))) {
+			$bulkBad[] = $n . '.' . $act;
+		}
+	}
+}
+check($bulkBad === [], 'every bulk action has a label, a flash word and a run; all but deletes record what they change and never ask; deletes are danger: ' . implode(', ', $bulkBad));
+
+// Through the whole app, as a logged-in engineer.
+$lsEng = $tsUser('engineer', 'ls-eng@example.com');
+$lsView = $tsUser('viewer', 'ls-view@example.com');
+$lsPost = function (string $path, array $post, ?string $session) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $session;
+	$req = new Request('POST', $path, [], $post + ['_csrf' => hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key())], []);
+	try {
+		return \RaceWorks\Core\App::handle($req);
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return new Response('', $e->status);
+	}
+};
+$lsList = $a->insert('job_lists', ['title' => 'Bulk']);
+$lsHead = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Heading', 'sort_order' => 10]);
+$lsSub1 = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsHead, 'title' => 'Sub 1', 'sort_order' => 10]);
+$lsSub2 = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsHead, 'title' => 'Sub 2', 'sort_order' => 20]);
+$lsLone = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Lone', 'sort_order' => 20]);
+$lsTheirs = $b->insert('jobs', ['list_id' => $b->insert('job_lists', ['title' => 'Theirs']), 'title' => 'Not ours', 'sort_order' => 10]);
+$lsStatus = fn (string $id) => db()->value('SELECT status FROM jobs WHERE id = :id', ['id' => $id]);
+$lsBack = '/job-lists/' . $lsList;
+
+$r = $lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsSub1, $lsSub2, $lsLone], 'back' => $lsBack], $lsEng);
+check($r->status === 303 && ($r->headers['Location'] ?? '') === url($lsBack), 'bulk: comes back to the list');
+check($lsStatus($lsSub1) === 'done' && $lsStatus($lsSub2) === 'done' && $lsStatus($lsLone) === 'done' && $lsStatus($lsHead) === 'done', 'bulk done: each job is done, and a heading whose sub-jobs all are ticks itself');
+$lsPost('/jobs/bulk', ['action' => 'undone', 'ids' => [$lsSub1, $lsTheirs], 'back' => $lsBack], $lsEng);
+check($lsStatus($lsSub1) === 'todo' && $lsStatus($lsHead) === 'todo' && $lsStatus($lsSub2) === 'done' && $b->find('jobs', $lsTheirs)['status'] === 'todo', 'bulk undo: only the chosen job reopens (its heading with it); another team\'s id is skipped');
+$r = $lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsLone], 'back' => $lsBack], $lsView);
+check($r->status === 403, 'bulk: a viewer may not');
+check($lsPost('/jobs/bulk', ['action' => 'archive', 'ids' => [$lsLone], 'back' => $lsBack], $lsEng)->status === 404, 'bulk: an action the resource lacks is not found');
+check($lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsLone], 'back' => 'https://evil.example/'], $lsEng)->headers['Location'] === url('/'), 'bulk: back must be one of our pages');
+$lsMany = array_map(fn ($i) => 'x' . $i, range(1, \RaceWorks\Controllers\ResourceController::BULK_MAX + 1));
+$lsPost('/jobs/bulk', ['action' => 'undone', 'ids' => array_merge([$lsLone], $lsMany), 'back' => $lsBack], $lsEng);
+check($lsStatus($lsLone) === 'done', 'bulk: more than the most at a time changes nothing');
+$lsPost('/jobs/bulk', ['action' => 'delete', 'ids' => [$lsHead, $lsSub1], 'back' => $lsBack], $lsEng);
+check($a->find('jobs', $lsHead) === null && $a->find('jobs', $lsSub1) === null && $a->find('jobs', $lsLone) !== null, 'bulk delete: a job and one of its sub-jobs chosen together both go, the rest stay');
+
+// Undo puts back exactly what changed: no cascade, the old stamps.
+$lsToken = fn () => (string) db()->value('SELECT id FROM bulk_undo WHERE team_id = :t ORDER BY created_at DESC, id DESC LIMIT 1', ['t' => $teamA]);
+$lsDoneAt = fn (string $id) => db()->value('SELECT done_at FROM jobs WHERE id = :id', ['id' => $id]);
+$lsH = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Heading 2', 'sort_order' => 30]);
+$lsC = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH, 'title' => 'Sub C', 'sort_order' => 10]);
+$lsD = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH, 'title' => 'Sub D', 'sort_order' => 20]);
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsC), true);
+$a->update('jobs', $lsC, ['done_at' => '2026-11-30 10:00:00']);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsH], 'back' => $lsBack], $lsEng);
+check($lsStatus($lsH) === 'done' && $lsStatus($lsD) === 'done', 'bulk done on a heading ticks its open sub-jobs');
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsToken(), 'back' => $lsBack], $lsEng);
+check($lsStatus($lsH) === 'todo' && $lsStatus($lsD) === 'todo' && $lsStatus($lsC) === 'done' && $lsDoneAt($lsC) === '2026-11-30 10:00:00', 'Undo reopens the heading and the sub-job it ticked; the one done before stays done, with its own time');
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsD], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => $lsBack], $lsEng);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsLone], 'back' => $lsBack], $lsEng);
+check($lsStatus($lsD) === 'todo' && $lsStatus($lsH) === 'todo' && $a->find('bulk_undo', $lsT) === null, 'Undo of the last sub-job also reopens the heading it closed; the token is used up');
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsD], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+check($lsPost('/job-lists/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => '/jobs'], $lsEng)->status === 303 && $lsStatus($lsD) === 'done', 'a token only undoes on its own resource');
+$b->insert('bulk_undo', ['id' => $lsT2 = \RaceWorks\Core\Uuid::v7(), 'resource' => 'jobs', 'rows_json' => json_encode([$lsD => ['status' => 'todo', 'done_at' => null, 'done_by' => null]])], false);
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsT2, 'back' => $lsBack], $lsEng);
+check($lsStatus($lsD) === 'done', 'another team\'s token does nothing');
+
+// Undo leaves alone what changed since: a row, or a whole job family.
+$lsUndo = fn (string $name, string $token) => \RaceWorks\BulkUndo::apply($a, $name, Resources::get($name), $token);
+$lsField = fn (string $id, string $col) => db()->value("SELECT $col FROM jobs WHERE id = :id", ['id' => $id]);
+$lsJ = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Teammate job', 'sort_order' => 40]);
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsJ), true);
+$lsPost('/jobs/bulk', ['action' => 'undone', 'ids' => [$lsJ], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsJ), true);   // a teammate ticks it again
+$a->update('jobs', $lsJ, ['done_at' => '2026-12-06 19:00:00']);
+check($lsUndo('jobs', $lsT) === [0, 1] && $lsStatus($lsJ) === 'done' && $lsField($lsJ, 'done_at') === '2026-12-06 19:00:00', 'Undo after a teammate re-ticked the job leaves their tick and time');
+
+$lsH3 = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Heading 3', 'sort_order' => 50]);
+$lsE = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH3, 'title' => 'Sub E', 'sort_order' => 10]);
+$lsF = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH3, 'title' => 'Sub F', 'sort_order' => 20]);
+$lsK = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Lone K', 'sort_order' => 60]);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsH3, $lsK], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsE), false);   // a teammate reopens one sub-job: its heading reopens too
+check($lsUndo('jobs', $lsT) === [1, 1], 'a family with one changed row is left whole (counted once); the rest is undone');
+check($lsStatus($lsK) === 'todo' && $lsStatus($lsE) === 'todo' && $lsStatus($lsF) === 'done' && $lsStatus($lsH3) === 'todo', '... Lone K reopened; Sub F keeps the tick, so the heading still agrees with its sub-jobs');
+
+$lsH4 = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Heading 4', 'sort_order' => 70]);
+$lsSA = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH4, 'title' => 'Sub A', 'sort_order' => 10]);
+$lsSB = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH4, 'title' => 'Sub B', 'sort_order' => 20]);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsSA], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsSB), true);   // a teammate ticks Sub B: the heading closes
+check($lsStatus($lsH4) === 'done', '(the heading closed with its last sub-job)');
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => $lsBack], $lsEng);
+check($lsStatus($lsSA) === 'todo' && $lsStatus($lsSB) === 'done' && $lsStatus($lsH4) === 'todo', 'Undo reopens Sub A, and its heading reopens with it');
+
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsK], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+$lsRec = json_decode((string) db()->value('SELECT rows_json FROM bulk_undo WHERE id = :id', ['id' => $lsT]), true);
+$lsRec['rows'][$lsK]['before']['title'] = 'Renamed by a forged record';
+db()->update('bulk_undo', ['rows_json' => json_encode($lsRec)], ['id' => $lsT]);
+check($lsUndo('jobs', $lsT) === [1, 0] && $lsStatus($lsK) === 'todo' && $lsField($lsK, 'title') === 'Lone K', 'Undo writes only the action\'s own columns, whatever the record holds');
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsK], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+db()->update('bulk_undo', ['created_at' => gmdate('Y-m-d H:i:s', time() - \RaceWorks\BulkUndo::KEEP_SECONDS - 5)], ['id' => $lsT]);
+check($lsUndo('jobs', $lsT) === null && $lsStatus($lsK) === 'done', 'an Undo older than 10 minutes does nothing');
+
+$lsPost('/job-lists/bulk', ['action' => 'archive', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);
+$lsT = $lsToken();
+$a->update('job_lists', $lsList, ['archived_at' => null]);                    // restored on its own page ...
+$a->update('job_lists', $lsList, ['archived_at' => '2026-12-06 18:57:00']);   // ... and archived again on purpose
+$lsPost('/job-lists/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => '/jobs'], $lsEng);
+check($a->find('job_lists', $lsList)['archived_at'] === '2026-12-06 18:57:00', 'an old Undo of an archive leaves a newer archive alone');
+$a->update('job_lists', $lsList, ['archived_at' => null]);
+
+$lsPost('/job-lists/bulk', ['action' => 'archive', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);
+check($a->find('job_lists', $lsList)['archived_at'] !== null, 'bulk: a job list archives');
+$lsPost('/job-lists/bulk', ['action' => 'restore', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);
+check($a->find('job_lists', $lsList)['archived_at'] === null, 'bulk: ... and its Undo restores it');
+$lsPart = $a->insert('parts', ['part_type_id' => $tireType, 'serial' => 'LS-1', 'initial_km' => 0]);
+$lsPost('/parts/bulk', ['action' => 'retire', 'ids' => [$lsPart], 'back' => '/garage'], $lsEng);
+$lsRetired = $a->find('parts', $lsPart)['retired_on'];
+$lsPost('/parts/bulk', ['action' => 'unretire', 'ids' => [$lsPart], 'back' => '/garage'], $lsEng);
+check($lsRetired !== null && $a->find('parts', $lsPart)['retired_on'] === null, 'bulk: a part retires today and is put back in use');
+$a->update('parts', $lsPart, ['retired_on' => '2026-10-01']);
+$lsPost('/parts/bulk', ['action' => 'unretire', 'ids' => [$lsPart], 'back' => '/garage'], $lsEng);
+$lsPost('/parts/bulk', ['action' => 'undo', 'token' => $lsToken(), 'back' => '/garage'], $lsEng);
+check($a->find('parts', $lsPart)['retired_on'] === '2026-10-01', 'Undo of Put back in use restores the original retire date');
+Auth::reset();
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+// The flash's Undo is a form for one of our own pages, never anywhere else.
+$lsFlash = function (array $cookie) {
+	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
+	$_COOKIE['rw_flash'] = json_encode($cookie);
+	$got = \RaceWorks\Core\Flash::take();
+	unset($_COOKIE['rw_flash']);
+	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
+	return $got;
+};
+$lsU = $lsFlash(['t' => 'ok', 'm' => '2 jobs marked done.', 'u' => ['action' => '/jobs/bulk', 'fields' => ['action' => 'undone', 'ids' => ['a', 'b']]]]);
+check($lsU['undo'] === ['action' => '/jobs/bulk', 'fields' => ['action' => 'undone', 'ids' => ['a', 'b']]], 'flash: carries its Undo form');
+check($lsFlash(['t' => 'ok', 'm' => 'x', 'u' => ['action' => '//evil.example/x', 'fields' => []]])['undo'] === null && $lsFlash(['t' => 'ok', 'm' => 'x'])['undo'] === null, 'flash: an Undo for another site is dropped');
+
+// Lists that are not for swiping: the run sheet, fuel grids, a checklist
+// being run, the track editor. And one script reorders: no page has its own.
+$lsNo = [];
+foreach (['strategy/show.php', 'strategy/fuel.php', 'checklists/show.php', 'tracks/sectors.php'] as $f) {
+	$src = is_file(RW_ROOT . '/templates/' . $f) ? (string) file_get_contents(RW_ROOT . '/templates/' . $f) : '';
+	if (str_contains($src, 'data-list') || str_contains($src, 'list_attrs(')) {
+		$lsNo[] = $f;
+	}
+}
+check($lsNo === [], 'no swipe lists on the run sheet, fuel, checklist run or track editor: ' . implode(', ', $lsNo));
+check(!is_file(RW_ROOT . '/public/js/job-sort.js') && !str_contains((string) file_get_contents(RW_ROOT . '/templates/jobs/show.php'), '<script'), 'job reordering is lists.js, with no script of its own');
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

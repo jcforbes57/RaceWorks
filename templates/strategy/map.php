@@ -6,7 +6,7 @@
  * sends laps to the server (the run sheet does).
  */
 ?>
-<?= partial('strategy/_track_map', ['plan' => $plan, 'full' => true, 'car' => $fieldTiming['car'] ?? $car]) ?>
+<?= partial('strategy/_track_map', ['plan' => $plan, 'event' => $event, 'full' => true, 'car' => $fieldTiming['car'] ?? $car]) ?>
 <?php if (!empty($fieldTiming)): ?>
 <section class="field-timing" id="field-timing" hidden>
 	<span id="ft-status"></span>

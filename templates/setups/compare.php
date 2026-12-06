@@ -1,16 +1,10 @@
 <?php
 use RaceWorks\SetupSheet;
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/setups')) ?>">Setups</a> / <?= e($newer['nickname']) ?></div>
-		<h1>Compare setups</h1>
-		<div class="meta">
-			<a href="<?= e(url('/setups/' . $older['id'])) ?>"><?= e($older['name']) ?></a> (<?= e(fmt_dt($older['created_at'], null, 'M j g:i A')) ?>)
-			→ <a href="<?= e(url('/setups/' . $newer['id'])) ?>"><?= e($newer['name']) ?></a> (<?= e(fmt_dt($newer['created_at'], null, 'M j g:i A')) ?>)
-		</div>
-	</div>
-</div>
+<?= page_head('Compare setups', [['Setups', '/setups'], [$newer['nickname'], '/assets/' . $newer['asset_id']], [$newer['name'], '/setups/' . $newer['id']]], [
+	'meta' => '<a href="' . e(url('/setups/' . $older['id'])) . '">' . e($older['name']) . '</a> (' . e(fmt_dt($older['created_at'], null, 'M j g:i A')) . ')'
+		. ' → <a href="' . e(url('/setups/' . $newer['id'])) . '">' . e($newer['name']) . '</a> (' . e(fmt_dt($newer['created_at'], null, 'M j g:i A')) . ')',
+]) ?>
 <?php if (!$changes): ?>
 	<p class="empty">These two setups have identical values.</p>
 <?php else: ?>

@@ -18,6 +18,13 @@ use RaceWorks\PartNaming;
  * The calculations (distance, location, latest wear) live in src/Garage.php.
  */
 final class GarageController {
+	/** The Garage section's tabs (section_tabs()). */
+	public const TABS = [
+		'parts' => ['/garage', 'Parts'],
+		'sets' => ['/garage/sets', 'Sets'],
+		'types' => ['/garage/types', 'Part types'],
+		'jugs' => ['/garage/jugs', 'Fuel jugs'],
+	];
 	private const STATUSES = ['active' => 'In use & spares', 'installed' => 'On a car', 'spare' => 'Spares', 'retired' => 'Retired', 'all' => 'All'];
 
 	// ── Lists ─────────────────────────────────────────────────────────────────

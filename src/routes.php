@@ -90,6 +90,7 @@ return function (Router $r): void {
 		$r->get("/{$name}/{id}/edit", fn ($req, $id) => (new ResourceController())->edit($req, $name, $id));
 		$r->post("/{$name}/{id}/edit", fn ($req, $id) => (new ResourceController())->edit($req, $name, $id));
 		$r->post("/{$name}/{id}/delete", fn ($req, $id) => (new ResourceController())->delete($req, $name, $id));
+		$r->post("/{$name}/bulk", fn ($req) => (new ResourceController())->bulk($req, $name));
 	}
 
 	// ── Core records ──────────────────────────────────────────────────────────

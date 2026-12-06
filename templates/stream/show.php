@@ -6,13 +6,9 @@
 use RaceWorks\Stream;
 $edit = can('strategy.edit');
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/assets')) ?>">Fleet</a> / <a href="<?= e(url('/assets/' . $asset['id'])) ?>"><?= e($asset['nickname']) ?></a></div>
-		<h1>Stream</h1>
-		<div class="meta"><?= e($stream['car'] ?? ($asset['default_number'] ? '#' . $asset['default_number'] : $asset['nickname'])) ?><?= $stream ? '<span class="sep">/</span>host ' . e($stream['host']) : '' ?></div>
-	</div>
-</div>
+<?= page_head('Stream', [['Fleet', '/assets'], [$asset['nickname'], '/assets/' . $asset['id']]], [
+	'meta' => e($stream['car'] ?? ($asset['default_number'] ? '#' . $asset['default_number'] : $asset['nickname'])) . ($stream ? '<span class="sep">/</span>host ' . e($stream['host']) : ''),
+]) ?>
 
 <div class="stream-page">
 <?php if ($newKey): ?>

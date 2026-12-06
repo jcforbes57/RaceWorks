@@ -104,6 +104,7 @@ final class StrategyController {
 			'title' => 'Logger data · ' . $plan['name'],
 			'nav' => 'strategy',
 			'plan' => $plan,
+			'event' => scope()->findOrFail('events', $plan['event_id']),
 			'row' => $row,
 			'meta' => $meta,
 			'blocks' => $blocks,

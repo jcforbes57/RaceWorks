@@ -1,4 +1,4 @@
-<form method="post" action="<?= e(url('/login')) ?>" class="stack-form login-form">
+<form method="post" action="<?= e(url('/login')) ?>" data-rw-native class="stack-form login-form">
 	<?= csrf_field() ?>
 	<input type="hidden" name="next" value="<?= e($next) ?>">
 	<?php if ($error): ?><p class="notice notice-error" role="alert"><?= e($error) ?></p><?php endif; ?>

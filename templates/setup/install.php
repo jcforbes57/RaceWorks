@@ -9,7 +9,7 @@ $err = fn (string $k) => isset($errors[$k]) ? '<div class="field-error">' . e($e
 
 <?php if (!empty($errors['_form'])): ?><p class="notice notice-error"><?= e($errors['_form']) ?></p><?php endif; ?>
 
-<form method="post" action="<?= e(url('/setup')) ?>" class="stack-form">
+<form method="post" action="<?= e(url('/setup')) ?>" data-rw-native class="stack-form">
 	<?= csrf_field() ?>
 	<div class="field">
 		<label for="setup_code">Setup code</label>

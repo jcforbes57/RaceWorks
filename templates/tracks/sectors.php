@@ -7,19 +7,11 @@ $canEdit = can('core.edit');
 ?>
 <link rel="stylesheet" href="<?= e(asset('css/track-map.css')) ?>">
 <link rel="stylesheet" href="<?= e(asset('css/track-sectors.css')) ?>">
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/tracks')) ?>">Tracks</a> / <a href="<?= e(url('/tracks/' . $track['id'])) ?>"><?= e($track['name']) ?></a></div>
-		<h1>Sectors and corners</h1>
-		<div class="meta" id="se-summary">Loading…</div>
-	</div>
-	<div class="actions">
-		<?php if ($canEdit): ?>
-			<span class="se-status muted small" id="se-status" aria-live="polite"></span>
-			<button type="button" class="btn btn-primary" id="se-save" disabled>Save</button>
-		<?php endif; ?>
-	</div>
-</div>
+<?= page_head('Sectors and corners', [['Tracks', '/tracks'], [$track['name'], '/tracks/' . $track['id']]], [
+	'meta' => 'Loading…',
+	'meta_id' => 'se-summary',
+	'actions' => $canEdit ? '<span class="se-status muted small" id="se-status" aria-live="polite"></span><button type="button" class="btn btn-primary" id="se-save" disabled>Save</button>' : '',
+]) ?>
 
 <div class="sector-editor" id="sector-editor" data-url="<?= e('/tracks/' . $track['id'] . '/sectors.json') ?>"<?php if ($canEdit): ?> data-save="<?= e('/tracks/' . $track['id'] . '/sectors') ?>"<?php endif; ?>>
 	<div class="se-main">
