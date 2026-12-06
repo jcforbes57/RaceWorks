@@ -66,10 +66,17 @@ return function (Router $r): void {
 	// A car's stream (docs/stream.md): the stream host's bearer-key endpoints, and the people's pages.
 	$r->get('/api/stream/{id}', [StreamController::class, 'desired'], ['public' => true]);
 	$r->post('/api/stream/{id}/status', [StreamController::class, 'status'], ['public' => true, 'csrf' => false]);
+	$r->get('/api/stream/{id}/config', [StreamController::class, 'config'], ['public' => true]);
 	$r->get('/assets/{id}/stream', [StreamController::class, 'show']);
 	$r->get('/assets/{id}/stream.json', [StreamController::class, 'json']);
 	$r->post('/assets/{id}/stream/mode', [StreamController::class, 'mode'], ['perm' => 'strategy.edit']);
 	$r->post('/assets/{id}/stream/key', [StreamController::class, 'key'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/youtube', [StreamController::class, 'youtube'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/feeds', [StreamController::class, 'createFeed'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/feeds/{feed}/replace', [StreamController::class, 'replaceFeed'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/feeds/{feed}/revoke', [StreamController::class, 'revokeFeed'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/feeds/{feed}/link', [StreamController::class, 'feedLink'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/overlay', [StreamController::class, 'overlay'], ['perm' => 'strategy.edit']);
 
 	// Database updates after a deploy
 	$r->get('/setup/migrate', [SetupController::class, 'migrateForm'], ['perm' => 'team.manage']);

@@ -104,7 +104,7 @@ use RaceWorks\Core\Units;
 			<dt>Live page</dt><dd><code data-select-all><?= e($abs('/live/' . ($asset['live_slug'] ?: $asset['live_token']))) ?></code><?= $asset['live_slug'] ? '' : ' <span class="muted small">(set a Live page name under Edit for a short link)</span>' ?></dd>
 			<dt>Overlay (OBS)</dt><dd><code data-select-all><?= e($abs('/live/' . $asset['live_token'] . '/overlay')) ?></code></dd>
 			<dt>Data</dt><dd><code data-select-all><?= e($abs('/api/live/' . $asset['live_token'] . '.json')) ?></code></dd>
-			<dt>Stream</dt><dd><?= $asset['live_youtube_url'] ? e($asset['live_youtube_url']) : '<span class="muted">No YouTube live URL yet (Edit)</span>' ?></dd>
+			<dt>Stream</dt><dd><?= $asset['live_youtube_url'] ? e($asset['live_youtube_url']) : '<span class="muted">No YouTube watch link yet (<a href="' . e(url('/assets/' . $asset['id'] . '/stream#youtube')) . '">Stream page</a>)</span>' ?></dd>
 		</dl>
 		<p class="hint">Anyone with these links, signed in or not, sees the car's position, laps, gaps, flags, current driver's name, speed, RPM and where it is on the track map, and the stream. Fuel, pit windows, strategy and every other channel are never shown. The overlay link is secret: <strong>New overlay link</strong> replaces it (put the new one into OBS); <strong>Turn off</strong> stops the live page, the overlay and the data at once.</p>
 		<p><?= post_button('/assets/' . $asset['id'] . '/live', 'New overlay link', 'btn', 'Make a new overlay link? The current one stops working.', ['action' => 'rotate']) ?>
@@ -117,7 +117,7 @@ use RaceWorks\Core\Units;
 
 <?php if ($asset['kind'] === 'car'): ?>
 	<div class="section-head" id="stream"><h2>Stream</h2></div>
-	<p><a href="<?= e(url('/assets/' . $asset['id'] . '/stream')) ?>">Stream page</a>: the stream's status and mode (hold, arm, auto, live), the host key and the action log.</p>
+	<p><a href="<?= e(url('/assets/' . $asset['id'] . '/stream')) ?>">Stream page</a>: the stream's status and mode (hold, arm, auto, live), the YouTube key and watch link, pull feeds, the overlay, the host key and the action log.</p>
 <?php endif; ?>
 
 <div class="cols">

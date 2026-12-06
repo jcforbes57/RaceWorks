@@ -5,8 +5,8 @@ A car's live stream is run from RaceWorks: anyone who can edit the run sheet (`s
 ## What people see
 
 - **Run sheet:** a **Stream** light in the feed strip, next to Telemetry and Live timing, shown only when the sheet's car has a stream record. Colour: grey off/hold/idle/auto, blue armed, amber standby, red live (with how long it has been live), dim when the host's last report is older than 30 s or there is none. A click opens the popover: host, applied mode, broadcast, car feed, YouTube (rate, fps), pull feed, the mode buttons (Hold, Auto, Live, Idle), an **Arm at** time and a link to the Stream page. Viewers see the status without the buttons. A mode asked for but not yet applied by the host shows as "…" on the light and "not applied yet" in the popover.
-- **Stream page** (`/assets/{id}/stream`, linked from the car page and the popover): the same status, larger and polled every 3 s; the mode controls; the last 50 stream actions (who, when, old and new mode, the arm time); and, for people who can edit the sheet, the host key (**Set up the stream** / **New host key**) with the `config.env` lines. The key is shown once, right after it is made.
-- **Going live** asks first: "Go LIVE for #979?", naming the car and its YouTube live URL (the car's *YouTube live URL* field). The server refuses `live` without `confirm=1`.
+- **Stream page** (`/assets/{id}/stream`, linked from the car page and the popover): the same status, larger and polled every 3 s; the mode controls; the settings (YouTube key and watch link, pull feeds, overlay: see Settings below); the last 50 stream actions (who, when, old and new mode, the arm time, settings changes); and, for people who can edit the sheet, the host key (**Set up the stream** / **New host key**) with the `config.env` lines. The key is shown once, right after it is made.
+- **Going live** asks first: "Go LIVE for #979?", naming the car and its YouTube watch link (set on the Stream page). The server refuses `live` without `confirm=1`.
 - **Arm times** are typed in local time: the track's time zone of the car's event that is on now (within a day), else the team's. A time that is not in the future is refused. `arm_at_utc` goes to the host in UTC.
 
 The light uses the run sheet's existing state poll (`GET /strategy/{id}/state` gains a `stream` key, `null` when the car has no stream): no second poll. The cost per poll is one indexed query for the sheet's car, plus four small ones (car, who set it, zone, arm time) when the car has a stream.
@@ -34,9 +34,9 @@ One record per car: `host_name` (text, "zeus"), `key_hash` (sha256 of the host k
 `GET /api/stream/{asset_id}` with `Authorization: Bearer <host key>`:
 
     {"v":1, "id":"<the stream record's uuid>", "seq":17, "mode":"arm", "arm_at_utc":"2026-12-07T13:00:00Z",
-     "set_by":"Preston Brown", "set_at_utc":"2026-12-06T18:02:11Z"}
+     "set_by":"Preston Brown", "set_at_utc":"2026-12-06T18:02:11Z", "config_seq":5}
 
-`id` is the stream record's uuid: the host tracks its applied seq per id, so a recreated record works. `401` for no key or a wrong one (also another car's), `404` for a car with no stream record. Before anyone has asked for anything: `seq` 0, `mode` `hold`, and `set_by`, `set_at_utc` and `arm_at_utc` are `null`. The host applies the mode only when `seq` is greater than the last it applied (kept in its state file), so a local `ovctl` change stands until someone changes the mode in RaceWorks again. On any error or timeout the host keeps its mode and retries. The request reads one row and writes nothing.
+`config_seq`: see Settings. `id` is the stream record's uuid: the host tracks its applied seq per id, so a recreated record works. `401` for no key or a wrong one (also another car's), `404` for a car with no stream record. Before anyone has asked for anything: `seq` 0, `mode` `hold`, and `set_by`, `set_at_utc` and `arm_at_utc` are `null`. The host applies the mode only when `seq` is greater than the last it applied (kept in its state file), so a local `ovctl` change stands until someone changes the mode in RaceWorks again. On any error or timeout the host keeps its mode and retries. The request reads one row and writes nothing.
 
 ### Host to RaceWorks, every 5 s and right after applying a change
 
@@ -62,6 +62,38 @@ The mode buttons need `strategy.edit` but do not follow the run sheet's editing 
 
 Entries are in `audit_log` with `entity_type` `car_streams` and the record's id: mode changes as `{"mode":[old,new],"arm_at_utc":[old,new],"seq":[old,new]}`; key events as `{"key":"created"|"rotated"}` (never the key or hash). They also appear in Settings → Change log as "car stream".
 
+## Settings: YouTube key, pull feeds, overlay
+
+On the Stream page, for anyone who can edit the run sheet (everyone who can see it sees them, without the secrets):
+
+- **YouTube stream key:** write-only. Typed into a password field (8 to 128 of `A-Z a-z 0-9 _ . -`), stored encrypted in `car_streams.youtube_key_enc` (`Core\Crypto`, AES-256-GCM from `app_key`), sent only to the host, and never put in a page, `stream.json`, the audit log or a log file again; the page shows who set it and when. Parameters that carry it are `#[\SensitiveParameter]`, so an exception trace never shows it. Replacing it while a fresh status shows the broadcast live or on standby needs `confirm=1` (the page asks): the host restarts its encoder with it. If `app_key` changes the key can't be read: the host is sent null (it keeps its own) and the page says to set it again.
+- **Watch link:** the car's `live_youtube_url` (embedded on the public live page; named when going live). Edited here, also for a car with no stream record.
+- **Pull feeds** (`car_stream_feeds`): named records, each a secret path `pgm-` + 32 of `A-Za-z0-9_-`, stored encrypted in `path_enc`, at most 2 readers at a time and 5 feeds per car. **Copy link** posts to `/assets/{id}/stream/feeds/{feed}/link` and gets `pull_base/path` (audited "link copied"); the link is never in the page's HTML. **Replace link** gives the feed a new path; **Revoke** wipes the path for good and keeps the record. The feed made by hand on the host (`tools/program-feed.sh`, the status's `program_feed`) is shown read-only while the host reports it on; revoke it on the host.
+- **Overlay:** the car's `live_look` and the HUD's position in `live_layout` (`hud.pos`), the same settings as its OBS overlay page. Switching looks drops layout blocks the new look doesn't have.
+
+Every change is audited on the stream record (`{"youtube_key":"set"|"replaced"}`, `{"feed":"created"|"link replaced"|"revoked"|"link copied","name":...}`, `{"overlay":{...}}`; never a key or path) and bumps `config_seq`, as does a look or layout change in the car's edit form.
+
+### Host to RaceWorks: the settings
+
+When the poll's `config_seq` differs from the last one the host applied for that `id`, and at every start, the host fetches `GET /api/stream/{asset_id}/config` (same bearer key; `no-store`; https only, except to localhost):
+
+    {"v":1, "id":"...", "config_seq":5,
+     "youtube":{"key":"..."|null, "set_at_utc":"...|null"},
+     "pull_feeds":[{"id":"<feed uuid>", "name":"Speedvision", "path":"pgm-...", "max_readers":2}],
+     "overlay":{"look":"c", "layout":{"hud":{"pos":"bl"}}|null}}
+
+`youtube.key` null: keep the host's own key. `pull_feeds` is the complete list of feeds made here (a new path for the same id replaces it; a missing id is revoked); the hand-made `PROGRAM_PATH` feed is never in it and the agent never touches it. The host turns `overlay.layout` into the overlay page's URL overrides and reloads only the overlay.
+
+The status gains (all optional): `"config":{"applied_seq":5, "error":null}`, `"pull_base":"rtmp://<public address>:1935"` (only `rtmp`/`rtmps` with a host and port is kept), `"pull_feeds":[{"id":"<feed uuid>", "up":true, "readers":1|null}]` (never paths) and `"overlay":{"look":"c"}`. The page shows "Settings: applied" once `config.applied_seq` reaches `config_seq`, and each feed's readers ("1 of 2", "not on the host yet").
+
+### People to RaceWorks (session, form token, `strategy.edit`)
+
+- `POST /assets/{id}/stream/youtube`: `key` (and `confirm`), and/or `watch_url`.
+- `POST /assets/{id}/stream/feeds`: `name`, `for_whom`. `POST .../feeds/{feed}/replace`, `.../revoke`, `.../link` (JSON).
+- `POST /assets/{id}/stream/overlay`: `look`, `pos` (blank for the default).
+
+Migration `051_stream_settings` adds the settings columns and `car_stream_feeds`.
+
 ## Tests
 
-`php tests/run.php` (the stream section at the end) and `node tests/stream.test.js` (`public/js/stream-core.js`: the light's colour and words, staleness, the status rows).
+`php tests/run.php` (the stream and stream settings sections) and `node tests/stream.test.js` (`public/js/stream-core.js`: the light's colour and words, staleness, the status rows, the settings row, feed readers, the hand-made feed's row).

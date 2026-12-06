@@ -104,14 +104,14 @@ test('rows: feed, YouTube rate and the pull feed', () => {
 	assert.strictEqual(r['Car feed'][1], 'up, last frame 1 s ago');
 	assert.strictEqual(r['Car feed'][2], 'ok');
 	assert.strictEqual(r['YouTube'][1], 'up, 4.6 Mb 30 fps');
-	assert.strictEqual(r['Pull feed'][1], 'on, 1 reader');
+	assert.strictEqual(r['Hand-made feed'][1], 'on, 1 reader');
 	assert.strictEqual(r['Broadcast'][1], 'live for 1:00');
 	assert.strictEqual(r['Broadcast'][2], 'bad');
 });
 
 test('rows: pull feed readers unknown show a dash; a zero bitrate is not shown', () => {
 	const r = Object.fromEntries(C.rows(stream({}, { youtube: { connected: false, fps: null, kbps: 0 }, program_feed: { enabled: true, readers: null } }), 0, NOW).map((x) => [x[0], x]));
-	assert.strictEqual(r['Pull feed'][1], 'on, \u2013 readers');
+	assert.strictEqual(r['Hand-made feed'][1], 'on, \u2013 readers');
 	assert.strictEqual(r['YouTube'][1], 'down');
 });
 
@@ -120,7 +120,7 @@ test('rows: unreported fields say unknown and the pull feed row is left out', ()
 	const r = Object.fromEntries(C.rows(s, 0, NOW).map((x) => [x[0], x]));
 	assert.strictEqual(r['Car feed'][1], 'unknown');
 	assert.strictEqual(r['YouTube'][1], 'unknown');
-	assert.strictEqual(r['Pull feed'], undefined);
+	assert.strictEqual(r['Hand-made feed'], undefined);
 });
 
 test('rows: a stale host says so, and a mode not applied yet shows what was asked for', () => {
@@ -133,7 +133,52 @@ test('rows: a stale host says so, and a mode not applied yet shows what was aske
 
 test('liveConfirm names the car and the YouTube URL, or says there is none', () => {
 	assert.ok(C.liveConfirm(stream()).indexOf('#979 · 979') >= 0 && C.liveConfirm(stream()).indexOf('https://www.youtube.com/live/abc') >= 0);
-	assert.ok(C.liveConfirm(stream({ live_url: null })).indexOf('No YouTube live URL') >= 0);
+	assert.ok(C.liveConfirm(stream({ live_url: null })).indexOf('No YouTube watch link') >= 0);
+});
+
+const F1 = '0190f0a0-0000-7000-8000-000000000001';
+const F2 = '0190f0a0-0000-7000-8000-000000000002';
+
+test('settings: no row before anyone set any', () => {
+	assert.strictEqual(C.settings(stream({ config_seq: 0 })), null);
+	assert.strictEqual(C.rows(stream({ config_seq: 0 }), 0, NOW).some((r) => r[0] === 'Settings'), false);
+});
+
+test('settings: applied once the host reports the latest config_seq, pending before, an error in red', () => {
+	assert.deepStrictEqual(C.settings(stream({ config_seq: 4 }, { config: { applied_seq: 4, error: null } })), ['applied', 'ok']);
+	assert.deepStrictEqual(C.settings(stream({ config_seq: 5 }, { config: { applied_seq: 4, error: null } })), ['changed here, not applied by the host yet', 'warn']);
+	assert.deepStrictEqual(C.settings(stream({ config_seq: 5 })), ['changed here, not applied by the host yet', 'warn']);
+	assert.deepStrictEqual(C.settings(stream({ config_seq: 5 }, { config: { applied_seq: 4, error: 'mediamtx reload failed' } })), ['not applied: mediamtx reload failed', 'bad']);
+	const r = Object.fromEntries(C.rows(stream({ config_seq: 4 }, { config: { applied_seq: 4 } }), 0, NOW).map((x) => [x[0], x.slice(1)]));
+	assert.deepStrictEqual(r.Settings, ['applied', 'ok']);
+});
+
+test('onAir: live or standby on a fresh report only', () => {
+	assert.strictEqual(C.onAir(stream({}, { broadcast: { state: 'live' } }), 0), true);
+	assert.strictEqual(C.onAir(stream({}, { broadcast: { state: 'standby' } }), 0), true);
+	assert.strictEqual(C.onAir(stream({}, { broadcast: { state: 'off' } }), 0), false);
+	assert.strictEqual(C.onAir(stream({ status_age_s: 2 }, { broadcast: { state: 'live' } }), 60), false);
+	assert.strictEqual(C.onAir(stream({ status: null }), 0), false);
+});
+
+test('feedReaders: the host\'s count of that feed, out of the limit', () => {
+	const s = stream({}, { pull_feeds: [{ id: F1, up: true, readers: 1 }, { id: F2, up: true, readers: null }] });
+	assert.strictEqual(C.feedReaders(s, F1, 0, 2), '1 of 2');
+	assert.strictEqual(C.feedReaders(s, F2, 0, 2), '–');
+});
+
+test('feedReaders: not on the host yet until it reports the feed; down when it says so; a dash when stale', () => {
+	assert.strictEqual(C.feedReaders(stream({}, { pull_feeds: [] }), F1, 0, 2), 'not on the host yet');
+	assert.strictEqual(C.feedReaders(stream({}, { pull_feeds: [{ id: F1, up: false, readers: 0 }] }), F1, 0, 2), 'down');
+	assert.strictEqual(C.feedReaders(stream({}, { pull_feeds: [{ id: F1, up: true, readers: 1 }] }), F1, 60, 2), '–');
+	assert.strictEqual(C.feedReaders(stream({ status: null }), F1, 0, 2), '–');
+});
+
+test('legacyFeed: the hand-made feed shows only while the host reports it on', () => {
+	assert.deepStrictEqual(C.legacyFeed(stream({}, { program_feed: { enabled: true, readers: 2 } })), { readers: '2' });
+	assert.deepStrictEqual(C.legacyFeed(stream({}, { program_feed: { enabled: true, readers: null } })), { readers: '–' });
+	assert.strictEqual(C.legacyFeed(stream({}, { program_feed: { enabled: false, readers: null } })), null);
+	assert.strictEqual(C.legacyFeed(stream({ status: null })), null);
 });
 
 console.log(passed + ' passed');

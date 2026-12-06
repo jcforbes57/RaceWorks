@@ -107,6 +107,7 @@
 			if (word) { word.textContent = l.word; }
 			light.title = 'Stream ' + l.word + (l.pending ? ' (mode change not applied yet)' : '') + ' (click for detail' + (document.querySelector('.stream-panel[data-can-edit="1"]') ? ' and the mode buttons' : '') + ')';
 		}
+		paintSettings(elapsed);
 		var rows = C.rows(cur, elapsed, now, fmtTime);
 		panels.forEach(function (panel) {
 			var dl = panel.querySelector('.sp-rows');
@@ -123,6 +124,56 @@
 			if (armBtn) { armBtn.setAttribute('aria-pressed', cur.seq > 0 && cur.mode === 'arm' ? 'true' : 'false'); }
 		});
 	}
+
+	// The Stream page's settings: each pull feed's readers, the hand-made feed's row,
+	// and whether replacing the YouTube key needs confirming (on air).
+	function paintSettings(elapsed) {
+		Array.prototype.forEach.call(document.querySelectorAll('[data-feed-readers]'), function (td) {
+			td.textContent = C.feedReaders(cur, td.getAttribute('data-feed-readers'), elapsed, cur.feed_max_readers);
+		});
+		var legacy = document.querySelector('[data-legacy-feed]');
+		if (legacy) {
+			var lf = C.legacyFeed(cur);
+			legacy.hidden = !lf;
+			if (lf) { legacy.querySelector('[data-legacy-readers]').textContent = lf.readers; }
+		}
+		var keyForm = document.querySelector('[data-stream-key-form]');
+		if (keyForm) {
+			var air = C.onAir(cur, elapsed) && cur.youtube_key;
+			keyForm.querySelector('input[name="confirm"]').value = air ? '1' : '0';
+			if (air) {
+				keyForm.setAttribute('data-confirm', 'The broadcast is on air. Replacing the YouTube key restarts the encoder: a short drop on YouTube. Replace it now?');
+			} else {
+				keyForm.removeAttribute('data-confirm');
+			}
+		}
+	}
+
+	// Copy link: the link is fetched (and audited) only when asked for, then copied;
+	// where the clipboard refuses, it is shown selected to copy by hand.
+	document.addEventListener('click', function (e) {
+		var btn = e.target.closest ? e.target.closest('[data-feed-copy]') : null;
+		if (!btn) { return; }
+		var out = btn.parentNode.querySelector('.feed-link-out');
+		var label = btn.textContent;
+		btn.disabled = true;
+		RW.postJSON(btn.getAttribute('data-feed-copy'), {})
+			.then(function (res) {
+				var show = function () { out.value = res.link; out.hidden = false; out.focus(); out.select(); btn.textContent = 'Copy it from the box'; };
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					return navigator.clipboard.writeText(res.link).then(function () { out.hidden = true; out.value = ''; btn.textContent = 'Copied'; }, show);
+				}
+				show();
+			})
+			.catch(function (err) {
+				btn.textContent = label;
+				window.alert((err && err.data && err.data.error) || 'Couldn’t get the link. Check the connection.');
+			})
+			.then(function () {
+				btn.disabled = false;
+				setTimeout(function () { btn.textContent = label; }, 4000);
+			});
+	});
 
 	var shown = {};
 	function set(s) {

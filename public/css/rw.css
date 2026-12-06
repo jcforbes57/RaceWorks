@@ -1950,3 +1950,24 @@ body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky;
 .stream-page .stream-panel { max-width: 720px; font-size: 0.9rem; }
 .stream-page .stream-key { background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 12px 14px; max-width: 720px; }
 .stream-page pre.stream-env { background: var(--bg-raise); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; max-width: 720px; overflow-x: auto; }
+.stream-page .stream-form { max-width: 720px; margin-bottom: 6px; }
+.stream-page .stream-feeds { max-width: 980px; }
+.stream-page .stream-feeds td.act { text-align: right; }
+.stream-page .stream-feeds td.act .inline-form { margin-left: 8px; }
+.stream-page .stream-feeds .feed-link-out { display: block; width: 100%; min-width: 260px; margin-top: 6px; font-family: var(--mono, monospace); font-size: 0.8rem; }
+.stream-page .stream-feeds .feed-link-out[hidden] { display: none; }
+.stream-page .stream-feeds .sub { display: block; color: var(--text-3); }
+/* On a phone each feed is a stacked row: name and readers, then who it's for, when made, and its actions. */
+@media (max-width: 600px) {
+	.stream-page .stream-feeds thead { display: none; }
+	.stream-page .stream-feeds tr { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name readers" "for for" "made made" "act act"; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+	.stream-page .stream-feeds td { display: block; border: 0; padding: 0; background: none; }
+	.stream-page .stream-feeds td:empty { display: none; }
+	.stream-page .stream-feeds .f-name { grid-area: name; }
+	.stream-page .stream-feeds .f-readers { grid-area: readers; }
+	.stream-page .stream-feeds .f-for { grid-area: for; }
+	.stream-page .stream-feeds .f-made { grid-area: made; }
+	.stream-page .stream-feeds td.act { grid-area: act; text-align: left; margin-top: 6px; }
+	.stream-page .stream-feeds td.act .inline-form:first-of-type { margin-left: 12px; }
+	.stream-page .stream-feeds .feed-link-out { min-width: 0; }
+}

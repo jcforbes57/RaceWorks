@@ -103,15 +103,64 @@
 		out.push(['YouTube', yesNo(yt.connected, 'up', 'down') + (rate.length ? ', ' + rate.join(' ') : ''), yt.connected === true ? 'ok' : (yt.connected === false ? 'warn' : '')]);
 		var pf = st.program_feed || {};
 		if (pf.enabled !== null && pf.enabled !== undefined) {
-			out.push(['Pull feed', pf.enabled ? 'on, ' + (typeof pf.readers === 'number' ? pf.readers + (pf.readers === 1 ? ' reader' : ' readers') : '\u2013 readers') : 'off', '']);
+			out.push(['Hand-made feed', pf.enabled ? 'on, ' + readersText(pf.readers) : 'off', '']);
 		}
+		var c = settings(s);
+		if (c) { out.push(['Settings', c[0], c[1]]); }
 		return out;
+	}
+
+	function readersText(n) {
+		return typeof n === 'number' ? n + (n === 1 ? ' reader' : ' readers') : '\u2013 readers';
+	}
+
+	/**
+	 * Whether the host runs the latest settings (YouTube key, pull feeds, overlay):
+	 * [text, tone], or null before anyone set any.
+	 */
+	function settings(s) {
+		if (!s || !(s.config_seq > 0)) { return null; }
+		var c = (s.status && s.status.config) || {};
+		if (c.error) { return ['not applied: ' + c.error, 'bad']; }
+		if (typeof c.applied_seq === 'number' && c.applied_seq >= s.config_seq) { return ['applied', 'ok']; }
+		return ['changed here, not applied by the host yet', 'warn'];
+	}
+
+	/** True when a fresh report shows the broadcast live or standing by (replacing the YouTube key drops it briefly). */
+	function onAir(s, elapsed) {
+		var a = age(s, elapsed);
+		var b = a !== null && a <= staleS(s) ? (s.status.broadcast || {}) : {};
+		return b.state === 'live' || b.state === 'standby';
+	}
+
+	/**
+	 * A pull feed's Readers cell: "1 of 2", "– " when the host can't count or
+	 * its report is stale, "not on the host yet" until the host has the feed.
+	 */
+	function feedReaders(s, id, elapsed, max) {
+		var a = age(s, elapsed);
+		if (a === null || a > staleS(s)) { return '\u2013'; }
+		var feeds = s.status.pull_feeds || [];
+		for (var i = 0; i < feeds.length; i++) {
+			if (feeds[i].id === id) {
+				if (feeds[i].up === false) { return 'down'; }
+				return typeof feeds[i].readers === 'number' ? feeds[i].readers + ' of ' + max : '\u2013';
+			}
+		}
+		return 'not on the host yet';
+	}
+
+	/** The hand-made program feed's row: null while the host reports it off (or nothing). */
+	function legacyFeed(s) {
+		var pf = (s && s.status && s.status.program_feed) || {};
+		return pf.enabled === true ? { readers: typeof pf.readers === 'number' ? String(pf.readers) : '\u2013' } : null;
 	}
 
 	/** What the Live confirmation says: the car and the YouTube live URL it will go out on. */
 	function liveConfirm(s) {
-		return 'Go LIVE for ' + s.car + '?\n\nThis starts the public broadcast' + (s.live_url ? ' at\n' + s.live_url : '. No YouTube live URL is set on the car, so check the stream key on the host first') + '.\n\nTests must never go out on the real broadcast.';
+		return 'Go LIVE for ' + s.car + '?\n\nThis starts the public broadcast' + (s.live_url ? ' at\n' + s.live_url : '. No YouTube watch link is set on the Stream page, so check the stream key first') + '.\n\nTests must never go out on the real broadcast.';
 	}
 
-	return { staleS: staleS, MODES: MODES, duration: duration, since: since, age: age, pending: pending, light: light, rows: rows, liveConfirm: liveConfirm };
+	return { staleS: staleS, MODES: MODES, duration: duration, since: since, age: age, pending: pending, light: light, rows: rows, liveConfirm: liveConfirm,
+		settings: settings, onAir: onAir, feedReaders: feedReaders, legacyFeed: legacyFeed };
 }));

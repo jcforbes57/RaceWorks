@@ -24,6 +24,12 @@ final class StreamController {
 		return $record instanceof Response ? $record : Response::json(Stream::desired(db(), $record));
 	}
 
+	/** GET /api/stream/{id}/config: the settings, with the YouTube key and feed paths. Fetched when config_seq changes. */
+	public function config(Request $request, string $id): Response {
+		$record = $this->host($request, $id);
+		return $record instanceof Response ? $record : Response::json(Stream::hostConfig(db(), $record));
+	}
+
 	/** POST /api/stream/{id}/status: keep the host's latest status. */
 	public function status(Request $request, string $id): Response {
 		$record = $this->host($request, $id);
@@ -102,6 +108,112 @@ final class StreamController {
 		return redirect('/assets/' . $car['id'] . '/stream');
 	}
 
+	// ── Settings: YouTube, pull feeds, overlay (form posts back to the Stream page) ──
+
+	/** The car (a car of this team) and its stream record, or null when it has none. */
+	private function carAndRecord(string $id): array {
+		$car = scope()->findOrFail('assets', $id);
+		if ($car['kind'] !== 'car') {
+			throw new \RaceWorks\Core\HttpException(404);
+		}
+		return [$car, Stream::record(scope(), $car['id'])];
+	}
+
+	private function back(array $car, string $anchor): Response {
+		return redirect('/assets/' . $car['id'] . '/stream#' . $anchor);
+	}
+
+	/**
+	 * POST /assets/{id}/stream/youtube (strategy.edit): `key` sets or replaces
+	 * the stream key (`confirm` 1 while on air), `watch_url` the watch link.
+	 * Either may come alone. The key is never echoed back.
+	 */
+	public function youtube(Request $request, string $id): Response {
+		[$car, $record] = $this->carAndRecord($id);
+		$key = $request->str('key');
+		try {
+			if ($key !== '') {
+				if ($record === null) {
+					throw new \InvalidArgumentException('Set the stream up first: the key goes to its host.');
+				}
+				Stream::setYoutubeKey(scope(), $record, $key, Auth::userId(), Stream::onAir(Stream::view(scope(), $record)), $request->str('confirm') === '1');
+				flash($record['youtube_key_enc'] === null ? 'YouTube stream key set. The host picks it up within a few seconds.' : 'YouTube stream key replaced. The host picks it up within a few seconds.');
+			}
+			if ($request->post('watch_url') !== null) {
+				Stream::setWatchUrl(scope(), $car['id'], $request->str('watch_url'));
+				if ($key === '') {
+					flash('Watch link saved.');
+				}
+			}
+		} catch (\InvalidArgumentException $e) {
+			flash($e->getMessage(), 'error');
+		}
+		return $this->back($car, 'youtube');
+	}
+
+	/** POST /assets/{id}/stream/feeds (strategy.edit): a new pull feed, `name` and `for_whom`. */
+	public function createFeed(Request $request, string $id): Response {
+		[$car, $record] = $this->carAndRecord($id);
+		try {
+			if ($record === null) {
+				throw new \InvalidArgumentException('Set the stream up first.');
+			}
+			Stream::createFeed(scope(), $record, $request->str('name'), $request->str('for_whom'), Auth::userId());
+			flash('Pull feed made. Its link works once the host has applied it, within a few seconds; Copy link gives it to you.');
+		} catch (\InvalidArgumentException $e) {
+			flash($e->getMessage(), 'error');
+		}
+		return $this->back($car, 'feeds');
+	}
+
+	/** POST /assets/{id}/stream/feeds/{feed}/replace (strategy.edit): a new link; the old one dies. */
+	public function replaceFeed(Request $request, string $id, string $feed): Response {
+		return $this->feedAction($id, fn (array $record) => Stream::replaceFeedLink(scope(), $record, $feed), 'New link made. The old one stops working within a few seconds; copy the new one for whoever reads the feed.');
+	}
+
+	/** POST /assets/{id}/stream/feeds/{feed}/revoke (strategy.edit): for good. */
+	public function revokeFeed(Request $request, string $id, string $feed): Response {
+		return $this->feedAction($id, fn (array $record) => Stream::revokeFeed(scope(), $record, $feed, Auth::userId()), 'Pull feed revoked. Its readers are cut off within a few seconds.');
+	}
+
+	private function feedAction(string $id, callable $act, string $done): Response {
+		[$car, $record] = $this->carAndRecord($id);
+		try {
+			if ($record === null) {
+				throw new \InvalidArgumentException('No stream for this car.');
+			}
+			$act($record);
+			flash($done);
+		} catch (\InvalidArgumentException $e) {
+			flash($e->getMessage(), 'error');
+		}
+		return $this->back($car, 'feeds');
+	}
+
+	/** POST /assets/{id}/stream/feeds/{feed}/link (strategy.edit): the feed's link, for Copy. Audited. */
+	public function feedLink(Request $request, string $id, string $feed): Response {
+		[, $record] = $this->carAndRecord($id);
+		if ($record === null) {
+			return Response::json(['error' => 'No stream for this car.'], 404);
+		}
+		try {
+			return Response::json(['link' => Stream::feedLink(scope(), $record, $feed)]);
+		} catch (\InvalidArgumentException $e) {
+			return Response::json(['error' => $e->getMessage()], 409);
+		}
+	}
+
+	/** POST /assets/{id}/stream/overlay (strategy.edit): `look` and `pos` (the HUD's place on look C). */
+	public function overlay(Request $request, string $id): Response {
+		[$car] = $this->carAndRecord($id);
+		try {
+			flash(Stream::setOverlay(scope(), $car, $request->str('look'), $request->str('pos')) ? 'Overlay saved. The host reloads its overlay page within a few seconds.' : 'Nothing changed.');
+		} catch (\InvalidArgumentException $e) {
+			flash($e->getMessage(), 'error');
+		}
+		return $this->back($car, 'overlay');
+	}
+
 	/** GET /assets/{id}/stream: status, the mode controls, the action log and the host key. */
 	public function show(Request $request, string $id): string {
 		$car = scope()->findOrFail('assets', $id);
@@ -116,6 +228,13 @@ final class StreamController {
 			'asset' => $car,
 			'stream' => $view,
 			'log' => $record === null ? [] : Stream::auditEntries(scope(), $record['id']),
+			'feeds' => $record === null ? [] : Stream::feeds(scope(), $record['id']),
+			'ytKey' => $record === null ? null : [
+				'set' => $record['youtube_key_enc'] !== null,
+				'readable' => Stream::youtubeKeyReadable($record),
+				'by' => $record['youtube_key_set_by'] === null ? null : db()->value('SELECT name FROM users WHERE id = :id', ['id' => $record['youtube_key_set_by']]),
+				'at' => $record['youtube_key_set_at'],
+			],
 			'zone' => $view['zone'] ?? tz(),
 			'newKey' => $this->takeNewKey($car['id']),
 			'baseUrl' => rtrim(DocController::absoluteUrl('/'), '/'),
