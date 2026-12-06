@@ -14,4 +14,6 @@
 		<a class="btn" href="<?= e(url('/garage')) ?>">Cancel</a>
 	</div>
 </form>
+<script type="application/json" id="naming-boot"><?= json_encode($naming ?? [], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
+<script src="<?= e(asset('js/garage-bulk.js')) ?>" defer></script>
 <p class="hint">One part at a time, with every field: <a href="<?= e(url('/parts/new')) ?>">add a single part</a>.</p>
