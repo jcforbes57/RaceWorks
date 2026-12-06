@@ -191,7 +191,7 @@ final class FuelCommands {
 	 */
 	public static function undoStop(Scope $s, string $planId, int $undoSeq, array $undo): void {
 		$rows = $s->all(
-			'SELECT sl.id, sl.seq, sl.is_pit, sl.telemetry_pit, sl.telemetry_pit_crew, sl.dash_fuel_used_l, sl.telemetry_fuel_before_l, sl.notes, tl.stats_json, tl.bridge_id
+			'SELECT sl.id, sl.seq, sl.is_pit, sl.telemetry_pit, sl.telemetry_pit_crew, sl.dash_fuel_used_l, sl.dash_fuel_source, sl.telemetry_fuel_before_l, sl.notes, tl.stats_json, tl.bridge_id
 			 FROM strategy_laps sl LEFT JOIN telemetry_laps tl ON tl.id = sl.telemetry_lap_id AND tl.team_id = sl.team_id
 			 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL ORDER BY sl.seq DESC',
 			['plan' => $planId],
@@ -251,7 +251,7 @@ final class FuelCommands {
 			if ($holdsBefore || $same($r['dash_fuel_used_l'], $line)) {
 				$values['dash_fuel_used_l'] = $restored;
 			}
-			Telemetry::write($s, 'strategy_laps', $r['id'], $values);
+			Telemetry::write($s, 'strategy_laps', $r['id'], Telemetry::dashSource($values, $r, Telemetry::DASH_TELEMETRY));
 		}
 	}
 }

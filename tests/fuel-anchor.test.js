@@ -43,6 +43,7 @@ function rows(specs) {
 		r.telemetry_fuel_before_l = x.before === undefined ? null : x.before;
 		r.telemetry_fuel_after_l = x.after === undefined ? null : x.after;
 		r.telemetry_fuel_done = x.done ? 1 : 0;
+		r.dash_fuel_source = x.source || null;
 		return r;
 	});
 }
@@ -177,6 +178,28 @@ test('rows telemetry filled before the counter was kept (done, no counter) are t
 	near(t.summary.dashCal.k, 38 / 40, 1e-9, 'k from the counter interpolated at the typed lap');
 	near(t.rows[4].usedDash, 38 + 10 * 0.95, 0.005, 'the later telemetry row is anchored');
 	assert.strictEqual(t.rows[3].usedDash, 38, 'the typed reading stands');
+});
+
+test('dash_fuel_source decides: typed over a telemetry-filled row with no counter is typed; telemetry is telemetry', () => {
+	// Lap 3 typed on a lap telemetry filled (done) without a trusted counter: typed, counter estimated.
+	const r = S.compute(plan, rows([{ raw: 10, source: 'telemetry' }, { raw: 20, source: 'telemetry' }, { dash: 28, done: true, source: 'typed' }, { raw: 40, source: 'telemetry' }]));
+	near(r.summary.dashCal.k, 28 / 30, 1e-9, 'pairs with the interpolated counter');
+	near(r.rows[3].usedDash, 28 + 10 * 28 / 30, 0.005, 'anchored to it');
+	// A typed value equal to the counter is still typed.
+	const eq = S.compute(plan, rows([{ raw: 10, dash: 10, source: 'typed' }, { raw: 20, source: 'telemetry' }]));
+	assert.strictEqual(eq.summary.dashCal.k, 1);
+	assert.strictEqual(eq.rows[1].usedDash, 20, 'k 1: anchoring on it changes no value');
+	assert.strictEqual(eq.rows[1].dashAnchor.anchor.typed, 10);
+	// Telemetry's value that differs from the kept counter (a pit row's reading before the fill) is not a typed reading.
+	const tel = S.compute(plan, rows([{ raw: 10, dash: 9, source: 'typed' }, { raw: 20, source: 'telemetry' }, { pit: true, raw: 0.5, dash: 30, source: 'telemetry' }]));
+	near(tel.summary.dashCal.k, 0.9, 1e-9, 'only the typed row pairs');
+	near(tel.rows[2].usedDash, 9 + 20 * 0.9, 0.005, 'the pit row is anchored as telemetry');
+});
+
+test('legacy rows (no source): the value decides, as before', () => {
+	const r = S.compute(plan, rows([{ raw: 10, dash: 9.5 }, { raw: 20 }, { dash: 28, done: true }]));
+	near(r.summary.dashCal.k, 0.95, 1e-9, 'a value off its counter is typed; done with no counter is telemetry');
+	near(r.rows[2].usedDash, 9.5 + 18 * 0.95, 0.005, 'telemetry with its own value as the counter');
 });
 
 test('rows without the kept counter (older sheets) stand as stored', () => {

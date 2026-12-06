@@ -466,7 +466,7 @@ $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(4, $t0 + 220000)]
 $rows = $logRows();
 check(count($rows) === 3 && (int) $rows[2]['seq'] === 3 && (int) $rows[2]['lap_ms'] === 100500, 'with no row waiting, telemetry adds the next row with the lap time');
 check((float) $rows[2]['dash_fuel_used_l'] === 10.4, 'dash used is the fuel-used channel at the line');
-check((float) $rows[2]['telemetry_fuel_used_l'] === 10.4, 'the counter at the line is kept beside it');
+check((float) $rows[2]['telemetry_fuel_used_l'] === 10.4 && $rows[2]['dash_fuel_source'] === 'telemetry', 'the counter at the line is kept beside it, and Used dash is marked telemetry\'s');
 check((int) $rows[2]['entered_ms'] === $t0 + 220000, 'the row\'s lap clock time is when the car crossed the line');
 check($rows[2]['created_by'] === null && $rows[2]['fuel_in_car_l'] === null && (int) $rows[2]['is_pit'] === 0, 'telemetry adds the row unclaimed, and never ticks a pit stop');
 check($rows[0]['lap_ms'] === null && $rows[0]['telemetry_lap_id'] === null, 'rows before the fill started are not touched');
@@ -483,12 +483,13 @@ check($live['cursor'] === $t0 + 220000, 'the cursor is the end of the newest lap
 check($tA->liveLogger($planRow, ['ecu_toil'], $live['cursor'])['laps'] === [], 'asking after the cursor sends nothing already sent');
 
 // The logger's GPS lap time replaces a typed stopwatch time; everything else typed is kept.
-$typed4 = $a->insert('strategy_laps', ['plan_id' => $plan, 'seq' => 4, 'flag' => 'G', 'lap_ms' => 101000, 'dash_fuel_used_l' => 12.5, 'entered_ms' => $t0 + 321000, 'notes' => 'traffic', 'created_by' => $editor], false);
+$typed4 = $a->insert('strategy_laps', ['plan_id' => $plan, 'seq' => 4, 'flag' => 'G', 'lap_ms' => 101000, 'dash_fuel_used_l' => 12.5, 'dash_fuel_source' => 'typed', 'entered_ms' => $t0 + 321000, 'notes' => 'traffic', 'created_by' => $editor], false);
 $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(5, $t0 + 320000)]]);
 $row4 = $a->find('strategy_laps', $typed4);
 check((int) $row4['lap_ms'] === 100500 && $row4['telemetry_lap_id'] !== null, 'the logger\'s lap time replaces a typed one; the row is linked');
 check((float) $row4['dash_fuel_used_l'] === 12.5 && (int) $row4['entered_ms'] === $t0 + 321000 && $row4['notes'] === 'traffic', 'typed Used dash, lap clock time and notes are kept');
 check((float) $row4['telemetry_fuel_used_l'] === 13.0 && (int) $row4['telemetry_fuel_done'] === 1, 'the counter at the line is kept on a row whose Used dash was typed');
+check($row4['dash_fuel_source'] === 'typed', 'the ingest leaves a typed Used dash typed');
 check(Telemetry::lapTime(101000, 100500) === 100500 && Telemetry::lapTime(101000, null) === 101000, 'lap time precedence: the logger\'s, else the typed one');
 
 $count = count($logRows());
@@ -1070,6 +1071,21 @@ $ids2 = array_map(fn () => Uuid::v7(), range(0, 3));
 $sl($sp2, [$slLap($ids2[0], 1, ['driver_person_id' => $drvA]), $slLap($ids2[1], 2, ['driver_person_id' => $drvA]), $slLap($ids2[2], 3, ['driver_person_id' => $drvB]), $slLap($ids2[3], 4, ['driver_person_id' => $drvA])]);
 $sl($sp2, [$slLap($ids2[0], 1, ['driver_person_id' => $drvB])]);
 check($slDrivers($sp2) === [$drvB, $drvB, $drvB, $drvA], 'saveLaps: a correction stops at a row with a different driver');
+
+// Who wrote Used dash: a save that sets or changes it is typed; one carrying the stored value back keeps its source.
+$dp = $slPlan();
+$dIds = array_map(fn () => Uuid::v7(), range(0, 3));
+foreach ([[0, 1, 10.0], [1, 2, 20.0]] as [$k, $n, $v]) {
+	$a->insert('strategy_laps', ['id' => $dIds[$k], 'plan_id' => $dp, 'seq' => $n, 'flag' => 'G', 'dash_fuel_used_l' => $v, 'dash_fuel_source' => 'telemetry', 'telemetry_fuel_used_l' => $v, 'telemetry_fuel_done' => 1], false);
+}
+$dSrc = fn () => array_map(fn ($r) => [$r['dash_fuel_used_l'] === null ? null : (float) $r['dash_fuel_used_l'], $r['dash_fuel_source']],
+	$a->all('SELECT dash_fuel_used_l, dash_fuel_source FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $dp]));
+$sl($dp, [$slLap($dIds[0], 1, ['dash_fuel_used_l' => 9.6]), $slLap($dIds[1], 2, ['dash_fuel_used_l' => 20.0, 'notes' => 'traffic']), $slLap($dIds[2], 3, ['dash_fuel_used_l' => 29.0])]);
+check($dSrc() === [[9.6, 'typed'], [20.0, 'telemetry'], [29.0, 'typed']], 'dash source: typing over telemetry\'s value is typed; saving it unchanged keeps telemetry; a new typed row is typed');
+$sl($dp, [$slLap($dIds[0], 1, ['dash_fuel_used_l' => 9.6, 'notes' => 'x']), $slLap($dIds[2], 3, ['dash_fuel_used_l' => null])]);
+check($dSrc() === [[9.6, 'typed'], [20.0, 'telemetry'], [null, null]], 'dash source: a typed value saved again stays typed; clearing it clears the source');
+check(Telemetry::dashSource(['dash_fuel_used_l' => 9.6], ['dash_fuel_used_l' => '9.60'], 'telemetry') === ['dash_fuel_used_l' => 9.6]
+	&& Telemetry::dashSource(['notes' => 'x'], ['dash_fuel_used_l' => 1.0], 'typed') === ['notes' => 'x'], 'dash source: the same value, or no Used dash in the write, leaves the source alone');
 
 // Official timing's new rows carry the previous driver forward.
 $tmDrv = $a->insert('people', ['first_name' => 'Cy', 'is_crew' => 1]);

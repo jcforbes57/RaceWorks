@@ -3,9 +3,11 @@
  * readings the crew types from the car's dash and calibrated against them.
  *
  * The bridge's injector counter (telemetry_fuel_used_l, litres since the
- * fill) drifts from the car's own dash. A row whose Used dash still holds
- * what telemetry wrote is a telemetry row; one holding anything else is a
- * typed reading, and the counter's raw value on that row pairs with it.
+ * fill) drifts from the car's own dash. dash_fuel_source says whether Used
+ * dash was written by telemetry or typed; a typed reading pairs with the
+ * counter on its row (estimated from the stint when the row has none).
+ * Rows from before that column are told apart by the value: equal to the
+ * counter, or no counter on a row telemetry filled, is telemetry's.
  *
  * In each stint (from a fill to the next):
  *   k = typed / raw, a least-squares fit through the origin over the stint's
@@ -129,15 +131,25 @@
 			var dash = num(lap.dash_fuel_used_l);
 			var refuelRow = !Number(lap.is_pit) && num(lap.telemetry_fuel_after_l) !== null;
 			var entry = { i: i, raw: raw, dash: dash, kind: null, estimated: false };
-			if (raw !== null && dash !== null && Math.abs(dash - raw) < SAME_L) {
+			var source = lap.dash_fuel_source || null;
+			if (dash === null || refuelRow) {
+				entry.kind = null;
+			} else if (source === 'typed') {
+				entry.kind = 'typed';
+			} else if (source === 'telemetry') {
+				// What telemetry wrote is the counter as it stood (a pit row's before the fill).
 				entry.kind = 'telemetry';
-			} else if (raw === null && dash !== null && Number(lap.telemetry_fuel_done) === 1) {
+				entry.raw = raw = dash;
+			} else if (raw !== null && Math.abs(dash - raw) < SAME_L) {
+				// Rows written before dash_fuel_source: a value equal to the counter is telemetry's,
+				entry.kind = 'telemetry';
+			} else if (raw === null && Number(lap.telemetry_fuel_done) === 1) {
 				// Telemetry wrote this row's fuel but no counter was kept (rows from before
 				// the counter column): its Used dash is taken for the counter.
 				entry.kind = 'telemetry';
 				entry.raw = raw = dash;
-			} else if (dash !== null && !refuelRow) {
-				// A value telemetry has not written, or one that differs from its counter, was typed.
+			} else {
+				// and one telemetry has not written, or that differs from its counter, was typed.
 				entry.kind = 'typed';
 			}
 			cur.rows.push(entry);
