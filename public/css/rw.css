@@ -204,6 +204,14 @@ main.wrap-wide { max-width: none; }
 .flash-ok { background: var(--green-tint); color: #a6e9a9; }
 .flash-warn { background: var(--orange-tint); color: #ffbe94; }
 .flash-error { background: var(--red-tint); color: #ffa3a3; }
+/* rw.js problem(): an action that didn't go through, in view wherever the page is scrolled. */
+.flash-float {
+	position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 80;
+	display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
+	padding: 10px 14px; border: 1px solid #4d1c1c; border-radius: var(--radius); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+}
+.flash-float span { flex: 1 1 16rem; }
+.flash-float .linkish { min-height: 44px; font-weight: 600; }
 
 .notice { padding: 9px 12px; border-radius: var(--radius); font-size: 0.9rem; margin: 0 0 14px; }
 .notice-ok { background: var(--green-tint); color: #a6e9a9; }
@@ -249,7 +257,8 @@ body.bare main.bare-main { max-width: 560px; margin: 0 auto; padding: 48px 20px 
 	margin-right: 6px;
 	letter-spacing: 0;
 }
-.nav-up .up::before { content: ""; position: absolute; inset: -14px -12px; }
+/* A 44 x 44 px target around the small glyph. */
+.nav-up .up::before { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
 .nav-up .parent { position: relative; }
 .nav-up .parent::before { content: ""; position: absolute; inset: -12px -6px; }
 @media (max-width: 640px) {

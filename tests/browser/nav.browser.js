@@ -89,18 +89,27 @@ async function save(page) {
 		assert.ok(page.url().endsWith('/jobs'), 'Back goes to Jobs, got ' + page.url());
 	});
 
-	await test('a tick far down the page keeps the scroll position and focus', async () => {
+	await test('a tick far down the page keeps the rows where they were, and the focus', async () => {
+		// A flash showing now and gone after the tick moves the content by its height.
 		await page.goto(listUrl);
-		const tick = page.locator('.job-list .tick:not(.on)').last();
+		await submitAndWait(page, () => page.locator('.job-edit').nth(2).click());
+		await submitAndWait(page, () => page.click('.resource-form [type=submit]'));
+		assert.strictEqual(await page.locator('.flash').count(), 1, 'a flash is showing');
+		const ticks = page.locator('.job-list .tick:not(.on)');
+		const tick = ticks.nth((await ticks.count()) - 2);
 		await tick.scrollIntoViewIfNeeded();
 		await page.evaluate(() => window.scrollBy(0, 120));
-		const y = await page.evaluate(() => window.scrollY);
-		assert.ok(y > 300, 'the page is scrolled (' + y + ')');
+		assert.ok(await page.evaluate(() => window.scrollY) > 300, 'the page is scrolled');
+		// The row above the ticked one (the ticked job itself moves to the bottom).
+		const above = await tick.evaluate((b) => b.closest('li').previousElementSibling.querySelector('form').getAttribute('action'));
+		const topOf = () => page.evaluate((a) => document.querySelector('form[action="' + a + '"]').getBoundingClientRect().top, above);
+		const before = await topOf();
 		await tick.focus();
 		await submitAndWait(page, () => page.keyboard.press('Enter'));
 		await page.waitForTimeout(200);
-		const after = await page.evaluate(() => window.scrollY);
-		assert.ok(Math.abs(after - y) < 40, 'scroll ' + y + ' → ' + after);
+		assert.strictEqual(await page.locator('.flash').count(), 0, 'the flash is gone');
+		const after = await topOf();
+		assert.ok(Math.abs(after - before) <= 2, 'the row above moved ' + before + ' → ' + after);
 		const focused = await page.evaluate(() => document.activeElement && document.activeElement.className);
 		assert.match(String(focused), /tick/, 'focus is back on a tick');
 	});
@@ -146,25 +155,78 @@ async function save(page) {
 		assert.strictEqual(await page.locator('.page-head h1').textContent(), 'Virginia International Raceway');
 	});
 
-	await test('no connection: a banner, the button back, nothing resubmitted', async () => {
+	// The banner must be on screen where the button is, even at the bottom of a long page.
+	const inView = (sel) => page.$eval(sel, (el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; });
+
+	await test('no connection: a banner in view, the button back, nothing resubmitted', async () => {
 		await page.goto(listUrl);
 		const done = await page.locator('.job-list .tick.on').count();
 		await page.route('**/toggle', (r) => r.abort());
-		await page.locator('.job-list .tick:not(.on)').first().click();
-		await page.waitForSelector('.flash-error');
+		const tick = page.locator('.job-list .tick:not(.on)').last();
+		await tick.scrollIntoViewIfNeeded();
+		await tick.click();
+		await page.waitForSelector('.flash-error[role=alert]');
 		assert.match(await page.textContent('.flash-error'), /No connection/);
-		assert.strictEqual(await page.locator('.job-list .tick:not(.on)').first().isDisabled(), false);
+		assert.strictEqual(await inView('.flash-error'), true, 'the banner is on screen');
+		assert.strictEqual(await page.locator('.flash-error button', { hasText: 'Reload' }).count(), 0, 'no Reload offered offline');
+		assert.strictEqual(await page.locator('.job-list .tick:not(.on)').last().isDisabled(), false);
 		await page.unroute('**/toggle');
 		await page.reload();
 		assert.strictEqual(await page.locator('.job-list .tick.on').count(), done);
 	});
 
-	await test('the team switcher, sign-out and GET filters still behave as before', async () => {
+	await test('an error reply (expired form, server error) keeps the page and says so', async () => {
+		await page.goto(listUrl);
+		await page.evaluate(() => { window.__stillHere = true; });
+		const before = await len(page);
+		const tick = page.locator('.job-list .tick:not(.on)').last();
+		await tick.scrollIntoViewIfNeeded();
+		await tick.evaluate((b) => { b.form.querySelector('[name=_csrf]').value = 'expired'; });
+		await tick.click();
+		await page.waitForSelector('.flash-error[role=alert]');
+		assert.match(await page.textContent('.flash-error'), /expired/);
+		assert.strictEqual(await inView('.flash-error'), true);
+		assert.strictEqual(await page.evaluate(() => window.__stillHere), true, 'the page was not replaced');
+		assert.strictEqual(await len(page), before);
+		assert.strictEqual(await tick.isDisabled(), false, 'the button works again');
+		await page.route('**/toggle', (r) => r.fulfill({ status: 500, contentType: 'text/html', body: '' }));
+		await page.locator('.job-list .tick:not(.on)').first().click();
+		await page.waitForFunction(() => /\(500\)/.test((document.querySelector('.flash-error') || {}).textContent || ''));
+		assert.strictEqual(await page.evaluate(() => window.__stillHere), true, 'an empty 500 is not a blank page');
+		await page.unroute('**/toggle');
+		await submitAndWait(page, () => page.click('.flash-error button:text("Reload")'));
+		assert.strictEqual(await page.locator('.flash-error').count(), 0);
+	});
+
+	await test('a filtered page stays one history entry after an action', async () => {
+		await page.goto(BASE + '/events/new');
+		await page.fill('[name=name]', 'Notes test');
+		await page.fill('[name=start_date]', '2026-12-04');
+		await page.fill('[name=end_date]', '2026-12-06');
+		await save(page);
+		const notesUrl = page.url().replace(/[?#].*$/, '') + '/notes';
+		for (const b of ['Note one', 'Note two']) {
+			await page.goto(notesUrl);
+			await page.fill('.note-form textarea[name=body]', b);
+			await submitAndWait(page, () => page.click('.note-form [type=submit]'));
+		}
+		await page.goto(notesUrl);
+		await Promise.all([page.waitForURL(/show=open/), page.selectOption('select[name=show]', 'open')]);
+		const before = await len(page);
+		await submitAndWait(page, () => page.locator('form button', { hasText: 'Mark reviewed' }).first().click());
+		assert.strictEqual(await len(page), before, 'no new entry');
+		await page.goBack();
+		assert.ok(!/show=open/.test(page.url()), 'one Back undoes the filter: ' + page.url());
+	});
+
+	await test('GET filters are new addresses', async () => {
 		await page.goto(BASE + '/garage');
 		const before = await len(page);
 		await Promise.all([page.waitForURL(/status=/), page.selectOption('select[name=status]', 'all')]);
 		assert.strictEqual(await len(page), before + 1, 'a filter is a new address');
 	});
+
+
 
 	if (SHOTS) {
 		await page.goto(BASE + '/sets/new');
@@ -205,6 +267,16 @@ async function save(page) {
 			}
 		}
 	}
+
+	// Last: it signs out.
+	await test('sign-out goes to the sign-in page', async () => {
+		await page.goto(BASE + '/jobs');
+		await submitAndWait(page, () => page.click('form[action$="/logout"] [type=submit]'));
+		assert.match(page.url(), /\/login/);
+		assert.strictEqual(await page.locator('form [name=password]').count(), 1, 'the sign-in form');
+		await page.goto(BASE + '/jobs');
+		assert.match(page.url(), /\/login/, 'signed out for real');
+	});
 
 	await browser.close();
 	console.log(passed + ' passed');

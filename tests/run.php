@@ -3329,7 +3329,10 @@ check(str_contains($up, '<a href="/garage/sets?type=t1" class="parent" rel="up">
 check(str_contains($up, '<span class="anc"><a href="/garage">Garage</a>'), 'ancestors come before the parent');
 check(strpos($up, '/garage"') < strpos($up, 'class="parent"'), 'the trail reads top first');
 check(nav_up([]) === '', 'no trail, no up-link');
-check(str_contains(nav_up([['Ev', '/events/1/strategy']], true), 'class="nav-up nav-up-compact"'), 'the run sheet strip gets the compact up-link');
+$upC = nav_up([['COTA <6h>', '/events/1/strategy']], true);
+check(str_contains($upC, 'class="nav-up nav-up-compact"'), 'the run sheet strip gets the compact up-link');
+check(str_contains($upC, '<a class="up" href="/events/1/strategy" rel="up" aria-label="Up to COTA &lt;6h&gt;">') && str_contains($upC, 'class="parent" tabindex="-1" aria-hidden="true"'), 'compact: the chevron is the keyboard and screen-reader link, named for the parent');
+check(substr_count($up, 'aria-hidden') === 1 && substr_count($upC, 'aria-hidden') === 1, 'exactly one of chevron and parent is hidden from assistive tech');
 
 $head = page_head('Brake <service>', [['Jobs', '/jobs']], ['meta' => '<b>3</b> of 5 done', 'actions' => '<a class="btn">Edit</a>', 'after_title' => ' <span class="mode-tag">template</span>']);
 check(str_contains($head, '<h1>Brake &lt;service&gt; <span class="mode-tag">template</span></h1>'), 'the title is escaped; the tag after it is not');

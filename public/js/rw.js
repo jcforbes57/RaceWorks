@@ -118,13 +118,10 @@
 	// that was pressed. A form with no file field goes url-encoded, like a
 	// plain browser post.
 	function body(form, submitter) {
-		var data;
-		try {
-			data = new FormData(form, submitter || undefined);
-		} catch (e) {
-			data = new FormData(form);
-			if (submitter && submitter.name) { data.append(submitter.name, submitter.value); }
-		}
+		var data = new FormData(form);
+		// Added by hand: FormData's own submitter argument is missing from
+		// browsers this still has to serve (Safari before 16.4 ignores it).
+		if (submitter && submitter.name && !submitter.disabled) { data.append(submitter.name, submitter.value); }
 		if ((form.getAttribute('enctype') || '').toLowerCase() === 'multipart/form-data') { return data; }
 		var params = new URLSearchParams();
 		data.forEach(function (value, key) { params.append(key, typeof value === 'string' ? value : value.name); });
@@ -153,7 +150,9 @@
 					url: res.url,
 					contentType: res.headers.get('Content-Type'),
 					disposition: res.headers.get('Content-Disposition'),
-					stay: form.hasAttribute('data-rw-stay')
+					stay: form.hasAttribute('data-rw-stay'),
+					empty: text.trim() === ''
+				
 				});
 				result.status = res.status;
 				result.html = text;
@@ -185,6 +184,43 @@
 		return null;
 	}
 
+	// The element a reload keeps in place on the screen, so rows don't move
+	// under a finger when a flash comes or goes above them: the nearest form
+	// on screen above the one that was sent (the sent one may itself move:
+	// a ticked job goes to the bottom), else the sent one. Found again after
+	// the reload by its action and its place among forms with that action.
+	function formsWith(action) {
+		return Array.prototype.filter.call(document.querySelectorAll('form'), function (f) { return (f.getAttribute('action') || '') === action; });
+	}
+	function shown(el) {
+		while (el && el !== document.body && !el.getClientRects().length) { el = el.parentElement; }
+		return el && el !== document.body ? el : null;
+	}
+	function findAnchor(key) {
+		return shown(formsWith(key.action)[key.n] || null);
+	}
+	/** Something on screen near form and where it is now, to keep it there after the page changes. */
+	function anchorOf(form) {
+		var sent = form && form.getAttribute ? shown(form) : null;
+		if (!sent) { return null; }
+		var sentTop = sent.getBoundingClientRect().top;
+		var best = form, bestTop = sentTop;
+		Array.prototype.forEach.call(document.querySelectorAll('form[action]'), function (f) {
+			if (f === form || !f.getClientRects().length) { return; }
+			var top = f.getBoundingClientRect().top;
+			if (top >= 0 && top < sentTop && (best === form || top > bestTop)) { best = f; bestTop = top; }
+		});
+		var action = best.getAttribute('action') || '';
+		return { key: { action: action, n: Math.max(0, formsWith(action).indexOf(best)) }, top: bestTop };
+	}
+	/** Scroll so the anchor (anchorOf) sits where it was; without one, to y. */
+	function keepAnchor(anchor, y) {
+		window.scrollTo(0, y);
+		var el = anchor && findAnchor(anchor.key);
+		var target = window.RWNav.anchoredScroll(window.scrollY, anchor ? anchor.top : null, el ? el.getBoundingClientRect().top : null);
+		if (target !== window.scrollY) { window.scrollTo(0, target); }
+	}
+
 	/**
 	 * Act on what send() resolved with: the default for every form. focus:
 	 * focusKey() from before the send (the pressed button is disabled while
@@ -193,40 +229,52 @@
 	function follow(result, form, focus) {
 		if (result.kind === 'replace') {
 			try {
-				sessionStorage.setItem(RESTORE_KEY, JSON.stringify({ href: result.url, y: window.scrollY, focus: focus === undefined ? focusKey() : focus, t: Date.now() }));
+				sessionStorage.setItem(RESTORE_KEY, JSON.stringify({ href: result.url, y: window.scrollY, anchor: anchorOf(form), focus: focus === undefined ? focusKey() : focus, t: Date.now() }));
 			} catch (e) { /* private mode: the browser's own reload scroll still applies */ }
 			history.replaceState(history.state, '', result.url);
 			location.reload();
 		} else if (result.kind === 'assign') {
 			location.assign(result.url);
 		} else if (result.kind === 'document') {
-			// Form errors and error pages: show the page the server sent,
-			// at this address, with no new history entry.
+			// Form errors: show the page the server sent, at this address,
+			// with no new history entry.
 			document.open();
 			document.write(result.html);
 			document.close();
 		} else {
+			// An error status, an empty reply, or nothing to show: this page
+			// stays, and the banner says why.
 			if (form) { busy(form, false); }
-			if (window.console) { console.warn('RaceWorks: no page to show for this reply (' + result.status + ')'); }
+			problem(window.RWNav.problemFor(result.status));
 		}
 	}
 
-	function problem(message) {
-		var old = document.querySelector('.flash');
+	/**
+	 * The banner for an action that didn't go through: fixed at the bottom
+	 * of the screen, so it shows wherever the page is scrolled. p: {text,
+	 * reload} (RWNav.problemFor), or a message.
+	 */
+	function problem(p) {
+		if (typeof p === 'string') { p = { text: p, reload: false }; }
+		var old = document.querySelector('.flash-float');
 		if (old) { old.remove(); }
 		var box = document.createElement('div');
-		box.className = 'flash flash-error';
+		box.className = 'flash flash-error flash-float';
 		box.setAttribute('role', 'alert');
-		var wrap = document.createElement('div');
-		wrap.className = 'wrap';
-		wrap.textContent = message;
-		box.appendChild(wrap);
-		var bar = document.querySelector('.topbar');
-		if (bar && bar.parentNode) {
-			bar.parentNode.insertBefore(box, bar.nextSibling);
-		} else {
-			document.body.insertBefore(box, document.body.firstChild);
-		}
+		var text = document.createElement('span');
+		text.textContent = p.text;
+		box.appendChild(text);
+		var button = function (label, fn) {
+			var b = document.createElement('button');
+			b.type = 'button';
+			b.className = 'linkish';
+			b.textContent = label;
+			b.addEventListener('click', fn);
+			box.appendChild(b);
+		};
+		if (p.reload) { button('Reload', function () { location.reload(); }); }
+		button('Dismiss', function () { box.remove(); });
+		document.body.appendChild(box);
 	}
 
 	// On window, so it runs after every other submit handler (data-confirm
@@ -252,7 +300,7 @@
 			follow(result, form, focus);
 		}, function () {
 			busy(form, false);
-			problem('No connection: this may not have been saved. Check, then try again.');
+			problem(window.RWNav.problemFor(0));
 		});
 		busy(form, true);
 	});
@@ -273,7 +321,7 @@
 		} catch (e) { return; }
 		var state = window.RWNav && window.RWNav.restoreState(saved, Date.now(), location.href);
 		if (!state) { return; }
-		var apply = function () { window.scrollTo(0, state.scrollY); };
+		var apply = function () { keepAnchor(state.anchor, state.scrollY); };
 		apply();
 		window.addEventListener('load', apply);
 		if (state.focus) {
@@ -282,7 +330,8 @@
 		}
 	})();
 
-	window.RW = { uuid: uuid, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta, send: send, follow: follow };
+	window.RW = { uuid: uuid, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta, send: send, follow: follow,
+		problem: problem, anchorOf: anchorOf, keepAnchor: keepAnchor };
 
 	document.addEventListener('submit', function (e) {
 		var form = e.target;

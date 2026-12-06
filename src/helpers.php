@@ -233,14 +233,18 @@ function nav_up(array $trail, bool $compact = false): string {
 	}
 	$last = count($trail) - 1;
 	$link = fn (array $item, string $attrs = '') => '<a href="' . e(url($item[1])) . '"' . $attrs . '>' . e($item[0]) . '</a>';
-	// The chevron repeats the parent link as a bigger touch target; screen
-	// readers and the keyboard get the parent link alone.
+	// One of the chevron and the parent link is for the keyboard and screen
+	// readers, the other a second target for the mouse and fingers. Normally
+	// the parent link is the real one; compact, the chevron (the parent's
+	// name shows only on very wide screens there).
+	$hidden = ' tabindex="-1" aria-hidden="true"';
 	$html = '<nav class="nav-up' . ($compact ? ' nav-up-compact' : '') . '" aria-label="Breadcrumb">'
-		. '<a class="up" href="' . e(url($trail[$last][1])) . '" tabindex="-1" aria-hidden="true">‹</a>';
+		. '<a class="up" href="' . e(url($trail[$last][1])) . '"'
+		. ($compact ? ' rel="up" aria-label="' . e('Up to ' . $trail[$last][0]) . '"' : $hidden) . '>‹</a>';
 	foreach ($trail as $i => $item) {
 		$html .= $i < $last
 			? '<span class="anc">' . $link($item) . '<span class="sep">/</span></span>'
-			: $link($item, ' class="parent" rel="up"');
+			: $link($item, ' class="parent"' . ($compact ? $hidden : ' rel="up"'));
 	}
 	return $html . '</nav>';
 }
