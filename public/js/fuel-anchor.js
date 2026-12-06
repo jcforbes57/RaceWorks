@@ -36,6 +36,11 @@
 	var PAIR_MAX = K_MAX;
 	// The counter falling by more than this within a stint is a fill nobody ticked.
 	var RAW_DROP_L = 1;
+	// A ticked stop after which the counter carries on from at least this
+	// reading (it didn't go back near 0) is a fill the bridge didn't see: the
+	// stint is counted from the in-lap's reading. Below this, a stop so soon
+	// after the last one can't be told from a counter that did restart.
+	var CARRY_MIN_L = 3;
 	var SAME_L = 0.005;
 
 	function num(v) {
@@ -156,23 +161,42 @@
 		var stints = [];
 		var cur = null;
 		var lastRaw = null;
+		var carry = null;   // the in-lap's counter, when a ticked stop just ended a stint
 		laps.forEach(function (lap, i) {
 			var raw = rawOf(lap, laps[i + 1]);
 			if (cur === null || (raw !== null && lastRaw !== null && raw < lastRaw - RAW_DROP_L)) {
-				cur = { rows: [], pairs: [] };
+				cur = { rows: [], pairs: [], base: 0, carry: cur === null ? carry : null };
 				stints.push(cur);
 				lastRaw = null;
+				carry = null;
+			}
+			// The stint's first counter reading: if the count didn't go back
+			// below the in-lap's, the bridge missed the fill. Count from there.
+			if (raw !== null && cur.carry !== null && cur.carry !== undefined) {
+				if (cur.carry >= CARRY_MIN_L && raw >= cur.carry - RAW_DROP_L) {
+					cur.base = cur.carry;
+				}
+				cur.carry = null;
+			}
+			var full = raw;
+			if (raw !== null && cur.base) {
+				raw = Math.round((raw - cur.base) * 100) / 100;
 			}
 			var dash = num(lap.dash_fuel_used_l);
 			var src = sourceOf(lap, laps[i + 1]);
 			var entry = { i: i, raw: raw, dash: dash, kind: src.kind, estimated: false };
-			if (src.rawIsDash) { entry.raw = raw = dash; }
+			if (src.rawIsDash) {
+				full = dash;
+				entry.raw = raw = dash === null || !cur.base ? dash : Math.round((dash - cur.base) * 100) / 100;
+			}
 			cur.rows.push(entry);
 			if (raw !== null) {
-				lastRaw = raw;
+				lastRaw = full;
 			}
 			// A stop ends the stint after its row: the pit row's reading is the in-lap's.
+			// A ticked stop the bridge saw (it has the after-fill reading) restarted the count.
 			if (Number(lap.is_pit) || num(lap.telemetry_fuel_after_l) !== null) {
+				carry = Number(lap.is_pit) && num(lap.telemetry_fuel_after_l) === null && full !== null ? full : null;
 				cur = null;
 			}
 		});
@@ -224,14 +248,19 @@
 				}
 				var used = at === null ? e.raw * k : at.typed + (e.raw - at.raw) * k;
 				used = Math.round(used * 100) / 100;
-				if (at === null && Math.abs(used - e.raw) < SAME_L) {
+				if (at === null && !st.base && Math.abs(used - e.raw) < SAME_L) {
 					return;
 				}
-				out[e.i] = { used: used, raw: e.raw, k: k, kRaw: kRaw, clamped: clamped, fromEarlier: own === null, anchor: at };
+				out[e.i] = { used: used, raw: e.raw, k: k, kRaw: kRaw, clamped: clamped, fromEarlier: own === null, anchor: at, carried: st.base || null };
 			});
 		});
 		// The calibration that applies now: the last stint's, or the one it inherits.
-		return { rows: out, k: lastK };
+		// carry: the counter reading the current stint counts from when the bridge
+		// missed its fill (or, right after a ticked stop, the in-lap's, which the
+		// live reading is judged against), for the live fuel between laps.
+		var last = stints[stints.length - 1];
+		var live = carry !== null && carry >= CARRY_MIN_L ? carry : (cur !== null && last && last.base ? last.base : null);
+		return { rows: out, k: lastK, carry: live };
 	}
 
 	function kText(k) {
@@ -257,7 +286,8 @@
 			text += ', anchored to ' + show(info.anchor.typed) + ' typed on lap ' + info.anchor.label
 				+ (info.anchor.estimated ? ' (raw at lap ' + info.anchor.label + ' estimated: ' + show(info.anchor.raw) + ')' : '');
 		}
-		return text + ', ' + kText(info.k) + ' calibration' + (info.fromEarlier ? ' from an earlier stint' : '') + clampNote(info);
+		return text + ', ' + kText(info.k) + ' calibration' + (info.fromEarlier ? ' from an earlier stint' : '') + clampNote(info)
+			+ (info.carried ? '. The counter didn\u2019t restart at the stop (the bridge missed the fill): counted from the in-lap\u2019s ' + show(info.carried) : '');
 	}
 
 	/** The header's short read-out of the calibration in use, e.g. "dash cal ×0.96", and its tooltip. */
