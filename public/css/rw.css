@@ -1774,6 +1774,28 @@ body.hdr-pinned.run-sheet .lap-entry { max-height: 45dvh; overflow-y: auto; posi
 .lap-clock.flag-yellow .lap-clock-line { border-color: var(--yellow); }
 .lap-clock.due .lap-clock-dot { background: var(--orange); }
 .lap-clock.due .lap-clock-text { color: var(--orange); }
+
+/* The lap clock split at the track's sector boundaries (public/js/lap-sectors.js): the bar is by distance and the dot is the car. */
+.lap-clock.lc-sectors { flex-wrap: wrap; row-gap: 6px; }
+.lap-clock.lc-sectors .lap-clock-line { height: 22px; border-radius: 4px; overflow: visible; }
+.lc-seg { position: absolute; top: 0; bottom: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 6px; overflow: hidden; font: 0.68rem var(--mono); color: var(--text-3); white-space: nowrap; border-radius: 3px; transition: background 0.3s; }
+.lc-seg .lc-n { color: var(--text-2); }
+.lc-seg.lc-current { background: rgba(255, 255, 255, 0.05); }
+.lc-seg.lc-done { background: rgba(255, 255, 255, 0.10); color: var(--text); }
+.lc-seg.lc-done.lc-green { background: rgba(70, 200, 110, 0.28); }
+.lc-seg.lc-done.lc-yellow { background: rgba(240, 200, 60, 0.28); }
+.lc-seg.lc-done.lc-purple { background: rgba(176, 108, 255, 0.40); }
+.lc-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text-2); }
+.lap-clock.lc-sectors .lap-clock-dot { z-index: 2; }
+.lc-chips { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 4px 14px; font: 0.75rem var(--mono); color: var(--text-2); }
+.lc-chip b { color: var(--text-3); font-weight: 600; margin-right: 2px; }
+.lc-chip i { font-style: normal; }
+.lc-chip.lc-current { color: var(--text); }
+.lc-chip.lc-ahead { color: var(--text-3); }
+.lc-chip.lc-done.lc-green, .lc-chip.lc-done.lc-green i { color: var(--green-hi); }
+.lc-chip.lc-done.lc-yellow, .lc-chip.lc-done.lc-yellow i { color: var(--yellow); }
+.lc-chip.lc-done.lc-purple, .lc-chip.lc-done.lc-purple i { color: #c79bff; }
+.lc-chip.lc-tail { margin-left: auto; color: var(--text-3); }
 @media (max-width: 700px) {
 	.lap-clock { flex-wrap: wrap; }
 	.lap-clock-text { min-width: 0; text-align: left; }

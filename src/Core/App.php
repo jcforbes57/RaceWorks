@@ -76,23 +76,38 @@ final class App {
 				$next = $request->path . ($request->allQuery() ? '?' . http_build_query($request->allQuery()) : '');
 				return Response::redirect('/login?' . http_build_query(['next' => $next]));
 			}
-			if ($pending && !str_starts_with($request->path, '/setup/migrate') && $request->path !== '/logout') {
-				return (new SetupController())->maintenance($request, $pending);
-			}
-			$user = Auth::user();
-			if ($user['force_password_change'] && !in_array($request->path, ['/account', '/logout'], true)) {
-				flash('Choose a new password to continue.', 'warn');
-				return Response::redirect('/account');
-			}
-			if (Auth::team() === null && !in_array($request->path, ['/account', '/logout'], true)) {
-				return new Response(View::render('errors/no_team', ['title' => 'No team']), 403);
-			}
-			if (!Auth::can($options['perm'] ?? 'view')) {
-				throw new HttpException(403);
+			$stop = self::sessionGate($request, $pending, $options['perm'] ?? 'view');
+			if ($stop !== null) {
+				return $stop;
 			}
 		}
 
 		return Router::call($match['handler'], $request, $match['params']);
+	}
+
+	/**
+	 * What a signed-in user must be sent to instead of the page: the maintenance
+	 * page while migrations are pending, the password change, "no team", or a 403
+	 * (thrown) without the permission. Null when they may go on. $pending: the
+	 * migrations not yet run, when the caller has them already.
+	 */
+	public static function sessionGate(Request $request, ?array $pending, string $perm = 'view'): ?Response {
+		$pending ??= (new Migrator(db(), RW_ROOT . '/migrations'))->pending();
+		if ($pending && !str_starts_with($request->path, '/setup/migrate') && $request->path !== '/logout') {
+			return (new SetupController())->maintenance($request, $pending);
+		}
+		$user = Auth::user();
+		if ($user['force_password_change'] && !in_array($request->path, ['/account', '/logout'], true)) {
+			flash('Choose a new password to continue.', 'warn');
+			return Response::redirect('/account');
+		}
+		if (Auth::team() === null && !in_array($request->path, ['/account', '/logout'], true)) {
+			return new Response(View::render('errors/no_team', ['title' => 'No team']), 403);
+		}
+		if (!Auth::can($perm)) {
+			throw new HttpException(403);
+		}
+		return null;
 	}
 
 	private static function error(Request $request, int $status, string $message): Response {

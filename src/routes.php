@@ -35,6 +35,7 @@ use RaceWorks\Controllers\StrategyController;
 use RaceWorks\Controllers\TelemetryController;
 use RaceWorks\Controllers\TracksController;
 use RaceWorks\Controllers\TrackMapController;
+use RaceWorks\Controllers\TrackApiController;
 use RaceWorks\Core\Router;
 use RaceWorks\Resources;
 
@@ -85,6 +86,9 @@ return function (Router $r): void {
 	// ── Core records ──────────────────────────────────────────────────────────
 	$r->get('/tracks', [TracksController::class, 'index']);
 	$r->get('/tracks/{id}', [TracksController::class, 'show']);
+	$r->get('/tracks/{id}/sectors', [TracksController::class, 'sectors']);
+	$r->get('/tracks/{id}/sectors.json', [TracksController::class, 'sectorsJson']);
+	$r->post('/tracks/{id}/sectors', [TracksController::class, 'saveSectors'], ['perm' => 'core.edit']);
 	$r->get('/series', [TracksController::class, 'series']);
 
 	$r->get('/people', [PeopleController::class, 'index']);
@@ -202,6 +206,9 @@ return function (Router $r): void {
 
 	// Telemetry from the podium-tap bridge: no sign-in or form token, the
 	// X-Podium-Tap-Key header identifies the team (Settings → Telemetry keys).
+	// Sectors and confirmed corners for the bridge (its key) or a signed-in user; the handler checks which.
+	$r->get('/api/tracks.json', [TrackApiController::class, 'list'], ['public' => true]);
+	$r->get('/api/tracks/{id}.json', [TrackApiController::class, 'show'], ['public' => true]);
 	$r->post('/api/telemetry', [TelemetryController::class, 'ingest'], ['public' => true, 'csrf' => false]);
 	$r->get('/api/bridge', [BridgeController::class, 'follow'], ['public' => true]);
 	$r->post('/api/bridge/status', [BridgeController::class, 'status'], ['public' => true, 'csrf' => false]);

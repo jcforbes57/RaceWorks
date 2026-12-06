@@ -1,0 +1,39 @@
+/* The sector and corner editor (templates/tracks/sectors.php, public/js/track-sectors-editor.js). */
+.sector-editor { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+@media (max-width: 960px) { .sector-editor { grid-template-columns: 1fr; } }
+.se-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
+.se-tools .btn[aria-pressed="true"] { border-color: var(--orange); color: var(--text); }
+.se-stage { position: relative; }
+.se-stage .se-svg { display: block; width: 100%; height: calc(100vh - 250px); min-height: 420px; max-height: none; touch-action: none; }
+.sector-editor[data-tool="sector"] .se-svg, .sector-editor[data-tool="corner"] .se-svg { cursor: crosshair; }
+.se-status.bad { color: var(--red); }
+.se-side h2 { font-size: 0.95rem; margin: 14px 0 6px; }
+.se-side h2:first-child { margin-top: 0; }
+.se-table td { padding: 4px 8px; }
+.se-table .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+.se-list { display: flex; flex-direction: column; gap: 4px; }
+.se-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; gap: 6px; align-items: center; padding: 3px 4px; border: 1px solid transparent; border-radius: 4px; }
+.se-row.sel { border-color: var(--orange); background: var(--bg-raise); }
+.se-row input[type="text"], .se-row input[type="number"] { min-width: 0; width: 100%; padding: 3px 6px; font-size: 0.8rem; }
+.se-row .se-pos { font: 0.7rem var(--mono); color: var(--text-3); white-space: nowrap; }
+.se-row label { font-size: 0.72rem; display: flex; gap: 3px; align-items: center; white-space: nowrap; }
+.se-row .se-del { padding: 2px 7px; }
+.se-row .se-tag { font: 600 0.75rem var(--mono); color: var(--text-2); }
+
+/* On the map. */
+.se-arc { fill: none; stroke-linecap: butt; stroke-linejoin: round; opacity: 0.92; pointer-events: none; }
+.se-arc.s0 { stroke: #3d8bfd; } .se-arc.s1 { stroke: #e8b339; } .se-arc.s2 { stroke: #46c86e; }
+.se-arc.s3 { stroke: #c06cff; } .se-arc.s4 { stroke: #ff7a59; } .se-arc.s5 { stroke: #3ccfcf; }
+.se-sw0 { background: #3d8bfd; } .se-sw1 { background: #e8b339; } .se-sw2 { background: #46c86e; }
+.se-sw3 { background: #c06cff; } .se-sw4 { background: #ff7a59; } .se-sw5 { background: #3ccfcf; }
+.se-bline { stroke: var(--text); stroke-linecap: round; }
+.se-mark.sel .se-bline { stroke: var(--orange); }
+.se-hit { stroke: transparent; fill: transparent; cursor: grab; }
+.se-label { fill: var(--text); font-family: var(--mono); font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: #000; stroke-linejoin: round; pointer-events: none; }
+.se-cross { stroke: var(--text-2); stroke-linecap: round; fill: none; }
+.se-corner .se-ring { fill: rgba(12, 12, 12, 0.6); stroke: var(--yellow); stroke-dasharray: 3 2; }
+.se-corner.ok .se-ring { stroke: var(--green-hi); stroke-dasharray: none; fill: rgba(70, 200, 110, 0.18); }
+.se-corner.sel .se-ring { stroke: var(--orange); stroke-width: 2; }
+.se-corner.sel .se-cross { stroke: var(--orange); }
+.se-ghost { opacity: 0.6; pointer-events: none; }
+.se-table td input { width: calc(100% - 18px); padding: 2px 6px; font-size: 0.8rem; }
