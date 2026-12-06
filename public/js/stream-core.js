@@ -176,7 +176,8 @@
 	/**
 	 * Whether Apply must name the risk to the car's stream and send
 	 * confirm_stream_risk: the car feed is up on a fresh report, or the bridge
-	 * refused the last Apply that was sent without it (the car was moving).
+	 * refused the last Apply that was sent without it (it saves without the
+	 * confirmation only when telemetry shows the car standing still for 30 s).
 	 */
 	function applyRisk(s, elapsed) {
 		var a = age(s, elapsed);
