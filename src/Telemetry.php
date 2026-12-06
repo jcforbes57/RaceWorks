@@ -1508,7 +1508,7 @@ final class Telemetry {
 	 * from race control's flags. Saving a row telemetry added claims it
 	 * (created_by), so it's no longer offered to "Add lap".
 	 */
-	public static function keepFilled(array $row, array $existing, ?string $userId = null, ?int $pitSeen = null, ?string $flagSeen = null): array {
+	public static function keepFilled(array $row, array $existing, ?string $userId = null, ?int $pitSeen = null, ?string $flagSeen = null, ?float $dashSeen = null): array {
 		$row['created_by'] = $existing['created_by'] ?? $userId;
 		$row['telemetry_placeholder'] = 0;
 		// A flag set from race control's flags: a save carrying the flag that
@@ -1532,8 +1532,24 @@ final class Telemetry {
 				$row['telemetry_pit_crew'] = 1;
 			}
 		}
+		// Used dash blanked by someone who saw the value there (dash_seen): a
+		// deliberate clear, not a copy that predates telemetry's reading. It
+		// goes back to what telemetry read for the lap (its counter, or before
+		// the fill on a pit lap), or blank when telemetry has nothing. The
+		// caller stamps it as telemetry's (_dash_restored).
+		if ($existing['telemetry_lap_id'] !== null && array_key_exists('dash_fuel_used_l', $row) && $row['dash_fuel_used_l'] === null
+			&& $dashSeen !== null && $existing['dash_fuel_used_l'] !== null && abs((float) $existing['dash_fuel_used_l'] - $dashSeen) < 0.005) {
+			$pit = (int) ($row['is_pit'] ?? $existing['is_pit']) === 1;
+			$tele = $pit ? ($existing['telemetry_fuel_before_l'] ?? $existing['telemetry_fuel_used_l'] ?? null) : ($existing['telemetry_fuel_used_l'] ?? null);
+			$row['dash_fuel_used_l'] = $tele;
+			$row['_dash_restored'] = $tele !== null;
+			$dashCleared = true;
+		}
 		if ($existing['telemetry_lap_id'] !== null || ($existing['timing_lap_id'] ?? null) !== null) {
 			foreach ($existing['telemetry_lap_id'] !== null ? ['lap_ms', 'dash_fuel_used_l', 'entered_ms', 'notes'] : ['lap_ms', 'entered_ms'] as $col) {
+				if ($col === 'dash_fuel_used_l' && !empty($dashCleared)) {
+					continue;
+				}
 				if (($row[$col] ?? null) === null && $existing[$col] !== null) {
 					$row[$col] = $existing[$col];
 				}

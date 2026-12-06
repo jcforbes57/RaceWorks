@@ -601,6 +601,13 @@ check((float) $refuelRow['dash_fuel_used_l'] === 16.1 && $refuelRow['notes'] ===
 check((float) $refuelRow['telemetry_fuel_before_l'] === 16.1 && (float) $refuelRow['telemetry_fuel_after_l'] === 0.4, 'the readings before and after the fill are kept on the row');
 $kept = Telemetry::keepFilled(['notes' => null, 'lap_ms' => null, 'dash_fuel_used_l' => null, 'entered_ms' => null] + $refuelRow, $refuelRow, $editor);
 check($kept['notes'] === 'refuel detected', 'completing the row without notes keeps telemetry\'s note');
+check((float) $kept['dash_fuel_used_l'] === 16.1, 'a blank Used dash from a browser that never saw the reading keeps telemetry\'s');
+// A wrong number typed over telemetry's reading, then blanked by someone who saw it: telemetry's comes back.
+$typedOver = ['dash_fuel_used_l' => '22.00', 'dash_fuel_source' => 'typed'] + $refuelRow;
+$cleared = Telemetry::keepFilled(['dash_fuel_used_l' => null] + $typedOver, $typedOver, $editor, null, null, 22.0);
+check((float) $cleared['dash_fuel_used_l'] === 16.1 && !empty($cleared['_dash_restored']), 'blanking a typed Used dash on a telemetry lap puts telemetry\'s reading back (before the fill, on a pit lap)');
+$stale = Telemetry::keepFilled(['dash_fuel_used_l' => null] + $typedOver, $typedOver, $editor, null, null, 19.5);
+check((float) $stale['dash_fuel_used_l'] === 22.0, 'a blank from a browser that saw a different value keeps what\'s stored');
 
 // The fuel went in on the out-lap (pit box past the line) and the crew ticked the in-lap first.
 $tA->ingest(['event_device_id' => 'ed-1', 'items' => [$lapItem(7, $t0 + 520000, ['stats' => ['calc_fuel_used_l' => ['min' => 0.4, 'max' => 3.0, 'avg' => 1, 'first' => 0.4, 'last' => 3.0, 'n' => 1000], 'calc_fuel_trusted' => $trusted, 'calc_fuel_refuels' => $counter(1)]])]]);
