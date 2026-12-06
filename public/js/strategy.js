@@ -150,6 +150,11 @@
 	function fmt(ms) { return ms === null || ms === undefined ? '' : S.fmtMs(ms, false, 3); }
 	function fmtClock(ms) { return ms === null || ms === undefined ? '' : S.fmtMs(ms, true, 0); }
 	function n1(v) { return v === null || v === undefined || !isFinite(v) ? '' : v.toFixed(1); }
+	/** A Used dash tooltip, with who wrote the reading first (bold in the table when typed). */
+	function withDashSource(r, tip) {
+		var who = r.dashSource === 'typed' ? 'Typed by hand' : (r.dashSource === 'telemetry' ? 'From the car\u2019s telemetry' : '');
+		return who && tip ? who + '. ' + tip : (who || tip);
+	}
 	function fuel(litres) { return litres === null || litres === undefined ? '' : (litres / U.litresPerUnit).toFixed(1); }
 	function toLitres(text) {
 		var t = String(text || '').trim().replace(',', '.');
@@ -241,8 +246,8 @@
 			function (r) { return r.fuelUncertain ? 'Stop not ticked? Assuming no fuel added: tick the stop and enter the fill.' : ''; }],
 		usedEst: ['Used est', function (r) { return fuel(r.usedEst); }, function () { return 'calc'; }],
 		usedDash: ['Used dash', function (r) { return r.usedDash === null || r.usedDash === undefined ? '' : fuel(r.usedDash); },
-			function (r) { return 'dash' + (r.dashRestart || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : '') + (!r.dashAnchor ? '' : r.dashAnchor.check ? (r.dashAfterFill ? '' : ' dash-check') : ' dash-anchored'); }, null,
-			function (r) {
+			function (r) { return 'dash' + (r.dashSource === 'typed' ? ' dash-typed' : '') + (r.dashRestart || (r.dashDelta !== null && Math.abs(r.dashDelta) >= 1) ? ' dash-off' : '') + (!r.dashAnchor ? '' : r.dashAnchor.check ? (r.dashAfterFill ? '' : ' dash-check') : ' dash-anchored'); }, null,
+			function (r) { return withDashSource(r, (function () {
 				var anchorTip = r.dashAnchor && !(r.dashAnchor.check && r.dashAfterFill) ? window.RWFuelAnchor.describe(r.dashAnchor, function (v) { return (v / U.litresPerUnit).toFixed(2); }) : '';
 				if (anchorTip) { return anchorTip + (r.dashRestart || r.dashAfterFill || !r.dashRate ? '' : '. ' + (r.dashRate / U.litresPerUnit).toFixed(2) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill'); }
 				if (r.dashRestart) {
@@ -257,7 +262,7 @@
 					return rate(r.dashRate) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill (stint: too few readings for recent)';
 				}
 				return rate(r.dashRecent.rate) + ' ' + U.fuel + '/lap since lap ' + r.dashRecent.fromLabel + ' (' + r.dashRecent.laps + ' laps) \u00b7 stint ' + rate(r.dashRate) + ' over ' + r.dashLaps + ' laps' + (r.dashRecent.noisy ? ' (' + (r.dashRecent.cautionLaps ? 'recent includes caution laps' : 'recent differs from stint by ' + (r.dashRecent.diffPct === null ? 'a lot' : r.dashRecent.diffPct + '%') + (r.dashRecent.wholeLitres ? ': whole-litre dash' : '')) + ')' : '');
-			}],
+			}())); }],
 		lapsToRes: ['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
 		timeToRes: ['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
 		jugsToFull: ['Jugs to full', function (r) { return jugs(r.jugsToFull); }, function () { return 'calc jugs'; }],

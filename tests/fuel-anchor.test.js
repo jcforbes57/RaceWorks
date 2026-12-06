@@ -218,4 +218,19 @@ test('rows without the kept counter (older sheets) stand as stored', () => {
 	assert.strictEqual(r.summary.dashCal, null);
 });
 
+test('dashSource: who wrote each Used dash, for the bold typed cells (Race1 laps 157-159)', () => {
+	const result = race1();
+	assert.strictEqual(byLabel(result, 158).dashSource, 'typed', 'lap 158 was typed (35.80 vs the counter 37.40)');
+	assert.strictEqual(byLabel(result, 157).dashSource, 'telemetry');
+	assert.strictEqual(byLabel(result, 159).dashSource, 'telemetry');
+	assert.strictEqual(byLabel(result, 100).dashSource, null, 'no reading');
+	// dash_fuel_source decides when it is set, whatever the counter says.
+	const marked = S.compute(plan, rows([{ raw: 3, dash: 3, source: 'typed' }, { raw: 6, dash: 5, source: 'telemetry' }]));
+	assert.deepStrictEqual(marked.rows.map((r) => r.dashSource), ['typed', 'telemetry']);
+	assert.deepStrictEqual(A.sourceOf({ dash_fuel_used_l: null }, null), { kind: null, rawIsDash: false, sure: true });
+	// An old row with no source and no counter: typed for the maths, but the sheet makes no claim.
+	const old = S.compute(plan, [{ id: 'x', seq: 1, flag: 'G', lap_ms: 150000, is_pit: 0, dash_fuel_used_l: 3 }]);
+	assert.strictEqual(old.rows[0].dashSource, null);
+});
+
 console.log(`${passed} fuel anchor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

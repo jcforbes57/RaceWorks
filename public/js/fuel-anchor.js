@@ -64,6 +64,41 @@
 	 * the fill there and the crew's stop is this row); on a row where telemetry
 	 * saw a refuel without it being the stop, none (its Used dash starts a new count).
 	 */
+	/**
+	 * Who wrote a row's Used dash: { kind: 'typed' | 'telemetry' | null,
+	 * rawIsDash (the stored value is the counter itself), sure }. null: no
+	 * reading, or a refuel row's. dash_fuel_source says; rows written before
+	 * it are judged against the counter, and with no counter either a
+	 * reading is taken as typed for the maths but not sure (the sheet
+	 * doesn't claim who wrote it).
+	 */
+	function sourceOf(lap, next) {
+		var dash = num(lap.dash_fuel_used_l);
+		var raw = rawOf(lap, next);
+		var source = lap.dash_fuel_source || null;
+		if (dash === null || (!Number(lap.is_pit) && num(lap.telemetry_fuel_after_l) !== null)) {
+			return { kind: null, rawIsDash: false, sure: true };
+		}
+		if (source === 'typed') {
+			return { kind: 'typed', rawIsDash: false, sure: true };
+		}
+		if (source === 'telemetry') {
+			// What telemetry wrote is the counter as it stood (a pit row's before the fill).
+			return { kind: 'telemetry', rawIsDash: true, sure: true };
+		}
+		if (raw !== null && Math.abs(dash - raw) < SAME_L) {
+			// Rows written before dash_fuel_source: a value equal to the counter is telemetry's,
+			return { kind: 'telemetry', rawIsDash: false, sure: true };
+		}
+		if (raw === null && Number(lap.telemetry_fuel_done) === 1) {
+			// Telemetry wrote this row's fuel but no counter was kept (rows from before
+			// the counter column): its Used dash is taken for the counter.
+			return { kind: 'telemetry', rawIsDash: true, sure: true };
+		}
+		// and one telemetry has not written, or that differs from its counter, was typed.
+		return { kind: 'typed', rawIsDash: false, sure: raw !== null };
+	}
+
 	function rawOf(lap, next) {
 		var before = num(lap.telemetry_fuel_before_l);
 		if (Number(lap.is_pit) && before === null && next && !Number(next.is_pit)) {
@@ -129,29 +164,9 @@
 				lastRaw = null;
 			}
 			var dash = num(lap.dash_fuel_used_l);
-			var refuelRow = !Number(lap.is_pit) && num(lap.telemetry_fuel_after_l) !== null;
-			var entry = { i: i, raw: raw, dash: dash, kind: null, estimated: false };
-			var source = lap.dash_fuel_source || null;
-			if (dash === null || refuelRow) {
-				entry.kind = null;
-			} else if (source === 'typed') {
-				entry.kind = 'typed';
-			} else if (source === 'telemetry') {
-				// What telemetry wrote is the counter as it stood (a pit row's before the fill).
-				entry.kind = 'telemetry';
-				entry.raw = raw = dash;
-			} else if (raw !== null && Math.abs(dash - raw) < SAME_L) {
-				// Rows written before dash_fuel_source: a value equal to the counter is telemetry's,
-				entry.kind = 'telemetry';
-			} else if (raw === null && Number(lap.telemetry_fuel_done) === 1) {
-				// Telemetry wrote this row's fuel but no counter was kept (rows from before
-				// the counter column): its Used dash is taken for the counter.
-				entry.kind = 'telemetry';
-				entry.raw = raw = dash;
-			} else {
-				// and one telemetry has not written, or that differs from its counter, was typed.
-				entry.kind = 'typed';
-			}
+			var src = sourceOf(lap, laps[i + 1]);
+			var entry = { i: i, raw: raw, dash: dash, kind: src.kind, estimated: false };
+			if (src.rawIsDash) { entry.raw = raw = dash; }
 			cur.rows.push(entry);
 			if (raw !== null) {
 				lastRaw = raw;
@@ -257,5 +272,5 @@
 		};
 	}
 
-	return { anchor: anchor, fitK: fitK, describe: describe, headerText: headerText, K_MIN: K_MIN, K_MAX: K_MAX };
+	return { anchor: anchor, sourceOf: sourceOf, fitK: fitK, describe: describe, headerText: headerText, K_MIN: K_MIN, K_MAX: K_MAX };
 });

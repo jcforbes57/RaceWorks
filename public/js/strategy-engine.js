@@ -270,6 +270,9 @@
 				dashUsed = row.dashAnchor.used;
 			}
 			row.usedDash = dashUsed;
+			// Who wrote the reading: the sheet shows a typed one in bold.
+			var dashSrc = num(lap.dash_fuel_used_l) !== null ? FuelAnchor.sourceOf(lap, ordered[index + 1]) : null;
+			row.dashSource = dashSrc && dashSrc.sure ? dashSrc.kind : null;
 			// The dash only counts up between fills. A pit row's reading lower than
 			// the stint's was read after the fill (the car crosses the line after
 			// the stop), so it starts the new stint: handled after the stop below.

@@ -1181,7 +1181,8 @@ table.sheet tr.pending td { color: var(--text-3); font-style: italic; }
 table.sheet td.calc { color: var(--text-2); }
 /* Dash readings are measurements: shown bright, orange when they differ
    from the estimate by a litre or more. */
-table.sheet td.dash { color: var(--text); font-weight: 600; }
+table.sheet td.dash { color: var(--text); font-weight: 400; }
+table.sheet td.dash-typed { font-weight: 700; }
 table.sheet td.dash-off { color: var(--orange); }
 table.sheet td.dash-anchored { text-decoration: underline dotted; text-underline-offset: 2px; font-style: italic; }
 table.sheet td.dash-check { color: var(--orange); outline: 1px dashed var(--orange); outline-offset: -2px; }
