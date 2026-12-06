@@ -3513,7 +3513,10 @@
 			td.appendChild(o.el);
 			if (o.key === 'usedDash') {
 				// The cell shows Used dash from the line; the editor takes the dash's own number.
-				td.appendChild(cell('div', DASH_EDIT_HINT, 'ie-hint'));
+				var hint = td.appendChild(cell('div', DASH_EDIT_HINT, 'ie-hint'));
+				// Keep it on screen: a cell near the right edge pulls it left.
+				var over = hint.getBoundingClientRect().right - (window.innerWidth - 4);
+				if (over > 0) { hint.style.left = -Math.min(over, td.getBoundingClientRect().left - 4) + 'px'; }
 			}
 			fitTextarea(o.el);
 		}
