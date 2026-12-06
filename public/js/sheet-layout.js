@@ -45,8 +45,12 @@
 		['raceControl', 'Race control', '#race-control'],
 		['flags', 'Flags & incidents', '#flag-log'],
 		['stats', 'Stats', '.race-stats'],
-		['planNumbers', 'Plan numbers', 'details.plan-details:not(#driver-rates)'],
-		['driverRates', 'Driver fuel rates', '#driver-rates']
+		// The other plan-details panels have their own entries.
+		['planNumbers', 'Plan numbers', 'details.plan-details:not(#driver-rates):not(.strategy-panel):not(.rivals-panel):not(#track-map)'],
+		['driverRates', 'Driver fuel rates', '#driver-rates'],
+		['strategy', 'Strategy', '#strategy-panel'],
+		['rivals', 'Rivals', '.rivals-panel'],
+		['trackMap', 'Track map', '#track-map']
 	];
 	// The keys of strategy.js's COL table, in table order.
 	var COLUMNS = [
@@ -67,12 +71,11 @@
 		},
 		focused: {
 			label: 'Focused',
-			boxes: ['race', 'stops', 'fuel', 'drv'], timeline: true, lapClock: true, panels: [],
+			boxes: ['race', 'stops', 'fuel', 'drv'], timeline: true, lapClock: true, panels: ['strategy'],
 			columns: ['lap', 'driver', 'flag', 'lapTime', 'fuelLeft', 'lapsToRes', 'notes']
 		}
 	};
 	var DEFAULT_PRESET = 'dense';
-	var PHONE_PRESET = 'focused';
 
 	function mapOf(allKeys, shown) {
 		var out = {};
@@ -98,15 +101,15 @@
 	/**
 	 * What to show for a saved layout (or null: none saved). preset says which
 	 * set it is: a named one, or 'custom' (the Dense set with the saved
-	 * choices over it). With nothing saved a phone gets Focused, everyone else
-	 * Dense; a saved choice is respected everywhere.
+	 * choices over it). With nothing saved every device gets Dense, the sheet
+	 * as it always was.
 	 */
-	function resolve(saved, phone) {
+	function resolve(saved) {
 		var name;
 		if (saved && typeof saved === 'object') {
 			name = saved.preset === 'custom' || PRESETS[saved.preset] ? saved.preset : DEFAULT_PRESET;
 		} else {
-			name = phone ? PHONE_PRESET : DEFAULT_PRESET;
+			name = DEFAULT_PRESET;
 		}
 		var vis = expand(PRESETS[name === 'custom' ? DEFAULT_PRESET : name]);
 		if (name === 'custom') { overlay(vis, saved); }
@@ -171,14 +174,14 @@
 
 	function secs(ms) { return (Math.abs(ms) / 1000).toFixed(1); }
 
-	function sideParts(x, isAhead) {
+	function sideParts(x, isAhead, measured) {
 		if (!x || !x.car) { return null; }
 		var gapText = x.lapsApart ? Math.abs(x.lapsApart) + (Math.abs(x.lapsApart) === 1 ? ' lap' : ' laps') : (x.gapMs === null || x.gapMs === undefined ? '—' : secs(x.gapMs) + ' s');
 		var trend = null;
 		if (typeof x.closing === 'number' && !x.lapsApart) {
 			var change = -x.closing;   // the gap's change per lap: negative when it is shrinking
 			if (Math.abs(x.closing) < TREND_MIN_MS) {
-				trend = { dir: 'steady', perLapMs: 0, text: 'steady', tone: '' };
+				trend = { dir: 'steady', perLapMs: 0, text: 'steady', tone: '', laps: measured };
 			} else {
 				var closing = x.closing > 0;
 				trend = {
@@ -186,7 +189,8 @@
 					perLapMs: Math.round(change),
 					text: (closing ? 'closing ' : 'away ') + (change > 0 ? '+' : '−') + secs(change) + ' s/lap',
 					// Closing on the car ahead is good; the car behind closing on us is not.
-					tone: closing === isAhead ? 'good' : 'bad'
+					tone: closing === isAhead ? 'good' : 'bad',
+					laps: measured
 				};
 			}
 		}
@@ -203,9 +207,13 @@
 			if (!R || !info || !info.live || !info.session || !info.car) { return { state: 'none', text: 'No live timing' }; }
 			var a = R.around(info.session, info.car);
 			if (!a) { return { state: 'none', text: 'No live timing' }; }
+			var measured = function (x) {
+				var t = x && x.car ? R.trend(a.us, x.car) : null;
+				return t ? t.lapsMeasured : 0;
+			};
 			return {
 				state: 'live', stale: !!info.stale, position: a.classPosition, size: a.classSize,
-				ahead: sideParts(a.ahead, true), behind: sideParts(a.behind, false)
+				ahead: sideParts(a.ahead, true, measured(a.ahead)), behind: sideParts(a.behind, false, measured(a.behind))
 			};
 		} catch (e) {
 			return { state: 'none', text: 'No live timing' };
@@ -227,8 +235,7 @@
 	var bootEl = document.getElementById('strategy-boot');
 	var saved = null;
 	try { saved = bootEl ? (JSON.parse(bootEl.textContent).layout || null) : null; } catch (e) { saved = null; }
-	var phoneQuery = window.matchMedia ? window.matchMedia('(max-width: 760px)') : { matches: false };
-	var vis = resolve(saved, phoneQuery.matches);
+	var vis = resolve(saved);
 	var pageColumns = null;   // [[key, label]] the lap table has now (strategy.js)
 	var styleEl = null;
 	var saveTimer = null;
@@ -303,7 +310,7 @@
 		subs.appendChild(sideLine('ahead', p.ahead));
 		subs.appendChild(sideLine('behind', p.behind));
 		pn.appendChild(subs);
-		var t = [p.ahead, p.behind].map(function (s, i) { return s && s.trend ? (i ? 'Behind' : 'Ahead') + ': ' + s.trend.text + ' over the last 3 laps' : ''; }).filter(Boolean);
+		var t = [p.ahead, p.behind].map(function (s, i) { return s && s.trend ? (i ? 'Behind' : 'Ahead') + ': ' + s.trend.text + ' over the last ' + s.trend.laps + (s.trend.laps === 1 ? ' lap' : ' laps') : ''; }).filter(Boolean);
 		pn.title = t.join('\n');
 	}
 	/** A fresh Gaps box for strategy.js to put in the readout. */
@@ -369,6 +376,11 @@
 		var host = $('layout-menu-body');
 		if (!host) { return; }
 		host.textContent = '';
+		if (!host.dataset.stay) {
+			// A click rebuilds the menu, so its target is gone by the time the page's outside-click handler looks.
+			host.dataset.stay = '1';
+			host.addEventListener('click', function (e) { e.stopPropagation(); });
+		}
 		var presets = el('div', 'lay-presets');
 		['focused', 'dense', 'custom'].forEach(function (name) {
 			var b = el('button', 'btn btn-small', name === 'custom' ? 'Custom' : PRESETS[name].label);
@@ -376,7 +388,7 @@
 			b.setAttribute('aria-pressed', vis.preset === name ? 'true' : 'false');
 			b.addEventListener('click', function () {
 				if (vis.preset === name) { return; }
-				change(name === 'custom' ? asCustom(vis) : resolve({ preset: name }, false));
+				change(name === 'custom' ? asCustom(vis) : resolve({ preset: name }));
 			});
 			presets.appendChild(b);
 		});
@@ -397,10 +409,6 @@
 		pageColumns.sig = sig;
 		buildMenu();
 	}
-
-	phoneQuery.addEventListener && phoneQuery.addEventListener('change', function () {
-		if (!saved) { vis = resolve(null, phoneQuery.matches); applyStyle(); buildMenu(); }
-	});
 
 	applyStyle();
 	buildMenu();

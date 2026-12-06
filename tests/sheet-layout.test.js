@@ -10,7 +10,7 @@ function test(name, fn) {
 const on = (m) => Object.keys(m).filter((k) => m[k]);
 
 test('dense shows everything, the Gaps box included', () => {
-	const v = L.resolve({ preset: 'dense' }, false);
+	const v = L.resolve({ preset: 'dense' });
 	assert.deepStrictEqual(on(v.boxes), ['race', 'stops', 'fuel', 'drv', 'pace', 'gaps']);
 	assert.strictEqual(v.timeline && v.lapClock, true);
 	assert.strictEqual(on(v.panels).length, L.PANELS.length);
@@ -18,22 +18,29 @@ test('dense shows everything, the Gaps box included', () => {
 	assert.strictEqual(L.cssFor(v), '');
 });
 
-test('focused: four boxes, timeline and lap clock, seven columns, panels collapsed', () => {
-	const v = L.resolve({ preset: 'focused' }, false);
+test('focused: four boxes, timeline and lap clock, seven columns, panels collapsed but Strategy', () => {
+	const v = L.resolve({ preset: 'focused' });
 	assert.deepStrictEqual(on(v.boxes), ['race', 'stops', 'fuel', 'drv']);
 	assert.strictEqual(v.timeline && v.lapClock, true);
-	assert.deepStrictEqual(on(v.panels), []);
+	assert.deepStrictEqual(on(v.panels), ['strategy']);
 	assert.deepStrictEqual(on(v.columns), ['lap', 'driver', 'flag', 'lapTime', 'fuelLeft', 'lapsToRes', 'notes']);
 });
 
-test('nothing saved: dense on a desktop, focused on a phone; a saved choice wins on a phone', () => {
-	assert.strictEqual(L.resolve(null, false).preset, 'dense');
-	assert.strictEqual(L.resolve(null, true).preset, 'focused');
-	assert.strictEqual(L.resolve({ preset: 'dense' }, true).preset, 'dense');
+test('nothing saved: dense everywhere, as the sheet always was; a saved choice wins', () => {
+	assert.strictEqual(L.resolve(null).preset, 'dense');
+	assert.strictEqual(L.resolve({ preset: 'focused' }).preset, 'focused');
+});
+
+test('Plan numbers leaves the other plan-details panels to their own entries', () => {
+	const sel = L.PANELS.find((p) => p[0] === 'planNumbers')[2];
+	['#driver-rates', '.strategy-panel', '.rivals-panel', '#track-map'].forEach((x) => assert.ok(sel.includes(':not(' + x + ')'), x));
+	const css = L.cssFor(L.resolve({ preset: 'focused' }));
+	assert.ok(!css.includes('#strategy-panel') && css.includes('.rivals-panel') && css.includes('#track-map'), 'focused keeps Strategy, hides Rivals and the map');
+	assert.strictEqual(L.cssFor(L.resolve({ preset: 'dense' })), '');
 });
 
 test('custom is dense with the saved choices over it; unknown names and non-booleans are ignored', () => {
-	const v = L.resolve({ preset: 'custom', boxes: { pace: false, bogus: true, race: 'no' }, columns: { notes: false }, timeline: false, panels: { stats: false } }, false);
+	const v = L.resolve({ preset: 'custom', boxes: { pace: false, bogus: true, race: 'no' }, columns: { notes: false }, timeline: false, panels: { stats: false } });
 	assert.strictEqual(v.preset, 'custom');
 	assert.strictEqual(v.boxes.pace, false);
 	assert.strictEqual(v.boxes.race, true);
@@ -43,11 +50,11 @@ test('custom is dense with the saved choices over it; unknown names and non-bool
 	assert.strictEqual(v.timeline, false);
 	assert.strictEqual(v.lapClock, true);
 	assert.strictEqual(v.panels.stats, false);
-	assert.strictEqual(L.resolve({ preset: 'nonsense' }, false).preset, 'dense');
+	assert.strictEqual(L.resolve({ preset: 'nonsense' }).preset, 'dense');
 });
 
 test('a toggle makes a custom layout from the preset it started in and does not change the original', () => {
-	const f = L.resolve({ preset: 'focused' }, false);
+	const f = L.resolve({ preset: 'focused' });
 	const c = L.toggle(f, 'boxes', 'gaps', true);
 	assert.strictEqual(c.preset, 'custom');
 	assert.deepStrictEqual(on(c.boxes), ['race', 'stops', 'fuel', 'drv', 'gaps']);
@@ -58,15 +65,15 @@ test('a toggle makes a custom layout from the preset it started in and does not 
 });
 
 test('what is saved: a preset is its name only, custom is everything, and it resolves back to the same thing', () => {
-	assert.deepStrictEqual(L.toSaved(L.resolve({ preset: 'focused' }, false)), { preset: 'focused' });
-	const c = L.toggle(L.resolve({ preset: 'focused' }, false), 'columns', 'incl', true);
+	assert.deepStrictEqual(L.toSaved(L.resolve({ preset: 'focused' })), { preset: 'focused' });
+	const c = L.toggle(L.resolve({ preset: 'focused' }), 'columns', 'incl', true);
 	const doc = JSON.parse(JSON.stringify(L.toSaved(c)));
-	assert.deepStrictEqual(L.resolve(doc, false), c);
+	assert.deepStrictEqual(L.resolve(doc), c);
 	assert.ok(JSON.stringify(doc).length < 4096, 'under the server\'s size limit');
 });
 
 test('the CSS hides exactly what is off: boxes, rows, panels, and both header and body cells of a column', () => {
-	const css = L.cssFor(L.resolve({ preset: 'focused' }, false));
+	const css = L.cssFor(L.resolve({ preset: 'focused' }));
 	assert.ok(css.includes('#readout > .pn.pace') && css.includes('#readout > .pn.gaps'));
 	assert.ok(!css.includes('#readout > .pn.race') && !css.includes('#race-bar') && !css.includes('#lap-clock'));
 	assert.ok(css.includes('#fuel-plan') && css.includes('#field-timing') && css.includes('.race-stats'));
@@ -76,13 +83,13 @@ test('the CSS hides exactly what is off: boxes, rows, panels, and both header an
 });
 
 test('hidden columns drop out of the Tab order and unkeyed (logger) columns stay', () => {
-	const v = L.resolve({ preset: 'focused' }, false);
+	const v = L.resolve({ preset: 'focused' });
 	assert.deepStrictEqual(L.visibleKeys(v, ['lap', 'incl', null, 'notes', 'stop']), ['lap', null, null, 'notes', null]);
 	assert.strictEqual(L.columnShown(v, null), true);
 });
 
 test('the readout grid: the boxes showing share the row, in their usual proportions', () => {
-	const v = L.resolve({ preset: 'focused' }, false);
+	const v = L.resolve({ preset: 'focused' });
 	assert.strictEqual(L.gridFor(v, ['race', 'stops', 'fuel', 'drv', 'pace', 'gaps']), 'minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.15fr) minmax(0, 0.9fr)');
 	assert.strictEqual(L.gridFor(v, ['race', 'stops', 'fuel', 'pace']), 'minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.15fr)');
 	assert.strictEqual(L.gridFor(L.toggle(v, 'boxes', 'race', false), ['race']), '');
@@ -121,6 +128,7 @@ test('gaps: class position, the cars ahead and behind with their gaps', () => {
 	assert.strictEqual(g.behind.number, '61');
 	assert.strictEqual(g.behind.gapText, '8.0 s');
 	assert.strictEqual(g.ahead.trend.dir, 'steady');
+	assert.strictEqual(g.ahead.trend.laps, 3, 'laps actually measured');
 });
 
 test('gaps trend: closing on the car ahead is good, the car behind closing on us is bad; the sign is the gap change per lap', () => {
