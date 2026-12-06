@@ -30,6 +30,10 @@
 	var fix = null;
 	var drawn = '';       // the structure on screen: sector fractions
 	var segs = [];        // the segment elements
+	var corners = [];     // the track's corners from map.json: { number, name, frac, confirmed, predicted }
+	var cornersDrawn = '';
+	/** Width one corner label needs, px (a "T12"). */
+	var CORNER_LABEL_PX = 26;
 
 	function layoutOn() {
 		var L = window.RWLayout && window.RWLayout.current ? window.RWLayout.current() : null;
@@ -60,6 +64,7 @@
 			tracker = LS.createTracker(f);
 			lastFixUtc = 0;
 		}
+		corners = d.corners || [];
 		fix = d.car || null;
 		if (track && fracs.length && fix && fix.utc > lastFixUtc) {
 			lastFixUtc = fix.utc;
@@ -98,8 +103,33 @@
 		drawn = edges.map(function (e) { return e.start; }).join(',');
 	}
 
+	/** Draw the corner ticks and numbers under the bar; redrawn only when the corners or the bar's width change. */
+	function drawCorners(line) {
+		var width = line.clientWidth || 600;
+		var ticks = LS.cornerTicks(corners, CORNER_LABEL_PX / width);
+		var key = ticks.map(function (t) { return t.number + ':' + t.frac + ':' + (t.confirmed ? 1 : 0) + (t.predicted ? 1 : 0) + (t.label ? 1 : 0) + (t.name || ''); }).join('|');
+		var layer = line.querySelector('.lc-corners');
+		if (key === cornersDrawn && (layer || !ticks.length)) { return; }
+		cornersDrawn = key;
+		if (layer) { layer.remove(); }
+		box.classList.toggle('lc-has-corners', ticks.length > 0);
+		if (!ticks.length) { return; }
+		layer = el('div', 'lc-corners');
+		ticks.forEach(function (t) {
+			var c = el('div', 'lc-corner' + (t.confirmed ? ' lc-confirmed' : ' lc-suggested'));
+			c.style.left = t.frac * 100 + '%';
+			c.title = t.title;
+			if (t.label) { c.appendChild(el('span', 'lc-cn', 'T' + t.number)); }
+			layer.appendChild(c);
+		});
+		line.insertBefore(layer, line.querySelector('.lap-clock-dot'));
+	}
+
 	function release(line) {
-		box.classList.remove('lc-sectors');
+		box.classList.remove('lc-sectors', 'lc-has-corners');
+		cornersDrawn = '';
+		var cl = line.querySelector('.lc-corners');
+		if (cl) { cl.remove(); }
 		if (drawn) {
 			line.querySelectorAll('.lc-seg, .lc-tick').forEach(function (n) { n.remove(); });
 			var chips = box.querySelector('.lc-chips');
@@ -129,6 +159,7 @@
 		var edges = LS.sectorEdges(fracs);
 		if (drawn !== edges.map(function (e) { return e.start; }).join(',')) { build(line, edges); }
 		box.classList.add('lc-sectors');
+		drawCorners(line);
 		dot.style.left = prog.frac * 100 + '%';
 
 		var chips = box.querySelector('.lc-chips');

@@ -282,4 +282,56 @@ test('the bundled COTA outline: the server\'s lap length and the browser\'s agre
 	});
 });
 
+// Corner ticks on the lap bar.
+const cornerFixture = JSON.parse(require('fs').readFileSync(__dirname + '/fixtures/cota-corners.json', 'utf8'));
+const cotaCorners = cornerFixture.corners.map((c) => ({ number: c.number, name: null, frac: c.frac, confirmed: false, predicted: true }));
+
+test('COTA\'s predicted corners (the server\'s detection, tests/fixtures/cota-corners.json) come out numbered in lap order, one tick each', () => {
+	const ticks = LS.cornerTicks(cotaCorners.slice().reverse(), 0);
+	assert.strictEqual(ticks.length, cornerFixture.corners.length);
+	assert.ok(ticks.length >= 14 && ticks.length <= 22, 'a lap of COTA has about 20 turns: ' + ticks.length);
+	assert.deepStrictEqual(ticks.map((t) => t.number), ticks.map((t, i) => i + 1));
+	ticks.forEach((t, i) => { if (i) { assert.ok(t.frac > ticks[i - 1].frac); } });
+});
+
+test('the browser reads the corners at the same places along the outline as the server found them', () => {
+	const cota = JSON.parse(require('fs').readFileSync(__dirname + '/../src/tracks/cota.json', 'utf8')).outline;
+	const t = T.build(cota);
+	cornerFixture.corners.forEach((c) => {
+		const xy = T.toXY(t, c.lat, c.lon);
+		near(T.project(t, xy[0], xy[1]).frac * t.length, c.distance_m, 1.5, 'corner ' + c.number);
+	});
+});
+
+test('labels are thinned where they would collide: each shown label is at least minGap after the last shown one', () => {
+	const gap = 0.03;
+	const ticks = LS.cornerTicks(cotaCorners, gap);
+	const shown = ticks.filter((t) => t.label);
+	assert.ok(shown.length > 0 && shown.length < ticks.length, 'some, but not all, are written');
+	shown.forEach((t, i) => { if (i) { assert.ok(t.frac - shown[i - 1].frac >= gap - 1e-12); } });
+	ticks.filter((t) => !t.label).forEach((t) => assert.ok(shown.some((s) => s.frac < t.frac && t.frac - s.frac < gap), 'a dropped label is always near a shown one before it'));
+	assert.strictEqual(ticks[0].label, true, 'the first is always written');
+	ticks.forEach((t) => assert.ok(/^Turn \d+/.test(t.title)), 'every tick keeps its full number in the title');
+});
+
+test('with room for all, every corner is labelled; packed ones keep the first and each later one clear of the last shown', () => {
+	assert.ok(LS.cornerTicks(cotaCorners, 0).every((t) => t.label));
+	const packed = [0.10, 0.11, 0.125, 0.13, 0.20].map((f, i) => ({ number: i + 1, frac: f }));
+	assert.deepStrictEqual(LS.cornerTicks(packed, 0.02).map((t) => t.label), [true, false, true, false, true]);
+});
+
+test('corner ticks: confirmed and suggested are told apart, the title carries the name, junk is ignored', () => {
+	const ticks = LS.cornerTicks([
+		{ number: 1, name: 'The Esses', frac: 0.1, confirmed: true, predicted: false },
+		{ number: 2, frac: 0.2, confirmed: false, predicted: true },
+		{ number: 3, frac: 0.3, confirmed: false, predicted: false },
+		{ number: 3, frac: 0.35 }, { number: 9, frac: 1 }, { number: 10, frac: NaN }, null
+	], 0);
+	assert.deepStrictEqual(ticks.map((t) => t.number), [1, 2, 3]);
+	assert.strictEqual(ticks[0].title, 'Turn 1 · The Esses');
+	assert.ok(/suggested/.test(ticks[1].title) && /not confirmed/.test(ticks[2].title));
+	assert.deepStrictEqual(ticks.map((t) => t.confirmed), [true, false, false]);
+	assert.deepStrictEqual(LS.cornerTicks(null, 0.1), []);
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));
