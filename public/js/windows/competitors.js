@@ -86,7 +86,7 @@
 			var name = el('td', 'mono', '#' + r.car + (r.cls && !r.us ? ' ' + r.cls : ''));
 			name.title = r.name || '';
 			tr.appendChild(name);
-			tr.appendChild(el('td', 'num mono', r.us ? '' : r.gapLaps ? signed(r.gapLaps, 0) + 'L' : signed(r.gapS)));
+			tr.appendChild(el('td', 'num mono', r.us ? '' : window.RMonitor.fmtGap(r.gapS, r.gapLaps)));
 			var trend = el('td', 'num mono' + (r.trendS === null ? '' : r.trendS > 0.05 ? ' good' : r.trendS < -0.05 ? ' bad' : ''), r.us || r.trendS === null ? '' : signed(r.trendS, 2));
 			trend.title = 'Our gain per lap over the last 5 green racing laps for both (+: we gain)';
 			tr.appendChild(trend);
