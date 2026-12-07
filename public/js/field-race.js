@@ -20,11 +20,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./rmonitor.js'), require('./strategy-engine.js'), require('./strategy-rivals.js'));
+		module.exports = factory(require('./rmonitor.js'), require('./strategy-engine.js'), require('./strategy-rivals.js'), require('./track-map-core.js'));
 	} else {
-		root.RWFieldRace = factory(root.RMonitor, root.RWStrategy, root.RWRivals);
+		root.RWFieldRace = factory(root.RMonitor, root.RWStrategy, root.RWRivals, root.TrackMapCore);
 	}
-})(typeof self !== 'undefined' ? self : this, function (R, S, RV) {
+})(typeof self !== 'undefined' ? self : this, function (R, S, RV, T) {
 	'use strict';
 
 	var DEFAULTS = {
@@ -582,16 +582,7 @@
 
 	// ── Field map ───────────────────────────────────────────────────────────
 
-	/** Red Mist's pit phases that put a car in the pit lane (an in-pit car with none is "in pit"). */
-	var PIT_LANE = { entered: 1, 'in box': 1, exiting: 1, 'in pit': 1 };
-
-	function hasFix(c) {
-		return typeof c.lat === 'number' && typeof c.lon === 'number' && isFinite(c.lat) && isFinite(c.lon) && !(c.lat === 0 && c.lon === 0);
-	}
-	function pitOf(c) {
-		if (PIT_LANE[c.pitPhase]) { return c.pitPhase; }
-		return c.inPit && c.pitPhase !== 'exited' ? 'in pit' : null;
-	}
+	var hasFix = T.hasFix, pitOf = T.pitOf;
 
 	/**
 	 * The whole field on the map, from Red Mist's GPS: { hidden, why, cars:

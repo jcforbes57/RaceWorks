@@ -176,4 +176,13 @@ test('headingAt: a unit vector along the way the lap runs', () => {
 	near(Math.hypot(...T.headingAt(t, 0.5)), 1, 1e-9);
 });
 
+test('a GPS fix (Red Mist\'s car.lat/lon): numbers, not 0,0; the pit lane by pit phase', () => {
+	assert.strictEqual(T.hasFix({ lat: 30.13, lon: -97.64 }), true);
+	[{}, { lat: null, lon: null }, { lat: 0, lon: 0 }, { lat: NaN, lon: 1 }, { lat: '30', lon: '-97' }, null].forEach((c) => assert.strictEqual(T.hasFix(c), false, JSON.stringify(c)));
+	assert.deepStrictEqual(['entered', 'in box', 'exiting', 'in pit', 'exited', ''].map((p) => T.pitOf({ pitPhase: p })), ['entered', 'in box', 'exiting', 'in pit', null, null]);
+	assert.strictEqual(T.pitOf({ inPit: true, pitPhase: '' }), 'in pit');
+	assert.strictEqual(T.pitOf({ inPit: true, pitPhase: 'exited' }), null, 'out of the lane once exited');
+	assert.strictEqual(T.pitOf(null), null);
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

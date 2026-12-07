@@ -543,12 +543,13 @@
 		var m = FR.fieldMap(c.session, c.car, c.set);
 		body.textContent = '';
 		if (m.hidden) { body.appendChild(el('p', 'muted small', m.why)); return; }
+		if (!window.TrackMapDraw) { body.appendChild(el('p', 'muted small', 'The map drawing didn\u2019t load.')); return; }
 		var T = window.TrackMapCore, D = window.TrackMapDraw;
 		var plane = mapTrack || carPlane(m.cars);
 		var xy = m.cars.map(function (x) { return T.toXY(plane, x.lat, x.lon); });
 		var root = svg('svg', { 'class': 'field-map', role: 'img', 'aria-label': 'The field on track from GPS' });
 		var size;
-		if (mapTrack && D) {
+		if (mapTrack) {
 			size = D.drawRoad(root, mapTrack).size;
 		} else {
 			var xs = xy.map(function (p) { return p[0]; }), ys = xy.map(function (p) { return -p[1]; });
@@ -559,20 +560,12 @@
 		}
 		var r = size * 0.011;
 		m.cars.forEach(function (x, i) {
-			var g = svg('g', { 'class': 'fm-car fm-' + x.role + ' fm-c' + (x.classIndex % MAP_CLASSES) + (x.pit ? ' fm-pit' : '') + (x.stale ? ' fm-stale' : ''),
-				transform: 'translate(' + xy[i][0].toFixed(1) + ' ' + (-xy[i][1]).toFixed(1) + ')' });
-			var t = svg('title');
-			t.textContent = '#' + x.car + ' (' + x.cls + ')' + (x.pit ? ' · pit lane: ' + x.pit : '') + (x.speedMph !== null ? ' · ' + Math.round(x.speedMph) + ' mph' : '') + (x.stale ? ' · no recent update' : '');
-			g.appendChild(t);
-			var rr = x.role === 'us' ? r * 1.6 : x.role === 'set' ? r * 1.2 : r;
-			g.appendChild(x.pit ? svg('rect', { x: (-rr).toFixed(1), y: (-rr).toFixed(1), width: (2 * rr).toFixed(1), height: (2 * rr).toFixed(1), 'stroke-width': (r * 0.35).toFixed(1) })
-				: svg('circle', { r: rr.toFixed(1), 'stroke-width': (r * 0.35).toFixed(1) }));
-			if (x.role !== 'other') {
-				var label = svg('text', { y: (x.role === 'us' ? r * 4.2 : -r * 1.9).toFixed(1), 'font-size': (r * (x.role === 'us' ? 2.6 : 2.1)).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) });
-				label.textContent = '#' + x.car;
-				g.appendChild(label);
-			}
-			root.appendChild(g);
+			D.drawCar(root, {
+				xy: xy[i], size: x.role === 'us' ? 1.6 : x.role === 'set' ? 1.2 : 1, square: !!x.pit,
+				cls: 'fm-car fm-' + x.role + ' fm-c' + (x.classIndex % MAP_CLASSES) + (x.pit ? ' fm-pit' : '') + (x.stale ? ' fm-stale' : ''),
+				title: '#' + x.car + ' (' + x.cls + ')' + (x.pit ? ' · pit lane: ' + x.pit : '') + (x.speedMph !== null ? ' · ' + Math.round(x.speedMph) + ' mph' : '') + (x.stale ? ' · no recent update' : ''),
+				label: x.role === 'other' ? null : '#' + x.car, below: x.role === 'us'
+			}, r);
 		});
 		var caught = catchMarks(root, m, c, r);
 		var legend = el('div', 'fm-legend');

@@ -39,5 +39,28 @@
 		return { size: size };
 	}
 
-	root.TrackMapDraw = { drawRoad: drawRoad, el: el };
+	/**
+	 * One car's mark, appended to layer: a dot (a square in the pit lane) at
+	 * [x, y] on the plane, and its number. m: { xy, cls (the mark's CSS
+	 * classes: each map styles its own), title, size (× r), square, label
+	 * (text, or null for none), below (the label under the mark, not above) }.
+	 * r: the base dot radius in metres. Shared by the track map and the
+	 * control screen's field map.
+	 */
+	function drawCar(layer, m, r) {
+		var g = el('g', { 'class': m.cls, transform: 'translate(' + m.xy[0].toFixed(1) + ' ' + (-m.xy[1]).toFixed(1) + ')' });
+		g.appendChild(el('title', {}, m.title || ''));
+		var rr = r * (m.size || 1);
+		g.appendChild(m.square
+			? el('rect', { x: (-rr).toFixed(1), y: (-rr).toFixed(1), width: (2 * rr).toFixed(1), height: (2 * rr).toFixed(1), 'stroke-width': (r * 0.35).toFixed(1) })
+			: el('circle', { r: rr.toFixed(1), 'stroke-width': (r * 0.35).toFixed(1) }));
+		if (m.label !== null && m.label !== undefined) {
+			var big = (m.size || 1) > 1.3;
+			g.appendChild(el('text', { y: (m.below ? r * (big ? 4.2 : 4) : -r * 1.9).toFixed(1), 'font-size': (r * (big ? 2.5 : 2.1)).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) }, m.label));
+		}
+		layer.appendChild(g);
+		return g;
+	}
+
+	root.TrackMapDraw = { drawRoad: drawRoad, drawCar: drawCar, el: el };
 }(window));

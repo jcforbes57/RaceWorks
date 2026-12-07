@@ -29,7 +29,7 @@ $full = !empty($full);
 		<p class="tm-empty empty">Loading the track…</p>
 	</div>
 	<p class="tm-notes muted small"></p>
-	<p class="hint">Our car is orange, our class solid, other classes faded. A solid dot is GPS; a dashed dot is estimated from the car's last line crossing (Race Monitor) and its recent green laps, and stops just short of the line until it crosses. Car numbers show on hover, and always for us and the cars just ahead and behind in class.</p>
+	<p class="hint">Our car is orange, our class solid, other classes faded. A solid dot is GPS (ours from our logger, the field's from Red Mist); a dashed dot is estimated from the car's last line crossing and its recent green laps, and stops just short of the line until it crosses; a square is in the pit lane. Car numbers show on hover, and always for us and the cars just ahead and behind in class.</p>
 <?= $full ? '</section>' : '</details>' ?>
 <script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>
 <script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>

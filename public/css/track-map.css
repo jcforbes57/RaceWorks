@@ -20,18 +20,18 @@
 .tm-sf { stroke: var(--text); }
 
 /* Cars: our class solid, other classes faded, our car orange and on top. */
-.tm-car circle { fill: #3d8bfd; stroke: #0c0c0c; }
-.tm-car.tm-other circle { fill: #8a8f99; opacity: 0.5; }
-.tm-car.tm-us circle { fill: var(--orange); stroke: var(--text); }
+.tm-car circle, .tm-car rect { fill: #3d8bfd; stroke: #0c0c0c; }
+.tm-car.tm-other circle, .tm-car.tm-other rect { fill: #8a8f99; opacity: 0.5; }
+.tm-car.tm-us circle, .tm-car.tm-us rect { fill: var(--orange); stroke: var(--text); }
 /* Estimated from timing: a dashed ring. */
-.tm-car.tm-est circle { stroke: var(--text); stroke-dasharray: 3 2; fill-opacity: 0.7; }
-.tm-car.tm-other.tm-est circle { stroke: #8a8f99; }
-.tm-car.tm-us.tm-est circle { stroke: var(--orange); fill-opacity: 0.55; }
-.tm-car.tm-held circle { fill-opacity: 0.4; }
+.tm-car.tm-est circle, .tm-car.tm-est rect { stroke: var(--text); stroke-dasharray: 3 2; fill-opacity: 0.7; }
+.tm-car.tm-other.tm-est circle, .tm-car.tm-other.tm-est rect { stroke: #8a8f99; }
+.tm-car.tm-us.tm-est circle, .tm-car.tm-us.tm-est rect { stroke: var(--orange); fill-opacity: 0.55; }
+.tm-car.tm-held circle, .tm-car.tm-held rect { fill-opacity: 0.4; }
 .tm-car text {
 	display: none; fill: var(--text); text-anchor: middle; font-family: var(--mono); font-weight: 700;
 	paint-order: stroke; stroke: #000; stroke-linejoin: round; pointer-events: none;
 }
 .tm-car:hover text, .tm-car.tm-label text { display: inline; }
 .tm-car.tm-us text { fill: var(--orange); }
-.tm-car:hover circle { stroke: var(--yellow); }
+.tm-car:hover circle, .tm-car:hover rect { stroke: var(--yellow); }

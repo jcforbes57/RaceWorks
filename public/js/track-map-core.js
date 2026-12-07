@@ -197,9 +197,26 @@
 		return (periods || []).some(function (p) { return p.to === null || lastCrossMs < p.to; });
 	}
 
+	// ── Red Mist GPS ────────────────────────────────────────────────────────
+
+	/** Red Mist's pit phases that put a car in the pit lane (an in-pit car with none is "in pit"). */
+	var PIT_LANE = { entered: 1, 'in box': 1, exiting: 1, 'in pit': 1 };
+
+	/** Whether a car record (field-timing.js) carries a GPS fix: lat and lon numbers, not 0,0 (no fix). */
+	function hasFix(c) {
+		return !!c && typeof c.lat === 'number' && typeof c.lon === 'number' && isFinite(c.lat) && isFinite(c.lon) && !(c.lat === 0 && c.lon === 0);
+	}
+
+	/** Where in the pit lane a car is ("entered", "in box", "exiting", "in pit"), or null when it isn't. */
+	function pitOf(c) {
+		if (!c) { return null; }
+		if (PIT_LANE[c.pitPhase]) { return c.pitPhase; }
+		return c.inPit && c.pitPhase !== 'exited' ? 'in pit' : null;
+	}
+
 	return {
 		CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
 		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
-		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution
+		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution, hasFix: hasFix, pitOf: pitOf
 	};
 }));
