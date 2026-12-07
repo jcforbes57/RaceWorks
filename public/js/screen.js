@@ -248,6 +248,8 @@
 				params = p;
 				subs.push(p.group.api.onDidActivePanelChange(showCards), p.containerApi.onDidLayoutChange(showCards));
 				if (window.ResizeObserver) { var ro = new ResizeObserver(function () { fitChips(); }); ro.observe(p.group.element); subs.push({ dispose: function () { ro.disconnect(); } }); }
+				// A pop-out's size changes are not seen by this window's observer: look again now and then.
+				var tick = setInterval(fitChips, 700); subs.push({ dispose: function () { clearInterval(tick); } });
 				showCards();
 			},
 			dispose: function () { subs.forEach(function (d) { d.dispose(); }); }
