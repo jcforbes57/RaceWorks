@@ -159,4 +159,54 @@ test('cars between: those on the arc behind us, nearest first, across the line t
 	assert.deepStrictEqual(P.carsBetween(0.6, 0.3, cars), ['D'], 'plain, no wrap');
 });
 
+test('direction: read from the car\'s own fixes, either way round, null before it has moved', () => {
+	let fwd = [], rev = [];
+	for (let t = 0; t <= 20; t += 5) { fwd = P.pushTrail(fwd, t * 1000, 0.2 + t * 0.002); rev = P.pushTrail(rev, t * 1000, 0.2 - t * 0.002); }
+	assert.strictEqual(P.direction(fwd), 1);
+	assert.strictEqual(P.direction(rev), -1);
+	assert.strictEqual(P.direction(P.pushTrail(P.pushTrail([], 0, 0.5), 5000, 0.501)), null, 'barely moved');
+	assert.strictEqual(P.direction([]), null);
+});
+
+test('outline against the driving direction: the ghost is still behind the car (higher fraction), by trail and by pace', () => {
+	// Car drives toward falling fractions: 100 s laps, fraction = 1 - t/100 wrapped. At t=130 it is at 0.7; 60 s ago (t=70) it was at 0.3.
+	let tr = [];
+	for (let t = 0; t <= 130; t += 5) { tr = P.pushTrail(tr, t * 1000, 1 - ((t / 100) % 1)); }
+	const g = P.ghostFrac({ ourFrac: 0.7, nowMs: 130000, lossMs: 60000, paceMs: 100000, trail: tr });
+	assert.strictEqual(g.method, 'trail');
+	assert.strictEqual(g.dir, -1);
+	near(g.frac, 0.3, 1e-9);
+	near(g.laps, 0.6, 1e-9);
+	const short = P.pushTrail(P.pushTrail([], 0, 0.5), 10000, 0.45);
+	const p = P.ghostFrac({ ourFrac: 0.45, nowMs: 10000, lossMs: 60000, paceMs: 100000, trail: short });
+	assert.strictEqual(p.method, 'pace');
+	assert.strictEqual(p.dir, -1);
+		near(p.frac, 0.05, 1e-9);
+});
+
+test('outline in the driving direction, pace: behind is lower; direction unknown is taken as forward and says so', () => {
+	let tr = [];
+	for (let t = 0; t <= 20; t += 5) { tr = P.pushTrail(tr, t * 1000, 0.5 + t * 0.002); }
+	const g = P.ghostFrac({ ourFrac: 0.54, nowMs: 20000, lossMs: 60000, paceMs: 100000, trail: tr });
+	assert.strictEqual(g.dir, 1);
+	assert.strictEqual(g.dirKnown, true);
+	near(g.frac, 0.94, 1e-9);
+	const u = P.ghostFrac({ ourFrac: 0.5, nowMs: 0, lossMs: 60000, paceMs: 100000, trail: [] });
+	assert.strictEqual(u.dir, 1);
+	assert.strictEqual(u.dirKnown, false);
+});
+
+test('arc and cars between follow the driving direction in both outlines', () => {
+	// Driving up the fractions: ghost 0.3, car 0.7: a car at 0.5 is between; 0.9 is not.
+	assert.deepStrictEqual(P.carsBetween(0.7, 0.3, [{ car: 'A', frac: 0.5 }, { car: 'B', frac: 0.9 }], 1), ['A']);
+	// Driving down the fractions: ghost 0.7, car 0.3 (it came from 0.7): a car at 0.5 is between; 0.1 is not.
+	assert.deepStrictEqual(P.carsBetween(0.3, 0.7, [{ car: 'A', frac: 0.5 }, { car: 'B', frac: 0.1 }], -1), ['A']);
+	// Across the line in the reversed outline: car 0.9, ghost 0.2 (it came down through 0.0); 0.05 and 0.95 are on the way, 0.5 is not.
+	assert.deepStrictEqual(P.carsBetween(0.9, 0.2, [{ car: 'A', frac: 0.05 }, { car: 'B', frac: 0.95 }, { car: 'C', frac: 0.5 }], -1).sort(), ['A', 'B']);
+	const arc = P.arcFracs(0.7, 0.3, 4, -1);
+	[0.7, 0.6, 0.5, 0.4, 0.3].forEach((v, i) => near(arc[i], v, 1e-9));
+	const fwd = P.arcFracs(0.3, 0.7, 4, 1);
+	[0.3, 0.4, 0.5, 0.6, 0.7].forEach((v, i) => near(fwd[i], v, 1e-9));
+});
+
 console.log(passed + ' passed');

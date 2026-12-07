@@ -26,6 +26,7 @@
 		maxBehind: 16,      // most cars shown behind us
 		minShare: 0.045,    // cars closer than this share of the strip are pushed apart
 		capS: 40,           // a gap longer than this is drawn as this long, with a break mark
+		minLaps: 0.03,      // movement in the trail that settles which way the car drives
 		trailKeepMs: 300000,
 		trailFreshMs: 8000  // the trail's newest sample must be this recent to stand for "now"
 	};
@@ -132,15 +133,30 @@
 	}
 
 	/**
+	 * Which way round the outline the car drives: 1 when its fraction grows
+	 * (the outline is in driving order), -1 when it shrinks, null while the trail
+	 * holds less than minLaps of movement. Read from the car's own fixes, never assumed.
+	 */
+	function direction(trail, o) {
+		var tr = trail || [];
+		if (tr.length < 2) { return null; }
+		var net = tr[tr.length - 1].prog - tr[0].prog;
+		return Math.abs(net) >= opt(o, 'minLaps') ? (net > 0 ? 1 : -1) : null;
+	}
+
+	/**
 	 * Where our car would be now had it stopped lossMs ago.
 	 * in: { ourFrac, nowMs, lossMs, paceMs (our green lap, or null), trail }.
-	 * Returns { frac, laps, method: 'trail'|'pace' } or null (no fraction, no
+	 * Returns { frac, laps, method: 'trail'|'pace', dir, dirKnown } or null (no fraction, no
 	 * loss, or neither a trail reaching back nor a pace). laps: how far back
-	 * along the lap the ghost is, in laps, less than 1.
+	 * along the lap the ghost is, in laps, less than 1. dir: 1 when the outline's
+	 * order is the driving order, -1 when it runs against it (from direction());
+	 * with the trail too short to tell, 1 and dirKnown false.
 	 */
 	function ghostFrac(inp, o) {
 		if (!inp || typeof inp.ourFrac !== 'number' || !isFinite(inp.ourFrac) || !(inp.lossMs > 0)) { return null; }
 		var tr = inp.trail || [];
+		var dir = direction(tr, o);
 		var target = inp.nowMs - inp.lossMs;
 		var last = tr[tr.length - 1];
 		if (tr.length >= 2 && tr[0].t <= target && last.t >= inp.nowMs - opt(o, 'trailFreshMs')) {
@@ -150,21 +166,27 @@
 			var a = tr[Math.max(i - 1, 0)], b = tr[i];
 			var k = b.t > a.t ? (target - a.t) / (b.t - a.t) : 0;
 			var progAt = a.prog + (b.prog - a.prog) * Math.min(Math.max(k, 0), 1);
-			var laps = Math.min(Math.max(last.prog - progAt, 0), 0.999);
-			// The sample's own fraction is where the car was; our fraction now is last.frac, which may be a little newer than last.t.
-			return { frac: wrap(last.frac - laps), laps: laps, method: 'trail' };
+			var laps = Math.min(Math.abs(last.prog - progAt), 0.999);
+			// prog is the fraction unwrapped from the first sample's: its offset to the fraction is the same all along.
+			var d = dir === null ? 1 : dir;
+			return { frac: wrap(last.frac - (last.prog - progAt)), laps: laps, method: 'trail', dir: d, dirKnown: dir !== null };
 		}
 		if (!(inp.paceMs > 0)) { return null; }
 		var span = Math.min(inp.lossMs / inp.paceMs, 0.999);
-		return { frac: wrap(inp.ourFrac - span), laps: span, method: 'pace' };
+		var d2 = dir === null ? 1 : dir;
+		return { frac: wrap(inp.ourFrac - d2 * span), laps: span, method: 'pace', dir: d2, dirKnown: dir !== null };
 	}
 
-	/** Fractions along the lap from `from` forward to `to` (wrapping the line), n+1 of them, the arc our car would have run. */
-	function arcFracs(from, to, n) {
-		var span = wrap(to - from);
-		if (to !== from && span === 0) { span = 1; }
+	/** Mirrors a fraction when the outline runs against the driving direction, so "behind" is always "lower". */
+	function mirror(f, dir) { return dir < 0 ? wrap(-f) : f; }
+
+	/** Fractions along the arc the car would have run, from the ghost to the car, n+1 of them (in the outline's own order of travel). */
+	function arcFracs(from, to, n, dir) {
+		var d = dir || 1, a = mirror(from, d), b = mirror(to, d);
+		var span = wrap(b - a);
+		if (b !== a && span === 0) { span = 1; }
 		var out = [];
-		for (var i = 0; i <= n; i++) { out.push(wrap(from + span * i / n)); }
+		for (var i = 0; i <= n; i++) { out.push(mirror(wrap(a + span * i / n), d)); }
 		return out;
 	}
 
@@ -173,13 +195,14 @@
 	 * stopped): cars [{ car, frac }], ours excluded by the caller.
 	 * Sorted from us backwards, nearest first.
 	 */
-	function carsBetween(ourFrac, ghost, cars) {
-		var span = wrap(ourFrac - ghost);
-		return (cars || []).map(function (c) { return { car: c.car, back: wrap(ourFrac - c.frac) }; })
+	function carsBetween(ourFrac, ghost, cars, dir) {
+		var d = dir || 1, o = mirror(ourFrac, d), g = mirror(ghost, d);
+		var span = wrap(o - g);
+		return (cars || []).map(function (c) { return { car: c.car, back: wrap(o - mirror(c.frac, d)) }; })
 			.filter(function (c) { return c.back > 0 && c.back <= span; })
 			.sort(function (a, b) { return a.back - b.back; })
 			.map(function (c) { return c.car; });
 	}
 
-	return { DEFAULTS: DEFAULTS, stripRow: stripRow, strip: strip, lanes: lanes, pushTrail: pushTrail, ghostFrac: ghostFrac, arcFracs: arcFracs, carsBetween: carsBetween, wrap: wrap };
+	return { DEFAULTS: DEFAULTS, direction: direction, stripRow: stripRow, strip: strip, lanes: lanes, pushTrail: pushTrail, ghostFrac: ghostFrac, arcFracs: arcFracs, carsBetween: carsBetween, wrap: wrap };
 }));

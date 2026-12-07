@@ -531,8 +531,8 @@
 			var xy = T.toXY(mapTrack, o.lat, o.lon);
 			others.push({ car: String(o.number), frac: T.fractionAt(mapTrack, xy[0], xy[1]) });
 		});
-		return { ourFrac: ourFrac, g: g, between: PG.carsBetween(ourFrac, g.frac, others),
-			pts: PG.arcFracs(g.frac, ourFrac, Math.max(8, Math.round(g.laps * 60))).map(function (f) { return T.pointAt(mapTrack, f); }),
+		return { ourFrac: ourFrac, g: g, between: PG.carsBetween(ourFrac, g.frac, others, g.dir),
+			pts: PG.arcFracs(g.frac, ourFrac, Math.max(8, Math.round(g.laps * 60)), g.dir).map(function (f) { return T.pointAt(mapTrack, f); }),
 			at: T.pointAt(mapTrack, g.frac) };
 	}
 
@@ -569,6 +569,7 @@
 	function ghostMapNote(gt, car, loss) {
 		return 'Hollow orange dot: where #' + car + ' would be on track now had it stopped ' + Math.round(loss.ms / 1000) + ' s ago (' + loss.note + '), ' +
 			(gt.g.method === 'trail' ? 'read back from its own GPS trail' : 'the lap fraction less that loss at its green pace, so a little off through the slow and fast parts of the lap') +
+			(gt.g.dirKnown ? '' : ' (which way round it drives isn’t seen yet: taken as the outline’s order until it has moved a little)') +
 			'. The orange arc runs from there to the car; ringed cars on it, running behind us in the race, would pass us' + (gt.between.length ? ': ' + gt.between.map(function (n) { return '#' + n; }).join(', ') + '.' : ' (none right now).');
 	}
 
