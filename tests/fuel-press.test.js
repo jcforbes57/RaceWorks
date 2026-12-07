@@ -17,7 +17,8 @@ function rig() {
 		now: () => clock,
 		setBusy: (kind, b) => { busy[kind] = b; },
 		say: (text) => said.push(text),
-		onReply: (res) => replies.push(res)
+		onReply: (res) => replies.push(res),
+		timeText: (ms) => 'T' + ms
 	});
 	return { p, sent, busy, said, replies, at: (t) => { clock = t; } };
 }
@@ -96,6 +97,58 @@ const timeout = () => Object.assign(new Error('No answer in 20 s'), { timeout: t
 		await tick();
 		r.p.press('undo', '/u');
 		assert.deepStrictEqual([r.sent.length, r.sent[1].body.kind, r.busy.refuel, r.busy.undo], [2, 'undo', true, true]);
+	});
+
+	await test('a press long after a timed-out one is a new intention: a new id, even if no poll ever showed the first', async () => {
+		const r = rig();
+		r.at(1000);
+		r.p.press('refuel', '/u');
+		r.sent[0].reject(timeout());
+		await tick();
+		r.at(21000);
+		r.p.seen([], 21000);   // asked before the late insert committed
+		r.at(1000 + P.REUSE_MS + 1);
+		r.p.press('refuel', '/u');
+		assert.strictEqual(r.sent[1].body.client_id, 'id-2');
+		// Within the window the same id goes again.
+		const q = rig();
+		q.at(1000);
+		q.p.press('refuel', '/u');
+		q.sent[0].reject(new TypeError('Failed to fetch'));
+		await tick();
+		q.at(1000 + P.REUSE_MS - 1);
+		q.p.press('refuel', '/u');
+		assert.strictEqual(q.sent[1].body.client_id, 'id-1');
+	});
+
+	await test('a later poll that shows a held id spends it', async () => {
+		const r = rig();
+		r.p.press('undo', '/u');
+		r.sent[0].reject(timeout());
+		await tick();
+		r.p.seen([], 2000);
+		r.p.seen([{ kind: 'undo', status: 'applied', client_id: 'id-1' }], 3000);
+		r.p.press('undo', '/u');
+		assert.strictEqual(r.sent[1].body.client_id, 'id-2');
+	});
+
+	await test('a reply that found the command already stored says when and what became of it, and spends the id', async () => {
+		const r = rig();
+		r.p.press('refuel', '/u');
+		r.sent[0].reject(new TypeError('Failed to fetch'));
+		await tick();
+		r.p.press('refuel', '/u');
+		assert.strictEqual(r.sent[1].body.client_id, 'id-1');
+		r.sent[1].resolve({ ok: true, existing: true, status: 'applied', created_ms: 5000 });
+		await tick();
+		assert.strictEqual(r.busy.refuel, false);
+		assert.deepStrictEqual(r.said.slice(-1), ['Refuelled now was already sent at T5000 (applied). Press again for a new one.']);
+		r.p.press('refuel', '/u');
+		assert.strictEqual(r.sent[2].body.client_id, 'id-2');
+		// A new command: no message.
+		r.sent[2].resolve({ ok: true, existing: false });
+		await tick();
+		assert.strictEqual(r.said.length, 2);
 	});
 
 	console.log(passed + ' passed');

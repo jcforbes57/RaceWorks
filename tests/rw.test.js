@@ -10,10 +10,15 @@ async function test(name, fn) {
 	try { await fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; }
 }
 
+/** The page's window, as far as rw.js's load touches it (its form handling listens on it). */
+function stubWindow() {
+	return { addEventListener() {}, location: { href: 'http://rw.test/' }, history: {}, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} } };
+}
+
 /** rw.js in a page whose fetch() is `fetch`, with timers the test moves by hand. */
 function page(fetch) {
 	const timers = [];
-	const win = {};
+	const win = stubWindow();
 	const ctx = {
 		window: win, fetch, AbortController, Promise, Error, JSON,
 		setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
@@ -42,7 +47,7 @@ const reply = (status, body) => ({ ok: status < 300, status, json: () => Promise
 
 	await test('a post may allow longer (opts.timeoutMs); a get stays at TIMEOUT_MS', async () => {
 		const timers = [];
-		const win = {};
+		const win = stubWindow();
 		vm.runInNewContext(src, { window: win, fetch: () => new Promise(() => {}), AbortController, Promise, Error, JSON,
 			setTimeout: (fn, ms) => { timers.push(ms); return timers.length; }, clearTimeout() {},
 			document: { querySelector: () => null, addEventListener() {} } });

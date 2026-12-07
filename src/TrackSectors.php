@@ -214,6 +214,8 @@ final class TrackSectors {
 			$corners[] = ['id' => $c['id'], 'number' => (int) $c['number'], 'name' => $c['name'] !== null && $c['name'] !== '' ? $c['name'] : null, 'confirmed' => (bool) (int) $c['confirmed']] + $place($c);
 		}
 		usort($corners, fn ($a, $b) => ($a['distance_m'] ?? $a['number']) <=> ($b['distance_m'] ?? $b['number']));
+		// Nobody has placed a corner on this track yet: offer the ones the outline suggests.
+		$predicted = $stored['corners'] ? [] : self::predictedCorners($outline);
 
 		$length = $flat !== null ? round($flat['length'], 1) : null;
 		return [
@@ -229,7 +231,54 @@ final class TrackSectors {
 			'sectors' => $length !== null ? self::sectors($marks, $length, $names) : [],
 			'sector_names' => $names,
 			'corners' => $corners,
+			'predicted_corners' => $predicted,
 		];
+	}
+
+	/**
+	 * Corners found from the outline's curvature (TrackCorners), shaped like stored ones but
+	 * predicted: true, confirmed: false and no id. The outline is capped at the size the API
+	 * serves first, so the editor, the API and the run sheet all detect on the same points.
+	 *
+	 * @param ?list<array{0: float, 1: float}> $outline
+	 * @return list<array>
+	 */
+	public static function predictedCorners(?array $outline): array {
+		if ($outline === null) {
+			return [];
+		}
+		if (count($outline) > TrackOutline::MAX_POINTS) {
+			$outline = TrackOutline::simplify($outline, TrackOutline::MAX_POINTS);
+		}
+		return array_map(fn ($c) => [
+			'number' => $c['number'], 'name' => null, 'predicted' => true, 'confirmed' => false,
+			'lat' => $c['lat'], 'lon' => $c['lon'], 'distance_m' => $c['distance_m'], 'frac' => $c['frac'], 'turn_deg' => $c['turn_deg'],
+		], TrackCorners::detect($outline));
+	}
+
+	/**
+	 * The corners the run sheet's lap timeline draws, from the outline the map already has:
+	 * the stored ones when there are any (confirmed or not), else the predicted ones.
+	 * [{number, name, frac, distance_m, confirmed, predicted}] in lap order, [] without an outline.
+	 *
+	 * @param ?list<array{0: float, 1: float}> $outline
+	 */
+	public static function cornersFor(Scope $s, string $trackId, ?array $outline): array {
+		$flat = $outline !== null ? self::flatten($outline) : null;
+		if ($flat === null) {
+			return [];
+		}
+		$rows = $s->all('SELECT number, name, lat, lon, confirmed FROM track_corners WHERE team_id = :team_id AND track_id = :t', ['t' => $trackId]);
+		if (!$rows) {
+			return array_map(fn ($c) => ['number' => $c['number'], 'name' => null, 'frac' => $c['frac'], 'distance_m' => $c['distance_m'], 'confirmed' => false, 'predicted' => true], self::predictedCorners($outline));
+		}
+		$out = [];
+		foreach ($rows as $r) {
+			$m = self::project($flat, (float) $r['lat'], (float) $r['lon'])['m'];
+			$out[] = ['number' => (int) $r['number'], 'name' => self::name($r['name']), 'frac' => round($m / $flat['length'], 6), 'distance_m' => round($m, 1), 'confirmed' => (bool) (int) $r['confirmed'], 'predicted' => false];
+		}
+		usort($out, fn ($a, $b) => $a['distance_m'] <=> $b['distance_m']);
+		return $out;
 	}
 
 	/**

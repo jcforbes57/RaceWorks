@@ -195,7 +195,8 @@ final class ChecklistsController {
 		require_can('jobs.edit');
 		$list = $this->load($id);
 		scope()->update('checklists', $id, ['archived_at' => $list['archived_at'] ? null : Time::nowUtc()]);
-		flash($list['archived_at'] ? 'Checklist restored.' : 'Checklist archived.');
+		// Archiving again restores, so Undo is the same button.
+		flash($list['archived_at'] ? 'Checklist restored.' : 'Checklist archived.', 'ok', ['action' => '/checklists/' . $id . '/archive', 'fields' => []]);
 		return redirect('/checklists');
 	}
 

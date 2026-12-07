@@ -168,8 +168,9 @@
 
 	var blank = function (v) { return v === null || v === undefined; };
 
-	// Used dash as an editor opens it: the value the sheet shows (ctx.shownDash,
-	// the anchored one where there is one), else the stored one. ctx: { fuel, shownDash? }
+	// Used dash as an editor opens it: the row's reading as the car's dash shows
+	// it (ctx.shownDash: anchored, counted from the driver's reset), else the
+	// stored one. ctx: { fuel, shownDash? }
 	function dashOpening(lap, ctx) {
 		var v = ctx.shownDash ? ctx.shownDash(lap) : null;
 		v = blank(v) ? lap.dash_fuel_used_l : v;
@@ -179,7 +180,9 @@
 	// Litres to save for Used dash typed as `text` into an editor opened on
 	// `opening`: the stored value itself when the text is unchanged, so opening
 	// and leaving the editor never rounds it or makes it a typed reading.
-	// lap null: a new row. ctx: { toLitres }
+	// Anything typed is a dash reading, stored as typed, on a new row and an
+	// existing one alike (the editor opens on the row's reading as the dash
+	// shows it: ctx.shownDash). lap null: a new row. ctx: { toLitres }
 	function dashToSave(lap, text, opening, ctx) {
 		if (lap && String(text === null || text === undefined ? '' : text).trim() === String(opening).trim()) {
 			return blank(lap.dash_fuel_used_l) ? null : lap.dash_fuel_used_l;

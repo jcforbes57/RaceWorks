@@ -16,7 +16,7 @@ namespace RaceWorks\Core;
  * The version prefix leaves room to change algorithms later.
  */
 final class Crypto {
-	public static function encrypt(?string $plain): ?string {
+	public static function encrypt(#[\SensitiveParameter] ?string $plain): ?string {
 		if ($plain === null || $plain === '') {
 			return null;
 		}

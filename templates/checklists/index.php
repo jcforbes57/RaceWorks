@@ -1,13 +1,7 @@
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/jobs')) ?>">Jobs</a></div>
-		<h1>Checklists</h1>
-		<div class="meta">Every check records who did it and when</div>
-	</div>
-	<div class="actions">
-		<?php if (can('jobs.edit')): ?><a class="btn" href="<?= e(url('/checklist-templates/new')) ?>">New template</a><?php endif; ?>
-	</div>
-</div>
+<?= page_head('Checklists', [['Jobs', '/jobs']], [
+	'meta' => 'Every check records who did it and when',
+	'actions' => can('jobs.edit') ? '<a class="btn" href="' . e(url('/checklist-templates/new')) . '">New template</a>' : '',
+]) ?>
 
 <?php if (can('jobs.edit') && $templates): ?>
 	<form method="post" action="<?= e(url('/checklists')) ?>" class="inline-fields start-checklist">

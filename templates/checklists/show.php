@@ -5,16 +5,11 @@
  * items from #checklist-boot and saves each check as it's made.
  */
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/checklists')) ?>">Checklists</a><?= $event ? ' / <a href="' . e(url('/events/' . $event['id'])) . '">' . e($event['name']) . '</a>' : '' ?></div>
-		<h1><?= e($list['title']) ?></h1>
-	</div>
-	<div class="actions">
-		<?php if ($plan): ?><a class="btn" href="<?= e(url('/strategy/' . $plan['id'])) ?>">Run sheet</a><?php endif; ?>
-		<button type="button" class="btn" onclick="window.print()">Print</button>
-	</div>
-</div>
+<?= page_head($list['title'], [['Jobs', '/jobs'], ['Checklists', '/checklists']], [
+	'meta' => $event ? '<a href="' . e(url('/events/' . $event['id'])) . '">' . e($event['name']) . '</a>' : '',
+	'actions' => ($plan ? '<a class="btn" href="' . e(url('/strategy/' . $plan['id'])) . '">Run sheet</a>' : '')
+		. '<button type="button" class="btn" onclick="window.print()">Print</button>',
+]) ?>
 
 <dl class="checklist-head">
 	<div><dt>Date</dt><dd><?= e(fmt_dt($list['created_at'], $zone, 'D M j, Y')) ?></dd></div>

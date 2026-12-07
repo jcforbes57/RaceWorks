@@ -2,7 +2,8 @@
 /**
  * The debrief: the event on one page. Event-wide notes first (notes not tied
  * to a session), then each session in order: who drove, their laps and best
- * lap, our best against the class best, the run sheet's lap notes, and the
+ * lap, our best against the class best, the run sheet's own notes (its
+ * settings' Notes box) and lap notes, and the
  * notes written about that session. Printable.
  */
 $base = '/events/' . $event['id'];
@@ -101,6 +102,11 @@ $t = fn (?int $ms) => $ms === null ? '—' : fmt_ms($ms);
 			</div>
 		<?php else: ?>
 			<p class="empty">No laps logged.</p>
+		<?php endif; ?>
+
+		<?php if (trim((string) ($p['notes'] ?? '')) !== ''): ?>
+			<h4>Run sheet notes</h4>
+			<p class="debrief-sheet-notes"><?= nl2br(e(trim((string) $p['notes']))) ?></p>
 		<?php endif; ?>
 
 		<?php if ($s['lap_notes']): ?>

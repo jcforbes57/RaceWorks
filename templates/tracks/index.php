@@ -1,12 +1,7 @@
-<div class="page-head">
-	<div>
-		<h1>Tracks</h1>
-		<div class="meta"><?= e(plural(count($tracks), 'track')) ?></div>
-	</div>
-	<div class="actions">
-		<?php if (can('core.edit')): ?><a class="btn btn-primary" href="<?= e(url('/tracks/new')) ?>">Add track</a><?php endif; ?>
-	</div>
-</div>
+<?= page_head('Tracks', [], [
+	'meta' => e(plural(count($tracks), 'track')),
+	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/tracks/new')) . '">Add track</a>' : '',
+]) ?>
 
 <?php if (!$tracks): ?>
 	<p class="empty">No tracks yet.<?php if (can('import.run')): ?> Add them one at a time, or <a href="<?= e(url('/import', ['type' => 'tracks'])) ?>">import your tracks spreadsheet</a>.<?php endif; ?></p>
