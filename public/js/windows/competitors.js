@@ -565,6 +565,7 @@
 
 	// The track outline, from the sheet's map.json (public/js/map-feed.js, shared with the Track map window).
 	var mapTrack = null, mapTrackKey = '';
+	var fieldAnim = null;   // moves the field map's marks between fixes (map-anim.js)
 	var MAP_CLASSES = 6;   // class colours fm-c0 … fm-c5 (screen.css); more classes reuse them
 
 	function onMapData(d) {
@@ -572,6 +573,7 @@
 		if (key === mapTrackKey) { return; }
 		mapTrackKey = key;
 		mapTrack = key && window.TrackMapCore ? window.TrackMapCore.build(d.outline) : null;
+		if (fieldAnim) { fieldAnim.setTrack(mapTrack); }
 		soon();
 	}
 
@@ -616,6 +618,8 @@
 		if (!window.TrackMapDraw) { body.appendChild(el('p', 'muted small', 'The map drawing didn\u2019t load.')); return; }
 		var T = window.TrackMapCore, D = window.TrackMapDraw;
 		var plane = mapTrack || carPlane(m.cars);
+		if (!fieldAnim && window.MapAnim) { fieldAnim = window.MapAnim.create(); }
+		if (fieldAnim) { fieldAnim.setTrack(mapTrack); fieldAnim.setPlane(plane); }
 		var xy = m.cars.map(function (x) { return T.toXY(plane, x.lat, x.lon); });
 		var root = svg('svg', { 'class': 'field-map', role: 'img', 'aria-label': 'The field on track from GPS' });
 		var size;
@@ -630,13 +634,15 @@
 		}
 		var r = size * 0.011;
 		m.cars.forEach(function (x, i) {
-			D.drawCar(root, {
-				xy: xy[i], size: x.role === 'us' ? 1.6 : x.role === 'set' ? 1.2 : 1, square: !!x.pit,
+			var mark = D.drawCar(root, {
+				xy: fieldAnim ? fieldAnim.place(x.car, { lat: x.lat, lon: x.lon, pit: !!x.pit, stale: x.stale, speedMph: x.speedMph === null ? undefined : x.speedMph }) : xy[i], size: x.role === 'us' ? 1.6 : x.role === 'set' ? 1.2 : 1, square: !!x.pit,
 				cls: 'fm-car fm-' + x.role + ' fm-c' + (x.classIndex % MAP_CLASSES) + (x.pit ? ' fm-pit' : '') + (x.stale ? ' fm-stale' : ''),
 				title: '#' + x.car + ' (' + x.cls + ')' + (x.pit ? ' · pit lane: ' + x.pit : '') + (x.speedMph !== null ? ' · ' + Math.round(x.speedMph) + ' mph' : '') + (x.stale ? ' · no recent update' : ''),
 				label: x.role === 'other' ? null : '#' + x.car, below: x.role === 'us'
 			}, r);
+			if (fieldAnim) { fieldAnim.bind(x.car, mark); }
 		});
+		if (fieldAnim) { fieldAnim.sweep(); }
 		var caught = catchMarks(root, m, c, r);
 		var legend = el('div', 'fm-legend');
 		m.classes.forEach(function (k) {
