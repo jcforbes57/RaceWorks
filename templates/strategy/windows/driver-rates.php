@@ -1,0 +1,41 @@
+<?php
+/**
+ * Driver fuel rates: the form, and the suggested rates from dash readings (public/js/windows/sheet-panels.js). $rateRows: the event's drivers.
+ */
+?>
+<details class="plan-details" id="driver-rates" data-window="driver-rates"<?= $rateRows && array_filter($rateRows, fn ($r) => $r['fuel_green_l'] !== null) ? '' : ' open' ?>>
+	<summary>Driver fuel rates (<?= e(fuel_unit()) ?>/lap)</summary>
+	<p class="hint">Like the driver table at the bottom of the spreadsheet (Lance / LanceY / LanceFS). Blank uses the plan's rate. Pace laps use the yellow rate. Drivers come from the event roster (marked as driving).</p>
+	<?php if (!$rateRows): ?>
+		<p class="empty">No drivers on this event's roster yet. Add them on the Roster tab with "Driving at this event" ticked.</p>
+	<?php else: ?>
+		<form method="post" action="<?= e(url('/strategy/' . $plan['id'] . '/drivers')) ?>">
+			<?= csrf_field() ?>
+			<div class="table-scroll">
+			<table class="grid rates-grid">
+				<thead><tr><th>Driver</th><th class="num">Green</th><th class="num">Sugg.</th><th class="num">Yellow</th><th class="num">Sugg.</th><th class="num">Fuel save</th></tr></thead>
+				<tbody>
+				<?php foreach ($rateRows as $r): ?>
+					<tr data-rates-key="<?= e($r['id']) ?>">
+						<td><?= e(person_name($r, true)) ?></td>
+						<?php foreach (['green', 'caution', 'save'] as $k): ?>
+							<?php $v = $r['fuel_' . $k . '_l'] !== null ? rtrim(rtrim(number_format((float) \RaceWorks\Core\Units::litresTo((float) $r['fuel_' . $k . '_l'], fuel_unit()), 3, '.', ''), '0'), '.') : ''; ?>
+							<td class="num">
+								<?php if (can('strategy.edit')): ?>
+									<input name="rate[<?= e($r['id']) ?>][<?= $k ?>]" value="<?= e($v) ?>" inputmode="decimal" autocomplete="off" aria-label="<?= e(person_name($r) . ' ' . $k) ?>">
+								<?php else: ?>
+									<?= e($v) ?>
+								<?php endif; ?>
+							</td>
+							<?php if ($k !== 'save'): ?><td class="num suggest" data-suggest="<?= $k ?>">&mdash;</td><?php endif; ?>
+						<?php endforeach; ?>
+					</tr>
+				<?php endforeach; ?>
+				</tbody>
+			</table>
+			</div>
+			<p class="hint">Sugg. is <?= e(fuel_unit()) ?>/lap from dash readings: suggestions only, nothing changes until you save the rates.</p>
+			<?php if (can('strategy.edit')): ?><div class="form-actions"><button type="submit" class="btn">Save rates</button></div><?php endif; ?>
+		</form>
+	<?php endif; ?>
+</details>

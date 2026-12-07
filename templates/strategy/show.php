@@ -37,6 +37,8 @@ $timingReady = !empty($fieldTiming);
 $editEvent = can('core.edit') ? ' <a href="' . e(url('/events/' . $event['id'] . '/edit')) . '">Edit event</a>' : '';
 $carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry['asset_id'] . '/edit')) . '">Edit car</a>' : '';
 $fuelCmds = $telemetryReady && can('strategy.edit');
+// Each panel is a window partial (templates/strategy/windows/), shared with the control screen.
+$window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' => $plan, 'mode' => $mode, 'fuel' => $fuel, 'event' => $event, 'entry' => $entry, 'fieldTiming' => $fieldTiming, 'rateRows' => $rateRows]);
 ?>
 
 <!-- The slim line that stays at the top of the screen once the header has scrolled away (strategy.js fills it) -->
@@ -122,228 +124,46 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 
 	<p class="field-error" id="sheet-error" hidden></p>
 
-	<div class="readout mode-<?= e($mode) ?><?= $mode === 'race' ? ' panels' : '' ?>" id="readout" aria-live="polite"></div>
+	<?= $window('boxes') ?>
 	<p class="live-fuel-note" id="live-fuel-note" hidden></p>
 
-	<div class="tl race-bar" id="race-bar" aria-label="Race progress and fuel stop windows"></div>
-	<div class="lap-clock" id="lap-clock" data-map-url="<?= e('/strategy/' . $plan['id'] . '/map.json') ?>" aria-label="Where the car should be on this lap"></div>
+	<?= $window('timeline') ?>
+	<?= $window('lap-clock') ?>
 </div>
 
-<section class="tires-panel" id="tires-panel" aria-label="Tires" hidden></section>
+<?= $window('tires') ?>
 
 
 
-<div class="sheet-wrap">
-	<table class="sheet" id="sheet">
-		<thead><tr id="sheet-head"></tr></thead>
-		<tbody id="sheet-body"></tbody>
-	</table>
-</div>
-<form class="lap-entry" id="lap-entry" hidden autocomplete="off">
-	<div class="field">
-		<label>Flag</label>
-		<div class="flag-picker" role="group" aria-label="Flag">
-			<?php foreach (['G' => 'Green (key g)', 'Y' => 'Yellow (key y)', 'GY' => 'Green, then yellow', 'YG' => 'Yellow, then green', 'R' => 'Red flag: session stopped (key r)', 'B' => 'Black flag: every car to the pits (key b)', 'P' => 'Pace lap (key p)'] as $flag => $title): ?>
-				<button type="button" data-flag="<?= e($flag) ?>" title="<?= e($title) ?>" aria-pressed="<?= $flag === 'G' ? 'true' : 'false' ?>"><?= e($flag) ?></button>
-			<?php endforeach; ?>
-		</div>
-	</div>
-	<div class="field">
-		<label>Mode</label>
-		<div class="flag-picker">
-			<button type="button" id="f-fs" class="fs-toggle" aria-pressed="false" title="Fuel save: uses the driver's fuel-save rate. Stays on until switched off. Key: f">FS</button>
-		</div>
-	</div>
-	<div class="field">
-		<label for="f-driver">Driver</label>
-		<select id="f-driver" name="driver"></select>
-	</div>
-	<div class="field f-time">
-		<label for="f-lap">Lap time</label>
-		<input id="f-lap" name="lap" inputmode="decimal" placeholder="1:35.500" title="1:35.500, or on a phone 1.35.500 (dots stand in for the colon). Type g, y or p here to switch the flag">
-	</div>
-	<div class="field">
-		<label class="check"><input type="checkbox" id="f-pit" name="pit"> Pit stop</label>
-	</div>
-	<div class="field pit-only" hidden>
-		<label class="check" title="The car left with a full tank: fuel added is kept for information and the sheet runs from the plan's usable capacity"><input type="checkbox" id="f-full" name="full" checked> Full tank</label>
-	</div>
-	<div class="field f-num pit-only" hidden>
-		<label for="f-incar">In car after (<?= e($fuel) ?>)</label>
-		<input id="f-incar" name="incar" inputmode="decimal">
-	</div>
-	<div class="field f-num pit-only" hidden>
-		<label for="f-added">Added (<?= e($fuel) ?>)</label>
-		<input id="f-added" name="added" inputmode="decimal">
-	</div>
-	<div class="field f-num pit-only" hidden>
-		<label for="f-plugged">Plugged (s)</label>
-		<input id="f-plugged" name="plugged" inputmode="decimal">
-	</div>
-	<div class="field pit-only f-tireset" hidden>
-		<label for="f-tireset">Tires</label>
-		<select id="f-tireset"></select>
-	</div>
-	<div class="field pit-only f-corners" id="f-corners" hidden></div>
-	<div class="field f-num">
-		<label for="f-dash">Dash used (<?= e($fuel) ?>)</label>
-		<input id="f-dash" name="dash" inputmode="decimal">
-	</div>
-	<div class="field f-notes">
-		<label for="f-notes">Notes</label>
-		<input id="f-notes" name="notes" maxlength="255">
-	</div>
-	<div class="field">
-		<button type="submit" class="btn btn-primary" id="f-submit">Add lap</button>
-		<button type="button" class="btn btn-danger" id="f-delete" hidden>Delete</button>
-		<button type="button" class="btn" id="f-cancel" hidden>Cancel</button>
-	</div>
-	<p class="field-error" id="f-error" hidden></p>
-</form>
+<?= $window('laps') ?>
 
 <!-- Everything below the lap list slides up over it as the page scrolls (rw.css: .sheet-below) -->
 <div class="sheet-below">
-<?php if ($mode === 'practice'): ?>
-<section class="run-panel" id="run-panel" aria-live="polite"></section>
-<?php endif; ?>
+<?= $window('runs') ?>
 
-<section class="fuel-plan" id="fuel-plan" aria-label="Fuel plan"></section>
+<?= $window('fuel-plan') ?>
 
-<?php if ($mode === 'race'): ?>
-<!-- Strategy: driver choice, tire wear, tires now?, fuel save?, rivals (public/js/strategy-model.js + strategy-panel.js), collapsed by default -->
-<details class="plan-details strategy-panel" id="strategy-panel">
-	<summary>Strategy <span class="muted small" id="sp-status"></span></summary>
-	<h3>Driver choice</h3>
-	<div id="sp-drivers"></div>
-	<h3>Tire degradation</h3>
-	<div class="sp-chart" id="sp-chart"></div>
-	<h3>Tires now?</h3>
-	<div id="sp-tires-now"></div>
-	<h3>Fuel save to skip a stop?</h3>
-	<div id="sp-fuel-save"></div>
-	<h3 id="strategy-rivals-h">Rivals</h3>
-	<div id="strategy-rivals"><p class="empty">Rivals analysis appears here when it is available.</p></div>
-</details>
-<?php endif; ?>
+<?= $window('strategy') ?>
 
-<section class="tire-pressures" id="tire-pressures" aria-label="Tire pressures"></section>
+<?= $window('pressures') ?>
 
-<section class="stops-log" id="stops-log" hidden>
-	<h2>Stops</h2>
-	<div id="stops-list"></div>
-</section>
+<?= $window('stops') ?>
 
-<?= partial('strategy/_track_map', ['plan' => $plan, 'car' => $entry['race_number'] ?? null]) ?>
+<?= $window('track-map') ?>
 
-<?php if (!empty($fieldTiming)): ?>
-<!-- The field, live from Race Monitor (public/js/rmonitor.js + field-timing.js) -->
-<section class="field-timing" id="field-timing" aria-live="polite">
-	<div class="ft-head">
-		<h2>Field</h2>
-		<span class="ft-status muted small" id="ft-status">Looking for a live session on Race Monitor…</span>
-	</div>
-	<div class="ft-us" id="ft-us"></div>
-	<div class="table-scroll">
-		<table class="grid ft-table" id="ft-table" hidden>
-			<thead><tr><th class="num">Pos</th><th>Car</th><th class="hide-sm">Driver</th><th class="num">Laps</th><th class="num">Gap</th><th class="num">Last</th><th class="num">Best</th></tr></thead>
-			<tbody id="ft-rows"></tbody>
-		</table>
-	</div>
-	<script type="application/json" id="field-timing-boot"><?= json_encode($fieldTiming, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
-</section>
-<?php endif; ?>
+<?= $window('field') ?>
 
-<section class="race-control" id="race-control" data-url="<?= e(url('/strategy/' . $plan['id'] . '/race-control')) ?>" hidden>
-	<div class="rc-head">
-		<h2>Race control</h2>
-		<span class="rc-source muted small" id="rc-source"></span>
-		<span class="rc-filter" role="group" aria-label="Show">
-			<button type="button" class="btn btn-small" data-rc-filter="all" aria-pressed="true">All</button>
-			<button type="button" class="btn btn-small" data-rc-filter="ours" aria-pressed="false">Our cars</button>
-			<button type="button" class="btn btn-small" data-rc-filter="calls" aria-pressed="false">Warnings &amp; penalties</button>
-		</span>
-	</div>
-	<div class="table-scroll">
-		<table class="grid rc-table">
-			<thead><tr><th>Time</th><th>Turn</th><th>Car</th><th>What</th><th>Action</th></tr></thead>
-			<tbody id="rc-rows"></tbody>
-		</table>
-	</div>
-	<p class="empty" id="rc-empty" hidden></p>
-</section>
+<?= $window('race-control') ?>
 
-<section class="flag-log" id="flag-log" hidden>
-	<h2>Flags &amp; incidents</h2>
-	<div class="flag-summary" id="flag-summary"></div>
-	<div class="table-scroll">
-		<table class="grid">
-			<thead><tr><th class="num">Out at</th><th>Flag</th><th class="num">Length</th><th class="num">Laps</th></tr></thead>
-			<tbody id="flag-rows"></tbody>
-		</table>
-	</div>
-</section>
+<?= $window('flags') ?>
 
-<?php if ($mode === 'race'): ?>
-<p class="hint">Laps run top to bottom; new laps go at the bottom. Rows in italics on grey are the forecast to the flag at the current burn rate and average green lap, with stops at the latest lap of each window. Each stop window runs from the earliest lap that still lets us reach the flag on the remaining stops to the last lap before we reach reserve. Fuel figures are estimates from the per-lap rates until a reading corrects them. A dash reading (litres used since the last fill) is taken as fact: Used est shows what the rates said, Used dash the reading (orange when they differ by 1 L or more), and fuel left, laps to reserve and the forecast count down from the dash figure. Added: F = full tank ticked (the added figure is for information), J = from jug weights, s = from seconds plugged, ? = assumed filled up, ! = more went in than the estimate said would fit (the car used more than its per-lap rate). Untick Incl. to leave a lap out of best and average lap times. A flag marked ⚑ came from race control's flags (a flag receiver in the car). The thin line under the progress bar is the lap clock: the dot is where the car should be on this lap, from the last lap entered and the average of the last three laps under the same flag. <span id="sheet-count"></span></p>
-<?php else: ?>
-<p class="hint">Laps run top to bottom; new laps go at the bottom. Fuel figures are estimates from the per-lap rates until a reading corrects them (a dash reading is taken as fact). Tires fitted at a stop count from the next lap.<?= $mode === 'practice' ? ' Laps are grouped into runs (a pit stop ends a run). Click a run to collapse it; Details opens its start and end record: weather, setup changes, tire and brake temperatures and comments. Pressures are in Tire pressures.' : '' ?> Untick Incl. to leave a lap out of best and average lap times. <span id="sheet-count"></span></p>
-<?php endif; ?>
+<?= $window('laps-hint') ?>
 
-<section class="race-stats">
-	<h2>Stats</h2>
-	<div class="table-scroll">
-	<table class="grid stats-grid">
-		<thead><tr><th>Driver</th><th class="num">Laps</th><th class="num">Drive time</th><th class="num">Longest stretch</th><th class="num">In car now</th><th class="num">Best lap</th><th class="num">Avg green</th><th class="num"><?= e($fuel) ?>/lap</th><th class="num">Laps measured</th></tr></thead>
-		<tbody id="stats-body"></tbody>
-	</table>
-	</div>
-	<p class="empty" id="stats-empty">No laps yet.</p>
-	<p class="hint">Drive time is the driver's race lap times added up (pace laps not counted). Longest stretch is the most time in the car without getting out, and In car now the current driver's: fuel stops where the driver stays in don't break a stretch, and pace laps count (the max drive time rule, as the Driver time card). A pit row is the driver getting in; when the stop's time is known the lap is split at it, the part before the stop going to the driver getting out. Avg green leaves out yellow, pace, in- and out-laps. <?= e($fuel) ?>/lap is measured, never the planned rate: from fuel put back in at a full-to-full stop, or the latest dash reading in a stint, shared across the laps driven in it (pace laps included, since they burn fuel). Laps measured is how many laps that covers. The suggested columns in the driver fuel rates table are measured from pairs of dash readings in a stint with the same flag on every lap between (at least 2 pairs and 8 laps in total; one more than 20% from the measured figure is marked "check"); they are suggestions only: Use puts one in the driver's rate box, and Save rates applies it.</p>
-</section>
+<?= $window('stats') ?>
 
-<?php if ($mode === 'race'): ?>
-<details class="plan-details">
-	<summary>Plan numbers (before the race)</summary>
-	<div class="readout" id="plan-summary"></div>
-</details>
-<?php endif; ?>
+<?= $window('plan-numbers') ?>
 
-<details class="plan-details" id="driver-rates"<?= $rateRows && array_filter($rateRows, fn ($r) => $r['fuel_green_l'] !== null) ? '' : ' open' ?>>
-	<summary>Driver fuel rates (<?= e(fuel_unit()) ?>/lap)</summary>
-	<p class="hint">Like the driver table at the bottom of the spreadsheet (Lance / LanceY / LanceFS). Blank uses the plan's rate. Pace laps use the yellow rate. Drivers come from the event roster (marked as driving).</p>
-	<?php if (!$rateRows): ?>
-		<p class="empty">No drivers on this event's roster yet. Add them on the Roster tab with "Driving at this event" ticked.</p>
-	<?php else: ?>
-		<form method="post" action="<?= e(url('/strategy/' . $plan['id'] . '/drivers')) ?>">
-			<?= csrf_field() ?>
-			<div class="table-scroll">
-			<table class="grid rates-grid">
-				<thead><tr><th>Driver</th><th class="num">Green</th><th class="num">Sugg.</th><th class="num">Yellow</th><th class="num">Sugg.</th><th class="num">Fuel save</th></tr></thead>
-				<tbody>
-				<?php foreach ($rateRows as $r): ?>
-					<tr data-rates-key="<?= e($r['id']) ?>">
-						<td><?= e(person_name($r, true)) ?></td>
-						<?php foreach (['green', 'caution', 'save'] as $k): ?>
-							<?php $v = $r['fuel_' . $k . '_l'] !== null ? rtrim(rtrim(number_format((float) \RaceWorks\Core\Units::litresTo((float) $r['fuel_' . $k . '_l'], fuel_unit()), 3, '.', ''), '0'), '.') : ''; ?>
-							<td class="num">
-								<?php if (can('strategy.edit')): ?>
-									<input name="rate[<?= e($r['id']) ?>][<?= $k ?>]" value="<?= e($v) ?>" inputmode="decimal" autocomplete="off" aria-label="<?= e(person_name($r) . ' ' . $k) ?>">
-								<?php else: ?>
-									<?= e($v) ?>
-								<?php endif; ?>
-							</td>
-							<?php if ($k !== 'save'): ?><td class="num suggest" data-suggest="<?= $k ?>">&mdash;</td><?php endif; ?>
-						<?php endforeach; ?>
-					</tr>
-				<?php endforeach; ?>
-				</tbody>
-			</table>
-			</div>
-			<p class="hint">Sugg. is <?= e(fuel_unit()) ?>/lap from dash readings: suggestions only, nothing changes until you save the rates.</p>
-			<?php if (can('strategy.edit')): ?><div class="form-actions"><button type="submit" class="btn">Save rates</button></div><?php endif; ?>
-		</form>
-	<?php endif; ?>
-</details>
+<?= $window('driver-rates') ?>
 </div>
 
 <script type="application/json" id="strategy-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
@@ -356,7 +176,11 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 <script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/lap-sectors-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/lap-sectors.js')) ?>" defer></script>
+<script src="<?= e(asset('js/sheet-hub.js')) ?>" defer></script>
+<script src="<?= e(asset('js/sheet-windows.js')) ?>" defer></script>
+<script src="<?= e(asset('js/sheet-kit.js')) ?>" defer></script>
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
+<script src="<?= e(asset('js/windows/sheet-panels.js')) ?>" defer></script>
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
 <script src="<?= e(asset('js/race-control.js')) ?>" defer></script>
 <?php if (!empty($fieldTiming)): ?>
@@ -367,3 +191,5 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 <script src="<?= e(asset('js/strategy-model.js')) ?>" defer></script>
 <script src="<?= e(asset('js/strategy-panel.js')) ?>" defer></script>
 <?php endif; ?>
+<script src="<?= e(asset('js/windows/adapters.js')) ?>" defer></script>
+<script src="<?= e(asset('js/sheet-page.js')) ?>" defer></script>

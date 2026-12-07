@@ -144,9 +144,13 @@
 		};
 	}
 
+	// The run sheet's topics that travel between tabs: the /state answers, the live field, the focus car.
+	var SHEET_SHARED = ['sheet.state', 'field', 'focus'];
+
 	/** The page's hub for a sheet: one per window, made on first use. The browser frees the lock when the page goes. */
 	var made = {};
 	function forSheet(key, shared) {
+		shared = shared || SHEET_SHARED;
 		if (made[key]) { return made[key]; }
 		var w = typeof window !== 'undefined' ? window : null;
 		var channel = null;
@@ -156,5 +160,5 @@
 		return made[key];
 	}
 
-	return { create: create, forSheet: forSheet };
+	return { create: create, forSheet: forSheet, SHEET_SHARED: SHEET_SHARED };
 });
