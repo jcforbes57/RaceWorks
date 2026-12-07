@@ -24,7 +24,8 @@
 	var boot = JSON.parse(document.getElementById('strategy-boot').textContent);
 	var planId = boot.planId;
 	var U = boot.units;
-	var OUTBOX_KEY = 'rw-strategy-outbox-' + planId;
+	// This tab's unsent laps (public/js/sheet-outbox.js): its own key, so other tabs of the sheet never drop them.
+	var outboxStore = window.RWOutbox.create((function () { try { return window.localStorage; } catch (e) { return null; } })(), planId);
 	var POLL_VIEW_MS = 4000;
 	var POLL_EDIT_MS = 10000;
 	var HEARTBEAT_MS = 20000;
@@ -71,6 +72,8 @@
 
 	// By id in this page or a pop-out window it was moved to (public/js/sheet-windows.js).
 	var $ = window.RWWindows ? window.RWWindows.byId : function (id) { return document.getElementById(id); };
+	// Listeners every document needs: the page's and each pop-out's (public/js/sheet-windows.js).
+	var eachDocument = window.RWWindows ? window.RWWindows.eachDocument : function (fn) { fn(document); };
 	var form = $('lap-entry');
 	var f = {
 		driver: $('f-driver'), lap: $('f-lap'), pit: $('f-pit'), full: $('f-full'), incar: $('f-incar'), added: $('f-added'),
@@ -90,17 +93,11 @@
 	// ── Storage ─────────────────────────────────────────────────────────────
 
 	function loadOutbox() {
-		try {
-			return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '{}') || {};
-		} catch (e) {
-			return {};
-		}
+		return outboxStore.load();
 	}
 
 	function saveOutbox() {
-		try {
-			localStorage.setItem(OUTBOX_KEY, JSON.stringify(state.outbox));
-		} catch (e) { /* private mode: the outbox still works until the tab closes */ }
+		outboxStore.write(state.outbox);
 	}
 
 	function merged() {
@@ -320,10 +317,16 @@
 	}
 
 	// ── The hub: what the windows read (public/js/sheet-hub.js) ─────────────
-	// "sheet": the view after each redraw, for this page's windows (local).
-	// "sheet.state": each /state answer, shared with this sheet's other tabs,
-	// so only the leader tab polls (see poll()).
+	// "sheet": the view after each redraw, for this page's windows (and its
+	// pop-outs, which run in this page's script). "conn": the connection to
+	// RaceWorks. Every tab polls for itself, as the long page always has.
 	var hub = window.RWHub.forSheet(planId);
+
+	// Focus inside node, in whichever document it is now (a popped-out window is in its own).
+	function focusIn(node) {
+		var d = node && node.ownerDocument;
+		return !!d && !!d.activeElement && node.contains(d.activeElement);
+	}
 	function publishView(result) {
 		var stats = null;
 		safely('stats', function () { stats = S.stats(state.plan, merged()); });
@@ -1130,7 +1133,7 @@
 	// Tires panel: what's on the car now; starting tires can be set here.
 	function renderTires(s) {
 		var box = $('tires-panel');
-		if (!box || box.contains(document.activeElement)) { return; }   // don't redraw under someone choosing
+		if (!box || focusIn(box)) { return; }   // don't redraw under someone choosing
 		box.textContent = '';
 		var head = document.createElement('div');
 		head.className = 'tires-now';
@@ -1463,7 +1466,7 @@
 		var rec = runRecord(run) || legacyRun(run, rows);
 		// Don't redraw under someone typing, or when nothing it shows has changed.
 		var sig = JSON.stringify([runKey(run), run.lastLabel, run.open, rec, run.tires]);
-		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+		if (focusIn(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
 		box.textContent = '';
 		var canEdit = !!boot.canRuns;
@@ -1612,7 +1615,7 @@
 		var p = state.plan;
 		var sig = JSON.stringify([p.logger ? Object.keys(p.logger.laps || p.logger.byTelemetry || {}).length : 0, p.race_length_ms, p.target_lap_ms, p.fuel_per_lap_l, p.reserve_l, p.transit_fuel_l, p.intended_laps, p.tank_capacity_l,
 			p.start_fuel_l, p.pumpout_l, p.dash_start_l, p.dash_end_l, p.density, s.lap, s.dashRate, p.previous_fuel, p.odometer, state.fuelPlanNote]);
-		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+		if (focusIn(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
 		box.textContent = '';
 		var canEdit = !!boot.canEdit;
@@ -1874,7 +1877,7 @@
 		var runs = pressureRuns();
 		var sig = JSON.stringify([runs.map(function (r) { return [runKey(r), r.endLapId, r.lastLabel]; }), state.runs, state.plan.tire_base_tire_c,
 			state.plan.tire_base_track_c, state.plan.cold_min_front_kpa, state.plan.cold_min_rear_kpa, state.plan.hot_min_kpa]);
-		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+		if (focusIn(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
 		box.textContent = '';
 		var canEdit = !!boot.canRuns;
@@ -2507,10 +2510,12 @@
 			$('menubtn').setAttribute('aria-expanded', wasOpen ? 'false' : 'true');
 		});
 	}
-	document.addEventListener('click', function (e) {
-		if (!e.target.closest('.feed-pop, .menu-pop')) { closePops(); }
+	eachDocument(function (doc) {
+		doc.addEventListener('click', function (e) {
+			if (!e.target.closest('.feed-pop, .menu-pop')) { closePops(); }
+		});
+		doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePops(); } });
 	});
-	document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePops(); } });
 	// Starting tires: opens the tires panel under the header.
 	if ($('menu-tires')) {
 		$('menu-tires').addEventListener('click', function () {
@@ -2639,6 +2644,7 @@
 		var sig = chips.map(function (c) { return c.id + c.level + c.label; }).join('|');
 		if (sig !== chipSig) {
 			chipSig = sig;
+			hub.publish('chips', chips);
 			Array.prototype.forEach.call(row.querySelectorAll('.pchip'), function (n) { row.removeChild(n); });
 			chips.forEach(function (c) {
 				var wrap = document.createElement('span');
@@ -2661,8 +2667,6 @@
 	// ── Race-control flags (Flagtronics via telemetry) ──────────────────────
 
 	var FLAG_STALE_S = K.FLAG_STALE_S;
-	// After a caution, the banner shows green this long.
-	var GREEN_SHOWN_MS = 30000;
 	var flagTimeFmt = (function () {
 		var opts = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
 		try {
@@ -2673,32 +2677,8 @@
 	})();
 
 
-	// What the banner shows: one entry per flag worth shouting about. A
-	// caution or a flag for our car while it lasts; green for a short while
-	// after a caution ends; the receiver's own warnings (no signal, speeding).
-	function flagBannerItems(t, nowMs) {
-		var f = t && t.flags;
-		if (!f) { return []; }
-		var items = [];
-		var tr = f.track;
-		if (tr && ['yellow', 'purple', 'red', 'black', 'checkered', 'white'].indexOf(tr.level) >= 0) {
-			items.push({ kind: 'track', level: tr.level, label: tr.label, since: tr.start_ms });
-		} else if (tr && tr.level === 'green' && nowMs - tr.start_ms < GREEN_SHOWN_MS &&
-			(t.incidents || []).some(function (i) { return i.scope === 'track' && i.end_ms === tr.start_ms; })) {
-			items.push({ kind: 'track', level: 'green', label: 'Green', since: tr.start_ms });
-		}
-		if (f.car && f.car.level !== 'none' && f.car.level !== 'info') {
-			items.push({ kind: 'car', level: f.car.level, label: f.car.label + (t.car ? ' · ' + t.car : ''), since: f.car.start_ms, state: f.car.state });
-		}
-		// The flag station the car is passing: shown while it's a caution, never counted as a caution lap.
-		if (f.local && ['yellow', 'purple', 'red', 'black'].indexOf(f.local.level) >= 0) {
-			items.push({ kind: 'local', level: f.local.level, label: f.local.label + ' · flag station', since: f.local.start_ms });
-		}
-		if (f.device && f.device.level === 'warn') {
-			items.push({ kind: 'device', level: 'warn', label: f.device.label, since: f.device.start_ms });
-		}
-		return items;
-	}
+	// What the banner shows (public/js/sheet-kit.js).
+	var flagBannerItems = K.flagItems;
 
 	function renderFlags() {
 		renderFlagBanner();
@@ -3336,7 +3316,7 @@
 		el.addEventListener('blur', function () {
 			// A redraw takes the element out and puts it back; only a real move away saves.
 			setTimeout(function () {
-				if (inline.open && inline.open.el === el && !inline.rendering && document.activeElement !== el) { closeInline(true); }
+				if (inline.open && inline.open.el === el && !inline.rendering && !focusIn(el)) { closeInline(true); }
 			}, 0);
 		});
 		return el;
@@ -3380,10 +3360,9 @@
 		pop.addEventListener('keydown', onEditorKey);
 		pop.addEventListener('focusout', function () {
 			setTimeout(function () {
-				if (inline.open && inline.open.pop === pop && !inline.rendering && !pop.contains(document.activeElement)) { dropInline(); render(); }
+				if (inline.open && inline.open.pop === pop && !inline.rendering && !focusIn(pop)) { dropInline(); render(); }
 			}, 0);
 		});
-		document.body.appendChild(pop);
 		return pop;
 	}
 	function syncPitBoxes(o, lap) {
@@ -3393,18 +3372,21 @@
 		full.checked = !!Number(lap.full_tank);
 		full.disabled = !on;
 	}
+	// Placed in the cell's own document and window (a popped-out lap list is in another).
 	function placePopover(o, td) {
-		var box = td.getBoundingClientRect();
 		var pop = o.pop;
-		pop.style.left = Math.max(4, Math.min(box.left, window.innerWidth - pop.offsetWidth - 4)) + 'px';
+		var doc = td.ownerDocument, win = doc.defaultView || window;
+		if (pop.parentNode !== doc.body) { doc.body.appendChild(pop); }
+		var box = td.getBoundingClientRect();
+		pop.style.left = Math.max(4, Math.min(box.left, win.innerWidth - pop.offsetWidth - 4)) + 'px';
 		var below = box.bottom + 2;
-		pop.style.top = (below + pop.offsetHeight > window.innerHeight && box.top > pop.offsetHeight ? box.top - pop.offsetHeight - 2 : below) + 'px';
+		pop.style.top = (below + pop.offsetHeight > win.innerHeight && box.top > pop.offsetHeight ? box.top - pop.offsetHeight - 2 : below) + 'px';
 	}
 
 	function inlineCaret() {
 		var o = inline.open;
 		var el = o && o.el;
-		if (!el || document.activeElement !== el) { return null; }
+		if (!el || !focusIn(el)) { return null; }
 		return { start: el.selectionStart, end: el.selectionEnd };
 	}
 	// After a redraw: focus is back where it was, with the same part of the text selected.
@@ -3473,10 +3455,11 @@
 		btn.addEventListener('click', function () { hideTip(); take(); });
 		tip.appendChild(document.createTextNode(' · '));
 		tip.appendChild(btn);
-		document.body.appendChild(tip);
+		var doc = td.ownerDocument, win = doc.defaultView || window;
+		doc.body.appendChild(tip);
 		var box = td.getBoundingClientRect();
-		tip.style.left = Math.max(4, Math.min(box.left, window.innerWidth - tip.offsetWidth - 4)) + 'px';
-		tip.style.top = (box.bottom + 2 + tip.offsetHeight > window.innerHeight ? box.top - tip.offsetHeight - 2 : box.bottom + 2) + 'px';
+		tip.style.left = Math.max(4, Math.min(box.left, win.innerWidth - tip.offsetWidth - 4)) + 'px';
+		tip.style.top = (box.bottom + 2 + tip.offsetHeight > win.innerHeight ? box.top - tip.offsetHeight - 2 : box.bottom + 2) + 'px';
 		inline.tip = { el: tip, timer: setTimeout(hideTip, 7000) };
 	}
 	function hideTip() {
@@ -3485,10 +3468,12 @@
 		inline.tip.el.remove();
 		inline.tip = null;
 	}
-	document.addEventListener('mousedown', function (e) {
-		if (inline.tip && !inline.tip.el.contains(e.target)) { hideTip(); }
-	}, true);
-	document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hideTip(); } });
+	eachDocument(function (doc) {
+		doc.addEventListener('mousedown', function (e) {
+			if (inline.tip && !inline.tip.el.contains(e.target)) { hideTip(); }
+		}, true);
+		doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hideTip(); } });
+	});
 
 	$('sheet-body').addEventListener('click', function (e) {
 		var td = e.target.closest ? e.target.closest('td[data-col]') : null;
@@ -3607,8 +3592,14 @@
 			.then(function () {
 				state.syncing = false;
 				saveOutbox();
+				publishConn();
 				render();
 			});
+	}
+
+	/** The connection to RaceWorks, for the control screen's alert strip ("conn"): offline, and why. */
+	function publishConn() {
+		hub.publish('conn', { offline: !!state.offline, problem: state.problem || null });
 	}
 
 	function poll() {
@@ -3618,48 +3609,41 @@
 		var loggerQs = lg && lg.live ? '&logger_after=' + (lg.cursor || 0) + '&logger_cols=' + encodeURIComponent((state.plan.data_columns || []).join('\n')) : '';
 		RW.getJSON('/strategy/' + planId + '/state?rev=' + state.revision + loggerQs)
 			.then(function (res) {
-				// Every tab of this sheet applies it (applyState), so one tab's poll serves them all.
-				hub.publish('sheet.state', { res: res, asked: asked, got: Date.now() });
+				if (res.nowMs) {
+					// Assume the server read its clock halfway through the round trip.
+					state.clockOffset = res.nowMs - (asked + Date.now()) / 2;
+				}
+				if (res.runs) { state.runs = res.runs; }
+				if (res.planned_notes) { state.planned = res.planned_notes; }
+				var wasMe = state.editor.is_me;
+				state.editor = res.editor;
+				if (res.telemetry) { state.telemetry = res.telemetry; }
+				if (res.laps && res.revision >= state.revision) {
+					state.server = {};
+					res.laps.forEach(function (l) { state.server[l.id] = l; });
+					var had = state.plan && state.plan.logger;
+					var got = res.plan.logger;
+					if (got && got.live && got.since > 0 && had && had.live) {
+						got.byTelemetry = Object.assign({}, had.byTelemetry, got.byTelemetry);
+					}
+					var wasTiming = state.plan && state.plan.timing_fill;
+					state.plan = res.plan;
+					state.revision = res.revision;
+					if (Number(wasTiming) !== Number(res.plan.timing_fill)) { announcePlan(); }
+				}
+				state.offline = false;
+				if (!wasMe && state.editor.is_me) { fillDrivers(); }
+				if (state.problem && state.problem.indexOf('Offline') === 0) { state.problem = null; }
+				publishConn();
+				render();
+				sync();
 			})
 			.catch(function () {
 				state.offline = true;
+				publishConn();
 				renderControl();
 			});
 	}
-
-	// A /state answer, from this tab's poll or the leader tab's.
-	function applyState(msg) {
-		var res = msg.res;
-		if (!res || !res.editor) { return; }
-		if (res.nowMs) {
-			// Assume the server read its clock halfway through the round trip.
-			state.clockOffset = res.nowMs - (msg.asked + msg.got) / 2;
-		}
-		if (res.runs) { state.runs = res.runs; }
-		if (res.planned_notes) { state.planned = res.planned_notes; }
-		var wasMe = state.editor.is_me;
-		state.editor = res.editor;
-		if (res.telemetry) { state.telemetry = res.telemetry; }
-		if (res.laps && res.revision >= state.revision) {
-			state.server = {};
-			res.laps.forEach(function (l) { state.server[l.id] = l; });
-			var had = state.plan && state.plan.logger;
-			var got = res.plan.logger;
-			if (got && got.live && got.since > 0 && had && had.live) {
-				got.byTelemetry = Object.assign({}, had.byTelemetry, got.byTelemetry);
-			}
-			var wasTiming = state.plan && state.plan.timing_fill;
-			state.plan = res.plan;
-			state.revision = res.revision;
-			if (Number(wasTiming) !== Number(res.plan.timing_fill)) { announcePlan(); }
-		}
-		state.offline = false;
-		if (!wasMe && state.editor.is_me) { fillDrivers(); }
-		if (state.problem && state.problem.indexOf('Offline') === 0) { state.problem = null; }
-		render();
-		sync();
-	}
-	hub.on('sheet.state', applyState);
 
 	function take() {
 		RW.postJSON('/strategy/' + planId + '/control', { action: 'take' })
@@ -3755,18 +3739,22 @@
 	fillTireSet();
 	render();
 	sync();
-	// Only the leader tab polls and keeps control alive; the others get its answers through the hub.
-	hub.onLeader(function () {
-		(function loop() {
-			poll();
-			setTimeout(loop, state.editor.is_me ? POLL_EDIT_MS : POLL_VIEW_MS);
-		})();
-		setInterval(heartbeat, HEARTBEAT_MS);
-	});
+	(function loop() {
+		poll();
+		setTimeout(loop, state.editor.is_me ? POLL_EDIT_MS : POLL_VIEW_MS);
+	})();
+	setInterval(heartbeat, HEARTBEAT_MS);
 	setInterval(function () { safely('lap clock', tickLapClock); }, 250);
 	setInterval(function () { safely('flags', tickFlags); }, 1000);
 	setInterval(function () { safely('stop time', tickStopTime); }, 1000);
 	setInterval(function () { safely('pinned line', paintPinned); }, 1000);
 	setInterval(sync, 5000);
+	// Stay "live" to the sheet's other tabs, and take over laps a closed tab left unsent.
+	setInterval(function () {
+		var before = Object.keys(state.outbox).length;
+		state.outbox = outboxStore.adopt(state.outbox);
+		saveOutbox();
+		if (Object.keys(state.outbox).length !== before) { render(); sync(); }
+	}, 30000);
 	window.addEventListener('online', sync);
 })();

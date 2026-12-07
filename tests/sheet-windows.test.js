@@ -122,4 +122,18 @@ test('byId looks in pop-out documents too', () => {
 	} finally { delete global.document; }
 });
 
+test('eachDocument: the page document and every pop-out document, now and as they open, once each', () => {
+	const main = fakeDoc(), pop = fakeDoc(), later = fakeDoc();
+	global.document = main;
+	try {
+		W.addDocument(pop);
+		const seen = [];
+		W.eachDocument((d) => seen.push(d));
+		assert.deepStrictEqual(seen, [main, pop]);
+		W.addDocument(later);
+		W.addDocument(later);
+		assert.deepStrictEqual(seen, [main, pop, later]);
+	} finally { delete global.document; }
+});
+
 console.log(passed + ' passed');

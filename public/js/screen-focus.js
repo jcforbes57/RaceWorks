@@ -4,8 +4,9 @@
  * One pair for the whole screen, kept on the hub (topic "focus"):
  *   { car: '12' | '' (our car), set: 'near' | 'class' | 'field' | 'list' | 'none', list: ['7', '44'] }
  * Every competitor window reads the same pair, so the screen stays coherent.
- * It is saved for the person with the layout (fromPref/toPref); each tab
- * also keeps its own in sessionStorage, which wins on reload there.
+ * It is saved for the person with the layout (fromPref/toPref): the car per
+ * sheet (the last 20 sheets), the set and watch list once. Each tab also
+ * keeps its own in sessionStorage, which wins on reload there.
  * compare() turns it into car numbers against a live session (RMonitor.Session):
  *   near   two ahead and two behind the focus car in its class (the default)
  *   class  every car in its class
@@ -61,21 +62,45 @@
 		return nums.slice(Math.max(0, at - 2), at).concat(nums.slice(at + 1, at + 3));
 	}
 
-	/**
-	 * The person's saved focus (the layout pref's "focus") as this sheet's:
-	 * the set and watch list always, the car only on the sheet it was picked on.
-	 */
+	var PLAN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+	var CAR = /^[A-Za-z0-9]{1,6}$/;
+	// Sheets whose focus car is kept.
+	var MAX_SHEETS = 20;
+
+	/** The saved focus cars, sheet → car, oldest pick first; the shape with one { plan, car } reads too. */
+	function savedCars(saved) {
+		var out = {};
+		if (!saved || typeof saved !== 'object') { return out; }
+		var cars = saved.cars && typeof saved.cars === 'object' && !Array.isArray(saved.cars) ? saved.cars
+			: (saved.plan ? (function () { var o = {}; o[saved.plan] = saved.car; return o; })() : {});
+		Object.keys(cars).forEach(function (plan) {
+			if (PLAN_ID.test(plan) && CAR.test(String(cars[plan]))) { out[plan] = String(cars[plan]); }
+		});
+		return out;
+	}
+
+	/** The person's saved focus on this sheet: its car if one was picked here, the set and watch list as last picked anywhere. */
 	function fromPref(saved, planId) {
 		if (!saved || typeof saved !== 'object') { return clean(null); }
-		var f = clean(saved);
-		if (saved.plan !== planId) { f.car = ''; }
+		var f = clean({ set: saved.set, list: saved.list });
+		f.car = savedCars(saved)[planId] || '';
 		return f;
 	}
 
-	/** A focus as the layout pref keeps it, with the sheet its car was picked on. */
-	function toPref(f, planId) {
+	/**
+	 * A focus as the layout pref keeps it: this sheet's car (none for our
+	 * car) added as the newest to the cars kept from `saved`, at most the
+	 * last MAX_SHEETS sheets.
+	 */
+	function toPref(f, planId, saved) {
 		f = clean(f);
-		return { plan: f.car ? String(planId || '') : '', car: f.car, set: f.set, list: f.list };
+		var cars = savedCars(saved);
+		delete cars[planId];
+		if (f.car && PLAN_ID.test(String(planId || ''))) { cars[planId] = f.car; }
+		var keep = Object.keys(cars).slice(-MAX_SHEETS);
+		var out = {};
+		keep.forEach(function (k) { out[k] = cars[k]; });
+		return { cars: out, set: f.set, list: f.list };
 	}
 
 	return { SETS: SETS, DEFAULT: DEFAULT, clean: clean, carOf: carOf, compare: compare, fromPref: fromPref, toPref: toPref };

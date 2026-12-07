@@ -36,6 +36,7 @@
 	var byKey = {};
 	var mounted = {};
 	var docs = [];
+	var docFns = [];
 
 	function register(def) {
 		if (!def || typeof def.id !== 'string' || !/^[a-z][a-zA-Z0-9-]*$/.test(def.id)) { throw new Error('RWWindows: a window needs an id of letters, digits and dashes'); }
@@ -58,7 +59,7 @@
 	function get(id) { return byKey[id] || null; }
 
 	/** Forget every window (tests). */
-	function reset() { defs = []; byKey = {}; mounted = {}; docs = []; }
+	function reset() { defs = []; byKey = {}; mounted = {}; docs = []; docFns = []; }
 
 	// ── DOM parts (browser only) ────────────────────────────────────────────
 
@@ -77,8 +78,22 @@
 		return null;
 	}
 
-	function addDocument(doc) { if (docs.indexOf(doc) < 0) { docs.push(doc); } }
+	function addDocument(doc) {
+		if (docs.indexOf(doc) >= 0) { return; }
+		docs.push(doc);
+		docFns.forEach(function (fn) { fn(doc); });
+	}
 	function removeDocument(doc) { var i = docs.indexOf(doc); if (i >= 0) { docs.splice(i, 1); } }
+
+	/**
+	 * fn(doc) for the page's document and every pop-out's, now and as each
+	 * opens: for the click and key listeners a window needs wherever it is.
+	 * A pop-out's listeners go with its document.
+	 */
+	function eachDocument(fn) {
+		docFns.push(fn);
+		allDocs().forEach(function (d) { fn(d); });
+	}
 
 	/** A window's root element: data-window="<id>", wherever it is now. */
 	function rootOf(id) {
@@ -139,7 +154,7 @@
 
 	return {
 		MODES: MODES, register: register, list: list, get: get, reset: reset,
-		byId: byId, addDocument: addDocument, removeDocument: removeDocument, rootOf: rootOf,
+		byId: byId, addDocument: addDocument, eachDocument: eachDocument, removeDocument: removeDocument, rootOf: rootOf,
 		mount: mount, unmount: unmount, isMounted: isMounted
 	};
 });

@@ -15,8 +15,9 @@
  * Phones (narrow screens) get no dock: the preset's windows stacked, one open
  * at a time, data entry windows first.
  *
- * One hub per sheet per browser (public/js/sheet-hub.js): only its leader tab
- * loads field-timing.js, so a second screen tab opens no second timing socket.
+ * The page polls the sheet and opens its timing connection like the long
+ * page (strategy.js, field-timing.js); the windows read the page's hub
+ * (public/js/sheet-hub.js), which pop-outs share.
  */
 (function () {
 	'use strict';
@@ -43,23 +44,22 @@
 	var ftBoot = (function () { var el = $('field-timing-boot'); try { return el ? JSON.parse(el.textContent) : null; } catch (e) { return null; } })();
 	var ourCar = ftBoot && ftBoot.car ? String(ftBoot.car) : '';
 
-	// ── The leader tab holds the timing socket ──────────────────────────────
-	hub.onLeader(function () {
-		var src = $('field-timing-src');
-		if (!src || window.RWField) { return; }
-		var s = document.createElement('script');
-		s.src = JSON.parse(src.textContent);
-		document.body.appendChild(s);
-	});
-
 	// ── The saved layout ────────────────────────────────────────────────────
 	var prefs = L.read(boot.screen);
 	var saveTimer = null;
+	var layoutSave = null;   // the server's refusal of the last save, for the alert strip
 	function save() {
 		clearTimeout(saveTimer);
 		saveTimer = setTimeout(function () {
 			if (!window.RW || !boot.me) { return; }
-			window.RW.postJSON('/me/prefs/sheet-screen', { layout: L.fit(prefs) }).catch(function (e) { log('layout not saved (' + (e && e.status) + ')'); });
+			window.RW.postJSON('/me/prefs/sheet-screen', { layout: L.fit(prefs) })
+				.then(function () { layoutSave = null; paintAlerts(); })
+				.catch(function (e) {
+					log('layout not saved (' + (e && e.status) + ')');
+					// Offline is the connection alert's; a refusal is the layout's own.
+					layoutSave = e && e.status ? { status: e.status } : null;
+					paintAlerts();
+				});
 		}, 1500);
 	}
 
@@ -104,9 +104,9 @@
 	var api = null;
 
 	function buildPhone() {
+		dropPhone();
 		phoneEl.hidden = false;
 		dockEl.hidden = true;
-		Array.prototype.slice.call(phoneEl.querySelectorAll('.phone-win')).forEach(function (sec) { close(sec.getAttribute('data-win')); sec.remove(); });
 		var order = L.phoneOrder(prefs.active, have, entryIds);
 		order.forEach(function (id, i) {
 			var sec = document.createElement('section');
@@ -217,7 +217,7 @@
 		var wins = dock ? L.dockWindows(dock) : [];
 		if (dock && wins.length && wins.every(function (id) { return have.indexOf(id) >= 0; })) {
 			try {
-				api.fromJSON(dock);
+				api.fromJSON(L.restorable(dock));
 				return;
 			} catch (e) {
 				log('saved layout "' + presetId + '" could not be restored (' + e.message + '); using the preset');
@@ -260,7 +260,53 @@
 		api.onDidLayoutChange(function () { keepLayout(); redrawSized(); });
 		api.onDidAddPopoutGroup(function (p) { if (p && p.window) { W.addDocument(p.window.document); } });
 		api.onDidRemovePopoutGroup(function (p) { if (p && p.window) { W.removeDocument(p.window.document); } });
-		window.addEventListener('resize', redrawSized);
+	}
+	window.addEventListener('resize', redrawSized);
+
+	function dropPhone() {
+		Array.prototype.slice.call(phoneEl.querySelectorAll('.phone-win')).forEach(function (sec) { close(sec.getAttribute('data-win')); sec.remove(); });
+		phoneEl.hidden = true;
+	}
+	function dropDock() {
+		keepLayout();
+		restoring = true;
+		try { api.dispose(); } finally { restoring = false; }
+		api = null;
+		dockEl.textContent = '';
+		dockEl.hidden = true;
+	}
+
+	/**
+	 * Across the phone width: the other view, built in place. The windows'
+	 * elements move rather than redraw, so typed values stay; the field that
+	 * had focus gets it back.
+	 */
+	function switchView() {
+		var had = document.activeElement;
+		var caret = had && typeof had.selectionStart === 'number' ? [had.selectionStart, had.selectionEnd] : null;
+		if (phone.matches && api) {
+			dropDock();
+			buildPhone();
+			// The window the cursor was in opens on the phone.
+			var win = had && had.closest ? had.closest('[data-window]') : null;
+			var sec = win && phoneEl.querySelector('.phone-win[data-win="' + win.getAttribute('data-window') + '"]');
+			if (sec && sec.querySelector('.dock-body').hidden) { showPhone(sec.getAttribute('data-win')); }
+		} else if (!phone.matches && !api) {
+			dropPhone();
+			buildDock();
+		}
+		function refocus() {
+			if (!had || had === document.body || !had.isConnected || document.activeElement === had) { return; }
+			had.focus();
+			if (caret) { try { had.setSelectionRange(caret[0], caret[1]); } catch (e) { /* not a text field */ } }
+		}
+		refocus();
+		setTimeout(refocus, 50);   // the dock places its windows a moment after it is built
+		paintFocus();
+		paintAlerts();
+	}
+	function safely(fn) {
+		try { fn(); } catch (e) { log('switching view failed: ' + (e && e.message ? e.message : e)); }
 	}
 
 	function usePreset(id) {
@@ -398,7 +444,7 @@
 	function setFocus(f) {
 		focus = F.clean(f);
 		try { sessionStorage.setItem(focusKey, JSON.stringify(focus)); } catch (e) { /* private mode: the tab keeps it */ }
-		prefs.focus = F.toPref(focus, boot.planId);
+		prefs.focus = F.toPref(focus, boot.planId, prefs.focus);
 		save();
 		hub.publish('focus', focus);
 	}
@@ -449,8 +495,9 @@
 		if (!A || !strip) { return; }
 		var v = hub.get('sheet') || {};
 		var list = A.alerts({
-			mode: mode, raceOver: v.raceOver, official: v.official, telemetry: v.telemetry, readout: v.readout,
-			pit: v.readout && S ? S.pitIn(v.readout) : null, chips: v.chips, raceControl: rcSummary,
+			mode: mode, raceOver: v.raceOver, official: v.official, telemetry: v.telemetry, nowMs: Date.now() + (v.clockOffset || 0),
+			conn: hub.get('conn'), layoutSave: layoutSave, readout: v.readout,
+			pit: v.readout && S ? S.pitIn(v.readout) : null, chips: hub.get('chips') || v.chips, raceControl: rcSummary,
 			car: ourCar, ours: ftBoot ? ftBoot.ours : []
 		});
 		var sig = JSON.stringify(list) + prefs.compact;
@@ -459,13 +506,15 @@
 		A.draw(strip, list, prefs.compact, function (compact) { prefs.compact = compact; save(); alertSig = null; paintAlerts(); });
 	}
 	hub.on('sheet', paintAlerts);
+	hub.on('conn', paintAlerts);
+	hub.on('chips', paintAlerts);
 	document.addEventListener('rw:timing', function () { setTimeout(paintAlerts, 0); });
 	setInterval(paintAlerts, 1000);
 
 	// ── Start ───────────────────────────────────────────────────────────────
 	if (phone.matches || !DV) { buildPhone(); } else { buildDock(); }
-	if (phone.addEventListener) {
-		phone.addEventListener('change', function () { window.location.reload(); });
+	if (phone.addEventListener && DV) {
+		phone.addEventListener('change', function () { safely(switchView); });
 	}
 	paintFocus();
 	paintAlerts();

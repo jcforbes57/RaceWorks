@@ -3,7 +3,13 @@
  *
  * One list decides what the strip shows (alerts()), so what is "always
  * visible" is a change here and nowhere else:
- *   flag      the track's flag (Race Monitor's when live, else the car's flag receiver)
+ *   flag      the track's flag: Race Monitor's when live, else the car's flag
+ *             receiver's; the receiver's red or black always wins. Beside it the
+ *             receiver's flag for our car (black, meatball), the flag station
+ *             and its own warnings, as the flag banner shows them
+ *             (RWSheetKit.flagItems). A receiver quiet for a minute: "(no update)".
+ *   conn      no connection to RaceWorks, or laps that could not be saved;
+ *             also a layout the server would not keep
  *   pit       the stop call: box now, or laps to the stop
  *   fuel      laps to reserve at or under the sheet's warning thresholds
  *   feed      a lap-time source in trouble (the sheet's problem chips)
@@ -16,14 +22,14 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory();
+		module.exports = factory(require('./sheet-kit.js'));
 	} else {
-		root.RWScreenAlerts = factory();
+		root.RWScreenAlerts = factory(root.RWSheetKit);
 	}
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (K) {
 	'use strict';
 
-	var ICONS = { flag: '⚑', pit: '↳', fuel: '⛽', feed: '◉', penalty: '⚠' };
+	var ICONS = { flag: '⚑', conn: '⇅', pit: '↳', fuel: '⛽', feed: '◉', penalty: '⚠' };
 
 	/** A flag's word as an alert level: green ok, cautions warn, red and black bad, the rest info. */
 	function flagLevel(word) {
@@ -35,17 +41,56 @@
 		return 'info';
 	}
 
-	function flagAlert(input) {
+	// The receiver's flags that stop the session or the car: never overridden by Race Monitor.
+	var STOP_LEVELS = ['red', 'black'];
+	var RECEIVER = 'The car’s flag receiver';
+
+	/** The track flag, then the receiver's other flags (our car, the flag station, its own warnings). */
+	function flagAlerts(input) {
+		var nowMs = input.nowMs || Date.now();
+		var items = input.telemetry ? K.flagItems(input.telemetry, nowMs) : [];
+		var stale = !!input.telemetry && K.flagsStale(input.telemetry, nowMs);
+		var mark = stale ? ' (no update)' : '';
 		var o = input.official || {};
-		if (o.live && o.flag) {
-			var word = String(o.flag).toLowerCase() === 'finish' ? 'Checkered' : o.flag;
-			return { id: 'flag', kind: 'flag', level: flagLevel(o.flag), icon: ICONS.flag, text: word + (o.stale ? ' (no update)' : ''), title: 'Race Monitor: ' + word + ' flag' };
-		}
 		var tr = input.telemetry && input.telemetry.flags && input.telemetry.flags.track;
-		if (tr && tr.level && tr.level !== 'none') {
-			return { id: 'flag', kind: 'flag', level: flagLevel(tr.level) || 'info', icon: ICONS.flag, text: tr.label || tr.level, title: 'The car’s flag receiver' };
+		var stop = !stale && items.filter(function (it) { return it.kind === 'track' && STOP_LEVELS.indexOf(it.level) >= 0; })[0];
+		var track;
+		if (stop) {
+			track = { id: 'flag', kind: 'flag', level: 'bad', icon: ICONS.flag, text: stop.label, title: RECEIVER + ': ' + stop.label };
+		} else if (o.live && o.flag) {
+			var word = String(o.flag).toLowerCase() === 'finish' ? 'Checkered' : o.flag;
+			track = { id: 'flag', kind: 'flag', level: flagLevel(o.flag), icon: ICONS.flag, text: word + (o.stale ? ' (no update)' : ''), title: 'Race Monitor: ' + word + ' flag' };
+		} else if (tr && tr.level && tr.level !== 'none') {
+			track = { id: 'flag', kind: 'flag', level: flagLevel(tr.level) || 'info', icon: ICONS.flag, text: (tr.label || tr.level) + mark, title: RECEIVER };
+		} else {
+			track = { id: 'flag', kind: 'flag', level: 'info', icon: ICONS.flag, text: 'No flag', title: 'No live timing or flag receiver reporting a flag' };
 		}
-		return { id: 'flag', kind: 'flag', level: 'info', icon: ICONS.flag, text: 'No flag', title: 'No live timing or flag receiver reporting a flag' };
+		var out = [track];
+		items.forEach(function (it) {
+			if (it.kind === 'track') { return; }
+			var level = it.kind === 'car' && it.level === 'black' ? 'bad' : (flagLevel(it.level) || 'warn');
+			var title = it.kind === 'car' ? 'Flag for our car, from its flag receiver' : RECEIVER;
+			out.push({ id: 'flag-' + it.kind, kind: 'flag', level: level, icon: ICONS.flag, text: it.label + mark, title: title });
+		});
+		return out;
+	}
+
+	function connAlert(input) {
+		var c = input.conn;
+		if (!c || (!c.offline && !c.problem)) { return null; }
+		if (c.offline) {
+			return { id: 'conn', kind: 'conn', level: 'bad', icon: ICONS.conn, text: 'No connection to RaceWorks', title: c.problem || 'The sheet could not be refreshed: what it shows may be old' };
+		}
+		return { id: 'conn', kind: 'conn', level: 'warn', icon: ICONS.conn, text: c.problem, title: 'Saving laps' };
+	}
+
+	function layoutAlert(input) {
+		var l = input.layoutSave;
+		if (!l) { return null; }
+		return {
+			id: 'layout', kind: 'conn', level: 'warn', icon: ICONS.conn, text: 'Layout not saved' + (l.status === 413 ? ': too big' : ''),
+			title: l.status === 413 ? 'Close some windows or reset a layout you no longer use' : 'The server did not keep the layout' + (l.status ? ' (' + l.status + ')' : '')
+		};
 	}
 
 	function pitAlert(input) {
@@ -72,7 +117,7 @@
 
 	function feedAlerts(input) {
 		return (input.chips || []).map(function (c) {
-			return { id: 'feed-' + c.id, kind: 'feed', level: c.level === 'red' ? 'bad' : 'warn', icon: ICONS.feed, text: c.label, title: 'Lap-time source: ' + c.label };
+			return { id: 'feed-' + c.id, kind: 'feed', level: c.level === 'red' ? 'bad' : c.level === 'amber' ? 'warn' : 'info', icon: ICONS.feed, text: c.label, title: 'Lap-time source: ' + c.label };
 		});
 	}
 
@@ -96,12 +141,12 @@
 	}
 
 	/**
-	 * input: { mode, raceOver, official, telemetry, readout, pit, chips, raceControl, car, ours }
-	 * The strip's alerts in its order: flag, pit, fuel, feeds, penalties.
+	 * input: { mode, raceOver, official, telemetry, nowMs, conn, layoutSave, readout, pit, chips, raceControl, car, ours }
+	 * nowMs: the server's clock. The strip's alerts in its order: flags, connection, pit, fuel, feeds, penalties.
 	 */
 	function alerts(input) {
 		input = input || {};
-		return [flagAlert(input), pitAlert(input), fuelAlert(input)].filter(Boolean).concat(feedAlerts(input), penaltyAlerts(input));
+		return flagAlerts(input).concat([connAlert(input), layoutAlert(input), pitAlert(input), fuelAlert(input)].filter(Boolean), feedAlerts(input), penaltyAlerts(input));
 	}
 
 	/** Draw the strip: an item per alert (icons only when compact) and the shrink toggle, which never closes it. */

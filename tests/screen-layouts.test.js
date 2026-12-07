@@ -105,4 +105,22 @@ test('fit: over the size cap, the other presets\' docks go first, the active one
 	assert.strictEqual(Object.keys(doc.docks).length, 3, 'fit does not change what it is given');
 });
 
+test('restorable: a saved pop-out comes back floating (a browser opens no window without a click); the saved dock is untouched', () => {
+	const dock = {
+		grid: { root: {} }, panels: {},
+		floatingGroups: [{ data: { views: ['flags'], id: '4' }, position: { top: 100, left: 100, width: 300, height: 300 } }],
+		popoutGroups: [{ gridReferenceGroup: '5', url: '/popout.html', data: { views: ['rivals', 'laps'], activeView: 'laps', id: '6' }, position: { top: 212, left: 1900, width: 2400, height: 354 } }]
+	};
+	const before = JSON.stringify(dock);
+	const r = L.restorable(dock);
+	assert.strictEqual(JSON.stringify(dock), before);
+	assert.strictEqual('popoutGroups' in r, false);
+	assert.strictEqual(r.floatingGroups.length, 2);
+	assert.deepStrictEqual(r.floatingGroups[1].data, dock.popoutGroups[0].data);
+	assert.deepStrictEqual(r.floatingGroups[1].position, { top: 90, left: 90, width: 900, height: 354 }, 'on this screen, at most 900 x 700');
+	assert.strictEqual(L.restorable(null), null);
+	const plain = { grid: {}, panels: {} };
+	assert.deepStrictEqual(L.restorable(plain), plain);
+});
+
 console.log(passed + ' passed');
