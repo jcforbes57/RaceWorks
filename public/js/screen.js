@@ -402,8 +402,7 @@
 		pop.appendChild(row);
 		document.body.appendChild(pop);
 		var r = anchor ? anchor.getBoundingClientRect() : { left: 20, bottom: 60 };
-		pop.style.top = Math.min(r.bottom + 4, Math.max(8, window.innerHeight - pop.offsetHeight - 8)) + 'px';
-		pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+		placeFloating(pop, r.left, r.bottom + 4);
 		cardsPop = pop;
 		document.addEventListener('click', outsideCards, true);
 		document.addEventListener('keydown', escCards, true);
@@ -559,6 +558,20 @@
 	});
 	$('screen-add').addEventListener('click', function () { palette.show(); });
 
+	/**
+	 * Put a fixed-position popup at (x, y) so all of it is on screen: capped at the viewport height (it scrolls inside),
+	 * flipped above the point when it does not fit below, shifted left when it would pass the right edge.
+	 */
+	function placeFloating(el, x, y) {
+		var M = 8;
+		el.style.maxHeight = (window.innerHeight - 2 * M) + 'px';
+		var h = el.offsetHeight, w = el.offsetWidth;
+		var top = y;
+		if (top + h > window.innerHeight - M) { top = y - h >= M ? y - h : window.innerHeight - M - h; }
+		el.style.top = Math.max(M, top) + 'px';
+		el.style.left = Math.max(M, Math.min(x, window.innerWidth - M - w)) + 'px';
+	}
+
 	// ── The palette (Ctrl-K) and the right-click menu ──────────────────────
 	var palette = (function () {
 		var box = $('palette'), q = $('palette-q'), list = $('palette-list');
@@ -585,6 +598,8 @@
 				li.addEventListener('mousedown', function (ev) { ev.preventDefault(); pick(i); });
 				list.appendChild(li);
 			});
+			var cur = list.querySelector('li.on');
+			if (cur && cur.scrollIntoView) { cur.scrollIntoView({ block: 'nearest' }); }
 		}
 		function pick(i) { var e = items[i]; hide(); if (e) { e.run(); } }
 		function show() { box.hidden = false; q.value = ''; at = 0; paint(); q.focus(); }
@@ -593,6 +608,8 @@
 		q.addEventListener('keydown', function (e) {
 			if (e.key === 'ArrowDown') { at = Math.min(items.length - 1, at + 1); paint(); e.preventDefault(); }
 			else if (e.key === 'ArrowUp') { at = Math.max(0, at - 1); paint(); e.preventDefault(); }
+			else if (e.key === 'PageDown') { at = Math.min(items.length - 1, at + 8); paint(); e.preventDefault(); }
+			else if (e.key === 'PageUp') { at = Math.max(0, at - 8); paint(); e.preventDefault(); }
 			else if (e.key === 'Enter') { pick(at); e.preventDefault(); }
 			else if (e.key === 'Escape') { hide(); }
 		});
@@ -629,12 +646,23 @@
 				menu.appendChild(b);
 			});
 			if (menu.childElementCount === 1) { menu.appendChild(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Every window is open.' })); }
-			menu.style.left = Math.min(e.clientX, window.innerWidth - 220) + 'px';
-			menu.style.top = Math.min(e.clientY, window.innerHeight - 40) + 'px';
 			menu.hidden = false;
+			placeFloating(menu, e.clientX, e.clientY);
+			var first = menu.querySelector('button');
+			if (first) { first.focus(); }
+		});
+		// Arrow keys, Home/End and PageUp/PageDown move the focus; the focused item scrolls into view.
+		menu.addEventListener('keydown', function (e) {
+			var items = Array.prototype.slice.call(menu.querySelectorAll('button'));
+			var at = items.indexOf(document.activeElement);
+			var page = Math.max(1, Math.floor(menu.clientHeight / ((items[0] && items[0].offsetHeight) || 28)) - 1);
+			var to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1, PageDown: at + page, PageUp: at - page }[e.key];
+			if (to === undefined || !items.length) { return; }
+			e.preventDefault();
+			items[Math.max(0, Math.min(items.length - 1, to))].focus();
 		});
 		document.addEventListener('click', function (e) { if (!menu.contains(e.target)) { hide(); } });
-		document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hide(); } });
+		document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !menu.hidden) { hide(); } });
 	})();
 
 	// ── Focus car and comparison set ────────────────────────────────────────
