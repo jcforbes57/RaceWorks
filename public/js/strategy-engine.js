@@ -372,7 +372,7 @@
 
 			// Average green lap leaves out pit (in) laps and out laps, which
 			// would drag the average and every "laps left" figure off.
-			if (greenLap({ flag: flag, lapMs: lapMs, pit: isPit, afterPit: prevPit, excluded: excluded })) {
+			if (greenLap({ lap: raceLap, flag: flag, lapMs: lapMs, pit: isPit, afterPit: prevPit, excluded: excluded })) {
 				greenSum += lapMs;
 				greenCount += 1;
 			}
@@ -1225,7 +1225,7 @@
 					if (b.bestMs === null || ms < b.bestMs) { b.bestMs = ms; }
 					if (overall.bestMs === null || ms < overall.bestMs) { overall.bestMs = ms; }
 				}
-				if (greenLap({ flag: r.flag, lapMs: ms, pit: r.isPit, afterPit: prevPit, excluded: r.excluded })) {
+				if (greenLap({ lap: r.raceLap, flag: r.flag, lapMs: ms, pit: r.isPit, afterPit: prevPit, excluded: r.excluded })) {
 					b.greenSum += ms; b.greenCount += 1;
 					overall.greenSum += ms; overall.greenCount += 1;
 				}
@@ -1545,18 +1545,20 @@
 	}
 
 	/** The green racing laps rule in words, for the footnote under every rate worked out from them. */
-	var GREEN_LAPS_RULE = 'Green racing laps: green flag the whole lap, not a pit lap or the lap after one (out-lap), not a pace lap, not excluded.';
+	var GREEN_LAPS_RULE = 'Green racing laps: green flag the whole lap, not race lap 1 (the start), not a pit lap or the lap after one (out-lap), not a pace lap, not excluded.';
 
 	/**
 	 * The one rule for a green racing lap, used by every pace and rate on the
-	 * sheet and the control screen: lap { flag, lapMs, pit, afterPit, pace,
-	 * excluded }. For other cars, whose laps carry no flag, flag is 'Y' on a
+	 * sheet and the control screen: lap { lap, flag, lapMs, pit, afterPit,
+	 * pace, excluded }, lap being the race lap number. Race lap 1 is the
+	 * start, from the grid and behind the pace car until the flag: never a
+	 * racing lap. For other cars, whose laps carry no flag, flag is 'Y' on a
 	 * lap the field ran slow (strategy-rivals.js) and pit is a seen or
 	 * inferred stop.
 	 */
 	function greenLap(lap) {
 		var ms = lap.lapMs;
-		return flagKind(lap.flag) === 'green' && !lap.pit && !lap.afterPit && !lap.pace && !lap.excluded &&
+		return flagKind(lap.flag) === 'green' && lap.lap !== 1 && !lap.pit && !lap.afterPit && !lap.pace && !lap.excluded &&
 			ms !== null && ms !== undefined && ms > 0;
 	}
 

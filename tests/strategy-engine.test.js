@@ -91,7 +91,7 @@ test('red and black flag laps burn at the caution rate and are never green laps'
 	const r = S.compute(plan, laps([['G', '2:00'], ['R', '9:00'], ['B', '3:00'], ['G', '2:02']]));
 	near(r.rows[1].fuelLeft - r.rows[2].fuelLeft, 1, 1e-9, 'black flag lap at the caution rate');
 	near(r.rows[0].fuelLeft - r.rows[1].fuelLeft, 1, 1e-9, 'red flag lap at the caution rate');
-	assert.strictEqual(r.summary.avgGreenMs, 121000, 'the average green lap leaves out red and black laps');
+	assert.strictEqual(r.summary.avgGreenMs, 122000, 'the average green lap leaves out red and black laps, and lap 1 (the start)');
 	assert.deepStrictEqual(r.rows.map(x => x.flag), ['G', 'R', 'B', 'G']);
 });
 
@@ -186,7 +186,7 @@ test('average green lap skips pit laps and out laps', () => {
 		['G', '2:15', 'harry'],                  // out lap
 		['G', '1:36', 'harry'],
 	]));
-	near(r.summary.avgGreenMs, (95000 + 97000 + 96000) / 3, 1e-6, 'avg green');
+	near(r.summary.avgGreenMs, (97000 + 96000) / 2, 1e-6, 'avg green: lap 1 (the start), the in-lap and the out-lap left out');
 });
 
 test('driver stint time resets at a driver change in the pits', () => {
@@ -410,7 +410,7 @@ test('pre-start pace rows from telemetry count for fuel, not as race laps', () =
 	assert.deepStrictEqual(r.rows.map(x => x.label), ['P1', 'P2', '1', '2']);
 	near(r.rows[3].fuelLeft, 79.5 - 8.0, 1e-9, 'fuel left counts what the pace rows burned');
 	assert.strictEqual(r.summary.lap, 2, 'race lap count');
-	assert.strictEqual(r.summary.avgGreenMs, (S.parseMs('1:36') + S.parseMs('1:35')) / 2, 'avg green');
+	assert.strictEqual(r.summary.avgGreenMs, S.parseMs('1:35'), 'avg green: race lap 1 is the first after the pace rows, and is the start');
 	assert.strictEqual(r.summary.elapsedMs, S.parseMs('1:36') + S.parseMs('1:35'), 'race time');
 });
 
@@ -825,7 +825,7 @@ test('stats: best and average green per driver, measured fuel credited to who dr
 	const pat = st.drivers.find(d => d.driverId === 'pat');
 	assert.strictEqual(lance.laps, 4, 'pace lap not counted as a lap');
 	assert.strictEqual(lance.bestMs, S.parseMs('1:34'));
-	assert.strictEqual(lance.avgGreenMs, (S.parseMs('1:36') + S.parseMs('1:34')) / 2, 'green, no yellow, no in-lap');
+	assert.strictEqual(lance.avgGreenMs, S.parseMs('1:34'), 'green, not lap 1 (the start), no yellow, no in-lap');
 	near(lance.fuelPerLap, 2.0, 0.001, 'Lance L/lap from the full-to-full stop');
 	assert.strictEqual(lance.fuelLaps, 5, 'pace lap burned fuel, so it is in the stint');
 	assert.strictEqual(pat.avgGreenMs, (S.parseMs('1:38') + S.parseMs('1:36')) / 2, 'out-lap left out');
@@ -874,7 +874,7 @@ test('include off: the lap leaves best, average and stats but still counts for f
 	const spec = [['G', '1:36'], ['G', '1:30', null, { excluded: 1 }], ['G', '1:35']];
 	const r = S.compute(imsPlan, laps(spec));
 	assert.strictEqual(r.summary.bestMs, S.parseMs('1:35'), 'a cut lap cannot be the best');
-	assert.strictEqual(r.summary.avgGreenMs, (S.parseMs('1:36') + S.parseMs('1:35')) / 2);
+	assert.strictEqual(r.summary.avgGreenMs, S.parseMs('1:35'), 'lap 1 is the start; lap 2 is cut');
 	assert.strictEqual(r.summary.elapsedMs, S.parseMs('1:36') + S.parseMs('1:30') + S.parseMs('1:35'), 'race time still counts it');
 	near(r.summary.fuelLeft, 79.5 - 3 * 1.95, 0.001, 'fuel still counts it');
 	const st = S.stats(imsPlan, laps(spec));
@@ -1934,7 +1934,7 @@ test('finalLap: the last lap run, or the retired lap with its own run time', () 
 	assert.strictEqual(S.finalLap([], { state: 'finished' }), null);
 });
 
-test('one rule for a green racing lap: green flag, not pace, not a pit lap or the lap after one, not excluded, timed', () => {
+test('one rule for a green racing lap: green flag, not race lap 1, not pace, not a pit lap or the lap after one, not excluded, timed', () => {
 	const ok = { flag: 'G', lapMs: 150000 };
 	assert.strictEqual(S.greenLap(ok), true);
 	assert.strictEqual(S.greenLap({ lapMs: 150000 }), true, 'no flag typed reads as green');
@@ -1944,7 +1944,9 @@ test('one rule for a green racing lap: green flag, not pace, not a pit lap or th
 	assert.strictEqual(S.greenLap(Object.assign({}, ok, { pace: true })), false, 'pace row');
 	assert.strictEqual(S.greenLap(Object.assign({}, ok, { excluded: true })), false, 'excluded');
 	assert.strictEqual(S.greenLap({ flag: 'G', lapMs: null }), false, 'untimed');
-	assert.ok(/green/i.test(S.GREEN_LAPS_RULE) && /pit/i.test(S.GREEN_LAPS_RULE), 'the footnote text names the rule');
+	assert.strictEqual(S.greenLap(Object.assign({}, ok, { lap: 1 })), false, 'race lap 1, the start');
+	assert.strictEqual(S.greenLap(Object.assign({}, ok, { lap: 2 })), true);
+	assert.ok(/green/i.test(S.GREEN_LAPS_RULE) && /pit/i.test(S.GREEN_LAPS_RULE) && /lap 1/.test(S.GREEN_LAPS_RULE), 'the footnote text names the rule');
 });
 
 test('flagBand and greenLap read flags from one table', () => {

@@ -196,7 +196,7 @@
 			var next = i + 1 < laps.length && laps[i + 1].lap === x.lap + 1 ? laps[i + 1] : null;
 			x.flag = lapFlag(x, prev, next);
 			x.afterPit = !!(prev && prev.pit);
-			x.green = S.greenLap({ flag: x.flag, lapMs: x.lapMs, pit: x.pit, afterPit: x.afterPit });
+			x.green = S.greenLap({ lap: x.lap, flag: x.flag, lapMs: x.lapMs, pit: x.pit, afterPit: x.afterPit });
 		});
 		var green = laps.filter(function (x) { return x.green; });
 		var pace = median(green.slice(-10).map(function (x) { return x.lapMs; }));

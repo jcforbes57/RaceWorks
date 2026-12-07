@@ -56,8 +56,9 @@ function race(opts) {
 	return { rows, driverAt };
 }
 
-test('greenLaps leaves out in-laps, out-laps, yellows, excluded laps and outliers', () => {
+test('greenLaps leaves out the start lap, in-laps, out-laps, yellows, excluded laps and outliers', () => {
 	const rows = [
+		{ lap_ms: 210000, flag: 'G', isPit: false, raceLap: 1 },   // the start
 		{ lap_ms: 150000, flag: 'G', isPit: false },
 		{ lap_ms: 151000, flag: 'Y', isPit: false },
 		{ lap_ms: 152000, flag: 'G', isPit: false, excluded: true },
@@ -73,7 +74,7 @@ test('greenLaps leaves out in-laps, out-laps, yellows, excluded laps and outlier
 	const got = M.greenLaps(rows, null, {});
 	assert.strictEqual(laps.length, 0, 'no driver: nothing');
 	assert.deepStrictEqual(got.map(l => l.lapS), [150, 150.5, 150.2]);
-	assert.deepStrictEqual(got.map(l => l.fuelLaps), [1, 2, 4], 'laps since the fill restart after the pit row');
+	assert.deepStrictEqual(got.map(l => l.fuelLaps), [2, 2, 4], 'laps since the fill restart after the pit row');
 });
 
 test('fit recovers the Race1 driver offsets and fuel effect, and no tire wear', () => {

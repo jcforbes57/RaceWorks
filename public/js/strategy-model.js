@@ -66,7 +66,7 @@
 			if (!r.isPace) { sinceFill += 1; }
 			var ms = num(r.lap_ms);
 			var id = driverAt ? driverAt[i] : r.driver_person_id;
-			var ok = S.greenLap({ flag: r.flag, lapMs: ms, pit: r.isPit, afterPit: prevPit, pace: r.isPace, excluded: r.excluded }) && id;
+			var ok = S.greenLap({ lap: r.raceLap, flag: r.flag, lapMs: ms, pit: r.isPit, afterPit: prevPit, pace: r.isPace, excluded: r.excluded }) && id;
 			if (ok) {
 				out.push({ driverId: id, lapS: ms / 1000, fuelLaps: sinceFill, tireAge: num(r.lapsOnTires) !== null ? num(r.lapsOnTires) : sinceFill,
 					index: i, stint: stint, tireSetId: r.tireSetId || null, label: r.label !== undefined && r.label !== null ? String(r.label) : String(i + 1) });
