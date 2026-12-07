@@ -159,7 +159,6 @@
 					disposition: res.headers.get('Content-Disposition'),
 					stay: form.hasAttribute('data-rw-stay'),
 					empty: text.trim() === ''
-				
 				});
 				result.status = res.status;
 				result.html = text;
