@@ -3441,7 +3441,7 @@ $a->update('events', $tsEvent, ['race_monitor_race' => null], false);
 check(preg_match('/<script[^>]+field-timing\.js/', $csLive) === 1 && preg_match('/<script[^>]+field-timing\.js/', $csLongLive) === 1, 'control screen: with live timing, every tab loads field-timing.js and opens its own timing connection, as the long page does');
 check(str_contains($tsSheet, '/strategy/' . $tsPlan . '/screen') && str_contains($csPage, 'href="/strategy/' . $tsPlan . '"'), 'control screen: the sheet menu links to it, and it links back to the long page');
 check(str_contains($tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsViewer)->body, 'id="screen-dock"'), 'control screen: a viewer gets it too');
-check(array_diff(['battle', 'gap-evolution', 'head-to-head', 'cars-closing', 'pit-ghost'], $csDock[1]) === [] && array_intersect(['battle', 'gap-evolution', 'head-to-head', 'cars-closing', 'pit-ghost'], $csLong[1]) === []
+check(array_diff(['battle', 'gap-evolution', 'head-to-head', 'stints', 'cars-closing', 'pit-ghost'], $csDock[1]) === [] && array_intersect(['battle', 'gap-evolution', 'head-to-head', 'stints', 'cars-closing', 'pit-ghost'], $csLong[1]) === []
 	&& str_contains($csPage, 'js/field-race.js') && str_contains($csPage, 'js/windows/competitors.js'), 'control screen: a race sheet gets the competitor windows; the long page doesn\'t');
 // ── Mark car retired (the run sheet's menu) ──────────────────────────────────
 $rtPost = fn (string $who, string $body) => $tsCall('POST', '/strategy/' . $tsPlan . '/retired', $who, null, $body);

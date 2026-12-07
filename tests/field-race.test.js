@@ -252,11 +252,11 @@ test('stints: a stint ends at its stop\'s first pit lap; laps, driver, green pac
 	assert.deepStrictEqual(st.map((x) => x.driver), ['Driver 979-1', 'Driver 979-1', 'Driver 979-2', 'Driver 979-2']);
 	const greens = (x) => L.laps.filter((l) => l.green && l.lap >= x.from && l.lap <= x.to).map((l) => l.lapMs);
 	st.forEach((x) => { assert.strictEqual(x.greenLaps, greens(x).length); assert.strictEqual(x.greenMs, greens(x).length ? S.median(greens(x)) : null); });
-	assert.ok(st[1].falloffMsPerLap !== null && Math.abs(st[1].falloffMsPerLap) < 1500, 'a real stint drifts by well under 1.5 s a lap: ' + st[1].falloffMsPerLap);
+	st.slice(0, 3).forEach((x) => assert.ok(x.falloffMsPerLap !== null && Math.abs(x.falloffMsPerLap) < 300, 'a real stint drifts by well under 0.3 s a lap: ' + x.falloffMsPerLap));
 	assert.strictEqual(st[3].falloffMsPerLap, null, 'too few green laps to say');
 });
 
-test('stints (pure): fall-off is the least-squares slope of green lap times over the stint; pit, caution and out-laps left out', () => {
+test('stints (pure): fall-off is the median slope between the stint\'s green laps; pit, caution and out-laps left out; one odd lap barely moves it', () => {
 	const lap = (n, ms, green, extra) => Object.assign({ lap: n, lapMs: ms, green, pit: false, driver: n <= 10 ? 'A' : 'B' }, extra);
 	const L = { laps: [], stops: [{ lap: 10, lastLap: 10 }] };
 	for (let n = 1; n <= 10; n++) { L.laps.push(lap(n, 150000 + n * 200, n !== 1 && n !== 10 && n !== 5, n === 10 ? { pit: true } : {})); }
@@ -266,7 +266,18 @@ test('stints (pure): fall-off is the least-squares slope of green lap times over
 	assert.deepStrictEqual(st.map((x) => [x.from, x.to, x.driver, x.complete]), [[1, 10, 'A', true], [11, 16, 'B', false]]);
 	near(st[0].falloffMsPerLap, 200);
 	near(st[1].falloffMsPerLap, -100);
+	L.laps[1].lapMs = 210000;   // lap 2 well off the pace (a start, traffic) yet counted green
+	near(FR.stints(L)[0].falloffMsPerLap, 200, 60);
 	assert.deepStrictEqual(FR.stints(null), []);
+});
+
+test('stint table: our car first, then the comparison set in its order, each car\'s stints; unknown cars left out', () => {
+	const s = FX.session(1, at(1, 72), { redMist: true });
+	const t = FR.stintTable(s, '979', ['25', 'nope', '10']);
+	assert.deepStrictEqual(t.map((x) => [x.car, x.us]), [['979', true], ['25', false], ['10', false]]);
+	t.forEach((x) => assert.deepStrictEqual(x.stints, FR.stints(FR.laps(s, x.car))));
+	assert.strictEqual(t[1].cls, 'GTO');
+	assert.deepStrictEqual(FR.stintTable(s, '979', ['979']).map((x) => x.car), ['979'], 'our car once');
 });
 
 // ── Head-to-head ────────────────────────────────────────────────────────────

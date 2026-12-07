@@ -67,6 +67,7 @@
 				['head-to-head', 'within', 'rivals'],
 				['fuel-plan', 'below', 'strategy'],
 				['pit-ghost', 'within', 'fuel-plan'],
+				['stints', 'within', 'fuel-plan'],
 				['plan-numbers', 'within', 'fuel-plan'],
 				['stats', 'within', 'fuel-plan'],
 				['driver-rates', 'within', 'fuel-plan'],

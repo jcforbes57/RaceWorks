@@ -1,6 +1,6 @@
 /*
  * The control screen's competitor windows (public/js/sheet-windows.js):
- * Battle, Gap evolution, Head-to-head, Cars closing and Pit ghost. The numbers are
+ * Battle, Gap evolution, Head-to-head, Stints, Cars closing and Pit ghost. The numbers are
  * field-race.js's; this file only draws them.
  *
  * Inputs, from the page and the sheet's hub (public/js/sheet-hub.js):
@@ -267,6 +267,45 @@
 			window.RWStrategy.GREEN_LAPS_RULE + ' ' + FR.sourceNote(h.source));
 	}
 
+	// ── Stints ──────────────────────────────────────────────────────────────
+
+	function drawStints(body, c) {
+		var t = FR.stintTable(c.session, c.car, c.set);
+		body.textContent = '';
+		if (!t.length) { note(body, 'No stints yet.'); return; }
+		var wrap = el('div', 'table-scroll');
+		var table = el('table', 'grid stints-table');
+		var head = el('tr');
+		[['Car', ''], ['Stint', 'num'], ['Laps', 'num'], ['', ''], ['Driver', ''], ['Green pace', 'num'], ['Fall-off', 'num']].forEach(function (x) { head.appendChild(el('th', x[1], x[0])); });
+		var thead = el('thead');
+		thead.appendChild(head);
+		table.appendChild(thead);
+		var tb = el('tbody');
+		var source = 'inferred';
+		t.forEach(function (row) {
+			if (row.source === 'redmist') { source = 'redmist'; }
+			row.stints.forEach(function (st, i) {
+				var tr = el('tr', (row.us ? 'ft-us-row' : '') + (i === 0 ? ' st-first' : ''));
+				tr.appendChild(el('td', 'mono', i === 0 ? '#' + row.car + (row.cls && !row.us ? ' ' + row.cls : '') : ''));
+				tr.appendChild(el('td', 'num', 'S' + st.n + (st.complete ? '' : ' •')));
+				tr.appendChild(el('td', 'num', String(st.laps)));
+				tr.appendChild(el('td', 'muted small', 'L' + st.from + '–' + st.to));
+				tr.appendChild(el('td', '', st.driver || ''));
+				var pace = el('td', 'num mono', st.greenMs === null ? '' : lapText(st.greenMs / 1000));
+				pace.title = st.greenLaps + ' green racing laps';
+				tr.appendChild(pace);
+				var f = st.falloffMsPerLap;
+				tr.appendChild(el('td', 'num mono' + (f === null ? '' : f > 100 ? ' bad' : f < -100 ? ' good' : ''), f === null ? '' : signed(f / 1000, 2)));
+				tb.appendChild(tr);
+			});
+		});
+		table.appendChild(tb);
+		wrap.appendChild(table);
+		body.appendChild(wrap);
+		foot(body, 'Our car, then the comparison set. A stint ends on its stop’s in-lap; • still running. Driver: who drove most of it. Green pace: the median green racing lap. Fall-off: how much slower each lap got over the stint, the median slope between its green racing laps (+: slowing; blank under 5 of them). ' +
+			window.RWStrategy.GREEN_LAPS_RULE + ' ' + FR.sourceNote(source));
+	}
+
 	// ── Cars closing ────────────────────────────────────────────────────────
 
 	function drawClosing(body, c) {
@@ -319,8 +358,8 @@
 
 	// ── Windows ─────────────────────────────────────────────────────────────
 
-	var DRAW = { battle: drawBattle, 'gap-evolution': drawGap, 'head-to-head': drawHeadToHead, 'cars-closing': drawClosing, 'pit-ghost': drawGhost };
-	var TITLES = { battle: 'Battle', 'gap-evolution': 'Gap evolution', 'head-to-head': 'Head-to-head', 'cars-closing': 'Cars closing', 'pit-ghost': 'Pit ghost' };
+	var DRAW = { battle: drawBattle, 'gap-evolution': drawGap, 'head-to-head': drawHeadToHead, stints: drawStints, 'cars-closing': drawClosing, 'pit-ghost': drawGhost };
+	var TITLES = { battle: 'Battle', 'gap-evolution': 'Gap evolution', 'head-to-head': 'Head-to-head', stints: 'Stints', 'cars-closing': 'Cars closing', 'pit-ghost': 'Pit ghost' };
 	var open = {};
 	var lastAt = {};
 	var timers = {};

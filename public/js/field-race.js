@@ -157,13 +157,26 @@
 	// A stint's fall-off needs this many green laps.
 	var FALLOFF_MIN_LAPS = 5;
 
+	/** The median of the slopes (ms per lap) between every pair of laps. */
+	function medianSlope(xs) {
+		var slopes = [];
+		for (var i = 0; i < xs.length; i++) {
+			for (var j = i + 1; j < xs.length; j++) {
+				if (xs[j].lap !== xs[i].lap) { slopes.push((xs[j].lapMs - xs[i].lapMs) / (xs[j].lap - xs[i].lap)); }
+			}
+		}
+		return slopes.length ? median(slopes) : null;
+	}
+
 	/**
 	 * A car's stints from laps(): [{n, from, to, laps, driver, greenLaps,
 	 * greenMs, falloffMsPerLap, complete}]. A stint ends on its stop's first
 	 * pit lap (the in-lap); the next starts on the lap after. driver: the one
 	 * who drove most of its laps (Red Mist), else null. greenMs: the median
-	 * green racing lap; falloffMsPerLap: the least-squares slope of green lap
-	 * times across the stint (+: slowing), null under 5 green laps.
+	 * green racing lap; falloffMsPerLap: how much slower each lap got across
+	 * the stint, the median of the slopes between every pair of its green
+	 * laps (one slow lap, a start or traffic, barely moves it; +: slowing),
+	 * null under 5 green laps.
 	 * complete: ended by a stop (the last stint is still running).
 	 */
 	function stints(L) {
@@ -184,13 +197,24 @@
 			var driver = null;
 			mine.forEach(function (x) { if (x.driver) { count[x.driver] = (count[x.driver] || 0) + 1; if (!driver || count[x.driver] > count[driver]) { driver = x.driver; } } });
 			var green = mine.filter(function (x) { return x.green; });
-			var f = green.length >= FALLOFF_MIN_LAPS ? fit(green.map(function (x) { return { lap: x.lap, gapMs: x.lapMs }; })) : null;
+			var slope = green.length >= FALLOFF_MIN_LAPS ? medianSlope(green) : null;
 			return {
 				n: i + 1, from: b[0], to: b[1], laps: b[1] - b[0] + 1, driver: driver, greenLaps: green.length,
 				greenMs: green.length ? median(green.map(function (x) { return x.lapMs; })) : null,
-				falloffMsPerLap: f ? f.msPerLap : null, complete: b[2]
+				falloffMsPerLap: slope, complete: b[2]
 			};
 		});
+	}
+
+	/** Stints for our car and then each car of the set: [{car, cls, us, source, stints}], cars not in the session left out. */
+	function stintTable(session, usNo, set) {
+		var cars = [String(usNo)].concat((set || []).map(String).filter(function (n) { return n !== String(usNo); }));
+		return cars.map(function (n) {
+			var car = session && session.byNumber ? session.byNumber(n) : null;
+			var L = car ? laps(session, n) : null;
+			if (!L) { return null; }
+			return { car: n, cls: session.classes ? session.classes[car.classId] || '' : '', us: n === String(usNo), source: L.source, stints: stints(L) };
+		}).filter(Boolean);
 	}
 
 	/**
@@ -411,7 +435,7 @@
 	}
 
 	return {
-		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs, stints: stints, headToHead: headToHead,
+		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, headToHead: headToHead,
 		gapSeries: gapSeries, projectGap: projectGap, callout: callout, battle: battle,
 		roadBehindMs: roadBehindMs, closing: closing, ghost: ghost
 	};
