@@ -329,6 +329,25 @@ test('the feed: no live session (404) says so and looks again on the backoff; qu
 	feed.stop();
 });
 
+test('the feed as a probe (Race Monitor standing in): a quiet connection goes after 15 s, the next look in 2 minutes', async () => {
+	const clock = fakeClock();
+	const { FakeWS, made } = fakeSockets(hubServer());
+	const at = P.toMs(row('979', 5).ttm);
+	const feed = new RM.Feed({ eventId: 540, fetch: fakeFetch(() => ({ status: 200, body: P.snapshotAt(rows, at) })), WebSocket: FakeWS,
+		now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+	feed.setProbe(true);
+	feed.start();
+	await clock.advance(10); await flush(); await flush(); await flush();
+	assert.strictEqual(feed.status.state, 'live');
+	await clock.advance(21000); await flush(); await flush();
+	assert.match(feed.status.text, /no update from Red Mist for 15 s; trying again in 120 s/);
+	await clock.advance(118000); await flush();
+	assert.strictEqual(made.length, 1, 'not before 2 minutes');
+	await clock.advance(3000); await flush(); await flush(); await flush();
+	assert.strictEqual(made.length, 2);
+	feed.stop();
+});
+
 // ── Events ────────────────────────────────────────────────────────────────
 
 const LIST = [

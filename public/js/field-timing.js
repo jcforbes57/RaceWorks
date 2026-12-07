@@ -231,12 +231,12 @@
 				rmonLive = true;
 				var target = { instance: race.Instance, host: d.LiveTimingHost || 'cluster1.race-monitor.com', token: d.LiveTimingToken, id: race.ID };
 				if (!live || live.instance !== target.instance) {
-					// A new session (or first): start afresh.
+					// A new session (or first): start afresh. The socket's handlers know their session by this object.
 					rmonSession = new R.Session();
 					rmonLast = 0;
 					if (ws) { disconnect(); }
+					live = target;
 				}
-				live = target;
 				decide();
 			})
 			.catch(function () {
@@ -489,7 +489,8 @@
 			var tr = el('tr', (c === us ? 'ft-us-row' : '') + (ours && c !== us ? ' ft-ours' : ''));
 			tr.appendChild(el('td', 'num', String(i + 1)));
 			tr.appendChild(el('td', 'mono', '#' + c.number + (us ? '' : (session.classes[c.classId] ? ' ' + session.classes[c.classId] : ''))));
-			tr.appendChild(el('td', 'hide-sm', c.name));
+			// Red Mist names the driver in the car; Race Monitor's entry name stands in for it.
+			tr.appendChild(el('td', 'hide-sm', c.driver || c.name));
 			tr.appendChild(el('td', 'num', c.laps === null ? '' : String(c.laps)));
 			var gapText = '';
 			if (i > 0) {
