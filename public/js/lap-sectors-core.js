@@ -197,6 +197,31 @@
 		return { feed: feed, view: view, setStint: setStint, laps: function () { return laps.slice(); } };
 	}
 
+	/**
+	 * The corners to tick on the lap bar, in lap order: [{ number, name, frac, confirmed, predicted, label, title }].
+	 * `label` says whether the number is written beside the tick: walking round the lap, a
+	 * label is dropped when it would sit within minGap (a fraction of the lap, the width a
+	 * label needs over the bar's width) of the one before it that is shown, so crowded
+	 * stretches keep every other label or so and the title (full number, name, state) is
+	 * always there on hover. Fractions outside (0, 1) and repeats of a number are ignored.
+	 */
+	function cornerTicks(corners, minGap) {
+		var seen = {}, list = (corners || []).filter(function (c) {
+			if (!c || typeof c.frac !== 'number' || !isFinite(c.frac) || c.frac < 0 || c.frac >= 1 || seen[c.number]) { return false; }
+			seen[c.number] = true;
+			return true;
+		}).sort(function (a, b) { return a.frac - b.frac; });
+		var last = -Infinity;
+		return list.map(function (c) {
+			var label = c.frac - last >= (minGap || 0);
+			if (label) { last = c.frac; }
+			return {
+				number: c.number, name: c.name || null, frac: c.frac, confirmed: !!c.confirmed, predicted: !!c.predicted, label: label,
+				title: 'Turn ' + c.number + (c.name ? ' · ' + c.name : '') + (c.confirmed ? '' : c.predicted ? ' (suggested from the track outline)' : ' (not confirmed)')
+			};
+		});
+	}
+
 	function pad(n, w) { return ('000' + n).slice(-w); }
 	/** A sector time: 34.512, or 1:02.341 from a minute. */
 	function fmtSplit(ms) {
@@ -213,6 +238,6 @@
 
 	return {
 		FIX_FRESH_MS: FIX_FRESH_MS, MAX_FIX_GAP_MS: MAX_FIX_GAP_MS, OFF_TRACK_M: OFF_TRACK_M, MAX_LAPS: MAX_LAPS,
-		cleanFracs: cleanFracs, sectorEdges: sectorEdges, mode: mode, progress: progress, createTracker: createTracker, fmtSplit: fmtSplit, fmtDelta: fmtDelta
+		cleanFracs: cleanFracs, sectorEdges: sectorEdges, cornerTicks: cornerTicks, mode: mode, progress: progress, createTracker: createTracker, fmtSplit: fmtSplit, fmtDelta: fmtDelta
 	};
 }));

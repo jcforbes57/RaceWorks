@@ -1,0 +1,133 @@
+{
+    "length_m": 5426.2,
+    "corners": [
+        {
+            "number": 1,
+            "lat": 30.130162,
+            "lon": -97.636872,
+            "distance_m": 360.1,
+            "frac": 0.066359,
+            "turn_deg": 149.9
+        },
+        {
+            "number": 2,
+            "lat": 30.132159,
+            "lon": -97.637266,
+            "distance_m": 595.1,
+            "frac": 0.109677,
+            "turn_deg": -82.5
+        },
+        {
+            "number": 3,
+            "lat": 30.133527,
+            "lon": -97.635338,
+            "distance_m": 840.2,
+            "frac": 0.154839,
+            "turn_deg": 25.1
+        },
+        {
+            "number": 4,
+            "lat": 30.134888,
+            "lon": -97.633864,
+            "distance_m": 1050.2,
+            "frac": 0.193548,
+            "turn_deg": 35.5
+        },
+        {
+            "number": 5,
+            "lat": 30.136132,
+            "lon": -97.63296,
+            "distance_m": 1220.3,
+            "frac": 0.224885,
+            "turn_deg": -98.9
+        },
+        {
+            "number": 6,
+            "lat": 30.135819,
+            "lon": -97.631044,
+            "distance_m": 1415.3,
+            "frac": 0.260829,
+            "turn_deg": 75.8
+        },
+        {
+            "number": 7,
+            "lat": 30.136612,
+            "lon": -97.629839,
+            "distance_m": 1565.3,
+            "frac": 0.288479,
+            "turn_deg": -83
+        },
+        {
+            "number": 8,
+            "lat": 30.136229,
+            "lon": -97.628886,
+            "distance_m": 1670.4,
+            "frac": 0.307834,
+            "turn_deg": 49.6
+        },
+        {
+            "number": 9,
+            "lat": 30.13668,
+            "lon": -97.6269,
+            "distance_m": 1870.4,
+            "frac": 0.3447,
+            "turn_deg": 34.6
+        },
+        {
+            "number": 10,
+            "lat": 30.13931,
+            "lon": -97.624537,
+            "distance_m": 2250.5,
+            "frac": 0.414747,
+            "turn_deg": 149.1
+        },
+        {
+            "number": 11,
+            "lat": 30.137238,
+            "lon": -97.636561,
+            "distance_m": 3445.8,
+            "frac": 0.635023,
+            "turn_deg": 128.1
+        },
+        {
+            "number": 12,
+            "lat": 30.13556,
+            "lon": -97.635607,
+            "distance_m": 3675.8,
+            "frac": 0.677419,
+            "turn_deg": -192.5
+        },
+        {
+            "number": 13,
+            "lat": 30.136583,
+            "lon": -97.637672,
+            "distance_m": 3930.9,
+            "frac": 0.724424,
+            "turn_deg": 183.5
+        },
+        {
+            "number": 14,
+            "lat": 30.133893,
+            "lon": -97.637341,
+            "distance_m": 4276,
+            "frac": 0.788018,
+            "turn_deg": -181.5
+        },
+        {
+            "number": 15,
+            "lat": 30.135492,
+            "lon": -97.640765,
+            "distance_m": 4696,
+            "frac": 0.865438,
+            "turn_deg": 81.7
+        },
+        {
+            "number": 16,
+            "lat": 30.134455,
+            "lon": -97.64335,
+            "distance_m": 4981.1,
+            "frac": 0.917972,
+            "turn_deg": 120.7
+        }
+    ]
+}

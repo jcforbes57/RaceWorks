@@ -34,6 +34,11 @@ $canEdit = can('core.edit');
 		<table class="grid se-table" id="se-sectors"><tbody></tbody></table>
 		<h2>Sector lines</h2>
 		<div id="se-bounds" class="se-list"></div>
+		<div id="se-suggested-box" hidden>
+			<h2>Suggested corners</h2>
+			<p class="hint">Found from the track's outline where it bends. They are only suggestions: accepting one places and numbers it but does not confirm it; tick <b>ok</b> on each corner you have checked to put it on air. Rename, renumber or add what is missing. Saving keeps just the corners you accepted or placed.</p>
+			<div id="se-suggested" class="se-list"></div>
+		</div>
 		<h2>Corners</h2>
 		<div id="se-corners" class="se-list"></div>
 		<p class="hint">The start/finish line is the first boundary, so each line you add makes one more sector; they order themselves by position along the lap. Only <b>confirmed</b> corners are used on air and in the data feed.</p>

@@ -3060,6 +3060,7 @@ $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 
 // ── Track sectors and corners (migration 046, src/TrackSectors.php, /api/tracks) ──
+use RaceWorks\TrackCorners;
 use RaceWorks\TrackSectors;
 
 check((int) db()->value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = :d AND table_name IN ('track_sector_marks', 'track_corners')", ['d' => $name]) === 2, 'sectors: migration 046 creates the marks and corners tables');
@@ -3229,7 +3230,7 @@ $tsJ = fn ($r) => json_decode($r->body, true);
 $tsApi = $tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA);
 $tsDocApi = $tsJ($tsApi);
 check($tsApi->status === 200 && $tsDocApi['v'] === 1 && $tsDocApi['slug'] === 'cota' && $tsDocApi['id'] === $tsTrack, 'api: the bridge key reads a track by slug');
-check(array_keys($tsDocApi) === ['v', 'id', 'slug', 'name', 'short_name', 'outline', 'outline_source', 'length_m', 'boundaries', 'sectors', 'sector_names', 'corners'], 'api: the document has exactly the contracted keys, in order');
+check(array_keys($tsDocApi) === ['v', 'id', 'slug', 'name', 'short_name', 'outline', 'outline_source', 'length_m', 'boundaries', 'sectors', 'sector_names', 'corners', 'predicted_corners'], 'api: the document has exactly the contracted keys, in order');
 check(array_keys($tsDocApi['boundaries'][0]) === ['n', 'id', 'name', 'lat', 'lon', 'distance_m', 'frac'] && array_keys($tsDocApi['sectors'][0]) === ['n', 'name', 'start_m', 'end_m', 'length_m', 'share'] && array_keys($tsDocApi['corners'][0]) === ['id', 'number', 'name', 'confirmed', 'lat', 'lon', 'distance_m', 'frac'], 'api: boundary, sector and corner objects have the contracted keys');
 check(count($tsDocApi['corners']) === 1 && $tsDocApi['corners'][0]['confirmed'] === true && $tsDocApi['corners'][0]['number'] === 2, 'api: only confirmed corners are served');
 check($tsJ($tsCall('GET', '/api/tracks/' . $tsTrack . '.json', null, $rawKeyA)) === $tsDocApi, 'api: by id is the same document as by slug');
@@ -3244,6 +3245,25 @@ check($tsCall('GET', '/api/tracks/nope.json', null, $rawKeyA)->status === 404, '
 $tsList = $tsJ($tsCall('GET', '/api/tracks.json', null, $rawKeyA));
 $tsListed = array_column($tsList['tracks'], null, 'slug');
 check($tsListed['cota']['boundaries'] === 2 && $tsListed['cota']['corners'] === 1 && count(array_filter($tsList['tracks'], fn ($t) => $t['id'] === $trackB)) === 0, 'api: the track list counts boundaries and confirmed corners, for this team only');
+
+// Corners predicted from the outline: served while nothing is stored, replaced once a person saves any.
+$tsCota = json_decode(file_get_contents(__DIR__ . '/fixtures/cota-corners.json'), true);
+$tsPredTrack = $a->insert('tracks', ['name' => 'Austin', 'timezone' => 'America/Chicago']);
+$tsPredDoc = $tsJ($tsCall('GET', '/api/tracks/austin.json', null, $rawKeyA));
+check($tsPredDoc['corners'] === [], 'predicted corners: a track with none stored serves no confirmed corners (the bridge\'s list is unchanged)');
+check(count($tsPredDoc['predicted_corners']) === count($tsCota['corners']) && count($tsPredDoc['predicted_corners']) >= 14 && count($tsPredDoc['predicted_corners']) <= 22, 'predicted corners: the bundled COTA outline gives the detected corners');
+check(array_column($tsPredDoc['predicted_corners'], 'number') === range(1, count($tsPredDoc['predicted_corners'])) && array_column($tsPredDoc['predicted_corners'], 'distance_m') === array_column($tsCota['corners'], 'distance_m'), 'predicted corners: numbered in lap order from the line, the same places as the detection fixture');
+check(array_keys($tsPredDoc['predicted_corners'][0]) === ['number', 'name', 'predicted', 'confirmed', 'lat', 'lon', 'distance_m', 'frac', 'turn_deg'] && $tsPredDoc['predicted_corners'][0]['predicted'] === true && $tsPredDoc['predicted_corners'][0]['confirmed'] === false, 'predicted corners: each is marked predicted, not confirmed');
+check($tsPredDoc['predicted_corners'][0]['distance_m'] > 300 && $tsPredDoc['predicted_corners'][0]['distance_m'] < 450 && $tsPredDoc['predicted_corners'][0]['turn_deg'] > 100, 'predicted corners: turn 1 is the big left after the climb, about 360 m in');
+$tsPredOutline = TrackMap::bundledByName(['Austin']);
+check(array_column(TrackSectors::cornersFor($a, $tsPredTrack, $tsPredOutline), 'predicted') === array_fill(0, count($tsCota['corners']), true), 'predicted corners: the run sheet gets them while nothing is stored');
+check(TrackSectors::save($a, $a->find('tracks', $tsPredTrack), ['corners' => [['number' => 7, 'lat' => $tsAt(0.5)['lat'], 'lon' => $tsAt(0.5)['lon'], 'confirmed' => false]]], $tsNow) === [], 'predicted corners: (a person saves one unconfirmed corner)');
+$tsPredDoc = $tsJ($tsCall('GET', '/api/tracks/austin.json', null, $rawKeyA));
+check($tsPredDoc['predicted_corners'] === [] && $tsPredDoc['corners'] === [], 'predicted corners: stored corners replace the predictions (an unconfirmed one is still not served on air)');
+$tsRunCorners = TrackSectors::cornersFor($a, $tsPredTrack, $tsPredOutline);
+check(count($tsRunCorners) === 1 && $tsRunCorners[0]['number'] === 7 && $tsRunCorners[0]['predicted'] === false && $tsRunCorners[0]['confirmed'] === false && abs($tsRunCorners[0]['frac'] - 0.5) < 0.003, 'predicted corners: the run sheet then gets only the stored corner');
+check(count($tsJ($tsCall('GET', '/tracks/' . $tsPredTrack . '/sectors.json', $tsViewer))['predicted_corners']) === 0 && TrackSectors::cornersFor($a, $tsTrackNoMap, null) === [], 'predicted corners: none once stored; none for a track with no outline');
+check(TrackCorners::detect([[0, 0], [0, 1]]) === [] && TrackCorners::detect([]) === [], 'predicted corners: no outline, no corners');
 
 // Finding the track of an event or run sheet.
 $tsEvent = $a->insert('events', ['name' => 'WRL COTA', 'start_date' => '2026-12-04', 'end_date' => '2026-12-06', 'track_id' => $tsTrack]);
