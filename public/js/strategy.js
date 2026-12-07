@@ -1902,8 +1902,58 @@
 	}
 	// Saves the pressure inputs' current values (the one place the panel saves).
 	function savePressureValues(inputs) {
-		return saveRunInputs(inputs, true).then(function (res) { pressureDraft = {}; pressureLogging = {}; markSaved('pressures'); return res; });
+		return saveRunInputs(inputs, true).then(function (res) {
+			pressureDraft = {}; pressureLogging = {}; markSaved('pressures');
+			// A saved stop goes back to the default fold: the newest open, older ones folded.
+			Object.keys(pressureOpen).forEach(function (k) { if (k.indexOf('stop:') === 0) { delete pressureOpen[k]; } });
+			try { localStorage.setItem(TP_OPEN_KEY, JSON.stringify(pressureOpen)); } catch (e) { /* ignore */ }
+			return res;
+		});
 	}
+
+	// Each measurement area (Start, each logged stop, an open form) folds to one
+	// header line. Which are open is remembered per browser, per sheet (localStorage;
+	// the sheet has no per-person preferences store).
+	var TP_OPEN_KEY = 'rw-tire-sections:' + planId;
+	var pressureOpen = (function () {
+		try { return JSON.parse(localStorage.getItem(TP_OPEN_KEY)) || {}; } catch (e) { return {}; }
+	}());
+	function setPressureOpen(key, open) {
+		pressureOpen[key] = open;
+		try { localStorage.setItem(TP_OPEN_KEY, JSON.stringify(pressureOpen)); } catch (e) { /* private mode: lasts until reload */ }
+	}
+	// body: the section's content (a plain block, hidden while folded); texts: the
+	// header line when folded and when open; extras: buttons beside the toggle.
+	function pressureSection(key, defOpen, foldedText, openText, body, extras, cls) {
+		var wrap = document.createElement('div');
+		wrap.className = 'tp-sec' + (cls ? ' ' + cls : '');
+		var head = document.createElement('div');
+		head.className = 'tp-sec-head';
+		var tg = document.createElement('button');
+		tg.type = 'button';
+		tg.className = 'tp-toggle';
+		function isOpen() { return pressureOpen[key] !== undefined ? !!pressureOpen[key] : defOpen; }
+		function paint() {
+			var open = isOpen();
+			tg.textContent = (open ? '▾ ' : '▸ ') + (open ? openText : foldedText);
+			tg.setAttribute('aria-expanded', open ? 'true' : 'false');
+			body.hidden = !open;
+		}
+		tg.addEventListener('click', function () { setPressureOpen(key, !isOpen()); paint(); });
+		head.appendChild(tg);
+		(extras || []).forEach(function (el) { head.appendChild(el); });
+		wrap.appendChild(head);
+		wrap.appendChild(body);
+		paint();
+		return wrap;
+	}
+	// "FL 36.5 FR 36.0": the corners with a hot pressure, for a folded header.
+	function pressureCornerBits(run) {
+		var end = (runRecord(run) || {}).end || {};
+		return TI.positions.filter(function (pos) { return pnum(((end.hot || {})[pos] || {}).kpa) !== null; })
+			.map(function (pos) { return pos + ' ' + pOut(pnum(end.hot[pos].kpa)); }).join(' ');
+	}
+	function pressureShortTitle(run) { return pressureStopTitle(run).split(' · tires')[0]; }
 
 	// A plain top-down outline of a rear-engined sports car (nose at the top),
 	// the frame the corner values sit around.
@@ -1943,10 +1993,7 @@
 		var wx = [];
 		if (pnum(w.air_c) !== null) { wx.push('air ' + tOut(pnum(w.air_c)) + '°'); }
 		if (pnum(w.track_c) !== null) { wx.push('track ' + tOut(pnum(w.track_c)) + '°'); }
-		var head = cell('span', '', 'ps-head');
-		head.appendChild(cell('b', pressureStopTitle(run)));
-		if (wx.length) { head.appendChild(cell('span', wx.join(' · '), 'muted')); }
-		el.appendChild(head);
+		if (wx.length) { el.appendChild(cell('span', wx.join(' · '), 'ps-head muted')); }
 		var grid = cell('span', '', 'ps-corners');
 		TI.positions.forEach(function (pos) {
 			var h = (end.hot || {})[pos] || {};
@@ -1961,7 +2008,7 @@
 		});
 		el.appendChild(grid);
 		if (canEdit) {
-			el.addEventListener('click', function () { pressureLogging[runKey(run)] = true; el.blur(); $('tire-pressures').dataset.sig = ''; render(); });
+			el.addEventListener('click', function () { pressureLogging[runKey(run)] = true; setPressureOpen('stop:' + runKey(run), true); el.blur(); $('tire-pressures').dataset.sig = ''; render(); });
 		}
 		return el;
 	}
@@ -2114,9 +2161,14 @@
 		var cols = document.createElement('div');
 		cols.className = 'run-cols';
 
+		var plan = S.pressureLogChoices(runs, hasPressureReading, pressureLogging);
+		var formKeys = {};
+		plan.forms.forEach(function (run) { formKeys[runKey(run)] = true; });
+		var savedKeys = {};
+		plan.saved.forEach(function (run) { savedKeys[runKey(run)] = true; });
 		// Start of session
 		var startCol = document.createElement('section');
-		startCol.appendChild(cell('h3', 'Start', 'run-col-head'));
+		var startBody = document.createElement('div');
 		var cond = document.createElement('div');
 		cond.className = 'run-weather';
 		[['Tires °' + U.temp, 'start.weather.tire_c', w.tire_c], ['Track °' + U.temp, 'start.weather.track_c', w.track_c], ['Air °' + U.temp, 'start.weather.air_c', w.air_c]].forEach(function (x) {
@@ -2125,8 +2177,8 @@
 			l.appendChild(input(first, x[1], x[2], 't'));
 			cond.appendChild(l);
 		});
-		startCol.appendChild(cond);
-		startCol.appendChild(table(['Baseline', 'Corrected', 'Actual', 'Target'], function (pos) {
+		startBody.appendChild(cond);
+		startBody.appendChild(table(['Baseline', 'Corrected', 'Actual', 'Target'], function (pos) {
 			var corrected = out(function (span, res) {
 				var c = res[pos];
 				span.textContent = c.corrected === null ? '—' : pOut(c.corrected);
@@ -2137,22 +2189,28 @@
 			return [input(first, 'start.baseline.' + pos, st.baseline && st.baseline[pos], 'p', pos + ' baseline'), corrected, actual,
 				input(first, 'start.target.' + pos, st.target && st.target[pos], 'p', pos + ' hot target')];
 		}, resultsFor));
+		var startSet = TI.positions.filter(function (pos) {
+			return ['baseline', 'cold', 'target'].some(function (k) { return pnum((st[k] || {})[pos]) !== null; });
+		}).length;
+		startCol.appendChild(pressureSection('start', !plan.saved.length && !plan.forms.length, 'Start · ' + startSet + ' of ' + TI.positions.length + ' corners set', 'Start', startBody, null, 'tp-start'));
 		cols.appendChild(startCol);
 
 		// Stops, then end of session
 		var stopsCol = document.createElement('section');
 		stopsCol.appendChild(cell('h3', 'Stops', 'run-col-head'));
-		var plan = S.pressureLogChoices(runs, hasPressureReading, pressureLogging);
-		var formKeys = {};
-		plan.forms.forEach(function (run) { formKeys[runKey(run)] = true; });
-		var savedKeys = {};
-		plan.saved.forEach(function (run) { savedKeys[runKey(run)] = true; });
 		var sumWrap = cell('div', '', 'pressure-summaries');
 		stopsCol.appendChild(sumWrap);
 		runs.forEach(function (run, i) {
 			var key = runKey(run);
 			var saved = !!savedKeys[key];
-			if (saved && !formKeys[key]) { sumWrap.appendChild(pressureSummary(run, canEdit)); return; }
+			var newest = plan.saved.length && plan.saved[plan.saved.length - 1] === run;
+			if (saved && !formKeys[key]) {
+				var summ = pressureSummary(run, canEdit);
+				var sbody = document.createElement('div');
+				sbody.appendChild(summ);
+				sumWrap.appendChild(pressureSection('stop:' + key, !!newest, pressureShortTitle(run) + ' · ' + pressureCornerBits(run), pressureShortTitle(run), sbody));
+				return;
+			}
 			if (!formKeys[key]) { return; }
 			var end = (runRecord(run) || {}).end || {};
 			var ew = end.weather || {};
@@ -2161,7 +2219,6 @@
 			var input0 = inputs.length;
 			var bhead = document.createElement('div');
 			bhead.className = 'pressure-stop-head';
-			bhead.appendChild(cell('h4', pressureStopTitle(run)));
 			var wx = document.createElement('div');
 			wx.className = 'run-weather';
 			[['Air °' + U.temp, 'end.weather.air_c', ew.air_c], ['Track °' + U.temp, 'end.weather.track_c', ew.track_c]].forEach(function (x) {
@@ -2170,7 +2227,6 @@
 				l.appendChild(input(run, x[1], x[2], 't'));
 				wx.appendChild(l);
 			});
-			block.appendChild(bhead);
 			block.appendChild(wx);
 			block.appendChild(table(['Hot', 'Bled to', 'Δ', 'Avg °' + U.temp], function (pos) {
 				var h = (end.hot && end.hot[pos]) || {};
@@ -2215,7 +2271,10 @@
 					bhead.appendChild(rm);
 				}
 			}
-			stopsCol.appendChild(block);
+			var fbody = document.createElement('div');
+			fbody.appendChild(block);
+			stopsCol.appendChild(pressureSection('stop:' + key, true, pressureShortTitle(run) + (saved ? ' · ' + pressureCornerBits(run) : ' · new'), pressureStopTitle(run), fbody,
+				Array.prototype.slice.call(bhead.children), 'tp-form'));
 		});
 		if (!plan.saved.length && !plan.forms.length) { stopsCol.appendChild(cell('p', 'No pressures logged at a stop yet.', 'muted small')); }
 		if (canEdit && plan.choices.length) {
@@ -2234,6 +2293,7 @@
 			add.type = 'button';
 			add.addEventListener('click', function () {
 				pressureLogging[pick.value] = true;
+				setPressureOpen('stop:' + pick.value, true);
 				add.blur(); pick.blur();
 				box.dataset.sig = ''; render();
 			});
