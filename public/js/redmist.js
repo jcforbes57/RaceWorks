@@ -466,6 +466,7 @@
 		this.retryTimer = null;
 		this.watch = null;
 		this.pollTimer = null;
+		this.lastSnap = '';
 		this.status = { state: 'stopped', text: '', attempt: 0 };
 		this.probe = false;
 	}
@@ -540,6 +541,9 @@
 		// patches lost or never sent. A failed read (a 429, a timeout) waits
 		// for the next; no live session at the first read closes the hub
 		// (the backoff paces the next look); later, the state so far stands.
+		// A snapshot the same as the last one (on this connection or the one
+		// before) is no news: Red Mist answering with a frozen state has gone
+		// quiet as surely as silence.
 		var poll = function () {
 			self.pollTimer = null;
 			if (self.hub !== hub || hub.closed) { return; }
@@ -549,12 +553,15 @@
 					if (!ready) { hub.stop('no live session'); }
 					return;
 				}
-				self.session.applyState(state, self.now());
+				var text = JSON.stringify(state);
+				var same = text === self.lastSnap;
+				self.lastSnap = text;
+				if (!same) { self.session.applyState(state, self.now()); }
 				if (!ready) {
 					ready = true;
 					queue.splice(0).forEach(function (q) { self.apply(q[0], q[1]); });
 				}
-				self.changed();
+				if (!same) { self.changed(); }
 				if (self.status.state !== 'live' && self.session.named()) {
 					self.connectedAt = self.now();
 					self.setStatus('live', 'Red Mist');

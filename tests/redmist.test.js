@@ -431,6 +431,26 @@ test('the feed: ReceiveReset keeps the cars and reads the snapshot; a new sessio
 	feed.stop();
 });
 
+test('the feed: a snapshot the same as the last is no news, so a frozen Red Mist goes quiet', async () => {
+	const clock = fakeClock();
+	const { FakeWS } = fakeSockets(hubServer());
+	const frozen = P.snapshotAt(rows, P.toMs(row('979', 5).ttm));
+	const texts = [];
+	const feed = new RM.Feed({ eventId: 540, fetch: fakeFetch(() => ({ status: 200, body: frozen })), WebSocket: FakeWS,
+		now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, onStatus: (st) => texts.push(st.text) });
+	feed.start();
+	await clock.advance(10); await flush(); await flush(); await flush(); await flush();
+	assert.strictEqual(feed.status.state, 'live');
+	const first = feed.lastData;
+	await clock.advance(20000); await flush(); await flush();
+	assert.strictEqual(feed.lastData, first, 'four more identical snapshots change nothing');
+	await clock.advance(30000); await flush(); await flush();
+	assert.ok(texts.some((t) => /no update from Red Mist for 45 s/.test(t)), 'closed for quiet');
+	await clock.advance(6000); await flush(); await flush();
+	assert.strictEqual(feed.lastData, first, 'the same frozen state on a new connection is no news either');
+	feed.stop();
+});
+
 test('the feed with a token: Bearer on the snapshot, access_token on the hub, as Red Mist\'s web client sends them', async () => {
 	const clock = fakeClock();
 	const { FakeWS, made } = fakeSockets(hubServer());

@@ -36,9 +36,10 @@ Sources (all public, read 2026-12-07):
 | What | URL | Auth |
 | --- | --- | --- |
 | REST base | `https://api.redmist.racing/status` | |
-| Hub | `wss://api.redmist.racing/status/event-status` | none needed [verified: `StatusHub` has `//[Authorize]` commented out, and a code comment says "The hub itself is not [Authorize]d"] |
+| Hub | `wss://api.redmist.racing/status/event-status` | none needed [verified: `StatusHub` has `//[Authorize]` commented out, and a code comment says "The hub itself is not [Authorize]d"; on 2026-12-07 an anonymous connection's MessagePack handshake was accepted and it stayed open 8 s after a ping (no subscribe), `/tmp/claude-1000/rw-redmist/capture/handshake-anonymous.log`] |
 | Event list | `GET /v2/Events/LoadLiveAndRecentEvents` | anonymous [verified: 200 without a token; `[AllowAnonymous]`] |
-| Snapshot | `GET /v2/Events/GetCurrentSessionState?eventId=N` | anonymous [verified in source: `[AllowAnonymous]`, rate-limited by the "current-session-polling" policy; an event with no live session answers 404, verified for 540 and 576] |
+| Snapshot | `GET /v2/Events/GetCurrentSessionState?eventId=N` | anonymous [verified in source: `[AllowAnonymous]`, rate-limited by the "current-session-polling" policy; an event with no live session answers 404 anonymously, verified for 540 and 576. The v1 `GetCurrentSessionStateJson` answers 401 without a token.] |
+| Token | `POST https://auth.redmist.racing/realms/redmist/protocol/openid-connect/token` | client-credentials grant with a Red Mist developer's client id and secret; a 300 s Bearer token [verified] |
 | Sessions | `GET /v2/Events/LoadSessions?eventId=N` | anonymous [verified] |
 
 - The URLs come from `https://redmist.racing/appconfig.production.json`
@@ -89,6 +90,16 @@ with `ContractlessStandardResolver`]. The web app uses MessagePack with
 token when not signed in [client: `buildConnection`, `getToken`]. RaceWorks
 does the same: MessagePack, no negotiate request.
 
+With Red Mist developer credentials in `config.php` (`'redmist' =>
+['client_id', 'client_secret']`), the server mints a token
+(`src/RedMistToken.php`, the client-credentials grant, one token shared until
+30 s before it expires) and the run sheet fetches it from
+`GET /strategy/{id}/redmist-token`, which returns only `{token, expires_utc}`.
+The page sends it as `Authorization: Bearer` on the snapshot and as
+`?access_token=` on the hub URL, as Red Mist's own client does (a browser
+can't set headers on a WebSocket). Without credentials the page reads
+anonymously.
+
 Server timing [verified: `SignalRExtensions.cs`]: KeepAlive 15 s (the server
 pings at least that often), ClientTimeout 60 s (it drops a client it hasn't
 heard from for 60 s), Handshake timeout 30 s.
@@ -105,8 +116,9 @@ This is the standard SignalR hub protocol (dotnet/aspnetcore
    by the record separator `0x1E`. The server answers `{}` + `0x1E` (as a
    binary frame for a binary protocol), or `{"error":"..."}` + `0x1E`.
    Anything after the separator in that frame is already hub messages.
-   [guess: standard SignalR; the web app sends version 2, which this server
-   also accepts. Settled by the first live capture.]
+   [verified 2026-12-07: version 1 answered with `{}` + `0x1E`, 3 bytes in
+   one binary frame, 0.4 s after opening; the web app sends version 2, which
+   this server also accepts.]
 3. After the handshake every frame holds one or more messages, each a
    VarInt length (7 bits per byte, low bits first, top bit = more) and then
    that many bytes of one MessagePack array:
@@ -269,19 +281,28 @@ time before 2000.
 What the web app does [client: `applySessionPatch`, `applyCarPatches`,
 `handleReset`]: take each non-null field of a patch over the stored value;
 ignore a car patch for a car it doesn't have yet (cars come from the snapshot's
-`eventEntries` and `carPositions`); on `ReceiveReset` clear and fetch the
-snapshot again.
+`eventEntries` and `carPositions`); never read the session id from a patch
+(patches carry only what changed); re-read the snapshot every 5 s while live
+(`initializeLive`: `refreshStatus()` on a 5 s interval), which is where the
+session id and name come from; on `ReceiveReset` clear only when the flag is
+0, then read the snapshot.
 
-RaceWorks (`public/js/redmist.js`) does the same, with three differences:
+RaceWorks (`public/js/redmist.js`) does the same, the 5 s snapshot included,
+with these differences:
 
 1. A car patch for an unknown car makes the car (it fills in as patches
-   arrive) instead of waiting for the next snapshot, since RaceWorks doesn't
-   poll the snapshot.
-2. It keeps the same car records as `RMonitor.Session` (Race Monitor), so the
+   arrive) instead of waiting for the next snapshot.
+2. On `ReceiveReset` it keeps everything and reads the snapshot at once; a
+   different session id there starts afresh, the same one carries on.
+3. Red Mist counts as live (`Feed.status.state === 'live'`, which the source
+   choice reads) only once a snapshot has named the session: a non-zero id
+   and a name. A connection that has none after 30 s is closed and retried.
+   A failed snapshot read (429, a timeout) waits for the next poll.
+4. It keeps the same car records as `RMonitor.Session` (Race Monitor), so the
    gaps box, Rivals, the track map, strategy and `RMonitor.gap/around/pitGhost`
    work unchanged. Red Mist's extras are additional fields on the car (the
    table above).
-3. It derives what Race Monitor sends and Red Mist doesn't: a car's
+5. It derives what Race Monitor sends and Red Mist doesn't: a car's
    per-lap history (lap count and race time at each new lap) for gaps and
    trends; the crossings (lap, lap time, race time) for official laps; best-lap
    positions for practice and qualifying order.
@@ -300,11 +321,11 @@ end at the next event].
 
 ## Open questions
 
-- Does the live hub accept an anonymous connection in practice? The code says
-  yes; no event has been live since this was written. The first live session
-  settles it (`/tmp/claude-1000/rw-redmist/capture/`).
-- Exact handshake reply framing and whether the server sends anything before
-  `SubscribeToEventV2` completes.
+- Does the live hub accept an anonymous `SubscribeToEventV2` and send patches?
+  The handshake is accepted anonymously (verified); the subscription is not yet
+  seen, since no event has been live. The first live session settles it
+  (`/tmp/claude-1000/rw-redmist/capture/`).
+- Whether the server sends anything before `SubscribeToEventV2` completes.
 - How often session patches arrive (the race clock suggests every second) and
   how often GPS moves.
 - Red Mist has no published terms of use for third parties; the team should
