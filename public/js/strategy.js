@@ -628,9 +628,11 @@
 		var closes = $('ro-stop-closes');
 		if (closes) { closes.textContent = x.closes; }
 		var note = $('ro-stops-note');
-		if (note) { note.textContent = stopsNote(stopEstimate(s)); }
+		if (note) { note.textContent = stopsNote(stopEstimate(s), s); }
 	}
-	function stopsNote(est) { return est && est.caution ? 'under caution' : 'next window'; }
+	function stopsNote(est, s) { return est && est.caution ? 'under caution' : (s && s.paceEstimated ? 'next window, estimated' : 'next window'); }
+	// The stop plan rests on an assumed pace until the first green lap: say which.
+	function paceEstTip(s) { return s.paceEstimated ? 'Estimated: no green lap yet, so this assumes ' + s.paceNote : ''; }
 
 	// ── Stint and driver time ─────────────────────────────────────────────
 	// Two different clocks: the stint restarts at every stop (and on a driver
@@ -934,7 +936,9 @@
 		var rb = bigLine(race, '', 'to go');
 		rb.id = 'ro-race-big';
 		rb.insertBefore(document.createTextNode(''), rb.firstChild);
-		var raceLines = [[kv('lap', s.lap + ' / ~' + (ofLaps || '?')), kv('laps left', n1(s.lapsLeftAvg), true)]];
+		var lapKv = kv('lap', s.lap + ' / ~' + (ofLaps || '?'));
+		if (s.paceEstimated) { lapKv.classList.add('est'); lapKv.title = paceEstTip(s); }
+		var raceLines = [[lapKv, kv('laps left', n1(s.lapsLeftAvg), true)]];
 		if (s.minDriveLeftMs !== null) {
 			raceLines.push([kv('min drive left', s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met')]);
 		}
@@ -945,10 +949,14 @@
 		var pi = S.pitIn(s);
 		var est = stopEstimate(s);
 		var sx = stopTimeParts(est);
-		var stops = panel('stops' + (pi.kind === 'now' ? ' now' : (pi.soon && pi.kind === 'in' ? ' soon' : '')), 'Stops', stopsNote(est));
+		var stops = panel('stops' + (pi.kind === 'now' ? ' now' : (pi.soon && pi.kind === 'in' ? ' soon' : '')), 'Stops', stopsNote(est, s));
 		stops.querySelector('i').id = 'ro-stops-note';
+		if (s.paceEstimated) { stops.title = paceEstTip(s); }
 		var stopsLeft = s.stopsLeft === null ? '' : String(s.stopsLeft) + (s.requiredStopsLeft > (s.stopsLeft || 0) ? ' (rules ' + s.requiredStopsLeft + ')' : '');
-		if (pi.kind === 'none') {
+		if (pi.kind === 'nopace') {
+			bigLine(stops, '—');
+			subLines(stops, [[seg('no pace yet: no green lap, no earlier sheet at this track, no plan target')]]);
+		} else if (pi.kind === 'none') {
 			bigLine(stops, !s.burnRate ? '—' : (s.timeLeftMs > 0 ? 'NO STOP' : 'RACE OVER'));
 			subLines(stops, [[seg(!s.burnRate ? 'no fuel rate yet' : (s.timeLeftMs > 0 ? 'fuel lasts to the flag' : ''))], [kv('stops left', stopsLeft, true)]]);
 		} else {
@@ -1103,7 +1111,8 @@
 			var wcp = S.windowClock(stopEstimate(s), boot.zone, serverNow());
 			pit.appendChild(cell('span', '(' + (s.windows[0].earliest === s.windows[0].latest ? 'lap ' : 'laps ') + (s.windows[0].earliest === s.windows[0].latest ? s.windows[0].latest : s.windows[0].earliest + '–' + s.windows[0].latest) + (wcp ? ' · ' + wcp.text : '') + ')', 'lv'));
 		}
-		else { pit.appendChild(cell('b', pi.kind === 'now' ? 'PIT NOW' : (s.burnRate ? 'NO STOP' : '—'))); }
+		else { pit.appendChild(cell('b', pi.kind === 'now' ? 'PIT NOW' : pi.kind === 'nopace' ? 'no pace yet' : (s.burnRate ? 'NO STOP' : '—'))); }
+		if (pi.estimated) { pit.classList.add('est'); pit.title = paceEstTip(s); }
 		box.appendChild(pit);
 		var fuelSp = cell('span', '', '');
 		fuelSp.appendChild(cell('b', fuel(s.fuelLeft) + ' ' + U.fuel));

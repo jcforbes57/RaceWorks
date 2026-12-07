@@ -133,4 +133,13 @@ test('the order is fixed: flag, connection, pit, fuel, feeds, penalties', () => 
 	assert.deepStrictEqual(list.map((a) => a.kind), ['flag', 'conn', 'pit', 'fuel', 'feed', 'penalty']);
 });
 
+test('pit alert: no pace yet says so; an estimated window is marked', () => {
+	const pit = (p) => A.alerts({ mode: 'race', pit: p }).find((a) => a.id === 'pit');
+	assert.deepStrictEqual([pit({ kind: 'nopace' }).text, pit({ kind: 'nopace' }).level], ['Pit: no pace yet', 'info']);
+	const e = pit({ kind: 'in', laps: 38, soon: false, open: false, estimated: true });
+	assert.strictEqual(e.text, 'Pit in ~38 laps');
+	assert.ok(/estimated/.test(e.title));
+	assert.strictEqual(pit({ kind: 'in', laps: 3, soon: true, open: true, estimated: false }).text, 'Pit in 3 laps · window open');
+});
+
 console.log(passed + ' passed');

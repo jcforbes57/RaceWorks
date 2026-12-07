@@ -3526,10 +3526,11 @@ $ppLayoutB = $a->insert('track_layouts', ['track_id' => $ppTrack, 'name' => 'Nat
 $ppLayoutFull = $a->insert('track_layouts', ['track_id' => $ppTrack, 'name' => 'Full', 'length_km' => 5.5, 'is_default' => 1]);
 $ppCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Pace car', 'base_km' => 0]);
 $ppRival = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Other car', 'base_km' => 0]);
-$ppSheet = function (string $track, string $car, string $at, ?int $avg, ?int $best, ?string $layout = null) use ($a): string {
-	$ev = $a->insert('events', ['name' => 'PP ' . $at, 'start_date' => substr($at, 0, 10), 'end_date' => substr($at, 0, 10), 'track_id' => $track, 'layout_id' => $layout]);
-	return $a->insert('strategy_plans', ['event_id' => $ev, 'entry_id' => $a->insert('event_entries', ['event_id' => $ev, 'asset_id' => $car]), 'name' => 'Sheet ' . $at,
-		'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000, 'race_start_at' => $at,
+$ppSheet = function (string $track, string $car, string $at, ?int $avg, ?int $best, ?string $layout = null, string $mode = 'race', ?Scope $sc = null) use ($a): string {
+	$sc ??= $a;
+	$ev = $sc->insert('events', ['name' => 'PP ' . $at, 'start_date' => substr($at, 0, 10), 'end_date' => substr($at, 0, 10), 'track_id' => $track, 'layout_id' => $layout]);
+	return $sc->insert('strategy_plans', ['event_id' => $ev, 'entry_id' => $sc->insert('event_entries', ['event_id' => $ev, 'asset_id' => $car]), 'name' => 'Sheet ' . $at,
+		'mode' => $mode, 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000, 'race_start_at' => $at,
 		'summary_avg_green_ms' => $avg, 'summary_best_ms' => $best]);
 };
 $ppOld = $ppSheet($ppTrack, $ppCar, '2026-05-01 15:00:00', 150500, 148000);
@@ -3537,13 +3538,16 @@ $ppSheet($ppOther, $ppCar, '2026-05-20 15:00:00', 90000, 88000);
 $ppSheet($ppTrack, $ppRival, '2026-05-25 15:00:00', 140000, 139000);
 $ppSheet($ppTrack, $ppCar, '2026-05-26 15:00:00', 120000, 119000, $ppLayoutB);
 $ppSheet($ppTrack, $ppCar, '2026-05-27 15:00:00', 150900, 148500, $ppLayoutFull);
+$ppSheet($ppTrack, $ppCar, '2026-05-28 15:00:00', 140000, 139000, null, 'qualifying');
+$ppSheet($ppTrack, $ppCar, '2026-05-28 18:00:00', 145000, 143000, null, 'practice');
+$ppSheet($ppTrack, $ppCar, '2026-05-29 15:00:00', 99999, 99000, null, 'race', $b);
 $ppNoAvg = $ppSheet($ppTrack, $ppCar, '2026-05-30 15:00:00', null, 149000);
 $ppNow = $ppSheet($ppTrack, $ppCar, '2026-06-01 15:00:00', null, null);
 $ppSheet($ppTrack, $ppCar, '2026-06-02 15:00:00', 160000, 158000);
 $ppPrior = fn () => $tsJ($tsCall('GET', '/strategy/' . $ppNow . '/state', $tsViewer, null, null, ['rev' => '-1']))['plan']['prior_pace'];
 $ppGot = $ppPrior();
 check($ppGot['avg_green_ms'] === 150900 && $ppGot['plan'] === 'Sheet 2026-05-27 15:00:00' && $ppGot['best_ms'] === 148500,
-	'prior pace: the car\'s latest earlier sheet at the same track and layout (none named is the default) with an average green; not another track, another car, another layout or a later sheet');
+	'prior pace: the car\'s latest earlier race sheet at the same track and layout (none named is the default) with an average green; not another track, another car, another layout, a later sheet, a qualifying or practice sheet, or another team\'s sheet');
 check($tsCall('POST', '/strategy/' . $ppNoAvg . '/summary', $tsEngineer, null, json_encode(['summary' => ['best_ms' => 149000, 'avg_green_ms' => 151234.4]]))->status === 200
 	&& (int) $a->value('SELECT summary_avg_green_ms FROM strategy_plans WHERE team_id = :team_id AND id = :id', ['id' => $ppNoAvg]) === 151234
 	&& $ppPrior()['avg_green_ms'] === 151234, 'prior pace: a sheet\'s summary stores its average green, and the next sheet at the track takes it from there');

@@ -68,6 +68,18 @@
 		return null;
 	}
 
+	/**
+	 * The pace stop planning assumes: { ms, from: 'green' | 'prior' | 'target' |
+	 * 'plan' | null, note }. The average green lap; before one, the start pace
+	 * (startPace); else the plan target unchecked, as a last resort ('plan',
+	 * shown as an estimate); with no target, none (ms null).
+	 */
+	function sheetPace(p, greenCount, greenSum) {
+		if (greenCount > 0) { return { ms: greenSum / greenCount, from: 'green', note: null }; }
+		if (p.startPace) { return p.startPace; }
+		return p.targetMs ? { ms: p.targetMs, from: 'plan', note: 'the plan target (' + fmtMs(p.targetMs) + ')' } : { ms: null, from: null, note: null };
+	}
+
 	function normalisePlan(p) {
 		var capacity = num(p.tank_capacity_l) || 0;
 		var green = num(p.fuel_per_lap_l) || 0;
@@ -653,10 +665,16 @@
 			lapsToReserve: last ? last.lapsToReserve : (lastRates.racing > 0 ? (fuel - p.reserve) / lastRates.racing : null),
 			pitByLap: null,
 			avgGreenMs: greenCount > 0 ? greenSum / greenCount : null,
-			// The lap time every pace-dependent figure assumes: the average green;
-			// before one, the start pace once laps are in, the plan target before the race.
-			paceMs: greenCount > 0 ? greenSum / greenCount : (rows.length ? (p.startPace ? p.startPace.ms : null) : (p.targetMs || null)),
-			paceFrom: greenCount > 0 ? 'green' : (rows.length ? (p.startPace ? p.startPace.from : null) : (p.targetMs ? 'plan' : null)),
+			// The lap time stop planning assumes (sheetPace): the average green;
+			// before one, the start pace, else the plan target. The row cells
+			// take only the average green or the start pace.
+			paceMs: sheetPace(p, greenCount, greenSum).ms,
+			paceFrom: sheetPace(p, greenCount, greenSum).from,
+			paceNote: sheetPace(p, greenCount, greenSum).note,
+			// In the race on an assumed pace: the stop call, windows and finish are estimates.
+			paceEstimated: rows.length > 0 && greenCount === 0 && sheetPace(p, greenCount, greenSum).ms !== null,
+			// In the race with no pace to assume at all: no finish, no windows, "no pace yet".
+			noPace: rows.length > 0 && sheetPace(p, greenCount, greenSum).ms === null,
 			bestMs: bestMs,
 			lastMs: last ? num(last.lap_ms) : null,
 			lapsLeftGreen: last ? last.lapsLeftGreen : (p.targetMs ? p.raceMs / p.targetMs : null),
@@ -705,10 +723,15 @@
 		var avgG = summary.paceMs;
 		summary.thresholds = p.thresholds;
 		summary.burnRate = lastRates.racing;
-		summary.lapsToFinish = finishLaps(p, raceLap, fuel, lastRates.racing, summary.timeLeftMs, avgG);
-		summary.finishLap = raceLap + summary.lapsToFinish;
+		summary.lapsToFinish = summary.noPace ? null : finishLaps(p, raceLap, fuel, lastRates.racing, summary.timeLeftMs, avgG);
+		summary.finishLap = summary.noPace ? null : raceLap + summary.lapsToFinish;
 		summary.pitLaps = rows.filter(function (r) { return r.isPit; }).map(function (r) { return r.raceLap; });
-		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap, stops);
+		summary.windows = summary.noPace ? [] : stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap, stops);
+		if (last && last.tanksLeft === null && avgG) {
+			// The row has no pace of its own yet (no green lap, no start pace): the stops left on the planning pace.
+			summary.tanksLeft = tanksNeeded(p, raceLap, fuel, lastRates.racing, summary.finishLap);
+			summary.stopsLeft = summary.tanksLeft !== null ? Math.ceil(summary.tanksLeft - 1e-9) : null;
+		}
 		summary.runs = runsOf(rows, p);
 		summary.drive = driveNow(rows, summary, p);
 		return { rows: rows, summary: summary };
@@ -1026,6 +1049,11 @@
 		var out = { fuelLeft: fuel, refuelSeen: refuelSeen, refuelUtc: refuelSeen ? live.utc : null, utc: live.utc };
 		out.lapsToReserve = rate > 0 ? (fuel - p.reserve) / rate : null;
 		out.pitByLap = out.lapsToReserve !== null ? s.lap + Math.floor(Math.max(out.lapsToReserve, 0)) : null;
+		if (s.noPace) {
+			out.windows = [];
+			out.stopsLeft = null;
+			return out;
+		}
 		var finishLap = s.lap + finishLaps(p, s.lap, fuel, rate, s.timeLeftMs, s.paceMs);
 		out.windows = stopWindows(p, s.lap, fuel, rate, finishLap, s.stops + (refuelSeen ? 1 : 0));
 		var tanks = tanksNeeded(p, s.lap, fuel, rate, finishLap);
@@ -1058,7 +1086,7 @@
 			var outLap = i === run.first && i > 0;
 			if (ms !== null && !r.isPace && !r.excluded && !r.isPit && !outLap) {
 				if (run.bestMs === null || ms < run.bestMs) { run.bestMs = ms; }
-				if (r.flag === 'G') { run.greenSum += ms; run.greenCount += 1; }
+				if (rowGreen(rows, i)) { run.greenSum += ms; run.greenCount += 1; }
 			}
 			if (r.isPit) {
 				run.fuelEnd = r.fuelBeforeStop;
@@ -1635,7 +1663,15 @@
 
 	/** True for a flag text that means a full-course caution (Race Monitor's or the FT200's wording). */
 	function isCautionFlagText(text) {
-		return /yellow|fcy|caution|full[\s-]*course|code[\s-]*35/i.test(String(text || ''));
+		return /yellow|fcy|caution|full[\s-]*course|code[\s-]*(35|60)/i.test(String(text || ''));
+	}
+
+	// Red Mist's track flag codes that are a caution (docs/redmist.md, Flags): 2 Yellow, 7 Code 35, 8 Code 60, 12 Yellow.
+	var RM_CAUTION_CODES = { 2: true, 7: true, 8: true, 12: true };
+
+	/** The one caution test: a Red Mist flag code (a number), else flag text as isCautionFlagText reads it. */
+	function isCautionFlag(flag) {
+		return typeof flag === 'number' ? !!RM_CAUTION_CODES[flag] : isCautionFlagText(flag);
 	}
 
 	/**
@@ -1675,6 +1711,12 @@
 		var ms = lap.lapMs;
 		return flagKind(lap.flag) === 'green' && lap.lap !== 1 && !lap.pit && !lap.afterPit && !lap.pace && !lap.excluded &&
 			ms !== null && ms !== undefined && ms > 0;
+	}
+
+	/** greenLap for compute() row i: the lap after a pit row is an out-lap. */
+	function rowGreen(rows, i) {
+		var r = rows[i];
+		return greenLap({ lap: r.raceLap, flag: r.flag, lapMs: num(r.lap_ms), pit: r.isPit, afterPit: i > 0 && !!rows[i - 1].isPit, pace: r.isPace, excluded: r.excluded });
 	}
 
 	/**
@@ -2079,7 +2121,7 @@
 			if (!usable(r, i)) {
 				return;
 			}
-			if (r.flag === 'G' && i >= stintStart) {
+			if (rowGreen(rows, i) && i >= stintStart) {
 				greens.push(num(r.lap_ms));
 			} else if (r.flag === 'Y') {
 				cautions.push(r);
@@ -2238,18 +2280,24 @@
 		};
 	}
 
-	/** "PIT IN 6": laps from the last lap done to the last lap of the next stop window. */
+	/**
+	 * "PIT IN 6": laps from the last lap done to the last lap of the next stop
+	 * window; kind 'nopace' in the race with no pace to plan on (summary.noPace).
+	 */
 	function pitIn(s) {
+		if (s && s.noPace) { return { kind: 'nopace', laps: null, soon: false, open: false, estimated: false }; }
 		var w = s && s.windows && s.windows.length ? s.windows[0] : null;
 		if (!w || s.pitByLap === null || s.pitByLap === undefined) {
-			return { kind: 'none', laps: null, soon: false, open: false };
+			return { kind: 'none', laps: null, soon: false, open: false, estimated: !!(s && s.paceEstimated) };
 		}
 		var laps = s.pitByLap - s.lap;
 		return {
 			kind: laps <= 0 ? 'now' : 'in',
 			laps: Math.max(laps, 0),
 			soon: laps <= 3,
-			open: w.earliest <= s.lap + 1
+			open: w.earliest <= s.lap + 1,
+			// The windows rest on an assumed pace (no green lap yet).
+			estimated: !!s.paceEstimated
 		};
 	}
 
@@ -2347,6 +2395,7 @@
 		flagBand: flagBand,
 		flagKind: flagKind,
 		greenLap: greenLap,
+		isCautionFlag: isCautionFlag,
 		GREEN_LAPS_RULE: GREEN_LAPS_RULE,
 		liveFlagBand: liveFlagBand,
 		flagSpans: flagSpans,

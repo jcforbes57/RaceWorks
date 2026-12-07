@@ -51,7 +51,7 @@
 		yellowPitLossS: 35,   // a stop under a full-course yellow
 		pitThreshS: 40,       // a green lap this much over expected is a pit lap
 		yellowPitThreshS: 20, // the same while the field is running slow
-		cautionStopS: 24,     // a caution's slowest lap this much over the car's usual caution lap: a stop
+		cautionStopS: 24,     // a caution's slowest lap this much over the car's usual caution lap: a stop (tuned on the two COTA races of tests/strategy-rivals.test.js, which also score it: in-sample)
 		slowFieldFactor: 1.15 // the field over its green pace by this much: a yellow
 	};
 	var MIN_STINT_LAPS = 3;   // shorter: a penalty or a splash, not a fuel stint
@@ -66,7 +66,7 @@
 	// pit laps: a caution lap is measured against the quicker part of the
 	// field's laps around it (this quantile), not their median.
 	var CAUTION_Q = 0.4;
-	function isYellow(flag) { return S.isCautionFlagText(flag); }
+	function isYellow(flag) { return S.isCautionFlag(flag); }
 
 	function opt(o, k) {
 		return o && typeof o[k] === 'number' && isFinite(o[k]) ? o[k] : DEFAULTS[k];
@@ -131,8 +131,7 @@
 		return { ratio: median(ratios), slow: slow, slowMs: slow ? median(slowMs) : null, lowMs: slow ? quantile(slowMs, CAUTION_Q) : null };
 	}
 
-	// Red Mist's track flags (docs/redmist.md, Flags): yellow-like (yellow, Code 35/60 purple, waving yellow) and red.
-	var RM_YELLOW = { 2: 1, 7: 1, 8: 1, 12: 1 };
+	// Red Mist's red flag code (docs/redmist.md, Flags); its cautions are RWStrategy.isCautionFlag's.
 	var RM_RED = 3;
 
 	/**
@@ -147,8 +146,8 @@
 	function lapFlag(x, prev, next) {
 		if (x.seenFlag !== null && x.seenFlag !== undefined) {
 			if (x.seenFlag === RM_RED) { return 'R'; }
-			var now = !!RM_YELLOW[x.seenFlag];
-			var before = !!(prev && prev.seenFlag !== null && RM_YELLOW[prev.seenFlag]);
+			var now = S.isCautionFlag(x.seenFlag);
+			var before = !!(prev && prev.seenFlag !== null && S.isCautionFlag(prev.seenFlag));
 			return now && before ? 'Y' : now ? 'GY' : before ? 'YG' : 'G';
 		}
 		if (x.slow) { return 'Y'; }

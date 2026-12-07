@@ -1137,7 +1137,12 @@ test('stop time: nothing to say without a window', () => {
 });
 
 test('caution flag wording', () => {
-	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
+	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'Code 60', 'code-60', 'caution'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
+	// Red Mist's flag codes (docs/redmist.md): 2 Yellow, 7 Code 35, 8 Code 60, 12 Yellow are cautions; their names agree with the text test.
+	const names = { 1: 'Green', 2: 'Yellow', 3: 'Red', 4: 'White', 5: 'Finish', 6: 'Black', 7: 'Code 35', 8: 'Code 60', 9: 'Blue', 10: 'Meatball', 11: 'Debris', 12: 'Yellow' };
+	Object.keys(names).forEach((k) => assert.strictEqual(S.isCautionFlag(Number(k)), S.isCautionFlagText(names[k]), k + ' ' + names[k]));
+	assert.deepStrictEqual([2, 7, 8, 12].map(S.isCautionFlag), [true, true, true, true]);
+	assert.deepStrictEqual([S.isCautionFlag('Code 60'), S.isCautionFlag(null), S.isCautionFlag(0)], [true, false, false]);
 	['Green', 'Red', 'Checkered', '', null].forEach((t) => assert.ok(!S.isCautionFlagText(t), String(t)));
 });
 
@@ -1449,7 +1454,7 @@ test('clockText: an unset or unknown zone uses the browser zone and still labels
 
 test('pitIn: laps from the last lap done to the last lap of the next window', () => {
 	const s = { lap: 117, pitByLap: 123, windows: [{ stop: 1, earliest: 118, latest: 123 }] };
-	assert.deepStrictEqual(S.pitIn(s), { kind: 'in', laps: 6, soon: false, open: true });
+	assert.deepStrictEqual(S.pitIn(s), { kind: 'in', laps: 6, soon: false, open: true, estimated: false });
 	assert.strictEqual(S.pitIn({ lap: 120, pitByLap: 123, windows: [{ earliest: 118, latest: 123 }] }).soon, true);
 	assert.strictEqual(S.pitIn({ lap: 100, pitByLap: 123, windows: [{ earliest: 118, latest: 123 }] }).open, false);
 });
@@ -2000,13 +2005,62 @@ test('row 1 with no believable pace leaves the pace-dependent cells blank instea
 	assert.strictEqual(one.stopsLeft, null);
 	assert.ok(one.lapsToReserve > 0, 'fuel figures are not pace: still shown');
 	assert.ok(one.lapsLeftAvg > 0, 'laps to go runs on the average lap so far, not an assumed pace');
-	assert.strictEqual(r.summary.paceMs, null, 'the readout has no pace to assume either');
+	assert.deepStrictEqual([r.summary.paceMs, r.summary.paceFrom, r.summary.paceEstimated], [85000, 'plan', true], 'stop planning falls back to the unchecked target, as an estimate; the rows do not');
 });
 
 test('before the race the plan target is still the plan\'s pace', () => {
 	const r = S.compute(Object.assign({}, imsPlan, { target_lap_ms: 85000 }), []);
 	assert.strictEqual(r.summary.paceMs, 85000);
 	near(r.summary.lapsLeftGreen, 7200000 / 85000, 1e-9, 'max laps');
+});
+
+// Stop planning before the first green lap: the start pace, else the plan target as a last resort (estimated), else "no pace yet".
+const sixHour = Object.assign({}, imsPlan, { race_length_ms: 6 * 3600000 });
+const openingLaps = (flags) => flags.map((f, i) => ({ id: 'o' + i, seq: i + 1, flag: f, lap_ms: i === 0 ? 190000 : 120000, driver_person_id: 'lance', is_pit: 0 }));
+
+test('no green lap, no earlier sheet, a plan target: the stops are planned on the target, marked estimated; the row cells stay blank', () => {
+	['G', 'GYYY'].forEach((fl) => {
+		const r = S.compute(sixHour, openingLaps(fl.split('')));
+		const s = r.summary;
+		assert.deepStrictEqual([s.paceMs, s.paceFrom, s.paceEstimated], [95500, 'plan', true], fl);
+		const lap = fl.length;
+		assert.strictEqual(s.finishLap, lap + s.lapsToFinish, fl);
+		near(s.lapsToFinish, Math.ceil((s.timeLeftMs - s.windows.length * S.normalisePlan(sixHour).stopCostMs) / 95500 - 1e-9), 1, fl + ' laps to the flag at the target, net of the stops');
+		assert.ok(s.windows.length >= 2, fl + ': stop windows');
+		const pi = S.pitIn(s);
+		assert.strictEqual(pi.kind, 'in', fl);
+		assert.strictEqual(pi.estimated, true, fl);
+		assert.ok(s.stopsLeft >= 2, fl + ': stops left');
+		const last = r.rows[r.rows.length - 1];
+		assert.deepStrictEqual([last.lapsLeftGreen, last.stopsLeft, last.paceFrom], [null, null, null], fl + ': the unchecked target never fills a row');
+	});
+});
+
+test('no green lap, no earlier sheet, no target: no pace yet, never NO STOP', () => {
+	const r = S.compute(Object.assign({}, sixHour, { target_lap_ms: null }), openingLaps(['G', 'Y']));
+	const s = r.summary;
+	assert.deepStrictEqual([s.paceMs, s.finishLap, s.lapsToFinish, s.windows.length, s.stopsLeft, s.noPace], [null, null, null, 0, null, true]);
+	assert.strictEqual(S.pitIn(s).kind, 'nopace');
+	const live = S.liveFuel(Object.assign({}, sixHour, { target_lap_ms: null }), r, { utc: '2026-12-05 20:00:00', used_l: 1, refuels: 0, trusted: 1, lap_refuels: 0 }, Date.parse('2026-12-05T20:00:10Z'));
+	assert.deepStrictEqual([live.windows.length, live.stopsLeft], [0, null], 'live fuel has no pace either');
+});
+
+test('no green lap, an earlier sheet: the stops are planned on its average green, estimated', () => {
+	const plan = Object.assign({}, sixHour, { prior_pace: { avg_green_ms: 120000, best_ms: 118000, plan: 'Race 1', event: null } });
+	const s = S.compute(plan, openingLaps(['G'])).summary;
+	assert.deepStrictEqual([s.paceMs, s.paceFrom, s.paceEstimated], [120000, 'prior', true]);
+	assert.ok(s.windows.length >= 1 && S.pitIn(s).kind === 'in');
+	const green = S.compute(plan, openingLaps(['G', 'G'])).summary;
+	assert.deepStrictEqual([green.paceMs, green.paceFrom, green.paceEstimated, S.pitIn(green).estimated], [120000, 'green', false, false], 'a green lap: measured');
+});
+
+test('stint averages and the stop time\'s green median use the one green-lap rule: race lap 1 is not green', () => {
+	const r = S.compute(sixHour, laps([['G', '3:10'], ['G', '1:36'], ['G', '1:37'], ['G', '1:38']]));
+	assert.strictEqual(r.summary.avgGreenMs, 97000);
+	assert.strictEqual(r.summary.runs[0].avgGreenMs, 97000, 'the stint agrees with Avg green');
+	const st = S.stopTime({ rows: r.rows, windows: [{ stop: 1, earliest: 30, latest: 34 }], lap: 4, fuelLeft: 60, reserve: 2, burnRate: 2, paceMs: 99000,
+		timeLeftMs: 1e7, nowMs: 1e6, lastCrossingMs: 1e6, liveFlag: null, cautionRateKnown: true });
+	assert.strictEqual(st.lapMs, 97000, 'median of the 3 green racing laps (with the start lap it would be 97.5 s)');
 });
 
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

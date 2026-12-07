@@ -714,6 +714,7 @@ table.jug-grid tr.jug-missing_after td, table.jug-grid tr.jug-heavier td { backg
 .flag-picker button.fs-toggle[aria-pressed="true"] { background: var(--cyan); color: #000; border-color: transparent; }
 table.sheet td.assumed { color: var(--text-3); }
 table.sheet td.est { color: var(--text-3); font-style: italic; }
+.kv.est .v, .pinned .pit.est b { font-style: italic; }
 table.sheet td.jugs { color: var(--cyan); }
 table.sheet td.over { color: var(--orange); font-weight: 700; }
 table.rates-grid { max-width: 760px; }

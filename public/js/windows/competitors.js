@@ -99,7 +99,7 @@
 				call.appendChild(el('span', 'call-chip call-' + r.callout.level, r.callout.label));
 				var bits = [];
 				if (r.callout.targetS) { bits.push('target ' + lapText(r.callout.targetS)); }
-				if (r.callout.tailLap) { bits.push((r.gapS < 0 ? 'on his tail by lap ' : 'on our tail by lap ') + r.callout.tailLap); }
+				if (r.callout.tailLap) { bits.push((r.gapS < 0 ? 'on their tail by lap ' : 'on our tail by lap ') + r.callout.tailLap); }
 				if (bits.length) { call.appendChild(el('span', 'muted small', ' ' + bits.join(' · '))); }
 				call.title = r.callout.why;
 			}

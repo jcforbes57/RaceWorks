@@ -1303,18 +1303,19 @@ final class StrategyController {
 		return null;
 	}
 
-	/**
-	 * This car's pace on its latest earlier sheet at the same track and layout
-	 * (an event naming no layout runs the track's default): the average green lap from the
-	 * newest sheet that stored one, with that sheet's best; else, from sheets
-	 * that store only a best, the newest best. The run sheet assumes it after
-	 * the start until its own first green lap (S.startPace).
-	 *
-	 * @return array{avg_green_ms: ?int, best_ms: ?int, plan: string, event: string}|null
-	 */
 	/** An event's layout (e, with its layout as tl): the one it names, else its track's default. */
 	private const LAYOUT_SQL = '(CASE WHEN e.layout_id IS NOT NULL THEN e.layout_id ELSE (SELECT d.id FROM track_layouts d WHERE d.track_id = e.track_id AND d.is_default = 1 ORDER BY d.id LIMIT 1) END)';
 
+	/**
+	 * This car's pace on its latest earlier race sheet at the same track and layout
+	 * (an event naming no layout runs the track's default): the average green lap from the
+	 * newest sheet that stored one, with that sheet's best; else, from sheets
+	 * that store only a best, the newest best. The run sheet assumes it after
+	 * the start until its own first green lap (S.startPace). Race sheets only:
+	 * a qualifying or practice average is run light, not at race pace.
+	 *
+	 * @return array{avg_green_ms: ?int, best_ms: ?int, plan: string, event: string}|null
+	 */
 	private function priorPace(array $plan): ?array {
 		$here = scope()->one(
 			'SELECT en.asset_id, COALESCE(e.track_id, tl.track_id) AS track_id, ' . self::LAYOUT_SQL . ' AS layout_id
@@ -1331,12 +1332,12 @@ final class StrategyController {
 			'SELECT sp.name, sp.summary_avg_green_ms, sp.summary_best_ms, e.name AS event
 			 FROM strategy_plans sp JOIN events e ON e.id = sp.event_id JOIN event_entries en ON en.id = sp.entry_id
 			 LEFT JOIN track_layouts tl ON tl.id = e.layout_id
-			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.id <> :id
+			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.id <> :id AND sp.mode = :mode
 			 AND COALESCE(e.track_id, tl.track_id) = :track AND ' . self::LAYOUT_SQL . ' <=> :layout
 			 AND COALESCE(sp.race_start_at, sp.created_at) < COALESCE(:start, :created)
 			 AND (sp.summary_avg_green_ms IS NOT NULL OR sp.summary_best_ms IS NOT NULL)
 			 ORDER BY COALESCE(sp.race_start_at, sp.created_at) DESC LIMIT 20',
-			['asset' => $here['asset_id'], 'id' => $plan['id'], 'track' => $here['track_id'], 'layout' => $here['layout_id'],
+			['asset' => $here['asset_id'], 'id' => $plan['id'], 'mode' => 'race', 'track' => $here['track_id'], 'layout' => $here['layout_id'],
 				'start' => $plan['race_start_at'], 'created' => $plan['created_at']],
 		) as $p) {
 			$out = ['avg_green_ms' => $p['summary_avg_green_ms'] !== null ? (int) $p['summary_avg_green_ms'] : null,

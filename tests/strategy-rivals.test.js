@@ -414,6 +414,7 @@ test('lap-time stops across our class (GTO), both races, Red Mist\'s pit marks a
 	const r1 = scoreRace(1, 'GTO'), r2 = scoreRace(2, 'GTO');
 	const line = (n, r) => 'Race ' + n + ': caution stops ' + r.caution.hit + '/' + r.caution.of + ', all stops ' + r.all.hit + '/' + r.all.of + ', false stops ' + r.falseStops + ' over ' + r.cars + ' cars';
 	console.log('  ' + line(1, r1) + '\n  ' + line(2, r2));
+	// cautionStopS was tuned on these same two races, so this score is in-sample; Red Mist's pit marks, the truth, are independent of it.
 	// The trade: cautionStopS 1000 (the caution-run test off) finds 132/175 and 106/164 with 0 and 11 false;
 	// 18 finds 154/175 and 115/164 with 9 and 27 false; 30 misses 979's stop at 47-48 (found up to 29: 24 keeps a margin).
 	assert.ok(r1.caution.hit >= 142 && r2.caution.hit >= 110, 'caution stops found');

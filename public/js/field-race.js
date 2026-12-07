@@ -180,8 +180,10 @@
 	 * laps (one slow lap, a start or traffic, barely moves it; +: slowing),
 	 * null under 5 green laps.
 	 * complete: ended by a stop (the last stint is still running).
+	 * lengthsOnly: skip the fall-off (null), for callers that only count laps
+	 * (its pairwise slopes are most of the cost).
 	 */
-	function stints(L) {
+	function stints(L, lengthsOnly) {
 		if (!L || !L.laps || !L.laps.length) { return []; }
 		var first = L.laps[0].lap;
 		var last = L.laps[L.laps.length - 1].lap;
@@ -199,7 +201,7 @@
 			var driver = null;
 			mine.forEach(function (x) { if (x.driver) { count[x.driver] = (count[x.driver] || 0) + 1; if (!driver || count[x.driver] > count[driver]) { driver = x.driver; } } });
 			var green = mine.filter(function (x) { return x.green; });
-			var slope = green.length >= FALLOFF_MIN_LAPS ? medianSlope(green) : null;
+			var slope = !lengthsOnly && green.length >= FALLOFF_MIN_LAPS ? medianSlope(green) : null;
 			return {
 				n: i + 1, from: b[0], to: b[1], laps: b[1] - b[0] + 1, driver: driver, greenLaps: green.length,
 				cautionLaps: mine.filter(function (x) { return !x.green && !x.pit; }).length,
@@ -223,7 +225,7 @@
 	/** A tank as laps run on it: a stint's laps less its pit laps, green or caution. */
 	function tankLaps(st) { return st.greenLaps + st.cautionLaps; }
 	function tanksOf(L) {
-		return stints(L).filter(function (x) { return x.complete && x.laps >= MIN_TANK_LAPS; }).map(tankLaps);
+		return stints(L, true).filter(function (x) { return x.complete && x.laps >= MIN_TANK_LAPS; }).map(tankLaps);
 	}
 	/** The class's usual range: the median over its cars of each one's longest tank. */
 	function classTank(session, car) {
@@ -253,6 +255,11 @@
 	 */
 	function pitCycle(session, usNo, set, ours) {
 		var cars = [String(usNo)].concat((set || []).map(String).filter(function (n) { return n !== String(usNo); }));
+		var classTanks = {};   // classId -> classTank, once per class per call
+		function tankOfClass(car) {
+			if (!(car.classId in classTanks)) { classTanks[car.classId] = classTank(session, car); }
+			return classTanks[car.classId];
+		}
 		return cars.map(function (n) {
 			var car = session && session.byNumber ? session.byNumber(n) : null;
 			var L = car ? laps(session, n) : null;
@@ -264,14 +271,14 @@
 				row.close = Math.max(ours.latest, car.laps);
 				row.basis = 'fuel';
 			} else {
-				var st = stints(L);
+				var st = stints(L, true);
 				var tanks = tanksOf(L);
 				if (!tanks.length) {
 					row.why = 'No full tank seen yet.';
 				} else {
 					var last = st[st.length - 1];
 					var cur = last && !last.complete ? tankLaps(last) : 0;
-					var longest = Math.max(Math.max.apply(null, tanks), classTank(session, car));
+					var longest = Math.max(Math.max.apply(null, tanks), tankOfClass(car));
 					row.close = car.laps + Math.max(longest - cur, 0);
 					row.open = Math.min(car.laps + Math.max(Math.min.apply(null, tanks) - cur, 0), row.close);
 					row.basis = 'stints';
@@ -442,7 +449,7 @@
 		if (!us || us.totalMs === null) { return { hidden: true, why: 'Our car isn’t in the timing yet.', cars: [] }; }
 		var Lus = laps(session, usNo);
 		var lastUs = Lus && Lus.laps.length ? Lus.laps[Lus.laps.length - 1] : null;
-		if (S.isCautionFlagText(session.flag) || (lastUs && lastUs.slow)) {
+		if (S.isCautionFlag(session.flag) || (lastUs && lastUs.slow)) {
 			return { hidden: true, why: 'Caution: no racing to the line.', cars: [] };
 		}
 		var ourPace = Lus && Lus.greenMs;
@@ -678,7 +685,8 @@
 	/**
 	 * The run sheet's compute() rows as laps() records, for the driver report:
 	 * { laps: [{lap, lapMs, pit, afterPit, flag, green, driver}], stops: [{lap, lastLap}] },
-	 * driver being the person id. Pace rows and laps not run yet are left out;
+	 * driver being the person id. Pit rows in a row are one stop (lap the first,
+	 * lastLap the last, as Red Mist marks a stop over two laps). Pace rows and laps not run yet are left out;
 	 * green is RWStrategy.greenLap, as the sheet's own averages use it.
 	 */
 	function sheetLaps(rows) {
@@ -692,7 +700,10 @@
 			if (r.isPace || r.predicted || !(r.raceLap > 0) || !(ms > 0)) { return; }
 			out.push({ lap: r.raceLap, lapMs: ms, pit: !!r.isPit, afterPit: afterPit, flag: r.flag, driver: r.driver_person_id || null,
 				green: S.greenLap({ lap: r.raceLap, flag: r.flag, lapMs: ms, pit: !!r.isPit, afterPit: afterPit, excluded: !!r.excluded }) });
-			if (r.isPit) { stops.push({ lap: r.raceLap, lastLap: r.raceLap }); }
+			if (r.isPit) {
+				var prev = stops.length ? stops[stops.length - 1] : null;
+				if (prev && prev.lastLap === r.raceLap - 1) { prev.lastLap = r.raceLap; } else { stops.push({ lap: r.raceLap, lastLap: r.raceLap }); }
+			}
 		});
 		return { laps: out, stops: stops };
 	}

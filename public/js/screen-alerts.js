@@ -96,11 +96,13 @@
 	function pitAlert(input) {
 		var p = input.pit;
 		if (input.mode !== 'race' || input.raceOver || !p || p.kind === 'none') { return null; }
-		if (p.kind === 'now') { return { id: 'pit', kind: 'pit', level: 'bad', icon: ICONS.pit, text: 'BOX NOW', title: 'The latest lap to stop is this one' }; }
+		if (p.kind === 'nopace') { return { id: 'pit', kind: 'pit', level: 'info', icon: ICONS.pit, text: 'Pit: no pace yet', title: 'No green lap, no earlier sheet at this track and no plan target: no stop window to work out' }; }
+		var est = p.estimated ? ' (estimated: no green lap yet)' : '';
+		if (p.kind === 'now') { return { id: 'pit', kind: 'pit', level: 'bad', icon: ICONS.pit, text: 'BOX NOW', title: 'The latest lap to stop is this one' + est }; }
 		return {
 			id: 'pit', kind: 'pit', level: p.soon ? 'warn' : 'info', icon: ICONS.pit,
-			text: 'Pit in ' + p.laps + (p.laps === 1 ? ' lap' : ' laps') + (p.open ? ' · window open' : ''),
-			title: 'Laps until the latest lap of the next stop window'
+			text: 'Pit in ' + (p.estimated ? '~' : '') + p.laps + (p.laps === 1 ? ' lap' : ' laps') + (p.open ? ' · window open' : ''),
+			title: 'Laps until the latest lap of the next stop window' + est
 		};
 	}
 

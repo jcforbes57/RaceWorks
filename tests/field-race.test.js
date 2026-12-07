@@ -200,13 +200,17 @@ test('cars closing: the road gap behind us from the line crossings', () => {
 	near(FR.roadBehindMs(100000, 90000, 120000), 110000);
 });
 
-test('cars closing: hidden under caution', () => {
-	const t = at(1, 70);
+test('cars closing: hidden under caution, Red Mist\'s Code 35 and Code 60 included (the caution lapFlag reads from its flag codes)', () => {
+	const t = at(1, 60);
 	const s = FX.session(1, t, { redMist: true });
-	s.flag = 'Yellow';
-	const c = FR.closing(s, '979', t + 5000);
-	assert.strictEqual(c.hidden, true);
-	assert.deepStrictEqual(c.cars, []);
+	s.flag = 'Green';
+	assert.strictEqual(FR.closing(s, '979', t + 5000).hidden, false, 'a green lap under green: shown');
+	['Yellow', 'Code 35', 'Code 60'].forEach((f) => {
+		s.flag = f;
+		const c = FR.closing(s, '979', t + 5000);
+		assert.strictEqual(c.hidden, true, f);
+		assert.deepStrictEqual(c.cars, []);
+	});
 });
 
 // ── Pit ghost ───────────────────────────────────────────────────────────────
@@ -596,6 +600,17 @@ test('sheetLaps: the run sheet\'s rows as lap records: pace rows out, the lap af
 	assert.deepStrictEqual(L.laps.map((x) => [x.lap, x.driver, x.pit, x.afterPit, x.green]),
 		[[1, 'p1', false, false, false], [2, 'p1', false, false, true], [3, 'p1', true, false, false], [4, 'p2', false, true, false], [5, 'p2', false, false, false], [6, 'p2', false, false, true]]);
 	assert.deepStrictEqual(L.stops, [{ lap: 3, lastLap: 3 }]);
+});
+
+test('sheetLaps: a stop logged on two pit rows in a row is one stop, its in-lap the second; the driver report counts one stint break', () => {
+	const row = (n, ms, pit, d) => ({ raceLap: n, flag: 'G', lap_ms: ms, driver_person_id: d, isPit: pit });
+	const rows = [row(1, 200000, false, 'a'), row(2, 150000, false, 'a'), row(3, 150500, false, 'a'), row(4, 160000, true, 'a'), row(5, 260000, true, 'b'),
+		row(6, 170000, false, 'b'), row(7, 149000, false, 'b')];
+	const L = FR.sheetLaps(rows);
+	assert.deepStrictEqual(L.stops, [{ lap: 4, lastLap: 5 }]);
+	assert.deepStrictEqual(FR.stints(L).map((x) => [x.from, x.to]), [[1, 5], [6, 7]]);
+	const r = FR.driverReport(L, null, '');
+	assert.deepStrictEqual([r.car.inLaps, r.car.inLapMs, r.car.outLaps, r.car.outLapMs], [1, 260000, 1, 170000]);
 });
 
 console.log(passed + ' passed');
