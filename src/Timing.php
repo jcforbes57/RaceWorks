@@ -7,7 +7,7 @@ use RaceWorks\Core\Scope;
 use RaceWorks\Core\Uuid;
 
 /**
- * Official timing (Race Monitor) in the lap log, and its match with telemetry.
+ * Official timing (Red Mist or Race Monitor) in the lap log, and its match with telemetry.
  *
  * A lap time comes from the best source that has it:
  *   1. official   the timing system's (transponder at the line)
@@ -17,8 +17,9 @@ use RaceWorks\Core\Uuid;
  * replaces a better one. A time the crew types over a filled one is their
  * correction and stays (until a better source fills that lap afresh).
  *
- * Race Monitor's live feed reaches only the browser (a WebSocket), so the
- * run sheet's page sends our car's completed laps here (field-timing.js):
+ * The live feeds reach only the browser (WebSockets), so the run sheet's
+ * page sends our car's completed laps here (field-timing.js), from
+ * whichever source it reads (timing-source.js):
  * lap number, lap time, race time at the line, and when it crossed.
  *
  * Every official lap is kept in timing_laps for the car, whether or not a
@@ -100,31 +101,35 @@ final class Timing {
 	 * fill the sheet when it's filling from official timing. With no $plan
 	 * the laps are only kept.
 	 *
+	 * A session seen through a second source (Red Mist and Race Monitor give
+	 * one session different keys) is kept under the first source's key: see
+	 * sessionKeyFor(). The key the laps were kept under is returned as
+	 * 'session'; use it for classBest() and noteSession().
+	 *
 	 * @param array $laps [{lap, lap_ms, total_ms, crossed_ms}] crossed_ms on the server's clock
-	 * @return array{recorded: int, filled: int, note: ?string}
+	 * @return array{recorded: int, filled: int, note: ?string, session: string}
 	 */
 	public function record(?array $plan, string $assetId, string $carNumber, string $sessionKey, ?string $sessionName, array $laps): array {
-		$out = ['recorded' => 0, 'filled' => 0, 'note' => null];
 		$now = (int) floor(microtime(true) * 1000);
+		$clean = array_values(array_filter(array_map(fn ($lap) => self::cleanLap($lap, $now), array_slice($laps, 0, self::MAX_LAPS))));
+		$source = self::sourceOfKey($sessionKey);
+		$sessionKey = $this->sessionKeyFor($assetId, $sessionKey, $clean);
+		$out = ['recorded' => 0, 'filled' => 0, 'note' => null, 'session' => $sessionKey];
 		$fresh = [];
 		$newIds = [];
-		foreach (array_slice($laps, 0, self::MAX_LAPS) as $lap) {
-			$clean = self::cleanLap($lap, $now);
-			if ($clean === null) {
-				continue;
-			}
+		foreach ($clean as $lap) {
 			$id = Uuid::v7();
 			$new = $this->s->execute(
-				'INSERT IGNORE INTO timing_laps (id, team_id, asset_id, session_key, session_name, car_number, lap_no, lap_ms, total_ms, crossed_at, created_at, updated_at)
-				 VALUES (:id, :team_id, :asset, :session, :name, :car, :lap, :ms, :total, :at, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
-				['id' => $id, 'asset' => $assetId, 'session' => $sessionKey, 'name' => $sessionName, 'car' => $carNumber,
-					'lap' => $clean['lap'], 'ms' => $clean['lap_ms'], 'total' => $clean['total_ms'], 'at' => Telemetry::dt($clean['crossed_ms'])],
+				'INSERT IGNORE INTO timing_laps (id, team_id, asset_id, source, session_key, session_name, car_number, lap_no, lap_ms, total_ms, crossed_at, created_at, updated_at)
+				 VALUES (:id, :team_id, :asset, :source, :session, :name, :car, :lap, :ms, :total, :at, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
+				['id' => $id, 'asset' => $assetId, 'source' => $source, 'session' => $sessionKey, 'name' => $sessionName, 'car' => $carNumber,
+					'lap' => $lap['lap'], 'ms' => $lap['lap_ms'], 'total' => $lap['total_ms'], 'at' => Telemetry::dt($lap['crossed_ms'])],
 			);
 			if ($new > 0) {
 				$out['recorded']++;
 				$newIds[] = $id;
 			}
-			$fresh[] = $clean['lap'];
+			$fresh[] = $lap['lap'];
 		}
 		// Pair once the whole post is in: a lap's end span can hold several of its crossings.
 		foreach ($newIds as $id) {
@@ -159,6 +164,57 @@ final class Timing {
 			\RaceWorks\Controllers\StrategyController::syncTrackSession($this->s, $fresh, false);
 		}
 		return $out;
+	}
+
+	/** Which timing system a session key comes from: 'redmist' for "redmist:…", else 'race_monitor'. */
+	public static function sourceOfKey(string $sessionKey): string {
+		return str_starts_with($sessionKey, 'redmist:') ? 'redmist' : 'race_monitor';
+	}
+
+	/** How close (ms) two sources' race times for one crossing must be. */
+	public const SAME_CROSSING_TOTAL_MS = 2000;
+
+	/**
+	 * The key the car's laps of this session are kept under. Normally the key
+	 * itself; a key already noted as an alias, its session's key. Otherwise,
+	 * when one of $laps is a lap already kept for the car from the other
+	 * source (same lap number, race time within SAME_CROSSING_TOTAL_MS,
+	 * crossed within window()), the key is noted as an alias of that one and
+	 * that one is returned: the session's laps go on under one key, whichever
+	 * source sends them.
+	 *
+	 * @param list<array{lap: int, lap_ms: int, total_ms: ?int, crossed_ms: int}> $laps cleaned (cleanLap())
+	 */
+	public function sessionKeyFor(string $assetId, string $sessionKey, array $laps): string {
+		$known = $this->s->value(
+			'SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :asset AND alias_key = :alias',
+			['asset' => $assetId, 'alias' => $sessionKey],
+		);
+		if ($known !== null) {
+			return (string) $known;
+		}
+		$source = self::sourceOfKey($sessionKey);
+		foreach ($laps as $lap) {
+			if ($lap['total_ms'] === null) {
+				continue;
+			}
+			$window = self::window($lap['lap_ms']);
+			$other = $this->s->value(
+				'SELECT session_key FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND lap_no = :lap AND source <> :source AND session_key <> :key
+					AND total_ms BETWEEN :tlo AND :thi AND crossed_at BETWEEN :alo AND :ahi ORDER BY crossed_at LIMIT 1',
+				['asset' => $assetId, 'lap' => $lap['lap'], 'source' => $source, 'key' => $sessionKey,
+					'tlo' => $lap['total_ms'] - self::SAME_CROSSING_TOTAL_MS, 'thi' => $lap['total_ms'] + self::SAME_CROSSING_TOTAL_MS,
+					'alo' => Telemetry::dt($lap['crossed_ms'] - $window), 'ahi' => Telemetry::dt($lap['crossed_ms'] + $window)],
+			);
+			if ($other !== null) {
+				$this->s->execute(
+					'INSERT IGNORE INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :asset, :alias, :key, UTC_TIMESTAMP())',
+					['asset' => $assetId, 'alias' => $sessionKey, 'key' => $other],
+				);
+				return (string) $other;
+			}
+		}
+		return $sessionKey;
 	}
 
 	/**
@@ -563,7 +619,7 @@ final class Timing {
 				return false;
 			}
 			if ($plan['timing_session'] !== null && $plan['timing_session'] !== $t['session_key']) {
-				return 'This run sheet fills from an earlier timing session; Race Monitor now shows ' . ($t['session_name'] ?: 'another') . '. Switch fill off and on to follow the new one.';
+				return 'This run sheet fills from an earlier timing session; live timing now shows ' . ($t['session_name'] ?: 'another') . '. Switch fill off and on to follow the new one.';
 			}
 			if ($this->s->value('SELECT id FROM strategy_laps WHERE team_id = :team_id AND timing_lap_id = :t', ['t' => $t['id']]) !== null) {
 				return false;

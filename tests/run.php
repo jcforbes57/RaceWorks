@@ -1394,6 +1394,7 @@ check(isset($bgCars[$bgCar]) && !isset($bgCars[$bgNoDevice]) && $bgCars[$bgCar][
 $bgEv = array_column($bg['events'], null, 'id');
 check(isset($bgEv[$bgEvent]) && count(array_filter($bgEv, fn ($e) => $e['name'] === 'Last month')) === 0 && $bgEv[$bgEvent]['race_monitor_race'] === '4242' && $bgEv[$bgEvent]['starts_on'] === $bgToday, 'bridge: only events around today, with their Race Monitor race');
 check(array_column($bgEv[$bgEvent]['entries'], 'number', 'asset_id') === [$bgCar => '88', $bgNoDevice => ''], 'bridge: entries carry the event\'s race number');
+check(array_key_exists('redmist_event', $bgEv[$bgEvent]) && $bgEv[$bgEvent]['redmist_event'] === null, 'bridge: events carry their Red Mist event id (none here)');
 $bgB = (new Bridge($b))->follow();
 check(array_column($bgB['cars'], 'asset_id') === [$bgOther] && !str_contains(json_encode($bgB), $bgCar) && !str_contains(json_encode($bgB), 'Bridge race'), 'bridge: another team sees none of our cars or events');
 check($bg['podium_cookie'] === null, 'bridge: no cookie pasted yet');
@@ -3312,6 +3313,81 @@ check(str_contains($tsSheet, 'id="lap-clock" data-map-url="/strategy/' . $tsPlan
 // Deleting a track takes its sectors and corners with it.
 $a->delete('tracks', $tsTrackNoMap);
 check((int) $a->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrackNoMap]) === 0, 'sectors: deleting a track deletes its marks');
+// ── Red Mist as the primary live timing (migration 053, docs/redmist.md) ─────
+
+$rmName = db()->value('SELECT DATABASE()');
+check((int) db()->value("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = :d AND table_name = 'events' AND column_name = 'redmist_event' AND is_nullable = 'YES'", ['d' => $rmName]) === 1
+	&& (int) db()->value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = :d AND table_name = 'timing_session_aliases'", ['d' => $rmName]) === 1,
+	'red mist: migration 053 adds the event\'s Red Mist event (nullable) and the session aliases');
+check(RaceWorks\Resources::redmistEventId('https://redmist.racing/event/540') === 540 && RaceWorks\Resources::redmistEventId(' 485 ') === 485
+	&& RaceWorks\Resources::redmistEventId('https://api.redmist.racing/status/v2/Events/LoadEvent?eventId=12') === 12
+	&& RaceWorks\Resources::redmistEventId('cota') === null && RaceWorks\Resources::redmistEventId('0') === null, 'red mist: an event id from a link or a number');
+$rmPrep = function (array $in) {
+	$err = [];
+	$out = RaceWorks\Resources::get('events')['prepare']($in + ['name' => 'X', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06'], null, null, $err);
+	return [$out, $err];
+};
+[$rmOut, $rmErr] = $rmPrep(['redmist_event' => 'https://redmist.racing/event/540']);
+check($rmErr === [] && $rmOut['redmist_event'] === 540, 'event form: a pasted Red Mist link keeps its number');
+[$rmOut, $rmErr] = $rmPrep(['redmist_event' => 'somewhere']);
+check(isset($rmErr['redmist_event']), 'event form: anything else is refused, saying what to paste');
+[$rmOut, $rmErr] = $rmPrep(['redmist_event' => '']);
+check($rmErr === [] && $rmOut['redmist_event'] === null, 'event form: blank clears it');
+$rmFields = RaceWorks\Resources::get('events')['fields'](null);
+check(isset($rmFields['redmist_event']) && str_contains($rmFields['redmist_event']['after'], 'js/redmist-finder.js') && str_contains($rmFields['redmist_event']['after'], 'id="redmist-find"'),
+	'event form: the Red Mist field comes with its suggestions (redmist-finder.js)');
+
+// One session through two sources: laps a source switch sends twice are kept once, under the first key.
+$rmNow = (int) floor(microtime(true) * 1000) - 3600000;
+$rmCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '979', 'base_km' => 0]);
+$rmEvent = $a->insert('events', ['name' => 'Red Mist race', 'start_date' => gmdate('Y-m-d', intdiv($rmNow, 1000)), 'end_date' => gmdate('Y-m-d', intdiv($rmNow, 1000)),
+	'race_monitor_race' => '9900', 'redmist_event' => 540]);
+$rmEntry = $a->insert('event_entries', ['event_id' => $rmEvent, 'asset_id' => $rmCar, 'race_number' => '979']);
+$rmPlan = $a->insert('strategy_plans', ['event_id' => $rmEvent, 'entry_id' => $rmEntry, 'name' => 'Race', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($rmNow), 'timing_seq_base' => 0]);
+// Lap n crossed at start + n × 150 s. Red Mist's race time and crossing run 0.3 s and 0.4 s off Race Monitor's.
+$rmLap = fn (int $n, int $skew = 0) => ['lap' => $n, 'lap_ms' => 150000, 'total_ms' => $n * 150000 + $skew, 'crossed_ms' => $rmNow + $n * 150000 + $skew];
+$rmRows = fn () => $a->all('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $rmPlan]);
+$rmT = new Timing($a);
+$r = $rmT->record($a->find('strategy_plans', $rmPlan), $rmCar, '979', 'redmist:540:35', 'Sunday - 7 hour', [$rmLap(1), $rmLap(2), $rmLap(3)]);
+check($r['recorded'] === 3 && $r['filled'] === 3 && $r['session'] === 'redmist:540:35'
+	&& $a->column('SELECT DISTINCT source FROM timing_laps WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar]) === ['redmist'],
+	'red mist: its laps are kept (marked as Red Mist\'s) and fill the lap log');
+// Red Mist goes quiet; Race Monitor takes over and sends what it holds: laps 3 and 4.
+$r = $rmT->record($a->find('strategy_plans', $rmPlan), $rmCar, '979', 'rm:9900:2', 'Race', [$rmLap(3, -300), $rmLap(4, -300)]);
+check($r['session'] === 'redmist:540:35' && $r['recorded'] === 1 && $r['filled'] === 1 && $r['note'] === null,
+	'source switch: Race Monitor\'s lap 3 is Red Mist\'s lap 3 (same lap, race time within 2 s): kept once, and lap 4 fills on');
+check((int) $a->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar]) === 4 && count($rmRows()) === 4
+	&& $a->value("SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :c AND alias_key = 'rm:9900:2'", ['c' => $rmCar]) === 'redmist:540:35',
+	'source switch: four laps, four rows; Race Monitor\'s key is noted as an alias of Red Mist\'s');
+// Later Race Monitor laps carry no overlap, and still go on under Red Mist's key; Red Mist back with laps 4–6: only 6 is new.
+$r = $rmT->record($a->find('strategy_plans', $rmPlan), $rmCar, '979', 'rm:9900:2', 'Race', [$rmLap(5, -300)]);
+check($r['session'] === 'redmist:540:35' && $r['recorded'] === 1 && count($rmRows()) === 5, 'an alias\'s later laps go on under the session\'s key');
+$r = $rmT->record($a->find('strategy_plans', $rmPlan), $rmCar, '979', 'redmist:540:35', 'Sunday - 7 hour', [$rmLap(4), $rmLap(5), $rmLap(6)]);
+check($r['recorded'] === 1 && $r['filled'] === 1 && array_map('intval', array_column($rmRows(), 'seq')) === [1, 2, 3, 4, 5, 6],
+	'switching back: laps Race Monitor already sent aren\'t counted again');
+check((int) $a->value('SELECT COUNT(DISTINCT lap_no) FROM timing_laps WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar]) === 6
+	&& (int) $a->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar]) === 6, 'every lap once');
+// Not the same session: same lap number and race time, but crossed an hour apart (another session's lap 1).
+$r = $rmT->record(null, $rmCar, '979', 'rm:9900:3', 'Other', [['lap' => 1, 'lap_ms' => 150000, 'total_ms' => 150000, 'crossed_ms' => $rmNow + 150000 + 3000000]]);
+check($r['session'] === 'rm:9900:3' && $r['recorded'] === 1, 'a lap that only looks like a kept one (crossed far apart) isn\'t taken for it');
+// Same source, another session: never an alias (Race Monitor's next session is a new session).
+$r = $rmT->record(null, $rmCar, '979', 'redmist:540:36', 'Next', [$rmLap(2)]);
+check($r['session'] === 'redmist:540:36', 'the same source\'s other session is never an alias');
+check((int) $b->value('SELECT COUNT(*) FROM timing_session_aliases WHERE team_id = :team_id') === 0, 'another team sees no aliases');
+
+// The run sheet: Red Mist first, Race Monitor as backup, and the scripts that do it.
+$rmSheet = $tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer)->body;
+check(str_contains($rmSheet, '&quot;redmist&quot;:540') || str_contains($rmSheet, '"redmist":540'), 'run sheet: the field timing boot carries the Red Mist event');
+check(str_contains($rmSheet, 'js/msgpack.js') && str_contains($rmSheet, 'js/redmist.js') && str_contains($rmSheet, 'js/timing-source.js') && str_contains($rmSheet, 'Red Mist (Race Monitor as backup)'),
+	'run sheet: loads the Red Mist client and the source choice, and names both sources');
+$rmEventOnly = $a->insert('events', ['name' => 'Red Mist only', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06', 'redmist_event' => 485]);
+$rmPlanOnly = $a->insert('strategy_plans', ['event_id' => $rmEventOnly, 'name' => 'R', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000]);
+$rmBoot = \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
+check($rmBoot !== null && $rmBoot['redmist'] === 485 && $rmBoot['race'] === null, 'run sheet: an event with only a Red Mist event has live timing');
+$rmNone = $a->insert('events', ['name' => 'Nothing', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06']);
+check(\RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmNone), $a->find('strategy_plans', $rmPlanOnly), null, 0, null) === null, 'run sheet: neither source, no live timing');
+
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));

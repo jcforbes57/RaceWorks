@@ -34,6 +34,8 @@ $feedSwitch = function (string $lightId, ?string $url, bool $on, bool $ready) us
 };
 $telemetryReady = empty($telemetry['hidden']);
 $timingReady = !empty($fieldTiming);
+// Red Mist first, Race Monitor as the backup (public/js/timing-source.js); the light names the one in use once it's live.
+$timingName = !$timingReady ? '' : (!empty($fieldTiming['redmist']) ? (!empty($fieldTiming['race']) ? 'Red Mist (Race Monitor as backup)' : 'Red Mist') : 'Race Monitor');
 $editEvent = can('core.edit') ? ' <a href="' . e(url('/events/' . $event['id'] . '/edit')) . '">Edit event</a>' : '';
 $carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry['asset_id'] . '/edit')) . '">Edit car</a>' : '';
 $fuelCmds = $telemetryReady && can('strategy.edit');
@@ -56,7 +58,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 		<span class="vsep"></span>
 		<span class="dots2" id="feed-lights">
 			<?= $light('light-telemetry', 'Telemetry', (bool) $plan['telemetry_fill'], $telemetryReady ? 'Telemetry' : 'not set up for this car', $telemetryReady) ?>
-			<?= $light('light-timing', 'Live timing', (bool) $plan['timing_fill'], $timingReady ? 'Race Monitor' : 'no Race Monitor race on the event', $timingReady) ?>
+			<?= $light('light-timing', 'Live timing', (bool) $plan['timing_fill'], $timingReady ? $timingName : 'no Red Mist event or Race Monitor race on the event', $timingReady) ?>
 		</span>
 		<span class="vsep"></span>
 		<span class="control-state" id="control" aria-live="polite"></span>
@@ -111,7 +113,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 	</div>
 	<div class="feed-pop" id="pop-light-timing" role="dialog" aria-label="Live timing" hidden>
 		<h4>Live timing</h4>
-		<p id="timing-status"><?php if (!$timingReady): ?>Live timing: paste the event's Race Monitor link on the event to use it.<?= $editEvent ?><?php elseif (empty($fieldTiming['car'])): ?>Race Monitor: give this car its race number on the event roster to fill laps from it.<?php else: ?><?= $plan['timing_fill'] ? 'Race Monitor fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Race Monitor: off for this run sheet.' ?><?php endif; ?></p>
+		<p id="timing-status"><?php if (!$timingReady): ?>Live timing: paste the event's Red Mist or Race Monitor link on the event to use it.<?= $editEvent ?><?php elseif (empty($fieldTiming['car'])): ?>Live timing: give this car its race number on the event roster to fill laps from it.<?php else: ?><?= e($plan['timing_fill'] ? 'Official timing (' . $timingName . ') fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Live timing: off for this run sheet.') ?><?php endif; ?></p>
 		<?= $feedSwitch('light-timing', 'timing-fill', (bool) $plan['timing_fill'], $timingReady) ?>
 	</div>
 	<span id="fuel-command-status" class="fuel-cmd-status" aria-live="polite" hidden></span>
@@ -235,11 +237,11 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 <?= partial('strategy/_track_map', ['plan' => $plan, 'car' => $entry['race_number'] ?? null]) ?>
 
 <?php if (!empty($fieldTiming)): ?>
-<!-- The field, live from Race Monitor (public/js/rmonitor.js + field-timing.js) -->
+<!-- The field, live from Red Mist or Race Monitor (public/js/field-timing.js) -->
 <section class="field-timing" id="field-timing" aria-live="polite">
 	<div class="ft-head">
 		<h2>Field</h2>
-		<span class="ft-status muted small" id="ft-status">Looking for a live session on Race Monitor…</span>
+		<span class="ft-status muted small" id="ft-status">Looking for a live session…</span>
 	</div>
 	<div class="ft-us" id="ft-us"></div>
 	<div class="table-scroll">
@@ -360,6 +362,9 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 <script src="<?= e(asset('js/race-control.js')) ?>" defer></script>
 <?php if (!empty($fieldTiming)): ?>
 <script src="<?= e(asset('js/rmonitor.js')) ?>" defer></script>
+<script src="<?= e(asset('js/msgpack.js')) ?>" defer></script>
+<script src="<?= e(asset('js/redmist.js')) ?>" defer></script>
+<script src="<?= e(asset('js/timing-source.js')) ?>" defer></script>
 <script src="<?= e(asset('js/field-timing.js')) ?>" defer></script>
 <?php endif; ?>
 <?php if ($mode === 'race'): ?>

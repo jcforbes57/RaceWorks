@@ -30,17 +30,7 @@ final class TrackMapController {
 			'plan' => $plan,
 			'car' => $car,
 			// The run sheet's field-timing boot, read-only: this page never posts laps.
-			'fieldTiming' => $event['race_monitor_race'] ? [
-				'race' => $event['race_monitor_race'],
-				'car' => $car,
-				'ours' => array_values(array_filter(array_map('strval', scope()->column(
-					'SELECT race_number FROM event_entries WHERE team_id = :team_id AND event_id = :event AND race_number IS NOT NULL', ['event' => $event['id']],
-				)))),
-				'pitLossMs' => 0,
-				'host' => (string) ($_SERVER['HTTP_HOST'] ?? ''),
-				'post' => null,
-				'on' => (bool) $plan['timing_fill'],
-			] : null,
+			'fieldTiming' => StrategyController::fieldTimingBoot($event, $plan, $car, 0, null),
 		]);
 	}
 }

@@ -338,21 +338,10 @@ final class StrategyController {
 			'plan' => $plan,
 			'event' => $event,
 			'entry' => $entry,
-			// The field from Race Monitor (public/js/field-timing.js): the race, our
-			// car, every car we have entered, and what a stop costs.
-			'fieldTiming' => $event['race_monitor_race'] ? [
-				'race' => $event['race_monitor_race'],
-				'car' => $entry['race_number'] ?? null,
-				'ours' => array_values(array_filter(array_map('strval', scope()->column(
-					'SELECT race_number FROM event_entries WHERE team_id = :team_id AND event_id = :event AND race_number IS NOT NULL', ['event' => $event['id']],
-				)))),
-				'pitLossMs' => (int) $plan['pit_lane_ms'] + max((int) $plan['min_stop_ms'], (int) round((float) $plan['full_fill_seconds'] * 1000)),
-				'host' => (string) ($_SERVER['HTTP_HOST'] ?? ''),
-				// Sends our car's laps to the server (kept for the car; fill the log when on).
-				'post' => can('strategy.edit') && !empty($entry['race_number']) ? '/strategy/' . $plan['id'] . '/timing' : null,
-				// Live timing on for this sheet: off, no screen reads Race Monitor.
-				'on' => (bool) $plan['timing_fill'],
-			] : null,
+			// The field from live timing (public/js/field-timing.js).
+			'fieldTiming' => self::fieldTimingBoot($event, $plan, $entry['race_number'] ?? null,
+				(int) $plan['pit_lane_ms'] + max((int) $plan['min_stop_ms'], (int) round((float) $plan['full_fill_seconds'] * 1000)),
+				can('strategy.edit') && !empty($entry['race_number']) ? '/strategy/' . $plan['id'] . '/timing' : null),
 			'zone' => Lookup::eventZone($event),
 			'telemetry' => $telemetry,
 			'rateRows' => scope()->all(
@@ -659,8 +648,37 @@ final class StrategyController {
 	}
 
 	/**
-	 * Official laps for this sheet's car, sent by the page's Race Monitor
-	 * feed (field-timing.js): {session: {key, name}, car, sent_ms, laps:
+	 * What field-timing.js needs for a run sheet (or its track map): the
+	 * event's live timing (its Red Mist event, the primary, and its Race
+	 * Monitor race, the backup; either may be missing), our car, every car we
+	 * have entered, what a stop costs, and where to send our laps (null: this
+	 * page doesn't). Null when the event has neither source.
+	 */
+	public static function fieldTimingBoot(array $event, array $plan, mixed $car, int $pitLossMs, ?string $post): ?array {
+		$race = $event['race_monitor_race'] ?: null;
+		$redmist = $event['redmist_event'] ? (int) $event['redmist_event'] : null;
+		if ($race === null && $redmist === null) {
+			return null;
+		}
+		return [
+			'race' => $race,
+			'redmist' => $redmist,
+			'car' => $car === null || $car === '' ? null : (string) $car,
+			'ours' => array_values(array_filter(array_map('strval', scope()->column(
+				'SELECT race_number FROM event_entries WHERE team_id = :team_id AND event_id = :event AND race_number IS NOT NULL', ['event' => $event['id']],
+			)))),
+			'pitLossMs' => $pitLossMs,
+			'host' => (string) ($_SERVER['HTTP_HOST'] ?? ''),
+			// Sends our car's laps to the server (kept for the car; fill the log when on).
+			'post' => $post,
+			// Live timing on for this sheet: off, no screen reads Red Mist or Race Monitor.
+			'on' => (bool) $plan['timing_fill'],
+		];
+	}
+
+	/**
+	 * Official laps for this sheet's car, sent by the page's live timing
+	 * (field-timing.js, Red Mist or Race Monitor): {session: {key, name}, car, sent_ms, laps:
 	 * [{lap, lap_ms, total_ms, crossed_ms}]}. crossed_ms is on the browser's
 	 * clock; sent_ms (the browser's clock when sent) puts it on the server's.
 	 * Any browser with strategy.edit may send: a lap is kept once per car.
@@ -684,6 +702,7 @@ final class StrategyController {
 		$name = mb_substr(trim((string) ($body['session']['name'] ?? '')), 0, 120) ?: null;
 		$timing = new Timing(scope());
 		$result = $timing->record($plan, $entry['asset_id'], $car, $key, $name, $laps);
+		$key = $result['session'];
 		$timing->classBest($key, $name, $body['class_best'] ?? null);
 		Timing::noteSession(scope(), $plan, $key, is_array($body['class_best'] ?? null) ? (string) ($body['class_best']['class'] ?? '') : null);
 		return Response::json(['ok' => true] + $result + ['revision' => (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $id])]);

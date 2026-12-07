@@ -98,6 +98,42 @@
 		return x;
 	}
 
+	/**
+	 * A car's lap count and its race time at the line (Race Monitor's $G, a
+	 * Red Mist lap). Keeps one history point per completed lap (gaps and
+	 * trends are built from these) and the crossing's lap number.
+	 */
+	function noteLaps(c, laps, total) {
+		if (laps !== null && total !== null && (c.history.length === 0 || c.history[c.history.length - 1].laps !== laps)) {
+			c.history.push({ laps: laps, totalMs: total });
+			if (c.history.length > 400) { c.history.shift(); }
+		}
+		if (laps !== null && laps > 0 && total !== null) { crossing(c, total).lap = laps; }
+		c.laps = laps; c.totalMs = total;
+	}
+
+	/** A car's last lap time and the race time it ended at ($J, a Red Mist lap): the crossing's lap time. */
+	function noteLapTime(c, lastMs, total) {
+		c.lastMs = lastMs;
+		if (total !== null) {
+			c.totalMs = total;
+			if (lastMs !== null) { crossing(c, total).lapMs = lastMs; }
+		}
+	}
+
+	/**
+	 * The session's race clock read at `now`. Race time comes in whole
+	 * seconds and arrives late, so now − race time is never earlier than the
+	 * real start: the earliest seen is the closest (a jump of over 5 s later
+	 * means the clock restarted).
+	 */
+	Session.prototype.noteRaceTime = function (raceMs, now) {
+		if (raceMs !== null && raceMs > 0) {
+			var start = now - raceMs;
+			if (this.startedAt === null || start < this.startedAt || start - this.startedAt > 5000) { this.startedAt = start; }
+		}
+	};
+
 	/** Apply one message (one or more lines). Returns true when anything changed. */
 	Session.prototype.feed = function (text, now) {
 		var changed = false;
@@ -110,14 +146,7 @@
 			try {
 				if (rec === '$F' && f.length >= 6) {
 					this.lapsToGo = f[1]; this.timeToGo = f[2]; this.timeOfDay = f[3]; this.flag = f[5];
-					// Race time comes in whole seconds and arrives late, so now − race
-					// time is never earlier than the real start: the earliest seen is
-					// the closest (a jump of over 5 s later means the clock restarted).
-					var raceMs = toMs(f[4]);
-					if (raceMs !== null && raceMs > 0) {
-						var start = now - raceMs;
-						if (this.startedAt === null || start < this.startedAt || start - this.startedAt > 5000) { this.startedAt = start; }
-					}
+					this.noteRaceTime(toMs(f[4]), now);
 				} else if (rec === '$A' && f.length >= 8) {
 					c = this.car(f[1]); c.number = f[2]; c.name = (f[4] + ' ' + f[5]).trim(); c.classId = f[7]; changed = true;
 				} else if (rec === '$COMP' && f.length >= 8) {
@@ -132,25 +161,11 @@
 				} else if (rec === '$G' && f.length >= 5) {
 					c = this.car(f[2]);
 					c.position = parseInt(f[1], 10) || null;
-					var laps = f[3] === '' ? null : parseInt(f[3], 10);
-					var total = toMs(f[4]);
-					// Keep one point per completed lap: the gap history is built from these.
-					if (laps !== null && total !== null && (c.history.length === 0 || c.history[c.history.length - 1].laps !== laps)) {
-						c.history.push({ laps: laps, totalMs: total });
-						if (c.history.length > 400) { c.history.shift(); }
-					}
-					if (laps !== null && laps > 0 && total !== null) { crossing(c, total).lap = laps; }
-					c.laps = laps; c.totalMs = total; changed = true;
+					noteLaps(c, f[3] === '' ? null : parseInt(f[3], 10), toMs(f[4])); changed = true;
 				} else if (rec === '$H' && f.length >= 5) {
 					c = this.car(f[2]); c.bestPosition = parseInt(f[1], 10) || null; c.bestLap = f[3]; c.bestMs = toMs(f[4]); changed = true;
 				} else if (rec === '$J' && f.length >= 4) {
-					c = this.car(f[1]); c.lastMs = toMs(f[2]);
-					var t = toMs(f[3]);
-					if (t !== null) {
-						c.totalMs = t;
-						if (c.lastMs !== null) { crossing(c, t).lapMs = c.lastMs; }
-					}
-					changed = true;
+					c = this.car(f[1]); noteLapTime(c, toMs(f[2]), toMs(f[3])); changed = true;
 				} else if (rec === '$RMLT' && f.length >= 3) {
 					// The car's latest crossing, on the timing system's clock.
 					c = this.car(f[1]);
@@ -322,5 +337,5 @@
 		};
 	}
 
-	return { Session: Session, toMs: toMs, fields: fields, gap: gap, trend: trend, around: around, pitGhost: pitGhost };
+	return { Session: Session, toMs: toMs, fields: fields, gap: gap, trend: trend, around: around, pitGhost: pitGhost, noteLaps: noteLaps, noteLapTime: noteLapTime };
 }));

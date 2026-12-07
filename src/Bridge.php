@@ -46,7 +46,7 @@ final class Bridge {
 		unset($car);
 		$events = [];
 		$rows = $this->s->all(
-			'SELECT e.id, e.name, e.start_date, e.end_date, e.race_monitor_race, e.track_id, t.name AS track_name, t.short_name AS track_short, COALESCE(t.timezone, tm.timezone) AS zone
+			'SELECT e.id, e.name, e.start_date, e.end_date, e.race_monitor_race, e.redmist_event, e.track_id, t.name AS track_name, t.short_name AS track_short, COALESCE(t.timezone, tm.timezone) AS zone
 			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id JOIN teams tm ON tm.id = e.team_id
 			 WHERE e.team_id = :team_id AND e.start_date <= DATE_ADD(UTC_DATE(), INTERVAL 3 DAY) AND e.end_date >= DATE_SUB(UTC_DATE(), INTERVAL 3 DAY)
 			 ORDER BY e.start_date, e.id',
@@ -58,6 +58,8 @@ final class Bridge {
 			$events[] = [
 				'id' => $e['id'], 'name' => $e['name'], 'starts_on' => $e['start_date'], 'ends_on' => $e['end_date'],
 				'timezone' => $e['zone'], 'race_monitor_race' => $e['race_monitor_race'] ?: null,
+				// The event's Red Mist event id (docs/redmist.md): the primary live timing when set.
+				'redmist_event' => $e['redmist_event'] === null ? null : (int) $e['redmist_event'],
 				// The event's track, for GET /api/tracks/{slug}.json (sectors and corners).
 				'track' => $e['track_id'] ? ['id' => $e['track_id'], 'slug' => TrackSectors::slugOf(['name' => $e['track_name'], 'short_name' => $e['track_short']]), 'name' => $e['track_name']] : null,
 				'entries' => $this->s->all(
@@ -233,14 +235,16 @@ final class Bridge {
 		foreach ($buckets as $b) {
 			$plan = $b['plan'] === null ? null : $this->s->find('strategy_plans', $b['plan']);
 			// record() takes at most MAX_LAPS a call.
+			$session = $b['session'];
 			foreach (array_chunk($b['laps'], Timing::MAX_LAPS) as $laps) {
 				$r = $timing->record($plan, $b['asset_id'], $b['number'], $b['session'], $b['name'], $laps);
 				$out['laps'] += $r['recorded'];
 				$out['filled'] += $r['filled'];
+				$session = $r['session'];
 			}
 			// The sheet these laps filled (or would) learns which timing session it saw, judged at the lap's crossing.
 			if ($plan !== null) {
-				Timing::noteSession($this->s, $this->s->find('strategy_plans', $plan['id']), $b['session'], null, intdiv(max(array_column($b['laps'], 'crossed_ms')), 1000));
+				Timing::noteSession($this->s, $this->s->find('strategy_plans', $plan['id']), $session, null, intdiv(max(array_column($b['laps'], 'crossed_ms')), 1000));
 			}
 		}
 		// A new official flag can change laps already filled from the FT200's flags.

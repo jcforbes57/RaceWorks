@@ -1,0 +1,354 @@
+// Tests for public/js/redmist.js (Red Mist live timing). Run: node tests/redmist.test.js
+// Driven by real stored laps from WRL COTA 2026 (tests/fixtures/redmist-cota-35.json, names replaced).
+const assert = require('assert');
+const R = require('../public/js/rmonitor.js');
+const RM = require('../public/js/redmist.js');
+const M = require('../public/js/msgpack.js');
+const P = require('./redmist-replay.js');
+const rows = require('./fixtures/redmist-cota-35.json').rows;
+
+let passed = 0;
+const pending = [];
+function test(name, fn) {
+	try {
+		const r = fn();
+		if (r && typeof r.then === 'function') {
+			pending.push(r.then(() => { passed++; }, (e) => { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; }));
+			return;
+		}
+		passed++;
+	} catch (e) { console.error('FAIL ' + name + '\n  ' + e.stack); process.exitCode = 1; }
+}
+
+const START = Date.UTC(2026, 11, 6, 14, 0, 0);   // the wall clock when race time was 0, for these tests
+const rowsOf = (n) => rows.filter((r) => r.n === n).sort((a, b) => a.llp - b.llp);
+const row = (n, lap) => rows.find((r) => r.n === n && r.llp === lap);
+
+/** The session at race time atMs: the snapshot then, and the live feed after it up to untilMs. */
+function sessionAt(atMs, untilMs) {
+	const s = new RM.Session();
+	s.applyState(P.snapshotAt(rows, atMs), START + atMs);
+	for (const ev of P.replay(rows)) {
+		if (ev.atMs <= atMs || ev.atMs > untilMs) { continue; }
+		if (ev.session) { s.applySessionPatch(ev.session, START + ev.atMs); } else { s.applyCarPatches(ev.cars, START + ev.atMs); }
+	}
+	return s;
+}
+
+test('the snapshot gives the field: names, classes, laps, times, positions', () => {
+	const at = P.toMs(row('979', 5).ttm);
+	const s = sessionAt(at, at);
+	const us = s.byNumber('979');
+	assert.strictEqual(s.name, 'Sunday - 7 hour');
+	assert.strictEqual(s.sessionId, '35');
+	assert.strictEqual(s.flag, 'Green');
+	assert.strictEqual(us.name, 'Team 979');
+	assert.strictEqual(us.classId, 'GTO');
+	assert.strictEqual(s.classes.GTO, 'GTO');
+	assert.strictEqual(us.laps, 5);
+	assert.strictEqual(us.totalMs, P.toMs(row('979', 5).ttm));
+	assert.strictEqual(us.lastMs, P.toMs(row('979', 5).ltm));
+	assert.strictEqual(us.position, row('979', 5).ovp);
+	assert.strictEqual(us.driver, 'Driver 979-1');
+	assert.ok(us.lat > 30 && us.lat < 30.2 && us.lon < -97.6, 'GPS kept');
+	assert.strictEqual(s.order('GTO').length, 5);
+	// The lap the snapshot holds is a crossing: it's how a switch of source lines up with laps already sent.
+	assert.deepStrictEqual(s.crossings('979').map((x) => x.lap), [5]);
+});
+
+test('laps after the snapshot become crossings, history and gaps, matching the stored laps exactly', () => {
+	const from = P.toMs(row('979', 3).ttm);
+	const to = P.toMs(row('979', 11).ttm);
+	const s = sessionAt(from, to);
+	const xs = s.crossings('979');
+	assert.deepStrictEqual(xs.map((x) => x.lap), [3, 4, 5, 6, 7, 8, 9, 10, 11]);
+	xs.forEach((x) => {
+		const r = row('979', x.lap);
+		assert.strictEqual(x.lapMs, P.toMs(r.ltm), 'lap ' + x.lap + ' time');
+		assert.strictEqual(x.totalMs, P.toMs(r.ttm), 'lap ' + x.lap + ' race time');
+		assert.strictEqual(x.crossedMs, START + x.totalMs, 'crossed at the start plus its race time');
+	});
+	// Race gap to another GTO car at a lap both completed: the difference of their race times there.
+	const other = s.byNumber('316');
+	const lap = Math.min(other.laps, s.byNumber('979').laps);
+	const g = R.gap(s.byNumber('979'), other);
+	if (P.toMs(row('316', lap).ttm) >= P.toMs(row('979', lap).ttm)) {
+		assert.strictEqual(g.ms, P.toMs(row('316', lap).ttm) - P.toMs(row('979', lap).ttm));
+	}
+	const a = R.around(s, '979');
+	assert.strictEqual(a.classSize, 5);
+	assert.ok(a.ahead || a.behind, 'a car around us');
+});
+
+test('the pit lap: lap included pit, pit count and duration kept; a placeholder pit time is dropped', () => {
+	const at = P.toMs(row('979', 12).ttm);
+	const s = sessionAt(P.toMs(row('979', 11).ttm), at);
+	const us = s.byNumber('979');
+	assert.strictEqual(us.laps, 12);
+	assert.strictEqual(us.lapIncludedPit, true);
+	assert.strictEqual(us.lastPitMs, row('979', 12).lpsd);
+	assert.strictEqual(us.pitEntryMs, null, '0001-04-11 is Red Mist\'s placeholder, not a time');
+	assert.strictEqual(us.pitStopStartMs, Date.parse(row('979', 12).pst));
+});
+
+test('a lap time arriving on its own pairs with the crossing at the race time held', () => {
+	const s = new RM.Session();
+	const a = new Array(73).fill(null);
+	a[2] = '979'; a[4] = 'GTO'; a[15] = 7; a[13] = '01:00:00.000';
+	s.applyCarPatches([a], START);
+	const b = new Array(73).fill(null);
+	b[2] = '979'; b[14] = '00:02:31.500';
+	s.applyCarPatches([b], START + 50);
+	assert.deepStrictEqual(s.crossings('979').map((x) => [x.lap, x.lapMs, x.totalMs]), [[7, 151500, 3600000]]);
+	// A repeat of the same lap count (another field changed) doesn't make a second crossing.
+	const c = new Array(73).fill(null);
+	c[2] = '979'; c[15] = 7; c[13] = '01:00:00.000'; c[20] = 3;
+	s.applyCarPatches([c], START + 900);
+	assert.strictEqual(s.crossings('979').length, 1);
+	assert.strictEqual(s.byNumber('979').position, 3);
+});
+
+test('a new session id starts afresh; flags read in Race Monitor\'s words; practice orders by best lap', () => {
+	const s = sessionAt(P.toMs(row('979', 4).ttm), P.toMs(row('979', 4).ttm));
+	const p = new Array(38).fill(null);
+	p[2] = 36; p[3] = 'Practice'; p[8] = true; p[15] = 5;
+	s.applySessionPatch(p, START);
+	assert.strictEqual(Object.keys(s.cars).length, 0);
+	assert.strictEqual(s.name, 'Practice');
+	assert.strictEqual(s.flag, 'Finish');
+	assert.strictEqual(s.sortMode, 'qualifying');
+	const car = (n, best) => { const a = new Array(73).fill(null); a[2] = n; a[4] = 'GTO'; a[5] = best; return a; };
+	s.applyCarPatches([car('1', '00:02:35.000'), car('2', '00:02:31.000'), car('3', '')], START);
+	assert.deepStrictEqual(s.order('GTO').map((c) => c.number), ['2', '1', '3']);
+	assert.deepStrictEqual(Object.values(RM.FLAGS).includes('Code 60'), true);
+});
+
+test('the race clock gives the session start: the earliest now minus race time', () => {
+	const s = new RM.Session();
+	const p = (t) => { const a = new Array(38).fill(null); a[2] = 35; a[7] = t; return a; };
+	s.applySessionPatch(p('01:00:00'), START + 3600000 + 700);
+	s.applySessionPatch(p('01:00:01'), START + 3601000 + 200);
+	assert.strictEqual(s.startedAt, START + 200);
+});
+
+// ── SignalR framing ───────────────────────────────────────────────────────
+
+test('frames: a VarInt length then MessagePack; several to a frame; long ones use more length bytes', () => {
+	const a = RM.frame([6]);
+	assert.deepStrictEqual(Array.from(a), [2, 0x91, 6]);
+	const big = RM.frame([1, {}, null, 'ReceiveCarPatches', [[P.carArray(rows[0])]], []]);
+	assert.ok(big[0] & 0x80, 'two length bytes past 127');
+	const both = new Uint8Array([...a, ...big]);
+	const out = RM.unframe(both);
+	assert.strictEqual(out.length, 2);
+	assert.deepStrictEqual(out[0], [6]);
+	assert.strictEqual(out[1][3], 'ReceiveCarPatches');
+	assert.strictEqual(out[1][4][0][0][2], rows[0].n);
+	assert.throws(() => RM.unframe(big.subarray(0, big.length - 1)), /past its frame/);
+});
+
+test('the handshake reply: {} then the separator, anything after it is messages; an error refuses', () => {
+	const ok = new Uint8Array([...Buffer.from('{}\u001e'), ...RM.frame([6])]);
+	const r = RM.handshakeReply(ok);
+	assert.strictEqual(r.error, null);
+	assert.deepStrictEqual(RM.unframe(r.rest), [[6]]);
+	assert.strictEqual(RM.handshakeReply(Buffer.from('{"error":"nope"}\u001e')).error, 'nope');
+	assert.strictEqual(RM.handshakeReply(Buffer.from('{}')), null, 'not complete yet');
+	assert.strictEqual(RM.HANDSHAKE, '{"protocol":"messagepack","version":1}\u001e');
+});
+
+// ── Hub and Feed, against a fake socket ───────────────────────────────────
+
+function fakeClock() {
+	const c = { t: START, timers: [] };
+	c.now = () => c.t;
+	c.setTimeout = (fn, ms) => { const id = { fn, at: c.t + ms }; c.timers.push(id); return id; };
+	c.clearTimeout = (id) => { c.timers = c.timers.filter((x) => x !== id); };
+	c.advance = async (ms) => {
+		const end = c.t + ms;
+		for (;;) {
+			c.timers.sort((x, y) => x.at - y.at);
+			const next = c.timers[0];
+			if (!next || next.at > end) { break; }
+			c.timers.shift();
+			c.t = next.at;
+			next.fn();
+			await flush();
+		}
+		c.t = end;
+		await flush();
+	};
+	return c;
+}
+const flush = () => new Promise((r) => setImmediate(r));
+
+/** A WebSocket the test plays the server for. */
+function fakeSockets(server) {
+	const made = [];
+	function FakeWS(url) {
+		this.url = url; this.sent = []; this.readyState = 0; made.push(this);
+		setImmediate(() => { this.readyState = 1; this.onopen && this.onopen(); });
+	}
+	FakeWS.prototype.send = function (d) {
+		this.sent.push(d);
+		if (typeof d === 'string') { server.handshake(this, d); return; }
+		RM.unframe(d).forEach((m) => server.message(this, m));
+	};
+	FakeWS.prototype.close = function () { if (this.readyState === 3) { return; } this.readyState = 3; setImmediate(() => this.onclose && this.onclose({ code: 1000 })); };
+	FakeWS.prototype.receive = function (bytes) { this.onmessage && this.onmessage({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }); };
+	FakeWS.prototype.drop = function () { this.readyState = 3; this.onclose && this.onclose({ code: 1006 }); };
+	return { FakeWS, made };
+}
+
+function hubServer(opts) {
+	opts = opts || {};
+	const s = { subs: [], invocations: [] };
+	s.handshake = (ws, text) => {
+		s.hello = text;
+		setImmediate(() => ws.receive(new Uint8Array(Buffer.from(opts.refuse ? '{"error":"no"}\u001e' : '{}\u001e'))));
+	};
+	s.message = (ws, m) => {
+		if (m[0] === 1) {
+			s.invocations.push(m);
+			if (m[3] === 'SubscribeToEventV2') { s.subs.push(m[4][0]); }
+			setImmediate(() => ws.receive(RM.frame([3, {}, m[2], 2])));
+		}
+		// The real server keeps the line alive with its own pings (every 15 s): answer each of ours with one.
+		if (m[0] === 6 && !opts.mute) { setImmediate(() => ws.receive(RM.frame([6]))); }
+	};
+	return s;
+}
+
+test('the hub: handshake, a call and its completion, server calls dispatched, pings sent, silence closes', async () => {
+	const clock = fakeClock();
+	const server = hubServer({ mute: true });
+	const { FakeWS, made } = fakeSockets(server);
+	const hub = new RM.Hub('wss://example.test/hub', { WebSocket: FakeWS, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, now: clock.now });
+	const got = [];
+	hub.on('ReceiveCarPatches', (p) => got.push(p));
+	let closed = null;
+	hub.onclose((why) => { closed = why; });
+	await hub.start();
+	assert.strictEqual(server.hello, RM.HANDSHAKE);
+	await hub.invoke('SubscribeToEventV2', [540]);
+	assert.deepStrictEqual(server.subs, [540]);
+	made[0].receive(RM.frame([1, {}, null, 'ReceiveCarPatches', [[P.carArray(rows[0])]], []]));
+	assert.strictEqual(got.length, 1);
+	await clock.advance(15000);
+	assert.ok(made[0].sent.some((d) => typeof d !== 'string' && d.length === 3 && d[2] === 6), 'a ping');
+	assert.strictEqual(closed, null);
+	await clock.advance(15001);
+	assert.match(String(closed), /no reply from Red Mist for 30 s/);
+});
+
+test('the hub: a refused handshake rejects start', async () => {
+	const { FakeWS } = fakeSockets(hubServer({ refuse: true }));
+	const hub = new RM.Hub('wss://x', { WebSocket: FakeWS });
+	await assert.rejects(hub.start(), /refused the connection: no/);
+});
+
+function fakeFetch(answer) {
+	const calls = [];
+	const f = (url, init) => {
+		calls.push(url);
+		const a = answer(url);
+		return Promise.resolve({
+			status: a.status, ok: a.status >= 200 && a.status < 300,
+			arrayBuffer: () => Promise.resolve(a.body ? M.encode(a.body).buffer : new ArrayBuffer(0)),
+			json: () => Promise.resolve(a.json),
+		});
+	};
+	f.calls = calls;
+	return f;
+}
+
+test('the feed: subscribes, takes the snapshot, then patches (one sent before the snapshot too)', async () => {
+	const clock = fakeClock();
+	const server = hubServer();
+	const { FakeWS, made } = fakeSockets(server);
+	const at = P.toMs(row('979', 5).ttm);
+	const fetchFn = fakeFetch(() => ({ status: 200, body: P.snapshotAt(rows, at) }));
+	const statuses = [];
+	const feed = new RM.Feed({ eventId: 540, api: 'https://api.test', hub: 'wss://hub.test', fetch: fetchFn, WebSocket: FakeWS,
+		now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, onStatus: (s) => statuses.push(s.state) });
+	// A patch the server sends right after the subscribe, before the snapshot is in.
+	const origMessage = server.message;
+	server.message = (ws, m) => {
+		origMessage(ws, m);
+		if (m[3] === 'SubscribeToEventV2') {
+			const p = P.carArray(row('979', 6));
+			setImmediate(() => ws.receive(RM.frame([1, {}, null, 'ReceiveCarPatches', [[p]], []])));
+		}
+	};
+	feed.start();
+	await clock.advance(10);
+	await flush(); await flush();
+	assert.deepStrictEqual(server.subs, [540]);
+	assert.match(fetchFn.calls[0], /GetCurrentSessionState\?eventId=540$/);
+	assert.strictEqual(feed.status.state, 'live');
+	assert.strictEqual(feed.session.byNumber('979').laps, 6, 'the early patch went on top of the snapshot');
+	assert.deepStrictEqual(feed.session.crossings('979').map((x) => x.lap), [5, 6]);
+	assert.ok(feed.connected());
+	made[0].receive(RM.frame([1, {}, null, 'ReceiveCarPatches', [[P.carArray(row('979', 7))]], []]));
+	assert.strictEqual(feed.session.byNumber('979').laps, 7);
+	assert.strictEqual(feed.lastData, clock.t);
+	// Dropped: retries on the backoff, keeping the session and its history.
+	made[0].drop();
+	assert.strictEqual(feed.status.state, 'retrying');
+	assert.match(feed.status.text, /trying again in 1 s/);
+	await clock.advance(1000);
+	await flush(); await flush();
+	assert.strictEqual(made.length, 2);
+	assert.strictEqual(feed.status.state, 'live');
+	assert.deepStrictEqual(feed.session.crossings('979').map((x) => x.lap), [5, 6, 7]);
+	feed.stop();
+	assert.strictEqual(feed.status.state, 'stopped');
+	assert.ok(statuses.includes('connecting'));
+});
+
+test('the feed: no live session (404) says so and looks again on the backoff; quiet past 45 s reconnects', async () => {
+	const clock = fakeClock();
+	const { FakeWS, made } = fakeSockets(hubServer());
+	let live = false;
+	const at = P.toMs(row('979', 5).ttm);
+	const fetchFn = fakeFetch(() => (live ? { status: 200, body: P.snapshotAt(rows, at) } : { status: 404 }));
+	const feed = new RM.Feed({ eventId: 540, fetch: fetchFn, WebSocket: FakeWS, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+	feed.start();
+	await clock.advance(10); await flush(); await flush(); await flush();
+	assert.strictEqual(feed.status.state, 'nosession');
+	await clock.advance(1000); await flush(); await flush(); await flush();
+	assert.strictEqual(made.length, 2);
+	assert.strictEqual(feed.status.state, 'nosession');
+	assert.strictEqual(feed.attempt, 2, 'two looks so far: the next waits 2 s');
+	live = true;
+	await clock.advance(2000); await flush(); await flush(); await flush();
+	assert.strictEqual(feed.status.state, 'live');
+	await clock.advance(51000); await flush(); await flush();
+	assert.strictEqual(feed.status.state, 'retrying');
+	assert.match(feed.status.text, /no update from Red Mist for 45 s/);
+	feed.stop();
+});
+
+// ── Events ────────────────────────────────────────────────────────────────
+
+const LIST = [
+	{ eid: 576, oid: 25, on: 'ChampCar', en: 'TireRack.com VIR Fall 7hr', ed: '2026-12-06', l: false, t: 'VIR' },
+	{ eid: 540, oid: 1, on: 'World Racing League', en: 'World Racing League - Circuit of the Amerias', ed: '2026-12-03', l: true, t: 'Circuit of the Americas' },
+	{ eid: 534, oid: 84, on: 'PCA Club Racing', en: '', ed: '2026-11-23', l: false, t: 'Orbits Simulator' },
+	{ eid: 530, oid: 20, on: 'Lucky Dog', en: 'LDRL - 1000 Miles of Thunderhill 2026', ed: '2026-11-14', l: false, t: 'Thunderhill Raceway Park' },
+];
+
+test('events: find ours and whether it is live; suggest by date, track and series; read a pasted link', () => {
+	assert.deepStrictEqual(RM.findEvent(LIST, 540), { id: 540, live: true, name: 'World Racing League - Circuit of the Amerias', org: 'World Racing League', date: '2026-12-03', track: 'Circuit of the Americas', private: false });
+	assert.strictEqual(RM.findEvent(LIST, '576').live, false);
+	assert.strictEqual(RM.findEvent(LIST, 1), null);
+	const s = RM.suggest(LIST, { start: '2026-12-03', end: '2026-12-06', track: 'COTA - Circuit of the Americas', series: 'World Racing League' });
+	assert.deepStrictEqual(s.map((e) => e.id), [540, 576]);
+	assert.deepStrictEqual(s[0].why, ['date', 'track', 'series']);
+	assert.deepStrictEqual(RM.suggest(LIST, { start: '2026-10-01', end: '2026-10-02' }), []);
+	assert.strictEqual(RM.eventIdFrom('https://redmist.racing/event/540'), 540);
+	assert.strictEqual(RM.eventIdFrom(' 485 '), 485);
+	assert.strictEqual(RM.eventIdFrom('cota'), null);
+});
+
+Promise.all(pending).then(() => console.log('redmist: ' + passed + ' passed'));
