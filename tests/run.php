@@ -2180,11 +2180,10 @@ $lvClear = Live::payload($a, $lvCarRow, $lvNow);
 check($lvClear['flag'] === ['official' => 'Green', 'local' => null, 'code35' => false] && $lvClear['lap']['predicted_ms'] === 147750 && $lvClear['lap']['delta_ms'] === -70 && $lvClear['lap']['pred_utc'] === $lvNow - 3000, 'live JSON: under green the logger\'s predicted lap and delta are given');
 $a->execute('UPDATE timing_laps SET lap_ms = lap_ms + 1 WHERE team_id = :team_id AND asset_id = :a', ['a' => $lvCar]);
 check(Live::payload($a, $lvCarRow, $lvNow)['lap']['last_ms'] === 150101, 'live JSON: the previous lap is official timing\'s when it has one');
-// The standings come under a key that is an alias of the session's: laps and the class best are under the session's key, the flags under the alias.
+// The standings come under a key that is an alias of the session's: the laps are under the session's key; the flags and the bridge's class best under the alias.
 $lvSess = (string) $a->value('SELECT session_key FROM timing_standings WHERE team_id = :team_id AND asset_id = :a ORDER BY at_ms DESC LIMIT 1', ['a' => $lvCar]);
 $a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, :k, 'redmist:600:1', UTC_TIMESTAMP())", ['c' => $lvCar, 'k' => $lvSess]);
 $a->execute("UPDATE timing_laps SET session_key = 'redmist:600:1' WHERE team_id = :team_id AND asset_id = :a AND session_key = :k", ['a' => $lvCar, 'k' => $lvSess]);
-$a->execute("UPDATE timing_class_bests SET session_key = 'redmist:600:1' WHERE team_id = :team_id AND session_key = :k", ['k' => $lvSess]);
 $lvAlias = Live::payload($a, $lvCarRow, $lvNow);
 check($lvAlias['lap']['last_ms'] === 150101 && $lvAlias['lap']['best_ms'] === 141004 && $lvAlias['lap']['class_best_ms'] === 139800 && $lvAlias['flag']['official'] === 'Green',
 	'live JSON: standings under an alias still find the session\'s laps, class best and flags');

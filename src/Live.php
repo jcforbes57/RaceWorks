@@ -223,22 +223,23 @@ final class Live {
 			'SELECT * FROM timing_standings WHERE team_id = :team_id AND asset_id = :a AND at_ms >= :since ORDER BY at_ms DESC LIMIT 1',
 			['a' => $car['id'], 'since' => $nowMs - self::STANDING_FRESH_MS],
 		);
-		// Laps and class bests are kept under the session's key; the standings may come under an alias of it, and flags under either.
-		$session = isset($st['session_key']) ? (new Timing($s))->canonicalKey((string) $car['id'], (string) $st['session_key']) : null;
+		// One session may be known by two keys (Timing aliases): the standings, laps, flags and class bests may each come under either.
+		$session = $st['session_key'] ?? null;
 
 		$lap = ['number' => $st['laps'] ?? null, 'last_ms' => null, 'best_ms' => null, 'class_best_ms' => null, 'class_best_car' => null];
 		$official = null;
 		if ($session !== null) {
-			$lap['last_ms'] = self::int($s->value('SELECT lap_ms FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND session_key = :k ORDER BY lap_no DESC LIMIT 1', ['a' => $car['id'], 'k' => $session]));
-			$lap['best_ms'] = self::int($s->value('SELECT MIN(lap_ms) FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND session_key = :k', ['a' => $car['id'], 'k' => $session]));
-			$cb = $s->one('SELECT best_ms, best_car FROM timing_class_bests WHERE team_id = :team_id AND session_key = :k AND class_name = :c', ['k' => $session, 'c' => (string) $st['class_name']]);
-			$lap['class_best_ms'] = self::int($cb['best_ms'] ?? null);
-			$lap['class_best_car'] = $cb['best_car'] ?? null;
 			$keys = [];
 			foreach ((new Timing($s))->sessionKeys((string) $car['id'], $session) as $i => $k) {
 				$keys['k' . $i] = $k;
 			}
-			$official = $s->value('SELECT flag FROM timing_flags WHERE team_id = :team_id AND session_key IN (:' . implode(', :', array_keys($keys)) . ') AND started_at <= :now ORDER BY started_at DESC LIMIT 1', ['now' => Telemetry::dt($nowMs)] + $keys);
+			$in = 'session_key IN (:' . implode(', :', array_keys($keys)) . ')';
+			$lap['last_ms'] = self::int($s->value('SELECT lap_ms FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND ' . $in . ' ORDER BY lap_no DESC LIMIT 1', ['a' => $car['id']] + $keys));
+			$lap['best_ms'] = self::int($s->value('SELECT MIN(lap_ms) FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND ' . $in, ['a' => $car['id']] + $keys));
+			$cb = $s->one('SELECT best_ms, best_car FROM timing_class_bests WHERE team_id = :team_id AND ' . $in . ' AND class_name = :c ORDER BY best_ms LIMIT 1', ['c' => (string) $st['class_name']] + $keys);
+			$lap['class_best_ms'] = self::int($cb['best_ms'] ?? null);
+			$lap['class_best_car'] = $cb['best_car'] ?? null;
+			$official = $s->value('SELECT flag FROM timing_flags WHERE team_id = :team_id AND ' . $in . ' AND started_at <= :now ORDER BY started_at DESC LIMIT 1', ['now' => Telemetry::dt($nowMs)] + $keys);
 		}
 
 		$tel = self::telemetry($s, $car['id'], $nowMs);
