@@ -1,0 +1,335 @@
+/*
+ * field-race.js: the numbers behind the control screen's competitor windows
+ * (public/js/windows/competitors.js): Battle, Gap evolution, Cars closing and
+ * Pit ghost. Pure: a live session in (rmonitor.js's RMonitor.Session, or Red
+ * Mist's, which keeps the same car records), plain objects out. Tested on two
+ * real COTA fields by `node tests/field-race.test.js`.
+ *
+ * Laps and stops come from strategy-rivals.js's per-car history (one pass
+ * over the field, cached): Red Mist marks each lap that went through the pit
+ * lane, and those marks stand; with Race Monitor alone, stops are inferred
+ * from lap times (sourceNote says which). Every pace, trend and projection
+ * uses green racing laps only, by RWStrategy.greenLap (strategy-engine.js),
+ * and says so in its footnote. Each lap's flag is Red Mist's track flag at
+ * the line when it sends one, else a lap the whole field ran slow is a
+ * caution lap (strategy-rivals.js lapFlag).
+ *
+ * Signs: a gap is the other car's race time minus ours at the same lap
+ * count, so positive is behind us; a gain is how much that moved in our
+ * favour over a lap (positive: we gained).
+ */
+(function (root, factory) {
+	if (typeof module === 'object' && module.exports) {
+		module.exports = factory(require('./rmonitor.js'), require('./strategy-engine.js'), require('./strategy-rivals.js'));
+	} else {
+		root.RWFieldRace = factory(root.RMonitor, root.RWStrategy, root.RWRivals);
+	}
+})(typeof self !== 'undefined' ? self : this, function (R, S, RV) {
+	'use strict';
+
+	var DEFAULTS = {
+		trendLaps: 5,          // trend: mean gain over this many laps green for both cars
+		projectionLaps: 10,    // projection: least squares over this many
+		closingS: 0.1,         // gaining or losing less than this per lap is holding station
+		outOfReachS: 1.5,      // needing more than this per lap to catch is out of reach
+		contactRedS: 10,       // cars closing: red under this many seconds to contact
+		contactAmberS: 30,     // amber under this
+		dueWithinLaps: 10      // pit ghost: rivals due to stop within this many laps
+	};
+
+	/** The callouts the Battle window gives a rival, in words. */
+	var CALLOUTS = {
+		push: { label: 'Push', level: 'good', why: 'Catching them before the flag at this rate' },
+		'push-harder': { label: 'Push harder', level: 'warn', why: 'Not catching them in time at this rate; the target lap does it' },
+		'out-of-reach': { label: 'Out of reach', level: 'muted', why: 'It would take more than 1.5 s a lap, or they are a lap or more ahead' },
+		defend: { label: 'Defend', level: 'bad', why: 'Catching us before the flag at this rate' },
+		safe: { label: 'Safe', level: 'good', why: 'Not catching us before the flag at this rate' },
+		'pit-gain': { label: 'Gains in the pits', level: 'good', why: 'Ahead now, behind us at the flag once everyone has made their stops' },
+		'net-rival': { label: 'Net rival', level: 'warn', why: 'Behind now, ahead of us at the flag once everyone has made their stops' }
+	};
+
+	var FLAG_NOTE = 'Lap flags: Red Mist\u2019s track flag at the line when it sends one, else a lap the whole field ran slow is a caution lap, and the laps either side are part-caution.';
+
+	function opt(o, k) { return o && typeof o[k] === 'number' && isFinite(o[k]) ? o[k] : DEFAULTS[k]; }
+	function median(xs) { return S.median(xs); }
+
+	/** Where the pit stops came from, for the window's note. */
+	function sourceNote(source) {
+		return source === 'redmist'
+			? 'Stops and drivers from Red Mist.'
+			: 'Race Monitor sends no pit or driver data: stops are inferred from lap times (a lap well over the field’s pace), and stops under a caution can be missed.';
+	}
+
+	var emptyHist = { laps: [], greenMs: null, stops: [], firstLap: null };
+	function histOf(session, car) {
+		return RV.histories(session, {}, session.updatedAt || 0)[car.id] || emptyHist;
+	}
+
+	/**
+	 * One car's laps: { source, laps: [{lap, lapMs, endMs, pit, afterPit, slow, green, driver}],
+	 * stops: [{lap, lastLap}], stopCount, sinceStop, sinceKnown, greenMs } or null.
+	 */
+	function laps(session, number) {
+		var car = session && session.byNumber ? session.byNumber(number) : null;
+		if (!car) { return null; }
+		var h = histOf(session, car);
+		var seen = h.laps.some(function (x) { return x.seen; });
+		var drivers = {};
+		(car.crossings || []).forEach(function (x) { if (x.lap !== null && x.driver) { drivers[x.lap] = x.driver; } });
+		var out = h.laps.map(function (x) {
+			return { lap: x.lap, lapMs: x.lapMs, endMs: x.endMs, pit: x.pit, afterPit: x.afterPit, slow: x.slow, flag: x.flag, green: x.green, driver: drivers[x.lap] || null };
+		});
+		var last = h.stops.length ? h.stops[h.stops.length - 1] : null;
+		var known = h.firstLap !== null && h.firstLap <= 1;
+		var count = typeof car.pitCount === 'number' && isFinite(car.pitCount) && seen ? car.pitCount : h.stops.length;
+		return {
+			source: seen || session.source === 'redmist' ? 'redmist' : 'inferred',
+			laps: out, stops: h.stops.map(function (st) { return { lap: st.lap, lastLap: st.lastLap }; }),
+			stopCount: count,
+			sinceStop: car.laps === null ? null : Math.max(car.laps - (last ? last.lastLap : known ? 0 : (h.firstLap || 1) - 1), 0),
+			sinceKnown: !!last || known,
+			greenMs: h.greenMs
+		};
+	}
+
+	/** Green pace: the median of the last 10 green racing laps (strategy-rivals.js works it out with the stops). */
+	function greenPaceMs(L) { return L ? L.greenMs : null; }
+
+	/** A car's race time when it completed n laps, from its gap history. */
+	function totalAt(car, n) {
+		if (car.laps === n && car.totalMs !== null) { return car.totalMs; }
+		for (var i = car.history.length - 1; i >= 0; i--) { if (car.history[i].laps === n) { return car.history[i].totalMs; } }
+		return null;
+	}
+
+	function fit(points) {
+		var n = points.length;
+		if (n < 2) { return null; }
+		var mx = 0, my = 0;
+		points.forEach(function (p) { mx += p.lap; my += p.gapMs; });
+		mx /= n; my /= n;
+		var sxy = 0, sxx = 0;
+		points.forEach(function (p) { sxy += (p.lap - mx) * (p.gapMs - my); sxx += (p.lap - mx) * (p.lap - mx); });
+		if (sxx === 0) { return null; }
+		return { msPerLap: sxy / sxx, meanLap: mx, meanGapMs: my, laps: n };
+	}
+
+	/**
+	 * The gap to another car at every lap count both have completed:
+	 * { points: [{lap, gapMs, gainMs, green}], trendMsPerLap, projection: {msPerLap, laps, zeroLap} }.
+	 * A lap is green when it was a green racing lap for both cars. Trend: the
+	 * mean gain over the last 5 such laps; projection: a straight line through
+	 * the last 10 (zeroLap: when the gap would close, null if it doesn't).
+	 */
+	function gapSeries(session, usNo, otherNo, o) {
+		var out = { points: [], trendMsPerLap: null, projection: null };
+		var us = session && session.byNumber ? session.byNumber(usNo) : null;
+		var them = session && session.byNumber ? session.byNumber(otherNo) : null;
+		if (!us || !them || us === them) { return out; }
+		var greenOf = function (L) { var m = {}; (L ? L.laps : []).forEach(function (x) { m[x.lap] = x.green; }); return m; };
+		var gu = greenOf(laps(session, usNo));
+		var gt = greenOf(laps(session, otherNo));
+		var prev = null;
+		us.history.forEach(function (h) {
+			var t = totalAt(them, h.laps);
+			if (t === null || h.laps < 1) { prev = null; return; }
+			var gap = t - h.totalMs;
+			out.points.push({ lap: h.laps, gapMs: gap, gainMs: prev === null || prev.lap !== h.laps - 1 ? null : gap - prev.gapMs, green: !!(gu[h.laps] && gt[h.laps]) });
+			prev = { lap: h.laps, gapMs: gap };
+		});
+		var greens = out.points.filter(function (p) { return p.green && p.gainMs !== null; });
+		var nT = opt(o, 'trendLaps');
+		if (greens.length >= nT) {
+			var last = greens.slice(-nT);
+			out.trendMsPerLap = last.reduce(function (a, p) { return a + p.gainMs; }, 0) / nT;
+		}
+		var nP = opt(o, 'projectionLaps');
+		var f = greens.length >= nP ? fit(greens.slice(-nP)) : null;
+		if (f) {
+			var zero = f.msPerLap !== 0 ? f.meanLap - f.meanGapMs / f.msPerLap : null;
+			var lastLap = out.points[out.points.length - 1].lap;
+			out.projection = { msPerLap: f.msPerLap, laps: f.laps, meanLap: f.meanLap, meanGapMs: f.meanGapMs, zeroLap: zero !== null && zero > lastLap ? Math.ceil(zero) : null };
+		}
+		return out;
+	}
+
+	/** The projected gap at a lap, on the projection's line. */
+	function projectGap(series, lap) {
+		var p = series && series.projection;
+		return p ? p.meanGapMs + p.msPerLap * (lap - p.meanLap) : null;
+	}
+
+	/**
+	 * What to do about one rival: { kind, label, level, why, targetS, tailLap }.
+	 * c: { lap (ours), lapsLeft, gapS (+ behind), gapLaps (+ laps behind), trendS (our gain per lap, or null),
+	 *      ourPaceS, theirPaceS, projDeltaS (+ behind us at the flag after everyone's stops, or null) }.
+	 * targetS: the lap time to run (Push: our pace; Push harder: theirs less the gap over the laps left;
+	 * Defend: theirs). tailLap: the lap the gap closes, at the trend (Push, Defend) or the target (Push harder).
+	 */
+	function callout(c, o) {
+		var ahead = c.gapS < 0 || (c.gapLaps || 0) < 0;
+		var d = Math.abs(c.gapS);
+		var t = typeof c.trendS === 'number' && isFinite(c.trendS) ? c.trendS : null;
+		var left = c.lapsLeft > 0 ? c.lapsLeft : null;
+		var out = function (kind, targetS, tailLap) {
+			var k = CALLOUTS[kind];
+			return { kind: kind, label: k.label, level: k.level, why: k.why, targetS: targetS === undefined ? null : targetS, tailLap: tailLap === undefined ? null : tailLap };
+		};
+		if (typeof c.projDeltaS === 'number') {
+			if (ahead && c.projDeltaS > 0) { return out('pit-gain'); }
+			if (!ahead && c.projDeltaS < 0) { return out('net-rival'); }
+		}
+		if (ahead) {
+			if ((c.gapLaps || 0) < 0) { return out('out-of-reach'); }
+			if (t !== null && t >= opt(o, 'closingS') && (left === null || d / t <= left)) {
+				return out('push', c.ourPaceS, c.lap + Math.ceil(d / t - 1e-9));
+			}
+			if (left === null) { return out('out-of-reach'); }
+			var need = d / left;
+			if (need > opt(o, 'outOfReachS')) { return out('out-of-reach'); }
+			return out('push-harder', c.theirPaceS !== null && c.theirPaceS !== undefined ? c.theirPaceS - need : null, c.lap + left);
+		}
+		if (t !== null && t <= -opt(o, 'closingS') && (left === null || d / -t <= left)) {
+			return out('defend', c.theirPaceS, c.lap + Math.ceil(d / -t - 1e-9));
+		}
+		return out('safe');
+	}
+
+	/**
+	 * The Battle window: the focus car and its comparison set as rows
+	 * { car, us, name, cls, gapS, gapLaps, trendS, lastS, driver, stops, sinceStop, sinceKnown, paceS, callout }.
+	 * ctx: { lapsLeft, rivals (RWRivals.analyse rows, for stops left and the finish after everyone's stops) }.
+	 */
+	function battle(session, usNo, set, ctx, o) {
+		ctx = ctx || {};
+		var us = session && session.byNumber ? session.byNumber(usNo) : null;
+		if (!us) { return { rows: [], source: null, footnote: footnote(null) }; }
+		var Lus = laps(session, usNo);
+		var byCar = {};
+		(ctx.rivals || []).forEach(function (r) { byCar[String(r.car)] = r; });
+		var row = function (car) {
+			var L = laps(session, car.number);
+			var isUs = car === us;
+			var g = isUs ? null : R.gap(us, car);
+			var behindFirst = g && g.ms !== null && car.laps !== null && us.laps !== null && car.laps <= us.laps;
+			if (!isUs && !behindFirst) { var g2 = R.gap(car, us); if (g2) { g = { ms: g2.ms === null ? null : -g2.ms, laps: -g2.laps }; } }
+			var series = isUs ? null : gapSeries(session, usNo, car.number, o);
+			var lastDriver = L && L.laps.length ? L.laps[L.laps.length - 1].driver : null;
+			var r = {
+				car: String(car.number), us: isUs, name: car.name || '', cls: session.classes ? session.classes[car.classId] || '' : '',
+				gapS: isUs ? 0 : g && g.ms !== null ? g.ms / 1000 : null, gapLaps: isUs ? 0 : g ? g.laps : 0,
+				trendS: series && series.trendMsPerLap !== null ? series.trendMsPerLap / 1000 : null,
+				lastS: car.lastMs ? car.lastMs / 1000 : null,
+				driver: car.driver || lastDriver || null,
+				stops: L ? L.stopCount : null, sinceStop: L ? L.sinceStop : null, sinceKnown: L ? L.sinceKnown : false,
+				paceS: L && L.greenMs ? L.greenMs / 1000 : null, callout: null
+			};
+			if (!isUs && r.gapS !== null) {
+				var rv = byCar[r.car];
+				r.callout = callout({ lap: us.laps, lapsLeft: ctx.lapsLeft, gapS: r.gapS, gapLaps: r.gapLaps, trendS: r.trendS,
+					ourPaceS: Lus && Lus.greenMs ? Lus.greenMs / 1000 : null, theirPaceS: r.paceS,
+					projDeltaS: rv && typeof rv.projDeltaS === 'number' ? rv.projDeltaS : null }, o);
+			}
+			return r;
+		};
+		var rows = [row(us)];
+		(set || []).forEach(function (n) {
+			var c = session.byNumber(n);
+			if (c && c !== us) { rows.push(row(c)); }
+		});
+		return { rows: rows, source: Lus ? Lus.source : null, footnote: footnote(Lus ? Lus.source : null) };
+	}
+
+	function footnote(source) {
+		return 'Gap: their race time minus ours at the same lap count (+ behind). Trend: our gain per lap over the last 5 laps that were green racing laps for both cars. ' +
+			S.GREEN_LAPS_RULE + ' ' + FLAG_NOTE + (source ? ' ' + sourceNote(source) : '');
+	}
+
+	/**
+	 * How far behind us on the road a car is (ms), from the latest line
+	 * crossings: one that crossed after us is that far behind; one that
+	 * crossed before us is a lap less that far behind.
+	 */
+	function roadBehindMs(usTotalMs, theirTotalMs, theirLapMs) {
+		return theirTotalMs >= usTotalMs ? theirTotalMs - usTotalMs : theirLapMs - (usTotalMs - theirTotalMs);
+	}
+
+	/**
+	 * Cars closing: who catches us on the road within a lap, any class.
+	 * { hidden, why, cars: [{car, cls, roadS, closingS (per lap), lapsToContact, contactS, level}] }, soonest first.
+	 * nowRaceMs: race time now. Hidden under a caution (the session's flag,
+	 * or our last lap run slow), when passing isn't racing.
+	 */
+	function closing(session, usNo, nowRaceMs, o) {
+		var us = session && session.byNumber ? session.byNumber(usNo) : null;
+		if (!us || us.totalMs === null) { return { hidden: true, why: 'Our car isn’t in the timing yet.', cars: [] }; }
+		var Lus = laps(session, usNo);
+		var lastUs = Lus && Lus.laps.length ? Lus.laps[Lus.laps.length - 1] : null;
+		if (S.isCautionFlagText(session.flag) || (lastUs && lastUs.slow)) {
+			return { hidden: true, why: 'Caution: no racing to the line.', cars: [] };
+		}
+		var ourPace = Lus && Lus.greenMs;
+		if (!ourPace) { return { hidden: false, why: 'Needs our green pace (a few green racing laps).', cars: [] }; }
+		var cars = [];
+		Object.keys(session.cars).forEach(function (id) {
+			var c = session.cars[id];
+			if (c === us || c.totalMs === null) { return; }
+			var h = histOf(session, c);
+			var pace = h.greenMs;
+			if (!pace || pace >= ourPace) { return; }
+			// Not seen at the line for over a lap and a half: in the garage or out, not on the road.
+			if ((nowRaceMs || us.totalMs) - c.totalMs > pace * 1.5) { return; }
+			var road = roadBehindMs(us.totalMs, c.totalMs, pace);
+			var closingMs = ourPace - pace;
+			var since = (nowRaceMs || us.totalMs) - Math.max(us.totalMs, c.totalMs);
+			var now = road - closingMs * Math.max(since, 0) / ourPace;
+			if (now < 0) { now += pace; }
+			var lapsTo = now / closingMs;
+			if (lapsTo > 1) { return; }
+			var contactS = now / closingMs * ourPace / 1000;
+			cars.push({ car: String(c.number), cls: session.classes ? session.classes[c.classId] || '' : '', roadS: now / 1000, closingS: closingMs / 1000,
+				lapsToContact: lapsTo, contactS: contactS, level: contactS < opt(o, 'contactRedS') ? 'red' : contactS < opt(o, 'contactAmberS') ? 'amber' : null });
+		});
+		cars.sort(function (a, b) { return a.contactS - b.contactS; });
+		return { hidden: false, why: '', cars: cars, footnote: 'Paces: median of each car’s last 10 green racing laps. ' + S.GREEN_LAPS_RULE + ' ' + FLAG_NOTE };
+	}
+
+	/**
+	 * Pit ghost: { now, afterDue }. now: where we'd rejoin our class if we
+	 * stopped this lap, losing pitLossMs (rmonitor.js's pitGhost). afterDue:
+	 * the same once the rivals due to stop within 10 laps have made their
+	 * stops too ({ position, due: [car numbers] }), or null when none are due.
+	 * rivals: RWRivals.analyse rows (stintLapsTypical, lapsSinceStop, stopsLeftEst, stopLossS).
+	 */
+	function ghost(session, usNo, pitLossMs, rivals, o) {
+		var now = R.pitGhost(session, usNo, pitLossMs);
+		if (!now) { return { now: null, afterDue: null }; }
+		var within = opt(o, 'dueWithinLaps');
+		var due = {};
+		(rivals || []).forEach(function (r) {
+			if (r.us || !(r.stopsLeftEst > 0) || !(r.stintLapsTypical > 0) || !(r.stopLossS > 0)) { return; }
+			if (r.stintLapsTypical - r.lapsSinceStop <= within && session.byNumber(r.car)) { due[String(r.car)] = r.stopLossS * 1000; }
+		});
+		var nums = Object.keys(due);
+		if (!nums.length) { return { now: now, afterDue: null }; }
+		// The same sum on a view of the session where each due car has already lost its stop.
+		var swap = function (c) {
+			if (!c || due[String(c.number)] === undefined || c.totalMs === null) { return c; }
+			var v = Object.create(c);
+			v.totalMs = c.totalMs + due[String(c.number)];
+			return v;
+		};
+		var view = {
+			byNumber: function (n) { return swap(session.byNumber(n)); },
+			order: function (cls) { return session.order(cls).map(swap); }
+		};
+		var after = R.pitGhost(view, usNo, pitLossMs);
+		return { now: now, afterDue: after ? { position: after.position, due: nums.filter(function (n) { return session.byNumber(n); }) } : null };
+	}
+
+	return {
+		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs,
+		gapSeries: gapSeries, projectGap: projectGap, callout: callout, battle: battle,
+		roadBehindMs: roadBehindMs, closing: closing, ghost: ghost
+	};
+});

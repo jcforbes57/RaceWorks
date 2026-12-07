@@ -1,0 +1,233 @@
+// Tests for public/js/field-race.js: the competitor windows' numbers (Battle, Gap evolution, Cars closing,
+// Pit ghost), on the real COTA fields in tests/fixtures/field-cota-race{1,2}.json. Run: node tests/field-race.test.js
+const assert = require('assert');
+const R = require('../public/js/rmonitor.js');
+const S = require('../public/js/strategy-engine.js');
+const FR = require('../public/js/field-race.js');
+const FX = require('./field-fixture.js');
+let passed = 0;
+function test(name, fn) {
+	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e.stack || e.message)); process.exitCode = 1; }
+}
+const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= (tol || 1e-6), (msg || '') + ` ${a} vs ${b}`);
+const at = (race, lap, car) => FX.raceTimeAt(race, car || '979', lap);
+const raw = (race, car) => FX.load(race).cars.find((c) => c.n === car).laps.map((l) => ({ lap: l[0], totalMs: l[1], lapMs: l[2], pit: !!l[3], flag: l[4] }));
+
+// ── One car's laps ──────────────────────────────────────────────────────────
+
+test('laps: Red Mist\'s pit marks and drivers; green racing laps by the shared rule', () => {
+	const s = FX.session(1, at(1, 72), { redMist: true });
+	const L = FR.laps(s, '979');
+	assert.strictEqual(L.source, 'redmist');
+	assert.deepStrictEqual(L.stops.map((x) => x.lap), [24, 47, 70]);
+	assert.strictEqual(L.stopCount, 3);
+	assert.deepStrictEqual([L.sinceStop, L.sinceKnown], [2, true]);
+	const lap = (n) => L.laps.find((x) => x.lap === n);
+	assert.deepStrictEqual([lap(60).green, lap(65).green], [true, true]);
+	assert.deepStrictEqual([46, 47, 48, 49, 70, 71].map((n) => lap(n).green), [false, false, false, false, false, false], 'caution, pit and out-laps');
+	assert.strictEqual(lap(66).driver, 'Driver 979-2');
+	// With Red Mist's flag at each line: no lap flagged yellow, nor the lap after one (it started under yellow), is green.
+	const yellow = new Set(raw(1, '979').filter((x) => x.flag === 2).map((x) => x.lap));
+	L.laps.filter((x) => x.green).forEach((x) => assert.ok(!yellow.has(x.lap) && !yellow.has(x.lap - 1), 'lap ' + x.lap + ' ran under yellow'));
+	assert.deepStrictEqual([lap(44).flag, lap(45).flag, lap(46).flag, lap(49).flag], ['G', 'GY', 'Y', 'YG']);
+	assert.ok(L.laps.filter((x) => x.green).length >= 45);
+});
+
+test('laps: Race Monitor only, stops and cautions are inferred and the window is told so', () => {
+	const L = FR.laps(FX.session(1, at(1, 72)), '979');
+	// Cautions from the field's lap times: every yellow lap Red Mist flagged in a caution of 2+ laps is left out.
+	const fl = {};
+	raw(1, '979').forEach((x) => { fl[x.lap] = x.flag; });
+	L.laps.filter((x) => x.green).forEach((x) => assert.ok(!(fl[x.lap] === 2 && fl[x.lap - 1] === 2), 'lap ' + x.lap + ' ran under yellow'));
+	assert.strictEqual(L.source, 'inferred');
+	assert.strictEqual(L.laps.find((x) => x.lap === 60).driver, null);
+	assert.ok(/inferred|lap times/i.test(FR.sourceNote(L.source)));
+	assert.ok(/Red Mist/.test(FR.sourceNote('redmist')));
+});
+
+test('green pace: the median of the last 10 green racing laps', () => {
+	const s = FX.session(1, at(1, 68), { redMist: true });
+	const L = FR.laps(s, '979');
+	const greens = L.laps.filter((x) => x.green).slice(-10).map((x) => x.lapMs).sort((a, b) => a - b);
+	near(FR.greenPaceMs(L), (greens[4] + greens[5]) / 2, 0.5);
+});
+
+// ── Gap evolution ───────────────────────────────────────────────────────────
+
+test('gap series: the rival\'s race time minus ours at each lap count, gain per lap from our side', () => {
+	const s = FX.session(1, at(1, 68), { redMist: true });
+	const g = FR.gapSeries(s, '979', '14');
+	const us = raw(1, '979'), them = raw(1, '14');
+	[30, 50, 68].forEach((n) => {
+		const p = g.points.find((x) => x.lap === n);
+		assert.strictEqual(p.gapMs, them.find((x) => x.lap === n).totalMs - us.find((x) => x.lap === n).totalMs, 'lap ' + n);
+		const prev = g.points.find((x) => x.lap === n - 1);
+		assert.strictEqual(p.gainMs, p.gapMs - prev.gapMs);
+	});
+	assert.ok(g.points.find((x) => x.lap === 68).gapMs < 0, '14 is ahead of us');
+	// A lap counts toward trends only when it was a green racing lap for both cars.
+	assert.strictEqual(g.points.find((x) => x.lap === 46).green, false);
+	assert.strictEqual(g.points.find((x) => x.lap === 60).green, true);
+});
+
+test('trend: mean gain over the last 5 laps green for both; projection: least squares over the last 10', () => {
+	const s = FX.session(1, at(1, 68), { redMist: true });
+	const g = FR.gapSeries(s, '979', '14');
+	const greens = g.points.filter((x) => x.green);
+	const last5 = greens.slice(-5);
+	near(g.trendMsPerLap, last5.reduce((a, x) => a + x.gainMs, 0) / 5, 1e-6);
+	const last10 = greens.slice(-10);
+	const mx = last10.reduce((a, p) => a + p.lap, 0) / 10, my = last10.reduce((a, p) => a + p.gapMs, 0) / 10;
+	const slope = last10.reduce((a, p) => a + (p.lap - mx) * (p.gapMs - my), 0) / last10.reduce((a, p) => a + (p.lap - mx) ** 2, 0);
+	near(g.projection.msPerLap, slope, 1e-6);
+	near(FR.projectGap(g, 78), my + slope * (78 - mx), 1e-6);
+	assert.strictEqual(g.projection.laps, 10);
+	// 14 is quicker than us (2:24-2:26 vs our 2:31-2:33): the gap grows, we don't close.
+	assert.ok(g.trendMsPerLap < -3000 && g.projection.msPerLap < -3000, String(g.trendMsPerLap));
+	assert.strictEqual(g.projection.zeroLap, null, 'never closes at this rate');
+});
+
+test('gap series is empty for a car not in the session, and trends need laps', () => {
+	const s = FX.session(1, at(1, 3), { redMist: true });
+	assert.deepStrictEqual(FR.gapSeries(s, '979', 'nope').points, []);
+	const g = FR.gapSeries(s, '979', '14');
+	assert.strictEqual(g.trendMsPerLap, null);
+	assert.strictEqual(g.projection, null);
+});
+
+// ── Battle callouts (pure) ──────────────────────────────────────────────────
+
+const base = { lap: 60, lapsLeft: 40, ourPaceS: 150, theirPaceS: 150, projDeltaS: null };
+const call = (o) => FR.callout(Object.assign({}, base, o));
+
+test('callout: a car ahead we are catching in time is Push, with the lap we are on his tail', () => {
+	const c = call({ gapS: -6, trendS: 0.5, theirPaceS: 150.5 });
+	assert.strictEqual(c.kind, 'push');
+	assert.strictEqual(c.tailLap, 72, '6 s at 0.5 s/lap: 12 laps');
+	near(c.targetS, 150, 1e-9, 'keep lapping at our pace');
+});
+
+test('callout: ahead and not catching in time but within reach is Push harder, with the lap time it takes', () => {
+	const c = call({ gapS: -20, trendS: 0.1 });
+	assert.strictEqual(c.kind, 'push-harder');
+	near(c.targetS, 150 - 20 / 40, 1e-9, 'their pace less the gap over the laps left');
+	assert.strictEqual(c.tailLap, 100, 'by the flag');
+});
+
+test('callout: needing more than 1.5 s a lap is Out of reach; a lap or more ahead too', () => {
+	assert.strictEqual(call({ gapS: -70, trendS: 0 }).kind, 'out-of-reach');
+	assert.strictEqual(call({ gapS: -5, gapLaps: -1, trendS: 0 }).kind, 'out-of-reach');
+});
+
+test('callout: a car behind closing on us is Defend, at their pace, with when they are on our tail', () => {
+	const c = call({ gapS: 4, trendS: -0.5, theirPaceS: 149.5 });
+	assert.strictEqual(c.kind, 'defend');
+	assert.strictEqual(c.tailLap, 68);
+	near(c.targetS, 149.5, 1e-9);
+	assert.strictEqual(call({ gapS: 4, trendS: -0.05 }).kind, 'safe', 'losing under 0.1 s a lap is not closing');
+	assert.strictEqual(call({ gapS: 60, trendS: -0.5 }).kind, 'safe', 'closing, but not before the flag');
+});
+
+test('callout: after everyone\'s stops: ahead now but behind at the flag is Gains in the pits; behind now but ahead is Net rival', () => {
+	assert.strictEqual(call({ gapS: -10, trendS: 0, projDeltaS: 25 }).kind, 'pit-gain');
+	assert.strictEqual(call({ gapS: 10, trendS: 0.2, projDeltaS: -15 }).kind, 'net-rival');
+	assert.ok(FR.CALLOUTS['pit-gain'] && FR.CALLOUTS['net-rival'] && FR.CALLOUTS.push && FR.CALLOUTS['push-harder'] && FR.CALLOUTS.defend && FR.CALLOUTS.safe && FR.CALLOUTS['out-of-reach']);
+});
+
+test('callout: no trend yet (under 5 green laps for both): never Push or Defend, which need one', () => {
+	const c = call({ gapS: -6, trendS: null });
+	assert.deepStrictEqual([c.kind, c.tailLap], ['push-harder', 100]);
+	assert.strictEqual(call({ gapS: 3, trendS: null }).kind, 'safe');
+});
+
+// ── Battle rows on the real field ───────────────────────────────────────────
+
+test('battle: the comparison set as rows (gap, trend, last lap, driver, stops, laps since stop) with a callout each', () => {
+	const s = FX.session(1, at(1, 66), { redMist: true });
+	const set = ['129', '14', '25', '33'].filter((n) => s.byNumber(n));
+	const b = FR.battle(s, '979', set, { lapsLeft: 100 });
+	assert.strictEqual(b.source, 'redmist');
+	assert.strictEqual(b.rows[0].us, true);
+	const r14 = b.rows.find((r) => r.car === '14');
+	const us = raw(1, '979').find((x) => x.lap === 66), them = raw(1, '14').find((x) => x.lap === 66);
+	near(r14.gapS, (them.totalMs - us.totalMs) / 1000, 1e-9);
+	near(r14.lastS, them.lapMs / 1000, 1e-9);
+	assert.strictEqual(r14.driver, 'Driver 14-' + FX.lapOf(1, '14', 66).driver.split('-')[1]);
+	assert.deepStrictEqual([r14.stops, r14.sinceStop], [2, 66 - 45], '14 stopped at 25-26 and 44-45');
+	b.rows.filter((r) => !r.us).forEach((r) => assert.ok(FR.CALLOUTS[r.callout.kind], r.car + ' ' + r.callout.kind));
+	assert.ok(/green racing laps/i.test(b.footnote) && b.footnote.includes(S.GREEN_LAPS_RULE));
+});
+
+// ── Cars closing ────────────────────────────────────────────────────────────
+
+test('cars closing: who catches us within a lap, seconds to contact, red under 10 s and amber under 30 s', () => {
+	// Race 1 as we cross the line at the end of lap 62: #14 (GTO, 7 s a lap quicker, about to lap us) crossed
+	// 144 s before us, so it is its lap less 144 s behind us on the road: under a second.
+	const t = at(1, 62);
+	const s = FX.session(1, t, { redMist: true });
+	const c = FR.closing(s, '979', t);
+	const c14 = c.cars.find((x) => x.car === '14');
+	const crossed14 = FX.raceTimeAt(1, '14', s.byNumber('14').laps);
+	near(c14.roadS, (FR.laps(s, '14').greenMs - (t - crossed14)) / 1000, 1e-9);
+	assert.ok(c14.roadS > 0 && c14.roadS < 1);
+	assert.strictEqual(c14.level, 'amber');
+	// A minute on, it has gone by: a car closing 7.5 s a lap from 0.8 s doesn't take 60 s.
+	assert.ok(!FR.closing(s, '979', t + 60000).cars.some((x) => x.car === '14' && x.contactS > 30));
+	assert.strictEqual(c.hidden, false);
+	c.cars.forEach((x) => {
+		assert.ok(x.lapsToContact <= 1 && x.lapsToContact >= 0, x.car + ' ' + x.lapsToContact);
+		assert.ok(x.closingS > 0);
+		assert.strictEqual(x.level, x.contactS < 10 ? 'red' : x.contactS < 30 ? 'amber' : null);
+	});
+	for (let i = 1; i < c.cars.length; i++) { assert.ok(c.cars[i - 1].contactS <= c.cars[i].contactS, 'soonest first'); }
+});
+
+test('cars closing: the road gap behind us from the line crossings', () => {
+	// A car that crossed 3 s after us is 3 s behind on the road; one that crossed 10 s before us is its lap less 10 s behind.
+	near(FR.roadBehindMs(100000, 103000, 120000), 3000);
+	near(FR.roadBehindMs(100000, 90000, 120000), 110000);
+});
+
+test('cars closing: hidden under caution', () => {
+	const t = at(1, 70);
+	const s = FX.session(1, t, { redMist: true });
+	s.flag = 'Yellow';
+	const c = FR.closing(s, '979', t + 5000);
+	assert.strictEqual(c.hidden, true);
+	assert.deepStrictEqual(c.cars, []);
+});
+
+// ── Pit ghost ───────────────────────────────────────────────────────────────
+
+test('pit ghost: rejoin position if we stop this lap is rmonitor.js\'s pitGhost with the sheet\'s pit loss', () => {
+	const s = FX.session(1, at(1, 65), { redMist: true });
+	const g = FR.ghost(s, '979', 75000, []);
+	const want = R.pitGhost(s, '979', 75000);
+	assert.strictEqual(g.now.position, want.position);
+	assert.strictEqual(g.now.ahead.car.number, want.ahead.car.number);
+	assert.strictEqual(g.afterDue, null, 'no rivals due: nothing in brackets');
+});
+
+test('pit ghost: the position once rivals due within 10 laps have stopped too', () => {
+	const s = FX.session(1, at(1, 65), { redMist: true });
+	const now = R.pitGhost(s, '979', 75000);
+	// The car we'd rejoin behind is due in 4 laps and loses 70 s: it drops behind us.
+	const rows = [{ car: now.ahead.car.number, stopsLeftEst: 3, stintLapsTypical: 24, lapsSinceStop: 20, stopLossS: 70 },
+		{ car: '999', stopsLeftEst: 1, stintLapsTypical: 24, lapsSinceStop: 2, stopLossS: 70 }];
+	const g = FR.ghost(s, '979', 75000, rows);
+	assert.deepStrictEqual(g.afterDue.due, [now.ahead.car.number]);
+	assert.strictEqual(g.afterDue.position, now.position - 1);
+	assert.strictEqual(s.byNumber(now.ahead.car.number).totalMs, FX.raceTimeAt(1, now.ahead.car.number, s.byNumber(now.ahead.car.number).laps), 'the session is left as it was');
+});
+
+test('Race 2 too: laps, a gap series and the ghost work on the other race\'s field', () => {
+	const s = FX.session(2, at(2, 50), { redMist: true });
+	const L = FR.laps(s, '979');
+	assert.deepStrictEqual(L.stops.map((x) => x.lap), [12, 40]);
+	const us = s.byNumber('979');
+	const rival = s.order(us.classId).find((c) => c !== us);
+	assert.ok(FR.gapSeries(s, '979', rival.number).points.length >= 45);
+	assert.ok(FR.ghost(s, '979', 75000, []).now.position >= 1);
+});
+
+console.log(passed + ' passed');

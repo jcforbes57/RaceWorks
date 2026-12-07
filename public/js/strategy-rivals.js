@@ -7,7 +7,9 @@
  * R.Session: each car's crossings carry the lap number and lap time), so
  * there is no second socket and no history of its own.
  *
- * Stops are found from lap times. A lap is a pit lap when it is longer than
+ * Stops: Red Mist marks each lap that went through the pit lane (the
+ * crossing's pit, true or false), and those marks stand. Otherwise (Race
+ * Monitor) stops are found from lap times. A lap is a pit lap when it is longer than
  * expected by more than the pit threshold: expected is the slower of the
  * car's own green lap (median) and what the whole field ran over the same
  * stretch of race time (fieldRef), so a yellow, where everyone is slow,
@@ -78,7 +80,8 @@
 			var mine = (c.crossings || []).filter(function (x) { return x.lap !== null && x.lapMs !== null && x.lapMs > 0; });
 			if (!mine.length) { return; }
 			var base = baseLap(mine.map(function (x) { return x.lapMs; }), o);
-			mine.forEach(function (x) { out.push({ car: c, lap: x.lap, lapMs: x.lapMs, endMs: x.totalMs, base: base }); });
+			mine.forEach(function (x) { out.push({ car: c, lap: x.lap, lapMs: x.lapMs, endMs: x.totalMs, base: base, seenPit: typeof x.pit === 'boolean' ? x.pit : null,
+				seenFlag: typeof x.flag === 'number' && x.flag > 0 ? x.flag : null }); });
 		});
 		return out.sort(function (a, b) { return a.endMs - b.endMs; });
 	}
@@ -117,9 +120,36 @@
 		return { ratio: median(ratios), slow: slow, slowMs: slow ? median(slowMs) : null };
 	}
 
+	// Red Mist's track flags (docs/redmist.md, Flags): yellow-like (yellow, Code 35/60 purple, waving yellow) and red.
+	var RM_YELLOW = { 2: 1, 7: 1, 8: 1, 12: 1 };
+	var RM_RED = 3;
+
+	/**
+	 * A lap's flag as the run sheet writes it (G, Y, GY, YG, R), for
+	 * RWStrategy.greenLap. With Red Mist's track flag at each crossing: the
+	 * flag at this lap's line and at the line it started from (a caution that
+	 * came out during the lap makes it GY, one that ended during it YG).
+	 * Without (Race Monitor): a lap the field ran slow is Y, and the laps
+	 * either side of one are GY and YG, since the caution began or ended
+	 * somewhere in them.
+	 */
+	function lapFlag(x, prev, next) {
+		if (x.seenFlag !== null && x.seenFlag !== undefined) {
+			if (x.seenFlag === RM_RED) { return 'R'; }
+			var now = !!RM_YELLOW[x.seenFlag];
+			var before = !!(prev && prev.seenFlag !== null && RM_YELLOW[prev.seenFlag]);
+			return now && before ? 'Y' : now ? 'GY' : before ? 'YG' : 'G';
+		}
+		if (x.slow) { return 'Y'; }
+		if (next && next.slow) { return 'GY'; }
+		if (prev && prev.slow) { return 'YG'; }
+		return 'G';
+	}
+
 	/**
 	 * One car's laps, green pace and stops:
-	 * { laps: [{lap, lapMs, endMs, expectedMs, slow, pit}], greenMs, stops: [{lap, lastLap, lossMs, yellow}] }.
+	 * { laps: [{lap, lapMs, endMs, expectedMs, slow, pit, flag, afterPit, green}], greenMs, stops: [{lap, lastLap, lossMs, yellow}] }.
+	 * green: a green racing lap by RWStrategy.greenLap; greenMs, the median of the last 10.
 	 * A stop's loss is its laps' time over what was expected of them.
 	 */
 	function carHistory(car, mine, all, o) {
@@ -133,22 +163,29 @@
 			var slow = !!(ref && ref.slow);
 			var expected = slow ? Math.max(greenMs, ref.slowMs) : greenMs * Math.max(1, ref ? ref.ratio : 1);
 			var over = lap.lapMs - expected;
-			var x = { lap: lap.lap, lapMs: lap.lapMs, endMs: lap.endMs, expectedMs: expected, slow: slow,
-				pit: over > (slow ? opt(o, 'yellowPitThreshS') : opt(o, 'pitThreshS')) * 1000 };
+			// Red Mist marks a lap that went through the pit lane (crossing.pit); a pit-lane start on lap 1 isn't a stop.
+			var guessed = over > (slow ? opt(o, 'yellowPitThreshS') : opt(o, 'pitThreshS')) * 1000;
+			var x = { lap: lap.lap, lapMs: lap.lapMs, endMs: lap.endMs, expectedMs: expected, slow: slow, seenFlag: lap.seenFlag,
+				pit: lap.seenPit === null ? guessed : lap.seenPit && lap.lap > 1, seen: lap.seenPit !== null };
 			if (x.pit) {
 				if (prevPit && prevPit.lastLap === x.lap - 1) {
-					prevPit.lossMs += over;
+					prevPit.lossMs += Math.max(over, 0);
 					prevPit.lastLap = x.lap;
 				} else {
-					prevPit = { lap: x.lap, lastLap: x.lap, lossMs: over, yellow: slow };
+					prevPit = { lap: x.lap, lastLap: x.lap, lossMs: Math.max(over, 0), yellow: slow };
 					stops.push(prevPit);
 				}
 			}
 			return x;
 		});
-		var green = laps.filter(function (x, i) {
-			return S.greenLap({ flag: x.slow ? 'Y' : 'G', lapMs: x.lapMs, pit: x.pit, afterPit: i > 0 && laps[i - 1].pit && laps[i - 1].lap === x.lap - 1 });
+		laps.forEach(function (x, i) {
+			var prev = i > 0 && laps[i - 1].lap === x.lap - 1 ? laps[i - 1] : null;
+			var next = i + 1 < laps.length && laps[i + 1].lap === x.lap + 1 ? laps[i + 1] : null;
+			x.flag = lapFlag(x, prev, next);
+			x.afterPit = !!(prev && prev.pit);
+			x.green = S.greenLap({ flag: x.flag, lapMs: x.lapMs, pit: x.pit, afterPit: x.afterPit });
 		});
+		var green = laps.filter(function (x) { return x.green; });
 		var pace = median(green.slice(-10).map(function (x) { return x.lapMs; }));
 		return { laps: laps, greenMs: pace || greenMs, stops: stops, firstLap: laps[0].lap };
 	}
@@ -539,6 +576,7 @@
 
 	return {
 		analyse: analyse,
+		histories: histories,
 		yellowPitValue: yellowPitValue,
 		render: render,
 		planFromForecast: planFromForecast,

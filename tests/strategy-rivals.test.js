@@ -366,6 +366,27 @@ test('time left: the flag time given, else Race Monitor\'s time to go, else the 
 	assert.strictEqual(by(RV.analyse(s, '979', NOW, null, { timeLeftMs: 7200000 })), twoHours, 'the sheet\'s time left');
 });
 
+const FX = require('./field-fixture.js');
+const hist = (s, no) => RV.histories(s, {}, 1)[s.byNumber(no).id];
+
+test('real field, Race 1 at lap 72: lap times find the green-flag stop; stops under a yellow need Red Mist\'s marks', () => {
+	const at = FX.raceTimeAt(1, '979', 72);
+	// 979 stopped at 24-25, 47-48 and 70, all three under a yellow. Lap times alone catch only the first:
+	// under a yellow the field's own laps (many of them pit laps too) set the bar.
+	const inferred = hist(FX.session(1, at), '979').stops.map((x) => [x.lap, x.lastLap]);
+	assert.deepStrictEqual(inferred, [[24, 25]]);
+	const rm = hist(FX.session(1, at, { redMist: true }), '979').stops.map((x) => [x.lap, x.lastLap]);
+	assert.deepStrictEqual(rm, [[24, 25], [47, 48], [70, 70]], 'Red Mist marks the pit laps themselves');
+});
+
+test('Red Mist pit marks win over the lap-time guess, both ways', () => {
+	const at = FX.raceTimeAt(1, '979', 40);
+	const s = FX.session(1, at, { redMist: true });
+	const c = s.byNumber('979');
+	c.crossings.forEach((x) => { if (x.lap === 30) { x.pit = true; } if (x.lap === 24 || x.lap === 25) { x.pit = false; } });
+	assert.deepStrictEqual(RV.histories(s, {}, 2)[c.id].stops.map((x) => x.lap), [30]);
+});
+
 test('a real field replayed (Race Monitor race 171638, ~10 min): never throws, one class, sane paces', () => {
 	const text = require('fs').readFileSync(__dirname + '/fixtures/rm-171638-sample.txt', 'utf8');
 	const lines = text.split('\n').filter(l => l && l[0] !== '#').map(l => { const i = l.indexOf('\t'); return [Number(l.slice(0, i)), l.slice(i + 1)]; });
