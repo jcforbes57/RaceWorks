@@ -144,4 +144,29 @@ test('$RMLT is the crossing time when the estimate falls outside its second', ()
 	assert.strictEqual(k.crossings('12')[0].crossedMs, 1795345579500);
 });
 
+test('fmtGap: laps down as "+N laps", behind +s, ahead with a true minus, never "+-"', () => {
+	assert.strictEqual(R.fmtGap(33.5, 0), '+33.5');
+	assert.strictEqual(R.fmtGap(-33.5, 0), '\u221233.5');
+	assert.strictEqual(R.fmtGap(2, 1), '+1 lap');
+	assert.strictEqual(R.fmtGap(2, 3), '+3 laps');
+	assert.strictEqual(R.fmtGap(-2, -2), '\u22122 laps', 'a car a lap ahead reads with a minus');
+	assert.strictEqual(R.fmtGap(0, 0), '\u00b10.0');
+	assert.strictEqual(R.fmtGap(0.04, 0), '\u00b10.0');
+	assert.strictEqual(R.fmtGap(null, 0), '');
+	assert.strictEqual(R.fmtGap(undefined, 0), '');
+	assert.strictEqual(R.fmtGap(1.234, 0, 2), '+1.23');
+	for (const x of [R.fmtGap(-1, 0), R.fmtGap(5, 0), R.fmtGap(-1, -1)]) { assert(!/\+[-\u2212]/.test(x), x); }
+});
+
+test('gapColumn: a car two or more laps fewer is laps down, one fewer with the clock against it is a negative gap', () => {
+	const car = (laps, total, hist) => ({ laps, totalMs: total, history: hist || [] });
+	const a = car(24, 2400000, [{ laps: 23, totalMs: 2300000 }, { laps: 5, totalMs: 500000 }]);
+	const behindByOne = car(23, 2266500, [{ laps: 5, totalMs: 460000 }]);
+	assert.strictEqual(R.gapColumn(a, behindByOne), '\u221233.5', 'the clock puts it ahead: minus, no plus');
+	const far = car(5, 463400, []);
+	assert.strictEqual(R.gapColumn(a, far), '+19 laps');
+	assert.strictEqual(R.gapColumn(null, far), '');
+	assert.strictEqual(R.gapColumn(a, car(null, null)), '');
+});
+
 console.log(`${passed} RMonitor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

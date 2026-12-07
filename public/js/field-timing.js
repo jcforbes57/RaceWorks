@@ -356,8 +356,7 @@
 				if (quali) {
 					gapText = c.bestMs && lead.bestMs ? '+' + ((c.bestMs - lead.bestMs) / 1000).toFixed(3) : '';
 				} else {
-					var gp = R.gap(list[i - 1], c);
-					gapText = gp ? (gp.laps ? '+' + gp.laps + 'L' : '+' + (gp.ms / 1000).toFixed(1)) : '';
+					gapText = R.gapColumn(list[i - 1], c);
 				}
 			}
 			tr.appendChild(el('td', 'num mono', gapText));
