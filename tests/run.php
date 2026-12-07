@@ -3534,7 +3534,7 @@ $r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'redmist
 check($r['filled'] === 2 && $r['note'] === null, 'aliases: a sheet set from a key that became an alias fills from the session\'s key');
 $r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'rm:9900:77', 'R', [$rmLap(3, -300)]);
 check($r['filled'] === 1 && $r['note'] === null, 'aliases: and from the alias itself');
-$r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'redmist:540:78', 'Next', [['crossed_ms' => $rmNow + 3600000 + 150000] + $rmLap(1)]);
+$r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'redmist:540:78', 'Next', [['crossed_ms' => $rmNow + 1800000 + 150000] + $rmLap(1)]);
 check($r['filled'] === 0 && is_string($r['note']) && str_contains($r['note'], 'earlier timing session'), 'aliases: another session is still refused');
 
 // The run sheet: Red Mist first, Race Monitor as backup, and the scripts that do it.
