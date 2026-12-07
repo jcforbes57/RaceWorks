@@ -3,7 +3,7 @@
  *
  * The run sheet's windows (public/js/sheet-windows.js) in a dock
  * (dockview-core, public/vendor/dockview): tabs, splits, floating windows,
- * pop-outs to another monitor, collapse, maximise. Ctrl-K (or "Windows")
+ * pop-outs to another monitor, collapse, maximise. Ctrl-K or Cmd-K (or "Windows")
  * opens the palette: every window with where it is (docked, tab with X,
  * floating, collapsed, closed); choosing one shows and focuses it, or opens it.
  * Right-clicking a tab bar opens the "Open window" menu. While a tab is dragged
@@ -572,6 +572,20 @@
 		if (api) { restoring = true; build(prefs.active); restoring = false; keepLayout(); } else { buildPhone(); }
 	});
 	$('screen-add').addEventListener('click', function () { palette.show(); });
+	// The shortcut the button shows is the one this keyboard has: Cmd-K on a Mac, Ctrl-K elsewhere (both open it).
+	(function () {
+		var mac = /Mac|iPhone|iPad/.test(((navigator.userAgentData && navigator.userAgentData.platform) || '') + ' ' + (navigator.platform || ''));
+		var kbd = $('screen-add').querySelector('kbd');
+		if (kbd) { kbd.textContent = mac ? '⌘K' : 'Ctrl K'; }
+		$('screen-add').title = $('screen-add').title.replace('(Ctrl-K)', mac ? '(⌘K)' : '(Ctrl-K)');
+	})();
+
+	/** Scroll a box just enough that el is fully inside it (geometry, so it holds in every browser and for a rebuilt list). */
+	function keepInView(el, box) {
+		if (!el || !box) { return; }
+		var r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+		if (r.top < b.top) { box.scrollTop -= b.top - r.top; } else if (r.bottom > b.bottom) { box.scrollTop += r.bottom - b.bottom; }
+	}
 
 	/**
 	 * Put a fixed-position popup at (x, y) so all of it is on screen: capped at the viewport height (it scrolls inside),
@@ -613,18 +627,28 @@
 				li.addEventListener('mousedown', function (ev) { ev.preventDefault(); pick(i); });
 				list.appendChild(li);
 			});
-			var cur = list.querySelector('li.on');
-			if (cur && cur.scrollIntoView) { cur.scrollIntoView({ block: 'nearest' }); }
+			keepInView(list.querySelector('li.on'), list);
+		}
+		/** Move the highlight to row n and scroll it into view: the list is not rebuilt, so its scroll position stays. */
+		function move(n) {
+			at = Math.max(0, Math.min(items.length - 1, n));
+			Array.prototype.forEach.call(list.children, function (li, i) {
+				li.className = i === at ? 'on' : '';
+				li.setAttribute('aria-selected', i === at ? 'true' : 'false');
+			});
+			keepInView(list.children[at], list);
 		}
 		function pick(i) { var e = items[i]; hide(); if (e) { e.run(); } }
 		function show() { box.hidden = false; q.value = ''; at = 0; paint(); q.focus(); }
 		function hide() { box.hidden = true; }
 		q.addEventListener('input', function () { at = 0; paint(); });
 		q.addEventListener('keydown', function (e) {
-			if (e.key === 'ArrowDown') { at = Math.min(items.length - 1, at + 1); paint(); e.preventDefault(); }
-			else if (e.key === 'ArrowUp') { at = Math.max(0, at - 1); paint(); e.preventDefault(); }
-			else if (e.key === 'PageDown') { at = Math.min(items.length - 1, at + 8); paint(); e.preventDefault(); }
-			else if (e.key === 'PageUp') { at = Math.max(0, at - 8); paint(); e.preventDefault(); }
+			if (e.key === 'ArrowDown') { move(at + 1); e.preventDefault(); }
+			else if (e.key === 'ArrowUp') { move(at - 1); e.preventDefault(); }
+			else if (e.key === 'PageDown') { move(at + 8); e.preventDefault(); }
+			else if (e.key === 'PageUp') { move(at - 8); e.preventDefault(); }
+			else if (e.key === 'Home' && (e.ctrlKey || e.metaKey || !q.value)) { move(0); e.preventDefault(); }
+			else if (e.key === 'End' && (e.ctrlKey || e.metaKey || !q.value)) { move(items.length - 1); e.preventDefault(); }
 			else if (e.key === 'Enter') { pick(at); e.preventDefault(); }
 			else if (e.key === 'Escape') { hide(); }
 		});
@@ -674,7 +698,9 @@
 			var to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1, PageDown: at + page, PageUp: at - page }[e.key];
 			if (to === undefined || !items.length) { return; }
 			e.preventDefault();
-			items[Math.max(0, Math.min(items.length - 1, to))].focus();
+			var target = items[Math.max(0, Math.min(items.length - 1, to))];
+			target.focus();
+			keepInView(target, menu);
 		});
 		document.addEventListener('click', function (e) { if (!menu.contains(e.target)) { hide(); } });
 		document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !menu.hidden) { hide(); } });
