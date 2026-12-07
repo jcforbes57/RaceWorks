@@ -922,6 +922,7 @@ final class StrategyController {
 		$fuelLaps = $int($summary['fuel_laps'] ?? null, 100000);
 		scope()->update('strategy_plans', $planId, [
 			'summary_best_ms' => $int($summary['best_ms'] ?? null, 3_600_000),
+			'summary_avg_green_ms' => $int($summary['avg_green_ms'] ?? null, 3_600_000),
 			'summary_fuel_per_lap_l' => $fuelLaps ? $fuel : null,
 			'summary_fuel_laps' => $fuel !== null ? $fuelLaps : null,
 		], false);
@@ -1084,7 +1085,7 @@ final class StrategyController {
 			'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'caution_lap_factor', 'caution_fuel_factor', 'caution_laps',
 			'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa',
 			'transit_fuel_l', 'intended_laps', 'pumpout_l', 'dash_start_l', 'dash_end_l',
-			'summary_best_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill', 'retired_lap', 'retired_at'];
+			'summary_best_ms', 'summary_avg_green_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill', 'retired_lap', 'retired_at'];
 		$payload = array_intersect_key($plan, array_flip($keys));
 		$payload['start_tires'] = $plan['start_tires'] ? json_decode($plan['start_tires'], true) : null;
 		$event = scope()->find('events', $plan['event_id']);
@@ -1104,6 +1105,7 @@ final class StrategyController {
 		}
 		$payload['tire_rules'] = $rules['tire_rules'] ?? null;
 		$payload['previous_fuel'] = $this->previousFuelRate($plan);
+		$payload['prior_pace'] = $this->priorPace($plan);
 		$payload['odometer'] = $this->odometerPayload($plan);
 		$payload['driver_rates'] = (object) $this->driverRates($plan['event_id']);
 		if ($payload['fueling'] === 'jugs') {
@@ -1299,6 +1301,52 @@ final class StrategyController {
 			return ['plan' => $p['name'], 'rate' => round(((float) $p['dash_start_l'] - (float) $p['dash_end_l']) / $laps, 3), 'how' => 'dash'];
 		}
 		return null;
+	}
+
+	/**
+	 * This car's pace on its latest earlier sheet at the same track and layout
+	 * (an event naming no layout runs the track's default): the average green lap from the
+	 * newest sheet that stored one, with that sheet's best; else, from sheets
+	 * that store only a best, the newest best. The run sheet assumes it after
+	 * the start until its own first green lap (S.startPace).
+	 *
+	 * @return array{avg_green_ms: ?int, best_ms: ?int, plan: string, event: string}|null
+	 */
+	/** An event's layout (e, with its layout as tl): the one it names, else its track's default. */
+	private const LAYOUT_SQL = '(CASE WHEN e.layout_id IS NOT NULL THEN e.layout_id ELSE (SELECT d.id FROM track_layouts d WHERE d.track_id = e.track_id AND d.is_default = 1 ORDER BY d.id LIMIT 1) END)';
+
+	private function priorPace(array $plan): ?array {
+		$here = scope()->one(
+			'SELECT en.asset_id, COALESCE(e.track_id, tl.track_id) AS track_id, ' . self::LAYOUT_SQL . ' AS layout_id
+			 FROM strategy_plans sp JOIN events e ON e.id = sp.event_id JOIN event_entries en ON en.id = sp.entry_id
+			 LEFT JOIN track_layouts tl ON tl.id = e.layout_id
+			 WHERE sp.team_id = :team_id AND sp.id = :id',
+			['id' => $plan['id']],
+		);
+		if ($here === null || $here['track_id'] === null) {
+			return null;
+		}
+		$bestOnly = null;
+		foreach (scope()->all(
+			'SELECT sp.name, sp.summary_avg_green_ms, sp.summary_best_ms, e.name AS event
+			 FROM strategy_plans sp JOIN events e ON e.id = sp.event_id JOIN event_entries en ON en.id = sp.entry_id
+			 LEFT JOIN track_layouts tl ON tl.id = e.layout_id
+			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.id <> :id
+			 AND COALESCE(e.track_id, tl.track_id) = :track AND ' . self::LAYOUT_SQL . ' <=> :layout
+			 AND COALESCE(sp.race_start_at, sp.created_at) < COALESCE(:start, :created)
+			 AND (sp.summary_avg_green_ms IS NOT NULL OR sp.summary_best_ms IS NOT NULL)
+			 ORDER BY COALESCE(sp.race_start_at, sp.created_at) DESC LIMIT 20',
+			['asset' => $here['asset_id'], 'id' => $plan['id'], 'track' => $here['track_id'], 'layout' => $here['layout_id'],
+				'start' => $plan['race_start_at'], 'created' => $plan['created_at']],
+		) as $p) {
+			$out = ['avg_green_ms' => $p['summary_avg_green_ms'] !== null ? (int) $p['summary_avg_green_ms'] : null,
+				'best_ms' => $p['summary_best_ms'] !== null ? (int) $p['summary_best_ms'] : null, 'plan' => $p['name'], 'event' => $p['event']];
+			if ($out['avg_green_ms'] !== null) {
+				return $out;
+			}
+			$bestOnly ??= $out;
+		}
+		return $bestOnly;
 	}
 
 	/** The server's clock in ms, so every browser can line up the lap clock. */

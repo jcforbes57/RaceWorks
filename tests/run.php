@@ -3519,6 +3519,39 @@ check($tsJ($fpFirst)['existing'] === false && $tsJ($fpAgain)['existing'] === tru
 $fpNew = $tsCall('POST', '/strategy/' . $fpPlan . '/fuel-command', $tsEngineer, null, json_encode(['kind' => 'refuel', 'client_id' => Uuid::v7()]));
 check($fpNew->status === 200 && $tsJ($fpNew)['existing'] === false && (int) $a->value('SELECT COUNT(*) FROM fuel_commands WHERE team_id = :team_id AND asset_id = :c', ['c' => $fpCar]) === 2,
 	'fuel command: a press with a new client id is a new command');
+// Row 1's pace: the car's average green on its last sheet at the same track (plan.prior_pace).
+$ppTrack = $a->insert('tracks', ['name' => 'Prior pace track', 'timezone' => 'America/Chicago']);
+$ppOther = $a->insert('tracks', ['name' => 'Prior pace elsewhere', 'timezone' => 'America/Chicago']);
+$ppLayoutB = $a->insert('track_layouts', ['track_id' => $ppTrack, 'name' => 'National', 'length_km' => 3.0, 'is_default' => 0]);
+$ppLayoutFull = $a->insert('track_layouts', ['track_id' => $ppTrack, 'name' => 'Full', 'length_km' => 5.5, 'is_default' => 1]);
+$ppCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Pace car', 'base_km' => 0]);
+$ppRival = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Other car', 'base_km' => 0]);
+$ppSheet = function (string $track, string $car, string $at, ?int $avg, ?int $best, ?string $layout = null) use ($a): string {
+	$ev = $a->insert('events', ['name' => 'PP ' . $at, 'start_date' => substr($at, 0, 10), 'end_date' => substr($at, 0, 10), 'track_id' => $track, 'layout_id' => $layout]);
+	return $a->insert('strategy_plans', ['event_id' => $ev, 'entry_id' => $a->insert('event_entries', ['event_id' => $ev, 'asset_id' => $car]), 'name' => 'Sheet ' . $at,
+		'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000, 'race_start_at' => $at,
+		'summary_avg_green_ms' => $avg, 'summary_best_ms' => $best]);
+};
+$ppOld = $ppSheet($ppTrack, $ppCar, '2026-05-01 15:00:00', 150500, 148000);
+$ppSheet($ppOther, $ppCar, '2026-05-20 15:00:00', 90000, 88000);
+$ppSheet($ppTrack, $ppRival, '2026-05-25 15:00:00', 140000, 139000);
+$ppSheet($ppTrack, $ppCar, '2026-05-26 15:00:00', 120000, 119000, $ppLayoutB);
+$ppSheet($ppTrack, $ppCar, '2026-05-27 15:00:00', 150900, 148500, $ppLayoutFull);
+$ppNoAvg = $ppSheet($ppTrack, $ppCar, '2026-05-30 15:00:00', null, 149000);
+$ppNow = $ppSheet($ppTrack, $ppCar, '2026-06-01 15:00:00', null, null);
+$ppSheet($ppTrack, $ppCar, '2026-06-02 15:00:00', 160000, 158000);
+$ppPrior = fn () => $tsJ($tsCall('GET', '/strategy/' . $ppNow . '/state', $tsViewer, null, null, ['rev' => '-1']))['plan']['prior_pace'];
+$ppGot = $ppPrior();
+check($ppGot['avg_green_ms'] === 150900 && $ppGot['plan'] === 'Sheet 2026-05-27 15:00:00' && $ppGot['best_ms'] === 148500,
+	'prior pace: the car\'s latest earlier sheet at the same track and layout (none named is the default) with an average green; not another track, another car, another layout or a later sheet');
+check($tsCall('POST', '/strategy/' . $ppNoAvg . '/summary', $tsEngineer, null, json_encode(['summary' => ['best_ms' => 149000, 'avg_green_ms' => 151234.4]]))->status === 200
+	&& (int) $a->value('SELECT summary_avg_green_ms FROM strategy_plans WHERE team_id = :team_id AND id = :id', ['id' => $ppNoAvg]) === 151234
+	&& $ppPrior()['avg_green_ms'] === 151234, 'prior pace: a sheet\'s summary stores its average green, and the next sheet at the track takes it from there');
+$a->execute('UPDATE strategy_plans SET summary_avg_green_ms = NULL WHERE team_id = :team_id AND entry_id IN (SELECT id FROM event_entries WHERE team_id = :team_id AND asset_id = :c)', ['c' => $ppCar]);
+$ppGot = $ppPrior();
+check($ppGot['avg_green_ms'] === null && $ppGot['best_ms'] === 149000 && $ppGot['plan'] === 'Sheet 2026-05-30 15:00:00',
+	'prior pace: with no average green stored at the track, the latest earlier sheet\'s best lap (what the target is checked against)');
+check($tsJ($tsCall('GET', '/strategy/' . $tsPlan . '/state', $tsViewer, null, null, ['rev' => '-1']))['plan']['prior_pace'] === null, 'prior pace: null for a sheet with no car or no track');
 $rtPost = fn (string $who, string $body) => $tsCall('POST', '/strategy/' . $tsPlan . '/retired', $who, null, $body);
 $rtRow = fn () => $a->find('strategy_plans', $tsPlan);
 check(str_contains($tsSheet, 'id="menu-retire"') && !str_contains($tsCall('GET', '/strategy/' . $tsPlan, $tsViewer)->body, 'id="menu-retire"'), 'retired: the sheet menu offers it to editors, not to viewers');

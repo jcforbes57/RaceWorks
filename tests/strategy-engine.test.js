@@ -514,7 +514,8 @@ test('red flags: one before the green flag is cut at the start; none without a c
 });
 
 test('stops are numbered once: the done stops in order, the forecast ones carrying on from them', () => {
-	const plan = Object.assign({}, imsPlan, { race_length_ms: 6 * 3600000 });
+	// No green lap (lap 1, in-laps and out-laps): the pace is the car's last at the track.
+	const plan = Object.assign({}, imsPlan, { race_length_ms: 6 * 3600000, prior_pace: { avg_green_ms: 100000, best_ms: 99000, plan: 'Race 1', event: null } });
 	const r = S.compute(plan, laps([['G', '1:40'], ['G', '2:40', null, { is_pit: 1 }], ['G', '1:40'], ['G', '2:40', null, { is_pit: 1 }], ['G', '1:40']]));
 	assert.deepStrictEqual(r.rows.filter((x) => x.isPit).map((x) => x.stopNo), [1, 2]);
 	assert.strictEqual(r.summary.stops, 2);
@@ -1011,7 +1012,7 @@ const stopIn = (over) => Object.assign({
 	rows: [lapRow('G', 99000), lapRow('G', 101000), lapRow('G', 100000), lapRow('G', 100000), lapRow('G', 100000)],
 	windows: [{ stop: 1, earliest: 30, latest: 34 }],
 	lap: 20, fuelLeft: 30, reserve: 2, burnRate: 2.0,
-	avgGreenMs: 104000, targetMs: 105000, timeLeftMs: 10000000,
+	paceMs: 104000, timeLeftMs: 10000000,
 	nowMs: 1000000, lastCrossingMs: 980000,
 	liveFlag: null, cautionRateKnown: true, lapFactor: null, fuelFactor: null
 }, over || {});
@@ -1050,8 +1051,8 @@ test('stop time uses the median of the last 5 green laps of the stint only', () 
 	assert.strictEqual(S.stopTime(stopIn({ rows: more })).lapMs, 123000, 'median of 130000, 120000, 125000, 121000');
 });
 
-test('stop time falls back to the plan lap time with no average green lap', () => {
-	assert.strictEqual(S.stopTime(stopIn({ rows: [], avgGreenMs: null })).lapMs, 105000);
+test('stop time with too few green laps on the rows uses the sheet\'s assumed pace', () => {
+	assert.strictEqual(S.stopTime(stopIn({ rows: [], paceMs: 105000 })).lapMs, 105000);
 });
 
 test('stop time under caution with caution laps on the sheet uses their medians', () => {
@@ -1955,6 +1956,57 @@ test('flagBand and greenLap read flags from one table', () => {
 	assert.deepStrictEqual(flags.map((f) => S.flagBand(f)), [null, 'yellow', 'yellow-part', 'yellow-part', 'red', null, null, null, null]);
 	assert.strictEqual(S.flagKind('X'), 'other');
 	assert.strictEqual(S.flagBand('X'), null);
+});
+
+
+// Row 1 (no green lap yet): the pace the pace-dependent cells assume.
+const priorAvg = { avg_green_ms: S.parseMs('1:36.0'), best_ms: S.parseMs('1:34.8'), plan: 'Race 1', event: 'IMS' };
+const startLaps = () => laps([['G', '3:10.0'], ['G', '1:36.2'], ['G', '1:35.8']]);
+
+test('startPace: this car\'s last average green at the track first, else the plan target when it is 0-5% over that sheet\'s best, else none', () => {
+	assert.deepStrictEqual(S.startPace(Object.assign({}, imsPlan, { prior_pace: priorAvg })), { ms: S.parseMs('1:36.0'), from: 'prior', note: 'avg green at Race 1 (IMS)' });
+	const bestOnly = { avg_green_ms: null, best_ms: S.parseMs('1:34.0'), plan: 'Race 1', event: 'IMS' };
+	assert.deepStrictEqual(S.startPace(Object.assign({}, imsPlan, { prior_pace: bestOnly })), { ms: 95500, from: 'target', note: 'the plan target (1:35.500)' });
+	assert.strictEqual(S.startPace(Object.assign({}, imsPlan, { target_lap_ms: 85000, prior_pace: bestOnly })), null, 'a target 10% off the best is a leftover');
+	assert.strictEqual(S.startPace(Object.assign({}, imsPlan, { target_lap_ms: 110000, prior_pace: bestOnly })), null, 'nor 17% slow');
+	assert.strictEqual(S.startPace(Object.assign({}, imsPlan, { target_lap_ms: 93500, prior_pace: bestOnly })), null, 'nor faster than the best lap: no average is');
+	assert.strictEqual(S.startPace(Object.assign({}, imsPlan, { target_lap_ms: 94000 * 1.05, prior_pace: bestOnly })).from, 'target', '5% over is the edge');
+	assert.strictEqual(S.startPace(imsPlan), null, 'no earlier sheet at the track: nothing to check the target against');
+	assert.strictEqual(S.startPace(Object.assign({}, imsPlan, { target_lap_ms: null, prior_pace: bestOnly })), null);
+});
+
+test('row 1 assumes the start pace, says where it came from, and later rows use their own green laps', () => {
+	const r = S.compute(Object.assign({}, imsPlan, { prior_pace: priorAvg }), startLaps());
+	const [one, two] = r.rows;
+	assert.strictEqual(one.paceFrom, 'prior');
+	assert.strictEqual(one.avgGreenMs, null, 'avg green itself stays blank: no green lap yet');
+	near(one.timeToReserveMs, one.lapsToReserve * 96000, 1e-6, 'time to reserve at the prior pace');
+	near(one.lapsLeftGreen, one.timeLeftMs / 96000, 1e-9, 'max laps at the prior pace');
+	assert.ok(one.stopsLeft !== null && one.tanksLeft !== null);
+	assert.strictEqual(two.paceFrom, null, 'lap 2 is green: its own average');
+	near(two.lapsLeftGreen, two.timeLeftMs / S.parseMs('1:36.2'), 1e-9, 'max laps');
+	assert.strictEqual(r.summary.paceMs, (S.parseMs('1:36.2') + S.parseMs('1:35.8')) / 2);
+});
+
+test('row 1 with no believable pace leaves the pace-dependent cells blank instead of using a leftover target', () => {
+	const plan = Object.assign({}, imsPlan, { target_lap_ms: 85000 });
+	const r = S.compute(plan, startLaps().slice(0, 1));
+	const one = r.rows[0];
+	assert.strictEqual(one.paceFrom, null);
+	assert.strictEqual(one.timeToReserveMs, null);
+	assert.strictEqual(one.lapsLeftGreen, null);
+	assert.strictEqual(one.fuelToEnd, null);
+	assert.strictEqual(one.tanksLeft, null);
+	assert.strictEqual(one.stopsLeft, null);
+	assert.ok(one.lapsToReserve > 0, 'fuel figures are not pace: still shown');
+	assert.ok(one.lapsLeftAvg > 0, 'laps to go runs on the average lap so far, not an assumed pace');
+	assert.strictEqual(r.summary.paceMs, null, 'the readout has no pace to assume either');
+});
+
+test('before the race the plan target is still the plan\'s pace', () => {
+	const r = S.compute(Object.assign({}, imsPlan, { target_lap_ms: 85000 }), []);
+	assert.strictEqual(r.summary.paceMs, 85000);
+	near(r.summary.lapsLeftGreen, 7200000 / 85000, 1e-9, 'max laps');
 });
 
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

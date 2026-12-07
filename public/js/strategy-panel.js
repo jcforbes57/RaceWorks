@@ -63,7 +63,7 @@
 		var laps = (typeof sh.laps === 'function' ? sh.laps() : sh.laps) || [];
 		var comp = S.compute(plan, laps);
 		var np = S.normalisePlan(plan);
-		var stretches = S.driveStretches(comp.rows, Math.round(comp.summary.avgGreenMs || np.targetMs || 0));
+		var stretches = S.driveStretches(comp.rows, Math.round(comp.summary.paceMs || 0));
 		var driverAt = {};
 		stretches.forEach(function (st) { st.rows.forEach(function (i) { driverAt[i] = st.driverId; }); });
 		var last = stretches.length ? stretches[stretches.length - 1] : null;

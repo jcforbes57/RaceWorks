@@ -39,6 +39,35 @@
 	 * Blank rates fall back the way the spreadsheet's driver table does:
 	 * yellow → green, pace → yellow, fuel save → green.
 	 */
+	/** How far over the car's last best lap at the track the plan target may sit and still be believed. */
+	var TARGET_PLAUSIBLE = 0.05;
+
+	/**
+	 * The lap time a sheet assumes after the start, before its first green lap:
+	 * this car's average green on its last sheet at the track (plan.prior_pace,
+	 * from the server), else the plan target when it is no faster than that
+	 * sheet's best lap and within TARGET_PLAUSIBLE over it (an older sheet
+	 * stores only its best; an average green is never under the best), else none.
+	 * A target with nothing to check it against is not used: a leftover 1:25 at
+	 * a 2:29 track would make every pace-dependent cell confidently wrong.
+	 *
+	 * @return {{ms: number, from: 'prior'|'target', note: string}|null}
+	 */
+	function startPace(plan) {
+		var prior = plan.prior_pace || null;
+		var where = prior ? prior.plan + (prior.event ? ' (' + prior.event + ')' : '') : '';
+		var avg = prior ? num(prior.avg_green_ms) : null;
+		if (avg > 0) {
+			return { ms: avg, from: 'prior', note: 'avg green at ' + where };
+		}
+		var best = prior ? num(prior.best_ms) : null;
+		var target = num(plan.target_lap_ms);
+		if (best > 0 && target >= best && target <= best * (1 + TARGET_PLAUSIBLE)) {
+			return { ms: target, from: 'target', note: 'the plan target (' + fmtMs(target) + ')' };
+		}
+		return null;
+	}
+
 	function normalisePlan(p) {
 		var capacity = num(p.tank_capacity_l) || 0;
 		var green = num(p.fuel_per_lap_l) || 0;
@@ -79,6 +108,8 @@
 			saveExplicit: saveExplicit,
 			driverRates: p.driver_rates || {},
 			targetMs: num(p.target_lap_ms) || 0,
+			// The pace to assume once the race is on but no green lap is in yet (startPace).
+			startPace: startPace(p),
 			refuelRate: fill && fill > 0 ? capacity / fill : null,   // litres per second
 			requiredStops: num(p.required_stops) || 0,
 			minStopMs: num(p.min_stop_ms),
@@ -534,7 +565,7 @@
 				}
 			}
 
-			var avgGreen = greenCount > 0 ? greenSum / greenCount : (p.targetMs || null);
+			var avgGreen = greenCount > 0 ? greenSum / greenCount : (p.startPace ? p.startPace.ms : null);
 			var avgLap = raceLap > 0 && elapsed > 0 ? elapsed / raceLap : avgGreen;
 			var timeLeft = p.raceMs - elapsed;
 			var running = timeLeft > 0;
@@ -572,6 +603,9 @@
 			row.dashLeft = dashLeft;
 			row.dashLapsLeft = dashLeft !== null && rates.racing > 0 ? (dashLeft - p.reserve) / rates.racing : null;
 			row.avgGreenMs = greenCount > 0 ? greenSum / greenCount : null;
+			// Where an assumed pace stands in for the average green ('prior' | 'target'), and what it is.
+			row.paceFrom = greenCount > 0 || !p.startPace ? null : p.startPace.from;
+			row.paceNote = row.paceFrom ? p.startPace.note : null;
 			row.avgLapMs = raceLap > 0 && elapsed > 0 ? elapsed / raceLap : null;
 			row.elapsedMs = elapsed;
 			row.timeLeftMs = timeLeft;
@@ -582,8 +616,8 @@
 			// Stops still to make: the same sum as the progress bar's windows
 			// (current burn rate, finish lap net of the time the stops cost),
 			// so the column, the read-out and the bar always agree.
-			row.tanksLeft = tanksNeeded(p, raceLap, fuel, rates.racing,
-				raceLap + finishLaps(p, raceLap, fuel, rates.racing, timeLeft, avgGreen));
+			row.tanksLeft = avgGreen ? tanksNeeded(p, raceLap, fuel, rates.racing,
+				raceLap + finishLaps(p, raceLap, fuel, rates.racing, timeLeft, avgGreen)) : null;
 			row.stopsLeft = row.tanksLeft !== null ? Math.ceil(row.tanksLeft - 1e-9) : null;
 			row.excluded = excluded;
 			row.stintMs = stintMs;
@@ -619,6 +653,10 @@
 			lapsToReserve: last ? last.lapsToReserve : (lastRates.racing > 0 ? (fuel - p.reserve) / lastRates.racing : null),
 			pitByLap: null,
 			avgGreenMs: greenCount > 0 ? greenSum / greenCount : null,
+			// The lap time every pace-dependent figure assumes: the average green;
+			// before one, the start pace once laps are in, the plan target before the race.
+			paceMs: greenCount > 0 ? greenSum / greenCount : (rows.length ? (p.startPace ? p.startPace.ms : null) : (p.targetMs || null)),
+			paceFrom: greenCount > 0 ? 'green' : (rows.length ? (p.startPace ? p.startPace.from : null) : (p.targetMs ? 'plan' : null)),
 			bestMs: bestMs,
 			lastMs: last ? num(last.lap_ms) : null,
 			lapsLeftGreen: last ? last.lapsLeftGreen : (p.targetMs ? p.raceMs / p.targetMs : null),
@@ -664,7 +702,7 @@
 		}
 		// Where the race ends and where the stops have to go, at the current
 		// burn rate (the latest lap's driver and mode).
-		var avgG = summary.avgGreenMs || p.targetMs;
+		var avgG = summary.paceMs;
 		summary.thresholds = p.thresholds;
 		summary.burnRate = lastRates.racing;
 		summary.lapsToFinish = finishLaps(p, raceLap, fuel, lastRates.racing, summary.timeLeftMs, avgG);
@@ -806,9 +844,9 @@
 		return ms >= p.maxDriveMs ? 'over' : (p.maxDriveMs - ms <= p.driveWarnMs ? 'near' : 'ok');
 	}
 
-	/** The lap time to assume where none is known: the average green lap, else the plan's target, else 0. */
-	function paceMs(s, p) {
-		return Math.round(s.avgGreenMs || p.targetMs || 0);
+	/** The lap time to assume (summary.paceMs), else 0. */
+	function paceMs(s) {
+		return Math.round(s.paceMs || 0);
 	}
 
 	/**
@@ -830,7 +868,7 @@
 	 *   had they stayed in (stayedDriverId), and its stayedState.
 	 */
 	function driveNow(rows, s, p) {
-		var all = driveStretches(rows, paceMs(s, p));
+		var all = driveStretches(rows, paceMs(s));
 		var cur = all.length ? all[all.length - 1] : { driverId: null, ms: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0, estimatedLaps: 0 };
 		var max = p.maxDriveMs;
 		var d = {
@@ -854,7 +892,7 @@
 		d.leftMs = Math.max(max - cur.ms, 0);
 		d.afterFlag = d.leftMs >= s.timeLeftMs;
 		d.state = driveState(cur.ms, p);
-		var lapMs = paceMs(s, p);
+		var lapMs = paceMs(s);
 		if (d.state === 'over' || d.afterFlag || !lapMs) {
 			return d;
 		}
@@ -988,7 +1026,7 @@
 		var out = { fuelLeft: fuel, refuelSeen: refuelSeen, refuelUtc: refuelSeen ? live.utc : null, utc: live.utc };
 		out.lapsToReserve = rate > 0 ? (fuel - p.reserve) / rate : null;
 		out.pitByLap = out.lapsToReserve !== null ? s.lap + Math.floor(Math.max(out.lapsToReserve, 0)) : null;
-		var finishLap = s.lap + finishLaps(p, s.lap, fuel, rate, s.timeLeftMs, s.avgGreenMs || p.targetMs);
+		var finishLap = s.lap + finishLaps(p, s.lap, fuel, rate, s.timeLeftMs, s.paceMs);
 		out.windows = stopWindows(p, s.lap, fuel, rate, finishLap, s.stops + (refuelSeen ? 1 : 0));
 		var tanks = tanksNeeded(p, s.lap, fuel, rate, finishLap);
 		out.stopsLeft = tanks !== null ? Math.ceil(tanks - 1e-9) : null;
@@ -1124,7 +1162,7 @@
 		var real = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
 			.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
 		var last = real.length ? real[real.length - 1] : null;
-		var avgG = Math.round(s.avgGreenMs || p.targetMs || 0);
+		var avgG = Math.round(s.paceMs || 0);
 		var n = Math.min(s.lapsToFinish, 1000);
 		if (!avgG || n <= 0) {
 			return actual;
@@ -1233,7 +1271,7 @@
 		var rows = computed.rows;
 		// Who drove each row, and drive time per driver, from the stretches:
 		// the same attribution as the driver time card.
-		var stretches = driveStretches(rows, paceMs(computed.summary, normalisePlan(plan)));
+		var stretches = driveStretches(rows, paceMs(computed.summary));
 		var driverAt = {};
 		var by = {};
 		var overall = { laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
@@ -1992,7 +2030,7 @@
 	 * has already run of the lap in progress.
 	 *
 	 * Green: lap time = median of the last 5 green laps of the current stint
-	 * (3 at least), else the sheet's average green lap, else the plan's target.
+	 * (3 at least), else the sheet's assumed pace (summary.paceMs).
 	 *
 	 * Caution (the live flag says so, or with no live flag the latest lap's
 	 * flag is Y, GY, YG, R or B): lap time and fuel per lap are the medians of
@@ -2005,7 +2043,7 @@
 	 * decided at green pace, never by the caution assumption.
 	 *
 	 * in:  rows (compute() rows), windows, lap, fuelLeft, reserve, burnRate,
-	 *      avgGreenMs, targetMs, timeLeftMs, nowMs, lastCrossingMs,
+	 *      paceMs (summary.paceMs: the average green, else the assumed pace), timeLeftMs, nowMs, lastCrossingMs,
 	 *      liveFlag ({live, stale, flag} from field timing, or null),
 	 *      cautionRateKnown, cautionRateL (the plan's yellow litres per lap or null), lapFactor, fuelFactor,
 	 *      cautionLaps
@@ -2049,7 +2087,7 @@
 		});
 		greens = greens.slice(-GREEN_LAPS_USED);
 		cautions = cautions.slice(-CAUTION_LAPS_USED);
-		var greenMs = greens.length >= GREEN_LAPS_MIN ? median(greens) : (o.avgGreenMs || o.targetMs || null);
+		var greenMs = greens.length >= GREEN_LAPS_MIN ? median(greens) : (o.paceMs || null);
 
 		var lapMs = greenMs;
 		var burn = o.burnRate;
@@ -2341,6 +2379,7 @@
 		stopWindows: stopWindows,
 		planSummary: planSummary,
 		normalisePlan: normalisePlan,
+		startPace: startPace,
 		ratesFor: ratesFor,
 		fmtMs: fmtMs,
 		parseMs: parseMs

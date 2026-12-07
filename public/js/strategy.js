@@ -163,6 +163,13 @@
 		if (st.setup) { lines.push('Setup: ' + st.setup.replace(/\n/g, '; ')); }
 		return lines.join('\n');
 	}
+	// Cells that run on the green pace: before the first green lap they assume
+	// the start pace (S.startPace), and look and say so.
+	function paceClass(r) { return r.paceFrom ? 'calc est' : 'calc'; }
+	function paceTip(r) { return r.paceFrom ? 'Estimated: no green lap yet, so this assumes ' + r.paceNote : ''; }
+	// Laps to go runs on the average lap so far; on the pace laps there is none, and it too assumes the start pace.
+	function avgLapClass(r) { return r.paceFrom && r.avgLapMs === null ? 'calc est' : 'calc'; }
+	function avgLapTip(r) { return r.paceFrom && r.avgLapMs === null ? paceTip(r) : ''; }
 	var COL = {
 		lap: ['Lap', function (r) { return r.label; }, function () { return 'l lapno'; }],
 		incl: ['Incl.', function () { return ''; }, function (r) { return 'incl' + (r.excluded ? ' is-excluded' : ''); }],
@@ -207,16 +214,16 @@
 				return r.dashRate ? rates() : '';
 			}())); }],
 		lapsToRes: ['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
-		timeToRes: ['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
+		timeToRes: ['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, paceClass, null, paceTip],
 		jugsToFull: ['Jugs to full', function (r) { return jugs(r.jugsToFull); }, function () { return 'calc jugs'; }],
 		secsToFull: ['Secs to full', function (r) { return n1(r.secsToFull); }, function () { return 'calc'; }],
 		avgGreen: ['Avg green', function (r) { return fmt(r.avgGreenMs); }, function () { return 'calc'; }],
 		elapsed: ['Elapsed', function (r) { return fmtClock(r.elapsedMs); }, function () { return 'calc'; }],
 		timeLeft: ['Time left', function (r) { return fmtClock(r.timeLeftMs); }, function () { return 'calc'; }],
-		lapsToGo: ['Laps to go', function (r) { return n1(r.lapsLeftAvg); }, function () { return 'calc'; }],
-		maxLaps: ['Max laps', function (r) { return n1(r.lapsLeftGreen); }, function () { return 'calc'; }],
-		stopsLeft: ['Stops left', function (r) { return r.tanksLeft === null ? '' : r.stopsLeft + ' (' + r.tanksLeft.toFixed(1) + ')'; }, function () { return 'calc'; }],
-		jugsToEnd: ['Jugs to end', function (r) { return n1(r.jugsToEnd); }, function () { return 'calc'; }],
+		lapsToGo: ['Laps to go', function (r) { return n1(r.lapsLeftAvg); }, avgLapClass, null, avgLapTip],
+		maxLaps: ['Max laps', function (r) { return n1(r.lapsLeftGreen); }, paceClass, null, paceTip],
+		stopsLeft: ['Stops left', function (r) { return r.tanksLeft === null ? '' : r.stopsLeft + ' (' + r.tanksLeft.toFixed(1) + ')'; }, paceClass, null, paceTip],
+		jugsToEnd: ['Jugs to end', function (r) { return n1(r.jugsToEnd); }, avgLapClass, null, avgLapTip],
 		stint: ['Stint', function (r) { return fmtClock(r.stintMs); }, function (r) { return 'stint-' + r.stintState; }],
 		tires: ['Tires', function (r) { return setLabel(r.tireSetId, r.tires); }, function (r) { return 'calc tires' + (r.tireChange ? ' tire-change' : ''); }, null,
 			function (r) { return r.tires && Object.keys(r.tires).length ? tiresTitle(r.tires) + ' · lap ' + r.lapsOnTires + ' on these' : ''; }],
@@ -577,7 +584,7 @@
 		var now = serverNow();
 		return S.stopTime({
 			rows: sheetRows, windows: s.windows, lap: s.lap, fuelLeft: s.fuelLeft, reserve: p.reserve, burnRate: s.burnRate,
-			avgGreenMs: s.avgGreenMs, targetMs: p.targetMs, timeLeftMs: official !== null ? official : s.timeLeftMs,
+			paceMs: s.paceMs, timeLeftMs: official !== null ? official : s.timeLeftMs,
 			nowMs: now, lastCrossingMs: lastCrossingMs(sheetRows),
 			liveFlag: o.live ? { live: true, stale: !!o.stale, flag: o.flag } : null,
 			cautionRateKnown: p.cautionExplicit !== null || driverCaution, cautionRateL: p.cautionExplicit,
@@ -1225,7 +1232,7 @@
 		if (!box) { return; }
 		box.textContent = '';
 		var total = Math.max(s.finishLap || 0, s.lap, 1);
-		var avgMs = s.avgGreenMs || (s.plan && s.plan.targetMs) || 0;
+		var avgMs = s.paceMs || 0;
 		var ends = S.lapEndsMs(rows, avgMs);
 		var lapMs = function (lap) { return S.lapToMs(ends, lap, avgMs); };
 		var axisMs = Math.max(s.elapsedMs + Math.max(s.timeLeftMs, 0), lapMs(total), 1);
@@ -2140,7 +2147,7 @@
 		}
 		if (!picks.length) {
 			var s = lastSummary;
-			return s && s.avgGreenMs ? s.avgGreenMs : (s && s.plan && s.plan.targetMs) || null;
+			return s && s.paceMs ? s.paceMs : null;
 		}
 		// Newest counts most: weights 3, 2, 1.
 		var weights = [3, 2, 1];
@@ -3560,7 +3567,7 @@
 	function summary() {
 		try {
 			var o = S.stats(state.plan, merged()).overall;
-			return { best_ms: o.bestMs, fuel_per_lap_l: o.fuelPerLap, fuel_laps: o.fuelLaps };
+			return { best_ms: o.bestMs, avg_green_ms: o.avgGreenMs, fuel_per_lap_l: o.fuelPerLap, fuel_laps: o.fuelLaps };
 		} catch (e) {
 			return null;
 		}
@@ -3576,12 +3583,13 @@
 		var p = state.plan;
 		var same = function (a, b, tol) { return (a === null || a === undefined) ? (b === null || b === undefined) : (b !== null && b !== undefined && Math.abs(a - b) <= tol); };
 		var stored = function (v) { return v === null || v === undefined || v === '' ? null : Number(v); };
-		if (same(now.best_ms, stored(p.summary_best_ms), 0.5) && same(now.fuel_per_lap_l, stored(p.summary_fuel_per_lap_l), 0.0001)) { return; }
+		if (same(now.best_ms, stored(p.summary_best_ms), 0.5) && same(now.avg_green_ms, stored(p.summary_avg_green_ms), 0.5) && same(now.fuel_per_lap_l, stored(p.summary_fuel_per_lap_l), 0.0001)) { return; }
 		var key = JSON.stringify(now);
 		if (summarySent === key) { return; }
 		summarySent = key;
 		RW.postJSON('/strategy/' + planId + '/summary', { summary: now }).then(function () {
 			p.summary_best_ms = now.best_ms;
+			p.summary_avg_green_ms = now.avg_green_ms;
 			p.summary_fuel_per_lap_l = now.fuel_per_lap_l;
 		}).catch(function () { summarySent = null; });
 	}
