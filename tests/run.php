@@ -3420,7 +3420,11 @@ preg_match_all('/data-window="([a-z][a-z0-9-]*)"/', $tsSheet, $csLong);
 preg_match_all('/data-window="([a-z][a-z0-9-]*)"/', $csPage, $csDock);
 check($csRes->status === 200 && $csLong[1] !== [] && array_diff($csLong[1], $csDock[1]) === [], 'control screen: renders with every window the long page has');
 check(str_contains($csPage, 'id="screen-dock"') && str_contains($csPage, 'id="alert-strip"') && str_contains($csPage, 'id="window-park" hidden') && str_contains($csPage, 'vendor/dockview/dockview-core.min.js') && str_contains($csPage, 'js/screen.js'), 'control screen: the dock, the alert strip and the parked windows, with the dock scripts');
-check(!preg_match('/<script[^>]+field-timing\.js/', $csPage) && str_contains($csPage, 'id="field-timing-src"') && preg_match('/<script[^>]+field-timing\.js/', $tsSheet) === 1, 'control screen: field-timing.js waits for the leader tab; the long page loads it as before');
+$a->update('events', $tsEvent, ['race_monitor_race' => '3355'], false);
+$csLive = $tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsEngineer)->body;
+$csLongLive = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer)->body;
+$a->update('events', $tsEvent, ['race_monitor_race' => null], false);
+check(!preg_match('/<script[^>]+field-timing\.js/', $csLive) && str_contains($csLive, 'id="field-timing-src"') && preg_match('/<script[^>]+field-timing\.js/', $csLongLive) === 1, 'control screen: with live timing, field-timing.js waits for the leader tab; the long page loads it as before');
 check(str_contains($tsSheet, '/strategy/' . $tsPlan . '/screen') && str_contains($csPage, 'href="/strategy/' . $tsPlan . '"'), 'control screen: the sheet menu links to it, and it links back to the long page');
 check(str_contains($tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsViewer)->body, 'id="screen-dock"'), 'control screen: a viewer gets it too');
 // ── Mark car retired (the run sheet's menu) ──────────────────────────────────
