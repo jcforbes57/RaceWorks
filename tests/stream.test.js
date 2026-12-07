@@ -237,9 +237,11 @@ test('sentinel: Apply names the stream risk while the car feed is up, or after a
 	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN() }, { car_feed: { up: true } }), 0), true);
 	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN() }, { car_feed: { up: false } }), 0), true);
 	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN(), status: null }), 0), true);
-	// Telemetry shows it standing: no warning, even with the feed up, while that read is under 10 s old.
-	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'standing' }) }, { car_feed: { up: true } }), 0), false);
-	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'standing' }) }, { car_feed: { up: true } }), 11), true);
+	// Telemetry shows it standing: no warning while that read is under 10 s old, unless the car feed is up.
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'standing' }) }, { car_feed: { up: false } }), 0), false);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'standing' }), status: null }), 0), false);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'standing' }) }, { car_feed: { up: false } }), 11), true);
+	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'standing' }) }, { car_feed: { up: true } }), 0), true);
 	// No telemetry for 10 min: no warning only with a fresh status showing the car feed down.
 	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'idle' }) }, { car_feed: { up: false } }), 0), false);
 	assert.strictEqual(C.applyRisk(stream({ sentinel: SEN({ motion: 'idle' }) }, { car_feed: { up: true } }), 0), true);

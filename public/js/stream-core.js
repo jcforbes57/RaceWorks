@@ -175,8 +175,9 @@
 
 	/**
 	 * Whether Apply must name the risk to the car's stream and send
-	 * confirm_stream_risk. It need not only when RaceWorks can see the car
-	 * stopped: its telemetry standing still (`sentinel.motion` 'standing', read
+	 * confirm_stream_risk. Always while a fresh stream status shows the car
+	 * feed up (the server refuses an unconfirmed Apply then). Otherwise it
+	 * need not only when RaceWorks can see the car stopped: its telemetry standing still (`sentinel.motion` 'standing', read
 	 * at most 10 s ago), or no telemetry for over 10 min ('idle') with a fresh
 	 * stream status showing the car feed down. Otherwise, when unsure, it warns,
 	 * as it does after the bridge refused an Apply sent without it.
@@ -185,7 +186,9 @@
 		var sen = s.sentinel || {};
 		if (sen.apply_needs_confirm) { return true; }
 		var a = age(s, elapsed);
-		var feedDown = a !== null && a <= staleS(s) && !!s.status.car_feed && s.status.car_feed.up === false;
+		var fresh = a !== null && a <= staleS(s) && !!s.status.car_feed;
+		if (fresh && s.status.car_feed.up) { return true; }
+		var feedDown = fresh && s.status.car_feed.up === false;
 		var standing = sen.motion === 'standing' && (elapsed || 0) <= 10;
 		return !(standing || (sen.motion === 'idle' && feedDown));
 	}
