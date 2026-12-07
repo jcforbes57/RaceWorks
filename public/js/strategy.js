@@ -1017,7 +1017,6 @@
 			lblEl.insertBefore(titled(kv('cal', dashCal.text.replace(/^dash cal /, '')), 'Dash ' + dashCal.text.replace(/^dash /, '') + ': ' + dashCal.title), lblEl.querySelector('i'));
 		}
 		var jugMode = s.fueling === 'jugs';
-		if (boot.canFueling) { fuelPn.querySelector('.lbl').insertBefore(fuelSwitch(jugMode), fuelPn.querySelector('.lbl i')); }
 		if (!jugMode) { rigFigures(figs, s, titled); }
 		if (jugMode) { figs.push(titled(kv('jugs full', jugs(s.jugsToFull)), 'Jugs to full'), titled(kv('jugs end', n1(s.jugsToEnd)), 'Jugs to the end of the race')); }
 		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
@@ -1027,6 +1026,7 @@
 		}
 		// One line that wraps where it must packs the figures into the fewest lines.
 		var fuelLines = [figs];
+		if (boot.canFueling) { fuelLines.push([fuelSwitch(jugMode)]); }
 		subLines(fuelPn, fuelLines.filter(function (l) { return l.length; }));
 		liveTag(fuelPn);
 		if (!fin) { box.appendChild(fuelPn); }
@@ -1092,9 +1092,14 @@
 		paintPinned();
 	}
 
-	/** The Jugs / Rig switch in the Fuel card's header: the current mode in bold, a click asks, then changes the event. */
+	/** The Jugs / Rig switch, on the Fuel card's last line (its header has no room beside the calibration and the live tag): the current mode in bold, a click asks, then changes the event. */
+	var fuelSwitchEl = null, fuelSwitchMode = null;
 	function fuelSwitch(jugMode) {
-		var b = document.createElement('button');
+		// One button for the life of the page: the card is redrawn every second, and a press that began on a button
+		// removed before it ended would not click.
+		if (fuelSwitchEl && fuelSwitchMode === jugMode) { return fuelSwitchEl; }
+		var b = fuelSwitchEl = document.createElement('button');
+		fuelSwitchMode = jugMode;
 		b.type = 'button';
 		b.className = 'fuel-mode';
 		b.title = 'Fueling for this event: ' + (jugMode ? 'jugs' : 'the fuel rig') + '. Click to switch.';
