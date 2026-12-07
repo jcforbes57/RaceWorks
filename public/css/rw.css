@@ -1492,9 +1492,10 @@ button.pressure-summary:hover { border-color: var(--green-hi); }
 .tc-results .warn-text { grid-column: 1 / -1; font: 0.66rem var(--font); min-width: 0; }
 .tc-results .calc-val:empty { display: none; }
 .tire-car { display: grid; grid-template-columns: auto minmax(3.6rem, 7.5rem) auto; grid-template-rows: 1fr 1fr; column-gap: 3px; row-gap: 5px; align-items: center; justify-content: center; max-width: 24rem; }
-.tire-car-outline { grid-column: 2; grid-row: 1 / 3; align-self: stretch; justify-self: center; height: 100%; width: 100%; min-height: 15rem; fill: none; stroke: var(--text-3); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
-.tire-car-outline .car-body { fill: rgba(255, 255, 255, 0.03); stroke: var(--text-2); }
-.tire-car-outline path:nth-child(n+5):nth-child(-n+6) { opacity: 0.75; }
+.tire-car-outline { grid-column: 2; grid-row: 1 / 3; align-self: stretch; justify-self: center; height: 100%; width: 100%; min-height: 14rem; }
+.tire-car-outline .car-lines { fill: var(--text-3); stroke: none; }
+.tire-car-outline .car-dark { fill: rgba(255, 255, 255, 0.06); stroke: var(--text-2); stroke-width: 1.2; }
+.tire-car-outline .car-wheel { fill: var(--bg); stroke: var(--text-2); stroke-width: 2; }
 .tire-corner-box { display: grid; grid-template-columns: repeat(3, auto); gap: 1px 3px; align-content: start; padding: 2px 4px 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 .tire-corner-box.pos-fl, .tire-corner-box.pos-rl { grid-column: 1; }
 .tire-corner-box.pos-fr, .tire-corner-box.pos-rr { grid-column: 3; }

@@ -1909,31 +1909,25 @@
 	// the frame the corner values sit around.
 	var CAR_SVG_NS = 'http://www.w3.org/2000/svg';
 	function carOutline() {
+		var C = window.RWTireCar;
 		var svg = document.createElementNS(CAR_SVG_NS, 'svg');
-		svg.setAttribute('viewBox', '0 0 100 200');
+		svg.setAttribute('viewBox', C.viewBox);
 		svg.setAttribute('class', 'tire-car-outline');
 		svg.setAttribute('aria-hidden', 'true');
 		svg.setAttribute('focusable', 'false');
-		[
-			// body: rounded nose, front fenders, narrower doors, wide rear haunches
-			'M30 5C40 1 60 1 70 5C82 9 90 20 91 36L88 58C85 70 82 78 82 90C82 104 84 112 88 124C94 142 95 156 93 168C92 174 89 178 84 179L16 179C11 178 8 174 7 168C5 156 6 142 12 124C16 112 18 104 18 90C18 78 15 70 12 58L9 36C10 20 18 9 30 5Z',
-			// headlamps at the nose corners, front lid vents and edge
-			'M29 21A6 6 0 1 0 17 21A6 6 0 1 0 29 21ZM83 21A6 6 0 1 0 71 21A6 6 0 1 0 83 21Z',
-			'M40 20H60V42H40ZM40 26H60M40 32H60M40 38H60M26 50C36 40 64 40 74 50',
-			// windscreen, roof, rear window, mirrors
-			'M24 66C38 58 62 58 76 66L72 92C60 96 40 96 28 92Z',
-			'M28 96L26 126M72 96L74 126M26 126H74L77 148H23ZM14 70L6 67M86 70L94 67',
-			// engine cover vents
-			'M36 156H64M36 162H64M36 168H64',
-			// rear wing, its end plates sticking out past the body
-			'M3 183H97V191H3ZM3 177V197M97 177V197',
-			// tires at the arches (front, rear)
-			'M4 28V54M96 28V54M2 124V166M98 124V166'
-		].forEach(function (d, i, all) {
+		[['car-lines', C.lines], ['car-dark', C.dark]].forEach(function (x) {
 			var path = document.createElementNS(CAR_SVG_NS, 'path');
-			path.setAttribute('d', d);
-			if (i === 0) { path.setAttribute('class', 'car-body'); }
+			path.setAttribute('class', x[0]);
+			path.setAttribute('fill-rule', 'evenodd');
+			path.setAttribute('d', x[1]);
 			svg.appendChild(path);
+		});
+		C.wheels.forEach(function (w) {
+			var r = document.createElementNS(CAR_SVG_NS, 'rect');
+			r.setAttribute('class', 'car-wheel');
+			['x', 'y', 'width', 'height'].forEach(function (k, i) { r.setAttribute(k, w[i]); });
+			r.setAttribute('rx', 4);
+			svg.appendChild(r);
 		});
 		return svg;
 	}
