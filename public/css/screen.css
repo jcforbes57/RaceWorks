@@ -183,3 +183,7 @@ tr.fc-other > td { opacity: 0.45; }
 .fm-lane { margin: 6px 0 0; }
 .fm-lane-car.fm-us { color: var(--orange, #ff8c1a); font-weight: 600; }
 .fm-lane-car.fm-other { color: var(--text-3, #7a7a7a); }
+.fm-catch circle { fill: none; stroke: var(--text-2, #b3b3b3); stroke-dasharray: 4 3; }
+.fm-catch text { fill: var(--text-2, #b3b3b3); stroke: #0c0c0c; paint-order: stroke; font-family: var(--mono, monospace); }
+.fm-catch-amber circle { stroke: var(--yellow, #f2c418); } .fm-catch-amber text { fill: var(--yellow, #f2c418); }
+.fm-catch-red circle { stroke: var(--red, #ff5252); } .fm-catch-red text { fill: var(--red, #ff5252); }

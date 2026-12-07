@@ -355,6 +355,37 @@ test('head-to-head: Race Monitor only, no drivers; unknown or same car, nothing'
 	assert.deepStrictEqual(FR.headToHead(s, '979', 'nope').rows, []);
 });
 
+test('catch points: where on the lap each closing car reaches us, at our green pace from where we are now', () => {
+	const t = at(1, 62) + 5000;
+	const s = FX.session(1, t, { gps: true });
+	const c = FR.closing(s, '979', t);
+	assert.ok(c.cars.length >= 1 && c.ourPaceMs > 0);
+	const p = FR.catchPoints(s, '979', t, 0.13);
+	assert.deepStrictEqual([p.hidden, p.from, p.ourFrac], [false, 'gps', 0.13]);
+	assert.deepStrictEqual(p.points.map((x) => [x.car, x.level, x.contactS]), c.cars.map((x) => [x.car, x.level, x.contactS]));
+	p.points.forEach((x, i) => near(x.frac, (0.13 + c.cars[i].contactS * 1000 / c.ourPaceMs) % 1, 1e-9));
+	// Round past the line.
+	const wrap = FR.catchPoints(s, '979', t, 0.98).points[0];
+	near(wrap.frac, (0.98 + c.cars[0].contactS * 1000 / c.ourPaceMs) % 1, 1e-9);
+	assert.ok(wrap.frac >= 0 && wrap.frac < 1);
+	// No fix for us: where timing puts us, the time since our last crossing over our pace.
+	const tp = FR.catchPoints(s, '979', t, null);
+	assert.strictEqual(tp.from, 'timing');
+	near(tp.ourFrac, 5000 / c.ourPaceMs, 1e-9);
+	near(tp.points[0].frac, (5000 + c.cars[0].contactS * 1000) / c.ourPaceMs % 1, 1e-9);
+});
+
+test('catch points: none under a caution, nor when nobody closes', () => {
+	const t = at(1, 62) + 5000;
+	const s = FX.session(1, t, { gps: true });
+	s.flag = 'Yellow';
+	const y = FR.catchPoints(s, '979', t, 0.1);
+	assert.deepStrictEqual([y.hidden, y.points], [true, []]);
+	assert.match(y.why, /Caution/);
+	s.flag = 'Green';
+	assert.deepStrictEqual(FR.catchPoints(s, '14', t, 0.1).points.filter((x) => x.car === '979'), [], 'nobody slower catches the quicker car');
+});
+
 // ── Field map (Red Mist GPS) ───────────────────────────────────────────────
 
 const MAP_AT = 11125326;   // Race 1, every class running, eight cars in a stop

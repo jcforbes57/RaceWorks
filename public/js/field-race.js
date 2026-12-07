@@ -466,7 +466,28 @@
 				lapsToContact: lapsTo, contactS: contactS, level: contactS < opt(o, 'contactRedS') ? 'red' : contactS < opt(o, 'contactAmberS') ? 'amber' : null });
 		});
 		cars.sort(function (a, b) { return a.contactS - b.contactS; });
-		return { hidden: false, why: '', cars: cars, footnote: 'Paces: median of each car’s last 10 green racing laps. ' + S.GREEN_LAPS_RULE + ' ' + FLAG_NOTE };
+		return { hidden: false, why: '', cars: cars, ourPaceMs: ourPace, footnote: 'Paces: median of each car’s last 10 green racing laps. ' + S.GREEN_LAPS_RULE + ' ' + FLAG_NOTE };
+	}
+
+	/**
+	 * Where on the lap each car closing on us (closing()) reaches us: our
+	 * place on the lap now plus its seconds to contact at our green pace.
+	 * ourFrac: our fraction of the lap from the line now, from our GPS fix;
+	 * null to reckon it from timing (time since our last crossing over our
+	 * pace). { hidden, why, ourFrac, from: 'gps'|'timing', points: [{car,
+	 * level, contactS, frac}] }, soonest first.
+	 */
+	function catchPoints(session, usNo, nowRaceMs, ourFrac, o) {
+		var c = closing(session, usNo, nowRaceMs, o);
+		var out = { hidden: c.hidden, why: c.why, ourFrac: null, from: ourFrac === null || ourFrac === undefined ? 'timing' : 'gps', points: [] };
+		if (c.hidden || !c.ourPaceMs) { return out; }
+		var us = session.byNumber(usNo);
+		out.ourFrac = out.from === 'gps' ? ourFrac : Math.min(Math.max((nowRaceMs - us.totalMs) / c.ourPaceMs, 0), 0.999);
+		out.points = c.cars.map(function (x) {
+			var f = out.ourFrac + x.contactS * 1000 / c.ourPaceMs;
+			return { car: x.car, level: x.level, contactS: x.contactS, frac: f - Math.floor(f) };
+		});
+		return out;
 	}
 
 	/**
@@ -555,6 +576,6 @@
 	return {
 		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
 		gapSeries: gapSeries, projectGap: projectGap, callout: callout, battle: battle,
-		roadBehindMs: roadBehindMs, closing: closing, ghost: ghost, fieldMap: fieldMap
+		roadBehindMs: roadBehindMs, closing: closing, catchPoints: catchPoints, ghost: ghost, fieldMap: fieldMap
 	};
 });

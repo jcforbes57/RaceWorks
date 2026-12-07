@@ -446,6 +446,33 @@
 		return { lat0: lat0, lon0: lon0, k: Math.cos(lat0 * Math.PI / 180), pts: null };
 	}
 
+	/**
+	 * Cars closing, drawn where each reaches us on the lap (FR.catchPoints): a
+	 * ring and "#n · s" in its level's colour. Returns the note for the foot, or ''.
+	 */
+	function catchMarks(root, m, c, r) {
+		if (!mapTrack || c.nowRace === null) { return ''; }
+		var T = window.TrackMapCore;
+		var us = m.cars.filter(function (x) { return x.role === 'us'; })[0];
+		var uxy = us && !us.pit ? T.toXY(mapTrack, us.lat, us.lon) : null;
+		var ourFrac = uxy ? T.fractionAt(mapTrack, uxy[0], uxy[1]) : null;
+		var p = FR.catchPoints(c.session, c.car, c.nowRace, ourFrac);
+		if (p.hidden) { return p.why; }
+		p.points.forEach(function (x) {
+			var at = T.pointAt(mapTrack, x.frac);
+			var g = svg('g', { 'class': 'fm-catch' + (x.level ? ' fm-catch-' + x.level : ''), transform: 'translate(' + at[0].toFixed(1) + ' ' + (-at[1]).toFixed(1) + ')' });
+			var t = svg('title');
+			t.textContent = '#' + x.car + ' reaches #' + c.car + ' here in ' + Math.round(x.contactS) + ' s at current rates';
+			g.appendChild(t);
+			g.appendChild(svg('circle', { r: (r * 2.2).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) }));
+			var label = svg('text', { x: (r * 3).toFixed(1), y: (r * 0.8).toFixed(1), 'font-size': (r * 2.1).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) });
+			label.textContent = '#' + x.car + ' · ' + Math.max(Math.round(x.contactS), 0) + ' s';
+			g.appendChild(label);
+			root.appendChild(g);
+		});
+		return p.points.length ? 'Rings: where each car closing on us reaches #' + c.car + ' at current rates (Cars closing), from ' + (p.from === 'gps' ? 'our GPS fix' : 'our last line crossing') + ' at our green pace.' : '';
+	}
+
 	function drawFieldMap(body, c) {
 		var m = FR.fieldMap(c.session, c.car, c.set);
 		body.textContent = '';
@@ -481,6 +508,7 @@
 			}
 			root.appendChild(g);
 		});
+		var caught = catchMarks(root, m, c, r);
 		var legend = el('div', 'fm-legend');
 		m.classes.forEach(function (k) {
 			var chip = el('span', 'fm-chip fm-c' + (k.index % MAP_CLASSES));
@@ -501,7 +529,8 @@
 		}
 		body.appendChild(lane);
 		var notes = [];
-		if (!mapTrack) { notes.push('No track outline for this event yet: cars only, at their GPS fixes.'); }
+		if (!mapTrack) { notes.push('No track outline for this event yet: cars only, at their GPS fixes, and no catch points.'); }
+		if (caught) { notes.push(caught); }
 		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
 		foot(body, 'Every car at its Red Mist GPS fix. #' + c.car + ' large, the comparison set labelled, the rest faded; colour is class, a square is in the pit lane (Red Mist’s pit phase), a dashed outline a car Red Mist marks stale. ' + notes.join(' '));
 	}
