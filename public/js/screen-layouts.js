@@ -84,6 +84,7 @@
 				['boxes', 'above', 'field', { height: 184 }],
 				['track-map', 'right', 'field', { width: 640 }],
 				['race-control', 'below', 'track-map'],
+				['field-map', 'within', 'track-map'],
 				['flags', 'within', 'race-control'],
 				['cars-closing', 'within', 'race-control'],
 				['rivals', 'below', 'field'],

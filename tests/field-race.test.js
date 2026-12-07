@@ -355,4 +355,65 @@ test('head-to-head: Race Monitor only, no drivers; unknown or same car, nothing'
 	assert.deepStrictEqual(FR.headToHead(s, '979', 'nope').rows, []);
 });
 
+// ── Field map (Red Mist GPS) ───────────────────────────────────────────────
+
+const MAP_AT = 11125326;   // Race 1, every class running, eight cars in a stop
+
+test('field map: hidden with Race Monitor alone, which sends no GPS', () => {
+	const m = FR.fieldMap(FX.session(1, MAP_AT), '979', ['25']);
+	assert.strictEqual(m.hidden, true);
+	assert.match(m.why, /no GPS/i);
+	assert.match(m.why, /Race Monitor/);
+	assert.deepStrictEqual(m.cars, []);
+});
+
+test('field map: every car with a GPS fix, our car, the comparison set and the rest, our class first', () => {
+	const s = FX.session(1, MAP_AT, { gps: true });
+	const set = ['25', '117', '246'];
+	const m = FR.fieldMap(s, '979', set);
+	assert.strictEqual(m.hidden, false);
+	const withFix = Object.values(s.cars).filter((c) => c.lat !== null);
+	assert.strictEqual(m.cars.length, withFix.length);
+	const role = (n) => m.cars.find((c) => c.car === n).role;
+	assert.deepStrictEqual(['979', '25', '117', '246', '10'].map(role), ['us', 'set', 'set', 'set', 'other']);
+	assert.strictEqual(m.cars[m.cars.length - 1].car, '979', 'our car drawn last, on top');
+	const roles = m.cars.map((c) => c.role);
+	assert.ok(roles.lastIndexOf('other') < roles.indexOf('set'), 'the set over the rest');
+	assert.strictEqual(m.classes[0].id, s.byNumber('979').classId, 'our class first');
+	assert.deepStrictEqual(m.classes.map((c) => c.index), m.classes.map((c, i) => i));
+	m.cars.forEach((c) => assert.strictEqual(c.classIndex, m.classes.find((k) => k.id === c.classId).index));
+	assert.deepStrictEqual(m.noGps.sort(), Object.values(s.cars).filter((c) => c.lat === null).map((c) => c.number).sort());
+	const us = m.cars.find((c) => c.car === '979');
+	near(us.lat, s.byNumber('979').lat); near(us.lon, s.byNumber('979').lon);
+});
+
+test('field map: the pit lane, by Red Mist\'s pit phase, cars in it marked on the map and listed', () => {
+	const s = FX.session(1, MAP_AT, { gps: true });
+	const m = FR.fieldMap(s, '979', ['117']);
+	const inPit = Object.values(s.cars).filter((c) => c.inPit).map((c) => c.number).sort();
+	assert.ok(inPit.length >= 3);
+	assert.deepStrictEqual(m.pitLane.map((p) => p.car).sort(), inPit);
+	assert.deepStrictEqual(m.pitLane.find((p) => p.car === '117'), { car: '117', phase: 'in box', role: 'set' });
+	assert.strictEqual(m.cars.find((c) => c.car === '117').pit, 'in box');
+	assert.strictEqual(m.cars.find((c) => c.car === '979').pit, null);
+	// Out of the lane: "exited" and no in-pit flag; in the pit with no phase: "in pit".
+	s.byNumber('117').inPit = false; s.byNumber('117').pitPhase = 'exited';
+	s.byNumber('25').inPit = true; s.byNumber('25').pitPhase = '';
+	const m2 = FR.fieldMap(s, '979', ['117']);
+	assert.strictEqual(m2.cars.find((c) => c.car === '117').pit, null);
+	assert.strictEqual(m2.cars.find((c) => c.car === '25').pit, 'in pit');
+});
+
+test('field map: a fix at 0,0 or not a number is no fix; a stale car is marked', () => {
+	const s = FX.session(1, MAP_AT, { gps: true });
+	s.byNumber('25').lat = 0; s.byNumber('25').lon = 0;
+	s.byNumber('10').lat = NaN;
+	s.byNumber('117').stale = true;
+	const m = FR.fieldMap(s, '979', []);
+	assert.ok(m.noGps.includes('25') && m.noGps.includes('10'));
+	assert.ok(!m.cars.some((c) => c.car === '25' || c.car === '10'));
+	assert.strictEqual(m.cars.find((c) => c.car === '117').stale, true);
+	assert.strictEqual(m.cars.find((c) => c.car === '979').stale, false);
+});
+
 console.log(passed + ' passed');

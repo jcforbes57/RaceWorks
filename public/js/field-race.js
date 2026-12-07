@@ -502,9 +502,59 @@
 		return { now: now, afterDue: after ? { position: after.position, due: nums.filter(function (n) { return session.byNumber(n); }) } : null };
 	}
 
+	// ── Field map ───────────────────────────────────────────────────────────
+
+	/** Red Mist's pit phases that put a car in the pit lane (an in-pit car with none is "in pit"). */
+	var PIT_LANE = { entered: 1, 'in box': 1, exiting: 1, 'in pit': 1 };
+
+	function hasFix(c) {
+		return typeof c.lat === 'number' && typeof c.lon === 'number' && isFinite(c.lat) && isFinite(c.lon) && !(c.lat === 0 && c.lon === 0);
+	}
+	function pitOf(c) {
+		if (PIT_LANE[c.pitPhase]) { return c.pitPhase; }
+		return c.inPit && c.pitPhase !== 'exited' ? 'in pit' : null;
+	}
+
+	/**
+	 * The whole field on the map, from Red Mist's GPS: { hidden, why, cars:
+	 * [{car, classId, cls, classIndex, role: 'us'|'set'|'other', lat, lon,
+	 * speedMph, pit, stale}] in drawing order (the rest, then the set, our car
+	 * last), classes: [{id, name, index}] (ours first), pitLane: [{car, phase,
+	 * role}], noGps: [numbers] }. Race Monitor sends no GPS: hidden.
+	 */
+	function fieldMap(session, usNo, set) {
+		var all = session.order();
+		var fixed = all.filter(hasFix);
+		if (!fixed.length) {
+			return { hidden: true, why: 'No GPS for the field: Race Monitor sends none (Red Mist does). The Track map window places cars from their line crossings.', cars: [], classes: [], pitLane: [], noGps: [] };
+		}
+		var us = session.byNumber(usNo);
+		var ourClass = us ? us.classId : null;
+		var ids = [];
+		all.forEach(function (c) { if (ids.indexOf(c.classId) < 0) { ids.push(c.classId); } });
+		ids.sort(function (a, b) { return (a === ourClass ? -1 : 0) - (b === ourClass ? -1 : 0); });
+		var classes = ids.map(function (id, i) { return { id: id, name: session.classes && session.classes[id] || String(id), index: i }; });
+		var inSet = {};
+		(set || []).forEach(function (n) { inSet[String(n)] = true; });
+		var RANK = { other: 0, set: 1, us: 2 };
+		var cars = fixed.map(function (c) {
+			var n = String(c.number);
+			return { car: n, classId: c.classId, cls: classes[ids.indexOf(c.classId)].name, classIndex: ids.indexOf(c.classId),
+				role: n === String(usNo) ? 'us' : inSet[n] ? 'set' : 'other', lat: c.lat, lon: c.lon,
+				speedMph: typeof c.speedMph === 'number' ? c.speedMph : null, pit: pitOf(c), stale: !!c.stale };
+		});
+		cars.sort(function (a, b) { return RANK[a.role] - RANK[b.role]; });
+		var pitLane = all.filter(function (c) { return pitOf(c); }).map(function (c) {
+			var n = String(c.number);
+			return { car: n, phase: pitOf(c), role: n === String(usNo) ? 'us' : inSet[n] ? 'set' : 'other' };
+		});
+		return { hidden: false, why: '', cars: cars, classes: classes, pitLane: pitLane,
+			noGps: all.filter(function (c) { return !hasFix(c); }).map(function (c) { return String(c.number); }) };
+	}
+
 	return {
 		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
 		gapSeries: gapSeries, projectGap: projectGap, callout: callout, battle: battle,
-		roadBehindMs: roadBehindMs, closing: closing, ghost: ghost
+		roadBehindMs: roadBehindMs, closing: closing, ghost: ghost, fieldMap: fieldMap
 	};
 });

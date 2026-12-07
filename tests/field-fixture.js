@@ -4,10 +4,24 @@
 //   session(race, atMs, { redMist })  redMist: also Red Mist's extras, as public/js/redmist.js keeps them
 //                                     (car.driver, car.pitCount, car.lastLapPitted, car.inPit, and each
 //                                     crossing's pit, driver and track flag); without it, Race Monitor only.
+//                                     gps: also each car's GPS (implies redMist), as Red Mist would send it at
+//                                     atMs: placed on the bundled COTA outline by timing (the fraction of the
+//                                     lap in progress run so far, at that lap's real time), and for a car in a
+//                                     stop, a real pit-lane fix from tests/fixtures/redmist-cota-pitlane.json
+//                                     with its pit phase. Red Mist's stored laps hold GPS only at the line,
+//                                     so on-track positions can't be cut from them. Cars with no lap in
+//                                     progress (finished, retired) have none.
 //   lapOf(race, car, lap)             one fixture lap: { lap, totalMs, lapMs, pit, flag, driver }
 //   raceTimeAt(race, car, lap)        the race time when that car finished that lap
 'use strict';
 const R = require('../public/js/rmonitor.js');
+const T = require('../public/js/track-map-core.js');
+
+/** A stop's pit lane: entered for its first PIT_ENTER_MS, exiting for its last PIT_EXIT_MS, in the box between. */
+const PIT_ENTER_MS = 15000;
+const PIT_EXIT_MS = 20000;
+/** Where a pit lap leaves the track for the pit lane, as a fraction of a green lap. */
+const PIT_IN_FRAC = 0.95;
 
 const cache = {};
 function load(race) {
@@ -75,7 +89,7 @@ function session(race, atMs, opts) {
 	order.forEach((n, i) => { s.cars[n].position = i + 1; });
 	s.startedAt = 0;
 	s.flag = 'Green';
-	if (opts.redMist) {
+	if (opts.redMist || opts.gps) {
 		s.source = 'redmist';
 		doc.cars.forEach((c) => {
 			const car = s.cars[c.n];
@@ -92,7 +106,42 @@ function session(race, atMs, opts) {
 			});
 		});
 	}
+	if (opts.gps) { placeGps(doc, s, atMs); }
 	return s;
 }
 
-module.exports = { session, lapOf, raceTimeAt, stopsOf, load };
+let cota = null;
+function placeGps(doc, s, atMs) {
+	if (!cota) { cota = T.build(require('../src/tracks/cota.json').outline); }
+	const pitLane = require('./fixtures/redmist-cota-pitlane.json').phases;
+	doc.cars.forEach((c, i) => {
+		const car = s.cars[c.n];
+		if (!car) { return; }
+		const laps = c.laps.map((l) => lapRow(c, l));
+		const next = laps.find((l) => l.totalMs > atMs);
+		const last = laps.filter((l) => l.totalMs <= atMs).pop();
+		car.lat = null; car.lon = null; car.speedMph = null; car.lapPercent = null; car.pitPhase = '';
+		if (!next || !(next.lapMs > 0)) { return; }
+		const fromMs = last ? last.totalMs : 0;
+		const ranMs = atMs - fromMs;
+		const green = laps.filter((l) => l.totalMs <= atMs && !l.pit && l.flag === 1 && l.lap > 1).map((l) => l.lapMs);
+		const greenMs = green.length ? green.sort((a, b) => a - b)[green.length >> 1] : next.lapMs;
+		if (next.pit && next.lap > 1 && ranMs >= greenMs * PIT_IN_FRAC) {
+			const inMs = ranMs - greenMs * PIT_IN_FRAC;
+			const phase = next.totalMs - atMs < PIT_EXIT_MS ? 'exiting' : inMs < PIT_ENTER_MS ? 'entered' : 'in box';
+			const fixes = pitLane[phase];
+			[car.lat, car.lon] = fixes[i % fixes.length];
+			car.inPit = true;
+			car.pitPhase = phase;
+			car.speedMph = phase === 'in box' ? 0 : 35;
+			return;
+		}
+		const frac = Math.min(ranMs / (next.pit ? greenMs : next.lapMs), 0.999);
+		const xy = T.pointAt(cota, frac);
+		[car.lat, car.lon] = T.toLatLon(cota, xy[0], xy[1]);
+		car.lapPercent = Math.round(frac * 100);
+		car.speedMph = Math.round(cota.length / ((next.pit ? greenMs : next.lapMs) / 1000) * 2.23694);
+	});
+}
+
+module.exports = { session, lapOf, raceTimeAt, stopsOf, load, PIT_ENTER_MS, PIT_EXIT_MS };

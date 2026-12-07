@@ -164,3 +164,22 @@ tr.fc-other > td { opacity: 0.45; }
 .ghost-big strong { font-size: 2rem; font-family: var(--mono, monospace); margin: 0 4px; }
 .ghost-big .ghost-after { color: var(--text-2, #b3b3b3); }
 .ghost-lines { margin: 0 0 6px; padding-left: 18px; font-size: 0.85rem; }
+
+/* Field map (windows/competitors.js): class colours, our car, the comparison set, the rest faded. */
+.field-map { display: block; width: 100%; height: auto; max-height: 70vh; }
+.fm-car circle, .fm-car rect { stroke: #0c0c0c; }
+.fm-car text { fill: var(--text, #f0f0f0); stroke: #0c0c0c; paint-order: stroke; text-anchor: middle; font-family: var(--mono, monospace); }
+.fm-c0 { --fm: #3d8bfd; } .fm-c1 { --fm: #2fbf71; } .fm-c2 { --fm: #c77dff; }
+.fm-c3 { --fm: #f2c418; } .fm-c4 { --fm: #ff6b6b; } .fm-c5 { --fm: #4dd0e1; }
+.fm-car circle, .fm-car rect, .fm-swatch { fill: var(--fm); background: var(--fm); }
+.fm-other { opacity: 0.35; }
+.fm-us circle, .fm-us rect { stroke: var(--orange, #ff8c1a); }
+.fm-us text { fill: var(--orange, #ff8c1a); }
+.fm-set circle, .fm-set rect { stroke: var(--text, #f0f0f0); }
+.fm-stale circle, .fm-stale rect { stroke-dasharray: 3 2; fill-opacity: 0.5; }
+.fm-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 0.8rem; color: var(--text-2, #b3b3b3); margin-bottom: 4px; }
+.fm-chip { display: inline-flex; align-items: center; gap: 5px; }
+.fm-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.fm-lane { margin: 6px 0 0; }
+.fm-lane-car.fm-us { color: var(--orange, #ff8c1a); font-weight: 600; }
+.fm-lane-car.fm-other { color: var(--text-3, #7a7a7a); }

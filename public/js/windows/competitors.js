@@ -1,6 +1,6 @@
 /*
  * The control screen's competitor windows (public/js/sheet-windows.js):
- * Battle, Gap evolution, Head-to-head, Stints, Pit cycle, Cars closing and Pit ghost. The numbers are
+ * Battle, Gap evolution, Head-to-head, Stints, Pit cycle, Cars closing, Pit ghost and Field map. The numbers are
  * field-race.js's; this file only draws them.
  *
  * Inputs, from the page and the sheet's hub (public/js/sheet-hub.js):
@@ -425,10 +425,91 @@
 			(FR.laps(c.session, c.car) ? FR.sourceNote(FR.laps(c.session, c.car).source) : ''));
 	}
 
+	// ── Field map ───────────────────────────────────────────────────────────
+
+	// The track outline, from the sheet's map.json (public/js/map-feed.js, shared with the Track map window).
+	var mapTrack = null, mapTrackKey = '';
+	var MAP_CLASSES = 6;   // class colours fm-c0 … fm-c5 (screen.css); more classes reuse them
+
+	function onMapData(d) {
+		var key = (d.outline || []).length ? d.outline_source + ':' + d.outline.length + ':' + d.outline[0].join(',') : '';
+		if (key === mapTrackKey) { return; }
+		mapTrackKey = key;
+		mapTrack = key && window.TrackMapCore ? window.TrackMapCore.build(d.outline) : null;
+		soon();
+	}
+
+	/** A flat plane for cars alone (no outline): centred on their fixes, as TrackMapCore lays one. */
+	function carPlane(cars) {
+		var lat0 = cars.reduce(function (a, c) { return a + c.lat; }, 0) / cars.length;
+		var lon0 = cars.reduce(function (a, c) { return a + c.lon; }, 0) / cars.length;
+		return { lat0: lat0, lon0: lon0, k: Math.cos(lat0 * Math.PI / 180), pts: null };
+	}
+
+	function drawFieldMap(body, c) {
+		var m = FR.fieldMap(c.session, c.car, c.set);
+		body.textContent = '';
+		if (m.hidden) { body.appendChild(el('p', 'muted small', m.why)); return; }
+		var T = window.TrackMapCore, D = window.TrackMapDraw;
+		var plane = mapTrack || carPlane(m.cars);
+		var xy = m.cars.map(function (x) { return T.toXY(plane, x.lat, x.lon); });
+		var root = svg('svg', { 'class': 'field-map', role: 'img', 'aria-label': 'The field on track from GPS' });
+		var size;
+		if (mapTrack && D) {
+			size = D.drawRoad(root, mapTrack).size;
+		} else {
+			var xs = xy.map(function (p) { return p[0]; }), ys = xy.map(function (p) { return -p[1]; });
+			var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs), minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+			size = Math.max(maxX - minX, maxY - minY, 200);
+			var pad = size * 0.08;
+			root.setAttribute('viewBox', [minX - pad, minY - pad, maxX - minX + 2 * pad, maxY - minY + 2 * pad].map(function (v) { return v.toFixed(1); }).join(' '));
+		}
+		var r = size * 0.011;
+		m.cars.forEach(function (x, i) {
+			var g = svg('g', { 'class': 'fm-car fm-' + x.role + ' fm-c' + (x.classIndex % MAP_CLASSES) + (x.pit ? ' fm-pit' : '') + (x.stale ? ' fm-stale' : ''),
+				transform: 'translate(' + xy[i][0].toFixed(1) + ' ' + (-xy[i][1]).toFixed(1) + ')' });
+			var t = svg('title');
+			t.textContent = '#' + x.car + ' (' + x.cls + ')' + (x.pit ? ' · pit lane: ' + x.pit : '') + (x.speedMph !== null ? ' · ' + Math.round(x.speedMph) + ' mph' : '') + (x.stale ? ' · no recent update' : '');
+			g.appendChild(t);
+			var rr = x.role === 'us' ? r * 1.6 : x.role === 'set' ? r * 1.2 : r;
+			g.appendChild(x.pit ? svg('rect', { x: (-rr).toFixed(1), y: (-rr).toFixed(1), width: (2 * rr).toFixed(1), height: (2 * rr).toFixed(1), 'stroke-width': (r * 0.35).toFixed(1) })
+				: svg('circle', { r: rr.toFixed(1), 'stroke-width': (r * 0.35).toFixed(1) }));
+			if (x.role !== 'other') {
+				var label = svg('text', { y: (x.role === 'us' ? r * 4.2 : -r * 1.9).toFixed(1), 'font-size': (r * (x.role === 'us' ? 2.6 : 2.1)).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) });
+				label.textContent = '#' + x.car;
+				g.appendChild(label);
+			}
+			root.appendChild(g);
+		});
+		var legend = el('div', 'fm-legend');
+		m.classes.forEach(function (k) {
+			var chip = el('span', 'fm-chip fm-c' + (k.index % MAP_CLASSES));
+			chip.appendChild(el('i', 'fm-swatch'));
+			chip.appendChild(document.createTextNode(k.name));
+			legend.appendChild(chip);
+		});
+		body.appendChild(legend);
+		body.appendChild(root);
+		var lane = el('p', 'fm-lane small');
+		if (m.pitLane.length) {
+			lane.appendChild(el('strong', '', 'Pit lane: '));
+			m.pitLane.forEach(function (p, i) {
+				lane.appendChild(el('span', 'fm-lane-car fm-' + p.role, (i ? ', ' : '') + '#' + p.car + ' ' + p.phase));
+			});
+		} else {
+			lane.appendChild(el('span', 'muted', 'Pit lane: empty.'));
+		}
+		body.appendChild(lane);
+		var notes = [];
+		if (!mapTrack) { notes.push('No track outline for this event yet: cars only, at their GPS fixes.'); }
+		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
+		foot(body, 'Every car at its Red Mist GPS fix. #' + c.car + ' large, the comparison set labelled, the rest faded; colour is class, a square is in the pit lane (Red Mist’s pit phase), a dashed outline a car Red Mist marks stale. ' + notes.join(' '));
+	}
+
 	// ── Windows ─────────────────────────────────────────────────────────────
 
-	var DRAW = { battle: drawBattle, 'gap-evolution': drawGap, 'head-to-head': drawHeadToHead, stints: drawStints, 'pit-cycle': drawPitCycle, 'cars-closing': drawClosing, 'pit-ghost': drawGhost };
-	var TITLES = { battle: 'Battle', 'gap-evolution': 'Gap evolution', 'head-to-head': 'Head-to-head', stints: 'Stints', 'pit-cycle': 'Pit cycle', 'cars-closing': 'Cars closing', 'pit-ghost': 'Pit ghost' };
+	var DRAW = { battle: drawBattle, 'gap-evolution': drawGap, 'head-to-head': drawHeadToHead, stints: drawStints, 'pit-cycle': drawPitCycle, 'cars-closing': drawClosing, 'pit-ghost': drawGhost, 'field-map': drawFieldMap };
+	var TITLES = { battle: 'Battle', 'gap-evolution': 'Gap evolution', 'head-to-head': 'Head-to-head', stints: 'Stints', 'pit-cycle': 'Pit cycle', 'cars-closing': 'Cars closing', 'pit-ghost': 'Pit ghost', 'field-map': 'Field map' };
 	var open = {};
 	var lastAt = {};
 	var timers = {};
@@ -461,6 +542,9 @@
 			dispose: function () { open[id] = false; }
 		});
 	});
+	if (window.RWMapFeed) {
+		window.RWMapFeed.subscribe('/strategy/' + boot.planId + '/map.json', { want: function () { return !!open['field-map'] && !mapTrack; }, onData: onMapData });
+	}
 	hub.on('focus', soon);
 	hub.on('sheet', soon);
 	document.addEventListener('rw:field', soon);
