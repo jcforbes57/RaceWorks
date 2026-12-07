@@ -531,7 +531,15 @@
 		var row = ul.querySelector('[data-key="' + f.key + '"]');
 		var btns = row ? row.querySelectorAll('.cards-move') : [];
 		var btn = btns[f.delta < 0 ? 0 : 1];
-		if (btn && !btn.disabled) { btn.focus(); } else if (row) { row.querySelector('.cards-move:not(:disabled)').focus(); }
+		var target = btn && !btn.disabled ? btn : (row ? row.querySelector('.cards-move:not(:disabled)') : null);
+		if (!target) { return; }
+		target.focus();
+		// The Cards panel scrolls when short of room: keep the focused row inside it.
+		var box = target.closest('.cards-pop');
+		if (box) {
+			var r = target.getBoundingClientRect(), b = box.getBoundingClientRect();
+			if (r.top < b.top) { box.scrollTop -= b.top - r.top; } else if (r.bottom > b.bottom) { box.scrollTop += r.bottom - b.bottom; }
+		}
 	}
 	function section(title, items) {
 		var d = el('div', 'lay-group');
