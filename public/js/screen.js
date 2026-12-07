@@ -47,11 +47,19 @@
 	// ── The saved layout ────────────────────────────────────────────────────
 	var prefs = L.read(boot.screen);
 	var saveTimer = null;
+	var layoutSave = null;   // the server's refusal of the last save, for the alert strip
 	function save() {
 		clearTimeout(saveTimer);
 		saveTimer = setTimeout(function () {
 			if (!window.RW || !boot.me) { return; }
-			window.RW.postJSON('/me/prefs/sheet-screen', { layout: L.fit(prefs) }).catch(function (e) { log('layout not saved (' + (e && e.status) + ')'); });
+			window.RW.postJSON('/me/prefs/sheet-screen', { layout: L.fit(prefs) })
+				.then(function () { layoutSave = null; paintAlerts(); })
+				.catch(function (e) {
+					log('layout not saved (' + (e && e.status) + ')');
+					// Offline is the connection alert's; a refusal is the layout's own.
+					layoutSave = e && e.status ? { status: e.status } : null;
+					paintAlerts();
+				});
 		}, 1500);
 	}
 
@@ -488,7 +496,7 @@
 		var v = hub.get('sheet') || {};
 		var list = A.alerts({
 			mode: mode, raceOver: v.raceOver, official: v.official, telemetry: v.telemetry, nowMs: Date.now() + (v.clockOffset || 0),
-			conn: hub.get('conn'), readout: v.readout,
+			conn: hub.get('conn'), layoutSave: layoutSave, readout: v.readout,
 			pit: v.readout && S ? S.pitIn(v.readout) : null, chips: hub.get('chips') || v.chips, raceControl: rcSummary,
 			car: ourCar, ours: ftBoot ? ftBoot.ours : []
 		});

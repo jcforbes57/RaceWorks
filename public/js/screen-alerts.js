@@ -8,7 +8,8 @@
  *             receiver's flag for our car (black, meatball), the flag station
  *             and its own warnings, as the flag banner shows them
  *             (RWSheetKit.flagItems). A receiver quiet for a minute: "(no update)".
- *   conn      no connection to RaceWorks, or laps that could not be saved
+ *   conn      no connection to RaceWorks, or laps that could not be saved;
+ *             also a layout the server would not keep
  *   pit       the stop call: box now, or laps to the stop
  *   fuel      laps to reserve at or under the sheet's warning thresholds
  *   feed      a lap-time source in trouble (the sheet's problem chips)
@@ -83,6 +84,15 @@
 		return { id: 'conn', kind: 'conn', level: 'warn', icon: ICONS.conn, text: c.problem, title: 'Saving laps' };
 	}
 
+	function layoutAlert(input) {
+		var l = input.layoutSave;
+		if (!l) { return null; }
+		return {
+			id: 'layout', kind: 'conn', level: 'warn', icon: ICONS.conn, text: 'Layout not saved' + (l.status === 413 ? ': too big' : ''),
+			title: l.status === 413 ? 'Close some windows or reset a layout you no longer use' : 'The server did not keep the layout' + (l.status ? ' (' + l.status + ')' : '')
+		};
+	}
+
 	function pitAlert(input) {
 		var p = input.pit;
 		if (input.mode !== 'race' || input.raceOver || !p || p.kind === 'none') { return null; }
@@ -131,12 +141,12 @@
 	}
 
 	/**
-	 * input: { mode, raceOver, official, telemetry, nowMs, conn, readout, pit, chips, raceControl, car, ours }
+	 * input: { mode, raceOver, official, telemetry, nowMs, conn, layoutSave, readout, pit, chips, raceControl, car, ours }
 	 * nowMs: the server's clock. The strip's alerts in its order: flags, connection, pit, fuel, feeds, penalties.
 	 */
 	function alerts(input) {
 		input = input || {};
-		return flagAlerts(input).concat([connAlert(input), pitAlert(input), fuelAlert(input)].filter(Boolean), feedAlerts(input), penaltyAlerts(input));
+		return flagAlerts(input).concat([connAlert(input), layoutAlert(input), pitAlert(input), fuelAlert(input)].filter(Boolean), feedAlerts(input), penaltyAlerts(input));
 	}
 
 	/** Draw the strip: an item per alert (icons only when compact) and the shrink toggle, which never closes it. */

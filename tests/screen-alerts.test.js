@@ -70,6 +70,13 @@ test('no connection to RaceWorks, or a save problem, shows after the flag', () =
 	assert.deepStrictEqual([lost.level, lost.text], ['warn', 'You are no longer in control. Unsent laps are kept on this device.']);
 });
 
+test('a layout the server would not keep says so (too big, or refused)', () => {
+	assert.deepStrictEqual(ids(A.alerts({ layoutSave: null })), ['flag']);
+	const big = one(A.alerts({ layoutSave: { status: 413 } }), 'layout');
+	assert.deepStrictEqual([big.level, big.text], ['warn', 'Layout not saved: too big']);
+	assert.strictEqual(one(A.alerts({ layoutSave: { status: 422 } }), 'layout').text, 'Layout not saved');
+});
+
 test('flag levels', () => {
 	assert.deepStrictEqual(['Green', 'Yellow', 'Red', 'Black', 'White', 'Finish', 'purple', ''].map(A.flagLevel), ['ok', 'warn', 'bad', 'bad', 'info', 'info', 'warn', null]);
 });

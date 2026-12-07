@@ -19,7 +19,8 @@
 	function sheetWindow(def, draw) {
 		var offs = {};
 		def.render = function (el, hub) {
-			if (offs[def.id]) { offs[def.id](); }
+			// Rendered again without a dispose: stop the first start's work before starting again.
+			if (offs[def.id]) { offs[def.id](); if (def.stop) { def.stop(el); } }
 			offs[def.id] = hub.on('sheet', function (view) {
 				// Through the page's safely(): a panel that fails says so in the sheet's error line.
 				if (view.safely) { view.safely(def.title.toLowerCase(), function () { draw(el, view); }); } else { draw(el, view); }
