@@ -251,16 +251,22 @@
 		return (seconds > 0 && Number(text) !== 0 ? '+' : seconds < 0 && Number(text) !== 0 ? '\u2212' : '\u00b1') + text;
 	}
 	/**
-	 * The gap column for a car against the one listed ahead of it (a, b: sessions' cars). Laps down come from gap();
-	 * two or more laps fewer is laps down whatever the clock says (one lap fewer is only a crossing that has not happened yet).
+	 * The gap column for car b measured from reference car a (the leader, or our car): "+N laps" when b is whole laps
+	 * behind, seconds when it is on a's lap. Laps down come from the completed laps and the crossing order together:
+	 * a has completed `fewer` more laps than b; if b crossed the line after a did at b's lap count, a has only just
+	 * crossed and b is `fewer - 1` laps down (a time gap when that is 0); if b crossed first yet is still a lap behind
+	 * a, it is `fewer` laps down, never a negative time.
 	 */
 	function gapColumn(a, b) {
 		var g = gap(a, b);
 		if (!g) { return ''; }
 		var laps = g.laps;
-		var fewer = a && b && a.laps !== null && b.laps !== null ? a.laps - b.laps : 0;
-		if (!laps && fewer >= 2) { laps = fewer; }
-		return fmtGap(g.ms === null ? null : g.ms / 1000, laps);
+		var fewer = a.laps - b.laps;
+		if (fewer >= 1) {
+			var crossedAfter = g.ms !== null && g.ms > 0;
+			laps = Math.max(laps, crossedAfter ? fewer - 1 : fewer);
+		}
+		return fmtGap(g.ms === null || laps ? null : g.ms / 1000, laps);
 	}
 
 	/**

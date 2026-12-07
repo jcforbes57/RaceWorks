@@ -158,15 +158,17 @@ test('fmtGap: laps down as "+N laps", behind +s, ahead with a true minus, never 
 	for (const x of [R.fmtGap(-1, 0), R.fmtGap(5, 0), R.fmtGap(-1, -1)]) { assert(!/\+[-\u2212]/.test(x), x); }
 });
 
-test('gapColumn: a car two or more laps fewer is laps down, one fewer with the clock against it is a negative gap', () => {
+test('gapColumn: laps down against the reference from completed laps and crossing order, never a negative gap for fewer laps', () => {
 	const car = (laps, total, hist) => ({ laps, totalMs: total, history: hist || [] });
-	const a = car(24, 2400000, [{ laps: 23, totalMs: 2300000 }, { laps: 5, totalMs: 500000 }]);
-	const behindByOne = car(23, 2266500, [{ laps: 5, totalMs: 460000 }]);
-	assert.strictEqual(R.gapColumn(a, behindByOne), '\u221233.5', 'the clock puts it ahead: minus, no plus');
-	const far = car(5, 463400, []);
-	assert.strictEqual(R.gapColumn(a, far), '+19 laps');
-	assert.strictEqual(R.gapColumn(null, far), '');
-	assert.strictEqual(R.gapColumn(a, car(null, null)), '');
+	const lead = car(24, 2400000, [{ laps: 23, totalMs: 2300000 }, { laps: 22, totalMs: 2200000 }, { laps: 5, totalMs: 500000 }]);
+	assert.strictEqual(R.gapColumn(lead, car(24, 2412300, [{ laps: 23, totalMs: 2312300 }])), '+12.3', 'same lap: seconds');
+	assert.strictEqual(R.gapColumn(lead, car(23, 2308000, [])), '+8.0', 'lead has only just crossed, we are behind it on the clock: seconds');
+	assert.strictEqual(R.gapColumn(lead, car(23, 2266500, [])), '+1 lap', 'crossed the line more recently than the leader but a lap down: +1 lap, not -33.5');
+	assert.strictEqual(R.gapColumn(lead, car(22, 2250000, [])), '+1 lap', 'a lap behind by the clock');
+	assert.strictEqual(R.gapColumn(lead, car(5, 463400, [])), '+19 laps');
+	assert.strictEqual(R.gapColumn(lead, car(23, null, [])), '', 'no times: nothing');
+	assert.strictEqual(R.gapColumn(null, car(5, 1, [])), '');
+	for (const l of [20, 21, 22, 23]) { assert(!/[\u2212-]/.test(R.gapColumn(lead, car(l, 2100000 + l * 1000, []))), 'laps ' + l); }
 });
 
 console.log(`${passed} RMonitor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
