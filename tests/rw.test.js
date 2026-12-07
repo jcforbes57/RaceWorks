@@ -40,6 +40,18 @@ const reply = (status, body) => ({ ok: status < 300, status, json: () => Promise
 		assert.strictEqual(page(() => null).RW.TIMEOUT_MS, 20000);
 	});
 
+	await test('a post may allow longer (opts.timeoutMs); a get stays at TIMEOUT_MS', async () => {
+		const timers = [];
+		const win = {};
+		vm.runInNewContext(src, { window: win, fetch: () => new Promise(() => {}), AbortController, Promise, Error, JSON,
+			setTimeout: (fn, ms) => { timers.push(ms); return timers.length; }, clearTimeout() {},
+			document: { querySelector: () => null, addEventListener() {} } });
+		win.RW.postJSON('/laps', {}, { timeoutMs: 60000 });
+		win.RW.postJSON('/x', {});
+		win.RW.getJSON('/y');
+		assert.deepStrictEqual(timers, [60000, 20000, 20000]);
+	});
+
 	await test('a reply whose body stalls also times out', async () => {
 		const p = page(() => Promise.resolve({ ok: true, status: 200, json: () => new Promise(() => {}) }));
 		const req = p.RW.getJSON('/x');

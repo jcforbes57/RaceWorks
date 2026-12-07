@@ -2390,6 +2390,19 @@
 		box.className = 'fuel-cmd-status ' + (c.status === 'applied' ? '' : (c.status === 'failed' ? 'fuel-cmd-failed' : 'stale'));
 	}
 
+	// Each press carries a client id, and a timed-out one holds its button until a poll answers (public/js/fuel-press.js).
+	var fuelPress = window.RWFuelPress.create({
+		post: function (url, body) { return RW.postJSON(url, body); },
+		uuid: RW.uuid,
+		setBusy: function (kind, busy) {
+			Array.prototype.forEach.call(document.querySelectorAll('.fuel-cmd[data-kind="' + kind + '"]'), function (b) { b.disabled = busy; });
+		},
+		say: function (text) { window.alert(text); },
+		onReply: function (res) {
+			if (res.telemetry) { state.telemetry = res.telemetry; }
+			render();
+		}
+	});
 	Array.prototype.forEach.call(document.querySelectorAll('.fuel-cmd[data-url]'), function (button) {
 		button.addEventListener('click', function () {
 			var kind = button.getAttribute('data-kind');
@@ -2397,17 +2410,7 @@
 				? 'Undo the last refuel? Dash used goes back to what it was before that refuel, and the stop it ticked is unticked.'
 				: 'Mark the car as refuelled now? Dash used restarts at 0 on the car\u2019s next lap.';
 			if (!window.confirm(sure) || button.disabled) { return; }
-			button.disabled = true;
-			RW.postJSON(button.getAttribute('data-url'), { kind: kind })
-				.then(function (res) {
-					button.disabled = false;
-					if (res.telemetry) { state.telemetry = res.telemetry; }
-					render();
-				})
-				.catch(function (err) {
-					button.disabled = false;
-					window.alert((err && err.data && err.data.error) || 'Couldn\u2019t send that. Check the connection.');
-				});
+			fuelPress.press(kind, button.getAttribute('data-url'));
 		});
 	});
 
@@ -3549,6 +3552,9 @@
 		}).catch(function () { summarySent = null; });
 	}
 
+	// A big batch of laps on a slow link takes longer than a poll; a resend is harmless (laps are stored by id).
+	var LAPS_TIMEOUT_MS = 60000;
+
 	function sync() {
 		var before = Object.keys(state.outbox).length;
 		saveOutbox();
@@ -3561,7 +3567,7 @@
 		state.syncing = true;
 		var sent = {};
 		ids.forEach(function (id) { sent[id] = state.outbox[id]._v; });
-		RW.postJSON('/strategy/' + planId + '/laps', { laps: ids.map(function (id) { return strip(state.outbox[id]); }), summary: summary() })
+		RW.postJSON('/strategy/' + planId + '/laps', { laps: ids.map(function (id) { return strip(state.outbox[id]); }), summary: summary() }, { timeoutMs: LAPS_TIMEOUT_MS })
 			.then(function (res) {
 				var stored = {};
 				(res.laps || []).forEach(function (l) { stored[l.id] = l; });
@@ -3626,7 +3632,10 @@
 				if (res.planned_notes) { state.planned = res.planned_notes; }
 				var wasMe = state.editor.is_me;
 				state.editor = res.editor;
-				if (res.telemetry) { state.telemetry = res.telemetry; }
+				if (res.telemetry) {
+					state.telemetry = res.telemetry;
+					fuelPress.seen(res.telemetry.fuel_commands || [], asked);
+				}
 				if (res.laps && res.revision >= state.revision) {
 					state.server = {};
 					res.laps.forEach(function (l) { state.server[l.id] = l; });

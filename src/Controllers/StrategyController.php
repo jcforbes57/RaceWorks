@@ -659,17 +659,19 @@ final class StrategyController {
 	 * "Refuelled now" and "Undo last refuel": store the command for the sheet's
 	 * car, for the podium-tap bridge to apply (FuelCommands). Anyone with
 	 * strategy.edit may press them, whoever is in control of the lap log: they
-	 * change the car's fuel counters, not the log.
+	 * change the car's fuel counters, not the log. client_id, the browser's id
+	 * for the press, makes a resent press the same command.
 	 */
 	public function fuelCommand(Request $request, string $id): Response {
 		$plan = $this->plan($id);
 		$assetId = $plan['entry_id'] ? scope()->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
 		$kind = (string) ($request->json()['kind'] ?? '');
+		$clientId = $request->json()['client_id'] ?? null;
 		if ($assetId === null) {
 			return Response::json(['error' => 'Choose the car for this run sheet first.'], 422);
 		}
 		try {
-			FuelCommands::create(scope(), $assetId, $kind, Auth::userId());
+			FuelCommands::create(scope(), $assetId, $kind, Auth::userId(), is_string($clientId) ? $clientId : null);
 		} catch (\InvalidArgumentException $e) {
 			return Response::json(['error' => $e->getMessage()], 422);
 		}
