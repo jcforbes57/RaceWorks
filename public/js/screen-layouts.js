@@ -219,7 +219,17 @@
 		rivals: ['Fills from live timing (Race Monitor or Red Mist) when a session is on.'],
 		'track-map': ['Fills from the track\'s map and live timing: set the track on the event.'],
 		field: ['Fills from live timing (Race Monitor or Red Mist) when a session is on; turn it on with the Live timing light above.'],
-		'race-control': ['Fills from live timing (Race Monitor or Red Mist) when a session is on.']
+		'race-control': ['Fills from live timing (Race Monitor or Red Mist) when a session is on.'],
+		battle: ['Fills from live timing: cars close to ours in class, once a session is on.'],
+		'gap-evolution': ['Fills from live timing: the gap to the cars around us, lap by lap, once a session is on.'],
+		'head-to-head': ['Fills from live timing and the Lap list: ours against the focus car, once both have laps.', 'Open Lap list', 'laps'],
+		stints: ['Fills from the stops in the Lap list and live timing.', 'Open Lap list', 'laps'],
+		'pit-cycle': ['Fills from live timing: when each car last pitted and when it is due, once a session is on.'],
+		'cars-closing': ['Fills from live timing: cars gaining on ours, once a session is on.'],
+		'pit-ghost': ['Fills from live timing and the plan: where our stop would put us in the field, once a session is on.'],
+		'field-map': ['Fills from live timing positions and the track\'s map: set the track on the event.'],
+		'crossing-order': ['Fills from live timing: the order cars cross the line, once a session is on.'],
+		'driver-report': ['Fills from the laps and drivers in the Lap list.', 'Open Lap list', 'laps']
 	};
 	/** The empty-state words for a window, { text, label, action }, or null for one that has none. */
 	function empty(id) {
