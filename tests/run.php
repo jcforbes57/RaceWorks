@@ -3515,9 +3515,9 @@ check((int) $b->value('SELECT COUNT(*) FROM timing_session_aliases WHERE team_id
 $rmCar3 = $a->insert('assets', ['kind' => 'car', 'nickname' => '979c', 'base_km' => 0]);
 $rmT->record(null, $rmCar3, '981', 'redmist:540:50', 'R', [$rmLap(1)]);
 $rmT->record(null, $rmCar3, '981', 'rm:9900:50', 'R', [['lap' => 2] + $rmLap(2, -300)]);
-$a->run('DELETE FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar3]);
-$a->run("UPDATE timing_laps SET session_key = 'rm:9900:50' WHERE team_id = :team_id AND asset_id = :c AND lap_no = 2", ['c' => $rmCar3]);
-$a->run("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'redmist:540:50', 'rm:9900:50', UTC_TIMESTAMP())", ['c' => $rmCar3]);
+$a->execute('DELETE FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar3]);
+$a->execute("UPDATE timing_laps SET session_key = 'rm:9900:50' WHERE team_id = :team_id AND asset_id = :c AND lap_no = 2", ['c' => $rmCar3]);
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'redmist:540:50', 'rm:9900:50', UTC_TIMESTAMP())", ['c' => $rmCar3]);
 $r = $rmT->record(null, $rmCar3, '981', 'rm:9900:50', 'R', [$rmLap(3, -300)]);
 check($r['session'] === 'rm:9900:50' && $a->value("SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :c AND alias_key = 'rm:9900:50'", ['c' => $rmCar3]) === null,
 	'aliases: a key whose kept twin is already its alias is never aliased back (no cycle)');
