@@ -263,7 +263,7 @@
 		t.appendChild(tb);
 		wrap.appendChild(t);
 		body.appendChild(wrap);
-		foot(body, 'Δ lap: their lap time minus ours (+: we were quicker that lap). Gap: their race time minus ours after that lap (+: they are behind). S: the stint (a stint ends on its stop’s in-lap), then the driver. Grey: not a green racing lap for that car; P: a pit lap. ' +
+		foot(body, 'Δ lap: their lap time minus ours (+: we were quicker that lap). Gap: their race time minus ours after that lap (+: they are behind). S: the stint (a stint ends on the lap its stop is in), then the driver. Grey: not a green racing lap for that car; P: a pit lap. ' +
 			window.RWStrategy.GREEN_LAPS_RULE + ' ' + FR.sourceNote(h.source));
 	}
 
@@ -302,7 +302,7 @@
 		table.appendChild(tb);
 		wrap.appendChild(table);
 		body.appendChild(wrap);
-		foot(body, 'Our car, then the comparison set. A stint ends on its stop’s in-lap; • still running. Driver: who drove most of it. Green pace: the median green racing lap. Fall-off: how much slower each lap got over the stint, the median slope between its green racing laps (+: slowing; blank under 5 of them). ' +
+		foot(body, 'Our car, then the comparison set. A stint ends on the lap its stop is in; • still running. Driver: who drove most of it. Green pace: the median green racing lap. Fall-off: how much slower each lap got over the stint, the median slope between its green racing laps (+: slowing; blank under 5 of them). ' +
 			window.RWStrategy.GREEN_LAPS_RULE + ' ' + FR.sourceNote(source));
 	}
 

@@ -170,8 +170,10 @@
 
 	/**
 	 * A car's stints from laps(): [{n, from, to, laps, driver, greenLaps,
-	 * greenMs, falloffMsPerLap, complete}]. A stint ends on its stop's first
-	 * pit lap (the in-lap); the next starts on the lap after. driver: the one
+	 * greenMs, falloffMsPerLap, complete}]. A stint ends on the lap holding its
+	 * stop (lastLap: Red Mist marks some stops on two laps, the first ending in
+	 * the pit lane; the run sheet's pit row is the second); the next starts on
+	 * the lap after. driver: the one
 	 * who drove most of its laps (Red Mist), else null. greenMs: the median
 	 * green racing lap; falloffMsPerLap: how much slower each lap got across
 	 * the stint, the median of the slopes between every pair of its green
@@ -186,9 +188,9 @@
 		var bounds = [];
 		var from = first;
 		(L.stops || []).forEach(function (st) {
-			if (st.lap < from) { return; }
-			bounds.push([from, st.lap, true]);
-			from = st.lap + 1;
+			if (st.lastLap < from) { return; }
+			bounds.push([from, st.lastLap, true]);
+			from = st.lastLap + 1;
 		});
 		if (from <= last) { bounds.push([from, last, false]); }
 		return bounds.map(function (b, i) {
@@ -654,13 +656,13 @@
 	 * stints they drove and the car's stops: { laps, driveMs, stints, greenLaps,
 	 * greenMs (median green lap), best5Ms, iqrMs (spread of the green laps, 4 at
 	 * least), falloffMsPerLap (median over the stints of each one's fall-off),
-	 * inLaps, inLapMs (median of the laps through the pit lane, the stop
-	 * included), outLaps, outLapMs (median of the laps after) }.
+	 * inLaps, inLapMs (median of the laps holding a stop: each stop's lastLap),
+	 * outLaps, outLapMs (median of the laps after) }.
 	 */
 	function paceFigures(ls, sts, stops) {
 		var green = ls.filter(function (x) { return x.green; }).map(function (x) { return x.lapMs; });
 		var stopLap = {};
-		(stops || []).forEach(function (st) { stopLap[st.lap] = true; });
+		(stops || []).forEach(function (st) { stopLap[st.lastLap] = true; });
 		var ins = ls.filter(function (x) { return stopLap[x.lap]; }).map(function (x) { return x.lapMs; });
 		var outs = ls.filter(function (x) { return x.afterPit && !x.pit; }).map(function (x) { return x.lapMs; });
 		var fo = sts.filter(function (x) { return x.falloffMsPerLap !== null; }).map(function (x) { return x.falloffMsPerLap; });
@@ -675,7 +677,7 @@
 
 	/**
 	 * The run sheet's compute() rows as laps() records, for the driver report:
-	 * { laps: [{lap, lapMs, pit, afterPit, flag, green, driver}], stops: [{lap}] },
+	 * { laps: [{lap, lapMs, pit, afterPit, flag, green, driver}], stops: [{lap, lastLap}] },
 	 * driver being the person id. Pace rows and laps not run yet are left out;
 	 * green is RWStrategy.greenLap, as the sheet's own averages use it.
 	 */
@@ -690,7 +692,7 @@
 			if (r.isPace || r.predicted || !(r.raceLap > 0) || !(ms > 0)) { return; }
 			out.push({ lap: r.raceLap, lapMs: ms, pit: !!r.isPit, afterPit: afterPit, flag: r.flag, driver: r.driver_person_id || null,
 				green: S.greenLap({ lap: r.raceLap, flag: r.flag, lapMs: ms, pit: !!r.isPit, afterPit: afterPit, excluded: !!r.excluded }) });
-			if (r.isPit) { stops.push({ lap: r.raceLap }); }
+			if (r.isPit) { stops.push({ lap: r.raceLap, lastLap: r.raceLap }); }
 		});
 		return { laps: out, stops: stops };
 	}
@@ -712,7 +714,7 @@
 			return Object.assign({ driver: d }, paceFigures(ls.filter(function (x) { return x.driver === d; }), sts.filter(function (x) { return x.driver === d; }), L.stops));
 		});
 		return { drivers: drivers, car: paceFigures(ls, sts, L ? L.stops : []), classRef: classRef(session, usNo),
-			footnote: 'Green pace: the median green racing lap. Best 5: the quickest 5 green laps in a row. IQR: the middle half of the green laps spans this much (smaller is steadier). Fall-off: how much slower each lap got over a stint (median over the stints). In: the lap through the pit lane, the stop included; out: the lap after; all flags. '
+			footnote: 'Green pace: the median green racing lap. Best 5: the quickest 5 green laps in a row. IQR: the middle half of the green laps spans this much (smaller is steadier). Fall-off: how much slower each lap got over a stint (median over the stints). In: the lap the stop is in; out: the lap after; all flags. '
 				+ S.GREEN_LAPS_RULE + ' Class: the median of the ' + CLASS_TOP + ' cars in our class with the quickest green pace.' };
 	}
 
