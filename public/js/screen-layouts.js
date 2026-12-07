@@ -9,10 +9,15 @@
  *
  * Saved per person in user_prefs, key "sheet-screen" (GET/POST
  * /me/prefs/sheet-screen, src/UserPrefs.php):
- *   { v: 1, active: '<preset id>', docks: { '<preset id>': <dockview toJSON()> }, compact: false }
+ *   { v: 1, active: '<preset id>', docks: { '<preset id>': <dockview toJSON()> }, compact: false, cards: ['race', ...] }
+ * cards (optional) is the Summary window's cards, those shown, in order
+ * (sheet-layout.js's box ids); without it the sheet's default set shows.
  * Each preset keeps the person's own arrangement of it; "Reset to preset"
  * drops that one. A document of another version, or one that doesn't
  * validate, is read as no saved layout.
+ *
+ * A window listed in FITS_CONTENT (the Summary) is sized to what it shows when
+ * a preset is built: size() is its first guess, fitHeight() the measured one.
  *
  * Phones get no dock: the preset's windows stacked, one open at a time, the
  * data entry windows first (phoneOrder).
@@ -102,6 +107,10 @@
 		}
 	];
 	var DEFAULT = 'engineer';
+	var FITS_CONTENT = ['boxes'];
+	var MAX_CARDS = 16;
+	var CARD_ID = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
+	var MIN_FIT = 60;
 	var WHERE = ['right', 'left', 'above', 'below', 'within'];
 
 	function preset(id) {
@@ -134,6 +143,30 @@
 		return null;
 	}
 
+	/** Does a preset's size for this window give way to the height of what it shows? */
+	function fitsContent(id) { return FITS_CONTENT.indexOf(id) >= 0; }
+
+	/**
+	 * The height a docked window needs: its content plus the chrome around it
+	 * (tab bar, padding), never over maxPx (when given) so a tall one scrolls
+	 * instead of taking the dock, never under a few rows.
+	 */
+	function fitHeight(contentPx, chromePx, maxPx) {
+		var h = Math.ceil(contentPx + chromePx);
+		if (maxPx > 0 && h > maxPx) { h = Math.floor(maxPx); }
+		return Math.max(MIN_FIT, h);
+	}
+	/** Is the window's height far enough from the wanted one to be worth setting? */
+	function needsFit(currentPx, wantedPx) { return !(Math.abs(currentPx - wantedPx) <= 2); }
+
+	/** A saved card list as a list of ids: strings that look like ids, each once, at most 16; null when it is not a list. */
+	function cardIds(list) {
+		if (!Array.isArray(list)) { return null; }
+		var out = [];
+		list.forEach(function (id) { if (typeof id === 'string' && CARD_ID.test(id) && out.indexOf(id) < 0 && out.length < MAX_CARDS) { out.push(id); } });
+		return out;
+	}
+
 	/** The windows a phone shows for a preset, entry windows first, then the preset's order. */
 	function phoneOrder(presetId, have, entryIds) {
 		var ids = plan(presetId, have).map(function (s) { return s.id; });
@@ -146,6 +179,8 @@
 		var fresh = { v: VERSION, active: DEFAULT, docks: {}, compact: false };
 		if (!doc || typeof doc !== 'object' || doc.v !== VERSION) { return fresh; }
 		var out = { v: VERSION, active: preset(doc.active) ? doc.active : DEFAULT, docks: {}, compact: doc.compact === true };
+		var cards = cardIds(doc.cards);
+		if (cards) { out.cards = cards; }
 		// The focus car and comparison set ride along; screen-focus.js reads them.
 		if (doc.focus && typeof doc.focus === 'object') { out.focus = doc.focus; }
 		if (doc.docks && typeof doc.docks === 'object') {
@@ -192,6 +227,6 @@
 
 	return {
 		VERSION: VERSION, restorable: restorable, MAX_BYTES: MAX_BYTES, PRESETS: PRESETS, DEFAULT: DEFAULT, WHERE: WHERE,
-		preset: preset, plan: plan, size: size, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows
+		preset: preset, plan: plan, size: size, fitsContent: fitsContent, fitHeight: fitHeight, needsFit: needsFit, cardIds: cardIds, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows
 	};
 });

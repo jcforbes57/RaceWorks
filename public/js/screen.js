@@ -8,6 +8,10 @@
  * Layouts are presets (public/js/screen-layouts.js), each kept per person as
  * arranged (user_prefs "sheet-screen"); Reset puts the preset back.
  *
+ * The Summary window (id "boxes") has a "Cards…" control, in its tab bar and
+ * its tab's menu: which cards show and in what order, kept as prefs.cards.
+ * A preset sizes it to its cards when built, until the person drags a border.
+ *
  * Above the dock: the sheet's status strip, the focus car and comparison set
  * (public/js/screen-focus.js; the Field and Rivals windows mark them), and
  * the alert strip (public/js/screen-alerts.js).
@@ -119,6 +123,14 @@
 			head.setAttribute('aria-expanded', 'false');
 			var body = frame(id);
 			body.hidden = true;
+			if (id === 'boxes' && cardsAvailable()) {
+				var pc = document.createElement('button');
+				pc.type = 'button';
+				pc.className = 'btn btn-s phone-cards';
+				pc.textContent = 'Cards…';
+				pc.addEventListener('click', function () { openCards(pc); });
+				body.insertBefore(pc, body.firstChild);
+			}
 			head.addEventListener('click', function () { showPhone(id); });
 			sec.appendChild(head);
 			sec.appendChild(body);
@@ -164,6 +176,9 @@
 			el.appendChild(b);
 			return b;
 		}
+		var cardsBtn = btn('Cards…', 'Choose which summary cards show, and their order', function (b) { openCards(b); });
+		cardsBtn.classList.add('dock-act-text');
+		cardsBtn.hidden = true;
 		btn('▁', 'Collapse to its tabs / open again', function (b) {
 			var g = params.group;
 			var collapsed = g.element.classList.toggle('dock-collapsed');
@@ -186,7 +201,20 @@
 			var g = params.group;
 			if (g.api.isMaximized()) { g.api.exitMaximized(); } else { g.api.maximize(); }
 		});
-		return { element: el, init: function (p) { params = p; }, dispose: function () {} };
+		var subs = [];
+		function showCards() {
+			var a = params && params.group.activePanel;
+			cardsBtn.hidden = !(a && a.id === 'boxes' && cardsAvailable());
+		}
+		return {
+			element: el,
+			init: function (p) {
+				params = p;
+				subs.push(p.group.api.onDidActivePanelChange(showCards), p.containerApi.onDidLayoutChange(showCards));
+				showCards();
+			},
+			dispose: function () { subs.forEach(function (d) { d.dispose(); }); }
+		};
 	}
 
 	function addWindow(id, near) {
@@ -195,6 +223,102 @@
 		if (p) { p.api.setActive(); return; }
 		var ref = near || (api.activePanel ? api.activePanel.id : null);
 		api.addPanel({ id: id, component: id, title: title(id), position: ref && api.getPanel(ref) ? { referencePanel: ref, direction: 'within' } : undefined });
+	}
+
+	// ── The Summary window: its cards, and its size ────────────────────────
+	// Race sheets have the six cards (sheet-layout.js's BOXES); the other modes' read-out is a plain list of figures.
+	function cardsAvailable() { return mode === 'race' && !!window.RWLayout && !!window.RWLayout.cardsEditor && have.indexOf('boxes') >= 0; }
+	function applyCards() {
+		if (!cardsAvailable() || !prefs.cards) { return; }
+		window.RWLayout.useCards(prefs.cards);
+	}
+
+	var userSized = false;   // the person dragged a border: the window keeps what they made it
+	document.addEventListener('pointerdown', function (e) { if (e.target.closest && e.target.closest('.dv-sash')) { userSized = true; } }, true);
+	var fitTimer = null;
+	function stopFit() { clearInterval(fitTimer); fitTimer = null; }
+	/** Fit the Summary's group to its cards once they have drawn, again as they change, for a few seconds. */
+	function watchFit() {
+		stopFit();
+		var until = Date.now() + 4000;
+		fitTimer = setInterval(function () {
+			if (!api || userSized || Date.now() > until) { return stopFit(); }
+			var p = api.getPanel('boxes');
+			var root = $('readout');
+			if (!p || !root || !root.children.length || p.group.api.location.type !== 'grid') { return; }
+			var body = root.closest('.dock-body');
+			var head = p.group.element.querySelector('.dv-tabs-and-actions-container');
+			var cs = body ? window.getComputedStyle(body) : null;
+			var chrome = (head ? head.offsetHeight : 36) + (cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 22) + 2;
+			var want = L.fitHeight(root.offsetHeight, chrome, dockEl.clientHeight * 0.6);
+			if (L.needsFit(p.group.api.height, want)) { p.group.api.setSize({ height: want }); }
+		}, 150);
+	}
+
+	var cardsPop = null, cardsAnchor = null;
+	function closeCards() {
+		if (!cardsPop) { return; }
+		cardsPop.remove();
+		cardsPop = null;
+		document.removeEventListener('click', outsideCards, true);
+		document.removeEventListener('keydown', escCards, true);
+	}
+	function outsideCards(e) { if (cardsPop && !cardsPop.contains(e.target) && !(e.target.closest && e.target.closest('.dock-act-text, .phone-cards'))) { closeCards(); } }
+	function escCards(e) { if (e.key === 'Escape') { closeCards(); } }
+	/** The cards list, in a small panel under the control that opened it. */
+	function openCards(anchor) {
+		if (!cardsAvailable()) { return; }
+		var again = !!cardsPop && cardsAnchor === anchor;
+		closeCards();
+		if (again) { return; }
+		cardsAnchor = anchor;
+		var RL = window.RWLayout;
+		var pop = document.createElement('div');
+		pop.className = 'cards-pop';
+		pop.setAttribute('role', 'dialog');
+		pop.setAttribute('aria-label', 'Summary cards');
+		var h = document.createElement('div');
+		h.className = 'cards-pop-head';
+		h.textContent = 'Summary cards';
+		pop.appendChild(h);
+		var note = document.createElement('p');
+		note.className = 'muted small';
+		note.textContent = 'Tick the cards to show; drag, or use the arrows, to reorder.';
+		pop.appendChild(note);
+		pop.appendChild(RL.cardsEditor(RL.cards(RL.current()), function (list) {
+			prefs.cards = list.filter(function (c) { return c.on; }).map(function (c) { return c.key; });
+			RL.useCards(prefs.cards);
+			save();
+			if (!userSized) { watchFit(); }
+		}));
+		var row = document.createElement('div');
+		row.className = 'cards-pop-foot';
+		[['Default', function () {
+			delete prefs.cards;
+			RL.useDefault();
+			save();
+			closeCards();
+			cardsAnchor = null;
+			openCards(anchor);
+			if (!userSized) { watchFit(); }
+		}], ['Done', closeCards]].forEach(function (b) {
+			var btn = document.createElement('button');
+			btn.type = 'button';
+			btn.className = 'btn btn-s';
+			btn.textContent = b[0];
+			btn.addEventListener('click', b[1]);
+			row.appendChild(btn);
+		});
+		pop.appendChild(row);
+		document.body.appendChild(pop);
+		var r = anchor ? anchor.getBoundingClientRect() : { left: 20, bottom: 60 };
+		pop.style.top = Math.min(r.bottom + 4, Math.max(8, window.innerHeight - pop.offsetHeight - 8)) + 'px';
+		pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+		cardsPop = pop;
+		document.addEventListener('click', outsideCards, true);
+		document.addEventListener('keydown', escCards, true);
+		var first = pop.querySelector('input');
+		if (first) { first.focus(); }
 	}
 
 	function build(presetId) {
@@ -210,6 +334,9 @@
 			if (p && p.group.api.location.type === 'grid') { p.group.api.setSize(size); }
 		});
 		if (steps.length) { api.getPanel(steps[0].id).api.setActive(); }
+		// The Summary takes the height of its cards, not the preset's guess.
+		userSized = false;
+		if (steps.some(function (s) { return L.fitsContent(s.id); })) { watchFit(); }
 	}
 
 	function load(presetId) {
@@ -218,6 +345,11 @@
 		if (dock && wins.length && wins.every(function (id) { return have.indexOf(id) >= 0; })) {
 			try {
 				api.fromJSON(L.restorable(dock));
+				api.panels.forEach(function (p) { var t = title(p.id); if (t && p.title !== t) { p.api.setTitle(t); } });
+				// A Summary still at the height the preset gave it has not been sized by hand: it takes its cards' height.
+				userSized = false;
+				var bp = api.getPanel('boxes'), want = L.size(presetId, 'boxes');
+				if (bp && want && bp.group.api.location.type === 'grid' && !L.needsFit(bp.group.api.height, want.height)) { watchFit(); }
 				return;
 			} catch (e) {
 				log('saved layout "' + presetId + '" could not be restored (' + e.message + '); using the preset');
@@ -250,8 +382,12 @@
 				};
 			},
 			createRightHeaderActionComponent: groupActions,
-			getTabContextMenuItems: function () {
-				return ['close', 'float', 'popout', 'maximize', 'separator', { label: 'Add window…', action: function () { palette.show(); } }];
+			getTabContextMenuItems: function (o) {
+				var items = ['close', 'float', 'popout', 'maximize', 'separator'];
+				if (o && o.panel && o.panel.id === 'boxes' && cardsAvailable()) {
+					items.push({ label: 'Cards…', action: function () { openCards(o.event && o.event.target ? o.event.target : null); } });
+				}
+				return items.concat([{ label: 'Add window…', action: function () { palette.show(); } }]);
 			}
 		});
 		restoring = true;
@@ -511,7 +647,8 @@
 	document.addEventListener('rw:timing', function () { setTimeout(paintAlerts, 0); });
 	setInterval(paintAlerts, 1000);
 
-	// ── Start ───────────────────────────────────────────────────────────────
+	// ── Start ─────────────────────────────────────────────────────────────
+	applyCards();
 	if (phone.matches || !DV) { buildPhone(); } else { buildDock(); }
 	if (phone.addEventListener && DV) {
 		phone.addEventListener('change', function () { safely(switchView); });

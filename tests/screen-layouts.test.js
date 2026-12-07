@@ -111,4 +111,44 @@ test('restorable: a saved pop-out comes back floating (a browser opens no window
 	assert.deepStrictEqual(L.restorable(plain), plain);
 });
 
+test('the Summary window is sized to its content, the preset height being its first guess', () => {
+	assert.strictEqual(L.fitsContent('boxes'), true);
+	assert.strictEqual(L.fitsContent('laps'), false);
+	assert.deepStrictEqual(L.size('engineer', 'boxes'), { height: 184 });
+});
+
+test('fitHeight: content plus chrome, rounded up, capped for a tall one, never tiny', () => {
+	assert.strictEqual(L.fitHeight(152.2, 56, 0), 209);
+	assert.strictEqual(L.fitHeight(900, 56, 400), 400, 'a tall one is capped and scrolls');
+	assert.strictEqual(L.fitHeight(10, 5, 0), 60);
+	assert.strictEqual(L.fitHeight(100, 50, undefined), 150);
+});
+
+test('needsFit ignores a difference of a pixel or two', () => {
+	assert.strictEqual(L.needsFit(184, 209), true);
+	assert.strictEqual(L.needsFit(209, 210), false);
+	assert.strictEqual(L.needsFit(209, 209), false);
+	assert.strictEqual(L.needsFit(100, 90), true);
+});
+
+test('a saved card list is read as ids: bad and repeated ones dropped, over 16 cut, not a list is none', () => {
+	assert.deepStrictEqual(L.cardIds(['fuel', 'race', 'fuel', 7, 'a b', '', null, 'gaps']), ['fuel', 'race', 'gaps']);
+	assert.strictEqual(L.cardIds(Array.from({ length: 30 }, (_, i) => 'c' + i)).length, 16);
+	assert.strictEqual(L.cardIds('race'), null);
+	assert.strictEqual(L.cardIds(undefined), null);
+	assert.deepStrictEqual(L.cardIds([]), []);
+});
+
+test('read keeps the cards when they are a list, and leaves them out when they are not', () => {
+	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', cards: ['gaps', 'race', 'x y'] }).cards, ['gaps', 'race']);
+	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', cards: [] }).cards, []);
+	assert.strictEqual('cards' in L.read({ v: 1, active: 'engineer' }), false);
+	assert.strictEqual('cards' in L.read({ v: 1, active: 'engineer', cards: 'all' }), false);
+	assert.strictEqual('cards' in L.read(null), false);
+});
+
+test('fit keeps the cards in what it saves', () => {
+	assert.deepStrictEqual(L.fit({ v: 1, active: 'engineer', docks: {}, compact: false, cards: ['race'] }).cards, ['race']);
+});
+
 console.log(passed + ' passed');
