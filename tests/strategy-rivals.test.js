@@ -415,9 +415,9 @@ test('lap-time stops across our class (GTO), both races, Red Mist\'s pit marks a
 	const line = (n, r) => 'Race ' + n + ': caution stops ' + r.caution.hit + '/' + r.caution.of + ', all stops ' + r.all.hit + '/' + r.all.of + ', false stops ' + r.falseStops + ' over ' + r.cars + ' cars';
 	console.log('  ' + line(1, r1) + '\n  ' + line(2, r2));
 	// The trade: cautionStopS 1000 (the caution-run test off) finds 132/175 and 106/164 with 0 and 11 false;
-	// 30 finds 139/175 and 108/164 with 4 and 15 false but misses 979's stop at 47-48; 18 is the highest that finds it.
-	assert.ok(r1.caution.hit >= 154 && r2.caution.hit >= 115, 'caution stops found');
-	assert.ok(r1.falseStops <= 9 && r2.falseStops <= 27, 'false stops no more than measured');
+	// 18 finds 154/175 and 115/164 with 9 and 27 false; 30 misses 979's stop at 47-48 (found up to 29: 24 keeps a margin).
+	assert.ok(r1.caution.hit >= 142 && r2.caution.hit >= 110, 'caution stops found');
+	assert.ok(r1.falseStops <= 4 && r2.falseStops <= 18, 'false stops no more than measured');
 });
 
 test('Red Mist pit marks win over the lap-time guess, both ways', () => {

@@ -51,7 +51,7 @@
 		yellowPitLossS: 35,   // a stop under a full-course yellow
 		pitThreshS: 40,       // a green lap this much over expected is a pit lap
 		yellowPitThreshS: 20, // the same while the field is running slow
-		cautionStopS: 18,     // a caution's slowest lap this much over the car's usual caution lap: a stop
+		cautionStopS: 24,     // a caution's slowest lap this much over the car's usual caution lap: a stop
 		slowFieldFactor: 1.15 // the field over its green pace by this much: a yellow
 	};
 	var MIN_STINT_LAPS = 3;   // shorter: a penalty or a splash, not a fuel stint
