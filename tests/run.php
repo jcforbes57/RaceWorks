@@ -3432,7 +3432,7 @@ $a->update('events', $tsEvent, ['race_monitor_race' => '3355'], false);
 $csLive = $tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsEngineer)->body;
 $csLongLive = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer)->body;
 $a->update('events', $tsEvent, ['race_monitor_race' => null], false);
-check(!preg_match('/<script[^>]+field-timing\.js/', $csLive) && str_contains($csLive, 'id="field-timing-src"') && preg_match('/<script[^>]+field-timing\.js/', $csLongLive) === 1, 'control screen: with live timing, field-timing.js waits for the leader tab; the long page loads it as before');
+check(preg_match('/<script[^>]+field-timing\.js/', $csLive) === 1 && preg_match('/<script[^>]+field-timing\.js/', $csLongLive) === 1, 'control screen: with live timing, every tab loads field-timing.js and opens its own timing connection, as the long page does');
 check(str_contains($tsSheet, '/strategy/' . $tsPlan . '/screen') && str_contains($csPage, 'href="/strategy/' . $tsPlan . '"'), 'control screen: the sheet menu links to it, and it links back to the long page');
 check(str_contains($tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsViewer)->body, 'id="screen-dock"'), 'control screen: a viewer gets it too');
 // ── Mark car retired (the run sheet's menu) ──────────────────────────────────

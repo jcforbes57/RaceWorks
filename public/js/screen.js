@@ -15,8 +15,9 @@
  * Phones (narrow screens) get no dock: the preset's windows stacked, one open
  * at a time, data entry windows first.
  *
- * One hub per sheet per browser (public/js/sheet-hub.js): only its leader tab
- * loads field-timing.js, so a second screen tab opens no second timing socket.
+ * The page polls the sheet and opens its timing connection like the long
+ * page (strategy.js, field-timing.js); the windows read the page's hub
+ * (public/js/sheet-hub.js), which pop-outs share.
  */
 (function () {
 	'use strict';
@@ -42,15 +43,6 @@
 
 	var ftBoot = (function () { var el = $('field-timing-boot'); try { return el ? JSON.parse(el.textContent) : null; } catch (e) { return null; } })();
 	var ourCar = ftBoot && ftBoot.car ? String(ftBoot.car) : '';
-
-	// ── The leader tab holds the timing socket ──────────────────────────────
-	hub.onLeader(function () {
-		var src = $('field-timing-src');
-		if (!src || window.RWField) { return; }
-		var s = document.createElement('script');
-		s.src = JSON.parse(src.textContent);
-		document.body.appendChild(s);
-	});
 
 	// ── The saved layout ────────────────────────────────────────────────────
 	var prefs = L.read(boot.screen);

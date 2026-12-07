@@ -320,9 +320,9 @@
 	}
 
 	// ── The hub: what the windows read (public/js/sheet-hub.js) ─────────────
-	// "sheet": the view after each redraw, for this page's windows (local).
-	// "sheet.state": each /state answer, shared with this sheet's other tabs,
-	// so only the leader tab polls (see poll()).
+	// "sheet": the view after each redraw, for this page's windows (and its
+	// pop-outs, which run in this page's script). "conn": the connection to
+	// RaceWorks. Every tab polls for itself, as the long page always has.
 	var hub = window.RWHub.forSheet(planId);
 	function publishView(result) {
 		var stats = null;
@@ -3607,8 +3607,14 @@
 			.then(function () {
 				state.syncing = false;
 				saveOutbox();
+				publishConn();
 				render();
 			});
+	}
+
+	/** The connection to RaceWorks, for the control screen's alert strip ("conn"): offline, and why. */
+	function publishConn() {
+		hub.publish('conn', { offline: !!state.offline, problem: state.problem || null });
 	}
 
 	function poll() {
@@ -3618,48 +3624,41 @@
 		var loggerQs = lg && lg.live ? '&logger_after=' + (lg.cursor || 0) + '&logger_cols=' + encodeURIComponent((state.plan.data_columns || []).join('\n')) : '';
 		RW.getJSON('/strategy/' + planId + '/state?rev=' + state.revision + loggerQs)
 			.then(function (res) {
-				// Every tab of this sheet applies it (applyState), so one tab's poll serves them all.
-				hub.publish('sheet.state', { res: res, asked: asked, got: Date.now() });
+				if (res.nowMs) {
+					// Assume the server read its clock halfway through the round trip.
+					state.clockOffset = res.nowMs - (asked + Date.now()) / 2;
+				}
+				if (res.runs) { state.runs = res.runs; }
+				if (res.planned_notes) { state.planned = res.planned_notes; }
+				var wasMe = state.editor.is_me;
+				state.editor = res.editor;
+				if (res.telemetry) { state.telemetry = res.telemetry; }
+				if (res.laps && res.revision >= state.revision) {
+					state.server = {};
+					res.laps.forEach(function (l) { state.server[l.id] = l; });
+					var had = state.plan && state.plan.logger;
+					var got = res.plan.logger;
+					if (got && got.live && got.since > 0 && had && had.live) {
+						got.byTelemetry = Object.assign({}, had.byTelemetry, got.byTelemetry);
+					}
+					var wasTiming = state.plan && state.plan.timing_fill;
+					state.plan = res.plan;
+					state.revision = res.revision;
+					if (Number(wasTiming) !== Number(res.plan.timing_fill)) { announcePlan(); }
+				}
+				state.offline = false;
+				if (!wasMe && state.editor.is_me) { fillDrivers(); }
+				if (state.problem && state.problem.indexOf('Offline') === 0) { state.problem = null; }
+				publishConn();
+				render();
+				sync();
 			})
 			.catch(function () {
 				state.offline = true;
+				publishConn();
 				renderControl();
 			});
 	}
-
-	// A /state answer, from this tab's poll or the leader tab's.
-	function applyState(msg) {
-		var res = msg.res;
-		if (!res || !res.editor) { return; }
-		if (res.nowMs) {
-			// Assume the server read its clock halfway through the round trip.
-			state.clockOffset = res.nowMs - (msg.asked + msg.got) / 2;
-		}
-		if (res.runs) { state.runs = res.runs; }
-		if (res.planned_notes) { state.planned = res.planned_notes; }
-		var wasMe = state.editor.is_me;
-		state.editor = res.editor;
-		if (res.telemetry) { state.telemetry = res.telemetry; }
-		if (res.laps && res.revision >= state.revision) {
-			state.server = {};
-			res.laps.forEach(function (l) { state.server[l.id] = l; });
-			var had = state.plan && state.plan.logger;
-			var got = res.plan.logger;
-			if (got && got.live && got.since > 0 && had && had.live) {
-				got.byTelemetry = Object.assign({}, had.byTelemetry, got.byTelemetry);
-			}
-			var wasTiming = state.plan && state.plan.timing_fill;
-			state.plan = res.plan;
-			state.revision = res.revision;
-			if (Number(wasTiming) !== Number(res.plan.timing_fill)) { announcePlan(); }
-		}
-		state.offline = false;
-		if (!wasMe && state.editor.is_me) { fillDrivers(); }
-		if (state.problem && state.problem.indexOf('Offline') === 0) { state.problem = null; }
-		render();
-		sync();
-	}
-	hub.on('sheet.state', applyState);
 
 	function take() {
 		RW.postJSON('/strategy/' + planId + '/control', { action: 'take' })
@@ -3755,14 +3754,11 @@
 	fillTireSet();
 	render();
 	sync();
-	// Only the leader tab polls and keeps control alive; the others get its answers through the hub.
-	hub.onLeader(function () {
-		(function loop() {
-			poll();
-			setTimeout(loop, state.editor.is_me ? POLL_EDIT_MS : POLL_VIEW_MS);
-		})();
-		setInterval(heartbeat, HEARTBEAT_MS);
-	});
+	(function loop() {
+		poll();
+		setTimeout(loop, state.editor.is_me ? POLL_EDIT_MS : POLL_VIEW_MS);
+	})();
+	setInterval(heartbeat, HEARTBEAT_MS);
 	setInterval(function () { safely('lap clock', tickLapClock); }, 250);
 	setInterval(function () { safely('flags', tickFlags); }, 1000);
 	setInterval(function () { safely('stop time', tickStopTime); }, 1000);
