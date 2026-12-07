@@ -9,7 +9,7 @@
 		<tbody id="sheet-body"></tbody>
 	</table>
 </div>
-<form class="lap-entry" id="lap-entry" data-window-part="laps" hidden autocomplete="off">
+<form class="lap-entry" id="lap-entry" hidden autocomplete="off" data-window-part="laps">
 	<div class="field">
 		<label>Flag</label>
 		<div class="flag-picker" role="group" aria-label="Flag">

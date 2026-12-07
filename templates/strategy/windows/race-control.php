@@ -3,7 +3,7 @@
  * Race control: the series' race control messages (public/js/race-control.js).
  */
 ?>
-<section class="race-control" id="race-control" data-window="race-control" data-url="<?= e(url('/strategy/' . $plan['id'] . '/race-control')) ?>" hidden>
+<section class="race-control" id="race-control" data-url="<?= e(url('/strategy/' . $plan['id'] . '/race-control')) ?>" hidden data-window="race-control">
 	<div class="rc-head">
 		<h2>Race control</h2>
 		<span class="rc-source muted small" id="rc-source"></span>

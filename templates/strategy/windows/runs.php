@@ -4,5 +4,5 @@
  */
 ?>
 <?php if ($mode === 'practice'): ?>
-<section class="run-panel" id="run-panel" data-window="runs" aria-live="polite"></section>
+<section class="run-panel" id="run-panel" aria-live="polite" data-window="runs"></section>
 <?php endif; ?>

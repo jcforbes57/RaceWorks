@@ -3,7 +3,7 @@
  * Flags & incidents: every flag from race control's flags (public/js/windows/sheet-panels.js).
  */
 ?>
-<section class="flag-log" id="flag-log" data-window="flags" hidden>
+<section class="flag-log" id="flag-log" hidden data-window="flags">
 	<h2>Flags &amp; incidents</h2>
 	<div class="flag-summary" id="flag-summary"></div>
 	<div class="table-scroll">
