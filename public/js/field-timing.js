@@ -356,7 +356,7 @@
 				if (quali) {
 					gapText = c.bestMs && lead.bestMs ? '+' + ((c.bestMs - lead.bestMs) / 1000).toFixed(3) : '';
 				} else {
-					gapText = R.gapColumn(list[i - 1], c);
+					gapText = R.gapColumn(lead, c);
 				}
 			}
 			tr.appendChild(el('td', 'num mono', gapText));
