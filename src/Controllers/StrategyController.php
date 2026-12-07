@@ -626,7 +626,7 @@ final class StrategyController {
 			);
 			scope()->update('strategy_plans', $id, [
 				'telemetry_fill' => 1,
-				'telemetry_from_at' => Telemetry::dt((int) floor(microtime(true) * 1000)),
+				'telemetry_from_at' => Telemetry::nowDt(),
 				'telemetry_seq_base' => $base,
 			]);
 			$message = 'Telemetry fill is on: each lap the car completes from now fills the next row of the lap log.';

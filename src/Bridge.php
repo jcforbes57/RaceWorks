@@ -140,11 +140,12 @@ final class Bridge {
 	/**
 	 * The command acks in a status report ([{id, status: applied|failed, message,
 	 * applied_utc}]), checked: at most 100, each with a uuid id and a known status;
-	 * the message trimmed to $messageMax (null when blank); `at` from applied_utc
-	 * when it is a sane time, else now. Each kind of command picks out its own ids.
+	 * the message passed through $clean (if given) and then cut to $messageMax
+	 * (null when blank); `at` from applied_utc when it is a sane time, else now.
+	 * Each kind of command picks out its own ids.
 	 * @return list<array{id: string, status: string, message: ?string, at: string}>
 	 */
-	public static function acks(mixed $acks, int $messageMax): array {
+	public static function acks(mixed $acks, int $messageMax, ?\Closure $clean = null): array {
 		$out = [];
 		foreach (is_array($acks) ? array_slice($acks, 0, 100) : [] as $a) {
 			$id = is_array($a) ? ($a['id'] ?? null) : null;
@@ -153,9 +154,32 @@ final class Bridge {
 				continue;
 			}
 			$at = is_numeric($a['applied_utc'] ?? null) && $a['applied_utc'] > 946684800000 && $a['applied_utc'] < (time() + 86400) * 1000 ? (int) $a['applied_utc'] : (int) floor(microtime(true) * 1000);
-			$out[] = ['id' => $id, 'status' => $status, 'message' => mb_substr(trim(is_scalar($a['message'] ?? null) ? (string) $a['message'] : ''), 0, $messageMax) ?: null, 'at' => Telemetry::dt($at)];
+			$msg = mb_substr(trim(is_scalar($a['message'] ?? null) ? (string) $a['message'] : ''), 0, 4 * $messageMax);
+			$msg = trim(mb_substr($clean === null ? $msg : $clean($msg), 0, $messageMax));
+			$out[] = ['id' => $id, 'status' => $status, 'message' => $msg === '' ? null : $msg, 'at' => Telemetry::dt($at)];
 		}
 		return $out;
+	}
+
+	/**
+	 * Store each ack with $store. One the database refuses is stored again with
+	 * a placeholder message, and if that fails too it is logged and skipped:
+	 * a bad ack never fails the report (the bridge resends unacked ones with
+	 * every report, so a failure here would repeat until it restarts).
+	 * @param list<array{id: string, status: string, message: ?string, at: string}> $acks
+	 */
+	public static function storeAcks(array $acks, \Closure $store): void {
+		foreach ($acks as $a) {
+			try {
+				$store($a);
+			} catch (\PDOException $e) {
+				try {
+					$store(['message' => 'The bridge\'s message could not be stored.'] + $a);
+				} catch (\PDOException $e2) {
+					error_log(gmdate('Y-m-d\TH:i:s\Z') . ' bridge ack ' . $a['id'] . ' not stored: ' . $e2->getMessage());
+				}
+			}
+		}
 	}
 
 	/** Each bridge's latest report, newest first, for Settings → Telemetry. */

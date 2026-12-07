@@ -130,6 +130,9 @@ final class Sentinel {
 			throw new \InvalidArgumentException('Nothing to apply: the last read did not show Sentinel differing from what is wanted. Check now first.');
 		}
 		$risk = $kind === 'sentinel_apply' && $confirmStreamRisk;
+		if ($kind === 'sentinel_apply' && !$risk && Stream::carFeedUp(Stream::record($s, $assetId))) {
+			throw new \InvalidArgumentException('The car\'s stream is up: saving Sentinel may stop it mid-session. Confirm that to apply.');
+		}
 		return (string) $s->transaction(function () use ($s, $assetId, $kind, $risk, $userId) {
 			$s->one("SELECT id FROM assets WHERE team_id = :team_id AND id = :id FOR UPDATE", ['id' => $assetId]);
 			self::expire($s);
@@ -142,7 +145,7 @@ final class Sentinel {
 			}
 			$id = $s->insert('sentinel_commands', [
 				'asset_id' => $assetId, 'kind' => $kind, 'confirm_stream_risk' => $risk ? 1 : 0, 'status' => 'pending', 'created_by' => $userId,
-				'created_at' => gmdate('Y-m-d H:i:s') . substr(sprintf('%.3f', microtime(true)), -4),
+				'created_at' => Telemetry::nowDt(),
 			], false);
 			$stream = Stream::record($s, $assetId);
 			$changes = ['sentinel' => $kind === 'sentinel_apply' ? 'apply' : 'check'] + ($risk ? ['confirm_stream_risk' => true] : []);
@@ -151,10 +154,14 @@ final class Sentinel {
 		});
 	}
 
-	/** Fail the commands nobody picked up (the bridge refuses one older than 3 minutes anyway). */
+	/**
+	 * Mark the commands nobody acked in time as expired (the bridge refuses one
+	 * older than 3 minutes when it starts on it, but one it started can be acked
+	 * later: ack() still records that).
+	 */
 	public static function expire(Scope $s): void {
 		$s->execute(
-			"UPDATE sentinel_commands SET status = 'failed', message = 'Expired, press again: the bridge did not pick this up (is it running?).', updated_at = UTC_TIMESTAMP()
+			"UPDATE sentinel_commands SET status = 'expired', message = 'Expired, press again: the bridge did not pick this up (is it running?).', updated_at = UTC_TIMESTAMP()
 			 WHERE team_id = :team_id AND status = 'pending' AND created_at < DATE_SUB(UTC_TIMESTAMP(3), INTERVAL " . FuelCommands::STALE_S . ' SECOND)',
 		);
 	}
@@ -179,16 +186,33 @@ final class Sentinel {
 		return $out;
 	}
 
-	/** Record the bridge's acks of Sentinel commands: a pending one of this team, once, from the car's Sentinel bridge. */
+	/**
+	 * Record the bridge's acks of Sentinel commands: a pending or expired one of
+	 * this team, once, from the car's Sentinel bridge. A late one (after expiry)
+	 * says so: "Expired, then applied at 18:59:03 UTC: …". Messages are masked,
+	 * then cut to fit.
+	 */
 	public static function ack(Scope $s, mixed $acks, string $bridgeId): void {
-		foreach (Bridge::acks($acks, self::MESSAGE_MAX) as $a) {
-			$s->execute(
-				"UPDATE sentinel_commands c JOIN sentinel_status st ON st.asset_id = c.asset_id AND st.team_id = c.team_id
-				 SET c.status = :status, c.message = :message, c.applied_at = :at, c.updated_at = UTC_TIMESTAMP()
-				 WHERE c.team_id = :team_id AND c.id = :id AND c.status = 'pending' AND st.bridge_id = :bridge",
-				['status' => $a['status'], 'message' => $a['message'] === null ? null : self::mask($a['message']), 'at' => $a['at'], 'id' => $a['id'], 'bridge' => $bridgeId],
+		Bridge::storeAcks(Bridge::acks($acks, self::MESSAGE_MAX, fn (string $m) => self::mask($m)), function (array $a) use ($s, $bridgeId) {
+			$was = $s->value(
+				"SELECT c.status FROM sentinel_commands c JOIN sentinel_status st ON st.asset_id = c.asset_id AND st.team_id = c.team_id
+				 WHERE c.team_id = :team_id AND c.id = :id AND c.status IN ('pending', 'expired') AND st.bridge_id = :bridge",
+				['id' => $a['id'], 'bridge' => $bridgeId],
 			);
-		}
+			if ($was === null) {
+				return;
+			}
+			$message = $a['message'];
+			if ($was === 'expired') {
+				$late = 'Expired, then ' . $a['status'] . ' at ' . substr($a['at'], 11, 8) . ' UTC';
+				$message = mb_substr($message === null ? $late : $late . ': ' . $message, 0, self::MESSAGE_MAX);
+			}
+			$s->execute(
+				"UPDATE sentinel_commands SET status = :status, message = :message, applied_at = :at, updated_at = UTC_TIMESTAMP()
+				 WHERE team_id = :team_id AND id = :id AND status = :was",
+				['status' => $a['status'], 'message' => $message, 'at' => $a['at'], 'id' => $a['id'], 'was' => $was],
+			);
+		});
 	}
 
 	// ── What the pages show ─────────────────────────────────────────────────
@@ -239,8 +263,9 @@ final class Sentinel {
 			], $commands),
 			'pending' => array_values(array_unique(array_column(array_filter($commands, fn ($c) => $c['status'] === 'pending'), 'kind'))),
 			'motion' => self::motion($s, $assetId, $now * 1000),
-			// The bridge refused the last Apply, sent without the stream-risk confirmation: offer it with one.
-			'apply_needs_confirm' => $lastApply !== null && $lastApply['status'] === 'failed' && !(bool) $lastApply['confirm_stream_risk'],
+			// The bridge refused the last Apply, sent without the stream-risk confirmation, as the car may be moving: offer it with one.
+			'apply_needs_confirm' => $lastApply !== null && $lastApply['status'] === 'failed' && !(bool) $lastApply['confirm_stream_risk']
+				&& stripos((string) $lastApply['message'], 'moving') !== false,
 		];
 	}
 

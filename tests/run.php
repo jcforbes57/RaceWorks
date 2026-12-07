@@ -3705,6 +3705,12 @@ check($stCall('POST', '/assets/' . $stCar . '/sentinel/check', $stEng, null, '{}
 $snPost($stEng, 'check');
 check((int) $a->value("SELECT COUNT(*) FROM sentinel_commands WHERE team_id = :team_id AND kind = 'sentinel_check'", []) === 1, 'sentinel check: a second press while one is pending is the same command');
 check(Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'Sentinel Check now sent', 'sentinel check: audited on the stream');
+// With the host's fresh status showing the car feed up, an unconfirmed Apply is refused here too.
+db()->run('UPDATE car_streams SET status_at = UTC_TIMESTAMP() WHERE asset_id = :a', ['a' => $stCar]);
+$snUp = $snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
+check(Stream::carFeedUp(Stream::record($a, $stCar)) && $snUp->status === 422 && str_contains((string) $snUp->body, 'stream is up') && (int) $a->value("SELECT COUNT(*) FROM sentinel_commands WHERE team_id = :team_id AND kind = 'sentinel_apply'", []) === 0, 'sentinel apply: refused unconfirmed while the car feed is up');
+db()->run('UPDATE car_streams SET status_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL ' . (Stream::STALE_S + 5) . ' SECOND) WHERE asset_id = :a', ['a' => $stCar]);
+check(!Stream::carFeedUp(Stream::record($a, $stCar)), 'stream: a stale status does not show the car feed up');
 $snApply = $snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
 check($snApply->status === 200 && $stJ($snApply)['stream']['sentinel']['pending'] === ['sentinel_apply', 'sentinel_check'], 'sentinel apply: queued; the answer shows both waiting');
 $snPost($stEng, 'apply', ['confirm_stream_risk' => true]);
@@ -3734,6 +3740,26 @@ $snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
 $snLast = $a->value("SELECT id FROM sentinel_commands WHERE team_id = :team_id AND status = 'pending'", []);
 $snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snLast, 'status' => 'failed', 'message' => 'the car is moving: speed 42 mph 3 s ago']]);
 check(Sentinel::view($a, $stCar)['apply_needs_confirm'] === true, 'sentinel view: a refused unconfirmed Apply asks for the confirmation next time');
+$snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
+$snLast = $a->value("SELECT id FROM sentinel_commands WHERE team_id = :team_id AND status = 'pending' AND kind = 'sentinel_apply'", []);
+$snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snLast, 'status' => 'failed', 'message' => 'Sentinel answered HTTP 500']]);
+check(Sentinel::view($a, $stCar)['apply_needs_confirm'] === false, 'sentinel view: an unconfirmed Apply that failed for another reason does not ask for the confirmation');
+// A message that grows when masked is cut after masking, and the report goes through.
+$snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
+$snLast = $a->value("SELECT id FROM sentinel_commands WHERE team_id = :team_id AND status = 'pending' AND kind = 'sentinel_apply'", []);
+$snLong = substr(str_repeat('rtmp://h/a/b ', 20), 0, 250);
+check(!throws(fn () => $snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snLast, 'status' => 'failed', 'message' => $snLong]])), 'sentinel ack: a 250-character message that grows when masked does not fail the report');
+$snLongRow = $a->find('sentinel_commands', $snLast);
+check($snLongRow['status'] === 'failed' && mb_strlen((string) $snLongRow['message']) <= 250 && str_contains((string) $snLongRow['message'], '•••'), 'sentinel ack: masked first, then cut to fit');
+// One ack the database refuses is stored with a placeholder; the rest carry on.
+$snTries = [];
+Bridge::storeAcks([['id' => 'a1', 'status' => 'failed', 'message' => 'bad', 'at' => 'x'], ['id' => 'a2', 'status' => 'applied', 'message' => 'ok', 'at' => 'x']], function (array $ack) use (&$snTries) {
+	$snTries[] = $ack['id'] . ':' . $ack['message'];
+	if ($ack['message'] === 'bad') {
+		throw new \PDOException('Data too long');
+	}
+});
+check($snTries === ['a1:bad', 'a1:The bridge\'s message could not be stored.', 'a2:ok'], 'bridge acks: one the database refuses is stored with a placeholder and the others carry on');
 // Whether telemetry shows the car standing, for Apply's stream-risk warning.
 $mvCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Motion car', 'base_km' => 0]);
 $mvNow = (int) floor(microtime(true) * 1000);
@@ -3773,7 +3799,20 @@ $snPost($stEng, 'check');
 $snOld = $a->value("SELECT id FROM sentinel_commands WHERE team_id = :team_id AND status = 'pending'", []);
 db()->run("UPDATE sentinel_commands SET created_at = DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 301 SECOND) WHERE status = 'pending'");
 Sentinel::view($a, $stCar);
-check($a->find('sentinel_commands', $snOld)['status'] === 'failed' && str_contains((string) $a->find('sentinel_commands', $snOld)['message'], 'Expired') && $snCar((new Bridge($a))->follow(null, 'zeus-bridge'))['commands'] === [], 'sentinel: a command nobody picked up in 5 min fails and is no longer offered');
+check($a->find('sentinel_commands', $snOld)['status'] === 'expired' && str_contains((string) $a->find('sentinel_commands', $snOld)['message'], 'Expired') && $snCar((new Bridge($a))->follow(null, 'zeus-bridge'))['commands'] === [], 'sentinel: a command nobody picked up in 5 min expires and is no longer offered');
+$snReport('zeus-bridge', [$snEntry('ok')], [['id' => $snOld, 'status' => 'applied', 'message' => 'checked: as wanted', 'applied_utc' => 1765065543000]]);
+check($a->find('sentinel_commands', $snOld)['status'] === 'applied' && $a->find('sentinel_commands', $snOld)['message'] === 'Expired, then applied at 23:59:03 UTC: checked: as wanted', 'sentinel ack: a late ack after expiry is recorded, saying so');
+// Commands made within one second keep their order: one clock read per stamp.
+$snPrev = Telemetry::nowDt();
+$snFirst = $snPrev;
+$snBack = 0;
+$snUntil = microtime(true) + 1.1;
+while (microtime(true) < $snUntil) {
+	$snT = Telemetry::nowDt();
+	$snBack += $snT < $snPrev ? 1 : 0;
+	$snPrev = $snT;
+}
+check($snBack === 0 && substr($snPrev, 0, 19) !== substr($snFirst, 0, 19), 'time: stamps taken in order across a second boundary sort in order');
 // Fuel acks still work beside Sentinel ones (one shared reading of the acks).
 check(Bridge::acks([['id' => $snIds[0], 'status' => 'applied', 'message' => str_repeat('x', 300), 'applied_utc' => 5], ['id' => 'x', 'status' => 'applied'], ['id' => $snIds[1], 'status' => 'odd']], 250)[0]['message'] === str_repeat('x', 250) && count(Bridge::acks([['id' => 'x', 'status' => 'applied'], ['id' => $snIds[1], 'status' => 'odd']], 250)) === 0, 'bridge acks: checked once for both kinds of command');
 $a->update('assets', $stCar, ['podium_device' => null]);

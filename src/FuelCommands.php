@@ -55,7 +55,7 @@ final class FuelCommands {
 			$target = $kind === 'undo' && $newest === null ? self::reportedRefuels($s, $assetId) : null;
 			return $newest !== null && $newest['kind'] === $kind ? $newest['id'] : $s->insert('fuel_commands', [
 				'asset_id' => $assetId, 'kind' => $kind, 'status' => 'pending', 'created_by' => $userId, 'target' => $target,
-				'created_at' => gmdate('Y-m-d H:i:s') . substr(sprintf('%.3f', microtime(true)), -4),
+				'created_at' => Telemetry::nowDt(),
 			], false);
 		});
 	}
@@ -124,18 +124,18 @@ final class FuelCommands {
 	 * the car's fuel bridge.
 	 */
 	public static function ack(Scope $s, mixed $acks, ?string $bridgeId): void {
-		foreach (Bridge::acks($acks, self::MESSAGE_MAX) as $a) {
+		Bridge::storeAcks(Bridge::acks($acks, self::MESSAGE_MAX), function (array $a) use ($s, $bridgeId) {
 			$car = $s->value('SELECT asset_id FROM fuel_commands WHERE team_id = :team_id AND id = :id', ['id' => $a['id']]);
 			$fuelBridge = $car === null ? null : self::fuelBridgeFor($s, $car);
 			if ($car === null || ($fuelBridge !== null && $fuelBridge !== $bridgeId)) {
-				continue;
+				return;
 			}
 			$s->execute(
 				"UPDATE fuel_commands SET status = :status, message = :message, applied_at = :at, updated_at = UTC_TIMESTAMP()
 				 WHERE team_id = :team_id AND id = :id AND status = 'pending'",
 				['status' => $a['status'], 'message' => $a['message'], 'at' => $a['at'], 'id' => $a['id']],
 			);
-		}
+		});
 	}
 
 	/** The car's latest commands (any state), newest first, for the sheet. @return list<array> */

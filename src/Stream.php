@@ -148,6 +148,14 @@ final class Stream {
 		return $age !== null && $age <= self::STALE_S && is_array($view['status'] ?? null) ? $view['status'] : null;
 	}
 
+	/** Whether the host's status, reported within STALE_S, shows the car feed up. */
+	public static function carFeedUp(?array $record, ?int $nowTs = null): bool {
+		if ($record === null || $record['status_at'] === null || ($nowTs ?? time()) - strtotime($record['status_at'] . ' UTC') > self::STALE_S) {
+			return false;
+		}
+		return (self::summary($record['status_json'])['car_feed']['up'] ?? null) === true;
+	}
+
 	/** Whether the host's recent status shows the broadcast live or standing by. */
 	public static function onAir(?array $view): bool {
 		return in_array(self::freshStatus($view)['broadcast']['state'] ?? null, ['live', 'standby'], true);

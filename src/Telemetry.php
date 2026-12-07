@@ -1924,6 +1924,11 @@ final class Telemetry {
 		return gmdate('Y-m-d H:i:s', intdiv($ms, 1000)) . sprintf('.%03d', $ms % 1000);
 	}
 
+	/** Now as a DATETIME(3), from one clock read, so stamps taken in order sort in order. */
+	public static function nowDt(): string {
+		return self::dt((int) floor(microtime(true) * 1000));
+	}
+
 	public static function dtToMs(string $dt): int {
 		[$whole, $frac] = array_pad(explode('.', $dt, 2), 2, '0');
 		return (int) (new \DateTimeImmutable($whole, new \DateTimeZone('UTC')))->format('U') * 1000 + (int) str_pad(substr($frac, 0, 3), 3, '0');

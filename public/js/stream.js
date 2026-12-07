@@ -302,7 +302,7 @@
 		var list = senPanel.querySelector('.sn-commands');
 		list.textContent = '';
 		sen.commands.slice(0, 3).forEach(function (c) {
-			var li = el('li', c.status === 'failed' ? 'tone-bad' : (c.status === 'pending' ? 'tone-warn' : null),
+			var li = el('li', c.status === 'failed' || c.status === 'expired' ? 'tone-bad' : (c.status === 'pending' ? 'tone-warn' : null),
 				c.label + (c.by ? ' by ' + c.by : '') + ', ' + fmtTime(c.created_utc) + ': ' + (c.status === 'pending' ? 'waiting for the bridge (it asks every minute)' : c.status) + (c.message ? ' — ' + c.message : ''));
 			list.appendChild(li);
 		});
