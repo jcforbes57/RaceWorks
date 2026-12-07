@@ -41,20 +41,21 @@
 
 	// A request that has not answered in this long rejects, so a link that
 	// stalls (Wi-Fi up, nothing coming back) reads as offline, not as waiting.
+	// A caller sending a lot (the lap outbox) may allow longer (opts.timeoutMs).
 	var TIMEOUT_MS = 20000;
 
-	/** fetch() and read(res) of its reply, rejecting with err.timeout if both take longer than TIMEOUT_MS. */
-	function fetchTimed(path, init, read) {
+	/** fetch() and read(res) of its reply, rejecting with err.timeout if both take longer than ms. */
+	function fetchTimed(path, init, read, ms) {
 		var abort = typeof AbortController === 'function' ? new AbortController() : null;
 		if (abort) { init.signal = abort.signal; }
 		var timer = null;
 		var late = new Promise(function (resolve, reject) {
 			timer = setTimeout(function () {
 				if (abort) { abort.abort(); }
-				var err = new Error('No answer in ' + (TIMEOUT_MS / 1000) + ' s');
+				var err = new Error('No answer in ' + (ms / 1000) + ' s');
 				err.timeout = true;
 				reject(err);
-			}, TIMEOUT_MS);
+			}, ms);
 		});
 		var done = function () { clearTimeout(timer); };
 		return Promise.race([fetch(url(path), init).then(read), late]).then(function (v) { done(); return v; }, function (err) { done(); throw err; });
@@ -63,7 +64,8 @@
 	// POST JSON with the form token in a header (the server checks it like a
 	// hidden form field). Resolves with the parsed reply; rejects on network
 	// errors, timeouts and non-2xx replies so callers can retry.
-	function postJSON(path, body) {
+	// opts.timeoutMs: how long to wait for the answer (TIMEOUT_MS when not given).
+	function postJSON(path, body, opts) {
 		return fetchTimed(path, {
 			method: 'POST',
 			credentials: 'same-origin',
@@ -83,7 +85,7 @@
 				}
 				return data;
 			});
-		});
+		}, (opts && opts.timeoutMs) || TIMEOUT_MS);
 	}
 
 	function getJSON(path) {
@@ -98,7 +100,7 @@
 				throw err;
 			}
 			return res.json();
-		});
+		}, TIMEOUT_MS);
 	}
 
 	window.RW = { uuid: uuid, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta, TIMEOUT_MS: TIMEOUT_MS };

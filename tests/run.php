@@ -2281,6 +2281,20 @@ $fcPlan = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $fcE
 $fcStatus = $tA->statusForPlan($a->find('strategy_plans', $fcPlan))['fuel_commands'];
 check(count($fcStatus) === 3 && $fcStatus[0]['kind'] === 'undo' && in_array('applied', array_column($fcStatus, 'status'), true) && isset($fcStatus[0]['message']), 'commands: the sheet\'s telemetry status lists the latest ones with their state');
 
+// A press resent with its client id (the browser timed out, the server had stored it) is the same command, whatever its status.
+$ciCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Client id car', 'base_km' => 0, 'podium_device' => 'CIKEY']);
+$ciCount = fn () => (int) $a->value('SELECT COUNT(*) FROM fuel_commands WHERE team_id = :team_id AND asset_id = :c', ['c' => $ciCar]);
+$ciPress = Uuid::v7();
+$ciUndo = FuelCommands::create($a, $ciCar, 'undo', $editor, $ciPress);
+(new Bridge($a))->report($bgReport(['commands' => [['id' => $ciUndo, 'status' => 'applied', 'message' => 'undone']]]));
+check($a->find('fuel_commands', $ciUndo)['status'] === 'applied' && $a->find('fuel_commands', $ciUndo)['client_id'] === $ciPress, 'commands: the press\'s client id is stored');
+check(FuelCommands::create($a, $ciCar, 'undo', $editor, $ciPress) === $ciUndo && FuelCommands::create($a, $ciCar, 'undo', $editor, strtoupper($ciPress)) === $ciUndo && $ciCount() === 1,
+	'commands: the same client id again, after the first was applied, is that command, not a second undo');
+$ciNext = FuelCommands::create($a, $ciCar, 'undo', $editor, Uuid::v7());
+check($ciNext !== $ciUndo && $ciCount() === 2, 'commands: a new press (a new client id) after the first was applied is a second command');
+check(FuelCommands::create($a, $ciCar, 'undo', $editor, 'not-a-uuid') === $ciNext && $ciCount() === 2, 'commands: a malformed client id is ignored (a pending same-kind command still absorbs it)');
+check($fcThrows(fn () => FuelCommands::create($b, $ciCar, 'undo', null, $ciPress)), 'commands: another team can\'t reach a command by its client id');
+
 // Undo: the stop the undone refuel ticked is unticked and Dash used restored.
 $undoStats = fn (array $used, array $trust, array $refuels, ?array $undone) => array_filter([
 	'calc_fuel_used_l' => ['min' => min($used), 'max' => max($used), 'avg' => 1, 'first' => $used[0], 'last' => $used[count($used) - 1], 'n' => 1000],
@@ -3444,6 +3458,18 @@ check(str_contains($tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsViewer)
 check(array_diff(['battle', 'gap-evolution', 'head-to-head', 'stints', 'pit-cycle', 'cars-closing', 'pit-ghost', 'field-map', 'crossing-order'], $csDock[1]) === [] && array_intersect(['battle', 'gap-evolution', 'head-to-head', 'stints', 'pit-cycle', 'cars-closing', 'pit-ghost', 'field-map', 'crossing-order'], $csLong[1]) === []
 	&& str_contains($csPage, 'js/field-race.js') && str_contains($csPage, 'js/windows/competitors.js'), 'control screen: a race sheet gets the competitor windows; the long page doesn\'t');
 // ── Mark car retired (the run sheet's menu) ──────────────────────────────────
+// Refuelled now through the page: the button's client id makes a resent press one command.
+$fpCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Press car', 'base_km' => 0, 'podium_device' => 'PRESSKEY']);
+$fpPlan = $a->insert('strategy_plans', ['event_id' => $tsEvent, 'entry_id' => $a->insert('event_entries', ['event_id' => $tsEvent, 'asset_id' => $fpCar]), 'name' => 'Press', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+$fpPress = Uuid::v7();
+$fpSend = fn () => $tsCall('POST', '/strategy/' . $fpPlan . '/fuel-command', $tsEngineer, null, json_encode(['kind' => 'refuel', 'client_id' => $fpPress]));
+$fpFirst = $fpSend();
+$a->execute("UPDATE fuel_commands SET status = 'applied' WHERE team_id = :team_id AND asset_id = :c", ['c' => $fpCar]);
+$fpAgain = $fpSend();
+$fpRows = $a->all('SELECT client_id, status FROM fuel_commands WHERE team_id = :team_id AND asset_id = :c', ['c' => $fpCar]);
+check($fpFirst->status === 200 && $fpAgain->status === 200 && count($fpRows) === 1 && $fpRows[0]['client_id'] === $fpPress
+	&& in_array($fpPress, array_column($tsJ($fpAgain)['telemetry']['fuel_commands'] ?? [], 'client_id'), true),
+	'fuel command: a press resent with its client id after it was applied stores nothing new, and the sheet\'s status carries the id');
 $rtPost = fn (string $who, string $body) => $tsCall('POST', '/strategy/' . $tsPlan . '/retired', $who, null, $body);
 $rtRow = fn () => $a->find('strategy_plans', $tsPlan);
 check(str_contains($tsSheet, 'id="menu-retire"') && !str_contains($tsCall('GET', '/strategy/' . $tsPlan, $tsViewer)->body, 'id="menu-retire"'), 'retired: the sheet menu offers it to editors, not to viewers');

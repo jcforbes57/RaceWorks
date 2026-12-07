@@ -29,20 +29,27 @@ final class FuelCommands {
 
 	/**
 	 * Store a command for one of the team's cars (one with a Podium device).
-	 * When the newest pending command for the car is the same kind it is
-	 * returned instead of a second one: a double click or two screens must not
-	 * refuel twice.
+	 * $clientId is the browser's id for the press: a command already stored
+	 * under it is returned, whatever its status, so a press resent after a
+	 * timeout is the same command. Otherwise, when the newest pending command
+	 * for the car is the same kind it is returned instead of a second one: a
+	 * double click or two screens must not refuel twice.
 	 *
 	 * @throws \InvalidArgumentException for an unknown kind or a car that can't take one
 	 */
-	public static function create(Scope $s, string $assetId, string $kind, ?string $userId): string {
+	public static function create(Scope $s, string $assetId, string $kind, ?string $userId, ?string $clientId = null): string {
 		if (!in_array($kind, self::KINDS, true)) {
 			throw new \InvalidArgumentException('Unknown fuel command.');
 		}
-		return (string) $s->transaction(function () use ($s, $assetId, $kind, $userId) {
+		$clientId = $clientId !== null && Uuid::valid(strtolower($clientId)) ? strtolower($clientId) : null;
+		return (string) $s->transaction(function () use ($s, $assetId, $kind, $userId, $clientId) {
 			$car = $s->one('SELECT id, podium_device FROM assets WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $assetId]);
 			if ($car === null || (string) $car['podium_device'] === '') {
 				throw new \InvalidArgumentException('This car has no Podium device, so no bridge follows it.');
+			}
+			$same = $clientId === null ? null : $s->value('SELECT id FROM fuel_commands WHERE team_id = :team_id AND client_id = :client', ['client' => $clientId]);
+			if ($same !== null) {
+				return $same;
 			}
 			self::expire($s);
 			// A repeat of the newest pending command is the same press; refuel, undo,
@@ -55,7 +62,7 @@ final class FuelCommands {
 			// (and nothing is pending ahead of it that could change that).
 			$target = $kind === 'undo' && $newest === null ? self::reportedRefuels($s, $assetId) : null;
 			return $newest !== null && $newest['kind'] === $kind ? $newest['id'] : $s->insert('fuel_commands', [
-				'asset_id' => $assetId, 'kind' => $kind, 'status' => 'pending', 'created_by' => $userId, 'target' => $target,
+				'asset_id' => $assetId, 'client_id' => $clientId, 'kind' => $kind, 'status' => 'pending', 'created_by' => $userId, 'target' => $target,
 				'created_at' => gmdate('Y-m-d H:i:s') . substr(sprintf('%.3f', microtime(true)), -4),
 			], false);
 		});
@@ -152,7 +159,7 @@ final class FuelCommands {
 	public static function recent(Scope $s, string $assetId, int $limit = 3): array {
 		self::expire($s);
 		return $s->all(
-			'SELECT fc.kind, fc.status, fc.message, fc.created_at, fc.applied_at, fc.created_by FROM fuel_commands fc
+			'SELECT fc.kind, fc.status, fc.message, fc.created_at, fc.applied_at, fc.created_by, fc.client_id FROM fuel_commands fc
 			 WHERE fc.team_id = :team_id AND fc.asset_id = :asset ORDER BY fc.created_at DESC, fc.id DESC LIMIT ' . max(1, $limit),
 			['asset' => $assetId],
 		);
