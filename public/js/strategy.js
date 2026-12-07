@@ -232,9 +232,9 @@
 				'elapsed', 'timeLeft', 'stint', 'tires', 'stop', 'notes'];
 		} else {
 			names = ['lap', 'incl', 'driver', 'flag', 'lapTime', 'sinceStop', 'added', 'fuelLeft', 'usedEst', 'usedDash', 'lapsToRes', 'timeToRes',
-				jugMode ? 'jugsToFull' : 'secsToFull', 'avgGreen', 'elapsed', 'timeLeft', 'lapsToGo', 'maxLaps', 'stopsLeft']
-				.concat(jugMode ? ['jugsToEnd'] : []).concat(['stint', 'tires', 'notes']);
+				'jugsToFull', 'secsToFull', 'avgGreen', 'elapsed', 'timeLeft', 'lapsToGo', 'maxLaps', 'stopsLeft', 'jugsToEnd', 'stint', 'tires', 'notes'];
 		}
+		names = S.inFueling(names, jugMode ? 'jugs' : 'rig');
 		var cols = names.map(function (n) { return COL[n]; });
 		// Logger channels chosen on the Logger data page, before Notes.
 		var lg = state.plan.logger;
@@ -350,10 +350,21 @@
 		});
 	}
 
+	/** What only one fueling mode has (a menu entry, a sentence of a legend) shows with that mode: data-fuel="jugs" or "rig". */
+	function applyFuelMode() {
+		var mode = state.plan.fueling === 'jugs' ? 'jugs' : 'rig';
+		eachDocument(function (doc) {
+			Array.prototype.forEach.call(doc.querySelectorAll('[data-fuel]'), function (el) { el.hidden = el.getAttribute('data-fuel') !== mode; });
+		});
+	}
+
 	function renderTable(rows) {
+		applyFuelMode();
 		COLS = buildCols(state.plan.fueling === 'jugs');
 		var head = $('sheet-head');
-		if (head.childElementCount !== COLS.length) {
+		var sig = COLS.map(function (c) { return c[0]; }).join('|');
+		if (head.childElementCount !== COLS.length || head.dataset.sig !== sig) {
+			head.dataset.sig = sig;
 			head.textContent = '';
 			COLS.forEach(function (c) {
 				var th = cell('th', c[0], c === COL.notes ? 'l' : '');
@@ -989,6 +1000,7 @@
 			lblEl.insertBefore(titled(kv('cal', dashCal.text.replace(/^dash cal /, '')), 'Dash ' + dashCal.text.replace(/^dash /, '') + ': ' + dashCal.title), lblEl.querySelector('i'));
 		}
 		var jugMode = s.fueling === 'jugs';
+		if (!jugMode) { rigFigures(figs, s, titled); }
 		if (jugMode) { figs.push(titled(kv('jugs full', jugs(s.jugsToFull)), 'Jugs to full'), titled(kv('jugs end', n1(s.jugsToEnd)), 'Jugs to the end of the race')); }
 		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
 			figs.push(titled(kv('add', '+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel), 'Add now to finish'));
@@ -997,6 +1009,7 @@
 		}
 		// One line that wraps where it must packs the figures into the fewest lines.
 		var fuelLines = [figs];
+		if (boot.canFueling) { fuelLines.push([fuelSwitch(jugMode)]); }
 		subLines(fuelPn, fuelLines.filter(function (l) { return l.length; }));
 		liveTag(fuelPn);
 		if (!fin) { box.appendChild(fuelPn); }
@@ -1038,28 +1051,19 @@
 		inner.lastChild.appendChild(cell('i', 'last lap'));
 		inner.appendChild(cell('div', fmt(s.lastMs) || '—', 'big'));
 		var stintCls = { ok: 'good', near: 'warn', over: 'bad' }[s.stintState] || '';
-		var tiresSp = null;
-		if (s.tires && Object.keys(s.tires).length) {
-			var tn = cell('span', setLabel(s.tireSetId, s.tires), 'tires');
-			tn.title = tiresTitle(s.tires);
-			tiresSp = seg(tn, ' ', ['·'], ' ', kv('laps', String(s.lapsOnTires), true));
-		}
 		var paceLines = [
 			[kv('avg green', fmt(s.avgGreenMs)), kv('best', fmt(s.bestMs))],
 			[kv('stint', fmtClock(s.stintMs), false, stintCls)]
 		];
 		paceLines[0][1].classList.add('best');
-		if (tiresSp) { paceLines[1].push(tiresSp); }
 		subLines(inner, paceLines);
-		if (s.tires && Object.keys(s.tires).length) {
-			inner.appendChild(cell('div', tiresTitle(s.tires), 'corners'));
-		}
 		det.appendChild(inner);
 		if (state.paceOpen === undefined) { state.paceOpen = !(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); }
 		det.open = state.paceOpen;
 		det.addEventListener('toggle', function () { state.paceOpen = det.open; });
 		pace.appendChild(det);
 		box.appendChild(pace);
+		box.appendChild(tiresCard(s));
 
 		// Gaps: from the live session (public/js/sheet-layout.js), so it draws with the rest.
 		if (window.RWLayout) {
@@ -1069,6 +1073,103 @@
 
 		pinData = { s: s, pi: pi, dv: dv, dp: dv ? driveParts(s) : null };
 		paintPinned();
+	}
+
+	/** The Jugs / Rig switch, on the Fuel card's last line (its header has no room beside the calibration and the live tag): the current mode in bold, a click asks, then changes the event. */
+	var fuelSwitchEl = null, fuelSwitchMode = null;
+	function fuelSwitch(jugMode) {
+		// One button for the life of the page: the card is redrawn every second, and a press that began on a button
+		// removed before it ended would not click.
+		if (fuelSwitchEl && fuelSwitchMode === jugMode) { return fuelSwitchEl; }
+		var b = fuelSwitchEl = document.createElement('button');
+		fuelSwitchMode = jugMode;
+		b.type = 'button';
+		b.className = 'fuel-mode';
+		b.title = 'Fueling for this event: ' + (jugMode ? 'jugs' : 'the fuel rig') + '. Click to switch.';
+		[['Jugs', jugMode], ['Rig', !jugMode]].forEach(function (m, i) {
+			if (i) { b.appendChild(document.createTextNode(' ⇄ ')); }
+			b.appendChild(cell('span', m[0], m[1] ? 'on' : ''));
+		});
+		b.addEventListener('click', function () {
+			if (!window.confirm('Changes fueling for every sheet at ' + boot.eventName + ' to ' + (jugMode ? 'the fuel rig' : 'jugs') + '.')) { return; }
+			b.disabled = true;
+			RW.postJSON('/strategy/' + planId + '/fueling', { fueling: jugMode ? 'rig' : 'jugs' })
+				.then(function (res) {
+					state.plan = res.plan;
+					adoptRevision(res.revision);
+					render();
+				})
+				.catch(function () { b.disabled = false; state.problem = 'Could not change the fueling. Check the connection.'; renderControl(); });
+		});
+		return b;
+	}
+	/**
+	 * The fuel rig's figures for the Fuel card: seconds to fill the tank, and how the latest stop went. A rig with no fill
+	 * time cannot work any of them out, so the card says what to set rather than showing blanks.
+	 */
+	function rigFigures(figs, s, titled) {
+		if (!s.plan.refuelRate) {
+			var a = document.createElement('a');
+			a.href = '/plans/' + planId + '/edit';
+			a.className = 'set-fill';
+			a.textContent = 'Set the fill time';
+			a.title = 'The fuel rig needs the time to fill an empty tank (Plan settings); until then the seconds figures are blank';
+			figs.push(a);
+			return;
+		}
+		if (s.secsToFull !== null) { figs.push(titled(kv('secs full', n1(s.secsToFull)), 'Seconds on the rig to fill the tank now')); }
+		var ls = s.lastStop;
+		if (ls && ls.pluggedS !== null) { figs.push(titled(kv('plugged', n1(ls.pluggedS) + ' s'), 'Seconds plugged in at the latest stop')); }
+		if (ls && ls.stopMs !== null) { figs.push(titled(kv('stop', fmtClock(ls.stopMs)), 'Length of the latest stop')); }
+	}
+	/** Laps on the set: the age most of its corners share (the oldest when they all differ). */
+	function setAge(s) {
+		var ages = s.cornerLaps ? Object.keys(s.cornerLaps).map(function (p) { return s.cornerLaps[p]; }) : [];
+		if (!ages.length) { return s.lapsOnTires; }
+		var count = {};
+		ages.forEach(function (a) { count[a] = (count[a] || 0) + 1; });
+		return ages.reduce(function (best, a) { return count[a] > count[best] || (count[a] === count[best] && a > best) ? a : best; }, ages[0]);
+	}
+	/**
+	 * The Tires card: the set on the car (with its brand), laps on it as the headline, and, only when a corner is not
+	 * like the rest, that corner's tire and age. The serials of all four are on hover.
+	 */
+	function tiresCard(s) {
+		var pn = document.createElement('div');
+		pn.className = 'pn tires';
+		var have = s.tires && Object.keys(s.tires).length;
+		var lbl = cell('div', 'Tires', 'lbl');
+		lbl.appendChild(cell('i', have ? 'on the car' : ''));
+		pn.appendChild(lbl);
+		if (!have) {
+			var none = cell('div', '—', 'big stale');
+			none.appendChild(cell('small', 'no tires recorded'));
+			pn.appendChild(none);
+			return pn;
+		}
+		// The set's age is what most of its corners have run (a single swapped tire starts again on its own).
+		var age0 = setAge(s);
+		var big = cell('div', String(age0), 'big');
+		big.appendChild(cell('small', age0 === 1 ? 'lap' : 'laps'));
+		pn.appendChild(big);
+		pn.title = tiresTitle(s.tires);
+		var st = s.tireSetId ? setById[s.tireSetId] : null;
+		var name = setLabel(s.tireSetId, s.tires);
+		var brand = st && st.brand ? st.brand : '';
+		var lines = [[seg([name, 'v'], brand ? ' · ' + brand : '')]];
+		if (s.lap) { lines.push([kv('this race', String(s.lap), false, '', ''), seg(' laps')]); }
+		// A corner shows only when it differs: another tire than the set's, or a different age than the set's.
+		var odd = TI.positions.filter(function (pos) {
+			var age = s.cornerLaps ? s.cornerLaps[pos] : undefined;
+			var other = st && st.tires[pos] && st.tires[pos] !== s.tires[pos];
+			return s.tires[pos] && (other || (age !== undefined && age !== age0));
+		});
+		odd.forEach(function (pos) {
+			var age = s.cornerLaps && s.cornerLaps[pos] !== undefined ? s.cornerLaps[pos] : age0;
+			lines.push([seg([pos + ' ' + serialOf(s.tires[pos]), 'k'], ' · ', kv('', age + ' ' + (age === 1 ? 'lap' : 'laps')))]);
+		});
+		subLines(pn, lines);
+		return pn;
 	}
 
 	// ── The pinned line ────────────────────────────────────────────────────
@@ -1157,9 +1258,20 @@
 			TI.positions.forEach(function (pos) { head.appendChild(cell('span', pos + ' ' + serialOf(s.tires[pos]), 'tire-serial')); });
 			head.appendChild(cell('span', s.lapsOnTires + (s.lapsOnTires === 1 ? ' lap' : ' laps') + ' on these', 'muted'));
 		} else {
-			head.appendChild(cell('span', TI.tires.length ? 'None chosen: set the starting tires to count laps against them.' : 'No tires in the garage yet. Add tires (Garage) to record laps against them.', 'muted'));
+			if (TI.tires.length) { head.appendChild(cell('span', 'None chosen: set the starting tires to count laps against them.', 'muted')); }
 		}
 		box.appendChild(head);
+		if (!TI.tires.length) {
+			// Nothing to choose from yet: say where tires come from, and go there.
+			var none = document.createElement('p');
+			none.className = 'muted small';
+			none.appendChild(document.createTextNode('No tires in the garage yet: add tires there to record laps against them. '));
+			var gl = cell('a', 'Open the Garage', 'btn btn-small');
+			gl.href = '/garage';
+			none.appendChild(gl);
+			box.appendChild(none);
+		}
+		if (TI.tires.length && !boot.canEdit) { box.appendChild(cell('p', 'View only: someone who can edit sets the starting tires.', 'muted small')); }
 		if (!boot.canEdit || !TI.tires.length) { return; }
 
 		var start = state.plan.start_tires || { set_id: null, tires: {} };
@@ -4003,7 +4115,12 @@
 		['fuel-plan', 'Fuel plan', ALL_MODES, true, ''],
 		['pressures', 'Tire pressures', ALL_MODES, true, '']
 	].forEach(function (w) {
-		window.RWWindows.register({ id: w[0], title: w[1], modes: w[2], entry: w[3], wrap: w[4], render: redrawSoon });
+		var draw = redrawSoon;
+		// The long page opens the Tires panel from its menu; in a window it is simply open.
+		if (w[0] === 'tires' && document.getElementById('screen-dock')) {
+			draw = function (el) { el.hidden = false; state.tiresOpen = true; redrawSoon(); };
+		}
+		window.RWWindows.register({ id: w[0], title: w[1], modes: w[2], entry: w[3], wrap: w[4], render: draw });
 	});
 
 	// ── Start ───────────────────────────────────────────────────────────────

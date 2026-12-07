@@ -93,6 +93,8 @@ return function (Router $r): void {
 	$r->post('/me/prefs/sheet-screen', [MeController::class, 'sheetScreen']);
 	$r->get('/me/prefs/sheet-folds', [MeController::class, 'sheetFolds']);
 	$r->post('/me/prefs/sheet-folds', [MeController::class, 'sheetFolds']);
+	$r->get('/me/prefs/sheet-help', [MeController::class, 'sheetHelp']);
+	$r->post('/me/prefs/sheet-help', [MeController::class, 'sheetHelp']);
 
 	// ── Add / edit / delete for everything in src/Resources.php ───────────────
 	// Registered before the detail pages below so "/tracks/new" is never
@@ -219,6 +221,7 @@ return function (Router $r): void {
 	$r->post('/strategy/{id}/session', [StrategyController::class, 'logSession'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/drivers', [StrategyController::class, 'saveDrivers'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/tires', [StrategyController::class, 'saveTires'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/fueling', [StrategyController::class, 'setFueling'], ['perm' => 'core.edit']);   // the event's fueling mode, for every sheet at it
 	$r->post('/strategy/{id}/fuel-plan', [StrategyController::class, 'saveFuelPlan'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/retired', [StrategyController::class, 'saveRetired'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/logger', [StrategyController::class, 'logger']);

@@ -167,6 +167,49 @@
 		return out;
 	}
 
+	/**
+	 * Where a window is, in words: info is { open, location: grid|floating|popout|edge, others: [titles of the windows
+	 * sharing its tab bar], collapsed }. A window that is not open is "closed".
+	 */
+	function whereText(info) {
+		if (!info || !info.open) { return 'closed'; }
+		var out = { floating: 'floating', popout: 'popped out', edge: 'at the edge' }[info.location] || 'docked';
+		var others = info.others || [];
+		if (others.length) {
+			var named = others.slice(0, 2).join(', ') + (others.length > 2 ? ' +' + (others.length - 2) : '');
+			out = (info.location === 'grid' || !info.location ? '' : out + ', ') + 'tab with ' + named;
+		}
+		return out + (info.collapsed ? ', collapsed' : '');
+	}
+
+	// What an empty window says: where its data comes from, and what fills it. [text, button label, action]:
+	// the action is a window to open ('laps') or a link ('/garage').
+	var EMPTY = {
+		boxes: ['Fills in from the sheet\'s laps and plan: add the first lap in the Lap list.', 'Open Lap list', 'laps'],
+		timeline: ['Draws from the plan\'s race length and the laps in the Lap list.', 'Open Lap list', 'laps'],
+		'lap-clock': ['Follows the car round the lap once the sheet has a lap and the track has a map.', 'Open Lap list', 'laps'],
+		laps: ['Add laps with the entry form: a lap time, then a stop when the car pits.'],
+		tires: ['Starting tires are set here; the tires themselves come from the Garage.', 'Open the Garage', '/garage'],
+		runs: ['Fills from the runs recorded in the Lap list (the laps between stops).', 'Open Lap list', 'laps'],
+		'fuel-plan': ['Fills in from the plan\'s fuel figures and the laps in the Lap list.', 'Open Lap list', 'laps'],
+		pressures: ['Fills from the tire pressures entered with each stop in the Lap list.', 'Open Lap list', 'laps'],
+		stops: ['Fills when a pit stop is logged: add the stop in the Lap list.', 'Open Lap list', 'laps'],
+		flags: ['Fills as flags are set: use the flag button in the strip above, or live timing.'],
+		stats: ['Fills from the laps and drivers in the Lap list.', 'Open Lap list', 'laps'],
+		'plan-numbers': ['Fills from the plan\'s settings (race length, fuel, rates).'],
+		'driver-rates': ['Fills from the event roster: add drivers on the event\'s Roster tab.'],
+		strategy: ['Fills from the laps, the field and the plan once the race is running.'],
+		rivals: ['Fills from live timing (Race Monitor or Red Mist) when a session is on.'],
+		'track-map': ['Fills from the track\'s map and live timing: set the track on the event.'],
+		field: ['Fills from live timing (Race Monitor or Red Mist) when a session is on; turn it on with the Live timing light above.'],
+		'race-control': ['Fills from live timing (Race Monitor or Red Mist) when a session is on.']
+	};
+	/** The empty-state words for a window, { text, label, action }, or null for one that has none. */
+	function empty(id) {
+		var e = EMPTY[id];
+		return e ? { text: e[0], label: e[1] || '', action: e[2] || '' } : null;
+	}
+
 	/** The windows a phone shows for a preset, entry windows first, then the preset's order. */
 	function phoneOrder(presetId, have, entryIds) {
 		var ids = plan(presetId, have).map(function (s) { return s.id; });
@@ -181,6 +224,23 @@
 		var out = { v: VERSION, active: preset(doc.active) ? doc.active : DEFAULT, docks: {}, compact: doc.compact === true };
 		var cards = cardIds(doc.cards);
 		if (cards) { out.cards = cards; }
+		// The cards this person's saved list has been brought up to date with (sheet-layout.js withNewCards).
+		var seen = cardIds(doc.cardsSeen);
+		if (seen) { out.cardsSeen = seen; }
+		// The lap table columns each window hides: { window id: [column keys] }.
+		if (doc.columns && typeof doc.columns === 'object' && !Array.isArray(doc.columns)) {
+			var cols = {};
+			Object.keys(doc.columns).slice(0, 8).forEach(function (w) {
+				var list = Array.isArray(doc.columns[w]) ? doc.columns[w].filter(function (k, i, a) { return typeof k === 'string' && /^[A-Za-z][A-Za-z0-9]{0,23}$/.test(k) && a.indexOf(k) === i; }).slice(0, 40) : [];
+				if (/^[a-z][a-z0-9-]{0,31}$/.test(w) && list.length) { cols[w] = list; }
+			});
+			if (Object.keys(cols).length) { out.columns = cols; }
+		}
+		// Layouts whose Summary height was set by hand: it keeps that height, whatever its cards need.
+		if (Array.isArray(doc.sized)) {
+			var sized = doc.sized.filter(function (k, i) { return typeof k === 'string' && preset(k) && doc.sized.indexOf(k) === i; });
+			if (sized.length) { out.sized = sized; }
+		}
 		// The focus car and comparison set ride along; screen-focus.js reads them.
 		if (doc.focus && typeof doc.focus === 'object') { out.focus = doc.focus; }
 		if (doc.docks && typeof doc.docks === 'object') {
@@ -227,6 +287,6 @@
 
 	return {
 		VERSION: VERSION, restorable: restorable, MAX_BYTES: MAX_BYTES, PRESETS: PRESETS, DEFAULT: DEFAULT, WHERE: WHERE,
-		preset: preset, plan: plan, size: size, fitsContent: fitsContent, fitHeight: fitHeight, needsFit: needsFit, cardIds: cardIds, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows
+		preset: preset, plan: plan, size: size, fitsContent: fitsContent, empty: empty, whereText: whereText, fitHeight: fitHeight, needsFit: needsFit, cardIds: cardIds, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows
 	};
 });

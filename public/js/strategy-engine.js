@@ -208,6 +208,9 @@
 		var tires = p.startTires ? Object.assign({}, p.startTires.tires) : {};
 		var tireSetId = p.startTires ? p.startTires.set_id || null : null;
 		var lapsOnTires = 0;
+		// Laps each corner's tire has run on this sheet: a tire swapped at a stop starts again while the others go on.
+		var cornerLaps = {};
+		Object.keys(tires).forEach(function (pos) { cornerLaps[pos] = 0; });
 		var stintMs = 0;
 		var stintDriver = null;
 		var stops = 0;
@@ -381,12 +384,14 @@
 
 			// Tires this lap ran on. Tires fitted at a stop run from the next lap.
 			lapsOnTires += 1;
+			Object.keys(tires).forEach(function (pos) { cornerLaps[pos] = (cornerLaps[pos] || 0) + 1; });
 			row.tires = Object.assign({}, tires);
 			row.tireSetId = tireSetId;
 			row.lapsOnTires = lapsOnTires;
 			var stop = lap.stop_data || null;
 			if (isPit && stop && stop.tires) {
 				tires = Object.assign({}, tires, stop.tires);
+				Object.keys(stop.tires).forEach(function (pos) { cornerLaps[pos] = 0; });
 				tireSetId = stop.tire_set_id || null;
 				lapsOnTires = 0;
 				row.tireChange = true;
@@ -606,6 +611,7 @@
 			tires: tires,
 			tireSetId: tireSetId,
 			lapsOnTires: lapsOnTires,
+			cornerLaps: cornerLaps,
 			fueling: p.fueling,
 			jugFill: p.jugFill,
 			jugFillSource: p.jugFillSource,
@@ -635,6 +641,9 @@
 			measuredRate: measuredRate,
 			jugsToFull: p.jugFill ? Math.max(p.capacity - fuel, 0) / p.jugFill : null,
 			jugsToEnd: last ? last.jugsToEnd : null,
+			// Rig mode: the fill time to a full tank, and how the latest stop went (seconds plugged in, stop length).
+			secsToFull: p.refuelRate ? Math.max(p.capacity - fuel, 0) / p.refuelRate : null,
+			lastStop: lastStopOf(rows),
 			fuelToAddToFinish: null,
 			secondsToAddToFinish: null,
 			jugsToFinish: null,
@@ -933,6 +942,25 @@
 	 * (driving off to the crossing)}. Null on other rows, or with no stop time
 	 * inside the lap (a crew tick on its own).
 	 */
+	// The lap table columns that belong to one fueling mode: jug counts with jugs, the rig's seconds with the rig. Every
+	// other column, and every column of the other session modes, is in both. The only place this is decided.
+	var FUEL_ONLY = { jugsToFull: 'jugs', jugsToEnd: 'jugs', secsToFull: 'rig' };
+	/** The column keys that exist when the event fuels this way ('jugs', else the rig). */
+	function inFueling(keys, fueling) {
+		var mode = fueling === 'jugs' ? 'jugs' : 'rig';
+		return keys.filter(function (k) { return !FUEL_ONLY[k] || FUEL_ONLY[k] === mode; });
+	}
+	/** The latest stop's own figures: seconds plugged in the fuel rig and the stop's length; null before the first stop. */
+	function lastStopOf(rows) {
+		for (var i = rows.length - 1; i >= 0; i--) {
+			var r = rows[i];
+			if (r.isPit && !r.predicted) {
+				var plugged = num(r.seconds_plugged), stop = num(r.stop_ms);
+				return { stopNo: r.stopNo || null, pluggedS: plugged, stopMs: stop !== null && stop > 0 ? stop : null };
+			}
+		}
+		return null;
+	}
 	function pitSplit(row) {
 		var lapMs = num(row.lap_ms);
 		var before = num(row.stop_offset_ms);
@@ -2347,6 +2375,8 @@
 		normalisePlan: normalisePlan,
 		ratesFor: ratesFor,
 		fmtMs: fmtMs,
-		parseMs: parseMs
+		parseMs: parseMs,
+		FUEL_ONLY: FUEL_ONLY,
+		inFueling: inFueling
 	};
 });

@@ -1223,6 +1223,25 @@ $slPlan = fn () => $a->insert('strategy_plans', ['event_id' => $event, 'entry_id
 	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
 $slDrivers = fn (string $pl) => array_map(fn ($r) => $r['driver_person_id'], $a->all('SELECT driver_person_id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pl]));
 $sp = $slPlan();
+// The fueling switch on a sheet: changes the event, moves every sheet's revision, is audited, refuses anything but rig and jugs.
+$fuSheet2 = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'FU2', 'race_length_ms' => 900000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$fuSet = function (string $planId, $mode) use ($ctl) {
+	$req = new \RaceWorks\Core\Request('POST', '/strategy/' . $planId . '/fueling');
+	(new ReflectionProperty($req, 'rawBody'))->setValue($req, json_encode(['fueling' => $mode]));
+	return $ctl->setFueling($req, $planId);
+};
+$fuRev = fn (string $planId) => (int) $a->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+$fuBefore = [$fuRev($sp), $fuRev($fuSheet2)];
+$fuRes = $fuSet($sp, 'jugs');
+check($fuRes->status === 200 && $a->value('SELECT fueling FROM events WHERE id = :id AND team_id = :team_id', ['id' => $event]) === 'jugs'
+	&& json_decode($fuRes->body, true)['plan']['fueling'] === 'jugs', 'fueling switch: the event changes and the answer carries the new mode');
+check($fuRev($sp) === $fuBefore[0] + 1 && $fuRev($fuSheet2) === $fuBefore[1] + 1, 'fueling switch: every sheet at the event gets a new revision');
+check((int) $a->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :team_id AND entity_type = 'events' AND entity_id = :id AND changes LIKE '%fueling%'", ['id' => $event]) >= 1, 'fueling switch: audited on the event');
+check($fuSet($sp, 'tanker')->status === 422 && $fuSet($sp, null)->status === 422 && $a->value('SELECT fueling FROM events WHERE id = :id AND team_id = :team_id', ['id' => $event]) === 'jugs', 'fueling switch: any other value is refused and changes nothing');
+$fuSet($sp, 'rig');
+check($a->value('SELECT fueling FROM events WHERE id = :id AND team_id = :team_id', ['id' => $event]) === 'rig', 'fueling switch: and back');
+check(\RaceWorks\Core\Perm::roleCan('engineer', 'core.edit') && !\RaceWorks\Core\Perm::roleCan('viewer', 'core.edit'), 'fueling switch: the route needs core.edit (engineers yes, viewers no)');
 $ids = array_map(fn () => Uuid::v7(), range(0, 5));
 [$saved] = $sl($sp, [$slLap($ids[0], 1, ['driver_person_id' => $drvA]), $slLap($ids[2], 3), $slLap($ids[1], 2)]);
 check(count($saved) === 3 && $slDrivers($sp) === [$drvA, $drvA, $drvA], 'saveLaps: new rows with no driver take the previous row\'s, a batch carrying it down in seq order');
@@ -3177,6 +3196,26 @@ check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engine
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => ['fuel', 'race', 'gaps']]) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'docks' => [], 'cards' => ['fuel', 'race', 'gaps']], 'screen prefs: the Summary cards keep their order');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => []])['cards'] === [], 'screen prefs: an empty card list (every card hidden) is kept');
 check(!array_key_exists('cards', \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer'])), 'screen prefs: no cards saved means the default set');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cards' => ['race', 'tires'], 'cardsSeen' => ['race', 'pace', 'tires']])['cardsSeen'] === ['race', 'pace', 'tires'], 'screen prefs: the cards a saved list has been brought up to date with are kept');
+check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => ['driver-choice-help', 'track-map-key']]) === ['v' => 1, 'all' => false, 'open' => ['driver-choice-help', 'track-map-key']], 'help prefs: the switch and the blocks opened one at a time are kept');
+check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => true]) === ['v' => 1, 'all' => true, 'open' => []], 'help prefs: open may be left out');
+check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => 'yes', 'open' => []]) === null
+	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 2, 'all' => true, 'open' => []]) === null
+	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => ['a', 'a']]) === null
+	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => ['Bad Id']]) === null
+	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => 'a']) === null
+	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => array_map(fn ($n) => 'b' . $n, range(1, 65))]) === null, 'help prefs: a wrong shape, a repeat, a bad id or more than 64 are refused');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cardsSeen' => ['race', 'race']]) === null, 'screen prefs: cardsSeen with a repeat is refused');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cardsSeen' => 'race']) === null, 'screen prefs: cardsSeen that is not a list is refused');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'columns' => ['laps' => ['tires', 'notes'], 'other' => []]])['columns'] === ['laps' => ['tires', 'notes']], 'screen prefs: the hidden lap table columns are kept per window, empty lists dropped');
+check(!array_key_exists('columns', \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'columns' => []])), 'screen prefs: no hidden columns means today\'s columns');
+foreach (['a list' => ['tires'], 'a window id that is not an id' => ['Laps!' => ['tires']], 'columns not a list' => ['laps' => 'tires'], 'a repeat' => ['laps' => ['tires', 'tires']], 'a bad key' => ['laps' => ['ti res']], 'a key that is not a string' => ['laps' => [1]], 'over 40 columns' => ['laps' => array_map(fn ($i) => 'c' . $i, range(1, 41))], 'over 8 windows' => array_combine(array_map(fn ($i) => 'w' . $i, range(1, 9)), array_fill(0, 9, ['tires']))] as $why => $bad) {
+	check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'columns' => $bad]) === null, 'screen prefs: columns refused, ' . $why);
+}
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'sized' => ['timing', 'engineer']])['sized'] === ['timing', 'engineer'], 'screen prefs: the layouts whose Summary was sized by hand are kept');
+foreach (['not a list' => ['timing' => true], 'a repeat' => ['timing', 'timing'], 'a bad id' => ['Timing!'], 'not a string' => [1]] as $why => $bad) {
+	check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'sized' => $bad]) === null, 'screen prefs: sized refused, ' . $why);
+}
 check(\RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'custom', 'boxOrder' => ['gaps', 'race'], 'boxes' => ['race' => true]])['boxOrder'] === ['gaps', 'race'], 'long page prefs: the box order is kept');
 foreach ([
 	'cards that are not a list' => ['race' => true],

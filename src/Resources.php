@@ -1109,7 +1109,7 @@ final class Resources {
 					'fuel_per_lap_caution_l' => ['label' => 'Fuel per yellow lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green'],
 					'fuel_per_lap_pace_l' => ['label' => 'Fuel per pace lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as yellow'],
 					'fuel_per_lap_save_l' => ['label' => 'Fuel per fuel-save lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green. Drivers can have their own rates (strategy page).'],
-					'full_fill_seconds' => ['label' => 'Time to fill an empty tank', 'type' => 'decimal', 'unit' => 'seconds', 'help' => 'The BOP fuel time. Sets the refuel rate.'],
+					'full_fill_seconds' => ['label' => 'Fuel rig: time to fill an empty tank', 'type' => 'decimal', 'unit' => 'seconds', 'help' => 'The BOP fuel time. Sets the rig\'s refuel rate and the time a stop costs' . (($parent['fueling'] ?? 'rig') === 'jugs' ? '; with jugs it still sets the stop cost.' : '.')],
 				] + (($parent['fueling'] ?? 'rig') === 'jugs' ? [
 					'jug_fill_l' => ['label' => 'Fuel per jug', 'type' => 'fuel', 'decimals' => 2,
 						'help' => 'What a prepared jug holds, for jugs-to-full. Blank = average measured at the latest weighed stop (22 L until then).'],

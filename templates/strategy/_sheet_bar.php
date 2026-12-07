@@ -84,13 +84,14 @@ $stream = $stream ?? null;
 				<?php else: ?><a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'])) ?>">Long page</a>
 				<?php endif; ?><hr>
 				<?php if (can('strategy.edit')): ?><a role="menuitem" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Settings</a><?php endif; ?>
-				<?php if ($event['fueling'] === 'jugs'): ?><a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a><?php endif; ?>
+				<a role="menuitem" data-fuel="jugs"<?= $event['fueling'] === 'jugs' ? '' : ' hidden' ?> href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a>
 				<?php if (can('notes.add')): ?><a role="menuitem" href="<?= e(url('/events/' . $event['id'] . '/notes', ['plan' => $plan['id']])) ?>" target="_blank" rel="noopener" title="Write an event note about this session (opens in a new tab, so this sheet keeps running)">Note</a><?php endif; ?>
 				<a role="menuitem" href="<?= e(url('/checklists', ['plan_id' => $plan['id']])) ?>">Checklists</a>
 				<a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'] . '/logger')) ?>">Logger data</a>
 				<hr>
 				<?php if (empty($screen)): ?><button type="button" class="mi" role="menuitem" id="menu-pin" data-phone-note="Pin header (not on a phone: no room left for the laps)">Pin header</button><?php endif; ?>
 
+				<button type="button" class="mi" role="menuitem" data-help-switch title="Open or close every ⓘ explanation on the page (the ? key)" aria-pressed="false">Show help</button>
 				<button type="button" class="mi" role="menuitem" id="menu-tires">Starting tires…</button>
 				<?php if (can('strategy.edit') && $mode === 'race'): ?><button type="button" class="mi" role="menuitem" id="menu-retire" title="The car is out of the race: the sheet shows Retired in place of the clock, the stop call and the forecast">Mark car retired…</button><?php endif; ?>
 				<button type="button" class="mi" role="menuitem" id="download-csv">Download CSV</button>

@@ -57,12 +57,15 @@ body.screen-page > main.wrap { flex: 1 1 auto; min-height: 0; max-width: none; p
 	--dv-active-sash-color: var(--orange, #ff6b35);
 	--dv-tabs-and-actions-container-height: 30px;
 	--dv-tabs-and-actions-container-font-size: 0.7rem;
-	--dv-drag-over-background-color: rgba(255, 107, 53, 0.18);
+	--dv-drag-over-background-color: rgba(255, 107, 53, 0.30);
+	--dv-drag-over-border-color: var(--orange, #ff6b35);
+	--dv-drag-over-border: 3px solid var(--orange, #ff6b35);
 	--dv-floating-border: 1px solid var(--line-strong, #383838);
 	--dv-paneview-active-outline-color: var(--orange, #ff6b35);
 }
 .dockview-theme-dark .dv-tab { text-transform: uppercase; letter-spacing: 0.1em; font-weight: 600; }
 .dockview-theme-dark .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab { box-shadow: inset 0 2px 0 var(--orange, #ff6b35); }
+.dock-chips { flex-wrap: nowrap; margin-right: 8px; overflow: hidden; }
 .dock-actions { display: flex; align-items: center; height: 100%; padding: 0 4px; gap: 2px; }
 .dock-act { background: none; border: 0; color: var(--text-3, #7a7a7a); cursor: pointer; font: 0.8rem/1 var(--font, sans-serif); width: 22px; height: 22px; border-radius: 2px; }
 .dock-act:hover { color: var(--orange-hi, #e68200); background: var(--bg-hover, #151515); }
@@ -71,14 +74,33 @@ body.screen-page > main.wrap { flex: 1 1 auto; min-height: 0; max-width: none; p
 /* A window's frame: the panel scrolls inside it. */
 .dock-body { height: 100%; overflow: auto; padding: 8px 10px; box-sizing: border-box; background: var(--bg, #000); color: var(--text, #f0f0f0); }
 .dock-body .dock-empty { display: none; margin: 8px 0; }
+.dock-empty-act { margin-left: 6px; background: none; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--orange-hi, #e68200); font: 700 0.72rem var(--font); letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 9px; cursor: pointer; text-decoration: none; }
+.dock-empty-act:hover { background: var(--orange-tint); }
 .dock-body:has(> [data-window][hidden]) > .dock-empty { display: block; }
 .dock-body > [data-window] { margin-top: 0; }
 .dock-body .sheet-wrap { max-height: none; position: static; margin-top: 0; }
 .dock-body .lap-entry { position: static; box-shadow: none; }
 .dock-body > details[data-window] > summary { display: none; }
 .dock-body > details.track-map[data-window] > summary { display: flex; }
+/* The track map fills its window: the SVG scales to what is left under the header and legend (its viewBox keeps the
+   aspect ratio) and refits when the window is resized. */
+.dock-body > details.track-map[data-window][open] { display: flex; flex-direction: column; height: 100%; margin: 0; }
+.dock-body > details.track-map[data-window][open]::details-content { display: contents; }
+.dock-body > details.track-map[data-window][open] > :not(.tm-stage) { flex: 0 0 auto; }
+.dock-body > details.track-map[data-window][open] .tm-stage { flex: 1 1 0; min-height: 150px; display: flex; }
+.dock-body > details.track-map[data-window][open] .tm-svg { flex: 1 1 0; min-width: 0; min-height: 0; width: 100%; height: 100%; max-height: none; }
 .dock-body.hdr { display: block; padding-top: 14px; }
-.dock-body .readout.panels { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+/* A card's headline scales with the card (its width, not the page's), and its unit drops under it rather than past the edge.
+   Below ~180 px a card wraps to the next row instead of squeezing. */
+.dock-body .readout.panels { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.dock-body .readout.panels > .pn { container-type: inline-size; }
+.dock-body .readout.panels .pn .big { font-size: clamp(1.15rem, 15cqw, 1.9rem); white-space: normal; overflow-wrap: anywhere; }
+.dock-body .readout.panels .pn .big small { display: inline-block; white-space: nowrap; }
+.dock-body .readout.panels .pn.pace .big, .dock-body .readout.panels .pn.tires .big { font-size: clamp(1.15rem, 14cqw, 1.7rem); }
+.dock-body .readout.panels .pn.drv .big { font-size: clamp(1.1rem, 13cqw, 1.6rem); }
+.dock-body .readout.panels .pn.fuel .big { flex-wrap: wrap; gap: 2px 8px; }
+.dock-body .readout.panels .pn.fuel .big .band { font-size: clamp(1.1rem, 11cqw, 1.6rem); }
+.dock-body .readout.panels .pn.fuel .big .band.res { font-size: clamp(0.7rem, 4.6cqw, 0.86rem); }
 .dock-body h2:first-child, .dock-body section > h2:first-child { margin-top: 0; }
 
 /* The focus car (orange) and its comparison set in the Field and Rivals tables. */
@@ -89,15 +111,10 @@ tr.fc-other > td { opacity: 0.45; }
 /* The palette (Ctrl-K) and the right-click menu. */
 .palette { position: fixed; z-index: 1000; top: 12vh; left: 50%; transform: translateX(-50%); width: min(520px, 92vw); background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7); }
 .palette input { width: 100%; box-sizing: border-box; background: var(--bg-field); color: var(--text); border: 0; border-bottom: 1px solid var(--line-strong); padding: 12px 14px; font: inherit; outline: none; }
-.palette ul { list-style: none; margin: 0; padding: 4px 0; max-height: 50vh; overflow: auto; }
+.palette ul { list-style: none; margin: 0; padding: 4px 0; max-height: calc(100vh - 12vh - 70px); overflow: auto; overscroll-behavior: contain; }
 .palette li { padding: 7px 14px; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; font-size: 0.85rem; }
 .palette li small { color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.62rem; }
 .palette li.on { background: var(--orange-tint); color: var(--orange-hi); }
-.ctx-menu { position: fixed; z-index: 1000; min-width: 200px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 4px 0; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.7); }
-.ctx-menu .ctx-head { padding: 4px 12px; font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-3); }
-.ctx-menu button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--text); font: inherit; font-size: 0.82rem; padding: 6px 12px; cursor: pointer; }
-.ctx-menu button:hover { background: var(--orange-tint); color: var(--orange-hi); }
-.ctx-menu p { margin: 4px 12px; }
 
 /* Phones: the windows stacked, one open at a time. */
 .screen-phone { flex: 1 1 auto; overflow: auto; padding: 0 0 40px; }
@@ -118,8 +135,57 @@ tr.fc-other > td { opacity: 0.45; }
 /* The Summary window's "Cards…" control and its panel. */
 .dock-act.dock-act-text { width: auto; padding: 0 8px; font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; }
 .dock-act[hidden] { display: none; }
-.cards-pop { position: fixed; z-index: 1000; width: min(300px, 92vw); background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 10px 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7); }
+.cards-pop { overflow-y: auto; overscroll-behavior: contain; position: fixed; z-index: 1000; width: min(300px, 92vw); background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 10px 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7); }
 .cards-pop-head { font: 700 0.7rem var(--font); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }
 .cards-pop p { margin: 4px 0 8px; }
 .cards-pop-foot { display: flex; justify-content: space-between; gap: 8px; }
 .phone-cards { margin: 0 0 8px; }
+
+/* The lap list scrolls in ONE box, both ways, as tall as the window (the legend below it is a scroll away): its horizontal scrollbar sits at the window's foot, the header row sticks, and
+   a trackpad's sideways swipe finds the scroller that can take it (a tall table inside a scrolling window gave it nothing to latch to). */
+.dockview-theme-dark .dock-body > .sheet-wrap { height: 100%; min-height: 160px; overflow: auto; box-sizing: border-box; }
+
+/* Dragging a window: where it will land is a filled, outlined zone with a word on it; a tab's insertion point is a bar; the window being
+   moved is dimmed and outlined where it came from; and a drop outside the dock says it will float. */
+.dockview-theme-dark .dv-drop-target-selection, .dockview-theme-dark .dv-drop-target-container .dv-drop-target-anchor {
+	box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.7), 0 0 22px rgba(255, 107, 53, 0.55);
+	display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.dockview-theme-dark .dv-drop-target-selection::after, .dockview-theme-dark .dv-drop-target-anchor::after {
+	content: 'Add as tab'; font: 800 0.95rem var(--font, sans-serif); letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap;
+	color: #fff; text-shadow: 0 1px 3px #000, 0 0 10px #000; pointer-events: none;
+}
+.dockview-theme-dark .dv-drop-target-anchor::after { content: 'Drop here'; }
+.dockview-theme-dark .dv-drop-target-selection.dv-drop-target-left::after { content: 'Split left'; }
+.dockview-theme-dark .dv-drop-target-selection.dv-drop-target-right::after { content: 'Split right'; }
+.dockview-theme-dark .dv-drop-target-selection.dv-drop-target-top::after { content: 'Split above'; }
+.dockview-theme-dark .dv-drop-target-selection.dv-drop-target-bottom::after { content: 'Split below'; }
+/* On a tab: a bar where the window will go, before or after that tab. */
+.dockview-theme-dark .dv-tab .dv-drop-target-selection { background: rgba(255, 107, 53, 0.4); }
+.dockview-theme-dark .dv-tab .dv-drop-target-selection::after { content: ''; }
+.dockview-theme-dark .dv-tab .dv-drop-target-selection.dv-drop-target-left { border: 0; border-left: 5px solid var(--orange, #ff6b35); }
+.dockview-theme-dark .dv-tab .dv-drop-target-selection.dv-drop-target-right { border: 0; border-right: 5px solid var(--orange, #ff6b35); }
+.dockview-theme-dark .dv-tab .dv-drop-target-selection.dv-drop-target-center { border: 0; box-shadow: inset 0 0 0 2px var(--orange, #ff6b35); }
+.dockview-theme-dark .dv-tab .dv-drop-target-selection.dv-drop-target-center::after { content: 'Tab'; font-size: 0.7rem; letter-spacing: 0.08em; }
+.dockview-theme-dark .dv-void-container .dv-drop-target-selection::after { content: 'Add as last tab'; font-size: 0.75rem; }
+/* The window being moved: dimmed and dashed where it came from. */
+.drag-source-mark { position: fixed; z-index: 99990; box-sizing: border-box; border: 2px dashed var(--orange, #ff6b35); background: rgba(0, 0, 0, 0.55); pointer-events: none; display: flex; align-items: flex-end; justify-content: flex-start; }
+.drag-source-mark::after { content: attr(data-label); margin: 6px; padding: 2px 8px; background: var(--bg, #000); border: 1px solid var(--orange, #ff6b35); color: var(--orange-hi, #e68200); font: 700 0.7rem var(--font, sans-serif); letter-spacing: 0.1em; text-transform: uppercase; }
+.drag-float-hint { position: fixed; z-index: 100000; left: 50%; top: 12px; transform: translateX(-50%); padding: 8px 16px; border-radius: var(--radius, 3px); background: var(--orange, #ff6b35); color: #000; font: 800 0.8rem var(--font, sans-serif); letter-spacing: 0.1em; text-transform: uppercase; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.7); pointer-events: none; white-space: nowrap; }
+.drag-float-hint[hidden] { display: none; }
+.drag-rows-hint { top: auto; bottom: 14px; }
+/* The new row / column zones shown while a window is dragged. */
+.row-zone { position: fixed; z-index: 99995; box-sizing: border-box; display: flex; align-items: center; justify-content: center; background: rgba(255, 107, 53, 0.14); }
+.row-zone::before { content: ''; position: absolute; background: var(--orange, #ff6b35); opacity: 0.55; }
+.row-zone.h::before { left: 0; right: 0; top: 50%; height: 3px; transform: translateY(-50%); }
+.row-zone.v::before { top: 0; bottom: 0; left: 50%; width: 3px; transform: translateX(-50%); }
+.row-zone > span { position: relative; padding: 3px 10px; border-radius: var(--radius, 3px); background: var(--bg, #000); border: 1px solid var(--orange, #ff6b35); color: var(--orange-hi, #e68200); font: 700 0.7rem var(--font, sans-serif); letter-spacing: 0.08em; white-space: nowrap; opacity: 0; pointer-events: none; }
+.row-zone.over { background: rgba(255, 107, 53, 0.4); }
+.row-zone.over::before { opacity: 1; }
+.row-zone.over > span { opacity: 1; }
+body.drag-float .screen-dock { box-shadow: inset 0 0 0 3px rgba(255, 107, 53, 0.6); }
+/* After a drop: the window pulses where it landed. */
+@keyframes dock-flash { 0%, 100% { opacity: 0; } 20%, 70% { opacity: 1; } }
+.dock-flash { position: fixed; z-index: 99991; box-sizing: border-box; pointer-events: none; border: 4px solid var(--orange, #ff6b35); background: rgba(255, 107, 53, 0.22); box-shadow: 0 0 30px rgba(255, 107, 53, 0.8); animation: dock-flash 1.4s ease-out 1 both; }
+/* A floating window stands off the dock: its own edge and shadow. */
+.dockview-theme-dark .dv-groupview-floating { box-shadow: 0 0 0 2px var(--orange, #ff6b35), 0 14px 44px rgba(0, 0, 0, 0.85); }

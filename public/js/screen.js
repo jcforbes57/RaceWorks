@@ -3,8 +3,11 @@
  *
  * The run sheet's windows (public/js/sheet-windows.js) in a dock
  * (dockview-core, public/vendor/dockview): tabs, splits, floating windows,
- * pop-outs to another monitor, collapse, maximise. Ctrl-K (or "Add window")
- * opens the palette; right-clicking a tab bar opens the "Add window" menu.
+ * pop-outs to another monitor, collapse, maximise. Ctrl-K or Cmd-K (or "Windows")
+ * opens the palette: every window with where it is (docked, tab with X,
+ * floating, collapsed, closed); choosing one shows and focuses it, or opens it.
+ * Right-clicking a tab bar opens the "Open window" menu. While a tab is dragged
+ * the dock shows where it came from and where it will land; a drop pulses it.
  * Layouts are presets (public/js/screen-layouts.js), each kept per person as
  * arranged (user_prefs "sheet-screen"); Reset puts the preset back.
  *
@@ -67,6 +70,24 @@
 		}, 1500);
 	}
 
+	// ── What an empty window says (screen-layouts.js has the words) ──
+	/** The empty-state paragraph for a window: a line saying where its data comes from, and a button or link that fills it. */
+	function emptyNote(id) {
+		var x = L.empty(id);
+		var e = x ? [x.text, x.label, x.action] : null;
+		var p = document.createElement('p');
+		p.className = 'dock-empty empty';
+		p.appendChild(document.createTextNode(title(id) + ': ' + (e ? e[0] : 'fills in when the sheet has data for it.') + ' '));
+		if (e && e[1]) {
+			var a = document.createElement(e[2].charAt(0) === '/' ? 'a' : 'button');
+			a.className = 'dock-empty-act';
+			a.textContent = e[1];
+			if (e[2].charAt(0) === '/') { a.href = e[2]; a.target = '_blank'; a.rel = 'noopener'; } else { a.type = 'button'; a.addEventListener('click', function () { addWindow(e[2]); }); }
+			p.appendChild(a);
+		}
+		return p;
+	}
+
 	// ── A window's frame: the panel, and a note while the panel has nothing to show ──
 	function frame(id) {
 		var el = document.createElement('div');
@@ -74,10 +95,7 @@
 		el.setAttribute('data-dock', id);
 		var d = W.get(id);
 		if (d && d.wrap) { el.classList.add(d.wrap); }
-		var empty = document.createElement('p');
-		empty.className = 'dock-empty empty';
-		empty.textContent = title(id) + ': nothing to show yet. It fills in when the sheet has data for it.';
-		el.appendChild(empty);
+		el.appendChild(emptyNote(id));
 		return el;
 	}
 	// A collapsible panel (<details>) opens in its window, and closes when the window does: some draw only while open.
@@ -202,25 +220,86 @@
 			if (g.api.isMaximized()) { g.api.exitMaximized(); } else { g.api.maximize(); }
 		});
 		var subs = [];
+		// The lap list's column chips sit in its tab bar, before the buttons.
+		var chips = null;
 		function showCards() {
 			var a = params && params.group.activePanel;
 			cardsBtn.hidden = !(a && a.id === 'boxes' && cardsAvailable());
+			var want = !!(a && a.id === LAPS && columnsAvailable());
+			if (want && !chips) { chips = window.RWLayout.columnChips(); chips.classList.add('dock-chips'); el.insertBefore(chips, el.firstChild); }
+			if (chips) { chips.hidden = !want; }
+			fitChips();
+		}
+		// The group chips give way to one "Columns" chip when the tab bar cannot hold the tabs and the chips together.
+		var fullWidth = 360;   // the group chips' width, measured whenever they are showing
+		function fitChips() {
+			if (!chips || chips.hidden || !params) { return; }
+			var g = params.group;
+			var width = g.element.clientWidth;
+			if (!width) { return; }
+			if (!chips.isCompact()) { fullWidth = chips.offsetWidth || fullWidth; }
+			var buttons = 150;   // the collapse, float, pop out and maximise buttons and the tab bar's padding
+			var tabs = g.panels.length * 112;
+			chips.setCompact(width < tabs + buttons + fullWidth);
 		}
 		return {
 			element: el,
 			init: function (p) {
 				params = p;
 				subs.push(p.group.api.onDidActivePanelChange(showCards), p.containerApi.onDidLayoutChange(showCards));
+				if (window.ResizeObserver) { var ro = new ResizeObserver(function () { fitChips(); }); ro.observe(p.group.element); subs.push({ dispose: function () { ro.disconnect(); } }); }
+				// A pop-out's size changes are not seen by this window's observer: look again now and then.
+				var tick = setInterval(fitChips, 700); subs.push({ dispose: function () { clearInterval(tick); } });
 				showCards();
 			},
 			dispose: function () { subs.forEach(function (d) { d.dispose(); }); }
 		};
 	}
 
+	/** Where a window is: { open, location, others, collapsed } (screen-layouts.js turns it into words). */
+	function windowInfo(id) {
+		if (!api) { return { open: W.isMounted(id), location: 'grid', others: [] }; }
+		var p = api.getPanel(id);
+		if (!p) { return { open: false }; }
+		return {
+			open: true, location: p.group.api.location.type,
+			others: p.group.panels.filter(function (q) { return q.id !== id; }).map(function (q) { return q.title || q.id; }),
+			collapsed: p.group.element.classList.contains('dock-collapsed')
+		};
+	}
+	/** Bring an open window into view and focus it: open its tab, undo a collapse, focus a pop-out, and pulse it. */
+	function reveal(id) {
+		if (!api) { return showPhone(id); }
+		var p = api.getPanel(id);
+		if (!p) { return addWindow(id); }
+		var g = p.group;
+		p.api.setActive();
+		if (g.element.classList.contains('dock-collapsed')) {
+			var b = g.element.querySelector('.dock-act[title^="Collapse"]');
+			if (b) { b.click(); }
+		}
+		if (g.api.location.type === 'popout' && g.element.ownerDocument.defaultView) { g.element.ownerDocument.defaultView.focus(); }
+		flash(g);
+	}
+	/** Pulse a group so the eye finds where a window landed or was found (a frame over its box: the windows draw in an overlay above it). */
+	function flash(g) {
+		if (!g || !g.element || !g.element.isConnected) { return; }
+		var r = g.element.getBoundingClientRect();
+		if (g.element.ownerDocument !== document || !r.width) { return; }
+		var m = document.createElement('div');
+		m.className = 'dock-flash';
+		m.style.cssText = 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
+		document.body.appendChild(m);
+		setTimeout(function () { m.remove(); }, 1500);
+	}
+
+	// ── Dragging a window: where it came from, where it will go, new row and column zones ──
+	window.RWScreenDrag.attach({ getApi: function () { return api; }, dockEl: dockEl, log: log, flash: flash });
+
 	function addWindow(id, near) {
 		if (!api) { return showPhone(id); }
 		var p = api.getPanel(id);
-		if (p) { p.api.setActive(); return; }
+		if (p) { reveal(id); return; }
 		var ref = near || (api.activePanel ? api.activePanel.id : null);
 		api.addPanel({ id: id, component: id, title: title(id), position: ref && api.getPanel(ref) ? { referencePanel: ref, direction: 'within' } : undefined });
 	}
@@ -228,31 +307,85 @@
 	// ── The Summary window: its cards, and its size ────────────────────────
 	// Race sheets have the six cards (sheet-layout.js's BOXES); the other modes' read-out is a plain list of figures.
 	function cardsAvailable() { return mode === 'race' && !!window.RWLayout && !!window.RWLayout.cardsEditor && have.indexOf('boxes') >= 0; }
+	var LAPS = 'laps';   // the window whose columns the chips and the header menu change
+	function columnsAvailable() { return mode === 'race' && !!window.RWLayout && !!window.RWLayout.columnChips && have.indexOf(LAPS) >= 0; }
+	/** The lap table's hidden columns are this person's own on this screen: saved in the screen prefs, per window. */
+	function applyColumns() {
+		if (!columnsAvailable()) { return; }
+		var hidden = prefs.columns && prefs.columns[LAPS] ? prefs.columns[LAPS] : null;
+		window.RWLayout.useColumns(hidden, function (list) {
+			var all = Object.assign({}, prefs.columns);
+			if (list.length) { all[LAPS] = list; } else { delete all[LAPS]; }
+			if (Object.keys(all).length) { prefs.columns = all; } else { delete prefs.columns; }
+			save();
+		});
+	}
 	function applyCards() {
 		if (!cardsAvailable() || !prefs.cards) { return; }
+		// Cards added since the list was saved join it, after the card they follow, once.
+		var upd = window.RWLayout.withNewCards(prefs.cards, prefs.cardsSeen);
+		if (upd.cards.join() !== prefs.cards.join() || !prefs.cardsSeen) {
+			prefs.cards = upd.cards;
+			prefs.cardsSeen = upd.seen;
+			save();
+		}
 		window.RWLayout.useCards(prefs.cards);
 	}
 
 	var userSized = false;   // the person dragged a border: the window keeps what they made it
-	document.addEventListener('pointerdown', function (e) { if (e.target.closest && e.target.closest('.dv-sash')) { userSized = true; } }, true);
+	function boxesHeight() { var p = api && api.getPanel('boxes'); return p && p.group.api.location.type === 'grid' ? p.group.api.height : null; }
+	function setSized(id, on) {
+		var list = (prefs.sized || []).filter(function (k) { return k !== id; });
+		if (on) { list.push(id); }
+		if (list.length) { prefs.sized = list; } else { delete prefs.sized; }
+	}
+	// A border drag suspends the fit; one that changes the Summary's height keeps it that height, saved with the layout.
+	document.addEventListener('pointerdown', function (e) {
+		if (!(e.target.closest && e.target.closest('.dv-sash'))) { return; }
+		var was = userSized, before = boxesHeight();
+		userSized = true;
+		var done = function () {
+			document.removeEventListener('pointerup', done, true);
+			var after = boxesHeight();
+			if (before !== null && after !== null && L.needsFit(before, after)) { setSized(prefs.active, true); save(); } else { userSized = was; }
+		};
+		document.addEventListener('pointerup', done, true);
+	}, true);
 	var fitTimer = null;
+	var fitGrowOnly = false;   // a restored layout: a Summary taller than its window grows to its cards, but is never shrunk
+	var fitWatch = null;       // the observer that keeps the Summary at its cards' height while their lines come and go
 	function stopFit() { clearInterval(fitTimer); fitTimer = null; }
-	/** Fit the Summary's group to its cards once they have drawn, again as they change, for a few seconds. */
+	/** Set the Summary's group to its cards' height now. */
+	function fitSummary() {
+		if (!api || userSized) { return false; }
+		var p = api.getPanel('boxes');
+		var root = $('readout');
+		if (!p || !root || !root.children.length || p.group.api.location.type !== 'grid') { return false; }
+		var body = root.closest('.dock-body');
+		var head = p.group.element.querySelector('.dv-tabs-and-actions-container');
+		var cs = body ? window.getComputedStyle(body) : null;
+		var chrome = (head ? head.offsetHeight : 36) + (cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 22) + 2;
+		var want = L.fitHeight(root.offsetHeight, chrome, dockEl.clientHeight * 0.6);
+		if (fitGrowOnly && want <= p.group.api.height) { return true; }
+		if (L.needsFit(p.group.api.height, want)) { p.group.api.setSize({ height: want }); }
+		return true;
+	}
+	/**
+	 * Fit the Summary's group to its cards once they have drawn, and again whenever their height changes (a card's
+	 * lower lines appear when its data arrives), until the person drags a border.
+	 */
 	function watchFit() {
 		stopFit();
 		var until = Date.now() + 4000;
 		fitTimer = setInterval(function () {
-			if (!api || userSized || Date.now() > until) { return stopFit(); }
-			var p = api.getPanel('boxes');
-			var root = $('readout');
-			if (!p || !root || !root.children.length || p.group.api.location.type !== 'grid') { return; }
-			var body = root.closest('.dock-body');
-			var head = p.group.element.querySelector('.dv-tabs-and-actions-container');
-			var cs = body ? window.getComputedStyle(body) : null;
-			var chrome = (head ? head.offsetHeight : 36) + (cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 22) + 2;
-			var want = L.fitHeight(root.offsetHeight, chrome, dockEl.clientHeight * 0.6);
-			if (L.needsFit(p.group.api.height, want)) { p.group.api.setSize({ height: want }); }
+			if (userSized || Date.now() > until) { return stopFit(); }
+			fitSummary();
 		}, 150);
+		var root = $('readout');
+		if (root && !fitWatch && window.ResizeObserver) {
+			fitWatch = new ResizeObserver(function () { fitSummary(); });
+			fitWatch.observe(root);
+		}
 	}
 
 	var cardsPop = null, cardsAnchor = null;
@@ -287,6 +420,7 @@
 		pop.appendChild(note);
 		pop.appendChild(RL.cardsEditor(RL.cards(RL.current()), function (list) {
 			prefs.cards = list.filter(function (c) { return c.on; }).map(function (c) { return c.key; });
+			prefs.cardsSeen = list.map(function (c) { return c.key; });
 			RL.useCards(prefs.cards);
 			save();
 			if (!userSized) { watchFit(); }
@@ -295,6 +429,7 @@
 		row.className = 'cards-pop-foot';
 		[['Default', function () {
 			delete prefs.cards;
+			delete prefs.cardsSeen;
 			RL.useDefault();
 			save();
 			closeCards();
@@ -312,8 +447,7 @@
 		pop.appendChild(row);
 		document.body.appendChild(pop);
 		var r = anchor ? anchor.getBoundingClientRect() : { left: 20, bottom: 60 };
-		pop.style.top = Math.min(r.bottom + 4, Math.max(8, window.innerHeight - pop.offsetHeight - 8)) + 'px';
-		pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+		placeFloating(pop, r.left, r.bottom + 4);
 		cardsPop = pop;
 		document.addEventListener('click', outsideCards, true);
 		document.addEventListener('keydown', escCards, true);
@@ -336,6 +470,8 @@
 		if (steps.length) { api.getPanel(steps[0].id).api.setActive(); }
 		// The Summary takes the height of its cards, not the preset's guess.
 		userSized = false;
+		fitGrowOnly = false;
+		if ((prefs.sized || []).indexOf(presetId) >= 0) { setSized(presetId, false); save(); }
 		if (steps.some(function (s) { return L.fitsContent(s.id); })) { watchFit(); }
 	}
 
@@ -347,9 +483,14 @@
 				api.fromJSON(L.restorable(dock));
 				api.panels.forEach(function (p) { var t = title(p.id); if (t && p.title !== t) { p.api.setTitle(t); } });
 				// A Summary still at the height the preset gave it has not been sized by hand: it takes its cards' height.
-				userSized = false;
+				userSized = (prefs.sized || []).indexOf(presetId) >= 0;
 				var bp = api.getPanel('boxes'), want = L.size(presetId, 'boxes');
-				if (bp && want && bp.group.api.location.type === 'grid' && !L.needsFit(bp.group.api.height, want.height)) { watchFit(); }
+				if (!userSized && bp && want && bp.group.api.location.type === 'grid') {
+					// Sized by hand (prefs.sized): kept, and it scrolls. Otherwise at the preset's height it follows its
+					// cards, and at another height (saved before the cards were measured) it only grows when cut off.
+					fitGrowOnly = L.needsFit(bp.group.api.height, want.height);
+					watchFit();
+				}
 				return;
 			} catch (e) {
 				log('saved layout "' + presetId + '" could not be restored (' + e.message + '); using the preset');
@@ -468,6 +609,15 @@
 		if (api) { restoring = true; build(prefs.active); restoring = false; keepLayout(); } else { buildPhone(); }
 	});
 	$('screen-add').addEventListener('click', function () { palette.show(); });
+	// The shortcut the button shows is the one this keyboard has: Cmd-K on a Mac, Ctrl-K elsewhere (both open it).
+	(function () {
+		var mac = /Mac|iPhone|iPad/.test(((navigator.userAgentData && navigator.userAgentData.platform) || '') + ' ' + (navigator.platform || ''));
+		var kbd = $('screen-add').querySelector('kbd');
+		if (kbd) { kbd.textContent = mac ? '⌘K' : 'Ctrl K'; }
+		$('screen-add').title = $('screen-add').title.replace('(Ctrl-K)', mac ? '(⌘K)' : '(Ctrl-K)');
+	})();
+
+	var keepInView = window.RWMenu.keepInView, placeFloating = window.RWMenu.place;
 
 	// ── The palette (Ctrl-K) and the right-click menu ──────────────────────
 	var palette = (function () {
@@ -475,7 +625,7 @@
 		var items = [], at = 0;
 		function entries() {
 			var wins = have.map(function (id) {
-				return { label: title(id), note: (api ? api.getPanel(id) : W.isMounted(id)) ? 'open' : '', run: function () { addWindow(id); } };
+				return { label: title(id), note: L.whereText(windowInfo(id)), run: function () { addWindow(id); } };
 			});
 			var lay = L.PRESETS.map(function (p) { return { label: 'Layout: ' + p.label, note: p.id === prefs.active ? 'now' : '', run: function () { presetSel.value = p.id; usePreset(p.id); } }; });
 			return wins.concat(lay, [{ label: 'Reset this layout to its preset', note: '', run: function () { $('screen-reset').click(); } }]);
@@ -495,14 +645,28 @@
 				li.addEventListener('mousedown', function (ev) { ev.preventDefault(); pick(i); });
 				list.appendChild(li);
 			});
+			keepInView(list.querySelector('li.on'), list);
+		}
+		/** Move the highlight to row n and scroll it into view: the list is not rebuilt, so its scroll position stays. */
+		function move(n) {
+			at = Math.max(0, Math.min(items.length - 1, n));
+			Array.prototype.forEach.call(list.children, function (li, i) {
+				li.className = i === at ? 'on' : '';
+				li.setAttribute('aria-selected', i === at ? 'true' : 'false');
+			});
+			keepInView(list.children[at], list);
 		}
 		function pick(i) { var e = items[i]; hide(); if (e) { e.run(); } }
 		function show() { box.hidden = false; q.value = ''; at = 0; paint(); q.focus(); }
 		function hide() { box.hidden = true; }
 		q.addEventListener('input', function () { at = 0; paint(); });
 		q.addEventListener('keydown', function (e) {
-			if (e.key === 'ArrowDown') { at = Math.min(items.length - 1, at + 1); paint(); e.preventDefault(); }
-			else if (e.key === 'ArrowUp') { at = Math.max(0, at - 1); paint(); e.preventDefault(); }
+			if (e.key === 'ArrowDown') { move(at + 1); e.preventDefault(); }
+			else if (e.key === 'ArrowUp') { move(at - 1); e.preventDefault(); }
+			else if (e.key === 'PageDown') { move(at + 8); e.preventDefault(); }
+			else if (e.key === 'PageUp') { move(at - 8); e.preventDefault(); }
+			else if (e.key === 'Home' && (e.ctrlKey || e.metaKey || !q.value)) { move(0); e.preventDefault(); }
+			else if (e.key === 'End' && (e.ctrlKey || e.metaKey || !q.value)) { move(items.length - 1); e.preventDefault(); }
 			else if (e.key === 'Enter') { pick(at); e.preventDefault(); }
 			else if (e.key === 'Escape') { hide(); }
 		});
@@ -514,37 +678,27 @@
 	})();
 
 	(function contextMenu() {
-		var menu = $('ctx-menu');
-		function hide() { menu.hidden = true; }
 		dockEl.addEventListener('contextmenu', function (e) {
 			// Over a tab bar's empty part or an empty dock: our menu. Tabs have dockview's; panels keep the browser's.
 			if (!e.target.closest('.dv-void-container, .dv-watermark, .dv-tabs-and-actions-container') || e.target.closest('.dv-tab')) { return; }
 			e.preventDefault();
-			menu.textContent = '';
-			var head = document.createElement('div');
-			head.className = 'ctx-head';
-			head.textContent = 'Add window';
-			menu.appendChild(head);
 			var group = e.target.closest('.dv-groupview');
 			var near = null;
 			if (group && api) {
 				api.groups.forEach(function (g) { if (g.element === group && g.activePanel) { near = g.activePanel.id; } });
 			}
-			have.filter(function (id) { return !api.getPanel(id); }).forEach(function (id) {
-				var b = document.createElement('button');
-				b.type = 'button';
-				b.setAttribute('role', 'menuitem');
-				b.textContent = title(id);
-				b.addEventListener('click', function () { hide(); addWindow(id, near); });
-				menu.appendChild(b);
+			window.RWMenu.open({
+				el: $('ctx-menu'), x: e.clientX, y: e.clientY,
+				entries: function () {
+					var rows = [{ head: 'Open window' }];
+					have.filter(function (id) { return !api.getPanel(id); }).forEach(function (id) {
+						rows.push({ label: title(id), run: function () { addWindow(id, near); } });
+					});
+					if (rows.length === 1) { rows.push({ note: 'Every window is open.' }); }
+					return rows;
+				}
 			});
-			if (menu.childElementCount === 1) { menu.appendChild(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Every window is open.' })); }
-			menu.style.left = Math.min(e.clientX, window.innerWidth - 220) + 'px';
-			menu.style.top = Math.min(e.clientY, window.innerHeight - 40) + 'px';
-			menu.hidden = false;
 		});
-		document.addEventListener('click', function (e) { if (!menu.contains(e.target)) { hide(); } });
-		document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hide(); } });
 	})();
 
 	// ── Focus car and comparison set ────────────────────────────────────────
@@ -649,6 +803,7 @@
 
 	// ── Start ─────────────────────────────────────────────────────────────
 	applyCards();
+	applyColumns();
 	if (phone.matches || !DV) { buildPhone(); } else { buildDock(); }
 	if (phone.addEventListener && DV) {
 		phone.addEventListener('change', function () { safely(switchView); });

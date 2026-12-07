@@ -860,6 +860,7 @@ test('tires: start set, change at a stop from the next lap, single tire swap', (
 	assert.strictEqual(r.rows[4].tires.FR, 'x9', 'single swap');
 	assert.strictEqual(r.rows[4].tires.FL, 'b1', 'the other three stay');
 	assert.strictEqual(r.summary.lapsOnTires, 1);
+	assert.deepStrictEqual(r.summary.cornerLaps, { FL: 3, FR: 1, RL: 3, RR: 3 }, 'each corner counts its own laps: only the swapped tire starts again');
 });
 
 test('qualifying helpers: delta to best and new-best flag', () => {
@@ -1966,6 +1967,24 @@ test('Log pressures: lists stops with readings, offers the latest stop without o
 	assert.strictEqual(r.defaultKey, 'first', 'only the run still out: now');
 	assert.strictEqual(S.pressureLogChoices([{ afterLapId: null, endLapId: 'a' }, { afterLapId: 'a', endLapId: null }], () => false, {}).defaultKey, 'first', 'a stop is preferred to now');
 	assert.strictEqual(S.pressureLogChoices(runs, () => true, {}).defaultKey, null, 'everything logged: nothing to offer');
+});
+
+test('fueling mode decides the lap table columns: jug counts with jugs, seconds with the rig, the rest in both', () => {
+	const all = ['lap', 'jugsToFull', 'secsToFull', 'avgGreen', 'jugsToEnd', 'notes'];
+	assert.deepStrictEqual(S.inFueling(all, 'jugs'), ['lap', 'jugsToFull', 'avgGreen', 'jugsToEnd', 'notes']);
+	assert.deepStrictEqual(S.inFueling(all, 'rig'), ['lap', 'secsToFull', 'avgGreen', 'notes']);
+	assert.deepStrictEqual(S.inFueling(all, undefined), S.inFueling(all, 'rig'), 'no mode is the rig, as the plan payload says');
+	assert.deepStrictEqual(Object.keys(S.FUEL_ONLY).sort(), ['jugsToEnd', 'jugsToFull', 'secsToFull']);
+});
+
+test('the summary has the rig figures: seconds to a full tank, and the latest stop\'s plugged time and length', () => {
+	const plan = Object.assign({}, imsPlan, { full_fill_seconds: 40, tank_capacity_l: 80 });
+	const r = S.compute(plan, laps([['G', '1:36'], ['G', '2:10', null, { is_pit: 1, seconds_plugged: 32, stop_ms: 55000 }], ['G', '1:37']]));
+	assert.ok(r.summary.secsToFull > 0 && r.summary.secsToFull <= 40);
+	assert.strictEqual(r.summary.lastStop.pluggedS, 32);
+	assert.strictEqual(r.summary.lastStop.stopMs, 55000);
+	assert.strictEqual(S.compute(plan, laps([['G', '1:36']])).summary.lastStop, null, 'no stop yet');
+	assert.strictEqual(S.compute(Object.assign({}, plan, { full_fill_seconds: null }), laps([['G', '1:36']])).summary.secsToFull, null, 'no fill time: no figure');
 });
 
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

@@ -236,6 +236,40 @@
 	}
 
 	/**
+	 * A gap as the sheet writes it, in every window (Field, Rivals, Battle, Gap evolution): "+N laps" for a car laps
+	 * down, "+1.2" seconds behind, "−1.2" seconds ahead (a true minus), "±0.0" level, '' when unknown.
+	 * seconds and laps are signed the same way: positive = the other car is behind.
+	 */
+	function fmtGap(seconds, laps, digits) {
+		if (laps) {
+			var n = Math.abs(laps);
+			return (laps > 0 ? '+' : '\u2212') + n + (n === 1 ? ' lap' : ' laps');
+		}
+		if (seconds === null || seconds === undefined || isNaN(seconds)) { return ''; }
+		var d = digits === undefined ? 1 : digits;
+		var text = Math.abs(seconds).toFixed(d);
+		return (seconds > 0 && Number(text) !== 0 ? '+' : seconds < 0 && Number(text) !== 0 ? '\u2212' : '\u00b1') + text;
+	}
+	/**
+	 * The gap column for car b measured from reference car a (the leader, or our car): "+N laps" when b is whole laps
+	 * behind, seconds when it is on a's lap. Laps down come from the completed laps and the crossing order together:
+	 * a has completed `fewer` more laps than b; if b crossed the line after a did at b's lap count, a has only just
+	 * crossed and b is `fewer - 1` laps down (a time gap when that is 0); if b crossed first yet is still a lap behind
+	 * a, it is `fewer` laps down, never a negative time.
+	 */
+	function gapColumn(a, b) {
+		var g = gap(a, b);
+		if (!g) { return ''; }
+		var laps = g.laps;
+		var fewer = a.laps - b.laps;
+		if (fewer >= 1) {
+			var crossedAfter = g.ms !== null && g.ms > 0;
+			laps = Math.max(laps, crossedAfter ? fewer - 1 : fewer);
+		}
+		return fmtGap(g.ms === null || laps ? null : g.ms / 1000, laps);
+	}
+
+	/**
 	 * How the gap to another car is moving, from the last few laps both have
 	 * finished: ms per lap (negative = shrinking) and laps until it's gone.
 	 */
@@ -322,5 +356,5 @@
 		};
 	}
 
-	return { Session: Session, toMs: toMs, fields: fields, gap: gap, trend: trend, around: around, pitGhost: pitGhost };
+	return { Session: Session, toMs: toMs, fields: fields, gap: gap, fmtGap: fmtGap, gapColumn: gapColumn, trend: trend, around: around, pitGhost: pitGhost };
 }));

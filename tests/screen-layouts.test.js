@@ -139,6 +139,23 @@ test('a saved card list is read as ids: bad and repeated ones dropped, over 16 c
 	assert.deepStrictEqual(L.cardIds([]), []);
 });
 
+test('read keeps the cards the saved list has been brought up to date with', () => {
+	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', cards: ['race'], cardsSeen: ['race', 'pace', 'pace', 'x y'] }).cardsSeen, ['race', 'pace']);
+	assert.strictEqual('cardsSeen' in L.read({ v: 1, active: 'engineer', cards: ['race'] }), false);
+});
+
+test('read keeps the hidden lap table columns per window, drops what is not a list of column keys', () => {
+	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', columns: { laps: ['tires', 'tires', 'x y', 'notes'], 'bad id': ['a'], other: [] } }).columns, { laps: ['tires', 'notes'] });
+	assert.strictEqual('columns' in L.read({ v: 1, active: 'engineer', columns: ['tires'] }), false);
+	assert.strictEqual('columns' in L.read({ v: 1, active: 'engineer', columns: { laps: [] } }), false);
+});
+
+test('read keeps the layouts whose Summary was sized by hand, once each, known presets only', () => {
+	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', sized: ['timing', 'timing', 'nope', 3] }).sized, ['timing']);
+	assert.strictEqual('sized' in L.read({ v: 1, active: 'engineer', sized: [] }), false);
+	assert.strictEqual('sized' in L.read({ v: 1, active: 'engineer' }), false);
+});
+
 test('read keeps the cards when they are a list, and leaves them out when they are not', () => {
 	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', cards: ['gaps', 'race', 'x y'] }).cards, ['gaps', 'race']);
 	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', cards: [] }).cards, []);
@@ -149,6 +166,30 @@ test('read keeps the cards when they are a list, and leaves them out when they a
 
 test('fit keeps the cards in what it saves', () => {
 	assert.deepStrictEqual(L.fit({ v: 1, active: 'engineer', docks: {}, compact: false, cards: ['race'] }).cards, ['race']);
+});
+
+test('whereText says where a window is', () => {
+	assert.strictEqual(L.whereText(null), 'closed');
+	assert.strictEqual(L.whereText({ open: false, location: 'grid' }), 'closed');
+	assert.strictEqual(L.whereText({ open: true, location: 'grid', others: [] }), 'docked');
+	assert.strictEqual(L.whereText({ open: true, location: 'grid', others: ['Lap list'] }), 'tab with Lap list');
+	assert.strictEqual(L.whereText({ open: true, location: 'grid', others: ['A', 'B', 'C', 'D'] }), 'tab with A, B +2');
+	assert.strictEqual(L.whereText({ open: true, location: 'floating', others: [] }), 'floating');
+	assert.strictEqual(L.whereText({ open: true, location: 'floating', others: ['X'] }), 'floating, tab with X');
+	assert.strictEqual(L.whereText({ open: true, location: 'popout' }), 'popped out');
+	assert.strictEqual(L.whereText({ open: true, location: 'grid', collapsed: true, others: [] }), 'docked, collapsed');
+});
+
+test('every window says where its data comes from when empty, never just "nothing to show yet"', () => {
+	ALL.forEach((id) => {
+		const e = L.empty(id);
+		assert(e, id + ' has no empty-state text');
+		assert(e.text.length > 20 && !/nothing to show/i.test(e.text), id + ': ' + e.text);
+		if (e.label) { assert(e.action === 'laps' || /^\//.test(e.action), id + ' action ' + e.action); assert(e.action !== 'laps' || ALL.indexOf('laps') >= 0); }
+	});
+	assert.strictEqual(L.empty('nope'), null);
+	assert.strictEqual(L.empty('stops').action, 'laps');
+	assert.strictEqual(L.empty('tires').action, '/garage');
 });
 
 console.log(passed + ' passed');

@@ -144,4 +144,31 @@ test('$RMLT is the crossing time when the estimate falls outside its second', ()
 	assert.strictEqual(k.crossings('12')[0].crossedMs, 1795345579500);
 });
 
+test('fmtGap: laps down as "+N laps", behind +s, ahead with a true minus, never "+-"', () => {
+	assert.strictEqual(R.fmtGap(33.5, 0), '+33.5');
+	assert.strictEqual(R.fmtGap(-33.5, 0), '\u221233.5');
+	assert.strictEqual(R.fmtGap(2, 1), '+1 lap');
+	assert.strictEqual(R.fmtGap(2, 3), '+3 laps');
+	assert.strictEqual(R.fmtGap(-2, -2), '\u22122 laps', 'a car a lap ahead reads with a minus');
+	assert.strictEqual(R.fmtGap(0, 0), '\u00b10.0');
+	assert.strictEqual(R.fmtGap(0.04, 0), '\u00b10.0');
+	assert.strictEqual(R.fmtGap(null, 0), '');
+	assert.strictEqual(R.fmtGap(undefined, 0), '');
+	assert.strictEqual(R.fmtGap(1.234, 0, 2), '+1.23');
+	for (const x of [R.fmtGap(-1, 0), R.fmtGap(5, 0), R.fmtGap(-1, -1)]) { assert(!/\+[-\u2212]/.test(x), x); }
+});
+
+test('gapColumn: laps down against the reference from completed laps and crossing order, never a negative gap for fewer laps', () => {
+	const car = (laps, total, hist) => ({ laps, totalMs: total, history: hist || [] });
+	const lead = car(24, 2400000, [{ laps: 23, totalMs: 2300000 }, { laps: 22, totalMs: 2200000 }, { laps: 5, totalMs: 500000 }]);
+	assert.strictEqual(R.gapColumn(lead, car(24, 2412300, [{ laps: 23, totalMs: 2312300 }])), '+12.3', 'same lap: seconds');
+	assert.strictEqual(R.gapColumn(lead, car(23, 2308000, [])), '+8.0', 'lead has only just crossed, we are behind it on the clock: seconds');
+	assert.strictEqual(R.gapColumn(lead, car(23, 2266500, [])), '+1 lap', 'crossed the line more recently than the leader but a lap down: +1 lap, not -33.5');
+	assert.strictEqual(R.gapColumn(lead, car(22, 2250000, [])), '+1 lap', 'a lap behind by the clock');
+	assert.strictEqual(R.gapColumn(lead, car(5, 463400, [])), '+19 laps');
+	assert.strictEqual(R.gapColumn(lead, car(23, null, [])), '', 'no times: nothing');
+	assert.strictEqual(R.gapColumn(null, car(5, 1, [])), '');
+	for (const l of [20, 21, 22, 23]) { assert(!/[\u2212-]/.test(R.gapColumn(lead, car(l, 2100000 + l * 1000, []))), 'laps ' + l); }
+});
+
 console.log(`${passed} RMonitor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

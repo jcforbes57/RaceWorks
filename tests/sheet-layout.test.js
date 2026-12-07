@@ -11,7 +11,7 @@ const on = (m) => Object.keys(m).filter((k) => m[k]);
 
 test('dense shows everything, the Gaps box included', () => {
 	const v = L.resolve({ preset: 'dense' });
-	assert.deepStrictEqual(on(v.boxes), ['race', 'stops', 'fuel', 'drv', 'pace', 'gaps']);
+	assert.deepStrictEqual(on(v.boxes), ['race', 'stops', 'fuel', 'drv', 'pace', 'tires', 'gaps']);
 	assert.strictEqual(v.timeline && v.lapClock, true);
 	assert.strictEqual(on(v.panels).length, L.PANELS.length);
 	assert.strictEqual(on(v.columns).length, L.COLUMNS.length);
@@ -216,15 +216,15 @@ const keysOf = (list) => list.map((c) => c.key);
 
 test('the default box order is today\'s, and a preset keeps it', () => {
 	const v = L.resolve({ preset: 'dense' });
-	assert.deepStrictEqual(v.boxOrder, ['race', 'stops', 'fuel', 'drv', 'pace', 'gaps']);
-	assert.deepStrictEqual(L.shownCards(v), ['race', 'stops', 'fuel', 'drv', 'pace', 'gaps']);
+	assert.deepStrictEqual(v.boxOrder, ['race', 'stops', 'fuel', 'drv', 'pace', 'tires', 'gaps']);
+	assert.deepStrictEqual(L.shownCards(v), ['race', 'stops', 'fuel', 'drv', 'pace', 'tires', 'gaps']);
 	assert.deepStrictEqual(L.shownCards(L.resolve({ preset: 'focused' })), ['race', 'stops', 'fuel', 'drv']);
 	assert.deepStrictEqual(L.toSaved(v), { preset: 'dense' });
 });
 
 test('a saved box order is read: unknown and repeated keys dropped, missing ones last in the default order', () => {
 	const v = L.resolve({ preset: 'custom', boxOrder: ['gaps', 'nope', 'fuel', 'gaps', 7, 'race'] });
-	assert.deepStrictEqual(v.boxOrder, ['gaps', 'fuel', 'race', 'stops', 'drv', 'pace']);
+	assert.deepStrictEqual(v.boxOrder, ['gaps', 'fuel', 'race', 'stops', 'drv', 'pace', 'tires']);
 	assert.deepStrictEqual(L.resolve({ preset: 'custom', boxOrder: 'x' }).boxOrder, L.normOrder());
 	assert.deepStrictEqual(L.resolve({ preset: 'dense', boxOrder: ['gaps'] }).boxOrder, L.normOrder(), 'a named preset has its own order');
 });
@@ -233,7 +233,7 @@ test('a custom layout saves its order and reads it back', () => {
 	const v = L.withCards(L.resolve(null), ['pace', 'race']);
 	const back = L.resolve(JSON.parse(JSON.stringify(L.toSaved(v))));
 	assert.deepStrictEqual(L.shownCards(back), ['pace', 'race']);
-	assert.deepStrictEqual(back.boxOrder, ['pace', 'race', 'stops', 'fuel', 'drv', 'gaps']);
+	assert.deepStrictEqual(back.boxOrder, ['pace', 'tires', 'race', 'stops', 'fuel', 'drv', 'gaps']);
 });
 
 test('withCards: the listed boxes show in that order, the rest hide, unknown ids are dropped', () => {
@@ -255,12 +255,12 @@ test('the grid\'s columns follow the boxes shown, in their order', () => {
 
 test('moveCard, dropCard and showCard edit the list in place', () => {
 	const list = L.cards(L.resolve(null));
-	assert.deepStrictEqual(keysOf(L.moveCard(list, 'fuel', -1)), ['race', 'fuel', 'stops', 'drv', 'pace', 'gaps']);
+	assert.deepStrictEqual(keysOf(L.moveCard(list, 'fuel', -1)), ['race', 'fuel', 'stops', 'drv', 'pace', 'tires', 'gaps']);
 	assert.deepStrictEqual(keysOf(L.moveCard(list, 'race', -1)), keysOf(list), 'the first cannot go up');
 	assert.deepStrictEqual(keysOf(L.moveCard(list, 'gaps', 1)), keysOf(list), 'the last cannot go down');
 	assert.deepStrictEqual(keysOf(L.moveCard(list, 'ghost', 1)), keysOf(list));
-	assert.deepStrictEqual(keysOf(L.dropCard(list, 'gaps', 'race')), ['gaps', 'race', 'stops', 'fuel', 'drv', 'pace']);
-	assert.deepStrictEqual(keysOf(L.dropCard(list, 'race', null)), ['stops', 'fuel', 'drv', 'pace', 'gaps', 'race']);
+	assert.deepStrictEqual(keysOf(L.dropCard(list, 'gaps', 'race')), ['gaps', 'race', 'stops', 'fuel', 'drv', 'pace', 'tires']);
+	assert.deepStrictEqual(keysOf(L.dropCard(list, 'race', null)), ['stops', 'fuel', 'drv', 'pace', 'tires', 'gaps', 'race']);
 	assert.deepStrictEqual(keysOf(L.dropCard(list, 'race', 'race')), keysOf(list));
 	const hid = L.showCard(list, 'pace', false);
 	assert.strictEqual(hid[4].on, false);
@@ -271,9 +271,80 @@ test('an edited list becomes a layout with the same order and checks', () => {
 	let list = L.cards(L.resolve(null));
 	list = L.showCard(L.moveCard(list, 'drv', -2), 'pace', false);
 	const v = L.withCardList(L.resolve(null), list);
-	assert.deepStrictEqual(v.boxOrder, ['race', 'drv', 'stops', 'fuel', 'pace', 'gaps']);
-	assert.deepStrictEqual(L.shownCards(v), ['race', 'drv', 'stops', 'fuel', 'gaps']);
-	assert.deepStrictEqual(L.cards(v).map((c) => c.on), [true, true, true, true, false, true]);
+	assert.deepStrictEqual(v.boxOrder, ['race', 'drv', 'stops', 'fuel', 'pace', 'tires', 'gaps']);
+	assert.deepStrictEqual(L.shownCards(v), ['race', 'drv', 'stops', 'fuel', 'tires', 'gaps']);
+	assert.deepStrictEqual(L.cards(v).map((c) => c.on), [true, true, true, true, false, true, true]);
+});
+
+test('every lap table column has a known group, and the always-shown ones are the four the lead named', () => {
+	const groups = new Set(L.COLUMN_GROUPS.map((g) => g[0]).concat(['always']));
+	L.COLUMNS.forEach((c) => assert(groups.has(c[2]), 'column ' + c[0] + ' has no known group (' + c[2] + ')'));
+	assert.deepStrictEqual(L.COLUMNS.filter((c) => c[2] === 'always').map((c) => c[0]), ['lap', 'driver', 'flag', 'lapTime']);
+	L.COLUMN_GROUPS.forEach((g) => assert(L.groupKeys(g[0]).length > 0, 'group ' + g[0] + ' is empty'));
+	assert.deepStrictEqual(L.groupKeys('pace'), ['deltaBest', 'avgGreen']);
+	assert.deepStrictEqual(L.groupKeys('refuel'), ['jugsToFull', 'secsToFull', 'jugsToEnd']);
+});
+
+test('group state, toggling and show-only follow the columns present', () => {
+	const all = L.resolve(null).columns;
+	assert.strictEqual(L.groupState(all, 'fuel'), 'all');
+	const none = L.setGroup(all, 'fuel', false);
+	assert.strictEqual(L.groupState(none, 'fuel'), 'none');
+	assert.strictEqual(L.groupState(none, 'pace'), 'all');
+	const some = L.withColumn(none, 'fuelLeft', true);
+	assert.strictEqual(L.groupState(some, 'fuel'), 'some');
+	assert.strictEqual(L.groupState(some, 'fuel', ['fuelLeft']), 'all', 'only the columns the table has count');
+	assert.strictEqual(L.groupState(none, 'fuel', ['tires']), 'all', 'a group with no column in the table reads as all');
+	const only = L.onlyGroup(all, 'race');
+	assert.deepStrictEqual(Object.keys(only).filter((k) => only[k]).sort(), ['driver', 'elapsed', 'flag', 'lap', 'lapTime', 'lapsToGo', 'maxLaps', 'stopsLeft', 'timeLeft']);
+	assert.strictEqual(L.hideable('lap'), false);
+	assert.strictEqual(L.withColumn(all, 'lapTime', false).lapTime, true, 'an always-shown column cannot be hidden');
+	assert.strictEqual(L.setGroup(all, 'pace', false).lap, true);
+	assert.deepStrictEqual(L.hiddenColumns(all), []);
+	assert.deepStrictEqual(L.hiddenColumns(none), ['added', 'fuelLeft', 'usedEst', 'usedDash', 'lapsToRes', 'timeToRes']);
+	assert.deepStrictEqual(L.showAllColumns(none), all);
+});
+
+test('hidden columns round-trip through a list, and always-shown ones stay on', () => {
+	const cols = L.columnsHiding(['tires', 'lap', 'nope', 'notes']);
+	assert.strictEqual(cols.tires, false);
+	assert.strictEqual(cols.notes, false);
+	assert.strictEqual(cols.lap, true);
+	assert.deepStrictEqual(L.hiddenColumns(cols), ['tires', 'notes']);
+	assert.deepStrictEqual(L.hiddenColumns(L.columnsHiding(null)), []);
+	assert.strictEqual(L.columnShown({ columns: { lap: false } }, 'lap'), true);
+	assert(!L.cssFor({ preset: 'custom', boxes: {}, panels: {}, columns: { lap: false } }).includes('data-col="lap"'));
+});
+
+test('hiddenRuns: each run of hidden columns hangs off the visible column before it', () => {
+	const order = ['lap', 'incl', 'driver', 'flag', 'lapTime', 'deltaBest', 'sinceStop', 'added', 'fuelLeft', null, 'notes'];
+	const cols = L.columnsHiding(['incl', 'deltaBest', 'sinceStop', 'added', 'notes']);
+	assert.deepStrictEqual(L.hiddenRuns(order, cols), [
+		{ after: 'lap', keys: ['incl'] }, { after: 'lapTime', keys: ['deltaBest', 'sinceStop', 'added'] }, { after: 'fuelLeft', keys: ['notes'] }
+	]);
+	assert.deepStrictEqual(L.hiddenRuns(['lap', 'tires'], L.columnsHiding([])), []);
+	assert.deepStrictEqual(L.hiddenRuns(['lap', 'tires', 'notes'], L.columnsHiding(['tires', 'notes'])), [{ after: 'lap', keys: ['tires', 'notes'] }]);
+});
+
+test('the Tires card is on by default, after Pace, on the long page', () => {
+	const v = L.resolve(null);
+	assert.strictEqual(v.boxes.tires, true);
+	assert.deepStrictEqual(v.boxOrder.slice(4, 6), ['pace', 'tires']);
+	assert.strictEqual(L.resolve({ preset: 'focused' }).boxes.tires, false, 'the Focused preset stays the four boxes');
+	assert.deepStrictEqual(L.hiddenSelectors(L.toggle(v, 'boxes', 'tires', false)).filter((s) => /tires/.test(s)), ['#readout > .pn.tires']);
+});
+
+test('a saved box order that predates the Tires card puts it after Pace, wherever Pace is', () => {
+	assert.deepStrictEqual(L.normOrder(['pace', 'race', 'stops', 'fuel', 'drv', 'gaps']), ['pace', 'tires', 'race', 'stops', 'fuel', 'drv', 'gaps']);
+	assert.deepStrictEqual(L.normOrder(['race', 'stops', 'fuel', 'drv', 'gaps']), ['race', 'stops', 'fuel', 'drv', 'gaps', 'pace', 'tires']);
+});
+
+test('withNewCards: a card list from before the Tires card gets it after Pace once; a list that has seen it is left alone', () => {
+	assert.deepStrictEqual(L.withNewCards(['race', 'pace', 'gaps'], undefined), { cards: ['race', 'pace', 'tires', 'gaps'], seen: L.BOXES.map((b) => b[0]) });
+	assert.deepStrictEqual(L.withNewCards(['race', 'pace', 'tires', 'gaps'], undefined).cards, ['race', 'pace', 'tires', 'gaps']);
+	assert.deepStrictEqual(L.withNewCards(['race', 'pace', 'gaps'], L.BOXES.map((b) => b[0])).cards, ['race', 'pace', 'gaps'], 'hidden on purpose after seeing it');
+	assert.deepStrictEqual(L.withNewCards(['race', 'gaps'], undefined).cards, ['race', 'gaps'], 'no Pace card: nothing to follow, nothing added');
+	assert.deepStrictEqual(L.withNewCards([], undefined).cards, []);
 });
 
 test('tire folds: remembered per sheet and section, the newest kept within the limits', () => {
