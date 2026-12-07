@@ -1362,6 +1362,41 @@
 	}
 
 	/**
+	 * Whether a run's end record has pressure readings taken at its stop: hot,
+	 * bled-to or average temperature at any corner, or air / track temperature.
+	 */
+	function hasPressureReading(end, positions) {
+		end = end || {};
+		var has = function (v) { return v !== undefined && v !== null && v !== ''; };
+		var w = end.weather || {};
+		if (has(w.air_c) || has(w.track_c)) { return true; }
+		return positions.some(function (pos) {
+			var h = (end.hot || {})[pos] || {};
+			return has(h.kpa) || has(h.avg_c) || has((end.bled || {})[pos]);
+		});
+	}
+	/**
+	 * Which stops the Tire pressures panel lists and what "Log pressures" offers.
+	 * runs: [{ afterLapId, endLapId, ... }]; hasReading(run) says a run has a
+	 * saved measurement; open: {key: true} for forms opened for editing or logging.
+	 * Returns { saved: runs with a measurement, forms: runs whose entry form is open
+	 * (saved or new), choices: runs without a measurement and no form open,
+	 * defaultKey: the latest such stop, else the run still out, else null }.
+	 */
+	function runKeyOf(run) { return run.afterLapId || 'first'; }
+	function pressureLogChoices(runs, hasReading, open) {
+		open = open || {};
+		var saved = [], forms = [], choices = [];
+		runs.forEach(function (run) {
+			var has = hasReading(run);
+			if (has) { saved.push(run); }
+			if (open[runKeyOf(run)]) { forms.push(run); } else if (!has) { choices.push(run); }
+		});
+		var stops = choices.filter(function (r) { return r.endLapId; });
+		var pick = stops.length ? stops[stops.length - 1] : choices[choices.length - 1];
+		return { saved: saved, forms: forms, choices: choices, defaultKey: pick ? runKeyOf(pick) : null };
+	}
+	/**
 	 * The baseline tire pressure method (from the team's tire workbooks).
 	 *
 	 * Pressures in kPa, temperatures in °C; the method's two constants are
@@ -2304,6 +2339,8 @@
 		driveStretches: driveStretches,
 		stats: stats,
 		pressureMethod: pressureMethod,
+		hasPressureReading: hasPressureReading,
+		pressureLogChoices: pressureLogChoices,
 		fuelPlan: fuelPlan,
 		stopWindows: stopWindows,
 		planSummary: planSummary,

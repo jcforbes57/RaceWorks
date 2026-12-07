@@ -1891,18 +1891,7 @@
 	// loses typing.
 	var pressureLogging = {};
 	var pressureDraft = {};
-	// Whether a run has pressure readings taken at the end of it (what the
-	// Tire pressures panel edits: hot, bled to, average temperature, air and track).
-	function hasPressureReading(run) {
-		var end = (runRecord(run) || {}).end || {};
-		var has = function (v) { return v !== undefined && v !== null && v !== ''; };
-		var w = end.weather || {};
-		if (has(w.air_c) || has(w.track_c)) { return true; }
-		return TI.positions.some(function (pos) {
-			var h = (end.hot || {})[pos] || {};
-			return has(h.kpa) || has(h.avg_c) || has((end.bled || {})[pos]);
-		});
-	}
+	function hasPressureReading(run) { return S.hasPressureReading((runRecord(run) || {}).end, TI.positions); }
 	// Where a measurement was taken: the stop and its lap, or the session so
 	// far for the run still out; with the tires changed there.
 	function pressureStopTitle(run) {
@@ -1921,28 +1910,65 @@
 	var CAR_SVG_NS = 'http://www.w3.org/2000/svg';
 	function carOutline() {
 		var svg = document.createElementNS(CAR_SVG_NS, 'svg');
-		svg.setAttribute('viewBox', '0 0 90 200');
+		svg.setAttribute('viewBox', '0 0 100 230');
 		svg.setAttribute('class', 'tire-car-outline');
 		svg.setAttribute('aria-hidden', 'true');
 		svg.setAttribute('focusable', 'false');
 		[
-			// body: rounded nose, narrow front fenders, wide rear haunches, round tail
-			'M45 3C31 3 22 8 20 22L18 62C17 82 19 100 17 122C14 140 11 158 15 180C18 192 31 197 45 197C59 197 72 192 75 180C79 158 76 140 73 122C71 100 73 82 72 62L70 22C68 8 59 3 45 3Z',
-			// windscreen, roof and rear glass
-			'M28 66C36 62 54 62 62 66L59 88L59 114L63 134C54 138 36 138 27 134L31 114L31 88Z',
-			'M31 88L59 88M31 114L59 114',
-			// headlamps, front lid edge
-			'M24 20C27 13 33 11 37 12M66 20C63 13 57 11 53 12M36 36C42 33 48 33 54 36',
-			// engine lid and tail
-			'M30 150L60 150M33 160L57 160M36 170L54 170M23 186C33 190 57 190 67 186',
+			// body: narrow rounded nose, front fenders, waist at the doors, wide rear haunches, tail
+			'M38 4C44 2 56 2 62 4C70 6 74 14 75 28L77 62C77 80 73 96 73 110C73 128 82 142 83 164C84 190 80 212 70 220C62 224 38 224 30 220C20 212 16 190 17 164C18 142 27 128 27 110C27 96 23 80 23 62L25 28C26 14 30 6 38 4Z',
+			// round headlamps at the nose corners, front lid edge
+			'M35.5 22A4.5 4.5 0 1 0 26.500 22A4.500 4.500 0 1 0 35.500 22ZM73.500 22A4.500 4.500 0 1 0 64.500 22A4.500 4.500 0 1 0 73.500 22Z',
+			'M42 12C47 10 53 10 58 12M40 40C47 36 53 36 60 40',
+			// cabin set forward: windscreen, roof, sloping rear window
+			'M33 74C42 69 58 69 67 74L65 94L65 126L69 150C60 155 40 155 31 150L35 126L35 94Z',
+			'M35 94L65 94M35 126L65 126M25 90L20 88M75 90L80 88',
+			// engine lid behind the cabin
+			'M37 164L63 164M37 172L63 172M37 180L63 180',
+			// rear wing with end plates
+			'M12 196H88V206H12ZM12 192V210M88 192V210',
 			// wheels (front, rear)
-			'M5 40H15V68H5ZM75 40H85V68H75ZM3 136H15V172H3ZM75 136H87V172H75Z'
+			'M12 34H24V66H12ZM76 34H88V66H76ZM7 146H22V190H7ZM78 146H93V190H78Z'
 		].forEach(function (d) {
 			var path = document.createElementNS(CAR_SVG_NS, 'path');
 			path.setAttribute('d', d);
 			svg.appendChild(path);
 		});
 		return svg;
+	}
+
+	// A logged measurement in one compact block: the corners' hot → bled-to
+	// pressures and average temperatures. Tapping it opens its entry form.
+	function pressureSummary(run, canEdit) {
+		var end = (runRecord(run) || {}).end || {};
+		var w = end.weather || {};
+		var el = document.createElement(canEdit ? 'button' : 'div');
+		if (canEdit) { el.type = 'button'; el.title = 'Edit these pressures'; }
+		el.className = 'pressure-stop pressure-summary';
+		var wx = [];
+		if (pnum(w.air_c) !== null) { wx.push('air ' + tOut(pnum(w.air_c)) + '°'); }
+		if (pnum(w.track_c) !== null) { wx.push('track ' + tOut(pnum(w.track_c)) + '°'); }
+		var head = cell('span', '', 'ps-head');
+		head.appendChild(cell('b', pressureStopTitle(run)));
+		if (wx.length) { head.appendChild(cell('span', wx.join(' · '), 'muted')); }
+		el.appendChild(head);
+		var grid = cell('span', '', 'ps-corners');
+		TI.positions.forEach(function (pos) {
+			var h = (end.hot || {})[pos] || {};
+			var bits = [];
+			if (pnum(h.kpa) !== null) { bits.push(pOut(pnum(h.kpa)) + (pnum((end.bled || {})[pos]) !== null ? ' → ' + pOut(pnum(end.bled[pos])) : '')); }
+			else if (pnum((end.bled || {})[pos]) !== null) { bits.push('→ ' + pOut(pnum(end.bled[pos]))); }
+			if (pnum(h.avg_c) !== null) { bits.push(tOut(pnum(h.avg_c)) + '°'); }
+			var c = cell('span', '', 'ps-corner');
+			c.appendChild(cell('i', pos));
+			c.appendChild(document.createTextNode(bits.length ? bits.join(' · ') : '—'));
+			grid.appendChild(c);
+		});
+		el.appendChild(grid);
+		if (canEdit) {
+			el.addEventListener('click', function () { pressureLogging[runKey(run)] = true; el.blur(); $('tire-pressures').dataset.sig = ''; render(); });
+		}
+		return el;
 	}
 
 	function renderPressures(rows) {
@@ -2076,7 +2102,7 @@
 			cond.appendChild(l);
 		});
 		startCol.appendChild(cond);
-		startCol.appendChild(table(['Baseline', 'Corrected start', 'Actual start', 'Hot target'], function (pos) {
+		startCol.appendChild(table(['Baseline', 'Corrected', 'Actual start', 'Hot target'], function (pos) {
 			var corrected = out(function (span, res) {
 				var c = res[pos];
 				span.textContent = c.corrected === null ? '—' : pOut(c.corrected);
@@ -2092,16 +2118,20 @@
 		// Stops, then end of session
 		var stopsCol = document.createElement('section');
 		stopsCol.appendChild(cell('h3', 'Stops', 'run-col-head'));
-		var shown = 0;
+		var plan = S.pressureLogChoices(runs, hasPressureReading, pressureLogging);
+		var formKeys = {};
+		plan.forms.forEach(function (run) { formKeys[runKey(run)] = true; });
+		var savedKeys = {};
+		plan.saved.forEach(function (run) { savedKeys[runKey(run)] = true; });
 		runs.forEach(function (run, i) {
-			var saved = hasPressureReading(run);
-			if (!saved && !pressureLogging[runKey(run)]) { return; }
-			shown++;
+			var key = runKey(run);
+			var saved = !!savedKeys[key];
+			if (saved && !formKeys[key]) { stopsCol.appendChild(pressureSummary(run, canEdit)); return; }
+			if (!formKeys[key]) { return; }
 			var end = (runRecord(run) || {}).end || {};
 			var ew = end.weather || {};
 			var block = document.createElement('div');
 			block.className = 'pressure-stop';
-			var blockInputs = [];
 			var input0 = inputs.length;
 			var bhead = document.createElement('div');
 			bhead.className = 'pressure-stop-head';
@@ -2133,54 +2163,57 @@
 				if (imo.length === 3) { avg.placeholder = tOut((imo[0] + imo[1] + imo[2]) / 3); }
 				return [hotIn, input(run, 'end.bled.' + pos, end.bled && end.bled[pos], 'p', pos + ' bled to'), delta, avg];
 			}));
-			blockInputs = inputs.slice(input0);
+			var blockInputs = inputs.slice(input0);
 			if (canEdit) {
-				// A saved measurement is deleted by clearing its fields and saving;
-				// a new one that was never saved is just closed.
-				var rm = cell('button', saved ? 'Delete' : 'Cancel', 'btn btn-small');
-				rm.type = 'button';
-				rm.addEventListener('click', function () {
-					if (!saved) { delete pressureLogging[runKey(run)]; blockInputs.forEach(function (el) { delete pressureDraft[el.dataset.run + '|' + el.dataset.path]; }); rm.blur(); box.dataset.sig = ''; render(); return; }
-					if (!window.confirm('Delete the pressures logged for ' + pressureStopTitle(run).split(' · tires')[0] + '?')) { return; }
-					blockInputs.forEach(function (el) { el.value = ''; });
-					rm.disabled = true;
-					saveRunInputs(blockInputs, true).then(function () { pressureDraft = {}; rm.blur(); box.dataset.sig = ''; render(); })
-						.catch(function () { rm.disabled = false; });
-				});
-				bhead.appendChild(rm);
+				function close() {
+					delete pressureLogging[key];
+					blockInputs.forEach(function (el) { delete pressureDraft[el.dataset.run + '|' + el.dataset.path]; });
+					box.dataset.sig = '';
+					if (document.activeElement && box.contains(document.activeElement)) { document.activeElement.blur(); }
+					render();
+				}
+				var cancel = cell('button', 'Cancel', 'btn btn-small');
+				cancel.type = 'button';
+				cancel.addEventListener('click', close);
+				bhead.appendChild(cancel);
+				if (saved) {
+					// A saved measurement is deleted by clearing its fields and saving.
+					var rm = cell('button', 'Delete', 'btn btn-small');
+					rm.type = 'button';
+					rm.addEventListener('click', function () {
+						if (!window.confirm('Delete the pressures logged for ' + pressureStopTitle(run).split(' · tires')[0] + '?')) { return; }
+						blockInputs.forEach(function (el) { el.value = ''; });
+						rm.disabled = true;
+						saveRunInputs(blockInputs, true).then(close).catch(function () { rm.disabled = false; });
+					});
+					bhead.appendChild(rm);
+				}
 			}
 			stopsCol.appendChild(block);
 		});
-		if (!shown) { stopsCol.appendChild(cell('p', 'No pressures logged at a stop yet.', 'muted small')); }
-		if (canEdit) {
-			// Stops that have no measurement yet; the latest is the default, and the
-			// run still out is "now".
-			var open = runs.filter(function (run) { return !hasPressureReading(run) && !pressureLogging[runKey(run)]; });
-			if (open.length) {
-				var adder = document.createElement('div');
-				adder.className = 'pressure-add';
-				var pick = document.createElement('select');
-				pick.setAttribute('aria-label', 'Where the pressures were taken');
-				open.forEach(function (run, k) {
-					var o = document.createElement('option');
-					o.value = runKey(run);
-					o.textContent = run.endLapId ? 'Stop ' + run.no + ' · lap ' + run.lastLabel : 'Now (not at a stop)';
-					pick.appendChild(o);
-				});
-				// Default: the latest stop without one, else now.
-				var stopsOnly = open.filter(function (run) { return run.endLapId; });
-				if (stopsOnly.length) { pick.value = runKey(stopsOnly[stopsOnly.length - 1]); }
-				var add = cell('button', LOG_PRESSURES_LABEL, 'btn btn-small');
-				add.type = 'button';
-				add.addEventListener('click', function () {
-					pressureLogging[pick.value] = true;
-					add.blur(); pick.blur();
-					box.dataset.sig = ''; render();
-				});
-				adder.appendChild(add);
-				adder.appendChild(pick);
-				stopsCol.appendChild(adder);
-			}
+		if (!plan.saved.length && !plan.forms.length) { stopsCol.appendChild(cell('p', 'No pressures logged at a stop yet.', 'muted small')); }
+		if (canEdit && plan.choices.length) {
+			var adder = document.createElement('div');
+			adder.className = 'pressure-add';
+			var pick = document.createElement('select');
+			pick.setAttribute('aria-label', 'Where the pressures were taken');
+			plan.choices.forEach(function (run) {
+				var o = document.createElement('option');
+				o.value = runKey(run);
+				o.textContent = run.endLapId ? 'Stop ' + run.no + ' · lap ' + run.lastLabel : 'Now (not at a stop)';
+				pick.appendChild(o);
+			});
+			if (plan.defaultKey) { pick.value = plan.defaultKey; }
+			var add = cell('button', LOG_PRESSURES_LABEL, 'btn btn-small');
+			add.type = 'button';
+			add.addEventListener('click', function () {
+				pressureLogging[pick.value] = true;
+				add.blur(); pick.blur();
+				box.dataset.sig = ''; render();
+			});
+			adder.appendChild(add);
+			adder.appendChild(pick);
+			stopsCol.appendChild(adder);
 		}
 		cols.appendChild(stopsCol);
 		box.appendChild(cols);

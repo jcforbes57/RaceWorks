@@ -1472,30 +1472,37 @@ table.sheet td.logger { color: var(--cyan); }
 .pressure-stop { margin-bottom: 12px; }
 .pressure-stop h4 { margin: 6px 0 2px; font-size: 0.78rem; }
 /* The four corners around a top-down car: fronts above, rears below. */
-.pressure-stop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pressure-stop-head { display: flex; align-items: center; gap: 6px; }
+.pressure-stop-head h4 { margin-right: auto; }
 .pressure-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .pressure-add select { width: auto; max-width: 100%; padding: 6px 7px; }
-@media (max-width: 760px) { .pressure-add .btn, .pressure-stop-head .btn { min-height: 40px; } .pressure-add select { min-height: 40px; } }
-.tire-car { display: grid; grid-template-columns: auto minmax(2.6rem, 4.2rem) auto; grid-template-rows: auto auto; column-gap: 4px; row-gap: 6px; align-items: start; justify-content: center; max-width: 24rem; }
-.tire-car-outline { grid-column: 2; grid-row: 1 / 3; align-self: stretch; width: 100%; height: 100%; min-height: 9rem; fill: none; stroke: var(--text-3); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; opacity: 0.8; }
+.pressure-summary { display: block; width: 100%; margin: 0 0 8px; padding: 5px 8px 6px; text-align: left; font: inherit; color: inherit; background: var(--bg-field); border: 1px solid var(--line); border-radius: 6px; }
+button.pressure-summary { cursor: pointer; }
+button.pressure-summary:hover { border-color: var(--green-hi); }
+.ps-head { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 0.78rem; margin-bottom: 3px; }
+.ps-corners { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 12px; font: 0.9rem var(--mono); }
+.ps-corner i { font: 700 0.7rem var(--mono); font-style: normal; color: var(--green-hi); margin-right: 6px; }
+.tire-car { display: grid; grid-template-columns: auto minmax(4.2rem, 5rem) auto; grid-template-rows: auto auto; column-gap: 3px; row-gap: 5px; align-items: start; justify-content: center; max-width: 24rem; }
+.tire-car-outline { grid-column: 2; grid-row: 1 / 3; align-self: stretch; justify-self: center; height: 100%; width: 100%; min-height: 10rem; fill: none; stroke: var(--text-3); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .tire-car-outline path:last-child { stroke: var(--text-2); fill: var(--bg-raise); }
-.tire-corner-box { display: grid; grid-template-columns: repeat(3, auto); gap: 2px 4px; align-content: start; padding: 3px 5px 4px; border: 1px solid var(--line); border-radius: 6px; }
+.tire-car-outline path:nth-child(5) { opacity: 0.7; }
+.tire-corner-box { display: grid; grid-template-columns: repeat(3, auto); gap: 1px 3px; align-content: start; padding: 2px 4px 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 .tire-corner-box.pos-fl, .tire-corner-box.pos-rl { grid-column: 1; }
 .tire-corner-box.pos-fr, .tire-corner-box.pos-rr { grid-column: 3; }
 .tire-corner-box.pos-fl, .tire-corner-box.pos-fr { grid-row: 1; }
 .tire-corner-box.pos-rl, .tire-corner-box.pos-rr { grid-row: 2; }
-.tc-name { grid-row: 1 / 3; align-self: center; writing-mode: vertical-rl; transform: rotate(180deg); font: 700 0.85rem var(--mono); color: var(--green-hi); letter-spacing: 0.1em; }
+.tc-name { grid-row: 1 / 3; align-self: center; writing-mode: vertical-rl; transform: rotate(180deg); font: 700 0.8rem var(--mono); color: var(--green-hi); letter-spacing: 0.08em; }
 .pos-fl .tc-name, .pos-rl .tc-name { grid-column: 1; }
 .pos-fr .tc-name, .pos-rr .tc-name { grid-column: 3; transform: none; }
-.tc-field { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; }
+.tc-field { display: flex; flex-direction: column; align-items: center; gap: 0; min-width: 0; }
 .tc-field.tc-wide { grid-column: 1 / -1; }
 .tc-field.tc-wide:has(.calc-val:empty) { display: none; }
-.tc-lab { font: 600 0.6rem var(--font); color: var(--text-3); white-space: nowrap; max-width: 4.6rem; overflow: hidden; text-overflow: ellipsis; }
-.tc-field input { width: 3.6rem; padding: 4px 3px; font-family: var(--mono); font-size: 1rem; text-align: center; }
-.tc-field .calc-val { display: flex; align-items: center; justify-content: center; min-width: 3.6rem; min-height: 1.9rem; font: 1rem var(--mono); text-align: center; color: var(--text-2); }
+.tc-lab { font: 600 0.56rem var(--font); line-height: 1.1; color: var(--text-3); white-space: nowrap; max-width: 3.9rem; overflow: hidden; text-overflow: ellipsis; }
+.tc-field input { width: 3.3rem; padding: 2px 2px; font-family: var(--mono); font-size: 0.95rem; text-align: center; }
+.tc-field .calc-val { display: flex; align-items: center; justify-content: center; min-width: 3.3rem; min-height: 1.6rem; font: 0.95rem var(--mono); text-align: center; color: var(--text-2); }
 .tc-field .calc-val.suggested { color: var(--green-hi); font-weight: 700; }
 .tc-field .calc-val.warn-text { font: 0.66rem var(--font); min-height: 0; }
-@media (max-width: 760px) { .tc-field input { padding: 8px 3px; } }
+@media (max-width: 760px) { .tc-field input { padding: 7px 2px; } .pressure-add .btn, .pressure-stop-head .btn { min-height: 40px; } .pressure-add select { min-height: 40px; } }
 /* Very narrow: a plain 2x2 grid, no outline. */
 @media (max-width: 359px) {
 	.tire-car { grid-template-columns: 1fr 1fr; }
