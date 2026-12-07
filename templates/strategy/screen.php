@@ -67,6 +67,7 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 	<?php if ($mode === 'race'): ?>
 	<?= $window('battle') ?>
 	<?= $window('gap-evolution') ?>
+	<?= $window('head-to-head') ?>
 	<?= $window('cars-closing') ?>
 	<?= $window('pit-ghost') ?>
 	<?php endif; ?>

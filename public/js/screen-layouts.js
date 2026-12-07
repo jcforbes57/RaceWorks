@@ -64,6 +64,7 @@
 				['field', 'within', 'rivals'],
 				['battle', 'within', 'rivals'],
 				['gap-evolution', 'within', 'rivals'],
+				['head-to-head', 'within', 'rivals'],
 				['fuel-plan', 'below', 'strategy'],
 				['pit-ghost', 'within', 'fuel-plan'],
 				['plan-numbers', 'within', 'fuel-plan'],
@@ -85,6 +86,7 @@
 				['rivals', 'below', 'field'],
 				['battle', 'within', 'rivals'],
 				['gap-evolution', 'within', 'rivals'],
+				['head-to-head', 'within', 'rivals'],
 				['laps', 'within', 'rivals']
 			]
 		},

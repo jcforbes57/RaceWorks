@@ -242,4 +242,62 @@ test('Race 2 too: laps, a gap series and the ghost work on the other race\'s fie
 	assert.ok(FR.ghost(s, '979', 75000, []).now.position >= 1);
 });
 
+// ── Stints ──────────────────────────────────────────────────────────────────
+
+test('stints: a stint ends at its stop\'s first pit lap; laps, driver, green pace and the fall-off over it (Red Mist)', () => {
+	const s = FX.session(1, at(1, 72), { redMist: true });
+	const L = FR.laps(s, '979');
+	const st = FR.stints(L);
+	assert.deepStrictEqual(st.map((x) => [x.n, x.from, x.to, x.laps, x.complete]), [[1, 1, 24, 24, true], [2, 25, 47, 23, true], [3, 48, 70, 23, true], [4, 71, 72, 2, false]]);
+	assert.deepStrictEqual(st.map((x) => x.driver), ['Driver 979-1', 'Driver 979-1', 'Driver 979-2', 'Driver 979-2']);
+	const greens = (x) => L.laps.filter((l) => l.green && l.lap >= x.from && l.lap <= x.to).map((l) => l.lapMs);
+	st.forEach((x) => { assert.strictEqual(x.greenLaps, greens(x).length); assert.strictEqual(x.greenMs, greens(x).length ? S.median(greens(x)) : null); });
+	assert.ok(st[1].falloffMsPerLap !== null && Math.abs(st[1].falloffMsPerLap) < 1500, 'a real stint drifts by well under 1.5 s a lap: ' + st[1].falloffMsPerLap);
+	assert.strictEqual(st[3].falloffMsPerLap, null, 'too few green laps to say');
+});
+
+test('stints (pure): fall-off is the least-squares slope of green lap times over the stint; pit, caution and out-laps left out', () => {
+	const lap = (n, ms, green, extra) => Object.assign({ lap: n, lapMs: ms, green, pit: false, driver: n <= 10 ? 'A' : 'B' }, extra);
+	const L = { laps: [], stops: [{ lap: 10, lastLap: 10 }] };
+	for (let n = 1; n <= 10; n++) { L.laps.push(lap(n, 150000 + n * 200, n !== 1 && n !== 10 && n !== 5, n === 10 ? { pit: true } : {})); }
+	L.laps[4].lapMs = 240000;   // a caution lap: not green, not in the slope
+	for (let n = 11; n <= 16; n++) { L.laps.push(lap(n, 152000 - (n - 11) * 100, n !== 11)); }
+	const st = FR.stints(L);
+	assert.deepStrictEqual(st.map((x) => [x.from, x.to, x.driver, x.complete]), [[1, 10, 'A', true], [11, 16, 'B', false]]);
+	near(st[0].falloffMsPerLap, 200);
+	near(st[1].falloffMsPerLap, -100);
+	assert.deepStrictEqual(FR.stints(null), []);
+});
+
+// ── Head-to-head ────────────────────────────────────────────────────────────
+
+test('head-to-head: each lap side by side, the delta and the running gap, with stint and driver (Race 1, #979 vs #25)', () => {
+	const s = FX.session(1, at(1, 72), { redMist: true });
+	const h = FR.headToHead(s, '979', '25');
+	const r = (n) => h.rows.find((x) => x.lap === n);
+	const ours = (n) => FX.lapOf(1, '979', n), theirs = (n) => FX.lapOf(1, '25', n);
+	assert.strictEqual(h.rows[0].lap, 1);
+	[30, 60, 66].forEach((n) => {
+		assert.strictEqual(r(n).us.lapMs, ours(n).lapMs);
+		assert.strictEqual(r(n).them.lapMs, theirs(n).lapMs);
+		assert.strictEqual(r(n).deltaMs, theirs(n).lapMs - ours(n).lapMs, 'delta: theirs minus ours, + we were quicker');
+		assert.strictEqual(r(n).gapMs, theirs(n).totalMs - ours(n).totalMs, 'gap: their race time minus ours, + behind us');
+	});
+	assert.deepStrictEqual([r(60).us.stint, r(60).us.driver, r(20).us.stint], [3, 'Driver 979-2', 1]);
+	assert.deepStrictEqual([r(17).them.pit, r(18).them.stint, r(16).them.stint], [true, 2, 1], '#25 stopped on lap 17');
+	const both = h.rows.filter((x) => x.us.green && x.them.green);
+	assert.strictEqual(h.greenLaps, both.length);
+	near(h.meanGreenDeltaMs, both.reduce((a, x) => a + x.deltaMs, 0) / both.length);
+	assert.strictEqual(h.source, 'redmist');
+});
+
+test('head-to-head: Race Monitor only, no drivers; unknown or same car, nothing', () => {
+	const s = FX.session(1, at(1, 72));
+	const h = FR.headToHead(s, '979', '25');
+	assert.ok(h.rows.length >= 70 && h.rows.every((x) => x.us.driver === null));
+	assert.strictEqual(h.source, 'inferred');
+	assert.deepStrictEqual(FR.headToHead(s, '979', '979').rows, []);
+	assert.deepStrictEqual(FR.headToHead(s, '979', 'nope').rows, []);
+});
+
 console.log(passed + ' passed');

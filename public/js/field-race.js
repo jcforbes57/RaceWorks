@@ -154,6 +154,81 @@
 		return out;
 	}
 
+	// A stint's fall-off needs this many green laps.
+	var FALLOFF_MIN_LAPS = 5;
+
+	/**
+	 * A car's stints from laps(): [{n, from, to, laps, driver, greenLaps,
+	 * greenMs, falloffMsPerLap, complete}]. A stint ends on its stop's first
+	 * pit lap (the in-lap); the next starts on the lap after. driver: the one
+	 * who drove most of its laps (Red Mist), else null. greenMs: the median
+	 * green racing lap; falloffMsPerLap: the least-squares slope of green lap
+	 * times across the stint (+: slowing), null under 5 green laps.
+	 * complete: ended by a stop (the last stint is still running).
+	 */
+	function stints(L) {
+		if (!L || !L.laps || !L.laps.length) { return []; }
+		var first = L.laps[0].lap;
+		var last = L.laps[L.laps.length - 1].lap;
+		var bounds = [];
+		var from = first;
+		(L.stops || []).forEach(function (st) {
+			if (st.lap < from) { return; }
+			bounds.push([from, st.lap, true]);
+			from = st.lap + 1;
+		});
+		if (from <= last) { bounds.push([from, last, false]); }
+		return bounds.map(function (b, i) {
+			var mine = L.laps.filter(function (x) { return x.lap >= b[0] && x.lap <= b[1]; });
+			var count = {};
+			var driver = null;
+			mine.forEach(function (x) { if (x.driver) { count[x.driver] = (count[x.driver] || 0) + 1; if (!driver || count[x.driver] > count[driver]) { driver = x.driver; } } });
+			var green = mine.filter(function (x) { return x.green; });
+			var f = green.length >= FALLOFF_MIN_LAPS ? fit(green.map(function (x) { return { lap: x.lap, gapMs: x.lapMs }; })) : null;
+			return {
+				n: i + 1, from: b[0], to: b[1], laps: b[1] - b[0] + 1, driver: driver, greenLaps: green.length,
+				greenMs: green.length ? median(green.map(function (x) { return x.lapMs; })) : null,
+				falloffMsPerLap: f ? f.msPerLap : null, complete: b[2]
+			};
+		});
+	}
+
+	/**
+	 * Our car against one other, lap by lap: { source, rows: [{lap, us, them,
+	 * deltaMs, gapMs}], greenLaps, meanGreenDeltaMs }. us and them: {lapMs,
+	 * pit, green, flag, driver, stint}. deltaMs: their lap minus ours (+: we
+	 * were quicker that lap); gapMs: their race time minus ours at that lap
+	 * count (+: behind us). The mean delta is over laps green for both.
+	 */
+	function headToHead(session, usNo, otherNo) {
+		var out = { source: 'inferred', rows: [], greenLaps: 0, meanGreenDeltaMs: null };
+		var Lu = laps(session, usNo);
+		var Lt = laps(session, otherNo);
+		if (!Lu || !Lt || String(usNo) === String(otherNo)) { return out; }
+		out.source = Lu.source === 'redmist' || Lt.source === 'redmist' ? 'redmist' : 'inferred';
+		function side(L) {
+			var byLap = {};
+			stints(L).forEach(function (st) {
+				L.laps.forEach(function (x) {
+					if (x.lap >= st.from && x.lap <= st.to) { byLap[x.lap] = { lapMs: x.lapMs, pit: x.pit, green: x.green, flag: x.flag, driver: x.driver, stint: st.n }; }
+				});
+			});
+			return byLap;
+		}
+		var a = side(Lu), b = side(Lt);
+		var gaps = {};
+		gapSeries(session, usNo, otherNo).points.forEach(function (p) { gaps[p.lap] = p.gapMs; });
+		var sum = 0;
+		Object.keys(a).map(Number).sort(function (x, y) { return x - y; }).forEach(function (n) {
+			if (!b[n]) { return; }
+			var row = { lap: n, us: a[n], them: b[n], deltaMs: b[n].lapMs - a[n].lapMs, gapMs: gaps[n] === undefined ? null : gaps[n] };
+			if (a[n].green && b[n].green) { out.greenLaps++; sum += row.deltaMs; }
+			out.rows.push(row);
+		});
+		out.meanGreenDeltaMs = out.greenLaps ? sum / out.greenLaps : null;
+		return out;
+	}
+
 	/** The projected gap at a lap, on the projection's line. */
 	function projectGap(series, lap) {
 		var p = series && series.projection;
@@ -336,7 +411,7 @@
 	}
 
 	return {
-		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs,
+		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs, stints: stints, headToHead: headToHead,
 		gapSeries: gapSeries, projectGap: projectGap, callout: callout, battle: battle,
 		roadBehindMs: roadBehindMs, closing: closing, ghost: ghost
 	};

@@ -125,6 +125,11 @@ tr.fc-other > td { opacity: 0.45; }
 .cw-calm { color: var(--green-hi, #6fcf73); margin: 6px 0; }
 .battle-table td.good { color: var(--green-hi, #6fcf73); }
 .battle-table td.bad { color: var(--red, #ff5252); }
+.h2h-table td.good { color: var(--green-hi, #6fcf73); }
+.h2h-table td.bad { color: var(--red, #ff5252); }
+.h2h-table td.h2h-off { color: var(--text-3, #7a7a7a); }
+.h2h-table .h2h-pit { font-size: 0.7rem; font-weight: 700; color: var(--yellow, #f2c418); }
+.h2h-table tr.h2h-stint td { border-top: 2px solid var(--line-strong, #555); }
 .battle-call { white-space: nowrap; }
 .call-chip { display: inline-block; padding: 1px 7px; border-radius: var(--radius, 3px); font: 700 0.66rem/1.5 var(--font, sans-serif); letter-spacing: 0.08em; text-transform: uppercase; border: 1px solid var(--line-strong, #383838); }
 .call-good { border-color: var(--green-deep, #2e7d32); color: var(--green-hi, #6fcf73); }
