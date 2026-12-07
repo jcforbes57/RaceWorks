@@ -236,11 +236,22 @@ final class Timing {
 				$sameStart = abs(Telemetry::dtToMs((string) $k['crossed_at']) - $kTotal - $start) <= self::SAME_START_MS;
 				$inOrder = $kLap === $lap['lap'] ? abs($kTotal - $lap['total_ms']) <= self::SAME_START_MS : ($kLap < $lap['lap']) === ($kTotal < $lap['total_ms']);
 				if ($sameStart && $inOrder) {
+					// The kept key may itself be an alias (two first posts raced, each storing
+					// laps under its own key): of ours, then ours is the session's key and is
+					// never aliased back; of another, then that one is the session's key.
+					$back = $this->s->value(
+						'SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :asset AND alias_key = :alias',
+						['asset' => $assetId, 'alias' => $k['session_key']],
+					);
+					if ($back !== null && (string) $back === $sessionKey) {
+						return $sessionKey;
+					}
+					$target = $back !== null ? (string) $back : (string) $k['session_key'];
 					$this->s->execute(
 						'INSERT IGNORE INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :asset, :alias, :key, UTC_TIMESTAMP())',
-						['asset' => $assetId, 'alias' => $sessionKey, 'key' => $k['session_key']],
+						['asset' => $assetId, 'alias' => $sessionKey, 'key' => $target],
 					);
-					return (string) $k['session_key'];
+					return $target;
 				}
 			}
 		}

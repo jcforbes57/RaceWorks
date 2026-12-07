@@ -100,7 +100,8 @@
 	 * started afresh as Race Monitor's $B does; an id of 0 names no session
 	 * and changes nothing.
 	 *
-	 * since: this.seq when the snapshot was asked for (omitted: newest).
+	 * since: this.seq when the snapshot was asked for (omitted: when the
+	 * last snapshot was applied, so a patch since then is taken as newer).
 	 * A snapshot is older than any patch after that, so:
 	 *  - a field such a patch set (session or car) keeps the patch's value;
 	 *  - it is dropped whole when such a patch named another session id;
@@ -109,7 +110,7 @@
 	 */
 	Session.prototype.applyState = function (a, now, since) {
 		if (!Array.isArray(a)) { return false; }
-		if (since === undefined) { since = Infinity; }
+		if (since === undefined) { since = this.stateSeq || 0; }
 		var id = has(a, S.sessionId) && Number(a[S.sessionId]) > 0 ? String(a[S.sessionId]) : null;
 		var ps = this.patchSession;
 		if (ps && ps.seq > since && id !== ps.id) { return false; }
@@ -140,6 +141,7 @@
 			});
 		}
 		this.merge(b, now);
+		this.stateSeq = this.seq;
 		return true;
 	};
 
@@ -637,12 +639,20 @@
 		// before) is no news: Red Mist answering with a frozen state has gone
 		// quiet as surely as silence.
 		var slow = 0;
+		// Reads can overlap (a reset or a new session asks at once while one
+		// is out); each is numbered, and a reply older than one already
+		// applied is dropped, so a slow read can't bring back an old session.
+		var asked = 0;
+		var applied = 0;
 		var poll = function () {
 			self.pollTimer = null;
 			if (self.hub !== hub || hub.closed) { return; }
 			var since = self.session.seq;
+			var n = ++asked;
 			self.snapshot().then(function (state) {
 				slow = 0;
+				if (n < applied) { return; }
+				applied = n;
 				if (self.hub !== hub || hub.closed) { return; }
 				if (state === null) {
 					if (!ready) { hub.stop('no live session'); }

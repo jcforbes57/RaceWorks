@@ -78,12 +78,39 @@ test('the backup with nothing live while Red Mist has an event: Red Mist shows i
 	let prev = T.step(null, { redmist: { configured: true, live: true, state: 'retrying' }, racemonitor: rmon }, t0);
 	prev = T.step(prev, { redmist: { configured: true, live: true, state: 'retrying' }, racemonitor: rmon }, t0 + 25000);
 	assert.strictEqual(prev.source, 'racemonitor');
-	prev = T.step(prev, { redmist: { configured: true, live: true, state: 'nosession' }, racemonitor: { configured: true, live: false } }, t0 + 30000);
+	// Race Monitor says it has nothing: only after FAILOVER_MS of that does Red Mist show its own state.
+	const empty = { configured: true, live: false };
+	prev = T.step(prev, { redmist: { configured: true, live: true, state: 'nosession' }, racemonitor: empty }, t0 + 30000);
+	assert.strictEqual(prev.source, 'racemonitor', 'one "no session" from Race Monitor is not enough');
+	prev = T.step(prev, { redmist: { configured: true, live: true, state: 'nosession' }, racemonitor: empty }, t0 + 49000);
+	assert.strictEqual(prev.source, 'racemonitor');
+	prev = T.step(prev, { redmist: { configured: true, live: true, state: 'nosession' }, racemonitor: empty }, t0 + 50000);
 	assert.strictEqual(prev.source, 'redmist');
-	// Red Mist's event ends (not live any more) and Race Monitor is live: Race Monitor straight away.
-	prev = T.step(prev, { redmist: { configured: true, live: false, state: 'nosession' }, racemonitor: rmon }, t0 + 31000);
+	// Red Mist's event ends (not live any more, and its feed has been failing) and Race Monitor is live: Race Monitor straight away.
+	prev = T.step(prev, { redmist: { configured: true, live: false, state: 'nosession' }, racemonitor: rmon }, t0 + 51000);
 	assert.strictEqual(prev.source, 'racemonitor');
 	assert.match(prev.reason, /isn’t live/);
+});
+
+test('a Red Mist session with cars but none of ours is a wrong event: Race Monitor takes over after the failover time', () => {
+	const noCar = (now) => Object.assign(rmOk(now), { ourCar: false });
+	const d = run(secs(0, 60, 2), (now) => ({ redmist: noCar(now), racemonitor: rmon }));
+	assert.strictEqual(d[0].source, 'redmist');
+	const at = d.findIndex((x) => x.source === 'racemonitor');
+	assert.strictEqual(at, 10, 'after FAILOVER_MS (20 s)');
+	assert.strictEqual(d[at].reason, 'Race Monitor (backup: Red Mist doesn’t list our car)');
+	assert.ok(d[at - 1].wantRaceMonitor, 'prewarmed');
+	// No cars yet, or no car of ours to look for: not counted against it.
+	assert.ok(run(secs(0, 60, 2), (now) => ({ redmist: Object.assign(rmOk(now), { ourCar: null }), racemonitor: rmon })).every((x) => x.source === 'redmist'));
+});
+
+test('the event list saying "not live" never stops a delivering feed; it stops a failing one after the failover time, and keeps a stopped one stopped', () => {
+	let d = run(secs(0, 300, 2), (now) => ({ redmist: Object.assign(rmOk(now), { live: false }), racemonitor: rmon }));
+	assert.ok(d.every((x) => x.source === 'redmist' && x.wantRedMist && !x.wantRaceMonitor), 'delivering: the list is ignored');
+	d = run(secs(0, 30, 2), (now) => ({ redmist: { configured: true, live: false, state: 'retrying', lastData: 0 }, racemonitor: rmon }));
+	assert.ok(d[0].wantRedMist && d[9].wantRedMist, 'still trying for 20 s');
+	assert.ok(!d[10].wantRedMist && d[10].source === 'racemonitor');
+	assert.strictEqual(T.step(null, { redmist: { configured: true, live: false, state: 'stopped' }, racemonitor: rmon }, t0).wantRedMist, false, 'not started over a "not live" list');
 });
 
 console.log('timing-source: ' + passed + ' passed');

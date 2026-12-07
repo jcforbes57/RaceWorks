@@ -145,12 +145,23 @@
 			}, function () { return null; });
 	}
 
+	/**
+	 * Whether Red Mist's session lists one of our cars: true or false once it
+	 * has cars, null while it has none or we have no race number to look for.
+	 * A session full of other cars means the event's Red Mist id is wrong.
+	 */
+	function ourCarIn(f) {
+		var mine = (boot.ours || []).concat(boot.car ? [boot.car] : []);
+		if (!f || !mine.length || !Object.keys(f.session.cars).length) { return null; }
+		return mine.some(function (n) { return !!f.session.byNumber(n); });
+	}
+
 	function decide() {
 		if (!on || following) { return; }
 		var now = Date.now();
 		var before = choice ? choice.source : null;
 		choice = window.TimingSource.step(choice, {
-			redmist: { configured: !!boot.redmist, live: redmistLive, state: feed ? feed.status.state : 'stopped', lastData: feed ? feed.lastData : 0 },
+			redmist: { configured: !!boot.redmist, live: redmistLive, state: feed ? feed.status.state : 'stopped', lastData: feed ? feed.lastData : 0, ourCar: ourCarIn(feed) },
 			racemonitor: { configured: !!boot.race, live: rmonLive }
 		}, now);
 		if (light) { light.setAttribute('data-source', choice.source || ''); }

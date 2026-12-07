@@ -512,6 +512,53 @@ test('an older snapshot never undoes a newer patch: fields it set, a lap count, 
 	assert.strictEqual(s.byNumber('979').laps, 2, 'a new session starts afresh');
 });
 
+test('a snapshot built before a crossing and a finish lands after them: neither is undone, and the history keeps each lap once', () => {
+	const t9 = P.toMs(row('979', 9).ttm), t10 = P.toMs(row('979', 10).ttm);
+	const s = new RM.Session();
+	const old = P.snapshotAt(rows, t9 + 1000);
+	s.applyState(old, START + t9 + 1000);
+	const lap = []; lap[RM.CAR_INDEX.number] = '979'; lap[RM.CAR_INDEX.lastLapCompleted] = 10; lap[RM.CAR_INDEX.totalTime] = row('979', 10).ttm; lap[RM.CAR_INDEX.lastLapTime] = row('979', 10).ltm;
+	s.applyCarPatches([lap], START + t10);
+	const fin = []; fin[RM.SESSION_INDEX.currentFlag] = 5; fin[RM.SESSION_INDEX.timeToGo] = '00:00:00';
+	s.applySessionPatch(fin, START + t10);
+	s.applyState(JSON.parse(JSON.stringify(old)), START + t10 + 300);
+	const us = s.byNumber('979');
+	assert.strictEqual(s.flag, 'Finish');
+	assert.strictEqual(s.timeToGo, '00:00:00');
+	assert.strictEqual(us.laps, 10);
+	s.applyState(P.snapshotAt(rows, t10 + 2000), START + t10 + 5300);
+	assert.deepStrictEqual(us.history.map((h) => h.laps), [9, 10], 'each lap once');
+	assert.deepStrictEqual(s.crossings('979').slice(-2).map((x) => x.lap), [9, 10]);
+});
+
+test('the feed: a slow read answered after a reset\'s read never brings the old session back', async () => {
+	const clock = fakeClock();
+	const { FakeWS, made } = fakeSockets(hubServer());
+	const old35 = P.snapshotAt(rows, P.toMs(row('979', 5).ttm), { flag: 5 });
+	const new36 = P.snapshotAt(rows, P.toMs(row('979', 2).ttm), { sid: 36, name: 'Race 2' });
+	let mode = 'old';
+	const held = [];
+	const reply = (body) => ({ status: 200, ok: true, arrayBuffer: () => Promise.resolve(M.encode(body).buffer) });
+	const fetchFn = () => (mode === 'hold' ? new Promise((r) => held.push(() => r(reply(old35)))) : Promise.resolve(reply(mode === 'old' ? old35 : new36)));
+	const feed = new RM.Feed({ eventId: 540, fetch: fetchFn, WebSocket: FakeWS, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+	feed.start();
+	await clock.advance(10); for (let i = 0; i < 6; i++) { await flush(); }
+	assert.strictEqual(feed.session.sessionId, '35');
+	mode = 'hold';
+	await clock.advance(15000); await flush();
+	assert.strictEqual(held.length, 1, 'the periodic read is out');
+	mode = 'new';
+	made[0].receive(RM.frame([1, {}, null, 'ReceiveReset', [], []]));
+	for (let i = 0; i < 6; i++) { await flush(); }
+	assert.strictEqual(feed.session.sessionId, '36');
+	held[0]();
+	for (let i = 0; i < 6; i++) { await flush(); }
+	assert.strictEqual(feed.session.sessionId, '36', 'the late read of 35 is dropped');
+	assert.strictEqual(feed.session.flag, 'Green');
+	assert.strictEqual(feed.session.name, 'Race 2');
+	feed.stop();
+});
+
 test('the feed: a 429 on the snapshot doubles the wait, up to a minute; a read that works goes back to 15 s', async () => {
 	const clock = fakeClock();
 	const { FakeWS, made } = fakeSockets(hubServer());

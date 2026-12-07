@@ -6,11 +6,15 @@
  *   Red Mist is the source when the sheet's event has a Red Mist event that
  *   is live, and its feed is delivering.
  *   Race Monitor takes over when Red Mist has no event, its event isn't
- *   live, or its feed has been failing (can't connect, no live session, or
- *   no update) for FAILOVER_MS while Race Monitor is live.
+ *   live, or its feed has been failing (can't connect, no live session, no
+ *   update, or a session without our car) for FAILOVER_MS while Race
+ *   Monitor is live. The event list's "not live" only keeps a feed from
+ *   starting: a feed that is delivering is never stopped over it, and one
+ *   that isn't is stopped once it has failed for FAILOVER_MS.
  *   Red Mist takes back over once it has delivered for RECOVER_MS straight
  *   and the backup has been on for MIN_DWELL_MS: a feed that flickers can't
- *   make the sheet flap between sources.
+ *   make the sheet flap between sources. Race Monitor saying it has no
+ *   session hands back to Red Mist only after FAILOVER_MS of it.
  *
  * Sockets: Race Monitor's opens only while it is the source, or in the
  * PREWARM_MS before a failover (so it has data at the switch); it closes as
@@ -36,14 +40,26 @@
 		notlive: 'isn’t live for this event',
 		unreachable: 'can’t be reached',
 		nosession: 'has no live session',
-		quiet: 'has gone quiet'
+		quiet: 'has gone quiet',
+		nocar: 'doesn’t list our car'
 	};
 
-	/** Red Mist's feed right now: null when delivering, else what's wrong (a WHY key). */
+	/** Whether Red Mist's feed is running at all (connecting, live or retrying), as opposed to stopped. */
+	function running(rm) { return !!rm.state && rm.state !== 'stopped'; }
+
+	/**
+	 * Red Mist's feed right now: null when delivering, else what's wrong (a
+	 * WHY key). A delivering feed is judged by itself, whatever the event
+	 * list says; ourCar false (a session with cars, none of them ours) is a
+	 * wrong event, not a delivering one.
+	 */
 	function trouble(rm, now) {
 		if (!rm.configured) { return 'none'; }
+		if (rm.state === 'live') {
+			if (!rm.lastData || now - rm.lastData > STALE_MS) { return 'quiet'; }
+			return rm.ourCar === false ? 'nocar' : null;
+		}
 		if (rm.live === false) { return 'notlive'; }
-		if (rm.state === 'live') { return rm.lastData && now - rm.lastData <= STALE_MS ? null : 'quiet'; }
 		if (rm.state === 'nosession') { return 'nosession'; }
 		return 'unreachable';
 	}
@@ -52,13 +68,14 @@
 	 * One decision.
 	 * prev: the last step's result (or null at the start).
 	 * input: {
-	 *   redmist: { configured, live (true, false, or null: not known yet), state (Feed status), lastData },
+	 *   redmist: { configured, live (the event list: true, false, or null: not known yet), state (Feed status), lastData,
+	 *              ourCar (the session lists one of our cars: true, false, or null: no cars or no car of ours to look for) },
 	 *   racemonitor: { configured, live (a session is receiving data) }
 	 * }
 	 * Returns { source ('redmist', 'racemonitor' or null), since (when it became
 	 * the source), problem (a WHY key while Red Mist isn't delivering), badSince,
-	 * okSince, reason (words for the light), wantRedMist, wantRaceMonitor,
-	 * probe (Red Mist's feed runs as a slow probe) }.
+	 * okSince, rmonBadSince, reason (words for the light), wantRedMist,
+	 * wantRaceMonitor, probe (Red Mist's feed runs as a slow probe) }.
 	 */
 	function step(prev, input, now) {
 		var rm = input.redmist || {};
@@ -67,7 +84,9 @@
 		var problem = trouble(rm, now);
 		var badSince = problem ? (prev.badSince !== null && prev.badSince !== undefined ? prev.badSince : now) : null;
 		var okSince = problem ? null : (prev.okSince !== null && prev.okSince !== undefined ? prev.okSince : now);
-		var wanted = !!rm.configured && rm.live !== false;
+		// The list's "not live" keeps a stopped feed stopped; a running one goes only once it has failed for FAILOVER_MS.
+		var wanted = !!rm.configured && (rm.live !== false || (running(rm) && !(problem && now - badSince >= FAILOVER_MS)));
+		var rmonBadSince = rmon.live === false ? (prev.rmonBadSince !== null && prev.rmonBadSince !== undefined ? prev.rmonBadSince : now) : null;
 		var backupReady = !!rmon.configured && rmon.live !== false;
 		var backupLive = !!rmon.configured && rmon.live === true;
 		var source = prev.source;
@@ -85,8 +104,8 @@
 				source = wanted ? 'redmist' : null;
 			} else if (wanted && !problem && now - okSince >= RECOVER_MS && now - prev.since >= MIN_DWELL_MS) {
 				source = 'redmist';
-			} else if (wanted && rmon.live === false) {
-				// The backup has nothing either: show the primary's own state.
+			} else if (wanted && rmon.live === false && now - rmonBadSince >= FAILOVER_MS) {
+				// The backup has had nothing either for a while: show the primary's own state.
 				source = 'redmist';
 			}
 		}
@@ -105,6 +124,7 @@
 			problem: problem,
 			badSince: badSince,
 			okSince: okSince,
+			rmonBadSince: rmonBadSince,
 			reason: reason,
 			why: problem ? WHY[problem] : '',
 			wantRedMist: wanted,

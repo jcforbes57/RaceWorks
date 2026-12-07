@@ -15,7 +15,6 @@ namespace RaceWorks;
 final class RedMistToken {
 	public const TOKEN_URL = 'https://auth.redmist.racing/realms/redmist/protocol/openid-connect/token';
 	public const REFRESH_BEFORE_S = 30;
-	private const CACHE_KEY = 'redmist-token';
 
 	/**
 	 * Posts the form to the token endpoint: fn (string $url, array $form): ?array
@@ -37,7 +36,7 @@ final class RedMistToken {
 			return null;
 		}
 		$now ??= time();
-		$row = db()->one('SELECT body FROM feed_cache WHERE cache_key = :k', ['k' => self::CACHE_KEY]);
+		$row = db()->one('SELECT body FROM feed_cache WHERE cache_key = :k', ['k' => self::cacheKey()]);
 		$kept = $row ? json_decode((string) $row['body'], true) : null;
 		if (is_array($kept) && isset($kept['token'], $kept['expires']) && (int) $kept['expires'] - self::REFRESH_BEFORE_S > $now) {
 			return self::shape($kept);
@@ -49,9 +48,14 @@ final class RedMistToken {
 		db()->run(
 			'INSERT INTO feed_cache (cache_key, fetched_at, body) VALUES (:k, UTC_TIMESTAMP(), :b)
 			 ON DUPLICATE KEY UPDATE fetched_at = VALUES(fetched_at), body = VALUES(body)',
-			['k' => self::CACHE_KEY, 'b' => json_encode($fresh)],
+			['k' => self::cacheKey(), 'b' => json_encode($fresh)],
 		);
 		return self::shape($fresh);
+	}
+
+	/** The kept token's key, per client id: new credentials never get the old ones' token. */
+	private static function cacheKey(): string {
+		return 'redmist-token:' . substr(hash('sha256', (string) config('redmist.client_id')), 0, 16);
 	}
 
 	/** @return array{token: string, expires: int}|null */

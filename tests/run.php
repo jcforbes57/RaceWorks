@@ -3510,6 +3510,19 @@ check($r['session'] === 'rm:9900:3' && $r['recorded'] === 1, 'a lap that only lo
 $r = $rmT->record(null, $rmCar, '979', 'redmist:540:36', 'Next', [$rmLap(2)]);
 check($r['session'] === 'redmist:540:36', 'the same source\'s other session is never an alias');
 check((int) $b->value('SELECT COUNT(*) FROM timing_session_aliases WHERE team_id = :team_id') === 0, 'another team sees no aliases');
+// Two first posts raced: Race Monitor's laps were stored under its own key, then Red Mist's key was noted as its alias.
+// Race Monitor's next laps match Red Mist's kept ones, but never alias back: no cycle, its key is the session's.
+$rmCar3 = $a->insert('assets', ['kind' => 'car', 'nickname' => '979c', 'base_km' => 0]);
+$rmT->record(null, $rmCar3, '981', 'redmist:540:50', 'R', [$rmLap(1)]);
+$rmT->record(null, $rmCar3, '981', 'rm:9900:50', 'R', [['lap' => 2] + $rmLap(2, -300)]);
+$a->run('DELETE FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar3]);
+$a->run("UPDATE timing_laps SET session_key = 'rm:9900:50' WHERE team_id = :team_id AND asset_id = :c AND lap_no = 2", ['c' => $rmCar3]);
+$a->run("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'redmist:540:50', 'rm:9900:50', UTC_TIMESTAMP())", ['c' => $rmCar3]);
+$r = $rmT->record(null, $rmCar3, '981', 'rm:9900:50', 'R', [$rmLap(3, -300)]);
+check($r['session'] === 'rm:9900:50' && $a->value("SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :c AND alias_key = 'rm:9900:50'", ['c' => $rmCar3]) === null,
+	'aliases: a key whose kept twin is already its alias is never aliased back (no cycle)');
+$r = $rmT->record(null, $rmCar3, '981', 'redmist:540:50', 'R', [$rmLap(4)]);
+check($r['session'] === 'rm:9900:50', 'aliases: the twin\'s later laps go on under the session\'s key');
 
 // The run sheet: Red Mist first, Race Monitor as backup, and the scripts that do it.
 $rmSheet = $tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer)->body;
@@ -3554,6 +3567,11 @@ $rmBootTok = \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find
 check($rmBootTok['redmistToken'] === '/strategy/' . $rmPlanOnly . '/redmist-token'
 	&& \RaceWorks\Controllers\StrategyController::fieldTimingBoot(['redmist_event' => null] + $a->find('events', $rmEvent), $a->find('strategy_plans', $rmPlan), null, 0, null)['redmistToken'] === null,
 	'run sheet: the boot names the token route when there are credentials and a Red Mist event');
+Config::set($rmCfgSaved + ['redmist' => ['client_id' => 'rw-other-client', 'client_secret' => 'other', 'token_url' => 'https://auth.test/token']]);
+$rmAnswer = ['status' => 200, 'body' => json_encode(['access_token' => 'tok-2', 'expires_in' => 300])];
+$rmPostsBefore = count($rmPosts);
+check(\RaceWorks\RedMistToken::get()['token'] === 'tok-2' && count($rmPosts) === $rmPostsBefore + 1 && $rmPosts[count($rmPosts) - 1][1]['client_id'] === 'rw-other-client',
+	'red mist token: new credentials never get the old ones\' token');
 \RaceWorks\RedMistToken::$post = null;
 Config::set($rmCfgSaved);
 
