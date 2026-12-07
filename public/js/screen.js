@@ -220,9 +220,14 @@
 			if (g.api.isMaximized()) { g.api.exitMaximized(); } else { g.api.maximize(); }
 		});
 		var subs = [];
+		// The lap list's column chips sit in its tab bar, before the buttons.
+		var chips = null;
 		function showCards() {
 			var a = params && params.group.activePanel;
 			cardsBtn.hidden = !(a && a.id === 'boxes' && cardsAvailable());
+			var want = !!(a && a.id === LAPS && columnsAvailable());
+			if (want && !chips) { chips = window.RWLayout.columnChips(); chips.classList.add('dock-chips'); el.insertBefore(chips, el.firstChild); }
+			if (chips) { chips.hidden = !want; }
 		}
 		return {
 			element: el,
@@ -333,6 +338,19 @@
 	// ── The Summary window: its cards, and its size ────────────────────────
 	// Race sheets have the six cards (sheet-layout.js's BOXES); the other modes' read-out is a plain list of figures.
 	function cardsAvailable() { return mode === 'race' && !!window.RWLayout && !!window.RWLayout.cardsEditor && have.indexOf('boxes') >= 0; }
+	var LAPS = 'laps';   // the window whose columns the chips and the header menu change
+	function columnsAvailable() { return mode === 'race' && !!window.RWLayout && !!window.RWLayout.columnChips && have.indexOf(LAPS) >= 0; }
+	/** The lap table's hidden columns are this person's own on this screen: saved in the screen prefs, per window. */
+	function applyColumns() {
+		if (!columnsAvailable()) { return; }
+		var hidden = prefs.columns && prefs.columns[LAPS] ? prefs.columns[LAPS] : null;
+		window.RWLayout.useColumns(hidden, function (list) {
+			var all = Object.assign({}, prefs.columns);
+			if (list.length) { all[LAPS] = list; } else { delete all[LAPS]; }
+			if (Object.keys(all).length) { prefs.columns = all; } else { delete prefs.columns; }
+			save();
+		});
+	}
 	function applyCards() {
 		if (!cardsAvailable() || !prefs.cards) { return; }
 		window.RWLayout.useCards(prefs.cards);
@@ -621,26 +639,7 @@
 		$('screen-add').title = $('screen-add').title.replace('(Ctrl-K)', mac ? '(⌘K)' : '(Ctrl-K)');
 	})();
 
-	/** Scroll a box just enough that el is fully inside it (geometry, so it holds in every browser and for a rebuilt list). */
-	function keepInView(el, box) {
-		if (!el || !box) { return; }
-		var r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
-		if (r.top < b.top) { box.scrollTop -= b.top - r.top; } else if (r.bottom > b.bottom) { box.scrollTop += r.bottom - b.bottom; }
-	}
-
-	/**
-	 * Put a fixed-position popup at (x, y) so all of it is on screen: capped at the viewport height (it scrolls inside),
-	 * flipped above the point when it does not fit below, shifted left when it would pass the right edge.
-	 */
-	function placeFloating(el, x, y) {
-		var M = 8;
-		el.style.maxHeight = (window.innerHeight - 2 * M) + 'px';
-		var h = el.offsetHeight, w = el.offsetWidth;
-		var top = y;
-		if (top + h > window.innerHeight - M) { top = y - h >= M ? y - h : window.innerHeight - M - h; }
-		el.style.top = Math.max(M, top) + 'px';
-		el.style.left = Math.max(M, Math.min(x, window.innerWidth - M - w)) + 'px';
-	}
+	var keepInView = window.RWMenu.keepInView, placeFloating = window.RWMenu.place;
 
 	// ── The palette (Ctrl-K) and the right-click menu ──────────────────────
 	var palette = (function () {
@@ -701,50 +700,27 @@
 	})();
 
 	(function contextMenu() {
-		var menu = $('ctx-menu');
-		function hide() { menu.hidden = true; }
 		dockEl.addEventListener('contextmenu', function (e) {
 			// Over a tab bar's empty part or an empty dock: our menu. Tabs have dockview's; panels keep the browser's.
 			if (!e.target.closest('.dv-void-container, .dv-watermark, .dv-tabs-and-actions-container') || e.target.closest('.dv-tab')) { return; }
 			e.preventDefault();
-			menu.textContent = '';
-			var head = document.createElement('div');
-			head.className = 'ctx-head';
-			head.textContent = 'Open window';
-			menu.appendChild(head);
 			var group = e.target.closest('.dv-groupview');
 			var near = null;
 			if (group && api) {
 				api.groups.forEach(function (g) { if (g.element === group && g.activePanel) { near = g.activePanel.id; } });
 			}
-			have.filter(function (id) { return !api.getPanel(id); }).forEach(function (id) {
-				var b = document.createElement('button');
-				b.type = 'button';
-				b.setAttribute('role', 'menuitem');
-				b.textContent = title(id);
-				b.addEventListener('click', function () { hide(); addWindow(id, near); });
-				menu.appendChild(b);
+			window.RWMenu.open({
+				el: $('ctx-menu'), x: e.clientX, y: e.clientY,
+				entries: function () {
+					var rows = [{ head: 'Open window' }];
+					have.filter(function (id) { return !api.getPanel(id); }).forEach(function (id) {
+						rows.push({ label: title(id), run: function () { addWindow(id, near); } });
+					});
+					if (rows.length === 1) { rows.push({ note: 'Every window is open.' }); }
+					return rows;
+				}
 			});
-			if (menu.childElementCount === 1) { menu.appendChild(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Every window is open.' })); }
-			menu.hidden = false;
-			placeFloating(menu, e.clientX, e.clientY);
-			var first = menu.querySelector('button');
-			if (first) { first.focus(); }
 		});
-		// Arrow keys, Home/End and PageUp/PageDown move the focus; the focused item scrolls into view.
-		menu.addEventListener('keydown', function (e) {
-			var items = Array.prototype.slice.call(menu.querySelectorAll('button'));
-			var at = items.indexOf(document.activeElement);
-			var page = Math.max(1, Math.floor(menu.clientHeight / ((items[0] && items[0].offsetHeight) || 28)) - 1);
-			var to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1, PageDown: at + page, PageUp: at - page }[e.key];
-			if (to === undefined || !items.length) { return; }
-			e.preventDefault();
-			var target = items[Math.max(0, Math.min(items.length - 1, to))];
-			target.focus();
-			keepInView(target, menu);
-		});
-		document.addEventListener('click', function (e) { if (!menu.contains(e.target)) { hide(); } });
-		document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !menu.hidden) { hide(); } });
 	})();
 
 	// ── Focus car and comparison set ────────────────────────────────────────
@@ -849,6 +825,7 @@
 
 	// ── Start ─────────────────────────────────────────────────────────────
 	applyCards();
+	applyColumns();
 	if (phone.matches || !DV) { buildPhone(); } else { buildDock(); }
 	if (phone.addEventListener && DV) {
 		phone.addEventListener('change', function () { safely(switchView); });

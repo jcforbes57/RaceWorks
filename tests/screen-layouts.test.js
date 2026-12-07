@@ -139,6 +139,12 @@ test('a saved card list is read as ids: bad and repeated ones dropped, over 16 c
 	assert.deepStrictEqual(L.cardIds([]), []);
 });
 
+test('read keeps the hidden lap table columns per window, drops what is not a list of column keys', () => {
+	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', columns: { laps: ['tires', 'tires', 'x y', 'notes'], 'bad id': ['a'], other: [] } }).columns, { laps: ['tires', 'notes'] });
+	assert.strictEqual('columns' in L.read({ v: 1, active: 'engineer', columns: ['tires'] }), false);
+	assert.strictEqual('columns' in L.read({ v: 1, active: 'engineer', columns: { laps: [] } }), false);
+});
+
 test('read keeps the layouts whose Summary was sized by hand, once each, known presets only', () => {
 	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', sized: ['timing', 'timing', 'nope', 3] }).sized, ['timing']);
 	assert.strictEqual('sized' in L.read({ v: 1, active: 'engineer', sized: [] }), false);
