@@ -40,11 +40,6 @@
  * people who can edit), from whichever source is in use. The server keeps it
  * for the car, pairs it with the telemetry lap for the same crossing, and
  * fills the lap log (src/Timing.php); a lap both sources send is kept once.
- *
- * Follower: with window.RWFieldFollow === true when this loads, the page
- * connects to nothing and sends nothing; another tab (the leader) does, and
- * hands its state over: RWField.snapshot() there, RWField.follow(snapshot)
- * here. RWField.lead() makes a follower connect for itself.
  */
 (function () {
 	'use strict';
@@ -66,8 +61,6 @@
 	var RETRY_MS = 5000;      // reconnect after a dropped socket
 
 	var on = !!boot.on;
-	var following = window.RWFieldFollow === true;
-	var shown = { text: '', cls: '', light: '', kind: '' };   // the status line as last set, for a follower
 	var rmonSession = new R.Session();   // Race Monitor's
 	var session = rmonSession;           // the one in use (Red Mist's feed.session or Race Monitor's)
 	var ws = null;
@@ -106,7 +99,6 @@
 	 * ok (green), wait (amber), bad (red), idle (grey: off or nothing to read).
 	 */
 	function setStatus(text, cls, lightState, kind, ageS) {
-		shown = { text: text, cls: cls || '', light: lightState || '', kind: kind || '' };
 		status.textContent = text;
 		status.className = 'ft-status small ' + (cls || 'muted');
 		if (light) {
@@ -157,7 +149,7 @@
 	}
 
 	function decide() {
-		if (!on || following) { return; }
+		if (!on) { return; }
 		var now = Date.now();
 		var before = choice ? choice.source : null;
 		choice = window.TimingSource.step(choice, {
@@ -221,7 +213,7 @@
 
 	/** Is the event's Red Mist event live? Red Mist's live/recent list, every 60 s. */
 	function checkRedMist() {
-		if (!on || following || !boot.redmist) { return; }
+		if (!on || !boot.redmist) { return; }
 		RM.loadEvents(window.fetch.bind(window)).then(function (list) {
 			var ev = RM.findEvent(list, boot.redmist);
 			// Not in the list at all (it lists the newest 25): not live.
@@ -239,7 +231,7 @@
 	}
 
 	function checkLive() {
-		if (!on || following || !boot.race) { return; }
+		if (!on || !boot.race) { return; }
 		fetch(API + '/Info/WebRaceList?accountID=&seriesID=&raceID=' + encodeURIComponent(boot.race) + '&t=' + Date.now())
 			.then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.json(); })
 			.then(function (d) {
@@ -345,10 +337,6 @@
 	}
 
 	function start() {
-		if (following) {
-			setStatus('Live timing comes from another RaceWorks tab…', 'muted', 'wait');
-			return;
-		}
 		decide();
 		checkRedMist();
 		checkLive();
@@ -392,40 +380,6 @@
 				// 'redmist' or 'racemonitor' (null: none yet), and the words the light shows for it.
 				source: choice ? choice.source : null, reason: choice ? choice.reason : '', sourceName: choice && choice.source ? sourceName() : ''
 			};
-		},
-		/** Everything a follower tab needs to show what this one does, as plain JSON (postMessage-safe). */
-		snapshot: function () {
-			var r = window.RWField.read();
-			return JSON.parse(JSON.stringify({
-				v: 1, kind: RM && session instanceof RM.Session ? 'redmist' : 'racemonitor', session: session,
-				lastData: lastData, on: on, live: r.live, stale: r.stale, car: r.car, ours: r.ours,
-				choice: choice ? { source: choice.source, reason: choice.reason } : null, status: shown
-			}));
-		},
-		/** A follower takes the leader's state (snapshot()) and draws it; a leader ignores it. */
-		follow: function (snap) {
-			if (!following || !snap || snap.v !== 1 || !snap.session) { return false; }
-			var next = snap.kind === 'redmist' && RM ? new RM.Session() : new R.Session();
-			Object.keys(snap.session).forEach(function (k) { next[k] = snap.session[k]; });
-			session = next;
-			choice = snap.choice ? { source: snap.choice.source, reason: snap.choice.reason || '' } : null;
-			lastData = snap.on ? Number(snap.lastData) || 0 : 0;
-			if (light) { light.setAttribute('data-source', choice && choice.source ? choice.source : ''); }
-			if (lastData) {
-				render();
-			} else {
-				var st = snap.status || {};
-				setStatus(String(st.text || ''), st.cls, st.light, st.kind);
-				announceTiming(false);
-			}
-			return true;
-		},
-		/** A follower becomes the leader: it connects as a page on its own does. */
-		lead: function () {
-			if (!following) { return; }
-			following = false;
-			choice = null;
-			if (on) { start(); }
 		}
 	};
 
@@ -455,7 +409,7 @@
 	var sentBest = {};        // session key → the class best last sent (as text)
 
 	function sendLaps() {
-		if (following || !boot.post || !boot.car || sending || !window.RW) { return; }
+		if (!boot.post || !boot.car || sending || !window.RW) { return; }
 		var key = sessionKey();
 		if (!key) { return; }
 		var have = sent[key] || (sent[key] = {});
