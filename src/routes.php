@@ -32,6 +32,7 @@ use RaceWorks\Controllers\ResourceController;
 use RaceWorks\Controllers\SettingsController;
 use RaceWorks\Controllers\SetupController;
 use RaceWorks\Controllers\StrategyController;
+use RaceWorks\Controllers\StreamController;
 use RaceWorks\Controllers\TelemetryController;
 use RaceWorks\Controllers\TracksController;
 use RaceWorks\Controllers\TrackMapController;
@@ -62,6 +63,23 @@ return function (Router $r): void {
 	$r->get('/api/live/{key}.json', [LiveController::class, 'json'], ['public' => true]);
 	$r->post('/assets/{id}/live', [LiveController::class, 'manage'], ['perm' => 'core.edit']);
 
+	// A car's stream (docs/stream.md): the stream host's bearer-key endpoints, and the people's pages.
+	$r->get('/api/stream/{id}', [StreamController::class, 'desired'], ['public' => true]);
+	$r->post('/api/stream/{id}/status', [StreamController::class, 'status'], ['public' => true, 'csrf' => false]);
+	$r->get('/api/stream/{id}/config', [StreamController::class, 'config'], ['public' => true]);
+	$r->get('/assets/{id}/stream', [StreamController::class, 'show']);
+	$r->get('/assets/{id}/stream.json', [StreamController::class, 'json']);
+	$r->post('/assets/{id}/stream/mode', [StreamController::class, 'mode'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/key', [StreamController::class, 'key'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/youtube', [StreamController::class, 'youtube'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/feeds', [StreamController::class, 'createFeed'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/feeds/{feed}/replace', [StreamController::class, 'replaceFeed'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/feeds/{feed}/revoke', [StreamController::class, 'revokeFeed'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/feeds/{feed}/link', [StreamController::class, 'feedLink'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/stream/overlay', [StreamController::class, 'overlay'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/sentinel/check', [StreamController::class, 'sentinelCheck'], ['perm' => 'strategy.edit']);
+	$r->post('/assets/{id}/sentinel/apply', [StreamController::class, 'sentinelApply'], ['perm' => 'strategy.edit']);
+
 	// Database updates after a deploy
 	$r->get('/setup/migrate', [SetupController::class, 'migrateForm'], ['perm' => 'team.manage']);
 	$r->post('/setup/migrate', [SetupController::class, 'migrate'], ['perm' => 'team.manage']);
@@ -81,6 +99,7 @@ return function (Router $r): void {
 		$r->get("/{$name}/{id}/edit", fn ($req, $id) => (new ResourceController())->edit($req, $name, $id));
 		$r->post("/{$name}/{id}/edit", fn ($req, $id) => (new ResourceController())->edit($req, $name, $id));
 		$r->post("/{$name}/{id}/delete", fn ($req, $id) => (new ResourceController())->delete($req, $name, $id));
+		$r->post("/{$name}/bulk", fn ($req) => (new ResourceController())->bulk($req, $name));
 	}
 
 	// ── Core records ──────────────────────────────────────────────────────────
@@ -197,6 +216,7 @@ return function (Router $r): void {
 	$r->post('/strategy/{id}/drivers', [StrategyController::class, 'saveDrivers'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/tires', [StrategyController::class, 'saveTires'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/fuel-plan', [StrategyController::class, 'saveFuelPlan'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/retired', [StrategyController::class, 'saveRetired'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/logger', [StrategyController::class, 'logger']);
 	$r->post('/strategy/{id}/logger', [StrategyController::class, 'logger'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/telemetry', [StrategyController::class, 'telemetry'], ['perm' => 'strategy.edit']);

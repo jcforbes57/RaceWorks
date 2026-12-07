@@ -6,15 +6,10 @@ foreach ($assets as $a) {
 }
 $kinds['inactive'] = 'Inactive';
 ?>
-<div class="page-head">
-	<div>
-		<h1>Fleet</h1>
-		<div class="meta">Cars, trucks and trailers</div>
-	</div>
-	<div class="actions">
-		<?php if (can('core.edit')): ?><a class="btn btn-primary" href="<?= e(url('/assets/new')) ?>">Add vehicle</a><?php endif; ?>
-	</div>
-</div>
+<?= page_head('Fleet', [], [
+	'meta' => 'Cars, trucks and trailers',
+	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/assets/new')) . '">Add vehicle</a>' : '',
+]) ?>
 
 <?php if (!$assets): ?>
 	<p class="empty">Nothing here yet.<?php if (can('import.run')): ?> Add a car, or <a href="<?= e(url('/import', ['type' => 'assets'])) ?>">import your cars spreadsheet</a>.<?php endif; ?></p>
@@ -26,9 +21,9 @@ $kinds['inactive'] = 'Inactive';
 	<div class="table-scroll">
 	<table class="grid">
 		<thead><tr><th>Name</th><th>Vehicle</th><th class="hide-sm">Number</th><th class="hide-sm">Owner</th><th class="num">Track distance</th><th class="num hide-sm">Last run</th></tr></thead>
-		<tbody>
+		<tbody<?= list_attrs('assets', can('core.edit') ? ['inactive', 'active'] : [], '/assets') ?>>
 		<?php foreach ($grouped[$kind] as $a): $d = $distances[$a['id']] ?? null; ?>
-			<tr>
+			<tr<?= row_attrs($a['id'], $a['nickname'], [$a['is_active'] ? 'inactive' : 'active'], '/assets/' . $a['id']) ?>>
 				<td><a href="<?= e(url('/assets/' . $a['id'])) ?>"><?= e($a['nickname']) ?></a></td>
 				<td><?= e(trim($a['year'] . ' ' . $a['make'] . ' ' . $a['model'])) ?><?php if ($a['color']): ?><span class="sub"><?= e($a['color']) ?></span><?php endif; ?></td>
 				<td class="hide-sm mono"><?= $a['default_number'] ? '#' . e($a['default_number']) : '' ?></td>

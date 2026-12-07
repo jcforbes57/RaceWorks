@@ -125,7 +125,9 @@ final class Live {
 	/**
 	 * A layout as typed → the JSON to store (only what differs from the look's
 	 * defaults is needed: {"hud": {"pos": "bl", "x": 10, "scale": 0.8}}), or an
-	 * error message. Blank is no overrides (null). Unknown blocks or keys,
+	 * error message. Blank is no overrides (null). Blocks of either look are
+	 * kept (each page places only its own), so switching looks loses nothing.
+	 * Unknown blocks or keys,
 	 * unknown positions and out-of-range numbers are errors, not ignored.
 	 *
 	 * @return array{0: ?string, 1: ?string} [json, error]
@@ -139,12 +141,13 @@ final class Live {
 		if (!is_array($in) || ($in !== [] && array_is_list($in))) {
 			return [null, 'The layout must be a JSON object such as {"hud": {"pos": "bl"}}.'];
 		}
-		$blocks = self::BLOCKS[$look] ?? [];
+		// Any look's blocks: a layout keeps the other look's placements for when it is switched back.
+		$blocks = isset(self::BLOCKS[$look]) ? array_merge(...array_values(self::BLOCKS)) : [];
 		$ranges = ['x' => [-1920, 1920], 'y' => [-1080, 1080], 'scale' => [0.3, 2.0], 'margin' => [0, 400]];
 		$out = [];
 		foreach ($in as $block => $cfg) {
 			if (!in_array($block, $blocks, true) || !is_array($cfg) || ($cfg !== [] && array_is_list($cfg))) {
-				return [null, 'Blocks in this look: ' . implode(', ', $blocks) . '. Each is an object like {"pos": "bl", "x": 0, "y": 0, "scale": 1}.'];
+				return [null, 'Blocks: ' . implode(', ', self::BLOCKS['c']) . ' (look C); ' . implode(', ', self::BLOCKS['b']) . ' (look B). Each is an object like {"pos": "bl", "x": 0, "y": 0, "scale": 1}.'];
 			}
 			foreach ($cfg as $k => $v) {
 				if ($k === 'pos') {

@@ -16,9 +16,5 @@ if (can('import.run')) {
 	$tabs['import'] = ['/import', 'Import'];
 }
 ?>
-<div class="page-head"><div><div class="eyebrow">Settings</div><h1><?= e($title) ?></h1></div></div>
-<nav class="tabs" aria-label="Settings">
-	<?php foreach ($tabs as $key => [$href, $label]): ?>
-		<a href="<?= e(url($href)) ?>"<?= $active === $key ? ' class="active"' : '' ?>><?= e($label) ?></a>
-	<?php endforeach; ?>
-</nav>
+<?= page_head($title, [], ['eyebrow' => 'Settings']) ?>
+<?= section_tabs($tabs, $active, 'Settings') ?>

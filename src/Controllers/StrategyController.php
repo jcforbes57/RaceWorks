@@ -18,6 +18,7 @@ use RaceWorks\PlannedNotes;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
 use RaceWorks\RunSheetTires;
+use RaceWorks\Stream;
 use RaceWorks\Telemetry;
 use RaceWorks\Timing;
 
@@ -103,6 +104,7 @@ final class StrategyController {
 			'title' => 'Logger data · ' . $plan['name'],
 			'nav' => 'strategy',
 			'plan' => $plan,
+			'event' => scope()->findOrFail('events', $plan['event_id']),
 			'row' => $row,
 			'meta' => $meta,
 			'blocks' => $blocks,
@@ -344,6 +346,7 @@ final class StrategyController {
 				can('strategy.edit') && !empty($entry['race_number']) ? '/strategy/' . $plan['id'] . '/timing' : null),
 			'zone' => Lookup::eventZone($event),
 			'telemetry' => $telemetry,
+			'stream' => Stream::forPlan(scope(), $plan),
 			'rateRows' => scope()->all(
 				'SELECT ea.id, ea.fuel_green_l, ea.fuel_caution_l, ea.fuel_save_l, p.first_name, p.last_name, p.nickname
 				 FROM event_assignments ea JOIN people p ON p.id = ea.person_id
@@ -394,6 +397,8 @@ final class StrategyController {
 			'editor' => $this->editorInfo($plan),
 			'nowMs' => self::nowMs(),
 			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+			// The car's stream (null when it has none): the Stream light and its popover.
+			'stream' => Stream::forPlan(scope(), $plan),
 		];
 		if ((int) $request->query('rev', -1) !== (int) $plan['revision']) {
 			// A sheet showing live logger columns says how far it has them,
@@ -481,7 +486,7 @@ final class StrategyController {
 		]);
 	}
 
-	/** Set or clear the note on a lap that has no row yet: {seq, note}. */
+	/** Set or clear the note on a lap that has no row yet: {seq, note}, or merge it into the row that arrived in place of `replaces`. */
 	public function savePlannedNote(Request $request, string $id): Response {
 		$plan = $this->plan($id);
 		$editor = $this->editorInfo($plan);
@@ -491,10 +496,11 @@ final class StrategyController {
 		$body = $request->json();
 		$seq = $body['seq'] ?? null;
 		$note = $body['note'] ?? null;
-		if (!is_int($seq) || $seq < 1 || $seq > 5000 || ($note !== null && !is_string($note))) {
+		$replaces = $body['replaces'] ?? null;
+		if (!is_int($seq) || $seq < 1 || $seq > 5000 || ($note !== null && !is_string($note)) || ($replaces !== null && !is_string($replaces))) {
 			return Response::json(['error' => 'Send a lap number and a note.'], 400);
 		}
-		$where = PlannedNotes::set(scope(), $plan['id'], $seq, $note);
+		$where = PlannedNotes::set(scope(), $plan['id'], $seq, $note, $replaces);
 		$this->bumpPlan($plan['id']);
 		return Response::json([
 			'ok' => true,
@@ -610,7 +616,7 @@ final class StrategyController {
 			);
 			scope()->update('strategy_plans', $id, [
 				'telemetry_fill' => 1,
-				'telemetry_from_at' => Telemetry::dt((int) floor(microtime(true) * 1000)),
+				'telemetry_from_at' => Telemetry::nowDt(),
 				'telemetry_seq_base' => $base,
 			]);
 			$message = 'Telemetry fill is on: each lap the car completes from now fills the next row of the lap log.';
@@ -1083,7 +1089,7 @@ final class StrategyController {
 			'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'caution_lap_factor', 'caution_fuel_factor', 'caution_laps',
 			'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa',
 			'transit_fuel_l', 'intended_laps', 'pumpout_l', 'dash_start_l', 'dash_end_l',
-			'summary_best_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill'];
+			'summary_best_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill', 'retired_lap', 'retired_at'];
 		$payload = array_intersect_key($plan, array_flip($keys));
 		$payload['start_tires'] = $plan['start_tires'] ? json_decode($plan['start_tires'], true) : null;
 		$event = scope()->find('events', $plan['event_id']);
@@ -1194,6 +1200,38 @@ final class StrategyController {
 		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
 		$fresh = $this->plan($id);
 		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh), 'warning' => $warning]);
+	}
+
+	/**
+	 * "Mark car retired" (the sheet's menu): {lap} marks the car retired on
+	 * that race lap, now; {lap: null} puts it back in the race. Race sheets
+	 * only; a lap past the last one run is taken as the last one (race laps:
+	 * pace rows don't count, as on the sheet). Audited as a plan update;
+	 * every sheet picks it up with the next revision.
+	 */
+	public function saveRetired(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		if (($plan['mode'] ?? 'race') !== 'race') {
+			return Response::json(['error' => 'Only a race sheet has a retired car.'], 400);
+		}
+		$body = $request->json();
+		if (!array_key_exists('lap', $body)) {
+			return Response::json(['error' => 'Send the lap the car retired on, or null.'], 400);
+		}
+		$lap = $body['lap'];
+		if ($lap !== null && (!is_int($lap) || $lap < 0 || $lap > 5000)) {
+			return Response::json(['error' => 'The lap is a whole number from 0 to 5000.'], 400);
+		}
+		if ($lap !== null) {
+			$run = (int) scope()->value("SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL AND COALESCE(flag, 'G') <> 'P'", ['p' => $id]);
+			$lap = min($lap, $run);
+		}
+		scope()->update('strategy_plans', $id, $lap === null
+			? ['retired_lap' => null, 'retired_at' => null]
+			: ['retired_lap' => $lap, 'retired_at' => Time::nowUtc()]);
+		$this->bumpPlan($id);
+		$fresh = $this->plan($id);
+		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh)]);
 	}
 
 	/** The car this run sheet is for, or null. */
@@ -1398,7 +1436,9 @@ final class StrategyController {
 		$rows = scope()->all(
 			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, excluded, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, dash_fuel_source, stop_data, notes, entered_ms,
 				telemetry_fuel_used_l, telemetry_fuel_before_l, telemetry_fuel_after_l, telemetry_fuel_done, telemetry_lap_id, telemetry_placeholder, telemetry_flag, timing_lap_id, lap_source, stop_offset_ms, stop_ms, driver_carried,
-				(created_by IS NULL AND (telemetry_lap_id IS NOT NULL OR timing_lap_id IS NOT NULL OR telemetry_placeholder = 1)) AS telemetry_unclaimed
+				(created_by IS NULL AND (telemetry_lap_id IS NOT NULL OR timing_lap_id IS NOT NULL OR telemetry_placeholder = 1)) AS telemetry_unclaimed,
+				(SELECT dr.used_l FROM telemetry_pit_stops ps JOIN telemetry_dash_resets dr ON dr.team_id = ps.team_id AND dr.asset_id = ps.asset_id AND dr.pit_start_at = ps.start_at
+				 WHERE ps.team_id = strategy_laps.team_id AND ps.strategy_lap_id = strategy_laps.id ORDER BY dr.at DESC LIMIT 1) AS telemetry_dash_reset_l
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
 		);
@@ -1548,7 +1588,7 @@ final class StrategyController {
 			'seconds_plugged' => $number('seconds_plugged', 3600),
 			'dash_fuel_used_l' => $number('dash_fuel_used_l', 500),
 			'stop_data' => empty($lap['is_pit']) ? null : $this->cleanStop($lap['stop_data'] ?? null),
-			'notes' => mb_substr(trim((string) ($lap['notes'] ?? '')), 0, 255) ?: null,
+			'notes' => mb_substr(trim((string) ($lap['notes'] ?? '')), 0, PlannedNotes::MAX) ?: null,
 			'deleted_at' => empty($lap['deleted']) ? null : Time::nowUtc(),
 		];
 	}

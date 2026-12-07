@@ -7,6 +7,7 @@ use RaceWorks\Core\Form;
 use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
+use RaceWorks\BulkUndo;
 use RaceWorks\Resources;
 
 /**
@@ -40,7 +41,7 @@ final class ResourceController {
 				});
 				flash(ucfirst($def['label']) . ' added.');
 				$row = $scope->find($def['table'], $id);
-				return redirect(($def['back'])($row, $parent));
+				return redirect(Resources::back($def, $row, $parent));
 			}
 			$values = $request->allPost();
 		} else {
@@ -58,7 +59,7 @@ final class ResourceController {
 			'errors' => $errors,
 			'ctx' => $ctx,
 			'action' => '/' . $name . '/new',
-			'cancel' => ($def['back'])(null, $parent),
+			'cancel' => Resources::back($def, null, $parent),
 		]);
 	}
 
@@ -83,7 +84,7 @@ final class ResourceController {
 					}
 				});
 				flash(ucfirst($def['label']) . ' saved.');
-				return redirect(($def['back'])($scope->find($def['table'], $id), $parent));
+				return redirect(Resources::back($def, $scope->find($def['table'], $id), $parent));
 			}
 			$values = $request->allPost();
 		} else {
@@ -101,7 +102,7 @@ final class ResourceController {
 			'errors' => $errors,
 			'ctx' => $ctx,
 			'action' => '/' . $name . '/' . $id . '/edit',
-			'cancel' => ($def['back'])($row, $parent),
+			'cancel' => Resources::back($def, $row, $parent),
 			'deleteAction' => '/' . $name . '/' . $id . '/delete',
 			'deleteBlocked' => $deleteBlocked,
 		]);
@@ -113,16 +114,102 @@ final class ResourceController {
 		$row = scope()->findOrFail($def['table'], $id);
 		$parentKey = $def['parent']['key'] ?? null;
 		$parent = $parentKey ? $this->parent($def, (string) ($row[$parentKey] ?? '')) : null;
-		$blocked = isset($def['delete_check']) ? ($def['delete_check'])($row) : null;
+		[$blocked, $to] = self::deleteRow($def, $row, $parent);
 		if ($blocked !== null) {
 			flash($blocked, 'error');
 			return redirect('/' . $name . '/' . $id . '/edit');
 		}
-		scope()->delete($def['table'], $id);
 		flash(ucfirst($def['label']) . ' deleted.');
-		$to = isset($def['after_delete']) ? ($def['after_delete'])($row) : ($def['back'])(null, $parent);
 		return redirect($to);
 	}
+
+	/**
+	 * Delete one row the way the form's Delete does: its check first, then
+	 * whatever follows a delete. Returns [why it can't be deleted or null,
+	 * the page to go to after].
+	 */
+	private static function deleteRow(array $def, array $row, ?array $parent): array {
+		$blocked = isset($def['delete_check']) ? ($def['delete_check'])($row) : null;
+		if ($blocked !== null) {
+			return [$blocked, null];
+		}
+		scope()->delete($def['table'], $row['id']);
+		return [null, isset($def['after_delete']) ? ($def['after_delete'])($row) : Resources::back($def, null, $parent)];
+	}
+
+	/**
+	 * The same action on several rows (a list's select mode, or one row's
+	 * swipe): POST action, ids[] and back (the page to return to). In one
+	 * transaction; a row its delete check refuses is skipped and named in the
+	 * flash, the rest are done. An action with 'columns' can be undone: the
+	 * flash's Undo posts action=undo with the token BulkUndo kept.
+	 */
+	public function bulk(Request $request, string $name): Response {
+		$def = Resources::get($name);
+		require_can($def['perm']);
+		$action = $request->str('action');
+		$back = safe_next($request->str('back'), '/');
+		if ($action === 'undo' && isset($def['bulk'])) {
+			$r = scope()->transaction(fn ($s) => BulkUndo::apply($s, $name, $def, $request->str('token')));
+			if ($r === null) {
+				flash('There is nothing to undo any more.', 'warn');
+			} elseif ($r[1] > 0) {
+				// Counted by family: a chosen heading is one job, whatever its sub-jobs.
+				flash(($r[0] > 0 ? 'Undone, except ' : 'Not undone: ') . plural($r[1], $def['label'], $def['plural'] ?? null) . ' changed since.', 'warn');
+			} else {
+				flash('Undone.');
+			}
+			return redirect($back);
+		}
+		$spec = $def['bulk'][$action] ?? null;
+		if ($spec === null) {
+			throw new HttpException(404);
+		}
+		$ids = array_values(array_unique(array_filter((array) $request->post('ids', []), fn ($v) => is_string($v) && $v !== '')));
+		if (!$ids || count($ids) > self::BULK_MAX) {
+			flash($ids ? 'Choose at most ' . self::BULK_MAX . ' at a time.' : 'Nothing was chosen.', 'warn');
+			return redirect($back);
+		}
+		$parentKey = $def['parent']['key'] ?? null;
+		[$done, $blocked, $changed] = scope()->transaction(function () use ($def, $spec, $ids, $parentKey): array {
+			$undoable = isset($spec['columns']);
+			$touched = $undoable ? (isset($spec['touches']) ? ($spec['touches'])(scope(), $ids) : $ids) : [];
+			$before = $undoable ? BulkUndo::read(scope(), $def['table'], $spec['columns'], $touched) : [];
+			$done = 0;
+			$blocked = [];
+			foreach ($ids as $id) {
+				// Gone already (a sub-job whose job was deleted just before), or not this team's.
+				$row = scope()->find($def['table'], $id);
+				if ($row === null) {
+					continue;
+				}
+				if ($spec['run'] === 'delete') {
+					$parent = $parentKey ? $this->parent($def, (string) ($row[$parentKey] ?? '')) : null;
+					[$why] = self::deleteRow($def, $row, $parent);
+					if ($why !== null) {
+						$blocked[] = $why;
+						continue;
+					}
+				} else {
+					($spec['run'])(scope(), $row);
+				}
+				$done++;
+			}
+			$changed = $undoable ? BulkUndo::changed($before, BulkUndo::read(scope(), $def['table'], $spec['columns'], $touched)) : [];
+			return [$done, $blocked, $changed];
+		});
+		$what = fn (int $n) => plural($n, $def['label'], isset($def['plural']) ? $def['plural'] : null);
+		if ($blocked) {
+			flash(ucfirst($what($done)) . ' ' . $spec['done'] . '; ' . count($blocked) . ' not: ' . implode(' ', array_unique($blocked)), 'warn');
+		} else {
+			$undo = $changed ? ['action' => '/' . $name . '/bulk', 'fields' => ['action' => 'undo', 'token' => BulkUndo::save(scope(), $def['table'], $name, $action, $changed, $spec['group'] ?? null), 'back' => $back]] : null;
+			flash(ucfirst($what($done)) . ' ' . $spec['done'] . '.', 'ok', $undo);
+		}
+		return redirect($back);
+	}
+
+	/** The most rows one bulk action takes. */
+	public const BULK_MAX = 60;
 
 	/**
 	 * Child records arrive with their parent's id (?event_id=...). Check it
