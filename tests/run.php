@@ -3523,6 +3523,19 @@ check($r['session'] === 'rm:9900:50' && $a->value("SELECT session_key FROM timin
 	'aliases: a key whose kept twin is already its alias is never aliased back (no cycle)');
 $r = $rmT->record(null, $rmCar3, '981', 'redmist:540:50', 'R', [$rmLap(4)]);
 check($r['session'] === 'rm:9900:50', 'aliases: the twin\'s later laps go on under the session\'s key');
+// A sheet that took its session from a key which later became an alias still fills from that session, under either key.
+$rmCar4 = $a->insert('assets', ['kind' => 'car', 'nickname' => '979d', 'base_km' => 0]);
+$rmEntry4 = $a->insert('event_entries', ['event_id' => $rmEvent, 'asset_id' => $rmCar4, 'race_number' => '982']);
+$rmPlan4 = $a->insert('strategy_plans', ['event_id' => $rmEvent, 'entry_id' => $rmEntry4, 'name' => 'Race D', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($rmNow), 'timing_seq_base' => 0,
+	'timing_session' => 'rm:9900:77']);
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'rm:9900:77', 'redmist:540:77', UTC_TIMESTAMP())", ['c' => $rmCar4]);
+$r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'redmist:540:77', 'R', [$rmLap(1), $rmLap(2)]);
+check($r['filled'] === 2 && $r['note'] === null, 'aliases: a sheet set from a key that became an alias fills from the session\'s key');
+$r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'rm:9900:77', 'R', [$rmLap(3, -300)]);
+check($r['filled'] === 1 && $r['note'] === null, 'aliases: and from the alias itself');
+$r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'redmist:540:78', 'Next', [['crossed_ms' => $rmNow + 3600000 + 150000] + $rmLap(1)]);
+check($r['filled'] === 0 && is_string($r['note']) && str_contains($r['note'], 'earlier timing session'), 'aliases: another session is still refused');
 
 // The run sheet: Red Mist first, Race Monitor as backup, and the scripts that do it.
 $rmSheet = $tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer)->body;

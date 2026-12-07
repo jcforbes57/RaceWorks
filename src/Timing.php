@@ -179,7 +179,16 @@ final class Timing {
 		return (int) ($event['redmist_event'] ?? 0) > 0 ? 'redmist:' . (int) $event['redmist_event'] : null;
 	}
 
-	/** Which timing system a session key comes from: 'redmist' for "redmist:…", else 'race_monitor'. */
+	/** The key a session's laps are kept under for this car: the key itself, or the session it is an alias of. */
+	private function canonicalKey(string $assetId, string $sessionKey): string {
+		$to = $this->s->value(
+			'SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :asset AND alias_key = :alias',
+			['asset' => $assetId, 'alias' => $sessionKey],
+		);
+		return $to === null ? $sessionKey : (string) $to;
+	}
+
+		/** Which timing system a session key comes from: 'redmist' for "redmist:…", else 'race_monitor'. */
 	public static function sourceOfKey(string $sessionKey): string {
 		return str_starts_with($sessionKey, 'redmist:') ? 'redmist' : 'race_monitor';
 	}
@@ -659,7 +668,8 @@ final class Timing {
 			if ($plan === null || (int) $plan['timing_fill'] !== 1 || ($plan['timing_from_at'] !== null && $plan['timing_from_at'] > $t['crossed_at'])) {
 				return false;
 			}
-			if ($plan['timing_session'] !== null && $plan['timing_session'] !== $t['session_key']) {
+			// Compared as sessions, not keys: either may since have become an alias of the other source's.
+			if ($plan['timing_session'] !== null && $this->canonicalKey((string) $t['asset_id'], (string) $plan['timing_session']) !== $this->canonicalKey((string) $t['asset_id'], (string) $t['session_key'])) {
 				return 'This run sheet fills from an earlier timing session; live timing now shows ' . ($t['session_name'] ?: 'another') . '. Switch fill off and on to follow the new one.';
 			}
 			if ($this->s->value('SELECT id FROM strategy_laps WHERE team_id = :team_id AND timing_lap_id = :t', ['t' => $t['id']]) !== null) {
