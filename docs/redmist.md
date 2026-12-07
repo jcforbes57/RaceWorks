@@ -287,8 +287,16 @@ ignore a car patch for a car it doesn't have yet (cars come from the snapshot's
 session id and name come from; on `ReceiveReset` clear only when the flag is
 0, then read the snapshot.
 
-RaceWorks (`public/js/redmist.js`) does the same, the 5 s snapshot included,
-with these differences:
+RaceWorks (`public/js/redmist.js`) does the same, with these differences:
+
+0. It re-reads the snapshot every 5 s only until the session is named, then
+   every 15 s (every open sheet polls on its own); a 429 doubles the wait,
+   up to 60 s, until a read works. A snapshot is older than any patch that
+   arrived after it was asked for: a field such a patch set keeps the
+   patch's value, a car's completed-lap count never goes down, and a
+   snapshot asked for before a patch named another session id is dropped
+   (and the snapshot read again at once). A patch never switches the
+   session itself.
 
 1. A car patch for an unknown car makes the car (it fills in as patches
    arrive) instead of waiting for the next snapshot.
