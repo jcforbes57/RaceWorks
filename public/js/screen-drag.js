@@ -10,6 +10,7 @@
 	'use strict';
 
 	function attach(o) {
+		var heights = {};   // group id -> height, as of the last dragstart
 		var getApi = o.getApi, dockEl = o.dockEl, log = o.log || function () {}, flash = o.flash || function () {};
 		var dragSource = null;   // { groupEl, group, panelId, whole }
 		var dragHint = document.createElement('div');
@@ -83,6 +84,7 @@
 			var made = api.addGroup(opts);
 			var moving = src.whole || !src.panelId ? group.panels.slice() : [api.getPanel(src.panelId)];
 			moving.forEach(function (p) { if (p) { p.api.moveTo({ group: made, position: 'center' }); } });
+			if (o.onSplit) { setTimeout(function () { o.onSplit(made, z._run.dir, z._run.ref); }, 0); }
 		}
 		document.addEventListener('dragover', function (e) {
 			if (!dragSource || !rowZones.length) { return; }
@@ -107,6 +109,9 @@
 				var txt = t.textContent.trim();
 				panel = grp.panels.filter(function (q) { return (q.title || q.id) === txt; })[0] || grp.activePanel;
 			} else if (grp) { panel = grp.activePanel; }
+			// The groups' heights before anything moves: a drop that splits a group is sized against them.
+			heights = {};
+			api.groups.forEach(function (g) { heights[g.id] = g.api.height; });
 			dragSource = { groupEl: gv, group: grp, panelId: panel ? panel.id : null, whole: !t.classList.contains('dv-tab') };
 			// Built after the drag has begun: changing the page inside dragstart can cancel it.
 			setTimeout(buildRowZones, 0);
@@ -140,6 +145,25 @@
 		}
 		document.addEventListener('dragend', finishDrag, true);
 		document.addEventListener('drop', finishDrag, true);
+		/**
+		 * Size a group that a drop split off ref: the others keep the heights they had when the drag began, the new
+		 * group gets size.height, and ref takes what is left of its own height and of the row the moved window left
+		 * (a group that no longer exists).
+		 */
+		function settle(group, ref, size) {
+			var api = getApi();
+			if (!api || !group || !size) { return; }
+			var gone = 0;
+			Object.keys(heights).forEach(function (id) { if (!api.groups.some(function (g) { return g.id === id; })) { gone += heights[id]; } });
+			api.groups.forEach(function (g) {
+				if (g === group || g === ref || heights[g.id] === undefined || g.api.location.type !== 'grid') { return; }
+				g.api.setSize({ height: heights[g.id] });
+			});
+			if (size.min) { group.api.setConstraints({ minimumHeight: size.min }); }
+			group.api.setSize({ height: size.height });
+			if (ref && heights[ref.id] !== undefined && size.height) { ref.api.setSize({ height: heights[ref.id] + gone - size.height }); }
+		}
+		return { heights: function () { return heights; }, settle: settle };
 	}
 
 	root.RWScreenDrag = { attach: attach };
