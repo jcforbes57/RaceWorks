@@ -14,6 +14,12 @@ use RaceWorks\Core\Db;
  * sheet shows (public/js/sheet-layout.js owns the meaning of the names; the
  * server only checks the shape and the size).
  *
+ * "sheet-folds": which Tire pressures sections this person has opened or
+ * folded: {sheet id: {section: open}}, section being "start" or "stop:" and
+ * the pit lap's id ("stop:first" for the first run); at most 8 sheets and 16
+ * sections each (public/js/sheet-layout.js keeps the newest). A key of its own,
+ * so the control screen can save it without touching the long page's layout.
+ *
  * "sheet-screen": the control screen's layout, {v: 1, active, docks: {preset:
  * dockview layout}, compact} (public/js/screen-layouts.js owns the presets and
  * dockview the layout's inside; the server checks the shape, the depth and
@@ -24,6 +30,8 @@ use RaceWorks\Core\Db;
 final class UserPrefs {
 	public const SHEET_LAYOUT = 'sheet-layout';
 	public const SHEET_SCREEN = 'sheet-screen';
+	public const SHEET_FOLDS = 'sheet-folds';
+	public const FOLDS_MAX_BYTES = 8192;
 	public const MAX_BYTES = 4096;
 	public const SCREEN_MAX_BYTES = 61440;
 	private const SCREEN_VERSION = 1;
@@ -39,6 +47,8 @@ final class UserPrefs {
 	private const FLAGS = ['timeline', 'lapClock', 'lapSectors'];
 	private const MAX_ENTRIES = 64;
 	private const MAX_CARDS = 16;
+	private const FOLD_MAX_SHEETS = 8;
+	private const FOLD_MAX_SECTIONS = 16;
 	private const CARD_ID = '/^[A-Za-z][A-Za-z0-9_]{0,31}$/';
 
 	/** The stored value for a user, or null when none was saved (or it no longer validates). */
@@ -68,7 +78,11 @@ final class UserPrefs {
 
 	/** The largest document stored for a key, in bytes of JSON. */
 	public static function maxBytes(string $key): int {
-		return $key === self::SHEET_SCREEN ? self::SCREEN_MAX_BYTES : self::MAX_BYTES;
+		return match ($key) {
+			self::SHEET_SCREEN => self::SCREEN_MAX_BYTES,
+			self::SHEET_FOLDS => self::FOLDS_MAX_BYTES,
+			default => self::MAX_BYTES,
+		};
 	}
 
 	/** The canonical form of a value for a key, or null if it isn't acceptable. */
@@ -76,6 +90,7 @@ final class UserPrefs {
 		return match ($key) {
 			self::SHEET_LAYOUT => self::cleanLayout($doc),
 			self::SHEET_SCREEN => self::cleanScreen($doc),
+			self::SHEET_FOLDS => self::cleanFolds($doc),
 			default => null,
 		};
 	}
@@ -117,6 +132,30 @@ final class UserPrefs {
 		}
 		$out['docks'] = (object) $out['docks'];
 		return json_decode((string) json_encode($out), true);
+	}
+
+	/** {sheet id: {section: bool}} within the limits above, or null when it is anything else. */
+	private static function cleanFolds(mixed $folds): ?array {
+		if (!is_array($folds) || count($folds) > self::FOLD_MAX_SHEETS) {
+			return null;
+		}
+		$out = [];
+		foreach ($folds as $sheet => $sections) {
+			if (!is_string($sheet) || !preg_match('/^' . self::UUID . '$/', $sheet) || !is_array($sections) || count($sections) > self::FOLD_MAX_SECTIONS) {
+				return null;
+			}
+			$clean = [];
+			foreach ($sections as $name => $open) {
+				if (!is_string($name) || !preg_match('/^(start|stop:(first|' . self::UUID . '))$/', $name) || !is_bool($open)) {
+					return null;
+				}
+				$clean[$name] = $open;
+			}
+			if ($clean !== []) {
+				$out[$sheet] = (object) $clean;
+			}
+		}
+		return json_decode((string) json_encode((object) $out), true);
 	}
 
 	/** A list of card ids with no repeat, at most 16, or null when it is anything else. */

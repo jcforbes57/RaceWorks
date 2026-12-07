@@ -276,4 +276,32 @@ test('an edited list becomes a layout with the same order and checks', () => {
 	assert.deepStrictEqual(L.cards(v).map((c) => c.on), [true, true, true, true, false, true]);
 });
 
+test('tire folds: remembered per sheet and section, the newest kept within the limits', () => {
+	let f = {};
+	assert.strictEqual(L.foldGet(f, 'p1', 'start'), undefined, 'never chosen');
+	f = L.foldSet(f, 'p1', 'start', true);
+	f = L.foldSet(f, 'p1', 'stop:first', false);
+	assert.strictEqual(L.foldGet(f, 'p1', 'start'), true);
+	assert.strictEqual(L.foldGet(f, 'p1', 'stop:first'), false, 'false is a choice');
+	assert.strictEqual(L.foldGet(f, 'p2', 'start'), undefined, 'another sheet is separate');
+	const before = JSON.stringify(f);
+	L.foldSet(f, 'p1', 'start', false);
+	assert.strictEqual(JSON.stringify(f), before, 'the input is not changed');
+	for (let i = 0; i < 20; i++) { f = L.foldSet(f, 'p1', 'stop:' + i, true); }
+	assert.strictEqual(Object.keys(f.p1).length, 16, 'at most 16 sections a sheet');
+	assert.strictEqual(L.foldGet(f, 'p1', 'stop:19'), true, 'the newest stay');
+	assert.strictEqual(L.foldGet(f, 'p1', 'start'), undefined, 'the oldest go');
+	for (let i = 0; i < 10; i++) { f = L.foldSet(f, 'sheet' + i, 'start', true); }
+	assert.strictEqual(Object.keys(f).length, 8, 'at most 8 sheets');
+	assert.strictEqual(L.foldGet(f, 'sheet9', 'start'), true);
+	assert.strictEqual(L.foldGet(f, 'p1', 'stop:19'), undefined, 'the sheet not used for longest goes');
+});
+
+test('tire folds: clearing the stops keeps Start and other sheets', () => {
+	let f = L.foldSet(L.foldSet(L.foldSet({}, 'p1', 'start', true), 'p1', 'stop:first', false), 'p2', 'stop:first', true);
+	f = L.foldClear(f, 'p1', 'stop:');
+	assert.deepStrictEqual(f, { p2: { 'stop:first': true }, p1: { start: true } });
+	assert.deepStrictEqual(L.foldClear({ p1: { 'stop:first': true } }, 'p1', 'stop:'), {}, 'a sheet left with nothing is dropped');
+});
+
 console.log(passed + ' passed');

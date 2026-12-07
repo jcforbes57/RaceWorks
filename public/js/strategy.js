@@ -1905,22 +1905,21 @@
 		return saveRunInputs(inputs, true).then(function (res) {
 			pressureDraft = {}; pressureLogging = {}; markSaved('pressures');
 			// A saved stop goes back to the default fold: the newest open, older ones folded.
-			Object.keys(pressureOpen).forEach(function (k) { if (k.indexOf('stop:') === 0) { delete pressureOpen[k]; } });
-			try { localStorage.setItem(TP_OPEN_KEY, JSON.stringify(pressureOpen)); } catch (e) { /* ignore */ }
+			if (window.RWLayout && RWLayout.clearTireFolds) { RWLayout.clearTireFolds(planId, 'stop:'); } else { pressureOpenLocal = {}; }
 			return res;
 		});
 	}
 
 	// Each measurement area (Start, each logged stop, an open form) folds to one
-	// header line. Which are open is remembered per browser, per sheet (localStorage;
-	// the sheet has no per-person preferences store).
-	var TP_OPEN_KEY = 'rw-tire-sections:' + planId;
-	var pressureOpen = (function () {
-		try { return JSON.parse(localStorage.getItem(TP_OPEN_KEY)) || {}; } catch (e) { return {}; }
-	}());
+	// header line. Which are open is kept in this login's prefs (RWLayout,
+	// sheet-layout.js), so every device and both pages share it.
+	var pressureOpenLocal = {};
+	function pressureOpenGet(key) {
+		var v = window.RWLayout && RWLayout.tireFold ? RWLayout.tireFold(planId, key) : pressureOpenLocal[key];
+		return v === undefined ? undefined : !!v;
+	}
 	function setPressureOpen(key, open) {
-		pressureOpen[key] = open;
-		try { localStorage.setItem(TP_OPEN_KEY, JSON.stringify(pressureOpen)); } catch (e) { /* private mode: lasts until reload */ }
+		if (window.RWLayout && RWLayout.setTireFold) { RWLayout.setTireFold(planId, key, open); } else { pressureOpenLocal[key] = open; }
 	}
 	// body: the section's content (a plain block, hidden while folded); texts: the
 	// header line when folded and when open; extras: buttons beside the toggle.
@@ -1932,7 +1931,7 @@
 		var tg = document.createElement('button');
 		tg.type = 'button';
 		tg.className = 'tp-toggle';
-		function isOpen() { return pressureOpen[key] !== undefined ? !!pressureOpen[key] : defOpen; }
+		function isOpen() { var v = pressureOpenGet(key); return v !== undefined ? v : defOpen; }
 		function paint() {
 			var open = isOpen();
 			tg.textContent = (open ? '▾ ' : '▸ ') + (open ? openText : foldedText);

@@ -91,6 +91,8 @@ return function (Router $r): void {
 	$r->post('/me/prefs/sheet-layout', [MeController::class, 'sheetLayout']);
 	$r->get('/me/prefs/sheet-screen', [MeController::class, 'sheetScreen']);
 	$r->post('/me/prefs/sheet-screen', [MeController::class, 'sheetScreen']);
+	$r->get('/me/prefs/sheet-folds', [MeController::class, 'sheetFolds']);
+	$r->post('/me/prefs/sheet-folds', [MeController::class, 'sheetFolds']);
 
 	// ── Add / edit / delete for everything in src/Resources.php ───────────────
 	// Registered before the detail pages below so "/tracks/new" is never
