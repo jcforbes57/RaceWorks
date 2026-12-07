@@ -195,8 +195,9 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 	</div>
 	<div class="field pit-only f-corners" id="f-corners" hidden></div>
 	<div class="field f-num">
-		<label for="f-dash">Dash used (<?= e($fuel) ?>)</label>
-		<input id="f-dash" name="dash" inputmode="decimal">
+		<label for="f-dash" title="The number on the car's dash: as the dash shows, since the driver's reset">Dash used (<?= e($fuel) ?>)</label>
+		<input id="f-dash" name="dash" inputmode="decimal" placeholder="dash" aria-describedby="f-dash-hint" title="The number on the car's dash: as the dash shows, since the driver's reset. The sheet's Used dash column shows it from the line after the fill, so the two differ.">
+		<span id="f-dash-hint" hidden>As the dash shows, since the driver's reset.</span>
 	</div>
 	<div class="field f-notes">
 		<label for="f-notes">Notes</label>

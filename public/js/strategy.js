@@ -153,6 +153,13 @@
 	/** A Used dash tooltip, with who wrote the reading first (bold in the table when typed). */
 	function withDashSource(r, tip) {
 		var who = r.dashSource === 'typed' ? 'Typed by hand' : (r.dashSource === 'telemetry' ? 'From the car\u2019s telemetry' : '');
+		// Shown from the line the stint counts from; the dash itself counts from the fill.
+		if (r.dashOffset && r.usedDash !== null && r.usedDash !== undefined) {
+			var line = 'From the line after the fill: ' + fuel(r.dashOffset) + ' ' + U.fuel + ' were used before it ('
+				+ fuel(window.RWFuelAnchor.sinceFill(r.usedDash, r.dashOffset)) + ' since the fill'
+				+ (r.dashReading !== null && r.dashReading !== undefined ? ', ' + fuel(r.dashReading) + ' on the dash' : '') + ')';
+			who = who ? who + '. ' + line : line;
+		}
 		return who && tip ? who + '. ' + tip : (who || tip);
 	}
 	function fuel(litres) { return litres === null || litres === undefined ? '' : (litres / U.litresPerUnit).toFixed(1); }
@@ -253,7 +260,7 @@
 				// the same whether the reading was typed or came from telemetry.
 				var rates = function () {
 					if (!r.dashRecent) {
-						return rate(r.dashRate) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since the fill (stint: too few readings for recent)';
+						return rate(r.dashRate) + ' ' + U.fuel + '/lap average over ' + r.dashLaps + ' laps since ' + (r.dashLapsFromLine ? 'the line after the fill' : 'the fill') + ' (stint: too few readings for recent)';
 					}
 					return rate(r.dashRecent.rate) + ' ' + U.fuel + '/lap since lap ' + r.dashRecent.fromLabel + ' (' + r.dashRecent.laps + ' laps) \u00b7 stint ' + rate(r.dashRate) + ' over ' + r.dashLaps + ' laps' + (r.dashRecent.noisy ? ' (' + (r.dashRecent.cautionLaps ? 'recent includes caution laps' : 'recent differs from stint by ' + (r.dashRecent.diffPct === null ? 'a lot' : r.dashRecent.diffPct + '%') + (r.dashRecent.wholeLitres ? ': whole-litre dash' : '')) + ')' : '');
 				};
@@ -496,6 +503,7 @@
 		body.textContent = '';
 		body.appendChild(frag);
 		inline.rendering = false;
+		placeDashHint(body);
 		inline.flash = null;
 		if (wrap) { wrap.scrollTop = keepTop; }
 		if (window.pageYOffset !== keepY) { window.scrollTo(window.pageXOffset, keepY); }
@@ -3349,10 +3357,12 @@
 	var FLAG_CHOICES = [['G', 'Green'], ['Y', 'Yellow'], ['GY', 'Green, then yellow'], ['YG', 'Yellow, then green'], ['R', 'Red flag'], ['B', 'Black flag'], ['P', 'Pace lap']];
 	// open: the editor's cell {id, key, kind, seen, el, pop, error}. flash: the cell just saved.
 	var inline = { open: null, draft: null, flash: null, rendering: false, tip: null };
-	// Used dash as the sheet shows it, where that is not the stored value (anchored to a typed reading).
+	// Used dash as the editor opens it: the row's reading as the car's dash shows
+	// it (anchored to typed readings, counted from the driver's reset), which is
+	// what anybody types there. The cell itself shows it from the line.
 	function shownDash(lap) {
 		var r = sheetRow(lap.id);
-		return r && r.dashAnchor && !r.dashAnchor.check ? r.dashAnchor.used : null;
+		return r && r.dashReading !== null && r.dashReading !== undefined ? r.dashReading : null;
 	}
 	var inlineCtx = { parseMs: function (t) { return S.parseMs(t); }, toLitres: toLitres, numOrNull: numOrNull, fuel: fuel, shownDash: shownDash };
 	var inlineText = { fmtMs: function (ms) { return fmt(ms); }, fuel: fuel, shownDash: shownDash };
@@ -3489,6 +3499,7 @@
 
 	// Builds the editor into the cell the redraw just made. The input element is
 	// kept across redraws, so a half-typed value survives a live update.
+	var DASH_EDIT_HINT = 'Dash used (' + U.fuel + '): as the dash shows, since the driver\u2019s reset';
 	function mountInline(td, r) {
 		var o = inline.open;
 		var lap = find(r.id) || r;
@@ -3501,9 +3512,32 @@
 			if (!o.el) { o.el = buildInput(o, lap); o.opening = o.el.value; }
 			td.textContent = '';
 			td.appendChild(o.el);
+			if (o.key === 'usedDash') {
+				// The cell shows Used dash from the line; the editor takes the dash's own number.
+				td.appendChild(cell('div', DASH_EDIT_HINT, 'ie-hint'));
+			}
 			fitTextarea(o.el);
 		}
 		if (o.error) { paintInlineError(); }
+	}
+
+	// The Used dash editor's hint, once the table is in the page: kept inside
+	// the box that clips it (the scrolling lap list, or the page), a cell near
+	// its right edge pulling the hint left.
+	function placeDashHint(root) {
+		var hint = root.querySelector('.ie-hint');
+		if (!hint) { return; }
+		var td = hint.parentNode;
+		var clip = td.parentNode;
+		while (clip && clip !== document.body) {
+			var st = getComputedStyle(clip);
+			if (st.overflowX !== 'visible' || st.overflowY !== 'visible') { break; }
+			clip = clip.parentNode;
+		}
+		var box = clip && clip !== document.body ? clip.getBoundingClientRect() : { left: 0, right: document.documentElement.clientWidth };
+		hint.style.left = '';
+		var over = hint.getBoundingClientRect().right - (box.right - 4);
+		if (over > 0) { hint.style.left = -Math.max(0, Math.min(over, td.getBoundingClientRect().left - box.left - 4)) + 'px'; }
 	}
 
 	function fitTextarea(el) {
@@ -3544,7 +3578,7 @@
 			});
 		}
 		el.className = 'ie-input ie-' + o.key;
-		el.setAttribute('aria-label', o.key);
+		el.setAttribute('aria-label', o.key === 'usedDash' ? DASH_EDIT_HINT : o.key);
 		el.addEventListener('keydown', onEditorKey);
 		el.addEventListener('blur', function () {
 			// A redraw takes the element out and puts it back; only a real move away saves.

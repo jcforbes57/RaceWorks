@@ -94,6 +94,19 @@ test('lap form: dashToSave sends the stored value when the text is what the form
 	assert.strictEqual(IE.dashToSave(lap(), '', '', ctx), null, 'blank stays blank');
 });
 
+test('Used dash: the editor and the lap form open on the dash reading and store what is typed, new row or not', () => {
+	// Lap 71 (seq 73): telemetry stored 19.90 since the fill; the dash reads it as 19.40 (reset 0.50 after the fill).
+	const stored = lap({ dash_fuel_used_l: '19.90' });
+	const dashCtx = Object.assign({}, ctx, { fuel: (l) => l.toFixed(2), shownDash: () => 19.4 });
+	const opening = IE.dashOpening(stored, dashCtx);
+	assert.strictEqual(opening, '19.40', 'opens on the dash reading');
+	assert.strictEqual(IE.dashToSave(stored, '19.40', opening, dashCtx), '19.90', 'untouched: the stored value, nothing changes');
+	assert.strictEqual(IE.dashToSave(stored, '19.2', opening, dashCtx), 19.2, 'the radioed 19.2 is stored as the dash reading');
+	assert.strictEqual(IE.dashToSave(null, '19.2', '', dashCtx), 19.2, 'a new row stores the same');
+	assert.strictEqual(IE.applyEdit(stored, 'usedDash', '19.2', dashCtx, opening).lap.dash_fuel_used_l, 19.2, 'in-cell edit too');
+	assert.strictEqual(IE.applyEdit(stored, 'usedDash', '19.40', dashCtx, opening).changed, false, 'in-cell, untouched: nothing saved');
+});
+
 test('added litres edits fuel_added_l', () => {
 	assert.strictEqual(IE.applyEdit(lap({ is_pit: 1 }), 'added', '40', ctx).lap.fuel_added_l, 40);
 });

@@ -105,7 +105,7 @@ final class Telemetry {
 		// A batch that doesn't name its podium-tap install counts as one more
 		// install ('') rather than whichever one the session follows.
 		$bridge = is_string($batch['bridge_id'] ?? null) && preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $batch['bridge_id']) ? $batch['bridge_id'] : '';
-		$counts = ['samples' => 0, 'samples_dropped' => 0, 'flags' => 0, 'laps' => 0, 'filled' => 0, 'pit_stops' => 0, 'ignored' => 0];
+		$counts = ['samples' => 0, 'samples_dropped' => 0, 'flags' => 0, 'laps' => 0, 'filled' => 0, 'pit_stops' => 0, 'dash_resets' => 0, 'ignored' => 0];
 
 		// First the batch itself (session, samples, laps) in one transaction;
 		// then each lap fills the run sheet in a transaction of its own that
@@ -125,6 +125,8 @@ final class Telemetry {
 			$sessionAsset = $session['asset_id'];
 			$lastSampleMs = $this->lastSampleMs($session['id']);
 			$seenMs = null;
+			// A press during a stop comes just before its pit_stop item: resets go after the batch's stops.
+			$resets = [];
 
 			foreach ($items as $item) {
 				$kind = is_array($item) ? ($item['kind'] ?? null) : null;
@@ -174,9 +176,14 @@ final class Telemetry {
 					}
 					$counts['pit_stops']++;
 					$pitAssets[$session['asset_id']] = true;
+				} elseif ($kind === 'dash_reset') {
+					$resets[] = $item;
 				} elseif ($kind !== 'session') {
 					$counts['ignored']++;
 				}
+			}
+			foreach ($resets as $item) {
+				$counts[$this->dashReset($session, $item) ? 'dash_resets' : 'ignored']++;
 			}
 			if ($seenMs !== null) {
 				$this->s->execute(
@@ -585,6 +592,9 @@ final class Telemetry {
 					'trusted' => empty($item['trusted']) ? 0 : 1, 'used' => self::litres($item['used_before_l'] ?? null, 'L'),
 					'lat' => $num('lat', 90), 'lon' => $num('lon', 180), 'dist' => $num('dist_from_line_m', 100000)],
 			);
+			if (($item['dash_reset_utc'] ?? null) !== null) {
+				$this->storeDashReset($session['asset_id'], $startMs, $item['dash_reset_utc'], $item['used_at_dash_reset_l'] ?? null);
+			}
 			return true;
 		}
 		$this->s->execute(
@@ -599,6 +609,45 @@ final class Telemetry {
 				'used' => self::litres($item['used_before_l'] ?? null, 'L'),
 				'lat' => $num('lat', 90), 'lon' => $num('lon', 180), 'dist' => $num('dist_from_line_m', 100000),
 			],
+		);
+		if (($item['dash_reset_utc'] ?? null) !== null) {
+			$this->storeDashReset($session['asset_id'], $startMs, $item['dash_reset_utc'], $item['used_at_dash_reset_l'] ?? null);
+		}
+		return true;
+	}
+
+	/**
+	 * Store a dash_reset item (the driver reset the dash's fuel count: the MRK
+	 * press). It names its stop by pit_start_utc (null for a press with no
+	 * stop, such as one before the race). False when unusable.
+	 */
+	private function dashReset(array $session, array $item): bool {
+		if ($session['asset_id'] === null) {
+			return false;
+		}
+		return $this->storeDashReset($session['asset_id'], self::utcMs($item['pit_start_utc'] ?? null), $item['utc'] ?? null, $item['used_l'] ?? null);
+	}
+
+	/** The litres a press may say were used from the fill to it: slightly negative when pressed just before the fill counted. */
+	private const DASH_RESET_MIN_L = -10.0;
+	private const DASH_RESET_MAX_L = 200.0;
+
+	/**
+	 * Keep a press of the car's dash reset, one per car and time: the same
+	 * press sent again (a retried batch, a bridge resending after a crash) is
+	 * the same press, and its latest copy wins, stop and litres alike. The
+	 * run sheet takes a stop's latest press (StrategyController::laps).
+	 */
+	private function storeDashReset(string $assetId, ?int $pitMs, mixed $utc, mixed $used): bool {
+		$atMs = self::utcMs($utc);
+		$litres = is_numeric($used) ? (float) $used : null;
+		if ($atMs === null || $litres === null || $litres < self::DASH_RESET_MIN_L || $litres > self::DASH_RESET_MAX_L) {
+			return false;
+		}
+		$this->s->execute(
+			'INSERT INTO telemetry_dash_resets (team_id, asset_id, at, pit_start_at, used_l) VALUES (:team_id, :asset, :at, :pit, :used)
+			 ON DUPLICATE KEY UPDATE pit_start_at = VALUES(pit_start_at), used_l = VALUES(used_l), updated_at = CURRENT_TIMESTAMP',
+			['asset' => $assetId, 'at' => self::dt($atMs), 'pit' => $pitMs === null ? null : self::dt($pitMs), 'used' => round($litres, 3)],
 		);
 		return true;
 	}
