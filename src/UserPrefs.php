@@ -26,9 +26,11 @@ final class UserPrefs {
 	public const SHEET_SCREEN = 'sheet-screen';
 	public const SHEET_HELP = 'sheet-help';
 	public const MAX_BYTES = 4096;
-	public const SCREEN_MAX_BYTES = 61440;
+	public const SCREEN_MAX_BYTES = 245760;
 	private const SCREEN_VERSION = 1;
-	private const SCREEN_MAX_DOCKS = 12;
+	private const SCREEN_MAX_DOCKS = 32;
+	private const MAX_LAYOUTS = 20;
+	private const MAX_LAYOUT_NAME = 40;
 	private const FOCUS_SETS = ['near', 'class', 'field', 'list', 'none'];
 	private const FOCUS_MAX_LIST = 20;
 	private const FOCUS_MAX_SHEETS = 20;
@@ -157,6 +159,28 @@ final class UserPrefs {
 			}
 			$out['sized'] = $sized;
 		}
+		if (array_key_exists('layouts', $doc)) {
+			$layouts = self::cleanLayouts($doc['layouts']);
+			if ($layouts === null) {
+				return null;
+			}
+			if ($layouts) {
+				$out['layouts'] = $layouts;
+			}
+		}
+		if (array_key_exists('mine', $doc)) {
+			$mine = $doc['mine'];
+			if (!is_array($mine) || ($mine && array_is_list($mine)) || count($mine) > self::SCREEN_MAX_DOCKS) {
+				return null;
+			}
+			foreach ($mine as $name => $entry) {
+				$kept = is_string($name) && preg_match('/^[a-z][a-z0-9-]{0,31}$/', $name) ? self::cleanArrangement($entry) : null;
+				if ($kept === null) {
+					return null;
+				}
+				$out['mine'][$name] = $kept;
+			}
+		}
 		$docks = $doc['docks'] ?? [];
 		if (!is_array($docks) || count($docks) > self::SCREEN_MAX_DOCKS) {
 			return null;
@@ -169,6 +193,71 @@ final class UserPrefs {
 		}
 		$out['docks'] = (object) $out['docks'];
 		return json_decode((string) json_encode($out), true);
+	}
+
+	/**
+	 * The person's own named layouts: [{id, name, base, dock, cards?, columns?, summarySized?}]. At most 20; a name is 1 to
+	 * 40 characters, one line, and unique (ignoring case); an id is "u" and a number, unique; base is the built-in preset
+	 * it rebuilds from. Null when any entry is wrong.
+	 */
+	private static function cleanLayouts(mixed $list): ?array {
+		if (!is_array($list) || !array_is_list($list) || count($list) > self::MAX_LAYOUTS) {
+			return null;
+		}
+		$out = [];
+		$ids = $names = [];
+		foreach ($list as $entry) {
+			if (!is_array($entry) || !is_string($entry['id'] ?? null) || !preg_match('/^u[0-9]{1,6}$/', $entry['id'])
+				|| !is_string($entry['base'] ?? null) || !preg_match('/^[a-z][a-z0-9-]{0,31}$/', $entry['base'])
+				|| !is_string($entry['name'] ?? null) || $entry['name'] !== trim($entry['name']) || preg_match('/[\x00-\x1f]/', $entry['name'])) {
+				return null;
+			}
+			$len = mb_strlen($entry['name']);
+			$low = mb_strtolower($entry['name']);
+			if ($len < 1 || $len > self::MAX_LAYOUT_NAME || isset($ids[$entry['id']]) || isset($names[$low])) {
+				return null;
+			}
+			$kept = self::cleanArrangement($entry);
+			if ($kept === null) {
+				return null;
+			}
+			$ids[$entry['id']] = $names[$low] = true;
+			$out[] = ['id' => $entry['id'], 'name' => $entry['name'], 'base' => $entry['base']] + $kept;
+		}
+		return $out;
+	}
+
+	/** What Save keeps of an arrangement: the dock, and optionally the cards, the hidden columns and whether the Summary was sized by hand. */
+	private static function cleanArrangement(mixed $e): ?array {
+		if (!is_array($e) || !is_array($e['dock'] ?? null) || !self::plainJson($e['dock'], 0)) {
+			return null;
+		}
+		$out = ['dock' => $e['dock']];
+		if (array_key_exists('cards', $e)) {
+			$cards = self::cleanCardList($e['cards']);
+			if ($cards === null) {
+				return null;
+			}
+			$out['cards'] = $cards;
+		}
+		if (array_key_exists('columns', $e)) {
+			$columns = self::cleanColumnLists($e['columns']);
+			if ($columns === null) {
+				return null;
+			}
+			if ($columns) {
+				$out['columns'] = $columns;
+			}
+		}
+		if (array_key_exists('summarySized', $e)) {
+			if (!is_bool($e['summarySized'])) {
+				return null;
+			}
+			if ($e['summarySized']) {
+				$out['summarySized'] = true;
+			}
+		}
+		return $out;
 	}
 
 	/**

@@ -56,6 +56,7 @@
 	var saveTimer = null;
 	var layoutSave = null;   // the server's refusal of the last save, for the alert strip
 	function save() {
+		paintDirty();
 		clearTimeout(saveTimer);
 		saveTimer = setTimeout(function () {
 			if (!window.RW || !boot.me) { return; }
@@ -129,7 +130,7 @@
 		dropPhone();
 		phoneEl.hidden = false;
 		dockEl.hidden = true;
-		var order = L.phoneOrder(prefs.active, have, entryIds);
+		var order = L.phoneOrder(baseId(prefs.active), have, entryIds);
 		order.forEach(function (id, i) {
 			var sec = document.createElement('section');
 			sec.className = 'phone-win';
@@ -469,7 +470,8 @@
 		if (first) { first.focus(); }
 	}
 
-	function build(presetId) {
+	function build(layoutId) {
+		var presetId = baseId(layoutId);
 		api.clear();
 		var steps = L.plan(presetId, have);
 		steps.forEach(function (s) {
@@ -485,12 +487,12 @@
 		// The Summary takes the height of its cards, not the preset's guess.
 		userSized = false;
 		fitGrowOnly = false;
-		if ((prefs.sized || []).indexOf(presetId) >= 0) { setSized(presetId, false); save(); }
+		if ((prefs.sized || []).indexOf(layoutId) >= 0) { setSized(layoutId, false); save(); }
 		if (steps.some(function (s) { return L.fitsContent(s.id); })) { watchFit(); }
 	}
 
 	function load(presetId) {
-		var dock = prefs.docks[presetId];
+		var dock = prefs.docks[presetId] || (savedEntry(presetId) || {}).dock;
 		var wins = dock ? L.dockWindows(dock) : [];
 		if (dock && wins.length && wins.every(function (id) { return have.indexOf(id) >= 0; })) {
 			try {
@@ -498,7 +500,7 @@
 				api.panels.forEach(function (p) { var t = title(p.id); if (t && p.title !== t) { p.api.setTitle(t); } });
 				// A Summary still at the height the preset gave it has not been sized by hand: it takes its cards' height.
 				userSized = (prefs.sized || []).indexOf(presetId) >= 0;
-				var bp = api.getPanel('boxes'), want = L.size(presetId, 'boxes');
+				var bp = api.getPanel('boxes'), want = L.size(baseId(presetId), 'boxes');
 				if (!userSized && bp && want && bp.group.api.location.type === 'grid') {
 					// Sized by hand (prefs.sized): kept, and it scrolls. Otherwise at the preset's height it follows its
 					// cards, and at another height (saved before the cards were measured) it only grows when cut off.
@@ -548,6 +550,7 @@
 		restoring = true;
 		load(prefs.active);
 		restoring = false;
+		fillLayouts();
 		api.onDidLayoutChange(function () { keepLayout(); redrawSized(); });
 		// A drop on a group's edge makes a split too (dockview's own zones): size what landed in it.
 		api.onDidDrop(function (e) {
@@ -610,25 +613,191 @@
 	function usePreset(id) {
 		if (api) { keepLayout(); }
 		prefs.active = id;
+		// A saved layout brings its cards, columns and Summary height along.
+		var kept = savedEntry(id);
+		if (kept && !prefs.docks[id]) { takeArrangement(kept, id); }
 		save();
-		if (api) { restoring = true; load(id); restoring = false; } else { buildPhone(); }
+		if (api) { restoring = true; load(id); restoring = false; applyCards(); applyColumns(); } else { buildPhone(); }
+		fillLayouts();
 	}
 
 	// ── Top bar: layout menu ────────────────────────────────────────────────
 	var presetSel = $('screen-preset');
-	L.PRESETS.forEach(function (p) {
-		var o = document.createElement('option');
-		o.value = p.id;
-		o.textContent = p.label;
-		presetSel.appendChild(o);
-	});
-	presetSel.value = prefs.active;
-	presetSel.addEventListener('change', function () { usePreset(presetSel.value); });
-	$('screen-reset').addEventListener('click', function () {
-		delete prefs.docks[prefs.active];
+	var dirtyEl = $('screen-dirty');
+	function baseId(id) { return L.baseOf(prefs.layouts, id); }
+	function layoutName(id) { var c = L.choices(prefs.layouts).filter(function (x) { return x.id === id; })[0]; return c ? c.label : id; }
+	/** What was saved for a layout: the person's own entry, or their own version of a built-in; undefined when nothing was. */
+	function savedEntry(id) {
+		var own = (prefs.layouts || []).filter(function (l) { return l.id === id; })[0];
+		return own || (prefs.mine || {})[id];
+	}
+	/** The arrangement now: the dock, and the cards, hidden columns and Summary height that go with it. */
+	function arrangement() {
+		var out = { dock: api.toJSON() };
+		if (prefs.cards) { out.cards = prefs.cards.slice(); }
+		if (prefs.columns) { out.columns = JSON.parse(JSON.stringify(prefs.columns)); }
+		if ((prefs.sized || []).indexOf(prefs.active) >= 0) { out.summarySized = true; }
+		return out;
+	}
+	/** Make a saved arrangement's cards, columns and Summary height the live ones (its dock is loaded by load()). */
+	function takeArrangement(e, id) {
+		if (e.cards) { prefs.cards = e.cards.slice(); } else { delete prefs.cards; delete prefs.cardsSeen; }
+		if (e.columns) { prefs.columns = JSON.parse(JSON.stringify(e.columns)); } else { delete prefs.columns; }
+		setSized(id, !!e.summarySized);
+	}
+	/** Is the live arrangement different from the selected layout's saved one? Nothing saved: nothing to differ from. */
+	function isModified() {
+		var e = savedEntry(prefs.active);
+		if (!e || !api) { return false; }
+		var now = arrangement();
+		return !L.sameLayout(now.dock, e.dock) || JSON.stringify(now.cards || null) !== JSON.stringify(e.cards || null)
+			|| JSON.stringify(now.columns || null) !== JSON.stringify(e.columns || null);
+	}
+	var dirtyTimer = null;
+	function paintDirty() {
+		clearTimeout(dirtyTimer);
+		dirtyTimer = setTimeout(function () { if (dirtyEl) { dirtyEl.hidden = !isModified(); } }, 300);
+	}
+
+	/** The Layout list: the built-in presets, then the person's own, then what can be done with them. */
+	function fillLayouts() {
+		if (!presetSel) { return; }
+		presetSel.textContent = '';
+		var add = function (parent, value, text) { var o = document.createElement('option'); o.value = value; o.textContent = text; parent.appendChild(o); return o; };
+		var ch = L.choices(prefs.layouts);
+		ch.filter(function (c) { return !c.own; }).forEach(function (c) { add(presetSel, c.id, c.label + ((prefs.mine || {})[c.id] ? ' (mine)' : '')); });
+		var mine = ch.filter(function (c) { return c.own; });
+		if (mine.length) {
+			var og = document.createElement('optgroup');
+			og.label = 'My layouts';
+			mine.forEach(function (c) { add(og, c.id, c.label); });
+			presetSel.appendChild(og);
+		}
+		if (api) {
+			var acts = document.createElement('optgroup');
+			acts.label = 'Layout';
+			add(acts, '@saveas', 'Save layout as…');
+			add(acts, '@save', prefs.layouts && savedEntry(prefs.active) && !(prefs.mine || {})[prefs.active] ? 'Save' : 'Save as my ' + layoutName(prefs.active));
+			if (mine.length) { add(acts, '@manage', 'Manage layouts…'); }
+			presetSel.appendChild(acts);
+		}
+		presetSel.value = prefs.active;
+		paintDirty();
+	}
+	function saveLayoutAs() {
+		if ((prefs.layouts || []).length >= L.MAX_LAYOUTS) { window.alert('You can keep ' + L.MAX_LAYOUTS + ' layouts. Delete one in Manage layouts first.'); return; }
+		var name = window.prompt('Name for this layout (it keeps the windows, sizes, cards and columns as they are now):', '');
+		if (name === null) { return; }
+		var why = L.nameProblem(name, prefs.layouts, null);
+		if (why) { window.alert(why); return; }
+		keepLayout();
+		var id = L.nextLayoutId(prefs.layouts);
+		var entry = Object.assign({ id: id, name: L.cleanName(name), base: baseId(prefs.active) }, arrangement());
+		if (entry.summarySized) { setSized(id, true); }
+		prefs.layouts = (prefs.layouts || []).concat([entry]);
+		prefs.active = id;
+		prefs.docks[id] = entry.dock;
 		save();
-		if (api) { restoring = true; build(prefs.active); restoring = false; keepLayout(); } else { buildPhone(); }
+		fillLayouts();
+	}
+	function saveLayout() {
+		var id = prefs.active, own = (prefs.layouts || []).filter(function (l) { return l.id === id; })[0];
+		if (!window.confirm(own ? 'Replace "' + own.name + '" with the arrangement now?' : 'Keep the arrangement now as your own ' + layoutName(id) + '? Reset brings back the built-in one.')) { return; }
+		keepLayout();
+		var arr = arrangement();
+		if (own) { Object.assign(own, arr); if (!arr.summarySized) { delete own.summarySized; } if (!arr.cards) { delete own.cards; } if (!arr.columns) { delete own.columns; } } else { prefs.mine = Object.assign({}, prefs.mine, (function () { var o = {}; o[id] = arr; return o; })()); }
+		save();
+		fillLayouts();
+	}
+	function resetLayout() {
+		var id = prefs.active, own = (prefs.layouts || []).filter(function (l) { return l.id === id; })[0];
+		if (!own && (prefs.mine || {})[id]) {
+			if (!window.confirm('Go back to the built-in ' + layoutName(id) + '? Your saved version of it is dropped.')) { return; }
+			delete prefs.mine[id];
+			if (!Object.keys(prefs.mine).length) { delete prefs.mine; }
+		}
+		delete prefs.docks[id];
+		if (own) { takeArrangement(own, id); }
+		save();
+		if (api) {
+			restoring = true;
+			if (own) { load(id); } else { build(id); }
+			restoring = false;
+			keepLayout();
+			applyCards();
+			applyColumns();
+		} else { buildPhone(); }
+		fillLayouts();
+	}
+	var layoutsPop = null;
+	function closeManage() { if (layoutsPop) { layoutsPop.remove(); layoutsPop = null; } }
+	function manageLayouts() {
+		closeManage();
+		var pop = document.createElement('div');
+		pop.className = 'layouts-pop';
+		pop.setAttribute('role', 'dialog');
+		pop.setAttribute('aria-label', 'Manage layouts');
+		var h = document.createElement('h3');
+		h.textContent = 'My layouts';
+		pop.appendChild(h);
+		(prefs.layouts || []).forEach(function (l) {
+			var row = document.createElement('div');
+			row.className = 'layouts-row';
+			row.setAttribute('data-layout', l.id);
+			var nm = document.createElement('span');
+			nm.className = 'layouts-name';
+			nm.textContent = l.name;
+			row.appendChild(nm);
+			[['Rename', function () {
+				var to = window.prompt('New name:', l.name);
+				if (to === null) { return; }
+				var why = L.nameProblem(to, prefs.layouts, l.id);
+				if (why) { window.alert(why); return; }
+				l.name = L.cleanName(to);
+				save();
+				fillLayouts();
+				manageLayouts();
+			}], ['Delete', function () {
+				if (!window.confirm('Delete the layout "' + l.name + '"?')) { return; }
+				prefs.layouts = prefs.layouts.filter(function (x) { return x.id !== l.id; });
+				if (!prefs.layouts.length) { delete prefs.layouts; }
+				delete prefs.docks[l.id];
+				setSized(l.id, false);
+				if (prefs.active === l.id) { usePreset(l.base); } else { save(); fillLayouts(); }
+				manageLayouts();
+			}]].forEach(function (b) {
+				var btn = document.createElement('button');
+				btn.type = 'button';
+				btn.className = 'btn btn-s';
+				btn.textContent = b[0];
+				btn.addEventListener('click', b[1]);
+				row.appendChild(btn);
+			});
+			pop.appendChild(row);
+		});
+		if (!(prefs.layouts || []).length) {
+			var none = document.createElement('p');
+			none.className = 'empty';
+			none.textContent = 'No layouts of your own yet. Choose "Save layout as…" in the Layout list.';
+			pop.appendChild(none);
+		}
+		var done = document.createElement('button');
+		done.type = 'button';
+		done.className = 'btn btn-s';
+		done.textContent = 'Done';
+		done.addEventListener('click', closeManage);
+		pop.appendChild(done);
+		document.body.appendChild(pop);
+		layoutsPop = pop;
+	}
+	fillLayouts();
+	presetSel.addEventListener('change', function () {
+		var v = presetSel.value;
+		if (v.charAt(0) !== '@') { usePreset(v); return; }
+		presetSel.value = prefs.active;
+		if (v === '@saveas') { saveLayoutAs(); } else if (v === '@save') { saveLayout(); } else if (v === '@manage') { manageLayouts(); }
 	});
+	$('screen-reset').addEventListener('click', resetLayout);
 	$('screen-add').addEventListener('click', function () { palette.show(); });
 	// The shortcut the button shows is the one this keyboard has: Cmd-K on a Mac, Ctrl-K elsewhere (both open it).
 	(function () {
@@ -648,7 +817,7 @@
 			var wins = have.map(function (id) {
 				return { label: title(id), note: L.whereText(windowInfo(id)), run: function () { addWindow(id); } };
 			});
-			var lay = L.PRESETS.map(function (p) { return { label: 'Layout: ' + p.label, note: p.id === prefs.active ? 'now' : '', run: function () { presetSel.value = p.id; usePreset(p.id); } }; });
+			var lay = L.choices(prefs.layouts).map(function (p) { return { label: 'Layout: ' + p.label, note: p.id === prefs.active ? 'now' : '', run: function () { presetSel.value = p.id; usePreset(p.id); } }; });
 			return wins.concat(lay, [{ label: 'Reset this layout to its preset', note: '', run: function () { $('screen-reset').click(); } }]);
 		}
 		function paint() {

@@ -3197,6 +3197,18 @@ check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engine
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => []])['cards'] === [], 'screen prefs: an empty card list (every card hidden) is kept');
 check(!array_key_exists('cards', \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer'])), 'screen prefs: no cards saved means the default set');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cards' => ['race', 'tires'], 'cardsSeen' => ['race', 'pace', 'tires']])['cardsSeen'] === ['race', 'pace', 'tires'], 'screen prefs: the cards a saved list has been brought up to date with are kept');
+$lyDock = ['grid' => ['root' => ['type' => 'leaf', 'data' => ['views' => ['laps']], 'size' => 100], 'width' => 100, 'height' => 100, 'orientation' => 'HORIZONTAL'], 'panels' => ['laps' => ['id' => 'laps', 'contentComponent' => 'laps']]];
+$lyScreen = fn (array $extra) => \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'u1', 'docks' => [], 'layouts' => [array_merge(['id' => 'u1', 'name' => 'Pit stop', 'base' => 'engineer', 'dock' => $lyDock, 'cards' => ['race', 'tires'], 'columns' => ['laps' => ['jugsToFull']], 'summarySized' => true], $extra)]]);
+$lyKept = $lyScreen([]);
+check($lyKept !== null && $lyKept['layouts'][0]['name'] === 'Pit stop' && $lyKept['layouts'][0]['cards'] === ['race', 'tires'] && $lyKept['layouts'][0]['columns'] === ['laps' => ['jugsToFull']] && $lyKept['layouts'][0]['summarySized'] === true && $lyKept['active'] === 'u1', 'saved layouts: a named layout keeps its dock, cards, columns and the Summary flag');
+check($lyScreen(['name' => '']) === null && $lyScreen(['name' => str_repeat('x', 41)]) === null && $lyScreen(['name' => ' padded']) === null && $lyScreen(['name' => "two\nlines"]) === null && $lyScreen(['name' => 'Ok name']) !== null && $lyScreen(['name' => str_repeat('é', 40)]) !== null, 'saved layouts: a name is 1 to 40 characters on one line, not padded');
+check($lyScreen(['id' => 'x1']) === null && $lyScreen(['id' => 'u']) === null && $lyScreen(['base' => 'Bad Base']) === null && $lyScreen(['dock' => 'no']) === null && $lyScreen(['cards' => ['race', 'race']]) === null && $lyScreen(['columns' => ['laps' => ['bad key']]]) === null && $lyScreen(['summarySized' => 'yes']) === null, 'saved layouts: a bad id, base, dock, card list, column list or flag refuses the whole document');
+$lyTwo = fn (array $b) => \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'docks' => [], 'layouts' => [['id' => 'u1', 'name' => 'Pit stop', 'base' => 'engineer', 'dock' => $lyDock], array_merge(['id' => 'u2', 'name' => 'Quali', 'base' => 'timing', 'dock' => $lyDock], $b)]]);
+check($lyTwo([]) !== null && $lyTwo(['name' => 'pit STOP']) === null && $lyTwo(['id' => 'u1']) === null, 'saved layouts: names are unique ignoring case, and so are ids');
+$lyMany = fn (int $n) => \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'docks' => [], 'layouts' => array_map(fn ($i) => ['id' => 'u' . $i, 'name' => 'L' . $i, 'base' => 'engineer', 'dock' => $lyDock], range(1, $n))]);
+check($lyMany(20) !== null && count($lyMany(20)['layouts']) === 20 && $lyMany(21) === null, 'saved layouts: at most 20');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'docks' => [], 'mine' => ['engineer' => ['dock' => $lyDock, 'cards' => ['race']]]])['mine']['engineer']['cards'] === ['race']
+	&& \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'docks' => [], 'mine' => ['engineer' => ['dock' => 'x']]]) === null, 'saved layouts: a person\'s own version of a built-in keeps its dock and cards, and must have a dock');
 check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => ['driver-choice-help', 'track-map-key']]) === ['v' => 1, 'all' => false, 'open' => ['driver-choice-help', 'track-map-key']], 'help prefs: the switch and the blocks opened one at a time are kept');
 check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => true]) === ['v' => 1, 'all' => true, 'open' => []], 'help prefs: open may be left out');
 check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => 'yes', 'open' => []]) === null
@@ -3238,7 +3250,7 @@ foreach ([
 	'a non-boolean compact' => ['v' => 1, 'active' => 'timing', 'compact' => 'yes'],
 	'a dock that is not an object' => ['v' => 1, 'active' => 'timing', 'docks' => ['timing' => 'x']],
 	'a bad dock name' => ['v' => 1, 'active' => 'timing', 'docks' => ['../x' => $scDock]],
-	'too many docks' => ['v' => 1, 'active' => 'timing', 'docks' => array_fill_keys(array_map(fn ($i) => 'p' . $i, range(1, 13)), $scDock)],
+	'too many docks' => ['v' => 1, 'active' => 'timing', 'docks' => array_fill_keys(array_map(fn ($i) => 'p' . $i, range(1, 33)), $scDock)],
 	'a long string' => ['v' => 1, 'active' => 'timing', 'docks' => ['timing' => ['panels' => ['x' => str_repeat('y', 501)]]]],
 	'a focus that is not an object' => ['v' => 1, 'active' => 'timing', 'focus' => 'near'],
 	'an unknown comparison set' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'everyone']],
@@ -3255,8 +3267,8 @@ foreach ([
 	check(\RaceWorks\UserPrefs::clean('sheet-screen', $bad) === null, 'screen prefs: refused, ' . $why);
 }
 check($scCall('POST', $upRaw1, json_encode(['layout' => ['v' => 2, 'active' => 'timing']]))->status === 422, 'screen prefs endpoint: a bad document is refused (422)');
-$scBig = ['v' => 1, 'active' => 'timing', 'docks' => ['timing' => ['panels' => array_fill_keys(array_map(fn ($i) => 'w' . $i, range(1, 200)), str_repeat('z', 400))]]];
-check(strlen(json_encode(['layout' => $scBig])) > 61440 && $scCall('POST', $upRaw1, json_encode(['layout' => $scBig]))->status === 413, 'screen prefs endpoint: a body over 60 KB is refused');
+$scBig = ['v' => 1, 'active' => 'timing', 'docks' => ['timing' => ['panels' => array_fill_keys(array_map(fn ($i) => 'w' . $i, range(1, 700)), str_repeat('z', 400))]]];
+check(strlen(json_encode(['layout' => $scBig])) > 245760 && $scCall('POST', $upRaw1, json_encode(['layout' => $scBig]))->status === 413, 'screen prefs endpoint: a body over 240 KB is refused');
 check($upJson($scCall('GET', $upRaw1, null))['layout'] === $scDoc, 'screen prefs endpoint: refused saves leave the stored layout alone');
 foreach (['GET', 'POST'] as $m) {
 	$route = $upRouter->match(new Request($m, '/me/prefs/sheet-screen'));
