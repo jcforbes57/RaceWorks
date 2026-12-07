@@ -32,6 +32,14 @@
 	var notesEl = box.querySelector('.tm-notes');
 	var statusEl = box.querySelector('.tm-status');
 	var chipsEl = box.querySelector('.tm-classes');
+	// The key (notes and legend) is closed by default; whether it is open is remembered in this browser.
+	var keyEl = box.querySelector('.tm-key');
+	if (keyEl) {
+		try { keyEl.open = localStorage.getItem('rw-track-map-key') === '1'; } catch (e) { /* storage blocked: stays closed */ }
+		keyEl.addEventListener('toggle', function () {
+			try { localStorage.setItem('rw-track-map-key', keyEl.open ? '1' : '0'); } catch (e) { /* not remembered */ }
+		});
+	}
 	var url = box.getAttribute('data-url');
 	var fixedCar = box.getAttribute('data-car') || null;
 

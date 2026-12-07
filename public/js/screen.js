@@ -341,23 +341,40 @@
 	var userSized = false;   // the person dragged a border: the window keeps what they made it
 	document.addEventListener('pointerdown', function (e) { if (e.target.closest && e.target.closest('.dv-sash')) { userSized = true; } }, true);
 	var fitTimer = null;
+	var fitGrowOnly = false;   // a restored layout: a Summary taller than its window grows to its cards, but is never shrunk
+	var fitWatch = null;       // the observer that keeps the Summary at its cards' height while their lines come and go
 	function stopFit() { clearInterval(fitTimer); fitTimer = null; }
-	/** Fit the Summary's group to its cards once they have drawn, again as they change, for a few seconds. */
+	/** Set the Summary's group to its cards' height now. */
+	function fitSummary() {
+		if (!api || userSized) { return false; }
+		var p = api.getPanel('boxes');
+		var root = $('readout');
+		if (!p || !root || !root.children.length || p.group.api.location.type !== 'grid') { return false; }
+		var body = root.closest('.dock-body');
+		var head = p.group.element.querySelector('.dv-tabs-and-actions-container');
+		var cs = body ? window.getComputedStyle(body) : null;
+		var chrome = (head ? head.offsetHeight : 36) + (cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 22) + 2;
+		var want = L.fitHeight(root.offsetHeight, chrome, dockEl.clientHeight * 0.6);
+		if (fitGrowOnly && want <= p.group.api.height) { return true; }
+		if (L.needsFit(p.group.api.height, want)) { p.group.api.setSize({ height: want }); }
+		return true;
+	}
+	/**
+	 * Fit the Summary's group to its cards once they have drawn, and again whenever their height changes (a card's
+	 * lower lines appear when its data arrives), until the person drags a border.
+	 */
 	function watchFit() {
 		stopFit();
 		var until = Date.now() + 4000;
 		fitTimer = setInterval(function () {
-			if (!api || userSized || Date.now() > until) { return stopFit(); }
-			var p = api.getPanel('boxes');
-			var root = $('readout');
-			if (!p || !root || !root.children.length || p.group.api.location.type !== 'grid') { return; }
-			var body = root.closest('.dock-body');
-			var head = p.group.element.querySelector('.dv-tabs-and-actions-container');
-			var cs = body ? window.getComputedStyle(body) : null;
-			var chrome = (head ? head.offsetHeight : 36) + (cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 22) + 2;
-			var want = L.fitHeight(root.offsetHeight, chrome, dockEl.clientHeight * 0.6);
-			if (L.needsFit(p.group.api.height, want)) { p.group.api.setSize({ height: want }); }
+			if (userSized || Date.now() > until) { return stopFit(); }
+			fitSummary();
 		}, 150);
+		var root = $('readout');
+		if (root && !fitWatch && window.ResizeObserver) {
+			fitWatch = new ResizeObserver(function () { fitSummary(); });
+			fitWatch.observe(root);
+		}
 	}
 
 	var cardsPop = null, cardsAnchor = null;
@@ -440,6 +457,7 @@
 		if (steps.length) { api.getPanel(steps[0].id).api.setActive(); }
 		// The Summary takes the height of its cards, not the preset's guess.
 		userSized = false;
+		fitGrowOnly = false;
 		if (steps.some(function (s) { return L.fitsContent(s.id); })) { watchFit(); }
 	}
 
@@ -453,7 +471,12 @@
 				// A Summary still at the height the preset gave it has not been sized by hand: it takes its cards' height.
 				userSized = false;
 				var bp = api.getPanel('boxes'), want = L.size(presetId, 'boxes');
-				if (bp && want && bp.group.api.location.type === 'grid' && !L.needsFit(bp.group.api.height, want.height)) { watchFit(); }
+				if (bp && want && bp.group.api.location.type === 'grid') {
+					// At the preset's height it was never sized by hand: it follows its cards. At another height it may
+					// be a person's choice, so it only grows when its cards are cut off.
+					fitGrowOnly = L.needsFit(bp.group.api.height, want.height);
+					watchFit();
+				}
 				return;
 			} catch (e) {
 				log('saved layout "' + presetId + '" could not be restored (' + e.message + '); using the preset');
