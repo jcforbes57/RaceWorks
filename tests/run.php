@@ -3468,6 +3468,12 @@ $fpRows = $a->all('SELECT client_id, status FROM fuel_commands WHERE team_id = :
 check($fpFirst->status === 200 && $fpAgain->status === 200 && count($fpRows) === 1 && $fpRows[0]['client_id'] === $fpPress
 	&& in_array($fpPress, array_column($tsJ($fpAgain)['telemetry']['fuel_commands'] ?? [], 'client_id'), true),
 	'fuel command: a press resent with its client id after it was applied stores nothing new, and the sheet\'s status carries the id');
+check($tsJ($fpFirst)['existing'] === false && $tsJ($fpAgain)['existing'] === true && $tsJ($fpAgain)['status'] === 'applied'
+	&& abs($tsJ($fpAgain)['created_ms'] - (int) floor(microtime(true) * 1000)) < 60000,
+	'fuel command: the reply to a resend says it found the stored command, with its status and when it was pressed; a new press says it is new');
+$fpNew = $tsCall('POST', '/strategy/' . $fpPlan . '/fuel-command', $tsEngineer, null, json_encode(['kind' => 'refuel', 'client_id' => Uuid::v7()]));
+check($fpNew->status === 200 && $tsJ($fpNew)['existing'] === false && (int) $a->value('SELECT COUNT(*) FROM fuel_commands WHERE team_id = :team_id AND asset_id = :c', ['c' => $fpCar]) === 2,
+	'fuel command: a press with a new client id is a new command');
 $rtPost = fn (string $who, string $body) => $tsCall('POST', '/strategy/' . $tsPlan . '/retired', $who, null, $body);
 $rtRow = fn () => $a->find('strategy_plans', $tsPlan);
 check(str_contains($tsSheet, 'id="menu-retire"') && !str_contains($tsCall('GET', '/strategy/' . $tsPlan, $tsViewer)->body, 'id="menu-retire"'), 'retired: the sheet menu offers it to editors, not to viewers');

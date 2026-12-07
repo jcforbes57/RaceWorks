@@ -38,18 +38,30 @@ final class FuelCommands {
 	 * @throws \InvalidArgumentException for an unknown kind or a car that can't take one
 	 */
 	public static function create(Scope $s, string $assetId, string $kind, ?string $userId, ?string $clientId = null): string {
+		return self::press($s, $assetId, $kind, $userId, $clientId)['id'];
+	}
+
+	/**
+	 * create(), saying whether the press was one already stored under its client
+	 * id (existing, with that command's status and when it was pressed), so the
+	 * page can tell a resend that found an older command from a new press.
+	 *
+	 * @return array{id: string, existing: bool, status: ?string, created_at: ?string}
+	 * @throws \InvalidArgumentException for an unknown kind or a car that can't take one
+	 */
+	public static function press(Scope $s, string $assetId, string $kind, ?string $userId, ?string $clientId = null): array {
 		if (!in_array($kind, self::KINDS, true)) {
 			throw new \InvalidArgumentException('Unknown fuel command.');
 		}
 		$clientId = $clientId !== null && Uuid::valid(strtolower($clientId)) ? strtolower($clientId) : null;
-		return (string) $s->transaction(function () use ($s, $assetId, $kind, $userId, $clientId) {
+		return $s->transaction(function () use ($s, $assetId, $kind, $userId, $clientId) {
 			$car = $s->one('SELECT id, podium_device FROM assets WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $assetId]);
 			if ($car === null || (string) $car['podium_device'] === '') {
 				throw new \InvalidArgumentException('This car has no Podium device, so no bridge follows it.');
 			}
-			$same = $clientId === null ? null : $s->value('SELECT id FROM fuel_commands WHERE team_id = :team_id AND client_id = :client', ['client' => $clientId]);
+			$same = $clientId === null ? null : $s->one('SELECT id, status, created_at FROM fuel_commands WHERE team_id = :team_id AND client_id = :client', ['client' => $clientId]);
 			if ($same !== null) {
-				return $same;
+				return ['id' => $same['id'], 'existing' => true, 'status' => $same['status'], 'created_at' => $same['created_at']];
 			}
 			self::expire($s);
 			// A repeat of the newest pending command is the same press; refuel, undo,
@@ -61,10 +73,11 @@ final class FuelCommands {
 			// An undo names the refuel it is for, when the bridge's last report says which
 			// (and nothing is pending ahead of it that could change that).
 			$target = $kind === 'undo' && $newest === null ? self::reportedRefuels($s, $assetId) : null;
-			return $newest !== null && $newest['kind'] === $kind ? $newest['id'] : $s->insert('fuel_commands', [
+			$id = $newest !== null && $newest['kind'] === $kind ? $newest['id'] : $s->insert('fuel_commands', [
 				'asset_id' => $assetId, 'client_id' => $clientId, 'kind' => $kind, 'status' => 'pending', 'created_by' => $userId, 'target' => $target,
 				'created_at' => gmdate('Y-m-d H:i:s') . substr(sprintf('%.3f', microtime(true)), -4),
 			], false);
+			return ['id' => $id, 'existing' => false, 'status' => null, 'created_at' => null];
 		});
 	}
 

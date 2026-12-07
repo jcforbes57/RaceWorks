@@ -671,12 +671,16 @@ final class StrategyController {
 			return Response::json(['error' => 'Choose the car for this run sheet first.'], 422);
 		}
 		try {
-			FuelCommands::create(scope(), $assetId, $kind, Auth::userId(), is_string($clientId) ? $clientId : null);
+			$press = FuelCommands::press(scope(), $assetId, $kind, Auth::userId(), is_string($clientId) ? $clientId : null);
 		} catch (\InvalidArgumentException $e) {
 			return Response::json(['error' => $e->getMessage()], 422);
 		}
 		return Response::json([
 			'ok' => true,
+			// A resend that found the command its client id already made: the page says when, and what became of it.
+			'existing' => $press['existing'],
+			'status' => $press['status'],
+			'created_ms' => $press['created_at'] === null ? null : Telemetry::dtToMs($press['created_at']),
 			'message' => $kind === 'undo' ? 'Undo sent to the bridge.' : 'Refuelled now sent to the bridge.',
 			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
 		]);
