@@ -34,7 +34,9 @@
 	'use strict';
 
 	var VERSION = 1;
-	var MAX_BYTES = 60000;
+	var MAX_BYTES = 240000;
+	var MAX_LAYOUTS = 20;
+	var MAX_NAME = 40;
 
 	// [window, where, relative to, size]: where is right | left | above | below | within (a tab);
 	// size, optional, is the window's group's {height} or {width} in pixels once the preset is built.
@@ -217,11 +219,107 @@
 		return entry.concat(ids.filter(function (id) { return entryIds.indexOf(id) < 0; }));
 	}
 
+	// ── Named layouts ──────────────────────────────────────────────────────
+	// A person's own layouts sit beside the built-in presets: prefs.layouts is a list of {id, name, base, dock, cards?,
+	// columns?, summarySized?}, base the preset it rebuilds from; prefs.mine is the person's own version of a built-in
+	// preset, {preset id: {dock, cards?, columns?, summarySized?}}. Either stores what "Save" took of the arrangement.
+	var LAYOUT_ID = /^u[0-9]{1,6}$/;
+	var COLUMN_KEY = /^[A-Za-z][A-Za-z0-9]{0,23}$/;
+	function isDock(d) { return !!d && typeof d === 'object' && !!d.grid && typeof d.grid === 'object' && !!d.panels && typeof d.panels === 'object'; }
+	/** A saved arrangement's extras (cards, columns, the Summary's hand-set height), or the arrangement without them. */
+	function cleanArrangement(e) {
+		if (!e || typeof e !== 'object' || !isDock(e.dock)) { return null; }
+		var out = { dock: e.dock };
+		var cards = cardIds(e.cards);
+		if (cards) { out.cards = cards; }
+		if (e.columns && typeof e.columns === 'object' && !Array.isArray(e.columns)) {
+			var cols = {};
+			Object.keys(e.columns).slice(0, 8).forEach(function (w) {
+				var list = Array.isArray(e.columns[w]) ? e.columns[w].filter(function (k, i, a) { return typeof k === 'string' && COLUMN_KEY.test(k) && a.indexOf(k) === i; }).slice(0, 40) : [];
+				if (/^[a-z][a-z0-9-]{0,31}$/.test(w) && list.length) { cols[w] = list; }
+			});
+			if (Object.keys(cols).length) { out.columns = cols; }
+		}
+		if (e.summarySized === true) { out.summarySized = true; }
+		return out;
+	}
+	/** The name as it will be kept (trimmed, one line), or '' when it will not do. */
+	function cleanName(name) {
+		var n = typeof name === 'string' ? name.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim() : '';
+		return n.length >= 1 && n.length <= MAX_NAME ? n : '';
+	}
+	/** Why a name cannot be used for a layout (blank, too long, taken by a built-in or another layout), or '' when it can. */
+	function nameProblem(name, layouts, exceptId) {
+		var n = cleanName(name);
+		if (!n) { return 'Give it a name of 1 to ' + MAX_NAME + ' characters.'; }
+		var low = n.toLowerCase();
+		var taken = PRESETS.some(function (p) { return p.label.toLowerCase() === low; }) || (layouts || []).some(function (l) { return l.id !== exceptId && l.name.toLowerCase() === low; });
+		return taken ? 'There is already a layout called "' + n + '".' : '';
+	}
+	function nextLayoutId(layouts) {
+		var n = 1;
+		while ((layouts || []).some(function (l) { return l.id === 'u' + n; })) { n++; }
+		return 'u' + n;
+	}
+	/** The preset a layout id builds from: itself for a built-in, its base for one of the person's own. */
+	function baseOf(layouts, id) {
+		if (preset(id)) { return id; }
+		var l = (layouts || []).filter(function (x) { return x.id === id; })[0];
+		return l && preset(l.base) ? l.base : DEFAULT;
+	}
+	/** The layout choices in order: the built-in presets, then the person's own. */
+	function choices(layouts) {
+		return PRESETS.map(function (p) { return { id: p.id, label: p.label, own: false }; })
+			.concat((layouts || []).map(function (l) { return { id: l.id, label: l.name, own: true }; }));
+	}
+	/**
+	 * Are two docks the same arrangement? Windows, tab order and nesting must match, and each part's share of its row or
+	 * column within a few percent (dockview rounds sizes when a layout is restored in a window of another size).
+	 */
+	function sameLayout(a, b) {
+		if (!isDock(a) || !isDock(b)) { return false; }
+		var TOL = 0.03;
+		var shares = function (kids) {
+			var total = kids.reduce(function (n, k) { return n + (k.size || 0); }, 0) || 1;
+			return kids.map(function (k) { return (k.size || 0) / total; });
+		};
+		function same(x, y) {
+			if (!x || !y || x.type !== y.type) { return false; }
+			if (x.type === 'leaf') { return JSON.stringify((x.data && x.data.views) || []) === JSON.stringify((y.data && y.data.views) || []); }
+			var xs = x.data || [], ys = y.data || [];
+			if (xs.length !== ys.length) { return false; }
+			var sx = shares(xs), sy = shares(ys);
+			return xs.every(function (k, i) { return Math.abs(sx[i] - sy[i]) <= TOL && same(k, ys[i]); });
+		}
+		var ga = a.grid, gb = b.grid;
+		return ga.orientation === gb.orientation && same(ga.root, gb.root)
+			&& ((a.floatingGroups || []).length === (b.floatingGroups || []).length) && ((a.popoutGroups || []).length === (b.popoutGroups || []).length);
+	}
+
 	/** The saved document as the screen uses it, or a fresh one when it is missing, of another version or broken. */
 	function read(doc) {
 		var fresh = { v: VERSION, active: DEFAULT, docks: {}, compact: false };
 		if (!doc || typeof doc !== 'object' || doc.v !== VERSION) { return fresh; }
-		var out = { v: VERSION, active: preset(doc.active) ? doc.active : DEFAULT, docks: {}, compact: doc.compact === true };
+		var out = { v: VERSION, active: DEFAULT, docks: {}, compact: doc.compact === true };
+		// The person's own layouts, and their own versions of the built-in ones.
+		var layouts = [];
+		if (Array.isArray(doc.layouts)) {
+			doc.layouts.slice(0, MAX_LAYOUTS).forEach(function (l) {
+				var arr = l && typeof l === 'object' ? cleanArrangement(l) : null;
+				var name = l ? cleanName(l.name) : '';
+				if (arr && name && LAYOUT_ID.test(l.id) && preset(l.base) && !layouts.some(function (x) { return x.id === l.id || x.name.toLowerCase() === name.toLowerCase(); })) {
+					layouts.push(Object.assign({ id: l.id, name: name, base: l.base }, arr));
+				}
+			});
+		}
+		if (layouts.length) { out.layouts = layouts; }
+		if (doc.mine && typeof doc.mine === 'object' && !Array.isArray(doc.mine)) {
+			var mine = {};
+			Object.keys(doc.mine).forEach(function (k) { var arr = preset(k) ? cleanArrangement(doc.mine[k]) : null; if (arr) { mine[k] = arr; } });
+			if (Object.keys(mine).length) { out.mine = mine; }
+		}
+		var known = function (k) { return !!preset(k) || layouts.some(function (l) { return l.id === k; }); };
+		out.active = known(doc.active) ? doc.active : DEFAULT;
 		var cards = cardIds(doc.cards);
 		if (cards) { out.cards = cards; }
 		// The cards this person's saved list has been brought up to date with (sheet-layout.js withNewCards).
@@ -238,7 +336,7 @@
 		}
 		// Layouts whose Summary height was set by hand: it keeps that height, whatever its cards need.
 		if (Array.isArray(doc.sized)) {
-			var sized = doc.sized.filter(function (k, i) { return typeof k === 'string' && preset(k) && doc.sized.indexOf(k) === i; });
+			var sized = doc.sized.filter(function (k, i) { return typeof k === 'string' && known(k) && doc.sized.indexOf(k) === i; });
 			if (sized.length) { out.sized = sized; }
 		}
 		// The focus car and comparison set ride along; screen-focus.js reads them.
@@ -246,7 +344,7 @@
 		if (doc.docks && typeof doc.docks === 'object') {
 			Object.keys(doc.docks).forEach(function (k) {
 				var d = doc.docks[k];
-				if (preset(k) && d && typeof d === 'object' && d.grid && typeof d.grid === 'object' && d.panels && typeof d.panels === 'object') { out.docks[k] = d; }
+				if (known(k) && isDock(d)) { out.docks[k] = d; }
 			});
 		}
 		return out;
@@ -316,6 +414,7 @@
 
 	return {
 		landing: landing, NATURAL: NATURAL,
+		MAX_LAYOUTS: MAX_LAYOUTS, MAX_NAME: MAX_NAME, cleanName: cleanName, nameProblem: nameProblem, nextLayoutId: nextLayoutId, baseOf: baseOf, choices: choices, sameLayout: sameLayout,
 		VERSION: VERSION, restorable: restorable, MAX_BYTES: MAX_BYTES, PRESETS: PRESETS, DEFAULT: DEFAULT, WHERE: WHERE,
 		preset: preset, plan: plan, size: size, fitsContent: fitsContent, empty: empty, whereText: whereText, fitHeight: fitHeight, needsFit: needsFit, cardIds: cardIds, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows
 	};

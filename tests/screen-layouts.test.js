@@ -192,7 +192,6 @@ test('every window says where its data comes from when empty, never just "nothin
 	assert.strictEqual(L.empty('tires').action, '/garage');
 });
 
-console.log(passed + ' passed');
 
 test('landing: a split of short strips is their natural height, anything that fills keeps its half, side by side is a third', () => {
 	const dock = { width: 1500, height: 900 };
@@ -204,3 +203,70 @@ test('landing: a split of short strips is their natural height, anything that fi
 	assert.deepStrictEqual(L.landing(['field'], 'left', { width: 500, height: 900 }), { width: 240 }, 'never narrower than 240');
 	assert.deepStrictEqual(L.landing(['timeline'], 'above', { width: 800, height: 100 }), { height: 60, min: 60 }, 'never more than 60% of the dock, never under its floor');
 });
+
+const dockOf = (views, extra) => Object.assign({
+	grid: { root: { type: 'branch', size: 800, data: [{ type: 'leaf', size: 200, data: { views: [views[0]] } }, { type: 'leaf', size: 600, data: { views: views.slice(1) } }] }, width: 1000, height: 800, orientation: 'VERTICAL' },
+	panels: views.reduce((o, v) => Object.assign(o, { [v]: { id: v, contentComponent: v } }), {})
+}, extra || {});
+
+test('read keeps a person\'s own layouts and their own versions of the built-in ones, and drops what is wrong with them', () => {
+	const d = dockOf(['boxes', 'laps']);
+	const doc = {
+		v: 1, active: 'u2', docks: { u2: d },
+		layouts: [
+			{ id: 'u1', name: ' Pit  stop ', base: 'engineer', dock: d, cards: ['race'], columns: { laps: ['tires'] }, summarySized: true },
+			{ id: 'u2', name: 'pit stop', base: 'timing', dock: d },
+			{ id: 'u3', name: 'Quali', base: 'timing', dock: d },
+			{ id: 'bad', name: 'x', base: 'timing', dock: d },
+			{ id: 'u4', name: 'No dock', base: 'timing', dock: {} },
+			{ id: 'u5', name: 'No base', base: 'nope', dock: d }
+		],
+		mine: { engineer: { dock: d, cards: ['race'] }, nope: { dock: d }, timing: { dock: 5 } }
+	};
+	const r = L.read(doc);
+	assert.deepStrictEqual(r.layouts.map((l) => [l.id, l.name]), [['u1', 'Pit stop'], ['u3', 'Quali']], 'cleaned names, duplicates (ignoring case) and broken entries dropped');
+	assert.strictEqual(r.layouts[0].summarySized, true);
+	assert.deepStrictEqual(r.layouts[0].columns, { laps: ['tires'] });
+	assert.strictEqual(r.active, 'engineer', 'an active id that is no longer a layout falls back to the default');
+	assert.deepStrictEqual(Object.keys(r.mine), ['engineer']);
+	assert.strictEqual(L.read(Object.assign({}, doc, { active: 'u3' })).active, 'u3');
+	assert.deepStrictEqual(Object.keys(L.read(Object.assign({}, doc, { active: 'u3' })).docks), [], 'a dock for an unknown layout is dropped');
+});
+
+test('layout names: 1 to 40 characters, not a built-in\'s name, not another layout\'s (ignoring case)', () => {
+	const mine = [{ id: 'u1', name: 'Pit stop' }];
+	assert.strictEqual(L.nameProblem('Quali', mine, null), '');
+	assert.match(L.nameProblem('', mine, null), /1 to 40/);
+	assert.match(L.nameProblem('x'.repeat(41), mine, null), /1 to 40/);
+	assert.match(L.nameProblem('pit STOP', mine, null), /already/);
+	assert.strictEqual(L.nameProblem('pit STOP', mine, 'u1'), '', 'renaming a layout to its own name with another case is fine');
+	assert.match(L.nameProblem('Race engineer', mine, null), /already/, 'a built-in\'s name is taken');
+	assert.strictEqual(L.cleanName('  a\n b  '), 'a b');
+});
+
+test('ids and choices: the next id is the lowest free, and the built-ins come before the person\'s own', () => {
+	assert.strictEqual(L.nextLayoutId([]), 'u1');
+	assert.strictEqual(L.nextLayoutId([{ id: 'u1' }, { id: 'u3' }]), 'u2');
+	const ch = L.choices([{ id: 'u1', name: 'Mine' }]);
+	assert.deepStrictEqual(ch.map((c) => c.own), [false, false, false, false, false, true]);
+	assert.strictEqual(L.baseOf([{ id: 'u1', base: 'timing' }], 'u1'), 'timing');
+	assert.strictEqual(L.baseOf([], 'strategy'), 'strategy');
+	assert.strictEqual(L.baseOf([], 'gone'), L.DEFAULT);
+});
+
+test('sameLayout: same windows and nesting, shares within a few percent; a moved window, a resized row or a new tab is a difference', () => {
+	const a = dockOf(['boxes', 'laps']);
+	assert.strictEqual(L.sameLayout(a, JSON.parse(JSON.stringify(a))), true);
+	const scaled = dockOf(['boxes', 'laps']);
+	scaled.grid.root.size = 400; scaled.grid.root.data[0].size = 101; scaled.grid.root.data[1].size = 299;
+	assert.strictEqual(L.sameLayout(a, scaled), true, 'another window size, the same shares');
+	const resized = dockOf(['boxes', 'laps']);
+	resized.grid.root.data[0].size = 400; resized.grid.root.data[1].size = 400;
+	assert.strictEqual(L.sameLayout(a, resized), false);
+	assert.strictEqual(L.sameLayout(a, dockOf(['boxes', 'laps', 'runs'])), false, 'a tab added');
+	assert.strictEqual(L.sameLayout(a, dockOf(['laps', 'boxes'])), false, 'windows swapped');
+	assert.strictEqual(L.sameLayout(a, Object.assign(dockOf(['boxes', 'laps']), { floatingGroups: [{}] })), false);
+	assert.strictEqual(L.sameLayout(a, null), false);
+});
+
+console.log(passed + ' passed');

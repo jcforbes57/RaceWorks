@@ -189,3 +189,12 @@ body.drag-float .screen-dock { box-shadow: inset 0 0 0 3px rgba(255, 107, 53, 0.
 .dock-flash { position: fixed; z-index: 99991; box-sizing: border-box; pointer-events: none; border: 4px solid var(--orange, #ff6b35); background: rgba(255, 107, 53, 0.22); box-shadow: 0 0 30px rgba(255, 107, 53, 0.8); animation: dock-flash 1.4s ease-out 1 both; }
 /* A floating window stands off the dock: its own edge and shadow. */
 .dockview-theme-dark .dv-groupview-floating { box-shadow: 0 0 0 2px var(--orange, #ff6b35), 0 14px 44px rgba(0, 0, 0, 0.85); }
+
+/* Layouts: the "modified" mark beside the Layout list, and the Manage layouts list. */
+.layout-dirty { margin-left: 6px; padding: 0 6px; border: 1px solid var(--orange, #ff8c1a); border-radius: 9px; color: var(--orange, #ff8c1a); font-size: 0.7rem; }
+.layout-dirty[hidden] { display: none; }
+.layouts-pop { position: fixed; top: 70px; right: 20px; z-index: 60; min-width: 300px; max-width: 420px; padding: 12px 14px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); }
+.layouts-pop h3 { margin: 0 0 8px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-2); }
+.layouts-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.layouts-row .layouts-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layouts-pop > .btn { margin-top: 8px; }
