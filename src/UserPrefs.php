@@ -13,10 +13,21 @@ use RaceWorks\Core\Db;
  * "sheet-layout": which header boxes, panels and lap-table columns the run
  * sheet shows (public/js/sheet-layout.js owns the meaning of the names; the
  * server only checks the shape and the size).
+ *
+ * "sheet-screen": the control screen's layout, {v: 1, active, docks: {preset:
+ * dockview layout}, compact} (public/js/screen-layouts.js owns the presets and
+ * dockview the layout's inside; the server checks the shape, the depth and
+ * the size).
  */
 final class UserPrefs {
 	public const SHEET_LAYOUT = 'sheet-layout';
+	public const SHEET_SCREEN = 'sheet-screen';
 	public const MAX_BYTES = 4096;
+	public const SCREEN_MAX_BYTES = 61440;
+	private const SCREEN_VERSION = 1;
+	private const SCREEN_MAX_DOCKS = 12;
+	private const SCREEN_MAX_DEPTH = 32;
+	private const SCREEN_MAX_STRING = 500;
 	private const PRESETS = ['focused', 'dense', 'custom'];
 	private const MAPS = ['boxes', 'panels', 'columns'];
 	private const FLAGS = ['timeline', 'lapClock', 'lapSectors'];
@@ -36,7 +47,7 @@ final class UserPrefs {
 			return false;
 		}
 		$json = json_encode($clean, JSON_UNESCAPED_UNICODE);
-		if ($json === false || strlen($json) > self::MAX_BYTES) {
+		if ($json === false || strlen($json) > self::maxBytes($key)) {
 			return false;
 		}
 		$db->run(
@@ -47,9 +58,67 @@ final class UserPrefs {
 		return true;
 	}
 
+	/** The largest document stored for a key, in bytes of JSON. */
+	public static function maxBytes(string $key): int {
+		return $key === self::SHEET_SCREEN ? self::SCREEN_MAX_BYTES : self::MAX_BYTES;
+	}
+
 	/** The canonical form of a value for a key, or null if it isn't acceptable. */
 	public static function clean(string $key, array $doc): ?array {
-		return $key === self::SHEET_LAYOUT ? self::cleanLayout($doc) : null;
+		return match ($key) {
+			self::SHEET_LAYOUT => self::cleanLayout($doc),
+			self::SHEET_SCREEN => self::cleanScreen($doc),
+			default => null,
+		};
+	}
+
+	private static function cleanScreen(array $doc): ?array {
+		if (($doc['v'] ?? null) !== self::SCREEN_VERSION || !is_string($doc['active'] ?? null) || !preg_match('/^[a-z][a-z0-9-]{0,31}$/', $doc['active'])) {
+			return null;
+		}
+		$out = ['v' => self::SCREEN_VERSION, 'active' => $doc['active'], 'compact' => false, 'docks' => []];
+		if (array_key_exists('compact', $doc)) {
+			if (!is_bool($doc['compact'])) {
+				return null;
+			}
+			$out['compact'] = $doc['compact'];
+		}
+		$docks = $doc['docks'] ?? [];
+		if (!is_array($docks) || count($docks) > self::SCREEN_MAX_DOCKS) {
+			return null;
+		}
+		foreach ($docks as $name => $dock) {
+			if (!is_string($name) || !preg_match('/^[a-z][a-z0-9-]{0,31}$/', $name) || !is_array($dock) || !self::plainJson($dock, 0)) {
+				return null;
+			}
+			$out['docks'][$name] = $dock;
+		}
+		$out['docks'] = (object) $out['docks'];
+		return json_decode((string) json_encode($out), true);
+	}
+
+	/** Nested arrays of scalars, no deeper than the cap, with short strings and keys. */
+	private static function plainJson(array $value, int $depth): bool {
+		if ($depth > self::SCREEN_MAX_DEPTH) {
+			return false;
+		}
+		foreach ($value as $k => $v) {
+			if (is_string($k) && strlen($k) > self::SCREEN_MAX_STRING) {
+				return false;
+			}
+			if (is_array($v)) {
+				if (!self::plainJson($v, $depth + 1)) {
+					return false;
+				}
+			} elseif (is_string($v)) {
+				if (strlen($v) > self::SCREEN_MAX_STRING) {
+					return false;
+				}
+			} elseif ($v !== null && !is_bool($v) && !is_int($v) && !is_float($v)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static function cleanLayout(array $doc): ?array {

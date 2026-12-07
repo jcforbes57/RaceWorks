@@ -1,0 +1,93 @@
+// Tests for public/js/screen-layouts.js: presets, the saved layout document, the phone order. Run: node tests/screen-layouts.test.js
+const assert = require('assert');
+const L = require('../public/js/screen-layouts.js');
+let passed = 0;
+function test(name, fn) {
+	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
+}
+// Every window the run sheet registers (strategy.js, windows/sheet-panels.js, windows/adapters.js).
+const ALL = ['boxes', 'timeline', 'lap-clock', 'laps', 'tires', 'runs', 'fuel-plan', 'pressures', 'stops', 'flags', 'stats',
+	'plan-numbers', 'driver-rates', 'strategy', 'rivals', 'track-map', 'field', 'race-control'];
+const ENTRY = ['laps', 'runs', 'fuel-plan', 'pressures', 'driver-rates'];
+const RACE = ALL.filter((id) => id !== 'runs');
+
+test('the five presets of the design, Race engineer the default', () => {
+	assert.deepStrictEqual(L.PRESETS.map((p) => p.label), ['Race engineer', 'Strategy', 'Timing', 'Mechanic: pressures', 'Mechanic: fuel']);
+	assert.strictEqual(L.DEFAULT, 'engineer');
+});
+
+test('every preset step names a known window, a known place, and a window opened before it', () => {
+	L.PRESETS.forEach((p) => {
+		const seen = [];
+		p.steps.forEach((s, i) => {
+			assert.ok(ALL.includes(s[0]), p.id + ': unknown window ' + s[0]);
+			if (i === 0) { assert.strictEqual(s.length, 1, p.id + ': the first step has no reference'); } else {
+				assert.ok(L.WHERE.includes(s[1]), p.id + ': ' + s[1]);
+				assert.ok(seen.includes(s[2]), p.id + ': ' + s[0] + ' refers to ' + s[2] + ' before it opens');
+			}
+			seen.push(s[0]);
+		});
+	});
+});
+
+test('sizes: a height or a width in pixels, on steps that split (a tab takes its group\'s size)', () => {
+	L.PRESETS.forEach((p) => p.steps.forEach((s) => {
+		if (!s[3]) { return; }
+		assert.ok(s[1] && s[1] !== 'within', p.id + ': ' + s[0] + ' is a tab, its size would be its group\'s');
+		const keys = Object.keys(s[3]);
+		assert.ok(keys.length === 1 && ['height', 'width'].includes(keys[0]) && s[3][keys[0]] > 30, p.id + ': ' + JSON.stringify(s[3]));
+		assert.strictEqual(keys[0] === 'height', s[1] === 'above' || s[1] === 'below', p.id + ': ' + s[0] + ' sets the size its split moves');
+	}));
+	assert.deepStrictEqual(L.size('engineer', 'boxes'), { height: 184 });
+	assert.strictEqual(L.size('engineer', 'laps'), null);
+});
+
+test('every window is in at least one preset', () => {
+	const used = new Set([].concat(...L.PRESETS.map((p) => p.steps.map((s) => s[0]))));
+	assert.deepStrictEqual(ALL.filter((id) => !used.has(id)), []);
+});
+
+test('plan skips windows this sheet lacks; a step whose reference was skipped goes beside the last window', () => {
+	const have = RACE.filter((id) => id !== 'field');   // no live timing on this event
+	const steps = L.plan('engineer', have);
+	assert.ok(!steps.some((s) => s.id === 'field' || s.id === 'runs'));
+	assert.deepStrictEqual(steps[0], { id: 'laps', where: null, ref: null });
+	const rivals = steps.find((s) => s.id === 'rivals');
+	assert.deepStrictEqual(rivals, { id: 'rivals', where: 'within', ref: 'lap-clock' });
+	assert.deepStrictEqual(steps.find((s) => s.id === 'strategy'), { id: 'strategy', where: 'within', ref: 'rivals' });
+});
+
+test('plan for an unknown preset is the default\'s; practice gets Practice runs', () => {
+	assert.deepStrictEqual(L.plan('nope', RACE), L.plan('engineer', RACE));
+	const prac = ALL.filter((id) => !['strategy', 'rivals', 'plan-numbers'].includes(id));
+	assert.ok(L.plan('pressures', prac).some((s) => s.id === 'runs'));
+});
+
+test('phones: the preset\'s windows, data entry first, otherwise in the preset\'s order', () => {
+	assert.deepStrictEqual(L.phoneOrder('fuel', RACE, ENTRY), ['fuel-plan', 'driver-rates', 'laps', 'boxes', 'stops', 'stats']);
+	assert.deepStrictEqual(L.phoneOrder('engineer', RACE, ENTRY).slice(0, 2), ['laps', 'pressures']);
+});
+
+test('read: a missing, old-version or broken document is a fresh one; unknown presets and bad docks are dropped', () => {
+	const fresh = { v: 1, active: 'engineer', docks: {}, compact: false };
+	assert.deepStrictEqual(L.read(null), fresh);
+	assert.deepStrictEqual(L.read({ v: 0, active: 'timing' }), fresh);
+	const dock = { grid: { root: {} }, panels: { laps: { id: 'laps', contentComponent: 'laps' } } };
+	const r = L.read({ v: 1, active: 'timing', compact: true, docks: { timing: dock, bogus: dock, strategy: { grid: 1 } } });
+	assert.deepStrictEqual(r, { v: 1, active: 'timing', docks: { timing: dock }, compact: true });
+	assert.strictEqual(L.read({ v: 1, active: 'bogus' }).active, 'engineer');
+	assert.deepStrictEqual(L.dockWindows(dock), ['laps']);
+});
+
+test('fit: over the size cap, the other presets\' docks go first, the active one last', () => {
+	const big = { grid: { root: { pad: 'x'.repeat(L.MAX_BYTES / 2) } }, panels: {} };
+	const doc = { v: 1, active: 'timing', docks: { engineer: big, timing: big, fuel: big }, compact: false };
+	const out = L.fit(doc);
+	assert.deepStrictEqual(Object.keys(out.docks), ['timing']);
+	assert.ok(JSON.stringify(out).length <= L.MAX_BYTES);
+	const huge = { v: 1, active: 'timing', docks: { timing: { grid: { root: { pad: 'x'.repeat(L.MAX_BYTES) } }, panels: {} } }, compact: false };
+	assert.deepStrictEqual(L.fit(huge).docks, {});
+	assert.strictEqual(Object.keys(doc.docks).length, 3, 'fit does not change what it is given');
+});
+
+console.log(passed + ' passed');

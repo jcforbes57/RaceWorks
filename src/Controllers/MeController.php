@@ -15,20 +15,29 @@ use RaceWorks\UserPrefs;
 final class MeController {
 	/** GET /me/prefs/sheet-layout → {"layout": {...} | null}; POST {"layout": {...}} saves it. */
 	public function sheetLayout(Request $request): Response {
+		return $this->pref($request, UserPrefs::SHEET_LAYOUT);
+	}
+
+	/** The control screen's layout (public/js/screen.js): GET it, or POST {layout}. */
+	public function sheetScreen(Request $request): Response {
+		return $this->pref($request, UserPrefs::SHEET_SCREEN);
+	}
+
+	private function pref(Request $request, string $key): Response {
 		$userId = Auth::userId();
 		if ($userId === null) {
 			return Response::json(['error' => 'sign in'], 401);
 		}
 		if (!$request->isPost()) {
-			return Response::json(['layout' => UserPrefs::get(db(), $userId, UserPrefs::SHEET_LAYOUT)]);
+			return Response::json(['layout' => UserPrefs::get(db(), $userId, $key)]);
 		}
-		if (strlen($request->body()) > UserPrefs::MAX_BYTES) {
+		if (strlen($request->body()) > UserPrefs::maxBytes($key)) {
 			return Response::json(['error' => 'too_large'], 413);
 		}
 		$layout = $request->json()['layout'] ?? null;
-		if (!is_array($layout) || !UserPrefs::set(db(), $userId, UserPrefs::SHEET_LAYOUT, $layout)) {
+		if (!is_array($layout) || !UserPrefs::set(db(), $userId, $key, $layout)) {
 			return Response::json(['error' => 'invalid'], 422);
 		}
-		return Response::json(['layout' => UserPrefs::get(db(), $userId, UserPrefs::SHEET_LAYOUT)]);
+		return Response::json(['layout' => UserPrefs::get(db(), $userId, $key)]);
 	}
 }
