@@ -119,6 +119,24 @@
 	// ── Choosing the source (timing-source.js) ──────────────────────────────
 
 	/** Decide again, and open or close each feed to match. */
+	/**
+	 * A Red Mist access token from our server (boot.redmistToken), kept until
+	 * 30 s before it expires; null reads Red Mist anonymously (no
+	 * credentials configured, or the server couldn't get one).
+	 */
+	var tokenKept = null;
+	function redmistToken() {
+		if (!boot.redmistToken) { return Promise.resolve(null); }
+		if (tokenKept && tokenKept.until > Date.now()) { return Promise.resolve(tokenKept.token); }
+		return fetch(boot.redmistToken, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+			.then(function (r) { return r.ok ? r.json() : null; })
+			.then(function (j) {
+				var until = j && j.token ? Date.parse(j.expires_utc) - 30000 : NaN;
+				tokenKept = j && j.token && isFinite(until) ? { token: j.token, until: until } : null;
+				return tokenKept ? tokenKept.token : null;
+			}, function () { return null; });
+	}
+
 	function decide() {
 		if (!on) { return; }
 		var now = Date.now();
@@ -130,7 +148,7 @@
 		if (light) { light.setAttribute('data-source', choice.source || ''); }
 		// Red Mist: runs while its event is live; on the backup, as a slow probe.
 		if (choice.wantRedMist && !feed) {
-			feed = new RM.Feed({ eventId: boot.redmist, onChange: onRedMist, onStatus: function () { if (on) { decide(); } } });
+			feed = new RM.Feed({ eventId: boot.redmist, token: redmistToken, onChange: onRedMist, onStatus: function () { if (on) { decide(); } } });
 			feed.start();
 		} else if (!choice.wantRedMist && feed) {
 			feed.stop();

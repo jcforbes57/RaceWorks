@@ -146,7 +146,8 @@ final class LapFlags {
 	 * (if any) elsewhere. Null when neither says.
 	 */
 	public function forLap(array $plan, ?string $sessionId, int $startMs, int $endMs): ?string {
-		$race = $this->s->value('SELECT race_monitor_race FROM events WHERE id = :id AND team_id = :team_id', ['id' => $plan['event_id']]);
+		$event = $this->s->one('SELECT race_monitor_race, redmist_event FROM events WHERE id = :id AND team_id = :team_id', ['id' => $plan['event_id']]);
+		$race = $event ? Timing::raceKey($event) : null;
 		$official = $race ? $this->officialPeriods((string) $race, $startMs, $endMs) : [];
 		$ft200 = $sessionId === null ? [] : (new Telemetry($this->s))->flagPeriods($sessionId, ['track']);
 		return Telemetry::lapFlag(self::merge($official, $ft200), $startMs, $endMs);

@@ -73,7 +73,7 @@ function snapshotAt(rows, atMs, opts) {
 	const cars = Object.values(latest);
 	const any = rows[0] || {};
 	return sessionArray({
-		0: Number(any.eid), 1: 'Test event', 2: Number(any.sid), 3: opts.name || 'Sunday - 7 hour', 4: 0, 5: opts.timeToGo || '06:00:00',
+		0: Number(any.eid), 1: 'Test event', 2: opts.sid === undefined ? Number(any.sid) : opts.sid, 3: opts.name === undefined ? 'Sunday - 7 hour' : opts.name, 4: 0, 5: opts.timeToGo || '06:00:00',
 		6: '', 7: hms(atMs), 8: false, 12: true,
 		13: cars.map((r) => [r.n, 'Team ' + r.n, 'Team ' + r.n, r.class]),
 		14: cars.map((r) => carArray(r, opts.date)),

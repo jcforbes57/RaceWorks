@@ -199,8 +199,8 @@ short keys in the table.
 | 5 | bt | bestTime `"HH:MM:SS.mmm"` | `bestMs` |
 | 6 | bl | bestLap | `bestLap` |
 | 7, 8 | ibt, btc | isBestTime, isBestTimeClass | |
-| 9, 10 | cg, cd | in-class gap to leader, to the car ahead (text) | `classGapText`, `classDiffText` |
-| 11, 12 | og, od | overall gap to leader, to the car ahead (text) | `gapText`, `diffText` |
+| 9, 10 | cg, cd | in class: gap to the car ahead, difference to the leader (text; cg is blank for the leader and on some rows where the car ahead leads) | `classGapText`, `classDiffText` |
+| 11, 12 | og, od | overall: gap to the car ahead, difference to the leader (text) | `gapText`, `diffText` |
 | 13 | ttm | totalTime (race time at the line) | `totalMs` |
 | 14 | ltm | lastLapTime | `lastMs` |
 | 15 | llp | lastLapCompleted | `laps` |

@@ -31,4 +31,12 @@ return [
 
 	// true only on a development machine: shows full error details in the browser.
 	'debug' => false,
+
+	// Red Mist developer credentials (redmist.racing → Developers). With them,
+	// run sheets read Red Mist live timing with a token the server mints
+	// (the secret stays here); blank reads it anonymously.
+	'redmist' => [
+		'client_id' => '',
+		'client_secret' => '',
+	],
 ];

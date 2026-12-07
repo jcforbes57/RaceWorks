@@ -673,7 +673,20 @@ final class StrategyController {
 			'post' => $post,
 			// Live timing on for this sheet: off, no screen reads Red Mist or Race Monitor.
 			'on' => (bool) $plan['timing_fill'],
+			// Where the page gets a Red Mist token; null reads Red Mist anonymously.
+			'redmistToken' => $redmist !== null && \RaceWorks\RedMistToken::configured() ? url('/strategy/' . $plan['id'] . '/redmist-token') : null,
 		];
+	}
+
+	/**
+	 * A Red Mist access token for this sheet's live timing:
+	 * {token, expires_utc}, or {token: null} when none can be had (no
+	 * credentials, or Red Mist refused), and the page reads anonymously.
+	 * Read-only and not cached by the browser; anyone who can see the sheet.
+	 */
+	public function redmistToken(Request $request, string $id): Response {
+		$this->plan($id);
+		return Response::json(\RaceWorks\RedMistToken::get() ?? ['token' => null, 'expires_utc' => null]);
 	}
 
 	/**

@@ -166,6 +166,19 @@ final class Timing {
 		return $out;
 	}
 
+	/**
+	 * The race an event's official flags and standings are kept under
+	 * (timing_flags.race, timing_standings.race): its Race Monitor race, or
+	 * "redmist:<event id>" for an event timed only by Red Mist; null for neither.
+	 */
+	public static function raceKey(array $event): ?string {
+		$race = trim((string) ($event['race_monitor_race'] ?? ''));
+		if ($race !== '') {
+			return $race;
+		}
+		return (int) ($event['redmist_event'] ?? 0) > 0 ? 'redmist:' . (int) $event['redmist_event'] : null;
+	}
+
 	/** Which timing system a session key comes from: 'redmist' for "redmist:…", else 'race_monitor'. */
 	public static function sourceOfKey(string $sessionKey): string {
 		return str_starts_with($sessionKey, 'redmist:') ? 'redmist' : 'race_monitor';

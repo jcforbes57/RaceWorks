@@ -165,10 +165,13 @@ final class Bridge {
 	// ── Official timing ─────────────────────────────────────────────────────
 
 	/**
-	 * POST /api/timing: official laps, class bests and flags from Race Monitor.
-	 * Laps are kept for the car whether or not a run sheet is filling, and
-	 * fill the sheet of the car that is. An item for a race, car or kind we
-	 * don't know is ignored. Malformed batches throw \InvalidArgumentException.
+	 * POST /api/timing: official laps, class bests and flags from Race Monitor
+	 * or Red Mist. An item names its event by `race` (the event's Race Monitor
+	 * race) or, when that is empty or matches no event, by `redmist_event`
+	 * (its Red Mist event id). Laps are kept for the car whether or not a run
+	 * sheet is filling, and fill the sheet of the car that is. An item for an
+	 * event, car or kind we don't know is ignored. Malformed batches throw
+	 * \InvalidArgumentException.
 	 *
 	 * @return array{laps: int, filled: int, ignored: int, flags: int}
 	 */
@@ -186,7 +189,7 @@ final class Bridge {
 		foreach ($items as $item) {
 			$kind = is_array($item) ? ($item['kind'] ?? null) : null;
 			$session = is_array($item) ? mb_substr(trim((string) ($item['session_key'] ?? '')), 0, 80) : '';
-			$events = is_array($item) ? $this->eventsForRace($item['race'] ?? null) : [];
+			[$events, $raceKey] = is_array($item) ? $this->eventsForItem($item) : [[], null];
 			if (!$events || $session === '') {
 				$out['ignored']++;
 				continue;
@@ -213,18 +216,18 @@ final class Bridge {
 				}
 			} elseif ($kind === 'standing') {
 				$ours = is_scalar($item['car'] ?? null) ? $this->entryFor($events, trim((string) $item['car']), Telemetry::dt($now)) : null;
-				if ($ours === null || !$this->standing($ours['asset_id'], $session, $name, $item, $now)) {
+				if ($ours === null || !$this->standing($ours['asset_id'], $session, $name, ['race' => $raceKey] + $item, $now)) {
 					$out['ignored']++;
 				}
 			} elseif ($kind === 'official_flag' && is_numeric($item['start_utc'] ?? null) && $item['start_utc'] >= $now - 7 * 86_400_000 && $item['start_utc'] <= $now + 120_000 && trim((string) ($item['flag'] ?? '')) !== '') {
 				$added = $this->s->execute(
 					'INSERT IGNORE INTO timing_flags (id, team_id, race, session_key, flag, started_at, created_at, updated_at)
 					 VALUES (:id, :team_id, :race, :session, :flag, :at, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
-					['id' => \RaceWorks\Core\Uuid::v7(), 'race' => mb_substr((string) $item['race'], 0, 20), 'session' => $session,
+					['id' => \RaceWorks\Core\Uuid::v7(), 'race' => $raceKey, 'session' => $session,
 						'flag' => mb_substr(trim((string) $item['flag']), 0, 20), 'at' => Telemetry::dt((int) $item['start_utc'])],
 				);
 				if ($added > 0) {
-					$race = mb_substr((string) $item['race'], 0, 20);
+					$race = $raceKey;
 					$newFlags[$race] = min($newFlags[$race] ?? PHP_INT_MAX, (int) $item['start_utc']);
 				}
 				$out['flags'] += $added;
@@ -251,8 +254,9 @@ final class Bridge {
 		$lapFlags = new LapFlags($this->s);
 		foreach ($newFlags as $race => $since) {
 			foreach ($this->s->column(
-				'SELECT sp.id FROM strategy_plans sp JOIN events e ON e.id = sp.event_id AND e.team_id = sp.team_id WHERE sp.team_id = :team_id AND e.race_monitor_race = :race',
-				['race' => $race],
+				'SELECT sp.id FROM strategy_plans sp JOIN events e ON e.id = sp.event_id AND e.team_id = sp.team_id
+				 WHERE sp.team_id = :team_id AND (e.race_monitor_race = :race OR (COALESCE(e.race_monitor_race, \'\') = \'\' AND CONCAT(\'redmist:\', e.redmist_event) = :race2))',
+				['race' => $race, 'race2' => $race],
 			) as $planId) {
 				$lapFlags->rejudge($planId, $since - self::REJUDGE_BEFORE_MS);
 			}
@@ -304,6 +308,38 @@ final class Bridge {
 
 	/** @var array<string, list<array>> */
 	private array $raceEvents = [];
+
+	/**
+	 * The events an item is for, and the race its flags and standings are
+	 * kept under (Timing::raceKey): by its `race` when that names an event's
+	 * Race Monitor race, else by its `redmist_event`.
+	 *
+	 * @return array{0: list<array>, 1: ?string}
+	 */
+	private function eventsForItem(array $item): array {
+		$events = $this->eventsForRace($item['race'] ?? null);
+		if ($events) {
+			return [$events, trim((string) $item['race'])];
+		}
+		$id = $item['redmist_event'] ?? null;
+		if (!is_int($id) && !(is_string($id) && ctype_digit($id))) {
+			return [[], null];
+		}
+		$id = (int) $id;
+		if ($id <= 0 || $id > 4294967295) {
+			return [[], null];
+		}
+		$events = $this->redmistEvents[$id] ??= $this->s->all(
+			'SELECT e.id, e.start_date, e.end_date, e.race_monitor_race, e.redmist_event, COALESCE(t.timezone, tm.timezone) AS zone
+			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id JOIN teams tm ON tm.id = e.team_id
+			 WHERE e.team_id = :team_id AND e.redmist_event = :id',
+			['id' => $id],
+		);
+		return $events ? [$events, Timing::raceKey($events[0])] : [[], null];
+	}
+
+	/** @var array<int, list<array>> */
+	private array $redmistEvents = [];
 
 	/** This team's events whose Race Monitor race is $race. */
 	private function eventsForRace(mixed $race): array {

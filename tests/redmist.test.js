@@ -108,11 +108,32 @@ test('a lap time arriving on its own pairs with the crossing at the race time he
 	assert.strictEqual(s.byNumber('979').position, 3);
 });
 
+test('a patch never changes the session: only the snapshot\'s id does', () => {
+	const s = sessionAt(P.toMs(row('979', 4).ttm), P.toMs(row('979', 4).ttm));
+	const p = new Array(38).fill(null);
+	p[2] = 0; p[15] = 2;
+	s.applySessionPatch(p, START);
+	const q = new Array(38).fill(null);
+	q[2] = 36;
+	s.applySessionPatch(q, START);
+	assert.strictEqual(s.sessionId, '35');
+	assert.strictEqual(s.byNumber('979').laps, 4, 'cars kept');
+	assert.strictEqual(s.flag, 'Yellow');
+	assert.ok(s.named());
+	const none = new Array(38).fill(null);
+	none[2] = 0;
+	s.applyState(none, START);
+	assert.strictEqual(s.sessionId, '35', 'an id of 0 names no session');
+	const unnamed = new RM.Session();
+	unnamed.applyState(P.snapshotAt(rows, P.toMs(row('979', 4).ttm), { name: '' }), START);
+	assert.ok(!unnamed.named());
+});
+
 test('a new session id starts afresh; flags read in Race Monitor\'s words; practice orders by best lap', () => {
 	const s = sessionAt(P.toMs(row('979', 4).ttm), P.toMs(row('979', 4).ttm));
 	const p = new Array(38).fill(null);
 	p[2] = 36; p[3] = 'Practice'; p[8] = true; p[15] = 5;
-	s.applySessionPatch(p, START);
+	s.applyState(p, START);
 	assert.strictEqual(Object.keys(s.cars).length, 0);
 	assert.strictEqual(s.name, 'Practice');
 	assert.strictEqual(s.flag, 'Finish');
@@ -126,7 +147,7 @@ test('a new session id starts afresh; flags read in Race Monitor\'s words; pract
 test('the race clock gives the session start: the earliest now minus race time', () => {
 	const s = new RM.Session();
 	const p = (t) => { const a = new Array(38).fill(null); a[2] = 35; a[7] = t; return a; };
-	s.applySessionPatch(p('01:00:00'), START + 3600000 + 700);
+	s.applyState(p('01:00:00'), START + 3600000 + 700);
 	s.applySessionPatch(p('01:00:01'), START + 3601000 + 200);
 	assert.strictEqual(s.startedAt, START + 200);
 });
@@ -249,8 +270,10 @@ test('the hub: a refused handshake rejects start', async () => {
 
 function fakeFetch(answer) {
 	const calls = [];
+	const inits = [];
 	const f = (url, init) => {
 		calls.push(url);
+		inits.push(init);
 		const a = answer(url);
 		return Promise.resolve({
 			status: a.status, ok: a.status >= 200 && a.status < 300,
@@ -259,6 +282,7 @@ function fakeFetch(answer) {
 		});
 	};
 	f.calls = calls;
+	f.inits = inits;
 	return f;
 }
 
@@ -282,7 +306,7 @@ test('the feed: subscribes, takes the snapshot, then patches (one sent before th
 	};
 	feed.start();
 	await clock.advance(10);
-	await flush(); await flush();
+	await flush(); await flush(); await flush(); await flush();
 	assert.deepStrictEqual(server.subs, [540]);
 	assert.match(fetchFn.calls[0], /GetCurrentSessionState\?eventId=540$/);
 	assert.strictEqual(feed.status.state, 'live');
@@ -297,10 +321,15 @@ test('the feed: subscribes, takes the snapshot, then patches (one sent before th
 	assert.strictEqual(feed.status.state, 'retrying');
 	assert.match(feed.status.text, /trying again in 1 s/);
 	await clock.advance(1000);
-	await flush(); await flush();
+	await flush(); await flush(); await flush(); await flush();
 	assert.strictEqual(made.length, 2);
 	assert.strictEqual(feed.status.state, 'live');
 	assert.deepStrictEqual(feed.session.crossings('979').map((x) => x.lap), [5, 6, 7]);
+	// The snapshot is read again every 5 s while connected, as Red Mist's web app does.
+	const reads = fetchFn.calls.length;
+	await clock.advance(5000); await flush(); await flush();
+	assert.strictEqual(fetchFn.calls.length, reads + 1);
+	assert.strictEqual(fetchFn.inits[0].headers.Authorization, undefined, 'anonymous without a token');
 	feed.stop();
 	assert.strictEqual(feed.status.state, 'stopped');
 	assert.ok(statuses.includes('connecting'));
@@ -310,8 +339,9 @@ test('the feed: no live session (404) says so and looks again on the backoff; qu
 	const clock = fakeClock();
 	const { FakeWS, made } = fakeSockets(hubServer());
 	let live = false;
+	let down = false;
 	const at = P.toMs(row('979', 5).ttm);
-	const fetchFn = fakeFetch(() => (live ? { status: 200, body: P.snapshotAt(rows, at) } : { status: 404 }));
+	const fetchFn = fakeFetch(() => (down ? { status: 503 } : live ? { status: 200, body: P.snapshotAt(rows, at) } : { status: 404 }));
 	const feed = new RM.Feed({ eventId: 540, fetch: fetchFn, WebSocket: FakeWS, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
 	feed.start();
 	await clock.advance(10); await flush(); await flush(); await flush();
@@ -323,6 +353,7 @@ test('the feed: no live session (404) says so and looks again on the backoff; qu
 	live = true;
 	await clock.advance(2000); await flush(); await flush(); await flush();
 	assert.strictEqual(feed.status.state, 'live');
+	down = true;
 	await clock.advance(51000); await flush(); await flush();
 	assert.strictEqual(feed.status.state, 'retrying');
 	assert.match(feed.status.text, /no update from Red Mist for 45 s/);
@@ -333,18 +364,84 @@ test('the feed as a probe (Race Monitor standing in): a quiet connection goes af
 	const clock = fakeClock();
 	const { FakeWS, made } = fakeSockets(hubServer());
 	const at = P.toMs(row('979', 5).ttm);
-	const feed = new RM.Feed({ eventId: 540, fetch: fakeFetch(() => ({ status: 200, body: P.snapshotAt(rows, at) })), WebSocket: FakeWS,
+	let down = false;
+	const feed = new RM.Feed({ eventId: 540, fetch: fakeFetch(() => (down ? { status: 503 } : { status: 200, body: P.snapshotAt(rows, at) })), WebSocket: FakeWS,
 		now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
 	feed.setProbe(true);
 	feed.start();
 	await clock.advance(10); await flush(); await flush(); await flush();
 	assert.strictEqual(feed.status.state, 'live');
+	down = true;
 	await clock.advance(21000); await flush(); await flush();
 	assert.match(feed.status.text, /no update from Red Mist for 15 s; trying again in 120 s/);
 	await clock.advance(118000); await flush();
 	assert.strictEqual(made.length, 1, 'not before 2 minutes');
 	await clock.advance(3000); await flush(); await flush(); await flush();
 	assert.strictEqual(made.length, 2);
+	feed.stop();
+});
+
+test('the feed: live only once the snapshot names the session; a failed first read is tried again; an unnamed one goes after 30 s', async () => {
+	const clock = fakeClock();
+	const { FakeWS, made } = fakeSockets(hubServer());
+	const at = P.toMs(row('979', 5).ttm);
+	let answer = { status: 429 };
+	const fetchFn = fakeFetch(() => answer);
+	const feed = new RM.Feed({ eventId: 540, fetch: fetchFn, WebSocket: FakeWS, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+	feed.start();
+	await clock.advance(10); await flush(); await flush(); await flush();
+	assert.strictEqual(feed.status.state, 'connecting', 'a 429 is not "no session", and not live');
+	answer = { status: 200, body: P.snapshotAt(rows, at, { name: '' }) };
+	await clock.advance(5000); await flush(); await flush();
+	assert.strictEqual(feed.status.state, 'connecting', 'a session with no name is not live');
+	assert.ok(!feed.connected());
+	await clock.advance(25000); await flush(); await flush();
+	assert.strictEqual(feed.status.state, 'retrying');
+	assert.match(feed.status.text, /no session from Red Mist in 30 s/);
+	answer = { status: 200, body: P.snapshotAt(rows, at) };
+	await clock.advance(1000); await flush(); await flush(); await flush(); await flush();
+	assert.strictEqual(made.length, 2);
+	assert.strictEqual(feed.status.state, 'live');
+	assert.strictEqual(feed.session.name, 'Sunday - 7 hour');
+	feed.stop();
+});
+
+test('the feed: ReceiveReset keeps the cars and reads the snapshot; a new session id there starts afresh', async () => {
+	const clock = fakeClock();
+	const { FakeWS, made } = fakeSockets(hubServer());
+	const at = P.toMs(row('979', 5).ttm);
+	let snap = P.snapshotAt(rows, at);
+	const fetchFn = fakeFetch(() => ({ status: 200, body: snap }));
+	const feed = new RM.Feed({ eventId: 540, fetch: fetchFn, WebSocket: FakeWS, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+	feed.start();
+	await clock.advance(10); await flush(); await flush(); await flush(); await flush();
+	assert.strictEqual(feed.status.state, 'live');
+	const reads = fetchFn.calls.length;
+	made[0].receive(RM.frame([1, {}, null, 'ReceiveReset', [], []]));
+	assert.strictEqual(feed.session.byNumber('979').laps, 5, 'nothing wiped by the reset itself');
+	await flush(); await flush();
+	assert.strictEqual(fetchFn.calls.length, reads + 1, 'the reset reads the snapshot at once');
+	assert.deepStrictEqual(feed.session.crossings('979').map((x) => x.lap), [5], 'same session id: carries on');
+	snap = P.snapshotAt(rows, P.toMs(row('979', 2).ttm), { sid: 36, name: 'Race 2' });
+	made[0].receive(RM.frame([1, {}, null, 'ReceiveReset', [], []]));
+	await flush(); await flush();
+	assert.strictEqual(feed.session.sessionId, '36');
+	assert.strictEqual(feed.session.byNumber('979').laps, 2);
+	assert.deepStrictEqual(feed.session.crossings('979').map((x) => x.lap), [2]);
+	feed.stop();
+});
+
+test('the feed with a token: Bearer on the snapshot, access_token on the hub, as Red Mist\'s web client sends them', async () => {
+	const clock = fakeClock();
+	const { FakeWS, made } = fakeSockets(hubServer());
+	const fetchFn = fakeFetch(() => ({ status: 200, body: P.snapshotAt(rows, P.toMs(row('979', 5).ttm)) }));
+	const feed = new RM.Feed({ eventId: 540, hub: 'wss://hub.test/status/event-status', fetch: fetchFn, WebSocket: FakeWS, token: () => Promise.resolve('tok.en/1'),
+		now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+	feed.start();
+	await clock.advance(10); await flush(); await flush(); await flush(); await flush();
+	assert.strictEqual(made[0].url, 'wss://hub.test/status/event-status?access_token=tok.en%2F1');
+	assert.strictEqual(fetchFn.inits[0].headers.Authorization, 'Bearer tok.en/1');
+	assert.strictEqual(feed.status.state, 'live');
 	feed.stop();
 });
 

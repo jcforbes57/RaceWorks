@@ -187,6 +187,7 @@ return function (Router $r): void {
 	$r->post('/strategy/{id}/planned-note', [StrategyController::class, 'savePlannedNote'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/summary', [StrategyController::class, 'summary'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/weather', [StrategyController::class, 'weather']);
+	$r->get('/strategy/{id}/redmist-token', [StrategyController::class, 'redmistToken']);
 	$r->get('/strategy/{id}/race-control', [StrategyController::class, 'raceControl']);
 	$r->get('/strategy/{id}/map', [TrackMapController::class, 'page']);
 	$r->get('/strategy/{id}/map.json', [TrackMapController::class, 'json']);

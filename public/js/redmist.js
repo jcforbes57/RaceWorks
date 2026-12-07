@@ -92,24 +92,37 @@
 	 * field, applied like a patch, so a reconnect keeps each car's history
 	 * and crossings (a new session id still starts afresh).
 	 */
-	Session.prototype.applyState = function (a, now) {
-		return this.applySessionPatch(a, now);
-	};
-
 	/**
-	 * A session patch (ReceiveSessionPatch): each field that isn't nil. A
-	 * different session id is a new session: start afresh, as Race Monitor's
-	 * $B does. Entries and full car positions in it are applied too.
+	 * A snapshot (GetCurrentSessionState): the only place the session id is
+	 * taken from. A different id is a new session: start afresh, as Race
+	 * Monitor's $B does; the snapshot's cars then fill it. An id of 0 names
+	 * no session and changes nothing.
 	 */
-	Session.prototype.applySessionPatch = function (a, now) {
-		now = now || Date.now();
+	Session.prototype.applyState = function (a, now) {
 		if (!Array.isArray(a)) { return false; }
-		if (has(a, S.sessionId)) {
+		if (has(a, S.sessionId) && Number(a[S.sessionId]) > 0) {
 			var id = String(a[S.sessionId]);
 			if (this.sessionId !== '' && id !== this.sessionId) { this.reset(); }
 			if (id !== this.sessionId) { this.startedAt = null; }
 			this.sessionId = id;
 		}
+		return this.applySessionPatch(a, now);
+	};
+
+	/** Red Mist names a session: an id and a name, both from the snapshot. */
+	Session.prototype.named = function () {
+		return this.sessionId !== '' && this.sessionId !== '0' && String(this.name || '') !== '';
+	};
+
+	/**
+	 * A session patch (ReceiveSessionPatch): each field that isn't nil, as
+	 * Red Mist's web client merges them. Its session id is never read: a
+	 * patch carries only what changed, so the id comes from the snapshot
+	 * (applyState). Entries and full car positions in it are applied too.
+	 */
+	Session.prototype.applySessionPatch = function (a, now) {
+		now = now || Date.now();
+		if (!Array.isArray(a)) { return false; }
 		if (has(a, S.eventId)) { this.eventId = a[S.eventId]; }
 		if (has(a, S.sessionName)) { this.name = String(a[S.sessionName]); }
 		if (has(a, S.lapsToGo)) { this.lapsToGo = String(a[S.lapsToGo]); }
@@ -420,12 +433,18 @@
 	var QUIET_CLOSE_MS = 45000;   // connected but nothing for this long: close and retry (on the backoff)
 	var PROBE_EVERY_MS = 120000;
 	var PROBE_QUIET_MS = 15000;
+	var SNAPSHOT_EVERY_MS = 5000; // Red Mist's web app re-reads the snapshot this often while live
+	var NAMED_WITHIN_MS = 30000;  // connected this long without a named session: close and retry
 
 	/**
 	 * One event's live feed. opts: { eventId, api, hub, fetch, WebSocket,
-	 * now, setTimeout, clearTimeout, onChange(session), onStatus(status) }.
+	 * token, now, setTimeout, clearTimeout, onChange(session), onStatus(status) }.
+	 * token() (optional) resolves to a Red Mist access token or null
+	 * (anonymous); it goes on the snapshot as a Bearer header and on the hub
+	 * as access_token, as Red Mist's web client sends it.
 	 * status: { state, text, attempt }, state one of 'connecting', 'live',
 	 * 'nosession' (the event has no live session), 'retrying', 'stopped'.
+	 * 'live' only once the snapshot has named the session (id and name).
 	 * lastData is when the last patch or snapshot arrived (0: never).
 	 */
 	function Feed(opts) {
@@ -434,6 +453,7 @@
 		this.api = opts.api || API;
 		this.hubUrl = opts.hub || HUB;
 		this.fetch = opts.fetch || (typeof fetch !== 'undefined' ? fetch.bind(null) : null);
+		this.token = opts.token || function () { return Promise.resolve(null); };
 		this.now = opts.now || Date.now;
 		this.setTimeout = opts.setTimeout || setTimeout.bind(null);
 		this.clearTimeout = opts.clearTimeout || clearTimeout.bind(null);
@@ -445,6 +465,7 @@
 		this.hub = null;
 		this.retryTimer = null;
 		this.watch = null;
+		this.pollTimer = null;
 		this.status = { state: 'stopped', text: '', attempt: 0 };
 		this.probe = false;
 	}
@@ -477,6 +498,7 @@
 		this.running = false;
 		if (this.retryTimer) { this.clearTimeout(this.retryTimer); this.retryTimer = null; }
 		if (this.watch) { this.clearTimeout(this.watch); this.watch = null; }
+		if (this.pollTimer) { this.clearTimeout(this.pollTimer); this.pollTimer = null; }
 		var hub = this.hub;
 		this.hub = null;
 		if (hub) { hub.stop('stopped'); }
@@ -486,8 +508,13 @@
 
 	/** The snapshot as a SessionState array; null when the event has no live session (404). */
 	Feed.prototype.snapshot = function () {
+		var self = this;
 		var url = this.api + '/v2/Events/GetCurrentSessionState?eventId=' + encodeURIComponent(this.eventId);
-		return this.fetch(url, { headers: { Accept: 'application/x-msgpack' } }).then(function (r) {
+		return this.token().then(function (token) {
+			var headers = { Accept: 'application/x-msgpack' };
+			if (token) { headers.Authorization = 'Bearer ' + token; }
+			return self.fetch(url, { headers: headers });
+		}).then(function (r) {
 			if (r.status === 404) { return null; }
 			if (!r.ok) { throw new Error('Red Mist answered ' + r.status); }
 			return r.arrayBuffer().then(function (b) { return MsgPack.decode(new Uint8Array(b)); });
@@ -498,54 +525,77 @@
 		var self = this;
 		if (!this.running) { return; }
 		this.setStatus('connecting', this.attempt ? 'Reconnecting to Red Mist…' : 'Connecting to Red Mist…');
-		var hub = this.hub = new Hub(this.hubUrl, { WebSocket: this.opts.WebSocket, setTimeout: this.setTimeout, clearTimeout: this.clearTimeout, now: this.now });
-		// Patches that arrive before the snapshot wait for it, then go on top.
+		var hub = null;
+		// Patches that arrive before the first snapshot wait for it, then go on top.
 		var queue = [];
 		var ready = false;
 		var take = function (kind, arg) {
 			if (self.hub !== hub) { return; }
-			if (!ready) { queue.push([kind, arg]); return; }
+			if (!ready) { if (queue.length < 500) { queue.push([kind, arg]); } return; }
 			self.apply(kind, arg);
 		};
-		hub.on('ReceiveSessionPatch', function (p) { take('session', p); });
-		hub.on('ReceiveCarPatches', function (p) { take('cars', p); });
-		hub.on('ReceiveReset', function () {
-			if (self.hub !== hub) { return; }
-			ready = false;
-			self.session = new Session();
+		var opened = this.now();
+		// Re-read the snapshot every SNAPSHOT_EVERY_MS while connected, as
+		// Red Mist's web app does: it alone names the session, and it covers
+		// patches lost or never sent. A failed read (a 429, a timeout) waits
+		// for the next; no live session at the first read closes the hub
+		// (the backoff paces the next look); later, the state so far stands.
+		var poll = function () {
+			self.pollTimer = null;
+			if (self.hub !== hub || hub.closed) { return; }
 			self.snapshot().then(function (state) {
-				if (self.hub !== hub) { return; }
-				if (state) { self.session.applyState(state, self.now()); }
-				ready = true;
-				queue.splice(0).forEach(function (q) { self.apply(q[0], q[1]); });
+				if (self.hub !== hub || hub.closed) { return; }
+				if (state === null) {
+					if (!ready) { hub.stop('no live session'); }
+					return;
+				}
+				self.session.applyState(state, self.now());
+				if (!ready) {
+					ready = true;
+					queue.splice(0).forEach(function (q) { self.apply(q[0], q[1]); });
+				}
 				self.changed();
-			}).catch(function () { ready = true; });
-		});
-		hub.onclose(function (reason) {
-			if (self.hub !== hub) { return; }
-			self.hub = null;
-			self.retry(reason);
-		});
-		hub.start().then(function () {
-			return hub.invoke('SubscribeToEventV2', [Number(self.eventId)]);
-		}).then(function () {
-			return self.snapshot();
-		}).then(function (state) {
-			if (self.hub !== hub) { return; }
-			if (state === null) {
-				// No live session: nothing to read until one starts. The backoff paces the next look.
-				hub.stop('no live session');
-				return;
-			}
-			self.session.applyState(state, self.now());
-			ready = true;
-			queue.splice(0).forEach(function (q) { self.apply(q[0], q[1]); });
-			self.connectedAt = self.now();
-			self.setStatus('live', 'Red Mist');
-			self.changed();
-			self.watchQuiet(hub);
-		}).catch(function (err) {
-			if (self.hub === hub) { hub.stop(err && err.message ? err.message : 'failed'); }
+				if (self.status.state !== 'live' && self.session.named()) {
+					self.connectedAt = self.now();
+					self.setStatus('live', 'Red Mist');
+					self.watchQuiet(hub);
+				}
+			}, function () { /* the next poll tries again */ }).then(function () {
+				if (self.hub !== hub || hub.closed) { return; }
+				if (self.status.state !== 'live' && self.now() - opened >= NAMED_WITHIN_MS) {
+					hub.stop('no session from Red Mist in ' + Math.round(NAMED_WITHIN_MS / 1000) + ' s');
+					return;
+				}
+				if (!self.pollTimer) { self.pollTimer = self.setTimeout(poll, SNAPSHOT_EVERY_MS); }
+			});
+		};
+		this.token().then(null, function () { return null; }).then(function (token) {
+			if (!self.running) { return; }
+			hub = self.hub = new Hub(token ? self.hubUrl + (self.hubUrl.indexOf('?') < 0 ? '?' : '&') + 'access_token=' + encodeURIComponent(token) : self.hubUrl,
+				{ WebSocket: self.opts.WebSocket, setTimeout: self.setTimeout, clearTimeout: self.clearTimeout, now: self.now });
+			hub.on('ReceiveSessionPatch', function (p) { take('session', p); });
+			hub.on('ReceiveCarPatches', function (p) { take('cars', p); });
+			// A reset keeps what we have until the snapshot says otherwise: a
+			// new session id there starts afresh (applyState), the same id
+			// carries on.
+			hub.on('ReceiveReset', function () {
+				if (self.hub !== hub) { return; }
+				if (self.pollTimer) { self.clearTimeout(self.pollTimer); self.pollTimer = null; }
+				poll();
+			});
+			hub.onclose(function (reason) {
+				if (self.hub !== hub) { return; }
+				self.hub = null;
+				if (self.pollTimer) { self.clearTimeout(self.pollTimer); self.pollTimer = null; }
+				self.retry(reason);
+			});
+			return hub.start().then(function () {
+				return hub.invoke('SubscribeToEventV2', [Number(self.eventId)]);
+			}).then(function () {
+				poll();
+			}).catch(function (err) {
+				if (self.hub === hub) { hub.stop(err && err.message ? err.message : 'failed'); }
+			});
 		});
 	};
 

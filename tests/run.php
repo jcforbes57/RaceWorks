@@ -3398,6 +3398,60 @@ check($rmBoot !== null && $rmBoot['redmist'] === 485 && $rmBoot['race'] === null
 $rmNone = $a->insert('events', ['name' => 'Nothing', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06']);
 check(\RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmNone), $a->find('strategy_plans', $rmPlanOnly), null, 0, null) === null, 'run sheet: neither source, no live timing');
 
+// A Red Mist token for the browser, minted from the team's developer credentials; the secret never leaves the server.
+$rmCfg = new ReflectionProperty(Config::class, 'values');
+$rmCfgSaved = $rmCfg->getValue();
+check($rmBoot['redmistToken'] === null && $tsJ($tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', $tsViewer)) === ['token' => null, 'expires_utc' => null],
+	'red mist token: without credentials, none (the page reads anonymously)');
+Config::set($rmCfgSaved + ['redmist' => ['client_id' => 'rw-test-client', 'client_secret' => 's3cret-value', 'token_url' => 'https://auth.test/token']]);
+$rmPosts = [];
+$rmAnswer = ['status' => 200, 'body' => json_encode(['access_token' => 'tok-1', 'expires_in' => 300, 'token_type' => 'Bearer'])];
+\RaceWorks\RedMistToken::$post = function (string $url, array $form) use (&$rmPosts, &$rmAnswer) { $rmPosts[] = [$url, $form]; return $rmAnswer; };
+$rmTok = $tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', $tsViewer);
+$rmTokJ = $tsJ($rmTok);
+check($rmTok->status === 200 && $rmTokJ['token'] === 'tok-1' && array_keys($rmTokJ) === ['token', 'expires_utc'] && abs(strtotime($rmTokJ['expires_utc']) - (time() + 300)) <= 5
+	&& ($rmTok->headers['Cache-Control'] ?? '') === 'no-store' && !str_contains($rmTok->body, 's3cret'),
+	'red mist token: a viewer gets only {token, expires_utc}, not cached by the browser, never the secret');
+check(count($rmPosts) === 1 && $rmPosts[0][0] === 'https://auth.test/token' && $rmPosts[0][1] === ['grant_type' => 'client_credentials', 'client_id' => 'rw-test-client', 'client_secret' => 's3cret-value'],
+	'red mist token: minted with the client-credentials grant');
+$tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', $tsEngineer);
+check(count($rmPosts) === 1, 'red mist token: kept and shared until near its expiry');
+check(\RaceWorks\RedMistToken::get(time() + 271) !== null && count($rmPosts) === 2 && \RaceWorks\RedMistToken::get(time() + 200)['token'] === 'tok-1',
+	'red mist token: minted again 30 s before it expires');
+$rmAnswer = ['status' => 401, 'body' => '{"error":"unauthorized_client"}'];
+check(\RaceWorks\RedMistToken::get(time() + 1000) === null && $tsJ($tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', $tsViewer))['token'] === 'tok-1',
+	'red mist token: refused, none (a still-good kept one is used meanwhile)');
+check($tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', null)->status !== 200, 'red mist token: not for anyone signed out');
+$rmBootTok = \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
+check($rmBootTok['redmistToken'] === '/strategy/' . $rmPlanOnly . '/redmist-token'
+	&& \RaceWorks\Controllers\StrategyController::fieldTimingBoot(['redmist_event' => null] + $a->find('events', $rmEvent), $a->find('strategy_plans', $rmPlan), null, 0, null)['redmistToken'] === null,
+	'run sheet: the boot names the token route when there are credentials and a Red Mist event');
+\RaceWorks\RedMistToken::$post = null;
+Config::set($rmCfgSaved);
+
+// The bridge's Red Mist items for an event timed only by Red Mist: filed by the event's Red Mist id.
+$rmBrNow = (int) floor(microtime(true) * 1000);
+$rmBrEvent = $a->insert('events', ['name' => 'Red Mist only today', 'start_date' => gmdate('Y-m-d', time() - 86400), 'end_date' => gmdate('Y-m-d', time() + 86400), 'redmist_event' => 777]);
+$rmBrCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'rm-only', 'base_km' => 0]);
+$a->insert('event_entries', ['event_id' => $rmBrEvent, 'asset_id' => $rmBrCar, 'race_number' => '61']);
+$rmBrLap = fn (int $n) => ['kind' => 'official_lap', 'race' => '', 'redmist_event' => 777, 'session_key' => 'redmist:777:4', 'session_name' => 'Race', 'car' => '61',
+	'lap' => $n, 'lap_ms' => 120000, 'total_ms' => $n * 120000, 'crossed_utc' => $rmBrNow - 600000 + $n * 120000];
+$r = (new Bridge($a))->timing(['items' => [$rmBrLap(1), $rmBrLap(2),
+	['kind' => 'official_flag', 'redmist_event' => 777, 'session_key' => 'redmist:777:4', 'flag' => 'Yellow', 'start_utc' => $rmBrNow - 5000],
+	['kind' => 'standing', 'redmist_event' => '777', 'session_key' => 'redmist:777:4', 'session_name' => 'Race', 'car' => '61', 'position' => 3, 'at_utc' => $rmBrNow],
+	['kind' => 'official_lap', 'redmist_event' => 778] + $rmBrLap(3), ['kind' => 'official_lap', 'redmist_event' => 'x7'] + $rmBrLap(3)]]);
+check($r['laps'] === 2 && $r['flags'] === 1 && $r['ignored'] === 2
+	&& $a->value('SELECT race FROM timing_flags WHERE team_id = :team_id AND session_key = :k', ['k' => 'redmist:777:4']) === 'redmist:777'
+	&& $a->value('SELECT race FROM timing_standings WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmBrCar]) === 'redmist:777',
+	'bridge: an item with no race is filed by its Red Mist event (laps, flag and standing; flags under "redmist:<id>"); an unknown or malformed id is ignored');
+check((int) $b->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id AND session_key = :k', ['k' => 'redmist:777:4']) === 0
+	&& (new Bridge($b))->timing(['items' => [$rmBrLap(4)]])['ignored'] === 1, 'bridge: another team\'s Red Mist event id finds none of ours');
+$r = (new Bridge($a))->timing(['items' => [['race' => '9900', 'redmist_event' => 777, 'kind' => 'official_flag', 'session_key' => 'rm:9900:2', 'flag' => 'Green', 'start_utc' => $rmBrNow - 4000]]]);
+check($r['flags'] === 1 && $a->value('SELECT race FROM timing_flags WHERE team_id = :team_id AND session_key = :k', ['k' => 'rm:9900:2']) === '9900',
+	'bridge: a race that names an event wins over the Red Mist id');
+check(Timing::raceKey(['race_monitor_race' => '9900', 'redmist_event' => 540]) === '9900' && Timing::raceKey(['race_monitor_race' => '', 'redmist_event' => 540]) === 'redmist:540'
+	&& Timing::raceKey(['race_monitor_race' => null, 'redmist_event' => null]) === null, 'race key: Race Monitor\'s race, else the Red Mist event');
+
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
