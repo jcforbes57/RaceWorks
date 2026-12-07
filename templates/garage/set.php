@@ -1,17 +1,17 @@
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/garage/sets')) ?>">Sets</a> / <?= e($type['name']) ?></div>
-		<h1><?= e($set['name']) ?><?= $set['retired_on'] ? ' <span class="st st-retired">retired</span>' : '' ?></h1>
-		<div class="meta"><?= e($type['name']) ?><?php if ($set['axle']): ?><span class="sep">/</span><?= e(ucfirst($set['axle'])) ?> axle (<?= e(implode(', ', $positions)) ?>)<?php elseif (in_array($type['category'], \RaceWorks\Garage::AXLE_CATEGORIES, true)): ?><span class="sep">/</span><span class="warn-text">No axle set: edit the set to choose front or rear</span><?php endif; ?></div>
-	</div>
-	<div class="actions">
-		<?php if (can('garage.edit')): ?>
-			<?php if ($type['category'] !== 'wheel'): ?><a class="btn" href="<?= e(url('/garage/wear', ['set_id' => $set['id']])) ?>">Enter wear</a><?php endif; ?>
-			<a class="btn" href="<?= e(url('/garage/install', ['type' => $type['id'], 'set' => $set['id']])) ?>">Install set</a>
-			<a class="btn" href="<?= e(url('/sets/' . $set['id'] . '/edit')) ?>">Edit</a>
-		<?php endif; ?>
-	</div>
-</div>
+<?php ob_start(); ?>
+	<?php if (can('garage.edit')): ?>
+		<?php if ($type['category'] !== 'wheel'): ?><a class="btn" href="<?= e(url('/garage/wear', ['set_id' => $set['id']])) ?>">Enter wear</a><?php endif; ?>
+		<a class="btn" href="<?= e(url('/garage/install', ['type' => $type['id'], 'set' => $set['id']])) ?>">Install set</a>
+		<a class="btn" href="<?= e(url('/sets/' . $set['id'] . '/edit')) ?>">Edit</a>
+	<?php endif; ?>
+<?php $actions = ob_get_clean(); ?>
+<?= page_head($set['name'], [['Garage', '/garage'], ['Sets', '/garage/sets?type=' . rawurlencode((string) $type['id'])]], [
+	'after_title' => $set['retired_on'] ? ' <span class="st st-retired">retired</span>' : '',
+	'meta' => e($type['name']) . ($set['axle']
+		? '<span class="sep">/</span>' . e(ucfirst($set['axle'])) . ' axle (' . e(implode(', ', $positions)) . ')'
+		: (in_array($type['category'], \RaceWorks\Garage::AXLE_CATEGORIES, true) ? '<span class="sep">/</span><span class="warn-text">No axle set: edit the set to choose front or rear</span>' : '')),
+	'actions' => $actions,
+]) ?>
 
 <?php if (!$members): ?>
 	<p class="empty">No parts in this set.</p>

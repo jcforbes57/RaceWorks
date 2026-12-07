@@ -1,15 +1,9 @@
-<div class="page-head">
-	<div>
-		<h1>Garage</h1>
-	</div>
-	<div class="actions">
-		<?php if (can('garage.edit')): ?>
-			<a class="btn" href="<?= e(url('/garage/bulk')) ?>">Add parts as a set</a>
-			<a class="btn btn-primary" href="<?= e(url('/sets/new')) ?>">New empty set</a>
-		<?php endif; ?>
-	</div>
-</div>
-<?= partial('garage/_nav', ['active' => 'sets']) ?>
+<?= page_head('Garage', [], [
+	'actions' => can('garage.edit')
+		? '<a class="btn" href="' . e(url('/garage/bulk')) . '">Add parts as a set</a><a class="btn btn-primary" href="' . e(url('/sets/new')) . '">New empty set</a>'
+		: '',
+]) ?>
+<?= section_tabs(\RaceWorks\Controllers\GarageController::TABS, 'sets', 'Garage') ?>
 <p class="hint">A set groups parts that usually run together. Measurements and mileage stay with each individual part, so a tire that moves to another set keeps its history. Brake pads and discs are in axle sets (front or rear).</p>
 
 <form method="get" action="<?= e(url('/garage/sets')) ?>" class="filters">
@@ -29,7 +23,7 @@
 	<div class="table-scroll">
 	<table class="grid">
 		<thead><tr><th>Set</th><th>Type</th><th>Members</th><th>Paired with</th><th>Where</th><th class="num">Avg distance</th><th class="num">Lowest wear</th></tr></thead>
-		<tbody>
+		<tbody<?= list_attrs('sets', can('garage.edit') ? ['retire', 'unretire'] : []) ?>>
 		<?php foreach ($sets as $s):
 			$members = $bySet[$s['id']] ?? [];
 			$slotOrder = ['FL' => 1, 'FR' => 2, 'RL' => 3, 'RR' => 4];
@@ -46,7 +40,7 @@
 			}
 			$axleSet = in_array($s['category'], \RaceWorks\Garage::AXLE_CATEGORIES, true);
 		?>
-			<tr<?= $s['retired_on'] ? ' class="dim"' : '' ?>>
+			<tr<?= $s['retired_on'] ? ' class="dim"' : '' ?><?= row_attrs($s['id'], $s['name'], [$s['retired_on'] ? 'unretire' : 'retire'], '/sets/' . $s['id']) ?>>
 				<td><a href="<?= e(url('/sets/' . $s['id'])) ?>"><?= e($s['name']) ?></a><?= $s['retired_on'] ? ' <span class="st st-retired">retired</span>' : '' ?></td>
 				<td><?= e($s['type_name']) ?><?php if ($axleSet): ?><span class="sub"><?= $s['axle'] ? e(ucfirst($s['axle'])) . ' axle' : '<span class="warn-text">Front and rear: split into axle sets</span>' ?></span><?php endif; ?></td>
 				<td class="mono small"><?= e(implode(' ', array_map(fn ($p) => ($p['set']['slot'] ? $p['set']['slot'] . ':' : '') . $p['serial'], $members))) ?: '<span class="muted">empty</span>' ?></td>

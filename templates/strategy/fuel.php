@@ -12,17 +12,12 @@ $fmtW = fn ($kg) => $kg === null ? '' : rtrim(rtrim(number_format((float) Units:
 $vol = fn (?float $l, string $unit, int $d = 2) => $l === null ? '' : number_format((float) Units::litresTo($l, $unit), $d);
 $ordinal = fn (int $n) => $n . ([1 => 'st', 2 => 'nd', 3 => 'rd'][$n % 100 >= 11 && $n % 100 <= 13 ? 0 : $n % 10] ?? 'th');
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>"><?= e($event['name']) ?></a> / <a href="<?= e(url('/strategy/' . $plan['id'])) ?>"><?= e($plan['name']) ?></a></div>
-		<h1>Jug weights</h1>
-		<div class="meta">Weights in <?= e($wu) ?><span class="sep">/</span>fuel density <?= e(number_format((float) Units::densityTo($density, $wu), 2)) ?> <?= e(Units::densityLabel($wu)) ?><span class="sep">/</span>stop 1 applies to the 1st pit lap in the lap log, stop 2 to the 2nd…</div>
-	</div>
-	<div class="actions">
-		<a class="btn" href="<?= e(url('/strategy/' . $plan['id'])) ?>">Strategy sheet</a>
-		<?php if ($edit && $jugs): ?><?= post_button('/strategy/' . $plan['id'] . '/fuel/new', 'New stop', 'btn btn-primary') ?><?php endif; ?>
-	</div>
-</div>
+<?= page_head('Jug weights', [[$event['name'], '/events/' . $event['id'] . '/strategy'], [$plan['name'], '/strategy/' . $plan['id']]], [
+	'meta' => 'Weights in ' . e($wu) . '<span class="sep">/</span>fuel density ' . e(number_format((float) Units::densityTo($density, $wu), 2)) . ' ' . e(Units::densityLabel($wu))
+		. '<span class="sep">/</span>stop 1 applies to the 1st pit lap in the lap log, stop 2 to the 2nd…',
+	'actions' => '<a class="btn" href="' . e(url('/strategy/' . $plan['id'])) . '">Strategy sheet</a>'
+		. ($edit && $jugs ? post_button('/strategy/' . $plan['id'] . '/fuel/new', 'New stop', 'btn btn-primary') : ''),
+]) ?>
 
 <?php if (!$jugs): ?>
 	<p class="empty">No fuel jugs registered yet. <?php if ($edit): ?><a href="<?= e(url('/fuel-jugs/new')) ?>">Add your jugs</a> with their number, size and dry weight.<?php endif; ?></p>

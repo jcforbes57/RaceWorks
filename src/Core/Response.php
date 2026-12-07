@@ -41,19 +41,38 @@ final class Response {
 		]);
 	}
 
+	/**
+	 * The reply for a form that public/js/rw.js sent with fetch (header
+	 * X-RW-Nav: 1). A redirect becomes 204 with the target in X-RW-Location,
+	 * so the script, not the browser, decides where to go: the page it is on
+	 * reloads in place (no new history entry), anywhere else is a normal
+	 * navigation. Everything that isn't a redirect is unchanged.
+	 */
+	public function forScript(): self {
+		$location = $this->headers['Location'] ?? null;
+		if ($this->status < 300 || $this->status > 399 || $location === null) {
+			return $this;
+		}
+		$headers = $this->headers;
+		unset($headers['Location']);
+		return new self('', 204, $headers + ['X-RW-Location' => $location, 'Cache-Control' => 'no-store']);
+	}
+
 	public function send(): void {
+		$reply = ($_SERVER['HTTP_X_RW_NAV'] ?? '') === '1' ? $this->forScript() : $this;
 		if (!headers_sent()) {
-			http_response_code($this->status);
-			$headers = $this->headers + [
+			http_response_code($reply->status);
+			$headers = $reply->headers + [
 				'Content-Type' => 'text/html; charset=utf-8',
 				'X-Content-Type-Options' => 'nosniff',
 				'Referrer-Policy' => 'same-origin',
 				'X-Frame-Options' => 'SAMEORIGIN',
+				'Vary' => 'X-RW-Nav',
 			];
 			foreach ($headers as $name => $value) {
 				header($name . ': ' . $value);
 			}
 		}
-		echo $this->body;
+		echo $reply->body;
 	}
 }

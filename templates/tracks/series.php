@@ -1,12 +1,6 @@
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/events')) ?>">Events</a></div>
-		<h1>Series</h1>
-	</div>
-	<div class="actions">
-		<?php if (can('core.edit')): ?><a class="btn btn-primary" href="<?= e(url('/series/new')) ?>">Add series</a><?php endif; ?>
-	</div>
-</div>
+<?= page_head('Series', [['Events', '/events']], [
+	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/series/new')) . '">Add series</a>' : '',
+]) ?>
 <?php if (!$series): ?>
 	<p class="empty">No series yet.</p>
 <?php else: ?>

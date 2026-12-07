@@ -1,0 +1,71 @@
+{
+	"about": "PlannedNotes::withoutPlanned (src/PlannedNotes.php) and RWInlineEdit.withoutPlanned (public/js/inline-edit.js) both run every case: notes, planned -> want",
+	"cases": [
+		{
+			"why": "no planned text: the notes as they are",
+			"notes": "refuel detected",
+			"planned": "",
+			"want": "refuel detected"
+		},
+		{
+			"why": "the notes are the planned text",
+			"notes": "box",
+			"planned": "box",
+			"want": ""
+		},
+		{
+			"why": "folded after the row's own note",
+			"notes": "refuel detected · box",
+			"planned": "box",
+			"want": "refuel detected"
+		},
+		{
+			"why": "not the last segment: left alone",
+			"notes": "box · refuel detected",
+			"planned": "box",
+			"want": "box · refuel detected"
+		},
+		{
+			"why": "not there at all",
+			"notes": "a · b",
+			"planned": "c",
+			"want": "a · b"
+		},
+		{
+			"why": "empty notes",
+			"notes": null,
+			"planned": "box",
+			"want": ""
+		},
+		{
+			"why": "surrounding spaces ignored",
+			"notes": "  refuel detected · box  ",
+			"planned": " box ",
+			"want": "refuel detected"
+		},
+		{
+			"why": "a planned text that only ends the same way is not it",
+			"notes": "refuel detected · in box",
+			"planned": "box",
+			"want": "refuel detected · in box"
+		},
+		{
+			"why": "emoji count as one character each",
+			"notes": "🏁 done · 🔧 fix",
+			"planned": "🔧 fix",
+			"want": "🏁 done"
+		},
+		{
+			"why": "exactly 255 long, its own last segment a prefix of the planned text: its own, kept",
+			"notes": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · box",
+			"planned": "box now",
+			"want": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · box"
+		},
+		{
+			"why": "a fold merge cut at 255 (older rows): not recognised, nothing taken out",
+			"notes": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr · bo",
+			"planned": "box now",
+			"want": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr · bo"
+		}
+	]
+}

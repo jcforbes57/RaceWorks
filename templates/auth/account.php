@@ -1,12 +1,7 @@
 <?php
 $err = fn (string $k) => isset($errors[$k]) ? '<div class="field-error">' . e($errors[$k]) . '</div>' : '';
 ?>
-<div class="page-head">
-	<div>
-		<h1>My account</h1>
-		<div class="meta"><?= e($user['email']) ?></div>
-	</div>
-</div>
+<?= page_head('My account', [], ['meta' => e($user['email'])]) ?>
 
 <?php if ($forced): ?>
 	<p class="notice notice-warn">An admin set a temporary password for you. Choose your own to continue.</p>

@@ -1,13 +1,9 @@
 <?php
 /** Logger data for a run sheet: upload a per-lap CSV, pick the session and the columns to show. */
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/strategy/' . $plan['id'])) ?>"><?= e($plan['name']) ?></a></div>
-		<h1>Logger data</h1>
-		<div class="meta">Lap statistics from the data system, one row per lap</div>
-	</div>
-</div>
+<?= page_head('Logger data', [[$event['name'], '/events/' . $event['id'] . '/strategy'], [$plan['name'], '/strategy/' . $plan['id']]], [
+	'meta' => 'Lap statistics from the data system, one row per lap',
+]) ?>
 <?php if ($error): ?><p class="notice notice-error" role="alert"><?= e($error) ?></p><?php endif; ?>
 
 <?php if (can('strategy.edit')): ?>

@@ -27,7 +27,7 @@ final class SettingsController {
 		'installations' => 'installation', 'wear_readings' => 'wear reading', 'event_links' => 'link',
 		'text_blocks' => 'text block', 'travel_legs' => 'travel leg', 'lodgings' => 'lodging',
 		'lodging_guests' => 'room assignment', 'event_days' => 'day', 'schedule_items' => 'schedule item',
-		'meals' => 'meal', 'strategy_plans' => 'run sheet', 'strategy_laps' => 'lap', 'teams' => 'team settings', 'telemetry_keys' => 'telemetry key',
+		'meals' => 'meal', 'strategy_plans' => 'run sheet', 'strategy_laps' => 'lap', 'teams' => 'team settings', 'telemetry_keys' => 'telemetry key', 'car_streams' => 'car stream',
 	];
 
 	// ── Team settings ─────────────────────────────────────────────────────────

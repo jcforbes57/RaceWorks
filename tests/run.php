@@ -2136,10 +2136,10 @@ check(!str_contains(json_encode(Live::payload($a, $lvCarRow, $lvNow)), 'PredTime
 check(Live::look($lvCarRow) === 'c' && Live::look(['live_look' => 'b']) === 'b' && Live::look(['live_look' => 'x']) === 'c', 'overlay: the look is C unless the car says B');
 check(Live::cleanLayout('c', '') === [null, null] && Live::cleanLayout('c', '{}') === [null, null], 'overlay layout: blank is the look\'s defaults');
 check(Live::cleanLayout('c', '{"hud": {"pos": "bl", "scale": 0.8, "x": -10}}') === ['{"hud":{"pos":"bl","scale":0.8,"x":-10}}', null], 'overlay layout: a valid placement is kept');
-foreach (['not json', '[1]', '{"tower": {"pos": "tl"}}', '{"hud": {"pos": "middle"}}', '{"hud": {"scale": 5}}', '{"hud": {"x": "10"}}', '{"hud": {"colour": "red"}}', '{"hud": 1}', '{"hud": {"x": 99999}}'] as $bad) {
+foreach (['not json', '[1]', '{"tower": {"pos": "middle"}}', '{"nope": {"pos": "tl"}}', '{"hud": {"pos": "middle"}}', '{"hud": {"scale": 5}}', '{"hud": {"x": "10"}}', '{"hud": {"colour": "red"}}', '{"hud": 1}', '{"hud": {"x": 99999}}'] as $bad) {
 	check(Live::cleanLayout('c', $bad)[1] !== null, 'overlay layout: refused: ' . $bad);
 }
-check(Live::cleanLayout('b', '{"tower": {"pos": "br", "y": -20}, "map": {"scale": 1.5}}')[1] === null && Live::cleanLayout('b', '{"hud": {}}')[1] !== null, 'overlay layout: each look takes its own blocks');
+check(Live::cleanLayout('b', '{"tower": {"pos": "br", "y": -20}, "map": {"scale": 1.5}}')[1] === null && Live::cleanLayout('b', '{"hud": {"pos": "bl"}}') === ['{"hud":{"pos":"bl"}}', null], 'overlay layout: either look\'s blocks are kept, so switching looks loses nothing');
 $lvForm = function (array $in) use (&$lvErr) {
 	return RaceWorks\Resources::get('assets')['prepare']($in + ['kind' => 'car', 'nickname' => 'x', 'live_slug' => null, 'live_youtube_url' => null, 'podium_device' => null], null, null, $lvErr);
 };
@@ -2147,8 +2147,8 @@ $lvErr = [];
 $lvSaved = $lvForm(['live_look' => 'b', 'live_layout' => '{"map": {"pos": "tl"}}']);
 check($lvErr === [] && $lvSaved['live_layout'] === '{"map":{"pos":"tl"}}', 'overlay settings: a good layout saves in its cleaned form');
 $lvErr = [];
-$lvForm(['live_look' => 'c', 'live_layout' => '{"map": {"pos": "tl"}}']);
-check(isset($lvErr['live_layout']), 'overlay settings: a layout for blocks the look lacks is an error on the form');
+$lvForm(['live_look' => 'c', 'live_layout' => '{"maps": {"pos": "tl"}}']);
+check(isset($lvErr['live_layout']), 'overlay settings: a layout for blocks no look has is an error on the form');
 
 // Stale data is left out.
 $lvOld = json_decode(Live::json($lvCarRow, $lvNow + 40000), true);
@@ -2718,6 +2718,29 @@ check(count($recs13) === 1 && $recs13[0]['source'] === 'bridge' && (int) $recs13
 	'stop time: a refuel inside the bridge\'s stop keeps its count and fuel after on that one record');
 check($sStamp(5)['stop_offset_ms'] === null, 'stop time: none on a lap with no stop');
 
+// The driver's dash reset after a stop (the MRK press): one per car and time, the stop's latest press standing.
+$sStateLaps = fn () => (new \ReflectionMethod(\RaceWorks\Controllers\StrategyController::class, 'laps'))->invoke(new \RaceWorks\Controllers\StrategyController(), $sPlan);
+$sReset = fn (string $rowId) => array_values(array_filter($sStateLaps(), fn ($l) => $l['id'] === $rowId))[0]['telemetry_dash_reset_l'];
+$sPresses = fn () => (int) $a->value('SELECT COUNT(*) FROM telemetry_dash_resets WHERE team_id = :team_id AND asset_id = :c', ['c' => $sCar]);
+$sPress = fn (int $at, float $used, ?int $pit) => ['kind' => 'dash_reset', 'car' => '979', 'utc' => $at, 'used_l' => $used, 'total_l' => 500.0, 'speed_mph' => 56.5, 'pit_start_utc' => $pit];
+$res = $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 345000, 0.505, $S0 + 305000)]]);
+check(($res['dash_resets'] ?? null) === 1 && (float) $sReset($r4['id']) === 0.505 && $sReset($sStamp(5)['id']) === null, 'dash reset: a press after the stop\'s item goes on the row of the stop it names');
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 341000, 0.9, $S0 + 305000)]]);
+check((float) $sReset($r4['id']) === 0.505, 'dash reset: an earlier press arriving late doesn\'t replace the latest');
+// A bridge that crashed resends what it had sent: the same press (car, time) is the same press, its latest copy winning.
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 345000, 0.505, $S0 + 305000), $sPress($S0 + 345000, 0.51, $S0 + 305000)]]);
+check((float) $sReset($r4['id']) === 0.51 && $sPresses() === 2, 'dash reset: a resent press is the same press, its latest copy winning');
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 345000, 0.51, $S0 + 560000)]]);
+check((float) $sReset($r4['id']) === 0.9 && (float) $sReset($r6['id']) === 0.51, 'dash reset: a copy naming another stop moves it there');
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 345000, 0.505, $S0 + 305000)]]);
+// A press naming no stop (before the race) is kept but goes on no row; one claiming an impossible burn is ignored.
+$res = $tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 9000, 0.3, null), $sPress($S0 + 9500, 250.0, null)]]);
+check(($res['dash_resets'] ?? null) === 1 && ($res['ignored'] ?? null) === 1, 'dash reset: a press with no stop is kept, an impossible one ignored');
+// A press during the stop comes just before its pit_stop item, which carries the press it saw (an earlier one): the latest stands.
+$tA->ingest(['event_device_id' => 'ed-stop', 'items' => [$sPress($S0 + 595000, -0.02, $S0 + 560000),
+	$sStop($S0 + 560000, $S0 + 590000) + ['dash_reset_utc' => $S0 + 592000, 'used_at_dash_reset_l' => 0.058]]]);
+check((float) $sReset($r6['id']) === -0.02 && (float) $sReset($r4['id']) === 0.505, 'dash reset: the pit_stop\'s own press and a later item: the latest stands, a small negative included');
+
 // Undo last refuel: a refuel still waiting for its lap is cancelled.
 $sStatsU = fn (float $refuels, float $undone) => $sStats($refuels) + ['calc_fuel_undone' => $counter($undone)];
 $sLapU = fn (int $n, int $endMs, float $refuels, float $undone) => ['stats' => $sStatsU($refuels, $undone)] + $sLap($n, $endMs, $refuels);
@@ -2866,6 +2889,62 @@ check($pnLaps()[0]['notes'] === 'late exit · check mirrors · again' && $pnNote
 $sl($pnPlan, [$slLap($firstId, 1, ['notes' => 'edited'])]);
 check($pnLaps()[0]['notes'] === 'edited', 'planned notes: the row\'s own edit replaces its notes as usual');
 
+// A note still being typed when its lap's row arrived (the sheet moves the editor onto the row): merged into the row's
+// notes as they are when it is saved, so a note the server added meanwhile stays.
+$pnRow = fn (int $seq) => $a->value('SELECT notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = :q AND deleted_at IS NULL', ['p' => $pnPlan, 'q' => $seq]);
+$sl($pnPlan, [$slLap(Uuid::v7(), 4)]);
+$a->execute("UPDATE strategy_laps SET notes = 'refuel detected' WHERE team_id = :team_id AND plan_id = :p AND seq = 4", ['p' => $pnPlan]);
+check(PlannedNotes::set($a, $pnPlan, 4, 'Hit by 120 this lap', '') === 'row' && $pnRow(4) === 'refuel detected · Hit by 120 this lap',
+	'planned notes: a moved note added to a row the server wrote "refuel detected" on meanwhile keeps that note');
+PlannedNotes::set($a, $pnPlan, 5, 'box');
+$sl($pnPlan, [$slLap(Uuid::v7(), 5, ['notes' => 'refuel detected'])]);
+check($pnRow(5) === 'refuel detected · box', 'planned notes: (setup) the planned note folded into the arriving row');
+PlannedNotes::set($a, $pnPlan, 5, 'box now', 'box');
+check($pnRow(5) === 'refuel detected · box now', 'planned notes: the typed text takes the place of the planned text it was edited from, the row\'s own note stays');
+PlannedNotes::set($a, $pnPlan, 5, '', 'box now');
+check($pnRow(5) === 'refuel detected', 'planned notes: typed text cleared: only the row\'s own note is left');
+$pnCases = json_decode(file_get_contents(__DIR__ . '/fixtures/without-planned.json'), true)['cases'];
+$pnBad = array_values(array_filter($pnCases, fn ($c) => PlannedNotes::withoutPlanned($c['notes'], $c['planned']) !== $c['want']));
+check(count($pnCases) >= 10 && $pnBad === [], 'planned notes: withoutPlanned runs the shared case table (as the JS twin does)' . ($pnBad ? ': ' . $pnBad[0]['why'] : ''));
+// Text a person typed is never cut or dropped: each typed piece is capped at 255 where it is typed, a lap's notes hold 1000
+// (migration 050), so the pieces of one lap fit side by side. Past 1000, automatic and planned text give way.
+$pnT250 = str_repeat('T', 250);
+check(PlannedNotes::MAX === 1000 && PlannedNotes::TYPED_MAX === 255, 'notes: a lap holds 1000 characters, each typed piece 255');
+$sl($pnPlan, [$slLap(Uuid::v7(), 6)]);
+$a->execute("UPDATE strategy_laps SET notes = 'refuel detected' WHERE team_id = :team_id AND plan_id = :p AND seq = 6", ['p' => $pnPlan]);
+PlannedNotes::set($a, $pnPlan, 6, $pnT250, '');
+check($pnRow(6) === 'refuel detected · ' . $pnT250, 'notes: 250 typed onto a "refuel detected" row: both whole');
+$pnFull = str_repeat('r', 250) . ' · bo';
+$sl($pnPlan, [$slLap(Uuid::v7(), 7)]);
+$a->execute('UPDATE strategy_laps SET notes = :n WHERE team_id = :team_id AND plan_id = :p AND seq = 7', ['p' => $pnPlan, 'n' => $pnFull]);
+PlannedNotes::set($a, $pnPlan, 7, 'Hit by 120', 'box now');
+check($pnRow(7) === $pnFull . ' · Hit by 120', 'notes: typing onto a row of 255: both kept, nothing cut');
+$pnFill = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'PN long', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pnLongPlanned = str_repeat('p', 253);
+PlannedNotes::set($a, $pnFill, 1, $pnLongPlanned);
+$sl($pnFill, [$slLap(Uuid::v7(), 1, ['notes' => 'Driver says the brakes are fading into T1'])]);
+check($a->value('SELECT notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 1', ['p' => $pnFill]) === 'Driver says the brakes are fading into T1 · ' . $pnLongPlanned,
+	'notes: a lap-form note with a 253-character planned note: both whole');
+// Review round 4 (merge4): two full typed pieces never cut each other.
+$pnForm = 'F' . str_repeat('f', 198) . 'Z';
+check(PlannedNotes::appendTyped($pnForm, str_repeat('t', 100)) === $pnForm . ' · ' . str_repeat('t', 100)
+	&& PlannedNotes::foldPlanned(str_repeat('o', 200), str_repeat('n', 100)) === str_repeat('o', 200) . ' · ' . str_repeat('n', 100)
+	&& PlannedNotes::foldPlanned('Driver says the brakes are fading into T1', str_repeat('p', 254)) === 'Driver says the brakes are fading into T1 · ' . str_repeat('p', 254)
+	&& PlannedNotes::appendTyped(str_repeat('a', 255), str_repeat('t', 255)) === str_repeat('a', 255) . ' · ' . str_repeat('t', 255),
+	'notes: a lap-form note, a planned note and a typed note of up to 255 each are kept whole together');
+$pnFm = PlannedNotes::foldPlanned(str_repeat('o', 200), str_repeat('n', 100));
+check(PlannedNotes::foldPlanned($pnFm, str_repeat('n', 100)) === $pnFm, 'notes: folding the same planned note again changes nothing');
+// Past the 1000 a lap holds (four full pieces): the automatic or planned text gives way, never the typed.
+check(PlannedNotes::appendTyped(str_repeat('🏁', 1000), 'ok') === str_repeat('🏁', 995) . ' · ok' && PlannedNotes::foldPlanned(str_repeat('f', 1000), 'planned') === str_repeat('f', 1000)
+	&& mb_strlen(PlannedNotes::foldPlanned(str_repeat('f', 900), str_repeat('p', 255))) === 1000,
+	'notes: past 1000 characters (code points) the planned or automatic text gives way');
+// The lap save keeps a whole cell of up to 1000 (a moved editor whose row note was edited too saves the whole cell).
+$pnWhole = 'refuel ok · ' . str_repeat('T', 249) . 'END';
+$sl($pnPlan, [$slLap(Uuid::v7(), 21, ['notes' => $pnWhole])]);
+check($pnRow(21) === $pnWhole, 'notes: a whole-cell save of 264 characters is stored whole');
+$sl($pnPlan, [$slLap(Uuid::v7(), 22, ['notes' => str_repeat('n', 1000)])]);
+check(mb_strlen((string) $pnRow(22)) === 1000, 'notes: the column holds 1000 characters');
+
 // An insert that fails takes the delete with it.
 try {
 	$a->transaction(function ($sc) use ($pnPlan, $pnNote) {
@@ -2917,8 +2996,10 @@ $sl($pnFormPlan, [$slLap(Uuid::v7(), 1, ['notes' => 'typed one', 'lap_ms' => 990
 $fRows = array_column($a->all('SELECT seq, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnFormPlan]), 'notes', 'seq');
 check($fRows === [1 => 'planned one · typed one', 2 => 'planned two'], 'planned notes: a note typed in the lap form goes after the planned note already on that row, and a form lap with none keeps it (' . json_encode($fRows) . ')');
 
-check(PlannedNotes::merge('box', 'box') === 'box' && PlannedNotes::merge('late exit · box', 'box') === 'late exit · box' && PlannedNotes::merge('box · late', 'box') === 'box · late · box' && PlannedNotes::merge(null, 'box') === 'box' && PlannedNotes::merge('a', 'b') === 'a · b',
-	'planned notes: merge adds text once, not again when the notes already are or end with it');
+foreach (['foldPlanned', 'appendTyped'] as $pnFn) {
+	check(PlannedNotes::$pnFn('box', 'box') === 'box' && PlannedNotes::$pnFn('late exit · box', 'box') === 'late exit · box' && PlannedNotes::$pnFn('box · late', 'box') === 'box · late · box' && PlannedNotes::$pnFn(null, 'box') === 'box' && PlannedNotes::$pnFn('a', 'b') === 'a · b',
+		'planned notes: ' . $pnFn . ' adds text once, not again when the notes already are or end with it');
+}
 check(PlannedNotes::without('refuel detected', 'refuel detected') === null
 	&& PlannedNotes::without('refuel detected · box', 'refuel detected') === 'box'
 	&& PlannedNotes::without('box · refuel detected · cold', 'refuel detected') === 'box · cold'
@@ -3060,6 +3141,7 @@ $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 
 // ── Track sectors and corners (migration 046, src/TrackSectors.php, /api/tracks) ──
+use RaceWorks\TrackCorners;
 use RaceWorks\TrackSectors;
 
 check((int) db()->value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = :d AND table_name IN ('track_sector_marks', 'track_corners')", ['d' => $name]) === 2, 'sectors: migration 046 creates the marks and corners tables');
@@ -3229,7 +3311,7 @@ $tsJ = fn ($r) => json_decode($r->body, true);
 $tsApi = $tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA);
 $tsDocApi = $tsJ($tsApi);
 check($tsApi->status === 200 && $tsDocApi['v'] === 1 && $tsDocApi['slug'] === 'cota' && $tsDocApi['id'] === $tsTrack, 'api: the bridge key reads a track by slug');
-check(array_keys($tsDocApi) === ['v', 'id', 'slug', 'name', 'short_name', 'outline', 'outline_source', 'length_m', 'boundaries', 'sectors', 'sector_names', 'corners'], 'api: the document has exactly the contracted keys, in order');
+check(array_keys($tsDocApi) === ['v', 'id', 'slug', 'name', 'short_name', 'outline', 'outline_source', 'length_m', 'boundaries', 'sectors', 'sector_names', 'corners', 'predicted_corners'], 'api: the document has exactly the contracted keys, in order');
 check(array_keys($tsDocApi['boundaries'][0]) === ['n', 'id', 'name', 'lat', 'lon', 'distance_m', 'frac'] && array_keys($tsDocApi['sectors'][0]) === ['n', 'name', 'start_m', 'end_m', 'length_m', 'share'] && array_keys($tsDocApi['corners'][0]) === ['id', 'number', 'name', 'confirmed', 'lat', 'lon', 'distance_m', 'frac'], 'api: boundary, sector and corner objects have the contracted keys');
 check(count($tsDocApi['corners']) === 1 && $tsDocApi['corners'][0]['confirmed'] === true && $tsDocApi['corners'][0]['number'] === 2, 'api: only confirmed corners are served');
 check($tsJ($tsCall('GET', '/api/tracks/' . $tsTrack . '.json', null, $rawKeyA)) === $tsDocApi, 'api: by id is the same document as by slug');
@@ -3244,6 +3326,25 @@ check($tsCall('GET', '/api/tracks/nope.json', null, $rawKeyA)->status === 404, '
 $tsList = $tsJ($tsCall('GET', '/api/tracks.json', null, $rawKeyA));
 $tsListed = array_column($tsList['tracks'], null, 'slug');
 check($tsListed['cota']['boundaries'] === 2 && $tsListed['cota']['corners'] === 1 && count(array_filter($tsList['tracks'], fn ($t) => $t['id'] === $trackB)) === 0, 'api: the track list counts boundaries and confirmed corners, for this team only');
+
+// Corners predicted from the outline: served while nothing is stored, replaced once a person saves any.
+$tsCota = json_decode(file_get_contents(__DIR__ . '/fixtures/cota-corners.json'), true);
+$tsPredTrack = $a->insert('tracks', ['name' => 'Austin', 'timezone' => 'America/Chicago']);
+$tsPredDoc = $tsJ($tsCall('GET', '/api/tracks/austin.json', null, $rawKeyA));
+check($tsPredDoc['corners'] === [], 'predicted corners: a track with none stored serves no confirmed corners (the bridge\'s list is unchanged)');
+check(count($tsPredDoc['predicted_corners']) === count($tsCota['corners']) && count($tsPredDoc['predicted_corners']) >= 14 && count($tsPredDoc['predicted_corners']) <= 22, 'predicted corners: the bundled COTA outline gives the detected corners');
+check(array_column($tsPredDoc['predicted_corners'], 'number') === range(1, count($tsPredDoc['predicted_corners'])) && array_column($tsPredDoc['predicted_corners'], 'distance_m') === array_column($tsCota['corners'], 'distance_m'), 'predicted corners: numbered in lap order from the line, the same places as the detection fixture');
+check(array_keys($tsPredDoc['predicted_corners'][0]) === ['number', 'name', 'predicted', 'confirmed', 'lat', 'lon', 'distance_m', 'frac', 'turn_deg'] && $tsPredDoc['predicted_corners'][0]['predicted'] === true && $tsPredDoc['predicted_corners'][0]['confirmed'] === false, 'predicted corners: each is marked predicted, not confirmed');
+check($tsPredDoc['predicted_corners'][0]['distance_m'] > 300 && $tsPredDoc['predicted_corners'][0]['distance_m'] < 450 && $tsPredDoc['predicted_corners'][0]['turn_deg'] > 100, 'predicted corners: turn 1 is the big left after the climb, about 360 m in');
+$tsPredOutline = TrackMap::bundledByName(['Austin']);
+check(array_column(TrackSectors::cornersFor($a, $tsPredTrack, $tsPredOutline), 'predicted') === array_fill(0, count($tsCota['corners']), true), 'predicted corners: the run sheet gets them while nothing is stored');
+check(TrackSectors::save($a, $a->find('tracks', $tsPredTrack), ['corners' => [['number' => 7, 'lat' => $tsAt(0.5)['lat'], 'lon' => $tsAt(0.5)['lon'], 'confirmed' => false]]], $tsNow) === [], 'predicted corners: (a person saves one unconfirmed corner)');
+$tsPredDoc = $tsJ($tsCall('GET', '/api/tracks/austin.json', null, $rawKeyA));
+check($tsPredDoc['predicted_corners'] === [] && $tsPredDoc['corners'] === [], 'predicted corners: stored corners replace the predictions (an unconfirmed one is still not served on air)');
+$tsRunCorners = TrackSectors::cornersFor($a, $tsPredTrack, $tsPredOutline);
+check(count($tsRunCorners) === 1 && $tsRunCorners[0]['number'] === 7 && $tsRunCorners[0]['predicted'] === false && $tsRunCorners[0]['confirmed'] === false && abs($tsRunCorners[0]['frac'] - 0.5) < 0.003, 'predicted corners: the run sheet then gets only the stored corner');
+check(count($tsJ($tsCall('GET', '/tracks/' . $tsPredTrack . '/sectors.json', $tsViewer))['predicted_corners']) === 0 && TrackSectors::cornersFor($a, $tsTrackNoMap, null) === [], 'predicted corners: none once stored; none for a track with no outline');
+check(TrackCorners::detect([[0, 0], [0, 1]]) === [] && TrackCorners::detect([]) === [], 'predicted corners: no outline, no corners');
 
 // Finding the track of an event or run sheet.
 $tsEvent = $a->insert('events', ['name' => 'WRL COTA', 'start_date' => '2026-12-04', 'end_date' => '2026-12-06', 'track_id' => $tsTrack]);
@@ -3309,12 +3410,816 @@ check(str_contains($tsPageV, 'id="sector-editor"') && !str_contains($tsPageV, 'i
 check(str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsEngineer)->body, '/tracks/' . $tsTrack . '/sectors') && str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsViewer)->body, 'View sectors'), 'track page: links to the editor, or to the read-only view');
 $tsSheet = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer)->body;
 check(str_contains($tsSheet, 'id="lap-clock" data-map-url="/strategy/' . $tsPlan . '/map.json"') && str_contains($tsSheet, 'js/lap-sectors-core.js') && str_contains($tsSheet, 'js/lap-sectors.js'), 'run sheet: the lap clock knows where its map data is and loads the sector scripts');
+// ── Mark car retired (the run sheet's menu) ──────────────────────────────────
+$rtPost = fn (string $who, string $body) => $tsCall('POST', '/strategy/' . $tsPlan . '/retired', $who, null, $body);
+$rtRow = fn () => $a->find('strategy_plans', $tsPlan);
+check(str_contains($tsSheet, 'id="menu-retire"') && !str_contains($tsCall('GET', '/strategy/' . $tsPlan, $tsViewer)->body, 'id="menu-retire"'), 'retired: the sheet menu offers it to editors, not to viewers');
+check($rtPost($tsViewer, '{"lap":5}')->status === 403 && $rtRow()['retired_lap'] === null, 'retired: a viewer cannot mark the car retired');
+check($rtPost($tsEngineer, '{"lap":"x"}')->status === 400 && $rtPost($tsEngineer, '{"lap":-1}')->status === 400 && $rtPost($tsEngineer, '{}')->status === 400 && $rtRow()['retired_lap'] === null, 'retired: a lap that is not a whole number, or none sent, is refused and nothing is stored');
+foreach ([1 => 'G', 2 => 'P', 3 => 'G', 4 => 'Y'] as $rtSeq => $rtFlag) {
+	$a->insert('strategy_laps', ['plan_id' => $tsPlan, 'seq' => $rtSeq, 'flag' => $rtFlag, 'lap_ms' => 95000], false);
+}
+$rtRev = (int) $rtRow()['revision'];
+$rtRes = $rtPost($tsEngineer, '{"lap":2}');
+$rtNow = $rtRow();
+check($rtRes->status === 200 && (int) $rtNow['retired_lap'] === 2 && $rtNow['retired_at'] !== null && abs(strtotime($rtNow['retired_at'] . ' UTC') - time()) < 60 && (int) $rtNow['revision'] === $rtRev + 1
+	&& (int) $tsJ($rtRes)['plan']['retired_lap'] === 2 && (int) $tsJ($rtRes)['revision'] === $rtRev + 1, 'retired: an editor marks the lap and the time, the revision steps and the plan comes back');
+check($rtPost($tsEngineer, '{"lap":119}')->status === 200 && (int) $rtRow()['retired_lap'] === 3, 'retired: a lap past the last one run is the last race lap (the pace row not counted)');
+$rtState = $tsJ($tsCall('GET', '/strategy/' . $tsPlan . '/state', $tsViewer, null, null, ['rev' => '-1']));
+check((int) $rtState['plan']['retired_lap'] === 3 && $rtState['plan']['retired_at'] !== null, 'retired: a viewer\'s sheet gets the mark with the plan');
+$rtAudit = $a->all("SELECT changes FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_plans' AND entity_id = :id AND changes LIKE '%retired_lap%' ORDER BY created_at, id", ['id' => $tsPlan]);
+check(count($rtAudit) === 2, 'retired: marking (and changing the lap) is in the change log');
+$rtPost($tsEngineer, '{"lap":null}');
+check($rtRow()['retired_lap'] === null && $rtRow()['retired_at'] === null && count($a->all("SELECT id FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_plans' AND entity_id = :id AND changes LIKE '%retired_lap%'", ['id' => $tsPlan])) === 3,
+	'retired: "Car back in the race" clears it, also in the change log');
+$rtPractice = $a->insert('strategy_plans', ['event_id' => $tsEvent, 'name' => 'FP1', 'mode' => 'practice', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+check($tsCall('POST', '/strategy/' . $rtPractice . '/retired', $tsEngineer, null, '{"lap":1}')->status === 400 && $a->find('strategy_plans', $rtPractice)['retired_lap'] === null, 'retired: only a race sheet takes the mark');
 // Deleting a track takes its sectors and corners with it.
 $a->delete('tracks', $tsTrackNoMap);
 check((int) $a->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrackNoMap]) === 0, 'sectors: deleting a track deletes its marks');
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+// ── Stream admin: a car's stream, run from RaceWorks (docs/stream.md) ────────────
+use RaceWorks\Stream;
+
+$stCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Stream car', 'default_number' => '979', 'base_km' => 0, 'live_youtube_url' => 'https://www.youtube.com/live/abc123']);
+$stCarNo = $a->insert('assets', ['kind' => 'car', 'nickname' => 'No stream', 'base_km' => 0]);
+$stEng = $tsUser('engineer', 'st-eng@example.com');
+$stView = $tsUser('viewer', 'st-view@example.com');
+$stCall = function (string $method, string $path, ?string $session, ?string $bearer = null, ?string $body = null, ?string $csrf = 'auto') {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = $session !== null ? 'rw_session=' . $session : '';
+	$server = ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json'];
+	if ($bearer !== null) {
+		$server['HTTP_AUTHORIZATION'] = 'Bearer ' . $bearer;
+	}
+	if ($session !== null && $method === 'POST' && $csrf === 'auto') {
+		$server['HTTP_X_CSRF_TOKEN'] = hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key());
+	}
+	$req = new Request($method, $path, [], [], $server);
+	if ($body !== null) {
+		(new ReflectionProperty($req, 'rawBody'))->setValue($req, $body);
+	}
+	try {
+		return \RaceWorks\Core\App::handle($req);
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+	}
+};
+$stJ = fn ($r) => json_decode($r->body, true);
+
+// No record yet: 404 for a host with any key, 401 with none; the sheet has no light.
+check($stCall('GET', '/api/stream/' . $stCar, null, 'rws_x')->status === 404, 'stream api: a car with no stream record is 404');
+check($stCall('GET', '/api/stream/' . $stCar, null)->status === 401, 'stream api: no key is 401');
+check($stCall('GET', '/api/stream/not-an-id', null, 'rws_x')->status === 404, 'stream api: a non-id is 404');
+
+// Setting up needs the sheet-edit permission and the form token; it makes the record with a hashed key, shown once.
+check($stCall('POST', '/assets/' . $stCar . '/stream/key', $stView, null, '{}')->status === 403, 'stream key: a viewer cannot set up the stream');
+check($stCall('POST', '/assets/' . $stCar . '/stream/key', $stEng, null, '{}', null)->status === 419, 'stream key: the form token is required');
+check($stCall('GET', '/assets/' . $stCar . '/stream', $stView)->status === 200 && !str_contains($stCall('GET', '/assets/' . $stCar . '/stream', $stView)->body, 'Set up the stream</button>'), 'stream page: a viewer sees it, without the set-up button');
+check(str_contains($stCall('GET', '/assets/' . $stCar . '/stream', $stEng)->body, 'Set up the stream'), 'stream page: an engineer is offered the set-up');
+$stKeyRes = Stream::newHostKey($a, $a->find('assets', $stCar));
+$stRec = Stream::record($a, $stCar);
+check($stRec !== null && $stRec['key_hash'] === hash('sha256', $stKeyRes) && !str_contains(json_encode($stRec), $stKeyRes) && $stRec['mode'] === 'hold' && (int) $stRec['seq'] === 0, 'stream key: the record stores only the key\'s hash; it starts on hold at seq 0');
+check(str_starts_with($stKeyRes, 'rws_') && Stream::newHostKey($a, $a->find('assets', $stCar)) !== $stKeyRes, 'stream key: rotating makes a different key');
+$stKey = Stream::newHostKey($a, $a->find('assets', $stCar));
+check($stCall('GET', '/api/stream/' . $stCar, null, $stKeyRes)->status === 401, 'stream api: the replaced key stops working');
+$stKeyLogs = $a->column("SELECT changes FROM audit_log WHERE team_id = :team_id AND entity_type = 'car_streams' AND entity_id = :id", ['id' => $stRec['id']]);
+check(count($stKeyLogs) === 3 && !str_contains(implode('', $stKeyLogs), $stKey) && !str_contains(implode('', $stKeyLogs), hash('sha256', $stKey)), 'stream key: creating and rotating are audited, without the key or its hash');
+
+// GET: exactly the contract's JSON.
+$stGet = $stCall('GET', '/api/stream/' . $stCar, null, $stKey);
+check($stGet->status === 200 && $stJ($stGet) === ['v' => 1, 'id' => $stRec['id'], 'seq' => 0, 'mode' => 'hold', 'arm_at_utc' => null, 'set_by' => null, 'set_at_utc' => null, 'config_seq' => 0], 'stream api: GET gives the contract body (seq 0, hold, nobody has asked yet, config_seq 0)');
+check($stCall('GET', '/api/stream/' . $stCar, null, 'rws_wrong')->status === 401 && $stCall('GET', '/api/stream/' . $stCarNo, null, $stKey)->status === 404, 'stream api: a wrong key is 401; a car with no stream is 404');
+check($stCall('GET', '/api/stream/' . $stCar, $stEng)->status === 401, 'stream api: a signed-in session is not a host key');
+$stB = $b->insert('assets', ['kind' => 'car', 'nickname' => 'B stream', 'base_km' => 0]);
+$stBKey = Stream::newHostKey($b, $b->find('assets', $stB));
+check($stCall('GET', '/api/stream/' . $stCar, null, $stBKey)->status === 401 && $stCall('GET', '/api/stream/' . $stB, null, $stKey)->status === 401, 'stream api: another car\'s key never opens this car');
+$stWrites = (int) db()->value('SELECT COUNT(*) FROM audit_log');
+$stUpd = db()->value('SELECT updated_at FROM car_streams WHERE asset_id = :a', ['a' => $stCar]);
+for ($i = 0; $i < 5; $i++) {
+	$stCall('GET', '/api/stream/' . $stCar, null, $stKey);
+}
+check((int) db()->value('SELECT COUNT(*) FROM audit_log') === $stWrites && db()->value('SELECT updated_at FROM car_streams WHERE asset_id = :a', ['a' => $stCar]) === $stUpd, 'stream api: polling writes nothing');
+
+// Mode: session + token + sheet-edit permission; seq goes up on every change, with an audit entry each time.
+$stMode = fn (?string $sess, array $body, ?string $csrf = 'auto') => $stCall('POST', '/assets/' . $stCar . '/stream/mode', $sess, null, json_encode($body), $csrf);
+check($stMode($stView, ['mode' => 'auto'])->status === 403, 'stream mode: a viewer cannot change it');
+check($stMode($stEng, ['mode' => 'auto'], null)->status === 419, 'stream mode: no form token is refused (419)');
+check((int) Stream::record($a, $stCar)['seq'] === 0, 'stream mode: refused requests change nothing');
+$r1 = $stMode($stEng, ['mode' => 'auto']);
+check($r1->status === 200 && $stJ($r1)['stream']['mode'] === 'auto' && $stJ($r1)['stream']['seq'] === 1, 'stream mode: an engineer sets auto and seq goes to 1');
+$stGet = $stJ($stCall('GET', '/api/stream/' . $stCar, null, $stKey));
+check($stGet['seq'] === 1 && $stGet['mode'] === 'auto' && $stGet['arm_at_utc'] === null && $stGet['set_by'] === 'st-eng@example.com' && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', $stGet['set_at_utc']) === 1, 'stream api: GET follows the change, with who and when (UTC, Z)');
+$stMode($stEng, ['mode' => 'hold']);
+$stMode($stEng, ['mode' => 'hold']);
+check((int) Stream::record($a, $stCar)['seq'] === 3, 'stream mode: every request bumps seq, even to the same mode');
+check($stJ($stMode($stEng, ['mode' => 'bogus']))['error'] === 'Unknown mode.' && $stMode($stEng, ['mode' => 'bogus'])->status === 422 && (int) Stream::record($a, $stCar)['seq'] === 3, 'stream mode: an unknown mode is refused');
+check($stMode($stEng, ['mode' => 'live'])->status === 422 && Stream::record($a, $stCar)['mode'] === 'hold', 'stream mode: live without the confirmation is refused');
+check($stMode($stEng, ['mode' => 'live', 'confirm' => '1'])->status === 200 && Stream::record($a, $stCar)['mode'] === 'live', 'stream mode: live with the confirmation goes through');
+// Arm: local time in the car's zone (team America/New_York here), refused when past or missing.
+check($stMode($stEng, ['mode' => 'arm'])->status === 422 && $stMode($stEng, ['mode' => 'arm', 'arm_at' => 'garbage'])->status === 422, 'stream arm: no time, or an unreadable one, is refused');
+$stPast = $stMode($stEng, ['mode' => 'arm', 'arm_at' => Time::local(gmdate('Y-m-d H:i:s', time() - 7200), 'America/New_York', 'Y-m-d\TH:i')]);
+check($stPast->status === 422 && str_contains($stJ($stPast)['error'], 'passed') && Stream::record($a, $stCar)['mode'] === 'live', 'stream arm: a time in the past is refused and nothing changes');
+$stFuture = Time::local(gmdate('Y-m-d H:i:s', time() + 7200), 'America/New_York', 'Y-m-d\TH:i');
+$stArm = $stMode($stEng, ['mode' => 'arm', 'arm_at' => $stFuture]);
+$stGet = $stJ($stCall('GET', '/api/stream/' . $stCar, null, $stKey));
+check($stArm->status === 200 && $stGet['mode'] === 'arm' && Time::toUtc($stFuture, 'America/New_York') === gmdate('Y-m-d H:i:s', strtotime($stGet['arm_at_utc'])) && $stGet['seq'] === 5, 'stream arm: local time becomes arm_at_utc in the contract body');
+check($stJ($stArm)['stream']['arm_local'] === $stFuture && $stJ($stArm)['stream']['zone'] === 'America/New_York', 'stream arm: the sheet gets the arm time back in local time and the zone');
+$stMode($stEng, ['mode' => 'auto', 'arm_at' => $stFuture]);
+check($stJ($stCall('GET', '/api/stream/' . $stCar, null, $stKey))['arm_at_utc'] === null, 'stream mode: arm_at is kept only for arm');
+// An event at another track: the arm time is typed in that track's zone.
+$stTrack = $a->insert('tracks', ['name' => 'Pacific track', 'timezone' => 'America/Los_Angeles']);
+$stEv = $a->insert('events', ['name' => 'Now at Pacific', 'start_date' => gmdate('Y-m-d', time() - 86400), 'end_date' => gmdate('Y-m-d', time() + 86400), 'track_id' => $stTrack]);
+$a->insert('event_entries', ['event_id' => $stEv, 'asset_id' => $stCar]);
+check(Stream::zoneFor($a, $stCar) === 'America/Los_Angeles' && Stream::zoneFor($a, $stCarNo) === 'America/New_York', 'stream zone: the car\'s current event\'s track zone, else the team\'s');
+$stFutureLa = Time::local(gmdate('Y-m-d H:i:s', time() + 7200), 'America/Los_Angeles', 'Y-m-d\TH:i');
+$stMode($stEng, ['mode' => 'arm', 'arm_at' => $stFutureLa]);
+check(Time::toUtc($stFutureLa, 'America/Los_Angeles') === gmdate('Y-m-d H:i:s', strtotime($stJ($stCall('GET', '/api/stream/' . $stCar, null, $stKey))['arm_at_utc'])), 'stream arm: typed in the event\'s zone');
+// Audit.
+$stLog = Stream::auditEntries($a, $stRec['id']);
+check(count($stLog) >= 9 && $stLog[0]['user_name'] === 'st-eng@example.com' && $stLog[0]['changes']['mode'][1] === 'arm' && str_contains(Stream::describeAudit($stLog[0], 'America/Los_Angeles'), 'mode auto → arm at '), 'stream audit: each mode change names who, the old and new mode and the arm time');
+check(str_contains(Stream::describeAudit(end($stLog), 'America/New_York'), 'host key'), 'stream audit: the key events read as such');
+check(count(Stream::auditEntries($a, $stRec['id'], 3)) === 3, 'stream audit: the list is limited');
+// Another team's engineer cannot touch the car.
+$stBSess = (function () use ($teamB) {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => 'st-b@example.com', 'name' => 'B eng', 'password_hash' => 'x', 'created_at' => $now, 'updated_at' => $now]);
+	db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamB, 'user_id' => $uid, 'role' => 'engineer', 'created_at' => $now, 'updated_at' => $now]);
+	$raw = bin2hex(random_bytes(32));
+	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamB, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't', 'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+	return $raw;
+})();
+check($stMode($stBSess, ['mode' => 'auto'])->status === 404 && $stCall('GET', '/assets/' . $stCar . '/stream.json', $stBSess)->status === 404, 'stream mode: another team\'s engineer gets 404');
+
+// Status: stored as sent, at most 8 KiB, objects only, with the host's key.
+$stStatus = ['v' => 1, 'applied_seq' => 7, 'mode' => 'armed', 'mode_set_by' => 'raceworks seq 7 (st-eng)',
+	'broadcast' => ['state' => 'standby', 'since_utc' => gmdate('Y-m-d\TH:i:s\Z', time() - 90), 'arm_at_utc' => null, 'arm_expires_utc' => null],
+	'car_feed' => ['up' => true, 'last_frame_utc' => gmdate('Y-m-d\TH:i:s\Z')], 'youtube' => ['connected' => true, 'fps' => 29.9, 'kbps' => 4600],
+	'program_feed' => ['enabled' => true, 'readers' => 1], 'secret_extra' => 'never shown'];
+$stBody = json_encode($stStatus);
+check($stCall('POST', '/api/stream/' . $stCar . '/status', null, 'rws_wrong', $stBody)->status === 401 && $stCall('POST', '/api/stream/' . $stCar . '/status', null, null, $stBody)->status === 401 && $stCall('POST', '/api/stream/' . $stCarNo . '/status', null, $stKey, $stBody)->status === 404, 'stream status: wrong key and no key are 401, no stream is 404');
+check(Stream::record($a, $stCar)['status_json'] === null, 'stream status: refused posts store nothing');
+$stPost = $stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, $stBody);
+check($stPost->status === 200 && $stJ($stPost) === ['ok' => true] && Stream::record($a, $stCar)['status_json'] === $stBody && Stream::record($a, $stCar)['status_at'] !== null, 'stream status: the host\'s body is stored as it was sent, with its receive time (no form token needed)');
+check($stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, str_repeat('x', 8193))->status === 413 && Stream::record($a, $stCar)['status_json'] === $stBody, 'stream status: over 8 KiB is refused and the last status stays');
+$stBig = json_encode(['v' => 1, 'pad' => str_repeat('x', 8192 - 20)]);
+check(strlen($stBig) <= 8192 && $stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, $stBig)->status === 200 && Stream::record($a, $stCar)['status_json'] === $stBig, 'stream status: exactly at the cap is kept');
+check($stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, 'not json')->status === 400 && $stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, '[1,2]')->status === 400 && Stream::record($a, $stCar)['status_json'] === $stBig, 'stream status: a body that is not a JSON object is 400');
+$stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, $stBody);
+// The page and the sheet get the reduced status: only the fields shown.
+$stVw = Stream::view($a, Stream::record($a, $stCar));
+check($stVw['status']['applied_seq'] === 7 && $stVw['status']['youtube'] === ['connected' => true, 'fps' => 29.9, 'kbps' => 4600] && !str_contains(json_encode($stVw), 'secret_extra') && !array_key_exists('key_hash', $stVw) && $stVw['has_key'] === true && $stVw['status_age_s'] < 5, 'stream view: only the shown status fields reach the page; no key or hash');
+check(Stream::view($a, Stream::record($a, $stCar), time() + 40)['status_age_s'] >= 40, 'stream view: the age of the status is when it was received');
+check($stVw['stale_s'] === Stream::STALE_S && Stream::STALE_S >= 2 * 5 + 10, 'stream view: sends the one stale limit, above 2 host posts plus a sheet poll');
+// Rotating the host key: refused while the broadcast is live or standing by on a fresh status.
+$stViewLive = ['status_age_s' => 3, 'status' => ['broadcast' => ['state' => 'live']]];
+check(Stream::rotationBlock($stViewLive) !== null && str_contains(Stream::rotationBlock($stViewLive), 'Hold or Idle'), 'stream key: refused while live, saying what to do');
+check(Stream::rotationBlock(['status_age_s' => 3, 'status' => ['broadcast' => ['state' => 'standby']]]) !== null, 'stream key: refused while on standby');
+$stRot = fn (string $want, ?int $age, ?string $hostMode, string $bc = 'off') => Stream::rotationBlock(['mode' => $want, 'status_age_s' => $age, 'status' => $age === null ? null : ['mode' => $hostMode, 'broadcast' => ['state' => $bc]]]);
+check($stRot('hold', 3, 'armed') !== null && $stRot('hold', 3, 'auto') !== null && $stRot('hold', 3, 'live') !== null, 'stream key: refused while the host is armed, on auto or live, even if the broadcast is off');
+check($stRot('hold', 3, 'hold') === null && $stRot('hold', 3, 'idle') === null, 'stream key: allowed while the host is on hold or idle');
+check($stRot('hold', 3, 'hold', 'live') !== null, 'stream key: refused when the mode is hold but the broadcast still shows live');
+check($stRot('arm', Stream::STALE_S + 1, 'hold') !== null && $stRot('auto', null, null) !== null && $stRot('live', null, null) !== null, 'stream key: with no fresh status, refused when arm, auto or live is asked for');
+check($stRot('hold', Stream::STALE_S + 1, 'armed') === null && $stRot('idle', null, null) === null, 'stream key: with no fresh status, allowed when hold or idle is asked for');
+$stKeyBefore = Stream::record($a, $stCar)['key_hash'];
+$stKeyPost = $stCall('POST', '/assets/' . $stCar . '/stream/key', $stEng, null, '{}');
+check($stVw['status']['broadcast']['state'] === 'standby' && $stKeyPost->status === 303 && Stream::record($a, $stCar)['key_hash'] === $stKeyBefore, 'stream key: the POST does not rotate while the fresh status is standby');
+// An arm time's zone label is the one at that time, not today's.
+$stDst = Stream::record($a, $stCar);
+check(Stream::view($a, ['arm_at_utc' => '2026-07-01 12:00:00'] + $stDst)['zone_abbr'] === Time::abbreviation(Stream::view($a, $stDst)['zone'], '2026-07-01 12:00:00') && Stream::view($a, ['arm_at_utc' => '2026-07-01 12:00:00'] + $stDst)['zone_abbr'] === 'PDT' && Stream::view($a, ['arm_at_utc' => '2026-12-01 12:00:00'] + $stDst)['zone_abbr'] === 'PST', 'stream view: the zone label follows the arm time (DST), not today');
+check(Time::toUtc('2026-12-07T07:60', 'UTC') === null && Time::toUtc('2026-12-07T24:00', 'UTC') === null && Time::toUtc('2026-02-30T07:00', 'UTC') === null && Time::toUtc('2026-12-07T07:59', 'UTC') === '2026-12-07 07:59:00', 'times: out-of-range fields are refused, not rolled forward');
+// The run sheet: a Stream light for a car with a stream, nothing for one without; the poll carries the stream.
+$stEvent = $a->insert('events', ['name' => 'Stream race', 'start_date' => '2026-12-04', 'end_date' => '2026-12-06']);
+$stEntry = $a->insert('event_entries', ['event_id' => $stEvent, 'asset_id' => $stCar]);
+$stEntryNo = $a->insert('event_entries', ['event_id' => $stEvent, 'asset_id' => $stCarNo]);
+$stPlan = $a->insert('strategy_plans', ['event_id' => $stEvent, 'entry_id' => $stEntry, 'name' => 'Race', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+$stPlanNo = $a->insert('strategy_plans', ['event_id' => $stEvent, 'entry_id' => $stEntryNo, 'name' => 'Race no stream', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+$stSheet = $stCall('GET', '/strategy/' . $stPlan, $stEng)->body;
+check(str_contains($stSheet, 'id="light-stream"') && str_contains($stSheet, 'id="pop-light-stream"') && str_contains($stSheet, 'js/stream-core.js') && str_contains($stSheet, 'data-can-edit="1"') && str_contains($stSheet, '/assets/' . $stCar . '/stream'), 'run sheet: a car with a stream gets the Stream light, its popover and the scripts');
+check(!str_contains($stCall('GET', '/strategy/' . $stPlanNo, $stEng)->body, 'light-stream'), 'run sheet: a car with no stream has no Stream light');
+check(!str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer)->body, 'data-can-edit="1"') && str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer)->body, 'id="light-stream"'), 'run sheet: a viewer sees the light and status, without the mode buttons');
+$stState = $stJ($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng));
+check($stState['stream']['mode'] === 'arm' && $stState['stream']['status']['broadcast']['state'] === 'standby' && $stState['stream']['page'] === '/assets/' . $stCar . '/stream', 'run sheet: the state poll carries the stream (no second poll)');
+check($stJ($stCall('GET', '/strategy/' . $stPlanNo . '/state', $stEng))['stream'] === null, 'run sheet: the state poll has stream null for a car without one');
+check(!str_contains($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng)->body, $stKey) && !str_contains($stSheet, $stKey), 'run sheet: the host key is nowhere on the sheet or its poll');
+// The car page links to the Stream page.
+check(str_contains($stCall('GET', '/assets/' . $stCar, $tsViewer)->body, '/assets/' . $stCar . '/stream'), 'car page: links to the Stream page');
+
+// ── Stream settings: YouTube key, pull feeds, overlay (docs/stream.md "Settings") ──
+
+$stForm = function (string $path, ?string $session, array $post, bool $csrf = true) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = $session !== null ? 'rw_session=' . $session : '';
+	$server = $session !== null && $csrf ? ['HTTP_X_CSRF_TOKEN' => hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key())] : [];
+	try {
+		return \RaceWorks\Core\App::handle(new Request('POST', $path, [], $post, $server));
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+	}
+};
+$stConfig = fn (?string $key = null) => $stCall('GET', '/api/stream/' . $stCar . '/config', null, $key ?? $stKey);
+$stSeq = fn () => (int) Stream::record($a, $stCar)['config_seq'];
+$stPage = fn (string $sess) => $stCall('GET', '/assets/' . $stCar . '/stream', $sess)->body;
+$stAudits = fn () => implode("\n", $a->column("SELECT COALESCE(changes, '') FROM audit_log WHERE team_id = :team_id", []));
+
+// The host's config: same key rules as the poll, and nothing set yet.
+check($stCall('GET', '/api/stream/' . $stCar . '/config', null)->status === 401 && $stConfig('rws_wrong')->status === 401 && $stConfig($stBKey)->status === 401 && $stCall('GET', '/api/stream/' . $stCarNo . '/config', null, $stKey)->status === 404, 'stream config: no key, a wrong key or another car\'s is 401; no stream is 404');
+$stRec = Stream::record($a, $stCar);
+check($stJ($stConfig()) === ['v' => 1, 'id' => $stRec['id'], 'config_seq' => 0, 'youtube' => ['key' => null, 'set_at_utc' => null], 'pull_feeds' => [], 'overlay' => ['look' => 'c', 'layout' => null]], 'stream config: before anything is set, no key (the host keeps its own), no feeds, look C with its defaults');
+check(str_contains((string) $stConfig()->headers['Cache-Control'], 'no-store'), 'stream config: never cached');
+
+// YouTube key: write-only, encrypted, audited without the key.
+$stYtKey = 'abcd-efgh-ijkl-mnop-qr7x';
+check($stForm('/assets/' . $stCar . '/stream/youtube', $stView, ['key' => $stYtKey])->status === 403 && $stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey], false)->status === 419 && Stream::record($a, $stCar)['youtube_key_enc'] === null, 'youtube key: a viewer or a post without the form token sets nothing');
+$stVwBefore = Stream::view($a, Stream::record($a, $stCar));
+check(Stream::onAir($stVwBefore), 'youtube key: (the fresh status shows standby: on air)');
+$stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey]);
+check(Stream::record($a, $stCar)['youtube_key_enc'] === null && $stSeq() === 0, 'youtube key: even the first key set while on air needs confirming (the host swaps to it, restarting the encoder)');
+check($stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey, 'confirm' => '1'])->status === 303, 'youtube key: an engineer sets it, confirming');
+$stRec = Stream::record($a, $stCar);
+check($stRec['youtube_key_enc'] !== null && !str_contains($stRec['youtube_key_enc'], $stYtKey) && Crypto::decrypt($stRec['youtube_key_enc']) === $stYtKey && $stSeq() === 1, 'youtube key: stored encrypted; config_seq goes to 1');
+check($stJ($stCall('GET', '/api/stream/' . $stCar, null, $stKey))['config_seq'] === 1 && !str_contains($stCall('GET', '/api/stream/' . $stCar, null, $stKey)->body, $stYtKey), 'stream api: the poll carries config_seq and never the key');
+$stCfg = $stJ($stConfig());
+check($stCfg['config_seq'] === 1 && $stCfg['youtube']['key'] === $stYtKey && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', (string) $stCfg['youtube']['set_at_utc']) === 1, 'stream config: the host gets the key and when it was set');
+$stEngPage = $stPage($stEng);
+check(!str_contains($stEngPage, $stYtKey) && !str_contains($stPage($stView), $stYtKey) && !str_contains($stCall('GET', '/assets/' . $stCar . '/stream.json', $stEng)->body, $stYtKey) && !str_contains($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng)->body, $stYtKey), 'youtube key: on no page or JSON a browser gets (Stream page, stream.json, the sheet poll)');
+check(str_contains($stEngPage, 'Set by st-eng@example.com') && str_contains($stEngPage, 'Replace the stream key') && str_contains($stEngPage, 'type="password"') && !str_contains($stPage($stView), 'name="key"'), 'youtube key: the page says who set it and offers Replace to editors only');
+check(!str_contains($stAudits(), $stYtKey) && Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'YouTube stream key set', 'youtube key: audited as set, without the key');
+// Replacing on air needs confirming; a bad key is refused and nothing changes.
+$stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => 'zzzz-zzzz-zzzz-zzzz-zz01']);
+check(Crypto::decrypt(Stream::record($a, $stCar)['youtube_key_enc']) === $stYtKey && $stSeq() === 1, 'youtube key: replacing while on air without confirming changes nothing');
+$stYtKey2 = 'zzzz-zzzz-zzzz-zzzz-zz02';
+$stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey2, 'confirm' => '1']);
+check(Crypto::decrypt(Stream::record($a, $stCar)['youtube_key_enc']) === $stYtKey2 && $stSeq() === 2 && Stream::auditEntries($a, $stRec['id'])[0]['changes'] === ['youtube_key' => 'replaced'], 'youtube key: replacing on air with confirming goes through, audited as replaced');
+foreach (['has space here', 'short', str_repeat('a', 129), 'semi;colon-key'] as $bad) {
+	check(throws(fn () => Stream::setYoutubeKey($a, Stream::record($a, $stCar), $bad, null, false, false)), 'youtube key: refused: ' . $bad);
+}
+check(Crypto::decrypt(Stream::record($a, $stCar)['youtube_key_enc']) === $stYtKey2 && $stSeq() === 2, 'youtube key: refused keys change nothing');
+try {
+	Stream::setYoutubeKey($a, Stream::record($a, $stCar), 'SECRET MARKER 123', null, false, false);
+} catch (\InvalidArgumentException $e) {
+	check(!str_contains($e->getTraceAsString(), 'SECRET MARKER') && !str_contains($e->getMessage(), 'SECRET MARKER'), 'youtube key: a refused key is not in the error or its trace (logged as SensitiveParameter)');
+}
+check(throws(fn () => Stream::setYoutubeKey($a, Stream::record($a, $stCar), 'okay-key-but-on-air', null, true, false)) && throws(fn () => Stream::setYoutubeKey($a, ['youtube_key_enc' => null] + Stream::record($a, $stCar), 'okay-key-but-on-air', null, true, false)) && !throws(fn () => Stream::setYoutubeKey($a, Stream::record($a, $stCar), $stYtKey2, null, false, false)), 'youtube key: on air, setting or replacing needs confirming; off air it does not');
+$stRefl = (new ReflectionMethod(Crypto::class, 'encrypt'))->getParameters()[0]->getAttributes(\SensitiveParameter::class);
+check(count($stRefl) === 1, 'crypto: what encrypt is given never shows in a trace (SensitiveParameter)');
+$stSeqKey = $stSeq();
+
+// Watch link: on the Stream page (the car form no longer has it); also for a car with no stream.
+$stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['watch_url' => 'https://www.youtube.com/live/new42']);
+check($a->find('assets', $stCar)['live_youtube_url'] === 'https://www.youtube.com/live/new42' && $stSeq() === $stSeqKey, 'watch link: saved to the car (the live page\'s field), no config change for the host');
+$stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['watch_url' => 'javascript:alert(1)']);
+check($a->find('assets', $stCar)['live_youtube_url'] === 'https://www.youtube.com/live/new42', 'watch link: not a web address is refused');
+$stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'https://www.youtube.com/channel/UCabc']);
+check($a->find('assets', $stCarNo)['live_youtube_url'] === 'https://www.youtube.com/channel/UCabc' && str_contains($stCall('GET', '/assets/' . $stCarNo . '/stream', $stEng)->body, 'name="watch_url"'), 'watch link: a car with no stream sets it on its Stream page too');
+$stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => '']);
+check($a->find('assets', $stCarNo)['live_youtube_url'] === null, 'watch link: blank clears it');
+$stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'www.youtube.com/live/stripped99']);
+check($a->find('assets', $stCarNo)['live_youtube_url'] === 'https://www.youtube.com/live/stripped99', 'watch link: as a browser sends it (rw.js strips https://), it gets https:// back');
+$stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'not a web address']);
+check($a->find('assets', $stCarNo)['live_youtube_url'] === 'https://www.youtube.com/live/stripped99' && \RaceWorks\Core\Form::webAddress('http://x.example/a') === 'http://x.example/a', 'watch link: still refused when it is not a web address; http:// is kept');
+check(!str_contains($stCall('GET', '/assets/' . $stCar . '/edit', $stEng)->body, 'live_youtube_url'), 'car form: the YouTube live URL field has moved to the Stream page');
+
+// Pull feeds.
+$stFeedPost = fn (string $sess, array $post) => $stForm('/assets/' . $stCar . '/stream/feeds', $sess, $post);
+check($stFeedPost($stView, ['name' => 'Viewer feed'])->status === 403 && !$a->all('SELECT id FROM car_stream_feeds WHERE team_id = :team_id', []), 'pull feeds: a viewer cannot make one');
+$stFeedPost($stEng, ['name' => 'Speedvision', 'for_whom' => 'SV truck, call Dana']);
+$stF1 = $a->one('SELECT * FROM car_stream_feeds WHERE team_id = :team_id AND name = :n', ['n' => 'Speedvision']);
+$stP1 = Crypto::decrypt($stF1['path_enc']);
+check($stF1 !== null && preg_match('/^pgm-[A-Za-z0-9_-]{32}$/', (string) $stP1) === 1 && !str_contains($stF1['path_enc'], $stP1) && $stSeq() === $stSeqKey + 1, 'pull feeds: made with a secret path (pgm- and 32), stored encrypted; config_seq up');
+check($stJ($stConfig())['pull_feeds'] === [['id' => $stF1['id'], 'name' => 'Speedvision', 'path' => $stP1, 'max_readers' => 2]], 'stream config: the host gets the feed with its path and the 2-reader limit');
+$stFeedPost($stEng, ['name' => '  ']);
+check(count($a->all('SELECT id FROM car_stream_feeds WHERE team_id = :team_id', [])) === 1, 'pull feeds: a blank name is refused');
+$stEngPage = $stPage($stEng);
+$stViewPage = $stPage($stView);
+check(!str_contains($stEngPage, $stP1) && !str_contains($stViewPage, $stP1) && !str_contains($stCall('GET', '/assets/' . $stCar . '/stream.json', $stEng)->body, $stP1), 'pull feeds: the path is on no page and not in stream.json');
+check(str_contains($stEngPage, 'SV truck, call Dana') && str_contains($stEngPage, 'data-feed-copy=') && str_contains($stViewPage, 'Speedvision') && !str_contains($stViewPage, 'data-feed-copy=') && !str_contains($stViewPage, '/revoke'), 'pull feeds: everyone sees the list; Copy, Replace and Revoke only for editors');
+check(!str_contains($stViewPage, 'SV truck, call Dana') && !str_contains($stAudits(), 'SV truck, call Dana'), 'pull feeds: who a feed is for (contact details) is for editors only, and not in the log');
+check(str_contains($stEngPage, 'data-row="' . $stF1['id'] . '"') && str_contains($stEngPage, 'data-swipe="left"') && str_contains($stEngPage, 'data-legacy-feed'), 'pull feeds: rows are lists.js rows with swipe actions; the hand-made feed has its row');
+// Copy link: only once the host has said where it is; audited.
+$stLinkPost = fn (string $sess, string $feed) => $stCall('POST', '/assets/' . $stCar . '/stream/feeds/' . $feed . '/link', $sess, null, '{}');
+check($stLinkPost($stEng, $stF1['id'])->status === 409 && str_contains($stJ($stLinkPost($stEng, $stF1['id']))['error'], 'address'), 'feed link: none before the host reports its address');
+$stStatus2 = $stStatus + ['config' => ['applied_seq' => $stSeq(), 'error' => null], 'pull_base' => 'rtmp://65.191.8.113:1935', 'pull_feeds' => [['id' => $stF1['id'], 'up' => true, 'readers' => 1], ['id' => 'not-a-uuid', 'readers' => 9]], 'overlay' => ['look' => 'c']];
+$stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, json_encode($stStatus2));
+$stSum = Stream::view($a, Stream::record($a, $stCar))['status'];
+check($stSum['pull_base'] === 'rtmp://65.191.8.113:1935' && $stSum['pull_feeds'] === [['id' => $stF1['id'], 'up' => true, 'readers' => 1]] && $stSum['config'] === ['applied_seq' => $stSeq(), 'error' => null] && $stSum['overlay'] === ['look' => 'c'], 'stream status: the new fields reach the page, feeds with a bad id dropped');
+check(Stream::summary(json_encode(['pull_base' => 'javascript:alert(1)', 'pull_feeds' => 'x', 'overlay' => 'c']))['pull_base'] === null && Stream::summary(json_encode(['pull_feeds' => 'x']))['pull_feeds'] === [] && Stream::summary(json_encode(['overlay' => 'c']))['overlay'] === ['look' => null], 'stream status: a pull_base that is not rtmp, or fields of the wrong type, are dropped');
+check($stLinkPost($stView, $stF1['id'])->status === 403, 'feed link: a viewer cannot get it');
+$stLink = $stLinkPost($stEng, $stF1['id']);
+check($stLink->status === 200 && $stJ($stLink) === ['link' => 'rtmp://65.191.8.113:1935/' . $stP1] && str_contains((string) $stLink->headers['Cache-Control'], 'no-store'), 'feed link: an editor gets pull_base/path, not cached');
+db()->run('UPDATE car_streams SET status_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL ' . (Stream::STALE_S + 5) . ' SECOND) WHERE asset_id = :a', ['a' => $stCar]);
+check($stLinkPost($stEng, $stF1['id'])->status === 409 && str_contains($stJ($stLinkPost($stEng, $stF1['id']))['error'], 'may have changed'), 'feed link: none from a stale status (the host may have moved)');
+db()->run('UPDATE car_streams SET status_at = UTC_TIMESTAMP() WHERE asset_id = :a', ['a' => $stCar]);
+check(Stream::summary(json_encode(['pull_base' => "rtmp://1.2.3.4:1935\n"]))['pull_base'] === null, 'stream status: a pull_base with a trailing newline is dropped');
+check(Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'pull feed "Speedvision" link copied', 'feed link: copying is audited');
+// Replace link and revoke.
+$stSeqF = $stSeq();
+check($stForm('/assets/' . $stCar . '/stream/feeds/' . $stF1['id'] . '/replace', $stView, [])->status === 403, 'feed replace: not for a viewer');
+$stForm('/assets/' . $stCar . '/stream/feeds/' . $stF1['id'] . '/replace', $stEng, []);
+$stP1b = Crypto::decrypt($a->find('car_stream_feeds', $stF1['id'])['path_enc']);
+check($stP1b !== $stP1 && preg_match('/^pgm-[A-Za-z0-9_-]{32}$/', (string) $stP1b) === 1 && $stSeq() === $stSeqF + 1 && $stJ($stConfig())['pull_feeds'][0]['path'] === $stP1b && $stJ($stConfig())['pull_feeds'][0]['id'] === $stF1['id'], 'feed replace: the same feed gets a new path; the host is told');
+for ($i = 2; $i <= Stream::MAX_FEEDS; $i++) {
+	$stFeedPost($stEng, ['name' => 'Feed ' . $i]);
+}
+$stFeedPost($stEng, ['name' => 'One too many']);
+check((int) $a->value('SELECT COUNT(*) FROM car_stream_feeds WHERE team_id = :team_id AND revoked_at IS NULL', []) === Stream::MAX_FEEDS && !str_contains($stPage($stEng), 'name="for_whom"'), 'pull feeds: at most ' . Stream::MAX_FEEDS . ' at once; the Create form goes away at the limit');
+$stSeqR = $stSeq();
+$stForm('/assets/' . $stCar . '/stream/feeds/' . $stF1['id'] . '/revoke', $stEng, []);
+$stF1r = $a->find('car_stream_feeds', $stF1['id']);
+check($stF1r['path_enc'] === null && $stF1r['revoked_at'] !== null && $stF1r['revoked_by'] !== null && $stSeq() === $stSeqR + 1 && !in_array($stF1['id'], array_column($stJ($stConfig())['pull_feeds'], 'id'), true) && count($stJ($stConfig())['pull_feeds']) === Stream::MAX_FEEDS - 1, 'feed revoke: the path is wiped, the record kept, the host drops it');
+check($stLinkPost($stEng, $stF1['id'])->status === 409 && throws(fn () => Stream::replaceFeedLink($a, Stream::record($a, $stCar), $stF1['id'])) && throws(fn () => Stream::revokeFeed($a, Stream::record($a, $stCar), $stF1['id'], null)), 'feed revoke: a revoked feed has no link and can\'t be replaced or revoked again');
+check(str_contains($stPage($stEng), 'revoked') && str_contains($stPage($stEng), 'name="for_whom"'), 'feed revoke: shown as revoked; Create comes back under the limit');
+check(throws(fn () => Stream::replaceFeedLink($b, ['id' => $stRec['id']] + Stream::record($a, $stCar), $a->value("SELECT id FROM car_stream_feeds WHERE team_id = :team_id AND revoked_at IS NULL LIMIT 1", []))), 'pull feeds: another team cannot touch them');
+// Replace racing revoke: the replace waits for the revoke's lock, then finds the feed revoked.
+$stRaceFeed = $a->value('SELECT id FROM car_stream_feeds WHERE team_id = :team_id AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1', []);
+$stRaceProc = proc_open([PHP_BINARY, __DIR__ . '/telemetry-worker.php', $host, $user, $pass, $name, $teamA, 'feed-revoke', $stRaceFeed, '0'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $stRacePipes);
+usleep(500_000);
+$stRaceThrew = throws(fn () => Stream::replaceFeedLink($a, Stream::record($a, $stCar), $stRaceFeed));
+$stRaceOut = trim(stream_get_contents($stRacePipes[1]) . stream_get_contents($stRacePipes[2]));
+proc_close($stRaceProc);
+check($stRaceThrew && $a->find('car_stream_feeds', $stRaceFeed)['revoked_at'] !== null && $a->find('car_stream_feeds', $stRaceFeed)['path_enc'] === null, 'feed replace racing a revoke: refused, and the revoked feed keeps no path (' . $stRaceOut . ')');
+// A feed whose path can't be decrypted (after an app_key change) shows as needing a new link, on the page and in the status.
+$stBadFeed = $a->value('SELECT id FROM car_stream_feeds WHERE team_id = :team_id AND revoked_at IS NULL ORDER BY created_at LIMIT 1', []);
+db()->run("UPDATE car_stream_feeds SET path_enc = 'v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' WHERE id = :id", ['id' => $stBadFeed]);
+check(Stream::view($a, Stream::record($a, $stCar))['feeds_unreadable'] === 1 && str_contains($stPage($stEng), 'needs a new link') && !in_array($stBadFeed, array_column($stJ($stConfig())['pull_feeds'], 'id'), true), 'pull feeds: one that can\'t be decrypted needs a new link, on the page and in the status; the host is not sent it');
+Stream::replaceFeedLink($a, Stream::record($a, $stCar), $stBadFeed);
+check(Stream::view($a, Stream::record($a, $stCar))['feeds_unreadable'] === 0, 'pull feeds: Replace link mends it');
+$stAll = $stAudits();
+check(!str_contains($stAll, $stP1) && !str_contains($stAll, $stP1b) && !str_contains($stAll, 'pgm-') && !str_contains($stAll, $stYtKey2), 'audit: no key and no feed path anywhere in the log');
+
+// Overlay: the car's look and layout (shared with its OBS page); the host is told.
+$stSeqO = $stSeq();
+check($stForm('/assets/' . $stCar . '/stream/overlay', $stView, ['look' => 'c', 'pos' => 'bl'])->status === 403, 'overlay: not for a viewer');
+$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'bl']);
+check($a->find('assets', $stCar)['live_layout'] === '{"hud":{"pos":"bl"}}' && $stSeq() === $stSeqO + 1 && $stJ($stConfig())['overlay'] === ['look' => 'c', 'layout' => ['hud' => ['pos' => 'bl']]], 'overlay: the HUD position goes into the car\'s layout and to the host');
+check(Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'overlay HUD position default → bl', 'overlay: audited in the stream log, in words');
+$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'bl']);
+check($stSeq() === $stSeqO + 1, 'overlay: saving the same thing changes nothing');
+$a->update('assets', $stCar, ['live_layout' => '{"hud":{"pos":"bl","scale":0.8},"flagTab":{"y":10}}']);
+$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => '']);
+check(json_decode($a->find('assets', $stCar)['live_layout'], true) === ['hud' => ['scale' => 0.8], 'flagTab' => ['y' => 10]], 'overlay: the default position clears pos and keeps the rest of the layout');
+$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'nowhere']);
+$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'z', 'pos' => 'bl']);
+check(json_decode($a->find('assets', $stCar)['live_layout'], true) === ['hud' => ['scale' => 0.8], 'flagTab' => ['y' => 10]], 'overlay: an unknown position or look is refused');
+$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'b', 'pos' => 'tl']);
+check($a->find('assets', $stCar)['live_look'] === 'b' && json_decode($a->find('assets', $stCar)['live_layout'], true) === ['hud' => ['scale' => 0.8], 'flagTab' => ['y' => 10]] && $stJ($stConfig())['overlay']['look'] === 'b', 'overlay: look B keeps C\'s layout');
+$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'tl']);
+check(json_decode($a->find('assets', $stCar)['live_layout'], true) === ['hud' => ['scale' => 0.8, 'pos' => 'tl'], 'flagTab' => ['y' => 10]], 'overlay: back on look C, its layout is all there');
+check(Live::cleanLayout('b', '{"hud": {"pos": "bl"}, "tower": {"y": 5}}')[1] === null && Live::cleanLayout('c', '{"nope": {}}')[1] !== null, 'overlay layout: either look\'s blocks are kept; unknown blocks are still refused');
+$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'b', 'pos' => '']);
+$stSeqE = $stSeq();
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = '';
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+$stAssetsDef = \RaceWorks\Resources::get('assets');
+$stBefore = $a->find('assets', $stCar);
+($stAssetsDef['after_save'])($stCar, ['live_look' => 'c', 'live_layout' => $stBefore['live_layout'], 'tank_capacity_l' => $stBefore['tank_capacity_l']], $stBefore, null, []);
+check($stSeq() === $stSeqE + 1, 'car form: changing the overlay look there tells the host too');
+($stAssetsDef['after_save'])($stCar, ['live_look' => 'b', 'live_layout' => $stBefore['live_layout'], 'tank_capacity_l' => $stBefore['tank_capacity_l']], $stBefore, null, []);
+check($stSeq() === $stSeqE + 1, 'car form: saving with the same overlay does not');
+
+// ── Sentinel: the bridge's read of the car's in-car video settings, Check now and Apply ──
+use RaceWorks\Sentinel;
+
+$a->update('assets', $stCar, ['podium_device' => 'SENTDEV']);
+$snNow = (int) floor(microtime(true) * 1000);
+$snEntry = fn (string $state, array $over = []) => $over + [
+	'asset_id' => $stCar, 'number' => '979', 'serial' => 'PROD-1054', 'state' => $state, 'checked_utc' => $snNow - 60000, 'error' => null,
+	'settings' => [
+		['key' => 'streaming_endpoint', 'label' => 'Destination', 'ok' => $state !== 'drift', 'want' => 'zeus ingest · rtmp://203.0.113.7:1935/live2/•••', 'have' => 'YouTube · rtmp://a.rtmp.youtube.com/live2/•••'],
+		['key' => 'add_gps_overlay', 'label' => 'GPS overlay', 'ok' => $state !== 'drift', 'want' => false, 'have' => $state === 'drift'],
+		['key' => 'auto_start_speed_threshold', 'label' => 'Auto-start speed (mph)', 'ok' => true, 'want' => 20, 'have' => 20],
+	],
+	'system_operations' => 'save', 'start_needed' => true,
+	'device' => ['status' => 'UNKNOWN', 'last_seen_utc' => null, 'frames_streamed' => 0],
+	'last_apply' => null,
+];
+$snReport = fn (string $bridge, array $entries, array $acks = []) => (new Bridge($a))->report(['bridge_id' => $bridge, 'cars' => [], 'sentinel' => $entries, 'commands' => $acks]);
+
+// Before any bridge reports it: no Sentinel, and the buttons are refused.
+check(Sentinel::view($a, $stCar) === null && Stream::view($a, Stream::record($a, $stCar))['sentinel'] === null, 'sentinel: none until a bridge reports it');
+check(throws(fn () => Sentinel::command($a, $stCar, 'sentinel_check', false, null)), 'sentinel: Check now is refused while no bridge reports the car\'s Sentinel');
+
+// The report is kept per car, reduced to the shown fields; a stream key that slipped through is masked.
+$snReport('zeus-bridge', [
+	$snEntry('drift', ['error' => 'Sentinel said: bad rtmp://1.2.3.4:1935/live2/REALKEY123 here', 'secret_extra' => 'never']),
+	['asset_id' => $stB, 'state' => 'ok'], ['asset_id' => 'not-a-uuid', 'state' => 'ok'], ['asset_id' => null, 'state' => 'ok'],
+]);
+$snSt = Sentinel::status($a, $stCar);
+check($snSt['state'] === 'drift' && $snSt['bridge_id'] === 'zeus-bridge' && count($snSt['settings']) === 3 && $snSt['start_needed'] === true && !array_key_exists('secret_extra', $snSt), 'sentinel store: the car\'s entry is kept with its bridge, only the known fields');
+check(!str_contains((string) $snSt['error'], 'REALKEY123') && str_contains((string) $snSt['error'], 'rtmp://1.2.3.4:1935/live2/•••'), 'sentinel store: an unredacted rtmp key is masked before it is stored');
+check((int) db()->value('SELECT COUNT(*) FROM sentinel_status') === 1, 'sentinel store: entries for another team\'s car or no car are dropped');
+check(Sentinel::clean(['state' => 'weird', 'settings' => 'x', 'start_needed' => 'yes'])['state'] === 'unknown' && Sentinel::clean(['settings' => 'x'])['settings'] === [] && Sentinel::clean(['start_needed' => 'yes'])['start_needed'] === false, 'sentinel clean: wrong types are dropped, an unknown state is unknown');
+check(Sentinel::mask('zeus ingest · rtmp://h:1935/live2/abc') === 'zeus ingest · rtmp://h:1935/live2/•••' && Sentinel::mask('rtmp://h:1935/live2/•••') === 'rtmp://h:1935/live2/•••' && Sentinel::mask('no url here') === 'no url here', 'sentinel mask: the last path segment of an rtmp URL');
+
+// The page sees it with the stream: drift, start needed; the light warns.
+$snView = Stream::view($a, Stream::record($a, $stCar))['sentinel'];
+check($snView['state'] === 'drift' && $snView['drift'] === 2 && $snView['start_needed'] === true && $snView['start_url'] === Sentinel::START_URL && $snView['stale'] === false && $snView['checked_age_s'] >= 59 && $snView['pending'] === [], 'sentinel view: drift counted, start needed, fresh');
+check(Sentinel::view($a, $stCar, time() + Sentinel::STALE_S + 120)['stale'] === true, 'sentinel view: a read older than 15 min is stale');
+check(str_contains($stCall('GET', '/assets/' . $stCar . '/stream.json', $stView)->body, '"sentinel":{"state":"drift"') && str_contains($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng)->body, '"start_needed":true'), 'sentinel: stream.json and the run sheet\'s poll carry it, for viewers too');
+check(str_contains($stPage($stEng), 'class="sentinel-panel" data-can-edit="1"') && str_contains($stPage($stView), 'class="sentinel-panel"></div>'), 'sentinel: the Stream page has the section, with the buttons for editors only');
+
+// Check now and Apply: sheet-edit permission, JSON, audited, one per press.
+$snPost = fn (?string $sess, string $kind, array $body = []) => $stCall('POST', '/assets/' . $stCar . '/sentinel/' . $kind, $sess, null, json_encode($body));
+check($snPost($stView, 'check')->status === 403 && $snPost($stEng, 'check', [])->status === 200, 'sentinel check: a viewer cannot; an engineer can');
+check($stCall('POST', '/assets/' . $stCar . '/sentinel/check', $stEng, null, '{}', null)->status === 419, 'sentinel check: the form token is needed');
+$snPost($stEng, 'check');
+check((int) $a->value("SELECT COUNT(*) FROM sentinel_commands WHERE team_id = :team_id AND kind = 'sentinel_check'", []) === 1, 'sentinel check: a second press while one is pending is the same command');
+check(Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'Sentinel Check now sent', 'sentinel check: audited on the stream');
+// With the host's fresh status showing the car feed up, an unconfirmed Apply is refused here too.
+db()->run('UPDATE car_streams SET status_at = UTC_TIMESTAMP() WHERE asset_id = :a', ['a' => $stCar]);
+$snUp = $snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
+check(Stream::carFeedUp(Stream::record($a, $stCar)) && $snUp->status === 422 && str_contains((string) $snUp->body, 'stream is up') && (int) $a->value("SELECT COUNT(*) FROM sentinel_commands WHERE team_id = :team_id AND kind = 'sentinel_apply'", []) === 0, 'sentinel apply: refused unconfirmed while the car feed is up');
+db()->run('UPDATE car_streams SET status_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL ' . (Stream::STALE_S + 5) . ' SECOND) WHERE asset_id = :a', ['a' => $stCar]);
+check(!Stream::carFeedUp(Stream::record($a, $stCar)), 'stream: a stale status does not show the car feed up');
+$snApply = $snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
+check($snApply->status === 200 && $stJ($snApply)['stream']['sentinel']['pending'] === ['sentinel_apply', 'sentinel_check'], 'sentinel apply: queued; the answer shows both waiting');
+$snPost($stEng, 'apply', ['confirm_stream_risk' => true]);
+check((int) $a->value("SELECT COUNT(*) FROM sentinel_commands WHERE team_id = :team_id AND kind = 'sentinel_apply'", []) === 2 && Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'Sentinel Apply sent (stream risk confirmed)', 'sentinel apply: a confirmed apply is a new command, audited as such');
+
+// GET /api/bridge: offered only to the bridge that reports the car's Sentinel, after the fuel commands.
+$snCar = fn (array $follow) => array_values(array_filter($follow['cars'], fn ($c) => $c['asset_id'] === $stCar))[0] ?? null;
+$snCmds = $snCar((new Bridge($a))->follow(null, 'zeus-bridge'))['commands'];
+check(array_column($snCmds, 'kind') === ['sentinel_check', 'sentinel_apply', 'sentinel_apply'] && $snCmds[1]['confirm_stream_risk'] === false && $snCmds[2]['confirm_stream_risk'] === true && !array_key_exists('confirm_stream_risk', $snCmds[0]) && is_int($snCmds[0]['created_utc']), 'bridge follow: the Sentinel bridge gets check and apply, apply with confirm_stream_risk');
+check($snCar((new Bridge($a))->follow(null, 'laptop'))['commands'] === [] && $snCar((new Bridge($a))->follow(null))['commands'] === [], 'bridge follow: another bridge is not offered them');
+
+// Acks: only from the car's Sentinel bridge; the message masked.
+$snIds = array_column($snCmds, 'id');
+(new Bridge($a))->report(['bridge_id' => 'laptop', 'cars' => [], 'commands' => [['id' => $snIds[0], 'status' => 'applied', 'message' => 'checked']]]);
+check($a->find('sentinel_commands', $snIds[0])['status'] === 'pending', 'sentinel ack: another bridge\'s ack is ignored');
+$snReport('zeus-bridge', [$snEntry('drift')], [
+	['id' => $snIds[0], 'status' => 'applied', 'message' => 'checked: 2 settings differ', 'applied_utc' => $snNow],
+	['id' => $snIds[1], 'status' => 'failed', 'message' => 'the car is moving: rtmp://h:1935/live2/SECRETKEY'],
+]);
+check($a->find('sentinel_commands', $snIds[0])['status'] === 'applied' && $a->find('sentinel_commands', $snIds[0])['message'] === 'checked: 2 settings differ' && $a->find('sentinel_commands', $snIds[1])['status'] === 'failed' && !str_contains((string) $a->find('sentinel_commands', $snIds[1])['message'], 'SECRETKEY'), 'sentinel ack: applied and failed are recorded, messages masked');
+$snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snIds[0], 'status' => 'failed', 'message' => 'again']]);
+check($a->find('sentinel_commands', $snIds[0])['status'] === 'applied', 'sentinel ack: each command is acked once');
+// The confirmed apply is still pending; once it fails too, the next Apply is offered with the confirmation.
+$snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snIds[2], 'status' => 'applied', 'message' => 'saved GPS overlay, Destination. Press Start in Sentinel.']]);
+check(Sentinel::view($a, $stCar)['apply_needs_confirm'] === false && Sentinel::view($a, $stCar)['commands'][0]['message'] === 'saved GPS overlay, Destination. Press Start in Sentinel.', 'sentinel view: the last Apply\'s message, shown under the buttons');
+$snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
+$snLast = $a->value("SELECT id FROM sentinel_commands WHERE team_id = :team_id AND status = 'pending'", []);
+$snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snLast, 'status' => 'failed', 'message' => 'the car is moving: speed 42 mph 3 s ago']]);
+check(Sentinel::view($a, $stCar)['apply_needs_confirm'] === true, 'sentinel view: a refused unconfirmed Apply asks for the confirmation next time');
+$snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
+$snLast = $a->value("SELECT id FROM sentinel_commands WHERE team_id = :team_id AND status = 'pending' AND kind = 'sentinel_apply'", []);
+$snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snLast, 'status' => 'failed', 'message' => 'Sentinel answered HTTP 500']]);
+check(Sentinel::view($a, $stCar)['apply_needs_confirm'] === false, 'sentinel view: an unconfirmed Apply that failed for another reason does not ask for the confirmation');
+// A message that grows when masked is cut after masking, and the report goes through.
+$snPost($stEng, 'apply', ['confirm_stream_risk' => false]);
+$snLast = $a->value("SELECT id FROM sentinel_commands WHERE team_id = :team_id AND status = 'pending' AND kind = 'sentinel_apply'", []);
+$snLong = substr(str_repeat('rtmp://h/a/b ', 20), 0, 250);
+check(!throws(fn () => $snReport('zeus-bridge', [$snEntry('drift')], [['id' => $snLast, 'status' => 'failed', 'message' => $snLong]])), 'sentinel ack: a 250-character message that grows when masked does not fail the report');
+$snLongRow = $a->find('sentinel_commands', $snLast);
+check($snLongRow['status'] === 'failed' && mb_strlen((string) $snLongRow['message']) <= 250 && str_contains((string) $snLongRow['message'], '•••'), 'sentinel ack: masked first, then cut to fit');
+// One ack the database refuses is stored with a placeholder; the rest carry on.
+$snTries = [];
+Bridge::storeAcks([['id' => 'a1', 'status' => 'failed', 'message' => 'bad', 'at' => 'x'], ['id' => 'a2', 'status' => 'applied', 'message' => 'ok', 'at' => 'x']], function (array $ack) use (&$snTries) {
+	$snTries[] = $ack['id'] . ':' . $ack['message'];
+	if ($ack['message'] === 'bad') {
+		throw new \PDOException('Data too long');
+	}
+});
+check($snTries === ['a1:bad', 'a1:The bridge\'s message could not be stored.', 'a2:ok'], 'bridge acks: one the database refuses is stored with a placeholder and the others carry on');
+// Whether telemetry shows the car standing, for Apply's stream-risk warning.
+$mvCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Motion car', 'base_km' => 0]);
+$mvNow = (int) floor(microtime(true) * 1000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === 'idle', 'sentinel motion: no telemetry at all is idle');
+$mvSession = $a->insert('telemetry_sessions', ['asset_id' => $mvCar, 'podium_event_device_id' => 'ed-motion', 'channels_json' => json_encode([['name' => 'Speed', 'units' => 'mph']]), 'last_seen_at' => gmdate('Y-m-d H:i:s')]);
+$mvAt = fn (int $ms) => gmdate('Y-m-d H:i:s', intdiv($ms, 1000)) . sprintf('.%03d', $ms % 1000);
+$mvSamples = function (array $speeds, int $endAgoMs, int $stepMs = 1000) use ($mvSession, $teamA, $mvNow, $mvAt): void {
+	db()->run('DELETE FROM telemetry_samples WHERE session_id = :s', ['s' => $mvSession]);
+	foreach (array_values($speeds) as $i => $v) {
+		$at = $mvNow - $endAgoMs - (count($speeds) - 1 - $i) * $stepMs;
+		db()->run('INSERT INTO telemetry_samples (session_id, at, team_id, data_json) VALUES (:s, :at, :t, :d)', ['s' => $mvSession, 'at' => $mvAt($at), 't' => $teamA, 'd' => json_encode($v === null ? [] : ['Speed' => $v])]);
+	}
+};
+$mvSamples(array_fill(0, 36, 0), 2000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === 'standing', 'sentinel motion: 35 s of samples at 0 mph, the latest 2 s old, is standing');
+$mvSamples(array_merge([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3], array_fill(0, 15, 0)), 2000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: one sample at 3 mph in the last 30 s is not standing');
+$mvSamples(array_fill(0, 20, 0), 2000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: only 20 s of samples is not standing');
+$mvSamples(array_fill(0, 6, 0), 2000, 7000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: samples more than 5 s apart are not standing');
+$mvSamples(array_fill(0, 36, 0), 15000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: the latest sample 15 s old is not standing (nor idle)');
+$mvSamples(array_fill(0, 36, 0), -60000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: samples stamped 60 s in the future (a fast device clock) are not standing');
+$mvSamples(array_fill(0, 36, 0), -1000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === 'standing', 'sentinel motion: a latest sample 1 s ahead is still standing');
+$mvSamples(array_merge(array_fill(0, 20, 0), [null], array_fill(0, 15, 0)), 2000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: a sample with no speed is not standing');
+$mvSamples(array_fill(0, 36, 0), 11 * 60 * 1000);
+check(Sentinel::motion($a, $mvCar, $mvNow) === 'idle', 'sentinel motion: nothing for over 10 min is idle');
+$mvSamples(array_fill(0, 36, 0), 2000);
+$a->update('telemetry_sessions', $mvSession, ['channels_json' => json_encode([['name' => 'RPM', 'units' => '']])]);
+check(Sentinel::motion($a, $mvCar, $mvNow) === null, 'sentinel motion: no speed channel is not standing');
+check(array_key_exists('motion', Sentinel::view($a, $stCar)), 'sentinel view: carries motion for Apply');
+// Apply needs drift.
+$snReport('zeus-bridge', [$snEntry('ok')]);
+check($snPost($stEng, 'apply')->status === 422 && Stream::view($a, Stream::record($a, $stCar))['sentinel']['drift'] === 0, 'sentinel apply: refused when the last read shows nothing differs');
+// Expiry: one nobody acked in 5 minutes fails.
+$snPost($stEng, 'check');
+$snOld = $a->value("SELECT id FROM sentinel_commands WHERE team_id = :team_id AND status = 'pending'", []);
+db()->run("UPDATE sentinel_commands SET created_at = DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 301 SECOND) WHERE status = 'pending'");
+Sentinel::view($a, $stCar);
+check($a->find('sentinel_commands', $snOld)['status'] === 'expired' && str_contains((string) $a->find('sentinel_commands', $snOld)['message'], 'Expired') && $snCar((new Bridge($a))->follow(null, 'zeus-bridge'))['commands'] === [], 'sentinel: a command nobody picked up in 5 min expires and is no longer offered');
+$snReport('zeus-bridge', [$snEntry('ok')], [['id' => $snOld, 'status' => 'applied', 'message' => 'checked: as wanted', 'applied_utc' => 1765065543000]]);
+check($a->find('sentinel_commands', $snOld)['status'] === 'applied' && $a->find('sentinel_commands', $snOld)['message'] === 'Expired, then applied at 23:59:03 UTC: checked: as wanted', 'sentinel ack: a late ack after expiry is recorded, saying so');
+// Commands made within one second keep their order: one clock read per stamp.
+$snPrev = Telemetry::nowDt();
+$snFirst = $snPrev;
+$snBack = 0;
+$snUntil = microtime(true) + 1.1;
+while (microtime(true) < $snUntil) {
+	$snT = Telemetry::nowDt();
+	$snBack += $snT < $snPrev ? 1 : 0;
+	$snPrev = $snT;
+}
+check($snBack === 0 && substr($snPrev, 0, 19) !== substr($snFirst, 0, 19), 'time: stamps taken in order across a second boundary sort in order');
+// Fuel acks still work beside Sentinel ones (one shared reading of the acks).
+check(Bridge::acks([['id' => $snIds[0], 'status' => 'applied', 'message' => str_repeat('x', 300), 'applied_utc' => 5], ['id' => 'x', 'status' => 'applied'], ['id' => $snIds[1], 'status' => 'odd']], 250)[0]['message'] === str_repeat('x', 250) && count(Bridge::acks([['id' => 'x', 'status' => 'applied'], ['id' => $snIds[1], 'status' => 'odd']], 250)) === 0, 'bridge acks: checked once for both kinds of command');
+$a->update('assets', $stCar, ['podium_device' => null]);
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = '';
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+// ── Navigation: page headers, the up-link, forms without history ─────────────
+use RaceWorks\Core\Response;
+use RaceWorks\Resources;
+
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+// The up-link goes to the last item of the trail; ancestors come before it.
+$up = nav_up([['Garage', '/garage'], ['Sets & <wheels>', '/garage/sets?type=t1']]);
+check(str_contains($up, '<a class="up" href="/garage/sets?type=t1" tabindex="-1" aria-hidden="true">'), 'the chevron goes to the parent');
+check(str_contains($up, '<a href="/garage/sets?type=t1" class="parent" rel="up">Sets &amp; &lt;wheels&gt;</a>'), 'the parent link is the last item, escaped');
+check(str_contains($up, '<span class="anc"><a href="/garage">Garage</a>'), 'ancestors come before the parent');
+check(strpos($up, '/garage"') < strpos($up, 'class="parent"'), 'the trail reads top first');
+check(nav_up([]) === '', 'no trail, no up-link');
+$upC = nav_up([['COTA <6h>', '/events/1/strategy']], true);
+check(str_contains($upC, 'class="nav-up nav-up-compact"'), 'the run sheet strip gets the compact up-link');
+check(str_contains($upC, '<a class="up" href="/events/1/strategy" rel="up" aria-label="Up to COTA &lt;6h&gt;">') && str_contains($upC, 'class="parent" tabindex="-1" aria-hidden="true"'), 'compact: the chevron is the keyboard and screen-reader link, named for the parent');
+check(substr_count($up, 'aria-hidden') === 1 && substr_count($upC, 'aria-hidden') === 1, 'exactly one of chevron and parent is hidden from assistive tech');
+
+$head = page_head('Brake <service>', [['Jobs', '/jobs']], ['meta' => '<b>3</b> of 5 done', 'actions' => '<a class="btn">Edit</a>', 'after_title' => ' <span class="mode-tag">template</span>']);
+check(str_contains($head, '<h1>Brake &lt;service&gt; <span class="mode-tag">template</span></h1>'), 'the title is escaped; the tag after it is not');
+check(str_contains($head, '<div class="meta"><b>3</b> of 5 done</div>') && str_contains($head, '<div class="actions"><a class="btn">Edit</a></div>'), 'meta and actions are placed as given');
+check(strpos($head, 'nav-up') < strpos($head, '<h1>'), 'the up-link sits above the title');
+$top = page_head('Jobs', [], ['actions' => '  ', 'meta' => '']);
+check(!str_contains($top, 'nav-up') && !str_contains($top, 'class="actions"') && !str_contains($top, 'class="meta"'), 'a top-level page has no up-link, and empty meta or actions leave no box');
+check(str_contains(page_head('Team', [], ['eyebrow' => 'Settings']), '<div class="eyebrow">Settings</div><h1>Team</h1>'), 'an eyebrow sits above the title');
+check(str_contains(page_head('S1', [], ['meta_id' => 'se-summary', 'title_class' => 'mono']), '<h1 class="mono">S1</h1><div class="meta" id="se-summary"></div>'), 'a script-filled meta line keeps its id even when empty');
+
+$tabs = section_tabs(['a' => ['/x', 'A'], 'b' => ['/y', 'B & C']], 'b', 'Things');
+check(str_contains($tabs, '<nav class="tabs" aria-label="Things">') && str_contains($tabs, '<a href="/y" class="active" aria-current="page">B &amp; C</a>') && str_contains($tabs, '<a href="/x">A</a>'), 'section tabs mark only the current one');
+
+$tick = job_tick(['id' => 'j1', 'status' => 'done'], '/job-lists/l1', true);
+check(str_contains($tick, 'action="/jobs/j1/toggle"') && str_contains($tick, 'name="back" value="/job-lists/l1"') && str_contains($tick, 'class="tick on" aria-label="Mark not done (with its sub-jobs)"'), 'a done job\'s tick un-ticks it and comes back to the list');
+check(str_contains(job_tick(['id' => 'j2', 'status' => 'todo'], '/jobs'), 'class="tick" aria-label="Mark done"'), 'an open job\'s tick marks it done');
+
+// A redirect for a form rw.js sent itself: 204 + X-RW-Location, never a Location the browser would follow.
+$r = Response::redirect('/job-lists/l1#j2')->forScript();
+check($r->status === 204 && $r->body === '' && ($r->headers['X-RW-Location'] ?? null) === '/job-lists/l1#j2' && !isset($r->headers['Location']), 'a redirect becomes 204 with X-RW-Location');
+$page = new Response('<p>errors</p>', 422);
+check($page->forScript() === $page, 'a page (form errors) is sent as it is');
+$json = Response::json(['ok' => true]);
+check($json->forScript() === $json, 'JSON is sent as it is');
+check(Response::redirect('/x')->status === 303 && isset(Response::redirect('/x')->headers['Location']), 'without the header, redirects are unchanged');
+
+// Every add/edit form has a trail, and Save/Cancel go to its last page: the
+// same places the forms went before trails existed.
+$noTrail = array_filter(Resources::names(), fn ($n) => !isset(Resources::get($n)['trail']) || isset(Resources::get($n)['back']));
+check($noTrail === [], 'every resource has a trail and no separate back: ' . implode(', ', $noTrail));
+$evRow = ['id' => 'e1', 'name' => 'COTA 6h'];
+$navEvent = $a->insert('events', ['name' => 'Nav test', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02']);
+$cases = [
+	['tracks', null, null, '/tracks'], ['tracks', ['id' => 't1', 'name' => 'VIR'], null, '/tracks/t1'],
+	['layouts', null, ['id' => 't1', 'name' => 'VIR'], '/tracks/t1'],
+	['series', null, null, '/series'],
+	['people', null, null, '/people'], ['people', ['id' => 'p1', 'first_name' => 'A', 'last_name' => 'B', 'nickname' => null], null, '/people/p1'],
+	['assets', null, null, '/assets'], ['assets', ['id' => 'a1', 'nickname' => '979'], null, '/assets/a1'],
+	['events', null, null, '/events'], ['events', $evRow, null, '/events/e1'],
+	['entries', null, $evRow, '/events/e1'], ['assignments', null, $evRow, '/events/e1/roster'], ['sessions', null, $evRow, '/events/e1/sessions'],
+	['links', null, $evRow, '/events/e1/logistics'], ['travel', null, $evRow, '/events/e1/logistics'], ['lodging', null, $evRow, '/events/e1/logistics'],
+	['days', null, $evRow, '/events/e1/logistics'], ['schedule', null, $evRow, '/events/e1/logistics'], ['meals', null, $evRow, '/events/e1/logistics'],
+	['blocks', null, $evRow, '/events/e1/logistics'], ['blocks', null, null, '/settings/blocks'],
+	['guests', null, ['id' => 'lo1', 'event_id' => $navEvent], '/events/' . $navEvent . '/logistics'],
+	['part-types', null, null, '/garage/types'], ['fuel-jugs', null, null, '/garage/jugs'],
+	['parts', null, null, '/garage'], ['parts', ['id' => 'pa1', 'serial' => 'S-1'], null, '/parts/pa1'],
+	['sets', null, null, '/garage/sets'], ['sets', ['id' => 's1', 'name' => 'Front A'], null, '/sets/s1'],
+	['job-lists', null, null, '/jobs'], ['job-lists', ['id' => 'l1', 'title' => 'Prep'], null, '/job-lists/l1'],
+	['jobs', null, ['id' => 'l1', 'title' => 'Prep'], '/job-lists/l1'],
+	['checklist-templates', null, null, '/checklists'], ['setup-templates', null, null, '/setups/templates'],
+	['plans', null, $evRow, '/events/e1/strategy'], ['plans', ['id' => 'pl1', 'name' => 'Race'], $evRow, '/strategy/pl1'],
+];
+foreach ($cases as [$name, $row, $parent, $want]) {
+	$got = Resources::back(Resources::get($name), $row, $parent);
+	check($got === $want, "{$name} form goes back to {$want} (got {$got})");
+}
+$guestTrail = (Resources::get('guests')['trail'])(null, ['id' => 'lo1', 'event_id' => $navEvent]);
+check(array_column($guestTrail, 0) === ['Events', 'Nav test', 'Logistics'], 'a room assignment\'s trail names its event');
+$jobTrail = (Resources::get('jobs')['trail'])(['id' => 'j1', 'list_id' => 'l1'], ['id' => 'l1', 'title' => 'Prep']);
+check($jobTrail === [['Jobs', '/jobs'], ['Prep', '/job-lists/l1']], 'a job\'s edit page goes up to its list');
+
+// Every page with a parent says so through page_head/nav_up: no template
+// writes its own header or crumbs.
+$handMade = [];
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(RW_ROOT . '/templates')) as $f) {
+	if ($f->isFile() && preg_match('/class="(page-head|crumbs)"/', (string) file_get_contents($f->getPathname()))) {
+		$handMade[] = substr($f->getPathname(), strlen(RW_ROOT) + 1);
+	}
+}
+check($handMade === [], 'no template builds its own page header: ' . implode(', ', $handMade));
+
+// ── Lists: row and list markup, bulk actions, Undo ──────────────────────────
+
+// A list says what it is and what select mode offers; a row, its id, its
+// actions and the page a tap opens.
+$la = list_attrs('jobs', ['done', 'delete'], '/job-lists/l1', '/job-lists/l1/order');
+check(str_contains($la, 'data-list="jobs"') && str_contains($la, 'data-bulk-action="/jobs/bulk"') && str_contains($la, 'data-back="/job-lists/l1"') && str_contains($la, 'data-reorder="/job-lists/l1/order"'), 'list: resource, bulk path, back and reorder path');
+$laOffer = json_decode(html_entity_decode(preg_replace('/.*data-bulk="([^"]*)".*/s', '$1', $la)), true);
+check($laOffer === ['done' => ['label' => 'Done', 'confirm' => false, 'kind' => 'normal'], 'delete' => ['label' => 'Delete', 'confirm' => true, 'kind' => 'danger']], 'list: select mode offers the named actions, with labels; Delete asks first and is a danger action');
+check(list_attrs('job-lists') === ' data-list="job-lists"', 'list: no bulk actions, no bulk attributes (tap to open still works)');
+check(row_attrs('r<1>', 'Bleed & check', ['done', 'delete'], '/jobs/r1/edit') === ' data-row="r&lt;1&gt;" data-title="Bleed &amp; check" data-actions="done delete" data-open="/jobs/r1/edit"', 'row: id and title escaped, its actions, the page it opens');
+check(row_attrs('r2', 'Two') === ' data-row="r2" data-title="Two"', 'row: nothing to do or open, only its id and name');
+check(str_contains(job_tick(['id' => 'j1', 'status' => 'todo'], '/x'), 'data-bulk-run="done"') && str_contains(job_tick(['id' => 'j1', 'status' => 'done'], '/x'), 'data-bulk-run="undone"'), 'a swiped tick runs the list\'s Done / Not done, which offers Undo');
+$ra = row_action('/jobs/j1/delete', 'Delete', ['class' => 'linkish danger', 'confirm' => 'Delete "A"?', 'swipe' => 'left']);
+check(str_contains(row_action('/x', 'Delete', ['swipe' => 'left', 'kind' => 'danger']), 'data-swipe="left" data-kind="danger"'), 'row action: its kind goes on the form, for the swipe sheet');
+check(str_contains($ra, '<form method="post" action="/jobs/j1/delete" class="inline-form" data-confirm="Delete &quot;A&quot;?" data-swipe="left">') && !str_contains($ra, 'data-undo'), 'row action: a left swipe offers Delete, which asks first and never runs on a full swipe');
+check(str_contains(job_tick(['id' => 'j1', 'status' => 'todo'], '/jobs'), 'data-swipe="right" data-undo="1"'), 'the job tick is a right swipe a full swipe may run (ticking again takes it back)');
+$pbIds = post_button('/x/bulk', 'Go', 'btn', null, ['ids' => ['a', 'b&c'], 'action' => 'done']);
+check(str_contains($pbIds, 'name="ids[]" value="a"') && str_contains($pbIds, 'name="ids[]" value="b&amp;c"') && str_contains($pbIds, 'name="action" value="done"'), 'post_button: a list value posts as name[]');
+
+// Each bulk action is complete; everything but a delete can be undone; deletes, and only deletes, are danger.
+$bulkBad = [];
+foreach (Resources::names() as $n) {
+	foreach (Resources::get($n)['bulk'] ?? [] as $act => $spec) {
+		$isDelete = $spec['run'] === 'delete';
+		if (!isset($spec['label'], $spec['done'], $spec['run']) || $act === 'undo' || $isDelete === isset($spec['columns'])
+			|| (isset($spec['columns']) && !empty($spec['confirm'])) || ($isDelete !== (($spec['kind'] ?? 'normal') === 'danger'))) {
+			$bulkBad[] = $n . '.' . $act;
+		}
+	}
+}
+check($bulkBad === [], 'every bulk action has a label, a flash word and a run; all but deletes record what they change and never ask; deletes are danger: ' . implode(', ', $bulkBad));
+
+// Through the whole app, as a logged-in engineer.
+$lsEng = $tsUser('engineer', 'ls-eng@example.com');
+$lsView = $tsUser('viewer', 'ls-view@example.com');
+$lsPost = function (string $path, array $post, ?string $session) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $session;
+	$req = new Request('POST', $path, [], $post + ['_csrf' => hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key())], []);
+	try {
+		return \RaceWorks\Core\App::handle($req);
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return new Response('', $e->status);
+	}
+};
+$lsList = $a->insert('job_lists', ['title' => 'Bulk']);
+$lsHead = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Heading', 'sort_order' => 10]);
+$lsSub1 = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsHead, 'title' => 'Sub 1', 'sort_order' => 10]);
+$lsSub2 = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsHead, 'title' => 'Sub 2', 'sort_order' => 20]);
+$lsLone = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Lone', 'sort_order' => 20]);
+$lsTheirs = $b->insert('jobs', ['list_id' => $b->insert('job_lists', ['title' => 'Theirs']), 'title' => 'Not ours', 'sort_order' => 10]);
+$lsStatus = fn (string $id) => db()->value('SELECT status FROM jobs WHERE id = :id', ['id' => $id]);
+$lsBack = '/job-lists/' . $lsList;
+
+$r = $lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsSub1, $lsSub2, $lsLone], 'back' => $lsBack], $lsEng);
+check($r->status === 303 && ($r->headers['Location'] ?? '') === url($lsBack), 'bulk: comes back to the list');
+check($lsStatus($lsSub1) === 'done' && $lsStatus($lsSub2) === 'done' && $lsStatus($lsLone) === 'done' && $lsStatus($lsHead) === 'done', 'bulk done: each job is done, and a heading whose sub-jobs all are ticks itself');
+$lsPost('/jobs/bulk', ['action' => 'undone', 'ids' => [$lsSub1, $lsTheirs], 'back' => $lsBack], $lsEng);
+check($lsStatus($lsSub1) === 'todo' && $lsStatus($lsHead) === 'todo' && $lsStatus($lsSub2) === 'done' && $b->find('jobs', $lsTheirs)['status'] === 'todo', 'bulk undo: only the chosen job reopens (its heading with it); another team\'s id is skipped');
+$r = $lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsLone], 'back' => $lsBack], $lsView);
+check($r->status === 403, 'bulk: a viewer may not');
+check($lsPost('/jobs/bulk', ['action' => 'archive', 'ids' => [$lsLone], 'back' => $lsBack], $lsEng)->status === 404, 'bulk: an action the resource lacks is not found');
+check($lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsLone], 'back' => 'https://evil.example/'], $lsEng)->headers['Location'] === url('/'), 'bulk: back must be one of our pages');
+$lsMany = array_map(fn ($i) => 'x' . $i, range(1, \RaceWorks\Controllers\ResourceController::BULK_MAX + 1));
+$lsPost('/jobs/bulk', ['action' => 'undone', 'ids' => array_merge([$lsLone], $lsMany), 'back' => $lsBack], $lsEng);
+check($lsStatus($lsLone) === 'done', 'bulk: more than the most at a time changes nothing');
+$lsPost('/jobs/bulk', ['action' => 'delete', 'ids' => [$lsHead, $lsSub1], 'back' => $lsBack], $lsEng);
+check($a->find('jobs', $lsHead) === null && $a->find('jobs', $lsSub1) === null && $a->find('jobs', $lsLone) !== null, 'bulk delete: a job and one of its sub-jobs chosen together both go, the rest stay');
+
+// Undo puts back exactly what changed: no cascade, the old stamps.
+$lsToken = fn () => (string) db()->value('SELECT id FROM bulk_undo WHERE team_id = :t ORDER BY created_at DESC, id DESC LIMIT 1', ['t' => $teamA]);
+$lsDoneAt = fn (string $id) => db()->value('SELECT done_at FROM jobs WHERE id = :id', ['id' => $id]);
+$lsH = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Heading 2', 'sort_order' => 30]);
+$lsC = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH, 'title' => 'Sub C', 'sort_order' => 10]);
+$lsD = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH, 'title' => 'Sub D', 'sort_order' => 20]);
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsC), true);
+$a->update('jobs', $lsC, ['done_at' => '2026-11-30 10:00:00']);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsH], 'back' => $lsBack], $lsEng);
+check($lsStatus($lsH) === 'done' && $lsStatus($lsD) === 'done', 'bulk done on a heading ticks its open sub-jobs');
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsToken(), 'back' => $lsBack], $lsEng);
+check($lsStatus($lsH) === 'todo' && $lsStatus($lsD) === 'todo' && $lsStatus($lsC) === 'done' && $lsDoneAt($lsC) === '2026-11-30 10:00:00', 'Undo reopens the heading and the sub-job it ticked; the one done before stays done, with its own time');
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsD], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => $lsBack], $lsEng);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsLone], 'back' => $lsBack], $lsEng);
+check($lsStatus($lsD) === 'todo' && $lsStatus($lsH) === 'todo' && $a->find('bulk_undo', $lsT) === null, 'Undo of the last sub-job also reopens the heading it closed; the token is used up');
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsD], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+check($lsPost('/job-lists/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => '/jobs'], $lsEng)->status === 303 && $lsStatus($lsD) === 'done', 'a token only undoes on its own resource');
+$b->insert('bulk_undo', ['id' => $lsT2 = \RaceWorks\Core\Uuid::v7(), 'resource' => 'jobs', 'rows_json' => json_encode([$lsD => ['status' => 'todo', 'done_at' => null, 'done_by' => null]])], false);
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsT2, 'back' => $lsBack], $lsEng);
+check($lsStatus($lsD) === 'done', 'another team\'s token does nothing');
+
+// Undo leaves alone what changed since: a row, or a whole job family.
+$lsUndo = fn (string $name, string $token) => \RaceWorks\BulkUndo::apply($a, $name, Resources::get($name), $token);
+$lsField = fn (string $id, string $col) => db()->value("SELECT $col FROM jobs WHERE id = :id", ['id' => $id]);
+$lsJ = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Teammate job', 'sort_order' => 40]);
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsJ), true);
+$lsPost('/jobs/bulk', ['action' => 'undone', 'ids' => [$lsJ], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsJ), true);   // a teammate ticks it again
+$a->update('jobs', $lsJ, ['done_at' => '2026-12-06 19:00:00']);
+check($lsUndo('jobs', $lsT) === [0, 1] && $lsStatus($lsJ) === 'done' && $lsField($lsJ, 'done_at') === '2026-12-06 19:00:00', 'Undo after a teammate re-ticked the job leaves their tick and time');
+
+$lsH3 = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Heading 3', 'sort_order' => 50]);
+$lsE = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH3, 'title' => 'Sub E', 'sort_order' => 10]);
+$lsF = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH3, 'title' => 'Sub F', 'sort_order' => 20]);
+$lsK = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Lone K', 'sort_order' => 60]);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsH3, $lsK], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsE), false);   // a teammate reopens one sub-job: its heading reopens too
+check($lsUndo('jobs', $lsT) === [1, 1], 'a family with one changed row is left whole (counted once); the rest is undone');
+check($lsStatus($lsK) === 'todo' && $lsStatus($lsE) === 'todo' && $lsStatus($lsF) === 'done' && $lsStatus($lsH3) === 'todo', '... Lone K reopened; Sub F keeps the tick, so the heading still agrees with its sub-jobs');
+
+$lsH4 = $a->insert('jobs', ['list_id' => $lsList, 'title' => 'Heading 4', 'sort_order' => 70]);
+$lsSA = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH4, 'title' => 'Sub A', 'sort_order' => 10]);
+$lsSB = $a->insert('jobs', ['list_id' => $lsList, 'parent_id' => $lsH4, 'title' => 'Sub B', 'sort_order' => 20]);
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsSA], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+\RaceWorks\Jobs::setDone($a, $a->find('jobs', $lsSB), true);   // a teammate ticks Sub B: the heading closes
+check($lsStatus($lsH4) === 'done', '(the heading closed with its last sub-job)');
+$lsPost('/jobs/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => $lsBack], $lsEng);
+check($lsStatus($lsSA) === 'todo' && $lsStatus($lsSB) === 'done' && $lsStatus($lsH4) === 'todo', 'Undo reopens Sub A, and its heading reopens with it');
+
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsK], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+$lsRec = json_decode((string) db()->value('SELECT rows_json FROM bulk_undo WHERE id = :id', ['id' => $lsT]), true);
+$lsRec['rows'][$lsK]['before']['title'] = 'Renamed by a forged record';
+db()->update('bulk_undo', ['rows_json' => json_encode($lsRec)], ['id' => $lsT]);
+check($lsUndo('jobs', $lsT) === [1, 0] && $lsStatus($lsK) === 'todo' && $lsField($lsK, 'title') === 'Lone K', 'Undo writes only the action\'s own columns, whatever the record holds');
+$lsPost('/jobs/bulk', ['action' => 'done', 'ids' => [$lsK], 'back' => $lsBack], $lsEng);
+$lsT = $lsToken();
+db()->update('bulk_undo', ['created_at' => gmdate('Y-m-d H:i:s', time() - \RaceWorks\BulkUndo::KEEP_SECONDS - 5)], ['id' => $lsT]);
+check($lsUndo('jobs', $lsT) === null && $lsStatus($lsK) === 'done', 'an Undo older than 10 minutes does nothing');
+
+$lsPost('/job-lists/bulk', ['action' => 'archive', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);
+$lsT = $lsToken();
+$a->update('job_lists', $lsList, ['archived_at' => null]);                    // restored on its own page ...
+$a->update('job_lists', $lsList, ['archived_at' => '2026-12-06 18:57:00']);   // ... and archived again on purpose
+$lsPost('/job-lists/bulk', ['action' => 'undo', 'token' => $lsT, 'back' => '/jobs'], $lsEng);
+check($a->find('job_lists', $lsList)['archived_at'] === '2026-12-06 18:57:00', 'an old Undo of an archive leaves a newer archive alone');
+$a->update('job_lists', $lsList, ['archived_at' => null]);
+
+$lsPost('/job-lists/bulk', ['action' => 'archive', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);
+check($a->find('job_lists', $lsList)['archived_at'] !== null, 'bulk: a job list archives');
+$lsPost('/job-lists/bulk', ['action' => 'restore', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);
+check($a->find('job_lists', $lsList)['archived_at'] === null, 'bulk: ... and its Undo restores it');
+$lsPart = $a->insert('parts', ['part_type_id' => $tireType, 'serial' => 'LS-1', 'initial_km' => 0]);
+$lsPost('/parts/bulk', ['action' => 'retire', 'ids' => [$lsPart], 'back' => '/garage'], $lsEng);
+$lsRetired = $a->find('parts', $lsPart)['retired_on'];
+$lsPost('/parts/bulk', ['action' => 'unretire', 'ids' => [$lsPart], 'back' => '/garage'], $lsEng);
+check($lsRetired !== null && $a->find('parts', $lsPart)['retired_on'] === null, 'bulk: a part retires today and is put back in use');
+$a->update('parts', $lsPart, ['retired_on' => '2026-10-01']);
+$lsPost('/parts/bulk', ['action' => 'unretire', 'ids' => [$lsPart], 'back' => '/garage'], $lsEng);
+$lsPost('/parts/bulk', ['action' => 'undo', 'token' => $lsToken(), 'back' => '/garage'], $lsEng);
+check($a->find('parts', $lsPart)['retired_on'] === '2026-10-01', 'Undo of Put back in use restores the original retire date');
+Auth::reset();
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+// The flash's Undo is a form for one of our own pages, never anywhere else.
+$lsFlash = function (array $cookie) {
+	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
+	$_COOKIE['rw_flash'] = json_encode($cookie);
+	$got = \RaceWorks\Core\Flash::take();
+	unset($_COOKIE['rw_flash']);
+	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
+	return $got;
+};
+$lsU = $lsFlash(['t' => 'ok', 'm' => '2 jobs marked done.', 'u' => ['action' => '/jobs/bulk', 'fields' => ['action' => 'undone', 'ids' => ['a', 'b']]]]);
+check($lsU['undo'] === ['action' => '/jobs/bulk', 'fields' => ['action' => 'undone', 'ids' => ['a', 'b']]], 'flash: carries its Undo form');
+check($lsFlash(['t' => 'ok', 'm' => 'x', 'u' => ['action' => '//evil.example/x', 'fields' => []]])['undo'] === null && $lsFlash(['t' => 'ok', 'm' => 'x'])['undo'] === null, 'flash: an Undo for another site is dropped');
+
+// Lists that are not for swiping: the run sheet, fuel grids, a checklist
+// being run, the track editor. And one script reorders: no page has its own.
+$lsNo = [];
+foreach (['strategy/show.php', 'strategy/fuel.php', 'checklists/show.php', 'tracks/sectors.php'] as $f) {
+	$src = is_file(RW_ROOT . '/templates/' . $f) ? (string) file_get_contents(RW_ROOT . '/templates/' . $f) : '';
+	if (str_contains($src, 'data-list') || str_contains($src, 'list_attrs(')) {
+		$lsNo[] = $f;
+	}
+}
+check($lsNo === [], 'no swipe lists on the run sheet, fuel, checklist run or track editor: ' . implode(', ', $lsNo));
+check(!is_file(RW_ROOT . '/public/js/job-sort.js') && !str_contains((string) file_get_contents(RW_ROOT . '/templates/jobs/show.php'), '<script'), 'job reordering is lists.js, with no script of its own');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

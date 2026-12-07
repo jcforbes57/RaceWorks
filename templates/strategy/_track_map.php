@@ -3,13 +3,14 @@
  * The track map panel (public/js/track-map.js): on the run sheet as a
  * collapsible section, and on its own page (/strategy/{id}/map) full size.
  * $plan, $full (the pop-out page), $car (our race number, when there's no
- * live timing to say it).
+ * live timing to say it), $event (the pop-out page's up-link).
  */
 $full = !empty($full);
 ?>
 <link rel="stylesheet" href="<?= e(asset('css/track-map.css')) ?>">
 <?php if ($full): ?>
 <section class="track-map tm-full" id="track-map" data-url="<?= e('/strategy/' . $plan['id'] . '/map.json') ?>" data-car="<?= e((string) ($car ?? '')) ?>">
+	<?= nav_up([[$event['name'], '/events/' . $event['id'] . '/strategy'], [$plan['name'], '/strategy/' . $plan['id']]]) ?>
 	<div class="tm-head">
 		<h1><?= e($plan['name']) ?> · Track map</h1>
 		<span class="tm-status muted small"></span>

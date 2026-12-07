@@ -1,9 +1,4 @@
-<div class="page-head">
-	<div>
-		<div class="eyebrow">Error <?= e($status) ?></div>
-		<h1><?= e($title) ?></h1>
-	</div>
-</div>
+<?= page_head($title, [], ['eyebrow' => 'Error ' . $status]) ?>
 <?php if (str_contains($message, "\n")): ?>
 	<pre class="error-detail"><?= e($message) ?></pre>
 <?php else: ?>

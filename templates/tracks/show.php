@@ -1,14 +1,8 @@
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/tracks')) ?>">Tracks</a></div>
-		<h1><?= e($track['name']) ?></h1>
-		<div class="meta"><?= e(trim($track['city'] . ($track['state'] ? ', ' . $track['state'] : ''))) ?><span class="sep">/</span><?= e($track['timezone']) ?></div>
-	</div>
-	<div class="actions">
-		<a class="btn" href="<?= e(url('/tracks/' . $track['id'] . '/sectors')) ?>"><?= can('core.edit') ? 'Sectors and corners' : 'View sectors' ?></a>
-		<?php if (can('core.edit')): ?><a class="btn" href="<?= e(url('/tracks/' . $track['id'] . '/edit')) ?>">Edit track</a><?php endif; ?>
-	</div>
-</div>
+<?= page_head($track['name'], [['Tracks', '/tracks']], [
+	'meta' => e(trim($track['city'] . ($track['state'] ? ', ' . $track['state'] : ''))) . '<span class="sep">/</span>' . e($track['timezone']),
+	'actions' => '<a class="btn" href="' . e(url('/tracks/' . $track['id'] . '/sectors')) . '">' . (can('core.edit') ? 'Sectors and corners' : 'View sectors') . '</a>'
+		. (can('core.edit') ? '<a class="btn" href="' . e(url('/tracks/' . $track['id'] . '/edit')) . '">Edit track</a>' : ''),
+]) ?>
 
 <div class="figures">
 	<div class="figure"><span class="val"><?= e(count($events)) ?></span><span class="lbl">Events</span></div>

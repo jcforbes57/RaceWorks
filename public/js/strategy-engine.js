@@ -220,6 +220,12 @@
 		var dashBase = 0;                // sinceStop where the dash count last started
 		var dashBaseUsed = 0;            // the dash reading the count started from (a restart's reading)
 		var estSince = 0;                // litres the rates say were burnt since the dash count started
+		// Litres burnt from the stint's fill to the line it counts from, when the
+		// bridge saw the fill (anchored.lineAfter, calibrated like the readings);
+		// 0 when it counts from the fill. The dash count (Used dash, dash rate,
+		// stint used) runs from that line; fuel in the car still counts from the
+		// fill: stintStartFuel - lineUsed - dashUsed.
+		var lineUsed = 0;
 		var lastRates = ratesFor({ flag: 'G' }, p);
 
 		var ordered = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
@@ -268,11 +274,17 @@
 			if (anchored.rows[index]) {
 				row.dashAnchor = anchored.rows[index];
 				dashUsed = row.dashAnchor.used;
+			} else if (anchored.typedFill[index] !== null) {
+				// A typed reading counts from the driver's dash reset: since the fill it is more.
+				dashUsed = anchored.typedFill[index];
 			}
-			row.usedDash = dashUsed;
 			// Who wrote the reading: the sheet shows a typed one in bold.
 			var dashSrc = num(lap.dash_fuel_used_l) !== null ? FuelAnchor.sourceOf(lap, ordered[index + 1]) : null;
 			row.dashSource = dashSrc && dashSrc.sure ? dashSrc.kind : null;
+			// Readings are litres since the fill (a typed one is the driver's dash);
+			// from here on dashUsed is the stint's count from its line.
+			var dashFill = dashUsed;
+			dashUsed = FuelAnchor.fromLine(dashFill, lineUsed);
 			// The dash only counts up between fills. A pit row's reading lower than
 			// the stint's was read after the fill (the car crosses the line after
 			// the stop), so it starts the new stint: handled after the stop below.
@@ -284,7 +296,7 @@
 			var noRise = false;
 			var nowN = sinceStop - dashBase + 1;
 			if (dashUsed !== null && dashReadingIsAfterFill(isPit, dashUsed, dashHigh ? dashHigh.litres : null)) {
-				afterFill = dashUsed;
+				afterFill = dashFill;
 				row.dashAfterFill = true;
 				dashUsed = null;
 			} else if (dashUsed !== null && !isPit && dashHigh !== null && dashUsed < dashHigh.litres - DASH_DROP_L) {
@@ -296,6 +308,9 @@
 				} else {
 					row.dashRestart = { label: dashHigh.row.label, litres: dashHigh.litres };
 					restart = true;
+					// The count restarted at a fill nobody saw: this reading counts from it.
+					dashUsed = dashFill;
+					lineUsed = 0;
 					// How much went in is unknown: assume none, so fuel left never reads
 					// above the truth. Later readings count the burn from here.
 					stintStartFuel = fuel + dashUsed;
@@ -309,16 +324,23 @@
 			} else if (dashUsed !== null && (dashHigh === null || dashUsed >= dashHigh.litres)) {
 				dashHigh = { row: row, litres: dashUsed, est: estSince, n: nowN };
 			}
+			// Used dash shows every reading in the stint's count, typed ones too.
+			// A pit row's reading after the fill starts the next stint, which counts from that fill.
+			row.dashOffset = afterFill !== null ? 0 : lineUsed;
+			row.usedDash = afterFill !== null ? afterFill : dashUsed;
+			// The same reading as the dash shows it (from the driver's reset): what the editor opens on.
+			row.dashReading = dashFill === null ? null : FuelAnchor.dashFromFill(dashFill, afterFill !== null || restart ? 0 : anchored.resetK[index]);
 			var estUsed = usedThisStint;    // what the rates alone said
 			var dashLeft = null;
 			if (dashUsed !== null && !(inCar !== null && !isPit)) {
-				dashLeft = stintStartFuel - dashUsed;
+				dashLeft = stintStartFuel - lineUsed - dashUsed;
 				if (noRise && dashLeft > fuel) {
 					dashLeft = fuel;
 				}
 				fuel = dashLeft;
-				usedThisStint = noRise ? stintStartFuel - fuel : dashUsed;
+				usedThisStint = noRise ? stintStartFuel - lineUsed - fuel : dashUsed;
 				row.dashLaps = sinceStop - dashBase + 1;
+				if (lineUsed) { row.dashLapsFromLine = true; }
 				if (row.dashLaps > 0) {
 					dashRate = (dashUsed - dashBaseUsed) / row.dashLaps;
 					row.dashRate = dashRate;
@@ -389,6 +411,7 @@
 			}
 			stintDriver = driver;
 
+			row.lineAfter = null;
 			var fuelBeforeStop = fuel;
 			var usedBeforeStop = usedThisStint;
 			var added = null;
@@ -455,7 +478,9 @@
 				fuelUncertain = false;
 				dashReadings = [];
 				dashHigh = null;
+				lineUsed = 0;
 				afterFillShare = 1 - beforeShare;
+				var toLine = anchored.lineAfter[index];
 				if (afterFill !== null) {
 					// The reading at the line that ended the stop is the new stint's first lap.
 					dashHigh = { row: row, litres: afterFill, est: 0, n: 1 };
@@ -466,7 +491,21 @@
 					row.dashRate = dashRate;
 					row.dashLaps = 1;
 					dashReadings.push({ n: 1, used: afterFill, row: row, i: index });
+				} else if (toLine !== null) {
+					// The bridge saw the fill: what it burnt from there to the line
+					// stays on this lap, and the stint counts from the line. A typed
+					// "fuel in car" is the fuel at the line already (F = M).
+					if (row.fuelSource === 'reading') {
+						stintStartFuel = fuel + toLine;
+					} else {
+						fuel -= toLine;
+					}
+					lineUsed = toLine;
+					row.lineAfter = toLine;
 				} else {
+					// No reading after the fill (a fill the bridge missed, a refuel
+					// only the crew ticked or typed): the rest of the lap is estimated
+					// and the stint counts from the fill.
 					// A typed "fuel in car" is the fuel at the line already (F = M).
 					if (row.fuelSource !== 'reading') {
 						fuel -= rates.burn * afterFillShare;
@@ -475,6 +514,24 @@
 				}
 			} else {
 				sinceStop += 1;
+				var lineHere = anchored.lineAfter[index];
+				if (lineHere !== null && !restart) {
+					// A fill the bridge saw on a row that isn't the stop (the crew
+					// ticked the in-lap, or a top-off before the start; see
+					// FuelAnchor.fillToLine): the dash count starts again at this
+					// row's line. Fuel left is unchanged.
+					lineUsed = lineHere;
+					usedThisStint = 0;
+					dashBase = sinceStop;
+					dashBaseUsed = 0;
+					estSince = 0;
+					dashReadings = [];
+					dashHigh = null;
+					row.lineRestart = true;
+					// A pace row's reading is from before the fill, so the litres to the line
+					// are on top of it; the in-lap case's reading is the one after the fill.
+					if (isPace) { row.lineAfter = lineHere; } else { row.lineInRow = lineHere; }
+				}
 			}
 
 			var avgGreen = greenCount > 0 ? greenSum / greenCount : (p.targetMs || null);
@@ -1136,7 +1193,7 @@
 				}
 				readings.push({ index: i, used: used, odd: prev !== null && used < prev.used });
 			}
-			if (r.isPit && !r.dashAfterFill) { readings = []; }
+			if ((r.isPit && !r.dashAfterFill) || r.lineRestart) { readings = []; }
 		});
 		return out;
 	}
@@ -1215,6 +1272,35 @@
 		var best = null;          // { upTo, litres } for the current stint
 		var baseUsed = 0;         // the dash reading the current count started from
 		var prevPit = false;
+		// Stints run line to line. The litres from a fill to the line (a pit
+		// row's lineAfter) are the stint's that ends on that pit lap. A stint
+		// measured at its stop (fill to fill) already holds the ones from the
+		// fill it started at, so they come off it when the stint before took
+		// them (lineTaken); when that stint had nothing to credit, they go to the
+		// next stint whatever measures it (lineOpen).
+		var lineTaken = 0;
+		var lineOpen = 0;
+		// Credit the current stint and start the next; lineAfter: the fill-to-line litres it ends with.
+		function close(measuredRate, lineAfter) {
+			var litres = null;
+			var upTo = stint.length;
+			if (measuredRate) {
+				litres = measuredRate * stint.length - lineTaken + lineAfter;
+			} else if (best) {
+				litres = best.litres + lineOpen + lineAfter;
+				upTo = best.upTo;
+			}
+			if (litres !== null) {
+				credit(stint, upTo, litres);
+				lineTaken = lineAfter;
+				lineOpen = 0;
+			} else {
+				lineTaken = 0;
+				lineOpen += lineAfter;
+			}
+			stint = [];
+			best = null;
+		}
 		rows.forEach(function (r, index) {
 			var b = bucket(driverAt[index]);
 			var ms = num(r.lap_ms);
@@ -1233,12 +1319,7 @@
 			prevPit = r.isPit;
 			if (r.dashRestart || r.dashAfterFill) {
 				// The dash count starts again here: what the stint measured so far is credited first.
-				if (r.dashAfterFill && r.measuredRate) {
-					best = { upTo: stint.length, litres: r.measuredRate * stint.length };
-				}
-				if (best) { credit(stint, best.upTo, best.litres); }
-				stint = [];
-				best = null;
+				close(r.dashAfterFill ? r.measuredRate : null, 0);
 				// A restart's own reading counts from a fill nobody saw: it is only the baseline for the laps after it.
 				baseUsed = r.dashRestart ? r.usedDash : 0;
 			}
@@ -1248,17 +1329,13 @@
 					best = { upTo: stint.length, litres: r.usedDash - baseUsed };
 				}
 			}
-			if (r.isPit && !r.dashAfterFill) {
-				if (r.measuredRate) {
-					best = { upTo: stint.length, litres: r.measuredRate * stint.length };
-				}
-				if (best) { credit(stint, best.upTo, best.litres); }
-				stint = [];
-				best = null;
+			if ((r.isPit && !r.dashAfterFill) || r.lineRestart) {
+				close(r.measuredRate, r.lineAfter || 0);
+				if (r.lineInRow && lineOpen === 0) { lineTaken = r.lineInRow; }
 				baseUsed = 0;
 			}
 		});
-		if (best) { credit(stint, best.upTo, best.litres); }
+		if (best) { credit(stint, best.upTo, best.litres + lineOpen); }
 		var samples = dashSamples(rows, driverAt);
 		var np = normalisePlan(plan);
 		// The yellow rate the plan uses for a driver (the overall row uses the plan's own).
@@ -1639,7 +1716,150 @@
 	 * finished, so the tick of a sheet that is not over never redraws it.
 	 */
 	function raceOverChanged(end, drawnOver) {
-		return !!(end && end.official) !== !!drawnOver;
+		return sessionEnded(end) !== !!drawnOver;
+	}
+
+	/**
+	 * Where the session stands, the one classification every card and
+	 * forecast on the sheet maps to its own display:
+	 *   'running'   nothing changes: the clock, the stop call and the
+	 *               forecast rows as always
+	 *   'finished'  Race Monitor's finish (sessionOver official), or both
+	 *               the scheduled end (green flag + race length) and the
+	 *               sheet's own clock end (last crossing + its time left)
+	 *               have passed and the car has been quiet for the end
+	 *               window (endQuietMs)
+	 *   'retired'   the crew marked the car retired
+	 *
+	 * in: sessionOver's inputs, plus
+	 *   scheduledEndMs  wall clock of the green flag + the race length (null: not set)
+	 *   minStopMs       the plan's minimum stop (null: none)
+	 *   redStoppedMs    how long the closed red flags lasted (redStoppedMs of
+	 *                   the flags log): a red stops the official clock, so
+	 *                   the race ends that much later than either clock says
+	 *   redFlag         the car is under a red flag now (a red can run past
+	 *                   the scheduled end with the official clock stopped)
+	 *   retired         { lap, atMs } once the crew marked the car retired, else null
+	 *
+	 * Mid-race stops and repairs never end the session. The scheduled end
+	 * alone proves nothing (a late green, or a red that stopped the official
+	 * clock, runs the race past it), so the sheet's clock end must have
+	 * passed too: it counts from the laps actually run, which absorbs a late
+	 * green. A red's lap time counts on the sheet's clock while the official
+	 * one stood still, so both ends move later by the reds' length. With no
+	 * time left known there is no such end. A stale or absent live feed
+	 * is never taken as a sign of the end; Race Monitor's clock end, when it
+	 * is still ahead, and a red flag keep the session running.
+	 *
+	 * Returns sessionOver's result with state, and why: 'retired',
+	 * 'scheduled' or sessionOver's; over is true whenever state is not
+	 * running; retiredLap / retiredAtMs when retired.
+	 */
+	function sessionState(inp) {
+		var end = sessionOver(inp);
+		var out = { state: 'running', over: end.over, official: end.official, why: end.why, lastLap: end.lastLap, endMs: end.endMs };
+		var ended = function (state, why) {
+			out.state = state;
+			out.why = why;
+			out.over = true;
+			out.lastLap = false;
+			return out;
+		};
+		var retired = inp.retired;
+		if (retired && num(retired.lap) !== null) {
+			out.retiredLap = num(retired.lap);
+			out.retiredAtMs = num(retired.atMs);
+			return ended('retired', 'retired');
+		}
+		if (end.official) {
+			return ended('finished', end.why);
+		}
+		var crossing = num(inp.lastCrossingMs);
+		var sched = num(inp.scheduledEndMs);
+		var now = num(inp.nowMs);
+		var lap = num(inp.expectedLapMs);
+		var rmEnd = num(inp.endMs);
+		var left = num(inp.timeLeftMs);
+		if (crossing === null || sched === null || now === null || left === null || !(lap > 0) || inp.redFlag) {
+			return out;
+		}
+		var end = Math.max(sched, crossing + left) + Math.max(num(inp.redStoppedMs) || 0, 0);
+		if (now > end && now - crossing > endQuietMs(lap, inp.minStopMs)
+			&& !(rmEnd !== null && rmEnd > now)) {
+			return ended('finished', 'scheduled');
+		}
+		return out;
+	}
+
+	/**
+	 * How long the car must have been quiet (no crossing) before the
+	 * schedule may end the session: longer than any stop or repair, at
+	 * least 2 expected laps, the minimum stop and a lap, and 15 minutes.
+	 */
+	function endQuietMs(lapMs, minStopMs) {
+		return Math.max(2 * lapMs, (num(minStopMs) || 0) + lapMs, 15 * 60000);
+	}
+
+	/** How long the track red flags in the flags log lasted, the closed ones only (an open one is redOpen). */
+	function redStoppedMs(incidents) {
+		return (incidents || []).reduce(function (t, i) {
+			var from = num(i.start_ms);
+			var to = num(i.end_ms);
+			return i.scope === 'track' && i.level === 'red' && from !== null && to !== null && to > from ? t + to - from : t;
+		}, 0);
+	}
+
+	/** A track red flag in the flags log with no end yet (the flags log's incidents). */
+	function redOpen(incidents) {
+		return (incidents || []).some(function (i) {
+			return i.scope === 'track' && i.level === 'red' && (i.end_ms === null || i.end_ms === undefined);
+		});
+	}
+
+	/** Whether a sessionState (or a bare sessionOver result) says the session has ended. */
+	function sessionEnded(st) {
+		if (!st) {
+			return false;
+		}
+		return st.state ? st.state !== 'running' : !!st.official;
+	}
+
+	/**
+	 * The sheet as a session state draws it: while running, the forecast's
+	 * result as it is (the same object); once ended, the real laps only (no
+	 * predicted rows), the real rows themselves untouched.
+	 */
+	function sessionView(result, st) {
+		if (!sessionEnded(st)) {
+			return result;
+		}
+		var out = {};
+		Object.keys(result).forEach(function (k) { out[k] = result[k]; });
+		out.rows = result.rows.filter(function (r) { return !r.predicted; });
+		return out;
+	}
+
+	/**
+	 * The final lap of an ended session, for the Race card: the retired lap
+	 * (or the last real lap when that is earlier or not set), its run time
+	 * and its row. null with no real laps.
+	 */
+	function finalLap(rows, st) {
+		var real = (rows || []).filter(function (r) { return !r.predicted; });
+		if (!real.length) {
+			return null;
+		}
+		var row = real[real.length - 1];
+		var want = st && st.state === 'retired' ? num(st.retiredLap) : null;
+		if (want !== null) {
+			for (var i = real.length - 1; i >= 0; i--) {
+				if (real[i].raceLap <= want) {
+					row = real[i];
+					break;
+				}
+			}
+		}
+		return { lap: row.raceLap, elapsedMs: row.elapsedMs, row: row };
 	}
 
 	/**
@@ -2065,6 +2285,13 @@
 		liveUntil: liveUntil,
 		sessionOver: sessionOver,
 		raceOverChanged: raceOverChanged,
+		sessionState: sessionState,
+		sessionEnded: sessionEnded,
+		endQuietMs: endQuietMs,
+		redOpen: redOpen,
+		redStoppedMs: redStoppedMs,
+		sessionView: sessionView,
+		finalLap: finalLap,
 		redPeriods: redPeriods,
 		lapToMs: lapToMs,
 		compute: compute,
