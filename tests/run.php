@@ -3177,6 +3177,10 @@ check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engine
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => ['fuel', 'race', 'gaps']]) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'docks' => [], 'cards' => ['fuel', 'race', 'gaps']], 'screen prefs: the Summary cards keep their order');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => []])['cards'] === [], 'screen prefs: an empty card list (every card hidden) is kept');
 check(!array_key_exists('cards', \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer'])), 'screen prefs: no cards saved means the default set');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'sized' => ['timing', 'engineer']])['sized'] === ['timing', 'engineer'], 'screen prefs: the layouts whose Summary was sized by hand are kept');
+foreach (['not a list' => ['timing' => true], 'a repeat' => ['timing', 'timing'], 'a bad id' => ['Timing!'], 'not a string' => [1]] as $why => $bad) {
+	check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'sized' => $bad]) === null, 'screen prefs: sized refused, ' . $why);
+}
 check(\RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'custom', 'boxOrder' => ['gaps', 'race'], 'boxes' => ['race' => true]])['boxOrder'] === ['gaps', 'race'], 'long page prefs: the box order is kept');
 foreach ([
 	'cards that are not a list' => ['race' => true],

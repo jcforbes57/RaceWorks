@@ -105,6 +105,18 @@ final class UserPrefs {
 			}
 			$out['cards'] = $cards;
 		}
+		if (array_key_exists('sized', $doc)) {
+			$sized = $doc['sized'];
+			if (!is_array($sized) || !array_is_list($sized) || count($sized) > self::SCREEN_MAX_DOCKS || count(array_unique($sized)) !== count($sized)) {
+				return null;
+			}
+			foreach ($sized as $name) {
+				if (!is_string($name) || !preg_match('/^[a-z][a-z0-9-]{0,31}$/', $name)) {
+					return null;
+				}
+			}
+			$out['sized'] = $sized;
+		}
 		$docks = $doc['docks'] ?? [];
 		if (!is_array($docks) || count($docks) > self::SCREEN_MAX_DOCKS) {
 			return null;

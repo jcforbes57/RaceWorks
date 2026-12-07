@@ -156,6 +156,12 @@ test('a saved card list is read as ids: bad and repeated ones dropped, over 16 c
 	assert.deepStrictEqual(L.cardIds([]), []);
 });
 
+test('read keeps the layouts whose Summary was sized by hand, once each, known presets only', () => {
+	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', sized: ['timing', 'timing', 'nope', 3] }).sized, ['timing']);
+	assert.strictEqual('sized' in L.read({ v: 1, active: 'engineer', sized: [] }), false);
+	assert.strictEqual('sized' in L.read({ v: 1, active: 'engineer' }), false);
+});
+
 test('read keeps the cards when they are a list, and leaves them out when they are not', () => {
 	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', cards: ['gaps', 'race', 'x y'] }).cards, ['gaps', 'race']);
 	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', cards: [] }).cards, []);

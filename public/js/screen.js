@@ -339,7 +339,24 @@
 	}
 
 	var userSized = false;   // the person dragged a border: the window keeps what they made it
-	document.addEventListener('pointerdown', function (e) { if (e.target.closest && e.target.closest('.dv-sash')) { userSized = true; } }, true);
+	function boxesHeight() { var p = api && api.getPanel('boxes'); return p && p.group.api.location.type === 'grid' ? p.group.api.height : null; }
+	function setSized(id, on) {
+		var list = (prefs.sized || []).filter(function (k) { return k !== id; });
+		if (on) { list.push(id); }
+		if (list.length) { prefs.sized = list; } else { delete prefs.sized; }
+	}
+	// A border drag suspends the fit; one that changes the Summary's height keeps it that height, saved with the layout.
+	document.addEventListener('pointerdown', function (e) {
+		if (!(e.target.closest && e.target.closest('.dv-sash'))) { return; }
+		var was = userSized, before = boxesHeight();
+		userSized = true;
+		var done = function () {
+			document.removeEventListener('pointerup', done, true);
+			var after = boxesHeight();
+			if (before !== null && after !== null && L.needsFit(before, after)) { setSized(prefs.active, true); save(); } else { userSized = was; }
+		};
+		document.addEventListener('pointerup', done, true);
+	}, true);
 	var fitTimer = null;
 	var fitGrowOnly = false;   // a restored layout: a Summary taller than its window grows to its cards, but is never shrunk
 	var fitWatch = null;       // the observer that keeps the Summary at its cards' height while their lines come and go
@@ -458,6 +475,7 @@
 		// The Summary takes the height of its cards, not the preset's guess.
 		userSized = false;
 		fitGrowOnly = false;
+		if ((prefs.sized || []).indexOf(presetId) >= 0) { setSized(presetId, false); save(); }
 		if (steps.some(function (s) { return L.fitsContent(s.id); })) { watchFit(); }
 	}
 
@@ -469,11 +487,11 @@
 				api.fromJSON(L.restorable(dock));
 				api.panels.forEach(function (p) { var t = title(p.id); if (t && p.title !== t) { p.api.setTitle(t); } });
 				// A Summary still at the height the preset gave it has not been sized by hand: it takes its cards' height.
-				userSized = false;
+				userSized = (prefs.sized || []).indexOf(presetId) >= 0;
 				var bp = api.getPanel('boxes'), want = L.size(presetId, 'boxes');
-				if (bp && want && bp.group.api.location.type === 'grid') {
-					// At the preset's height it was never sized by hand: it follows its cards. At another height it may
-					// be a person's choice, so it only grows when its cards are cut off.
+				if (!userSized && bp && want && bp.group.api.location.type === 'grid') {
+					// Sized by hand (prefs.sized): kept, and it scrolls. Otherwise at the preset's height it follows its
+					// cards, and at another height (saved before the cards were measured) it only grows when cut off.
 					fitGrowOnly = L.needsFit(bp.group.api.height, want.height);
 					watchFit();
 				}
