@@ -204,7 +204,8 @@
 	};
 
 	/**
-	 * A car's completed laps, oldest first: { lap, lapMs, totalMs, crossedMs }.
+	 * A car's completed laps, oldest first: { lap, lapMs, totalMs, crossedMs },
+	 * plus pit (bool), driver and flag (Red Mist's number) where the source marks them.
 	 * crossedMs (wall clock) is null until the session's start is known.
 	 */
 	Session.prototype.crossings = function (number) {
@@ -214,7 +215,12 @@
 		return c.crossings.filter(function (x) { return x.lap !== null && x.lapMs !== null; }).map(function (x) {
 			var est = start === null ? null : Math.round(start + x.totalMs);
 			if (x.wallMs !== null && (est === null || est < x.wallMs || est >= x.wallMs + 1000)) { est = x.wallMs + 500; }
-			return { lap: x.lap, lapMs: x.lapMs, totalMs: x.totalMs, crossedMs: est };
+			var out = { lap: x.lap, lapMs: x.lapMs, totalMs: x.totalMs, crossedMs: est };
+			// Marks a source may add (Red Mist): pit, driver, flag. Absent means not known.
+			if (x.pit !== undefined) { out.pit = x.pit; }
+			if (x.driver !== undefined) { out.driver = x.driver; }
+			if (x.flag !== undefined) { out.flag = x.flag; }
+			return out;
 		});
 	};
 

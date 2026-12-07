@@ -42,8 +42,9 @@ function sessionArray(fields) {
 /**
  * The stored session as a live feed: events in race-time order, each
  * { atMs (race time), session (a SessionStatePatch array) | cars ([patches]) }.
- * A session patch with the race clock every second of race time; each car's
- * patch when it completes a lap. Rows are sorted by race time first.
+ * A session patch with the race clock every second of race time (only what
+ * changed, as Red Mist sends: no session id or name); each car's patch when
+ * it completes a lap. Rows are sorted by race time first.
  */
 function replay(rows, opts) {
 	opts = opts || {};
@@ -54,7 +55,7 @@ function replay(rows, opts) {
 	for (const row of sorted) {
 		const at = toMs(row.ttm);
 		for (; clock + 1000 <= at; clock += 1000) {
-			out.push({ atMs: clock + 1000, session: sessionArray({ 2: Number(row.sid), 7: hms(clock + 1000), 6: '' }) });
+			out.push({ atMs: clock + 1000, session: sessionArray({ 7: hms(clock + 1000) }) });
 		}
 		const full = carArray(row, opts.date);
 		out.push({ atMs: at, cars: [patch(last[row.n] || null, full)] });

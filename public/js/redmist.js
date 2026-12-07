@@ -180,11 +180,12 @@
 		if (has(p, C.bestTime)) { c.bestMs = toMs(p[C.bestTime]); }
 		if (has(p, C.bestLap)) { c.bestLap = String(p[C.bestLap]); }
 		var total = has(p, C.totalTime) ? toMs(p[C.totalTime]) : null;
+		var noted = false;
 		if (has(p, C.lastLapCompleted)) {
 			var laps = Number(p[C.lastLapCompleted]);
 			var at = total !== null ? total : c.totalMs;
 			// A lap the car already had keeps its crossing: only a new count (or the first seen) makes one.
-			if (laps !== c.laps || c.history.length === 0) { RMonitor.noteLaps(c, laps, at); } else if (total !== null) { c.totalMs = total; }
+			if (laps !== c.laps || c.history.length === 0) { RMonitor.noteLaps(c, laps, at); noted = true; } else if (total !== null) { c.totalMs = total; }
 		} else if (total !== null) {
 			c.totalMs = total;
 		}
@@ -218,6 +219,14 @@
 			c.sectors = p[C.sectors].filter(Array.isArray).map(function (x) {
 				return { index: x[0], lap: x[1], ms: x[2], invalid: !!x[3], personalBest: !!x[4], overallBest: !!x[5], classBest: !!x[6] };
 			});
+		}
+		// The lap just completed, marked as it stood at the line: the track
+		// flag (Red Mist's number), the driver, and whether it took in a stop
+		// (lapIncludedPit describes the last completed lap, so a later change
+		// to it before the next lap still belongs to this one).
+		var x = c.crossings.length ? c.crossings[c.crossings.length - 1] : null;
+		if (x && x.lap !== null && x.lap === c.laps) {
+			if (noted) { x.flag = c.trackFlag; x.driver = c.driver; x.pit = c.lapIncludedPit; } else if (has(p, C.lapIncludedPit)) { x.pit = c.lapIncludedPit; }
 		}
 	};
 

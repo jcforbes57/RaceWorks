@@ -91,6 +91,31 @@ test('the pit lap: lap included pit, pit count and duration kept; a placeholder 
 	assert.strictEqual(us.pitStopStartMs, Date.parse(row('979', 12).pst));
 });
 
+test('each crossing is marked as it stood at the line: track flag, driver, and whether the lap took in a stop', () => {
+	const s = sessionAt(P.toMs(row('979', 1).ttm), P.toMs(row('979', 14).ttm));
+	const xs = s.crossings('979');
+	assert.deepStrictEqual(xs.map((x) => x.lap), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+	assert.deepStrictEqual(xs.filter((x) => x.pit).map((x) => x.lap), [12], 'lap 12 took in the stop');
+	assert.deepStrictEqual(xs.map((x) => x.flag), rows.filter((r) => r.n === '979').sort((a, b) => a.llp - b.llp).map((r) => Number(r.flg)));
+	assert.strictEqual(xs[3].flag, 2, 'lap 4 crossed under yellow');
+	assert.ok(xs.every((x) => x.driver === 'Driver 979-1'));
+	// Race Monitor knows none of these: absent, not false.
+	const r = new R.Session();
+	r.feed(['$A,"5","62","5","Cody","F","USA",1', '$F,9999,"00:50:00","10:10:00","00:10:00","Green"', '$J,"5","00:01:32.100","00:06:10.500"', '$G,3,"5",4,"00:06:10.500"'].join('\n'), START);
+	const rx = r.crossings('62');
+	assert.ok(rx.length === 1 && !('pit' in rx[0]) && !('flag' in rx[0]) && !('driver' in rx[0]));
+});
+
+test('in-class and overall gap texts: cg/og to the car ahead, cd/od to the leader', () => {
+	const at = P.toMs(row('316', 8).ttm);
+	const s = sessionAt(at, at);
+	const c = s.byNumber('316');
+	assert.strictEqual(c.classGapText, '0.348');
+	assert.strictEqual(((P.toMs(row('316', 8).ttm) - P.toMs(row('979', 8).ttm)) / 1000).toFixed(3), '0.348', 'the gap is to 979, the car just ahead');
+	assert.strictEqual(c.classDiffText, '8.645');
+	assert.ok(Number(c.classDiffText) > Number(c.classGapText));
+});
+
 test('a lap time arriving on its own pairs with the crossing at the race time held', () => {
 	const s = new RM.Session();
 	const a = new Array(73).fill(null);
