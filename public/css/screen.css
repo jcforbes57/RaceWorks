@@ -137,6 +137,9 @@ tr.fc-other > td { opacity: 0.45; }
 .stints-table td.good { color: var(--green-hi, #6fcf73); }
 .stints-table td.bad { color: var(--red, #ff5252); }
 .stints-table tr.st-first td { border-top: 2px solid var(--line-strong, #555); }
+.driver-report td.good { color: var(--green-hi, #6fcf73); }
+.driver-report td.bad { color: var(--red, #ff5252); }
+.driver-report tr.dr-car td { border-top: 2px solid var(--line-strong, #555); font-weight: 600; }
 .h2h-table tr.h2h-stint td { border-top: 2px solid var(--line-strong, #555); }
 .battle-call { white-space: nowrap; }
 .call-chip { display: inline-block; padding: 1px 7px; border-radius: var(--radius, 3px); font: 700 0.66rem/1.5 var(--font, sans-serif); letter-spacing: 0.08em; text-transform: uppercase; border: 1px solid var(--line-strong, #383838); }

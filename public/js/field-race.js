@@ -1,7 +1,7 @@
 /*
  * field-race.js: the numbers behind the control screen's competitor windows
- * (public/js/windows/competitors.js): Battle, Gap evolution, Cars closing and
- * Pit ghost. Pure: a live session in (rmonitor.js's RMonitor.Session, or Red
+ * (public/js/windows/competitors.js): Battle, Gap evolution, Cars closing,
+ * Pit ghost and the Driver report. Pure: a live session in (rmonitor.js's RMonitor.Session, or Red
  * Mist's, which keeps the same car records), plain objects out. Tested on two
  * real COTA fields by `node tests/field-race.test.js`.
  *
@@ -621,9 +621,122 @@
 			noGps: all.filter(function (c) { return !hasFix(c); }).map(function (c) { return String(c.number); }) };
 	}
 
+
+	// ── Driver report ───────────────────────────────────────────────────────
+
+	/** A car needs this many green laps for a pace the class reference can rank. */
+	var CLASS_MIN_GREEN = 10;
+	/** The class reference: the median over this many quickest cars. */
+	var CLASS_TOP = 5;
+
+	/** The q quantile of xs, interpolating between neighbours (as a spreadsheet's QUARTILE does). */
+	function quantile(xs, q) {
+		var v = xs.slice().sort(function (a, b) { return a - b; });
+		var h = (v.length - 1) * q;
+		var lo = Math.floor(h);
+		return lo + 1 < v.length ? v[lo] + (h - lo) * (v[lo + 1] - v[lo]) : v[lo];
+	}
+
+	/** The quickest mean of 5 green laps in a row (consecutive lap numbers), or null. */
+	function bestRunMs(ls) {
+		var best = null;
+		for (var i = 0; i + 4 < ls.length; i++) {
+			var w = ls.slice(i, i + 5);
+			if (w[4].lap - w[0].lap !== 4 || !w.every(function (x) { return x.green; })) { continue; }
+			var m = w.reduce(function (a, x) { return a + x.lapMs; }, 0) / 5;
+			if (best === null || m < best) { best = m; }
+		}
+		return best;
+	}
+
+	/**
+	 * Pace figures for a run of laps (one driver's, or a whole car's), with the
+	 * stints they drove and the car's stops: { laps, driveMs, stints, greenLaps,
+	 * greenMs (median green lap), best5Ms, iqrMs (spread of the green laps, 4 at
+	 * least), falloffMsPerLap (median over the stints of each one's fall-off),
+	 * inLaps, inLapMs (median of the laps through the pit lane, the stop
+	 * included), outLaps, outLapMs (median of the laps after) }.
+	 */
+	function paceFigures(ls, sts, stops) {
+		var green = ls.filter(function (x) { return x.green; }).map(function (x) { return x.lapMs; });
+		var stopLap = {};
+		(stops || []).forEach(function (st) { stopLap[st.lap] = true; });
+		var ins = ls.filter(function (x) { return stopLap[x.lap]; }).map(function (x) { return x.lapMs; });
+		var outs = ls.filter(function (x) { return x.afterPit && !x.pit; }).map(function (x) { return x.lapMs; });
+		var fo = sts.filter(function (x) { return x.falloffMsPerLap !== null; }).map(function (x) { return x.falloffMsPerLap; });
+		return {
+			laps: ls.length, driveMs: ls.reduce(function (a, x) { return a + (x.lapMs || 0); }, 0), stints: sts.length,
+			greenLaps: green.length, greenMs: green.length ? median(green) : null, best5Ms: bestRunMs(ls),
+			iqrMs: green.length >= 4 ? quantile(green, 0.75) - quantile(green, 0.25) : null,
+			falloffMsPerLap: fo.length ? median(fo) : null,
+			inLaps: ins.length, inLapMs: ins.length ? median(ins) : null, outLaps: outs.length, outLapMs: outs.length ? median(outs) : null
+		};
+	}
+
+	/**
+	 * The run sheet's compute() rows as laps() records, for the driver report:
+	 * { laps: [{lap, lapMs, pit, afterPit, flag, green, driver}], stops: [{lap}] },
+	 * driver being the person id. Pace rows and laps not run yet are left out;
+	 * green is RWStrategy.greenLap, as the sheet's own averages use it.
+	 */
+	function sheetLaps(rows) {
+		var out = [];
+		var stops = [];
+		var prevPit = false;
+		(rows || []).forEach(function (r) {
+			var ms = r.lap_ms === null || r.lap_ms === undefined || r.lap_ms === '' ? null : Number(r.lap_ms);
+			var afterPit = prevPit;
+			prevPit = !!r.isPit;
+			if (r.isPace || r.predicted || !(r.raceLap > 0) || !(ms > 0)) { return; }
+			out.push({ lap: r.raceLap, lapMs: ms, pit: !!r.isPit, afterPit: afterPit, flag: r.flag, driver: r.driver_person_id || null,
+				green: S.greenLap({ lap: r.raceLap, flag: r.flag, lapMs: ms, pit: !!r.isPit, afterPit: afterPit, excluded: !!r.excluded }) });
+			if (r.isPit) { stops.push({ lap: r.raceLap }); }
+		});
+		return { laps: out, stops: stops };
+	}
+
+	/**
+	 * The Driver report: our car's laps (laps() or sheetLaps()) per driver, in
+	 * order of first lap driven, plus the whole car, and a class reference from
+	 * the live session: { drivers: [{driver, ...paceFigures}], car, classRef:
+	 * {cls, cars, ...each figure's median over the CLASS_TOP cars with the
+	 * quickest median green lap (CLASS_MIN_GREEN green laps at least)} | null,
+	 * footnote }. A driver's stints are those they drove most of.
+	 */
+	function driverReport(L, session, usNo) {
+		var ls = (L && L.laps) || [];
+		var sts = stints(L);
+		var order = [];
+		ls.forEach(function (x) { if (x.driver && order.indexOf(x.driver) < 0) { order.push(x.driver); } });
+		var drivers = order.map(function (d) {
+			return Object.assign({ driver: d }, paceFigures(ls.filter(function (x) { return x.driver === d; }), sts.filter(function (x) { return x.driver === d; }), L.stops));
+		});
+		return { drivers: drivers, car: paceFigures(ls, sts, L ? L.stops : []), classRef: classRef(session, usNo),
+			footnote: 'Green pace: the median green racing lap. Best 5: the quickest 5 green laps in a row. IQR: the middle half of the green laps spans this much (smaller is steadier). Fall-off: how much slower each lap got over a stint (median over the stints). In: the lap through the pit lane, the stop included; out: the lap after; all flags. '
+				+ S.GREEN_LAPS_RULE + ' Class: the median of the ' + CLASS_TOP + ' cars in our class with the quickest green pace.' };
+	}
+
+	function classRef(session, usNo) {
+		var us = session && session.byNumber ? session.byNumber(usNo) : null;
+		if (!us) { return null; }
+		var cars = session.order(us.classId).map(function (c) {
+			var L = laps(session, c.number);
+			if (!L || L.laps.filter(function (x) { return x.green; }).length < CLASS_MIN_GREEN) { return null; }
+			return Object.assign({ car: String(c.number) }, paceFigures(L.laps, stints(L), L.stops));
+		}).filter(Boolean).sort(function (a, b) { return a.greenMs - b.greenMs; }).slice(0, CLASS_TOP);
+		if (!cars.length) { return null; }
+		var ref = { cls: session.classes ? session.classes[us.classId] || '' : '', cars: cars.map(function (c) { return c.car; }) };
+		['laps', 'driveMs', 'stints', 'greenLaps', 'greenMs', 'best5Ms', 'iqrMs', 'falloffMsPerLap', 'inLaps', 'inLapMs', 'outLaps', 'outLapMs'].forEach(function (k) {
+			var v = cars.map(function (c) { return c[k]; }).filter(function (x) { return x !== null; });
+			ref[k] = v.length ? median(v) : null;
+		});
+		return ref;
+	}
+
 	return {
 		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
 		gapSeries: gapSeries, projectGap: projectGap, callout: callout, battle: battle,
-		roadBehindMs: roadBehindMs, closing: closing, catchPoints: catchPoints, ghost: ghost, crossingOrder: crossingOrder, fieldMap: fieldMap
+		roadBehindMs: roadBehindMs, closing: closing, catchPoints: catchPoints, ghost: ghost, crossingOrder: crossingOrder, fieldMap: fieldMap,
+		sheetLaps: sheetLaps, driverReport: driverReport
 	};
 });

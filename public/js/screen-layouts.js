@@ -69,6 +69,7 @@
 				['fuel-plan', 'below', 'strategy'],
 				['pit-ghost', 'within', 'fuel-plan'],
 				['stints', 'within', 'fuel-plan'],
+				['driver-report', 'within', 'fuel-plan'],
 				['pit-cycle', 'within', 'fuel-plan'],
 				['plan-numbers', 'within', 'fuel-plan'],
 				['stats', 'within', 'fuel-plan'],

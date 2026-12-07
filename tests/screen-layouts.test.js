@@ -7,7 +7,7 @@ function test(name, fn) {
 }
 // Every window the run sheet registers (strategy.js, windows/sheet-panels.js, windows/adapters.js).
 const ALL = ['boxes', 'timeline', 'lap-clock', 'laps', 'tires', 'runs', 'fuel-plan', 'pressures', 'stops', 'flags', 'stats',
-	'plan-numbers', 'driver-rates', 'strategy', 'rivals', 'track-map', 'field', 'race-control', 'battle', 'gap-evolution', 'head-to-head', 'stints', 'pit-cycle', 'cars-closing', 'pit-ghost', 'field-map', 'crossing-order'];
+	'plan-numbers', 'driver-rates', 'strategy', 'rivals', 'track-map', 'field', 'race-control', 'battle', 'gap-evolution', 'head-to-head', 'stints', 'pit-cycle', 'cars-closing', 'pit-ghost', 'field-map', 'crossing-order', 'driver-report'];
 const ENTRY = ['laps', 'runs', 'fuel-plan', 'pressures', 'driver-rates'];
 const RACE = ALL.filter((id) => id !== 'runs');
 

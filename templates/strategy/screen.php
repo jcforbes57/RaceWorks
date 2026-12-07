@@ -74,6 +74,7 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 	<?= $window('pit-ghost') ?>
 	<?= $window('field-map') ?>
 	<?= $window('crossing-order') ?>
+	<?= $window('driver-report') ?>
 	<?php endif; ?>
 </div>
 
