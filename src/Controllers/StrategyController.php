@@ -394,6 +394,8 @@ final class StrategyController {
 				'eventName' => $event['name'],
 				// This person's saved run-sheet layout (null: the default), for public/js/sheet-layout.js.
 				'layout' => Auth::userId() !== null ? \RaceWorks\UserPrefs::get(db(), Auth::userId(), \RaceWorks\UserPrefs::SHEET_LAYOUT) : null,
+				// Which ⓘ explanations this person has open (public/js/rw-help.js).
+				'help' => Auth::userId() !== null ? \RaceWorks\UserPrefs::get(db(), Auth::userId(), \RaceWorks\UserPrefs::SHEET_HELP) : null,
 				'revision' => (int) $plan['revision'],
 				'plan' => $this->planPayload($plan),
 				'laps' => $this->laps($plan['id']),

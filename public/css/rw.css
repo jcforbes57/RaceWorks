@@ -2052,3 +2052,11 @@ table.sheet th .col-gap { position: absolute; right: -4px; top: 0; bottom: 0; wi
 table.sheet th .col-gap:hover, table.sheet th .col-gap:focus-visible { opacity: 1; background: var(--orange-tint); outline: 0; }
 table.sheet th.has-gap { z-index: 2; }
 .col-chips[hidden] { display: none; }
+
+/* ⓘ help (public/js/rw-help.js): the explanation folds behind a small mark and opens just below it. */
+details.help { margin: 4px 0; }
+details.help > summary { display: inline-block; cursor: pointer; font-size: 0.85rem; line-height: 1; color: var(--text-3); list-style: none; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 9px; }
+details.help > summary::-webkit-details-marker { display: none; }
+details.help > summary:hover, details.help[open] > summary { color: var(--text); border-color: var(--text-3); }
+details.help > .help-body { margin-top: 4px; }
+details.help > .help-body > p { margin: 4px 0; }

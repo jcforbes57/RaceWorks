@@ -31,14 +31,12 @@ $full = !empty($full);
 		<p class="tm-empty empty">Loading the track…</p>
 	</div>
 	<p class="tm-lane muted small" hidden></p>
-	<details class="tm-key">
-		<summary title="What the dots and notes mean">ⓘ Key</summary>
+	<?php help_begin(); ?>
 		<p class="tm-notes muted small"></p>
 		<p class="hint">Our car is orange, our class solid, other classes faded. A solid dot is GPS; a dashed dot is estimated from the car's last line crossing (Race Monitor) and its recent green laps, and stops just short of the line until it crosses. Car numbers show on hover, and always for us and the cars just ahead and behind in class.</p>
-	</details>
+	<?php help_end('track-map-key'); ?>
 <?= $full ? '</section>' : '</details>' ?>
 <script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>
 <script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/track-map-draw.js')) ?>" defer></script>
-<script src="<?= e(asset('js/key-toggle.js')) ?>" defer></script>
 <script src="<?= e(asset('js/track-map.js')) ?>" defer></script>

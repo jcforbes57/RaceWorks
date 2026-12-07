@@ -177,6 +177,18 @@ function partial(string $template, array $data = []): string {
 	return View::partial($template, $data);
 }
 
+/**
+ * An explanation folded behind a small ⓘ (public/js/rw-help.js): everything echoed between help_begin() and
+ * help_end($id) is the block's text. $id is its name in the person's saved preferences (lower case, digits, dashes).
+ */
+function help_begin(): void {
+	ob_start();
+}
+
+function help_end(string $id): void {
+	echo '<details class="help" data-help="', e($id), '"><summary title="What this means" aria-label="Help">ⓘ</summary><div class="help-body">', ob_get_clean(), '</div></details>';
+}
+
 /** A message for the next page; $undo: a form it offers as Undo (Flash::set). */
 function flash(string $message, string $type = 'ok', ?array $undo = null): void {
 	Flash::set($message, $type, $undo);

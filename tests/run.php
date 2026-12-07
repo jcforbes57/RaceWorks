@@ -3197,6 +3197,14 @@ check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engine
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => []])['cards'] === [], 'screen prefs: an empty card list (every card hidden) is kept');
 check(!array_key_exists('cards', \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer'])), 'screen prefs: no cards saved means the default set');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cards' => ['race', 'tires'], 'cardsSeen' => ['race', 'pace', 'tires']])['cardsSeen'] === ['race', 'pace', 'tires'], 'screen prefs: the cards a saved list has been brought up to date with are kept');
+check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => ['driver-choice-help', 'track-map-key']]) === ['v' => 1, 'all' => false, 'open' => ['driver-choice-help', 'track-map-key']], 'help prefs: the switch and the blocks opened one at a time are kept');
+check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => true]) === ['v' => 1, 'all' => true, 'open' => []], 'help prefs: open may be left out');
+check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => 'yes', 'open' => []]) === null
+	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 2, 'all' => true, 'open' => []]) === null
+	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => ['a', 'a']]) === null
+	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => ['Bad Id']]) === null
+	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => 'a']) === null
+	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => array_map(fn ($n) => 'b' . $n, range(1, 65))]) === null, 'help prefs: a wrong shape, a repeat, a bad id or more than 64 are refused');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cardsSeen' => ['race', 'race']]) === null, 'screen prefs: cardsSeen with a repeat is refused');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cardsSeen' => 'race']) === null, 'screen prefs: cardsSeen that is not a list is refused');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'columns' => ['laps' => ['tires', 'notes'], 'other' => []]])['columns'] === ['laps' => ['tires', 'notes']], 'screen prefs: the hidden lap table columns are kept per window, empty lists dropped');
