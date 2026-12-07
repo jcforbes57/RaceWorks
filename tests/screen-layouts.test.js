@@ -168,4 +168,16 @@ test('fit keeps the cards in what it saves', () => {
 	assert.deepStrictEqual(L.fit({ v: 1, active: 'engineer', docks: {}, compact: false, cards: ['race'] }).cards, ['race']);
 });
 
+test('whereText says where a window is', () => {
+	assert.strictEqual(L.whereText(null), 'closed');
+	assert.strictEqual(L.whereText({ open: false, location: 'grid' }), 'closed');
+	assert.strictEqual(L.whereText({ open: true, location: 'grid', others: [] }), 'docked');
+	assert.strictEqual(L.whereText({ open: true, location: 'grid', others: ['Lap list'] }), 'tab with Lap list');
+	assert.strictEqual(L.whereText({ open: true, location: 'grid', others: ['A', 'B', 'C', 'D'] }), 'tab with A, B +2');
+	assert.strictEqual(L.whereText({ open: true, location: 'floating', others: [] }), 'floating');
+	assert.strictEqual(L.whereText({ open: true, location: 'floating', others: ['X'] }), 'floating, tab with X');
+	assert.strictEqual(L.whereText({ open: true, location: 'popout' }), 'popped out');
+	assert.strictEqual(L.whereText({ open: true, location: 'grid', collapsed: true, others: [] }), 'docked, collapsed');
+});
+
 console.log(passed + ' passed');
