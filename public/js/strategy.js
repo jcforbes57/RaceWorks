@@ -1915,23 +1915,24 @@
 		svg.setAttribute('aria-hidden', 'true');
 		svg.setAttribute('focusable', 'false');
 		[
-			// body: narrow rounded nose, front fenders, waist at the doors, wide rear haunches, tail
-			'M38 4C44 2 56 2 62 4C70 6 74 14 75 28L77 62C77 80 73 96 73 110C73 128 82 142 83 164C84 190 80 212 70 220C62 224 38 224 30 220C20 212 16 190 17 164C18 142 27 128 27 110C27 96 23 80 23 62L25 28C26 14 30 6 38 4Z',
-			// round headlamps at the nose corners, front lid edge
-			'M35.5 22A4.5 4.5 0 1 0 26.500 22A4.500 4.500 0 1 0 35.500 22ZM73.500 22A4.500 4.500 0 1 0 64.500 22A4.500 4.500 0 1 0 73.500 22Z',
-			'M42 12C47 10 53 10 58 12M40 40C47 36 53 36 60 40',
-			// cabin set forward: windscreen, roof, sloping rear window
-			'M33 74C42 69 58 69 67 74L65 94L65 126L69 150C60 155 40 155 31 150L35 126L35 94Z',
-			'M35 94L65 94M35 126L65 126M25 90L20 88M75 90L80 88',
-			// engine lid behind the cabin
-			'M37 164L63 164M37 172L63 172M37 180L63 180',
-			// rear wing with end plates
-			'M12 196H88V206H12ZM12 192V210M88 192V210',
-			// wheels (front, rear)
-			'M12 34H24V66H12ZM76 34H88V66H76ZM7 146H22V190H7ZM78 146H93V190H78Z'
-		].forEach(function (d) {
+			// body: rounded nose, front fenders, narrower doors, wide rear haunches
+			'M32 6C40 2 60 2 68 6C80 10 87 24 88 40L84 70C82 90 80 100 82 118C88 140 92 165 90 185C89 198 86 204 80 206L20 206C14 204 11 198 10 185C8 165 12 140 18 118C20 100 18 90 16 70L12 40C13 24 20 10 32 6Z',
+			// headlamps at the nose corners, front lid vents and edge
+			'M33 24A6 6 0 1 0 21 24A6 6 0 1 0 33 24ZM79 24A6 6 0 1 0 67 24A6 6 0 1 0 79 24Z',
+			'M42 22H58V44H42ZM42 28H58M42 34H58M42 40H58M28 56C38 44 62 44 72 56',
+			// windscreen, roof, rear window
+			'M26 82C40 74 60 74 74 82L70 108C58 112 42 112 30 108Z',
+			'M30 112L28 150M70 112L72 150M29 150H71L73 172H27ZM16 88L9 85M84 88L91 85',
+			// engine cover vents
+			'M38 180H62M38 186H62M38 192H62',
+			// rear wing, its end plates sticking out past the body
+			'M6 208H94V218H6ZM6 202V224M94 202V224',
+			// tires at the arches (front, rear)
+			'M7 34V64M93 34V64M4 150V198M96 150V198'
+		].forEach(function (d, i, all) {
 			var path = document.createElementNS(CAR_SVG_NS, 'path');
 			path.setAttribute('d', d);
+			if (i === 0) { path.setAttribute('class', 'car-body'); }
 			svg.appendChild(path);
 		});
 		return svg;
@@ -2222,23 +2223,34 @@
 		var resBox = document.createElement('section');
 		resBox.className = 'pressure-results';
 		resBox.appendChild(cell('h3', 'Results', 'run-col-head'));
-		resBox.appendChild(table(['Hot + bleed', 'Growth', 'Bled', 'Suggested', ''], function (pos) {
-			return [
-				out(function (span, res) { span.textContent = res[pos].hotEq === null ? '—' : pOut(res[pos].hotEq); }),
-				out(function (span, res) { span.textContent = res[pos].growth === null ? '—' : '+' + pOut(res[pos].growth); }),
-				out(function (span, res) { span.textContent = res[pos].bleed ? pOut(res[pos].bleed) : '—'; }),
-				out(function (span, res) {
-					var c = res[pos];
-					span.textContent = c.suggested === null ? '—' : pOut(c.suggested);
-					span.className = 'calc-val suggested' + (c.warnings.indexOf('suggested') >= 0 ? ' under-min' : '');
-				}),
-				out(function (span, res) {
-					var wv = res[pos].warnings;
-					span.textContent = wv.map(function (x) { return { cold: 'start under legal min', hot: 'hot under legal min', suggested: 'suggestion under legal min' }[x]; }).join(', ');
-					span.className = 'calc-val warn-text';
-				})
-			];
-		}));
+		var resGrid = cell('div', '', 'res-grid');
+		var warnWords = { cold: 'start under legal min', hot: 'hot under legal min', suggested: 'suggestion under legal min' };
+		TI.positions.forEach(function (pos) {
+			var c = cell('div', '', 'res-corner');
+			c.appendChild(cell('i', pos));
+			var sug = out(function (span, res) {
+				var x = res[pos];
+				span.textContent = x.suggested === null ? '—' : pOut(x.suggested);
+				span.className = 'calc-val res-sug' + (x.warnings.indexOf('suggested') >= 0 ? ' under-min' : '');
+			});
+			sug.title = 'Suggested new baseline';
+			c.appendChild(sug);
+			c.appendChild(out(function (span, res) {
+				var x = res[pos], bits = [];
+				if (x.hotEq !== null) { bits.push('hot ' + pOut(x.hotEq)); }
+				if (x.growth !== null) { bits.push('growth +' + pOut(x.growth)); }
+				if (x.bleed) { bits.push('bled ' + pOut(x.bleed)); }
+				span.textContent = bits.join(' · ');
+				span.className = 'calc-val res-detail';
+				span.title = 'Hot (bleeds added back), growth, total bleed';
+			}));
+			c.appendChild(out(function (span, res) {
+				span.textContent = res[pos].warnings.map(function (x) { return warnWords[x]; }).join(', ');
+				span.className = 'calc-val warn-text';
+			}));
+			resGrid.appendChild(c);
+		});
+		resBox.appendChild(resGrid);
 		box.appendChild(resBox);
 		refresh();
 
