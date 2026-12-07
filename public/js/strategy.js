@@ -955,7 +955,9 @@
 		var stopsLeft = s.stopsLeft === null ? '' : String(s.stopsLeft) + (s.requiredStopsLeft > (s.stopsLeft || 0) ? ' (rules ' + s.requiredStopsLeft + ')' : '');
 		if (pi.kind === 'nopace') {
 			bigLine(stops, '—');
-			subLines(stops, [[seg('no pace yet: no green lap, no earlier sheet at this track, no plan target')]]);
+			var noPaceLines = [[seg('no pace yet: no green lap, no earlier sheet at this track, no plan target')]];
+			if (pi.pitByLap !== null) { noPaceLines.push([kv('pit by lap', String(pi.pitByLap), true)]); }
+			subLines(stops, noPaceLines);
 		} else if (pi.kind === 'none') {
 			bigLine(stops, !s.burnRate ? '—' : (s.timeLeftMs > 0 ? 'NO STOP' : 'RACE OVER'));
 			subLines(stops, [[seg(!s.burnRate ? 'no fuel rate yet' : (s.timeLeftMs > 0 ? 'fuel lasts to the flag' : ''))], [kv('stops left', stopsLeft, true)]]);
@@ -1111,7 +1113,11 @@
 			var wcp = S.windowClock(stopEstimate(s), boot.zone, serverNow());
 			pit.appendChild(cell('span', '(' + (s.windows[0].earliest === s.windows[0].latest ? 'lap ' : 'laps ') + (s.windows[0].earliest === s.windows[0].latest ? s.windows[0].latest : s.windows[0].earliest + '–' + s.windows[0].latest) + (wcp ? ' · ' + wcp.text : '') + ')', 'lv'));
 		}
-		else { pit.appendChild(cell('b', pi.kind === 'now' ? 'PIT NOW' : pi.kind === 'nopace' ? 'no pace yet' : (s.burnRate ? 'NO STOP' : '—'))); }
+		else if (pi.kind === 'nopace') {
+			pit.appendChild(cell('b', 'no pace yet'));
+			if (pi.pitByLap !== null) { pit.appendChild(cell('span', ' (pit by lap ' + pi.pitByLap + ', fuel)', 'lv')); }
+		}
+		else { pit.appendChild(cell('b', pi.kind === 'now' ? 'PIT NOW' : (s.burnRate ? 'NO STOP' : '—'))); }
 		if (pi.estimated) { pit.classList.add('est'); pit.title = paceEstTip(s); }
 		box.appendChild(pit);
 		var fuelSp = cell('span', '', '');

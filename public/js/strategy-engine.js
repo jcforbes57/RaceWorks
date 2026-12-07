@@ -2282,10 +2282,14 @@
 
 	/**
 	 * "PIT IN 6": laps from the last lap done to the last lap of the next stop
-	 * window; kind 'nopace' in the race with no pace to plan on (summary.noPace).
+	 * window; kind 'nopace' in the race with no pace to plan on (summary.noPace),
+	 * with pitByLap, the last lap the fuel reaches (fuel only, no pace needed), or null.
 	 */
 	function pitIn(s) {
-		if (s && s.noPace) { return { kind: 'nopace', laps: null, soon: false, open: false, estimated: false }; }
+		if (s && s.noPace) {
+			var by = s.pitByLap === null || s.pitByLap === undefined ? null : s.pitByLap;
+			return { kind: 'nopace', laps: null, soon: false, open: false, estimated: false, pitByLap: by };
+		}
 		var w = s && s.windows && s.windows.length ? s.windows[0] : null;
 		if (!w || s.pitByLap === null || s.pitByLap === undefined) {
 			return { kind: 'none', laps: null, soon: false, open: false, estimated: !!(s && s.paceEstimated) };

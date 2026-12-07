@@ -2040,7 +2040,8 @@ test('no green lap, no earlier sheet, no target: no pace yet, never NO STOP', ()
 	const r = S.compute(Object.assign({}, sixHour, { target_lap_ms: null }), openingLaps(['G', 'Y']));
 	const s = r.summary;
 	assert.deepStrictEqual([s.paceMs, s.finishLap, s.lapsToFinish, s.windows.length, s.stopsLeft, s.noPace], [null, null, null, 0, null, true]);
-	assert.strictEqual(S.pitIn(s).kind, 'nopace');
+	assert.deepStrictEqual([S.pitIn(s).kind, S.pitIn(s).pitByLap], ['nopace', s.pitByLap]);
+	assert.strictEqual(s.pitByLap, 2 + Math.floor((79.5 - 2 * 1.95 - 2) / 1.95), 'pit by lap is fuel only: shown with no pace');
 	const live = S.liveFuel(Object.assign({}, sixHour, { target_lap_ms: null }), r, { utc: '2026-12-05 20:00:00', used_l: 1, refuels: 0, trusted: 1, lap_refuels: 0 }, Date.parse('2026-12-05T20:00:10Z'));
 	assert.deepStrictEqual([live.windows.length, live.stopsLeft], [0, null], 'live fuel has no pace either');
 });

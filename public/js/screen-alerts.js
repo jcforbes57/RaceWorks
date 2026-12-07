@@ -96,7 +96,7 @@
 	function pitAlert(input) {
 		var p = input.pit;
 		if (input.mode !== 'race' || input.raceOver || !p || p.kind === 'none') { return null; }
-		if (p.kind === 'nopace') { return { id: 'pit', kind: 'pit', level: 'info', icon: ICONS.pit, text: 'Pit: no pace yet', title: 'No green lap, no earlier sheet at this track and no plan target: no stop window to work out' }; }
+		if (p.kind === 'nopace') { return { id: 'pit', kind: 'pit', level: 'info', icon: ICONS.pit, text: 'Pit: no pace yet' + (p.pitByLap !== null && p.pitByLap !== undefined ? ' · by lap ' + p.pitByLap : ''), title: 'No green lap, no earlier sheet at this track and no plan target: no stop window to work out' + (p.pitByLap !== null && p.pitByLap !== undefined ? '. The fuel reaches lap ' + p.pitByLap : '') }; }
 		var est = p.estimated ? ' (estimated: no green lap yet)' : '';
 		if (p.kind === 'now') { return { id: 'pit', kind: 'pit', level: 'bad', icon: ICONS.pit, text: 'BOX NOW', title: 'The latest lap to stop is this one' + est }; }
 		return {
