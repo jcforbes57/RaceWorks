@@ -37,6 +37,7 @@
 		['fuel', 'Fuel', '#readout > .pn.fuel'],
 		['drv', 'Driver', '#readout > .pn.drv'],
 		['pace', 'Pace', '#readout > .pn.pace'],
+		['tires', 'Tires', '#readout > .pn.tires'],
 		['gaps', 'Gaps', '#readout > .pn.gaps']
 	];
 	var TOGGLES = [
@@ -81,13 +82,35 @@
 
 	function keys(list) { return list.map(function (x) { return x[0]; }); }
 	var BOX_KEYS = keys(BOXES);
+	// Boxes added after the first release, and the box each one follows: a saved order or card list that has never
+	// heard of one gets it there (once), rather than at the end.
+	var BOX_ADDED = { tires: 'pace' };
 
 	/** A box order: the known keys of a list, each once, then the ones it lacks in the default order. */
 	function normOrder(list) {
 		var out = [];
 		(Array.isArray(list) ? list : []).forEach(function (k) { if (BOX_KEYS.indexOf(k) >= 0 && out.indexOf(k) < 0) { out.push(k); } });
-		BOX_KEYS.forEach(function (k) { if (out.indexOf(k) < 0) { out.push(k); } });
+		BOX_KEYS.forEach(function (k) {
+			if (out.indexOf(k) >= 0) { return; }
+			var after = BOX_ADDED[k] ? out.indexOf(BOX_ADDED[k]) : -1;
+			if (after >= 0) { out.splice(after + 1, 0, k); } else { out.push(k); }
+		});
 		return out;
+	}
+	/**
+	 * A saved card list (the ids shown, in order) brought up to date with the boxes added since the person last saved:
+	 * seen is the ids that save knew of (none recorded: every box that existed at first). Each unseen box that is not in
+	 * the list goes after the box it follows, once; the result's seen is every box.
+	 */
+	function withNewCards(list, seen) {
+		var known = Array.isArray(seen) ? seen : BOX_KEYS.filter(function (k) { return !BOX_ADDED[k]; });
+		var out = Array.isArray(list) ? list.slice() : [];
+		BOX_KEYS.forEach(function (k) {
+			if (known.indexOf(k) >= 0 || out.indexOf(k) >= 0) { return; }
+			var after = BOX_ADDED[k] ? out.indexOf(BOX_ADDED[k]) : -1;
+			if (after >= 0) { out.splice(after + 1, 0, k); }
+		});
+		return { cards: out, seen: BOX_KEYS.slice() };
 	}
 
 	// ── The presets: the lists are what is SHOWN ────────────────────────────
@@ -313,7 +336,7 @@
 	}
 
 	// The readout grid's column weights, per box, so the boxes left share the row as the full set did.
-	var WEIGHTS = { race: 1, stops: 1.3, fuel: 1.15, drv: 0.9, gaps: 1.1, pace: 1 };
+	var WEIGHTS = { race: 1, stops: 1.3, fuel: 1.15, drv: 0.9, gaps: 1.1, pace: 1, tires: 0.9 };
 	/** grid-template-columns for the boxes that are showing, in their order, or '' when there are none. */
 	function gridFor(vis, present) {
 		var order = normOrder(vis.boxOrder);
@@ -378,7 +401,7 @@
 		resolve: resolve, toSaved: toSaved, toggle: toggle, asCustom: asCustom, columnShown: columnShown, visibleKeys: visibleKeys,
 		hiddenSelectors: hiddenSelectors, cssFor: cssFor, gridFor: gridFor, gapsParts: gapsParts,
 		cards: cards, shownCards: shownCards, withCards: withCards, withCardList: withCardList, moveCard: moveCard, dropCard: dropCard,
-		showCard: showCard, normOrder: normOrder,
+		showCard: showCard, normOrder: normOrder, withNewCards: withNewCards,
 		COLUMN_GROUPS: COLUMN_GROUPS, groupOf: groupOf, groupKeys: groupKeys, hideable: hideable, groupState: groupState, withColumn: withColumn,
 		setGroup: setGroup, onlyGroup: onlyGroup, showAllColumns: showAllColumns, hiddenColumns: hiddenColumns, columnsHiding: columnsHiding, hiddenRuns: hiddenRuns
 	};

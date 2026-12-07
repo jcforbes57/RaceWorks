@@ -107,6 +107,13 @@ final class UserPrefs {
 			}
 			$out['cards'] = $cards;
 		}
+		if (array_key_exists('cardsSeen', $doc)) {
+			$seen = self::cleanCardList($doc['cardsSeen']);
+			if ($seen === null) {
+				return null;
+			}
+			$out['cardsSeen'] = $seen;
+		}
 		if (array_key_exists('columns', $doc)) {
 			$columns = self::cleanColumnLists($doc['columns']);
 			if ($columns === null) {

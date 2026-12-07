@@ -96,7 +96,7 @@ body.screen-page > main.wrap { flex: 1 1 auto; min-height: 0; max-width: none; p
 .dock-body .readout.panels > .pn { container-type: inline-size; }
 .dock-body .readout.panels .pn .big { font-size: clamp(1.15rem, 15cqw, 1.9rem); white-space: normal; overflow-wrap: anywhere; }
 .dock-body .readout.panels .pn .big small { display: inline-block; white-space: nowrap; }
-.dock-body .readout.panels .pn.pace .big { font-size: clamp(1.15rem, 14cqw, 1.7rem); }
+.dock-body .readout.panels .pn.pace .big, .dock-body .readout.panels .pn.tires .big { font-size: clamp(1.15rem, 14cqw, 1.7rem); }
 .dock-body .readout.panels .pn.drv .big { font-size: clamp(1.1rem, 13cqw, 1.6rem); }
 .dock-body .readout.panels .pn.fuel .big { flex-wrap: wrap; gap: 2px 8px; }
 .dock-body .readout.panels .pn.fuel .big .band { font-size: clamp(1.1rem, 11cqw, 1.6rem); }

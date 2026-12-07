@@ -251,6 +251,9 @@
 		var out = { v: VERSION, active: preset(doc.active) ? doc.active : DEFAULT, docks: {}, compact: doc.compact === true };
 		var cards = cardIds(doc.cards);
 		if (cards) { out.cards = cards; }
+		// The cards this person's saved list has been brought up to date with (sheet-layout.js withNewCards).
+		var seen = cardIds(doc.cardsSeen);
+		if (seen) { out.cardsSeen = seen; }
 		// The lap table columns each window hides: { window id: [column keys] }.
 		if (doc.columns && typeof doc.columns === 'object' && !Array.isArray(doc.columns)) {
 			var cols = {};
