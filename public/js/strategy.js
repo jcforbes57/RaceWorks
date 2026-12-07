@@ -71,6 +71,8 @@
 
 	// By id in this page or a pop-out window it was moved to (public/js/sheet-windows.js).
 	var $ = window.RWWindows ? window.RWWindows.byId : function (id) { return document.getElementById(id); };
+	// Listeners every document needs: the page's and each pop-out's (public/js/sheet-windows.js).
+	var eachDocument = window.RWWindows ? window.RWWindows.eachDocument : function (fn) { fn(document); };
 	var form = $('lap-entry');
 	var f = {
 		driver: $('f-driver'), lap: $('f-lap'), pit: $('f-pit'), full: $('f-full'), incar: $('f-incar'), added: $('f-added'),
@@ -324,6 +326,12 @@
 	// pop-outs, which run in this page's script). "conn": the connection to
 	// RaceWorks. Every tab polls for itself, as the long page always has.
 	var hub = window.RWHub.forSheet(planId);
+
+	// Focus inside node, in whichever document it is now (a popped-out window is in its own).
+	function focusIn(node) {
+		var d = node && node.ownerDocument;
+		return !!d && !!d.activeElement && node.contains(d.activeElement);
+	}
 	function publishView(result) {
 		var stats = null;
 		safely('stats', function () { stats = S.stats(state.plan, merged()); });
@@ -1130,7 +1138,7 @@
 	// Tires panel: what's on the car now; starting tires can be set here.
 	function renderTires(s) {
 		var box = $('tires-panel');
-		if (!box || box.contains(document.activeElement)) { return; }   // don't redraw under someone choosing
+		if (!box || focusIn(box)) { return; }   // don't redraw under someone choosing
 		box.textContent = '';
 		var head = document.createElement('div');
 		head.className = 'tires-now';
@@ -1463,7 +1471,7 @@
 		var rec = runRecord(run) || legacyRun(run, rows);
 		// Don't redraw under someone typing, or when nothing it shows has changed.
 		var sig = JSON.stringify([runKey(run), run.lastLabel, run.open, rec, run.tires]);
-		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+		if (focusIn(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
 		box.textContent = '';
 		var canEdit = !!boot.canRuns;
@@ -1612,7 +1620,7 @@
 		var p = state.plan;
 		var sig = JSON.stringify([p.logger ? Object.keys(p.logger.laps || p.logger.byTelemetry || {}).length : 0, p.race_length_ms, p.target_lap_ms, p.fuel_per_lap_l, p.reserve_l, p.transit_fuel_l, p.intended_laps, p.tank_capacity_l,
 			p.start_fuel_l, p.pumpout_l, p.dash_start_l, p.dash_end_l, p.density, s.lap, s.dashRate, p.previous_fuel, p.odometer, state.fuelPlanNote]);
-		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+		if (focusIn(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
 		box.textContent = '';
 		var canEdit = !!boot.canEdit;
@@ -1874,7 +1882,7 @@
 		var runs = pressureRuns();
 		var sig = JSON.stringify([runs.map(function (r) { return [runKey(r), r.endLapId, r.lastLabel]; }), state.runs, state.plan.tire_base_tire_c,
 			state.plan.tire_base_track_c, state.plan.cold_min_front_kpa, state.plan.cold_min_rear_kpa, state.plan.hot_min_kpa]);
-		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+		if (focusIn(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
 		box.textContent = '';
 		var canEdit = !!boot.canRuns;
@@ -2507,10 +2515,12 @@
 			$('menubtn').setAttribute('aria-expanded', wasOpen ? 'false' : 'true');
 		});
 	}
-	document.addEventListener('click', function (e) {
-		if (!e.target.closest('.feed-pop, .menu-pop')) { closePops(); }
+	eachDocument(function (doc) {
+		doc.addEventListener('click', function (e) {
+			if (!e.target.closest('.feed-pop, .menu-pop')) { closePops(); }
+		});
+		doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePops(); } });
 	});
-	document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePops(); } });
 	// Starting tires: opens the tires panel under the header.
 	if ($('menu-tires')) {
 		$('menu-tires').addEventListener('click', function () {
@@ -3311,7 +3321,7 @@
 		el.addEventListener('blur', function () {
 			// A redraw takes the element out and puts it back; only a real move away saves.
 			setTimeout(function () {
-				if (inline.open && inline.open.el === el && !inline.rendering && document.activeElement !== el) { closeInline(true); }
+				if (inline.open && inline.open.el === el && !inline.rendering && !focusIn(el)) { closeInline(true); }
 			}, 0);
 		});
 		return el;
@@ -3355,10 +3365,9 @@
 		pop.addEventListener('keydown', onEditorKey);
 		pop.addEventListener('focusout', function () {
 			setTimeout(function () {
-				if (inline.open && inline.open.pop === pop && !inline.rendering && !pop.contains(document.activeElement)) { dropInline(); render(); }
+				if (inline.open && inline.open.pop === pop && !inline.rendering && !focusIn(pop)) { dropInline(); render(); }
 			}, 0);
 		});
-		document.body.appendChild(pop);
 		return pop;
 	}
 	function syncPitBoxes(o, lap) {
@@ -3368,18 +3377,21 @@
 		full.checked = !!Number(lap.full_tank);
 		full.disabled = !on;
 	}
+	// Placed in the cell's own document and window (a popped-out lap list is in another).
 	function placePopover(o, td) {
-		var box = td.getBoundingClientRect();
 		var pop = o.pop;
-		pop.style.left = Math.max(4, Math.min(box.left, window.innerWidth - pop.offsetWidth - 4)) + 'px';
+		var doc = td.ownerDocument, win = doc.defaultView || window;
+		if (pop.parentNode !== doc.body) { doc.body.appendChild(pop); }
+		var box = td.getBoundingClientRect();
+		pop.style.left = Math.max(4, Math.min(box.left, win.innerWidth - pop.offsetWidth - 4)) + 'px';
 		var below = box.bottom + 2;
-		pop.style.top = (below + pop.offsetHeight > window.innerHeight && box.top > pop.offsetHeight ? box.top - pop.offsetHeight - 2 : below) + 'px';
+		pop.style.top = (below + pop.offsetHeight > win.innerHeight && box.top > pop.offsetHeight ? box.top - pop.offsetHeight - 2 : below) + 'px';
 	}
 
 	function inlineCaret() {
 		var o = inline.open;
 		var el = o && o.el;
-		if (!el || document.activeElement !== el) { return null; }
+		if (!el || !focusIn(el)) { return null; }
 		return { start: el.selectionStart, end: el.selectionEnd };
 	}
 	// After a redraw: focus is back where it was, with the same part of the text selected.
@@ -3448,10 +3460,11 @@
 		btn.addEventListener('click', function () { hideTip(); take(); });
 		tip.appendChild(document.createTextNode(' · '));
 		tip.appendChild(btn);
-		document.body.appendChild(tip);
+		var doc = td.ownerDocument, win = doc.defaultView || window;
+		doc.body.appendChild(tip);
 		var box = td.getBoundingClientRect();
-		tip.style.left = Math.max(4, Math.min(box.left, window.innerWidth - tip.offsetWidth - 4)) + 'px';
-		tip.style.top = (box.bottom + 2 + tip.offsetHeight > window.innerHeight ? box.top - tip.offsetHeight - 2 : box.bottom + 2) + 'px';
+		tip.style.left = Math.max(4, Math.min(box.left, win.innerWidth - tip.offsetWidth - 4)) + 'px';
+		tip.style.top = (box.bottom + 2 + tip.offsetHeight > win.innerHeight ? box.top - tip.offsetHeight - 2 : box.bottom + 2) + 'px';
 		inline.tip = { el: tip, timer: setTimeout(hideTip, 7000) };
 	}
 	function hideTip() {
@@ -3460,10 +3473,12 @@
 		inline.tip.el.remove();
 		inline.tip = null;
 	}
-	document.addEventListener('mousedown', function (e) {
-		if (inline.tip && !inline.tip.el.contains(e.target)) { hideTip(); }
-	}, true);
-	document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hideTip(); } });
+	eachDocument(function (doc) {
+		doc.addEventListener('mousedown', function (e) {
+			if (inline.tip && !inline.tip.el.contains(e.target)) { hideTip(); }
+		}, true);
+		doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hideTip(); } });
+	});
 
 	$('sheet-body').addEventListener('click', function (e) {
 		var td = e.target.closest ? e.target.closest('td[data-col]') : null;
