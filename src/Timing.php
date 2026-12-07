@@ -180,7 +180,7 @@ final class Timing {
 	}
 
 	/** The key a session's laps are kept under for this car: the key itself, or the session it is an alias of. */
-	private function canonicalKey(string $assetId, string $sessionKey): string {
+	public function canonicalKey(string $assetId, string $sessionKey): string {
 		$to = $this->s->value(
 			'SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :asset AND alias_key = :alias',
 			['asset' => $assetId, 'alias' => $sessionKey],
@@ -188,7 +188,16 @@ final class Timing {
 		return $to === null ? $sessionKey : (string) $to;
 	}
 
-		/** Which timing system a session key comes from: 'redmist' for "redmist:…", else 'race_monitor'. */
+	/** Every key a session's laps may be stored under for this car: its canonical key, then the keys that are aliases of it. */
+	public function sessionKeys(string $assetId, string $sessionKey): array {
+		$key = $this->canonicalKey($assetId, $sessionKey);
+		return array_merge([$key], array_map('strval', $this->s->column(
+			'SELECT alias_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :asset AND session_key = :session ORDER BY alias_key',
+			['asset' => $assetId, 'session' => $key],
+		)));
+	}
+
+	/** Which timing system a session key comes from: 'redmist' for "redmist:…", else 'race_monitor'. */
 	public static function sourceOfKey(string $sessionKey): string {
 		return str_starts_with($sessionKey, 'redmist:') ? 'redmist' : 'race_monitor';
 	}
@@ -697,11 +706,15 @@ final class Timing {
 			$maxSeq = $rows ? (int) max(array_column($rows, 'seq')) : 0;
 			$seq = $target !== null ? (int) $target['seq'] : null;
 			if ($seq === null) {
+				$keys = [];
+				foreach ($this->sessionKeys((string) $t['asset_id'], (string) $t['session_key']) as $i => $k) {
+					$keys['session' . $i] = $k;
+				}
 				$prev = $this->s->one(
 					'SELECT sl.seq, tl.lap_no FROM strategy_laps sl JOIN timing_laps tl ON tl.id = sl.timing_lap_id AND tl.team_id = sl.team_id
-					 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND tl.session_key = :session AND tl.lap_no < :lap
+					 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND tl.session_key IN (:' . implode(', :', array_keys($keys)) . ') AND tl.lap_no < :lap
 					 ORDER BY tl.lap_no DESC LIMIT 1',
-					['plan' => $planId, 'session' => $t['session_key'], 'lap' => $t['lap_no']],
+					['plan' => $planId, 'lap' => $t['lap_no']] + $keys,
 				);
 				if ($prev !== null) {
 					$seq = (int) $prev['seq'] + (int) $t['lap_no'] - (int) $prev['lap_no'];

@@ -253,16 +253,16 @@ final class Telemetry {
 	public const PENDING_MAX = 60;
 
 	/**
-	 * Sheets of the car (fill on, following a Race Monitor race) while their
-	 * planned session is on (Timing::sessionWindowMs()). Ends at the planned
-	 * end, not the next sheet: laps must never wait for an official lap 1
+	 * Sheets of the car (fill on, following official timing: a Race Monitor
+	 * race or a Red Mist event) while their planned session is on
+	 * (Timing::sessionWindowMs()). Ends at the planned end, not the next sheet: laps must never wait for an official lap 1
 	 * indefinitely, and by then lap 1 has come or never will. The end instant
 	 * itself still holds (>=), unlike sessionWindowMs()'s half-open end.
 	 */
 	private function holdingPlans(string $assetId, ?string $planId = null): array {
 		return $this->s->all(
 			"SELECT sp.* FROM strategy_plans sp JOIN event_entries en ON en.id = sp.entry_id AND en.team_id = sp.team_id JOIN events e ON e.id = sp.event_id AND e.team_id = sp.team_id
-			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.telemetry_fill = 1 AND e.race_monitor_race IS NOT NULL AND e.race_monitor_race <> ''
+			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.telemetry_fill = 1 AND ((e.race_monitor_race IS NOT NULL AND e.race_monitor_race <> '') OR e.redmist_event > 0)
 				AND sp.race_start_at IS NOT NULL AND sp.race_start_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . intdiv(Timing::SESSION_MARGIN_MS, 1000) . " SECOND)
 				AND DATE_ADD(sp.race_start_at, INTERVAL (sp.race_length_ms DIV 1000) + " . intdiv(Timing::SESSION_MARGIN_MS, 1000) . " SECOND) >= UTC_TIMESTAMP()"
 				. ($planId === null ? '' : ' AND sp.id = :plan'),

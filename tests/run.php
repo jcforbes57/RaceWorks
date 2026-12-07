@@ -1545,6 +1545,16 @@ $a->insert('timing_laps', ['asset_id' => $ofCar, 'session_key' => 'rm:5151:1', '
 $p = $lf->officialPeriods('5151', $t0, $t0 + 400000);
 check($p[1]['end_ms'] === $t0 + 190000 + LapFlags::GRACE_MS, 'a later official lap extends the last flag\'s period');
 check($lf->officialPeriods('9999', $t0, $t0 + 400000) === [] && (new LapFlags($b))->officialPeriods('5151', $t0, $t0 + 400000) === [], 'no official flags for another race or another team');
+// One session through both sources: Red Mist's flags, then Race Monitor's after it takes over (its key an alias of Red Mist's,
+// its laps kept under Red Mist's). Red Mist's last flag ends at Race Monitor's next one, not at the session's last lap.
+$ofFlag('Green', $t0, 'redmist:600:20', '5152');
+$ofFlag('Yellow', $t0 + 100000, 'redmist:600:20', '5152');
+$ofFlag('Green', $t0 + 150000, 'rm:5152:20', '5152');
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'rm:5152:20', 'redmist:600:20', UTC_TIMESTAMP())", ['c' => $ofCar]);
+$a->insert('timing_laps', ['asset_id' => $ofCar, 'session_key' => 'redmist:600:20', 'car_number' => '51', 'lap_no' => 3, 'lap_ms' => 100000, 'crossed_at' => Telemetry::dt($t0 + 300000)], false);
+$p = $lf->officialPeriods('5152', $t0, $t0 + 400000);
+check(array_column($p, 'level') === ['green', 'yellow', 'green'] && $p[1]['end_ms'] === $t0 + 150000 && $p[2]['end_ms'] === $t0 + 300000 + LapFlags::GRACE_MS,
+	'official periods: a session seen through both sources is one run of flags, the last lasting to the session\'s last lap');
 
 // The FT200 says yellow all along; Race Monitor says green for the first part. Official wins where it has data.
 $tA->ingest(['event_device_id' => 'ed-of', 'items' => [['kind' => 'session', 'device' => ['id' => 'of-dev', 'streamingKey' => 'OFKEY']],
@@ -1769,6 +1779,50 @@ check($gFlags($h1) === 'P,P,P,R,R' && $h1Rows[3]['lap_source'] === 'official' &&
 check(($tA->statusForPlan($a->find('strategy_plans', $h1))['held'] ?? null) === 0, 'start gate: nothing held once lap 1 is in');
 $tA->ingest(['event_device_id' => 'ed-HH1KEY', 'items' => [$gLap(6, $hSched + 492900, $hSched + 600000)]]);
 check($gFlags($h1) === 'P,P,P,R,R,R', 'start gate: laps after lap 1 fill as they arrive');
+
+// Red Mist primary on an event that also has a Race Monitor race: official lap 1 arrives under the Red Mist key and is the start all the same.
+$hRedmist = function (string $planId, ?int $redmist, bool $keepRace = true) use ($a) {
+	$a->execute('UPDATE events SET redmist_event = :rm' . ($keepRace ? '' : ', race_monitor_race = NULL') . ' WHERE team_id = :team_id AND id = (SELECT event_id FROM strategy_plans WHERE id = :p AND team_id = :team_id)', ['rm' => $redmist, 'p' => $planId]);
+};
+$hPace = fn (string $key) => $tA->ingest(['event_device_id' => 'ed-' . $key, 'items' => [$gLap(1, $hSched - 2000000, $hSched - 399000), $gLap(2, $hSched - 399000, $hSched - 143000), $gLap(3, $hSched - 143000, $hSched + 131400),
+	$gLap(4, $hSched + 131400, $hSched + 335200), $gLap(5, $hSched + 335200, $hSched + 492900)]]);
+$hRedmistLap1 = fn (string $planId, string $carId, string $key) => (new Timing($a))->record($a->find('strategy_plans', $planId), $carId, '77', $key, 'Race', [['lap' => 1, 'lap_ms' => 210865, 'total_ms' => 210865, 'crossed_ms' => $hSched + 326800]]);
+$hHeld = fn (string $planId) => $tA->statusForPlan($a->find('strategy_plans', $planId))['held'] ?? null;
+[$rvCar, $rv] = $hSetup('RVRKEY', '8877', $hSched);
+$hRedmist($rv, 540);
+$hPace('RVRKEY');
+check($gRows($rv) === [] && $hHeld($rv) === 5, 'start gate, Red Mist primary: before lap 1 the laps are held');
+$hRedmistLap1($rv, $rvCar, 'redmist:540:35');
+check($gFlags($rv) === 'P,P,P,R,R' && $hHeld($rv) === 0, 'start gate, Red Mist primary: official lap 1 under the Red Mist key is the start (three pace rows, then lap 1 and 2)');
+
+// An event with only a Red Mist event is followed too: laps wait for lap 1, and its arrival releases them.
+[$roCar, $ro] = $hSetup('ROOKEY', '8878', $hSched);
+$hRedmist($ro, 541, false);
+$hPace('ROOKEY');
+check($gRows($ro) === [] && $hHeld($ro) === 5, 'start gate, Red Mist only: before lap 1 the laps are held');
+$hRedmistLap1($ro, $roCar, 'redmist:541:7');
+check($gFlags($ro) === 'P,P,P,R,R' && $hHeld($ro) === 0, 'start gate, Red Mist only: official lap 1 releases the held laps and is the start');
+
+// The sheet follows Race Monitor's key, which became an alias of Red Mist's: lap 1 under Red Mist's key is the sheet's.
+[$raCar, $ra] = $hSetup('RAAKEY', '8879', $hSched);
+$hRedmist($ra, 542);
+$a->update('strategy_plans', $ra, ['timing_session' => 'rm:8879:1']);
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'rm:8879:1', 'redmist:542:9', UTC_TIMESTAMP())", ['c' => $raCar]);
+$hPace('RAAKEY');
+$hRedmistLap1($ra, $raCar, 'redmist:542:9');
+check($gFlags($ra) === 'P,P,P,R,R' && $hHeld($ra) === 0, 'start gate: the sheet\'s session named by an alias still finds lap 1 under the kept key');
+
+// Red Mist only, and its feed is alive but never scores our car: once its leader has 2 laps the held laps fill by the schedule.
+[$rlCar, $rl] = $hSetup('RLLKEY', '8880', $hNow - 7200000);
+$hRedmist($rl, 543, false);
+$a->update('strategy_plans', $rl, ['race_length_ms' => 8 * 3600000]);
+$a->insert('timing_flags', ['race' => 'redmist:543', 'session_key' => 'redmist:543:1', 'flag' => 'Green', 'started_at' => Telemetry::dt($hNow - 60000)], false);
+(new Bridge($a))->report(['bridge_id' => 'bg-rl', 'cars' => [], 'race_monitor' => [], 'redmist' => [['event' => 543, 'session' => 1, 'state' => 'live', 'last_data_utc' => $hNow - 5000, 'leader_laps' => 1]]]);
+$tA->ingest(['event_device_id' => 'ed-RLLKEY', 'items' => [$gLap(60, $hNow - 300000, $hNow - 200000)]]);
+check($gRows($rl) === [], 'start gate, Red Mist only: with its leader on lap 1, fresh data and no lap of ours, laps are held');
+(new Bridge($a))->report(['bridge_id' => 'bg-rl', 'cars' => [], 'race_monitor' => [], 'redmist' => [['event' => 543, 'session' => 1, 'state' => 'live', 'last_data_utc' => $hNow - 5000, 'leader_laps' => 60]]]);
+$tA->ingest(['event_device_id' => 'ed-RLLKEY', 'items' => [$gLap(61, $hNow - 200000, $hNow - 100000)]]);
+check(count($gRows($rl)) === 2, 'start gate, Red Mist only: once its leader has 2 laps the held laps fill by the schedule');
 
 // The race as it ran today, with fuel: a 37-minute grid lap and the formation lap are pace rows ahead of lap 1. They count for
 // fuel (Dash used) and for the car's mileage (the run sheet's track session counts every row), not as race laps.
@@ -2126,6 +2180,14 @@ $lvClear = Live::payload($a, $lvCarRow, $lvNow);
 check($lvClear['flag'] === ['official' => 'Green', 'local' => null, 'code35' => false] && $lvClear['lap']['predicted_ms'] === 147750 && $lvClear['lap']['delta_ms'] === -70 && $lvClear['lap']['pred_utc'] === $lvNow - 3000, 'live JSON: under green the logger\'s predicted lap and delta are given');
 $a->execute('UPDATE timing_laps SET lap_ms = lap_ms + 1 WHERE team_id = :team_id AND asset_id = :a', ['a' => $lvCar]);
 check(Live::payload($a, $lvCarRow, $lvNow)['lap']['last_ms'] === 150101, 'live JSON: the previous lap is official timing\'s when it has one');
+// The standings come under a key that is an alias of the session's: laps and the class best are under the session's key, the flags under the alias.
+$lvSess = (string) $a->value('SELECT session_key FROM timing_standings WHERE team_id = :team_id AND asset_id = :a ORDER BY at_ms DESC LIMIT 1', ['a' => $lvCar]);
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, :k, 'redmist:600:1', UTC_TIMESTAMP())", ['c' => $lvCar, 'k' => $lvSess]);
+$a->execute("UPDATE timing_laps SET session_key = 'redmist:600:1' WHERE team_id = :team_id AND asset_id = :a AND session_key = :k", ['a' => $lvCar, 'k' => $lvSess]);
+$a->execute("UPDATE timing_class_bests SET session_key = 'redmist:600:1' WHERE team_id = :team_id AND session_key = :k", ['k' => $lvSess]);
+$lvAlias = Live::payload($a, $lvCarRow, $lvNow);
+check($lvAlias['lap']['last_ms'] === 150101 && $lvAlias['lap']['best_ms'] === 141004 && $lvAlias['lap']['class_best_ms'] === 139800 && $lvAlias['flag']['official'] === 'Green',
+	'live JSON: standings under an alias still find the session\'s laps, class best and flags');
 $a->execute('DELETE FROM timing_laps WHERE team_id = :team_id AND asset_id = :a', ['a' => $lvCar]);
 check(Live::payload($a, $lvCarRow, $lvNow)['lap']['last_ms'] === 120000, 'live JSON: without an official lap the previous lap is the logger\'s latest whole one');
 $a->execute("UPDATE telemetry_samples SET data_json = REPLACE(REPLACE(data_json, '\"PredTime\":2.4625', '\"PredTime\":0'), '\"LapDelta\":-0.07', '\"LapDelta\":0') WHERE team_id = :team_id");
@@ -3536,6 +3598,22 @@ $r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'rm:9900
 check($r['filled'] === 1 && $r['note'] === null, 'aliases: and from the alias itself');
 $r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'redmist:540:78', 'Next', [['crossed_ms' => $rmNow + 1800000 + 150000] + $rmLap(1)]);
 check($r['filled'] === 0 && is_string($r['note']) && str_contains($r['note'], 'earlier timing session'), 'aliases: another session is still refused');
+// The debrief's official class best is kept under the session's key; a sheet naming the alias finds it.
+$rmT->classBest('redmist:540:77', 'R', ['class' => 'GTO', 'ms' => 149000, 'car' => '1', 'name' => 'Quick']);
+$a->update('strategy_plans', $rmPlan4, ['timing_class' => 'GTO']);
+$rmCb = (new Debrief($a))->classBest($a->find('strategy_plans', $rmPlan4));
+check($rmCb !== null && $rmCb['ms'] === 149000 && $rmCb['source'] === 'official', 'aliases: the debrief finds the class best of a sheet whose session is an alias');
+// Laps filled under a key before it became an alias still place the next lap by number: lap 4 after lap 2 is row 4, not row 3.
+$rmCar5 = $a->insert('assets', ['kind' => 'car', 'nickname' => '979e', 'base_km' => 0]);
+$rmEntry5 = $a->insert('event_entries', ['event_id' => $rmEvent, 'asset_id' => $rmCar5, 'race_number' => '983']);
+$rmPlan5 = $a->insert('strategy_plans', ['event_id' => $rmEvent, 'entry_id' => $rmEntry5, 'name' => 'Race E', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($rmNow), 'timing_seq_base' => 0]);
+$rmT->record($a->find('strategy_plans', $rmPlan5), $rmCar5, '983', 'rm:9900:88', 'R', [$rmLap(1), $rmLap(2)]);
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'rm:9900:88', 'redmist:540:88', UTC_TIMESTAMP())", ['c' => $rmCar5]);
+$rmT->record($a->find('strategy_plans', $rmPlan5), $rmCar5, '983', 'redmist:540:88', 'R', [$rmLap(4)]);
+$rm5Rows = $a->all('SELECT seq, lap_ms FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $rmPlan5]);
+check(count($rm5Rows) === 4 && (int) $rm5Rows[3]['seq'] === 4 && (int) $rm5Rows[3]['lap_ms'] === 150000 && $rm5Rows[2]['lap_ms'] === null,
+	'aliases: a lap after laps filled under the alias goes by lap number (lap 4 on row 4)');
 
 // The run sheet: Red Mist first, Race Monitor as backup, and the scripts that do it.
 $rmSheet = $tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer)->body;

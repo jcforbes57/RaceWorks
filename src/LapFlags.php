@@ -110,13 +110,24 @@ final class LapFlags {
 		if (!$rows) {
 			return [];
 		}
+		// One session seen through both sources is one run of flags: a key that is any car's alias joins the session it names.
+		$keep = [];
+		foreach (array_unique(array_column($rows, 'session_key')) as $key) {
+			$to = $this->s->value('SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND alias_key = :k LIMIT 1', ['k' => $key]);
+			$keep[$key] = $to === null ? $key : (string) $to;
+		}
 		$sessions = [];
 		foreach ($rows as $r) {
-			$sessions[$r['session_key']][] = [$r['flag'], Telemetry::dtToMs((string) $r['started_at'])];
+			$sessions[$keep[$r['session_key']]][] = [$r['flag'], Telemetry::dtToMs((string) $r['started_at'])];
 		}
 		$out = [];
 		foreach ($sessions as $key => $flags) {
-			$lap = $this->s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND session_key = :k', ['k' => $key]);
+			usort($flags, fn ($x, $y) => $x[1] <=> $y[1]);
+			$keys = ['k' => $key];
+			foreach (array_keys($keep, $key, true) as $i => $alias) {
+				$keys['k' . $i] = $alias;
+			}
+			$lap = $this->s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND session_key IN (:' . implode(', :', array_keys($keys)) . ')', $keys);
 			$seenUntil = max(end($flags)[1], $lap === null ? 0 : Telemetry::dtToMs((string) $lap)) + self::GRACE_MS;
 			$prev = null;   // [state, start, level] of the period being built
 			$periods = [];

@@ -223,7 +223,8 @@ final class Live {
 			'SELECT * FROM timing_standings WHERE team_id = :team_id AND asset_id = :a AND at_ms >= :since ORDER BY at_ms DESC LIMIT 1',
 			['a' => $car['id'], 'since' => $nowMs - self::STANDING_FRESH_MS],
 		);
-		$session = $st['session_key'] ?? null;
+		// Laps and class bests are kept under the session's key; the standings may come under an alias of it, and flags under either.
+		$session = isset($st['session_key']) ? (new Timing($s))->canonicalKey((string) $car['id'], (string) $st['session_key']) : null;
 
 		$lap = ['number' => $st['laps'] ?? null, 'last_ms' => null, 'best_ms' => null, 'class_best_ms' => null, 'class_best_car' => null];
 		$official = null;
@@ -233,7 +234,11 @@ final class Live {
 			$cb = $s->one('SELECT best_ms, best_car FROM timing_class_bests WHERE team_id = :team_id AND session_key = :k AND class_name = :c', ['k' => $session, 'c' => (string) $st['class_name']]);
 			$lap['class_best_ms'] = self::int($cb['best_ms'] ?? null);
 			$lap['class_best_car'] = $cb['best_car'] ?? null;
-			$official = $s->value('SELECT flag FROM timing_flags WHERE team_id = :team_id AND session_key = :k AND started_at <= :now ORDER BY started_at DESC LIMIT 1', ['k' => $session, 'now' => Telemetry::dt($nowMs)]);
+			$keys = [];
+			foreach ((new Timing($s))->sessionKeys((string) $car['id'], $session) as $i => $k) {
+				$keys['k' . $i] = $k;
+			}
+			$official = $s->value('SELECT flag FROM timing_flags WHERE team_id = :team_id AND session_key IN (:' . implode(', :', array_keys($keys)) . ') AND started_at <= :now ORDER BY started_at DESC LIMIT 1', ['now' => Telemetry::dt($nowMs)] + $keys);
 		}
 
 		$tel = self::telemetry($s, $car['id'], $nowMs);

@@ -121,6 +121,9 @@ final class Debrief {
 		if ($key === null) {
 			return null;
 		}
+		// Class bests are kept under the session's canonical key; the sheet may name an alias of it.
+		$asset = $plan['entry_id'] ? $this->s->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
+		$key = $asset === null ? $key : (new Timing($this->s))->canonicalKey((string) $asset, (string) $key);
 		$params = ['session' => $key];
 		$sql = 'SELECT * FROM timing_class_bests WHERE team_id = :team_id AND session_key = :session';
 		if ($plan['timing_class'] !== null) {
