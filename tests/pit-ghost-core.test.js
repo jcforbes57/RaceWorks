@@ -1,0 +1,162 @@
+// Tests for public/js/pit-ghost-core.js (the Pit ghost window's strip and track ghost). Run: node tests/pit-ghost-core.test.js
+const assert = require('assert');
+const P = require('../public/js/pit-ghost-core.js');
+let passed = 0;
+function test(name, fn) {
+	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
+}
+function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + ' expected ' + b + ' ±' + tol + ', got ' + a); }
+const rel = (...pairs) => pairs.map(([car, s]) => ({ car, gapMs: s * 1000 }));
+const ids = (row) => row.items.map((i) => i.kind === 'car' ? i.car : i.kind);
+
+test('strip: cars sit by time gap, ahead on the left, our car and then the ghost in order', () => {
+	const r = P.stripRow(rel(['A', -20], ['B', -5], ['C', 10], ['D', 30], ['E', 90]), 60000, null, false);
+	assert.deepStrictEqual(ids(r), ['A', 'B', 'us', 'C', 'D', 'ghost', 'E']);
+	assert.strictEqual(r.place, 5, 'ahead of us: A B; between us and the ghost: C D; ghost is 5th');
+	const x = Object.fromEntries(r.items.map((i) => [i.kind === 'car' ? i.car : i.kind, i.x]));
+	const r0 = P.stripRow(rel(['A', -20], ['B', -5], ['C', 10], ['D', 30], ['E', 90]), 60000, null, false, { minShare: 0 });
+	near(r0.items[2].x - r0.items[1].x, (r0.items[3].x - r0.items[2].x) * 0.5, 1e-9, 'B is 5 s ahead, C 10 s behind: spacing follows time, not count');
+	assert.ok(x.us > x.B && x.C > x.us);
+	assert.strictEqual(r.items[0].x, 0);
+	assert.strictEqual(r.items[r.items.length - 1].x, 1);
+});
+
+test('strip: a car at exactly the ghost\'s time is ahead of it, as pitGhost counts it', () => {
+	const r = P.stripRow(rel(['A', 60]), 60000, null, false);
+	assert.deepStrictEqual(ids(r), ['us', 'A', 'ghost']);
+	assert.strictEqual(r.place, 2);
+});
+
+test('strip: a very long gap is shortened and flagged, not allowed to squash the cars', () => {
+	const r = P.stripRow(rel(['A', 5], ['B', 600]), 4000, null, false, { capS: 40, minShare: 0 });
+	const b = r.items.find((i) => i.car === 'B');
+	assert.strictEqual(b.broken, true);
+	assert.strictEqual(r.span, 5 + 40 + 0, 'us→ghost(4)→A(5): 5 s, then B capped to 40 s past A... ghost sits 4 s in');
+});
+
+test('strip: at most 6 cars ahead, and 6 behind the ghost; the rest are counted', () => {
+	const many = [];
+	for (let i = 1; i <= 10; i++) { many.push([`a${i}`, -i * 3]); many.push([`b${i}`, i * 20]); }
+	const r = P.stripRow(rel(...many), 50000, null, false);
+	assert.strictEqual(r.hiddenAhead, 4);
+	assert.strictEqual(r.items.filter((i) => i.car[0] === 'a').length, 6);
+	assert.deepStrictEqual(r.items.filter((i) => i.car[0] === 'a').map((i) => i.car), ['a6', 'a5', 'a4', 'a3', 'a2', 'a1'], 'the nearest six, farthest on the left');
+	const g = r.items.findIndex((i) => i.kind === 'ghost');
+	assert.strictEqual(r.items.length - 1 - g, 6, 'six cars past the ghost');
+	assert.strictEqual(r.items.filter((i) => i.car[0] === 'b').length + r.hiddenBehind, 10);
+});
+
+test('strip: cars a second apart are pushed apart enough to read, in the same order; far ones keep their proportions', () => {
+	const r = P.stripRow(rel(['A', -1.0], ['B', -0.5], ['C', 0.5], ['D', 55]), 60000, null, false, { minShare: 0.05, capS: 100 });
+	assert.deepStrictEqual(ids(r), ['A', 'B', 'us', 'C', 'D', 'ghost']);
+	for (let i = 1; i < r.items.length; i++) { if (r.items[i].t - r.items[i - 1].t <= 1) { assert.ok(r.items[i].x - r.items[i - 1].x >= 0.04, 'neighbours ' + i + ' apart by ' + (r.items[i].x - r.items[i - 1].x)); } }
+	assert.ok(r.items[4].x - r.items[3].x > 0.5, 'the 54.5 s gap to D still dominates');
+});
+
+test('strip: no cars at all is just us and the ghost', () => {
+	const r = P.stripRow([], 60000, null, false);
+	assert.deepStrictEqual(ids(r), ['us', 'ghost']);
+	assert.strictEqual(r.place, 1);
+});
+
+test('strip: after their stops the due cars move back by their loss, and the ghost may gain places', () => {
+	const g = { now: { rel: rel(['A', 30], ['B', 50], ['C', 110]) }, afterDue: { lossMs: { A: 70000, B: 70000 } } };
+	const s = P.strip(g, 60000);
+	assert.strictEqual(s.now.place, 3, 'A and B are ahead of a ghost at +60 s');
+	assert.strictEqual(s.after.place, 1, 'once both lose 70 s they are behind it');
+	assert.deepStrictEqual(ids(s.after), ['us', 'ghost', 'A', 'C', 'B']);
+	assert.ok(s.now.items.find((i) => i.car === 'A').due, 'marked due in the first row');
+	assert.ok(s.after.items.find((i) => i.car === 'A').due);
+	assert.strictEqual(s.now.items.find((i) => i.car === 'A').t, 30, 'not moved in the first row');
+});
+
+test('strip: nobody due is one row; no ghost numbers is null', () => {
+	assert.strictEqual(P.strip({ now: { rel: rel(['A', 3]) }, afterDue: null }, 60000).after, null);
+	assert.strictEqual(P.strip({ now: null, afterDue: null }, 60000), null);
+	assert.strictEqual(P.strip(null, 60000), null);
+});
+
+test('lanes: close labels stagger, spaced ones share a lane', () => {
+	assert.deepStrictEqual(P.lanes([0, 0.01, 0.02, 0.5, 0.9], 0.05), [0, 1, 2, 0, 0]);
+	assert.deepStrictEqual(P.lanes([0, 0.001, 0.002, 0.003], 0.05, 3), [0, 1, 2, 2], 'never more lanes than allowed');
+});
+
+test('ghost on track: by pace, the lap fraction less the loss over our lap', () => {
+	const g = P.ghostFrac({ ourFrac: 0.5, nowMs: 1e6, lossMs: 60000, paceMs: 150000, trail: [] });
+	assert.strictEqual(g.method, 'pace');
+	near(g.frac, 0.5 - 0.4, 1e-9);
+	near(g.laps, 0.4, 1e-9);
+});
+
+test('ghost on track: just past the line the ghost is behind it, on the end of the previous lap', () => {
+	const g = P.ghostFrac({ ourFrac: 0.1, nowMs: 1e6, lossMs: 60000, paceMs: 150000, trail: [] });
+	near(g.frac, 0.7, 1e-9);
+	assert.ok(g.frac > 0.1, 'a fraction past ours numerically, but a lap-end behind us');
+});
+
+test('ghost on track: a loss of a lap or more is held to just under a lap', () => {
+	const g = P.ghostFrac({ ourFrac: 0.3, nowMs: 1e6, lossMs: 400000, paceMs: 150000, trail: [] });
+	near(g.laps, 0.999, 1e-9);
+});
+
+test('ghost on track: from the trail when it reaches back far enough, across the line', () => {
+	// 100 s laps; sampled every 5 s from t=0: fraction = t/100 wrapped. Now t=130 s → 0.3; 60 s ago was t=70 → 0.7.
+	let tr = [];
+	for (let t = 0; t <= 130; t += 5) { tr = P.pushTrail(tr, t * 1000, (t / 100) % 1); }
+	const g = P.ghostFrac({ ourFrac: 0.3, nowMs: 130000, lossMs: 60000, paceMs: 999999, trail: tr });
+	assert.strictEqual(g.method, 'trail');
+	near(g.frac, 0.7, 1e-9);
+	near(g.laps, 0.6, 1e-9);
+});
+
+test('ghost on track: the trail shows the car\'s real speed, not an even pace', () => {
+	// Slow for the first 100 s (0 → 0.2), quick after (0.2 → 0.5 in 20 s): 60 s ago it was only at 0.12.
+	let tr = [];
+	for (let t = 0; t <= 100; t += 10) { tr = P.pushTrail(tr, t * 1000, t * 0.002); }
+	for (let t = 105; t <= 120; t += 5) { tr = P.pushTrail(tr, t * 1000, 0.2 + (t - 100) * 0.015); }
+	const g = P.ghostFrac({ ourFrac: 0.5, nowMs: 120000, lossMs: 60000, paceMs: 100000, trail: tr });
+	assert.strictEqual(g.method, 'trail');
+	near(g.frac, 0.12, 1e-9);
+	near(g.laps, 0.38, 1e-9);
+});
+
+test('ghost on track: a short or stale trail falls back to pace; none of either is null', () => {
+	let tr = P.pushTrail([], 100000, 0.2);
+	tr = P.pushTrail(tr, 105000, 0.21);
+	assert.strictEqual(P.ghostFrac({ ourFrac: 0.21, nowMs: 105000, lossMs: 60000, paceMs: 100000, trail: tr }).method, 'pace', 'only 5 s of trail');
+	let old = [];
+	for (let t = 0; t <= 100; t += 5) { old = P.pushTrail(old, t * 1000, t / 200); }
+	assert.strictEqual(P.ghostFrac({ ourFrac: 0.5, nowMs: 200000, lossMs: 60000, paceMs: 100000, trail: old }).method, 'pace', 'trail ended 100 s ago');
+	assert.strictEqual(P.ghostFrac({ ourFrac: 0.5, nowMs: 200000, lossMs: 60000, paceMs: null, trail: [] }), null, 'no pace, no trail');
+});
+
+test('ghost on track: no GPS fraction or no loss is null', () => {
+	assert.strictEqual(P.ghostFrac({ ourFrac: null, nowMs: 1, lossMs: 60000, paceMs: 100000 }), null);
+	assert.strictEqual(P.ghostFrac({ ourFrac: NaN, nowMs: 1, lossMs: 60000, paceMs: 100000 }), null);
+	assert.strictEqual(P.ghostFrac({ ourFrac: 0.5, nowMs: 1, lossMs: 0, paceMs: 100000 }), null);
+	assert.strictEqual(P.ghostFrac(null), null);
+});
+
+test('trail: the running total follows the car over the line and keeps only the last five minutes', () => {
+	let tr = [];
+	[[0, 0.9], [1000, 0.95], [2000, 0.0], [3000, 0.05]].forEach(([t, f]) => { tr = P.pushTrail(tr, t, f); });
+	near(tr[3].prog - tr[0].prog, 0.15, 1e-9);
+	assert.strictEqual(P.pushTrail(tr, 3000, 0.1), tr, 'a repeated time is ignored');
+	tr = P.pushTrail(tr, 400000, 0.2);
+	assert.strictEqual(tr.length, 1, 'older than five minutes dropped');
+});
+
+test('arc: from the ghost forward to us, over the line when it wraps', () => {
+	const a = P.arcFracs(0.9, 0.1, 4);
+	[0.9, 0.95, 0.0, 0.05, 0.1].forEach((v, i) => near(a[i], v, 1e-9));
+	assert.strictEqual(P.arcFracs(0.2, 0.5, 3).length, 4);
+});
+
+test('cars between: those on the arc behind us, nearest first, across the line too', () => {
+	const cars = [{ car: 'A', frac: 0.05 }, { car: 'B', frac: 0.95 }, { car: 'C', frac: 0.8 }, { car: 'D', frac: 0.5 }, { car: 'E', frac: 0.2 }];
+	assert.deepStrictEqual(P.carsBetween(0.1, 0.85, cars), ['A', 'B'], 'ghost 0.85, us 0.1: A and B are on the way');
+	assert.deepStrictEqual(P.carsBetween(0.1, 0.1, cars), [], 'no arc, no cars');
+	assert.deepStrictEqual(P.carsBetween(0.6, 0.3, cars), ['D'], 'plain, no wrap');
+});
+
+console.log(passed + ' passed');

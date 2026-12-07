@@ -471,27 +471,209 @@
 
 	// ── Pit ghost ───────────────────────────────────────────────────────────
 
-	function drawGhost(body, c) {
+	var PG = window.RWPitGhost;
+	var trails = {};   // car number → our GPS fractions over the last minutes (pit-ghost-core.js pushTrail)
+
+	/** The pit loss the Pit ghost and the map ghost use, in ms, and how it is worded. */
+	function pitLoss(c) {
 		var lossS = c.plan.stopCostS || null;
-		var lossNote = lossS ? 'the sheet’s pit loss, ' + Math.round(lossS) + ' s' : 'a default pit loss of ' + RV.DEFAULTS.greenPitLossS + ' s (the sheet has none set)';
-		var g = FR.ghost(c.session, c.car, (lossS || RV.DEFAULTS.greenPitLossS) * 1000, c.rivals);
+		return { ms: (lossS || RV.DEFAULTS.greenPitLossS) * 1000,
+			note: lossS ? 'the sheet’s pit loss, ' + Math.round(lossS) + ' s' : 'a default pit loss of ' + RV.DEFAULTS.greenPitLossS + ' s (the sheet has none set)' };
+	}
+
+	/** Our car's fraction of the lap from its GPS fix on the outline, or null (no outline, no fix, in the pit lane). */
+	function ourFraction(session, car) {
+		var T = window.TrackMapCore, us = session.byNumber(car);
+		if (!mapTrack || !T || !T.hasFix(us) || T.pitOf(us)) { return null; }
+		var xy = T.toXY(mapTrack, us.lat, us.lon);
+		return T.fractionAt(mapTrack, xy[0], xy[1]);
+	}
+
+	/** Note where the focus car is on the lap now, at most once a second, so the ghost can read back what it really did. */
+	var lastTrail = 0;
+	function noteTrail() {
+		var now = Date.now();
+		if (now - lastTrail < 1000 || !mapTrack || !PG) { return; }
+		var f = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
+		if (!f || !f.session || !f.car) { return; }
+		var focus = FO ? FO.clean(hub.get('focus')) : null;
+		var car = focus ? FO.carOf(focus, String(f.car)) : String(f.car);
+		if (!car || !f.session.byNumber(car)) { return; }
+		var frac = ourFraction(f.session, car);
+		if (frac === null) { return; }
+		lastTrail = now;
+		trails[car] = PG.pushTrail(trails[car], now, frac);
+	}
+
+	/**
+	 * Where our car would be on track now had it stopped: { why } when it can't
+	 * be said, else { ourFrac, g: { frac, laps, method }, between: [cars
+	 * that would pass us], pts: the arc's points, at: the ghost's point }.
+	 */
+	function ghostTrack(c, lossMs) {
+		var T = window.TrackMapCore;
+		if (!PG || !T) { return { why: 'The ghost drawing didn’t load.' }; }
+		if (!mapTrack) { return { why: 'No track outline for this event yet.' }; }
+		var us = c.session.byNumber(c.car);
+		if (!T.hasFix(us)) { return { why: 'No GPS fix for #' + c.car + ' (Red Mist sends one; Race Monitor doesn’t).' }; }
+		if (T.pitOf(us)) { return { why: '#' + c.car + ' is in the pit lane.' }; }
+		var ourFrac = ourFraction(c.session, c.car);
+		var L = FR.laps(c.session, c.car);
+		var g = PG.ghostFrac({ ourFrac: ourFrac, nowMs: Date.now(), lossMs: lossMs, paceMs: L && L.greenMs, trail: trails[c.car] });
+		if (!g) { return { why: 'Needs #' + c.car + '’s green pace (a few green racing laps) to place the ghost.' }; }
+		// Only cars that are behind us in the race and would be ahead of the ghost take our place: a car a lap up that happens to be behind us on the road is already ahead, one a lap down stays behind.
+		var behind = {};
+		var pg = window.RMonitor.pitGhost(c.session, c.car, lossMs);
+		(pg ? pg.rel : []).forEach(function (r) { if (r.gapMs >= 0 && r.gapMs <= lossMs) { behind[r.car] = true; } });
+		var others = [];
+		c.session.order(us.classId).forEach(function (o) {
+			if (o === us || !behind[String(o.number)] || !T.hasFix(o) || T.pitOf(o)) { return; }
+			var xy = T.toXY(mapTrack, o.lat, o.lon);
+			others.push({ car: String(o.number), frac: T.fractionAt(mapTrack, xy[0], xy[1]) });
+		});
+		return { ourFrac: ourFrac, g: g, between: PG.carsBetween(ourFrac, g.frac, others),
+			pts: PG.arcFracs(g.frac, ourFrac, Math.max(8, Math.round(g.laps * 60))).map(function (f) { return T.pointAt(mapTrack, f); }),
+			at: T.pointAt(mapTrack, g.frac) };
+	}
+
+	/**
+	 * The ghost on a map svg: a faint arc back from our car to where it would be, the
+	 * hollow ghost dot there, and a ring and number on each car in between. r: the map's dot radius.
+	 */
+	function drawGhostLayer(root, gt, r, car) {
+		var path = 'M' + gt.pts.map(function (p) { return p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1); }).join('L');
+		root.appendChild(svg('path', { 'class': 'pg-arc', d: path, 'stroke-width': (r * 0.9).toFixed(1) }));
+		gt.between.forEach(function (n) {
+			var g = root.querySelector('[data-car="' + n + '"]');
+			if (!g) { return; }
+			g.classList.add('pg-between');
+			g.insertBefore(svg('circle', { 'class': 'pg-ring', r: (r * 1.9).toFixed(1), 'stroke-width': (r * 0.4).toFixed(1) }), g.firstChild);
+			if (!g.querySelector('text')) {
+				var t = svg('text', { y: (-r * 3).toFixed(1), 'font-size': (r * 2.1).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) });
+				t.textContent = '#' + n;
+				g.appendChild(t);
+			}
+		});
+		var gg = svg('g', { 'class': 'pg-ghost', transform: 'translate(' + gt.at[0].toFixed(1) + ' ' + (-gt.at[1]).toFixed(1) + ')' });
+		var title = svg('title');
+		title.textContent = 'Where #' + car + ' would be now had it stopped: ' + (gt.g.method === 'trail' ? 'where it was that long ago, from its GPS' : 'its lap fraction less the loss at its green pace') +
+			(gt.between.length ? '. On the way: ' + gt.between.map(function (n) { return '#' + n; }).join(', ') : '');
+		gg.appendChild(title);
+		gg.appendChild(svg('circle', { r: (r * 1.7).toFixed(1), 'stroke-width': (r * 0.55).toFixed(1) }));
+		var label = svg('text', { y: (r * 4.3).toFixed(1), 'font-size': (r * 2.2).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) });
+		label.textContent = '#' + car + ' ghost';
+		gg.appendChild(label);
+		root.appendChild(gg);
+	}
+
+	function ghostMapNote(gt, car, loss) {
+		return 'Hollow orange dot: where #' + car + ' would be on track now had it stopped ' + Math.round(loss.ms / 1000) + ' s ago (' + loss.note + '), ' +
+			(gt.g.method === 'trail' ? 'read back from its own GPS trail' : 'the lap fraction less that loss at its green pace, so a little off through the slow and fast parts of the lap') +
+			'. The orange arc runs from there to the car; ringed cars on it, running behind us in the race, would pass us' + (gt.between.length ? ': ' + gt.between.map(function (n) { return '#' + n; }).join(', ') + '.' : ' (none right now).');
+	}
+
+	/** A strip's svg: two rows (now, after their stops) of the class in time order. */
+	function drawStrip(s, g, c, cur) {
+		var W_ = 400, ROW = 78, H_ = ROW * (s.after ? 2 : 1) + 2, PAD = 22;
+		var root = svg('svg', { 'class': 'pg-strip', viewBox: '0 0 ' + W_ + ' ' + H_, role: 'img', preserveAspectRatio: 'xMidYMid meet',
+			'aria-label': 'The class in time order with where we would rejoin' });
+		var rows = [{ r: s.now, label: 'Stop now: P' + s.now.place }];
+		if (s.after) { rows.push({ r: s.after, label: 'After their stops: P' + s.after.place }); }
+		rows.forEach(function (row, i) {
+			var y0 = i * ROW, ly = y0 + 52, r = row.r;
+			var gx = function (x) { return PAD + x * (W_ - 2 * PAD); };
+			var t = svg('text', { x: PAD - 8, y: y0 + 12, 'class': 'pg-rowlabel' });
+			t.textContent = row.label + (i === 0 && cur ? ' (now P' + cur + ')' : '');
+			root.appendChild(t);
+			root.appendChild(svg('line', { 'class': 'pg-axis', x1: PAD - 10, x2: W_ - PAD + 10, y1: ly, y2: ly }));
+			var us = r.items.filter(function (it) { return it.kind === 'us'; })[0], gh = r.items.filter(function (it) { return it.kind === 'ghost'; })[0];
+			// The stretch we'd lose: from our car to the ghost.
+			root.appendChild(svg('line', { 'class': 'pg-span', x1: gx(us.x).toFixed(1), x2: gx(gh.x).toFixed(1), y1: ly, y2: ly }));
+			var lane = PG.lanes(r.items.map(function (it) { return it.x; }), 26 / (W_ - 2 * PAD), 3);
+			r.items.forEach(function (it, k) {
+				var x = gx(it.x), cls = 'pg-' + it.kind + (it.due ? ' pg-due' : '');
+				var gEl = svg('g', { 'class': 'pg-item ' + cls, transform: 'translate(' + x.toFixed(1) + ' ' + ly + ')' });
+				var ttl = svg('title');
+				ttl.textContent = it.kind === 'us' ? '#' + c.car + ' now' : it.kind === 'ghost' ? '#' + c.car + ' after a stop, P' + r.place :
+					'#' + it.car + (it.t < 0 ? ', ' + (-it.t).toFixed(1) + ' s ahead' : ', ' + it.t.toFixed(1) + ' s behind') + (it.due ? ' · due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps' : '');
+				gEl.appendChild(ttl);
+				if (it.due) { gEl.appendChild(svg('circle', { 'class': 'pg-duering', r: 11 })); }
+				gEl.appendChild(svg('circle', { 'class': 'pg-dot', r: it.kind === 'car' ? 6 : 8 }));
+				if (it.due) {
+					var badge = svg('text', { 'class': 'pg-pit', y: 24 });
+					badge.textContent = 'P';
+					gEl.appendChild(badge);
+				}
+				var label = svg('text', { 'class': 'pg-num', y: it.kind === 'ghost' ? 24 : -12 - lane[k] * 10 });
+				label.textContent = it.kind === 'us' ? '#' + c.car : it.kind === 'ghost' ? 'ghost' : it.car;
+				if (it.kind === 'ghost' && gh.x - us.x < 0.0001) { label.setAttribute('y', 36); }
+				gEl.appendChild(label);
+				if (it.broken) { gEl.appendChild(svg('path', { 'class': 'pg-break', d: 'M-16 -5 l5 10 M-11 -5 l5 10' })); }
+				root.appendChild(gEl);
+			});
+			if (r.hiddenAhead || r.hiddenBehind) {
+				var more = svg('text', { x: W_ - 2, y: y0 + 10, 'class': 'pg-more pg-more-end' });
+				more.textContent = [r.hiddenAhead ? r.hiddenAhead + ' more ahead' : '', r.hiddenBehind ? r.hiddenBehind + ' more behind' : ''].filter(Boolean).join(', ');
+				root.appendChild(more);
+			}
+		});
+		return root;
+	}
+
+	function drawGhost(body, c) {
+		var loss = pitLoss(c);
+		var g = FR.ghost(c.session, c.car, loss.ms, c.rivals);
 		body.textContent = '';
 		if (!g.now) { note(body, 'Needs #' + c.car + '’s race time in the live timing.'); return; }
 		var us = c.session.byNumber(c.car);
 		var cls = c.session.order(us.classId);
-		var big = el('p', 'ghost-big');
-		big.appendChild(el('span', 'muted', 'Box this lap: '));
-		big.appendChild(el('strong', '', 'P' + g.now.position));
-		big.appendChild(el('span', 'muted', ' of ' + g.now.classSize + ' (now P' + (cls.indexOf(us) + 1) + ')'));
-		if (g.afterDue) {
-			big.appendChild(el('span', 'ghost-after', ' (P' + g.afterDue.position + ' once ' + g.afterDue.due.map(function (n) { return '#' + n; }).join(', ') + ' have stopped)'));
+		var cur = cls.indexOf(us) + 1;
+		var s = PG ? PG.strip(g, loss.ms) : null;
+
+		var pics = el('div', 'pg-pics');
+		if (s) {
+			var stripBox = el('div', 'pg-stripbox');
+			stripBox.appendChild(drawStrip(s, g, c, cur));
+			pics.appendChild(stripBox);
 		}
-		body.appendChild(big);
-		var lines = el('ul', 'ghost-lines');
-		if (g.now.ahead) { lines.appendChild(el('li', '', 'Behind #' + g.now.ahead.car.number + ' by ' + (g.now.ahead.gapMs / 1000).toFixed(1) + ' s')); }
-		if (g.now.behind) { lines.appendChild(el('li', '', 'Ahead of #' + g.now.behind.car.number + ' by ' + (g.now.behind.gapMs / 1000).toFixed(1) + ' s')); }
-		body.appendChild(lines);
-		foot(body, 'Rejoin from each class car’s gap to us at the line, losing ' + lossNote + '. In brackets: once the rivals due to stop within 10 laps (their typical stint, from the stops seen) have lost their own stop. ' +
+		var mapBox = el('div', 'pg-mapbox');
+		var gt = ghostTrack(c, loss.ms);
+		if (gt.why) {
+			mapBox.appendChild(el('p', 'muted small', gt.why));
+		} else {
+			var T = window.TrackMapCore, D = window.TrackMapDraw;
+			var root = svg('svg', { 'class': 'pg-map', role: 'img', 'aria-label': 'Where we would be on track had we stopped' });
+			var size = D.drawRoad(root, mapTrack).size, r = size * 0.011;
+			cls.forEach(function (o) {
+				if (!T.hasFix(o)) { return; }
+				var isUs = o === us;
+				var gEl = D.drawCar(root, { xy: T.toXY(mapTrack, o.lat, o.lon), size: isUs ? 1.6 : 1, square: !!T.pitOf(o), label: isUs ? '#' + o.number : null, below: true,
+					cls: 'fm-car ' + (isUs ? 'fm-us' : 'fm-set'), title: '#' + o.number }, r);
+				gEl.setAttribute('data-car', String(o.number));
+			});
+			drawGhostLayer(root, gt, r, c.car);
+			mapBox.appendChild(root);
+		}
+		pics.appendChild(mapBox);
+		body.appendChild(pics);
+
+		var line = el('p', 'ghost-big');
+		line.appendChild(el('span', 'muted', 'Box this lap: '));
+		line.appendChild(el('strong', '', 'P' + g.now.position));
+		line.appendChild(el('span', 'muted', ' of ' + g.now.classSize + ' (now P' + cur + ')'));
+		if (g.afterDue) {
+			line.appendChild(el('span', 'ghost-after', ' · P' + g.afterDue.position + ' once ' + g.afterDue.due.slice(0, 4).map(function (n) { return '#' + n; }).join(', ') + (g.afterDue.due.length > 4 ? ' and ' + (g.afterDue.due.length - 4) + ' more' : '') + ' have stopped'));
+		}
+		if (g.now.ahead) { line.appendChild(el('span', 'ghost-after', ' · behind #' + g.now.ahead.car.number + ' by ' + (g.now.ahead.gapMs / 1000).toFixed(1) + ' s')); }
+		if (g.now.behind) { line.appendChild(el('span', 'ghost-after', ' · ahead of #' + g.now.behind.car.number + ' by ' + (g.now.behind.gapMs / 1000).toFixed(1) + ' s')); }
+		body.appendChild(line);
+		var key = el('p', 'muted small pg-key');
+		key.appendChild(el('span', 'pg-k pg-k-us', 'filled orange: our car'));
+		key.appendChild(el('span', 'pg-k pg-k-ghost', 'hollow orange: where we’d rejoin'));
+		if (g.afterDue) { key.appendChild(el('span', 'pg-k pg-k-due', 'ringed P: due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps')); }
+		body.appendChild(key);
+		foot(body, 'Strip: the class by time gap at the line (long gaps shortened, marked //), losing ' + loss.note + '. “After their stops”: the rivals due to stop within ' + FR.DEFAULTS.dueWithinLaps +
+			' laps (their typical stint, from the stops seen) lose their own stop too. ' + (gt.why ? '' : ghostMapNote(gt, c.car, loss) + ' ') +
 			(FR.laps(c.session, c.car) ? FR.sourceNote(FR.laps(c.session, c.car).source) : ''));
 	}
 
@@ -609,6 +791,12 @@
 		return p.points.length ? 'Rings: where each car closing on us reaches #' + c.car + ' at current rates (Cars closing), from ' + (p.from === 'gps' ? 'our GPS fix' : 'our last line crossing') + ' at our green pace.' : '';
 	}
 
+	var GHOST_PREF = 'rw.screen.fieldmap.ghost';
+	/** Whether the Field map shows the pit ghost (remembered in this browser). */
+	function ghostPref() {
+		try { return window.localStorage.getItem(GHOST_PREF) === '1'; } catch (e) { return false; }
+	}
+
 	function drawFieldMap(body, c) {
 		var m = FR.fieldMap(c.session, c.car, c.set);
 		body.textContent = '';
@@ -630,14 +818,22 @@
 		}
 		var r = size * 0.011;
 		m.cars.forEach(function (x, i) {
-			D.drawCar(root, {
+			var mark = D.drawCar(root, {
 				xy: xy[i], size: x.role === 'us' ? 1.6 : x.role === 'set' ? 1.2 : 1, square: !!x.pit,
 				cls: 'fm-car fm-' + x.role + ' fm-c' + (x.classIndex % MAP_CLASSES) + (x.pit ? ' fm-pit' : '') + (x.stale ? ' fm-stale' : ''),
 				title: '#' + x.car + ' (' + x.cls + ')' + (x.pit ? ' · pit lane: ' + x.pit : '') + (x.speedMph !== null ? ' · ' + Math.round(x.speedMph) + ' mph' : '') + (x.stale ? ' · no recent update' : ''),
 				label: x.role === 'other' ? null : '#' + x.car, below: x.role === 'us'
 			}, r);
+			mark.setAttribute('data-car', x.car);
 		});
 		var caught = catchMarks(root, m, c, r);
+		var ghostOn = ghostPref();
+		var gt = null, loss = null;
+		if (ghostOn) {
+			loss = pitLoss(c);
+			gt = ghostTrack(c, loss.ms);
+			if (!gt.why) { drawGhostLayer(root, gt, r, c.car); }
+		}
 		var legend = el('div', 'fm-legend');
 		m.classes.forEach(function (k) {
 			var chip = el('span', 'fm-chip fm-c' + (k.index % MAP_CLASSES));
@@ -645,6 +841,17 @@
 			chip.appendChild(document.createTextNode(k.name));
 			legend.appendChild(chip);
 		});
+		var tog = el('label', 'fm-chip fm-ghost-toggle');
+		var box = el('input');
+		box.type = 'checkbox';
+		box.checked = ghostOn;
+		box.addEventListener('change', function () {
+			try { window.localStorage.setItem(GHOST_PREF, box.checked ? '1' : '0'); } catch (e) { /* private mode */ }
+			redraw('field-map');
+		});
+		tog.appendChild(box);
+		tog.appendChild(document.createTextNode('Show pit ghost'));
+		legend.appendChild(tog);
 		body.appendChild(legend);
 		body.appendChild(root);
 		var lane = el('p', 'fm-lane small');
@@ -660,6 +867,7 @@
 		var notes = [];
 		if (!mapTrack) { notes.push('No track outline for this event yet: cars only, at their GPS fixes, and no catch points.'); }
 		if (caught) { notes.push(caught); }
+		if (gt) { notes.push(gt.why ? 'Pit ghost: ' + gt.why : ghostMapNote(gt, c.car, loss)); }
 		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
 		foot(body, 'Every car at its Red Mist GPS fix. #' + c.car + ' large, the comparison set labelled, the rest faded; colour is class, a square is in the pit lane (Red Mist’s pit phase), a dashed outline a car Red Mist marks stale. ' + notes.join(' '));
 	}
@@ -703,11 +911,11 @@
 		});
 	});
 	if (window.RWMapFeed) {
-		window.RWMapFeed.subscribe('/strategy/' + boot.planId + '/map.json', { want: function () { return !!open['field-map'] && !mapTrack; }, onData: onMapData });
+		window.RWMapFeed.subscribe('/strategy/' + boot.planId + '/map.json', { want: function () { return (!!open['field-map'] || !!open['pit-ghost']) && !mapTrack; }, onData: onMapData });
 	}
 	hub.on('focus', soon);
 	hub.on('sheet', soon);
-	document.addEventListener('rw:field', soon);
+	document.addEventListener('rw:field', function () { noteTrail(); soon(); });
 	// Seconds to contact count down between crossings.
 	setInterval(function () { if (open['cars-closing']) { redraw('cars-closing'); } }, 2000);
 })();

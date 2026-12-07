@@ -119,6 +119,7 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 <script src="<?= e(asset('js/screen-focus.js')) ?>" defer></script>
 <?php if ($mode === 'race'): ?>
 <script src="<?= e(asset('js/field-race.js')) ?>" defer></script>
+<script src="<?= e(asset('js/pit-ghost-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/windows/competitors.js')) ?>" defer></script>
 <?php endif; ?>
 <script src="<?= e(asset('vendor/dockview/dockview-core.min.js')) ?>" defer></script>

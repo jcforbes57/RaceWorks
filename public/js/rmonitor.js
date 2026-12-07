@@ -351,6 +351,7 @@
 		return {
 			position: ahead.length + 1,
 			classSize: list.length,
+			rel: placed.map(function (p) { return { car: String(p.car.number), gapMs: p.at - us.totalMs }; }),
 			ahead: ahead.length ? { car: ahead[0].car, gapMs: ours - ahead[0].at } : null,
 			behind: behind.length ? { car: behind[0].car, gapMs: behind[0].at - ours } : null
 		};
