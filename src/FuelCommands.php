@@ -53,9 +53,20 @@ final class FuelCommands {
 			// An undo names the refuel it is for, when the bridge's last report says which
 			// (and nothing is pending ahead of it that could change that).
 			$target = $kind === 'undo' && $newest === null ? self::reportedRefuels($s, $assetId) : null;
-			return $newest !== null && $newest['kind'] === $kind ? $newest['id'] : $s->insert('fuel_commands', [
+			if ($newest !== null && $newest['kind'] === $kind) {
+				return $newest['id'];
+			}
+			// Commands are applied in created_at order. Two in the same millisecond
+			// would tie (and the id can't break a tie in order), so each is stamped
+			// at least 1 ms after the car's newest; the car row lock above keeps this safe.
+			$at = Telemetry::dtToMs(Telemetry::nowDt());
+			$last = $s->value('SELECT MAX(created_at) FROM fuel_commands WHERE team_id = :team_id AND asset_id = :asset', ['asset' => $assetId]);
+			if ($last !== null) {
+				$at = max($at, Telemetry::dtToMs((string) $last) + 1);
+			}
+			return $s->insert('fuel_commands', [
 				'asset_id' => $assetId, 'kind' => $kind, 'status' => 'pending', 'created_by' => $userId, 'target' => $target,
-				'created_at' => Telemetry::nowDt(),
+				'created_at' => Telemetry::dt($at),
 			], false);
 		});
 	}
