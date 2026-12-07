@@ -503,7 +503,7 @@
 	 * Pit ghost: { now, afterDue }. now: where we'd rejoin our class if we
 	 * stopped this lap, losing pitLossMs (rmonitor.js's pitGhost). afterDue:
 	 * the same once the rivals due to stop within 10 laps have made their
-	 * stops too ({ position, due: [car numbers] }), or null when none are due.
+	 * stops too ({ position, due: [car numbers], lossMs: { car: its stop loss } }), or null when none are due.
 	 * rivals: RWRivals.analyse rows (stintLapsTypical, lapsSinceStop, stopsLeftEst, stopLossS).
 	 */
 	function ghost(session, usNo, pitLossMs, rivals, o) {
@@ -529,7 +529,7 @@
 			order: function (cls) { return session.order(cls).map(swap); }
 		};
 		var after = R.pitGhost(view, usNo, pitLossMs);
-		return { now: now, afterDue: after ? { position: after.position, due: nums.filter(function (n) { return session.byNumber(n); }) } : null };
+		return { now: now, afterDue: after ? { position: after.position, due: nums, lossMs: due } : null };
 	}
 
 	// ── Crossing order ──────────────────────────────────────────────────────
