@@ -85,6 +85,7 @@
 				['track-map', 'right', 'field', { width: 640 }],
 				['race-control', 'below', 'track-map'],
 				['field-map', 'within', 'track-map'],
+				['crossing-order', 'within', 'race-control'],
 				['flags', 'within', 'race-control'],
 				['cars-closing', 'within', 'race-control'],
 				['rivals', 'below', 'field'],

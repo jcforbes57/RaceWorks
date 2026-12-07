@@ -386,6 +386,58 @@ test('catch points: none under a caution, nor when nobody closes', () => {
 	assert.deepStrictEqual(FR.catchPoints(s, '14', t, 0.1).points.filter((x) => x.car === '979'), [], 'nobody slower catches the quicker car');
 });
 
+// ── Crossing order ─────────────────────────────────────────────────────────
+
+/**
+ * Overall (or in-class) position as a car finished a lap: 1 + the cars that had finished that lap before it,
+ * that is, finished it or any later lap before then (the fixture holds other classes' laps for part of the race only).
+ */
+function posAt(race, car, lap, cls) {
+	const doc = FX.load(race);
+	const me = doc.cars.find((c) => c.n === car);
+	const T = me.laps.find((l) => l[0] === lap)[1];
+	return 1 + doc.cars.filter((c) => c.n !== car && (!cls || c.cls === me.cls) && c.laps.some((l) => l[0] >= lap && l[1] < T)).length;
+}
+
+test('crossing order: the last line crossings across the field, newest first, each with its position then and the change on the lap', () => {
+	const t = at(1, 62) + 5000;
+	const s = FX.session(1, t, { redMist: true });
+	const o = FR.crossingOrder(s, '979', ['14', '25'], 30);
+	assert.strictEqual(o.rows.length, 30);
+	for (let i = 1; i < o.rows.length; i++) { assert.ok(o.rows[i - 1].totalMs >= o.rows[i].totalMs, 'newest first'); }
+	assert.ok(o.rows.every((r) => r.totalMs <= t));
+	// The newest crossing: nobody has crossed since, so its position is the car's position now.
+	const top = o.rows[0];
+	assert.strictEqual(top.position, s.byNumber(top.car).position);
+	o.rows.forEach((r) => {
+		assert.strictEqual(r.position, posAt(1, r.car, r.lap), '#' + r.car + ' lap ' + r.lap);
+		assert.strictEqual(r.classPosition, posAt(1, r.car, r.lap, true), '#' + r.car + ' lap ' + r.lap + ' in class');
+		assert.strictEqual(r.change, r.lap > 1 ? posAt(1, r.car, r.lap - 1) - r.position : null);
+		assert.strictEqual(r.classChange, r.lap > 1 ? posAt(1, r.car, r.lap - 1, true) - r.classPosition : null);
+	});
+	assert.ok(o.rows.some((r) => r.change !== 0), 'positions move');
+	const r979 = o.rows.find((r) => r.car === '979');
+	assert.deepStrictEqual([r979.role, r979.lap, r979.cls], ['us', 62, 'GTO']);
+	const r14 = o.rows.find((r) => r.car === '14');
+	assert.strictEqual(r14.role, 'set');
+	assert.ok(o.rows.filter((r) => r.role === 'other').length > 20);
+	near(r979.lapMs, FX.lapOf(1, '979', 62).lapMs, 0);
+});
+
+test('crossing order: a lap through the pit lane is marked (Red Mist, or inferred from Race Monitor)', () => {
+	const t = at(1, 70) + 500;
+	const top = FR.crossingOrder(FX.session(1, t, { redMist: true }), '979', [], 5).rows.find((r) => r.car === '979');
+	assert.deepStrictEqual([top.lap, top.pit], [70, true]);
+	const rm = FR.crossingOrder(FX.session(1, t), '979', [], 5).rows.find((r) => r.car === '979');
+	assert.deepStrictEqual([rm.lap, rm.pit, rm.source], [70, true, 'inferred']);
+	assert.strictEqual(FR.crossingOrder(FX.session(1, t), '979', [], 5).source, 'inferred');
+});
+
+test('crossing order: no crossings yet, nothing', () => {
+	const o = FR.crossingOrder(FX.session(1, 1000), '979', [], 10);
+	assert.deepStrictEqual(o.rows, []);
+});
+
 // ── Field map (Red Mist GPS) ───────────────────────────────────────────────
 
 const MAP_AT = 11125326;   // Race 1, every class running, eight cars in a stop

@@ -523,6 +523,63 @@
 		return { now: now, afterDue: after ? { position: after.position, due: nums.filter(function (n) { return session.byNumber(n); }) } : null };
 	}
 
+	// ── Crossing order ──────────────────────────────────────────────────────
+
+	/**
+	 * The last n line crossings across the field, newest first: { source, rows:
+	 * [{car, cls, classId, role: 'us'|'set'|'other', lap, lapMs, totalMs, pit,
+	 * source, position, classPosition, change, classChange}] }. A position is
+	 * the car's as it crossed: 1 + the cars that had finished that lap before
+	 * it. A change is the places gained on that lap (positive: up), null on lap
+	 * 1. pit: the lap went through the pit lane (Red Mist's mark, or inferred
+	 * from lap times with Race Monitor alone; source says which).
+	 */
+	function crossingOrder(session, usNo, set, n) {
+		var inSet = {};
+		(set || []).forEach(function (x) { inSet[String(x)] = true; });
+		var cars = session.order().filter(function (c) { return c.number !== ''; });
+		var at = {};   // car number -> { lap: race time it finished that lap }
+		var all = [];
+		cars.forEach(function (c) {
+			var num = String(c.number);
+			var m = at[num] = {};
+			session.crossings(num).forEach(function (x) { m[x.lap] = x.totalMs; all.push({ c: c, x: x }); });
+		});
+		/** 1 + the cars (of classId, when given) that finished `lap` before race time T. */
+		function place(num, lap, T, classId) {
+			var p = 1;
+			cars.forEach(function (c) {
+				var other = String(c.number);
+				if (other === num || (classId !== undefined && c.classId !== classId)) { return; }
+				var m = at[other], t = m[lap];
+				if (t === undefined) {
+					// That lap not seen: ahead if a later lap was finished before T.
+					t = Object.keys(m).filter(function (l) { return Number(l) > lap; }).reduce(function (lo, l) { return Math.min(lo, m[l]); }, Infinity);
+				}
+				if (t < T) { p++; }
+			});
+			return p;
+		}
+		all.sort(function (a, b) { return b.x.totalMs - a.x.totalMs; });
+		var lapsOf = {};
+		var sources = {};
+		var rows = all.slice(0, n || 20).map(function (e) {
+			var num = String(e.c.number), lap = e.x.lap;
+			var L = lapsOf[num] || (lapsOf[num] = laps(session, num));
+			var mine = L ? L.laps.filter(function (y) { return y.lap === lap; })[0] : null;
+			var position = place(num, lap, e.x.totalMs), classPosition = place(num, lap, e.x.totalMs, e.c.classId);
+			var before = lap > 1 ? at[num][lap - 1] : undefined;
+			if (L) { sources[L.source] = true; }
+			return { car: num, cls: session.classes ? session.classes[e.c.classId] || '' : '', classId: e.c.classId,
+				role: num === String(usNo) ? 'us' : inSet[num] ? 'set' : 'other',
+				lap: lap, lapMs: e.x.lapMs, totalMs: e.x.totalMs, pit: !!(mine && mine.pit), source: L ? L.source : null,
+				position: position, classPosition: classPosition,
+				change: before === undefined ? null : place(num, lap - 1, before) - position,
+				classChange: before === undefined ? null : place(num, lap - 1, before, e.c.classId) - classPosition };
+		});
+		return { source: sources.redmist ? 'redmist' : sources.inferred ? 'inferred' : null, rows: rows };
+	}
+
 	// ── Field map ───────────────────────────────────────────────────────────
 
 	/** Red Mist's pit phases that put a car in the pit lane (an in-pit car with none is "in pit"). */
@@ -576,6 +633,6 @@
 	return {
 		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
 		gapSeries: gapSeries, projectGap: projectGap, callout: callout, battle: battle,
-		roadBehindMs: roadBehindMs, closing: closing, catchPoints: catchPoints, ghost: ghost, fieldMap: fieldMap
+		roadBehindMs: roadBehindMs, closing: closing, catchPoints: catchPoints, ghost: ghost, crossingOrder: crossingOrder, fieldMap: fieldMap
 	};
 });

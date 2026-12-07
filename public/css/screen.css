@@ -187,3 +187,9 @@ tr.fc-other > td { opacity: 0.45; }
 .fm-catch text { fill: var(--text-2, #b3b3b3); stroke: #0c0c0c; paint-order: stroke; font-family: var(--mono, monospace); }
 .fm-catch-amber circle { stroke: var(--yellow, #f2c418); } .fm-catch-amber text { fill: var(--yellow, #f2c418); }
 .fm-catch-red circle { stroke: var(--red, #ff5252); } .fm-catch-red text { fill: var(--red, #ff5252); }
+.crossings-table tr.xo-us td { color: var(--orange, #ff8c1a); font-weight: 700; }
+.crossings-table tr.xo-us td:first-child { box-shadow: inset 3px 0 0 var(--orange, #ff8c1a); }
+.crossings-table tr.xo-set td { font-weight: 700; color: var(--text, #f0f0f0); }
+.crossings-table tr.xo-other td { color: var(--text-2, #b3b3b3); }
+.crossings-table tr td.good { color: var(--green-hi, #6fcf73); }
+.crossings-table tr td.bad { color: var(--red, #ff5252); }
