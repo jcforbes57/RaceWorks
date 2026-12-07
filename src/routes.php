@@ -71,6 +71,8 @@ return function (Router $r): void {
 	// The signed-in person's own settings (any role; they follow the login, not the team).
 	$r->get('/me/prefs/sheet-layout', [MeController::class, 'sheetLayout']);
 	$r->post('/me/prefs/sheet-layout', [MeController::class, 'sheetLayout']);
+	$r->get('/me/prefs/sheet-screen', [MeController::class, 'sheetScreen']);
+	$r->post('/me/prefs/sheet-screen', [MeController::class, 'sheetScreen']);
 
 	// ── Add / edit / delete for everything in src/Resources.php ───────────────
 	// Registered before the detail pages below so "/tracks/new" is never
@@ -182,6 +184,7 @@ return function (Router $r): void {
 	// ── Strategy ──────────────────────────────────────────────────────────────
 	$r->get('/strategy', [StrategyController::class, 'index']);
 	$r->get('/strategy/{id}', [StrategyController::class, 'show']);
+	$r->get('/strategy/{id}/screen', [StrategyController::class, 'screen']);
 	$r->get('/strategy/{id}/state', [StrategyController::class, 'state']);
 	$r->post('/strategy/{id}/laps', [StrategyController::class, 'saveLaps'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/planned-note', [StrategyController::class, 'savePlannedNote'], ['perm' => 'strategy.edit']);

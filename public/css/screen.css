@@ -1,0 +1,116 @@
+/*
+ * The run sheet's control screen (templates/strategy/screen.php, public/js/screen.js):
+ * the screen's frame, the alert strip, the dock in rw.css's dark theme, the
+ * palette and menus, and the phone stack. Rules for things inside a window are
+ * scoped by [data-dock] or .dv-*, not by the page, so they hold in a pop-out
+ * window too (dockview copies the page's stylesheets into it).
+ */
+
+/* The frame: the screen's own bar instead of the site's, the dock fills the rest. */
+body.screen-page { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
+body.screen-page > .topbar, body.screen-page > .footer { display: none; }
+body.screen-page > main.wrap { flex: 1 1 auto; min-height: 0; max-width: none; padding: 0; display: flex; flex-direction: column; }
+.screen-page .flag-banner { display: none; }
+.screen-head { flex: 0 0 auto; padding: 4px 10px 0; gap: 2px; border-bottom: 1px solid var(--line); grid-template-columns: minmax(0, 1fr); }
+.screen-head > * { min-width: 0; }
+.screen-head .problems:empty { display: none; }
+.screen-bar { display: flex; align-items: center; gap: 12px; min-height: 30px; font-size: 0.72rem; color: var(--text-2); white-space: nowrap; flex-wrap: wrap; padding-bottom: 4px; }
+.screen-bar .sp { flex: 1 1 0; }
+.screen-bar label { display: inline-flex; align-items: center; gap: 6px; }
+.screen-bar select, .screen-bar .focus-list { background: var(--bg-field); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius); font: inherit; padding: 3px 6px; max-width: 260px; }
+.screen-bar .focus-list { width: 150px; }
+.screen-bar .focus-pick { display: inline-flex; align-items: center; gap: 10px; }
+.screen-bar kbd { font: 600 0.6rem var(--mono); color: var(--text-3); border: 1px solid var(--line-strong); border-radius: 2px; padding: 0 3px; margin-left: 4px; }
+
+/* The alert strip: always there; shrinks to icons, never closes. */
+.alert-strip { flex: 0 0 auto; display: flex; align-items: stretch; gap: 6px; padding: 4px 10px; min-height: 34px; border-bottom: 1px solid var(--line); background: var(--bg-raise); overflow-x: auto; }
+.alert-strip .al { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--radius); font: 700 0.74rem/1.2 var(--font); letter-spacing: 0.04em; white-space: nowrap; border: 1px solid var(--line-strong); color: var(--text); }
+.alert-strip .al-icon { font-size: 0.95rem; line-height: 1; }
+.alert-strip .al-ok { border-color: var(--green-deep); background: var(--green-tint); color: var(--green-hi); }
+.alert-strip .al-info { color: var(--text-2); }
+.alert-strip .al-warn { border-color: var(--yellow); background: var(--yellow-tint); color: var(--yellow); }
+.alert-strip .al-bad { border-color: var(--red); background: var(--red); color: #fff; }
+.alert-strip .al-pit.al-bad { animation: al-pulse 1s steps(2, start) infinite; }
+@keyframes al-pulse { to { background: var(--red-tint); color: var(--red); } }
+.alert-strip.compact .al-text { display: none; }
+.alert-strip.compact .al { padding: 3px 7px; }
+.alert-strip .al-sp { flex: 1 1 0; }
+.alert-strip .al-toggle { background: none; border: 1px solid var(--line-strong); color: var(--text-2); border-radius: var(--radius); cursor: pointer; font: inherit; padding: 0 8px; }
+.alert-strip .al-toggle:hover { color: var(--orange-hi); }
+
+/* The dock, in rw.css's colours. */
+.screen-dock { flex: 1 1 auto; min-height: 0; position: relative; }
+.rw-dock.dockview-theme-dark, .dockview-theme-dark {
+	--dv-group-view-background-color: var(--bg, #000);
+	--dv-tabs-and-actions-container-background-color: var(--bg-raise, #0c0c0c);
+	--dv-activegroup-visiblepanel-tab-background-color: var(--bg, #000);
+	--dv-activegroup-hiddenpanel-tab-background-color: var(--bg-raise, #0c0c0c);
+	--dv-inactivegroup-visiblepanel-tab-background-color: var(--bg, #000);
+	--dv-inactivegroup-hiddenpanel-tab-background-color: var(--bg-raise, #0c0c0c);
+	--dv-tab-divider-color: var(--line, #232323);
+	--dv-activegroup-visiblepanel-tab-color: var(--text, #f0f0f0);
+	--dv-activegroup-hiddenpanel-tab-color: var(--text-3, #7a7a7a);
+	--dv-inactivegroup-visiblepanel-tab-color: var(--text-2, #b3b3b3);
+	--dv-inactivegroup-hiddenpanel-tab-color: var(--text-3, #7a7a7a);
+	--dv-separator-border: var(--line-strong, #383838);
+	--dv-sash-color: var(--line, #232323);
+	--dv-active-sash-color: var(--orange, #ff6b35);
+	--dv-tabs-and-actions-container-height: 30px;
+	--dv-tabs-and-actions-container-font-size: 0.7rem;
+	--dv-drag-over-background-color: rgba(255, 107, 53, 0.18);
+	--dv-floating-border: 1px solid var(--line-strong, #383838);
+	--dv-paneview-active-outline-color: var(--orange, #ff6b35);
+}
+.dockview-theme-dark .dv-tab { text-transform: uppercase; letter-spacing: 0.1em; font-weight: 600; }
+.dockview-theme-dark .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab { box-shadow: inset 0 2px 0 var(--orange, #ff6b35); }
+.dock-actions { display: flex; align-items: center; height: 100%; padding: 0 4px; gap: 2px; }
+.dock-act { background: none; border: 0; color: var(--text-3, #7a7a7a); cursor: pointer; font: 0.8rem/1 var(--font, sans-serif); width: 22px; height: 22px; border-radius: 2px; }
+.dock-act:hover { color: var(--orange-hi, #e68200); background: var(--bg-hover, #151515); }
+.dv-groupview.dock-collapsed > .dv-content-container { display: none; }
+
+/* A window's frame: the panel scrolls inside it. */
+.dock-body { height: 100%; overflow: auto; padding: 8px 10px; box-sizing: border-box; background: var(--bg, #000); color: var(--text, #f0f0f0); }
+.dock-body .dock-empty { display: none; margin: 8px 0; }
+.dock-body:has(> [data-window][hidden]) > .dock-empty { display: block; }
+.dock-body > [data-window] { margin-top: 0; }
+.dock-body .sheet-wrap { max-height: none; position: static; margin-top: 0; }
+.dock-body .lap-entry { position: static; box-shadow: none; }
+.dock-body > details[data-window] > summary { display: none; }
+.dock-body > details.track-map[data-window] > summary { display: flex; }
+.dock-body.hdr { display: block; padding-top: 14px; }
+.dock-body .readout.panels { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.dock-body h2:first-child, .dock-body section > h2:first-child { margin-top: 0; }
+
+/* The focus car (orange) and its comparison set in the Field and Rivals tables. */
+tr.fc-focus > td { box-shadow: inset 0 1px 0 var(--orange, #ff6b35), inset 0 -1px 0 var(--orange, #ff6b35); color: var(--orange, #ff6b35); font-weight: 700; }
+tr.fc-compare > td:first-child { box-shadow: inset 3px 0 0 var(--orange, #ff6b35); }
+tr.fc-other > td { opacity: 0.45; }
+
+/* The palette (Ctrl-K) and the right-click menu. */
+.palette { position: fixed; z-index: 1000; top: 12vh; left: 50%; transform: translateX(-50%); width: min(520px, 92vw); background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7); }
+.palette input { width: 100%; box-sizing: border-box; background: var(--bg-field); color: var(--text); border: 0; border-bottom: 1px solid var(--line-strong); padding: 12px 14px; font: inherit; outline: none; }
+.palette ul { list-style: none; margin: 0; padding: 4px 0; max-height: 50vh; overflow: auto; }
+.palette li { padding: 7px 14px; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; font-size: 0.85rem; }
+.palette li small { color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.62rem; }
+.palette li.on { background: var(--orange-tint); color: var(--orange-hi); }
+.ctx-menu { position: fixed; z-index: 1000; min-width: 200px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 4px 0; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.7); }
+.ctx-menu .ctx-head { padding: 4px 12px; font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-3); }
+.ctx-menu button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--text); font: inherit; font-size: 0.82rem; padding: 6px 12px; cursor: pointer; }
+.ctx-menu button:hover { background: var(--orange-tint); color: var(--orange-hi); }
+.ctx-menu p { margin: 4px 12px; }
+
+/* Phones: the windows stacked, one open at a time. */
+.screen-phone { flex: 1 1 auto; overflow: auto; padding: 0 0 40px; }
+.phone-win { border-bottom: 1px solid var(--line); }
+.phone-head { display: flex; width: 100%; justify-content: space-between; background: var(--bg-raise); border: 0; color: var(--text-2); padding: 12px 12px; font: 700 0.78rem var(--font); letter-spacing: 0.12em; text-transform: uppercase; text-align: left; cursor: pointer; }
+.phone-head::after { content: '+'; color: var(--text-3); }
+.phone-win.open .phone-head { color: var(--orange); }
+.phone-win.open .phone-head::after { content: '\2212'; }
+.phone-win .dock-body { height: auto; overflow-x: auto; overflow-y: visible; max-width: 100vw; }
+.screen-phone, body.screen-page > main.wrap { min-width: 0; max-width: 100vw; }
+@media (max-width: 760px) {
+	body.screen-page { height: auto; overflow: auto; }
+	.screen-bar .focus-pick { flex: 1 0 100%; flex-wrap: wrap; }
+	.screen-bar .sp { display: none; }
+	.screen-bar #screen-add kbd { display: none; }
+}

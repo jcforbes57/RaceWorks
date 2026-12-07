@@ -1,0 +1,106 @@
+<?php
+/**
+ * The control screen: the run sheet's panels as windows in a dock
+ * (public/js/screen.js, dockview-core in public/vendor/dockview). The same
+ * panels as the long page (templates/strategy/windows/), rendered into a
+ * hidden park; the dock moves a panel into a window when it opens. The same
+ * scripts draw them, on the same hub. Phones get the windows stacked instead.
+ */
+$fuel = fuel_unit();
+$mode = $plan['mode'] ?? 'race';
+$modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', 'race' => 'Race'][$mode];
+$window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' => $plan, 'mode' => $mode, 'fuel' => $fuel, 'event' => $event, 'entry' => $entry, 'fieldTiming' => $fieldTiming, 'rateRows' => $rateRows]);
+?>
+<link rel="stylesheet" href="<?= e(asset('vendor/dockview/dockview.css')) ?>">
+<link rel="stylesheet" href="<?= e(asset('css/screen.css')) ?>">
+
+<div class="flag-banner" id="flag-banner" role="status" aria-live="assertive" hidden></div>
+
+<header class="hdr screen-head" id="hdr">
+	<?= partial('strategy/_sheet_bar', ['plan' => $plan, 'mode' => $mode, 'modeName' => $modeName, 'event' => $event, 'entry' => $entry, 'telemetry' => $telemetry, 'fieldTiming' => $fieldTiming, 'zone' => $zone, 'screen' => true]) ?>
+	<div class="screen-bar" id="screen-bar">
+		<span class="focus-pick" id="focus-pick" role="group" aria-label="Focus car and comparison">
+			<label>Focus <select id="focus-car" title="The car the competitor windows are about"><option value="">Our car</option></select></label>
+			<label>vs <select id="focus-set" title="Which cars the focus car is compared with">
+				<option value="near">2 ahead + 2 behind in class</option>
+				<option value="class">Its class</option>
+				<option value="field">The whole field</option>
+				<option value="list">Watch list…</option>
+				<option value="none">None</option>
+			</select></label>
+			<input id="focus-list" class="focus-list" placeholder="Cars: 12, 44, 7" title="The cars to compare with, by number" hidden>
+		</span>
+		<span class="sp"></span>
+		<label class="screen-preset">Layout <select id="screen-preset"></select></label>
+		<button type="button" class="btn btn-s" id="screen-reset" title="Put this layout back as the preset has it">Reset</button>
+		<button type="button" class="btn btn-s" id="screen-add" title="Open a window (Ctrl-K)" aria-haspopup="dialog">Add window <kbd>Ctrl K</kbd></button>
+	</div>
+</header>
+
+<!-- Always there: flag, pit call, fuel, feeds, penalties (public/js/screen-alerts.js). Shrinks to icons, never closes. -->
+<div class="alert-strip" id="alert-strip" role="status" aria-live="polite"></div>
+
+<div class="screen-dock" id="screen-dock" data-dock data-popout="<?= e(url('/popout.html')) ?>"></div>
+<div class="screen-phone" id="screen-phone" data-dock hidden></div>
+
+<!-- Every window's panel, until the dock opens it -->
+<div class="window-park" id="window-park" hidden>
+	<?= $window('boxes') ?>
+	<p class="live-fuel-note" id="live-fuel-note" data-window-part="boxes" hidden></p>
+	<?= $window('timeline') ?>
+	<?= $window('lap-clock') ?>
+	<?= $window('tires') ?>
+	<?= $window('laps') ?>
+	<?= $window('laps-hint') ?>
+	<?= $window('runs') ?>
+	<?= $window('fuel-plan') ?>
+	<?= $window('strategy') ?>
+	<?= $window('pressures') ?>
+	<?= $window('stops') ?>
+	<?= $window('track-map') ?>
+	<?= $window('field') ?>
+	<?= $window('race-control') ?>
+	<?= $window('flags') ?>
+	<?= $window('stats') ?>
+	<?= $window('plan-numbers') ?>
+	<?= $window('driver-rates') ?>
+</div>
+
+<div class="palette" id="palette" role="dialog" aria-label="Open a window" hidden>
+	<input id="palette-q" placeholder="Open a window…" autocomplete="off" aria-controls="palette-list">
+	<ul id="palette-list" role="listbox"></ul>
+</div>
+<div class="ctx-menu" id="ctx-menu" role="menu" hidden></div>
+
+<script type="application/json" id="strategy-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
+<script src="<?= e(asset('js/fuel-anchor.js')) ?>" defer></script>
+<script src="<?= e(asset('js/strategy-engine.js')) ?>" defer></script>
+<script src="<?= e(asset('js/strategy-rivals.js')) ?>" defer></script>
+<script src="<?= e(asset('js/inline-edit.js')) ?>" defer></script>
+<script src="<?= e(asset('js/sheet-layout.js')) ?>" defer></script>
+<script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>
+<script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>
+<script src="<?= e(asset('js/lap-sectors-core.js')) ?>" defer></script>
+<script src="<?= e(asset('js/lap-sectors.js')) ?>" defer></script>
+<script src="<?= e(asset('js/sheet-hub.js')) ?>" defer></script>
+<script src="<?= e(asset('js/sheet-windows.js')) ?>" defer></script>
+<script src="<?= e(asset('js/sheet-kit.js')) ?>" defer></script>
+<script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
+<script src="<?= e(asset('js/windows/sheet-panels.js')) ?>" defer></script>
+<script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
+<script src="<?= e(asset('js/race-control.js')) ?>" defer></script>
+<?php if (!empty($fieldTiming)): ?>
+<script src="<?= e(asset('js/rmonitor.js')) ?>" defer></script>
+<!-- field-timing.js loads in the leader tab only (screen.js): one timing socket per browser -->
+<script type="application/json" id="field-timing-src"><?= json_encode(asset('js/field-timing.js'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
+<?php endif; ?>
+<?php if ($mode === 'race'): ?>
+<script src="<?= e(asset('js/strategy-model.js')) ?>" defer></script>
+<script src="<?= e(asset('js/strategy-panel.js')) ?>" defer></script>
+<?php endif; ?>
+<script src="<?= e(asset('js/windows/adapters.js')) ?>" defer></script>
+<script src="<?= e(asset('vendor/dockview/dockview-core.min.js')) ?>" defer></script>
+<script src="<?= e(asset('js/screen-layouts.js')) ?>" defer></script>
+<script src="<?= e(asset('js/screen-alerts.js')) ?>" defer></script>
+<script src="<?= e(asset('js/screen-focus.js')) ?>" defer></script>
+<script src="<?= e(asset('js/screen.js')) ?>" defer></script>

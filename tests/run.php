@@ -3110,6 +3110,52 @@ foreach (['GET', 'POST'] as $m) {
 	$route = $upRouter->match(new Request($m, '/me/prefs/sheet-layout'));
 	check($route !== null && empty($route['options']['public']) && ($route['options']['csrf'] ?? true) !== false && !isset($route['options']['perm']), "prefs routes: {$m} needs sign-in, any role, and the form token");
 }
+// The control screen's layout (sheet-screen): versioned, any preset name, dockview's layout inside checked for shape and size only.
+$scCall = function (string $method, ?string $raw, ?string $body) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = $raw !== null ? 'rw_session=' . $raw : '';
+	$server = ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json'];
+	if ($raw !== null) {
+		$server['HTTP_X_CSRF_TOKEN'] = hash_hmac('sha256', 'csrf|' . hash('sha256', $raw), app_key());
+	}
+	$req = new Request($method, '/me/prefs/sheet-screen', [], [], $server);
+	if ($body !== null) {
+		(new ReflectionProperty($req, 'rawBody'))->setValue($req, $body);
+	}
+	return \RaceWorks\Core\App::handle($req);
+};
+$scDock = ['grid' => ['root' => ['type' => 'branch', 'data' => [['type' => 'leaf', 'data' => ['views' => ['laps'], 'activeView' => 'laps', 'id' => '1'], 'size' => 800]], 'size' => 600], 'width' => 800, 'height' => 600, 'orientation' => 'HORIZONTAL'],
+	'panels' => ['laps' => ['id' => 'laps', 'contentComponent' => 'laps', 'title' => 'Lap list']], 'activeGroup' => '1'];
+$scDoc = ['v' => 1, 'active' => 'timing', 'compact' => true, 'docks' => ['timing' => $scDock]];
+check($scCall('GET', null, null)->status === 401, 'screen prefs: signed out is refused');
+check($upJson($scCall('GET', $upRaw1, null))['layout'] === null, 'screen prefs: nothing saved reads as null');
+check($scCall('POST', $upRaw1, json_encode(['layout' => $scDoc]))->status === 200, 'screen prefs: a layout saves');
+check($upJson($scCall('GET', $upRaw1, null))['layout'] === $scDoc, 'screen prefs: it comes back as saved');
+check($upJson($upCall('GET', $upRaw1, null))['layout'] === ['preset' => 'dense'], 'screen prefs: kept apart from the long page\'s layout');
+check($upJson($scCall('GET', $upRaw2, null))['layout'] === null, 'screen prefs: another user does not see it');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer']) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'docks' => []], 'screen prefs: compact and docks default to off and none');
+foreach ([
+	'another version' => ['v' => 2, 'active' => 'timing'],
+	'no version' => ['active' => 'timing'],
+	'a bad preset name' => ['v' => 1, 'active' => 'Time ing'],
+	'a non-boolean compact' => ['v' => 1, 'active' => 'timing', 'compact' => 'yes'],
+	'a dock that is not an object' => ['v' => 1, 'active' => 'timing', 'docks' => ['timing' => 'x']],
+	'a bad dock name' => ['v' => 1, 'active' => 'timing', 'docks' => ['../x' => $scDock]],
+	'too many docks' => ['v' => 1, 'active' => 'timing', 'docks' => array_fill_keys(array_map(fn ($i) => 'p' . $i, range(1, 13)), $scDock)],
+	'a long string' => ['v' => 1, 'active' => 'timing', 'docks' => ['timing' => ['panels' => ['x' => str_repeat('y', 501)]]]],
+	'nesting past 32 levels' => ['v' => 1, 'active' => 'timing', 'docks' => ['timing' => array_reduce(range(1, 40), fn ($c) => ['a' => $c], [])]],
+] as $why => $bad) {
+	check(\RaceWorks\UserPrefs::clean('sheet-screen', $bad) === null, 'screen prefs: refused, ' . $why);
+}
+check($scCall('POST', $upRaw1, json_encode(['layout' => ['v' => 2, 'active' => 'timing']]))->status === 422, 'screen prefs endpoint: a bad document is refused (422)');
+$scBig = ['v' => 1, 'active' => 'timing', 'docks' => ['timing' => ['panels' => array_fill_keys(array_map(fn ($i) => 'w' . $i, range(1, 200)), str_repeat('z', 400))]]];
+check(strlen(json_encode(['layout' => $scBig])) > 61440 && $scCall('POST', $upRaw1, json_encode(['layout' => $scBig]))->status === 413, 'screen prefs endpoint: a body over 60 KB is refused');
+check($upJson($scCall('GET', $upRaw1, null))['layout'] === $scDoc, 'screen prefs endpoint: refused saves leave the stored layout alone');
+foreach (['GET', 'POST'] as $m) {
+	$route = $upRouter->match(new Request($m, '/me/prefs/sheet-screen'));
+	check($route !== null && empty($route['options']['public']) && ($route['options']['csrf'] ?? true) !== false && !isset($route['options']['perm']), "screen prefs routes: {$m} needs sign-in, any role, and the form token");
+}
+
 // Deleting a login takes its preferences with it.
 db()->run('DELETE FROM users WHERE id = :u', ['u' => $upU2]);
 check((int) db()->value('SELECT COUNT(*) FROM user_prefs WHERE user_id = :u', ['u' => $upU2]) === 0, 'user prefs: deleting a login deletes its preferences');
@@ -3367,6 +3413,16 @@ check(str_contains($tsPageV, 'id="sector-editor"') && !str_contains($tsPageV, 'i
 check(str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsEngineer)->body, '/tracks/' . $tsTrack . '/sectors') && str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsViewer)->body, 'View sectors'), 'track page: links to the editor, or to the read-only view');
 $tsSheet = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer)->body;
 check(str_contains($tsSheet, 'id="lap-clock" data-map-url="/strategy/' . $tsPlan . '/map.json"') && str_contains($tsSheet, 'js/lap-sectors-core.js') && str_contains($tsSheet, 'js/lap-sectors.js'), 'run sheet: the lap clock knows where its map data is and loads the sector scripts');
+// ── The control screen (/strategy/{id}/screen) ───────────────────────────────
+$csRes = $tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsEngineer);
+$csPage = $csRes->body;
+preg_match_all('/data-window="([a-z][a-z0-9-]*)"/', $tsSheet, $csLong);
+preg_match_all('/data-window="([a-z][a-z0-9-]*)"/', $csPage, $csDock);
+check($csRes->status === 200 && $csLong[1] !== [] && array_diff($csLong[1], $csDock[1]) === [], 'control screen: renders with every window the long page has');
+check(str_contains($csPage, 'id="screen-dock"') && str_contains($csPage, 'id="alert-strip"') && str_contains($csPage, 'id="window-park" hidden') && str_contains($csPage, 'vendor/dockview/dockview-core.min.js') && str_contains($csPage, 'js/screen.js'), 'control screen: the dock, the alert strip and the parked windows, with the dock scripts');
+check(!preg_match('/<script[^>]+field-timing\.js/', $csPage) && str_contains($csPage, 'id="field-timing-src"') && preg_match('/<script[^>]+field-timing\.js/', $tsSheet) === 1, 'control screen: field-timing.js waits for the leader tab; the long page loads it as before');
+check(str_contains($tsSheet, '/strategy/' . $tsPlan . '/screen') && str_contains($csPage, 'href="/strategy/' . $tsPlan . '"'), 'control screen: the sheet menu links to it, and it links back to the long page');
+check(str_contains($tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsViewer)->body, 'id="screen-dock"'), 'control screen: a viewer gets it too');
 // ── Mark car retired (the run sheet's menu) ──────────────────────────────────
 $rtPost = fn (string $who, string $body) => $tsCall('POST', '/strategy/' . $tsPlan . '/retired', $who, null, $body);
 $rtRow = fn () => $a->find('strategy_plans', $tsPlan);

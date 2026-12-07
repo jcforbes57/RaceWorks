@@ -1,0 +1,468 @@
+/*
+ * screen.js: the run sheet's control screen (/strategy/{id}/screen).
+ *
+ * The run sheet's windows (public/js/sheet-windows.js) in a dock
+ * (dockview-core, public/vendor/dockview): tabs, splits, floating windows,
+ * pop-outs to another monitor, collapse, maximise. Ctrl-K (or "Add window")
+ * opens the palette; right-clicking a tab bar opens the "Add window" menu.
+ * Layouts are presets (public/js/screen-layouts.js), each kept per person as
+ * arranged (user_prefs "sheet-screen"); Reset puts the preset back.
+ *
+ * Above the dock: the sheet's status strip, the focus car and comparison set
+ * (public/js/screen-focus.js; the Field and Rivals windows mark them), and
+ * the alert strip (public/js/screen-alerts.js).
+ *
+ * Phones (narrow screens) get no dock: the preset's windows stacked, one open
+ * at a time, data entry windows first.
+ *
+ * One hub per sheet per browser (public/js/sheet-hub.js): only its leader tab
+ * loads field-timing.js, so a second screen tab opens no second timing socket.
+ */
+(function () {
+	'use strict';
+	var bootEl = document.getElementById('strategy-boot');
+	var dockEl = document.getElementById('screen-dock');
+	if (!bootEl || !dockEl || !window.RWWindows || !window.RWHub || !window.RWScreenLayouts) { return; }
+	var boot = JSON.parse(bootEl.textContent);
+	var W = window.RWWindows, L = window.RWScreenLayouts, A = window.RWScreenAlerts, F = window.RWScreenFocus, S = window.RWStrategy;
+	var DV = window['dockview-core'];
+	var hub = window.RWHub.forSheet(boot.planId);
+	var mode = boot.plan.mode || 'race';
+	var park = document.getElementById('window-park');
+	var phoneEl = document.getElementById('screen-phone');
+	var $ = function (id) { return document.getElementById(id); };
+
+	function log(msg) { if (window.console) { console.warn(new Date().toISOString() + ' screen: ' + msg); } }
+
+	// The windows this sheet has: registered for its mode, with a panel on the page.
+	var defs = W.list(mode).filter(function (d) { return W.rootOf(d.id); });
+	var have = defs.map(function (d) { return d.id; });
+	var entryIds = defs.filter(function (d) { return d.entry; }).map(function (d) { return d.id; });
+	function title(id) { var d = W.get(id); return d ? d.title : id; }
+
+	var ftBoot = (function () { var el = $('field-timing-boot'); try { return el ? JSON.parse(el.textContent) : null; } catch (e) { return null; } })();
+	var ourCar = ftBoot && ftBoot.car ? String(ftBoot.car) : '';
+
+	// ── The leader tab holds the timing socket ──────────────────────────────
+	hub.onLeader(function () {
+		var src = $('field-timing-src');
+		if (!src || window.RWField) { return; }
+		var s = document.createElement('script');
+		s.src = JSON.parse(src.textContent);
+		document.body.appendChild(s);
+	});
+
+	// ── The saved layout ────────────────────────────────────────────────────
+	var prefs = L.read(boot.screen);
+	var saveTimer = null;
+	function save() {
+		clearTimeout(saveTimer);
+		saveTimer = setTimeout(function () {
+			if (!window.RW || !boot.me) { return; }
+			window.RW.postJSON('/me/prefs/sheet-screen', { layout: L.fit(prefs) }).catch(function (e) { log('layout not saved (' + (e && e.status) + ')'); });
+		}, 1500);
+	}
+
+	// ── A window's frame: the panel, and a note while the panel has nothing to show ──
+	function frame(id) {
+		var el = document.createElement('div');
+		el.className = 'dock-body';
+		el.setAttribute('data-dock', id);
+		var d = W.get(id);
+		if (d && d.wrap) { el.classList.add(d.wrap); }
+		var empty = document.createElement('p');
+		empty.className = 'dock-empty empty';
+		empty.textContent = title(id) + ': nothing to show yet. It fills in when the sheet has data for it.';
+		el.appendChild(empty);
+		return el;
+	}
+	// A collapsible panel (<details>) opens in its window, and closes when the window does: some draw only while open.
+	function open(id, el) {
+		var root = W.mount(id, el, hub);
+		if (root && root.tagName === 'DETAILS' && !root.open) { root.open = true; }
+		decorate();
+	}
+	function close(id) {
+		var root = W.rootOf(id);
+		W.unmount(id, park);
+		if (root && root.tagName === 'DETAILS') { root.open = false; }
+	}
+
+	// Some windows lay out by their size (the timeline's labels, the lap list's scroll): redraw them after a resize.
+	var resizeTimer = null;
+	function redrawSized() {
+		clearTimeout(resizeTimer);
+		resizeTimer = setTimeout(function () {
+			['timeline', 'laps'].forEach(function (id) {
+				if (W.isMounted(id)) { W.get(id).render(W.rootOf(id), hub); }
+			});
+		}, 200);
+	}
+
+	// ── Phones: the preset's windows stacked, one open at a time ───────────
+	var phone = window.matchMedia ? window.matchMedia('(max-width: 760px)') : { matches: false };
+	var api = null;
+
+	function buildPhone() {
+		phoneEl.hidden = false;
+		dockEl.hidden = true;
+		Array.prototype.slice.call(phoneEl.querySelectorAll('.phone-win')).forEach(function (sec) { close(sec.getAttribute('data-win')); sec.remove(); });
+		var order = L.phoneOrder(prefs.active, have, entryIds);
+		order.forEach(function (id, i) {
+			var sec = document.createElement('section');
+			sec.className = 'phone-win';
+			sec.setAttribute('data-win', id);
+			var head = document.createElement('button');
+			head.type = 'button';
+			head.className = 'phone-head';
+			head.textContent = title(id);
+			head.setAttribute('aria-expanded', 'false');
+			var body = frame(id);
+			body.hidden = true;
+			head.addEventListener('click', function () { showPhone(id); });
+			sec.appendChild(head);
+			sec.appendChild(body);
+			phoneEl.appendChild(sec);
+			if (i === 0) { showPhone(id); }
+		});
+	}
+	function showPhone(id) {
+		Array.prototype.forEach.call(phoneEl.querySelectorAll('.phone-win'), function (sec) {
+			var win = sec.getAttribute('data-win');
+			var body = sec.querySelector('.dock-body');
+			var on = win === id && body.hidden;
+			if (!on && !body.hidden) { close(win); body.hidden = true; }
+			if (on) { body.hidden = false; open(win, body); }
+			sec.querySelector('.phone-head').setAttribute('aria-expanded', on ? 'true' : 'false');
+			sec.classList.toggle('open', on);
+		});
+	}
+
+	// ── The dock ────────────────────────────────────────────────────────────
+
+	function popoutOptions() {
+		return {
+			popoutUrl: dockEl.getAttribute('data-popout') || undefined,
+			onDidOpen: function (e) { W.addDocument(e.window.document); },
+			onWillClose: function (e) { W.removeDocument(e.window.document); }
+		};
+	}
+
+	/** The buttons on each group's tab bar: collapse, float, pop out, maximise. */
+	function groupActions(group) {
+		var el = document.createElement('div');
+		el.className = 'dock-actions';
+		var params = null;
+		var saved = null;
+		function btn(label, tip, fn) {
+			var b = document.createElement('button');
+			b.type = 'button';
+			b.className = 'dock-act';
+			b.textContent = label;
+			b.title = tip;
+			b.addEventListener('click', function (e) { e.stopPropagation(); fn(b); });
+			el.appendChild(b);
+			return b;
+		}
+		btn('▁', 'Collapse to its tabs / open again', function (b) {
+			var g = params.group;
+			var collapsed = g.element.classList.toggle('dock-collapsed');
+			b.textContent = collapsed ? '▔' : '▁';
+			if (g.api.location.type !== 'grid') { return; }
+			if (collapsed) {
+				saved = g.api.height;
+				g.api.setSize({ height: 36 });
+			} else if (saved) {
+				g.api.setSize({ height: saved });
+			}
+		});
+		btn('⧉', 'Float over the dock', function () {
+			if (params.group.api.location.type === 'grid') { params.containerApi.addFloatingGroup(params.group); }
+		});
+		btn('↗', 'Pop out into its own window (another monitor)', function () {
+			params.containerApi.addPopoutGroup(params.group, popoutOptions());
+		});
+		btn('⛶', 'Maximise / restore', function () {
+			var g = params.group;
+			if (g.api.isMaximized()) { g.api.exitMaximized(); } else { g.api.maximize(); }
+		});
+		return { element: el, init: function (p) { params = p; }, dispose: function () {} };
+	}
+
+	function addWindow(id, near) {
+		if (!api) { return showPhone(id); }
+		var p = api.getPanel(id);
+		if (p) { p.api.setActive(); return; }
+		var ref = near || (api.activePanel ? api.activePanel.id : null);
+		api.addPanel({ id: id, component: id, title: title(id), position: ref && api.getPanel(ref) ? { referencePanel: ref, direction: 'within' } : undefined });
+	}
+
+	function build(presetId) {
+		api.clear();
+		var steps = L.plan(presetId, have);
+		steps.forEach(function (s) {
+			api.addPanel({ id: s.id, component: s.id, title: title(s.id), position: s.ref ? { referencePanel: s.ref, direction: s.where } : undefined });
+		});
+		// Sizes the preset asks for (the header boxes and timeline are short).
+		steps.forEach(function (s) {
+			var size = L.size(presetId, s.id);
+			var p = size && api.getPanel(s.id);
+			if (p && p.group.api.location.type === 'grid') { p.group.api.setSize(size); }
+		});
+		if (steps.length) { api.getPanel(steps[0].id).api.setActive(); }
+	}
+
+	function load(presetId) {
+		var dock = prefs.docks[presetId];
+		var wins = dock ? L.dockWindows(dock) : [];
+		if (dock && wins.length && wins.every(function (id) { return have.indexOf(id) >= 0; })) {
+			try {
+				api.fromJSON(dock);
+				return;
+			} catch (e) {
+				log('saved layout "' + presetId + '" could not be restored (' + e.message + '); using the preset');
+			}
+		}
+		build(presetId);
+	}
+
+	var restoring = false;
+	function keepLayout() {
+		if (restoring || !api) { return; }
+		try { prefs.docks[prefs.active] = api.toJSON(); } catch (e) { log('layout not read: ' + e.message); return; }
+		save();
+	}
+
+	function buildDock() {
+		dockEl.hidden = false;
+		phoneEl.hidden = true;
+		api = DV.createDockview(dockEl, {
+			theme: DV.themeDark,
+			className: 'rw-dock',
+			defaultRenderer: 'always',
+			popoutUrl: dockEl.getAttribute('data-popout') || undefined,
+			createComponent: function (o) {
+				var el = frame(o.name);
+				return {
+					element: el,
+					init: function () { open(o.name, el); },
+					dispose: function () { close(o.name); }
+				};
+			},
+			createRightHeaderActionComponent: groupActions,
+			getTabContextMenuItems: function () {
+				return ['close', 'float', 'popout', 'maximize', 'separator', { label: 'Add window…', action: function () { palette.show(); } }];
+			}
+		});
+		restoring = true;
+		load(prefs.active);
+		restoring = false;
+		api.onDidLayoutChange(function () { keepLayout(); redrawSized(); });
+		api.onDidAddPopoutGroup(function (p) { if (p && p.window) { W.addDocument(p.window.document); } });
+		api.onDidRemovePopoutGroup(function (p) { if (p && p.window) { W.removeDocument(p.window.document); } });
+		window.addEventListener('resize', redrawSized);
+	}
+
+	function usePreset(id) {
+		if (api) { keepLayout(); }
+		prefs.active = id;
+		save();
+		if (api) { restoring = true; load(id); restoring = false; } else { buildPhone(); }
+	}
+
+	// ── Top bar: layout menu ────────────────────────────────────────────────
+	var presetSel = $('screen-preset');
+	L.PRESETS.forEach(function (p) {
+		var o = document.createElement('option');
+		o.value = p.id;
+		o.textContent = p.label;
+		presetSel.appendChild(o);
+	});
+	presetSel.value = prefs.active;
+	presetSel.addEventListener('change', function () { usePreset(presetSel.value); });
+	$('screen-reset').addEventListener('click', function () {
+		delete prefs.docks[prefs.active];
+		save();
+		if (api) { restoring = true; build(prefs.active); restoring = false; keepLayout(); } else { buildPhone(); }
+	});
+	$('screen-add').addEventListener('click', function () { palette.show(); });
+
+	// ── The palette (Ctrl-K) and the right-click menu ──────────────────────
+	var palette = (function () {
+		var box = $('palette'), q = $('palette-q'), list = $('palette-list');
+		var items = [], at = 0;
+		function entries() {
+			var wins = have.map(function (id) {
+				return { label: title(id), note: (api ? api.getPanel(id) : W.isMounted(id)) ? 'open' : '', run: function () { addWindow(id); } };
+			});
+			var lay = L.PRESETS.map(function (p) { return { label: 'Layout: ' + p.label, note: p.id === prefs.active ? 'now' : '', run: function () { presetSel.value = p.id; usePreset(p.id); } }; });
+			return wins.concat(lay, [{ label: 'Reset this layout to its preset', note: '', run: function () { $('screen-reset').click(); } }]);
+		}
+		function paint() {
+			var t = q.value.trim().toLowerCase();
+			items = entries().filter(function (e) { return !t || e.label.toLowerCase().indexOf(t) >= 0; });
+			at = Math.min(at, Math.max(0, items.length - 1));
+			list.textContent = '';
+			items.forEach(function (e, i) {
+				var li = document.createElement('li');
+				li.setAttribute('role', 'option');
+				li.className = i === at ? 'on' : '';
+				li.setAttribute('aria-selected', i === at ? 'true' : 'false');
+				li.textContent = e.label;
+				if (e.note) { var n = document.createElement('small'); n.textContent = e.note; li.appendChild(n); }
+				li.addEventListener('mousedown', function (ev) { ev.preventDefault(); pick(i); });
+				list.appendChild(li);
+			});
+		}
+		function pick(i) { var e = items[i]; hide(); if (e) { e.run(); } }
+		function show() { box.hidden = false; q.value = ''; at = 0; paint(); q.focus(); }
+		function hide() { box.hidden = true; }
+		q.addEventListener('input', function () { at = 0; paint(); });
+		q.addEventListener('keydown', function (e) {
+			if (e.key === 'ArrowDown') { at = Math.min(items.length - 1, at + 1); paint(); e.preventDefault(); }
+			else if (e.key === 'ArrowUp') { at = Math.max(0, at - 1); paint(); e.preventDefault(); }
+			else if (e.key === 'Enter') { pick(at); e.preventDefault(); }
+			else if (e.key === 'Escape') { hide(); }
+		});
+		q.addEventListener('blur', hide);
+		document.addEventListener('keydown', function (e) {
+			if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); if (box.hidden) { show(); } else { hide(); } }
+		});
+		return { show: show, hide: hide };
+	})();
+
+	(function contextMenu() {
+		var menu = $('ctx-menu');
+		function hide() { menu.hidden = true; }
+		dockEl.addEventListener('contextmenu', function (e) {
+			// Over a tab bar's empty part or an empty dock: our menu. Tabs have dockview's; panels keep the browser's.
+			if (!e.target.closest('.dv-void-container, .dv-watermark, .dv-tabs-and-actions-container') || e.target.closest('.dv-tab')) { return; }
+			e.preventDefault();
+			menu.textContent = '';
+			var head = document.createElement('div');
+			head.className = 'ctx-head';
+			head.textContent = 'Add window';
+			menu.appendChild(head);
+			var group = e.target.closest('.dv-groupview');
+			var near = null;
+			if (group && api) {
+				api.groups.forEach(function (g) { if (g.element === group && g.activePanel) { near = g.activePanel.id; } });
+			}
+			have.filter(function (id) { return !api.getPanel(id); }).forEach(function (id) {
+				var b = document.createElement('button');
+				b.type = 'button';
+				b.setAttribute('role', 'menuitem');
+				b.textContent = title(id);
+				b.addEventListener('click', function () { hide(); addWindow(id, near); });
+				menu.appendChild(b);
+			});
+			if (menu.childElementCount === 1) { menu.appendChild(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'Every window is open.' })); }
+			menu.style.left = Math.min(e.clientX, window.innerWidth - 220) + 'px';
+			menu.style.top = Math.min(e.clientY, window.innerHeight - 40) + 'px';
+			menu.hidden = false;
+		});
+		document.addEventListener('click', function (e) { if (!menu.contains(e.target)) { hide(); } });
+		document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hide(); } });
+	})();
+
+	// ── Focus car and comparison set ────────────────────────────────────────
+	var carSel = $('focus-car'), setSel = $('focus-set'), listIn = $('focus-list');
+	var focusKey = 'rw-screen-focus-' + boot.planId;
+	var focus = F.clean((function () { try { return JSON.parse(sessionStorage.getItem(focusKey) || 'null'); } catch (e) { return null; } })());
+
+	function session() { var f = window.RWField && window.RWField.read ? window.RWField.read() : null; return f ? f.session : null; }
+
+	function paintFocus() {
+		setSel.value = focus.set;
+		listIn.hidden = focus.set !== 'list';
+		if (document.activeElement !== listIn) { listIn.value = focus.list.join(', '); }
+		var s = session();
+		var cars = s && typeof s.order === 'function' ? s.order() : [];
+		var want = [''].concat(cars.map(function (c) { return String(c.number); }));
+		if (focus.car && want.indexOf(focus.car) < 0) { want.push(focus.car); }
+		var have2 = Array.prototype.map.call(carSel.options, function (o) { return o.value; });
+		if (want.join('|') !== have2.join('|')) {
+			carSel.textContent = '';
+			want.forEach(function (n) {
+				var o = document.createElement('option');
+				o.value = n;
+				var c = n && s ? s.byNumber(n) : null;
+				o.textContent = !n ? 'Our car' + (ourCar ? ' #' + ourCar : '') : '#' + n + (c && s.classes[c.classId] ? ' · ' + s.classes[c.classId] : '') + (c && c.name ? ' · ' + c.name : '');
+				carSel.appendChild(o);
+			});
+		}
+		carSel.value = focus.car;
+	}
+	function setFocus(f) {
+		focus = F.clean(f);
+		try { sessionStorage.setItem(focusKey, JSON.stringify(focus)); } catch (e) { /* private mode: the tab keeps it */ }
+		hub.publish('focus', focus);
+	}
+	carSel.addEventListener('change', function () { setFocus(Object.assign({}, focus, { car: carSel.value })); });
+	setSel.addEventListener('change', function () { setFocus(Object.assign({}, focus, { set: setSel.value })); if (setSel.value === 'list') { listIn.focus(); } });
+	listIn.addEventListener('change', function () { setFocus(Object.assign({}, focus, { list: listIn.value })); });
+	hub.on('focus', function (f) { focus = F.clean(f); paintFocus(); decorate(); });
+	if (!hub.get('focus')) { hub.publish('focus', focus); }
+
+	/**
+	 * The Field and Rivals windows mark the focus car and its comparison set
+	 * (their own scripts draw the tables; the marks go on after each draw).
+	 */
+	function decorate() {
+		var s = session();
+		var car = F.carOf(focus, ourCar);
+		var set = F.compare(s, focus, ourCar);
+		[['ft-rows', 1], ['strategy-rivals', 1]].forEach(function (t) {
+			var host = W.byId(t[0]);
+			if (!host) { return; }
+			Array.prototype.forEach.call(host.querySelectorAll('tr'), function (tr) {
+				var td = tr.children[t[1]];
+				if (!td || td.tagName !== 'TD') { return; }
+				var m = /#([A-Za-z0-9]+)/.exec(td.textContent);
+				var n = m ? m[1] : null;
+				tr.classList.toggle('fc-focus', !!n && n === car);
+				tr.classList.toggle('fc-compare', !!n && set.indexOf(n) >= 0);
+				tr.classList.toggle('fc-other', !!n && n !== car && set.indexOf(n) < 0 && focus.set !== 'field');
+			});
+		});
+	}
+	var decorQueued = false;
+	function decorateSoon() {
+		if (decorQueued) { return; }
+		decorQueued = true;
+		setTimeout(function () { decorQueued = false; paintFocus(); decorate(); }, 0);
+	}
+	document.addEventListener('rw:field', decorateSoon);
+	// Rivals redraw on their own clock (every few seconds): keep their marks.
+	setInterval(decorate, 2000);
+
+	// ── The alert strip ─────────────────────────────────────────────────────
+	var strip = $('alert-strip');
+	var rcSummary = [];
+	var alertSig = null;
+	document.addEventListener('rw:race-control', function (e) { rcSummary = (e.detail && e.detail.summary) || []; paintAlerts(); });
+	function paintAlerts() {
+		if (!A || !strip) { return; }
+		var v = hub.get('sheet') || {};
+		var list = A.alerts({
+			mode: mode, raceOver: v.raceOver, official: v.official, telemetry: v.telemetry, readout: v.readout,
+			pit: v.readout && S ? S.pitIn(v.readout) : null, chips: v.chips, raceControl: rcSummary,
+			car: ourCar, ours: ftBoot ? ftBoot.ours : []
+		});
+		var sig = JSON.stringify(list) + prefs.compact;
+		if (sig === alertSig) { return; }
+		alertSig = sig;
+		A.draw(strip, list, prefs.compact, function (compact) { prefs.compact = compact; save(); alertSig = null; paintAlerts(); });
+	}
+	hub.on('sheet', paintAlerts);
+	document.addEventListener('rw:timing', function () { setTimeout(paintAlerts, 0); });
+	setInterval(paintAlerts, 1000);
+
+	// ── Start ───────────────────────────────────────────────────────────────
+	if (phone.matches || !DV) { buildPhone(); } else { buildDock(); }
+	if (phone.addEventListener) {
+		phone.addEventListener('change', function () { window.location.reload(); });
+	}
+	paintFocus();
+	paintAlerts();
+})();

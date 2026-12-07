@@ -323,6 +323,27 @@ final class StrategyController {
 	}
 
 	public function show(Request $request, string $id): string {
+		return view('strategy/show', $this->sheetView($id));
+	}
+
+	/**
+	 * The control screen: the run sheet's panels as dockable windows
+	 * (public/js/screen.js). The same panels and boot as the long page, with
+	 * every panel shown (the dock decides what is open) and this person's
+	 * saved screen layout.
+	 */
+	public function screen(Request $request, string $id): string {
+		$data = $this->sheetView($id);
+		$data['title'] = $data['plan']['name'] . ' · Control screen';
+		// The site's top bar and footer give way to the screen's own bar (public/css/screen.css).
+		$data['bodyClass'] = 'screen-page';
+		$data['boot']['layout'] = ['preset' => 'dense'];
+		$data['boot']['screen'] = Auth::userId() !== null ? \RaceWorks\UserPrefs::get(db(), Auth::userId(), \RaceWorks\UserPrefs::SHEET_SCREEN) : null;
+		return view('strategy/screen', $data);
+	}
+
+	/** What the run sheet's pages draw from: the plan, its event and car, the field's boot and the sheet's boot JSON. */
+	private function sheetView(string $id): array {
 		$plan = $this->plan($id);
 		$telemetry = (new Telemetry(scope()))->statusForPlan($plan);
 		$event = scope()->findOrFail('events', $plan['event_id']);
@@ -330,7 +351,7 @@ final class StrategyController {
 			'SELECT en.*, a.nickname FROM event_entries en JOIN assets a ON a.id = en.asset_id WHERE en.id = :id AND en.team_id = :team_id',
 			['id' => $plan['entry_id']],
 		) : null;
-		return view('strategy/show', [
+		return [
 			'title' => $plan['name'] . ' · Run sheet',
 			'nav' => 'strategy',
 			'wide' => true,
@@ -394,7 +415,7 @@ final class StrategyController {
 					'kmPerUnit' => distance_unit() === 'mi' ? Units::KM_PER_MILE : 1,
 				],
 			],
-		]);
+		];
 	}
 
 	/** Polled by every open sheet. Returns laps only when the revision moved. */

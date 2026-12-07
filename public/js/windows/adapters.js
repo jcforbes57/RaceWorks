@@ -3,9 +3,7 @@
  * Strategy and Rivals (strategy-panel.js, strategy-rivals.js), Track map
  * (track-map.js), Field (field-timing.js) and Race control (race-control.js).
  * Those scripts find their elements once when the page loads and keep them,
- * so a window only has to move the element; these modules open a collapsed
- * panel while it sits in a dock window (it draws only while open) and put
- * it back as it was when the window closes.
+ * so a window only has to move the element: these modules draw nothing.
  *
  * Also the live field as a hub topic ("field"): the leader tab publishes
  * field-timing.js's session (window.RWField) at most once a second; a tab
@@ -19,29 +17,10 @@
 	var W = window.RWWindows;
 	if (!W) { return; }
 
-	/** In a control-screen window (not on the long page). */
-	function docked(el) { return !!(el.closest && el.closest('[data-dock]')); }
-
-	/** A window over a <details> panel: open while docked, as it was when closed again. */
-	function openWhileDocked(id, title, modes) {
-		var was = {};
-		W.register({
-			id: id, title: title, modes: modes,
-			render: function (el) {
-				if (el.tagName !== 'DETAILS' || !docked(el)) { return; }
-				was[id] = el.open;
-				if (!el.open) { el.open = true; }
-			},
-			dispose: function (el) {
-				if (id in was && el.tagName === 'DETAILS') { el.open = was[id]; delete was[id]; }
-			}
-		});
-	}
-
-	openWhileDocked('strategy', 'Strategy', ['race']);
+	W.register({ id: 'strategy', title: 'Strategy', modes: ['race'] });
 	// Inside the Strategy panel on the long page; its own window on the screen.
 	W.register({ id: 'rivals', title: 'Rivals', modes: ['race'] });
-	openWhileDocked('track-map', 'Track map');
+	W.register({ id: 'track-map', title: 'Track map' });
 	W.register({ id: 'field', title: 'Field' });
 	W.register({ id: 'race-control', title: 'Race control' });
 
