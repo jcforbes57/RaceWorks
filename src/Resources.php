@@ -772,6 +772,7 @@ final class Resources {
 					'event_id' => ['label' => 'Event', 'type' => 'select', 'blank' => '—', 'options' => Lookup::upcomingEvents()],
 					'asset_id' => ['label' => 'Car', 'type' => 'select', 'blank' => '—', 'options' => Lookup::assets()],
 					'is_template' => ['label' => 'Template', 'type' => 'checkbox', 'check_label' => 'Reusable template (copied, never checked off)'],
+					'used_when' => self::usedWhenField(),
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
 				'defaults' => fn ($parent, $request) => [
@@ -873,6 +874,7 @@ final class Resources {
 				'perm' => 'jobs.edit',
 				'fields' => fn () => [
 					'title' => ['label' => 'Name', 'required' => true, 'max' => 160, 'placeholder' => 'Between sessions — 718 Cayman'],
+					'used_when' => self::usedWhenField(),
 					'definition' => ['label' => 'Items', 'type' => 'textarea', 'required' => true, 'wide' => true, 'rows' => 30,
 						'help' => '"## Section" starts a section; then one item per line. Add options after a bar: | note: 140 Nm   | input: mm   | input: mm | fields: FA 1, FA 2   | text   | choice: Save, Discard   | link: pumpout / fuel_next / tires_next / pressures_next / pitlane (these fill in the run sheets).'],
 				],
@@ -1232,6 +1234,19 @@ final class Resources {
 	}
 
 	/** Helpful for tests and docs: which permission a resource needs. */
+	/** When a list is used (migration 053): what the dashboard shows it for. */
+	public const USED_WHEN = [
+		'planning' => 'Before the event (planning)',
+		'track' => 'At the track (race day)',
+		'post' => 'After the race',
+	];
+
+	/** The "When used" field shared by job lists and checklist templates. */
+	public static function usedWhenField(): array {
+		return ['label' => 'When used', 'type' => 'select', 'blank' => 'Any time (not on the dashboard)', 'options' => self::USED_WHEN,
+			'help' => 'Puts the list on the dashboard at that time. Lists started from a template take its setting.'];
+	}
+
 	public static function permFor(string $name): string {
 		return self::get($name)['perm'] ?? 'core.edit';
 	}
