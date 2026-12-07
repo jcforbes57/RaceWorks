@@ -3368,6 +3368,16 @@ check($r['recorded'] === 1 && $r['filled'] === 1 && array_map('intval', array_co
 	'switching back: laps Race Monitor already sent aren\'t counted again');
 check((int) $a->value('SELECT COUNT(DISTINCT lap_no) FROM timing_laps WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar]) === 6
 	&& (int) $a->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar]) === 6, 'every lap once');
+// The backup joins late: no lap in common, but the same start of session (crossed less race time): still one session.
+$rmCar2 = $a->insert('assets', ['kind' => 'car', 'nickname' => '979b', 'base_km' => 0]);
+$rmEntry2 = $a->insert('event_entries', ['event_id' => $rmEvent, 'asset_id' => $rmCar2, 'race_number' => '980']);
+$rmPlan2 = $a->insert('strategy_plans', ['event_id' => $rmEvent, 'entry_id' => $rmEntry2, 'name' => 'Race B', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($rmNow), 'timing_seq_base' => 0]);
+$rmT->record($a->find('strategy_plans', $rmPlan2), $rmCar2, '980', 'redmist:540:35', 'Sunday - 7 hour', [$rmLap(1), $rmLap(2), $rmLap(3)]);
+$r = $rmT->record($a->find('strategy_plans', $rmPlan2), $rmCar2, '980', 'rm:9900:2', 'Race', [$rmLap(6, 1200), $rmLap(7, 1200)]);
+$rm2Rows = $a->all('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $rmPlan2]);
+check($r['session'] === 'redmist:540:35' && $r['recorded'] === 2 && $r['filled'] === 2 && $r['note'] === null && count($rm2Rows) === 7 && $rm2Rows[3]['lap_ms'] === null && (int) $rm2Rows[5]['lap_ms'] === 150000,
+	'source switch with no lap in common: the backup\'s laps 6 and 7 go on the same session (blank rows for the 4 and 5 neither sent)');
 // Not the same session: same lap number and race time, but crossed an hour apart (another session's lap 1).
 $r = $rmT->record(null, $rmCar, '979', 'rm:9900:3', 'Other', [['lap' => 1, 'lap_ms' => 150000, 'total_ms' => 150000, 'crossed_ms' => $rmNow + 150000 + 3000000]]);
 check($r['session'] === 'rm:9900:3' && $r['recorded'] === 1, 'a lap that only looks like a kept one (crossed far apart) isn\'t taken for it');

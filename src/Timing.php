@@ -171,17 +171,23 @@ final class Timing {
 		return str_starts_with($sessionKey, 'redmist:') ? 'redmist' : 'race_monitor';
 	}
 
-	/** How close (ms) two sources' race times for one crossing must be. */
-	public const SAME_CROSSING_TOTAL_MS = 2000;
+	/**
+	 * How close (ms) two sources' starts of one session must be. A lap's start
+	 * of session is when it crossed less its race time; both sources time the
+	 * same race clock, so theirs agree to a second or two, while two
+	 * different sessions start minutes apart at least.
+	 */
+	public const SAME_START_MS = 5000;
 
 	/**
 	 * The key the car's laps of this session are kept under. Normally the key
 	 * itself; a key already noted as an alias, its session's key. Otherwise,
-	 * when one of $laps is a lap already kept for the car from the other
-	 * source (same lap number, race time within SAME_CROSSING_TOTAL_MS,
-	 * crossed within window()), the key is noted as an alias of that one and
-	 * that one is returned: the session's laps go on under one key, whichever
-	 * source sends them.
+	 * when one of $laps belongs to a session already kept for the car from
+	 * the other source (its start, crossed_ms − total_ms, within
+	 * SAME_START_MS of a kept lap's, and the two laps in the same order by
+	 * lap number as by race time), the key is noted as an alias of that one
+	 * and that one is returned: the session's laps go on under one key,
+	 * whichever source sends them, even when the two sent no lap in common.
 	 *
 	 * @param list<array{lap: int, lap_ms: int, total_ms: ?int, crossed_ms: int}> $laps cleaned (cleanLap())
 	 */
@@ -193,25 +199,31 @@ final class Timing {
 		if ($known !== null) {
 			return (string) $known;
 		}
-		$source = self::sourceOfKey($sessionKey);
-		foreach ($laps as $lap) {
-			if ($lap['total_ms'] === null) {
-				continue;
-			}
-			$window = self::window($lap['lap_ms']);
-			$other = $this->s->value(
-				'SELECT session_key FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND lap_no = :lap AND source <> :source AND session_key <> :key
-					AND total_ms BETWEEN :tlo AND :thi AND crossed_at BETWEEN :alo AND :ahi ORDER BY crossed_at LIMIT 1',
-				['asset' => $assetId, 'lap' => $lap['lap'], 'source' => $source, 'key' => $sessionKey,
-					'tlo' => $lap['total_ms'] - self::SAME_CROSSING_TOTAL_MS, 'thi' => $lap['total_ms'] + self::SAME_CROSSING_TOTAL_MS,
-					'alo' => Telemetry::dt($lap['crossed_ms'] - $window), 'ahi' => Telemetry::dt($lap['crossed_ms'] + $window)],
-			);
-			if ($other !== null) {
-				$this->s->execute(
-					'INSERT IGNORE INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :asset, :alias, :key, UTC_TIMESTAMP())',
-					['asset' => $assetId, 'alias' => $sessionKey, 'key' => $other],
-				);
-				return (string) $other;
+		$timed = array_values(array_filter($laps, fn ($l) => $l['total_ms'] !== null));
+		if (!$timed) {
+			return $sessionKey;
+		}
+		$at = array_column($timed, 'crossed_ms');
+		$kept = $this->s->all(
+			'SELECT session_key, lap_no, total_ms, crossed_at FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND source <> :source AND session_key <> :key
+				AND total_ms IS NOT NULL AND crossed_at BETWEEN :from AND :to ORDER BY crossed_at DESC LIMIT 500',
+			['asset' => $assetId, 'source' => self::sourceOfKey($sessionKey), 'key' => $sessionKey,
+				'from' => Telemetry::dt(min($at) - 86_400_000), 'to' => Telemetry::dt(max($at) + 86_400_000)],
+		);
+		foreach ($timed as $lap) {
+			$start = $lap['crossed_ms'] - $lap['total_ms'];
+			foreach ($kept as $k) {
+				$kTotal = (int) $k['total_ms'];
+				$kLap = (int) $k['lap_no'];
+				$sameStart = abs(Telemetry::dtToMs((string) $k['crossed_at']) - $kTotal - $start) <= self::SAME_START_MS;
+				$inOrder = $kLap === $lap['lap'] ? abs($kTotal - $lap['total_ms']) <= self::SAME_START_MS : ($kLap < $lap['lap']) === ($kTotal < $lap['total_ms']);
+				if ($sameStart && $inOrder) {
+					$this->s->execute(
+						'INSERT IGNORE INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :asset, :alias, :key, UTC_TIMESTAMP())',
+						['asset' => $assetId, 'alias' => $sessionKey, 'key' => $k['session_key']],
+					);
+					return (string) $k['session_key'];
+				}
 			}
 		}
 		return $sessionKey;

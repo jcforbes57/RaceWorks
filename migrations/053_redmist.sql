@@ -7,10 +7,10 @@
 -- timing_session_aliases: two timing sessions that are one session seen
 -- through two sources. When a source takes over mid-race, its session key
 -- differs from the one the laps so far were kept under; its first lap that
--- matches a kept lap (same car, lap and race time, crossed at the same
--- moment) records the new key as an alias of the kept one, and every lap
--- under the alias is kept under the kept key (src/Timing.php), so no lap is
--- counted twice and the sheet goes on filling.
+-- belongs to the kept session (the same car, and the same start of session:
+-- when it crossed less its race time) records the new key as an alias of
+-- the kept one, and every lap under the alias is kept under the kept key
+-- (src/Timing.php), so no lap is counted twice and the sheet goes on filling.
 ALTER TABLE events ADD COLUMN redmist_event INT UNSIGNED NULL AFTER race_monitor_race;
 
 CREATE TABLE IF NOT EXISTS timing_session_aliases (

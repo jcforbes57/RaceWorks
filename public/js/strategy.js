@@ -549,7 +549,7 @@
 		return {
 			text: fmtClock(ms),
 			cls: 'official-clock' + (o.stale ? ' stale' : '') + (off ? ' warn' : ''),
-			title: 'Race Monitor\'s time to go' + (o.session ? ' (' + o.session + ')' : '') + (o.stale ? ', not updated lately' : '')
+			title: (o.sourceName || 'Race Monitor') + '\'s time to go' + (o.session ? ' (' + o.session + ')' : '') + (o.stale ? ', not updated lately' : '')
 				+ (off ? '. The sheet\'s time left is ' + fmtClock(Math.abs(diff)) + (diff > 0 ? ' more' : ' less') + ': check the green time and session length in Settings.' : '')
 		};
 	}
@@ -885,7 +885,7 @@
 		var o = state.official;
 		return {
 			text: x.text,
-			note: 'official · ' + (!o.stale && S.isCautionFlagText(o.flag) ? 'under caution' : 'Race Monitor') + (o.stale ? ' (no update)' : ''),
+			note: 'official · ' + (!o.stale && S.isCautionFlagText(o.flag) ? 'under caution' : (o.sourceName || 'Race Monitor')) + (o.stale ? ' (no update)' : ''),
 			cls: x.cls.replace('official-clock', '').trim(),
 			title: x.title + '. Our own clock: ' + own
 		};

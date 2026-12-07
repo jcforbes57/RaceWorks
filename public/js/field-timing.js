@@ -332,7 +332,7 @@
 			flagChip.title = flag ? sourceName() + ': ' + flag + ' flag' + (session.name ? ' · ' + session.name : '') : '';
 		}
 		document.dispatchEvent(new CustomEvent('rw:timing', { detail: live ? {
-			live: true, stale: !!stale, flag: flag, timeToGo: session.timeToGo || '', session: session.name || ''
+			live: true, stale: !!stale, flag: flag, timeToGo: session.timeToGo || '', session: session.name || '', sourceName: sourceName()
 		} : { live: false } }));
 		// The live session for the rest of the sheet (gaps box, strategy, rivals, track map); null while there's none.
 		document.dispatchEvent(new CustomEvent('rw:field', { detail: { session: live ? session : null, car: boot.car || null } }));
@@ -349,7 +349,7 @@
 				session: session, car: boot.car || null, ours: boot.ours || [],
 				live: on && lastData > 0, stale: lastData > 0 && Date.now() - lastData > STALE_S * 1000,
 				// 'redmist' or 'racemonitor' (null: none yet), and the words the light shows for it.
-				source: choice ? choice.source : null, reason: choice ? choice.reason : ''
+				source: choice ? choice.source : null, reason: choice ? choice.reason : '', sourceName: choice && choice.source ? sourceName() : ''
 			};
 		}
 	};

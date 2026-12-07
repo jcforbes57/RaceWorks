@@ -101,12 +101,12 @@
 	function fieldInputs(stopsLeftUs, sheetLeftS) {
 		var F = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
 		var session = F && F.live ? F.session : null;
-		if (!session) { return { why: 'no live timing (Live timing is off, or there is no Race Monitor session)' }; }
+		if (!session) { return { why: 'no live timing (Live timing is off, or there is no live session)' }; }
 		var us = F.car ? session.byNumber(F.car) : null;
-		if (!us) { return { why: 'no live timing: our car isn’t in the Race Monitor session' }; }
+		if (!us) { return { why: 'no live timing: our car isn’t in the live timing session' }; }
 		// Race Monitor's time to go; a race that doesn't send one (00:00:00 while running) uses the sheet's.
 		var togo = hms(session.timeToGo);
-		var clock = 'Race Monitor';
+		var clock = F.sourceName || 'Race Monitor';
 		if (!togo && !/finish|checker/i.test(session.flag || '') && sheetLeftS > 0) { togo = sheetLeftS; clock = 'run sheet'; }
 		if (session.startedAt === null || togo === null || us.totalMs === null) { return { why: 'no live timing: waiting for the race clock' }; }
 		var now = Date.now();
@@ -129,7 +129,7 @@
 				stopsLeft: rv && rv.stopsLeftEst !== undefined && rv.stopsLeftEst !== null ? rv.stopsLeftEst : stopsLeftUs,
 				confidence: rv ? rv.confidence : null });
 		});
-		return { us: us, rivals: rivals, toFlagS: flagRaceS - us.totalMs / 1000, session: session, car: F.car, source: source, clock: clock, position: session.order(us.classId).indexOf(us) + 1, className: session.classes[us.classId] || '' };
+		return { us: us, rivals: rivals, toFlagS: flagRaceS - us.totalMs / 1000, session: session, car: F.car, source: source, clock: clock, from: F.sourceName || 'live timing', position: session.order(us.classId).indexOf(us) + 1, className: session.classes[us.classId] || '' };
 	}
 
 	// ── Driver choice ───────────────────────────────────────────────────────
@@ -203,7 +203,7 @@
 		var f = inp.fit;
 		node.appendChild(el('p', 'hint', 'From now to the flag at green pace: the driver in the car stays until the next fuel stop, then the chosen driver drives to the flag (paired with the quickest driver with time left if the max drive time runs out). Pace = driver offset ' +
 			'+ fuel ' + f.a.toFixed(4) + ' s/lap since the fill (' + f.source.fuel + ') + tires ' + f.b.toFixed(4) + ' s/lap of tire age (' + f.source.tire + '), from ' + f.n + ' green laps' + (f.rmse ? ', ±' + f.rmse.toFixed(2) + ' s per lap' : '') + '. ' +
-			(live ? 'Time to the flag from the ' + field.clock + ' clock. Class cars from Race Monitor' + (field.source === 'rivals' ? ' with the rivals module’s stop estimates' : ': recent pace, assuming they stop as often as we do') + '. Gaps are at the flag. ' : '') +
+			(live ? 'Time to the flag from the ' + field.clock + ' clock. Class cars from ' + (field.from || 'live timing') + (field.source === 'rivals' ? ' with the rivals module’s stop estimates' : ': recent pace, assuming they stop as often as we do') + '. Gaps are at the flag. ' : '') +
 			'Confidence: likely = margin over twice the pace uncertainty, lean = over once, toss-up = less.' + (f.note ? ' Note: ' + f.note + '.' : '')));
 		if (!inp.confound.ok) { node.appendChild(el('p', 'sp-warn', '† ' + inp.confound.note + ', so part of a driver’s pace here may be their tires’ age.')); }
 	}
