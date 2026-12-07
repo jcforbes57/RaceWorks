@@ -469,6 +469,10 @@
 		if (text !== undefined && text !== null) { e.textContent = text; }
 		return e;
 	}
+	/** A paragraph of explanation behind a ⓘ (public/js/rw-help.js); plain text where that script is not loaded. */
+	function helpText(id, text) {
+		return typeof window !== 'undefined' && window.RWHelp ? window.RWHelp.text(id, text) : el('p', 'hint', text);
+	}
 	function lapText(s) {
 		if (s === null || s === undefined) { return ''; }
 		var m = Math.floor(s / 60);
@@ -559,7 +563,7 @@
 		t.appendChild(body);
 		wrap.appendChild(t);
 		mountEl.appendChild(wrap);
-		mountEl.appendChild(el('p', 'muted small', 'Stops from lap times (a lap well over the field’s pace). Stint: median of completed stints; ? until a full stint is seen (\u2265: laps seen since this page connected, before a first stop). Finish Δ: at our finish lap, after everyone’s remaining stops.'));
+		mountEl.appendChild(helpText('rivals-help', 'Stops from lap times (a lap well over the field’s pace). Stint: median of completed stints; ? until a full stint is seen (\u2265: laps seen since this page connected, before a first stop). Finish Δ: at our finish lap, after everyone’s remaining stops.'));
 	}
 
 	/** A race, not practice or qualifying (Race Monitor's sort mode, the sheet's mode). */
