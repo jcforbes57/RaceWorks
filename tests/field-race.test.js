@@ -236,6 +236,20 @@ test('pit ghost: the position once rivals due within 10 laps have stopped too', 
 	assert.strictEqual(s.byNumber(now.ahead.car.number).totalMs, FX.raceTimeAt(1, now.ahead.car.number, s.byNumber(now.ahead.car.number).laps), 'the session is left as it was');
 });
 
+test('pit ghost: carries every class car\'s gap to us, and the due cars\' stop loss, for the strip', () => {
+	const s = FX.session(1, at(1, 65), { redMist: true });
+	const now = R.pitGhost(s, '979', 75000);
+	assert.ok(now.rel.length > 5 && now.rel.length <= s.order(s.byNumber('979').classId).length - 1, 'class cars with a time');
+	assert.strictEqual(now.rel.filter((r) => r.gapMs <= 75000).length + 1, now.position, 'the strip\'s count at the ghost is pitGhost\'s place');
+	const rows = [{ car: now.ahead.car.number, stopsLeftEst: 3, stintLapsTypical: 24, lapsSinceStop: 20, stopLossS: 70 }];
+	const g = FR.ghost(s, '979', 75000, rows);
+	assert.deepStrictEqual(g.afterDue.lossMs, { [now.ahead.car.number]: 70000 });
+	const PG = require('../public/js/pit-ghost-core.js');
+	const st = PG.strip(g, 75000);
+	assert.strictEqual(st.now.place, now.position);
+	assert.strictEqual(st.after.place, g.afterDue.position, 'the strip\'s second row ends at the same place as ghost().afterDue');
+});
+
 test('Race 2 too: laps, a gap series and the ghost work on the other race\'s field', () => {
 	const s = FX.session(2, at(2, 50), { redMist: true });
 	const L = FR.laps(s, '979');

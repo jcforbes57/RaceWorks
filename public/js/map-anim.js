@@ -14,7 +14,8 @@
  *   var g = TrackMapDraw.drawCar(layer, { xy: xy, ... }, r);
  *   anim.bind(key, g);                          // this redraw's mark for the car
  *   anim.sweep();                               // forget cars not placed since the last sweep
- *   anim.onFrame(function () { ... });          // extras that follow the cars (an arc), each frame
+ *   anim.follow(name, function () { ... });     // extras that follow the cars (an arc), each frame
+ *   anim.frac(key)                              // the fraction of the lap a car is drawn at now
  *   anim.xy(key)                                // where the car is drawn now
  *
  * An estimated car (placed from its line crossings, no GPS) is placed with
@@ -36,7 +37,7 @@
 
 	function create() {
 		var inst = {
-			track: null, plane: null, wrap: null, cars: {}, marks: {}, seen: {}, frameFns: [], visible: true, checkedAt: -1e9, resync: true,
+			track: null, plane: null, wrap: null, cars: {}, marks: {}, seen: {}, followers: {}, visible: true, checkedAt: -1e9, resync: true,
 			setTrack: function (track) {
 				if (track === inst.track) { return; }
 				inst.track = track;
@@ -80,7 +81,10 @@
 				});
 				inst.seen = {};
 			},
-			onFrame: function (fn) { inst.frameFns.push(fn); },
+			/** Something drawn off the cars that must move with them (a pit-ghost arc): fn(t) each frame, replacing the one of that name; null removes it. */
+			follow: function (name, fn) { if (fn) { inst.followers[name] = fn; } else { delete inst.followers[name]; } },
+			/** The fraction of the lap (0 to 1) the car is drawn at now, or null when it is not on the outline. */
+			frac: function (key) { var c = inst.cars[key]; return c && c.mode === 'track' ? c.d - Math.floor(c.d) : null; },
 			frame: frame
 		};
 		instances.push(inst);
@@ -118,7 +122,7 @@
 			if (g.__op !== op) { g.__op = op; g.style.opacity = op; }
 		}
 		inst.resync = false;
-		for (var i = 0; i < inst.frameFns.length; i++) { inst.frameFns[i](t); }
+		for (var n in inst.followers) { inst.followers[n](t); }
 	}
 
 	function loop(t) {
