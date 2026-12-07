@@ -3126,14 +3126,16 @@ $scCall = function (string $method, ?string $raw, ?string $body) {
 };
 $scDock = ['grid' => ['root' => ['type' => 'branch', 'data' => [['type' => 'leaf', 'data' => ['views' => ['laps'], 'activeView' => 'laps', 'id' => '1'], 'size' => 800]], 'size' => 600], 'width' => 800, 'height' => 600, 'orientation' => 'HORIZONTAL'],
 	'panels' => ['laps' => ['id' => 'laps', 'contentComponent' => 'laps', 'title' => 'Lap list']], 'activeGroup' => '1'];
-$scDoc = ['v' => 1, 'active' => 'timing', 'compact' => true, 'docks' => ['timing' => $scDock]];
+$scFocus = ['plan' => '01a251ab-dea7-71ac-99df-e668c9daf452', 'car' => '44', 'set' => 'list', 'list' => ['7', '12']];
+$scDoc = ['v' => 1, 'active' => 'timing', 'compact' => true, 'focus' => $scFocus, 'docks' => ['timing' => $scDock]];
 check($scCall('GET', null, null)->status === 401, 'screen prefs: signed out is refused');
 check($upJson($scCall('GET', $upRaw1, null))['layout'] === null, 'screen prefs: nothing saved reads as null');
 check($scCall('POST', $upRaw1, json_encode(['layout' => $scDoc]))->status === 200, 'screen prefs: a layout saves');
 check($upJson($scCall('GET', $upRaw1, null))['layout'] === $scDoc, 'screen prefs: it comes back as saved');
 check($upJson($upCall('GET', $upRaw1, null))['layout'] === ['preset' => 'dense'], 'screen prefs: kept apart from the long page\'s layout');
 check($upJson($scCall('GET', $upRaw2, null))['layout'] === null, 'screen prefs: another user does not see it');
-check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer']) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'docks' => []], 'screen prefs: compact and docks default to off and none');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer']) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'docks' => []], 'screen prefs: compact and docks default to off and none, and no focus is kept');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'focus' => ['set' => 'near']]) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'focus' => ['plan' => '', 'car' => '', 'set' => 'near', 'list' => []], 'docks' => []], 'screen prefs: a focus with only its set: no sheet, our car, no watch list');
 foreach ([
 	'another version' => ['v' => 2, 'active' => 'timing'],
 	'no version' => ['active' => 'timing'],
@@ -3143,6 +3145,12 @@ foreach ([
 	'a bad dock name' => ['v' => 1, 'active' => 'timing', 'docks' => ['../x' => $scDock]],
 	'too many docks' => ['v' => 1, 'active' => 'timing', 'docks' => array_fill_keys(array_map(fn ($i) => 'p' . $i, range(1, 13)), $scDock)],
 	'a long string' => ['v' => 1, 'active' => 'timing', 'docks' => ['timing' => ['panels' => ['x' => str_repeat('y', 501)]]]],
+	'a focus that is not an object' => ['v' => 1, 'active' => 'timing', 'focus' => 'near'],
+	'an unknown comparison set' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'everyone']],
+	'a focus car that is not a car number' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'near', 'car' => '<b>']],
+	'a focus sheet that is not an id' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'near', 'plan' => '../x']],
+	'a watch list entry that is not a car number' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'list', 'list' => ['7', 'x y']]],
+	'a watch list over 20 cars' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'list', 'list' => array_map('strval', range(1, 21))]],
 	'nesting past 32 levels' => ['v' => 1, 'active' => 'timing', 'docks' => ['timing' => array_reduce(range(1, 40), fn ($c) => ['a' => $c], [])]],
 ] as $why => $bad) {
 	check(\RaceWorks\UserPrefs::clean('sheet-screen', $bad) === null, 'screen prefs: refused, ' . $why);

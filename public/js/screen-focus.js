@@ -4,6 +4,8 @@
  * One pair for the whole screen, kept on the hub (topic "focus"):
  *   { car: '12' | '' (our car), set: 'near' | 'class' | 'field' | 'list' | 'none', list: ['7', '44'] }
  * Every competitor window reads the same pair, so the screen stays coherent.
+ * It is saved for the person with the layout (fromPref/toPref); each tab
+ * also keeps its own in sessionStorage, which wins on reload there.
  * compare() turns it into car numbers against a live session (RMonitor.Session):
  *   near   two ahead and two behind the focus car in its class (the default)
  *   class  every car in its class
@@ -59,5 +61,22 @@
 		return nums.slice(Math.max(0, at - 2), at).concat(nums.slice(at + 1, at + 3));
 	}
 
-	return { SETS: SETS, DEFAULT: DEFAULT, clean: clean, carOf: carOf, compare: compare };
+	/**
+	 * The person's saved focus (the layout pref's "focus") as this sheet's:
+	 * the set and watch list always, the car only on the sheet it was picked on.
+	 */
+	function fromPref(saved, planId) {
+		if (!saved || typeof saved !== 'object') { return clean(null); }
+		var f = clean(saved);
+		if (saved.plan !== planId) { f.car = ''; }
+		return f;
+	}
+
+	/** A focus as the layout pref keeps it, with the sheet its car was picked on. */
+	function toPref(f, planId) {
+		f = clean(f);
+		return { plan: f.car ? String(planId || '') : '', car: f.car, set: f.set, list: f.list };
+	}
+
+	return { SETS: SETS, DEFAULT: DEFAULT, clean: clean, carOf: carOf, compare: compare, fromPref: fromPref, toPref: toPref };
 });

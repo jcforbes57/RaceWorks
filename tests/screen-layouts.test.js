@@ -76,6 +76,9 @@ test('read: a missing, old-version or broken document is a fresh one; unknown pr
 	const r = L.read({ v: 1, active: 'timing', compact: true, docks: { timing: dock, bogus: dock, strategy: { grid: 1 } } });
 	assert.deepStrictEqual(r, { v: 1, active: 'timing', docks: { timing: dock }, compact: true });
 	assert.strictEqual(L.read({ v: 1, active: 'bogus' }).active, 'engineer');
+	const focus = { plan: '', car: '', set: 'class', list: [] };
+	assert.deepStrictEqual(L.read({ v: 1, active: 'timing', focus }).focus, focus, 'the saved focus comes back with the layout');
+	assert.strictEqual('focus' in L.read({ v: 1, active: 'timing', focus: 'near' }), false);
 	assert.deepStrictEqual(L.dockWindows(dock), ['laps']);
 });
 

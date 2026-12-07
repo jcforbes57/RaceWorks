@@ -146,6 +146,8 @@
 		var fresh = { v: VERSION, active: DEFAULT, docks: {}, compact: false };
 		if (!doc || typeof doc !== 'object' || doc.v !== VERSION) { return fresh; }
 		var out = { v: VERSION, active: preset(doc.active) ? doc.active : DEFAULT, docks: {}, compact: doc.compact === true };
+		// The focus car and comparison set ride along; screen-focus.js reads them.
+		if (doc.focus && typeof doc.focus === 'object') { out.focus = doc.focus; }
 		if (doc.docks && typeof doc.docks === 'object') {
 			Object.keys(doc.docks).forEach(function (k) {
 				var d = doc.docks[k];

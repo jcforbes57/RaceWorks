@@ -26,6 +26,8 @@ final class UserPrefs {
 	public const SCREEN_MAX_BYTES = 61440;
 	private const SCREEN_VERSION = 1;
 	private const SCREEN_MAX_DOCKS = 12;
+	private const FOCUS_SETS = ['near', 'class', 'field', 'list', 'none'];
+	private const FOCUS_MAX_LIST = 20;
 	private const SCREEN_MAX_DEPTH = 32;
 	private const SCREEN_MAX_STRING = 500;
 	private const PRESETS = ['focused', 'dense', 'custom'];
@@ -83,6 +85,13 @@ final class UserPrefs {
 			}
 			$out['compact'] = $doc['compact'];
 		}
+		if (array_key_exists('focus', $doc)) {
+			$focus = self::cleanFocus($doc['focus']);
+			if ($focus === null) {
+				return null;
+			}
+			$out = ['v' => $out['v'], 'active' => $out['active'], 'compact' => $out['compact'], 'focus' => $focus, 'docks' => []];
+		}
 		$docks = $doc['docks'] ?? [];
 		if (!is_array($docks) || count($docks) > self::SCREEN_MAX_DOCKS) {
 			return null;
@@ -95,6 +104,31 @@ final class UserPrefs {
 		}
 		$out['docks'] = (object) $out['docks'];
 		return json_decode((string) json_encode($out), true);
+	}
+
+	/**
+	 * The screen's focus car and comparison set (public/js/screen-focus.js):
+	 * the sheet the car was picked on (the car means nothing on another sheet),
+	 * the car ('' for ours), the set, and the watch list.
+	 */
+	private static function cleanFocus(mixed $focus): ?array {
+		if (!is_array($focus) || !in_array($focus['set'] ?? null, self::FOCUS_SETS, true)) {
+			return null;
+		}
+		$plan = $focus['plan'] ?? '';
+		$car = $focus['car'] ?? '';
+		$list = $focus['list'] ?? [];
+		if (!is_string($plan) || !preg_match('/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/', $plan)
+			|| !is_string($car) || !preg_match('/^[A-Za-z0-9]{0,6}$/', $car)
+			|| !is_array($list) || !array_is_list($list) || count($list) > self::FOCUS_MAX_LIST) {
+			return null;
+		}
+		foreach ($list as $n) {
+			if (!is_string($n) || !preg_match('/^[A-Za-z0-9]{1,6}$/', $n)) {
+				return null;
+			}
+		}
+		return ['plan' => $plan, 'car' => $car, 'set' => $focus['set'], 'list' => $list];
 	}
 
 	/** Nested arrays of scalars, no deeper than the cap, with short strings and keys. */

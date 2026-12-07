@@ -368,7 +368,9 @@
 	// ── Focus car and comparison set ────────────────────────────────────────
 	var carSel = $('focus-car'), setSel = $('focus-set'), listIn = $('focus-list');
 	var focusKey = 'rw-screen-focus-' + boot.planId;
-	var focus = F.clean((function () { try { return JSON.parse(sessionStorage.getItem(focusKey) || 'null'); } catch (e) { return null; } })());
+	// This tab's own choice (kept over a reload) wins over the person's saved one.
+	var tabFocus = (function () { try { return JSON.parse(sessionStorage.getItem(focusKey) || 'null'); } catch (e) { return null; } })();
+	var focus = tabFocus ? F.clean(tabFocus) : F.fromPref(prefs.focus, boot.planId);
 
 	function session() { var f = window.RWField && window.RWField.read ? window.RWField.read() : null; return f ? f.session : null; }
 
@@ -396,6 +398,8 @@
 	function setFocus(f) {
 		focus = F.clean(f);
 		try { sessionStorage.setItem(focusKey, JSON.stringify(focus)); } catch (e) { /* private mode: the tab keeps it */ }
+		prefs.focus = F.toPref(focus, boot.planId);
+		save();
 		hub.publish('focus', focus);
 	}
 	carSel.addEventListener('change', function () { setFocus(Object.assign({}, focus, { car: carSel.value })); });

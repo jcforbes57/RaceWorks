@@ -46,4 +46,17 @@ test('no session or a focus car not in it: nothing to compare, but a watch list 
 	assert.strictEqual(F.carOf(F.clean({ car: '12' }), '979'), '12');
 });
 
+const PLAN = '01a251ab-dea7-71ac-99df-e668c9daf452';
+const OTHER = '01a251ab-deac-739e-9184-6e9629665e06';
+
+test('saved for the person: the car only on the sheet it was picked on, the set and watch list everywhere', () => {
+	const saved = F.toPref({ car: '#44', set: 'list', list: '7, 12' }, PLAN);
+	assert.deepStrictEqual(saved, { plan: PLAN, car: '44', set: 'list', list: ['7', '12'] });
+	assert.deepStrictEqual(F.fromPref(saved, PLAN), { car: '44', set: 'list', list: ['7', '12'] });
+	assert.deepStrictEqual(F.fromPref(saved, OTHER), { car: '', set: 'list', list: ['7', '12'] });
+	assert.deepStrictEqual(F.toPref({ set: 'class' }, PLAN), { plan: '', car: '', set: 'class', list: [] }, 'our car: no sheet to tie it to');
+	assert.deepStrictEqual(F.fromPref(null, PLAN), F.DEFAULT);
+	assert.deepStrictEqual(F.fromPref({ set: 'bogus', car: '9', plan: PLAN }, PLAN), { car: '9', set: 'near', list: [] });
+});
+
 console.log(passed + ' passed');
