@@ -30,6 +30,8 @@ final class Sentinel {
 	private const STAND_FRESH_S = 10;
 	private const STAND_GAP_S = 5;
 	private const STAND_MPH = 1.0;
+	/** A latest sample further ahead of the server's clock than this (the device's clock runs fast) can't be judged. */
+	private const STAND_AHEAD_S = 2;
 	/** Idle: no telemetry from the car for this long. */
 	private const IDLE_S = 600;
 	private const MAX_SETTINGS = 40;
@@ -275,7 +277,7 @@ final class Sentinel {
 	 * 1 mph, the latest under 10 s old, none more than 5 s apart), 'idle' (no
 	 * telemetry for over 10 min: whether the car is stopped is then for the
 	 * stream status to say), or null when it can't tell (moving, a gap, no
-	 * speed channel). Null means warn. The bridge checks again for itself.
+	 * speed channel, a latest sample over 2 s in the future). Null means warn. The bridge checks again for itself.
 	 */
 	public static function motion(Scope $s, string $assetId, int $nowMs): ?string {
 		$session = $s->one('SELECT id, channels_json FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :a ORDER BY last_seen_at DESC LIMIT 1', ['a' => $assetId]);
@@ -284,7 +286,7 @@ final class Sentinel {
 		if ($latestMs === null || $nowMs - $latestMs > self::IDLE_S * 1000) {
 			return 'idle';
 		}
-		if ($nowMs - $latestMs > self::STAND_FRESH_S * 1000) {
+		if ($nowMs - $latestMs > self::STAND_FRESH_S * 1000 || $latestMs - $nowMs > self::STAND_AHEAD_S * 1000) {
 			return null;
 		}
 		$ch = Live::channels(json_decode((string) $session['channels_json'], true) ?: []);
