@@ -34,14 +34,15 @@
 		outOfReachS: 1.5,      // needing more than this per lap to catch is out of reach
 		contactRedS: 10,       // cars closing: red under this many seconds to contact
 		contactAmberS: 30,     // amber under this
-		dueWithinLaps: 10      // pit ghost: rivals due to stop within this many laps
+		dueWithinLaps: 10,     // pit ghost: rivals due to stop within this many laps
+		soonLaps: 10           // battle: catching (or being caught) within this many laps beats the picture after the stops
 	};
 
 	/** The callouts the Battle window gives a rival, in words. */
 	var CALLOUTS = {
 		push: { label: 'Push', level: 'good', why: 'Catching them before the flag at this rate' },
 		'push-harder': { label: 'Push harder', level: 'warn', why: 'Not catching them in time at this rate; the target lap does it' },
-		'out-of-reach': { label: 'Out of reach', level: 'muted', why: 'It would take more than 1.5 s a lap, or they are a lap or more ahead' },
+		'out-of-reach': { label: 'Out of reach', level: 'muted', why: 'It would take lapping over 1.5 s quicker than we run now, or they are a lap or more ahead' },
 		defend: { label: 'Defend', level: 'bad', why: 'Catching us before the flag at this rate' },
 		safe: { label: 'Safe', level: 'good', why: 'Not catching us before the flag at this rate' },
 		'pit-gain': { label: 'Gains in the pits', level: 'good', why: 'Ahead now, behind us at the flag once everyone has made their stops' },
@@ -175,6 +176,10 @@
 			var k = CALLOUTS[kind];
 			return { kind: kind, label: k.label, level: k.level, why: k.why, targetS: targetS === undefined ? null : targetS, tailLap: tailLap === undefined ? null : tailLap };
 		};
+		var tail = t === null || Math.abs(t) < opt(o, 'closingS') ? null : d / Math.abs(t);
+		var soon = tail !== null && tail <= opt(o, 'soonLaps') && (left === null || tail <= left) && (c.gapLaps || 0) === 0;
+		if (soon && ahead && t > 0) { return out('push', c.ourPaceS, c.lap + Math.ceil(tail - 1e-9)); }
+		if (soon && !ahead && t < 0) { return out('defend', c.theirPaceS, c.lap + Math.ceil(tail - 1e-9)); }
 		if (typeof c.projDeltaS === 'number') {
 			if (ahead && c.projDeltaS > 0) { return out('pit-gain'); }
 			if (!ahead && c.projDeltaS < 0) { return out('net-rival'); }
@@ -186,8 +191,11 @@
 			}
 			if (left === null) { return out('out-of-reach'); }
 			var need = d / left;
-			if (need > opt(o, 'outOfReachS')) { return out('out-of-reach'); }
-			return out('push-harder', c.theirPaceS !== null && c.theirPaceS !== undefined ? c.theirPaceS - need : null, c.lap + left);
+			var target = c.theirPaceS !== null && c.theirPaceS !== undefined ? c.theirPaceS - need : null;
+			// How much quicker than we run now that is: against our own pace when known, else the gap per lap.
+			var harder = target !== null && c.ourPaceS ? c.ourPaceS - target : need;
+			if (harder > opt(o, 'outOfReachS')) { return out('out-of-reach'); }
+			return out('push-harder', target, c.lap + left);
 		}
 		if (t !== null && t <= -opt(o, 'closingS') && (left === null || d / -t <= left)) {
 			return out('defend', c.theirPaceS, c.lap + Math.ceil(d / -t - 1e-9));

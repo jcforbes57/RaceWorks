@@ -114,6 +114,12 @@ test('callout: ahead and not catching in time but within reach is Push harder, w
 	assert.strictEqual(c.tailLap, 100, 'by the flag');
 });
 
+test('callout: Out of reach when the target lap is over 1.5 s quicker than our own pace (a quicker car, however small the gap)', () => {
+	// #14 in Race 1: 28 s ahead, 6 s a lap quicker than us. 0.3 s a lap closes 28 s by the flag, but only from their pace.
+	assert.strictEqual(call({ gapS: -28.4, trendS: -7.2, ourPaceS: 151.5, theirPaceS: 145.3, lapsLeft: 100 }).kind, 'out-of-reach');
+	assert.strictEqual(call({ gapS: -20, trendS: -0.3, ourPaceS: 150.4, theirPaceS: 150.1, lapsLeft: 40 }).kind, 'push-harder', 'needs 0.8 s a lap over our pace');
+});
+
 test('callout: needing more than 1.5 s a lap is Out of reach; a lap or more ahead too', () => {
 	assert.strictEqual(call({ gapS: -70, trendS: 0 }).kind, 'out-of-reach');
 	assert.strictEqual(call({ gapS: -5, gapLaps: -1, trendS: 0 }).kind, 'out-of-reach');
@@ -132,6 +138,12 @@ test('callout: after everyone\'s stops: ahead now but behind at the flag is Gain
 	assert.strictEqual(call({ gapS: -10, trendS: 0, projDeltaS: 25 }).kind, 'pit-gain');
 	assert.strictEqual(call({ gapS: 10, trendS: 0.2, projDeltaS: -15 }).kind, 'net-rival');
 	assert.ok(FR.CALLOUTS['pit-gain'] && FR.CALLOUTS['net-rival'] && FR.CALLOUTS.push && FR.CALLOUTS['push-harder'] && FR.CALLOUTS.defend && FR.CALLOUTS.safe && FR.CALLOUTS['out-of-reach']);
+});
+
+test('callout: a fight on the road within 10 laps comes before the picture after the stops', () => {
+	assert.strictEqual(call({ gapS: 18.8, trendS: -4.56, projDeltaS: -30 }).kind, 'defend', 'on our tail in 5 laps');
+	assert.strictEqual(call({ gapS: -6, trendS: 1, projDeltaS: 30 }).kind, 'push');
+	assert.strictEqual(call({ gapS: 18.8, trendS: -1, projDeltaS: -30 }).kind, 'net-rival', '19 laps away: the stops matter more');
 });
 
 test('callout: no trend yet (under 5 green laps for both): never Push or Defend, which need one', () => {
