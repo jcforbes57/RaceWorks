@@ -2012,3 +2012,26 @@ body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky;
 	.sentinel-panel .sn-table .sn-want::before { content: "wanted  "; color: var(--text-3); }
 	.sentinel-panel .sn-table .sn-have::before { content: "has  "; color: var(--text-3); }
 }
+
+/* Dashboard: the focus event card, coloured by phase, and its lists. */
+.focus { border: 1px solid var(--line-strong); border-left: 4px solid var(--cyan); border-radius: var(--radius); background: var(--bg-raise); padding: 12px 14px; margin: 8px 0 6px; }
+.focus-planning { border-left-color: var(--cyan); }
+.focus-track { border-left-color: var(--green); }
+.focus-post { border-left-color: var(--orange); }
+.focus-phase { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.12em; font-weight: 700; color: var(--text-3); }
+.focus-track .focus-phase { color: var(--green-hi); }
+.focus-post .focus-phase { color: var(--orange); }
+.focus-me { margin: 6px 0 0; font-size: 0.88rem; color: var(--text-2); }
+.focus-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.dash-lists li, .dash-jobs li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.dash-lists li:last-child, .dash-jobs li:last-child { border-bottom: 0; }
+.dash-lists li > a, .dash-jobs li > a { font-weight: 600; }
+.dash-lists .dash-count { margin-left: auto; font-size: 0.8rem; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.dash-lists .dash-bar { flex: 0 0 90px; height: 6px; }
+.dash-lists li.is-done > a { color: var(--text-2); }
+.dash-start { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 4px; }
+.dash-start form { margin: 0; }
+.dash-due { margin-left: auto; font-size: 0.8rem; color: var(--text-2); }
+.dash-due.is-late { color: var(--red); font-weight: 700; }
+.dash-hl td { color: var(--yellow); }
+.dash-note { font-size: 0.9rem; color: var(--text-2); }

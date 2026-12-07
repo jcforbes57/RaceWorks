@@ -4221,5 +4221,65 @@ foreach (['strategy/show.php', 'strategy/fuel.php', 'checklists/show.php', 'trac
 check($lsNo === [], 'no swipe lists on the run sheet, fuel, checklist run or track editor: ' . implode(', ', $lsNo));
 check(!is_file(RW_ROOT . '/public/js/job-sort.js') && !str_contains((string) file_get_contents(RW_ROOT . '/templates/jobs/show.php'), '<script'), 'job reordering is lists.js, with no script of its own');
 
+// ── Dashboard: phase and what it shows ──────────────────────────────────────
+
+use RaceWorks\Dashboard;
+
+$dbEv = ['start_date' => '2031-05-09', 'end_date' => '2031-05-11'];
+$dbRace = fn (string $start, ?string $retired = null, string $mode = 'race') => ['mode' => $mode, 'race_start_at' => $start, 'race_length_ms' => 3600000, 'retired_at' => $retired];
+check(Dashboard::phase($dbEv, '2031-05-08', [], '2031-05-08 12:00:00') === 'planning', 'dashboard: before the event is planning');
+check(Dashboard::phase($dbEv, '2031-05-12', [], '2031-05-12 12:00:00') === 'post', 'dashboard: after the event is post-race');
+check(Dashboard::phase($dbEv, '2031-05-10', [], '2031-05-10 12:00:00') === 'track', 'dashboard: during the event with no run sheets is race day');
+check(Dashboard::phase($dbEv, '2031-05-10', [$dbRace('2031-05-10 14:00:00')], '2031-05-10 14:30:00') === 'track', 'dashboard: race day while the race is running');
+check(Dashboard::phase($dbEv, '2031-05-10', [$dbRace('2031-05-10 14:00:00')], '2031-05-10 15:00:00') === 'post', 'dashboard: post-race once the race clock has run out');
+check(Dashboard::phase($dbEv, '2031-05-10', [$dbRace('2031-05-10 14:00:00', '2031-05-10 14:20:00')], '2031-05-10 14:21:00') === 'post', 'dashboard: post-race once the car is marked retired');
+check(Dashboard::phase($dbEv, '2031-05-10', [$dbRace('2031-05-10 09:00:00', null, 'practice')], '2031-05-10 15:00:00') === 'track', 'dashboard: a finished practice sheet doesn\'t end race day');
+check(Dashboard::phase($dbEv, '2031-05-10', [$dbRace('2031-05-10 10:00:00'), $dbRace('2031-05-11 10:00:00')], '2031-05-10 15:00:00') === 'track', 'dashboard: with two races, race day lasts until the last one is over');
+
+Auth::reset();
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+$dbPerson = $a->insert('people', ['first_name' => 'Dash', 'is_crew' => 1]);
+(new ReflectionProperty(Auth::class, 'membership'))->setValue(null, ['role' => 'crew', 'person_id' => $dbPerson]);
+$dbE = $a->insert('events', ['name' => 'Dash weekend', 'start_date' => '2031-05-09', 'end_date' => '2031-05-11']);
+$a->insert('event_assignments', ['event_id' => $dbE, 'person_id' => $dbPerson, 'position' => 'Mechanic', 'pit_duty' => 'Fuel']);
+$dbCk = $a->insert('checklists', ['title' => 'Car prep', 'event_id' => $dbE, 'used_when' => 'track']);
+$a->insert('checklist_items', ['checklist_id' => $dbCk, 'label' => 'Torque wheels', 'status' => 'ok', 'sort_order' => 0], false);
+$a->insert('checklist_items', ['checklist_id' => $dbCk, 'label' => 'Fuel', 'sort_order' => 1], false);
+$a->insert('checklists', ['title' => 'Unlabelled', 'event_id' => $dbE]);
+$dbTpl = $a->insert('checklists', ['title' => 'Race morning', 'is_template' => 1, 'used_when' => 'track']);
+$dbPlan = $a->insert('job_lists', ['title' => 'Book hotel', 'event_id' => $dbE, 'used_when' => 'planning']);
+$dbPost = $a->insert('job_lists', ['title' => 'Unload', 'event_id' => $dbE, 'used_when' => 'post']);
+$dbJob = $a->insert('jobs', ['list_id' => $dbPost, 'title' => 'Wash the car', 'assignee_person_id' => $dbPerson]);
+
+$g = Dashboard::gather('2031-05-10', '2031-05-10 15:00:00');
+check($g['focus']['id'] === $dbE && $g['phase'] === 'track', 'dashboard: an event underway is in focus on race day');
+check(array_column($g['lists'], 'title') === ['Car prep'] && $g['lists'][0]['done'] === 1 && $g['lists'][0]['total'] === 2,
+	'dashboard: race day shows only lists marked for the track, with progress');
+check(array_column($g['templates'], 'title') === ['Race morning'], 'dashboard: race-day templates are offered to start');
+check($g['me']['position'] === 'Mechanic' && $g['me']['pit_duty'] === 'Fuel', 'dashboard: shows your place on the roster');
+check(array_column($g['myJobs'], 'title') === ['Wash the car'], 'dashboard: my jobs are the open ones assigned to me');
+
+$g = Dashboard::gather('2031-05-01', '2031-05-01 15:00:00');
+check($g['focus']['id'] === $dbE && $g['phase'] === 'planning' && array_column($g['lists'], 'title') === ['Book hotel'] && isset($g['openItems']),
+	'dashboard: before the event, planning lists and open items');
+
+$a->insert('strategy_plans', ['event_id' => $dbE, 'name' => 'Race', 'mode' => 'race', 'race_start_at' => '2031-05-10 13:00:00', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$g = Dashboard::gather('2031-05-10', '2031-05-10 15:00:00');
+check($g['phase'] === 'post' && array_column($g['lists'], 'title') === ['Unload'] && $g['notesOpen'] === 0,
+	'dashboard: once the last race is over, the post-race lists');
+$g = Dashboard::gather('2031-05-10', '2031-05-10 13:30:00');
+check($g['phase'] === 'track' && count($g['plans']) === 1 && $g['plans'][0]['state'] === 'Running', 'dashboard: today\'s run sheet shows as running');
+
+$g = Dashboard::gather('2031-05-20', '2031-05-20 15:00:00');
+check($g['focus']['id'] === $dbE && $g['phase'] === 'post', 'dashboard: an ended event stays in focus while its post-race list is unfinished');
+$a->update('jobs', $dbJob, ['status' => 'done']);
+$g = Dashboard::gather('2031-05-20', '2031-05-20 15:00:00');
+check(($g['focus']['id'] ?? null) !== $dbE && $g['myJobs'] === [], 'dashboard: ...and lets go once it is done');
+$g = Dashboard::gather('2031-05-13', '2031-05-13 15:00:00');
+check($g['focus']['id'] === $dbE && $g['phase'] === 'post', 'dashboard: an event that ended in the last few days is in focus for the debrief');
+Auth::reset();
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
