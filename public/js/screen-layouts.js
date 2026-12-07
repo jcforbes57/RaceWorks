@@ -312,7 +312,37 @@
 		return out;
 	}
 
+	// How tall a window wants to be when it gets a row of its own. Short strips have a natural height (px) and a floor;
+	// everything not listed (tables, maps, long lists) fills what it is given. The Summary measures itself (FITS_CONTENT).
+	var NATURAL = { timeline: { height: 84, min: 60 }, 'lap-clock': { height: 84, min: 60 } };
+	var MAX_SHARE = 0.6;   // a new row or column never takes more of the dock than this
+	var SIDE_SHARE = 1 / 3;
+	var MIN_SIDE = 240;
+
+	/**
+	 * The size a group should be given when it is split off by a drop: ids are the windows it holds, dir is where it went
+	 * (above | below | left | right), dock the dock's {width, height}. {height, min} or {width} in px (min: the least the group may be made, which dockview would otherwise hold at 100), or null to leave the
+	 * size dockview chose. A row is as tall as the tallest natural height among its windows, and a window that fills
+	 * keeps its half; a column of fill windows takes a third of the dock's width.
+	 */
+	function landing(ids, dir, dock) {
+		var vertical = dir === 'above' || dir === 'below';
+		if (vertical) {
+			var want = 0;
+			for (var i = 0; i < ids.length; i++) {
+				var n = NATURAL[ids[i]];
+				if (!n) { return null; }
+				want = Math.max(want, n.height);
+			}
+			if (!want) { return null; }
+			var min = Math.max.apply(null, ids.map(function (id) { return NATURAL[id].min; }));
+			return { height: Math.max(Math.min(want, Math.round(dock.height * MAX_SHARE)), min), min: min };
+		}
+		return { width: Math.max(MIN_SIDE, Math.min(Math.round(dock.width * SIDE_SHARE), Math.round(dock.width * MAX_SHARE))) };
+	}
+
 	return {
+		landing: landing, NATURAL: NATURAL,
 		VERSION: VERSION, restorable: restorable, MAX_BYTES: MAX_BYTES, PRESETS: PRESETS, DEFAULT: DEFAULT, WHERE: WHERE,
 		preset: preset, plan: plan, size: size, fitsContent: fitsContent, empty: empty, whereText: whereText, fitHeight: fitHeight, needsFit: needsFit, cardIds: cardIds, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows
 	};

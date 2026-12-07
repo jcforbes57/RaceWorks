@@ -294,7 +294,21 @@
 	}
 
 	// ── Dragging a window: where it came from, where it will go, new row and column zones ──
-	window.RWScreenDrag.attach({ getApi: function () { return api; }, dockEl: dockEl, log: log, flash: flash });
+	var drag = window.RWScreenDrag.attach({ getApi: function () { return api; }, dockEl: dockEl, log: log, flash: flash, onSplit: sizeSplit });
+	/**
+	 * A window dropped into a split of its own is given its natural size (short strips like the Timeline are not made
+	 * half the dock). Only at the drop: after that the borders are the person's.
+	 */
+	function sizeSplit(group, dir, ref) {
+		if (!api || !group || group.api.location.type !== 'grid') { return; }
+		var ids = group.panels.map(function (p) { return p.id; });
+		if (ids.indexOf('boxes') >= 0) { userSized = false; setSized(prefs.active, false); watchFit(); return; }
+		var size = L.landing(ids, dir, { width: dockEl.clientWidth, height: dockEl.clientHeight });
+		if (size) {
+			if (size.height) { drag.settle(group, ref, size); } else { group.api.setSize(size); }
+		}
+	}
+	var dropDirs = { top: 'above', bottom: 'below', left: 'left', right: 'right' };
 
 	function addWindow(id, near) {
 		if (!api) { return showPhone(id); }
@@ -535,6 +549,13 @@
 		load(prefs.active);
 		restoring = false;
 		api.onDidLayoutChange(function () { keepLayout(); redrawSized(); });
+		// A drop on a group's edge makes a split too (dockview's own zones): size what landed in it.
+		api.onDidDrop(function (e) {
+			var dir = dropDirs[e.position];
+			var data = e.getData && e.getData();
+			var panel = data && data.panelId ? api.getPanel(data.panelId) : null;
+			if (dir && panel) { setTimeout(function () { sizeSplit(panel.group, dir, e.group); }, 0); }
+		});
 		api.onDidAddPopoutGroup(function (p) { if (p && p.window) { W.addDocument(p.window.document); } });
 		api.onDidRemovePopoutGroup(function (p) { if (p && p.window) { W.removeDocument(p.window.document); } });
 	}

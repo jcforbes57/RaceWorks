@@ -23,6 +23,7 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
 	await page.setContent(html);
 	await page.addScriptTag({ content: read('vendor/dockview/dockview-core.min.js') });
+	await page.addScriptTag({ content: read('js/screen-layouts.js') });
 	await page.addScriptTag({ content: read('js/screen-drag.js') });
 	await page.evaluate(() => {
 		const DV = window['dockview-core'];
@@ -36,7 +37,9 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 		add('field', 'laps', 'right'); add('flags', 'field', 'below');
 		api.getPanel('boxes').group.api.setSize({ height: 150 });
 		api.getPanel('timeline').group.api.setSize({ height: 70 });
-		window.RWScreenDrag.attach({ getApi: () => api, dockEl: document.getElementById('dock'), log: (m) => console.error(m) });
+		window.drag = window.RWScreenDrag.attach({ getApi: () => api, dockEl: document.getElementById('dock'), log: (m) => console.error(m),
+			// What screen.js does for a split a drop made: the window gets its natural size.
+			onSplit: (g, dir, ref) => { const size = window.RWScreenLayouts.landing(g.panels.map((p) => p.id), dir, { width: document.getElementById('dock').clientWidth, height: document.getElementById('dock').clientHeight }); if (size && size.height) { window.drag.settle(g, ref, size); } else if (size) { g.api.setSize(size); } } });
 	});
 	const layout = () => page.evaluate(() => api.groups.map((g) => { const r = g.element.getBoundingClientRect(); return { tabs: g.panels.map((p) => p.id).join('/'), x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; }));
 	const tab = (title) => page.locator('.dv-tab', { hasText: title }).first();
@@ -69,6 +72,19 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 		assert.strictEqual(clock.w, tl2.w, 'full width, like the Timeline row');
 		assert(clock.y < tl2.y && clock.y >= group(after, 'boxes').y + group(after, 'boxes').h - 2, 'between the Summary row and the Timeline row');
 		assert.strictEqual(await page.locator('.row-zone').count(), 0, 'the zones are gone after the drop');
+	});
+	await test('the Timeline dropped above the Lap list is as tall as a Timeline, and the Lap list keeps the rest', async () => {
+		const before = await layout();
+		const lap = group(before, 'laps');
+		await dragTo('Timeline', lap.x + lap.w / 2, lap.y + 1, false);
+		assert.match(await page.locator('.row-zone.over span').textContent(), /New split above Laps/);
+		await page.mouse.up();
+		await page.waitForTimeout(600);
+		const after = await layout();
+		const tl = group(after, 'timeline'), lap2 = group(after, 'laps');
+		assert.strictEqual(tl.tabs, 'timeline');
+		assert(tl.h <= 84 + 10, 'the Timeline is its natural height, not half the Lap list: ' + tl.h);
+		assert(lap2.h >= lap.h - tl.h - 12, 'the Lap list keeps the rest: ' + lap2.h + ' of ' + lap.h);
 	});
 	await test('a line on the top edge of a half-width group says split, not row', async () => {
 		const lap = group(await layout(), 'laps');
