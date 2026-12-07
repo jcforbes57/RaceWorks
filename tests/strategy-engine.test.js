@@ -1136,7 +1136,7 @@ test('stop time: nothing to say without a window', () => {
 });
 
 test('caution flag wording', () => {
-	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
+	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'Code 60', 'caution'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
 	['Green', 'Red', 'Checkered', '', null].forEach((t) => assert.ok(!S.isCautionFlagText(t), String(t)));
 });
 

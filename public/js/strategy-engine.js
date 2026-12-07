@@ -1595,9 +1595,9 @@
 	var CAUTION_LAPS_USED = 5;
 	var CAUTION_LAPS_MIN = 2;
 
-	/** True for a flag text that means a full-course caution (Race Monitor's or the FT200's wording). */
+	/** True for a flag text that means a full-course caution (Race Monitor's, Red Mist's or the FT200's wording). */
 	function isCautionFlagText(text) {
-		return /yellow|fcy|caution|full[\s-]*course|code[\s-]*35/i.test(String(text || ''));
+		return /yellow|fcy|caution|full[\s-]*course|code[\s-]*(35|60)/i.test(String(text || ''));
 	}
 
 	/**
