@@ -3422,6 +3422,9 @@ $rmAnswer = ['status' => 401, 'body' => '{"error":"unauthorized_client"}'];
 check(\RaceWorks\RedMistToken::get(time() + 1000) === null && $tsJ($tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', $tsViewer))['token'] === 'tok-1',
 	'red mist token: refused, none (a still-good kept one is used meanwhile)');
 check($tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', null)->status !== 200, 'red mist token: not for anyone signed out');
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = '';
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 $rmBootTok = \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
 check($rmBootTok['redmistToken'] === '/strategy/' . $rmPlanOnly . '/redmist-token'
 	&& \RaceWorks\Controllers\StrategyController::fieldTimingBoot(['redmist_event' => null] + $a->find('events', $rmEvent), $a->find('strategy_plans', $rmPlan), null, 0, null)['redmistToken'] === null,
