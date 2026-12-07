@@ -48,6 +48,8 @@ test('a flag for our car (black, meatball) and the flag station show beside the 
 	assert.deepStrictEqual(ids(list), ['flag', 'flag-car', 'flag-local']);
 	assert.deepStrictEqual([one(list, 'flag-car').text, one(list, 'flag-car').level], ['Black flag · 979', 'bad']);
 	assert.deepStrictEqual([one(list, 'flag-local').level], ['warn']);
+	const dev = tel({ device: { level: 'warn', label: 'Speeding in pit lane', start_ms: NOW - 1000 } });
+	assert.strictEqual(one(A.alerts({ telemetry: dev, nowMs: NOW }), 'flag-device').level, 'warn', 'a receiver warning is a warning, not info');
 	const mb = tel({ car: { level: 'black', state: 'meatball', label: 'Mechanical (meatball)', start_ms: NOW - 3000 } });
 	assert.strictEqual(one(A.alerts({ telemetry: mb, nowMs: NOW }), 'flag-car').level, 'bad', 'a meatball means stop: bad');
 });
@@ -78,7 +80,7 @@ test('a layout the server would not keep says so (too big, or refused)', () => {
 });
 
 test('flag levels', () => {
-	assert.deepStrictEqual(['Green', 'Yellow', 'Red', 'Black', 'White', 'Finish', 'purple', ''].map(A.flagLevel), ['ok', 'warn', 'bad', 'bad', 'info', 'info', 'warn', null]);
+	assert.deepStrictEqual(['Green', 'Yellow', 'Red', 'Black', 'White', 'Finish', 'purple', 'warn', 'info', ''].map(A.flagLevel), ['ok', 'warn', 'bad', 'bad', 'info', 'info', 'warn', 'warn', 'info', null]);
 });
 
 test('pit call: box now, soon, later with the window open; nothing outside a race, after the finish, or with no stop', () => {

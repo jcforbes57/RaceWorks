@@ -6,7 +6,8 @@
  *   data-select-all      on an element: select its text when clicked
  *   (every POST form)    links lose their "https://" before sending (stripSchemes)
  *
- * Also exposes window.RW with helpers other scripts use (uuid, postJSON).
+ * Also exposes window.RW with helpers other scripts use (uuid, postJSON,
+ * getJSON). Tested by `node tests/rw.test.js`.
  */
 (function () {
 	'use strict';
@@ -38,11 +39,32 @@
 		return (meta('rw-base') || '') + path;
 	}
 
+	// A request that has not answered in this long rejects, so a link that
+	// stalls (Wi-Fi up, nothing coming back) reads as offline, not as waiting.
+	var TIMEOUT_MS = 20000;
+
+	/** fetch() and read(res) of its reply, rejecting with err.timeout if both take longer than TIMEOUT_MS. */
+	function fetchTimed(path, init, read) {
+		var abort = typeof AbortController === 'function' ? new AbortController() : null;
+		if (abort) { init.signal = abort.signal; }
+		var timer = null;
+		var late = new Promise(function (resolve, reject) {
+			timer = setTimeout(function () {
+				if (abort) { abort.abort(); }
+				var err = new Error('No answer in ' + (TIMEOUT_MS / 1000) + ' s');
+				err.timeout = true;
+				reject(err);
+			}, TIMEOUT_MS);
+		});
+		var done = function () { clearTimeout(timer); };
+		return Promise.race([fetch(url(path), init).then(read), late]).then(function (v) { done(); return v; }, function (err) { done(); throw err; });
+	}
+
 	// POST JSON with the form token in a header (the server checks it like a
 	// hidden form field). Resolves with the parsed reply; rejects on network
-	// errors and non-2xx replies so callers can retry.
+	// errors, timeouts and non-2xx replies so callers can retry.
 	function postJSON(path, body) {
-		return fetch(url(path), {
+		return fetchTimed(path, {
 			method: 'POST',
 			credentials: 'same-origin',
 			headers: {
@@ -51,7 +73,7 @@
 				'X-CSRF-Token': meta('csrf-token')
 			},
 			body: JSON.stringify(body || {})
-		}).then(function (res) {
+		}, function (res) {
 			return res.json().catch(function () { return {}; }).then(function (data) {
 				if (!res.ok) {
 					var err = new Error(data.error || ('HTTP ' + res.status));
@@ -65,11 +87,11 @@
 	}
 
 	function getJSON(path) {
-		return fetch(url(path), {
+		return fetchTimed(path, {
 			credentials: 'same-origin',
 			headers: { 'Accept': 'application/json' },
 			cache: 'no-store'
-		}).then(function (res) {
+		}, function (res) {
 			if (!res.ok) {
 				var err = new Error('HTTP ' + res.status);
 				err.status = res.status;
@@ -79,7 +101,7 @@
 		});
 	}
 
-	window.RW = { uuid: uuid, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta };
+	window.RW = { uuid: uuid, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta, TIMEOUT_MS: TIMEOUT_MS };
 
 	document.addEventListener('submit', function (e) {
 		var form = e.target;
