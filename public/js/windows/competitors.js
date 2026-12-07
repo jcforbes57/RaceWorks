@@ -661,7 +661,9 @@
 		if (!mapTrack) { notes.push('No track outline for this event yet: cars only, at their GPS fixes, and no catch points.'); }
 		if (caught) { notes.push(caught); }
 		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
-		foot(body, 'Every car at its Red Mist GPS fix. #' + c.car + ' large, the comparison set labelled, the rest faded; colour is class, a square is in the pit lane (Red Mist’s pit phase), a dashed outline a car Red Mist marks stale. ' + notes.join(' '));
+		// The explanation sits behind the same Key toggle as the track map's, closed until opened.
+		var key = el('p', 'muted small cw-foot', 'Every car at its Red Mist GPS fix. #' + c.car + ' large, the comparison set labelled, the rest faded; colour is class, a square is in the pit lane (Red Mist’s pit phase), a dashed outline a car Red Mist marks stale. ' + notes.join(' '));
+		if (window.RWKeyToggle) { body.appendChild(window.RWKeyToggle.create([key])); } else { body.appendChild(key); }
 	}
 
 	// ── Windows ─────────────────────────────────────────────────────────────

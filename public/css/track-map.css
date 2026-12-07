@@ -15,10 +15,10 @@
 .track-map .tm-empty { margin: 24px 12px; }
 .track-map .tm-notes { margin: 6px 0 0; }
 .track-map .tm-lane { margin: 4px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.track-map .tm-key { margin-top: 6px; }
-.track-map .tm-key > summary { display: inline-block; cursor: pointer; font-size: 0.8rem; color: var(--muted, #9aa); list-style: none; padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--radius); }
-.track-map .tm-key > summary::-webkit-details-marker { display: none; }
-.track-map .tm-key[open] > summary { color: var(--text); }
+.tm-key { margin-top: 6px; }
+.tm-key > summary { display: inline-block; cursor: pointer; font-size: 0.8rem; color: var(--muted, #9aa); list-style: none; padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--radius); }
+.tm-key > summary::-webkit-details-marker { display: none; }
+.tm-key[open] > summary { color: var(--text); }
 
 .tm-road-edge { fill: none; stroke: #2c2f36; stroke-linejoin: round; }
 .tm-road { fill: none; stroke: #4a4f5a; stroke-linejoin: round; }
