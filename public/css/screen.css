@@ -73,6 +73,8 @@ body.screen-page > main.wrap { flex: 1 1 auto; min-height: 0; max-width: none; p
 /* A window's frame: the panel scrolls inside it. */
 .dock-body { height: 100%; overflow: auto; padding: 8px 10px; box-sizing: border-box; background: var(--bg, #000); color: var(--text, #f0f0f0); }
 .dock-body .dock-empty { display: none; margin: 8px 0; }
+.dock-empty-act { margin-left: 6px; background: none; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--orange-hi, #e68200); font: 700 0.72rem var(--font); letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 9px; cursor: pointer; text-decoration: none; }
+.dock-empty-act:hover { background: var(--orange-tint); }
 .dock-body:has(> [data-window][hidden]) > .dock-empty { display: block; }
 .dock-body > [data-window] { margin-top: 0; }
 .dock-body .sheet-wrap { max-height: none; position: static; margin-top: 0; }

@@ -182,6 +182,34 @@
 		return out + (info.collapsed ? ', collapsed' : '');
 	}
 
+	// What an empty window says: where its data comes from, and what fills it. [text, button label, action]:
+	// the action is a window to open ('laps') or a link ('/garage').
+	var EMPTY = {
+		boxes: ['Fills in from the sheet\'s laps and plan: add the first lap in the Lap list.', 'Open Lap list', 'laps'],
+		timeline: ['Draws from the plan\'s race length and the laps in the Lap list.', 'Open Lap list', 'laps'],
+		'lap-clock': ['Follows the car round the lap once the sheet has a lap and the track has a map.', 'Open Lap list', 'laps'],
+		laps: ['Add laps with the entry form: a lap time, then a stop when the car pits.'],
+		tires: ['Starting tires are set here; the tires themselves come from the Garage.', 'Open the Garage', '/garage'],
+		runs: ['Fills from the runs recorded in the Lap list (the laps between stops).', 'Open Lap list', 'laps'],
+		'fuel-plan': ['Fills in from the plan\'s fuel figures and the laps in the Lap list.', 'Open Lap list', 'laps'],
+		pressures: ['Fills from the tire pressures entered with each stop in the Lap list.', 'Open Lap list', 'laps'],
+		stops: ['Fills when a pit stop is logged: add the stop in the Lap list.', 'Open Lap list', 'laps'],
+		flags: ['Fills as flags are set: use the flag button in the strip above, or live timing.'],
+		stats: ['Fills from the laps and drivers in the Lap list.', 'Open Lap list', 'laps'],
+		'plan-numbers': ['Fills from the plan\'s settings (race length, fuel, rates).'],
+		'driver-rates': ['Fills from the event roster: add drivers on the event\'s Roster tab.'],
+		strategy: ['Fills from the laps, the field and the plan once the race is running.'],
+		rivals: ['Fills from live timing (Race Monitor or Red Mist) when a session is on.'],
+		'track-map': ['Fills from the track\'s map and live timing: set the track on the event.'],
+		field: ['Fills from live timing (Race Monitor or Red Mist) when a session is on; turn it on with the Live timing light above.'],
+		'race-control': ['Fills from live timing (Race Monitor or Red Mist) when a session is on.']
+	};
+	/** The empty-state words for a window, { text, label, action }, or null for one that has none. */
+	function empty(id) {
+		var e = EMPTY[id];
+		return e ? { text: e[0], label: e[1] || '', action: e[2] || '' } : null;
+	}
+
 	/** The windows a phone shows for a preset, entry windows first, then the preset's order. */
 	function phoneOrder(presetId, have, entryIds) {
 		var ids = plan(presetId, have).map(function (s) { return s.id; });
@@ -242,6 +270,6 @@
 
 	return {
 		VERSION: VERSION, restorable: restorable, MAX_BYTES: MAX_BYTES, PRESETS: PRESETS, DEFAULT: DEFAULT, WHERE: WHERE,
-		preset: preset, plan: plan, size: size, fitsContent: fitsContent, whereText: whereText, fitHeight: fitHeight, needsFit: needsFit, cardIds: cardIds, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows
+		preset: preset, plan: plan, size: size, fitsContent: fitsContent, empty: empty, whereText: whereText, fitHeight: fitHeight, needsFit: needsFit, cardIds: cardIds, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows
 	};
 });

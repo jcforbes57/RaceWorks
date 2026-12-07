@@ -70,6 +70,24 @@
 		}, 1500);
 	}
 
+	// ── What an empty window says (screen-layouts.js has the words) ──
+	/** The empty-state paragraph for a window: a line saying where its data comes from, and a button or link that fills it. */
+	function emptyNote(id) {
+		var x = L.empty(id);
+		var e = x ? [x.text, x.label, x.action] : null;
+		var p = document.createElement('p');
+		p.className = 'dock-empty empty';
+		p.appendChild(document.createTextNode(title(id) + ': ' + (e ? e[0] : 'fills in when the sheet has data for it.') + ' '));
+		if (e && e[1]) {
+			var a = document.createElement(e[2].charAt(0) === '/' ? 'a' : 'button');
+			a.className = 'dock-empty-act';
+			a.textContent = e[1];
+			if (e[2].charAt(0) === '/') { a.href = e[2]; a.target = '_blank'; a.rel = 'noopener'; } else { a.type = 'button'; a.addEventListener('click', function () { addWindow(e[2]); }); }
+			p.appendChild(a);
+		}
+		return p;
+	}
+
 	// ── A window's frame: the panel, and a note while the panel has nothing to show ──
 	function frame(id) {
 		var el = document.createElement('div');
@@ -77,10 +95,7 @@
 		el.setAttribute('data-dock', id);
 		var d = W.get(id);
 		if (d && d.wrap) { el.classList.add(d.wrap); }
-		var empty = document.createElement('p');
-		empty.className = 'dock-empty empty';
-		empty.textContent = title(id) + ': nothing to show yet. It fills in when the sheet has data for it.';
-		el.appendChild(empty);
+		el.appendChild(emptyNote(id));
 		return el;
 	}
 	// A collapsible panel (<details>) opens in its window, and closes when the window does: some draw only while open.

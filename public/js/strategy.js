@@ -1157,9 +1157,20 @@
 			TI.positions.forEach(function (pos) { head.appendChild(cell('span', pos + ' ' + serialOf(s.tires[pos]), 'tire-serial')); });
 			head.appendChild(cell('span', s.lapsOnTires + (s.lapsOnTires === 1 ? ' lap' : ' laps') + ' on these', 'muted'));
 		} else {
-			head.appendChild(cell('span', TI.tires.length ? 'None chosen: set the starting tires to count laps against them.' : 'No tires in the garage yet. Add tires (Garage) to record laps against them.', 'muted'));
+			if (TI.tires.length) { head.appendChild(cell('span', 'None chosen: set the starting tires to count laps against them.', 'muted')); }
 		}
 		box.appendChild(head);
+		if (!TI.tires.length) {
+			// Nothing to choose from yet: say where tires come from, and go there.
+			var none = document.createElement('p');
+			none.className = 'muted small';
+			none.appendChild(document.createTextNode('No tires in the garage yet: add tires there to record laps against them. '));
+			var gl = cell('a', 'Open the Garage', 'btn btn-small');
+			gl.href = '/garage';
+			none.appendChild(gl);
+			box.appendChild(none);
+		}
+		if (TI.tires.length && !boot.canEdit) { box.appendChild(cell('p', 'View only: someone who can edit sets the starting tires.', 'muted small')); }
 		if (!boot.canEdit || !TI.tires.length) { return; }
 
 		var start = state.plan.start_tires || { set_id: null, tires: {} };
@@ -3783,7 +3794,12 @@
 		['fuel-plan', 'Fuel plan', ALL_MODES, true, ''],
 		['pressures', 'Tire pressures', ALL_MODES, true, '']
 	].forEach(function (w) {
-		window.RWWindows.register({ id: w[0], title: w[1], modes: w[2], entry: w[3], wrap: w[4], render: redrawSoon });
+		var draw = redrawSoon;
+		// The long page opens the Tires panel from its menu; in a window it is simply open.
+		if (w[0] === 'tires' && document.getElementById('screen-dock')) {
+			draw = function (el) { el.hidden = false; state.tiresOpen = true; redrawSoon(); };
+		}
+		window.RWWindows.register({ id: w[0], title: w[1], modes: w[2], entry: w[3], wrap: w[4], render: draw });
 	});
 
 	// ── Start ───────────────────────────────────────────────────────────────

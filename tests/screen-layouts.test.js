@@ -163,4 +163,16 @@ test('whereText says where a window is', () => {
 	assert.strictEqual(L.whereText({ open: true, location: 'grid', collapsed: true, others: [] }), 'docked, collapsed');
 });
 
+test('every window says where its data comes from when empty, never just "nothing to show yet"', () => {
+	ALL.forEach((id) => {
+		const e = L.empty(id);
+		assert(e, id + ' has no empty-state text');
+		assert(e.text.length > 20 && !/nothing to show/i.test(e.text), id + ': ' + e.text);
+		if (e.label) { assert(e.action === 'laps' || /^\//.test(e.action), id + ' action ' + e.action); assert(e.action !== 'laps' || ALL.indexOf('laps') >= 0); }
+	});
+	assert.strictEqual(L.empty('nope'), null);
+	assert.strictEqual(L.empty('stops').action, 'laps');
+	assert.strictEqual(L.empty('tires').action, '/garage');
+});
+
 console.log(passed + ' passed');
