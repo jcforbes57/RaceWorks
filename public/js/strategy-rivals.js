@@ -459,7 +459,7 @@
 			var name = el('td', 'mono', '#' + r.car);
 			name.title = r.name || '';
 			tr.appendChild(name);
-			tr.appendChild(el('td', 'num mono', r.us ? '' : r.gapLaps ? signed(r.gapLaps, 0) + 'L' : signed(r.gapS)));
+			tr.appendChild(el('td', 'num mono', r.us ? '' : rm().fmtGap(r.gapS, r.gapLaps)));
 			tr.appendChild(el('td', 'num mono', lapText(r.paceS)));
 			var since = el('td', 'num', (r.sinceKnown ? '' : '\u2265') + r.lapsSinceStop);
 			if (!r.sinceKnown) { since.title = 'Laps seen since the page connected: no stop seen yet'; }

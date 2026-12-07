@@ -236,6 +236,34 @@
 	}
 
 	/**
+	 * A gap as the sheet writes it, in every window (Field, Rivals, Battle, Gap evolution): "+N laps" for a car laps
+	 * down, "+1.2" seconds behind, "−1.2" seconds ahead (a true minus), "±0.0" level, '' when unknown.
+	 * seconds and laps are signed the same way: positive = the other car is behind.
+	 */
+	function fmtGap(seconds, laps, digits) {
+		if (laps) {
+			var n = Math.abs(laps);
+			return (laps > 0 ? '+' : '\u2212') + n + (n === 1 ? ' lap' : ' laps');
+		}
+		if (seconds === null || seconds === undefined || isNaN(seconds)) { return ''; }
+		var d = digits === undefined ? 1 : digits;
+		var text = Math.abs(seconds).toFixed(d);
+		return (seconds > 0 && Number(text) !== 0 ? '+' : seconds < 0 && Number(text) !== 0 ? '\u2212' : '\u00b1') + text;
+	}
+	/**
+	 * The gap column for a car against the one listed ahead of it (a, b: sessions' cars). Laps down come from gap();
+	 * two or more laps fewer is laps down whatever the clock says (one lap fewer is only a crossing that has not happened yet).
+	 */
+	function gapColumn(a, b) {
+		var g = gap(a, b);
+		if (!g) { return ''; }
+		var laps = g.laps;
+		var fewer = a && b && a.laps !== null && b.laps !== null ? a.laps - b.laps : 0;
+		if (!laps && fewer >= 2) { laps = fewer; }
+		return fmtGap(g.ms === null ? null : g.ms / 1000, laps);
+	}
+
+	/**
 	 * How the gap to another car is moving, from the last few laps both have
 	 * finished: ms per lap (negative = shrinking) and laps until it's gone.
 	 */
@@ -322,5 +350,5 @@
 		};
 	}
 
-	return { Session: Session, toMs: toMs, fields: fields, gap: gap, trend: trend, around: around, pitGhost: pitGhost };
+	return { Session: Session, toMs: toMs, fields: fields, gap: gap, fmtGap: fmtGap, gapColumn: gapColumn, trend: trend, around: around, pitGhost: pitGhost };
 }));
