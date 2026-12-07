@@ -17,7 +17,9 @@ use RaceWorks\Core\Db;
  * "sheet-screen": the control screen's layout, {v: 1, active, docks: {preset:
  * dockview layout}, compact} (public/js/screen-layouts.js owns the presets and
  * dockview the layout's inside; the server checks the shape, the depth and
- * the size).
+ * the size). An optional "cards" is the Summary window's cards, the ones shown
+ * in their order (ids of public/js/sheet-layout.js's BOXES; the server checks
+ * only the form of each id and that none repeats).
  */
 final class UserPrefs {
 	public const SHEET_LAYOUT = 'sheet-layout';
@@ -36,6 +38,8 @@ final class UserPrefs {
 	private const MAPS = ['boxes', 'panels', 'columns'];
 	private const FLAGS = ['timeline', 'lapClock', 'lapSectors'];
 	private const MAX_ENTRIES = 64;
+	private const MAX_CARDS = 16;
+	private const CARD_ID = '/^[A-Za-z][A-Za-z0-9_]{0,31}$/';
 
 	/** The stored value for a user, or null when none was saved (or it no longer validates). */
 	public static function get(Db $db, string $userId, string $key): ?array {
@@ -94,6 +98,13 @@ final class UserPrefs {
 			}
 			$out = ['v' => $out['v'], 'active' => $out['active'], 'compact' => $out['compact'], 'focus' => $focus, 'docks' => []];
 		}
+		if (array_key_exists('cards', $doc)) {
+			$cards = self::cleanCardList($doc['cards']);
+			if ($cards === null) {
+				return null;
+			}
+			$out['cards'] = $cards;
+		}
 		$docks = $doc['docks'] ?? [];
 		if (!is_array($docks) || count($docks) > self::SCREEN_MAX_DOCKS) {
 			return null;
@@ -106,6 +117,19 @@ final class UserPrefs {
 		}
 		$out['docks'] = (object) $out['docks'];
 		return json_decode((string) json_encode($out), true);
+	}
+
+	/** A list of card ids with no repeat, at most 16, or null when it is anything else. */
+	private static function cleanCardList(mixed $list): ?array {
+		if (!is_array($list) || !array_is_list($list) || count($list) > self::MAX_CARDS) {
+			return null;
+		}
+		foreach ($list as $id) {
+			if (!is_string($id) || !preg_match(self::CARD_ID, $id)) {
+				return null;
+			}
+		}
+		return count(array_unique($list)) === count($list) ? $list : null;
 	}
 
 	/**
@@ -184,6 +208,13 @@ final class UserPrefs {
 				}
 				$out[$flag] = $doc[$flag];
 			}
+		}
+		if (array_key_exists('boxOrder', $doc)) {
+			$order = self::cleanCardList($doc['boxOrder']);
+			if ($order === null) {
+				return null;
+			}
+			$out['boxOrder'] = $order;
 		}
 		foreach (self::MAPS as $map) {
 			if (!array_key_exists($map, $doc)) {

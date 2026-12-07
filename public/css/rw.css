@@ -2014,3 +2014,14 @@ body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky;
 	.sentinel-panel .sn-table .sn-want::before { content: "wanted  "; color: var(--text-3); }
 	.sentinel-panel .sn-table .sn-have::before { content: "has  "; color: var(--text-3); }
 }
+
+/* The header boxes' list: show/hide, drag handle, up and down (the long page's menu and the control screen's Cards panel). */
+.cards-list { list-style: none; margin: 0 0 6px; padding: 0; }
+.cards-row { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 3px; }
+.cards-row.over { outline: 1px dashed var(--orange); }
+.cards-row.off .lay-check { color: var(--text-3); }
+.cards-row .lay-check { flex: 1 1 auto; }
+.cards-grip { cursor: grab; color: var(--text-3); user-select: none; padding: 0 2px; }
+.cards-move { background: var(--bg-field, #111); color: var(--text-2); border: 1px solid var(--line-strong); border-radius: 3px; width: 28px; height: 26px; cursor: pointer; font: 0.8rem/1 var(--font); }
+.cards-move:hover:not(:disabled) { color: var(--orange-hi); }
+.cards-move:disabled { opacity: 0.3; cursor: default; }

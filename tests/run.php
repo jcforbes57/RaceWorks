@@ -3174,6 +3174,23 @@ check($upJson($scCall('GET', $upRaw2, null))['layout'] === null, 'screen prefs: 
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer']) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'docks' => []], 'screen prefs: compact and docks default to off and none, and no focus is kept');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'focus' => ['set' => 'near']]) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'focus' => ['cars' => [], 'set' => 'near', 'list' => []], 'docks' => []], 'screen prefs: a focus with only its set: our car on every sheet, no watch list');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'focus' => ['set' => 'near', 'plan' => '01a251ab-dea7-71ac-99df-e668c9daf452', 'car' => '44']])['focus']['cars'] === ['01a251ab-dea7-71ac-99df-e668c9daf452' => '44'], 'screen prefs: a focus saved as one sheet and car reads as that sheet\'s car');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => ['fuel', 'race', 'gaps']]) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'docks' => [], 'cards' => ['fuel', 'race', 'gaps']], 'screen prefs: the Summary cards keep their order');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => []])['cards'] === [], 'screen prefs: an empty card list (every card hidden) is kept');
+check(!array_key_exists('cards', \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer'])), 'screen prefs: no cards saved means the default set');
+check(\RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'custom', 'boxOrder' => ['gaps', 'race'], 'boxes' => ['race' => true]])['boxOrder'] === ['gaps', 'race'], 'long page prefs: the box order is kept');
+foreach ([
+	'cards that are not a list' => ['race' => true],
+	'a card id that is not a string' => [7],
+	'a card id with a space' => ['a b'],
+	'a card id that is empty' => [''],
+	'a card id that is too long' => [str_repeat('a', 33)],
+	'a repeated card id' => ['race', 'fuel', 'race'],
+	'over 16 cards' => array_map(fn ($i) => 'c' . $i, range(1, 17)),
+] as $why => $bad) {
+	check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cards' => $bad]) === null, 'screen prefs: refused, ' . $why);
+	check(\RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'custom', 'boxOrder' => $bad]) === null, 'long page prefs: box order refused, ' . $why);
+}
+check($scCall('POST', $upRaw1, json_encode(['layout' => ['v' => 1, 'active' => 'timing', 'cards' => ['race', 'race']]]))->status === 422, 'screen prefs endpoint: a repeated card is refused (422)');
 $scMany = array_combine(array_map(fn ($i) => sprintf('01a251ab-dea7-71ac-99df-%012d', $i), range(1, 21)), array_map('strval', range(1, 21)));
 foreach ([
 	'another version' => ['v' => 2, 'active' => 'timing'],

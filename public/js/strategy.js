@@ -3797,7 +3797,7 @@
 	}
 	var ALL_MODES = ['race', 'practice', 'qualifying'];
 	[
-		['boxes', 'Header boxes', ALL_MODES, false, 'hdr'],
+		['boxes', 'Summary', ALL_MODES, false, 'hdr'],
 		['timeline', 'Timeline', ALL_MODES, false, 'hdr'],
 		['lap-clock', 'Lap clock', ALL_MODES, false, 'hdr'],
 		['laps', 'Lap list', ALL_MODES, true, ''],

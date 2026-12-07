@@ -9,6 +9,12 @@
  * column still draws and updates, and the entry form and the inline editors
  * keep working; strategy.js asks visibleKeys() for the cells Tab may visit.
  *
+ * The header boxes (the Summary window on the control screen) also have an
+ * order: vis.boxOrder lists every box key, shown or not, and the readout's
+ * boxes are laid out in it. The control screen keeps its own shown-and-ordered
+ * list (withCards / shownCards, user_prefs "sheet-screen"); both pages use the
+ * same rule and the same list editor (cardsEditor).
+ *
  * The presets are the PRESETS object below: edit the lists to change them.
  * The Gaps box (class position, gap ahead and behind, trend) reads the live
  * Race Monitor session that field-timing.js keeps (window.RWField): no second
@@ -67,6 +73,15 @@
 	];
 
 	function keys(list) { return list.map(function (x) { return x[0]; }); }
+	var BOX_KEYS = keys(BOXES);
+
+	/** A box order: the known keys of a list, each once, then the ones it lacks in the default order. */
+	function normOrder(list) {
+		var out = [];
+		(Array.isArray(list) ? list : []).forEach(function (k) { if (BOX_KEYS.indexOf(k) >= 0 && out.indexOf(k) < 0) { out.push(k); } });
+		BOX_KEYS.forEach(function (k) { if (out.indexOf(k) < 0) { out.push(k); } });
+		return out;
+	}
 
 	// ── The presets: the lists are what is SHOWN ────────────────────────────
 	var PRESETS = {
@@ -89,7 +104,7 @@
 	}
 	function expand(p) {
 		return {
-			boxes: mapOf(keys(BOXES), p.boxes), timeline: !!p.timeline, lapClock: !!p.lapClock, lapSectors: p.lapSectors !== false,
+			boxes: mapOf(BOX_KEYS, p.boxes), boxOrder: BOX_KEYS.slice(), timeline: !!p.timeline, lapClock: !!p.lapClock, lapSectors: p.lapSectors !== false,
 			panels: mapOf(keys(PANELS), p.panels), columns: mapOf(keys(COLUMNS), p.columns)
 		};
 	}
@@ -99,6 +114,7 @@
 			if (!m || typeof m !== 'object') { return; }
 			Object.keys(base[g]).forEach(function (k) { if (typeof m[k] === 'boolean') { base[g][k] = m[k]; } });
 		});
+		if (saved && Array.isArray(saved.boxOrder)) { base.boxOrder = normOrder(saved.boxOrder); }
 		['timeline', 'lapClock', 'lapSectors'].forEach(function (k) { if (saved && typeof saved[k] === 'boolean') { base[k] = saved[k]; } });
 		return base;
 	}
@@ -125,7 +141,7 @@
 	/** The document to save for a visibility: just the name for a preset, everything for custom. */
 	function toSaved(vis) {
 		if (vis.preset !== 'custom') { return { preset: vis.preset }; }
-		return { preset: 'custom', boxes: vis.boxes, timeline: vis.timeline, lapClock: vis.lapClock, lapSectors: vis.lapSectors, panels: vis.panels, columns: vis.columns };
+		return { preset: 'custom', boxes: vis.boxes, boxOrder: vis.boxOrder, timeline: vis.timeline, lapClock: vis.lapClock, lapSectors: vis.lapSectors, panels: vis.panels, columns: vis.columns };
 	}
 
 	/** One choice changed: the result is a custom layout. group is boxes, panels, columns, or 'flag' for timeline/lapClock. */
@@ -134,6 +150,60 @@
 		out.preset = 'custom';
 		if (group === 'flag') { out[key] = !!on; } else if (out[group] && key in out[group]) { out[group][key] = !!on; }
 		return out;
+	}
+
+	// ── The header boxes as a list: order and visibility ────────────────────
+	/** Every box in its order: [{ key, label, on }]. */
+	function cards(vis) {
+		return normOrder(vis.boxOrder).map(function (k) {
+			var b = BOXES[BOX_KEYS.indexOf(k)];
+			return { key: k, label: b[1], on: !!vis.boxes[k] };
+		});
+	}
+	/** The keys of the boxes showing, in order. */
+	function shownCards(vis) {
+		return cards(vis).filter(function (c) { return c.on; }).map(function (c) { return c.key; });
+	}
+	/** A custom layout whose boxes are exactly these, in this order (keys this page doesn't know are dropped), the others hidden. */
+	function withCards(vis, shown) {
+		var out = JSON.parse(JSON.stringify(vis));
+		var order = normOrder(shown);
+		out.preset = 'custom';
+		out.boxOrder = order;
+		out.boxes = mapOf(BOX_KEYS, order.filter(function (k) { return Array.isArray(shown) && shown.indexOf(k) >= 0; }));
+		return out;
+	}
+	/** A custom layout from an edited card list (every box, in its order, shown or not). */
+	function withCardList(vis, list) {
+		var out = JSON.parse(JSON.stringify(vis));
+		out.preset = 'custom';
+		out.boxOrder = normOrder(list.map(function (c) { return c.key; }));
+		out.boxes = mapOf(BOX_KEYS, list.filter(function (c) { return c.on; }).map(function (c) { return c.key; }));
+		return out;
+	}
+	/** The list with one card moved up (delta -1) or down (1); unchanged at the ends. */
+	function moveCard(list, key, delta) {
+		var out = list.slice();
+		var i = out.map(function (c) { return c.key; }).indexOf(key);
+		var j = i + delta;
+		if (i < 0 || j < 0 || j >= out.length) { return out; }
+		var c = out.splice(i, 1)[0];
+		out.splice(j, 0, c);
+		return out;
+	}
+	/** The list with one card moved to just before another (before null: the end). */
+	function dropCard(list, key, before) {
+		var from = list.filter(function (c) { return c.key === key; })[0];
+		if (!from || key === before) { return list; }
+		var rest = list.filter(function (c) { return c.key !== key; });
+		var at = before === null ? rest.length : rest.map(function (c) { return c.key; }).indexOf(before);
+		if (at < 0) { at = rest.length; }
+		rest.splice(at, 0, from);
+		return rest;
+	}
+	/** The list with one card shown or hidden, in place. */
+	function showCard(list, key, on) {
+		return list.map(function (c) { return c.key === key ? { key: c.key, label: c.label, on: !!on } : c; });
 	}
 
 	/** Choosing "Custom" keeps what is on screen now and lets it be edited. */
@@ -168,9 +238,11 @@
 
 	// The readout grid's column weights, per box, so the boxes left share the row as the full set did.
 	var WEIGHTS = { race: 1, stops: 1.3, fuel: 1.15, drv: 0.9, gaps: 1.1, pace: 1 };
-	/** grid-template-columns for the boxes that are showing, or '' when there are none. */
+	/** grid-template-columns for the boxes that are showing, in their order, or '' when there are none. */
 	function gridFor(vis, present) {
-		var cols = present.filter(function (k) { return vis.boxes[k]; }).map(function (k) { return 'minmax(0, ' + (WEIGHTS[k] || 1) + 'fr)'; });
+		var order = normOrder(vis.boxOrder);
+		var cols = present.filter(function (k) { return vis.boxes[k]; })
+			.sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); }).map(function (k) { return 'minmax(0, ' + (WEIGHTS[k] || 1) + 'fr)'; });
 		return cols.join(' ');
 	}
 
@@ -228,7 +300,9 @@
 	var api = {
 		BOXES: BOXES, TOGGLES: TOGGLES, BEHAVIOURS: BEHAVIOURS, PANELS: PANELS, COLUMNS: COLUMNS, PRESETS: PRESETS,
 		resolve: resolve, toSaved: toSaved, toggle: toggle, asCustom: asCustom, columnShown: columnShown, visibleKeys: visibleKeys,
-		hiddenSelectors: hiddenSelectors, cssFor: cssFor, gridFor: gridFor, gapsParts: gapsParts
+		hiddenSelectors: hiddenSelectors, cssFor: cssFor, gridFor: gridFor, gapsParts: gapsParts,
+		cards: cards, shownCards: shownCards, withCards: withCards, withCardList: withCardList, moveCard: moveCard, dropCard: dropCard,
+		showCard: showCard, normOrder: normOrder
 	};
 
 	// ── In the page ─────────────────────────────────────────────────────────
@@ -287,6 +361,11 @@
 		Array.prototype.forEach.call(readout.children, function (el) {
 			BOXES.forEach(function (b) { if (el.classList.contains('pn') && el.classList.contains(b[0])) { present.push(b[0]); } });
 		});
+		var order = normOrder(vis.boxOrder);
+		var boxEls = Array.prototype.filter.call(readout.children, function (el) { return el.classList.contains('pn'); });
+		var keyOf = function (el) { return BOX_KEYS.filter(function (k) { return el.classList.contains(k); })[0]; };
+		var sorted = boxEls.slice().sort(function (a, b) { return order.indexOf(keyOf(a)) - order.indexOf(keyOf(b)); });
+		if (sorted.some(function (el, i) { return el !== boxEls[i]; })) { sorted.forEach(function (el) { readout.appendChild(el); }); }
 		var cols = gridFor(vis, present);
 		if (cols) { readout.style.setProperty('--lay-cols', cols); } else { readout.style.removeProperty('--lay-cols'); }
 	}
@@ -379,15 +458,80 @@
 	}
 
 	// The menu, in the ⋯ menu (#layout-menu).
-	function check(group, key, label, on, flag) {
+	function check(group, key, label, on, flag, onToggle) {
 		var l = el('label', 'lay-check');
 		var box = document.createElement('input');
 		box.type = 'checkbox';
 		box.checked = !!on;
-		box.addEventListener('change', function () { change(toggle(vis, flag ? 'flag' : group, key, box.checked)); });
+		box.addEventListener('change', function () { if (onToggle) { onToggle(box.checked); } else { change(toggle(vis, flag ? 'flag' : group, key, box.checked)); } });
 		l.appendChild(box);
 		l.appendChild(document.createTextNode(' ' + label));
 		return l;
+	}
+	/**
+	 * The list of cards with a show/hide check, a drag handle and up/down
+	 * buttons each (the buttons are for touch and the keyboard). onChange gets
+	 * the edited list; the caller draws again or not.
+	 */
+	function cardsEditor(list, onChange) {
+		var ul = el('ul', 'cards-list');
+		var dragKey = null;
+		function paint() {
+			ul.textContent = '';
+			list.forEach(function (c, i) {
+				var li = el('li', 'cards-row' + (c.on ? '' : ' off'));
+				li.draggable = true;
+				li.dataset.key = c.key;
+				var grip = el('span', 'cards-grip', '⠿');
+				grip.title = 'Drag to reorder';
+				li.appendChild(grip);
+				li.appendChild(check(null, c.key, c.label, c.on, false, function (on) { commit(showCard(list, c.key, on)); }));
+				[['↑', 'Move ' + c.label + ' up', -1, i === 0], ['↓', 'Move ' + c.label + ' down', 1, i === list.length - 1]].forEach(function (b) {
+					var btn = el('button', 'cards-move', b[0]);
+					btn.type = 'button';
+					btn.title = b[1];
+					btn.setAttribute('aria-label', b[1]);
+					btn.disabled = b[3];
+					btn.addEventListener('click', function () { commit(moveCard(list, c.key, b[2]), c.key, b[2]); });
+					li.appendChild(btn);
+				});
+				li.addEventListener('dragstart', function (e) {
+					dragKey = c.key;
+					if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.key); }
+				});
+				li.addEventListener('dragover', function (e) { if (dragKey) { e.preventDefault(); li.classList.add('over'); } });
+				li.addEventListener('dragleave', function () { li.classList.remove('over'); });
+				li.addEventListener('drop', function (e) {
+					e.preventDefault();
+					var k = dragKey;
+					dragKey = null;
+					if (k && k !== c.key) { commit(dropCard(list, k, c.key)); } else { paint(); }
+				});
+				li.addEventListener('dragend', function () { dragKey = null; paint(); });
+				ul.appendChild(li);
+			});
+		}
+		function commit(next, focusKey, delta) {
+			list = next;
+			// The caller may rebuild the whole menu around this list: the new list takes the focus then.
+			editorFocus = focusKey ? { key: focusKey, delta: delta } : null;
+			onChange(list);
+			paint();
+			restoreFocus(ul);
+		}
+		paint();
+		restoreFocus(ul);
+		return ul;
+	}
+	var editorFocus = null;
+	function restoreFocus(ul) {
+		var f = editorFocus;
+		if (!f || !ul.isConnected) { return; }
+		editorFocus = null;
+		var row = ul.querySelector('[data-key="' + f.key + '"]');
+		var btns = row ? row.querySelectorAll('.cards-move') : [];
+		var btn = btns[f.delta < 0 ? 0 : 1];
+		if (btn && !btn.disabled) { btn.focus(); } else if (row) { row.querySelector('.cards-move:not(:disabled)').focus(); }
 	}
 	function section(title, items) {
 		var d = el('div', 'lay-group');
@@ -418,12 +562,14 @@
 			presets.appendChild(b);
 		});
 		host.appendChild(presets);
-		host.appendChild(section('Header boxes', BOXES.map(function (b) { return check('boxes', b[0], b[1], vis.boxes[b[0]]); })
+		host.appendChild(section('Summary', [cardsEditor(cards(vis), function (list) { change(withCardList(vis, list)); })]
 			.concat(TOGGLES.concat(BEHAVIOURS).map(function (t) { return check(null, t[0], t[1], vis[t[0]], true); }))));
 		host.appendChild(section('Panels below the table', PANELS.map(function (p) { return check('panels', p[0], p[1], vis.panels[p[0]]); })));
 		var cols = pageColumns || COLUMNS;
 		host.appendChild(section('Lap table columns', cols.map(function (c) { return check('columns', c[0], c[1], vis.columns[c[0]] !== false); })));
 		host.appendChild(el('div', 'lay-status', statusText)).id = 'layout-status';
+		var list = host.querySelector('.cards-list');
+		if (list) { restoreFocus(list); }
 	}
 
 	/** strategy.js tells us the columns the table has now (they depend on the mode); the menu lists those. */
@@ -442,6 +588,19 @@
 	api.paintGaps = paintGaps;
 	api.fit = fit;
 	api.setColumns = setColumns;
+	api.cardsEditor = cardsEditor;
+	/** The control screen's own cards (its saved list): these boxes in this order, the rest hidden. */
+	api.useCards = function (shown) {
+		vis = withCards(vis, shown);
+		document.dispatchEvent(new CustomEvent('rw:layout', { detail: vis }));
+		applyStyle();
+	};
+	/** Back to the layout this login saved for the long page (the control screen's own cards dropped). */
+	api.useDefault = function () {
+		vis = resolve(saved);
+		document.dispatchEvent(new CustomEvent('rw:layout', { detail: vis }));
+		applyStyle();
+	};
 	api.current = function () { return vis; };
 	api.keysShown = function (columnKeys) { return visibleKeys(vis, columnKeys); };
 	return api;

@@ -212,4 +212,68 @@ test('gaps: stale data is flagged, with unknown gap times shown as a dash', () =
 	assert.strictEqual(g.ahead.gapText, '—');
 });
 
+const keysOf = (list) => list.map((c) => c.key);
+
+test('the default box order is today\'s, and a preset keeps it', () => {
+	const v = L.resolve({ preset: 'dense' });
+	assert.deepStrictEqual(v.boxOrder, ['race', 'stops', 'fuel', 'drv', 'pace', 'gaps']);
+	assert.deepStrictEqual(L.shownCards(v), ['race', 'stops', 'fuel', 'drv', 'pace', 'gaps']);
+	assert.deepStrictEqual(L.shownCards(L.resolve({ preset: 'focused' })), ['race', 'stops', 'fuel', 'drv']);
+	assert.deepStrictEqual(L.toSaved(v), { preset: 'dense' });
+});
+
+test('a saved box order is read: unknown and repeated keys dropped, missing ones last in the default order', () => {
+	const v = L.resolve({ preset: 'custom', boxOrder: ['gaps', 'nope', 'fuel', 'gaps', 7, 'race'] });
+	assert.deepStrictEqual(v.boxOrder, ['gaps', 'fuel', 'race', 'stops', 'drv', 'pace']);
+	assert.deepStrictEqual(L.resolve({ preset: 'custom', boxOrder: 'x' }).boxOrder, L.normOrder());
+	assert.deepStrictEqual(L.resolve({ preset: 'dense', boxOrder: ['gaps'] }).boxOrder, L.normOrder(), 'a named preset has its own order');
+});
+
+test('a custom layout saves its order and reads it back', () => {
+	const v = L.withCards(L.resolve(null), ['pace', 'race']);
+	const back = L.resolve(JSON.parse(JSON.stringify(L.toSaved(v))));
+	assert.deepStrictEqual(L.shownCards(back), ['pace', 'race']);
+	assert.deepStrictEqual(back.boxOrder, ['pace', 'race', 'stops', 'fuel', 'drv', 'gaps']);
+});
+
+test('withCards: the listed boxes show in that order, the rest hide, unknown ids are dropped', () => {
+	const v = L.withCards(L.resolve(null), ['gaps', 'ghost', 'fuel', 'gaps']);
+	assert.strictEqual(v.preset, 'custom');
+	assert.deepStrictEqual(L.shownCards(v), ['gaps', 'fuel']);
+	assert.deepStrictEqual(on(v.boxes), ['fuel', 'gaps']);
+	assert.deepStrictEqual(L.shownCards(L.withCards(L.resolve(null), [])), []);
+	assert.deepStrictEqual(L.shownCards(L.withCards(L.resolve(null), null)), [], 'not a list: nothing shows');
+});
+
+test('the grid\'s columns follow the boxes shown, in their order', () => {
+	const v = L.withCards(L.resolve(null), ['gaps', 'stops', 'race']);
+	// DOM order is the default one; the columns are the visual order: Gaps 1.1, Stops 1.3, Race 1.
+	assert.strictEqual(L.gridFor(v, ['race', 'stops', 'fuel', 'drv', 'pace', 'gaps']), 'minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr)');
+	assert.strictEqual(L.gridFor(L.resolve(null), ['race', 'stops']), 'minmax(0, 1fr) minmax(0, 1.3fr)');
+	assert.strictEqual(L.gridFor(L.withCards(L.resolve(null), []), ['race']), '');
+});
+
+test('moveCard, dropCard and showCard edit the list in place', () => {
+	const list = L.cards(L.resolve(null));
+	assert.deepStrictEqual(keysOf(L.moveCard(list, 'fuel', -1)), ['race', 'fuel', 'stops', 'drv', 'pace', 'gaps']);
+	assert.deepStrictEqual(keysOf(L.moveCard(list, 'race', -1)), keysOf(list), 'the first cannot go up');
+	assert.deepStrictEqual(keysOf(L.moveCard(list, 'gaps', 1)), keysOf(list), 'the last cannot go down');
+	assert.deepStrictEqual(keysOf(L.moveCard(list, 'ghost', 1)), keysOf(list));
+	assert.deepStrictEqual(keysOf(L.dropCard(list, 'gaps', 'race')), ['gaps', 'race', 'stops', 'fuel', 'drv', 'pace']);
+	assert.deepStrictEqual(keysOf(L.dropCard(list, 'race', null)), ['stops', 'fuel', 'drv', 'pace', 'gaps', 'race']);
+	assert.deepStrictEqual(keysOf(L.dropCard(list, 'race', 'race')), keysOf(list));
+	const hid = L.showCard(list, 'pace', false);
+	assert.strictEqual(hid[4].on, false);
+	assert.strictEqual(list[4].on, true, 'the original list is untouched');
+});
+
+test('an edited list becomes a layout with the same order and checks', () => {
+	let list = L.cards(L.resolve(null));
+	list = L.showCard(L.moveCard(list, 'drv', -2), 'pace', false);
+	const v = L.withCardList(L.resolve(null), list);
+	assert.deepStrictEqual(v.boxOrder, ['race', 'drv', 'stops', 'fuel', 'pace', 'gaps']);
+	assert.deepStrictEqual(L.shownCards(v), ['race', 'drv', 'stops', 'fuel', 'gaps']);
+	assert.deepStrictEqual(L.cards(v).map((c) => c.on), [true, true, true, true, false, true]);
+});
+
 console.log(passed + ' passed');
