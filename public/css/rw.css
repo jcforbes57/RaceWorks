@@ -857,7 +857,7 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .readout.panels .pn .subs .best { color: #b39ddb; font-weight: 700; }
 .readout.panels .pn .subs .best .k { font-weight: 400; }
 .readout.panels .pn .subs .best .v { color: inherit; }
-.readout.panels .tires { cursor: help; border-bottom: 1px dotted var(--text-3); }
+.readout.panels > .pn.tires { cursor: help; }
 .readout.panels .corners { display: none; color: var(--text-3); font-size: 0.64rem; }
 .readout.panels .pn.pace summary { display: none; list-style: none; }
 .readout.panels .pn.pace summary::-webkit-details-marker { display: none; }
