@@ -25,6 +25,7 @@ const html = '<!doctype html><style>' + css + '</style><body><script id="strateg
 	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
 	await page.setContent(html);
 	await page.addScriptTag({ path: path.join(root, 'public/js/rw-menu.js') });
+	await page.addScriptTag({ path: path.join(root, 'public/js/sheet-windows.js') });
 	await page.addScriptTag({ path: path.join(root, 'public/js/sheet-layout.js') });
 	await page.evaluate((cols) => {
 		window.saved = [];
@@ -117,6 +118,47 @@ const html = '<!doctype html><style>' + css + '</style><body><script id="strateg
 		assert.strictEqual(await page.locator('.col-gap').count(), 1);
 		await page.locator('.col-gap').click({ force: true });
 		assert.strictEqual(await page.locator('.col-gap').count(), 0);
+	});
+	await test('a tab bar with no room shows one Columns chip that opens the full list', async () => {
+		await page.evaluate(() => document.querySelector('.col-chips').setCompact(true));
+		assert.strictEqual(await page.locator('.col-chip').count(), 1);
+		assert.match(await page.locator('.col-chip').textContent(), /Columns/);
+		await page.locator('.col-chip').click();
+		assert.strictEqual(await page.getByRole('menuitem', { name: 'Show all columns' }).count(), 1);
+		await page.getByRole('menuitemcheckbox', { name: 'Tires' }).click();
+		assert.strictEqual(await shown('tires'), false);
+		assert.match(await page.locator('.col-chip').getAttribute('title'), /1 hidden/);
+		await page.getByRole('menuitem', { name: 'Show all columns' }).click();
+		assert.strictEqual(await shown('tires'), true);
+		await page.evaluate(() => document.querySelector('.col-chips').setCompact(false));
+		assert.strictEqual(await page.locator('.col-chip').count(), 6);
+	});
+	await test('in a pop-out window the chips, the hiding rules, the header menu and the markers all work', async () => {
+		const [popup] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.pop = window.open('about:blank', 'pop', 'width=900,height=500'); })]);
+		await popup.waitForLoadState();
+		popup.on('pageerror', (e) => { console.error('popup error: ' + e.message); process.exitCode = 1; });
+		// What dockview does: copy the page's styles in, move the window's element over, tell the registry.
+		await page.evaluate(() => {
+			const d = window.pop.document;
+			document.querySelectorAll('style:not(#layout-css)').forEach((st) => d.head.appendChild(st.cloneNode(true)));
+			d.body.appendChild(document.getElementById('chips'));
+			d.body.appendChild(document.getElementById('sheet'));
+			RWWindows.addDocument(d);
+		});
+		const pshown = (k) => popup.evaluate((key) => getComputedStyle(document.querySelector('th[data-col="' + key + '"]')).display !== 'none', k);
+		await popup.locator('.col-chip[data-group="fuel"]').click();
+		assert.strictEqual(await pshown('fuelLeft'), false, 'the chip hides the group in the pop-out');
+		await popup.locator('th[data-col="tires"]').click({ button: 'right' });
+		assert.strictEqual(await popup.getByRole('menuitem', { name: 'Hide Tires' }).count(), 1, 'the header menu opens in the pop-out');
+		assert.strictEqual(await page.locator('.ctx-menu').count(), 0, 'and not in the main window');
+		await popup.getByRole('menuitem', { name: 'Hide Tires' }).click();
+		assert.strictEqual(await pshown('tires'), false);
+		assert(await popup.locator('.col-gap').count() >= 1, 'markers show in the pop-out');
+		await popup.locator('.col-gap[title*="Tires"]').click({ force: true });
+		assert.strictEqual(await pshown('tires'), true, 'a marker click shows the hidden column in the pop-out');
+		await popup.locator('.col-chip[data-group="fuel"]').click();
+		assert.strictEqual(await pshown('fuelLeft'), true);
+		await popup.close();
 	});
 	await browser.close();
 	console.log(require('./_lib.js').counts.passed + ' passed');

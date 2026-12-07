@@ -228,12 +228,26 @@
 			var want = !!(a && a.id === LAPS && columnsAvailable());
 			if (want && !chips) { chips = window.RWLayout.columnChips(); chips.classList.add('dock-chips'); el.insertBefore(chips, el.firstChild); }
 			if (chips) { chips.hidden = !want; }
+			fitChips();
+		}
+		// The group chips give way to one "Columns" chip when the tab bar cannot hold the tabs and the chips together.
+		var fullWidth = 360;   // the group chips' width, measured whenever they are showing
+		function fitChips() {
+			if (!chips || chips.hidden || !params) { return; }
+			var g = params.group;
+			var width = g.element.clientWidth;
+			if (!width) { return; }
+			if (!chips.isCompact()) { fullWidth = chips.offsetWidth || fullWidth; }
+			var buttons = 150;   // the collapse, float, pop out and maximise buttons and the tab bar's padding
+			var tabs = g.panels.length * 112;
+			chips.setCompact(width < tabs + buttons + fullWidth);
 		}
 		return {
 			element: el,
 			init: function (p) {
 				params = p;
 				subs.push(p.group.api.onDidActivePanelChange(showCards), p.containerApi.onDidLayoutChange(showCards));
+				if (window.ResizeObserver) { var ro = new ResizeObserver(function () { fitChips(); }); ro.observe(p.group.element); subs.push({ dispose: function () { ro.disconnect(); } }); }
 				showCards();
 			},
 			dispose: function () { subs.forEach(function (d) { d.dispose(); }); }

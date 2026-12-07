@@ -2044,3 +2044,4 @@ body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky;
 table.sheet th .col-gap { position: absolute; right: -4px; top: 0; bottom: 0; width: 9px; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; color: var(--orange, #f60); font-size: 0.9rem; line-height: 1; opacity: 0.8; }
 table.sheet th .col-gap:hover, table.sheet th .col-gap:focus-visible { opacity: 1; background: var(--orange-tint); outline: 0; }
 table.sheet th.has-gap { z-index: 2; }
+.col-chips[hidden] { display: none; }
