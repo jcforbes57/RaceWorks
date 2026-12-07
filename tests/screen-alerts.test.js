@@ -21,6 +21,55 @@ test('the flag is always there: Race Monitor\'s while live, else the flag receiv
 	assert.strictEqual(one(A.alerts({ official: { live: false, flag: 'Red' } }), 'flag').text, 'No flag', 'not live: Race Monitor\'s last flag is not shown');
 });
 
+// Telemetry as /state sends it: last seen at NOW, so the receiver's flags are current.
+const NOW = Date.parse('2026-12-07T18:00:00Z');
+const seen = (ago) => new Date(NOW - ago * 1000).toISOString().slice(0, 19).replace('T', ' ');
+const tel = (flags, ago) => ({ last_seen_at: seen(ago || 0), flags, incidents: [] });
+
+test('the receiver\'s red or black is never overridden by Race Monitor\'s flag', () => {
+	const red = tel({ track: { level: 'red', label: 'Red flag', start_ms: NOW - 5000 } });
+	const a = one(A.alerts({ telemetry: red, nowMs: NOW, official: { live: true, flag: 'Green' } }), 'flag');
+	assert.deepStrictEqual([a.text, a.level], ['Red flag', 'bad']);
+	assert.match(a.title, /receiver/);
+	const yellow = tel({ track: { level: 'yellow', label: 'Full course yellow', start_ms: NOW - 5000 } });
+	assert.strictEqual(one(A.alerts({ telemetry: yellow, nowMs: NOW, official: { live: true, flag: 'Green' } }), 'flag').text, 'Green', 'a caution: Race Monitor\'s flag stands');
+	const stale = one(A.alerts({ telemetry: tel(red.flags, 600), nowMs: NOW, official: { live: true, flag: 'Green' } }), 'flag');
+	assert.strictEqual(stale.text, 'Green', 'a receiver quiet for minutes does not override a live Race Monitor');
+});
+
+test('a flag for our car (black, meatball) and the flag station show beside the track flag', () => {
+	const t = tel({
+		track: { level: 'green', label: 'Green', start_ms: NOW - 600000 },
+		car: { level: 'black', label: 'Black flag', start_ms: NOW - 3000 },
+		local: { level: 'yellow', label: 'Local yellow', start_ms: NOW - 2000 }
+	});
+	t.car = '979';
+	const list = A.alerts({ telemetry: t, nowMs: NOW, official: { live: true, flag: 'Green' } });
+	assert.deepStrictEqual(ids(list), ['flag', 'flag-car', 'flag-local']);
+	assert.deepStrictEqual([one(list, 'flag-car').text, one(list, 'flag-car').level], ['Black flag · 979', 'bad']);
+	assert.deepStrictEqual([one(list, 'flag-local').level], ['warn']);
+	const mb = tel({ car: { level: 'black', state: 'meatball', label: 'Mechanical (meatball)', start_ms: NOW - 3000 } });
+	assert.strictEqual(one(A.alerts({ telemetry: mb, nowMs: NOW }), 'flag-car').level, 'bad', 'a meatball means stop: bad');
+});
+
+test('flags from a receiver that has gone quiet are marked "no update"', () => {
+	const t = tel({ track: { level: 'yellow', label: 'Full course yellow', start_ms: NOW - 900000 }, car: { level: 'black', label: 'Black flag', start_ms: NOW - 900000 } }, 300);
+	const list = A.alerts({ telemetry: t, nowMs: NOW });
+	assert.strictEqual(one(list, 'flag').text, 'Full course yellow (no update)');
+	assert.strictEqual(one(list, 'flag-car').text, 'Black flag (no update)');
+	assert.strictEqual(one(A.alerts({ telemetry: tel(t.flags, 30), nowMs: NOW }), 'flag').text, 'Full course yellow', 'under a minute: current');
+});
+
+test('no connection to RaceWorks, or a save problem, shows after the flag', () => {
+	assert.deepStrictEqual(ids(A.alerts({ conn: { offline: false, problem: null } })), ['flag']);
+	const off = A.alerts({ conn: { offline: true, problem: 'Offline. Laps are saved on this device and will send automatically.' } });
+	assert.deepStrictEqual(ids(off), ['flag', 'conn']);
+	assert.deepStrictEqual([one(off, 'conn').level, one(off, 'conn').text], ['bad', 'No connection to RaceWorks']);
+	assert.match(one(off, 'conn').title, /saved on this device/);
+	const lost = one(A.alerts({ conn: { offline: false, problem: 'You are no longer in control. Unsent laps are kept on this device.' } }), 'conn');
+	assert.deepStrictEqual([lost.level, lost.text], ['warn', 'You are no longer in control. Unsent laps are kept on this device.']);
+});
+
 test('flag levels', () => {
 	assert.deepStrictEqual(['Green', 'Yellow', 'Red', 'Black', 'White', 'Finish', 'purple', ''].map(A.flagLevel), ['ok', 'warn', 'bad', 'bad', 'info', 'info', 'warn', null]);
 });
@@ -46,6 +95,11 @@ test('fuel alarm at the sheet\'s thresholds only', () => {
 	assert.strictEqual(one(A.alerts({ readout: { lapsToReserve: 8 } }), 'fuel').level, 'warn', 'default thresholds without the summary\'s');
 });
 
+test('feeds: one per problem chip; red bad, amber warn, anything else info', () => {
+	const lv = A.alerts({ chips: [{ id: 'a', level: 'grey', label: 'x' }, { id: 'b', level: 'info', label: 'y' }] }).slice(1).map((a) => a.level);
+	assert.deepStrictEqual(lv, ['info', 'info']);
+});
+
 test('feeds down: one per problem chip, red as bad', () => {
 	const list = A.alerts({ chips: [{ id: 'telemetry', level: 'amber', label: 'Telem: no data 3 min' }, { id: 'timing', level: 'red', label: 'Timing: no connection' }] });
 	assert.deepStrictEqual(ids(list), ['flag', 'feed-telemetry', 'feed-timing']);
@@ -64,10 +118,10 @@ test('penalties and warnings for our cars only', () => {
 	assert.deepStrictEqual(ids(A.alerts({ raceControl: rc, ours: ['44'] })), ['flag', 'penalty-44-0', 'warnings-44'], 'any car we entered counts');
 });
 
-test('the order is fixed: flag, pit, fuel, feeds, penalties', () => {
-	const list = A.alerts({ mode: 'race', pit: { kind: 'now', laps: 0 }, readout: { lapsToReserve: 2, thresholds: TH },
+test('the order is fixed: flag, connection, pit, fuel, feeds, penalties', () => {
+	const list = A.alerts({ mode: 'race', conn: { offline: true }, pit: { kind: 'now', laps: 0 }, readout: { lapsToReserve: 2, thresholds: TH },
 		chips: [{ id: 't', level: 'amber', label: 'x' }], raceControl: [{ car: '7', penalties: [{ action: 'DT' }] }], car: '7' });
-	assert.deepStrictEqual(list.map((a) => a.kind), ['flag', 'pit', 'fuel', 'feed', 'penalty']);
+	assert.deepStrictEqual(list.map((a) => a.kind), ['flag', 'conn', 'pit', 'fuel', 'feed', 'penalty']);
 });
 
 console.log(passed + ' passed');

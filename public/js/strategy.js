@@ -2639,6 +2639,7 @@
 		var sig = chips.map(function (c) { return c.id + c.level + c.label; }).join('|');
 		if (sig !== chipSig) {
 			chipSig = sig;
+			hub.publish('chips', chips);
 			Array.prototype.forEach.call(row.querySelectorAll('.pchip'), function (n) { row.removeChild(n); });
 			chips.forEach(function (c) {
 				var wrap = document.createElement('span');
@@ -2661,8 +2662,6 @@
 	// ── Race-control flags (Flagtronics via telemetry) ──────────────────────
 
 	var FLAG_STALE_S = K.FLAG_STALE_S;
-	// After a caution, the banner shows green this long.
-	var GREEN_SHOWN_MS = 30000;
 	var flagTimeFmt = (function () {
 		var opts = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
 		try {
@@ -2673,32 +2672,8 @@
 	})();
 
 
-	// What the banner shows: one entry per flag worth shouting about. A
-	// caution or a flag for our car while it lasts; green for a short while
-	// after a caution ends; the receiver's own warnings (no signal, speeding).
-	function flagBannerItems(t, nowMs) {
-		var f = t && t.flags;
-		if (!f) { return []; }
-		var items = [];
-		var tr = f.track;
-		if (tr && ['yellow', 'purple', 'red', 'black', 'checkered', 'white'].indexOf(tr.level) >= 0) {
-			items.push({ kind: 'track', level: tr.level, label: tr.label, since: tr.start_ms });
-		} else if (tr && tr.level === 'green' && nowMs - tr.start_ms < GREEN_SHOWN_MS &&
-			(t.incidents || []).some(function (i) { return i.scope === 'track' && i.end_ms === tr.start_ms; })) {
-			items.push({ kind: 'track', level: 'green', label: 'Green', since: tr.start_ms });
-		}
-		if (f.car && f.car.level !== 'none' && f.car.level !== 'info') {
-			items.push({ kind: 'car', level: f.car.level, label: f.car.label + (t.car ? ' · ' + t.car : ''), since: f.car.start_ms, state: f.car.state });
-		}
-		// The flag station the car is passing: shown while it's a caution, never counted as a caution lap.
-		if (f.local && ['yellow', 'purple', 'red', 'black'].indexOf(f.local.level) >= 0) {
-			items.push({ kind: 'local', level: f.local.level, label: f.local.label + ' · flag station', since: f.local.start_ms });
-		}
-		if (f.device && f.device.level === 'warn') {
-			items.push({ kind: 'device', level: 'warn', label: f.device.label, since: f.device.start_ms });
-		}
-		return items;
-	}
+	// What the banner shows (public/js/sheet-kit.js).
+	var flagBannerItems = K.flagItems;
 
 	function renderFlags() {
 		renderFlagBanner();

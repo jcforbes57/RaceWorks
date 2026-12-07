@@ -441,8 +441,9 @@
 		if (!A || !strip) { return; }
 		var v = hub.get('sheet') || {};
 		var list = A.alerts({
-			mode: mode, raceOver: v.raceOver, official: v.official, telemetry: v.telemetry, readout: v.readout,
-			pit: v.readout && S ? S.pitIn(v.readout) : null, chips: v.chips, raceControl: rcSummary,
+			mode: mode, raceOver: v.raceOver, official: v.official, telemetry: v.telemetry, nowMs: Date.now() + (v.clockOffset || 0),
+			conn: hub.get('conn'), readout: v.readout,
+			pit: v.readout && S ? S.pitIn(v.readout) : null, chips: hub.get('chips') || v.chips, raceControl: rcSummary,
 			car: ourCar, ours: ftBoot ? ftBoot.ours : []
 		});
 		var sig = JSON.stringify(list) + prefs.compact;
@@ -451,6 +452,8 @@
 		A.draw(strip, list, prefs.compact, function (compact) { prefs.compact = compact; save(); alertSig = null; paintAlerts(); });
 	}
 	hub.on('sheet', paintAlerts);
+	hub.on('conn', paintAlerts);
+	hub.on('chips', paintAlerts);
 	document.addEventListener('rw:timing', function () { setTimeout(paintAlerts, 0); });
 	setInterval(paintAlerts, 1000);
 
