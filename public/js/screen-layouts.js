@@ -224,6 +224,11 @@
 		var out = { v: VERSION, active: preset(doc.active) ? doc.active : DEFAULT, docks: {}, compact: doc.compact === true };
 		var cards = cardIds(doc.cards);
 		if (cards) { out.cards = cards; }
+		// Layouts whose Summary height was set by hand: it keeps that height, whatever its cards need.
+		if (Array.isArray(doc.sized)) {
+			var sized = doc.sized.filter(function (k, i) { return typeof k === 'string' && preset(k) && doc.sized.indexOf(k) === i; });
+			if (sized.length) { out.sized = sized; }
+		}
 		// The focus car and comparison set ride along; screen-focus.js reads them.
 		if (doc.focus && typeof doc.focus === 'object') { out.focus = doc.focus; }
 		if (doc.docks && typeof doc.docks === 'object') {
