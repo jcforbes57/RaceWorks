@@ -24,6 +24,7 @@ use RaceWorks\Core\Db;
 final class UserPrefs {
 	public const SHEET_LAYOUT = 'sheet-layout';
 	public const SHEET_SCREEN = 'sheet-screen';
+	public const SHEET_HELP = 'sheet-help';
 	public const MAX_BYTES = 4096;
 	public const SCREEN_MAX_BYTES = 61440;
 	private const SCREEN_VERSION = 1;
@@ -41,6 +42,8 @@ final class UserPrefs {
 	private const MAX_CARDS = 16;
 	private const MAX_COLUMNS = 40;
 	private const SCREEN_MAX_COLUMN_WINDOWS = 8;
+	private const HELP_ID = '/^[a-z][a-z0-9-]{0,39}$/';
+	private const MAX_HELP = 64;
 	private const CARD_ID = '/^[A-Za-z][A-Za-z0-9_]{0,31}$/';
 
 	/** The stored value for a user, or null when none was saved (or it no longer validates). */
@@ -78,8 +81,27 @@ final class UserPrefs {
 		return match ($key) {
 			self::SHEET_LAYOUT => self::cleanLayout($doc),
 			self::SHEET_SCREEN => self::cleanScreen($doc),
+			self::SHEET_HELP => self::cleanHelp($doc),
 			default => null,
 		};
+	}
+
+	/**
+	 * "sheet-help": which explanations (public/js/rw-help.js, the ⓘ blocks) this person has open on the run sheet and the
+	 * control screen: {v: 1, all, open}. all is the "Show help" switch (every block open); open lists the ids of blocks
+	 * opened one at a time.
+	 */
+	private static function cleanHelp(array $doc): ?array {
+		$open = $doc['open'] ?? [];
+		if (($doc['v'] ?? null) !== 1 || !is_bool($doc['all'] ?? null) || !is_array($open) || !array_is_list($open) || count($open) > self::MAX_HELP) {
+			return null;
+		}
+		foreach ($open as $id) {
+			if (!is_string($id) || !preg_match(self::HELP_ID, $id)) {
+				return null;
+			}
+		}
+		return count(array_unique($open)) === count($open) ? ['v' => 1, 'all' => $doc['all'], 'open' => $open] : null;
 	}
 
 	private static function cleanScreen(array $doc): ?array {

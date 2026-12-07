@@ -20,7 +20,7 @@
 		<div class="field tiny"><label for="rate">Fuel per lap (<?= e(fuel_unit()) ?>)</label><input id="rate" name="rate" inputmode="decimal" value="<?= e($basics['rate']) ?>"></div>
 		<div class="field tiny"><label for="lap">Regular lap</label><input id="lap" name="lap" inputmode="decimal" placeholder="2:13.0" value="<?= e($basics['lap']) ?>"></div>
 	</div>
-	<p class="hint">Everything else (reserve, stint rules, tire pressure settings, transit fuel) is copied from this event's latest run sheet.</p>
+	<?php help_begin(); ?><p class="hint">Everything else (reserve, stint rules, tire pressure settings, transit fuel) is copied from this event's latest run sheet.</p><?php help_end('weekend-copy-help'); ?>
 
 	<div class="table-scroll">
 	<table class="grid weekend-grid">

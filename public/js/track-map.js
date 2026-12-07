@@ -37,9 +37,6 @@
 	var laneEl = box.querySelector('.tm-lane');
 	var statusEl = box.querySelector('.tm-status');
 	var chipsEl = box.querySelector('.tm-classes');
-	// The key (notes and legend) is closed by default; whether it is open is remembered in this browser.
-	var keyEl = box.querySelector('.tm-key');
-	if (keyEl && window.RWKeyToggle) { window.RWKeyToggle.bind(keyEl); }
 	var url = box.getAttribute('data-url');
 	var fixedCar = box.getAttribute('data-car') || null;
 
