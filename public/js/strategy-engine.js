@@ -697,6 +697,9 @@
 			measuredRate: measuredRate,
 			jugsToFull: p.jugFill ? Math.max(p.capacity - fuel, 0) / p.jugFill : null,
 			jugsToEnd: last ? last.jugsToEnd : null,
+			// Rig mode: the fill time to a full tank, and how the latest stop went (seconds plugged in, stop length).
+			secsToFull: p.refuelRate ? Math.max(p.capacity - fuel, 0) / p.refuelRate : null,
+			lastStop: lastStopOf(rows),
 			fuelToAddToFinish: null,
 			secondsToAddToFinish: null,
 			jugsToFinish: null,
@@ -1000,6 +1003,25 @@
 	 * (driving off to the crossing)}. Null on other rows, or with no stop time
 	 * inside the lap (a crew tick on its own).
 	 */
+	// The lap table columns that belong to one fueling mode: jug counts with jugs, the rig's seconds with the rig. Every
+	// other column, and every column of the other session modes, is in both. The only place this is decided.
+	var FUEL_ONLY = { jugsToFull: 'jugs', jugsToEnd: 'jugs', secsToFull: 'rig' };
+	/** The column keys that exist when the event fuels this way ('jugs', else the rig). */
+	function inFueling(keys, fueling) {
+		var mode = fueling === 'jugs' ? 'jugs' : 'rig';
+		return keys.filter(function (k) { return !FUEL_ONLY[k] || FUEL_ONLY[k] === mode; });
+	}
+	/** The latest stop's own figures: seconds plugged in the fuel rig and the stop's length; null before the first stop. */
+	function lastStopOf(rows) {
+		for (var i = rows.length - 1; i >= 0; i--) {
+			var r = rows[i];
+			if (r.isPit && !r.predicted) {
+				var plugged = num(r.seconds_plugged), stop = num(r.stop_ms);
+				return { stopNo: r.stopNo || null, pluggedS: plugged, stopMs: stop !== null && stop > 0 ? stop : null };
+			}
+		}
+		return null;
+	}
 	function pitSplit(row) {
 		var lapMs = num(row.lap_ms);
 		var before = num(row.stop_offset_ms);
@@ -2441,6 +2463,8 @@
 		startPace: startPace,
 		ratesFor: ratesFor,
 		fmtMs: fmtMs,
-		parseMs: parseMs
+		parseMs: parseMs,
+		FUEL_ONLY: FUEL_ONLY,
+		inFueling: inFueling
 	};
 });

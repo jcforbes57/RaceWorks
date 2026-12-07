@@ -2065,4 +2065,22 @@ test('stint averages and the stop time\'s green median use the one green-lap rul
 	assert.strictEqual(st.lapMs, 97000, 'median of the 3 green racing laps (with the start lap it would be 97.5 s)');
 });
 
+test('fueling mode decides the lap table columns: jug counts with jugs, seconds with the rig, the rest in both', () => {
+	const all = ['lap', 'jugsToFull', 'secsToFull', 'avgGreen', 'jugsToEnd', 'notes'];
+	assert.deepStrictEqual(S.inFueling(all, 'jugs'), ['lap', 'jugsToFull', 'avgGreen', 'jugsToEnd', 'notes']);
+	assert.deepStrictEqual(S.inFueling(all, 'rig'), ['lap', 'secsToFull', 'avgGreen', 'notes']);
+	assert.deepStrictEqual(S.inFueling(all, undefined), S.inFueling(all, 'rig'), 'no mode is the rig, as the plan payload says');
+	assert.deepStrictEqual(Object.keys(S.FUEL_ONLY).sort(), ['jugsToEnd', 'jugsToFull', 'secsToFull']);
+});
+
+test('the summary has the rig figures: seconds to a full tank, and the latest stop\'s plugged time and length', () => {
+	const plan = Object.assign({}, imsPlan, { full_fill_seconds: 40, tank_capacity_l: 80 });
+	const r = S.compute(plan, laps([['G', '1:36'], ['G', '2:10', null, { is_pit: 1, seconds_plugged: 32, stop_ms: 55000 }], ['G', '1:37']]));
+	assert.ok(r.summary.secsToFull > 0 && r.summary.secsToFull <= 40);
+	assert.strictEqual(r.summary.lastStop.pluggedS, 32);
+	assert.strictEqual(r.summary.lastStop.stopMs, 55000);
+	assert.strictEqual(S.compute(plan, laps([['G', '1:36']])).summary.lastStop, null, 'no stop yet');
+	assert.strictEqual(S.compute(Object.assign({}, plan, { full_fill_seconds: null }), laps([['G', '1:36']])).summary.secsToFull, null, 'no fill time: no figure');
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
