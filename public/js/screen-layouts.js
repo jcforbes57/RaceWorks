@@ -49,6 +49,7 @@
 				['stops', 'within', 'race-control'],
 				['cars-closing', 'within', 'race-control'],
 				['pit-ghost', 'within', 'race-control'],
+				['pit-cycle', 'within', 'race-control'],
 				['battle', 'within', 'field'],
 				['runs', 'within', 'laps'],
 				['pressures', 'within', 'laps']
@@ -68,6 +69,7 @@
 				['fuel-plan', 'below', 'strategy'],
 				['pit-ghost', 'within', 'fuel-plan'],
 				['stints', 'within', 'fuel-plan'],
+				['pit-cycle', 'within', 'fuel-plan'],
 				['plan-numbers', 'within', 'fuel-plan'],
 				['stats', 'within', 'fuel-plan'],
 				['driver-rates', 'within', 'fuel-plan'],

@@ -200,6 +200,7 @@
 			var slope = green.length >= FALLOFF_MIN_LAPS ? medianSlope(green) : null;
 			return {
 				n: i + 1, from: b[0], to: b[1], laps: b[1] - b[0] + 1, driver: driver, greenLaps: green.length,
+				cautionLaps: mine.filter(function (x) { return !x.green && !x.pit; }).length,
 				greenMs: green.length ? median(green.map(function (x) { return x.lapMs; })) : null,
 				falloffMsPerLap: slope, complete: b[2]
 			};
@@ -214,6 +215,73 @@
 			var L = car ? laps(session, n) : null;
 			if (!L) { return null; }
 			return { car: n, cls: session.classes ? session.classes[car.classId] || '' : '', us: n === String(usNo), source: L.source, stints: stints(L) };
+		}).filter(Boolean);
+	}
+
+	/** A tank as laps run on it: a stint's laps less its pit laps, green or caution. */
+	function tankLaps(st) { return st.greenLaps + st.cautionLaps; }
+	function tanksOf(L) {
+		return stints(L).filter(function (x) { return x.complete && x.laps >= MIN_TANK_LAPS; }).map(tankLaps);
+	}
+	/** The class's usual range: the median over its cars of each one's longest tank. */
+	function classTank(session, car) {
+		var all = [];
+		session.order(car.classId).forEach(function (c) {
+			var t = tanksOf(laps(session, c.number));
+			if (t.length) { all.push(Math.max.apply(null, t)); }
+		});
+		return all.length ? median(all) : 0;
+	}
+
+	// A stint this short was a splash, a penalty or a repair, not a tank: it says nothing about range.
+	var MIN_TANK_LAPS = 8;
+
+	/**
+	 * Where each car's next stop falls: for our car and each car of the set,
+	 * { car, cls, us, laps, sinceStop, sinceKnown, open, close, basis, startMs,
+	 * endMs }. open and close are laps of that car's own count.
+	 * Ours come from the sheet's fuel model (ours: { earliest, latest }, the
+	 * run sheet's next stop window); with none, ours too as below. Another car's close is where its longest
+	 * tank so far runs out, counted in laps run on it (green or caution: a
+	 * stint cut short by a stop under a caution understates the range, so the
+	 * class's usual longest tank is the floor); open, where its shortest one
+	 * ran out. No full tank seen yet: null, with why.
+	 * startMs and endMs: the window in race time, at the car's green pace,
+	 * for drawing every car on one timeline.
+	 */
+	function pitCycle(session, usNo, set, ours) {
+		var cars = [String(usNo)].concat((set || []).map(String).filter(function (n) { return n !== String(usNo); }));
+		return cars.map(function (n) {
+			var car = session && session.byNumber ? session.byNumber(n) : null;
+			var L = car ? laps(session, n) : null;
+			if (!L || car.laps === null) { return null; }
+			var row = { car: n, cls: session.classes ? session.classes[car.classId] || '' : '', us: n === String(usNo), laps: car.laps,
+				sinceStop: L.sinceStop, sinceKnown: L.sinceKnown, open: null, close: null, basis: null, why: null, startMs: null, endMs: null };
+			if (row.us && ours && ours.latest !== null && ours.latest !== undefined) {
+				row.open = Math.max(ours.earliest === null || ours.earliest === undefined ? ours.latest : ours.earliest, car.laps);
+				row.close = Math.max(ours.latest, car.laps);
+				row.basis = 'fuel';
+			} else {
+				var st = stints(L);
+				var tanks = tanksOf(L);
+				if (!tanks.length) {
+					row.why = 'No full tank seen yet.';
+				} else {
+					var last = st[st.length - 1];
+					var cur = last && !last.complete ? tankLaps(last) : 0;
+					var longest = Math.max(Math.max.apply(null, tanks), classTank(session, car));
+					row.close = car.laps + Math.max(longest - cur, 0);
+					row.open = Math.min(car.laps + Math.max(Math.min.apply(null, tanks) - cur, 0), row.close);
+					row.basis = 'stints';
+					row.tankLaps = longest;
+				}
+			}
+			var pace = L.greenMs;
+			if (row.close !== null && pace && car.totalMs !== null) {
+				row.startMs = car.totalMs + (row.open - car.laps) * pace;
+				row.endMs = car.totalMs + (row.close - car.laps + 1) * pace;
+			}
+			return row;
 		}).filter(Boolean);
 	}
 
@@ -435,7 +503,7 @@
 	}
 
 	return {
-		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, headToHead: headToHead,
+		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
 		gapSeries: gapSeries, projectGap: projectGap, callout: callout, battle: battle,
 		roadBehindMs: roadBehindMs, closing: closing, ghost: ghost
 	};

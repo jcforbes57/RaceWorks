@@ -280,6 +280,50 @@ test('stint table: our car first, then the comparison set in its order, each car
 	assert.deepStrictEqual(FR.stintTable(s, '979', ['979']).map((x) => x.car), ['979'], 'our car once');
 });
 
+// ── Pit cycle ───────────────────────────────────────────────────────────────
+
+test('pit cycle: ours from the sheet\'s stop window; theirs from their longest tank so far, floored by the class\'s; each on one race-time line', () => {
+	const s = FX.session(1, at(1, 66), { redMist: true });
+	const rows = FR.pitCycle(s, '979', ['25', '10'], { earliest: 68, latest: 72 });
+	assert.deepStrictEqual(rows.map((r) => r.car), ['979', '25', '10']);
+	assert.deepStrictEqual([rows[0].open, rows[0].close, rows[0].basis], [68, 72, 'fuel']);
+	const them = rows[1];
+	assert.strictEqual(them.basis, 'stints');
+	assert.ok(them.open <= them.close && them.close >= them.laps);
+	assert.strictEqual(them.sinceStop, FR.laps(s, '25').sinceStop);
+	const car = s.byNumber('25'), pace = FR.laps(s, '25').greenMs;
+	near(them.startMs, car.totalMs + (them.open - car.laps) * pace);
+	near(them.endMs, car.totalMs + (them.close - car.laps + 1) * pace);
+	assert.strictEqual(FR.pitCycle(s, '979', [], null)[0].basis, 'stints', 'no stop window on the sheet: ours from our own tanks');
+	const early = FX.session(1, at(1, 12), { redMist: true });
+	assert.strictEqual(FR.pitCycle(early, '979', ['25'], null)[1].why, 'No full tank seen yet.');
+});
+
+test('pit cycle against the stops cars made (Red Mist), 10 laps into each stint, class GTO', () => {
+	const score = (race) => {
+		const doc = FX.load(race);
+		const out = { n: 0, inWindow: 0, byClose: 0 };
+		doc.cars.filter((c) => c.cls === 'GTO').forEach((c) => {
+			const pits = c.laps.filter((l) => l[3] && l[0] > 1).map((l) => l[0]);
+			const stops = pits.filter((p, i) => i === 0 || pits[i - 1] !== p - 1);
+			stops.forEach((lap, i) => {
+				const next = stops[i + 1];
+				const t = next && lap + 10 < next ? FX.raceTimeAt(race, c.n, lap + 10) : null;
+				if (t === null) { return; }
+				const row = FR.pitCycle(FX.session(race, t, { redMist: true }), c.n === '979' ? '1' : '979', [c.n]).find((r) => r.car === c.n);
+				if (!row || row.close === null) { return; }
+				out.n++;
+				if (next <= row.close + 1) { out.byClose++; if (next >= row.open - 1) { out.inWindow++; } }
+			});
+		});
+		return out;
+	};
+	const r1 = score(1), r2 = score(2);
+	console.log('  pit cycle: Race 1 ' + r1.inWindow + '/' + r1.n + ' stopped in the window, ' + r1.byClose + ' by its close; Race 2 ' + r2.inWindow + '/' + r2.n + ', ' + r2.byClose);
+	// Counting green laps only, without the class floor, gives Race 1 64/141 in and 77 by close, Race 2 37/106 and 39.
+	assert.ok(r1.inWindow >= 90 && r1.byClose >= 115 && r2.inWindow >= 61 && r2.byClose >= 71);
+});
+
 // ── Head-to-head ────────────────────────────────────────────────────────────
 
 test('head-to-head: each lap side by side, the delta and the running gap, with stint and driver (Race 1, #979 vs #25)', () => {

@@ -7,7 +7,7 @@ function test(name, fn) {
 }
 // Every window the run sheet registers (strategy.js, windows/sheet-panels.js, windows/adapters.js).
 const ALL = ['boxes', 'timeline', 'lap-clock', 'laps', 'tires', 'runs', 'fuel-plan', 'pressures', 'stops', 'flags', 'stats',
-	'plan-numbers', 'driver-rates', 'strategy', 'rivals', 'track-map', 'field', 'race-control', 'battle', 'gap-evolution', 'head-to-head', 'stints', 'cars-closing', 'pit-ghost'];
+	'plan-numbers', 'driver-rates', 'strategy', 'rivals', 'track-map', 'field', 'race-control', 'battle', 'gap-evolution', 'head-to-head', 'stints', 'pit-cycle', 'cars-closing', 'pit-ghost'];
 const ENTRY = ['laps', 'runs', 'fuel-plan', 'pressures', 'driver-rates'];
 const RACE = ALL.filter((id) => id !== 'runs');
 
@@ -54,6 +54,7 @@ test('the competitor windows: Battle with the field, Cars closing and Pit ghost 
 	assert.deepStrictEqual(tabOf('timing', 'cars-closing'), ['within', 'race-control']);
 	assert.deepStrictEqual([tabOf('strategy', 'head-to-head'), tabOf('timing', 'head-to-head')], [['within', 'rivals'], ['within', 'rivals']]);
 	assert.deepStrictEqual(tabOf('strategy', 'stints'), ['within', 'fuel-plan']);
+	assert.deepStrictEqual([tabOf('strategy', 'pit-cycle'), tabOf('engineer', 'pit-cycle')], [['within', 'fuel-plan'], ['within', 'race-control']]);
 });
 
 test('every window is in at least one preset', () => {
