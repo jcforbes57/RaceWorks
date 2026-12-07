@@ -173,8 +173,25 @@
 		return dock && dock.panels ? Object.keys(dock.panels).map(function (k) { return dock.panels[k].contentComponent || k; }) : [];
 	}
 
+	/**
+	 * A saved dock as it can be restored: pop-out windows come back as
+	 * floating ones in this window, since a browser opens a window only on a
+	 * click. The person pops them out again.
+	 */
+	function restorable(dock) {
+		if (!dock || !dock.popoutGroups || !dock.popoutGroups.length) { return dock || null; }
+		var out = JSON.parse(JSON.stringify(dock));
+		out.floatingGroups = (out.floatingGroups || []).concat(out.popoutGroups.map(function (g, i) {
+			var at = 60 + 30 * (i + 1);
+			var pos = g.position || {};
+			return { data: g.data, position: { top: at, left: at, width: Math.min(pos.width || 600, 900), height: Math.min(pos.height || 400, 700) } };
+		}));
+		delete out.popoutGroups;
+		return out;
+	}
+
 	return {
-		VERSION: VERSION, MAX_BYTES: MAX_BYTES, PRESETS: PRESETS, DEFAULT: DEFAULT, WHERE: WHERE,
+		VERSION: VERSION, restorable: restorable, MAX_BYTES: MAX_BYTES, PRESETS: PRESETS, DEFAULT: DEFAULT, WHERE: WHERE,
 		preset: preset, plan: plan, size: size, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows
 	};
 });
