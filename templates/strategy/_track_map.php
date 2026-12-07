@@ -40,4 +40,5 @@ $full = !empty($full);
 <script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>
 <script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/track-map-draw.js')) ?>" defer></script>
+<script src="<?= e(asset('js/key-toggle.js')) ?>" defer></script>
 <script src="<?= e(asset('js/track-map.js')) ?>" defer></script>
