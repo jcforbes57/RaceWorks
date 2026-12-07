@@ -33,7 +33,7 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 		<span class="sp"></span>
 		<label class="screen-preset">Layout <select id="screen-preset"></select></label>
 		<button type="button" class="btn btn-s" id="screen-reset" title="Put this layout back as the preset has it">Reset</button>
-		<button type="button" class="btn btn-s" id="screen-add" title="Open a window (Ctrl-K)" aria-haspopup="dialog">Add window <kbd>Ctrl K</kbd></button>
+		<button type="button" class="btn btn-s" id="screen-add" title="Find, show or open a window: every window with where it is (Ctrl-K)" aria-haspopup="dialog">Windows <kbd>Ctrl K</kbd></button>
 	</div>
 </header>
 
@@ -66,8 +66,8 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 	<?= $window('driver-rates') ?>
 </div>
 
-<div class="palette" id="palette" role="dialog" aria-label="Open a window" hidden>
-	<input id="palette-q" placeholder="Open a window…" autocomplete="off" aria-controls="palette-list">
+<div class="palette" id="palette" role="dialog" aria-label="Windows" hidden>
+	<input id="palette-q" placeholder="Windows: show or open one…" autocomplete="off" aria-controls="palette-list">
 	<ul id="palette-list" role="listbox"></ul>
 </div>
 <div class="ctx-menu" id="ctx-menu" role="menu" hidden></div>

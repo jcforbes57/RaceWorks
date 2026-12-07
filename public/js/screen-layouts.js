@@ -167,6 +167,21 @@
 		return out;
 	}
 
+	/**
+	 * Where a window is, in words: info is { open, location: grid|floating|popout|edge, others: [titles of the windows
+	 * sharing its tab bar], collapsed }. A window that is not open is "closed".
+	 */
+	function whereText(info) {
+		if (!info || !info.open) { return 'closed'; }
+		var out = { floating: 'floating', popout: 'popped out', edge: 'at the edge' }[info.location] || 'docked';
+		var others = info.others || [];
+		if (others.length) {
+			var named = others.slice(0, 2).join(', ') + (others.length > 2 ? ' +' + (others.length - 2) : '');
+			out = (info.location === 'grid' || !info.location ? '' : out + ', ') + 'tab with ' + named;
+		}
+		return out + (info.collapsed ? ', collapsed' : '');
+	}
+
 	/** The windows a phone shows for a preset, entry windows first, then the preset's order. */
 	function phoneOrder(presetId, have, entryIds) {
 		var ids = plan(presetId, have).map(function (s) { return s.id; });
@@ -227,6 +242,6 @@
 
 	return {
 		VERSION: VERSION, restorable: restorable, MAX_BYTES: MAX_BYTES, PRESETS: PRESETS, DEFAULT: DEFAULT, WHERE: WHERE,
-		preset: preset, plan: plan, size: size, fitsContent: fitsContent, fitHeight: fitHeight, needsFit: needsFit, cardIds: cardIds, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows
+		preset: preset, plan: plan, size: size, fitsContent: fitsContent, whereText: whereText, fitHeight: fitHeight, needsFit: needsFit, cardIds: cardIds, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows
 	};
 });

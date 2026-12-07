@@ -3,8 +3,11 @@
  *
  * The run sheet's windows (public/js/sheet-windows.js) in a dock
  * (dockview-core, public/vendor/dockview): tabs, splits, floating windows,
- * pop-outs to another monitor, collapse, maximise. Ctrl-K (or "Add window")
- * opens the palette; right-clicking a tab bar opens the "Add window" menu.
+ * pop-outs to another monitor, collapse, maximise. Ctrl-K (or "Windows")
+ * opens the palette: every window with where it is (docked, tab with X,
+ * floating, collapsed, closed); choosing one shows and focuses it, or opens it.
+ * Right-clicking a tab bar opens the "Open window" menu. While a tab is dragged
+ * the dock shows where it came from and where it will land; a drop pulses it.
  * Layouts are presets (public/js/screen-layouts.js), each kept per person as
  * arranged (user_prefs "sheet-screen"); Reset puts the preset back.
  *
@@ -217,10 +220,97 @@
 		};
 	}
 
+	/** Where a window is: { open, location, others, collapsed } (screen-layouts.js turns it into words). */
+	function windowInfo(id) {
+		if (!api) { return { open: W.isMounted(id), location: 'grid', others: [] }; }
+		var p = api.getPanel(id);
+		if (!p) { return { open: false }; }
+		return {
+			open: true, location: p.group.api.location.type,
+			others: p.group.panels.filter(function (q) { return q.id !== id; }).map(function (q) { return q.title || q.id; }),
+			collapsed: p.group.element.classList.contains('dock-collapsed')
+		};
+	}
+	/** Bring an open window into view and focus it: open its tab, undo a collapse, focus a pop-out, and pulse it. */
+	function reveal(id) {
+		if (!api) { return showPhone(id); }
+		var p = api.getPanel(id);
+		if (!p) { return addWindow(id); }
+		var g = p.group;
+		p.api.setActive();
+		if (g.element.classList.contains('dock-collapsed')) {
+			var b = g.element.querySelector('.dock-act[title^="Collapse"]');
+			if (b) { b.click(); }
+		}
+		if (g.api.location.type === 'popout' && g.element.ownerDocument.defaultView) { g.element.ownerDocument.defaultView.focus(); }
+		flash(g);
+	}
+	/** Pulse a group so the eye finds where a window landed or was found (a frame over its box: the windows draw in an overlay above it). */
+	function flash(g) {
+		if (!g || !g.element || !g.element.isConnected) { return; }
+		var r = g.element.getBoundingClientRect();
+		if (g.element.ownerDocument !== document || !r.width) { return; }
+		var m = document.createElement('div');
+		m.className = 'dock-flash';
+		m.style.cssText = 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
+		document.body.appendChild(m);
+		setTimeout(function () { m.remove(); }, 1500);
+	}
+
+	// ── Dragging a window: say where it came from and where it will go ───────
+	var dragSource = null;   // { groupEl, panelId }
+	var dragHint = document.createElement('div');
+	dragHint.className = 'drag-float-hint';
+	dragHint.hidden = true;
+	dragHint.textContent = 'Outside the dock: release to cancel. Shift-drag a tab to float it.';
+	document.body.appendChild(dragHint);
+	function endDrag() {
+		document.body.classList.remove('drag-float');
+		dragHint.hidden = true;
+		Array.prototype.forEach.call(document.querySelectorAll('.drag-source-mark'), function (m) { m.remove(); });
+	}
+	document.addEventListener('dragstart', function (e) {
+		var t = api && e.target && e.target.closest ? e.target.closest('.dv-tab, .dv-void-container') : null;
+		var gv = t && dockEl.contains(t) ? t.closest('.dv-groupview') : null;
+		if (!gv) { return; }
+		var grp = api.groups.filter(function (g) { return g.element === gv; })[0];
+		var panel = null;
+		if (t.classList.contains('dv-tab') && grp) {
+			var txt = t.textContent.trim();
+			panel = grp.panels.filter(function (q) { return (q.title || q.id) === txt; })[0] || grp.activePanel;
+		} else if (grp) { panel = grp.activePanel; }
+		dragSource = { groupEl: gv, panelId: panel ? panel.id : null };
+		// The windows draw in an overlay above their group, so the mark is its own element over the group's box.
+		var r = gv.getBoundingClientRect();
+		var mark = document.createElement('div');
+		mark.className = 'drag-source-mark';
+		mark.style.cssText = 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
+		mark.setAttribute('data-label', 'Moving: ' + (panel ? panel.title || panel.id : 'window'));
+		document.body.appendChild(mark);
+	}, true);
+	document.addEventListener('dragover', function (e) {
+		if (!dragSource) { return; }
+		var r = dockEl.getBoundingClientRect();
+		var out = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+		document.body.classList.toggle('drag-float', out);
+		dragHint.hidden = !out;
+	}, true);
+	// A drop can move the dragged tab out of the page, so its dragend never arrives: the drop ends the drag too.
+	function finishDrag() {
+		var src = dragSource;
+		dragSource = null;
+		endDrag();
+		if (!src || !api) { return; }
+		// The layout settles a moment after the drop: pulse the window where it is now.
+		setTimeout(function () { var p = src.panelId && api && api.getPanel(src.panelId); if (p) { flash(p.group); } }, 250);
+	}
+	document.addEventListener('dragend', finishDrag, true);
+	document.addEventListener('drop', finishDrag, true);
+
 	function addWindow(id, near) {
 		if (!api) { return showPhone(id); }
 		var p = api.getPanel(id);
-		if (p) { p.api.setActive(); return; }
+		if (p) { reveal(id); return; }
 		var ref = near || (api.activePanel ? api.activePanel.id : null);
 		api.addPanel({ id: id, component: id, title: title(id), position: ref && api.getPanel(ref) ? { referencePanel: ref, direction: 'within' } : undefined });
 	}
@@ -475,7 +565,7 @@
 		var items = [], at = 0;
 		function entries() {
 			var wins = have.map(function (id) {
-				return { label: title(id), note: (api ? api.getPanel(id) : W.isMounted(id)) ? 'open' : '', run: function () { addWindow(id); } };
+				return { label: title(id), note: L.whereText(windowInfo(id)), run: function () { addWindow(id); } };
 			});
 			var lay = L.PRESETS.map(function (p) { return { label: 'Layout: ' + p.label, note: p.id === prefs.active ? 'now' : '', run: function () { presetSel.value = p.id; usePreset(p.id); } }; });
 			return wins.concat(lay, [{ label: 'Reset this layout to its preset', note: '', run: function () { $('screen-reset').click(); } }]);
@@ -523,7 +613,7 @@
 			menu.textContent = '';
 			var head = document.createElement('div');
 			head.className = 'ctx-head';
-			head.textContent = 'Add window';
+			head.textContent = 'Open window';
 			menu.appendChild(head);
 			var group = e.target.closest('.dv-groupview');
 			var near = null;
