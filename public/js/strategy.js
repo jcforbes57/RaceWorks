@@ -1884,6 +1884,35 @@
 			conditions: { tire_c: opts.start.tire_c, track_c: opts.start.track_c }, corners: corners };
 	}
 
+	// A plain top-down outline of a rear-engined sports car (nose at the top),
+	// the frame the corner values sit around.
+	var CAR_SVG_NS = 'http://www.w3.org/2000/svg';
+	function carOutline() {
+		var svg = document.createElementNS(CAR_SVG_NS, 'svg');
+		svg.setAttribute('viewBox', '0 0 90 200');
+		svg.setAttribute('class', 'tire-car-outline');
+		svg.setAttribute('aria-hidden', 'true');
+		svg.setAttribute('focusable', 'false');
+		[
+			// body: rounded nose, narrow front fenders, wide rear haunches, round tail
+			'M45 3C31 3 22 8 20 22L18 62C17 82 19 100 17 122C14 140 11 158 15 180C18 192 31 197 45 197C59 197 72 192 75 180C79 158 76 140 73 122C71 100 73 82 72 62L70 22C68 8 59 3 45 3Z',
+			// windscreen, roof and rear glass
+			'M28 66C36 62 54 62 62 66L59 88L59 114L63 134C54 138 36 138 27 134L31 114L31 88Z',
+			'M31 88L59 88M31 114L59 114',
+			// headlamps, front lid edge
+			'M24 20C27 13 33 11 37 12M66 20C63 13 57 11 53 12M36 36C42 33 48 33 54 36',
+			// engine lid and tail
+			'M30 150L60 150M33 160L57 160M36 170L54 170M23 186C33 190 57 190 67 186',
+			// wheels (front, rear)
+			'M5 40H15V68H5ZM75 40H85V68H75ZM3 136H15V172H3ZM75 136H87V172H75Z'
+		].forEach(function (d) {
+			var path = document.createElementNS(CAR_SVG_NS, 'path');
+			path.setAttribute('d', d);
+			svg.appendChild(path);
+		});
+		return svg;
+	}
+
 	function renderPressures(rows) {
 		var box = $('tire-pressures');
 		if (!box) { return; }
@@ -1915,17 +1944,25 @@
 			calc.push(function (res) { fn(span, res); });
 			return span;
 		}
+		// The four corners laid out around a top-down car: fronts above, rears
+		// below, each corner's values beside its wheel. DOM order is FL, FR, RL,
+		// RR, which is the tab order; the grid places them around the body.
 		function table(heads, rowFn) {
-			var t = document.createElement('table');
-			t.className = 'readings-grid pressure-grid';
-			var h = document.createElement('tr');
-			[''].concat(heads).forEach(function (x) { h.appendChild(cell('th', x)); });
-			t.appendChild(h);
+			var t = document.createElement('div');
+			t.className = 'tire-car';
+			t.appendChild(carOutline());
 			TI.positions.forEach(function (pos) {
-				var tr = document.createElement('tr');
-				tr.appendChild(cell('th', pos));
-				rowFn(pos).forEach(function (el) { var td = document.createElement('td'); td.appendChild(el); tr.appendChild(td); });
-				t.appendChild(tr);
+				var corner = document.createElement('div');
+				corner.className = 'tire-corner-box pos-' + pos.toLowerCase();
+				corner.appendChild(cell('span', pos, 'tc-name'));
+				rowFn(pos).forEach(function (el, i) {
+					var f = document.createElement('label');
+					f.className = 'tc-field' + (heads[i] ? '' : ' tc-wide');
+					if (heads[i]) { f.appendChild(cell('span', heads[i], 'tc-lab')); }
+					f.appendChild(el);
+					corner.appendChild(f);
+				});
+				t.appendChild(corner);
 			});
 			return t;
 		}
@@ -2065,7 +2102,7 @@
 		var resBox = document.createElement('section');
 		resBox.className = 'pressure-results';
 		resBox.appendChild(cell('h3', 'Results', 'run-col-head'));
-		resBox.appendChild(table(['Hot (bleeds added back)', 'Growth', 'Total bleed', 'Suggested new baseline', ''], function (pos) {
+		resBox.appendChild(table(['Hot + bleed', 'Growth', 'Bled', 'Suggested', ''], function (pos) {
 			return [
 				out(function (span, res) { span.textContent = res[pos].hotEq === null ? '—' : pOut(res[pos].hotEq); }),
 				out(function (span, res) { span.textContent = res[pos].growth === null ? '—' : '+' + pOut(res[pos].growth); }),

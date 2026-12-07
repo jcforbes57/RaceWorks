@@ -1471,8 +1471,34 @@ table.sheet td.logger { color: var(--cyan); }
 .tire-pressures .carry { margin: 8px 0; font-size: 0.82rem; color: var(--green-hi); }
 .pressure-stop { margin-bottom: 12px; }
 .pressure-stop h4 { margin: 6px 0 2px; font-size: 0.78rem; }
-.pressure-grid .calc-val { display: inline-block; min-width: 4rem; font-family: var(--mono); text-align: center; color: var(--text-2); }
-.pressure-grid .calc-val.suggested { color: var(--green-hi); font-weight: 700; }
+/* The four corners around a top-down car: fronts above, rears below. */
+.tire-car { display: grid; grid-template-columns: auto minmax(2.6rem, 4.2rem) auto; grid-template-rows: auto auto; column-gap: 4px; row-gap: 6px; align-items: start; justify-content: center; max-width: 24rem; }
+.tire-car-outline { grid-column: 2; grid-row: 1 / 3; align-self: stretch; width: 100%; height: 100%; min-height: 9rem; fill: none; stroke: var(--text-3); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; opacity: 0.8; }
+.tire-car-outline path:last-child { stroke: var(--text-2); fill: var(--bg-raise); }
+.tire-corner-box { display: grid; grid-template-columns: repeat(3, auto); gap: 2px 4px; align-content: start; padding: 3px 5px 4px; border: 1px solid var(--line); border-radius: 6px; }
+.tire-corner-box.pos-fl, .tire-corner-box.pos-rl { grid-column: 1; }
+.tire-corner-box.pos-fr, .tire-corner-box.pos-rr { grid-column: 3; }
+.tire-corner-box.pos-fl, .tire-corner-box.pos-fr { grid-row: 1; }
+.tire-corner-box.pos-rl, .tire-corner-box.pos-rr { grid-row: 2; }
+.tc-name { grid-row: 1 / 3; align-self: center; writing-mode: vertical-rl; transform: rotate(180deg); font: 700 0.85rem var(--mono); color: var(--green-hi); letter-spacing: 0.1em; }
+.pos-fl .tc-name, .pos-rl .tc-name { grid-column: 1; }
+.pos-fr .tc-name, .pos-rr .tc-name { grid-column: 3; transform: none; }
+.tc-field { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; }
+.tc-field.tc-wide { grid-column: 1 / -1; }
+.tc-field.tc-wide:has(.calc-val:empty) { display: none; }
+.tc-lab { font: 600 0.6rem var(--font); color: var(--text-3); white-space: nowrap; max-width: 4.6rem; overflow: hidden; text-overflow: ellipsis; }
+.tc-field input { width: 3.6rem; padding: 4px 3px; font-family: var(--mono); font-size: 1rem; text-align: center; }
+.tc-field .calc-val { display: flex; align-items: center; justify-content: center; min-width: 3.6rem; min-height: 1.9rem; font: 1rem var(--mono); text-align: center; color: var(--text-2); }
+.tc-field .calc-val.suggested { color: var(--green-hi); font-weight: 700; }
+.tc-field .calc-val.warn-text { font: 0.66rem var(--font); min-height: 0; }
+@media (max-width: 760px) { .tc-field input { padding: 8px 3px; } }
+/* Very narrow: a plain 2x2 grid, no outline. */
+@media (max-width: 359px) {
+	.tire-car { grid-template-columns: 1fr 1fr; }
+	.tire-car-outline { display: none; }
+	.tire-corner-box.pos-fl, .tire-corner-box.pos-rl { grid-column: 1; }
+	.tire-corner-box.pos-fr, .tire-corner-box.pos-rr { grid-column: 2; }
+}
 .pressure-results { margin-top: 10px; }
 input.under-min, .calc-val.under-min { color: var(--red) !important; border-color: var(--red); }
 .calc-val.warn-text { color: var(--red); font-family: var(--font); font-size: 0.72rem; text-align: left; min-width: 0; }
