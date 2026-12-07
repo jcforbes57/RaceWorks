@@ -98,6 +98,7 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 				<hr>
 				<button type="button" class="mi" role="menuitem" id="menu-pin" data-phone-note="Pin header (not on a phone: no room left for the laps)">Pin header</button>
 				<button type="button" class="mi" role="menuitem" id="menu-tires">Starting tires…</button>
+				<?php if (can('strategy.edit') && $mode === 'race'): ?><button type="button" class="mi" role="menuitem" id="menu-retire" title="The car is out of the race: the sheet shows Retired in place of the clock, the stop call and the forecast">Mark car retired…</button><?php endif; ?>
 				<button type="button" class="mi" role="menuitem" id="download-csv">Download CSV</button>
 				<a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'] . '/export')) ?>" title="Each lap's time from official timing, telemetry and typing, and how official and telemetry compare">Timing CSV</a>
 			</div>

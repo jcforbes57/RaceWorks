@@ -1659,7 +1659,7 @@ final class Telemetry {
 		$typedNote = trim((string) ($row['notes'] ?? ''));
 		$twinNote = trim((string) ($twin['notes'] ?? ''));
 		$row['notes'] = $typedNote === '' || $typedNote === $twinNote ? ($twin['notes'] ?? $row['notes'] ?? null)
-			: ($twinNote === '' ? $row['notes'] : PlannedNotes::merge($twinNote, $typedNote));
+			: ($twinNote === '' ? $row['notes'] : PlannedNotes::appendTyped($twinNote, $typedNote));
 		if ((int) $twin['is_pit'] === 1 && empty($row['is_pit'])) {
 			$row['is_pit'] = 1;
 			$row['full_tank'] = (int) $twin['full_tank'];

@@ -2889,6 +2889,62 @@ check($pnLaps()[0]['notes'] === 'late exit · check mirrors · again' && $pnNote
 $sl($pnPlan, [$slLap($firstId, 1, ['notes' => 'edited'])]);
 check($pnLaps()[0]['notes'] === 'edited', 'planned notes: the row\'s own edit replaces its notes as usual');
 
+// A note still being typed when its lap's row arrived (the sheet moves the editor onto the row): merged into the row's
+// notes as they are when it is saved, so a note the server added meanwhile stays.
+$pnRow = fn (int $seq) => $a->value('SELECT notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = :q AND deleted_at IS NULL', ['p' => $pnPlan, 'q' => $seq]);
+$sl($pnPlan, [$slLap(Uuid::v7(), 4)]);
+$a->execute("UPDATE strategy_laps SET notes = 'refuel detected' WHERE team_id = :team_id AND plan_id = :p AND seq = 4", ['p' => $pnPlan]);
+check(PlannedNotes::set($a, $pnPlan, 4, 'Hit by 120 this lap', '') === 'row' && $pnRow(4) === 'refuel detected · Hit by 120 this lap',
+	'planned notes: a moved note added to a row the server wrote "refuel detected" on meanwhile keeps that note');
+PlannedNotes::set($a, $pnPlan, 5, 'box');
+$sl($pnPlan, [$slLap(Uuid::v7(), 5, ['notes' => 'refuel detected'])]);
+check($pnRow(5) === 'refuel detected · box', 'planned notes: (setup) the planned note folded into the arriving row');
+PlannedNotes::set($a, $pnPlan, 5, 'box now', 'box');
+check($pnRow(5) === 'refuel detected · box now', 'planned notes: the typed text takes the place of the planned text it was edited from, the row\'s own note stays');
+PlannedNotes::set($a, $pnPlan, 5, '', 'box now');
+check($pnRow(5) === 'refuel detected', 'planned notes: typed text cleared: only the row\'s own note is left');
+$pnCases = json_decode(file_get_contents(__DIR__ . '/fixtures/without-planned.json'), true)['cases'];
+$pnBad = array_values(array_filter($pnCases, fn ($c) => PlannedNotes::withoutPlanned($c['notes'], $c['planned']) !== $c['want']));
+check(count($pnCases) >= 10 && $pnBad === [], 'planned notes: withoutPlanned runs the shared case table (as the JS twin does)' . ($pnBad ? ': ' . $pnBad[0]['why'] : ''));
+// Text a person typed is never cut or dropped: each typed piece is capped at 255 where it is typed, a lap's notes hold 1000
+// (migration 050), so the pieces of one lap fit side by side. Past 1000, automatic and planned text give way.
+$pnT250 = str_repeat('T', 250);
+check(PlannedNotes::MAX === 1000 && PlannedNotes::TYPED_MAX === 255, 'notes: a lap holds 1000 characters, each typed piece 255');
+$sl($pnPlan, [$slLap(Uuid::v7(), 6)]);
+$a->execute("UPDATE strategy_laps SET notes = 'refuel detected' WHERE team_id = :team_id AND plan_id = :p AND seq = 6", ['p' => $pnPlan]);
+PlannedNotes::set($a, $pnPlan, 6, $pnT250, '');
+check($pnRow(6) === 'refuel detected · ' . $pnT250, 'notes: 250 typed onto a "refuel detected" row: both whole');
+$pnFull = str_repeat('r', 250) . ' · bo';
+$sl($pnPlan, [$slLap(Uuid::v7(), 7)]);
+$a->execute('UPDATE strategy_laps SET notes = :n WHERE team_id = :team_id AND plan_id = :p AND seq = 7', ['p' => $pnPlan, 'n' => $pnFull]);
+PlannedNotes::set($a, $pnPlan, 7, 'Hit by 120', 'box now');
+check($pnRow(7) === $pnFull . ' · Hit by 120', 'notes: typing onto a row of 255: both kept, nothing cut');
+$pnFill = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'PN long', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pnLongPlanned = str_repeat('p', 253);
+PlannedNotes::set($a, $pnFill, 1, $pnLongPlanned);
+$sl($pnFill, [$slLap(Uuid::v7(), 1, ['notes' => 'Driver says the brakes are fading into T1'])]);
+check($a->value('SELECT notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND seq = 1', ['p' => $pnFill]) === 'Driver says the brakes are fading into T1 · ' . $pnLongPlanned,
+	'notes: a lap-form note with a 253-character planned note: both whole');
+// Review round 4 (merge4): two full typed pieces never cut each other.
+$pnForm = 'F' . str_repeat('f', 198) . 'Z';
+check(PlannedNotes::appendTyped($pnForm, str_repeat('t', 100)) === $pnForm . ' · ' . str_repeat('t', 100)
+	&& PlannedNotes::foldPlanned(str_repeat('o', 200), str_repeat('n', 100)) === str_repeat('o', 200) . ' · ' . str_repeat('n', 100)
+	&& PlannedNotes::foldPlanned('Driver says the brakes are fading into T1', str_repeat('p', 254)) === 'Driver says the brakes are fading into T1 · ' . str_repeat('p', 254)
+	&& PlannedNotes::appendTyped(str_repeat('a', 255), str_repeat('t', 255)) === str_repeat('a', 255) . ' · ' . str_repeat('t', 255),
+	'notes: a lap-form note, a planned note and a typed note of up to 255 each are kept whole together');
+$pnFm = PlannedNotes::foldPlanned(str_repeat('o', 200), str_repeat('n', 100));
+check(PlannedNotes::foldPlanned($pnFm, str_repeat('n', 100)) === $pnFm, 'notes: folding the same planned note again changes nothing');
+// Past the 1000 a lap holds (four full pieces): the automatic or planned text gives way, never the typed.
+check(PlannedNotes::appendTyped(str_repeat('🏁', 1000), 'ok') === str_repeat('🏁', 995) . ' · ok' && PlannedNotes::foldPlanned(str_repeat('f', 1000), 'planned') === str_repeat('f', 1000)
+	&& mb_strlen(PlannedNotes::foldPlanned(str_repeat('f', 900), str_repeat('p', 255))) === 1000,
+	'notes: past 1000 characters (code points) the planned or automatic text gives way');
+// The lap save keeps a whole cell of up to 1000 (a moved editor whose row note was edited too saves the whole cell).
+$pnWhole = 'refuel ok · ' . str_repeat('T', 249) . 'END';
+$sl($pnPlan, [$slLap(Uuid::v7(), 21, ['notes' => $pnWhole])]);
+check($pnRow(21) === $pnWhole, 'notes: a whole-cell save of 264 characters is stored whole');
+$sl($pnPlan, [$slLap(Uuid::v7(), 22, ['notes' => str_repeat('n', 1000)])]);
+check(mb_strlen((string) $pnRow(22)) === 1000, 'notes: the column holds 1000 characters');
+
 // An insert that fails takes the delete with it.
 try {
 	$a->transaction(function ($sc) use ($pnPlan, $pnNote) {
@@ -2940,8 +2996,10 @@ $sl($pnFormPlan, [$slLap(Uuid::v7(), 1, ['notes' => 'typed one', 'lap_ms' => 990
 $fRows = array_column($a->all('SELECT seq, notes FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pnFormPlan]), 'notes', 'seq');
 check($fRows === [1 => 'planned one · typed one', 2 => 'planned two'], 'planned notes: a note typed in the lap form goes after the planned note already on that row, and a form lap with none keeps it (' . json_encode($fRows) . ')');
 
-check(PlannedNotes::merge('box', 'box') === 'box' && PlannedNotes::merge('late exit · box', 'box') === 'late exit · box' && PlannedNotes::merge('box · late', 'box') === 'box · late · box' && PlannedNotes::merge(null, 'box') === 'box' && PlannedNotes::merge('a', 'b') === 'a · b',
-	'planned notes: merge adds text once, not again when the notes already are or end with it');
+foreach (['foldPlanned', 'appendTyped'] as $pnFn) {
+	check(PlannedNotes::$pnFn('box', 'box') === 'box' && PlannedNotes::$pnFn('late exit · box', 'box') === 'late exit · box' && PlannedNotes::$pnFn('box · late', 'box') === 'box · late · box' && PlannedNotes::$pnFn(null, 'box') === 'box' && PlannedNotes::$pnFn('a', 'b') === 'a · b',
+		'planned notes: ' . $pnFn . ' adds text once, not again when the notes already are or end with it');
+}
 check(PlannedNotes::without('refuel detected', 'refuel detected') === null
 	&& PlannedNotes::without('refuel detected · box', 'refuel detected') === 'box'
 	&& PlannedNotes::without('box · refuel detected · cold', 'refuel detected') === 'box · cold'
@@ -3352,6 +3410,30 @@ check(str_contains($tsPageV, 'id="sector-editor"') && !str_contains($tsPageV, 'i
 check(str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsEngineer)->body, '/tracks/' . $tsTrack . '/sectors') && str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsViewer)->body, 'View sectors'), 'track page: links to the editor, or to the read-only view');
 $tsSheet = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer)->body;
 check(str_contains($tsSheet, 'id="lap-clock" data-map-url="/strategy/' . $tsPlan . '/map.json"') && str_contains($tsSheet, 'js/lap-sectors-core.js') && str_contains($tsSheet, 'js/lap-sectors.js'), 'run sheet: the lap clock knows where its map data is and loads the sector scripts');
+// ── Mark car retired (the run sheet's menu) ──────────────────────────────────
+$rtPost = fn (string $who, string $body) => $tsCall('POST', '/strategy/' . $tsPlan . '/retired', $who, null, $body);
+$rtRow = fn () => $a->find('strategy_plans', $tsPlan);
+check(str_contains($tsSheet, 'id="menu-retire"') && !str_contains($tsCall('GET', '/strategy/' . $tsPlan, $tsViewer)->body, 'id="menu-retire"'), 'retired: the sheet menu offers it to editors, not to viewers');
+check($rtPost($tsViewer, '{"lap":5}')->status === 403 && $rtRow()['retired_lap'] === null, 'retired: a viewer cannot mark the car retired');
+check($rtPost($tsEngineer, '{"lap":"x"}')->status === 400 && $rtPost($tsEngineer, '{"lap":-1}')->status === 400 && $rtPost($tsEngineer, '{}')->status === 400 && $rtRow()['retired_lap'] === null, 'retired: a lap that is not a whole number, or none sent, is refused and nothing is stored');
+foreach ([1 => 'G', 2 => 'P', 3 => 'G', 4 => 'Y'] as $rtSeq => $rtFlag) {
+	$a->insert('strategy_laps', ['plan_id' => $tsPlan, 'seq' => $rtSeq, 'flag' => $rtFlag, 'lap_ms' => 95000], false);
+}
+$rtRev = (int) $rtRow()['revision'];
+$rtRes = $rtPost($tsEngineer, '{"lap":2}');
+$rtNow = $rtRow();
+check($rtRes->status === 200 && (int) $rtNow['retired_lap'] === 2 && $rtNow['retired_at'] !== null && abs(strtotime($rtNow['retired_at'] . ' UTC') - time()) < 60 && (int) $rtNow['revision'] === $rtRev + 1
+	&& (int) $tsJ($rtRes)['plan']['retired_lap'] === 2 && (int) $tsJ($rtRes)['revision'] === $rtRev + 1, 'retired: an editor marks the lap and the time, the revision steps and the plan comes back');
+check($rtPost($tsEngineer, '{"lap":119}')->status === 200 && (int) $rtRow()['retired_lap'] === 3, 'retired: a lap past the last one run is the last race lap (the pace row not counted)');
+$rtState = $tsJ($tsCall('GET', '/strategy/' . $tsPlan . '/state', $tsViewer, null, null, ['rev' => '-1']));
+check((int) $rtState['plan']['retired_lap'] === 3 && $rtState['plan']['retired_at'] !== null, 'retired: a viewer\'s sheet gets the mark with the plan');
+$rtAudit = $a->all("SELECT changes FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_plans' AND entity_id = :id AND changes LIKE '%retired_lap%' ORDER BY created_at, id", ['id' => $tsPlan]);
+check(count($rtAudit) === 2, 'retired: marking (and changing the lap) is in the change log');
+$rtPost($tsEngineer, '{"lap":null}');
+check($rtRow()['retired_lap'] === null && $rtRow()['retired_at'] === null && count($a->all("SELECT id FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_plans' AND entity_id = :id AND changes LIKE '%retired_lap%'", ['id' => $tsPlan])) === 3,
+	'retired: "Car back in the race" clears it, also in the change log');
+$rtPractice = $a->insert('strategy_plans', ['event_id' => $tsEvent, 'name' => 'FP1', 'mode' => 'practice', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+check($tsCall('POST', '/strategy/' . $rtPractice . '/retired', $tsEngineer, null, '{"lap":1}')->status === 400 && $a->find('strategy_plans', $rtPractice)['retired_lap'] === null, 'retired: only a race sheet takes the mark');
 // Deleting a track takes its sectors and corners with it.
 $a->delete('tracks', $tsTrackNoMap);
 check((int) $a->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrackNoMap]) === 0, 'sectors: deleting a track deletes its marks');

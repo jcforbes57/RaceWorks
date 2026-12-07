@@ -1761,4 +1761,177 @@ test('sessionOver: a 30-min red that stops the official clock never makes an off
 	assert.ok(officialWithRm >= realEnd && officialWithRm < realEnd + lapMs, 'with Race Monitor\'s end: the first crossing after it');
 });
 
+// ── Session state (sessionState: running / finished / retired) ─────────
+
+// Race2: 7 h race, green 8:00, car hit and parked after lap 119 at 5:44 in; the sheet opened at 6 PM.
+const race2 = (over) => Object.assign({
+	flag: '', checkeredAtMs: null, endMs: null,
+	lastCrossingMs: 1e9 + 20645000, timeLeftMs: 4554000,
+	scheduledEndMs: 1e9 + 7 * 3600000, nowMs: 1e9 + 10 * 3600000, expectedLapMs: 150000,
+	redFlag: false, retired: null
+}, over);
+
+test('sessionState: Race2 opened hours after the scheduled end: finished, with nothing from Race Monitor', () => {
+	const st = S.sessionState(race2());
+	assert.deepStrictEqual([st.state, st.why, st.over, st.lastLap], ['finished', 'scheduled', true, false]);
+	assert.strictEqual(S.sessionEnded(st), true);
+});
+
+test('sessionState: before the scheduled end a car that has gone quiet is still running (a long stop)', () => {
+	const st = S.sessionState(race2({ nowMs: 1e9 + 6 * 3600000 }));
+	assert.strictEqual(st.state, 'running');
+	assert.strictEqual(S.sessionEnded(st), false);
+});
+
+test('sessionState: past the scheduled end, a car still crossing, a red flag or Race Monitor\'s clock still running keep it running', () => {
+	const sched = 1e9 + 7 * 3600000;
+	assert.strictEqual(S.sessionState(race2({ lastCrossingMs: sched + 60000, nowMs: sched + 120000 })).state, 'running', 'crossed a lap ago');
+	assert.strictEqual(S.sessionState(race2({ redFlag: true })).state, 'running', 'red flag');
+	assert.strictEqual(S.sessionState(race2({ endMs: 1e9 + 11 * 3600000 })).state, 'running', 'Race Monitor still counting');
+	assert.strictEqual(S.sessionState(race2({ scheduledEndMs: null })).state, 'running', 'no green time on the sheet');
+	assert.strictEqual(S.sessionState(race2({ expectedLapMs: null })).state, 'running', 'no expected lap');
+	assert.strictEqual(S.sessionState(race2({ lastCrossingMs: null })).state, 'running', 'no laps');
+});
+
+test('sessionState: a red that stopped the official clock: running until the car has been quiet for the end window after the real end', () => {
+	const start = 1e9, raceMs = 4 * 3600000, lapMs = 150000, redMs = 1800000;
+	const realEnd = start + raceMs + redMs;
+	let elapsed = 0, firstEnded = null, lastCrossing = null;
+	for (let lap = 1; lap <= 200 && elapsed < raceMs + redMs; lap++) {
+		elapsed += lap === 50 ? lapMs + redMs : lapMs;
+		const crossing = start + elapsed;
+		lastCrossing = crossing;
+		for (let now = crossing + 1000; now < crossing + lapMs; now += 5000) {
+			const st = S.sessionState({ lastCrossingMs: crossing, timeLeftMs: raceMs - elapsed, nowMs: now, expectedLapMs: lapMs, scheduledEndMs: start + raceMs });
+			if (st.state !== 'running' && firstEnded === null) { firstEnded = now; }
+		}
+	}
+	assert.strictEqual(firstEnded, null, 'never ended while the car laps past the scheduled end');
+	assert.ok(lastCrossing >= realEnd);
+	const after = (quietMs) => S.sessionState({ lastCrossingMs: lastCrossing, timeLeftMs: -redMs, nowMs: lastCrossing + quietMs, expectedLapMs: lapMs, scheduledEndMs: start + raceMs }).state;
+	assert.strictEqual(after(2 * lapMs + 1000), 'running', '2 laps quiet after the checker is not yet the end');
+	assert.strictEqual(after(15 * 60000 - 1000), 'running');
+	assert.strictEqual(after(15 * 60000 + 1000), 'finished', 'quiet for 15 minutes after the checker');
+});
+
+// The review's cases (Preston: mid-race repairs must never end things). 4 h race, 2-min laps, no Race Monitor clock end.
+const MIN = 60000;
+const sched4h = Date.UTC(2026, 11, 6, 14, 0, 0) + 4 * 60 * MIN;
+const late = (over) => S.sessionState(Object.assign({ flag: 'green', endMs: null, expectedLapMs: 2 * MIN, scheduledEndMs: sched4h, redFlag: false, retired: null }, over));
+
+test('sessionState: a 20-min late green, a 5-min stop 10 min past the schedule: running (the sheet\'s clock has 12 min left)', () => {
+	assert.strictEqual(late({ lastCrossingMs: sched4h + 8 * MIN, timeLeftMs: 12 * MIN, nowMs: sched4h + 13 * MIN }).state, 'running');
+	// Even a stop long enough to pass the sheet's clock end stays running inside the 15-min window.
+	assert.strictEqual(late({ lastCrossingMs: sched4h + 8 * MIN, timeLeftMs: 12 * MIN, nowMs: sched4h + 22 * MIN }).state, 'running');
+});
+
+test('sessionState: a red flag now past the schedule with no live flag feed (last row green): running', () => {
+	assert.strictEqual(late({ flag: '', lastCrossingMs: sched4h - MIN, timeLeftMs: 30 * MIN, nowMs: sched4h + 10 * MIN }).state, 'running');
+});
+
+test('sessionState: an earlier red stopped the clock, a 6-min repair 15 min past the schedule: running, and still when the lap arrives', () => {
+	assert.strictEqual(late({ lastCrossingMs: sched4h + 15 * MIN, timeLeftMs: 15 * MIN, nowMs: sched4h + 21 * MIN }).state, 'running');
+	assert.strictEqual(late({ lastCrossingMs: sched4h + 22 * MIN, timeLeftMs: 13 * MIN, nowMs: sched4h + 22.5 * MIN }).state, 'running');
+});
+
+// Review round 2: an on-time green, a 30-min red that stopped the official clock (its lap time counts on the
+// sheet's clock), then a 16-min repair 10 min past the schedule. The real end is the schedule + 30 min.
+test('sessionState: a red that stopped the clock moves both ends later by its length: a repair after it stays running', () => {
+	const repair = (over) => late(Object.assign({ lastCrossingMs: sched4h + 10 * MIN, timeLeftMs: -10 * MIN, minStopMs: 5 * MIN,
+		redStoppedMs: S.redStoppedMs([{ scope: 'track', level: 'red', start_ms: 1e9, end_ms: 1e9 + 30 * MIN }]) }, over));
+	assert.strictEqual(repair({ nowMs: sched4h + 26 * MIN }).state, 'running', '16-min repair 10 min past the schedule');
+	assert.strictEqual(repair({ nowMs: sched4h + 29 * MIN }).state, 'running', '19 min quiet, past the quiet window but inside the 30 min the red added');
+	assert.strictEqual(repair({ nowMs: sched4h + 30 * MIN + 1000, lastCrossingMs: sched4h + 30 * MIN - 1000, timeLeftMs: -30 * MIN }).state, 'running', 'the checker lap at the real end');
+	assert.strictEqual(repair({ nowMs: sched4h + 46 * MIN, lastCrossingMs: sched4h + 30 * MIN, timeLeftMs: -30 * MIN }).state, 'finished', 'quiet 16 min after the real end');
+	assert.strictEqual(repair({ nowMs: sched4h + 26 * MIN, redStoppedMs: 0 }).state, 'finished', 'without the red\'s time it would end mid-repair');
+});
+
+test('redStoppedMs: the closed track reds\' length; an open one, a car alert or a yellow adds nothing', () => {
+	assert.strictEqual(S.redStoppedMs([
+		{ scope: 'track', level: 'red', start_ms: 0, end_ms: 30 * MIN },
+		{ scope: 'track', level: 'red', start_ms: 40 * MIN, end_ms: 45 * MIN },
+		{ scope: 'track', level: 'red', start_ms: 50 * MIN, end_ms: null },
+		{ scope: 'car', level: 'red', start_ms: 0, end_ms: MIN },
+		{ scope: 'track', level: 'yellow', start_ms: 0, end_ms: MIN }
+	]), 35 * MIN);
+	assert.strictEqual(S.redStoppedMs(null), 0);
+});
+
+test('sessionState: no time left known: the schedule alone never ends it', () => {
+	assert.strictEqual(late({ lastCrossingMs: sched4h - 10 * MIN, timeLeftMs: null, nowMs: sched4h + 3 * 60 * MIN }).state, 'running');
+});
+
+test('endQuietMs: longer than any stop: 2 laps, the minimum stop and a lap, and 15 minutes', () => {
+	assert.strictEqual(S.endQuietMs(150000, null), 15 * MIN);
+	assert.strictEqual(S.endQuietMs(10 * MIN, null), 20 * MIN);
+	assert.strictEqual(S.endQuietMs(150000, 20 * MIN), 20 * MIN + 150000);
+});
+
+test('redOpen: a track red in the flags log with no end yet', () => {
+	assert.strictEqual(S.redOpen([{ scope: 'track', level: 'red', start_ms: 1, end_ms: null }]), true);
+	assert.strictEqual(S.redOpen([{ scope: 'track', level: 'red', start_ms: 1, end_ms: 5 }]), false);
+	assert.strictEqual(S.redOpen([{ scope: 'car', level: 'red', start_ms: 1, end_ms: null }]), false, 'the car\'s own alert is not a red flag');
+	assert.strictEqual(S.redOpen(null), false);
+});
+
+test('sessionState: Race Monitor\'s official finish is finished, with its reason', () => {
+	const flagAt = 5e6;
+	const st = S.sessionState({ flag: 'Finish', checkeredAtMs: flagAt, lastCrossingMs: flagAt + 90000, timeLeftMs: 0, nowMs: flagAt + 91000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([st.state, st.why, st.official], ['finished', 'checkered', true]);
+	// The leader took the flag, we are on our last lap: running, the lap clock counts.
+	const last = S.sessionState({ flag: 'Finish', checkeredAtMs: flagAt, lastCrossingMs: flagAt - 60000, timeLeftMs: 20000, nowMs: flagAt + 30000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([last.state, last.lastLap], ['running', true]);
+});
+
+test('sessionState: the sheet\'s own clock running out is not an end (the lap clock alone says so)', () => {
+	const st = S.sessionState({ lastCrossingMs: 1e6, timeLeftMs: 33000, nowMs: 1e6 + 301000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([st.state, st.over, st.official, st.why], ['running', true, false, 'parked']);
+	assert.strictEqual(S.sessionEnded(st), false);
+});
+
+test('sessionState: the crew\'s retired mark wins, mid-race or with no laps; taken back, the sheet runs again', () => {
+	const mid = race2({ nowMs: 1e9 + 20645000 + 60000 });
+	assert.strictEqual(S.sessionState(mid).state, 'running');
+	const st = S.sessionState(Object.assign({}, mid, { retired: { lap: 119, atMs: 1e9 + 21000000 } }));
+	assert.deepStrictEqual([st.state, st.why, st.retiredLap, st.retiredAtMs, st.over], ['retired', 'retired', 119, 1e9 + 21000000, true]);
+	assert.strictEqual(S.sessionState({ lastCrossingMs: null, retired: { lap: 0, atMs: null } }).state, 'retired');
+	assert.strictEqual(S.sessionState(Object.assign({}, mid, { retired: null })).state, 'running');
+	assert.strictEqual(S.sessionState(Object.assign({}, mid, { retired: { lap: null } })).state, 'running', 'no lap: not a mark');
+});
+
+test('raceOverChanged: a session state ending or coming back redraws once, running never does', () => {
+	const running = S.sessionState(race2({ nowMs: 1e9 + 6 * 3600000 }));
+	const ended = S.sessionState(race2());
+	assert.strictEqual(S.raceOverChanged(running, false), false);
+	assert.strictEqual(S.raceOverChanged(ended, false), true);
+	assert.strictEqual(S.raceOverChanged(ended, true), false);
+	assert.strictEqual(S.raceOverChanged(running, true), true);
+});
+
+test('sessionView: a running sheet is the forecast exactly as it was; an ended one keeps its real rows untouched and drops the forecast', () => {
+	const spec = Array.from({ length: 12 }, (_, i) => ['G', '1:36', null, i === 7 ? { is_pit: 1, full_tank: 1 } : undefined]);
+	const result = S.forecast(imsPlan, laps(spec));
+	const snapshot = JSON.stringify(result);
+	assert.ok(result.rows.some((r) => r.predicted), 'the fixture has forecast rows');
+	const running = S.sessionView(result, { state: 'running', over: false, official: false });
+	assert.strictEqual(running, result, 'the same object');
+	assert.strictEqual(JSON.stringify(running), snapshot, 'nothing changed in it');
+	const ended = S.sessionView(result, { state: 'finished' });
+	assert.strictEqual(ended.rows.length, 12);
+	assert.ok(ended.rows.every((r, i) => r === result.rows[i]), 'the real rows are the same objects');
+	assert.strictEqual(ended.summary, result.summary);
+	assert.strictEqual(JSON.stringify(result), snapshot, 'the forecast itself is left alone');
+	assert.strictEqual(S.sessionView(result, { state: 'retired' }).rows.length, 12);
+});
+
+test('finalLap: the last lap run, or the retired lap with its own run time', () => {
+	const rows = S.forecast(imsPlan, laps(Array.from({ length: 10 }, () => ['G', '1:40']))).rows;
+	const fin = S.finalLap(rows, { state: 'finished' });
+	assert.deepStrictEqual([fin.lap, fin.elapsedMs], [10, 1000000]);
+	const ret = S.finalLap(rows, { state: 'retired', retiredLap: 6 });
+	assert.deepStrictEqual([ret.lap, ret.elapsedMs], [6, 600000]);
+	assert.strictEqual(S.finalLap(rows, { state: 'retired', retiredLap: 40 }).lap, 10, 'a lap not run yet: the last lap run');
+	assert.strictEqual(S.finalLap([], { state: 'finished' }), null);
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

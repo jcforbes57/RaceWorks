@@ -367,14 +367,16 @@
 		safely('problems', renderProblems);
 		safely('flags', renderFlags);
 		safely('lap entry', labelSubmit);
+		safely('retire item', paintRetireItem);
 		var result = null;
 		safely('sheet', function () {
 			// Race mode fills in the rest of the race; the others show laps run only.
 			result = mode() === 'race' ? S.forecast(state.plan, merged()) : S.compute(state.plan, merged());
 			lastSummary = result.summary;
-			// Once the car has taken the checker nothing more is coming: no forecast rows.
-			state.raceOver = !!raceOverNow(result.rows).official;
-			if (state.raceOver) { result.rows = result.rows.filter(function (r) { return !r.predicted; }); }
+			// Once the session has ended (finished or retired) nothing more is coming: no forecast rows.
+			state.session = raceOverNow(result.rows);
+			state.raceOver = S.sessionEnded(state.session);
+			result = S.sessionView(result, state.session);
 			result.rows.forEach(function (r) { if (r.predicted) { r.notes = state.planned[r.seq] || null; } });
 			sheetRows = result.rows;
 			lastResult = result;
@@ -423,7 +425,23 @@
 		var caret = inlineCaret();
 		var lastReal = null;
 		// An open inline editor follows its lap through the redraw; a lap that is gone takes it with it.
-		if (inline.open && IE.reanchor(rows, inline.open) < 0) {
+		var arrived = inline.open && inline.open.el && state.editor.is_me && IE.reanchor(rows, inline.open) < 0
+			? IE.arrivedNote(rows, inline.open, inline.open.el.value) : null;
+		if (arrived && find(arrived.id)) {
+			// The lap in progress completed while its note was being typed: the
+			// editor moves onto the new row with the text and the caret, and
+			// typing carries on; leaving it merges the typing into the row's notes on the server.
+			var moving = inline.open;
+			moving.id = arrived.id;
+			moving.seen = IE.seenOf(find(arrived.id));
+			moving.opening = arrived.opening;
+			moving.moved = arrived.moved;
+			moving.el.value = arrived.value;
+			// The cap is on the typing only: the row's notes in front don't use it up.
+			moving.el.maxLength = arrived.offset + IE.NOTE_TYPED_MAX;
+			paintNoteCount(moving);
+			if (caret) { caret = { start: caret.start + arrived.offset, end: caret.end + arrived.offset }; }
+		} else if (inline.open && IE.reanchor(rows, inline.open) < 0) {
 			// A forecast lap whose row just arrived: what was typed goes to that lap's notes, not away.
 			var gone = inline.open;
 			var ahead = /^forecast-(\d+)$/.exec(gone.id);
@@ -613,7 +631,7 @@
 	// Clock times are the track's ("14:55 CST"); the browser's zone when the track has none.
 	function clockOfDay(ms) { return S.clockText(ms, boot.zone, serverNow()).text; }
 	function stopEstimate(s) {
-		if (!s || mode() !== 'race' || !s.windows || !s.windows.length) { return null; }
+		if (!s || mode() !== 'race' || state.raceOver || !s.windows || !s.windows.length) { return null; }
 		var o = state.official || { live: false };
 		var official = o.live ? hmsToMs(o.timeToGo) : null;
 		var p = S.normalisePlan(state.plan);
@@ -914,7 +932,10 @@
 	 * stops, fuel used and each driver's drive time from the sheet.
 	 */
 	function finishInfo(s) {
-		var out = { laps: s.lap, bestMs: s.bestMs, stops: s.stops, classPos: null, className: '', overall: null, fuelUsed: null, drivers: [] };
+		// The final lap: the retired lap when the crew marked one, else the last lap run.
+		var last = S.finalLap(sheetRows, state.session);
+		var out = { laps: last ? last.lap : s.lap, runMs: last ? last.elapsedMs : null, lastAtMs: last ? crossingMsOf(last.row) : null,
+			bestMs: s.bestMs, stops: s.stops, classPos: null, className: '', overall: null, fuelUsed: null, drivers: [] };
 		var F = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
 		var us = F && F.session && F.car ? F.session.byNumber(F.car) : null;
 		if (us && us.position) {
@@ -942,12 +963,14 @@
 		box.textContent = '';
 
 		if (fin) {
-			// Finished: the result in place of the clock, the stop call, fuel and the driver's time.
-			var done = panel('race fin', 'Race', OVER_WHY[raceOverNow(sheetRows).why] || 'finished');
-			bigLine(done, 'FINISHED');
+			// Finished or retired: the result in place of the clock, the stop call, fuel and the driver's time.
+			var st0 = state.session || {};
+			var done = panel('race fin', 'Race', st0.state === 'retired' && st0.retiredAtMs ? 'marked retired ' + clockOfDay(st0.retiredAtMs) : (OVER_WHY[st0.why] || 'finished'));
+			bigLine(done, st0.state === 'retired' ? 'RETIRED' : 'FINISHED');
 			var fl = [];
 			if (fin.classPos) { fl.push([kv('in ' + (fin.className || 'class') + (fin.overall ? ' (P' + fin.overall + ' overall)' : ''), 'P' + fin.classPos, true)]); }
-			fl.push([kv('laps', String(fin.laps), true), kv('best', fmt(fin.bestMs) || '—')]);
+			fl.push([kv('lap', String(fin.laps)), kv('run', fin.runMs !== null ? fmtClock(fin.runMs) : '—')]);
+			fl.push([kv('last lap at', fin.lastAtMs ? clockOfDay(fin.lastAtMs) : '—'), kv('best', fmt(fin.bestMs) || '—')]);
 			subLines(done, fl);
 			box.appendChild(done);
 			var st = panel('stops fin', 'Stops', 'whole race');
@@ -1128,7 +1151,7 @@
 		}
 		var pi = pinData.pi;
 		var pit = cell('span', '', 'pit' + (pi.kind === 'now' ? ' now' : (pi.soon && pi.kind === 'in' ? ' soon' : '')));
-		if (state.raceOver) { pit.appendChild(cell('b', 'FINISHED')); }
+		if (state.raceOver) { pit.appendChild(cell('b', state.session && state.session.state === 'retired' ? 'RETIRED' : 'FINISHED')); }
 		else if (pi.kind === 'in') {
 			pit.appendChild(cell('b', 'PIT IN ' + pi.laps));
 			pit.appendChild(document.createTextNode(' '));
@@ -1423,7 +1446,7 @@
 
 		// The stop windows sit on the bar in one lane, labelled "stop·from–to"
 		// when the window is wide enough to hold it (the title always has it).
-		var windows = mode() === 'race' ? (s.windows || []) : [];
+		var windows = mode() === 'race' && !state.raceOver ? (s.windows || []) : [];
 		windows.forEach(function (w) {
 			var range = w.earliest === w.latest ? String(w.latest) : w.earliest + '–' + w.latest;
 			var win = document.createElement('div');
@@ -1462,7 +1485,10 @@
 		var legend = document.createElement('div');
 		legend.className = 'race-legend';
 		var fin = !!state.raceOver;
-		legend.appendChild(cell('span', fin ? 'Lap ' + s.lap + ' · ' + fmtClock(s.elapsedMs) + ' run · finished'
+		var finWord = state.session && state.session.state === 'retired' ? 'retired' : 'finished';
+		// The same final lap as the Race card's (the retired lap when one is marked).
+		var finLap = fin ? S.finalLap(rows, state.session) : null;
+		legend.appendChild(cell('span', fin ? 'Lap ' + (finLap ? finLap.lap : s.lap) + ' · ' + fmtClock(finLap ? finLap.elapsedMs : s.elapsedMs) + ' run · ' + finWord
 			: 'Lap ' + s.lap + ' of ~' + total + ' · ' + fmtClock(s.elapsedMs) + ' run · ' + fmtClock(Math.max(s.timeLeftMs, 0)) + ' left'));
 		var right = cell('span', '', 'race-windows');
 		right.appendChild(cell('span', '', 'race-expect'));
@@ -2295,12 +2321,14 @@
 	// otherwise use when it was typed (a few seconds late, but always there).
 	function lastCrossingMs(rows) {
 		var real = rows.filter(function (r) { return !r.predicted; });
-		if (!real.length) { return null; }
-		var last = real[real.length - 1];
-		var typed = last.entered_ms ? Number(last.entered_ms) : null;
+		return real.length ? crossingMsOf(real[real.length - 1]) : null;
+	}
+	// When a real lap ended, by the same rule.
+	function crossingMsOf(row) {
+		var typed = row.entered_ms ? Number(row.entered_ms) : null;
 		var start = greenFlagMs();
-		if (start && !last.isPace) {
-			var byTimes = start + last.elapsedMs;
+		if (start && !row.isPace) {
+			var byTimes = start + row.elapsedMs;
 			if (!typed || Math.abs(byTimes - typed) < 60000) { return byTimes; }
 		}
 		return typed;
@@ -2349,27 +2377,45 @@
 			state.rmEnd.checkeredAtMs = null;
 		}
 	}
-	var OVER_WHY = { checkered: 'checkered flag', checker: 'crossed after the clock ran out', parked: 'the clock ran out and no lap since' };
+	var OVER_WHY = { checkered: 'checkered flag', checker: 'crossed after the clock ran out', parked: 'the clock ran out and no lap since',
+		scheduled: 'the scheduled end has passed', retired: 'marked retired' };
+	// The crew's "Mark car retired" (the plan's retired_lap and retired_at), or null.
+	function retiredMark() {
+		var p = state.plan;
+		if (!p || p.retired_lap === null || p.retired_lap === undefined) { return null; }
+		return { lap: Number(p.retired_lap), atMs: p.retired_at ? Date.parse(String(p.retired_at).replace(' ', 'T') + 'Z') : null };
+	}
 	/**
-	 * Is the session over? RWStrategy.sessionOver decides, from Race
-	 * Monitor's flag (while live), our last crossing, where the clock ends
-	 * (Race Monitor's when seen, else the sheet's) and the expected lap.
+	 * Where the session stands: RWStrategy.sessionState decides (running,
+	 * finished or retired), from Race Monitor's flag (while live), our last
+	 * crossing, where the clock ends (Race Monitor's when seen, else the
+	 * sheet's), the scheduled end, the expected lap and the crew's retired mark.
 	 */
 	function raceOverNow(rows) {
 		var real = (rows || []).filter(function (r) { return !r.predicted; });
-		if (!real.length || !lastSummary) { return { over: false, official: false, why: '' }; }
+		var retired = retiredMark();
+		if (!real.length || !lastSummary) {
+			return retired ? S.sessionState({ lastCrossingMs: null, retired: retired }) : { state: 'running', over: false, official: false, why: '' };
+		}
 		var o = state.official;
 		var flag = o && o.live && !o.stale ? o.flag : '';
 		var last = real[real.length - 1];
 		var rm = state.rmEnd || {};
-		return S.sessionOver({
+		var green = greenFlagMs();
+		var length = Number(state.plan.race_length_ms) || 0;
+		return S.sessionState({
 			flag: flag,
 			checkeredAtMs: rm.checkeredAtMs || null,
 			lastCrossingMs: lastCrossingMs(rows),
 			endMs: rm.endMs || null,
 			timeLeftMs: lastSummary.timeLeftMs,
 			nowMs: serverNow(),
-			expectedLapMs: expectedLapMs(rows, last.flag || 'G')
+			expectedLapMs: expectedLapMs(rows, last.flag || 'G'),
+			scheduledEndMs: green && length > 0 ? green + length : null,
+			minStopMs: state.plan.min_stop_ms,
+			redStoppedMs: S.redStoppedMs(state.telemetry && state.telemetry.incidents),
+			redFlag: (liveFlagLetter() || last.flag) === 'R' || S.redOpen(state.telemetry && state.telemetry.incidents),
+			retired: retired
 		});
 	}
 	function renderLapClock(rows) { clockRows = rows; tickLapClock(); }
@@ -2394,13 +2440,16 @@
 		var end = raceOverNow(clockRows);
 		var over = end.over;
 		if (S.raceOverChanged(end, state.raceOver)) {
-			// Race Monitor's finish came (or went) with no new lap to trigger a draw: draw the sheet again.
-			state.raceOver = !!end.official;
+			// The session ended (or started again) with no new lap to trigger a draw: draw the sheet again.
+			state.raceOver = S.sessionEnded(end);
 			setTimeout(render, 0);
 		}
+		var ended = S.sessionEnded(end);
+		var retired = end.state === 'retired';
 		if (!expected || !from || over) {
-			// Only Race Monitor's word is "Finished"; the sheet's own clock only says it has run out.
-			var overText = !over ? '' : (end.official ? (mode() === 'race' ? 'Finished' : 'Session over') + ' (' + OVER_WHY[end.why] + ')'
+			// Only an ended session is "Finished" or "Retired"; the sheet's own clock only says it has run out.
+			var overText = !over ? '' : (retired ? 'Retired' + (end.retiredLap !== null && end.retiredLap !== undefined ? ' on lap ' + end.retiredLap : '')
+				: ended ? (mode() === 'race' ? 'Finished' : 'Session over') + ' (' + OVER_WHY[end.why] + ')'
 				: 'Session over by the sheet\u2019s clock (' + OVER_WHY[end.why] + ')');
 			if (window.RWLapSectors) { window.RWLapSectors.release(); }
 			if (dot) { dot.style.left = '0%'; }
@@ -2408,10 +2457,10 @@
 			if (text) { text.textContent = over ? overText : 'Lap clock starts when the next lap is entered'; }
 			if (bar) { bar.classList.remove('due'); }
 			if (lbl) {
-				lbl.textContent = end.official ? 'FIN' : '';
+				lbl.textContent = retired ? 'RET' : (ended ? 'FIN' : '');
 				lbl.title = over ? overText : 'The lap clock starts when the next lap is entered';
 			}
-			if (expectEl) { expectEl.textContent = over ? (end.official && mode() === 'race' ? 'finished' : 'session over') : ''; }
+			if (expectEl) { expectEl.textContent = over ? (ended && mode() === 'race' ? (retired ? 'retired' : 'finished') : 'session over') : ''; }
 			return;
 		}
 		var group = FLAG_GROUP[flag] || 'green';
@@ -2756,6 +2805,37 @@
 		});
 	}
 
+	// Mark car retired / Car back in the race: the plan's retired_lap and retired_at, for every sheet.
+	function paintRetireItem() {
+		var item = $('menu-retire');
+		if (item) { item.textContent = retiredMark() ? 'Car back in the race' : 'Mark car retired\u2026'; }
+	}
+	if ($('menu-retire')) {
+		$('menu-retire').addEventListener('click', function () {
+			closePops();
+			var body;
+			if (retiredMark()) {
+				if (!window.confirm('Put the car back in the race? The clock, the stop call and the forecast come back.')) { return; }
+				body = { lap: null };
+			} else {
+				var real = sheetRows.filter(function (r) { return !r.predicted; });
+				var lastLap = real.length ? real[real.length - 1].raceLap : 0;
+				var typed = window.prompt('Retired on lap (default: the last lap):', String(lastLap));
+				if (typed === null) { return; }
+				var lap = typed.trim() === '' ? lastLap : Number(typed.trim());
+				if (!Number.isInteger(lap) || lap < 0 || lap > 5000) { window.alert('A lap number, please.'); return; }
+				body = { lap: lap };
+			}
+			RW.postJSON('/strategy/' + planId + '/retired', body)
+				.then(function (res) {
+					state.plan = res.plan;
+					adoptRevision(res.revision);
+					render();
+				})
+				.catch(function () { window.alert('Could not save. Check the connection.'); });
+		});
+	}
+
 	// ── Pin the header ─────────────────────────────────────────────────────
 	// ON keeps the whole header (strip, chips, panels, timeline) at the top of
 	// the window while the laps scroll under it. The choice is kept per browser;
@@ -2925,7 +3005,7 @@
 			var el = cell('div', null, 'fb fb-' + it.level + ' fb-' + it.kind + (it.state ? ' fb-' + it.state : ''));
 			el.appendChild(cell('span', null, 'fb-cloth'));
 			el.appendChild(cell('span', it.label, 'fb-label'));
-			var time = cell('span', clockLen(serverNow() - it.since), 'fb-time');
+			var time = cell('span', flagLen(it.since), 'fb-time');
 			time.setAttribute('data-since', it.since);
 			el.appendChild(time);
 			box.appendChild(el);
@@ -2943,10 +3023,13 @@
 		var seen = t && t.last_seen_at ? Date.parse(String(t.last_seen_at).replace(' ', 'T') + 'Z') : null;
 		return S.liveUntil(serverNow(), isFinite(seen) ? seen : null, FLAG_STALE_S);
 	}
+	// How long an ongoing flag has lasted: the one rule for the first draw and every tick.
+	function flagLen(since) {
+		return clockLen(flagsUntil() - Number(since));
+	}
 	function tickFlags() {
-		var until = flagsUntil();
 		document.querySelectorAll('[data-since]').forEach(function (el) {
-			el.textContent = clockLen(until - Number(el.getAttribute('data-since')));
+			el.textContent = flagLen(el.getAttribute('data-since'));
 		});
 	}
 
@@ -2956,7 +3039,7 @@
 		var incidents = (state.telemetry && state.telemetry.incidents) || [];
 		box.hidden = !incidents.length;
 		if (!incidents.length) { return; }
-		var now = serverNow();
+		var now = flagsUntil();
 		// Totals per kind of caution, for the line above the table.
 		var totals = {};
 		var order = [];
@@ -2985,7 +3068,7 @@
 			what.appendChild(cell('span', i.label, 'fchip fchip-' + i.level));
 			if (i.scope !== 'track') { what.appendChild(cell('span', i.scope === 'car' || /speeding/.test(i.state) ? ' our car' : (i.scope === 'local' ? ' flag station' : ' flag receiver'), 'muted')); }
 			tr.appendChild(what);
-			var len = cell('td', clockLen((i.end_ms || now) - i.start_ms), 'num');
+			var len = cell('td', i.end_ms ? clockLen(i.end_ms - i.start_ms) : flagLen(i.start_ms), 'num');
 			if (i.end_ms === null) { len.setAttribute('data-since', i.start_ms); }
 			tr.appendChild(len);
 			tr.appendChild(cell('td', i.laps ? (i.laps[0] === i.laps[1] ? 'lap ' + i.laps[0] : 'laps ' + i.laps[0] + '–' + i.laps[1]) : '', 'num'));
@@ -3259,6 +3342,7 @@
 		f.pit.checked = false;
 		f.full.checked = true;
 		f.incar.value = f.added.value = f.plugged.value = f.dash.value = f.notes.value = '';
+		f.notes.maxLength = IE.NOTE_TYPED_MAX;
 		fillStop(null);
 		showPitFields(false);
 		f.submit.textContent = 'Add lap';
@@ -3286,6 +3370,8 @@
 		f.plugged.value = lap.seconds_plugged === null || lap.seconds_plugged === undefined ? '' : lap.seconds_plugged;
 		f.dash.value = state.editDashText = IE.dashOpening(lap, inlineText);
 		f.notes.value = lap.notes || '';
+		// Editing a lap's notes in the form is the whole notes; a new lap's note is one typed piece.
+		f.notes.maxLength = IE.NOTE_ROW_MAX;
 		fillStop(lap);
 		showPitFields(f.pit.checked);
 		f.submit.textContent = 'Update lap';
@@ -3403,15 +3489,20 @@
 	}
 
 	// A note on a lap with no row yet is saved at once, by lap number; it is not queued with the laps.
-	function savePlannedNote(seq, value, before, id) {
+	// replaces (a moved editor, IE.movedNoteSave): the lap's row is there, and the
+	// server merges the text into its notes in place of that planned text.
+	function savePlannedNote(seq, value, before, id, replaces) {
 		var text = String(value || '').trim().slice(0, 255);
-		var was = state.planned[seq] || '';
+		var onRow = replaces !== undefined;
+		var was = onRow ? replaces : (state.planned[seq] || '');
 		if (text === was) { return { saved: false }; }
 		if (before) { before(); }
 		inline.flash = { id: id, key: 'notes' };
-		if (text) { state.planned[seq] = text; } else { delete state.planned[seq]; }
+		if (!onRow) {
+			if (text) { state.planned[seq] = text; } else { delete state.planned[seq]; }
+		}
 		render();
-		RW.postJSON('/strategy/' + planId + '/planned-note', { seq: seq, note: text })
+		RW.postJSON('/strategy/' + planId + '/planned-note', onRow ? { seq: seq, note: text, replaces: replaces } : { seq: seq, note: text })
 			.then(function (res) {
 				state.planned = res.planned_notes;
 				adoptRevision(res.revision, !!res.appended);
@@ -3420,7 +3511,9 @@
 			.catch(function (err) {
 				var lost = err.status === 409 && err.data && err.data.editor;
 				if (lost) { state.editor = err.data.editor; }
-				if (was) { state.planned[seq] = was; } else { delete state.planned[seq]; }
+				if (!onRow) {
+					if (was) { state.planned[seq] = was; } else { delete state.planned[seq]; }
+				}
 				state.problem = lost ? 'You are no longer in control. That note was not saved.' : 'Offline. That note was not saved.';
 				render();
 				poll();
@@ -3438,7 +3531,9 @@
 	function closeInline(save) {
 		var o = inline.open;
 		if (!o) { return true; }
-		var res = save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline, o.opening) : { saved: false };
+		var moved = save && o.el && state.editor.is_me && o.moved ? IE.movedNoteSave(o.moved, o.el.value) : null;
+		var res = moved ? savePlannedNote(moved.seq, moved.note, dropInline, o.id, moved.replaces)
+			: (save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline, o.opening) : { saved: false });
 		if (res.error) {
 			o.error = res.error;
 			paintInlineError();
@@ -3516,6 +3611,7 @@
 				// The cell shows Used dash from the line; the editor takes the dash's own number.
 				td.appendChild(cell('div', DASH_EDIT_HINT, 'ie-hint'));
 			}
+			if (o.count) { td.appendChild(o.count); paintNoteCount(o); }
 			fitTextarea(o.el);
 		}
 		if (o.error) { paintInlineError(); }
@@ -3538,6 +3634,15 @@
 		hint.style.left = '';
 		var over = hint.getBoundingClientRect().right - (box.right - 4);
 		if (over > 0) { hint.style.left = -Math.max(0, Math.min(over, td.getBoundingClientRect().left - box.left - 4)) + 'px'; }
+	}
+
+	// Near the notes limit, how many characters are left to type (IE.noteLeft).
+	function paintNoteCount(o) {
+		if (!o.count || !o.el) { return; }
+		var row = sheetRow(o.id);
+		var left = IE.noteLeft(o.el.value, o.moved, !!(row && row.predicted));
+		o.count.hidden = left > 30;
+		o.count.textContent = left > 0 ? left + ' left' : 'Limit reached';
 	}
 
 	function fitTextarea(el) {
@@ -3566,7 +3671,13 @@
 		} else {
 			// Notes wrap onto further lines, so the editor grows in height, never in width.
 			el = document.createElement(o.key === 'notes' ? 'textarea' : 'input');
-			if (o.key === 'notes') { el.rows = 1; el.maxLength = 255; } else { el.type = 'text'; }
+			if (o.key === 'notes') {
+				el.rows = 1;
+				// A real lap's cell is the whole notes; a forecast lap's note is one typed piece.
+				el.maxLength = lap.predicted ? IE.NOTE_TYPED_MAX : IE.NOTE_ROW_MAX;
+				o.count = cell('div', '', 'ie-count');
+				o.count.hidden = true;
+			} else { el.type = 'text'; }
 			el.value = IE.initialText(lap, o.key, inlineText);
 			if (o.kind === 'fuel') { el.inputMode = 'decimal'; }
 			el.setAttribute('enterkeyhint', 'done');
@@ -3575,6 +3686,7 @@
 			el.addEventListener('input', function () {
 				if (o.error) { o.error = ''; paintInlineError(); }
 				fitTextarea(el);
+				paintNoteCount(o);
 			});
 		}
 		el.className = 'ie-input ie-' + o.key;
@@ -3658,6 +3770,8 @@
 	function restoreInline(caret) {
 		var o = inline.open;
 		if (!o) { return; }
+		// The cell was built off the page, where a textarea has no height to fit to: fit it now it is placed.
+		if (o.el && o.el.isConnected) { fitTextarea(o.el); }
 		var td = o.pop && cellEl(o.id, o.key);
 		if (td) { placePopover(o, td); }
 		if (caret && o.el && o.el.isConnected) {

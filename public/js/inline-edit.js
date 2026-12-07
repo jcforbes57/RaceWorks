@@ -80,6 +80,92 @@
 		return -1;
 	}
 
+	// A planned note merged into a row's notes ("notes · planned") taken back
+	// out; '' when nothing is left. Only an exact last segment is taken: the
+	// server's merge always keeps the planned note whole at the end, and
+	// anything else is the row's own text. The JS twin of
+	// PlannedNotes::withoutPlanned (src/PlannedNotes.php); both run the cases
+	// in tests/fixtures/without-planned.json.
+	var NOTE_JOIN = ' \u00b7 ';
+	// A lap's notes hold up to NOTE_ROW_MAX characters; each piece a person
+	// types (the lap form, a note on a forecast lap, the typing in a moved
+	// editor) up to NOTE_TYPED_MAX. PlannedNotes::MAX / TYPED_MAX on the server.
+	var NOTE_ROW_MAX = 1000;
+	var NOTE_TYPED_MAX = 255;
+	function withoutPlanned(notes, planned) {
+		notes = String(notes || '').trim();
+		planned = String(planned || '').trim();
+		if (!planned) { return notes; }
+		if (notes === planned) { return ''; }
+		if (notes.slice(-(NOTE_JOIN.length + planned.length)) === NOTE_JOIN + planned) {
+			return notes.slice(0, notes.length - NOTE_JOIN.length - planned.length);
+		}
+		return notes;
+	}
+	// Characters as the server counts them (code points, not UTF-16 units).
+	function noteLength(text) { return Array.from(String(text || '')).length; }
+
+	// How many more characters can be typed in a notes editor. A real lap's
+	// cell holds the whole notes (NOTE_ROW_MAX); a forecast lap's note is one
+	// typed piece (NOTE_TYPED_MAX). In a moved editor (arrivedNote's moved)
+	// only the typing after the row's own notes counts, against NOTE_TYPED_MAX.
+	function noteLeft(value, moved, predicted) {
+		var v = String(value === null || value === undefined ? '' : value);
+		if (moved && v.slice(0, moved.prefix.length) === moved.prefix) {
+			return NOTE_TYPED_MAX - noteLength(v.slice(moved.prefix.length));
+		}
+		return (predicted ? NOTE_TYPED_MAX : NOTE_ROW_MAX) - noteLength(v);
+	}
+
+	// A note being typed on a forecast lap whose row has just arrived (the lap
+	// in progress completed while typing): the editor moves onto that row and
+	// the typing carries on there. The row's notes may already hold other
+	// text (a "refuel detected"), and the server folds a saved planned note
+	// into it; the planned text the editor opened with is what the typed text
+	// replaces. Returns { id, value, offset, opening, moved }: the row, the
+	// text the editor holds now (the row's own notes, then the typing, never
+	// cut: the server makes room for typed text), how far the typed text
+	// moved right (for the caret), the row's notes as they are, and what
+	// movedNoteSave needs to save it. null when the editor is not a note on
+	// a forecast lap, or its lap has no row yet.
+	function arrivedNote(rows, editor, typed) {
+		var m = editor && editor.key === 'notes' ? /^forecast-(\d+)$/.exec(String(editor.id)) : null;
+		if (!m) { return null; }
+		var row = null;
+		for (var i = 0; i < rows.length; i++) {
+			if (!rows[i].predicted && Number(rows[i].seq) === Number(m[1])) { row = rows[i]; }
+		}
+		if (!row) { return null; }
+		var notes = String(row.notes || '').trim();
+		var open = String(editor.opening || '').trim();
+		var base = withoutPlanned(notes, open);
+		var text = String(typed === null || typed === undefined ? '' : typed);
+		var prefix = base ? base + NOTE_JOIN : '';
+		return {
+			id: row.id,
+			value: prefix + (text.trim() ? text : ''),
+			offset: prefix.length,
+			opening: notes,
+			moved: { seq: Number(m[1]), prefix: prefix, replaces: open }
+		};
+	}
+
+	// Saving a moved note editor (arrivedNote's moved): the typed text after
+	// the row's own notes goes to the server as a planned note for the seq,
+	// which merges it into the row's notes as they are then (and takes out
+	// the planned text it replaces), so a note the server added meanwhile is
+	// never overwritten. { seq, note, replaces }; null when the row's own
+	// notes in front were edited too: then the whole cell is the edit.
+	function movedNoteSave(moved, value) {
+		var v = String(value === null || value === undefined ? '' : value);
+		if (!moved || v.slice(0, moved.prefix.length) !== moved.prefix) {
+			// The separator alone taken off is not an edit of the notes in front.
+			if (moved && moved.prefix && v === moved.prefix.slice(0, -NOTE_JOIN.length)) { return { seq: moved.seq, note: '', replaces: moved.replaces }; }
+			return null;
+		}
+		return { seq: moved.seq, note: v.slice(moved.prefix.length).trim(), replaces: moved.replaces };
+	}
+
 	var blank = function (v) { return v === null || v === undefined; };
 
 	// Used dash as an editor opens it: the row's reading as the car's dash shows
@@ -149,7 +235,12 @@
 			if (Number.isNaN(litres)) { return { error: FUEL_ERROR }; }
 			next[key === 'added' ? 'fuel_added_l' : 'dash_fuel_used_l'] = litres;
 			break;
-		case 'notes': next.notes = String(raw || '').trim() || null; break;
+		case 'notes':
+			var notes = String(raw || '').trim();
+			// Never cut on save: too long is refused, so nothing typed is lost.
+			if (noteLength(notes) > NOTE_ROW_MAX) { return { error: 'Notes hold up to ' + NOTE_ROW_MAX + ' characters: ' + (noteLength(notes) - NOTE_ROW_MAX) + ' too many.' }; }
+			next.notes = notes || null;
+			break;
 		// A driver picked in the table is the crew's choice, never a carried-forward pre-fill.
 		case 'driver': next.driver_person_id = raw || null; next.driver_prefilled = 0; break;
 		case 'flag': next.flag = raw; break;
@@ -172,6 +263,6 @@
 		return { lap: next, changed: changed };
 	}
 
-	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
+	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, arrivedNote: arrivedNote, movedNoteSave: movedNoteSave, withoutPlanned: withoutPlanned, noteLeft: noteLeft, NOTE_ROW_MAX: NOTE_ROW_MAX, NOTE_TYPED_MAX: NOTE_TYPED_MAX, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
 		seenOf: seenOf, withSeen: withSeen, applyEdit: applyEdit };
 });

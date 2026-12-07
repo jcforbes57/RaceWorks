@@ -1716,7 +1716,150 @@
 	 * finished, so the tick of a sheet that is not over never redraws it.
 	 */
 	function raceOverChanged(end, drawnOver) {
-		return !!(end && end.official) !== !!drawnOver;
+		return sessionEnded(end) !== !!drawnOver;
+	}
+
+	/**
+	 * Where the session stands, the one classification every card and
+	 * forecast on the sheet maps to its own display:
+	 *   'running'   nothing changes: the clock, the stop call and the
+	 *               forecast rows as always
+	 *   'finished'  Race Monitor's finish (sessionOver official), or both
+	 *               the scheduled end (green flag + race length) and the
+	 *               sheet's own clock end (last crossing + its time left)
+	 *               have passed and the car has been quiet for the end
+	 *               window (endQuietMs)
+	 *   'retired'   the crew marked the car retired
+	 *
+	 * in: sessionOver's inputs, plus
+	 *   scheduledEndMs  wall clock of the green flag + the race length (null: not set)
+	 *   minStopMs       the plan's minimum stop (null: none)
+	 *   redStoppedMs    how long the closed red flags lasted (redStoppedMs of
+	 *                   the flags log): a red stops the official clock, so
+	 *                   the race ends that much later than either clock says
+	 *   redFlag         the car is under a red flag now (a red can run past
+	 *                   the scheduled end with the official clock stopped)
+	 *   retired         { lap, atMs } once the crew marked the car retired, else null
+	 *
+	 * Mid-race stops and repairs never end the session. The scheduled end
+	 * alone proves nothing (a late green, or a red that stopped the official
+	 * clock, runs the race past it), so the sheet's clock end must have
+	 * passed too: it counts from the laps actually run, which absorbs a late
+	 * green. A red's lap time counts on the sheet's clock while the official
+	 * one stood still, so both ends move later by the reds' length. With no
+	 * time left known there is no such end. A stale or absent live feed
+	 * is never taken as a sign of the end; Race Monitor's clock end, when it
+	 * is still ahead, and a red flag keep the session running.
+	 *
+	 * Returns sessionOver's result with state, and why: 'retired',
+	 * 'scheduled' or sessionOver's; over is true whenever state is not
+	 * running; retiredLap / retiredAtMs when retired.
+	 */
+	function sessionState(inp) {
+		var end = sessionOver(inp);
+		var out = { state: 'running', over: end.over, official: end.official, why: end.why, lastLap: end.lastLap, endMs: end.endMs };
+		var ended = function (state, why) {
+			out.state = state;
+			out.why = why;
+			out.over = true;
+			out.lastLap = false;
+			return out;
+		};
+		var retired = inp.retired;
+		if (retired && num(retired.lap) !== null) {
+			out.retiredLap = num(retired.lap);
+			out.retiredAtMs = num(retired.atMs);
+			return ended('retired', 'retired');
+		}
+		if (end.official) {
+			return ended('finished', end.why);
+		}
+		var crossing = num(inp.lastCrossingMs);
+		var sched = num(inp.scheduledEndMs);
+		var now = num(inp.nowMs);
+		var lap = num(inp.expectedLapMs);
+		var rmEnd = num(inp.endMs);
+		var left = num(inp.timeLeftMs);
+		if (crossing === null || sched === null || now === null || left === null || !(lap > 0) || inp.redFlag) {
+			return out;
+		}
+		var end = Math.max(sched, crossing + left) + Math.max(num(inp.redStoppedMs) || 0, 0);
+		if (now > end && now - crossing > endQuietMs(lap, inp.minStopMs)
+			&& !(rmEnd !== null && rmEnd > now)) {
+			return ended('finished', 'scheduled');
+		}
+		return out;
+	}
+
+	/**
+	 * How long the car must have been quiet (no crossing) before the
+	 * schedule may end the session: longer than any stop or repair, at
+	 * least 2 expected laps, the minimum stop and a lap, and 15 minutes.
+	 */
+	function endQuietMs(lapMs, minStopMs) {
+		return Math.max(2 * lapMs, (num(minStopMs) || 0) + lapMs, 15 * 60000);
+	}
+
+	/** How long the track red flags in the flags log lasted, the closed ones only (an open one is redOpen). */
+	function redStoppedMs(incidents) {
+		return (incidents || []).reduce(function (t, i) {
+			var from = num(i.start_ms);
+			var to = num(i.end_ms);
+			return i.scope === 'track' && i.level === 'red' && from !== null && to !== null && to > from ? t + to - from : t;
+		}, 0);
+	}
+
+	/** A track red flag in the flags log with no end yet (the flags log's incidents). */
+	function redOpen(incidents) {
+		return (incidents || []).some(function (i) {
+			return i.scope === 'track' && i.level === 'red' && (i.end_ms === null || i.end_ms === undefined);
+		});
+	}
+
+	/** Whether a sessionState (or a bare sessionOver result) says the session has ended. */
+	function sessionEnded(st) {
+		if (!st) {
+			return false;
+		}
+		return st.state ? st.state !== 'running' : !!st.official;
+	}
+
+	/**
+	 * The sheet as a session state draws it: while running, the forecast's
+	 * result as it is (the same object); once ended, the real laps only (no
+	 * predicted rows), the real rows themselves untouched.
+	 */
+	function sessionView(result, st) {
+		if (!sessionEnded(st)) {
+			return result;
+		}
+		var out = {};
+		Object.keys(result).forEach(function (k) { out[k] = result[k]; });
+		out.rows = result.rows.filter(function (r) { return !r.predicted; });
+		return out;
+	}
+
+	/**
+	 * The final lap of an ended session, for the Race card: the retired lap
+	 * (or the last real lap when that is earlier or not set), its run time
+	 * and its row. null with no real laps.
+	 */
+	function finalLap(rows, st) {
+		var real = (rows || []).filter(function (r) { return !r.predicted; });
+		if (!real.length) {
+			return null;
+		}
+		var row = real[real.length - 1];
+		var want = st && st.state === 'retired' ? num(st.retiredLap) : null;
+		if (want !== null) {
+			for (var i = real.length - 1; i >= 0; i--) {
+				if (real[i].raceLap <= want) {
+					row = real[i];
+					break;
+				}
+			}
+		}
+		return { lap: row.raceLap, elapsedMs: row.elapsedMs, row: row };
 	}
 
 	/**
@@ -2142,6 +2285,13 @@
 		liveUntil: liveUntil,
 		sessionOver: sessionOver,
 		raceOverChanged: raceOverChanged,
+		sessionState: sessionState,
+		sessionEnded: sessionEnded,
+		endQuietMs: endQuietMs,
+		redOpen: redOpen,
+		redStoppedMs: redStoppedMs,
+		sessionView: sessionView,
+		finalLap: finalLap,
 		redPeriods: redPeriods,
 		lapToMs: lapToMs,
 		compute: compute,
