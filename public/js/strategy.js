@@ -330,7 +330,7 @@
 		hub.publish('sheet', {
 			boot: boot, kit: K, plan: state.plan, mode: mode(), rows: result.rows, summary: result.summary, stats: stats,
 			readout: readoutSummary, runs: state.runs, telemetry: state.telemetry, official: state.official, editor: state.editor,
-			session: state.session, raceOver: state.raceOver, clockOffset: state.clockOffset, safely: safely
+			session: state.session, raceOver: state.raceOver, clockOffset: state.clockOffset, chips: state.chips || [], safely: safely
 		});
 	}
 
@@ -2633,6 +2633,7 @@
 				expected: sessionExpected()
 			}
 		});
+		state.chips = chips;
 		var cmd = $('fuel-command-status');
 		if (cmd && cmd.parentNode !== row) { row.appendChild(cmd); }
 		var sig = chips.map(function (c) { return c.id + c.level + c.label; }).join('|');

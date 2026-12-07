@@ -4,7 +4,8 @@
  * every screen, every 20 s); this draws:
  *   #rc-ours        a strip for our cars: penalties, warning count, latest call
  *   #race-control   the day's log, newest first, filterable
- * Rows new since the last look are highlighted for a moment.
+ * Rows new since the last look are highlighted for a moment. Each read is
+ * also sent as the "rw:race-control" event (detail: the server's answer).
  */
 (function () {
 	'use strict';
@@ -110,6 +111,8 @@
 
 	function draw(d) {
 		data = d;
+		// The control screen's alert strip (screen-alerts.js) shows our cars' penalties from this.
+		document.dispatchEvent(new CustomEvent('rw:race-control', { detail: d }));
 		section.hidden = false;
 		source.textContent = '';
 		if (d.unavailable) {
