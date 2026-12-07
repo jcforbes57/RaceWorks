@@ -4221,5 +4221,52 @@ foreach (['strategy/show.php', 'strategy/fuel.php', 'checklists/show.php', 'trac
 check($lsNo === [], 'no swipe lists on the run sheet, fuel, checklist run or track editor: ' . implode(', ', $lsNo));
 check(!is_file(RW_ROOT . '/public/js/job-sort.js') && !str_contains((string) file_get_contents(RW_ROOT . '/templates/jobs/show.php'), '<script'), 'job reordering is lists.js, with no script of its own');
 
+// ── Driver pace history: earlier sheets of the same car and track ───────────
+$phCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Pace car', 'base_km' => 0]);
+$phOther = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Pace car 2', 'base_km' => 0]);
+$phTrack2 = $a->insert('tracks', ['name' => 'Elsewhere', 'timezone' => 'America/New_York']);
+$phLayout2 = $a->insert('track_layouts', ['track_id' => $trackA, 'name' => 'Short course', 'length_km' => 3.0]);
+$phTire = fn ($serial, $brand, $retired = null) => $a->insert('parts', ['part_type_id' => $tireType, 'serial' => $serial, 'initial_km' => 0, 'brand' => $brand, 'model' => $brand ? 'RE-71RS' : null, 'retired_on' => $retired]);
+[$phY, $phB, $phN, $phSpare] = [$phTire('PH-Y', 'Yokohama', '2026-10-01'), $phTire('PH-B', 'Bridgestone'), $phTire('PH-N', null), $phTire('PH-S', 'Hoosier')];
+$phSheet = function (string $name, string $car, array $event, ?string $start, array $laps, ?string $tire = null) use ($a) {
+	$ev = $a->insert('events', ['name' => $name . ' weekend', 'start_date' => '2026-10-01', 'end_date' => '2026-10-02'] + $event);
+	$en = $a->insert('event_entries', ['event_id' => $ev, 'asset_id' => $car]);
+	$id = $a->insert('strategy_plans', ['event_id' => $ev, 'entry_id' => $en, 'name' => $name, 'mode' => 'race', 'race_length_ms' => 3600000,
+		'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000, 'race_start_at' => $start,
+		'start_tires' => $tire ? json_encode(['set_id' => null, 'tires' => ['FL' => $tire]]) : null]);
+	foreach ($laps as $n => $flag) {
+		$a->insert('strategy_laps', ['plan_id' => $id, 'seq' => $n + 1, 'flag' => $flag, 'lap_ms' => 95000, 'is_pit' => 0]);
+	}
+	\RaceWorks\RunSheetTires::rebuild($a, $id);
+	return $id;
+};
+$phHere = ['track_id' => $trackA];
+$phOld = $phSheet('Race1', $phCar, $phHere + ['layout_id' => $layout], '2026-10-01 15:00:00', ['G', 'G', 'G'], $phY);
+$phOlder = $phSheet('Practice', $phCar, ['layout_id' => $layout], '2026-09-30 15:00:00', ['G', 'G']);          // track only through its layout
+$phEmpty = $phSheet('Quali', $phCar, $phHere, '2026-10-01 10:00:00', ['Y', 'P']);                                 // no green lap
+$phOtherCar = $phSheet('Car 2 race', $phOther, $phHere, '2026-10-01 15:00:00', ['G']);
+$phOtherTrack = $phSheet('Away', $phCar, ['track_id' => $phTrack2], '2026-09-01 15:00:00', ['G']);
+$phOtherLayout = $phSheet('Short', $phCar, ['layout_id' => $phLayout2], '2026-09-02 15:00:00', ['G']);
+$phNow = $phSheet('Race2', $phCar, $phHere + ['layout_id' => $layout], '2026-10-02 15:00:00', ['G'], $phB);
+$phLater = $phSheet('Race3', $phCar, $phHere, '2026-10-03 15:00:00', ['G']);
+$b->insert('strategy_plans', ['event_id' => $b->insert('events', ['name' => 'B', 'start_date' => '2026-10-01', 'end_date' => '2026-10-01', 'track_id' => $trackB]), 'name' => 'B race', 'race_length_ms' => 1, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+$ph = \RaceWorks\PaceHistory::forPlan($a, $a->find('strategy_plans', $phNow));
+check(array_column($ph['sheets'], 'name') === ['Race1', 'Practice'], 'pace history: earlier sheets of this car on this track and layout with green laps, newest first: ' . implode(', ', array_column($ph['sheets'], 'name')));
+check($ph['sheets'][0]['startedAt'] === strtotime('2026-10-01 15:00:00 UTC') * 1000 && count($ph['sheets'][0]['laps']) === 3 && $ph['sheets'][0]['plan']['start_tires']['tires']['FL'] === $phY, 'pace history: a sheet comes with its start time, laps and start tires');
+check(!isset($ph['sheets'][0]['plan']['logger']) && isset($ph['sheets'][0]['plan']['tank_capacity_l']) && array_key_exists('stop_data', $ph['sheets'][0]['laps'][0]), 'pace history: the plan inputs and lap columns the engine reads, nothing else');
+check(($ph['tireModels'][$phY]['brand'] ?? null) === 'Yokohama' && ($ph['tireModels'][$phB]['brand'] ?? null) === 'Bridgestone' && isset($ph['tireModels'][$phSpare]),
+	'pace history: brands of the tires those sheets ran (retired ones too) and of tires in use');
+check(!isset($ph['tireModels'][$phN]), 'pace history: a tire with no brand or model recorded is left out');
+check(\RaceWorks\PaceHistory::forPlan($a, $a->find('strategy_plans', $phOld))['sheets'][0]['name'] === 'Practice', 'pace history: only sheets that started before this one');
+$phNoCar = $a->insert('strategy_plans', ['event_id' => $a->insert('events', ['name' => 'No car', 'start_date' => '2026-10-05', 'end_date' => '2026-10-05', 'track_id' => $trackA]),
+	'name' => 'Unentered', 'race_length_ms' => 1, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
+check(\RaceWorks\PaceHistory::forPlan($a, $a->find('strategy_plans', $phNoCar))['sheets'] === [], 'pace history: none for a sheet with no car');
+$phMany = [];
+for ($i = 0; $i < 2 * \RaceWorks\PaceHistory::MAX_SHEETS; $i++) {
+	$phMany[] = $phSheet('Old ' . $i, $phCar, $phHere, sprintf('2026-08-%02d 15:00:00', 10 + $i), $i % 2 ? ['Y'] : ['G']);
+}
+$phNames = array_column(\RaceWorks\PaceHistory::forPlan($a, $a->find('strategy_plans', $phNow))['sheets'], 'name');
+check(count($phNames) === \RaceWorks\PaceHistory::MAX_SHEETS && in_array('Old 4', $phNames, true) && !in_array('Old 2', $phNames, true) && !in_array('Old 15', $phNames, true), 'pace history: sheets with no green lap don\'t use up the newest ' . \RaceWorks\PaceHistory::MAX_SHEETS . ': ' . implode(', ', $phNames));
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

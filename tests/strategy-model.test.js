@@ -150,27 +150,25 @@ test('stints: grouped per stint, fuel-corrected, with a 3-lap rolling median', (
 	near(st[0].median[1].y, 150.65, 1e-9, 'median of 150.05, 152.1, 150.65');
 });
 
-test('thin data falls back to the defaults by first name', () => {
+test('thin data: no driver gets a pace from their name, and the fuel effect stays the default', () => {
 	const r = race({ len: 3 });
-	const f = M.fit(M.greenLaps(r.rows, r.driverAt), DRIVERS.concat([{ id: 'x', name: 'Zed' }]));
+	const f = M.fit(M.greenLaps(r.rows, r.driverAt), DRIVERS);
 	assert.strictEqual(f.source.fuel, 'default');
-	assert.strictEqual(f.drivers.c.offset, 150.4);
-	assert.strictEqual(f.drivers.p.source, 'default');
-	assert.strictEqual(f.drivers.x.source, 'none');
-	assert.ok(/defaults/.test(f.note));
+	['c', 'm', 'p'].forEach(id => { assert.strictEqual(f.drivers[id].source, 'none'); assert.strictEqual(f.drivers[id].offset, null); });
+	assert.ok(/earlier sheets/.test(f.note), f.note);
 });
 
-test('a driver short of laps takes the default, moved by the fitted drivers’ shift', () => {
-	const r = race({ order: ['c', 'm', 'c', 'm'] });
-	r.rows.forEach((row, i) => { row.lap_ms += 1000; });           // a slower day: +1 s for everyone
-	const f = M.fit(M.greenLaps(r.rows, r.driverAt), DRIVERS);
-	assert.strictEqual(f.drivers.p.source, 'default');
-	near(f.drivers.p.offset, 154.6, 0.2, 'Preston default + 1 s');
+test('no driver names or lap times in the model', () => {
+	assert.strictEqual(M.DEFAULTS.offsets, undefined);
+	const src = require('fs').readFileSync(require.resolve('../public/js/strategy-model.js'), 'utf8');
+	assert.ok(!/\b(cody|preston)\b/i.test(src), 'a driver name in the model source');
+	assert.ok(!/firstName/.test(src), 'pace keyed by first name');
 });
 
 // One stint left, ~60 laps: in the pits now (stop costs 60 s), 3 h max drive.
 function oneStintLeft(extra) {
-	const f = M.fit([], DRIVERS);    // Race1 defaults
+	const f = { a: -0.0545, b: 0, source: { fuel: 'fit', tire: 'fit' },
+		drivers: { c: { offset: 150.4, se: 0.1, source: 'fit' }, m: { offset: 151.9, se: 0.1, source: 'fit' }, p: { offset: 153.6, se: 0.1, source: 'fit' } } };
 	return Object.assign({
 		fit: f,
 		drivers: [{ id: 'c', name: 'Cody' }, { id: 'm', name: 'Max' }, { id: 'p', name: 'Preston' }],
@@ -285,6 +283,170 @@ test('fuel save: the saving for one stop fewer and whether it pays', () => {
 	near(easy.saveL, 2.6 - 56 / 40, 1e-9, 'save to make it on what is aboard');
 	assert.ok(/nothing to skip/.test(M.fuelSave({ lapsToGo: 10, fuelLeftL: 40, reserveL: 4, capacityL: 86, rateL: 2.6, stopsLeft: 0 }).why));
 	assert.ok(M.fuelSave({}).why);
+});
+
+// ── Pace from earlier run sheets ─────────────────────────────────────────
+
+const MODELS = { y1: { brand: 'Yokohama', model: 'A052' }, y2: { brand: 'Yokohama', model: 'A052' }, b1: { brand: 'Bridgestone', model: null }, b2: { brand: 'Bridgestone' }, n1: {} };
+const ON = (id) => ({ FL: id, FR: id, RL: id, RR: id });
+
+test('tireKey: the brand and model most corners run, none when no brand is recorded', () => {
+	assert.deepStrictEqual(M.tireKey(ON('y1'), MODELS), { key: 'yokohama|a052', label: 'Yokohama A052' });
+	assert.deepStrictEqual(M.tireKey({ FL: 'b1', FR: 'b2', RL: 'b1', RR: 'y1' }, MODELS), { key: 'bridgestone|', label: 'Bridgestone' });
+	assert.strictEqual(M.tireKey(ON('n1'), MODELS), null);
+	assert.strictEqual(M.tireKey({}, MODELS), null);
+	assert.strictEqual(M.tireKey(ON('zz'), MODELS), null, 'a part with no record');
+});
+
+// A sheet's pace as fitByTires returns it: { driverId: { tireKey: { offset, se, laps } } }.
+function hist(name, daysBefore, pace) {
+	return { name: name, startedAt: Date.UTC(2026, 11, 7) - daysBefore * 86400000, pace: pace };
+}
+const HERE = Date.UTC(2026, 11, 7, 15);
+const Y = 'yokohama|', B = 'bridgestone|';
+const LABELS = { [Y]: 'Yokohama', [B]: 'Bridgestone' };
+const PD = [{ id: 'c', name: 'Cee' }, { id: 'm', name: 'Em' }, { id: 'p', name: 'Pee' }];
+// This sheet: m and p fitted, c not yet.
+function hereFit() {
+	return { a: -0.05, b: 0, source: { fuel: 'fit', tire: 'fit' }, note: '',
+		drivers: { m: { offset: 148.0, se: 0.05, laps: 40, source: 'fit' }, p: { offset: 148.6, se: 0.05, laps: 40, source: 'fit' }, c: { offset: null, laps: 2, source: 'none' } } };
+}
+const pace = (offset) => ({ offset: offset, se: 0.05, laps: 30 });
+
+test('history: a driver with enough laps here keeps their own pace, said as this race', () => {
+	const h = M.historyPace(hereFit(), PD, [], { target: { key: B, label: 'Bridgestone' }, hereAt: HERE, here: 'this race' });
+	assert.strictEqual(h.drivers.m.offset, 148.0);
+	assert.strictEqual(h.drivers.m.source, 'fit');
+	assert.strictEqual(h.drivers.m.text, 'this race');
+	assert.strictEqual(h.a, -0.05, 'the fit’s other terms carry over');
+});
+
+test('history: same tires, pulled by the drivers fitted on both sheets', () => {
+	const r1 = hist('Race1', 2, { c: { [B]: pace(150.0) }, m: { [B]: pace(149.5) }, p: { [B]: pace(149.7) } });
+	const h = M.historyPace(hereFit(), PD, [r1], { target: { key: B, label: 'Bridgestone' }, hereAt: HERE, here: 'this race', labels: LABELS });
+	// Shift: m −1.5, p −1.1 → −1.3.
+	near(h.drivers.c.offset, 148.7, 1e-9, 'Cee from Race1 moved by −1.3');
+	assert.strictEqual(h.drivers.c.source, 'history');
+	assert.strictEqual(h.drivers.c.text, 'from Race1, 2 days ago, same tires');
+	assert.strictEqual(h.drivers.c.uncertain, false, 'spread 0.4 s');
+	assert.ok(/Em −1\.5/.test(h.drivers.c.detail) && /Pee −1\.1/.test(h.drivers.c.detail), h.drivers.c.detail);
+});
+
+test('history: other tires, pulled across by drivers who ran both (the tire change measured)', () => {
+	// Race1 on Yokohama, this sheet on Bridgestone: m and p are 4.4 and 3.3 s quicker here.
+	const r1 = hist('Race1', 2, { c: { [Y]: pace(150.3) }, m: { [Y]: pace(152.4) }, p: { [Y]: pace(151.9) } });
+	const h = M.historyPace(hereFit(), PD, [r1], { target: { key: B, label: 'Bridgestone' }, hereAt: HERE, here: 'this race', labels: LABELS });
+	near(h.drivers.c.offset, 150.3 - 3.85, 1e-9, 'moved by the mean of −4.4 and −3.3');
+	assert.strictEqual(h.drivers.c.text, 'from Race1, 2 days ago, adjusted for Bridgestone vs Yokohama ?');
+	assert.strictEqual(h.drivers.c.uncertain, true, 'spread 1.1 s is over 1 s');
+	assert.ok(/Em −4\.4/.test(h.drivers.c.detail) && /Pee −3\.3/.test(h.drivers.c.detail), h.drivers.c.detail);
+});
+
+test('history: a tire change is uncertain even when the drivers who ran both agree', () => {
+	const r1 = hist('Race1', 2, { c: { [Y]: pace(150.3) }, m: { [Y]: pace(150.0) }, p: { [Y]: pace(150.6) } });
+	const h = M.historyPace(hereFit(), PD, [r1], { target: { key: B, label: 'Bridgestone' }, hereAt: HERE, here: 'this race', labels: LABELS });
+	near(h.drivers.c.offset, 148.3, 1e-9, 'both −2.0');
+	assert.strictEqual(h.drivers.c.uncertain, true);
+	assert.ok(/ \?$/.test(h.drivers.c.text), h.drivers.c.text);
+	assert.ok(!/differ by over 1 s/.test(h.drivers.c.detail) && /suits every driver alike/.test(h.drivers.c.detail), h.drivers.c.detail);
+});
+
+test('history: same tires and drivers who agree within 1 s: no ?', () => {
+	const r1 = hist('Race1', 2, { c: { [B]: pace(150.3) }, m: { [B]: pace(150.0) }, p: { [B]: pace(150.6) } });
+	const h = M.historyPace(hereFit(), PD, [r1], { target: { key: B, label: 'Bridgestone' }, hereAt: HERE, here: 'this race', labels: LABELS });
+	assert.strictEqual(h.drivers.c.uncertain, false);
+	assert.strictEqual(h.drivers.c.text, 'from Race1, 2 days ago, same tires');
+});
+
+test('history: same tires on an older sheet beat other tires on a newer one', () => {
+	const old = hist('Test', 30, { c: { [B]: pace(149.0) }, m: { [B]: pace(149.0) } });
+	const newer = hist('Race1', 2, { c: { [Y]: pace(150.3) }, m: { [Y]: pace(152.4) } });
+	const h = M.historyPace(hereFit(), PD, [newer, old], { target: { key: B, label: 'Bridgestone' }, hereAt: HERE, here: 'this race', labels: LABELS });
+	assert.ok(/^from Test, 30 days ago, same tires/.test(h.drivers.c.text), h.drivers.c.text);
+	near(h.drivers.c.offset, 148.0, 1e-9, 'Em −1.0 → 149.0 − 1.0');
+});
+
+test('history: same tires but nobody to pull it across: taken as it was, marked ?', () => {
+	const r1 = hist('Race1', 1, { c: { [B]: pace(150.0) } });
+	const f = hereFit();
+	const h = M.historyPace(f, PD, [r1], { target: { key: B, label: 'Bridgestone' }, hereAt: HERE, here: 'this race', labels: LABELS });
+	assert.strictEqual(h.drivers.c.offset, 150.0);
+	assert.strictEqual(h.drivers.c.text, 'from Race1, 1 day ago, same tires ?');
+	assert.strictEqual(h.drivers.c.uncertain, true);
+});
+
+test('history: other tires and no common driver: the tire gap from a sheet that ran both', () => {
+	const r1 = hist('Race1', 2, { c: { [Y]: pace(150.3) } });
+	// A test day where Em ran both: Bridgestone 1.2 s quicker.
+	const test1 = hist('Test', 20, { m: { [Y]: pace(151.0), [B]: pace(149.8) } });
+	const h = M.historyPace(hereFit(), PD, [r1, test1], { target: { key: B, label: 'Bridgestone' }, hereAt: HERE, here: 'this race', labels: LABELS });
+	near(h.drivers.c.offset, 149.1, 1e-9, '150.3 − 1.2');
+	assert.strictEqual(h.drivers.c.text, 'from Race1, 2 days ago, adjusted for Bridgestone vs Yokohama ?');
+	assert.ok(/Em on Test/.test(h.drivers.c.detail), h.drivers.c.detail);
+});
+
+test('history: the tire gap across two sheets when no sheet ran both', () => {
+	const r1 = hist('Race1', 2, { c: { [Y]: pace(150.3) } });
+	const a = hist('Day A', 10, { m: { [B]: pace(149.5) } });
+	const b = hist('Day B', 12, { m: { [Y]: pace(151.5) } });
+	const h = M.historyPace(hereFit(), PD, [r1, a, b], { target: { key: B, label: 'Bridgestone' }, hereAt: HERE, here: 'this race', labels: LABELS });
+	near(h.drivers.c.offset, 148.3, 1e-9, '150.3 − 2.0');
+});
+
+test('history: no way to measure the tire gap: no pace on these tires, never a guess', () => {
+	const r1 = hist('Race1', 2, { c: { [Y]: pace(150.3) } });
+	const h = M.historyPace(hereFit(), PD, [r1], { target: { key: B, label: 'Bridgestone' }, hereAt: HERE, here: 'this race', labels: LABELS });
+	assert.strictEqual(h.drivers.c.offset, null);
+	assert.strictEqual(h.drivers.c.source, 'none');
+	assert.strictEqual(h.drivers.c.text, 'no pace on these tires');
+	assert.ok(/Race1/.test(h.drivers.c.detail) && /Yokohama/.test(h.drivers.c.detail), h.drivers.c.detail);
+});
+
+test('history: unknown tires here never count as the same, but common drivers still carry it across', () => {
+	const r1 = hist('Race1', 2, { c: { '': pace(150.3) }, m: { '': pace(150.0) } });
+	const lone = M.historyPace({ a: 0, b: 0, source: {}, drivers: {} }, PD, [r1], { target: null, hereAt: HERE, here: 'this race', labels: LABELS });
+	assert.strictEqual(lone.drivers.c.offset, null, 'nothing to pull it across');
+	const h = M.historyPace(hereFit(), PD, [r1], { target: null, hereAt: HERE, here: 'this race', labels: LABELS });
+	near(h.drivers.c.offset, 148.3, 1e-9, 'Em −2.0');
+	assert.ok(/tires not recorded/.test(h.drivers.c.text), h.drivers.c.text);
+});
+
+test('history: none anywhere says so', () => {
+	const h = M.historyPace(hereFit(), PD, [], { target: { key: B, label: 'Bridgestone' }, hereAt: HERE, here: 'this race' });
+	assert.strictEqual(h.drivers.c.offset, null);
+	assert.ok(/no green laps/.test(h.drivers.c.text), h.drivers.c.text);
+});
+
+test('fitByTires: one offset per driver per tire model on a sheet', () => {
+	const r = race({ order: ['c', 'm', 'c', 'm'] });
+	const laps = M.greenLaps(r.rows, r.driverAt);
+	// The second half of the race on Bridgestone, 1 s quicker.
+	const half = laps.length / 2;
+	laps.forEach((l, i) => { l.tireKey = i < half ? Y : B; if (i >= half) { l.lapS -= 1; } });
+	const p = M.fitByTires(laps, [{ id: 'c' }, { id: 'm' }]);
+	near(p.pace.c[Y].offset - p.pace.c[B].offset, 1, 0.2, 'Cee: Yokohama − Bridgestone');
+	near(p.pace.m[Y].offset, 151.9, 0.3, 'Em on Yokohama');
+	assert.ok(p.pace.m[B].laps > 0);
+});
+
+test('project: a driver with no pace stays in the list, saying why', () => {
+	const f = { a: -0.0545, b: 0, source: { fuel: 'fit', tire: 'fit' },
+		drivers: { c: { offset: null, source: 'none', text: 'no pace on these tires' }, m: { offset: 151.9, se: 0.1, source: 'fit' }, p: { offset: 153.6, se: 0.1, source: 'fit' } } };
+	const base = { fit: f, drivers: [{ id: 'c', name: 'Cody' }, { id: 'm', name: 'Max' }, { id: 'p', name: 'Preston' }], currentId: 'p', currentStretchS: 0, maxDriveS: null,
+		timeLeftS: 9120, car: { lapsDone: 0, fuelLaps: 30, tireAge: 30 }, pit: { toStop: 0, stintLaps: 80, stopS: 60 }, rivals: [] };
+	const p = M.project(base);
+	const c = p.rows.filter(r => r.ids[0] === 'c')[0];
+	assert.ok(c, 'row kept');
+	assert.strictEqual(c.position, null);
+	assert.strictEqual(c.note, 'no pace on these tires');
+	assert.strictEqual(p.rows.length, 3);
+});
+
+test('project: nobody with a pace still lists each driver with the reason', () => {
+	const f = { a: 0, b: 0, source: {}, drivers: { c: { offset: null, text: 'no pace on these tires' }, m: { offset: null, text: 'no green laps here or on earlier sheets' } } };
+	const p = M.project({ fit: f, drivers: [{ id: 'c', name: 'Cody' }, { id: 'm', name: 'Max' }], currentId: 'm', timeLeftS: 3600, car: { lapsDone: 0, fuelLaps: 0, tireAge: 0 } });
+	assert.ok(/green laps/.test(p.why));
+	assert.deepStrictEqual(p.rows.map(r => r.note), ['no pace on these tires', 'no green laps here or on earlier sheets']);
 });
 
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

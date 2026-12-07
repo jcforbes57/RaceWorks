@@ -4,8 +4,9 @@
  * mount for the rivals module (#strategy-rivals, filled by rivals code).
  *
  * Numbers come from public/js/strategy-model.js. Inputs:
- *   window.RWSheet  the plan, laps and drivers, set by strategy.js on every
- *                   render (event "rw:sheet")
+ *   window.RWSheet  the plan, laps, drivers and paceHistory (earlier sheets
+ *                   of the car and track, and tire brands: src/PaceHistory.php),
+ *                   set by strategy.js on every render (event "rw:sheet")
  *   window.RWField  field-timing.js's read(): the live Race Monitor session,
  *                   read afresh on every compute (event "rw:field")
  * Nothing here writes anywhere: the two settings (tire change time, cost
@@ -71,11 +72,42 @@
 			return { id: d.id, name: d.name, colour: COLOURS[i % COLOURS.length] };
 		});
 		var green = M.greenLaps(comp.rows, driverAt);
-		var fit = M.fit(green, drivers);
+		var hist = history(sh.paceHistory);
+		var fit = M.historyPace(M.fit(green, drivers), drivers, hist.sheets, {
+			target: M.tireKey(comp.summary.tires, hist.models), labels: hist.labels, here: np.mode === 'race' ? 'this race' : 'this session',
+			hereAt: plan.race_start_at ? Date.parse(String(plan.race_start_at).replace(' ', 'T') + 'Z') : Date.now()
+		});
 		return { plan: plan, np: np, comp: comp, s: comp.summary, drivers: drivers, fit: fit, green: green,
 			// The max drive time is per stretch in the car (as the Driver box): the current stretch, pace laps included.
 			current: last ? last.driverId : null, currentStretchS: last ? last.ms / 1000 : 0,
 			confound: M.confound(green, drivers) };
+	}
+
+	/**
+	 * Each earlier sheet's pace per driver and tire model, through the same
+	 * engine and fit as this sheet. Worked out once: earlier sheets don't
+	 * change while this one is open.
+	 */
+	var histCache = null;
+	function history(ph) {
+		if (histCache && histCache.from === ph) { return histCache; }
+		var models = (ph && ph.tireModels) || {};
+		var labels = {};
+		Object.keys(models).forEach(function (id) { var k = M.tireKey({ x: id }, models); if (k) { labels[k.key] = k.label; } });
+		var tireKey = function (row) { var k = M.tireKey(row.tires, models); return k ? k.key : ''; };
+		var sheets = ((ph && ph.sheets) || []).map(function (h) {
+			try {
+				var comp = S.compute(h.plan, h.laps);
+				var at = {};
+				S.driveStretches(comp.rows, Math.round(comp.summary.avgGreenMs || 0)).forEach(function (st) { st.rows.forEach(function (i) { at[i] = st.driverId; }); });
+				var green = M.greenLaps(comp.rows, at, { tireKey: tireKey });
+				var ids = {};
+				green.forEach(function (l) { ids[l.driverId] = true; });
+				return { name: h.name, startedAt: h.startedAt, pace: M.fitByTires(green, Object.keys(ids).map(function (id) { return { id: id }; })).pace };
+			} catch (e) { return null; }
+		}).filter(Boolean);
+		histCache = { from: ph, sheets: sheets, models: models, labels: labels };
+		return histCache;
 	}
 
 	/** Recent green pace of a field car (s/lap): its last 8 laps, those over the median + 5 s dropped. */
@@ -155,6 +187,7 @@
 		};
 		var p = M.project(input);
 		if (!p.rows.length) { empty(node, p.why); return; }
+		var nameOf = function (id) { return (inp.drivers.filter(function (d) { return d.id === id; })[0] || {}).name || 'Driver'; };
 		var head = el('p', 'sp-lead');
 		var best = p.rows.filter(function (r) { return r.position !== null; })[0];
 		if (best && live) {
@@ -178,9 +211,18 @@
 		var tb = el('tbody');
 		p.rows.forEach(function (r) {
 			var tr = el('tr', r === p.baseline ? 'sp-base' : '');
-			tr.appendChild(el('td', '', r.label + (r === p.baseline ? ' (in the car)' : '')));
+			var who = el('td', '', r.label + (r === p.baseline ? ' (in the car)' : ''));
+			tr.appendChild(who);
+			// Where each driver's pace comes from: this race, or an earlier sheet.
+			var srcs = r.ids.map(function (id) { return inp.fit.drivers[id]; }).filter(function (d) { return d && d.offset !== null && d.text; });
+			if (srcs.length) {
+				who.appendChild(el('span', 'hint sp-src', ' · ' + srcs.map(function (d) { return d.text; }).join(' + ')));
+				who.title = r.ids.map(function (id) { var d = inp.fit.drivers[id]; return d && d.detail ? (nameOf(id) + ': ' + d.detail) : ''; }).filter(Boolean).join('\n');
+			}
 			if (r.position === null) {
+				var why = inp.fit.drivers[r.ids[0]];
 				var td = el('td', 'muted', r.note || '');
+				if (why && why.offset === null && why.detail) { td.title = why.detail; }
 				td.colSpan = 7;
 				tr.appendChild(td);
 				tb.appendChild(tr);
@@ -204,6 +246,7 @@
 		node.appendChild(el('p', 'hint', 'From now to the flag at green pace: the driver in the car stays until the next fuel stop, then the chosen driver drives to the flag (paired with the quickest driver with time left if the max drive time runs out). Pace = driver offset ' +
 			'+ fuel ' + f.a.toFixed(4) + ' s/lap since the fill (' + f.source.fuel + ') + tires ' + f.b.toFixed(4) + ' s/lap of tire age (' + f.source.tire + '), from ' + f.n + ' green laps' + (f.rmse ? ', ±' + f.rmse.toFixed(2) + ' s per lap' : '') + '. ' +
 			(live ? 'Time to the flag from the ' + field.clock + ' clock. Class cars from Race Monitor' + (field.source === 'rivals' ? ' with the rivals module’s stop estimates' : ': recent pace, assuming they stop as often as we do') + '. Gaps are at the flag. ' : '') +
+			'A driver with fewer than ' + M.DEFAULTS.minLapsPerDriver + ' green laps here takes their pace from earlier run sheets of this car and track, on the same tires when they have them; “?” marks a pace that may be off (hover a name for how it was worked out). ' +
 			'Confidence: likely = margin over twice the pace uncertainty, lean = over once, toss-up = less.' + (f.note ? ' Note: ' + f.note + '.' : '')));
 		if (!inp.confound.ok) { node.appendChild(el('p', 'sp-warn', '† ' + inp.confound.note + ', so part of a driver’s pace here may be their tires’ age.')); }
 	}
