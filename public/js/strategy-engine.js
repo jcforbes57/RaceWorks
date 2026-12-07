@@ -372,7 +372,7 @@
 
 			// Average green lap leaves out pit (in) laps and out laps, which
 			// would drag the average and every "laps left" figure off.
-			if (flag === 'G' && !isPit && !prevPit && lapMs !== null && !excluded) {
+			if (greenLap({ flag: flag, lapMs: lapMs, pit: isPit, afterPit: prevPit, excluded: excluded })) {
 				greenSum += lapMs;
 				greenCount += 1;
 			}
@@ -1225,7 +1225,7 @@
 					if (b.bestMs === null || ms < b.bestMs) { b.bestMs = ms; }
 					if (overall.bestMs === null || ms < overall.bestMs) { overall.bestMs = ms; }
 				}
-				if (r.flag === 'G' && !r.isPit && !prevPit && ms !== null && !r.excluded) {
+				if (greenLap({ flag: r.flag, lapMs: ms, pit: r.isPit, afterPit: prevPit, excluded: r.excluded })) {
 					b.greenSum += ms; b.greenCount += 1;
 					overall.greenSum += ms; overall.greenCount += 1;
 				}
@@ -1524,12 +1524,40 @@
 	}
 
 	/**
+	 * What a lap's flag letter means: 'green' (G, or none typed), 'yellow' (Y),
+	 * 'yellow-part' (a lap that was green and yellow, GY or YG), 'red' (R),
+	 * 'pace' (P), 'black' (B), or 'other'. flagBand and greenLap read flags
+	 * through this one table.
+	 */
+	var FLAG_KINDS = { G: 'green', Y: 'yellow', GY: 'yellow-part', YG: 'yellow-part', R: 'red', P: 'pace', B: 'black' };
+	function flagKind(flag) {
+		return flag === null || flag === undefined || flag === '' ? 'green' : FLAG_KINDS[flag] || 'other';
+	}
+
+	/**
 	 * The colour band a lap's flag reads as on the run sheet, for the table's
-	 * rows and the race timeline alike: 'yellow', 'yellow-part' (a lap that
-	 * was green and yellow, GY or YG), 'red', or null (green, pace, black).
+	 * rows and the race timeline alike: 'yellow', 'yellow-part', 'red', or
+	 * null (green, pace, black).
 	 */
 	function flagBand(flag) {
-		return { Y: 'yellow', GY: 'yellow-part', YG: 'yellow-part', R: 'red' }[flag] || null;
+		var kind = flagKind(flag);
+		return kind === 'yellow' || kind === 'yellow-part' || kind === 'red' ? kind : null;
+	}
+
+	/** The green racing laps rule in words, for the footnote under every rate worked out from them. */
+	var GREEN_LAPS_RULE = 'Green racing laps: green flag the whole lap, not a pit lap or the lap after one (out-lap), not a pace lap, not excluded.';
+
+	/**
+	 * The one rule for a green racing lap, used by every pace and rate on the
+	 * sheet and the control screen: lap { flag, lapMs, pit, afterPit, pace,
+	 * excluded }. For other cars, whose laps carry no flag, flag is 'Y' on a
+	 * lap the field ran slow (strategy-rivals.js) and pit is a seen or
+	 * inferred stop.
+	 */
+	function greenLap(lap) {
+		var ms = lap.lapMs;
+		return flagKind(lap.flag) === 'green' && !lap.pit && !lap.afterPit && !lap.pace && !lap.excluded &&
+			ms !== null && ms !== undefined && ms > 0;
 	}
 
 	/**
@@ -2200,6 +2228,9 @@
 		isCautionFlagText: isCautionFlagText,
 		median: median,
 		flagBand: flagBand,
+		flagKind: flagKind,
+		greenLap: greenLap,
+		GREEN_LAPS_RULE: GREEN_LAPS_RULE,
 		liveFlagBand: liveFlagBand,
 		flagSpans: flagSpans,
 		lapEndsMs: lapEndsMs,

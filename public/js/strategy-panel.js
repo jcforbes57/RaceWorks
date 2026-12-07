@@ -204,7 +204,7 @@
 		node.appendChild(el('p', 'hint', 'From now to the flag at green pace: the driver in the car stays until the next fuel stop, then the chosen driver drives to the flag (paired with the quickest driver with time left if the max drive time runs out). Pace = driver offset ' +
 			'+ fuel ' + f.a.toFixed(4) + ' s/lap since the fill (' + f.source.fuel + ') + tires ' + f.b.toFixed(4) + ' s/lap of tire age (' + f.source.tire + '), from ' + f.n + ' green laps' + (f.rmse ? ', ±' + f.rmse.toFixed(2) + ' s per lap' : '') + '. ' +
 			(live ? 'Time to the flag from the ' + field.clock + ' clock. Class cars from Race Monitor' + (field.source === 'rivals' ? ' with the rivals module’s stop estimates' : ': recent pace, assuming they stop as often as we do') + '. Gaps are at the flag. ' : '') +
-			'Confidence: likely = margin over twice the pace uncertainty, lean = over once, toss-up = less.' + (f.note ? ' Note: ' + f.note + '.' : '')));
+			'Confidence: likely = margin over twice the pace uncertainty, lean = over once, toss-up = less.' + (f.note ? ' Note: ' + f.note + '.' : '') + ' ' + S.GREEN_LAPS_RULE));
 		if (!inp.confound.ok) { node.appendChild(el('p', 'sp-warn', '† ' + inp.confound.note + ', so part of a driver’s pace here may be their tires’ age.')); }
 	}
 

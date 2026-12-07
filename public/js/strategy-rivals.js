@@ -146,7 +146,9 @@
 			}
 			return x;
 		});
-		var green = laps.filter(function (x) { return !x.pit && !x.slow; });
+		var green = laps.filter(function (x, i) {
+			return S.greenLap({ flag: x.slow ? 'Y' : 'G', lapMs: x.lapMs, pit: x.pit, afterPit: i > 0 && laps[i - 1].pit && laps[i - 1].lap === x.lap - 1 });
+		});
 		var pace = median(green.slice(-10).map(function (x) { return x.lapMs; }));
 		return { laps: laps, greenMs: pace || greenMs, stops: stops, firstLap: laps[0].lap };
 	}

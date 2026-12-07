@@ -1934,4 +1934,25 @@ test('finalLap: the last lap run, or the retired lap with its own run time', () 
 	assert.strictEqual(S.finalLap([], { state: 'finished' }), null);
 });
 
+test('one rule for a green racing lap: green flag, not pace, not a pit lap or the lap after one, not excluded, timed', () => {
+	const ok = { flag: 'G', lapMs: 150000 };
+	assert.strictEqual(S.greenLap(ok), true);
+	assert.strictEqual(S.greenLap({ lapMs: 150000 }), true, 'no flag typed reads as green');
+	['Y', 'GY', 'YG', 'R', 'P', 'B'].forEach((f) => assert.strictEqual(S.greenLap(Object.assign({}, ok, { flag: f })), false, f));
+	assert.strictEqual(S.greenLap(Object.assign({}, ok, { pit: true })), false, 'in-lap');
+	assert.strictEqual(S.greenLap(Object.assign({}, ok, { afterPit: true })), false, 'out-lap');
+	assert.strictEqual(S.greenLap(Object.assign({}, ok, { pace: true })), false, 'pace row');
+	assert.strictEqual(S.greenLap(Object.assign({}, ok, { excluded: true })), false, 'excluded');
+	assert.strictEqual(S.greenLap({ flag: 'G', lapMs: null }), false, 'untimed');
+	assert.ok(/green/i.test(S.GREEN_LAPS_RULE) && /pit/i.test(S.GREEN_LAPS_RULE), 'the footnote text names the rule');
+});
+
+test('flagBand and greenLap read flags from one table', () => {
+	const flags = ['G', 'Y', 'GY', 'YG', 'R', 'P', 'B', '', null];
+	assert.deepStrictEqual(flags.map((f) => S.flagKind(f)), ['green', 'yellow', 'yellow-part', 'yellow-part', 'red', 'pace', 'black', 'green', 'green']);
+	assert.deepStrictEqual(flags.map((f) => S.flagBand(f)), [null, 'yellow', 'yellow-part', 'yellow-part', 'red', null, null, null, null]);
+	assert.strictEqual(S.flagKind('X'), 'other');
+	assert.strictEqual(S.flagBand('X'), null);
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
