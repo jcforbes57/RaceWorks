@@ -18,6 +18,7 @@ use RaceWorks\PlannedNotes;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
 use RaceWorks\RunSheetTires;
+use RaceWorks\Stream;
 use RaceWorks\Telemetry;
 use RaceWorks\Timing;
 
@@ -103,6 +104,7 @@ final class StrategyController {
 			'title' => 'Logger data · ' . $plan['name'],
 			'nav' => 'strategy',
 			'plan' => $plan,
+			'event' => scope()->findOrFail('events', $plan['event_id']),
 			'row' => $row,
 			'meta' => $meta,
 			'blocks' => $blocks,
@@ -376,6 +378,7 @@ final class StrategyController {
 			] : null,
 			'zone' => Lookup::eventZone($event),
 			'telemetry' => $telemetry,
+			'stream' => Stream::forPlan(scope(), $plan),
 			'rateRows' => scope()->all(
 				'SELECT ea.id, ea.fuel_green_l, ea.fuel_caution_l, ea.fuel_save_l, p.first_name, p.last_name, p.nickname
 				 FROM event_assignments ea JOIN people p ON p.id = ea.person_id
@@ -426,6 +429,8 @@ final class StrategyController {
 			'editor' => $this->editorInfo($plan),
 			'nowMs' => self::nowMs(),
 			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+			// The car's stream (null when it has none): the Stream light and its popover.
+			'stream' => Stream::forPlan(scope(), $plan),
 		];
 		if ((int) $request->query('rev', -1) !== (int) $plan['revision']) {
 			// A sheet showing live logger columns says how far it has them,
@@ -643,7 +648,7 @@ final class StrategyController {
 			);
 			scope()->update('strategy_plans', $id, [
 				'telemetry_fill' => 1,
-				'telemetry_from_at' => Telemetry::dt((int) floor(microtime(true) * 1000)),
+				'telemetry_from_at' => Telemetry::nowDt(),
 				'telemetry_seq_base' => $base,
 			]);
 			$message = 'Telemetry fill is on: each lap the car completes from now fills the next row of the lap log.';
@@ -1426,7 +1431,9 @@ final class StrategyController {
 		$rows = scope()->all(
 			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, excluded, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, dash_fuel_source, stop_data, notes, entered_ms,
 				telemetry_fuel_used_l, telemetry_fuel_before_l, telemetry_fuel_after_l, telemetry_fuel_done, telemetry_lap_id, telemetry_placeholder, telemetry_flag, timing_lap_id, lap_source, stop_offset_ms, stop_ms, driver_carried,
-				(created_by IS NULL AND (telemetry_lap_id IS NOT NULL OR timing_lap_id IS NOT NULL OR telemetry_placeholder = 1)) AS telemetry_unclaimed
+				(created_by IS NULL AND (telemetry_lap_id IS NOT NULL OR timing_lap_id IS NOT NULL OR telemetry_placeholder = 1)) AS telemetry_unclaimed,
+				(SELECT dr.used_l FROM telemetry_pit_stops ps JOIN telemetry_dash_resets dr ON dr.team_id = ps.team_id AND dr.asset_id = ps.asset_id AND dr.pit_start_at = ps.start_at
+				 WHERE ps.team_id = strategy_laps.team_id AND ps.strategy_lap_id = strategy_laps.id ORDER BY dr.at DESC LIMIT 1) AS telemetry_dash_reset_l
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
 		);

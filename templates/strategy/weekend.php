@@ -1,13 +1,9 @@
 <?php
 /** Plan the weekend: one row per session makes the run sheets (StrategyController::weekend). */
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>"><?= e($event['name']) ?></a> / Run sheets</div>
-		<h1>Plan the weekend</h1>
-		<div class="meta">One row per session; a new row appears as you name each one. Times are track time (<?= e($zone) ?>).</div>
-	</div>
-</div>
+<?= page_head('Plan the weekend', [['Events', '/events'], [$event['name'], '/events/' . $event['id']], ['Run sheets', '/events/' . $event['id'] . '/strategy']], [
+	'meta' => 'One row per session; a new row appears as you name each one. Times are track time (' . e($zone) . ').',
+]) ?>
 <?php if ($errors): ?><div class="notice notice-error" role="alert"><?php foreach ($errors as $m): ?><div><?= e($m) ?></div><?php endforeach; ?></div><?php endif; ?>
 <?php if ($existing): ?>
 	<p class="hint">Already made: <?= e(implode(', ', array_map(fn ($p) => $p['name'], $existing))) ?>. Rows here are added as new run sheets.</p>

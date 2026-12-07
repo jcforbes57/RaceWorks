@@ -32,10 +32,11 @@ $timingReady = !empty($fieldTiming);
 $editEvent = can('core.edit') ? ' <a href="' . e(url('/events/' . $event['id'] . '/edit')) . '">Edit event</a>' : '';
 $carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry['asset_id'] . '/edit')) . '">Edit car</a>' : '';
 $fuelCmds = $telemetryReady && can('strategy.edit');
+$stream = $stream ?? null;
 ?>
 	<div class="strip" id="strip">
 		<span class="name">
-			<span class="crumb"><a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>" title="Events / <?= e($event['name']) ?> / Run sheets"><?= e($event['name']) ?></a> /</span>
+			<?= nav_up([[$event['name'], '/events/' . $event['id'] . '/strategy']], true) ?>
 			<h1><?= e($plan['name']) ?></h1><span class="mode-tag mode-<?= e($mode) ?>"><?= e($modeName) ?></span>
 			<?php if ($entry): ?><span class="car"><?= e(($entry['race_number'] ? '#' . $entry['race_number'] . ' · ' : '') . $entry['nickname']) ?></span><?php endif; ?>
 		</span>
@@ -47,6 +48,9 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 		<span class="dots2" id="feed-lights">
 			<?= $light('light-telemetry', 'Telemetry', (bool) $plan['telemetry_fill'], $telemetryReady ? 'Telemetry' : 'not set up for this car', $telemetryReady) ?>
 			<?= $light('light-timing', 'Live timing', (bool) $plan['timing_fill'], $timingReady ? 'Race Monitor' : 'no Race Monitor race on the event', $timingReady) ?>
+			<?php if ($stream): ?>
+			<button type="button" class="feed-light" id="light-stream" data-state="stale" data-on="0" data-pop="pop-light-stream" aria-haspopup="true" aria-expanded="false"><span class="feed-dot" aria-hidden="true"></span>Stream <small class="feed-word">…</small></button>
+			<?php endif; ?>
 		</span>
 		<span class="vsep"></span>
 		<span class="control-state" id="control" aria-live="polite"></span>
@@ -108,6 +112,13 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 		<p id="timing-status"><?php if (!$timingReady): ?>Live timing: paste the event's Race Monitor link on the event to use it.<?= $editEvent ?><?php elseif (empty($fieldTiming['car'])): ?>Race Monitor: give this car its race number on the event roster to fill laps from it.<?php else: ?><?= $plan['timing_fill'] ? 'Race Monitor fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Race Monitor: off for this run sheet.' ?><?php endif; ?></p>
 		<?= $feedSwitch('light-timing', 'timing-fill', (bool) $plan['timing_fill'], $timingReady) ?>
 	</div>
+	<?php if ($stream): ?>
+	<div class="feed-pop" id="pop-light-stream" role="dialog" aria-label="Stream" hidden>
+		<h4>Stream · <?= e($stream['car']) ?> · <?= e($stream['host']) ?></h4>
+		<div class="stream-panel" data-stream="<?= e(json_encode($stream)) ?>"<?= can('strategy.edit') ? ' data-can-edit="1"' : '' ?>></div>
+		<p class="sp-link"><a href="<?= e(url($stream['page'])) ?>">Stream page</a>: the action log and the host key</p>
+	</div>
+	<?php endif; ?>
 	<span id="fuel-command-status" class="fuel-cmd-status" aria-live="polite" hidden></span>
 
 	<!-- Race control for our cars, from the series' sheet (public/js/race-control.js) -->

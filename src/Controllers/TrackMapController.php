@@ -28,6 +28,7 @@ final class TrackMapController {
 			'wide' => true,
 			'bodyClass' => 'track-map-page',
 			'plan' => $plan,
+			'event' => $event,
 			'car' => $car,
 			// The run sheet's field-timing boot, read-only: this page never posts laps.
 			'fieldTiming' => $event['race_monitor_race'] ? [

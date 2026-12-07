@@ -115,6 +115,16 @@ function redirect(string $to): Response {
 }
 
 /** Only allow redirecting back to our own pages (never to another site). */
+/** This page's path inside the app, with its query: for "come back here" fields. */
+function here(): string {
+	$uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+	$base = base_path();
+	if ($base !== '' && str_starts_with($uri, $base . '/')) {
+		$uri = substr($uri, strlen($base));
+	}
+	return safe_next($uri, '/');
+}
+
 function safe_next(?string $next, string $fallback = '/'): string {
 	$next = (string) $next;
 	if ($next === '' || $next[0] !== '/' || str_starts_with($next, '//') || str_contains($next, '\\')) {
@@ -167,8 +177,9 @@ function partial(string $template, array $data = []): string {
 	return View::partial($template, $data);
 }
 
-function flash(string $message, string $type = 'ok'): void {
-	Flash::set($message, $type);
+/** A message for the next page; $undo: a form it offers as Undo (Flash::set). */
+function flash(string $message, string $type = 'ok', ?array $undo = null): void {
+	Flash::set($message, $type, $undo);
 }
 
 function csrf_token(): string {
@@ -180,17 +191,192 @@ function csrf_field(): string {
 	return '<input type="hidden" name="_csrf" value="' . e(Csrf::token()) . '">';
 }
 
-/** A one-button form for actions like Delete (POST, never a GET link). */
-function post_button(string $action, string $label, string $class = 'btn', ?string $confirm = null, array $hidden = []): string {
+/**
+ * A one-button form for actions like Delete (POST, never a GET link).
+ * $button: extra attributes for the button, e.g. ['aria-label' => ...] when
+ * the label is empty (the job tick); $form: extra attributes for the form
+ * (row_action() uses it). A $hidden value that is a list posts as name[].
+ */
+function post_button(string $action, string $label, string $class = 'btn', ?string $confirm = null, array $hidden = [], array $button = [], array $form = []): string {
 	$html = '<form method="post" action="' . e(url($action)) . '" class="inline-form"';
 	if ($confirm !== null) {
 		$html .= ' data-confirm="' . e($confirm) . '"';
 	}
+	foreach ($form as $name => $value) {
+		$html .= ' ' . e($name) . '="' . e($value) . '"';
+	}
 	$html .= '>' . csrf_field();
 	foreach ($hidden as $name => $value) {
-		$html .= '<input type="hidden" name="' . e($name) . '" value="' . e($value) . '">';
+		foreach (is_array($value) ? $value : [$value] as $one) {
+			$html .= '<input type="hidden" name="' . e(is_array($value) ? $name . '[]' : $name) . '" value="' . e($one) . '">';
+		}
 	}
-	return $html . '<button type="submit" class="' . e($class) . '">' . e($label) . '</button></form>';
+	$attrs = '';
+	foreach ($button as $name => $value) {
+		$attrs .= ' ' . e($name) . '="' . e($value) . '"';
+	}
+	return $html . '<button type="submit" class="' . e($class) . '"' . $attrs . '>' . e($label) . '</button></form>';
+}
+
+/**
+ * The tick box that marks a job done or not done; $back is the page to come
+ * back to (the list, Jobs, or a job's edit page).
+ */
+function job_tick(array $job, string $back, bool $hasSubs = false): string {
+	$done = $job['status'] === 'done';
+	return row_action('/jobs/' . $job['id'] . '/toggle', '', [
+		'class' => 'tick' . ($done ? ' on' : ''),
+		'hidden' => ['back' => $back],
+		'button' => ['aria-label' => ($done ? 'Mark not done' : 'Mark done') . ($hasSubs ? ' (with its sub-jobs)' : '')],
+		'swipe' => 'right',
+		'undo' => true,
+		'bulk' => $done ? 'undone' : 'done',
+	]);
+}
+
+// ── Editable lists ───────────────────────────────────────────────────────────
+//
+// A page only says what its lists and rows can do; public/js/lists.js turns
+// that into swipe, long-press select, tap-to-open and reorder, and rw.css
+// "Lists" sizes the targets for fingers. Everything stays a plain form or
+// link, so a mouse, the keyboard and a browser without JS reach it all.
+
+/**
+ * Attributes for a list's container (<ul>, <tbody>).
+ * $resource: its rows' resource in src/Resources.php; $bulk: the bulk
+ * actions select mode offers (keys of the resource's 'bulk'); $back: the
+ * page bulk actions come back to (this one by default); $reorder: the path
+ * that saves a new order after a drag (lists.js "Reorder").
+ */
+function list_attrs(string $resource, array $bulk = [], ?string $back = null, string $reorder = ''): string {
+	$html = ' data-list="' . e($resource) . '"';
+	if ($bulk) {
+		$specs = \RaceWorks\Resources::get($resource)['bulk'];
+		$offer = [];
+		foreach ($bulk as $action) {
+			$offer[$action] = ['label' => $specs[$action]['label'], 'confirm' => !empty($specs[$action]['confirm']), 'kind' => $specs[$action]['kind'] ?? 'normal'];
+		}
+		$html .= ' data-bulk-action="' . e(url('/' . $resource . '/bulk')) . '" data-bulk="' . json_attr($offer) . '" data-back="' . e($back ?? here()) . '"';
+	}
+	if ($reorder !== '') {
+		$html .= ' data-reorder="' . e($reorder) . '"';
+	}
+	return $html;
+}
+
+/**
+ * Attributes for one row: its id, its name (select mode's checkbox reads
+ * "Select {title}"), which of its list's bulk actions apply to it
+ * ($actions), and the page a tap on the row opens ($open).
+ */
+function row_attrs(string $id, string $title, array $actions = [], string $open = ''): string {
+	return ' data-row="' . e($id) . '" data-title="' . e($title) . '"'
+		. ($actions ? ' data-actions="' . e(implode(' ', $actions)) . '"' : '')
+		. ($open !== '' ? ' data-open="' . e(url($open)) . '"' : '');
+}
+
+/**
+ * A row's action button (a post_button) that a swipe on the row also offers.
+ * $o: 'class', 'confirm', 'hidden', 'button' (as post_button), and
+ *   'swipe' => 'left' | 'right': the side whose swipe offers it;
+ *   'undo' => true: safe to run on a full swipe without asking (the flash
+ *   offers Undo, or the action is its own opposite, like a tick);
+ *   'kind' => 'danger': can't be undone; styled as such where lists.js
+ *   shows it ([data-kind] in rw.css);
+ *   'bulk' => action: a swipe runs this bulk action of the list on the row
+ *   instead of the form (so the flash offers Undo; a tap still posts the form).
+ */
+function row_action(string $action, string $label, array $o = []): string {
+	$form = isset($o['swipe']) ? ['data-swipe' => $o['swipe']] : [];
+	if (!empty($o['undo'])) {
+		$form['data-undo'] = '1';
+	}
+	if (isset($o['kind'])) {
+		$form['data-kind'] = $o['kind'];
+	}
+	if (isset($o['bulk'])) {
+		$form['data-bulk-run'] = $o['bulk'];
+	}
+	return post_button($action, $label, $o['class'] ?? 'linkish', $o['confirm'] ?? null, $o['hidden'] ?? [], $o['button'] ?? [], $form);
+}
+
+// ── Page header and section tabs ─────────────────────────────────────────────
+//
+// Every page's header comes from page_head(), so how "up" looks and works is
+// decided here once. Up means the page's logical parent (a job list's parent
+// is Jobs), never the browser history.
+
+/**
+ * The up-link: a chevron to the parent, then the trail from the section root
+ * down to that parent. On a phone only "‹ Parent" shows (rw.css "Page header").
+ *
+ * $trail: [[label, path], ...], top first; the last item is the parent. A
+ * path may carry a query ("/garage?type=..."). No trail, no link.
+ * $compact: the run sheet's one-line strip, which sets its own type sizes.
+ */
+function nav_up(array $trail, bool $compact = false): string {
+	$trail = array_values($trail);
+	if (!$trail) {
+		return '';
+	}
+	$last = count($trail) - 1;
+	$link = fn (array $item, string $attrs = '') => '<a href="' . e(url($item[1])) . '"' . $attrs . '>' . e($item[0]) . '</a>';
+	// One of the chevron and the parent link is for the keyboard and screen
+	// readers, the other a second target for the mouse and fingers. Normally
+	// the parent link is the real one; compact, the chevron (the parent's
+	// name shows only on very wide screens there).
+	$hidden = ' tabindex="-1" aria-hidden="true"';
+	$html = '<nav class="nav-up' . ($compact ? ' nav-up-compact' : '') . '" aria-label="Breadcrumb">'
+		. '<a class="up" href="' . e(url($trail[$last][1])) . '"'
+		. ($compact ? ' rel="up" aria-label="' . e('Up to ' . $trail[$last][0]) . '"' : $hidden) . '>‹</a>';
+	foreach ($trail as $i => $item) {
+		$html .= $i < $last
+			? '<span class="anc">' . $link($item) . '<span class="sep">/</span></span>'
+			: $link($item, ' class="parent"' . ($compact ? $hidden : ' rel="up"'));
+	}
+	return $html . '</nav>';
+}
+
+/**
+ * A page's header: up-link, title, then meta and actions.
+ *
+ * $o (all optional):
+ *   'meta'        HTML under the title (the caller escapes it)
+ *   'meta_id'     id for the meta line, for pages whose script fills it in
+ *   'actions'     HTML for the buttons on the right
+ *   'after_title' HTML inside the <h1> after the title (status tags)
+ *   'title_class' class for the <h1> ("mono" for serial numbers)
+ *   'eyebrow'     small text above the title (Settings, the dashboard's date)
+ */
+function page_head(string $title, array $trail = [], array $o = []): string {
+	$html = '<div class="page-head"><div class="page-title">' . nav_up($trail);
+	if (($o['eyebrow'] ?? '') !== '') {
+		$html .= '<div class="eyebrow">' . e($o['eyebrow']) . '</div>';
+	}
+	$html .= '<h1' . (($o['title_class'] ?? '') !== '' ? ' class="' . e($o['title_class']) . '"' : '') . '>'
+		. e($title) . ($o['after_title'] ?? '') . '</h1>';
+	$metaId = (string) ($o['meta_id'] ?? '');
+	if (trim((string) ($o['meta'] ?? '')) !== '' || $metaId !== '') {
+		$html .= '<div class="meta"' . ($metaId !== '' ? ' id="' . e($metaId) . '"' : '') . '>' . ($o['meta'] ?? '') . '</div>';
+	}
+	$html .= '</div>';
+	if (trim((string) ($o['actions'] ?? '')) !== '') {
+		$html .= '<div class="actions">' . $o['actions'] . '</div>';
+	}
+	return $html . '</div>';
+}
+
+/**
+ * Tabs across a section (an event's pages, Settings, Garage).
+ * $items: [key => [path, label]]; $active: the current key; $label names the
+ * nav for screen readers.
+ */
+function section_tabs(array $items, string $active, string $label): string {
+	$html = '<nav class="tabs" aria-label="' . e($label) . '">';
+	foreach ($items as $key => [$path, $text]) {
+		$html .= '<a href="' . e(url($path)) . '"' . ((string) $key === $active ? ' class="active" aria-current="page"' : '') . '>' . e($text) . '</a>';
+	}
+	return $html . '</nav>';
 }
 
 /** JSON for a data-* attribute or inline script, safely escaped. */

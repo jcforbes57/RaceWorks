@@ -39,6 +39,7 @@
 	var version = '';       // of the stored copy this was loaded from; save() refuses if it has moved
 	var lastName = '';      // name of the last sector (closed by the start/finish line); every other sector's name is its closing boundary's sectorName
 	var corners = [];       // { id, number, name, lat, lon, confirmed, frac }
+	var suggested = [];     // corners predicted from the outline while none are stored: { number, lat, lon, frac, turn }; Accept moves one into corners
 	var tool = 'select';
 	var selected = null;    // { kind: 'b' | 'c', id }
 	var drag = null;        // { kind, id, moved }
@@ -66,6 +67,7 @@
 		boundaries = (doc.boundaries || []).map(function (b, i) { return place({ id: b.id, name: b.name || '', sectorName: secName(i), lat: b.lat, lon: b.lon }); });
 		lastName = secName((doc.boundaries || []).length);
 		corners = (doc.corners || []).map(function (c) { return place({ id: c.id, number: c.number, name: c.name || '', lat: c.lat, lon: c.lon, confirmed: !!c.confirmed }); });
+		suggested = (doc.predicted_corners || []).map(function (c) { return place({ number: c.number, lat: c.lat, lon: c.lon, turn: c.turn_deg }); });
 		version = doc.version || '';
 		selected = null;
 		if (!track) {
@@ -120,6 +122,7 @@
 		marksLayer = el('g', { 'class': 'se-marks' });
 		svg.appendChild(marksLayer);
 		sorted.forEach(function (b, i) { marksLayer.appendChild(boundaryMark(b, i + 1)); });
+		suggested.forEach(function (c) { marksLayer.appendChild(suggestedMark(c)); });
 		corners.forEach(function (c) { marksLayer.appendChild(cornerMark(c)); });
 		renderSide();
 	}
@@ -151,6 +154,28 @@
 		var tx = p[0] - h[1] * side, ty = p[1] + h[0] * side;
 		g.appendChild(el('text', { 'class': 'se-label', x: tx.toFixed(1), y: (-ty + size * 0.008).toFixed(1), 'font-size': (size * 0.02).toFixed(1), 'stroke-width': (size * 0.0035).toFixed(1) }, String(c.number)));
 		return g;
+	}
+
+	/** A corner predicted from the outline: a dotted ring that is not yet anyone's; clicking it accepts it. */
+	function suggestedMark(c) {
+		var p = T.pointAt(track, c.frac), h = T.headingAt(track, c.frac), r = size * 0.011, side = size * 0.036;
+		var g = el('g', { 'class': 'se-suggest', 'data-number': c.number });
+		g.appendChild(el('title', {}, 'Suggested corner ' + c.number + (editable ? ': click to accept it' : '')));
+		g.appendChild(el('circle', { 'class': 'se-ring', cx: p[0].toFixed(1), cy: (-p[1]).toFixed(1), r: (r * 1.25).toFixed(1), 'stroke-width': (size * 0.0035).toFixed(2), 'stroke-dasharray': (r * 0.55).toFixed(1) + ' ' + (r * 0.4).toFixed(1) }));
+		if (editable) { g.appendChild(el('circle', { 'class': 'se-hit', cx: p[0].toFixed(1), cy: (-p[1]).toFixed(1), r: (r * 2.2).toFixed(1) })); }
+		g.appendChild(el('text', { 'class': 'se-label', x: (p[0] - h[1] * side).toFixed(1), y: (-(p[1] + h[0] * side) + size * 0.008).toFixed(1), 'font-size': (size * 0.02).toFixed(1), 'stroke-width': (size * 0.0035).toFixed(1) }, String(c.number)));
+		return g;
+	}
+
+	/** Turn a suggestion into a corner of ours, placed and numbered but not confirmed (that stays the corner's own "ok" tick); its own number if free. */
+	function accept(c) {
+		if (corners.length >= C.MAX_CORNERS) { status('At most ' + C.MAX_CORNERS + ' corners.', true); return; }
+		suggested = suggested.filter(function (x) { return x !== c; });
+		var n = C.numberFree(corners, c.number) ? c.number : C.nextNumber(corners.concat(suggested));
+		var made = { id: RW.uuid(), number: n, name: '', lat: c.lat, lon: c.lon, confirmed: false, frac: c.frac };
+		corners.push(made);
+		selected = { kind: 'c', id: made.id };
+		setDirty(true);
 	}
 
 	// ── The side panel ──────────────────────────────────────────────────────
@@ -229,6 +254,38 @@
 			r.appendChild(pos(b.frac));
 			if (editable) { r.appendChild(delBtn('Delete sector line ' + (i + 1), function () { boundaries = boundaries.filter(function (x) { return x !== b; }); selected = null; setDirty(true); render(); })); }
 			bl.appendChild(r);
+		});
+
+		var sl = document.getElementById('se-suggested');
+		sl.textContent = '';
+		document.getElementById('se-suggested-box').hidden = !suggested.length;
+		if (suggested.length && editable) {
+			var all = document.createElement('button');
+			all.type = 'button';
+			all.className = 'btn btn-small';
+			all.textContent = 'Accept all ' + suggested.length;
+			all.addEventListener('click', function () { suggested.slice().forEach(accept); render(); });
+			sl.appendChild(all);
+		}
+		suggested.forEach(function (c) {
+			var r = document.createElement('div');
+			r.className = 'se-row se-row-suggest';
+			r.appendChild(tag('T' + c.number));
+			var sp = document.createElement('span');
+			sp.className = 'se-turn muted small';
+			sp.textContent = Math.abs(Math.round(c.turn)) + '° ' + (c.turn > 0 ? 'left' : 'right');
+			r.appendChild(sp);
+			r.appendChild(pos(c.frac));
+			if (editable) {
+				var ok = document.createElement('button');
+				ok.type = 'button';
+				ok.className = 'btn btn-small';
+				ok.textContent = 'Accept';
+				ok.setAttribute('aria-label', 'Accept suggested corner ' + c.number);
+				ok.addEventListener('click', function () { accept(c); render(); });
+				r.appendChild(ok);
+			}
+			sl.appendChild(r);
 		});
 
 		var cl = document.getElementById('se-corners');
@@ -322,13 +379,20 @@
 		}
 	}
 	function onUp() {
-		if (drag && drag.moved) { setDirty(true); }
+		if (!drag) { return; }   // nothing was pressed: a render here would detach the suggested ring a click is about to land on
+		if (drag.moved) { setDirty(true); }
 		drag = null;
 		render();
 	}
 	function onClick(e) {
 		if (!track || !editable) { return; }
 		if (e.target.closest && e.target.closest('.se-mark')) { return; }
+		var sg = e.target.closest ? e.target.closest('.se-suggest') : null;
+		if (sg) {
+			var hit = suggested.filter(function (x) { return String(x.number) === sg.getAttribute('data-number'); })[0];
+			if (hit) { accept(hit); render(); }
+			return;
+		}
 		if (tool === 'select') { if (selected) { selected = null; render(); } return; }
 		var p = snap(e);
 		if (!p) { return; }
@@ -341,7 +405,7 @@
 			selected = { kind: 'b', id: b.id };
 		} else {
 			if (corners.length >= C.MAX_CORNERS) { status('At most ' + C.MAX_CORNERS + ' corners.', true); return; }
-			var c = { id: RW.uuid(), number: C.nextNumber(corners), name: '', lat: +ll[0].toFixed(6), lon: +ll[1].toFixed(6), confirmed: false, frac: p.frac };
+			var c = { id: RW.uuid(), number: C.nextNumber(corners.concat(suggested)), name: '', lat: +ll[0].toFixed(6), lon: +ll[1].toFixed(6), confirmed: false, frac: p.frac };
 			corners.push(c);
 			selected = { kind: 'c', id: c.id };
 		}

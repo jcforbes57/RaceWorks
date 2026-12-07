@@ -27,7 +27,7 @@ final class TrackMap {
 	public static ?string $bundledDir = null;
 
 	/**
-	 * @return array{track: ?string, outline: ?list<array{0: float, 1: float}>, outline_source: ?string, sectors: ?array,
+	 * @return array{track: ?string, outline: ?list<array{0: float, 1: float}>, outline_source: ?string, sectors: ?array, corners: list<array>,
 	 *   car: ?array{lat: float, lon: float, utc: int, speed_mps: ?float}, now_ms: int, empty: ?string}
 	 */
 	public static function forPlan(Scope $s, array $plan, int $nowMs): array {
@@ -44,6 +44,8 @@ final class TrackMap {
 			'outline_source' => $source,
 			// The track's sector boundaries along that outline (null: none placed), for the lap timeline.
 			'sectors' => $track ? TrackSectors::boundariesFor($s, $track['id'], $outline) : null,
+			// Corners to tick on the lap timeline: the stored ones, else those predicted from the outline.
+			'corners' => $track ? TrackSectors::cornersFor($s, $track['id'], $outline) : [],
 			'car' => $car,
 			'now_ms' => $nowMs,
 			'empty' => $outline !== null ? null : ($track === null

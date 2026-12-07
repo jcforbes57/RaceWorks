@@ -41,7 +41,8 @@ final class Time {
 		$dt = DateTimeImmutable::createFromFormat('Y-m-d\TH:i', $local, self::zone($tz))
 			?: DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s', $local, self::zone($tz))
 			?: DateTimeImmutable::createFromFormat('Y-m-d H:i', $local, self::zone($tz));
-		if (!$dt) {
+		$errors = DateTimeImmutable::getLastErrors();
+		if (!$dt || ($errors && ($errors['warning_count'] || $errors['error_count']))) {
 			return null;
 		}
 		return $dt->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');

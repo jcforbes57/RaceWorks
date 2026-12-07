@@ -4,13 +4,9 @@ use RaceWorks\Core\Units;
 $tu = tread_unit();
 $label = Units::treadLabel($tu);
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/garage')) ?>">&larr; Garage</a></div>
-		<h1>Enter wear readings</h1>
-		<div class="meta"><?= $context !== '' ? e($context) . '<span class="sep">/</span>' : '' ?>in <?= e($label) ?></div>
-	</div>
-</div>
+<?= page_head('Enter wear readings', [['Garage', '/garage']], [
+	'meta' => ($context !== '' ? e($context) . '<span class="sep">/</span>' : '') . 'in ' . e($label),
+]) ?>
 
 <form method="get" action="<?= e(url('/garage/wear')) ?>" class="filters">
 	<select name="asset_id" data-autosubmit aria-label="Car">

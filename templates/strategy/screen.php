@@ -17,7 +17,7 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 <div class="flag-banner" id="flag-banner" role="status" aria-live="assertive" hidden></div>
 
 <header class="hdr screen-head" id="hdr">
-	<?= partial('strategy/_sheet_bar', ['plan' => $plan, 'mode' => $mode, 'modeName' => $modeName, 'event' => $event, 'entry' => $entry, 'telemetry' => $telemetry, 'fieldTiming' => $fieldTiming, 'zone' => $zone, 'screen' => true]) ?>
+	<?= partial('strategy/_sheet_bar', ['plan' => $plan, 'mode' => $mode, 'modeName' => $modeName, 'event' => $event, 'entry' => $entry, 'telemetry' => $telemetry, 'fieldTiming' => $fieldTiming, 'zone' => $zone, 'stream' => $stream, 'screen' => true]) ?>
 	<div class="screen-bar" id="screen-bar">
 		<span class="focus-pick" id="focus-pick" role="group" aria-label="Focus car and comparison">
 			<label>Focus <select id="focus-car" title="The car the competitor windows are about"><option value="">Our car</option></select></label>
@@ -87,6 +87,10 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 <script src="<?= e(asset('js/sheet-kit.js')) ?>" defer></script>
 <script src="<?= e(asset('js/sheet-outbox.js')) ?>" defer></script>
 <script src="<?= e(asset('js/fuel-press.js')) ?>" defer></script>
+<?php if ($stream): ?>
+<script src="<?= e(asset('js/stream-core.js')) ?>" defer></script>
+<script src="<?= e(asset('js/stream.js')) ?>" defer></script>
+<?php endif; ?>
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
 <script src="<?= e(asset('js/windows/sheet-panels.js')) ?>" defer></script>
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>

@@ -1,7 +1,7 @@
 <?= partial('settings/_tabs', ['title' => 'Import', 'active' => 'import']) ?>
 <p class="lead">Bring in the team spreadsheets. In Google Sheets choose File → Download → Comma-separated values (.csv) on each tab, then upload it here. You'll see a preview before anything is saved.</p>
 
-<form method="post" action="<?= e(url('/import')) ?>" enctype="multipart/form-data" class="resource-form">
+<form method="post" action="<?= e(url('/import')) ?>" data-rw-native enctype="multipart/form-data" class="resource-form">
 	<?= csrf_field() ?>
 	<div class="form-grid">
 		<div class="field">

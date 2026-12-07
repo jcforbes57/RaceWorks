@@ -1,13 +1,7 @@
 <?php
 $positions = $type ? array_values(array_filter(explode(',', $type['positions']))) : [];
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/garage')) ?>">&larr; Garage</a></div>
-		<h1>Install parts</h1>
-		<div class="meta">Whatever is on a position now is marked removed at the same moment</div>
-	</div>
-</div>
+<?= page_head('Install parts', [['Garage', '/garage']], ['meta' => 'Whatever is on a position now is marked removed at the same moment']) ?>
 
 <?php if (!$cars): ?>
 	<p class="empty">Add a car to the fleet first.</p>

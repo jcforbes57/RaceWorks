@@ -53,33 +53,33 @@ if (count($points) >= 2) {
 	$chart = compact('w', 'h', 'pad', 'lines', 'limit', 'minX', 'maxX', 'maxY', 'minY');
 }
 ?>
-<div class="page-head">
-	<div>
-		<div class="crumbs"><a href="<?= e(url('/garage')) ?>">Garage</a> / <?= e($part['type_name']) ?></div>
-		<h1 class="mono"><?= e($part['serial']) ?></h1>
-		<div class="meta"><?= e(trim($part['brand'] . ' ' . $part['model'])) ?><?= $part['size'] ? '<span class="sep">/</span>' . e($part['size']) : '' ?>
-			<span class="sep">/</span>
-			<?php if ($part['status'] === 'installed'): ?>
-				<span class="st st-installed">On <?= e($part['location']['nickname']) ?> <?= e($part['location']['position']) ?></span>
-			<?php elseif ($part['status'] === 'retired'): ?>
-				<span class="st st-retired">Retired <?= e(fmt_date($part['retired_on'])) ?></span>
-			<?php else: ?>
-				<span class="st st-spare">Spare</span>
-			<?php endif; ?>
-		</div>
-	</div>
-	<div class="actions">
-		<?php if (can('garage.edit')): ?>
-			<?php if ($part['category'] === 'wheel'): ?>
-			<?php elseif ($part['location']): ?>
-				<a class="btn" href="<?= e(url('/garage/wear', ['asset_id' => $part['location']['asset_id']])) ?>">Enter wear</a>
-			<?php elseif ($part['set']): ?>
-				<a class="btn" href="<?= e(url('/garage/wear', ['set_id' => $part['set']['set_id']])) ?>">Enter wear</a>
-			<?php endif; ?>
-			<a class="btn" href="<?= e(url('/parts/' . $part['id'] . '/edit')) ?>">Edit</a>
+<?php ob_start(); ?>
+	<?= e(trim($part['brand'] . ' ' . $part['model'])) ?><?= $part['size'] ? '<span class="sep">/</span>' . e($part['size']) : '' ?>
+	<span class="sep">/</span>
+	<?php if ($part['status'] === 'installed'): ?>
+		<span class="st st-installed">On <?= e($part['location']['nickname']) ?> <?= e($part['location']['position']) ?></span>
+	<?php elseif ($part['status'] === 'retired'): ?>
+		<span class="st st-retired">Retired <?= e(fmt_date($part['retired_on'])) ?></span>
+	<?php else: ?>
+		<span class="st st-spare">Spare</span>
+	<?php endif; ?>
+<?php $meta = ob_get_clean(); ?>
+<?php ob_start(); ?>
+	<?php if (can('garage.edit')): ?>
+		<?php if ($part['category'] === 'wheel'): ?>
+		<?php elseif ($part['location']): ?>
+			<a class="btn" href="<?= e(url('/garage/wear', ['asset_id' => $part['location']['asset_id']])) ?>">Enter wear</a>
+		<?php elseif ($part['set']): ?>
+			<a class="btn" href="<?= e(url('/garage/wear', ['set_id' => $part['set']['set_id']])) ?>">Enter wear</a>
 		<?php endif; ?>
-	</div>
-</div>
+		<a class="btn" href="<?= e(url('/parts/' . $part['id'] . '/edit')) ?>">Edit</a>
+	<?php endif; ?>
+<?php $actions = ob_get_clean(); ?>
+<?= page_head($part['serial'], [['Garage', '/garage'], [$part['type_name'], '/garage?type=' . rawurlencode((string) $part['part_type_id'])]], [
+	'title_class' => 'mono',
+	'meta' => $meta,
+	'actions' => $actions,
+]) ?>
 
 <?php if ($part['flags']): ?><p class="notice notice-warn"><?= e(implode(' · ', $part['flags'])) ?></p><?php endif; ?>
 

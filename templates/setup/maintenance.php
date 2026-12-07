@@ -6,7 +6,7 @@
 	</ul>
 	<?php if ($canRun): ?>
 		<p>Back up the database first (cPanel → Backup, or phpMyAdmin → Export) if it holds data you care about.</p>
-		<form method="post" action="<?= e(url('/setup/migrate')) ?>">
+		<form method="post" action="<?= e(url('/setup/migrate')) ?>" data-rw-native>
 			<?= csrf_field() ?>
 			<button type="submit" class="btn btn-primary">Apply updates</button>
 		</form>
