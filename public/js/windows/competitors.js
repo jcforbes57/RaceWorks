@@ -3,9 +3,8 @@
  * Battle, Gap evolution, Cars closing and Pit ghost. The numbers are
  * field-race.js's; this file only draws them.
  *
- * Inputs, all from the sheet's hub (public/js/sheet-hub.js):
- *   "field"  the live field (windows/adapters.js), read back through
- *            window.RWField, which a follower tab gets from the hub too
+ * Inputs, from the page and the sheet's hub (public/js/sheet-hub.js):
+ *   the live field: window.RWField (field-timing.js) and its "rw:field" events
  *   "focus"  the focus car and comparison set (public/js/screen-focus.js)
  *   "sheet"  the run sheet's view: our finish lap and the sheet's pit loss
  * A window redraws at most once a second while it is open.
@@ -288,7 +287,6 @@
 			dispose: function () { open[id] = false; }
 		});
 	});
-	hub.on('field', soon);
 	hub.on('focus', soon);
 	hub.on('sheet', soon);
 	document.addEventListener('rw:field', soon);
