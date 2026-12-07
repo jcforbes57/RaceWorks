@@ -369,14 +369,55 @@ test('time left: the flag time given, else Race Monitor\'s time to go, else the 
 const FX = require('./field-fixture.js');
 const hist = (s, no) => RV.histories(s, {}, 1)[s.byNumber(no).id];
 
-test('real field, Race 1 at lap 72: lap times find the green-flag stop; stops under a yellow need Red Mist\'s marks', () => {
+test('real field, Race 1 at lap 72: lap times alone find all three of 979\'s stops under a yellow', () => {
 	const at = FX.raceTimeAt(1, '979', 72);
-	// 979 stopped at 24-25, 47-48 and 70, all three under a yellow. Lap times alone catch only the first:
-	// under a yellow the field's own laps (many of them pit laps too) set the bar.
+	// 979 stopped at 24-25 (a red flag), 47-48 and 70, all under a yellow.
 	const inferred = hist(FX.session(1, at), '979').stops.map((x) => [x.lap, x.lastLap]);
-	assert.deepStrictEqual(inferred, [[24, 25]]);
+	assert.deepStrictEqual(inferred.map((x) => x[0]), [24, 48, 70]);
 	const rm = hist(FX.session(1, at, { redMist: true }), '979').stops.map((x) => [x.lap, x.lastLap]);
 	assert.deepStrictEqual(rm, [[24, 25], [47, 48], [70, 70]], 'Red Mist marks the pit laps themselves');
+});
+
+/**
+ * Lap-time stops against Red Mist's pit marks, over a whole race, for every
+ * car of a class: truth stops (runs of pit laps) found within a lap, and
+ * stops found where Red Mist saw none. "Caution" counts the stops with a
+ * caution lap in them.
+ */
+function scoreRace(race, cls) {
+	const doc = FX.load(race);
+	const end = Math.max(...doc.cars.flatMap((c) => c.laps.map((l) => l[1])));
+	const s = FX.session(race, end);
+	const h = RV.histories(s, {}, 1);
+	const out = { all: { hit: 0, of: 0 }, caution: { hit: 0, of: 0 }, falseStops: 0, cars: 0, falseAt: [] };
+	doc.cars.filter((c) => c.cls === cls).forEach((c) => {
+		const rows = c.laps.map((l, i) => ({ lap: l[0], pit: !!l[3] && l[0] > 1, caution: l[4] !== 1 || (i > 0 && c.laps[i - 1][4] !== 1) }));
+		const truth = [];
+		rows.forEach((r, i) => {
+			if (!r.pit) { return; }
+			if (i > 0 && rows[i - 1].pit) { truth[truth.length - 1].last = r.lap; truth[truth.length - 1].caution = truth[truth.length - 1].caution || r.caution; } else { truth.push({ first: r.lap, last: r.lap, caution: r.caution }); }
+		});
+		const found = h[s.byNumber(c.n).id].stops;
+		const near = (st, t) => st.lap >= t.first - 1 && st.lap <= t.last + 1;
+		truth.forEach((t) => {
+			const hit = found.some((st) => near(st, t));
+			out.all.of++; if (hit) { out.all.hit++; }
+			if (t.caution) { out.caution.of++; if (hit) { out.caution.hit++; } }
+		});
+		found.forEach((st) => { if (!truth.some((t) => near(st, t))) { out.falseStops++; out.falseAt.push(c.n + '@' + st.lap); } });
+		out.cars++;
+	});
+	return out;
+}
+
+test('lap-time stops across our class (GTO), both races, Red Mist\'s pit marks as truth', () => {
+	const r1 = scoreRace(1, 'GTO'), r2 = scoreRace(2, 'GTO');
+	const line = (n, r) => 'Race ' + n + ': caution stops ' + r.caution.hit + '/' + r.caution.of + ', all stops ' + r.all.hit + '/' + r.all.of + ', false stops ' + r.falseStops + ' over ' + r.cars + ' cars';
+	console.log('  ' + line(1, r1) + '\n  ' + line(2, r2));
+	// The trade: cautionStopS 1000 (the caution-run test off) finds 132/175 and 106/164 with 0 and 11 false;
+	// 30 finds 139/175 and 108/164 with 4 and 15 false but misses 979's stop at 47-48; 18 is the highest that finds it.
+	assert.ok(r1.caution.hit >= 154 && r2.caution.hit >= 115, 'caution stops found');
+	assert.ok(r1.falseStops <= 9 && r2.falseStops <= 27, 'false stops no more than measured');
 });
 
 test('Red Mist pit marks win over the lap-time guess, both ways', () => {

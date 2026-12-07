@@ -51,12 +51,21 @@
 		yellowPitLossS: 35,   // a stop under a full-course yellow
 		pitThreshS: 40,       // a green lap this much over expected is a pit lap
 		yellowPitThreshS: 20, // the same while the field is running slow
+		cautionStopS: 18,     // a caution's slowest lap this much over the car's usual caution lap: a stop
 		slowFieldFactor: 1.15 // the field over its green pace by this much: a yellow
 	};
 	var MIN_STINT_LAPS = 3;   // shorter: a penalty or a splash, not a fuel stint
 	var MAX_LOSS_MS = 600000; // longer: repairs in the garage, not a stop's loss
 
 	function median(list) { return S.median(list); }
+	function quantile(list, p) {
+		var a = list.slice().sort(function (x, y) { return x - y; });
+		return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : null;
+	}
+	// Under a caution the field's lap times spread wide and many of them are
+	// pit laps: a caution lap is measured against the quicker part of the
+	// field's laps around it (this quantile), not their median.
+	var CAUTION_Q = 0.4;
 	function isYellow(flag) { return S.isCautionFlagText(flag); }
 
 	function opt(o, k) {
@@ -108,16 +117,18 @@
 		var factor = opt(o, 'slowFieldFactor');
 		var ratios = [];
 		var slowMs = [];
+		var lapsMs = [];
 		for (var i = lo; i < all.length && all[i].endMs <= to; i++) {
 			var x = all[i];
 			if (x.car === car || !x.base) { continue; }
 			var ratio = x.lapMs / x.base;
 			ratios.push(ratio);
+			lapsMs.push(x.lapMs);
 			if (ratio > factor) { slowMs.push(x.lapMs); }
 		}
 		if (ratios.length < 3) { return null; }
 		var slow = slowMs.length >= 3 && slowMs.length * 3 >= ratios.length;
-		return { ratio: median(ratios), slow: slow, slowMs: slow ? median(slowMs) : null };
+		return { ratio: median(ratios), slow: slow, slowMs: slow ? median(slowMs) : null, lowMs: slow ? quantile(slowMs, CAUTION_Q) : null };
 	}
 
 	// Red Mist's track flags (docs/redmist.md, Flags): yellow-like (yellow, Code 35/60 purple, waving yellow) and red.
@@ -166,6 +177,7 @@
 			// Red Mist marks a lap that went through the pit lane (crossing.pit); a pit-lane start on lap 1 isn't a stop.
 			var guessed = over > (slow ? opt(o, 'yellowPitThreshS') : opt(o, 'pitThreshS')) * 1000;
 			var x = { lap: lap.lap, lapMs: lap.lapMs, endMs: lap.endMs, expectedMs: expected, slow: slow, seenFlag: lap.seenFlag,
+				cautionOverMs: slow && ref.lowMs !== null ? lap.lapMs - ref.lowMs : null,
 				pit: lap.seenPit === null ? guessed : lap.seenPit && lap.lap > 1, seen: lap.seenPit !== null };
 			if (x.pit) {
 				if (prevPit && prevPit.lastLap === x.lap - 1) {
@@ -178,6 +190,7 @@
 			}
 			return x;
 		});
+		cautionStops(laps, stops, o);
 		laps.forEach(function (x, i) {
 			var prev = i > 0 && laps[i - 1].lap === x.lap - 1 ? laps[i - 1] : null;
 			var next = i + 1 < laps.length && laps[i + 1].lap === x.lap + 1 ? laps[i + 1] : null;
@@ -188,6 +201,38 @@
 		var green = laps.filter(function (x) { return x.green; });
 		var pace = median(green.slice(-10).map(function (x) { return x.lapMs; }));
 		return { laps: laps, greenMs: pace || greenMs, stops: stops, firstLap: laps[0].lap };
+	}
+
+	/**
+	 * Stops under a caution that the lap-by-lap test misses (Race Monitor
+	 * only; Red Mist marks its pit laps). Each run of caution laps is judged
+	 * as a whole: its slowest lap against the quicker part of the field
+	 * around it (cautionOverMs), less what this car usually gives away on a
+	 * caution lap (the median over all its caution laps: some cars run every
+	 * caution further back). Over cautionStopS, that lap is a stop. One stop
+	 * per caution at most, and none in a caution that already has one.
+	 */
+	function cautionStops(laps, stops, o) {
+		var over = laps.filter(function (x) { return x.cautionOverMs !== null && !x.seen; }).map(function (x) { return x.cautionOverMs; });
+		if (!over.length) { return; }
+		var usual = median(over);
+		var i = 0;
+		while (i < laps.length) {
+			if (laps[i].cautionOverMs === null || laps[i].seen) { i++; continue; }
+			var j = i;
+			while (j + 1 < laps.length && laps[j + 1].cautionOverMs !== null && laps[j + 1].lap === laps[j].lap + 1) { j++; }
+			var run = laps.slice(i, j + 1);
+			var worst = run.reduce(function (a, b) { return b.cautionOverMs > a.cautionOverMs ? b : a; });
+			var hasStop = run.some(function (x) { return x.pit; }) || (j + 1 < laps.length && laps[j + 1].pit && laps[j + 1].lap === laps[j].lap + 1);
+			if (!hasStop && worst.lap > 1 && worst.cautionOverMs - usual > opt(o, 'cautionStopS') * 1000) {
+				worst.pit = true;
+				var st = { lap: worst.lap, lastLap: worst.lap, lossMs: Math.max(worst.cautionOverMs - usual, 0), yellow: true };
+				var at = 0;
+				while (at < stops.length && stops[at].lap < st.lap) { at++; }
+				stops.splice(at, 0, st);
+			}
+			i = j + 1;
+		}
 	}
 
 	var cache = { session: null, okey: '', count: -1, at: 0, hist: null };
@@ -202,7 +247,7 @@
 		var count = 0;
 		var ids = Object.keys(session.cars);
 		ids.forEach(function (id) { count += (session.cars[id].crossings || []).length; });
-		var okey = ['pitThreshS', 'yellowPitThreshS', 'slowFieldFactor'].map(function (k) { return opt(o, k); }).join(',');
+		var okey = ['pitThreshS', 'yellowPitThreshS', 'cautionStopS', 'slowFieldFactor'].map(function (k) { return opt(o, k); }).join(',');
 		var now = nowMs || Date.now();
 		if (cache.session === session && cache.okey === okey && (cache.count === count || (now >= cache.at && now - cache.at < 5000))) { return cache.hist; }
 		var all = fieldLaps(session, o);
