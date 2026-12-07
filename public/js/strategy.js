@@ -24,7 +24,8 @@
 	var boot = JSON.parse(document.getElementById('strategy-boot').textContent);
 	var planId = boot.planId;
 	var U = boot.units;
-	var OUTBOX_KEY = 'rw-strategy-outbox-' + planId;
+	// This tab's unsent laps (public/js/sheet-outbox.js): its own key, so other tabs of the sheet never drop them.
+	var outboxStore = window.RWOutbox.create((function () { try { return window.localStorage; } catch (e) { return null; } })(), planId);
 	var POLL_VIEW_MS = 4000;
 	var POLL_EDIT_MS = 10000;
 	var HEARTBEAT_MS = 20000;
@@ -92,17 +93,11 @@
 	// ── Storage ─────────────────────────────────────────────────────────────
 
 	function loadOutbox() {
-		try {
-			return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '{}') || {};
-		} catch (e) {
-			return {};
-		}
+		return outboxStore.load();
 	}
 
 	function saveOutbox() {
-		try {
-			localStorage.setItem(OUTBOX_KEY, JSON.stringify(state.outbox));
-		} catch (e) { /* private mode: the outbox still works until the tab closes */ }
+		outboxStore.write(state.outbox);
 	}
 
 	function merged() {
@@ -3754,5 +3749,12 @@
 	setInterval(function () { safely('stop time', tickStopTime); }, 1000);
 	setInterval(function () { safely('pinned line', paintPinned); }, 1000);
 	setInterval(sync, 5000);
+	// Stay "live" to the sheet's other tabs, and take over laps a closed tab left unsent.
+	setInterval(function () {
+		var before = Object.keys(state.outbox).length;
+		state.outbox = outboxStore.adopt(state.outbox);
+		saveOutbox();
+		if (Object.keys(state.outbox).length !== before) { render(); sync(); }
+	}, 30000);
 	window.addEventListener('online', sync);
 })();
