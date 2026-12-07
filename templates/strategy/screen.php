@@ -125,4 +125,5 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 <script src="<?= e(asset('vendor/dockview/dockview-core.min.js')) ?>" defer></script>
 <script src="<?= e(asset('js/screen-layouts.js')) ?>" defer></script>
 <script src="<?= e(asset('js/screen-alerts.js')) ?>" defer></script>
+<script src="<?= e(asset('js/screen-drag.js')) ?>" defer></script>
 <script src="<?= e(asset('js/screen.js')) ?>" defer></script>

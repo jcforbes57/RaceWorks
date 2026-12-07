@@ -277,55 +277,8 @@
 		setTimeout(function () { m.remove(); }, 1500);
 	}
 
-	// ── Dragging a window: say where it came from and where it will go ───────
-	var dragSource = null;   // { groupEl, panelId }
-	var dragHint = document.createElement('div');
-	dragHint.className = 'drag-float-hint';
-	dragHint.hidden = true;
-	dragHint.textContent = 'Outside the dock: release to cancel. Shift-drag a tab to float it.';
-	document.body.appendChild(dragHint);
-	function endDrag() {
-		document.body.classList.remove('drag-float');
-		dragHint.hidden = true;
-		Array.prototype.forEach.call(document.querySelectorAll('.drag-source-mark'), function (m) { m.remove(); });
-	}
-	document.addEventListener('dragstart', function (e) {
-		var t = api && e.target && e.target.closest ? e.target.closest('.dv-tab, .dv-void-container') : null;
-		var gv = t && dockEl.contains(t) ? t.closest('.dv-groupview') : null;
-		if (!gv) { return; }
-		var grp = api.groups.filter(function (g) { return g.element === gv; })[0];
-		var panel = null;
-		if (t.classList.contains('dv-tab') && grp) {
-			var txt = t.textContent.trim();
-			panel = grp.panels.filter(function (q) { return (q.title || q.id) === txt; })[0] || grp.activePanel;
-		} else if (grp) { panel = grp.activePanel; }
-		dragSource = { groupEl: gv, panelId: panel ? panel.id : null };
-		// The windows draw in an overlay above their group, so the mark is its own element over the group's box.
-		var r = gv.getBoundingClientRect();
-		var mark = document.createElement('div');
-		mark.className = 'drag-source-mark';
-		mark.style.cssText = 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
-		mark.setAttribute('data-label', 'Moving: ' + (panel ? panel.title || panel.id : 'window'));
-		document.body.appendChild(mark);
-	}, true);
-	document.addEventListener('dragover', function (e) {
-		if (!dragSource) { return; }
-		var r = dockEl.getBoundingClientRect();
-		var out = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-		document.body.classList.toggle('drag-float', out);
-		dragHint.hidden = !out;
-	}, true);
-	// A drop can move the dragged tab out of the page, so its dragend never arrives: the drop ends the drag too.
-	function finishDrag() {
-		var src = dragSource;
-		dragSource = null;
-		endDrag();
-		if (!src || !api) { return; }
-		// The layout settles a moment after the drop: pulse the window where it is now.
-		setTimeout(function () { var p = src.panelId && api && api.getPanel(src.panelId); if (p) { flash(p.group); } }, 250);
-	}
-	document.addEventListener('dragend', finishDrag, true);
-	document.addEventListener('drop', finishDrag, true);
+	// ── Dragging a window: where it came from, where it will go, new row and column zones ──
+	window.RWScreenDrag.attach({ getApi: function () { return api; }, dockEl: dockEl, log: log, flash: flash });
 
 	function addWindow(id, near) {
 		if (!api) { return showPhone(id); }

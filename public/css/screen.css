@@ -265,6 +265,16 @@ tr.fc-other > td { opacity: 0.45; }
 .drag-source-mark::after { content: attr(data-label); margin: 6px; padding: 2px 8px; background: var(--bg, #000); border: 1px solid var(--orange, #ff6b35); color: var(--orange-hi, #e68200); font: 700 0.7rem var(--font, sans-serif); letter-spacing: 0.1em; text-transform: uppercase; }
 .drag-float-hint { position: fixed; z-index: 100000; left: 50%; top: 12px; transform: translateX(-50%); padding: 8px 16px; border-radius: var(--radius, 3px); background: var(--orange, #ff6b35); color: #000; font: 800 0.8rem var(--font, sans-serif); letter-spacing: 0.1em; text-transform: uppercase; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.7); pointer-events: none; white-space: nowrap; }
 .drag-float-hint[hidden] { display: none; }
+.drag-rows-hint { top: auto; bottom: 14px; }
+/* The new row / column zones shown while a window is dragged. */
+.row-zone { position: fixed; z-index: 99995; box-sizing: border-box; display: flex; align-items: center; justify-content: center; background: rgba(255, 107, 53, 0.14); }
+.row-zone::before { content: ''; position: absolute; background: var(--orange, #ff6b35); opacity: 0.55; }
+.row-zone.h::before { left: 0; right: 0; top: 50%; height: 3px; transform: translateY(-50%); }
+.row-zone.v::before { top: 0; bottom: 0; left: 50%; width: 3px; transform: translateX(-50%); }
+.row-zone > span { position: relative; padding: 3px 10px; border-radius: var(--radius, 3px); background: var(--bg, #000); border: 1px solid var(--orange, #ff6b35); color: var(--orange-hi, #e68200); font: 700 0.7rem var(--font, sans-serif); letter-spacing: 0.08em; white-space: nowrap; opacity: 0; pointer-events: none; }
+.row-zone.over { background: rgba(255, 107, 53, 0.4); }
+.row-zone.over::before { opacity: 1; }
+.row-zone.over > span { opacity: 1; }
 body.drag-float .screen-dock { box-shadow: inset 0 0 0 3px rgba(255, 107, 53, 0.6); }
 /* After a drop: the window pulses where it landed. */
 @keyframes dock-flash { 0%, 100% { opacity: 0; } 20%, 70% { opacity: 1; } }
