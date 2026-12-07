@@ -6,9 +6,13 @@ namespace RaceWorks\Controllers;
 use RaceWorks\Core\Request;
 use RaceWorks\Garage;
 
-/** Fleet: race cars, trucks and trailers. */
+/** Garage: the race cars, trucks and trailers (at /garage). */
 final class AssetsController {
-	public function index(Request $request): string {
+	public function index(Request $request): string|\RaceWorks\Core\Response {
+		// An old parts link (/garage?type=… was the parts list until December 2026).
+		if ($request->query('type') !== null) {
+			return redirect('/parts?' . http_build_query($request->allQuery()));
+		}
 		$assets = scope()->all(
 			"SELECT a.*, o.first_name AS owner_first, o.last_name AS owner_last
 			 FROM assets a LEFT JOIN people o ON o.id = a.owner_person_id
@@ -17,8 +21,8 @@ final class AssetsController {
 		);
 		$distances = Garage::make()->assetDistances(array_column($assets, 'id'));
 		return view('assets/index', [
-			'title' => 'Fleet',
-			'nav' => 'fleet',
+			'title' => 'Garage',
+			'nav' => 'garage',
 			'assets' => $assets,
 			'distances' => $distances,
 		]);
@@ -31,7 +35,7 @@ final class AssetsController {
 		$raw = str_replace([',', ' '], '', $request->str('odometer'));
 		if (!is_numeric($raw) || (float) $raw < 0) {
 			flash('Type the odometer as a number.', 'error');
-			return redirect('/assets/' . $id . '#odometer');
+			return redirect('/garage/' . $id . '#odometer');
 		}
 		$at = \RaceWorks\Core\Time::toUtc($request->str('read_at'), tz()) ?? \RaceWorks\Core\Time::nowUtc();
 		$readingId = scope()->insert('odometer_readings', [
@@ -44,14 +48,14 @@ final class AssetsController {
 		]);
 		$warn = \RaceWorks\Odometer::check(scope(), $id, $readingId);
 		flash($warn ?? 'Odometer reading saved.', $warn ? 'warn' : 'ok');
-		return redirect('/assets/' . $id . '#odometer');
+		return redirect('/garage/' . $id . '#odometer');
 	}
 
 	public function deleteReading(Request $request, string $readingId): \RaceWorks\Core\Response {
 		$r = scope()->findOrFail('odometer_readings', $readingId);
 		scope()->delete('odometer_readings', $readingId);
 		flash('Reading deleted.');
-		return redirect('/assets/' . $r['asset_id'] . '#odometer');
+		return redirect('/garage/' . $r['asset_id'] . '#odometer');
 	}
 
 	public function show(Request $request, string $id): string {
@@ -79,7 +83,7 @@ final class AssetsController {
 		);
 		return view('assets/show', [
 			'title' => $asset['nickname'],
-			'nav' => 'fleet',
+			'nav' => 'garage',
 			'asset' => $asset,
 			'distance' => $distance,
 			'totalKm' => (float) $asset['base_km'] + (float) $distance['km'],

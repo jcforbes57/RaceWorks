@@ -1,12 +1,12 @@
 <?php
 $positions = $type ? array_values(array_filter(explode(',', $type['positions']))) : [];
 ?>
-<?= page_head('Install parts', [['Garage', '/garage']], ['meta' => 'Whatever is on a position now is marked removed at the same moment']) ?>
+<?= page_head('Install parts', [['Parts', '/parts']], ['meta' => 'Whatever is on a position now is marked removed at the same moment']) ?>
 
 <?php if (!$cars): ?>
 	<p class="empty">Add a car to the fleet first.</p>
 <?php else: ?>
-	<form method="get" action="<?= e(url('/garage/install')) ?>" class="filters">
+	<form method="get" action="<?= e(url('/parts/install')) ?>" class="filters">
 		<select name="asset_id" data-autosubmit aria-label="Car">
 			<?php foreach ($cars as $id => $label): ?><option value="<?= e($id) ?>"<?= $assetId === $id ? ' selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?>
 		</select>
@@ -16,7 +16,7 @@ $positions = $type ? array_values(array_filter(explode(',', $type['positions']))
 	</form>
 
 	<?php if ($type): ?>
-		<form method="post" action="<?= e(url('/garage/install')) ?>" class="resource-form" id="install-form">
+		<form method="post" action="<?= e(url('/parts/install')) ?>" class="resource-form" id="install-form">
 			<?= csrf_field() ?>
 			<input type="hidden" name="asset_id" value="<?= e($assetId) ?>">
 			<input type="hidden" name="type_id" value="<?= e($type['id']) ?>">
@@ -67,7 +67,7 @@ $positions = $type ? array_values(array_filter(explode(',', $type['positions']))
 			</div>
 			<div class="form-actions">
 				<button type="submit" class="btn btn-primary">Install</button>
-				<a class="btn" href="<?= e(url('/assets/' . $assetId)) ?>">Cancel</a>
+				<a class="btn" href="<?= e(url('/garage/' . $assetId)) ?>">Cancel</a>
 			</div>
 		</form>
 		<script>

@@ -58,7 +58,7 @@ final class ResourceController {
 			'values' => $values,
 			'errors' => $errors,
 			'ctx' => $ctx,
-			'action' => '/' . $name . '/new',
+			'action' => '/' . Resources::path($name) . '/new',
 			'cancel' => Resources::back($def, null, $parent),
 		]);
 	}
@@ -101,9 +101,9 @@ final class ResourceController {
 			'values' => $values,
 			'errors' => $errors,
 			'ctx' => $ctx,
-			'action' => '/' . $name . '/' . $id . '/edit',
+			'action' => '/' . Resources::path($name) . '/' . $id . '/edit',
 			'cancel' => Resources::back($def, $row, $parent),
-			'deleteAction' => '/' . $name . '/' . $id . '/delete',
+			'deleteAction' => '/' . Resources::path($name) . '/' . $id . '/delete',
 			'deleteBlocked' => $deleteBlocked,
 		]);
 	}
@@ -117,7 +117,7 @@ final class ResourceController {
 		[$blocked, $to] = self::deleteRow($def, $row, $parent);
 		if ($blocked !== null) {
 			flash($blocked, 'error');
-			return redirect('/' . $name . '/' . $id . '/edit');
+			return redirect('/' . Resources::path($name) . '/' . $id . '/edit');
 		}
 		flash(ucfirst($def['label']) . ' deleted.');
 		return redirect($to);
@@ -202,7 +202,7 @@ final class ResourceController {
 		if ($blocked) {
 			flash(ucfirst($what($done)) . ' ' . $spec['done'] . '; ' . count($blocked) . ' not: ' . implode(' ', array_unique($blocked)), 'warn');
 		} else {
-			$undo = $changed ? ['action' => '/' . $name . '/bulk', 'fields' => ['action' => 'undo', 'token' => BulkUndo::save(scope(), $def['table'], $name, $action, $changed, $spec['group'] ?? null), 'back' => $back]] : null;
+			$undo = $changed ? ['action' => '/' . Resources::path($name) . '/bulk', 'fields' => ['action' => 'undo', 'token' => BulkUndo::save(scope(), $def['table'], $name, $action, $changed, $spec['group'] ?? null), 'back' => $back]] : null;
 			flash(ucfirst($what($done)) . ' ' . $spec['done'] . '.', 'ok', $undo);
 		}
 		return redirect($back);

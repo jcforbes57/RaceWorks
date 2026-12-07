@@ -1,11 +1,11 @@
 <?php ob_start(); ?>
 	<?php if (can('garage.edit')): ?>
-		<?php if ($type['category'] !== 'wheel'): ?><a class="btn" href="<?= e(url('/garage/wear', ['set_id' => $set['id']])) ?>">Enter wear</a><?php endif; ?>
-		<a class="btn" href="<?= e(url('/garage/install', ['type' => $type['id'], 'set' => $set['id']])) ?>">Install set</a>
+		<?php if ($type['category'] !== 'wheel'): ?><a class="btn" href="<?= e(url('/parts/wear', ['set_id' => $set['id']])) ?>">Enter wear</a><?php endif; ?>
+		<a class="btn" href="<?= e(url('/parts/install', ['type' => $type['id'], 'set' => $set['id']])) ?>">Install set</a>
 		<a class="btn" href="<?= e(url('/sets/' . $set['id'] . '/edit')) ?>">Edit</a>
 	<?php endif; ?>
 <?php $actions = ob_get_clean(); ?>
-<?= page_head($set['name'], [['Garage', '/garage'], ['Sets', '/garage/sets?type=' . rawurlencode((string) $type['id'])]], [
+<?= page_head($set['name'], [['Parts', '/parts'], ['Sets', '/parts/sets?type=' . rawurlencode((string) $type['id'])]], [
 	'after_title' => $set['retired_on'] ? ' <span class="st st-retired">retired</span>' : '',
 	'meta' => e($type['name']) . ($set['axle']
 		? '<span class="sep">/</span>' . e(ucfirst($set['axle'])) . ' axle (' . e(implode(', ', $positions)) . ')'
@@ -55,7 +55,7 @@
 			<div class="field tiny"><button type="submit" class="btn">Mount</button></div>
 		</form>
 	<?php else: ?>
-		<p class="empty small">No <?= $partnerCategory ?> sets yet. <a href="<?= e(url('/garage/bulk')) ?>">Add <?= $partnerCategory ?>s as a set</a> (part type <?= $partnerCategory === 'wheel' ? '"Wheel"' : 'a tire type' ?>).</p>
+		<p class="empty small">No <?= $partnerCategory ?> sets yet. <a href="<?= e(url('/parts/bulk')) ?>">Add <?= $partnerCategory ?>s as a set</a> (part type <?= $partnerCategory === 'wheel' ? '"Wheel"' : 'a tire type' ?>).</p>
 	<?php endif; ?>
 	<?php if ($mountedNow): ?>
 		<?= post_button('/sets/' . $set['id'] . '/dismount', 'Dismount all', 'btn', 'Take every tire in this set off its wheel?') ?>

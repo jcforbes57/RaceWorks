@@ -109,7 +109,7 @@
 		}
 		var buttons = panel.querySelectorAll('.sp-mode');
 		Array.prototype.forEach.call(buttons, function (b) { b.disabled = true; });
-		RW.postJSON('/assets/' + cur.asset_id + '/stream/mode', body)
+		RW.postJSON('/garage/' + cur.asset_id + '/stream/mode', body)
 			.then(function (res) { set(res.stream); })
 			.catch(function (e) {
 				refuse(err, (e && e.data && e.data.error) || 'Couldn’t send that. Check the connection.');
@@ -265,7 +265,7 @@
 		err.hidden = true;
 		var buttons = senPanel.querySelectorAll('.sn-acts button');
 		Array.prototype.forEach.call(buttons, function (b) { b.disabled = true; });
-		RW.postJSON('/assets/' + cur.asset_id + '/sentinel/' + kind, { confirm_stream_risk: risk })
+		RW.postJSON('/garage/' + cur.asset_id + '/sentinel/' + kind, { confirm_stream_risk: risk })
 			.then(function (res) { set(res.stream); })
 			.catch(function (e) { refuse(err, (e && e.data && e.data.error) || 'Couldn’t send that. Check the connection.'); })
 			.then(function () { paintSentinel(); });

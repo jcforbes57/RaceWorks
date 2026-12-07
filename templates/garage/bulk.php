@@ -1,11 +1,11 @@
-<?= page_head('Add parts', [['Garage', '/garage']], ['meta' => 'Several parts of one type at once, e.g. a new set of four tires']) ?>
+<?= page_head('Add parts', [['Parts', '/parts']], ['meta' => 'Several parts of one type at once, e.g. a new set of four tires']) ?>
 <?php if ($errors): ?><p class="notice notice-error" role="alert">Check the highlighted fields.</p><?php endif; ?>
-<form method="post" action="<?= e(url('/garage/bulk')) ?>" class="resource-form">
+<form method="post" action="<?= e(url('/parts/bulk')) ?>" class="resource-form">
 	<?= csrf_field() ?>
 	<?= \RaceWorks\Core\Form::render($fields, $values, $errors, form_ctx()) ?>
 	<div class="form-actions">
 		<button type="submit" class="btn btn-primary">Add parts</button>
-		<a class="btn" href="<?= e(url('/garage')) ?>">Cancel</a>
+		<a class="btn" href="<?= e(url('/parts')) ?>">Cancel</a>
 	</div>
 </form>
 <script type="application/json" id="naming-boot"><?= json_encode($naming ?? [], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>

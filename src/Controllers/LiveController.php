@@ -62,7 +62,7 @@ final class LiveController {
 				flash('Public link turned off. The live page, the overlay and the data stopped at once.');
 				break;
 		}
-		return redirect('/assets/' . $car['id'] . '#live');
+		return redirect('/garage/' . $car['id'] . '#live');
 	}
 
 	private function car(string $key, bool $tokenOnly = false): array {

@@ -20,10 +20,10 @@ use RaceWorks\PartNaming;
 final class GarageController {
 	/** The Garage section's tabs (section_tabs()). */
 	public const TABS = [
-		'parts' => ['/garage', 'Parts'],
-		'sets' => ['/garage/sets', 'Sets'],
-		'types' => ['/garage/types', 'Part types'],
-		'jugs' => ['/garage/jugs', 'Fuel jugs'],
+		'parts' => ['/parts', 'Parts'],
+		'sets' => ['/parts/sets', 'Sets'],
+		'types' => ['/parts/types', 'Part types'],
+		'jugs' => ['/parts/jugs', 'Fuel jugs'],
 	];
 	private const STATUSES = ['active' => 'In use & spares', 'installed' => 'On a car', 'spare' => 'Spares', 'retired' => 'Retired', 'all' => 'All'];
 
@@ -55,8 +55,8 @@ final class GarageController {
 			$parts = array_values(array_filter($parts, fn ($p) => $p['status'] === $status));
 		}
 		return view('garage/index', [
-			'title' => 'Garage',
-			'nav' => 'garage',
+			'title' => 'Parts',
+			'nav' => 'parts',
 			'parts' => $parts,
 			'types' => Lookup::partTypes(),
 			'type' => $type,
@@ -69,7 +69,7 @@ final class GarageController {
 	public function types(Request $request): string {
 		return view('garage/types', [
 			'title' => 'Part types',
-			'nav' => 'garage',
+			'nav' => 'parts',
 			'types' => scope()->all(
 				'SELECT pt.*, (SELECT COUNT(*) FROM parts p WHERE p.part_type_id = pt.id AND p.retired_on IS NULL) AS active_count
 				 FROM part_types pt WHERE pt.team_id = :team_id ORDER BY pt.sort_order, pt.name'
@@ -81,7 +81,7 @@ final class GarageController {
 	public function jugs(Request $request): string {
 		return view('garage/jugs', [
 			'title' => 'Fuel jugs',
-			'nav' => 'garage',
+			'nav' => 'parts',
 			'jugs' => scope()->all(
 				'SELECT j.*, (SELECT COUNT(*) FROM fuel_stop_jugs w WHERE w.jug_id = j.id) AS weighings
 				 FROM fuel_jugs j WHERE j.team_id = :team_id ORDER BY j.is_active DESC, j.sort_order, j.label + 0, j.label'
@@ -124,7 +124,7 @@ final class GarageController {
 		}
 		return view('garage/sets', [
 			'title' => 'Sets',
-			'nav' => 'garage',
+			'nav' => 'parts',
 			'sets' => $sets,
 			'bySet' => $bySet,
 			'types' => Lookup::partTypes(),
@@ -196,7 +196,7 @@ final class GarageController {
 		)) : [];
 		return view('garage/part', [
 			'title' => $part['serial'],
-			'nav' => 'garage',
+			'nav' => 'parts',
 			'part' => $part,
 			'installs' => $installs,
 			'readings' => $readings,
@@ -259,7 +259,7 @@ final class GarageController {
 		) : [];
 		return view('garage/set', [
 			'title' => $set['name'],
-			'nav' => 'garage',
+			'nav' => 'parts',
 			'set' => $set,
 			'type' => $type,
 			'members' => $members,
@@ -448,7 +448,7 @@ final class GarageController {
 		$fields = $this->bulkFields();
 		return view('garage/bulk', [
 			'title' => 'Add parts',
-			'nav' => 'garage',
+			'nav' => 'parts',
 			'fields' => $fields,
 			'values' => ['part_type_id' => $request->query('type'), 'purchased_on' => Time::local(Time::nowUtc(), tz(), 'Y-m-d')],
 			'errors' => [],
@@ -513,7 +513,7 @@ final class GarageController {
 			$errors['serials'] = 'Already in RaceWorks: ' . implode(', ', $taken);
 		}
 		if ($errors) {
-			return view('garage/bulk', ['title' => 'Add parts', 'nav' => 'garage', 'fields' => $fields, 'values' => $request->allPost(), 'errors' => $errors, 'naming' => self::namingBoot()]);
+			return view('garage/bulk', ['title' => 'Add parts', 'nav' => 'parts', 'fields' => $fields, 'values' => $request->allPost(), 'errors' => $errors, 'naming' => self::namingBoot()]);
 		}
 
 		$type = scope()->findOrFail('part_types', $data['part_type_id']);
@@ -561,7 +561,7 @@ final class GarageController {
 			return $setId;
 		});
 		flash(plural(count($serials), 'part') . ' added' . ($setId ? ' as ' . $data['set_name'] : ($groups && !empty($data['make_sets']) ? ' in ' . plural((int) ceil(count($serials) / max(count($positions), 1)), 'set') : '')) . '.');
-		return redirect($setId ? '/sets/' . $setId : ($groups && !empty($data['make_sets']) ? '/garage/sets' : '/garage?type=' . $data['part_type_id']));
+		return redirect($setId ? '/sets/' . $setId : ($groups && !empty($data['make_sets']) ? '/parts/sets' : '/parts?type=' . $data['part_type_id']));
 	}
 
 	/**
@@ -620,7 +620,7 @@ final class GarageController {
 		}
 		return view('garage/install', [
 			'title' => 'Install parts',
-			'nav' => 'garage',
+			'nav' => 'parts',
 			'cars' => $cars,
 			'assetId' => $assetId,
 			'types' => $types,
@@ -669,7 +669,7 @@ final class GarageController {
 		flash($count || $withPartner
 			? plural($count, $type['name']) . ' installed on ' . $asset['nickname'] . ($withPartner ? ', with ' . plural($withPartner, $type['category'] === 'tire' ? 'wheel' : 'tire') . ' mounted to them' : '') . '.'
 			: 'Nothing changed.');
-		return redirect('/assets/' . $asset['id']);
+		return redirect('/garage/' . $asset['id']);
 	}
 
 	public function remove(Request $request, string $id): Response {
@@ -732,7 +732,7 @@ final class GarageController {
 			<=> [$b['category'] !== 'tire', $b['type_name'], $order[$b['location']['position'] ?? $b['set']['slot'] ?? ''] ?? 9]);
 		return view('garage/wear', [
 			'title' => 'Enter wear readings',
-			'nav' => 'garage',
+			'nav' => 'parts',
 			'cars' => $cars,
 			'assetId' => $assetId,
 			'setId' => $setId,
@@ -786,8 +786,8 @@ final class GarageController {
 			$saved++;
 		}
 		flash(($saved ? plural($saved, 'reading') . ' saved.' : 'No readings entered.') . ($bad ? " {$bad} skipped because a value wasn't a number." : ''), $bad ? 'warn' : 'ok');
-		$back = $request->str('set_id') !== '' ? '/sets/' . $request->str('set_id') : '/assets/' . $request->str('asset_id');
-		return redirect($back === '/assets/' ? '/garage' : $back);
+		$back = $request->str('set_id') !== '' ? '/sets/' . $request->str('set_id') : '/garage/' . $request->str('asset_id');
+		return redirect($back === '/garage/' ? '/parts' : $back);
 	}
 
 	public function wearDelete(Request $request, string $id): Response {

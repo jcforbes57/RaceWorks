@@ -16,9 +16,9 @@ $menu = [
 	'events' => ['/events', 'Events'],
 	'strategy' => ['/strategy', 'Run Sheets'],
 	'garage' => ['/garage', 'Garage'],
+	'parts' => ['/parts', 'Parts'],
 	'setups' => ['/setups', 'Setups'],
 	'jobs' => ['/jobs', 'Jobs'],
-	'fleet' => ['/assets', 'Fleet'],
 	'people' => ['/people', 'People'],
 	'tracks' => ['/tracks', 'Tracks'],
 ];

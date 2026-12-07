@@ -57,7 +57,7 @@
 
 		<?php if ($cars): ?>
 			<h2>Cars</h2>
-			<ul class="plain"><?php foreach ($cars as $c): ?><li><a href="<?= e(url('/assets/' . $c['id'])) ?>"><?= e($c['nickname']) ?></a></li><?php endforeach; ?></ul>
+			<ul class="plain"><?php foreach ($cars as $c): ?><li><a href="<?= e(url('/garage/' . $c['id'])) ?>"><?= e($c['nickname']) ?></a></li><?php endforeach; ?></ul>
 		<?php endif; ?>
 	</div>
 

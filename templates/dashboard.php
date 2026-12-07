@@ -53,17 +53,17 @@
 
 		<div class="section-head">
 			<h2>Cars</h2>
-			<div class="actions"><a href="<?= e(url('/assets')) ?>">Fleet</a></div>
+			<div class="actions"><a href="<?= e(url('/garage')) ?>">Garage</a></div>
 		</div>
 		<?php if (!$cars): ?>
-			<p class="empty">No cars yet. <?php if (can('core.edit')): ?><a href="<?= e(url('/assets/new')) ?>">Add a car</a>.<?php endif; ?></p>
+			<p class="empty">No cars yet. <?php if (can('core.edit')): ?><a href="<?= e(url('/garage/new')) ?>">Add a car</a>.<?php endif; ?></p>
 		<?php else: ?>
 			<table class="grid">
 				<thead><tr><th>Car</th><th class="num">Track distance</th><th class="num hide-sm">Sessions</th><th class="num">Last run</th></tr></thead>
 				<tbody>
 				<?php foreach ($cars as $car): $d = $distances[$car['id']] ?? null; ?>
 					<tr>
-						<td><a href="<?= e(url('/assets/' . $car['id'])) ?>"><?= e($car['nickname']) ?></a><span class="sub"><?= e(trim($car['year'] . ' ' . $car['make'] . ' ' . $car['model'])) ?></span></td>
+						<td><a href="<?= e(url('/garage/' . $car['id'])) ?>"><?= e($car['nickname']) ?></a><span class="sub"><?= e(trim($car['year'] . ' ' . $car['make'] . ' ' . $car['model'])) ?></span></td>
 						<td class="num"><?= e(\RaceWorks\Core\Units::distance((float) $car['base_km'] + (float) ($d['km'] ?? 0), \RaceWorks\Odometer::unit($car))) ?></td>
 						<td class="num hide-sm"><?= e($d['sessions'] ?? 0) ?></td>
 						<td class="num"><?= e($d ? fmt_dt($d['last_run'], null, 'M j, Y') : '—') ?></td>
@@ -77,7 +77,7 @@
 	<div>
 		<div class="section-head">
 			<h2>Needs a look</h2>
-			<div class="actions"><a href="<?= e(url('/garage')) ?>">Garage</a></div>
+			<div class="actions"><a href="<?= e(url('/parts')) ?>">Parts</a></div>
 		</div>
 		<?php if (!$attention): ?>
 			<p class="empty">No parts near their limits.</p>

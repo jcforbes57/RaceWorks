@@ -1,4 +1,4 @@
-<?= page_head('Garage', [], [
+<?= page_head('Parts', [], [
 	'actions' => can('garage.edit') ? '<a class="btn btn-primary" href="' . e(url('/part-types/new')) . '">Add part type</a>' : '',
 ]) ?>
 <?= section_tabs(\RaceWorks\Controllers\GarageController::TABS, 'types', 'Garage') ?>
@@ -8,7 +8,7 @@
 	<tbody>
 	<?php foreach ($types as $t): ?>
 		<tr>
-			<td><a href="<?= e(url('/garage', ['type' => $t['id']])) ?>"><?= e($t['name']) ?></a></td>
+			<td><a href="<?= e(url('/parts', ['type' => $t['id']])) ?>"><?= e($t['name']) ?></a></td>
 			<td><?= e(['tire' => 'Inside / center / outside', 'brake_disc' => 'Thickness', 'brake_pad' => 'Thickness', 'other' => 'Thickness'][$t['category']] ?? '') ?></td>
 			<td class="mono"><?= e(str_replace(',', ' ', $t['positions'])) ?></td>
 			<td class="num"><?= e($t['life_km'] !== null ? dist($t['life_km'], 0) : '—') ?></td>

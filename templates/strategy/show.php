@@ -35,7 +35,7 @@ $feedSwitch = function (string $lightId, ?string $url, bool $on, bool $ready) us
 $telemetryReady = empty($telemetry['hidden']);
 $timingReady = !empty($fieldTiming);
 $editEvent = can('core.edit') ? ' <a href="' . e(url('/events/' . $event['id'] . '/edit')) . '">Edit event</a>' : '';
-$carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry['asset_id'] . '/edit')) . '">Edit car</a>' : '';
+$carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/garage/' . $entry['asset_id'] . '/edit')) . '">Edit car</a>' : '';
 $fuelCmds = $telemetryReady && can('strategy.edit');
 ?>
 

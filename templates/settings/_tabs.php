@@ -9,7 +9,7 @@ if (can('logistics.edit')) {
 	$tabs['blocks'] = ['/settings/blocks', 'Doc text'];
 }
 if (can('garage.edit')) {
-	$tabs['types'] = ['/garage/types', 'Part types'];
+	$tabs['types'] = ['/parts/types', 'Part types'];
 }
 $tabs['history'] = ['/settings/history', 'Change log'];
 if (can('import.run')) {

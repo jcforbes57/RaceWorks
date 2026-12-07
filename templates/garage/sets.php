@@ -1,12 +1,12 @@
-<?= page_head('Garage', [], [
+<?= page_head('Parts', [], [
 	'actions' => can('garage.edit')
-		? '<a class="btn" href="' . e(url('/garage/bulk')) . '">Add parts as a set</a><a class="btn btn-primary" href="' . e(url('/sets/new')) . '">New empty set</a>'
+		? '<a class="btn" href="' . e(url('/parts/bulk')) . '">Add parts as a set</a><a class="btn btn-primary" href="' . e(url('/sets/new')) . '">New empty set</a>'
 		: '',
 ]) ?>
 <?= section_tabs(\RaceWorks\Controllers\GarageController::TABS, 'sets', 'Garage') ?>
 <p class="hint">A set groups parts that usually run together. Measurements and mileage stay with each individual part, so a tire that moves to another set keeps its history. Brake pads and discs are in axle sets (front or rear).</p>
 
-<form method="get" action="<?= e(url('/garage/sets')) ?>" class="filters">
+<form method="get" action="<?= e(url('/parts/sets')) ?>" class="filters">
 	<select name="type" data-autosubmit aria-label="Part type">
 		<option value="">All types</option>
 		<?php foreach ($types as $id => $label): ?><option value="<?= e($id) ?>"<?= $type === $id ? ' selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?>

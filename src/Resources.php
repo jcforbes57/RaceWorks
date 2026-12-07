@@ -53,6 +53,11 @@ use RaceWorks\Core\Units;
  * after_save in $extra (e.g. a new track's first layout length).
  */
 final class Resources {
+	/** The URL segment a resource is served at: its 'path', else its name (the cars resource "assets" is at /garage). */
+	public static function path(string $name): string {
+		return self::get($name)['path'] ?? $name;
+	}
+
 	public static function names(): array {
 		return array_keys(self::all());
 	}
@@ -342,6 +347,7 @@ final class Resources {
 
 			'assets' => [
 				'table' => 'assets',
+				'path' => 'garage',
 				'label' => 'vehicle',
 				'perm' => 'core.edit',
 				'fields' => fn (?array $row) => [
@@ -422,9 +428,9 @@ final class Resources {
 					}
 					return $data;
 				},
-				'trail' => fn (?array $row) => array_merge([['Fleet', '/assets']], $row ? [[$row['nickname'], '/assets/' . $row['id']]] : []),
+				'trail' => fn (?array $row) => array_merge([['Garage', '/garage']], $row ? [[$row['nickname'], '/garage/' . $row['id']]] : []),
 				'bulk' => $active('assets'),
-				'after_delete' => fn () => '/assets',
+				'after_delete' => fn () => '/garage',
 			],
 
 			'events' => [
@@ -658,7 +664,7 @@ final class Resources {
 					$data['sort_order'] ??= 10;
 					return $data;
 				},
-				'trail' => fn () => [['Garage', '/garage'], ['Part types', '/garage/types']],
+				'trail' => fn () => [['Parts', '/parts'], ['Part types', '/parts/types']],
 				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM parts WHERE team_id = :team_id AND part_type_id = :id', ['id' => $row['id']]) > 0
 					? 'Parts of this type exist. Retire or delete them first.' : null,
 			],
@@ -696,9 +702,9 @@ final class Resources {
 					$data['initial_km'] ??= 0;
 					return $data;
 				},
-				'trail' => fn (?array $row) => array_merge([['Garage', '/garage']], $row ? [[$row['serial'], '/parts/' . $row['id']]] : []),
+				'trail' => fn (?array $row) => array_merge([['Parts', '/parts']], $row ? [[$row['serial'], '/parts/' . $row['id']]] : []),
 				'bulk' => $retire('parts'),
-				'after_delete' => fn () => '/garage',
+				'after_delete' => fn () => '/parts',
 			],
 
 			'sets' => [
@@ -725,9 +731,9 @@ final class Resources {
 					}
 					return $data;
 				},
-				'trail' => fn (?array $row) => array_merge([['Garage', '/garage'], ['Sets', '/garage/sets']], $row ? [[$row['name'], '/sets/' . $row['id']]] : []),
+				'trail' => fn (?array $row) => array_merge([['Parts', '/parts'], ['Sets', '/parts/sets']], $row ? [[$row['name'], '/sets/' . $row['id']]] : []),
 				'bulk' => $retire('part_sets'),
-				'after_delete' => fn () => '/garage/sets',
+				'after_delete' => fn () => '/parts/sets',
 			],
 
 			'fuel-jugs' => [
@@ -751,7 +757,7 @@ final class Resources {
 					$data['sort_order'] ??= 0;
 					return $data;
 				},
-				'trail' => fn () => [['Garage', '/garage'], ['Fuel jugs', '/garage/jugs']],
+				'trail' => fn () => [['Parts', '/parts'], ['Fuel jugs', '/parts/jugs']],
 				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM fuel_stop_jugs WHERE team_id = :team_id AND jug_id = :id', ['id' => $row['id']]) > 0
 					? 'This jug has been weighed at a stop, so it is kept for that record. Untick "In use" to hide it.' : null,
 			],

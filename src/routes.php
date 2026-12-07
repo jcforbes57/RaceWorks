@@ -37,6 +37,8 @@ use RaceWorks\Controllers\TelemetryController;
 use RaceWorks\Controllers\TracksController;
 use RaceWorks\Controllers\TrackMapController;
 use RaceWorks\Controllers\TrackApiController;
+use RaceWorks\Core\Request;
+use RaceWorks\Core\Response;
 use RaceWorks\Core\Router;
 use RaceWorks\Resources;
 
@@ -61,24 +63,24 @@ return function (Router $r): void {
 	$r->get('/live/{key}', [LiveController::class, 'page'], ['public' => true]);
 	$r->get('/live/{key}/overlay', [LiveController::class, 'overlay'], ['public' => true]);
 	$r->get('/api/live/{key}.json', [LiveController::class, 'json'], ['public' => true]);
-	$r->post('/assets/{id}/live', [LiveController::class, 'manage'], ['perm' => 'core.edit']);
+	$r->post('/garage/{id}/live', [LiveController::class, 'manage'], ['perm' => 'core.edit']);
 
 	// A car's stream (docs/stream.md): the stream host's bearer-key endpoints, and the people's pages.
 	$r->get('/api/stream/{id}', [StreamController::class, 'desired'], ['public' => true]);
 	$r->post('/api/stream/{id}/status', [StreamController::class, 'status'], ['public' => true, 'csrf' => false]);
 	$r->get('/api/stream/{id}/config', [StreamController::class, 'config'], ['public' => true]);
-	$r->get('/assets/{id}/stream', [StreamController::class, 'show']);
-	$r->get('/assets/{id}/stream.json', [StreamController::class, 'json']);
-	$r->post('/assets/{id}/stream/mode', [StreamController::class, 'mode'], ['perm' => 'strategy.edit']);
-	$r->post('/assets/{id}/stream/key', [StreamController::class, 'key'], ['perm' => 'strategy.edit']);
-	$r->post('/assets/{id}/stream/youtube', [StreamController::class, 'youtube'], ['perm' => 'strategy.edit']);
-	$r->post('/assets/{id}/stream/feeds', [StreamController::class, 'createFeed'], ['perm' => 'strategy.edit']);
-	$r->post('/assets/{id}/stream/feeds/{feed}/replace', [StreamController::class, 'replaceFeed'], ['perm' => 'strategy.edit']);
-	$r->post('/assets/{id}/stream/feeds/{feed}/revoke', [StreamController::class, 'revokeFeed'], ['perm' => 'strategy.edit']);
-	$r->post('/assets/{id}/stream/feeds/{feed}/link', [StreamController::class, 'feedLink'], ['perm' => 'strategy.edit']);
-	$r->post('/assets/{id}/stream/overlay', [StreamController::class, 'overlay'], ['perm' => 'strategy.edit']);
-	$r->post('/assets/{id}/sentinel/check', [StreamController::class, 'sentinelCheck'], ['perm' => 'strategy.edit']);
-	$r->post('/assets/{id}/sentinel/apply', [StreamController::class, 'sentinelApply'], ['perm' => 'strategy.edit']);
+	$r->get('/garage/{id}/stream', [StreamController::class, 'show']);
+	$r->get('/garage/{id}/stream.json', [StreamController::class, 'json']);
+	$r->post('/garage/{id}/stream/mode', [StreamController::class, 'mode'], ['perm' => 'strategy.edit']);
+	$r->post('/garage/{id}/stream/key', [StreamController::class, 'key'], ['perm' => 'strategy.edit']);
+	$r->post('/garage/{id}/stream/youtube', [StreamController::class, 'youtube'], ['perm' => 'strategy.edit']);
+	$r->post('/garage/{id}/stream/feeds', [StreamController::class, 'createFeed'], ['perm' => 'strategy.edit']);
+	$r->post('/garage/{id}/stream/feeds/{feed}/replace', [StreamController::class, 'replaceFeed'], ['perm' => 'strategy.edit']);
+	$r->post('/garage/{id}/stream/feeds/{feed}/revoke', [StreamController::class, 'revokeFeed'], ['perm' => 'strategy.edit']);
+	$r->post('/garage/{id}/stream/feeds/{feed}/link', [StreamController::class, 'feedLink'], ['perm' => 'strategy.edit']);
+	$r->post('/garage/{id}/stream/overlay', [StreamController::class, 'overlay'], ['perm' => 'strategy.edit']);
+	$r->post('/garage/{id}/sentinel/check', [StreamController::class, 'sentinelCheck'], ['perm' => 'strategy.edit']);
+	$r->post('/garage/{id}/sentinel/apply', [StreamController::class, 'sentinelApply'], ['perm' => 'strategy.edit']);
 
 	// Database updates after a deploy
 	$r->get('/setup/migrate', [SetupController::class, 'migrateForm'], ['perm' => 'team.manage']);
@@ -94,12 +96,13 @@ return function (Router $r): void {
 	// Registered before the detail pages below so "/tracks/new" is never
 	// mistaken for a track whose id is "new".
 	foreach (Resources::names() as $name) {
-		$r->get("/{$name}/new", fn ($req) => (new ResourceController())->create($req, $name));
-		$r->post("/{$name}/new", fn ($req) => (new ResourceController())->create($req, $name));
-		$r->get("/{$name}/{id}/edit", fn ($req, $id) => (new ResourceController())->edit($req, $name, $id));
-		$r->post("/{$name}/{id}/edit", fn ($req, $id) => (new ResourceController())->edit($req, $name, $id));
-		$r->post("/{$name}/{id}/delete", fn ($req, $id) => (new ResourceController())->delete($req, $name, $id));
-		$r->post("/{$name}/bulk", fn ($req) => (new ResourceController())->bulk($req, $name));
+		$path = Resources::path($name);
+		$r->get("/{$path}/new", fn ($req) => (new ResourceController())->create($req, $name));
+		$r->post("/{$path}/new", fn ($req) => (new ResourceController())->create($req, $name));
+		$r->get("/{$path}/{id}/edit", fn ($req, $id) => (new ResourceController())->edit($req, $name, $id));
+		$r->post("/{$path}/{id}/edit", fn ($req, $id) => (new ResourceController())->edit($req, $name, $id));
+		$r->post("/{$path}/{id}/delete", fn ($req, $id) => (new ResourceController())->delete($req, $name, $id));
+		$r->post("/{$path}/bulk", fn ($req) => (new ResourceController())->bulk($req, $name));
 	}
 
 	// ── Core records ──────────────────────────────────────────────────────────
@@ -116,9 +119,29 @@ return function (Router $r): void {
 	$r->post('/people/{id}/loyalty', [PeopleController::class, 'addLoyalty'], ['perm' => 'people.private']);
 	$r->post('/people/{id}/loyalty/{loyaltyId}/delete', [PeopleController::class, 'deleteLoyalty'], ['perm' => 'people.private']);
 
-	$r->get('/assets', [AssetsController::class, 'index']);
-	$r->get('/assets/{id}', [AssetsController::class, 'show']);
-	$r->post('/assets/{id}/odometer', [AssetsController::class, 'addReading'], ['perm' => 'garage.edit']);
+	// ── Old addresses (until December 2026 the parts pages were /garage and the
+	// cars /assets). Bookmarks and pages open on a tablet keep working: a GET
+	// moves for good (301), a POST is re-sent to the new address (308, still a
+	// POST, so a save from a page loaded before the change isn't lost).
+	$moved = fn (string $to) => function (Request $req, string ...$rest) use ($to): Response {
+		$q = $req->allQuery();
+		$path = $to . ($rest ? '/' . implode('/', array_map('rawurlencode', $rest)) : '');
+		return Response::redirect($path . ($q ? '?' . http_build_query($q) : ''), $req->isPost() ? 308 : 301);
+	};
+	$was = ['public' => true, 'csrf' => false];   // only redirects; the new address checks everything
+	foreach (['sets', 'types', 'jugs', 'bulk', 'install', 'wear'] as $page) {
+		$r->get('/garage/' . $page, $moved('/parts/' . $page), $was);
+		$r->post('/garage/' . $page, $moved('/parts/' . $page), $was);
+	}
+	foreach (['/assets', '/assets/{a}', '/assets/{a}/{b}', '/assets/{a}/{b}/{c}', '/assets/{a}/{b}/{c}/{d}', '/assets/{a}/{b}/{c}/{d}/{e}'] as $old) {
+		$r->get($old, $moved('/garage'), $was);
+		$r->post($old, $moved('/garage'), $was);
+	}
+
+	// ── Garage: the cars (and trucks and trailers) ───────────────────────────
+	$r->get('/garage', [AssetsController::class, 'index']);
+	$r->get('/garage/{id}', [AssetsController::class, 'show']);
+	$r->post('/garage/{id}/odometer', [AssetsController::class, 'addReading'], ['perm' => 'garage.edit']);
 	$r->post('/odometer/{readingId}/delete', [AssetsController::class, 'deleteReading'], ['perm' => 'garage.edit']);
 
 	// ── Events ────────────────────────────────────────────────────────────────
@@ -147,18 +170,18 @@ return function (Router $r): void {
 	$r->get('/events/{id}/clock/data', [ClockController::class, 'data']);
 	$r->post('/events/{id}/clock/share', [ClockController::class, 'share'], ['perm' => 'logistics.edit']);
 
-	// ── Garage ────────────────────────────────────────────────────────────────
-	$r->get('/garage', [GarageController::class, 'index']);
-	$r->get('/garage/sets', [GarageController::class, 'sets']);
-	$r->get('/garage/types', [GarageController::class, 'types']);
-	$r->get('/garage/jugs', [GarageController::class, 'jugs']);
-	$r->get('/garage/bulk', [GarageController::class, 'bulkForm'], ['perm' => 'garage.edit']);
-	$r->post('/garage/bulk', [GarageController::class, 'bulkSave'], ['perm' => 'garage.edit']);
-	$r->get('/garage/install', [GarageController::class, 'installForm'], ['perm' => 'garage.edit']);
-	$r->post('/garage/install', [GarageController::class, 'install'], ['perm' => 'garage.edit']);
+	// ── Parts ─────────────────────────────────────────────────────────────────
+	$r->get('/parts', [GarageController::class, 'index']);
+	$r->get('/parts/sets', [GarageController::class, 'sets']);
+	$r->get('/parts/types', [GarageController::class, 'types']);
+	$r->get('/parts/jugs', [GarageController::class, 'jugs']);
+	$r->get('/parts/bulk', [GarageController::class, 'bulkForm'], ['perm' => 'garage.edit']);
+	$r->post('/parts/bulk', [GarageController::class, 'bulkSave'], ['perm' => 'garage.edit']);
+	$r->get('/parts/install', [GarageController::class, 'installForm'], ['perm' => 'garage.edit']);
+	$r->post('/parts/install', [GarageController::class, 'install'], ['perm' => 'garage.edit']);
 	$r->post('/installations/{id}/remove', [GarageController::class, 'remove'], ['perm' => 'garage.edit']);
-	$r->get('/garage/wear', [GarageController::class, 'wearForm'], ['perm' => 'garage.edit']);
-	$r->post('/garage/wear', [GarageController::class, 'wearSave'], ['perm' => 'garage.edit']);
+	$r->get('/parts/wear', [GarageController::class, 'wearForm'], ['perm' => 'garage.edit']);
+	$r->post('/parts/wear', [GarageController::class, 'wearSave'], ['perm' => 'garage.edit']);
 	$r->post('/wear/{id}/delete', [GarageController::class, 'wearDelete'], ['perm' => 'garage.edit']);
 	$r->get('/parts/{id}', [GarageController::class, 'part']);
 	$r->get('/sets/{id}', [GarageController::class, 'set']);

@@ -600,7 +600,7 @@ final class Stream {
 			'status' => self::summary($record['status_json']),
 			'status_age_s' => $at === null ? null : max(0, $now - $at),
 			'stale_s' => self::STALE_S,
-			'page' => '/assets/' . $record['asset_id'] . '/stream',
+			'page' => '/garage/' . $record['asset_id'] . '/stream',
 			'sentinel' => Sentinel::view($s, $record['asset_id'], $now),
 		];
 	}

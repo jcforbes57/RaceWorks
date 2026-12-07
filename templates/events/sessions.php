@@ -18,7 +18,7 @@
 		<?php foreach ($rows as $r): ?>
 			<tr>
 				<td class="nowrap"><?= e(fmt_dt($r['starts_at'], $event['zone'], 'D M j g:i A')) ?></td>
-				<td><a href="<?= e(url('/assets/' . $r['asset_id'])) ?>"><?= e($r['nickname']) ?></a></td>
+				<td><a href="<?= e(url('/garage/' . $r['asset_id'])) ?>"><?= e($r['nickname']) ?></a></td>
 				<td><?= e(ucfirst($r['kind'])) ?><?= $r['name'] ? ' · ' . e($r['name']) : '' ?><?php if (($r['notes'] ?? '') === 'From the run sheet'): ?><span class="sub">from the run sheet</span><?php endif; ?></td>
 				<td class="hide-sm"><?= e($r['layout_name']) ?></td>
 				<td class="num"><?= e($r['laps']) ?></td>

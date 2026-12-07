@@ -1,7 +1,7 @@
 <?php
 use RaceWorks\SetupSheet;
 ?>
-<?= page_head('Compare setups', [['Setups', '/setups'], [$newer['nickname'], '/assets/' . $newer['asset_id']], [$newer['name'], '/setups/' . $newer['id']]], [
+<?= page_head('Compare setups', [['Setups', '/setups'], [$newer['nickname'], '/garage/' . $newer['asset_id']], [$newer['name'], '/setups/' . $newer['id']]], [
 	'meta' => '<a href="' . e(url('/setups/' . $older['id'])) . '">' . e($older['name']) . '</a> (' . e(fmt_dt($older['created_at'], null, 'M j g:i A')) . ')'
 		. ' → <a href="' . e(url('/setups/' . $newer['id'])) . '">' . e($newer['name']) . '</a> (' . e(fmt_dt($newer['created_at'], null, 'M j g:i A')) . ')',
 ]) ?>
