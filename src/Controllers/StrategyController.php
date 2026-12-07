@@ -546,9 +546,15 @@ final class StrategyController {
 				if ($row['driver_person_id'] === $existing['driver_person_id']) {
 					unset($row['driver_carried']);
 				}
-				$s->update('strategy_laps', $row['id'], array_diff_key(Telemetry::dashSource(Telemetry::keepFilled($row, $existing, Auth::userId(),
+				$kept = Telemetry::dashSource(Telemetry::keepFilled($row, $existing, Auth::userId(),
 					isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
-					isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null), $existing, Telemetry::DASH_TYPED), ['id' => 1]), false);
+					isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null,
+					isset($lap['dash_seen']) && is_numeric($lap['dash_seen']) ? (float) $lap['dash_seen'] : null), $existing, Telemetry::DASH_TYPED);
+				if (!empty($kept['_dash_restored'])) {
+					$kept['dash_fuel_source'] = Telemetry::DASH_TELEMETRY;   // a cleared typed reading: telemetry's is back
+				}
+				unset($kept['_dash_restored']);
+				$s->update('strategy_laps', $row['id'], array_diff_key($kept, ['id' => 1]), false);
 				if ((int) $existing['is_pit'] === 0 && (int) ($s->find('strategy_laps', $row['id'])['is_pit'] ?? 0) === 1) {
 					LapDriver::pitTicked($s, $row['id']);
 				} elseif ((int) $existing['is_pit'] === 1 && empty($row['is_pit'])) {
@@ -966,7 +972,7 @@ final class StrategyController {
 				if ($r['kind'] === 'warning') {
 					$summary[$car]['warnings']++;
 				} elseif ($r['kind'] === 'penalty') {
-					$summary[$car]['penalties'][] = ['time' => $r['time'], 'note' => $r['note'], 'action' => $r['penalty']];
+					$summary[$car]['penalties'][] = ['time' => $r['time'], 'note' => $r['note'], 'action' => $r['penalty'], 'penalty' => $r['penalty'], 'corner' => $r['corner'], 'cars' => $r['cars'], 'kind' => $r['kind']];
 				}
 				$summary[$car]['latest'] ??= $r;   // newest first
 			}

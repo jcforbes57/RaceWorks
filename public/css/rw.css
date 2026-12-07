@@ -999,6 +999,10 @@ table.grid tr.warn td { color: var(--orange); }
 .rc-car { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border: 1px solid var(--line-strong); border-left: 4px solid var(--yellow); border-radius: 4px; background: var(--bg-raise); font-size: 0.88rem; }
 .rc-car.has-penalty { border-left-color: var(--red); background: var(--red-tint); }
 .rc-car .rc-num { font: 700 1rem var(--mono); }
+/* Our car's banner is a button: click jumps to the message in the log. */
+button.rc-car { width: 100%; text-align: left; color: var(--text); font-family: inherit; cursor: pointer; }
+button.rc-car:hover { border-color: var(--text-3); }
+button.rc-car:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 .rc-chip { padding: 1px 8px; border-radius: 10px; font-size: 0.78rem; font-weight: 600; }
 .rc-chip.penalty { background: var(--red); color: #fff; }
 .rc-chip.warning { background: var(--yellow-tint); color: var(--yellow); border: 1px solid var(--yellow); }
@@ -1011,6 +1015,9 @@ table.grid tr.warn td { color: var(--orange); }
 .race-control .table-scroll { max-height: 480px; overflow-y: auto; }
 .rc-table thead th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
 .rc-table td { vertical-align: top; }
+.rc-table th:nth-child(2), .rc-table td.rc-turn { text-align: center; }
+.rc-table tr.rc-jump td { animation: rc-jump 2.5s ease-out; }
+@keyframes rc-jump { from { background: var(--yellow); color: #000; } }
 .rc-table tr.rc-session td { color: var(--text-3); font-style: italic; }
 .rc-table tr.rc-warning td:last-child { color: var(--yellow); }
 .rc-table tr.rc-penalty td:last-child { color: var(--red); font-weight: 700; }

@@ -3264,7 +3264,7 @@
 		var lap = find(id);
 		if (!lap) { return; }
 		state.editingId = id;
-		state.editSeen = { flag: lap.flag || null, is_pit: Number(lap.is_pit) || 0 };
+		state.editSeen = IE.seenOf(lap);
 		setFlag(lap.flag || 'G');
 		f.driver.value = lap.driver_person_id || '';
 		driverPrefilled = null;

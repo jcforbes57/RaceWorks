@@ -140,9 +140,10 @@ test('an edit reports whether anything changed, and does not touch other fields'
 });
 
 test('seen values are the flag and pit the browser had when the editor opened', () => {
-	assert.deepStrictEqual(IE.seenOf(lap({ flag: 'Y', is_pit: 1 })), { flag: 'Y', is_pit: 1 });
-	const l = IE.withSeen(lap({ flag: 'G' }), { flag: 'Y', is_pit: 0 });
-	assert.deepStrictEqual([l.flag_seen, l.is_pit_seen], ['Y', 0]);
+	assert.deepStrictEqual(IE.seenOf(lap({ flag: 'Y', is_pit: 1 })), { flag: 'Y', is_pit: 1, dash: null });
+	assert.strictEqual(IE.seenOf(lap({ dash_fuel_used_l: '12.40' })).dash, 12.4, 'the Used dash the browser had');
+	const l = IE.withSeen(lap({ flag: 'G' }), { flag: 'Y', is_pit: 0, dash: 12.4 });
+	assert.deepStrictEqual([l.flag_seen, l.is_pit_seen, l.dash_seen], ['Y', 0, 12.4]);
 });
 
 test('which cells are editable', () => {
