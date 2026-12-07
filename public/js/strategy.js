@@ -232,9 +232,9 @@
 				'elapsed', 'timeLeft', 'stint', 'tires', 'stop', 'notes'];
 		} else {
 			names = ['lap', 'incl', 'driver', 'flag', 'lapTime', 'sinceStop', 'added', 'fuelLeft', 'usedEst', 'usedDash', 'lapsToRes', 'timeToRes',
-				jugMode ? 'jugsToFull' : 'secsToFull', 'avgGreen', 'elapsed', 'timeLeft', 'lapsToGo', 'maxLaps', 'stopsLeft']
-				.concat(jugMode ? ['jugsToEnd'] : []).concat(['stint', 'tires', 'notes']);
+				'jugsToFull', 'secsToFull', 'avgGreen', 'elapsed', 'timeLeft', 'lapsToGo', 'maxLaps', 'stopsLeft', 'jugsToEnd', 'stint', 'tires', 'notes'];
 		}
+		names = S.inFueling(names, jugMode ? 'jugs' : 'rig');
 		var cols = names.map(function (n) { return COL[n]; });
 		// Logger channels chosen on the Logger data page, before Notes.
 		var lg = state.plan.logger;
@@ -350,10 +350,21 @@
 		});
 	}
 
+	/** What only one fueling mode has (a menu entry, a sentence of a legend) shows with that mode: data-fuel="jugs" or "rig". */
+	function applyFuelMode() {
+		var mode = state.plan.fueling === 'jugs' ? 'jugs' : 'rig';
+		eachDocument(function (doc) {
+			Array.prototype.forEach.call(doc.querySelectorAll('[data-fuel]'), function (el) { el.hidden = el.getAttribute('data-fuel') !== mode; });
+		});
+	}
+
 	function renderTable(rows) {
+		applyFuelMode();
 		COLS = buildCols(state.plan.fueling === 'jugs');
 		var head = $('sheet-head');
-		if (head.childElementCount !== COLS.length) {
+		var sig = COLS.map(function (c) { return c[0]; }).join('|');
+		if (head.childElementCount !== COLS.length || head.dataset.sig !== sig) {
+			head.dataset.sig = sig;
 			head.textContent = '';
 			COLS.forEach(function (c) {
 				var th = cell('th', c[0], c === COL.notes ? 'l' : '');
@@ -989,6 +1000,8 @@
 			lblEl.insertBefore(titled(kv('cal', dashCal.text.replace(/^dash cal /, '')), 'Dash ' + dashCal.text.replace(/^dash /, '') + ': ' + dashCal.title), lblEl.querySelector('i'));
 		}
 		var jugMode = s.fueling === 'jugs';
+		if (boot.canFueling) { fuelPn.querySelector('.lbl').insertBefore(fuelSwitch(jugMode), fuelPn.querySelector('.lbl i')); }
+		if (!jugMode) { rigFigures(figs, s, titled); }
 		if (jugMode) { figs.push(titled(kv('jugs full', jugs(s.jugsToFull)), 'Jugs to full'), titled(kv('jugs end', n1(s.jugsToEnd)), 'Jugs to the end of the race')); }
 		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
 			figs.push(titled(kv('add', '+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel), 'Add now to finish'));
@@ -1062,6 +1075,48 @@
 		paintPinned();
 	}
 
+	/** The Jugs / Rig switch in the Fuel card's header: the current mode in bold, a click asks, then changes the event. */
+	function fuelSwitch(jugMode) {
+		var b = document.createElement('button');
+		b.type = 'button';
+		b.className = 'fuel-mode';
+		b.title = 'Fueling for this event: ' + (jugMode ? 'jugs' : 'the fuel rig') + '. Click to switch.';
+		[['Jugs', jugMode], ['Rig', !jugMode]].forEach(function (m, i) {
+			if (i) { b.appendChild(document.createTextNode(' ⇄ ')); }
+			b.appendChild(cell('span', m[0], m[1] ? 'on' : ''));
+		});
+		b.addEventListener('click', function () {
+			if (!window.confirm('Changes fueling for every sheet at ' + boot.eventName + ' to ' + (jugMode ? 'the fuel rig' : 'jugs') + '.')) { return; }
+			b.disabled = true;
+			RW.postJSON('/strategy/' + planId + '/fueling', { fueling: jugMode ? 'rig' : 'jugs' })
+				.then(function (res) {
+					state.plan = res.plan;
+					adoptRevision(res.revision);
+					render();
+				})
+				.catch(function () { b.disabled = false; state.problem = 'Could not change the fueling. Check the connection.'; renderControl(); });
+		});
+		return b;
+	}
+	/**
+	 * The fuel rig's figures for the Fuel card: seconds to fill the tank, and how the latest stop went. A rig with no fill
+	 * time cannot work any of them out, so the card says what to set rather than showing blanks.
+	 */
+	function rigFigures(figs, s, titled) {
+		if (!s.plan.refuelRate) {
+			var a = document.createElement('a');
+			a.href = '/plans/' + planId + '/edit';
+			a.className = 'set-fill';
+			a.textContent = 'Set the fill time';
+			a.title = 'The fuel rig needs the time to fill an empty tank (Plan settings); until then the seconds figures are blank';
+			figs.push(a);
+			return;
+		}
+		if (s.secsToFull !== null) { figs.push(titled(kv('secs full', n1(s.secsToFull)), 'Seconds on the rig to fill the tank now')); }
+		var ls = s.lastStop;
+		if (ls && ls.pluggedS !== null) { figs.push(titled(kv('plugged', n1(ls.pluggedS) + ' s'), 'Seconds plugged in at the latest stop')); }
+		if (ls && ls.stopMs !== null) { figs.push(titled(kv('stop', fmtClock(ls.stopMs)), 'Length of the latest stop')); }
+	}
 	/** Laps on the set: the age most of its corners share (the oldest when they all differ). */
 	function setAge(s) {
 		var ages = s.cornerLaps ? Object.keys(s.cornerLaps).map(function (p) { return s.cornerLaps[p]; }) : [];

@@ -847,6 +847,10 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .readout.panels .pn.stops.now .big { color: var(--red); }
 .readout.panels .band { display: inline-block; padding: 0 7px; border-radius: 3px; font-weight: 700; }
 .readout.panels .pn.fuel .big { display: flex; align-items: baseline; gap: 8px; }
+.readout.panels .pn .lbl button.fuel-mode { font: inherit; letter-spacing: 0; text-transform: none; color: var(--text-3); background: none; border: 1px solid var(--line-strong); border-radius: 9px; padding: 0 6px; cursor: pointer; }
+.readout.panels .pn .lbl button.fuel-mode .on { color: var(--text); font-weight: 700; }
+.readout.panels .pn .lbl button.fuel-mode:hover { border-color: var(--cyan); }
+.readout.panels .pn .subs a.set-fill { color: var(--yellow); font-weight: 700; }
 .readout.panels .pn.fuel .big .band { font-size: 1.6rem; line-height: 1.2; }
 .readout.panels .pn.fuel .big .band.res { font-size: 0.86rem; line-height: 1.4; }
 .readout.panels .pn.pace .big { font-size: 1.7rem; }

@@ -1223,6 +1223,25 @@ $slPlan = fn () => $a->insert('strategy_plans', ['event_id' => $event, 'entry_id
 	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
 $slDrivers = fn (string $pl) => array_map(fn ($r) => $r['driver_person_id'], $a->all('SELECT driver_person_id FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $pl]));
 $sp = $slPlan();
+// The fueling switch on a sheet: changes the event, moves every sheet's revision, is audited, refuses anything but rig and jugs.
+$fuSheet2 = $a->insert('strategy_plans', ['event_id' => $event, 'entry_id' => $entry, 'name' => 'FU2', 'race_length_ms' => 900000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$fuSet = function (string $planId, $mode) use ($ctl) {
+	$req = new \RaceWorks\Core\Request('POST', '/strategy/' . $planId . '/fueling');
+	(new ReflectionProperty($req, 'rawBody'))->setValue($req, json_encode(['fueling' => $mode]));
+	return $ctl->setFueling($req, $planId);
+};
+$fuRev = fn (string $planId) => (int) $a->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+$fuBefore = [$fuRev($sp), $fuRev($fuSheet2)];
+$fuRes = $fuSet($sp, 'jugs');
+check($fuRes->status === 200 && $a->value('SELECT fueling FROM events WHERE id = :id AND team_id = :team_id', ['id' => $event]) === 'jugs'
+	&& json_decode($fuRes->body, true)['plan']['fueling'] === 'jugs', 'fueling switch: the event changes and the answer carries the new mode');
+check($fuRev($sp) === $fuBefore[0] + 1 && $fuRev($fuSheet2) === $fuBefore[1] + 1, 'fueling switch: every sheet at the event gets a new revision');
+check((int) $a->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :team_id AND entity_type = 'events' AND entity_id = :id AND changes LIKE '%fueling%'", ['id' => $event]) >= 1, 'fueling switch: audited on the event');
+check($fuSet($sp, 'tanker')->status === 422 && $fuSet($sp, null)->status === 422 && $a->value('SELECT fueling FROM events WHERE id = :id AND team_id = :team_id', ['id' => $event]) === 'jugs', 'fueling switch: any other value is refused and changes nothing');
+$fuSet($sp, 'rig');
+check($a->value('SELECT fueling FROM events WHERE id = :id AND team_id = :team_id', ['id' => $event]) === 'rig', 'fueling switch: and back');
+check(\RaceWorks\Core\Perm::roleCan('engineer', 'core.edit') && !\RaceWorks\Core\Perm::roleCan('viewer', 'core.edit'), 'fueling switch: the route needs core.edit (engineers yes, viewers no)');
 $ids = array_map(fn () => Uuid::v7(), range(0, 5));
 [$saved] = $sl($sp, [$slLap($ids[0], 1, ['driver_person_id' => $drvA]), $slLap($ids[2], 3), $slLap($ids[1], 2)]);
 check(count($saved) === 3 && $slDrivers($sp) === [$drvA, $drvA, $drvA], 'saveLaps: new rows with no driver take the previous row\'s, a batch carrying it down in seq order');

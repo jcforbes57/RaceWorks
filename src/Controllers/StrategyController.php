@@ -389,6 +389,9 @@ final class StrategyController {
 				'planId' => $plan['id'],
 				'me' => Auth::userId(),
 				'canEdit' => can('strategy.edit'),
+				// The Fuel card's Jugs / Rig switch changes the event, so it needs the right to edit events.
+				'canFueling' => can('core.edit') && can('strategy.edit'),
+				'eventName' => $event['name'],
 				// This person's saved run-sheet layout (null: the default), for public/js/sheet-layout.js.
 				'layout' => Auth::userId() !== null ? \RaceWorks\UserPrefs::get(db(), Auth::userId(), \RaceWorks\UserPrefs::SHEET_LAYOUT) : null,
 				'revision' => (int) $plan['revision'],
@@ -1129,6 +1132,22 @@ final class StrategyController {
 			$rates[$r['person_id']] = ['green_l' => $r['fuel_green_l'], 'caution_l' => $r['fuel_caution_l'], 'save_l' => $r['fuel_save_l']];
 		}
 		return $rates;
+	}
+
+	/**
+	 * Switch the event's fueling between the rig and jugs from a sheet. The mode belongs to the event (Edit event shows
+	 * the same field), so every sheet at the event changes: their revisions move and each picks it up on its next poll.
+	 */
+	public function setFueling(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$mode = (string) ($request->json()['fueling'] ?? '');
+		if (!in_array($mode, ['rig', 'jugs'], true)) {
+			return Response::json(['error' => 'fueling must be rig or jugs'], 422);
+		}
+		scope()->update('events', $plan['event_id'], ['fueling' => $mode]);   // audited with the before and after
+		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE team_id = :team_id AND event_id = :event', ['event' => $plan['event_id']]);
+		$fresh = $this->plan($id);
+		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh)]);
 	}
 
 	/**
