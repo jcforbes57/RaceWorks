@@ -208,6 +208,9 @@
 		var tires = p.startTires ? Object.assign({}, p.startTires.tires) : {};
 		var tireSetId = p.startTires ? p.startTires.set_id || null : null;
 		var lapsOnTires = 0;
+		// Laps each corner's tire has run on this sheet: a tire swapped at a stop starts again while the others go on.
+		var cornerLaps = {};
+		Object.keys(tires).forEach(function (pos) { cornerLaps[pos] = 0; });
 		var stintMs = 0;
 		var stintDriver = null;
 		var stops = 0;
@@ -381,12 +384,14 @@
 
 			// Tires this lap ran on. Tires fitted at a stop run from the next lap.
 			lapsOnTires += 1;
+			Object.keys(tires).forEach(function (pos) { cornerLaps[pos] = (cornerLaps[pos] || 0) + 1; });
 			row.tires = Object.assign({}, tires);
 			row.tireSetId = tireSetId;
 			row.lapsOnTires = lapsOnTires;
 			var stop = lap.stop_data || null;
 			if (isPit && stop && stop.tires) {
 				tires = Object.assign({}, tires, stop.tires);
+				Object.keys(stop.tires).forEach(function (pos) { cornerLaps[pos] = 0; });
 				tireSetId = stop.tire_set_id || null;
 				lapsOnTires = 0;
 				row.tireChange = true;
@@ -606,6 +611,7 @@
 			tires: tires,
 			tireSetId: tireSetId,
 			lapsOnTires: lapsOnTires,
+			cornerLaps: cornerLaps,
 			fueling: p.fueling,
 			jugFill: p.jugFill,
 			jugFillSource: p.jugFillSource,

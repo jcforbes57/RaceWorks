@@ -322,6 +322,13 @@
 	}
 	function applyCards() {
 		if (!cardsAvailable() || !prefs.cards) { return; }
+		// Cards added since the list was saved join it, after the card they follow, once.
+		var upd = window.RWLayout.withNewCards(prefs.cards, prefs.cardsSeen);
+		if (upd.cards.join() !== prefs.cards.join() || !prefs.cardsSeen) {
+			prefs.cards = upd.cards;
+			prefs.cardsSeen = upd.seen;
+			save();
+		}
 		window.RWLayout.useCards(prefs.cards);
 	}
 
@@ -413,6 +420,7 @@
 		pop.appendChild(note);
 		pop.appendChild(RL.cardsEditor(RL.cards(RL.current()), function (list) {
 			prefs.cards = list.filter(function (c) { return c.on; }).map(function (c) { return c.key; });
+			prefs.cardsSeen = list.map(function (c) { return c.key; });
 			RL.useCards(prefs.cards);
 			save();
 			if (!userSized) { watchFit(); }
@@ -421,6 +429,7 @@
 		row.className = 'cards-pop-foot';
 		[['Default', function () {
 			delete prefs.cards;
+			delete prefs.cardsSeen;
 			RL.useDefault();
 			save();
 			closeCards();

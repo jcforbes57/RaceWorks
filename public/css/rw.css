@@ -815,6 +815,7 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .readout.panels > .pn.fuel { border-color: var(--cyan); }
 .readout.panels > .pn.pace { border-color: var(--yellow); }
 .readout.panels > .pn.drv { border-color: #9575cd; }
+.readout.panels > .pn.tires { border-color: #4ea1ff; }
 .readout.panels > .pn.gaps { border-color: #e57373; }
 .readout.panels .pn .lbl { display: flex; justify-content: space-between; font: 600 0.62rem var(--font); text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-3); }
 .readout.panels .pn .lbl i { font-style: normal; letter-spacing: 0; text-transform: none; color: var(--text-3); font-weight: 500; }
@@ -849,6 +850,8 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .readout.panels .pn.fuel .big .band { font-size: 1.6rem; line-height: 1.2; }
 .readout.panels .pn.fuel .big .band.res { font-size: 0.86rem; line-height: 1.4; }
 .readout.panels .pn.pace .big { font-size: 1.7rem; }
+.readout.panels .pn.tires .big { font-size: 1.7rem; }
+.readout.panels .pn.tires .subs { font-size: 0.68rem; }
 .readout.panels .pn.pace .subs { font-size: 0.68rem; }
 .readout.panels .pn.pace .subs .sep { margin: 0 3px; }
 .readout.panels .pn .subs .best { color: #b39ddb; font-weight: 700; }

@@ -860,6 +860,7 @@ test('tires: start set, change at a stop from the next lap, single tire swap', (
 	assert.strictEqual(r.rows[4].tires.FR, 'x9', 'single swap');
 	assert.strictEqual(r.rows[4].tires.FL, 'b1', 'the other three stay');
 	assert.strictEqual(r.summary.lapsOnTires, 1);
+	assert.deepStrictEqual(r.summary.cornerLaps, { FL: 3, FR: 1, RL: 3, RR: 3 }, 'each corner counts its own laps: only the swapped tire starts again');
 });
 
 test('qualifying helpers: delta to best and new-best flag', () => {

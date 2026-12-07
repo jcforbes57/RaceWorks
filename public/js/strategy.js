@@ -1038,28 +1038,19 @@
 		inner.lastChild.appendChild(cell('i', 'last lap'));
 		inner.appendChild(cell('div', fmt(s.lastMs) || '—', 'big'));
 		var stintCls = { ok: 'good', near: 'warn', over: 'bad' }[s.stintState] || '';
-		var tiresSp = null;
-		if (s.tires && Object.keys(s.tires).length) {
-			var tn = cell('span', setLabel(s.tireSetId, s.tires), 'tires');
-			tn.title = tiresTitle(s.tires);
-			tiresSp = seg(tn, ' ', ['·'], ' ', kv('laps', String(s.lapsOnTires), true));
-		}
 		var paceLines = [
 			[kv('avg green', fmt(s.avgGreenMs)), kv('best', fmt(s.bestMs))],
 			[kv('stint', fmtClock(s.stintMs), false, stintCls)]
 		];
 		paceLines[0][1].classList.add('best');
-		if (tiresSp) { paceLines[1].push(tiresSp); }
 		subLines(inner, paceLines);
-		if (s.tires && Object.keys(s.tires).length) {
-			inner.appendChild(cell('div', tiresTitle(s.tires), 'corners'));
-		}
 		det.appendChild(inner);
 		if (state.paceOpen === undefined) { state.paceOpen = !(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); }
 		det.open = state.paceOpen;
 		det.addEventListener('toggle', function () { state.paceOpen = det.open; });
 		pace.appendChild(det);
 		box.appendChild(pace);
+		box.appendChild(tiresCard(s));
 
 		// Gaps: from the live session (public/js/sheet-layout.js), so it draws with the rest.
 		if (window.RWLayout) {
@@ -1069,6 +1060,56 @@
 
 		pinData = { s: s, pi: pi, dv: dv, dp: dv ? driveParts(s) : null };
 		paintPinned();
+	}
+
+	/** Laps on the set: the age most of its corners share (the oldest when they all differ). */
+	function setAge(s) {
+		var ages = s.cornerLaps ? Object.keys(s.cornerLaps).map(function (p) { return s.cornerLaps[p]; }) : [];
+		if (!ages.length) { return s.lapsOnTires; }
+		var count = {};
+		ages.forEach(function (a) { count[a] = (count[a] || 0) + 1; });
+		return ages.reduce(function (best, a) { return count[a] > count[best] || (count[a] === count[best] && a > best) ? a : best; }, ages[0]);
+	}
+	/**
+	 * The Tires card: the set on the car (with its brand), laps on it as the headline, and, only when a corner is not
+	 * like the rest, that corner's tire and age. The serials of all four are on hover.
+	 */
+	function tiresCard(s) {
+		var pn = document.createElement('div');
+		pn.className = 'pn tires';
+		var have = s.tires && Object.keys(s.tires).length;
+		var lbl = cell('div', 'Tires', 'lbl');
+		lbl.appendChild(cell('i', have ? 'on the car' : ''));
+		pn.appendChild(lbl);
+		if (!have) {
+			var none = cell('div', '—', 'big stale');
+			none.appendChild(cell('small', 'no tires recorded'));
+			pn.appendChild(none);
+			return pn;
+		}
+		// The set's age is what most of its corners have run (a single swapped tire starts again on its own).
+		var age0 = setAge(s);
+		var big = cell('div', String(age0), 'big');
+		big.appendChild(cell('small', age0 === 1 ? 'lap' : 'laps'));
+		pn.appendChild(big);
+		pn.title = tiresTitle(s.tires);
+		var st = s.tireSetId ? setById[s.tireSetId] : null;
+		var name = setLabel(s.tireSetId, s.tires);
+		var brand = st && st.brand ? st.brand : '';
+		var lines = [[seg([name, 'v'], brand ? ' · ' + brand : '')]];
+		if (s.lap) { lines.push([kv('this race', String(s.lap), false, '', ''), seg(' laps')]); }
+		// A corner shows only when it differs: another tire than the set's, or a different age than the set's.
+		var odd = TI.positions.filter(function (pos) {
+			var age = s.cornerLaps ? s.cornerLaps[pos] : undefined;
+			var other = st && st.tires[pos] && st.tires[pos] !== s.tires[pos];
+			return s.tires[pos] && (other || (age !== undefined && age !== age0));
+		});
+		odd.forEach(function (pos) {
+			var age = s.cornerLaps && s.cornerLaps[pos] !== undefined ? s.cornerLaps[pos] : age0;
+			lines.push([seg([pos + ' ' + serialOf(s.tires[pos]), 'k'], ' · ', kv('', age + ' ' + (age === 1 ? 'lap' : 'laps')))]);
+		});
+		subLines(pn, lines);
+		return pn;
 	}
 
 	// ── The pinned line ────────────────────────────────────────────────────

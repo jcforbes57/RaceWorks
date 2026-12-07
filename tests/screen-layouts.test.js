@@ -139,6 +139,11 @@ test('a saved card list is read as ids: bad and repeated ones dropped, over 16 c
 	assert.deepStrictEqual(L.cardIds([]), []);
 });
 
+test('read keeps the cards the saved list has been brought up to date with', () => {
+	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', cards: ['race'], cardsSeen: ['race', 'pace', 'pace', 'x y'] }).cardsSeen, ['race', 'pace']);
+	assert.strictEqual('cardsSeen' in L.read({ v: 1, active: 'engineer', cards: ['race'] }), false);
+});
+
 test('read keeps the hidden lap table columns per window, drops what is not a list of column keys', () => {
 	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', columns: { laps: ['tires', 'tires', 'x y', 'notes'], 'bad id': ['a'], other: [] } }).columns, { laps: ['tires', 'notes'] });
 	assert.strictEqual('columns' in L.read({ v: 1, active: 'engineer', columns: ['tires'] }), false);
