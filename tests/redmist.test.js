@@ -350,9 +350,11 @@ test('the feed: subscribes, takes the snapshot, then patches (one sent before th
 	assert.strictEqual(made.length, 2);
 	assert.strictEqual(feed.status.state, 'live');
 	assert.deepStrictEqual(feed.session.crossings('979').map((x) => x.lap), [5, 6, 7]);
-	// The snapshot is read again every 5 s while connected, as Red Mist's web app does.
+	// Once the session is named, the snapshot is read again every 15 s.
 	const reads = fetchFn.calls.length;
-	await clock.advance(5000); await flush(); await flush();
+	await clock.advance(14000); await flush(); await flush();
+	assert.strictEqual(fetchFn.calls.length, reads);
+	await clock.advance(1000); await flush(); await flush();
 	assert.strictEqual(fetchFn.calls.length, reads + 1);
 	assert.strictEqual(fetchFn.inits[0].headers.Authorization, undefined, 'anonymous without a token');
 	feed.stop();
@@ -473,6 +475,85 @@ test('the feed: a snapshot the same as the last is no news, so a frozen Red Mist
 	assert.ok(texts.some((t) => /no update from Red Mist for 45 s/.test(t)), 'closed for quiet');
 	await clock.advance(6000); await flush(); await flush();
 	assert.strictEqual(feed.lastData, first, 'the same frozen state on a new connection is no news either');
+	feed.stop();
+});
+
+test('an older snapshot never undoes a newer patch: fields it set, a lap count, a new session', () => {
+	const at = P.toMs(row('979', 5).ttm);
+	const s = new RM.Session();
+	s.applyState(P.snapshotAt(rows, at), START);
+	const since = s.seq;   // the next snapshot is asked for now…
+	const flag = new Array(38).fill(null);
+	flag[15] = 2; flag[5] = '05:00:00';
+	s.applySessionPatch(flag, START + 1000);   // …and these patches land before it does
+	s.applyCarPatches([P.carArray(row('979', 6))], START + 1000);
+	const old = P.snapshotAt(rows, at, { name: 'Renamed' });   // still lap 5, green, 06:00:00 to go
+	assert.strictEqual(s.applyState(old, START + 2000, since), true);
+	assert.strictEqual(s.flag, 'Yellow', 'the patch\'s flag stands');
+	assert.strictEqual(s.timeToGo, '05:00:00');
+	assert.strictEqual(s.name, 'Renamed', 'a field no patch set since is taken');
+	assert.strictEqual(s.byNumber('979').laps, 6, 'the patch\'s lap count stands');
+	assert.deepStrictEqual(s.crossings('979').map((x) => x.lap), [5, 6]);
+	// Even a snapshot asked for later never lowers a lap count.
+	s.applyState(old, START + 3000);
+	assert.strictEqual(s.byNumber('979').laps, 6);
+	// A patch names session 36: a snapshot of 35 asked for before it is dropped; one of 36 starts the new session.
+	const since2 = s.seq;
+	const next = new Array(38).fill(null);
+	next[2] = 36;
+	s.applySessionPatch(next, START + 4000);
+	assert.strictEqual(s.sessionId, '35', 'a patch never switches the session itself');
+	assert.ok(s.newSessionPending());
+	assert.strictEqual(s.applyState(P.snapshotAt(rows, at), START + 5000, since2), false);
+	assert.strictEqual(s.byNumber('979').laps, 6);
+	assert.strictEqual(s.applyState(P.snapshotAt(rows, P.toMs(row('979', 2).ttm), { sid: 36 }), START + 6000, since2), true);
+	assert.strictEqual(s.sessionId, '36');
+	assert.ok(!s.newSessionPending());
+	assert.strictEqual(s.byNumber('979').laps, 2, 'a new session starts afresh');
+});
+
+test('the feed: a 429 on the snapshot doubles the wait, up to a minute; a read that works goes back to 15 s', async () => {
+	const clock = fakeClock();
+	const { FakeWS, made } = fakeSockets(hubServer());
+	const snap = P.snapshotAt(rows, P.toMs(row('979', 5).ttm));
+	let limited = false;
+	const fetchFn = fakeFetch(() => (limited ? { status: 429 } : { status: 200, body: snap }));
+	const feed = new RM.Feed({ eventId: 540, fetch: fetchFn, WebSocket: FakeWS, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+	feed.start();
+	await clock.advance(10); await flush(); await flush(); await flush(); await flush();
+	assert.strictEqual(feed.status.state, 'live');
+	limited = true;
+	const times = [];
+	const orig = fetchFn.calls.push.bind(fetchFn.calls);
+	fetchFn.calls.push = (u) => { times.push(clock.t - START); return orig(u); };
+	// Patches keep coming meanwhile, so the connection stays up.
+	const tick = async (secs) => {
+		for (let i = 0; i < secs / 10; i++) {
+			made[0].receive(RM.frame([1, {}, null, 'ReceiveCarPatches', [[P.carArray(row('979', 6 + (i % 2)))]], []]));
+			await clock.advance(10000); await flush();
+		}
+	};
+	await tick(200);
+	assert.strictEqual(made.length, 1);
+	const gaps = times.slice(1).map((t, i) => Math.round((t - times[i]) / 1000));
+	assert.deepStrictEqual([Math.round(times[0] / 1000)].concat(gaps).slice(0, 5), [15, 15, 30, 60, 60]);
+	limited = false;
+	const n = times.length;
+	await tick(140);
+	const after = times.slice(n - 1).map((t, i, all) => (i ? Math.round((t - all[i - 1]) / 1000) : null)).slice(2);
+	assert.ok(after.length >= 2 && after.every((g) => g === 15), String(after));
+	feed.stop();
+});
+
+test('an access token never shows in a status or error text', async () => {
+	function Refusing(url) { throw new Error('Failed to construct WebSocket: ' + url + ' is invalid'); }
+	const feed = new RM.Feed({ eventId: 540, hub: 'wss://hub.test/x', WebSocket: Refusing, token: () => Promise.resolve('SECRET-TOKEN'),
+		fetch: fakeFetch(() => ({ status: 404 })), setTimeout: () => 0, clearTimeout: () => {} });
+	feed.start();
+	await flush(); await flush(); await flush();
+	assert.strictEqual(feed.status.state, 'retrying');
+	assert.ok(!/SECRET-TOKEN/.test(feed.status.text), feed.status.text);
+	assert.match(feed.status.text, /access_token=…/);
 	feed.stop();
 });
 

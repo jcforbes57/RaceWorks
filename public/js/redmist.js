@@ -70,6 +70,11 @@
 		this.flagCode = 0;
 		this.isLive = null;
 		this.lastUpdated = null;
+		// Which patch last set each field (patch count, this.seq): a snapshot
+		// asked for before then is older than that field and leaves it alone.
+		if (this.seq === undefined) { this.seq = 0; }
+		this.fieldSeq = {};       // session field index → seq
+		this.patchSession = null; // { id, seq }: a session id a patch named that the snapshot hasn't confirmed
 	};
 
 	/** The car with this number (Red Mist keys cars by number), made if new. */
@@ -83,30 +88,59 @@
 			c.lastPitMs = null; c.lastLapPitted = null; c.lapIncludedPit = false; c.lat = null; c.lon = null; c.speedMph = null;
 			c.lapPercent = null; c.projectedMs = null; c.penaltyLaps = 0; c.penaltyWarnings = 0; c.blackFlags = 0; c.stale = false;
 			c.trackFlag = 0; c.sectors = [];
+			c.fieldSeq = {};      // car field index → the patch that last set it
 		}
 		return c;
 	};
 
 	/**
-	 * The snapshot (GetCurrentSessionState, one SessionState array): every
-	 * field, applied like a patch, so a reconnect keeps each car's history
-	 * and crossings (a new session id still starts afresh).
+	 * A snapshot (GetCurrentSessionState): every field, merged like a patch,
+	 * so a reconnect keeps each car's history and crossings. It is the only
+	 * place the session id is taken from: a different id is a new session,
+	 * started afresh as Race Monitor's $B does; an id of 0 names no session
+	 * and changes nothing.
+	 *
+	 * since: this.seq when the snapshot was asked for (omitted: newest).
+	 * A snapshot is older than any patch after that, so:
+	 *  - a field such a patch set (session or car) keeps the patch's value;
+	 *  - it is dropped whole when such a patch named another session id;
+	 *  - a car's completed-lap count never goes down (nor its race and lap time with it).
+	 * Returns false when dropped.
 	 */
-	/**
-	 * A snapshot (GetCurrentSessionState): the only place the session id is
-	 * taken from. A different id is a new session: start afresh, as Race
-	 * Monitor's $B does; the snapshot's cars then fill it. An id of 0 names
-	 * no session and changes nothing.
-	 */
-	Session.prototype.applyState = function (a, now) {
+	Session.prototype.applyState = function (a, now, since) {
 		if (!Array.isArray(a)) { return false; }
-		if (has(a, S.sessionId) && Number(a[S.sessionId]) > 0) {
-			var id = String(a[S.sessionId]);
+		if (since === undefined) { since = Infinity; }
+		var id = has(a, S.sessionId) && Number(a[S.sessionId]) > 0 ? String(a[S.sessionId]) : null;
+		var ps = this.patchSession;
+		if (ps && ps.seq > since && id !== ps.id) { return false; }
+		if (ps && id === ps.id) { this.patchSession = null; }
+		if (id !== null) {
 			if (this.sessionId !== '' && id !== this.sessionId) { this.reset(); }
 			if (id !== this.sessionId) { this.startedAt = null; }
 			this.sessionId = id;
 		}
-		return this.applySessionPatch(a, now);
+		var self = this;
+		var b = a.slice();
+		for (var i = 0; i < b.length; i++) {
+			if ((this.fieldSeq[i] || 0) > since) { b[i] = null; }
+		}
+		if (has(b, S.carPositions) && Array.isArray(b[S.carPositions])) {
+			b[S.carPositions] = b[S.carPositions].map(function (p) {
+				if (!Array.isArray(p) || !has(p, C.number)) { return p; }
+				var c = self.byNumber(String(p[C.number]));
+				if (!c) { return p; }
+				var q = p.slice();
+				for (var k = 0; k < q.length; k++) {
+					if ((c.fieldSeq && c.fieldSeq[k] || 0) > since) { q[k] = null; }
+				}
+				if (has(q, C.lastLapCompleted) && c.laps !== null && Number(q[C.lastLapCompleted]) < c.laps) {
+					q[C.lastLapCompleted] = null; q[C.totalTime] = null; q[C.lastLapTime] = null;
+				}
+				return q;
+			});
+		}
+		this.merge(b, now);
+		return true;
 	};
 
 	/** Red Mist names a session: an id and a name, both from the snapshot. */
@@ -121,8 +155,40 @@
 	 * (applyState). Entries and full car positions in it are applied too.
 	 */
 	Session.prototype.applySessionPatch = function (a, now) {
-		now = now || Date.now();
 		if (!Array.isArray(a)) { return false; }
+		var seq = ++this.seq;
+		for (var i = 0; i < a.length; i++) {
+			if (has(a, i)) { this.fieldSeq[i] = seq; }
+		}
+		// A patch naming another session id: remembered (a snapshot from before it is stale), never applied.
+		if (has(a, S.sessionId) && Number(a[S.sessionId]) > 0 && String(a[S.sessionId]) !== this.sessionId) {
+			this.patchSession = { id: String(a[S.sessionId]), seq: seq };
+		}
+		if (has(a, S.carPositions)) { this.markCars(a[S.carPositions], seq); }
+		return this.merge(a, now);
+	};
+
+	/** A session newer than the one held, named by a patch and not yet confirmed by a snapshot. */
+	Session.prototype.newSessionPending = function () {
+		return !!this.patchSession && this.patchSession.id !== this.sessionId;
+	};
+
+	/** Each field of each car patch, marked with the patch that set it. */
+	Session.prototype.markCars = function (list, seq) {
+		if (!Array.isArray(list)) { return; }
+		for (var i = 0; i < list.length; i++) {
+			var p = list[i];
+			if (!Array.isArray(p) || !has(p, C.number) || p[C.number] === '') { continue; }
+			var c = this.carNo(p[C.number]);
+			for (var k = 0; k < p.length; k++) {
+				if (has(p, k)) { c.fieldSeq[k] = seq; }
+			}
+		}
+	};
+
+	/** The fields of a session array that aren't nil, taken over the held ones (patch and snapshot alike). */
+	Session.prototype.merge = function (a, now) {
+		now = now || Date.now();
 		if (has(a, S.eventId)) { this.eventId = a[S.eventId]; }
 		if (has(a, S.sessionName)) { this.name = String(a[S.sessionName]); }
 		if (has(a, S.lapsToGo)) { this.lapsToGo = String(a[S.lapsToGo]); }
@@ -142,7 +208,7 @@
 				if (e[3]) { self.setClass(c, e[3]); }
 			});
 		}
-		if (has(a, S.carPositions)) { this.applyCarPatches(a[S.carPositions], now); }
+		if (has(a, S.carPositions)) { this.applyCars(a[S.carPositions], now); }
 		this.updatedAt = now;
 		return true;
 	};
@@ -159,6 +225,12 @@
 	 * history point, as Race Monitor's $G and $J do.
 	 */
 	Session.prototype.applyCarPatches = function (list, now) {
+		if (!Array.isArray(list)) { return false; }
+		this.markCars(list, ++this.seq);
+		return this.applyCars(list, now);
+	};
+
+	Session.prototype.applyCars = function (list, now) {
 		now = now || Date.now();
 		if (!Array.isArray(list)) { return false; }
 		var changed = false;
@@ -336,7 +408,7 @@
 		var self = this;
 		return new Promise(function (resolve, reject) {
 			var ws;
-			try { ws = self.ws = new self.WS(self.url); } catch (e) { reject(e); return; }
+			try { ws = self.ws = new self.WS(self.url); } catch (e) { reject(new Error(scrub(e && e.message ? e.message : 'could not connect'))); return; }
 			ws.binaryType = 'arraybuffer';
 			var shook = false;
 			var buffer = new Uint8Array(0);
@@ -427,6 +499,7 @@
 
 	Hub.prototype.ended = function (reason) {
 		if (this.closed) { return; }
+		reason = scrub(reason);
 		this.closed = true;
 		if (this.timer) { this.clearTimeout(this.timer); }
 		if (this.deadline) { this.clearTimeout(this.deadline); }
@@ -436,13 +509,20 @@
 		this.closeHandlers.forEach(function (fn) { try { fn(reason); } catch (e) { /* ignore */ } });
 	};
 
+	/** Text safe to show or log: an access token in a URL is cut out. */
+	function scrub(text) {
+		return String(text).replace(/access_token=[^&\s'"]*/g, 'access_token=…');
+	}
+
 	// ── Feed ────────────────────────────────────────────────────────────────
 
 	var BACKOFF_MS = [1000, 2000, 4000, 8000, 15000, 30000, 60000];
 	var QUIET_CLOSE_MS = 45000;   // connected but nothing for this long: close and retry (on the backoff)
 	var PROBE_EVERY_MS = 120000;
 	var PROBE_QUIET_MS = 15000;
-	var SNAPSHOT_EVERY_MS = 5000; // Red Mist's web app re-reads the snapshot this often while live
+	var SNAPSHOT_FIRST_MS = 5000;   // re-read the snapshot this often until it names the session
+	var SNAPSHOT_EVERY_MS = 15000;  // then this often (Red Mist's web app: 5 s; every tab here polls on its own)
+	var SNAPSHOT_MAX_MS = 60000;    // a 429 doubles the wait, up to this
 	var NAMED_WITHIN_MS = 30000;  // connected this long without a named session: close and retry
 
 	/**
@@ -526,7 +606,7 @@
 			return self.fetch(url, { headers: headers });
 		}).then(function (r) {
 			if (r.status === 404) { return null; }
-			if (!r.ok) { throw new Error('Red Mist answered ' + r.status); }
+			if (!r.ok) { var err = new Error('Red Mist answered ' + r.status); err.status = r.status; throw err; }
 			return r.arrayBuffer().then(function (b) { return MsgPack.decode(new Uint8Array(b)); });
 		});
 	};
@@ -545,18 +625,24 @@
 			self.apply(kind, arg);
 		};
 		var opened = this.now();
-		// Re-read the snapshot every SNAPSHOT_EVERY_MS while connected, as
-		// Red Mist's web app does: it alone names the session, and it covers
-		// patches lost or never sent. A failed read (a 429, a timeout) waits
-		// for the next; no live session at the first read closes the hub
-		// (the backoff paces the next look); later, the state so far stands.
+		// Re-read the snapshot while connected, as Red Mist's web app does:
+		// it alone names the session, and it covers patches lost or never
+		// sent. Every SNAPSHOT_FIRST_MS until the session is named, then
+		// every SNAPSHOT_EVERY_MS; a 429 doubles the wait (up to
+		// SNAPSHOT_MAX_MS) until a read succeeds. A failed read waits for the
+		// next; no live session at the first read closes the hub (the backoff
+		// paces the next look); later, the state so far stands. A patch that
+		// names another session id reads it at once.
 		// A snapshot the same as the last one (on this connection or the one
 		// before) is no news: Red Mist answering with a frozen state has gone
 		// quiet as surely as silence.
+		var slow = 0;
 		var poll = function () {
 			self.pollTimer = null;
 			if (self.hub !== hub || hub.closed) { return; }
+			var since = self.session.seq;
 			self.snapshot().then(function (state) {
+				slow = 0;
 				if (self.hub !== hub || hub.closed) { return; }
 				if (state === null) {
 					if (!ready) { hub.stop('no live session'); }
@@ -565,7 +651,12 @@
 				var text = JSON.stringify(state);
 				var same = text === self.lastSnap;
 				self.lastSnap = text;
-				if (!same) { self.session.applyState(state, self.now()); }
+				if (!same && !self.session.applyState(state, self.now(), since)) {
+					// Older than a patch that named a new session: read again now.
+					self.lastSnap = '';
+					same = true;
+					if (!self.pollTimer) { self.pollTimer = self.setTimeout(poll, 0); }
+				}
 				if (!ready) {
 					ready = true;
 					queue.splice(0).forEach(function (q) { self.apply(q[0], q[1]); });
@@ -576,20 +667,29 @@
 					self.setStatus('live', 'Red Mist');
 					self.watchQuiet(hub);
 				}
-			}, function () { /* the next poll tries again */ }).then(function () {
+			}, function (err) {
+				if (err && err.status === 429) { slow = Math.min(Math.max(slow * 2, SNAPSHOT_EVERY_MS), SNAPSHOT_MAX_MS); }
+			}).then(function () {
 				if (self.hub !== hub || hub.closed) { return; }
 				if (self.status.state !== 'live' && self.now() - opened >= NAMED_WITHIN_MS) {
 					hub.stop('no session from Red Mist in ' + Math.round(NAMED_WITHIN_MS / 1000) + ' s');
 					return;
 				}
-				if (!self.pollTimer) { self.pollTimer = self.setTimeout(poll, SNAPSHOT_EVERY_MS); }
+				var wait = self.session.named() ? SNAPSHOT_EVERY_MS : SNAPSHOT_FIRST_MS;
+				if (!self.pollTimer) { self.pollTimer = self.setTimeout(poll, Math.max(wait, slow)); }
 			});
 		};
 		this.token().then(null, function () { return null; }).then(function (token) {
 			if (!self.running) { return; }
 			hub = self.hub = new Hub(token ? self.hubUrl + (self.hubUrl.indexOf('?') < 0 ? '?' : '&') + 'access_token=' + encodeURIComponent(token) : self.hubUrl,
 				{ WebSocket: self.opts.WebSocket, setTimeout: self.setTimeout, clearTimeout: self.clearTimeout, now: self.now });
-			hub.on('ReceiveSessionPatch', function (p) { take('session', p); });
+			hub.on('ReceiveSessionPatch', function (p) {
+				take('session', p);
+				if (self.hub === hub && ready && self.session.newSessionPending()) {
+					if (self.pollTimer) { self.clearTimeout(self.pollTimer); self.pollTimer = null; }
+					poll();
+				}
+			});
 			hub.on('ReceiveCarPatches', function (p) { take('cars', p); });
 			// A reset keeps what we have until the snapshot says otherwise: a
 			// new session id there starts afresh (applyState), the same id
