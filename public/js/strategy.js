@@ -1910,25 +1910,25 @@
 	var CAR_SVG_NS = 'http://www.w3.org/2000/svg';
 	function carOutline() {
 		var svg = document.createElementNS(CAR_SVG_NS, 'svg');
-		svg.setAttribute('viewBox', '0 0 100 230');
+		svg.setAttribute('viewBox', '0 0 100 200');
 		svg.setAttribute('class', 'tire-car-outline');
 		svg.setAttribute('aria-hidden', 'true');
 		svg.setAttribute('focusable', 'false');
 		[
 			// body: rounded nose, front fenders, narrower doors, wide rear haunches
-			'M32 6C40 2 60 2 68 6C80 10 87 24 88 40L84 70C82 90 80 100 82 118C88 140 92 165 90 185C89 198 86 204 80 206L20 206C14 204 11 198 10 185C8 165 12 140 18 118C20 100 18 90 16 70L12 40C13 24 20 10 32 6Z',
+			'M30 5C40 1 60 1 70 5C82 9 90 20 91 36L88 58C85 70 82 78 82 90C82 104 84 112 88 124C94 142 95 156 93 168C92 174 89 178 84 179L16 179C11 178 8 174 7 168C5 156 6 142 12 124C16 112 18 104 18 90C18 78 15 70 12 58L9 36C10 20 18 9 30 5Z',
 			// headlamps at the nose corners, front lid vents and edge
-			'M33 24A6 6 0 1 0 21 24A6 6 0 1 0 33 24ZM79 24A6 6 0 1 0 67 24A6 6 0 1 0 79 24Z',
-			'M42 22H58V44H42ZM42 28H58M42 34H58M42 40H58M28 56C38 44 62 44 72 56',
-			// windscreen, roof, rear window
-			'M26 82C40 74 60 74 74 82L70 108C58 112 42 112 30 108Z',
-			'M30 112L28 150M70 112L72 150M29 150H71L73 172H27ZM16 88L9 85M84 88L91 85',
+			'M29 21A6 6 0 1 0 17 21A6 6 0 1 0 29 21ZM83 21A6 6 0 1 0 71 21A6 6 0 1 0 83 21Z',
+			'M40 20H60V42H40ZM40 26H60M40 32H60M40 38H60M26 50C36 40 64 40 74 50',
+			// windscreen, roof, rear window, mirrors
+			'M24 66C38 58 62 58 76 66L72 92C60 96 40 96 28 92Z',
+			'M28 96L26 126M72 96L74 126M26 126H74L77 148H23ZM14 70L6 67M86 70L94 67',
 			// engine cover vents
-			'M38 180H62M38 186H62M38 192H62',
+			'M36 156H64M36 162H64M36 168H64',
 			// rear wing, its end plates sticking out past the body
-			'M6 208H94V218H6ZM6 202V224M94 202V224',
+			'M3 183H97V191H3ZM3 177V197M97 177V197',
 			// tires at the arches (front, rear)
-			'M7 34V64M93 34V64M4 150V198M96 150V198'
+			'M4 28V54M96 28V54M2 124V166M98 124V166'
 		].forEach(function (d, i, all) {
 			var path = document.createElementNS(CAR_SVG_NS, 'path');
 			path.setAttribute('d', d);
@@ -2008,7 +2008,7 @@
 		// The four corners laid out around a top-down car: fronts above, rears
 		// below, each corner's values beside its wheel. DOM order is FL, FR, RL,
 		// RR, which is the tab order; the grid places them around the body.
-		function table(heads, rowFn) {
+		function table(heads, rowFn, extraFn) {
 			var t = document.createElement('div');
 			t.className = 'tire-car';
 			t.appendChild(carOutline());
@@ -2023,9 +2023,38 @@
 					f.appendChild(el);
 					corner.appendChild(f);
 				});
+				if (extraFn) { corner.appendChild(extraFn(pos)); }
 				t.appendChild(corner);
 			});
 			return t;
+		}
+		// A corner's results under its start figures: the suggested new baseline
+		// and what it came from (read-only, worked out from the inputs).
+		var warnWords = { cold: 'start under legal min', hot: 'hot under legal min', suggested: 'suggestion under legal min' };
+		function resultsFor(pos) {
+			var c = cell('div', '', 'tc-results');
+			c.appendChild(cell('span', 'New', 'tc-lab'));
+			var sug = out(function (span, res) {
+				var x = res[pos];
+				span.textContent = x.suggested === null ? '—' : pOut(x.suggested);
+				span.className = 'calc-val res-sug' + (x.warnings.indexOf('suggested') >= 0 ? ' under-min' : '');
+			});
+			sug.title = 'Suggested new baseline';
+			c.appendChild(sug);
+			c.appendChild(out(function (span, res) {
+				var x = res[pos], bits = [];
+				if (x.hotEq !== null) { bits.push('hot ' + pOut(x.hotEq)); }
+				if (x.growth !== null) { bits.push('+' + pOut(x.growth)); }
+				if (x.bleed) { bits.push('bled ' + pOut(x.bleed)); }
+				span.textContent = bits.join(' · ');
+				span.className = 'calc-val res-detail';
+				span.title = 'Hot (bleeds added back), growth, total bleed';
+			}));
+			c.appendChild(out(function (span, res) {
+				span.textContent = res[pos].warnings.map(function (x) { return warnWords[x]; }).join(', ');
+				span.className = 'calc-val warn-text';
+			}));
+			return c;
 		}
 		// Current inputs as records, for live results before saving.
 		function liveRecOf() {
@@ -2103,7 +2132,7 @@
 			cond.appendChild(l);
 		});
 		startCol.appendChild(cond);
-		startCol.appendChild(table(['Baseline', 'Corrected', 'Actual start', 'Hot target'], function (pos) {
+		startCol.appendChild(table(['Baseline', 'Corrected', 'Actual', 'Target'], function (pos) {
 			var corrected = out(function (span, res) {
 				var c = res[pos];
 				span.textContent = c.corrected === null ? '—' : pOut(c.corrected);
@@ -2113,7 +2142,7 @@
 			calc.push(function (res) { actual.classList.toggle('under-min', res[pos].warnings.indexOf('cold') >= 0); });
 			return [input(first, 'start.baseline.' + pos, st.baseline && st.baseline[pos], 'p', pos + ' baseline'), corrected, actual,
 				input(first, 'start.target.' + pos, st.target && st.target[pos], 'p', pos + ' hot target')];
-		}));
+		}, resultsFor));
 		cols.appendChild(startCol);
 
 		// Stops, then end of session
@@ -2124,10 +2153,12 @@
 		plan.forms.forEach(function (run) { formKeys[runKey(run)] = true; });
 		var savedKeys = {};
 		plan.saved.forEach(function (run) { savedKeys[runKey(run)] = true; });
+		var sumWrap = cell('div', '', 'pressure-summaries');
+		stopsCol.appendChild(sumWrap);
 		runs.forEach(function (run, i) {
 			var key = runKey(run);
 			var saved = !!savedKeys[key];
-			if (saved && !formKeys[key]) { stopsCol.appendChild(pressureSummary(run, canEdit)); return; }
+			if (saved && !formKeys[key]) { sumWrap.appendChild(pressureSummary(run, canEdit)); return; }
 			if (!formKeys[key]) { return; }
 			var end = (runRecord(run) || {}).end || {};
 			var ew = end.weather || {};
@@ -2219,39 +2250,6 @@
 		cols.appendChild(stopsCol);
 		box.appendChild(cols);
 
-		// Results
-		var resBox = document.createElement('section');
-		resBox.className = 'pressure-results';
-		resBox.appendChild(cell('h3', 'Results', 'run-col-head'));
-		var resGrid = cell('div', '', 'res-grid');
-		var warnWords = { cold: 'start under legal min', hot: 'hot under legal min', suggested: 'suggestion under legal min' };
-		TI.positions.forEach(function (pos) {
-			var c = cell('div', '', 'res-corner');
-			c.appendChild(cell('i', pos));
-			var sug = out(function (span, res) {
-				var x = res[pos];
-				span.textContent = x.suggested === null ? '—' : pOut(x.suggested);
-				span.className = 'calc-val res-sug' + (x.warnings.indexOf('suggested') >= 0 ? ' under-min' : '');
-			});
-			sug.title = 'Suggested new baseline';
-			c.appendChild(sug);
-			c.appendChild(out(function (span, res) {
-				var x = res[pos], bits = [];
-				if (x.hotEq !== null) { bits.push('hot ' + pOut(x.hotEq)); }
-				if (x.growth !== null) { bits.push('growth +' + pOut(x.growth)); }
-				if (x.bleed) { bits.push('bled ' + pOut(x.bleed)); }
-				span.textContent = bits.join(' · ');
-				span.className = 'calc-val res-detail';
-				span.title = 'Hot (bleeds added back), growth, total bleed';
-			}));
-			c.appendChild(out(function (span, res) {
-				span.textContent = res[pos].warnings.map(function (x) { return warnWords[x]; }).join(', ');
-				span.className = 'calc-val warn-text';
-			}));
-			resGrid.appendChild(c);
-		});
-		resBox.appendChild(resGrid);
-		box.appendChild(resBox);
 		refresh();
 
 		if (!canEdit) {
