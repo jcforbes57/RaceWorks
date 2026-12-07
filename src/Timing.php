@@ -205,14 +205,19 @@ final class Timing {
 		}
 		$at = array_column($timed, 'crossed_ms');
 		$kept = $this->s->all(
-			'SELECT session_key, lap_no, total_ms, crossed_at FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND source <> :source AND session_key <> :key
+			'SELECT session_key, lap_no, total_ms, crossed_at FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND session_key <> :key
 				AND total_ms IS NOT NULL AND crossed_at BETWEEN :from AND :to ORDER BY crossed_at DESC LIMIT 500',
-			['asset' => $assetId, 'source' => self::sourceOfKey($sessionKey), 'key' => $sessionKey,
+			['asset' => $assetId, 'key' => $sessionKey,
 				'from' => Telemetry::dt(min($at) - 86_400_000), 'to' => Telemetry::dt(max($at) + 86_400_000)],
 		);
+		$source = self::sourceOfKey($sessionKey);
 		foreach ($timed as $lap) {
 			$start = $lap['crossed_ms'] - $lap['total_ms'];
 			foreach ($kept as $k) {
+				// A session kept under this source's own key is another session of this source, never this one.
+				if (self::sourceOfKey((string) $k['session_key']) === $source) {
+					continue;
+				}
 				$kTotal = (int) $k['total_ms'];
 				$kLap = (int) $k['lap_no'];
 				$sameStart = abs(Telemetry::dtToMs((string) $k['crossed_at']) - $kTotal - $start) <= self::SAME_START_MS;
