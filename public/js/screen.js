@@ -436,7 +436,7 @@
 	function setFocus(f) {
 		focus = F.clean(f);
 		try { sessionStorage.setItem(focusKey, JSON.stringify(focus)); } catch (e) { /* private mode: the tab keeps it */ }
-		prefs.focus = F.toPref(focus, boot.planId);
+		prefs.focus = F.toPref(focus, boot.planId, prefs.focus);
 		save();
 		hub.publish('focus', focus);
 	}

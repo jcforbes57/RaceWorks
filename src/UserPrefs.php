@@ -28,6 +28,8 @@ final class UserPrefs {
 	private const SCREEN_MAX_DOCKS = 12;
 	private const FOCUS_SETS = ['near', 'class', 'field', 'list', 'none'];
 	private const FOCUS_MAX_LIST = 20;
+	private const FOCUS_MAX_SHEETS = 20;
+	private const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 	private const SCREEN_MAX_DEPTH = 32;
 	private const SCREEN_MAX_STRING = 500;
 	private const PRESETS = ['focused', 'dense', 'custom'];
@@ -107,20 +109,34 @@ final class UserPrefs {
 	}
 
 	/**
-	 * The screen's focus car and comparison set (public/js/screen-focus.js):
-	 * the sheet the car was picked on (the car means nothing on another sheet),
-	 * the car ('' for ours), the set, and the watch list.
+	 * The screen's focus cars and comparison set (public/js/screen-focus.js):
+	 * the car picked per sheet (sheet id => car number, at most the last 20
+	 * sheets; a car means nothing on another sheet), the set, and the watch
+	 * list. A focus saved as one { plan, car } reads as that sheet's car.
 	 */
 	private static function cleanFocus(mixed $focus): ?array {
 		if (!is_array($focus) || !in_array($focus['set'] ?? null, self::FOCUS_SETS, true)) {
 			return null;
 		}
-		$plan = $focus['plan'] ?? '';
-		$car = $focus['car'] ?? '';
+		$cars = $focus['cars'] ?? null;
+		if ($cars === null) {
+			$plan = $focus['plan'] ?? '';
+			$car = $focus['car'] ?? '';
+			if (!is_string($plan) || !preg_match('/^(' . self::UUID . ')?$/', $plan) || !is_string($car) || !preg_match('/^[A-Za-z0-9]{0,6}$/', $car)) {
+				return null;
+			}
+			$cars = $plan !== '' && $car !== '' ? [$plan => $car] : [];
+		}
+		if (!is_array($cars) || ($cars !== [] && array_is_list($cars)) || count($cars) > self::FOCUS_MAX_SHEETS) {
+			return null;
+		}
+		foreach ($cars as $plan => $car) {
+			if (!is_string($plan) || !preg_match('/^' . self::UUID . '$/', $plan) || !is_string($car) || !preg_match('/^[A-Za-z0-9]{1,6}$/', $car)) {
+				return null;
+			}
+		}
 		$list = $focus['list'] ?? [];
-		if (!is_string($plan) || !preg_match('/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/', $plan)
-			|| !is_string($car) || !preg_match('/^[A-Za-z0-9]{0,6}$/', $car)
-			|| !is_array($list) || !array_is_list($list) || count($list) > self::FOCUS_MAX_LIST) {
+		if (!is_array($list) || !array_is_list($list) || count($list) > self::FOCUS_MAX_LIST) {
 			return null;
 		}
 		foreach ($list as $n) {
@@ -128,7 +144,7 @@ final class UserPrefs {
 				return null;
 			}
 		}
-		return ['plan' => $plan, 'car' => $car, 'set' => $focus['set'], 'list' => $list];
+		return ['cars' => $cars, 'set' => $focus['set'], 'list' => $list];
 	}
 
 	/** Nested arrays of scalars, no deeper than the cap, with short strings and keys. */

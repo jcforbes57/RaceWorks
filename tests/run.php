@@ -3126,7 +3126,7 @@ $scCall = function (string $method, ?string $raw, ?string $body) {
 };
 $scDock = ['grid' => ['root' => ['type' => 'branch', 'data' => [['type' => 'leaf', 'data' => ['views' => ['laps'], 'activeView' => 'laps', 'id' => '1'], 'size' => 800]], 'size' => 600], 'width' => 800, 'height' => 600, 'orientation' => 'HORIZONTAL'],
 	'panels' => ['laps' => ['id' => 'laps', 'contentComponent' => 'laps', 'title' => 'Lap list']], 'activeGroup' => '1'];
-$scFocus = ['plan' => '01a251ab-dea7-71ac-99df-e668c9daf452', 'car' => '44', 'set' => 'list', 'list' => ['7', '12']];
+$scFocus = ['cars' => ['01a251ab-dea7-71ac-99df-e668c9daf452' => '44', '01a251ab-deac-739e-9184-6e9629665e06' => '7'], 'set' => 'list', 'list' => ['7', '12']];
 $scDoc = ['v' => 1, 'active' => 'timing', 'compact' => true, 'focus' => $scFocus, 'docks' => ['timing' => $scDock]];
 check($scCall('GET', null, null)->status === 401, 'screen prefs: signed out is refused');
 check($upJson($scCall('GET', $upRaw1, null))['layout'] === null, 'screen prefs: nothing saved reads as null');
@@ -3135,7 +3135,9 @@ check($upJson($scCall('GET', $upRaw1, null))['layout'] === $scDoc, 'screen prefs
 check($upJson($upCall('GET', $upRaw1, null))['layout'] === ['preset' => 'dense'], 'screen prefs: kept apart from the long page\'s layout');
 check($upJson($scCall('GET', $upRaw2, null))['layout'] === null, 'screen prefs: another user does not see it');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer']) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'docks' => []], 'screen prefs: compact and docks default to off and none, and no focus is kept');
-check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'focus' => ['set' => 'near']]) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'focus' => ['plan' => '', 'car' => '', 'set' => 'near', 'list' => []], 'docks' => []], 'screen prefs: a focus with only its set: no sheet, our car, no watch list');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'focus' => ['set' => 'near']]) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'focus' => ['cars' => [], 'set' => 'near', 'list' => []], 'docks' => []], 'screen prefs: a focus with only its set: our car on every sheet, no watch list');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'focus' => ['set' => 'near', 'plan' => '01a251ab-dea7-71ac-99df-e668c9daf452', 'car' => '44']])['focus']['cars'] === ['01a251ab-dea7-71ac-99df-e668c9daf452' => '44'], 'screen prefs: a focus saved as one sheet and car reads as that sheet\'s car');
+$scMany = array_combine(array_map(fn ($i) => sprintf('01a251ab-dea7-71ac-99df-%012d', $i), range(1, 21)), array_map('strval', range(1, 21)));
 foreach ([
 	'another version' => ['v' => 2, 'active' => 'timing'],
 	'no version' => ['active' => 'timing'],
@@ -3149,6 +3151,10 @@ foreach ([
 	'an unknown comparison set' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'everyone']],
 	'a focus car that is not a car number' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'near', 'car' => '<b>']],
 	'a focus sheet that is not an id' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'near', 'plan' => '../x']],
+	'a focus car map that is not a map' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'near', 'cars' => ['44']]],
+	'a focus car map keyed by something other than a sheet' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'near', 'cars' => ['../x' => '44']]],
+	'a focus car map with a bad car' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'near', 'cars' => ['01a251ab-dea7-71ac-99df-e668c9daf452' => '<b>']]],
+	'focus cars for over 20 sheets' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'near', 'cars' => $scMany]],
 	'a watch list entry that is not a car number' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'list', 'list' => ['7', 'x y']]],
 	'a watch list over 20 cars' => ['v' => 1, 'active' => 'timing', 'focus' => ['set' => 'list', 'list' => array_map('strval', range(1, 21))]],
 	'nesting past 32 levels' => ['v' => 1, 'active' => 'timing', 'docks' => ['timing' => array_reduce(range(1, 40), fn ($c) => ['a' => $c], [])]],

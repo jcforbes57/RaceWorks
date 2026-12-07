@@ -49,14 +49,44 @@ test('no session or a focus car not in it: nothing to compare, but a watch list 
 const PLAN = '01a251ab-dea7-71ac-99df-e668c9daf452';
 const OTHER = '01a251ab-deac-739e-9184-6e9629665e06';
 
-test('saved for the person: the car only on the sheet it was picked on, the set and watch list everywhere', () => {
+const sheet = (n) => '01a251ab-dea7-71ac-99df-' + String(n).padStart(12, '0');
+
+test('saved for the person: a focus car per sheet, the set and watch list everywhere', () => {
 	const saved = F.toPref({ car: '#44', set: 'list', list: '7, 12' }, PLAN);
-	assert.deepStrictEqual(saved, { plan: PLAN, car: '44', set: 'list', list: ['7', '12'] });
+	assert.deepStrictEqual(saved, { cars: { [PLAN]: '44' }, set: 'list', list: ['7', '12'] });
 	assert.deepStrictEqual(F.fromPref(saved, PLAN), { car: '44', set: 'list', list: ['7', '12'] });
 	assert.deepStrictEqual(F.fromPref(saved, OTHER), { car: '', set: 'list', list: ['7', '12'] });
-	assert.deepStrictEqual(F.toPref({ set: 'class' }, PLAN), { plan: '', car: '', set: 'class', list: [] }, 'our car: no sheet to tie it to');
+	assert.deepStrictEqual(F.toPref({ set: 'class' }, PLAN), { cars: {}, set: 'class', list: [] }, 'our car: nothing kept for the sheet');
 	assert.deepStrictEqual(F.fromPref(null, PLAN), F.DEFAULT);
-	assert.deepStrictEqual(F.fromPref({ set: 'bogus', car: '9', plan: PLAN }, PLAN), { car: '9', set: 'near', list: [] });
+	assert.deepStrictEqual(F.fromPref({ set: 'bogus', cars: { [PLAN]: '9' } }, PLAN), { car: '9', set: 'near', list: [] });
+});
+
+test('picking on another sheet keeps the first sheet\'s car; our car there drops only that sheet\'s', () => {
+	const a = F.toPref({ car: '44', set: 'near' }, PLAN);
+	const b = F.toPref({ car: '', set: 'class' }, OTHER, a);
+	assert.deepStrictEqual(b.cars, { [PLAN]: '44' });
+	assert.strictEqual(F.fromPref(b, PLAN).car, '44');
+	const c = F.toPref({ car: '7', set: 'class' }, OTHER, b);
+	assert.deepStrictEqual(c.cars, { [PLAN]: '44', [OTHER]: '7' });
+	assert.deepStrictEqual(F.toPref({ car: '', set: 'class' }, PLAN, c).cars, { [OTHER]: '7' });
+});
+
+test('the last 20 sheets are kept; picking again moves a sheet to the newest', () => {
+	let p = null;
+	for (let n = 1; n <= 21; n++) { p = F.toPref({ car: String(n) }, sheet(n), p); }
+	assert.strictEqual(Object.keys(p.cars).length, 20);
+	assert.strictEqual(p.cars[sheet(1)], undefined, 'the oldest goes');
+	p = F.toPref({ car: '99' }, sheet(2), p);
+	p = F.toPref({ car: '5' }, sheet(22), p);
+	assert.strictEqual(p.cars[sheet(2)], '99', 'sheet 2 was picked again: newest, kept');
+	assert.strictEqual(p.cars[sheet(3)], undefined);
+});
+
+test('the saved shape before per-sheet cars still reads; bad entries are dropped', () => {
+	assert.strictEqual(F.fromPref({ plan: PLAN, car: '44', set: 'near' }, PLAN).car, '44');
+	assert.deepStrictEqual(F.toPref({ car: '' }, OTHER, { plan: PLAN, car: '44', set: 'near' }).cars, { [PLAN]: '44' });
+	assert.deepStrictEqual(F.toPref({ car: '' }, OTHER, { cars: { '../x': '1', [PLAN]: '<b>' } }).cars, {});
+	assert.deepStrictEqual(F.fromPref({ cars: [], set: 'near' }, PLAN).car, '', 'an empty map that came back as a list');
 });
 
 console.log(passed + ' passed');
