@@ -37,7 +37,7 @@
 		if (!w) { return null; }
 		if (/green/.test(w)) { return 'ok'; }
 		if (/red|black/.test(w)) { return 'bad'; }
-		if (/yellow|caution|purple|fcy|code|slow/.test(w)) { return 'warn'; }
+		if (/yellow|caution|purple|fcy|code|slow|warn/.test(w)) { return 'warn'; }
 		return 'info';
 	}
 
@@ -61,14 +61,14 @@
 			var word = String(o.flag).toLowerCase() === 'finish' ? 'Checkered' : o.flag;
 			track = { id: 'flag', kind: 'flag', level: flagLevel(o.flag), icon: ICONS.flag, text: word + (o.stale ? ' (no update)' : ''), title: 'Race Monitor: ' + word + ' flag' };
 		} else if (tr && tr.level && tr.level !== 'none') {
-			track = { id: 'flag', kind: 'flag', level: flagLevel(tr.level) || 'info', icon: ICONS.flag, text: (tr.label || tr.level) + mark, title: RECEIVER };
+			track = { id: 'flag', kind: 'flag', level: flagLevel(tr.level), icon: ICONS.flag, text: (tr.label || tr.level) + mark, title: RECEIVER };
 		} else {
 			track = { id: 'flag', kind: 'flag', level: 'info', icon: ICONS.flag, text: 'No flag', title: 'No live timing or flag receiver reporting a flag' };
 		}
 		var out = [track];
 		items.forEach(function (it) {
 			if (it.kind === 'track') { return; }
-			var level = it.kind === 'car' && it.level === 'black' ? 'bad' : (flagLevel(it.level) || 'warn');
+			var level = it.kind === 'car' && it.level === 'black' ? 'bad' : flagLevel(it.level);
 			var title = it.kind === 'car' ? 'Flag for our car, from its flag receiver' : RECEIVER;
 			out.push({ id: 'flag-' + it.kind, kind: 'flag', level: level, icon: ICONS.flag, text: it.label + mark, title: title });
 		});

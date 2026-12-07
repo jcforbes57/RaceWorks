@@ -25,7 +25,8 @@
 	var planId = boot.planId;
 	var U = boot.units;
 	// This tab's unsent laps (public/js/sheet-outbox.js): its own key, so other tabs of the sheet never drop them.
-	var outboxStore = window.RWOutbox.create((function () { try { return window.localStorage; } catch (e) { return null; } })(), planId);
+	var outboxStore = window.RWOutbox.create(webStorage('localStorage'), planId, null, webStorage('sessionStorage'));
+	window.addEventListener('pagehide', outboxStore.release);
 	var POLL_VIEW_MS = 4000;
 	var POLL_EDIT_MS = 10000;
 	var HEARTBEAT_MS = 20000;
@@ -92,12 +93,17 @@
 
 	// ── Storage ─────────────────────────────────────────────────────────────
 
+	function webStorage(name) {
+		try { return window[name]; } catch (e) { return null; }
+	}
+
 	function loadOutbox() {
 		return outboxStore.load();
 	}
 
+	// Laps another tab took over while this one was frozen drop out here (sheet-outbox.js).
 	function saveOutbox() {
-		outboxStore.write(state.outbox);
+		state.outbox = outboxStore.write(state.outbox);
 	}
 
 	function merged() {
@@ -3544,6 +3550,9 @@
 	}
 
 	function sync() {
+		var before = Object.keys(state.outbox).length;
+		saveOutbox();
+		if (Object.keys(state.outbox).length !== before) { render(); }
 		var ids = Object.keys(state.outbox);
 		if (!ids.length || state.syncing || !state.editor.is_me) {
 			renderControl();
