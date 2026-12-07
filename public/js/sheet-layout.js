@@ -394,19 +394,39 @@
 	try { saved = bootEl ? (JSON.parse(bootEl.textContent).layout || null) : null; } catch (e) { saved = null; }
 	var vis = resolve(saved);
 	var pageColumns = null;   // [[key, label]] the lap table has now (strategy.js)
-	var styleEl = null;
 	var saveTimer = null;
 	var statusText = '';
 
 	function $(id) { return document.getElementById(id); }
 
+	// The page and its pop-out windows (sheet-windows.js adds each pop-out's document): the hiding rules and the menus
+	// have to work in all of them.
+	var docFns = [];
+	var docsAttached = false;
+	function forEachDocument(fn) {
+		docFns.push(fn);
+		fn(document);
+		attachDocuments();
+	}
+	function attachDocuments() {
+		if (docsAttached || !window.RWWindows || !window.RWWindows.eachDocument) { return; }
+		docsAttached = true;
+		window.RWWindows.eachDocument(function (d) { if (d !== document) { docFns.forEach(function (f) { f(d); }); } });
+	}
+	/** An element by id in the page or a pop-out. */
+	function findId(id) { return window.RWWindows && window.RWWindows.byId ? window.RWWindows.byId(id) : $(id); }
+	var styleEls = [];
+	forEachDocument(function (doc) {
+		var st = doc.createElement('style');
+		st.id = 'layout-css';
+		doc.head.appendChild(st);
+		styleEls.push(st);
+		if (doc !== document) { st.textContent = cssFor(vis); }
+	});
+
 	function applyStyle() {
-		if (!styleEl) {
-			styleEl = document.createElement('style');
-			styleEl.id = 'layout-css';
-			document.head.appendChild(styleEl);
-		}
-		styleEl.textContent = cssFor(vis);
+		styleEls = styleEls.filter(function (st) { return st.isConnected && st.ownerDocument.defaultView; });
+		styleEls.forEach(function (st) { st.textContent = cssFor(vis); });
 		if (typeof paintMarkers === 'function') { paintMarkers(); }
 		var root = document.documentElement;
 		root.classList.remove('lay-focused', 'lay-dense', 'lay-custom');
@@ -718,8 +738,20 @@
 		var row = el('div', 'col-chips');
 		row.setAttribute('role', 'group');
 		row.setAttribute('aria-label', 'Lap table columns');
+		var compact = false;
 		function paint() {
 			row.textContent = '';
+			if (compact) {
+				var present = presentKeys();
+				var hidden = hiddenColumns(vis.columns).filter(function (k) { return !present || present.indexOf(k) >= 0; }).length;
+				var c = el('button', 'col-chip ' + (hidden ? 'col-some' : 'col-all'), (hidden ? MARK.some : MARK.all) + ' Columns \u25be');
+				c.type = 'button';
+				c.setAttribute('aria-haspopup', 'menu');
+				c.title = 'Show or hide lap table columns' + (hidden ? ' (' + hidden + ' hidden)' : '');
+				c.addEventListener('click', function () { var r = c.getBoundingClientRect(); window.RWMenu.open({ x: r.left, y: r.bottom + 2, doc: c.ownerDocument, entries: allColumnsEntries }); });
+				row.appendChild(c);
+				return;
+			}
 			COLUMN_GROUPS.forEach(function (g) {
 				if (!groupKeys(g[0], presentKeys()).length) { return; }
 				var st = groupState(vis.columns, g[0], presentKeys());
@@ -747,12 +779,26 @@
 		document.addEventListener('rw:layout', onLayout);
 		document.addEventListener('rw:columns', onLayout);
 		row.paint = paint;
+		/** One "Columns" chip in place of the group chips, for a tab bar with no room for them. */
+		row.setCompact = function (on) { if (compact !== !!on) { compact = !!on; paint(); } };
+		row.isCompact = function () { return compact; };
 		paint();
 		return row;
 	}
 
-	/** Right click on a column header: hide it, show only its group, show all, then every column as a check, by group. */
-	document.addEventListener('contextmenu', function (e) {
+	/** Show all, then every column as a check, by group: the body of the header menu and of the collapsed chips' menu. */
+	function allColumnsEntries() {
+		var rows = [{ label: 'Show all columns', run: function () { commitColumns(showAllColumns(vis.columns)); } }];
+		COLUMN_GROUPS.forEach(function (g) {
+			var ks = groupKeys(g[0], presentKeys());
+			if (!ks.length) { return; }
+			rows.push({ head: g[1] });
+			ks.forEach(function (k) { rows.push({ label: columnLabel(k), checked: vis.columns[k] !== false, run: function (on) { commitColumns(withColumn(vis.columns, k, on)); } }); });
+		});
+		return rows;
+	}
+	/** Right click on a column header (in the page or a pop-out): hide it, show only its group, then the full list. */
+	function headerMenu(e) {
 		var th = e.target.closest && e.target.closest('#sheet-head th');
 		if (!th || !window.RWMenu) { return; }
 		e.preventDefault();
@@ -767,21 +813,15 @@
 					var gl = COLUMN_GROUPS.filter(function (g) { return g[0] === group; })[0][1];
 					rows.push({ label: 'Show only ' + gl, run: function () { commitColumns(onlyGroup(vis.columns, group)); } });
 				}
-				rows.push({ label: 'Show all columns', run: function () { commitColumns(showAllColumns(vis.columns)); } });
-				COLUMN_GROUPS.forEach(function (g) {
-					var ks = groupKeys(g[0], presentKeys());
-					if (!ks.length) { return; }
-					rows.push({ head: g[1] });
-					ks.forEach(function (k) { rows.push({ label: columnLabel(k), checked: vis.columns[k] !== false, run: function (on) { commitColumns(withColumn(vis.columns, k, on)); } }); });
-				});
-				return rows;
+				return rows.concat(allColumnsEntries());
 			}
 		});
-	});
+	}
+	forEachDocument(function (doc) { doc.addEventListener('contextmenu', headerMenu); });
 
 	/** A thin ⋮ in the header after each visible column that has hidden ones next to it; a click shows them. */
 	function paintMarkers() {
-		var head = $('sheet-head');
+		var head = findId('sheet-head');
 		if (!head) { return; }
 		var order = Array.prototype.map.call(head.children, function (th) { return th.dataset ? (th.dataset.col || null) : null; });
 		var runs = hiddenRuns(order, vis.columns);
@@ -814,7 +854,8 @@
 	// The header is built by strategy.js when its columns change, and its cells rewritten on a redraw: keep the markers on it.
 	var markerWatch = null;
 	function watchMarkers() {
-		var head = $('sheet-head');
+		attachDocuments();
+		var head = findId('sheet-head');
 		if (!head || markerWatch === head || !window.MutationObserver) { return; }
 		markerWatch = head;
 		new MutationObserver(paintMarkers).observe(head, { childList: true, subtree: true, characterData: true });
