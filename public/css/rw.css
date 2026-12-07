@@ -2036,7 +2036,7 @@ body.hdr-pinned.run-sheet .lap-entry > .field:has(#f-submit) { position: sticky;
 /* Lap table column chips (sheet-layout.js columnChips) and the markers where columns are hidden. */
 .col-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .col-chip { font: inherit; font-size: 0.7rem; line-height: 1.2; padding: 2px 7px; border-radius: 10px; border: 1px solid var(--line-strong); background: none; color: var(--text-2, var(--text)); cursor: pointer; white-space: nowrap; }
-.col-chip.col-all { border-color: var(--orange, #f60); color: var(--text); }
+.col-chip.col-all { color: var(--text); }
 .col-chip.col-some { border-style: dashed; border-color: var(--orange, #f60); color: var(--text); }
 .col-chip.col-none { color: var(--text-3); }
 .col-chip:hover, .col-chip:focus-visible { background: var(--orange-tint); outline: 0; }
