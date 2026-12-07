@@ -63,14 +63,21 @@
 		['rivals', 'Rivals', '.rivals-panel, #strategy-rivals-h, #strategy-rivals'],
 		['trackMap', 'Track map', '#track-map']
 	];
-	// The keys of strategy.js's COL table, in table order.
+	// The keys of strategy.js's COL table, in table order: [key, label, group]. A group is what the column chips and the
+	// header menu show and hide together (COLUMN_GROUPS); 'always' columns are never hidden.
 	var COLUMNS = [
-		['lap', 'Lap'], ['incl', 'Incl.'], ['driver', 'Driver'], ['flag', 'Flag'], ['lapTime', 'Lap time'], ['deltaBest', 'Δ best'],
-		['sinceStop', 'Since stop'], ['added', 'Added'], ['fuelLeft', 'Fuel left'], ['usedEst', 'Used est'], ['usedDash', 'Used dash'],
-		['lapsToRes', 'Laps to res.'], ['timeToRes', 'Time to res.'], ['jugsToFull', 'Jugs to full'], ['secsToFull', 'Secs to full'],
-		['avgGreen', 'Avg green'], ['elapsed', 'Elapsed'], ['timeLeft', 'Time left'], ['lapsToGo', 'Laps to go'], ['maxLaps', 'Max laps'],
-		['stopsLeft', 'Stops left'], ['jugsToEnd', 'Jugs to end'], ['stint', 'Stint'], ['tires', 'Tires'], ['stop', 'Stop'], ['notes', 'Notes']
+		['lap', 'Lap', 'always'], ['incl', 'Incl.', 'stint'], ['driver', 'Driver', 'always'], ['flag', 'Flag', 'always'],
+		['lapTime', 'Lap time', 'always'], ['deltaBest', 'Δ best', 'pace'],
+		['sinceStop', 'Since stop', 'stint'], ['added', 'Added', 'fuel'], ['fuelLeft', 'Fuel left', 'fuel'], ['usedEst', 'Used est', 'fuel'],
+		['usedDash', 'Used dash', 'fuel'], ['lapsToRes', 'Laps to res.', 'fuel'], ['timeToRes', 'Time to res.', 'fuel'],
+		['jugsToFull', 'Jugs to full', 'refuel'], ['secsToFull', 'Secs to full', 'refuel'],
+		['avgGreen', 'Avg green', 'pace'], ['elapsed', 'Elapsed', 'race'], ['timeLeft', 'Time left', 'race'], ['lapsToGo', 'Laps to go', 'race'],
+		['maxLaps', 'Max laps', 'race'], ['stopsLeft', 'Stops left', 'race'], ['jugsToEnd', 'Jugs to end', 'refuel'],
+		['stint', 'Stint', 'stint'], ['tires', 'Tires', 'stint'], ['stop', 'Stop', 'stint'], ['notes', 'Notes', 'notes']
 	];
+	var ALWAYS = 'always';
+	// The groups that can be shown or hidden as one: [id, label].
+	var COLUMN_GROUPS = [['pace', 'Pace'], ['fuel', 'Fuel'], ['refuel', 'Refuel'], ['race', 'Race'], ['stint', 'Stint'], ['notes', 'Notes']];
 
 	function keys(list) { return list.map(function (x) { return x[0]; }); }
 	var BOX_KEYS = keys(BOXES);
@@ -152,6 +159,75 @@
 		return out;
 	}
 
+	// ── The lap table's columns: groups, and the rules the chips and menus share ─────────
+	/** A column's group id, or null for a key that is not in COLUMNS. */
+	function groupOf(key) {
+		for (var i = 0; i < COLUMNS.length; i++) { if (COLUMNS[i][0] === key) { return COLUMNS[i][2]; } }
+		return null;
+	}
+	/** The keys of a group, in table order; present (a list of keys, optional) limits them to the columns the table has now. */
+	function groupKeys(group, present) {
+		return COLUMNS.filter(function (c) { return c[2] === group && (!present || present.indexOf(c[0]) >= 0); }).map(function (c) { return c[0]; });
+	}
+	/** Can this column be hidden? */
+	function hideable(key) { var g = groupOf(key); return !!g && g !== ALWAYS; }
+	/** 'all', 'some' or 'none' of a group's columns showing. */
+	function groupState(columns, group, present) {
+		var ks = groupKeys(group, present);
+		var on = ks.filter(function (k) { return columns[k] !== false; }).length;
+		return !ks.length || on === ks.length ? 'all' : on ? 'some' : 'none';
+	}
+	function withColumn(columns, key, on) {
+		var out = JSON.parse(JSON.stringify(columns));
+		if (hideable(key)) { out[key] = !!on; }
+		return out;
+	}
+	function setGroup(columns, group, on, present) {
+		var out = JSON.parse(JSON.stringify(columns));
+		groupKeys(group, present).forEach(function (k) { out[k] = !!on; });
+		return out;
+	}
+	/** Only this group (and the always-shown columns) showing. */
+	function onlyGroup(columns, group) {
+		var out = JSON.parse(JSON.stringify(columns));
+		COLUMNS.forEach(function (c) { out[c[0]] = c[2] === ALWAYS || c[2] === group; });
+		return out;
+	}
+	function showAllColumns(columns) { return setAll(columns, true); }
+	function setAll(columns, on) {
+		var out = JSON.parse(JSON.stringify(columns));
+		COLUMNS.forEach(function (c) { out[c[0]] = on || c[2] === ALWAYS; });
+		return out;
+	}
+	/** The keys of the columns that are hidden, in table order (what the control screen saves). */
+	function hiddenColumns(columns) {
+		return COLUMNS.filter(function (c) { return c[2] !== ALWAYS && columns[c[0]] === false; }).map(function (c) { return c[0]; });
+	}
+	/** A columns map with exactly these keys hidden; unknown and always-shown keys are ignored. */
+	function columnsHiding(list) {
+		var out = {};
+		COLUMNS.forEach(function (c) { out[c[0]] = !(c[2] !== ALWAYS && Array.isArray(list) && list.indexOf(c[0]) >= 0); });
+		return out;
+	}
+	/**
+	 * Where columns are hidden in the header: order is the table's keys left to right (null for a column with no key, a
+	 * logger channel, always shown). Each run of hidden keys sits after the visible column before it: [{ after, keys }].
+	 */
+	function hiddenRuns(order, columns) {
+		var runs = [], last = null, cur = null;
+		order.forEach(function (k) {
+			var hidden = !!k && hideable(k) && columns[k] === false;
+			if (hidden) {
+				if (!cur && last !== null) { cur = { after: last, keys: [] }; runs.push(cur); }
+				if (cur) { cur.keys.push(k); }
+			} else {
+				cur = null;
+				if (k) { last = k; }
+			}
+		});
+		return runs;
+	}
+
 	// ── The header boxes as a list: order and visibility ────────────────────
 	/** Every box in its order: [{ key, label, on }]. */
 	function cards(vis) {
@@ -214,7 +290,7 @@
 	}
 
 	/** A column with a key is hidden when its choice is false; other columns (logger channels) always show. */
-	function columnShown(vis, key) { return !key || vis.columns[key] !== false; }
+	function columnShown(vis, key) { return !key || groupOf(key) === ALWAYS || vis.columns[key] !== false; }
 
 	/** The keys Tab may visit: those whose column is showing. */
 	function visibleKeys(vis, columnKeys) {
@@ -227,7 +303,7 @@
 		TOGGLES.forEach(function (t) { if (!vis[t[0]]) { out.push(t[2]); } });
 		PANELS.forEach(function (p) { if (!vis.panels[p[0]]) { out.push(p[2]); } });
 		COLUMNS.forEach(function (c) {
-			if (vis.columns[c[0]] === false) { out.push('#sheet th[data-col="' + c[0] + '"]', '#sheet td[data-col="' + c[0] + '"]'); }
+			if (!columnShown(vis, c[0])) { out.push('#sheet th[data-col="' + c[0] + '"]', '#sheet td[data-col="' + c[0] + '"]'); }
 		});
 		return out;
 	}
@@ -302,7 +378,9 @@
 		resolve: resolve, toSaved: toSaved, toggle: toggle, asCustom: asCustom, columnShown: columnShown, visibleKeys: visibleKeys,
 		hiddenSelectors: hiddenSelectors, cssFor: cssFor, gridFor: gridFor, gapsParts: gapsParts,
 		cards: cards, shownCards: shownCards, withCards: withCards, withCardList: withCardList, moveCard: moveCard, dropCard: dropCard,
-		showCard: showCard, normOrder: normOrder
+		showCard: showCard, normOrder: normOrder,
+		COLUMN_GROUPS: COLUMN_GROUPS, groupOf: groupOf, groupKeys: groupKeys, hideable: hideable, groupState: groupState, withColumn: withColumn,
+		setGroup: setGroup, onlyGroup: onlyGroup, showAllColumns: showAllColumns, hiddenColumns: hiddenColumns, columnsHiding: columnsHiding, hiddenRuns: hiddenRuns
 	};
 
 	// ── In the page ─────────────────────────────────────────────────────────
@@ -329,6 +407,7 @@
 			document.head.appendChild(styleEl);
 		}
 		styleEl.textContent = cssFor(vis);
+		if (typeof paintMarkers === 'function') { paintMarkers(); }
 		var root = document.documentElement;
 		root.classList.remove('lay-focused', 'lay-dense', 'lay-custom');
 		root.classList.add('lay-' + vis.preset);
@@ -574,7 +653,9 @@
 			.concat(TOGGLES.concat(BEHAVIOURS).map(function (t) { return check(null, t[0], t[1], vis[t[0]], true); }))));
 		host.appendChild(section('Panels below the table', PANELS.map(function (p) { return check('panels', p[0], p[1], vis.panels[p[0]]); })));
 		var cols = pageColumns || COLUMNS;
-		host.appendChild(section('Lap table columns', cols.map(function (c) { return check('columns', c[0], c[1], vis.columns[c[0]] !== false); })));
+		host.appendChild(section('Lap table columns', [columnChips()].concat(cols.filter(function (c) { return hideable(c[0]); }).map(function (c) {
+			return check('columns', c[0], c[1], vis.columns[c[0]] !== false);
+		}))));
 		host.appendChild(el('div', 'lay-status', statusText)).id = 'layout-status';
 		var list = host.querySelector('.cards-list');
 		if (list) { restoreFocus(list); }
@@ -587,7 +668,161 @@
 		pageColumns = list;
 		pageColumns.sig = sig;
 		buildMenu();
+		document.dispatchEvent(new CustomEvent('rw:columns'));
 	}
+
+	// ── Lap table columns: chips, the header menu, the markers ──────────────────────────────
+	var colSink = null;   // the control screen: where a column change is saved, instead of this login's layout
+
+	function presentKeys() { return pageColumns ? pageColumns.map(function (c) { return c[0]; }) : null; }
+	function columnLabel(key) {
+		var c = pageColumns && pageColumns.filter(function (x) { return x[0] === key; })[0];
+		if (c) { return c[1]; }
+		return COLUMNS.filter(function (x) { return x[0] === key; }).map(function (x) { return x[1]; })[0] || key;
+	}
+	/** Apply a new columns map: saved with the screen's own prefs there, with this login's layout on the long page. */
+	function commitColumns(columns) {
+		if (colSink) {
+			vis = JSON.parse(JSON.stringify(vis));
+			vis.columns = columns;
+			document.dispatchEvent(new CustomEvent('rw:layout', { detail: vis }));
+			applyStyle();
+			colSink(hiddenColumns(columns));
+		} else {
+			var next = asCustom(vis);
+			next.columns = columns;
+			change(next);
+		}
+	}
+	/** One group's columns as checks in a floating menu, at (x, y). */
+	function groupMenu(group, x, y, doc) {
+		var label = COLUMN_GROUPS.filter(function (g) { return g[0] === group; })[0][1];
+		window.RWMenu.open({
+			x: x, y: y, doc: doc,
+			entries: function () {
+				var rows = [{ head: label + ' columns' }];
+				groupKeys(group, presentKeys()).forEach(function (k) {
+					rows.push({ label: columnLabel(k), checked: vis.columns[k] !== false, run: function (on) { commitColumns(withColumn(vis.columns, k, on)); } });
+				});
+				return rows;
+			}
+		});
+	}
+	var MARK = { all: '●', some: '◐', none: '○' };   // filled, half, empty: not colour alone
+	var STATE_WORD = { all: 'all shown', some: 'some shown', none: 'hidden' };
+	/**
+	 * A compact row of group chips: a tap shows or hides the whole group; a long press or a right click lists the group's
+	 * columns as checks.
+	 */
+	function columnChips() {
+		var row = el('div', 'col-chips');
+		row.setAttribute('role', 'group');
+		row.setAttribute('aria-label', 'Lap table columns');
+		function paint() {
+			row.textContent = '';
+			COLUMN_GROUPS.forEach(function (g) {
+				if (!groupKeys(g[0], presentKeys()).length) { return; }
+				var st = groupState(vis.columns, g[0], presentKeys());
+				var b = el('button', 'col-chip col-' + st, MARK[st] + ' ' + g[1]);
+				b.dataset.group = g[0];
+				b.type = 'button';
+				b.setAttribute('aria-pressed', st === 'all' ? 'true' : st === 'some' ? 'mixed' : 'false');
+				b.title = g[1] + ' columns: ' + STATE_WORD[st] + '. Click to ' + (st === 'all' ? 'hide' : 'show') + ' them all; press and hold, or right-click, to choose.';
+				var timer = null, held = false;
+				b.addEventListener('pointerdown', function (e) {
+					held = false;
+					if (e.pointerType === 'mouse' && e.button !== 0) { return; }
+					timer = setTimeout(function () { held = true; var r = b.getBoundingClientRect(); groupMenu(g[0], r.left, r.bottom + 2, b.ownerDocument); }, 500);
+				});
+				['pointerup', 'pointerleave', 'pointercancel'].forEach(function (t) { b.addEventListener(t, function () { clearTimeout(timer); }); });
+				b.addEventListener('click', function (e) {
+					if (held) { held = false; e.preventDefault(); return; }
+					commitColumns(setGroup(vis.columns, g[0], st !== 'all', presentKeys()));
+				});
+				b.addEventListener('contextmenu', function (e) { e.preventDefault(); clearTimeout(timer); groupMenu(g[0], e.clientX, e.clientY, b.ownerDocument); });
+				row.appendChild(b);
+			});
+		}
+		var onLayout = function () { if (!row.isConnected && row.dataset.seen) { document.removeEventListener('rw:layout', onLayout); document.removeEventListener('rw:columns', onLayout); return; } if (row.isConnected) { row.dataset.seen = '1'; } paint(); };
+		document.addEventListener('rw:layout', onLayout);
+		document.addEventListener('rw:columns', onLayout);
+		row.paint = paint;
+		paint();
+		return row;
+	}
+
+	/** Right click on a column header: hide it, show only its group, show all, then every column as a check, by group. */
+	document.addEventListener('contextmenu', function (e) {
+		var th = e.target.closest && e.target.closest('#sheet-head th');
+		if (!th || !window.RWMenu) { return; }
+		e.preventDefault();
+		var key = th.dataset.col || null;
+		var group = key ? groupOf(key) : null;
+		window.RWMenu.open({
+			x: e.clientX, y: e.clientY, doc: th.ownerDocument,
+			entries: function () {
+				var rows = [];
+				if (key && hideable(key)) { rows.push({ label: 'Hide ' + columnLabel(key), run: function () { commitColumns(withColumn(vis.columns, key, false)); } }); }
+				if (group && group !== ALWAYS) {
+					var gl = COLUMN_GROUPS.filter(function (g) { return g[0] === group; })[0][1];
+					rows.push({ label: 'Show only ' + gl, run: function () { commitColumns(onlyGroup(vis.columns, group)); } });
+				}
+				rows.push({ label: 'Show all columns', run: function () { commitColumns(showAllColumns(vis.columns)); } });
+				COLUMN_GROUPS.forEach(function (g) {
+					var ks = groupKeys(g[0], presentKeys());
+					if (!ks.length) { return; }
+					rows.push({ head: g[1] });
+					ks.forEach(function (k) { rows.push({ label: columnLabel(k), checked: vis.columns[k] !== false, run: function (on) { commitColumns(withColumn(vis.columns, k, on)); } }); });
+				});
+				return rows;
+			}
+		});
+	});
+
+	/** A thin ⋮ in the header after each visible column that has hidden ones next to it; a click shows them. */
+	function paintMarkers() {
+		var head = $('sheet-head');
+		if (!head) { return; }
+		var order = Array.prototype.map.call(head.children, function (th) { return th.dataset ? (th.dataset.col || null) : null; });
+		var runs = hiddenRuns(order, vis.columns);
+		var sig = runs.map(function (r) { return r.after + ':' + r.keys.join('+'); }).join('|');
+		if (head.dataset.gapSig === sig && head.querySelectorAll('.col-gap').length === runs.length) { return; }
+		head.dataset.gapSig = sig;
+		Array.prototype.forEach.call(head.querySelectorAll('.col-gap'), function (m) { m.parentNode.classList.remove('has-gap'); m.remove(); });
+		runs.forEach(function (r) {
+			var th = head.querySelector('th[data-col="' + r.after + '"]');
+			if (!th) { return; }
+			var names = r.keys.map(columnLabel).join(', ');
+			var m = el('span', 'col-gap', '⋮');
+			m.setAttribute('role', 'button');
+			m.tabIndex = 0;
+			m.title = r.keys.length + ' hidden: ' + names + '. Click to show.';
+			m.setAttribute('aria-label', 'Show ' + r.keys.length + ' hidden ' + (r.keys.length === 1 ? 'column' : 'columns') + ': ' + names);
+			var go = function (e) {
+				e.preventDefault();
+				e.stopPropagation();
+				var cols = vis.columns;
+				r.keys.forEach(function (k) { cols = withColumn(cols, k, true); });
+				commitColumns(cols);
+			};
+			m.addEventListener('click', go);
+			m.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { go(e); } });
+			th.appendChild(m);
+			th.classList.add('has-gap');
+		});
+	}
+	// The header is built by strategy.js when its columns change, and its cells rewritten on a redraw: keep the markers on it.
+	var markerWatch = null;
+	function watchMarkers() {
+		var head = $('sheet-head');
+		if (!head || markerWatch === head || !window.MutationObserver) { return; }
+		markerWatch = head;
+		new MutationObserver(paintMarkers).observe(head, { childList: true, subtree: true, characterData: true });
+		paintMarkers();
+	}
+	setInterval(watchMarkers, 1000);
+	document.addEventListener('rw:layout', paintMarkers);
+	document.addEventListener('rw:columns', paintMarkers);
 
 	applyStyle();
 	buildMenu();
@@ -597,6 +832,20 @@
 	api.fit = fit;
 	api.setColumns = setColumns;
 	api.cardsEditor = cardsEditor;
+	api.columnChips = columnChips;
+	/**
+	 * The control screen's lap table columns: these keys hidden (null: the long page's own choice stands), and every later
+	 * change goes to sink(hiddenKeys) instead of this login's layout.
+	 */
+	api.useColumns = function (hidden, sink) {
+		colSink = sink || null;
+		if (hidden) {
+			vis = JSON.parse(JSON.stringify(vis));
+			vis.columns = columnsHiding(hidden);
+		}
+		document.dispatchEvent(new CustomEvent('rw:layout', { detail: vis }));
+		applyStyle();
+	};
 	/** The control screen's own cards (its saved list): these boxes in this order, the rest hidden. */
 	api.useCards = function (shown) {
 		vis = withCards(vis, shown);

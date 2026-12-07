@@ -276,4 +276,54 @@ test('an edited list becomes a layout with the same order and checks', () => {
 	assert.deepStrictEqual(L.cards(v).map((c) => c.on), [true, true, true, true, false, true]);
 });
 
+test('every lap table column has a known group, and the always-shown ones are the four the lead named', () => {
+	const groups = new Set(L.COLUMN_GROUPS.map((g) => g[0]).concat(['always']));
+	L.COLUMNS.forEach((c) => assert(groups.has(c[2]), 'column ' + c[0] + ' has no known group (' + c[2] + ')'));
+	assert.deepStrictEqual(L.COLUMNS.filter((c) => c[2] === 'always').map((c) => c[0]), ['lap', 'driver', 'flag', 'lapTime']);
+	L.COLUMN_GROUPS.forEach((g) => assert(L.groupKeys(g[0]).length > 0, 'group ' + g[0] + ' is empty'));
+	assert.deepStrictEqual(L.groupKeys('pace'), ['deltaBest', 'avgGreen']);
+	assert.deepStrictEqual(L.groupKeys('refuel'), ['jugsToFull', 'secsToFull', 'jugsToEnd']);
+});
+
+test('group state, toggling and show-only follow the columns present', () => {
+	const all = L.resolve(null).columns;
+	assert.strictEqual(L.groupState(all, 'fuel'), 'all');
+	const none = L.setGroup(all, 'fuel', false);
+	assert.strictEqual(L.groupState(none, 'fuel'), 'none');
+	assert.strictEqual(L.groupState(none, 'pace'), 'all');
+	const some = L.withColumn(none, 'fuelLeft', true);
+	assert.strictEqual(L.groupState(some, 'fuel'), 'some');
+	assert.strictEqual(L.groupState(some, 'fuel', ['fuelLeft']), 'all', 'only the columns the table has count');
+	assert.strictEqual(L.groupState(none, 'fuel', ['tires']), 'all', 'a group with no column in the table reads as all');
+	const only = L.onlyGroup(all, 'race');
+	assert.deepStrictEqual(Object.keys(only).filter((k) => only[k]).sort(), ['driver', 'elapsed', 'flag', 'lap', 'lapTime', 'lapsToGo', 'maxLaps', 'stopsLeft', 'timeLeft']);
+	assert.strictEqual(L.hideable('lap'), false);
+	assert.strictEqual(L.withColumn(all, 'lapTime', false).lapTime, true, 'an always-shown column cannot be hidden');
+	assert.strictEqual(L.setGroup(all, 'pace', false).lap, true);
+	assert.deepStrictEqual(L.hiddenColumns(all), []);
+	assert.deepStrictEqual(L.hiddenColumns(none), ['added', 'fuelLeft', 'usedEst', 'usedDash', 'lapsToRes', 'timeToRes']);
+	assert.deepStrictEqual(L.showAllColumns(none), all);
+});
+
+test('hidden columns round-trip through a list, and always-shown ones stay on', () => {
+	const cols = L.columnsHiding(['tires', 'lap', 'nope', 'notes']);
+	assert.strictEqual(cols.tires, false);
+	assert.strictEqual(cols.notes, false);
+	assert.strictEqual(cols.lap, true);
+	assert.deepStrictEqual(L.hiddenColumns(cols), ['tires', 'notes']);
+	assert.deepStrictEqual(L.hiddenColumns(L.columnsHiding(null)), []);
+	assert.strictEqual(L.columnShown({ columns: { lap: false } }, 'lap'), true);
+	assert(!L.cssFor({ preset: 'custom', boxes: {}, panels: {}, columns: { lap: false } }).includes('data-col="lap"'));
+});
+
+test('hiddenRuns: each run of hidden columns hangs off the visible column before it', () => {
+	const order = ['lap', 'incl', 'driver', 'flag', 'lapTime', 'deltaBest', 'sinceStop', 'added', 'fuelLeft', null, 'notes'];
+	const cols = L.columnsHiding(['incl', 'deltaBest', 'sinceStop', 'added', 'notes']);
+	assert.deepStrictEqual(L.hiddenRuns(order, cols), [
+		{ after: 'lap', keys: ['incl'] }, { after: 'lapTime', keys: ['deltaBest', 'sinceStop', 'added'] }, { after: 'fuelLeft', keys: ['notes'] }
+	]);
+	assert.deepStrictEqual(L.hiddenRuns(['lap', 'tires'], L.columnsHiding([])), []);
+	assert.deepStrictEqual(L.hiddenRuns(['lap', 'tires', 'notes'], L.columnsHiding(['tires', 'notes'])), [{ after: 'lap', keys: ['tires', 'notes'] }]);
+});
+
 console.log(passed + ' passed');

@@ -3177,6 +3177,11 @@ check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engine
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => ['fuel', 'race', 'gaps']]) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'docks' => [], 'cards' => ['fuel', 'race', 'gaps']], 'screen prefs: the Summary cards keep their order');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => []])['cards'] === [], 'screen prefs: an empty card list (every card hidden) is kept');
 check(!array_key_exists('cards', \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer'])), 'screen prefs: no cards saved means the default set');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'columns' => ['laps' => ['tires', 'notes'], 'other' => []]])['columns'] === ['laps' => ['tires', 'notes']], 'screen prefs: the hidden lap table columns are kept per window, empty lists dropped');
+check(!array_key_exists('columns', \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'columns' => []])), 'screen prefs: no hidden columns means today\'s columns');
+foreach (['a list' => ['tires'], 'a window id that is not an id' => ['Laps!' => ['tires']], 'columns not a list' => ['laps' => 'tires'], 'a repeat' => ['laps' => ['tires', 'tires']], 'a bad key' => ['laps' => ['ti res']], 'a key that is not a string' => ['laps' => [1]], 'over 40 columns' => ['laps' => array_map(fn ($i) => 'c' . $i, range(1, 41))], 'over 8 windows' => array_combine(array_map(fn ($i) => 'w' . $i, range(1, 9)), array_fill(0, 9, ['tires']))] as $why => $bad) {
+	check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'columns' => $bad]) === null, 'screen prefs: columns refused, ' . $why);
+}
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'sized' => ['timing', 'engineer']])['sized'] === ['timing', 'engineer'], 'screen prefs: the layouts whose Summary was sized by hand are kept');
 foreach (['not a list' => ['timing' => true], 'a repeat' => ['timing', 'timing'], 'a bad id' => ['Timing!'], 'not a string' => [1]] as $why => $bad) {
 	check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'sized' => $bad]) === null, 'screen prefs: sized refused, ' . $why);

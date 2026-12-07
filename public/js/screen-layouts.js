@@ -251,6 +251,15 @@
 		var out = { v: VERSION, active: preset(doc.active) ? doc.active : DEFAULT, docks: {}, compact: doc.compact === true };
 		var cards = cardIds(doc.cards);
 		if (cards) { out.cards = cards; }
+		// The lap table columns each window hides: { window id: [column keys] }.
+		if (doc.columns && typeof doc.columns === 'object' && !Array.isArray(doc.columns)) {
+			var cols = {};
+			Object.keys(doc.columns).slice(0, 8).forEach(function (w) {
+				var list = Array.isArray(doc.columns[w]) ? doc.columns[w].filter(function (k, i, a) { return typeof k === 'string' && /^[A-Za-z][A-Za-z0-9]{0,23}$/.test(k) && a.indexOf(k) === i; }).slice(0, 40) : [];
+				if (/^[a-z][a-z0-9-]{0,31}$/.test(w) && list.length) { cols[w] = list; }
+			});
+			if (Object.keys(cols).length) { out.columns = cols; }
+		}
 		// Layouts whose Summary height was set by hand: it keeps that height, whatever its cards need.
 		if (Array.isArray(doc.sized)) {
 			var sized = doc.sized.filter(function (k, i) { return typeof k === 'string' && preset(k) && doc.sized.indexOf(k) === i; });

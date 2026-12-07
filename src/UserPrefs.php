@@ -39,6 +39,8 @@ final class UserPrefs {
 	private const FLAGS = ['timeline', 'lapClock', 'lapSectors'];
 	private const MAX_ENTRIES = 64;
 	private const MAX_CARDS = 16;
+	private const MAX_COLUMNS = 40;
+	private const SCREEN_MAX_COLUMN_WINDOWS = 8;
 	private const CARD_ID = '/^[A-Za-z][A-Za-z0-9_]{0,31}$/';
 
 	/** The stored value for a user, or null when none was saved (or it no longer validates). */
@@ -105,6 +107,15 @@ final class UserPrefs {
 			}
 			$out['cards'] = $cards;
 		}
+		if (array_key_exists('columns', $doc)) {
+			$columns = self::cleanColumnLists($doc['columns']);
+			if ($columns === null) {
+				return null;
+			}
+			if ($columns) {
+				$out['columns'] = $columns;
+			}
+		}
 		if (array_key_exists('sized', $doc)) {
 			$sized = $doc['sized'];
 			if (!is_array($sized) || !array_is_list($sized) || count($sized) > self::SCREEN_MAX_DOCKS || count(array_unique($sized)) !== count($sized)) {
@@ -129,6 +140,34 @@ final class UserPrefs {
 		}
 		$out['docks'] = (object) $out['docks'];
 		return json_decode((string) json_encode($out), true);
+	}
+
+	/**
+	 * Per window, the lap table columns that are hidden: { window id => [column key, ...] }. At most 8 windows, 40
+	 * columns each, no repeats. Empty lists are dropped (nothing hidden is the default); null when it is anything else.
+	 */
+	private static function cleanColumnLists(mixed $doc): ?array {
+		if (!is_array($doc) || ($doc && array_is_list($doc)) || count($doc) > self::SCREEN_MAX_COLUMN_WINDOWS) {
+			return null;
+		}
+		$out = [];
+		foreach ($doc as $window => $list) {
+			if (!is_string($window) || !preg_match('/^[a-z][a-z0-9-]{0,31}$/', $window) || !is_array($list) || !array_is_list($list) || count($list) > self::MAX_COLUMNS) {
+				return null;
+			}
+			foreach ($list as $key) {
+				if (!is_string($key) || !preg_match('/^[A-Za-z][A-Za-z0-9]{0,23}$/', $key)) {
+					return null;
+				}
+			}
+			if (count(array_unique($list)) !== count($list)) {
+				return null;
+			}
+			if ($list) {
+				$out[$window] = $list;
+			}
+		}
+		return $out;
 	}
 
 	/** A list of card ids with no repeat, at most 16, or null when it is anything else. */
