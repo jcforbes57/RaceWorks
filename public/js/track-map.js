@@ -34,8 +34,17 @@
 	var svg = box.querySelector('.tm-svg');
 	var emptyEl = box.querySelector('.tm-empty');
 	var notesEl = box.querySelector('.tm-notes');
+	var laneEl = box.querySelector('.tm-lane');
 	var statusEl = box.querySelector('.tm-status');
 	var chipsEl = box.querySelector('.tm-classes');
+	// The key (notes and legend) is closed by default; whether it is open is remembered in this browser.
+	var keyEl = box.querySelector('.tm-key');
+	if (keyEl) {
+		try { keyEl.open = localStorage.getItem('rw-track-map-key') === '1'; } catch (e) { /* storage blocked: stays closed */ }
+		keyEl.addEventListener('toggle', function () {
+			try { localStorage.setItem('rw-track-map-key', keyEl.open ? '1' : '0'); } catch (e) { /* not remembered */ }
+		});
+	}
 	var url = box.getAttribute('data-url');
 	var fixedCar = box.getAttribute('data-car') || null;
 
@@ -256,7 +265,6 @@
 			notes.push('No live timing session: other cars show once Race Monitor sends one (Live timing light).');
 		} else if (fixed) {
 			notes.push('Other cars: Red Mist GPS (solid; a square is in the pit lane). Any without a fix are estimated from their last line crossing (dashed).');
-			if (lane.length) { notes.push('Pit lane: ' + lane.join(', ') + '.'); }
 		} else {
 			notes.push('Other cars are estimated from their last line crossing and recent green laps (dashed).' + (underCaution ? ' Under caution: cars due at the line are held just short of it.' : '') +
 				(cautions.length ? ' A lap that ran into a caution is reckoned at twice the usual lap until the car crosses the line.' : ''));
@@ -270,6 +278,11 @@
 		if (field && field.stale && cars.length) { notes.push('Race Monitor has gone quiet: the estimates run on from the last crossings it sent.'); }
 		if (fetchFailed) { notes.push('Couldn’t reach the server for our GPS (trying again).'); }
 		notesEl.textContent = notes.join(' ');
+		// The pit lane stays visible outside the closed Key, as one short line.
+		if (laneEl) {
+			laneEl.textContent = fixed && cars.length && lane.length ? 'Pit lane: ' + lane.join(', ') + '.' : '';
+			laneEl.hidden = !laneEl.textContent;
+		}
 		statusEl.textContent = (data && data.track ? data.track : '') + (session && session.flag ? ' · ' + session.flag : '');
 	}
 
