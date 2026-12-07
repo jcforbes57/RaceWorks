@@ -74,7 +74,8 @@
 		// asked for before then is older than that field and leaves it alone.
 		if (this.seq === undefined) { this.seq = 0; }
 		this.fieldSeq = {};       // session field index → seq
-		this.patchSession = null; // { id, seq }: a session id a patch named that the snapshot hasn't confirmed
+		this.patchSession = null; // { id, seq, misses }: a session id a patch named that the snapshot hasn't confirmed
+		this.givenUp = null;      // a patch-named id no snapshot confirmed: not waited for again in this session
 	};
 
 	/** The car with this number (Red Mist keys cars by number), made if new. */
@@ -104,7 +105,8 @@
 	 * last snapshot was applied, so a patch since then is taken as newer).
 	 * A snapshot is older than any patch after that, so:
 	 *  - a field such a patch set (session or car) keeps the patch's value;
-	 *  - it is dropped whole when such a patch named another session id;
+	 *  - it is dropped whole when such a patch named another session id
+	 *    (until PENDING_TRIES snapshots in a row haven't confirmed that id);
 	 *  - a car's completed-lap count never goes down (nor its race and lap time with it).
 	 * Returns false when dropped.
 	 */
@@ -113,8 +115,18 @@
 		if (since === undefined) { since = this.stateSeq || 0; }
 		var id = has(a, S.sessionId) && Number(a[S.sessionId]) > 0 ? String(a[S.sessionId]) : null;
 		var ps = this.patchSession;
-		if (ps && ps.seq > since && id !== ps.id) { return false; }
-		if (ps && id === ps.id) { this.patchSession = null; }
+		if (ps && id === ps.id) {
+			this.patchSession = null;
+		} else if (ps) {
+			// A snapshot that doesn't confirm the patch's id: PENDING_TRIES of them and it is given up.
+			ps.misses = (ps.misses || 0) + 1;
+			if (ps.misses >= PENDING_TRIES) {
+				this.patchSession = null;
+				this.givenUp = ps.id;
+			} else if (ps.seq > since) {
+				return false;
+			}
+		}
 		if (id !== null) {
 			if (this.sessionId !== '' && id !== this.sessionId) { this.reset(); }
 			if (id !== this.sessionId) { this.startedAt = null; }
@@ -151,10 +163,12 @@
 	};
 
 	/**
-	 * A session patch (ReceiveSessionPatch): each field that isn't nil, as
-	 * Red Mist's web client merges them. Its session id is never read: a
-	 * patch carries only what changed, so the id comes from the snapshot
-	 * (applyState). Entries and full car positions in it are applied too.
+	 * A session patch (ReceiveSessionPatch): each field that isn't nil is
+	 * merged, as Red Mist's web client does, entries and full car positions
+	 * included. Its session id is held back: a patch never switches the
+	 * session. A different id is only noted (patchSession), so the feed
+	 * reads the snapshot and a snapshot from before it is dropped; the
+	 * session changes when a snapshot names it (applyState).
 	 */
 	Session.prototype.applySessionPatch = function (a, now) {
 		if (!Array.isArray(a)) { return false; }
@@ -163,8 +177,14 @@
 			if (has(a, i)) { this.fieldSeq[i] = seq; }
 		}
 		// A patch naming another session id: remembered (a snapshot from before it is stale), never applied.
-		if (has(a, S.sessionId) && Number(a[S.sessionId]) > 0 && String(a[S.sessionId]) !== this.sessionId) {
-			this.patchSession = { id: String(a[S.sessionId]), seq: seq };
+		// One given up on (PENDING_TRIES snapshots never confirmed it) isn't taken up again.
+		var named = has(a, S.sessionId) && Number(a[S.sessionId]) > 0 ? String(a[S.sessionId]) : null;
+		if (named !== null && named !== this.sessionId && named !== this.givenUp) {
+			if (this.patchSession && this.patchSession.id === named) {
+				this.patchSession.seq = seq;
+			} else {
+				this.patchSession = { id: named, seq: seq, misses: 0 };
+			}
 		}
 		if (has(a, S.carPositions)) { this.markCars(a[S.carPositions], seq); }
 		return this.merge(a, now);
@@ -525,6 +545,7 @@
 	var SNAPSHOT_FIRST_MS = 5000;   // re-read the snapshot this often until it names the session
 	var SNAPSHOT_EVERY_MS = 15000;  // then this often (Red Mist's web app: 5 s; every tab here polls on its own)
 	var SNAPSHOT_MAX_MS = 60000;    // a 429 doubles the wait, up to this
+	var PENDING_TRIES = 3;          // snapshots that don't confirm a patch-named session id before it is given up
 	var NAMED_WITHIN_MS = 30000;  // connected this long without a named session: close and retry
 
 	/**
@@ -639,14 +660,26 @@
 		// before) is no news: Red Mist answering with a frozen state has gone
 		// quiet as surely as silence.
 		var slow = 0;
-		// Reads can overlap (a reset or a new session asks at once while one
-		// is out); each is numbered, and a reply older than one already
-		// applied is dropped, so a slow read can't bring back an old session.
+		// One read at a time. A reset or a newly named session asks for a
+		// read at once (readNow); with one out, the ask waits for it and
+		// goes as soon as it returns. Each read is numbered, and a reply
+		// older than one already applied is dropped, so a slow read can't
+		// bring back an old session.
 		var asked = 0;
 		var applied = 0;
+		var reading = false;
+		var again = false;
+		var askedFor = null;      // the patch-named session id already read for
+		var readNow = function () {
+			if (reading) { again = true; return; }
+			if (self.pollTimer) { self.clearTimeout(self.pollTimer); self.pollTimer = null; }
+			poll();
+		};
 		var poll = function () {
 			self.pollTimer = null;
 			if (self.hub !== hub || hub.closed) { return; }
+			if (reading) { again = true; return; }
+			reading = true;
 			var since = self.session.seq;
 			var n = ++asked;
 			self.snapshot().then(function (state) {
@@ -659,19 +692,20 @@
 					return;
 				}
 				var text = JSON.stringify(state);
-				var same = text === self.lastSnap;
+				// Unchanged is no news (no update to lastData). It is still applied
+				// while a patch-named session waits, since each read counts against that.
+				var news = text !== self.lastSnap;
 				self.lastSnap = text;
-				if (!same && !self.session.applyState(state, self.now(), since)) {
-					// Older than a patch that named a new session: read again now.
+				if ((news || self.session.newSessionPending()) && !self.session.applyState(state, self.now(), since)) {
+					// Older than a patch that named a new session: dropped; the next read (at the unnamed pace) tries again.
 					self.lastSnap = '';
-					same = true;
-					if (!self.pollTimer) { self.pollTimer = self.setTimeout(poll, 0); }
+					news = false;
 				}
 				if (!ready) {
 					ready = true;
 					queue.splice(0).forEach(function (q) { self.apply(q[0], q[1]); });
 				}
-				if (!same) { self.changed(); }
+				if (news) { self.changed(); }
 				if (self.status.state !== 'live' && self.session.named()) {
 					self.connectedAt = self.now();
 					self.setStatus('live', 'Red Mist');
@@ -680,24 +714,29 @@
 			}, function (err) {
 				if (err && err.status === 429) { slow = Math.min(Math.max(slow * 2, SNAPSHOT_EVERY_MS), SNAPSHOT_MAX_MS); }
 			}).then(function () {
+				reading = false;
 				if (self.hub !== hub || hub.closed) { return; }
 				if (self.status.state !== 'live' && self.now() - opened >= NAMED_WITHIN_MS) {
 					hub.stop('no session from Red Mist in ' + Math.round(NAMED_WITHIN_MS / 1000) + ' s');
 					return;
 				}
-				var wait = self.session.named() ? SNAPSHOT_EVERY_MS : SNAPSHOT_FIRST_MS;
-				if (!self.pollTimer) { self.pollTimer = self.setTimeout(poll, Math.max(wait, slow)); }
+				var wait = self.session.named() && !self.session.newSessionPending() ? SNAPSHOT_EVERY_MS : SNAPSHOT_FIRST_MS;
+				if (again) { again = false; wait = 0; }
+				if (self.pollTimer) { self.clearTimeout(self.pollTimer); }
+				self.pollTimer = self.setTimeout(poll, Math.max(wait, slow));
 			});
 		};
 		this.token().then(null, function () { return null; }).then(function (token) {
 			if (!self.running) { return; }
 			hub = self.hub = new Hub(token ? self.hubUrl + (self.hubUrl.indexOf('?') < 0 ? '?' : '&') + 'access_token=' + encodeURIComponent(token) : self.hubUrl,
 				{ WebSocket: self.opts.WebSocket, setTimeout: self.setTimeout, clearTimeout: self.clearTimeout, now: self.now });
+			// A newly named session id gets one read at once; after that the unnamed pace.
 			hub.on('ReceiveSessionPatch', function (p) {
 				take('session', p);
-				if (self.hub === hub && ready && self.session.newSessionPending()) {
-					if (self.pollTimer) { self.clearTimeout(self.pollTimer); self.pollTimer = null; }
-					poll();
+				var ps = self.session.patchSession;
+				if (self.hub === hub && ready && ps && self.session.newSessionPending() && ps.id !== askedFor) {
+					askedFor = ps.id;
+					readNow();
 				}
 			});
 			hub.on('ReceiveCarPatches', function (p) { take('cars', p); });
@@ -706,8 +745,7 @@
 			// carries on.
 			hub.on('ReceiveReset', function () {
 				if (self.hub !== hub) { return; }
-				if (self.pollTimer) { self.clearTimeout(self.pollTimer); self.pollTimer = null; }
-				poll();
+				readNow();
 			});
 			hub.onclose(function (reason) {
 				if (self.hub !== hub) { return; }
