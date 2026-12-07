@@ -1,0 +1,297 @@
+/*
+ * The control screen's competitor windows (public/js/sheet-windows.js):
+ * Battle, Gap evolution, Cars closing and Pit ghost. The numbers are
+ * field-race.js's; this file only draws them.
+ *
+ * Inputs, all from the sheet's hub (public/js/sheet-hub.js):
+ *   "field"  the live field (windows/adapters.js), read back through
+ *            window.RWField, which a follower tab gets from the hub too
+ *   "focus"  the focus car and comparison set (public/js/screen-focus.js)
+ *   "sheet"  the run sheet's view: our finish lap and the sheet's pit loss
+ * A window redraws at most once a second while it is open.
+ */
+(function () {
+	'use strict';
+	var W = window.RWWindows;
+	var bootEl = document.getElementById('strategy-boot');
+	if (!W || !bootEl || !window.RWHub) { return; }
+	var boot = JSON.parse(bootEl.textContent);
+	var hub = window.RWHub.forSheet(boot.planId);
+	var FR = window.RWFieldRace, RV = window.RWRivals, FO = window.RWScreenFocus;
+	var NS = 'http://www.w3.org/2000/svg';
+
+	function el(tag, cls, text) {
+		var e = document.createElement(tag);
+		if (cls) { e.className = cls; }
+		if (text !== undefined && text !== null) { e.textContent = text; }
+		return e;
+	}
+	function svg(tag, attrs) {
+		var e = document.createElementNS(NS, tag);
+		Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+		return e;
+	}
+	function lapText(s) {
+		if (s === null || s === undefined || !isFinite(s)) { return ''; }
+		var m = Math.floor(s / 60);
+		var r = s - m * 60;
+		return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1);
+	}
+	function signed(s, digits) {
+		if (s === null || s === undefined || !isFinite(s)) { return ''; }
+		return (s > 0 ? '+' : s < 0 ? '−' : '±') + Math.abs(s).toFixed(digits === undefined ? 1 : digits);
+	}
+	function note(body, text) { body.textContent = ''; body.appendChild(el('p', 'muted small', text)); }
+
+	// ── What every window reads ─────────────────────────────────────────────
+
+	/** The live session, our car and the focus, or { why } when there is nothing to draw from. */
+	function context() {
+		if (!FR || !window.RMonitor) { return { why: 'No live timing for this event (no Race Monitor race or Red Mist event set).' }; }
+		var f = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
+		if (!f || !f.session || !f.session.cars || !Object.keys(f.session.cars).length) { return { why: 'Waiting for live timing.' }; }
+		var ours = f.car ? String(f.car) : '';
+		var focus = FO ? FO.clean(hub.get('focus')) : { car: '', set: 'near', list: [] };
+		var car = FO ? FO.carOf(focus, ours) : ours;
+		if (!car || !f.session.byNumber(car)) { return { why: car ? 'Car #' + car + ' isn’t in this session (yet).' : 'No car set for this sheet.' }; }
+		var v = hub.get('sheet') || {};
+		var plan = RV && v.summary ? RV.planFromForecast(v.summary, v.plan) : {};
+		var session = f.session;
+		var us = session.byNumber(car);
+		var lapsLeft = plan.finishLap && us.laps !== null ? Math.max(plan.finishLap - us.laps, 0) : null;
+		var nowRace = session.startedAt ? Date.now() - session.startedAt : null;
+		var rivals = RV ? RV.analyse(session, car, Date.now(), undefined, plan) : [];
+		return { session: session, ours: ours, car: car, focus: focus, plan: plan, lapsLeft: lapsLeft, nowRace: nowRace, rivals: rivals,
+			set: FO ? FO.compare(session, focus, ours) : [] };
+	}
+
+	function foot(body, text) { body.appendChild(el('p', 'muted small cw-foot', text)); }
+
+	// ── Battle ──────────────────────────────────────────────────────────────
+
+	function drawBattle(body, c) {
+		var b = FR.battle(c.session, c.car, c.set, { lapsLeft: c.lapsLeft, rivals: c.rivals });
+		body.textContent = '';
+		if (b.rows.length < 2) { note(body, 'No cars to compare with: pick a comparison set in the top bar.'); return; }
+		var wrap = el('div', 'table-scroll');
+		var t = el('table', 'grid battle-table');
+		var head = el('tr');
+		[['Car', ''], ['Gap', 'num'], ['Trend', 'num'], ['Last', 'num'], ['Driver', ''], ['Stops', 'num'], ['Since', 'num'], ['Call', '']]
+			.forEach(function (h) { head.appendChild(el('th', h[1], h[0])); });
+		var thead = el('thead');
+		thead.appendChild(head);
+		t.appendChild(thead);
+		var tb = el('tbody');
+		b.rows.forEach(function (r) {
+			var tr = el('tr', r.us ? 'ft-us-row' : '');
+			var name = el('td', 'mono', '#' + r.car + (r.cls && !r.us ? ' ' + r.cls : ''));
+			name.title = r.name || '';
+			tr.appendChild(name);
+			tr.appendChild(el('td', 'num mono', r.us ? '' : r.gapLaps ? signed(r.gapLaps, 0) + 'L' : signed(r.gapS)));
+			var trend = el('td', 'num mono' + (r.trendS === null ? '' : r.trendS > 0.05 ? ' good' : r.trendS < -0.05 ? ' bad' : ''), r.us || r.trendS === null ? '' : signed(r.trendS, 2));
+			trend.title = 'Our gain per lap over the last 5 green racing laps for both (+: we gain)';
+			tr.appendChild(trend);
+			tr.appendChild(el('td', 'num mono', lapText(r.lastS)));
+			tr.appendChild(el('td', '', r.driver || ''));
+			tr.appendChild(el('td', 'num', r.stops === null ? '' : String(r.stops)));
+			tr.appendChild(el('td', 'num', r.sinceStop === null ? '' : (r.sinceKnown ? '' : '≥') + r.sinceStop));
+			var call = el('td', 'battle-call');
+			if (r.callout) {
+				call.appendChild(el('span', 'call-chip call-' + r.callout.level, r.callout.label));
+				var bits = [];
+				if (r.callout.targetS) { bits.push('target ' + lapText(r.callout.targetS)); }
+				if (r.callout.tailLap) { bits.push((r.gapS < 0 ? 'on his tail by lap ' : 'on our tail by lap ') + r.callout.tailLap); }
+				if (bits.length) { call.appendChild(el('span', 'muted small', ' ' + bits.join(' · '))); }
+				call.title = r.callout.why;
+			}
+			tr.appendChild(call);
+			tb.appendChild(tr);
+		});
+		t.appendChild(tb);
+		wrap.appendChild(t);
+		body.appendChild(wrap);
+		foot(body, b.footnote + (c.lapsLeft === null ? ' Laps to the flag unknown (the sheet has no finish lap yet): Push harder needs it.' : ' Laps to the flag: ' + c.lapsLeft + ', from the sheet.'));
+	}
+
+	// ── Gap evolution ───────────────────────────────────────────────────────
+
+	var gapRival = '';
+
+	function drawGap(body, c) {
+		var choices = c.set.length ? c.set : [];
+		if (!choices.length) { note(body, 'No car to follow: pick a comparison set in the top bar.'); return; }
+		if (choices.indexOf(gapRival) < 0) {
+			// The car directly ahead in the set if there is one, else the first.
+			var us = c.session.byNumber(c.car);
+			var ahead = choices.filter(function (n) { var x = c.session.byNumber(n); return x && x.classId === us.classId && (x.position || 999) < (us.position || 999); });
+			gapRival = ahead.length ? ahead[ahead.length - 1] : choices[0];
+		}
+		body.textContent = '';
+		var bar = el('div', 'cw-bar');
+		var sel = el('select');
+		sel.setAttribute('aria-label', 'The car to follow');
+		choices.forEach(function (n) { var o = el('option', '', '#' + n); o.value = n; sel.appendChild(o); });
+		sel.value = gapRival;
+		sel.addEventListener('change', function () { gapRival = sel.value; redraw('gap-evolution'); });
+		bar.appendChild(el('span', 'muted', '#' + c.car + ' vs '));
+		bar.appendChild(sel);
+		body.appendChild(bar);
+		var g = FR.gapSeries(c.session, c.car, gapRival);
+		if (g.points.length < 2) { body.appendChild(el('p', 'muted small', 'Not enough laps in common yet.')); return; }
+		var last = g.points[g.points.length - 1];
+		var proj = g.projection;
+		var ahead10 = proj ? FR.projectGap(g, last.lap + 10) : null;
+		var sum = el('p', 'cw-summary');
+		sum.appendChild(el('strong', 'mono', signed(last.gapMs / 1000)));
+		sum.appendChild(document.createTextNode(' s ' + (last.gapMs < 0 ? 'behind #' + gapRival : 'ahead of #' + gapRival) + ' after lap ' + last.lap));
+		if (g.trendMsPerLap !== null) { sum.appendChild(document.createTextNode(' · trend ' + signed(g.trendMsPerLap / 1000, 2) + ' s/lap')); }
+		if (ahead10 !== null) { sum.appendChild(document.createTextNode(' · projected ' + signed(ahead10 / 1000) + ' s at lap ' + (last.lap + 10))); }
+		if (proj && proj.zeroLap) { sum.appendChild(document.createTextNode(' · the gap closes by lap ' + proj.zeroLap)); }
+		body.appendChild(sum);
+		body.appendChild(chart(g, last.lap + 10));
+		foot(body, 'Gap: #' + gapRival + '’s race time minus ours at each lap count (+: they are behind). The last 30 laps and the next 10. Bars: our gain that lap. Filled dots: laps green for both; the dashed line: the projection, least squares over the last 10 of those. ' + window.RWStrategy.GREEN_LAPS_RULE);
+	}
+
+	function chart(g, toLap) {
+		var W0 = 640, H0 = 220, padL = 44, padR = 8, padT = 10, padB = 22, gainH = 46;
+		// The last 30 laps and the next 10: a stop or a red flag long ago would flatten the rest.
+		var pts = g.points.slice(-30);
+		var x0 = pts[0].lap, x1 = Math.max(toLap, pts[pts.length - 1].lap);
+		var ys = pts.map(function (p) { return p.gapMs / 1000; });
+		var pe = g.projection ? FR.projectGap(g, toLap) / 1000 : null;
+		if (pe !== null) { ys.push(pe); }
+		var ymin = Math.min.apply(null, ys.concat([0])), ymax = Math.max.apply(null, ys.concat([0]));
+		if (ymax - ymin < 1) { ymax += 0.5; ymin -= 0.5; }
+		var plotH = H0 - padT - padB - gainH;
+		var X = function (lap) { return padL + (lap - x0) / Math.max(x1 - x0, 1) * (W0 - padL - padR); };
+		var Y = function (s) { return padT + (ymax - s) / (ymax - ymin) * plotH; };
+		var root = svg('svg', { viewBox: '0 0 ' + W0 + ' ' + H0, class: 'gap-chart', role: 'img', 'aria-label': 'Gap by lap' });
+		root.appendChild(svg('line', { x1: padL, x2: W0 - padR, y1: Y(0), y2: Y(0), class: 'gc-zero' }));
+		[ymin, 0, ymax].forEach(function (v) {
+			if (v !== 0 && Math.abs(Y(v) - Y(0)) < 14) { return; }
+			var t = svg('text', { x: padL - 4, y: Y(v) + 4, class: 'gc-axis', 'text-anchor': 'end' });
+			t.textContent = signed(v, 0);
+			root.appendChild(t);
+		});
+		var d = pts.map(function (p, i) { return (i ? 'L' : 'M') + X(p.lap).toFixed(1) + ' ' + Y(p.gapMs / 1000).toFixed(1); }).join(' ');
+		root.appendChild(svg('path', { d: d, class: 'gc-line' }));
+		pts.forEach(function (p) {
+			root.appendChild(svg('circle', { cx: X(p.lap).toFixed(1), cy: Y(p.gapMs / 1000).toFixed(1), r: 2.2, class: p.green ? 'gc-dot' : 'gc-dot gc-off' }));
+		});
+		if (g.projection) {
+			var la = pts[pts.length - 1].lap;
+			root.appendChild(svg('line', { x1: X(la), y1: Y(FR.projectGap(g, la) / 1000), x2: X(toLap), y2: Y(pe), class: 'gc-proj' }));
+		}
+		// Gain per lap as bars under the chart.
+		var gains = pts.filter(function (p) { return p.gainMs !== null; });
+		var gmax = Math.max.apply(null, gains.map(function (p) { return Math.min(Math.abs(p.gainMs) / 1000, 10); }).concat([1]));
+		var gy = H0 - padB - gainH / 2;
+		root.appendChild(svg('line', { x1: padL, x2: W0 - padR, y1: gy, y2: gy, class: 'gc-zero' }));
+		var bw = Math.max((W0 - padL - padR) / Math.max(x1 - x0, 1) - 1, 1);
+		gains.forEach(function (p) {
+			var v = Math.max(Math.min(p.gainMs / 1000, 10), -10);
+			var h = Math.abs(v) / gmax * (gainH / 2 - 2);
+			root.appendChild(svg('rect', { x: (X(p.lap) - bw / 2).toFixed(1), y: (v >= 0 ? gy - h : gy).toFixed(1), width: bw.toFixed(1), height: Math.max(h, 0.5).toFixed(1),
+				class: 'gc-bar ' + (v >= 0 ? 'gc-gain' : 'gc-loss') + (p.green ? '' : ' gc-off') }));
+		});
+		[x0, Math.round((x0 + x1) / 2), x1].forEach(function (lap, i) {
+			var t = svg('text', { x: X(lap), y: H0 - 6, class: 'gc-axis', 'text-anchor': ['start', 'middle', 'end'][i] });
+			t.textContent = 'lap ' + lap;
+			root.appendChild(t);
+		});
+		return root;
+	}
+
+	// ── Cars closing ────────────────────────────────────────────────────────
+
+	function drawClosing(body, c) {
+		var r = FR.closing(c.session, c.car, c.nowRace);
+		body.textContent = '';
+		if (r.hidden) { body.appendChild(el('p', 'muted small', r.why)); return; }
+		if (r.why) { body.appendChild(el('p', 'muted small', r.why)); return; }
+		if (!r.cars.length) {
+			body.appendChild(el('p', 'cw-calm', 'No one catches #' + c.car + ' within a lap.'));
+		} else {
+			var list = el('ul', 'closing-list');
+			r.cars.forEach(function (x) {
+				var li = el('li', 'closing-row' + (x.level ? ' closing-' + x.level : ''));
+				li.appendChild(el('strong', 'mono', '#' + x.car));
+				li.appendChild(el('span', 'muted', x.cls));
+				li.appendChild(el('span', 'mono', Math.max(Math.round(x.contactS), 0) + ' s'));
+				li.appendChild(el('span', 'muted small', x.roadS.toFixed(1) + ' s back on the road, ' + x.closingS.toFixed(1) + ' s/lap quicker'));
+				list.appendChild(li);
+			});
+			body.appendChild(list);
+		}
+		foot(body, 'Seconds to contact on the road, from the latest line crossings and each car’s green pace; red under 10 s, amber under 30 s. Hidden under a caution. ' + (r.footnote || ''));
+	}
+
+	// ── Pit ghost ───────────────────────────────────────────────────────────
+
+	function drawGhost(body, c) {
+		var lossS = c.plan.stopCostS || null;
+		var lossNote = lossS ? 'the sheet’s pit loss, ' + Math.round(lossS) + ' s' : 'a default pit loss of ' + RV.DEFAULTS.greenPitLossS + ' s (the sheet has none set)';
+		var g = FR.ghost(c.session, c.car, (lossS || RV.DEFAULTS.greenPitLossS) * 1000, c.rivals);
+		body.textContent = '';
+		if (!g.now) { note(body, 'Needs #' + c.car + '’s race time in the live timing.'); return; }
+		var us = c.session.byNumber(c.car);
+		var cls = c.session.order(us.classId);
+		var big = el('p', 'ghost-big');
+		big.appendChild(el('span', 'muted', 'Box this lap: '));
+		big.appendChild(el('strong', '', 'P' + g.now.position));
+		big.appendChild(el('span', 'muted', ' of ' + g.now.classSize + ' (now P' + (cls.indexOf(us) + 1) + ')'));
+		if (g.afterDue) {
+			big.appendChild(el('span', 'ghost-after', ' (P' + g.afterDue.position + ' once ' + g.afterDue.due.map(function (n) { return '#' + n; }).join(', ') + ' have stopped)'));
+		}
+		body.appendChild(big);
+		var lines = el('ul', 'ghost-lines');
+		if (g.now.ahead) { lines.appendChild(el('li', '', 'Behind #' + g.now.ahead.car.number + ' by ' + (g.now.ahead.gapMs / 1000).toFixed(1) + ' s')); }
+		if (g.now.behind) { lines.appendChild(el('li', '', 'Ahead of #' + g.now.behind.car.number + ' by ' + (g.now.behind.gapMs / 1000).toFixed(1) + ' s')); }
+		body.appendChild(lines);
+		foot(body, 'Rejoin from each class car’s gap to us at the line, losing ' + lossNote + '. In brackets: once the rivals due to stop within 10 laps (their typical stint, from the stops seen) have lost their own stop. ' +
+			(FR.laps(c.session, c.car) ? FR.sourceNote(FR.laps(c.session, c.car).source) : ''));
+	}
+
+	// ── Windows ─────────────────────────────────────────────────────────────
+
+	var DRAW = { battle: drawBattle, 'gap-evolution': drawGap, 'cars-closing': drawClosing, 'pit-ghost': drawGhost };
+	var TITLES = { battle: 'Battle', 'gap-evolution': 'Gap evolution', 'cars-closing': 'Cars closing', 'pit-ghost': 'Pit ghost' };
+	var open = {};
+	var lastAt = {};
+	var timers = {};
+
+	function redraw(id) {
+		var body = W.byId(id + '-body');
+		if (!body || !open[id]) { return; }
+		lastAt[id] = Date.now();
+		var c;
+		try {
+			c = context();
+			if (c.why) { note(body, c.why); return; }
+			DRAW[id](body, c);
+		} catch (e) {
+			if (window.console) { console.warn(new Date().toISOString() + ' ' + TITLES[id] + ' window: ' + e.message); }
+			note(body, TITLES[id] + ' couldn’t be worked out from this timing (' + e.message + ').');
+		}
+	}
+	function soon() {
+		Object.keys(open).forEach(function (id) {
+			if (!open[id] || timers[id]) { return; }
+			timers[id] = setTimeout(function () { timers[id] = null; redraw(id); }, Math.max(0, (lastAt[id] || 0) + 1000 - Date.now()));
+		});
+	}
+
+	Object.keys(DRAW).forEach(function (id) {
+		W.register({
+			id: id, title: TITLES[id], modes: ['race'],
+			render: function () { open[id] = true; redraw(id); },
+			dispose: function () { open[id] = false; }
+		});
+	});
+	hub.on('field', soon);
+	hub.on('focus', soon);
+	hub.on('sheet', soon);
+	document.addEventListener('rw:field', soon);
+	// Seconds to contact count down between crossings.
+	setInterval(function () { if (open['cars-closing']) { redraw('cars-closing'); } }, 2000);
+})();

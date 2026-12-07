@@ -7,7 +7,7 @@ function test(name, fn) {
 }
 // Every window the run sheet registers (strategy.js, windows/sheet-panels.js, windows/adapters.js).
 const ALL = ['boxes', 'timeline', 'lap-clock', 'laps', 'tires', 'runs', 'fuel-plan', 'pressures', 'stops', 'flags', 'stats',
-	'plan-numbers', 'driver-rates', 'strategy', 'rivals', 'track-map', 'field', 'race-control'];
+	'plan-numbers', 'driver-rates', 'strategy', 'rivals', 'track-map', 'field', 'race-control', 'battle', 'gap-evolution', 'cars-closing', 'pit-ghost'];
 const ENTRY = ['laps', 'runs', 'fuel-plan', 'pressures', 'driver-rates'];
 const RACE = ALL.filter((id) => id !== 'runs');
 
@@ -40,6 +40,18 @@ test('sizes: a height or a width in pixels, on steps that split (a tab takes its
 	}));
 	assert.deepStrictEqual(L.size('engineer', 'boxes'), { height: 184 });
 	assert.strictEqual(L.size('engineer', 'laps'), null);
+});
+
+test('the competitor windows: Battle with the field, Cars closing and Pit ghost by race control, Gap evolution beside Battle', () => {
+	const tabOf = (p, id) => { const s = L.preset(p).steps.find((x) => x[0] === id); return s ? s.slice(1, 3) : null; };
+	assert.deepStrictEqual(tabOf('engineer', 'battle'), ['within', 'field']);
+	assert.deepStrictEqual(tabOf('engineer', 'cars-closing'), ['within', 'race-control']);
+	assert.deepStrictEqual(tabOf('engineer', 'pit-ghost'), ['within', 'race-control']);
+	assert.deepStrictEqual(tabOf('strategy', 'battle'), ['within', 'rivals']);
+	assert.deepStrictEqual(tabOf('strategy', 'gap-evolution'), ['within', 'rivals']);
+	assert.deepStrictEqual(tabOf('strategy', 'pit-ghost'), ['within', 'fuel-plan']);
+	assert.deepStrictEqual(tabOf('timing', 'battle'), ['within', 'rivals']);
+	assert.deepStrictEqual(tabOf('timing', 'cars-closing'), ['within', 'race-control']);
 });
 
 test('every window is in at least one preset', () => {

@@ -64,6 +64,12 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 	<?= $window('stats') ?>
 	<?= $window('plan-numbers') ?>
 	<?= $window('driver-rates') ?>
+	<?php if ($mode === 'race'): ?>
+	<?= $window('battle') ?>
+	<?= $window('gap-evolution') ?>
+	<?= $window('cars-closing') ?>
+	<?= $window('pit-ghost') ?>
+	<?php endif; ?>
 </div>
 
 <div class="palette" id="palette" role="dialog" aria-label="Open a window" hidden>
@@ -99,8 +105,12 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 <script src="<?= e(asset('js/strategy-panel.js')) ?>" defer></script>
 <?php endif; ?>
 <script src="<?= e(asset('js/windows/adapters.js')) ?>" defer></script>
+<script src="<?= e(asset('js/screen-focus.js')) ?>" defer></script>
+<?php if ($mode === 'race'): ?>
+<script src="<?= e(asset('js/field-race.js')) ?>" defer></script>
+<script src="<?= e(asset('js/windows/competitors.js')) ?>" defer></script>
+<?php endif; ?>
 <script src="<?= e(asset('vendor/dockview/dockview-core.min.js')) ?>" defer></script>
 <script src="<?= e(asset('js/screen-layouts.js')) ?>" defer></script>
 <script src="<?= e(asset('js/screen-alerts.js')) ?>" defer></script>
-<script src="<?= e(asset('js/screen-focus.js')) ?>" defer></script>
 <script src="<?= e(asset('js/screen.js')) ?>" defer></script>

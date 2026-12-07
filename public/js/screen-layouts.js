@@ -47,6 +47,9 @@
 				['race-control', 'below', 'field', { height: 300 }],
 				['flags', 'within', 'race-control'],
 				['stops', 'within', 'race-control'],
+				['cars-closing', 'within', 'race-control'],
+				['pit-ghost', 'within', 'race-control'],
+				['battle', 'within', 'field'],
 				['runs', 'within', 'laps'],
 				['pressures', 'within', 'laps']
 			]
@@ -59,7 +62,10 @@
 				['timeline', 'below', 'boxes', { height: 84 }],
 				['rivals', 'right', 'strategy', { width: 620 }],
 				['field', 'within', 'rivals'],
+				['battle', 'within', 'rivals'],
+				['gap-evolution', 'within', 'rivals'],
 				['fuel-plan', 'below', 'strategy'],
+				['pit-ghost', 'within', 'fuel-plan'],
 				['plan-numbers', 'within', 'fuel-plan'],
 				['stats', 'within', 'fuel-plan'],
 				['driver-rates', 'within', 'fuel-plan'],
@@ -75,7 +81,10 @@
 				['track-map', 'right', 'field', { width: 640 }],
 				['race-control', 'below', 'track-map'],
 				['flags', 'within', 'race-control'],
+				['cars-closing', 'within', 'race-control'],
 				['rivals', 'below', 'field'],
+				['battle', 'within', 'rivals'],
+				['gap-evolution', 'within', 'rivals'],
 				['laps', 'within', 'rivals']
 			]
 		},
