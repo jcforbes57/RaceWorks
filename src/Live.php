@@ -218,6 +218,7 @@ final class Live {
 		$lap = ['number' => $st['laps'] ?? null, 'last_ms' => null, 'best_ms' => null, 'class_best_ms' => null, 'class_best_car' => null];
 		$official = null;
 		$officialFresh = false;
+		$officialHolds = false;
 		if ($session !== null) {
 			$lap['last_ms'] = self::int($s->value('SELECT lap_ms FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND session_key = :k ORDER BY lap_no DESC LIMIT 1', ['a' => $car['id'], 'k' => $session]));
 			$lap['best_ms'] = self::int($s->value('SELECT MIN(lap_ms) FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND session_key = :k', ['a' => $car['id'], 'k' => $session]));
@@ -230,12 +231,14 @@ final class Live {
 			if ($flagRow !== null) {
 				$lastLap = $s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND session_key = :k', ['k' => $session]);
 				$officialFresh = $nowMs <= LapFlags::seenUntil(Telemetry::dtToMs((string) $flagRow['started_at']), $lastLap === null ? null : Telemetry::dtToMs((string) $lastLap));
-				// A red, a caution or the finish is not re-sent while the field is stopped: it stands until the next flag.
-				$officialFresh = $officialFresh || Flags::prop(Flags::kind($official), 'holds') === true;
+				$officialHolds = Flags::prop(Flags::kind($official), 'holds') === true;
 			}
 		}
 
 		$tel = self::telemetry($s, $car['id'], $nowMs);
+		// A red, a caution or the finish is not re-sent while the field is stopped, so it stands until the next flag, unless
+		// the FT200 says the track is green (the bridge may have died under it).
+		$officialFresh = $officialFresh || ($officialHolds && Flags::kind($tel['flags']['track']) !== 'green');
 		// RaceCapture's prediction means nothing under a caution.
 		$lap += self::underCaution($official, $tel['flags']['track'], $tel['flags']['code35'], $officialFresh)
 			? ['predicted_ms' => null, 'delta_ms' => null, 'pred_utc' => null] : $tel['pred'];

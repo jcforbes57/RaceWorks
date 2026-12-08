@@ -2199,6 +2199,10 @@ check(Live::payload($a, $lvCarRow, $lvQuietAt)['flag']['official_fresh'] === tru
 $a->insert('timing_flags', ['race' => '7777', 'session_key' => $lvKey, 'flag' => 'Red', 'started_at' => Telemetry::dt($lvNow - 30000)], false);
 $lvRed = Live::payload($a, $lvCarRow, $lvNow + 600000)['flag'];
 check($lvRed['official'] === 'Red' && $lvRed['official_fresh'] === true, 'live JSON: a red flag stands until the next flag: no lap or flag arrives while the field is stopped');
+(new Telemetry($a))->ingest(['event_device_id' => 'lv-ed', 'items' => [$lvPeriod('green', $lvNow - 10000)]]);
+$lvGreenTrack = Live::payload($a, $lvCarRow, $lvNow + 600000)['flag'];
+check($lvGreenTrack['official'] === 'Red' && $lvGreenTrack['official_fresh'] === false, 'live JSON: a held red does not outlast the FT200 saying the track is green (the bridge may have died under it)');
+$a->execute("DELETE FROM telemetry_flags WHERE team_id = :team_id AND level = 'green'");
 $a->execute("UPDATE timing_flags SET flag = 'Green' WHERE team_id = :team_id AND flag = 'Red'");
 check(Live::payload($a, $lvCarRow, $lvNow + 600000)['flag']['official_fresh'] === false, 'live JSON: the same silence after a green is not trusted');
 $a->execute("DELETE FROM timing_flags WHERE team_id = :team_id AND started_at = :at", ['at' => Telemetry::dt($lvNow - 30000)]);
