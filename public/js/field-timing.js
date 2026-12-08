@@ -190,12 +190,13 @@
 	// redraw, so about twice a second while lines arrive; {live: false} when
 	// there's nothing current to show.
 	function announceTiming(live, stale) {
-		var flag = live ? String(window.RWFlags.forCar(String(session.flag || '').trim(), boot.car) || '') : '';
+		var chip = live ? window.RWFlags.chip(session.flag, boot.car) : null;
+		var flag = chip ? chip.flag : '';
 		if (flagChip) {
-			flagChip.hidden = !flag;
-			flagChip.textContent = flag ? (window.RWFlags.kind(flag) === 'checkered' ? 'Checkered' : flag) + (stale ? ' (no update)' : '') : '';
-			flagChip.className = 'rm-flag rm-flag-' + window.RWFlags.chipClass(flag) + (stale ? ' stale' : '');
-			flagChip.title = flag ? 'Race Monitor: ' + flag + ' flag' + (session.name ? ' · ' + session.name : '') : '';
+			flagChip.hidden = !chip;
+			flagChip.textContent = chip ? chip.text + (stale ? ' (no update)' : '') : '';
+			flagChip.className = 'rm-flag rm-flag-' + (chip ? chip.cls : 'none') + (stale ? ' stale' : '');
+			flagChip.title = chip ? 'Race Monitor: ' + flag + ' flag' + (session.name ? ' · ' + session.name : '') : '';
 		}
 		document.dispatchEvent(new CustomEvent('rw:timing', { detail: live ? {
 			live: true, stale: !!stale, flag: flag, timeToGo: session.timeToGo || '', session: session.name || ''

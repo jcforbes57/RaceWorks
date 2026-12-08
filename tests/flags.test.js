@@ -232,6 +232,24 @@ test('the overlay shows a local flag without blanking the predicted lap, and a m
 	assert.strictEqual(O.flagState({ flag: { official: 'Meatball #979' } }).kind, 'none', 'no car number in the payload: nothing');
 });
 
+test('look C\'s HUD word: the short form for a loud flag, the full label otherwise', () => {
+	const hud = (official) => O.flagState({ flag: { official } }).hud;
+	assert.deepStrictEqual(['Yellow', 'Code 60', 'Code 35', 'Red'].map(hud), ['FCY', 'CODE 60', 'CODE 35', 'RED']);
+	assert.deepStrictEqual(['Green', 'White', 'Checkered', 'Debris'].map(hud), ['GREEN', 'WHITE FLAG', 'CHECKERED', 'DEBRIS']);
+	assert.strictEqual(hud(null), '');
+});
+
+test('the sheet\'s flag chip: text, class, the finish as Checkered, and a meatball only for our car', () => {
+	assert.deepStrictEqual(F.chip(' Green ', '979'), { flag: 'Green', text: 'Green', cls: 'green' });
+	assert.deepStrictEqual(F.chip('Finish', null), { flag: 'Finish', text: 'Checkered', cls: 'checkered' });
+	assert.deepStrictEqual(F.chip('Code 60', null), { flag: 'Code 60', text: 'Code 60', cls: 'yellow' });
+	assert.strictEqual(F.chip('Meatball #12', '979'), null);
+	assert.deepStrictEqual(F.chip('Meatball #979', '979'), { flag: 'Meatball #979', text: 'Meatball #979', cls: 'meatball' });
+	assert.strictEqual(F.chip('', '979'), null);
+	assert.strictEqual(F.chip(null, '979'), null);
+	assert.deepStrictEqual(F.chip('Cleared', '979'), { flag: 'Cleared', text: 'Cleared', cls: 'none' });
+});
+
 test('the table is complete: every kind has a label, a short, a level and words', () => {
 	assert.deepStrictEqual(Object.keys(F.table.kinds).sort(), F.table.order.slice().sort());
 	F.table.order.forEach((k) => {

@@ -101,5 +101,15 @@
 		return k === 'code35' || k === 'code60' ? 'yellow' : k || 'none';
 	}
 
-	return { kind: kind, forCar: forCar, prop: prop, isCaution: isCaution, decide: decide, letter: letter, chipClass: chipClass, table: table };
+	/**
+	 * The sheet's flag chip for Race Monitor's flag text: { flag, text, cls } or null for nothing to show (no flag, or a meatball
+	 * that does not name our car). The finish reads Checkered whatever Race Monitor calls it.
+	 */
+	function chip(rawFlag, carNo) {
+		var flag = forCar(String(rawFlag === null || rawFlag === undefined ? '' : rawFlag).trim(), carNo);
+		if (!flag) { return null; }
+		return { flag: flag, text: kind(flag) === 'checkered' ? 'Checkered' : flag, cls: chipClass(flag) };
+	}
+
+	return { chip: chip, kind: kind, forCar: forCar, prop: prop, isCaution: isCaution, decide: decide, letter: letter, chipClass: chipClass, table: table };
 }));

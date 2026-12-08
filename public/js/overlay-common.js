@@ -48,8 +48,10 @@
 		var F = root.RWFlags, f = d.flag || {};
 		if (!F) { throw new Error('overlay-common.js: rw-flags.js did not load (no flag table on the page)'); }
 		var dec = F.decide({ official: f.official, ft200: f.track, code35: f.code35, officialFresh: f.official_fresh !== false, carNo: d.car ? d.car.number : null });
-		if (!dec.kind) { return { kind: 'none', label: '', short: '', loud: false, local: false, color: null }; }
-		return { kind: dec.kind, label: F.prop(dec.kind, 'label'), short: F.prop(dec.kind, 'short'), loud: F.prop(dec.kind, 'loud') === true, local: F.prop(dec.kind, 'local') === true, color: F.prop(dec.kind, 'color') };
+		if (!dec.kind) { return { kind: 'none', label: '', short: '', loud: false, local: false, color: null, hud: '' }; }
+		return { kind: dec.kind, label: F.prop(dec.kind, 'label'), short: F.prop(dec.kind, 'short'), loud: F.prop(dec.kind, 'loud') === true, local: F.prop(dec.kind, 'local') === true, color: F.prop(dec.kind, 'color'),
+			// Look C's HUD word: the short form for a loud flag, the full label otherwise.
+			hud: F.prop(dec.kind, 'loud') === true ? F.prop(dec.kind, 'short') : F.prop(dec.kind, 'label') };
 	}
 
 	// The track outline and car dot as SVG in a w x h box, north up, longitude scaled by cos(lat).
