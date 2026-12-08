@@ -144,8 +144,8 @@ final class SetupController {
 	 * Create a team with sensible starting data: the three standard part types
 	 * and starter text blocks for the event doc.
 	 */
-	public static function createTeam(string $name, string $timezone, string $distanceUnit): string {
-		$teamId = Uuid::v7();
+	public static function createTeam(string $name, string $timezone, string $distanceUnit, ?string $teamId = null): string {
+		$teamId ??= Uuid::v7();
 		$now = gmdate('Y-m-d H:i:s');
 		db()->insert('teams', [
 			'id' => $teamId,

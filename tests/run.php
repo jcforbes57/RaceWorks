@@ -4125,6 +4125,26 @@ check(\RaceWorks\RedMistToken::get()['token'] === 'tok-2' && count($rmPosts) ===
 \RaceWorks\RedMistToken::$post = null;
 Config::set($rmCfgSaved);
 
+// Red Mist's base is configuration (RedMistApi): a stand-in such as the demo's replay hub gets every reader, never the credentials.
+check(\RaceWorks\RedMistApi::base() === 'https://api.redmist.racing/status' && str_starts_with(\RaceWorks\RedMistPitStops::url(540, 35), 'https://api.redmist.racing/status/Exports/GetPitStops?'),
+	'red mist base: unset, Red Mist itself');
+$rmSheetMeta = fn () => (preg_match('#<meta name="rw-redmist-api" content="([^"]*)">#', $tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer, null, null, ['view' => 'sheet'])->body, $m) ? $m[1] : null);
+check($rmSheetMeta() === 'https://api.redmist.racing/status', 'red mist base: the page tells its readers Red Mist itself');
+Config::set($rmCfgSaved + ['redmist' => ['client_id' => 'rw-test-client', 'client_secret' => 's3cret-value', 'token_url' => 'https://auth.test/token', 'base_url' => 'http://localhost:8091/status/']]);
+$rmPosts = [];
+\RaceWorks\RedMistToken::$post = function (string $url, array $form) use (&$rmPosts) { $rmPosts[] = $url; return ['status' => 200, 'body' => json_encode(['access_token' => 'tok-x', 'expires_in' => 300])]; };
+check(str_starts_with(\RaceWorks\RedMistPitStops::url(540, 35), 'http://localhost:8091/status/Exports/GetPitStops?eventId=540&sessionId=35'), 'red mist base: the pit report is read from the configured base');
+check($rmSheetMeta() === 'http://localhost:8091/status', 'red mist base: the page tells its readers the configured base');
+check(\RaceWorks\RedMistToken::get() === null && $rmPosts === []
+	&& \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null)['redmistToken'] === null,
+	'red mist base: with a stand-in, the credentials are never used and the page reads anonymously');
+\RaceWorks\RedMistToken::$post = null;
+$rmDemoBar = fn () => str_contains($tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer, null, null, ['view' => 'sheet'])->body, 'class="demo-bar"');
+check(!$rmDemoBar(), 'demo: no DEMO bar unless demo.enabled');
+Config::set($rmCfgSaved + ['demo' => ['enabled' => true]]);
+check($rmDemoBar(), 'demo: demo.enabled puts the DEMO bar on the page');
+Config::set($rmCfgSaved);
+
 // Our car's pit stops from Red Mist's pit report (Exports/GetPitStops): the session comes from the sheet's own Red Mist laps.
 $rmPitReport = file_get_contents(__DIR__ . '/fixtures/redmist-pitstops-35.json');
 $rmPitCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'pit979', 'base_km' => 0]);
@@ -5291,6 +5311,61 @@ $mbPageSelf = \RaceWorks\Core\App::handle(new Request('GET', '/settings/members'
 check(!str_contains($mbPage, '/settings/members/' . $mbOwnerMid) && str_contains($mbPage2, '/settings/members/' . $mbCrewMid . '/reset') && str_contains($mbPage2, '/settings/members/' . $mbCrewMid . '/remove'), 'members: an admin\'s screen offers nothing on an owner and Save, Reset and Remove on a crew member');
 check(str_contains($mbPageSelf, '/settings/members/' . $mbCrewMid . '/reset') && !str_contains($mbPageSelf, '/settings/members/' . $mbSelfMid), 'members: an admin\'s own row offers no Reset, Save or Remove, while a crew member\'s offers Reset');
 check(Members::canManage('admin', 'owner') === false && Members::canManage('admin', 'admin') === false && Members::canManage('admin', 'manager') === true && Members::canManage('owner', 'owner') === true && Members::canManage('owner', 'owner', false, true) === false && Members::canManage('admin', 'crew', true, true) === false && Members::canManage('admin', 'crew', true) === true && Members::canManage('crew', 'viewer') === false && Members::canManage(null, 'viewer') === false, 'Members::canManage: the rule itself');
+
+// The demo's seed (demo/seed.php), run as bin/demo runs it, on its own scratch database: only with demo.enabled, only on an
+// empty database or the demo's own, and a second run leaves exactly what the first did.
+$dsName = 'rw_test_demo_' . getmypid();
+$dsConfig = sys_get_temp_dir() . '/rw-demo-seed-' . getmypid() . '.php';
+$dsWrite = fn (bool $on) => file_put_contents($dsConfig, '<?php return ' . var_export(['db' => ['host' => $host, 'port' => 3306, 'name' => $dsName, 'user' => $user, 'pass' => $pass],
+	'app_key' => str_repeat('cd', 32), 'base_path' => '', 'demo' => ['enabled' => $on]], true) . ';');
+$dsRun = function (array $args = []) use ($dsConfig): array {
+	$cmd = array_merge([PHP_BINARY, RW_ROOT . '/demo/seed.php'], $args);
+	$p = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, RW_ROOT, ['RW_CONFIG' => $dsConfig] + getenv());
+	$out = stream_get_contents($pipes[1]);
+	$err = stream_get_contents($pipes[2]);
+	return ['code' => proc_close($p), 'out' => $out, 'err' => $err];
+};
+register_shutdown_function(function () use ($server, $dsName, $dsConfig) { $server->exec("DROP DATABASE IF EXISTS `{$dsName}`"); @unlink($dsConfig); });
+$dsWrite(false);
+$dsOff = $dsRun();
+check($dsOff['code'] !== 0 && str_contains($dsOff['err'], 'demo.enabled') && $server->query("SHOW DATABASES LIKE '{$dsName}'")->fetch() === false,
+	'demo seed: refuses without demo.enabled, and creates nothing');
+$dsWrite(true);
+$dsFirst = $dsRun();
+$dsTeam = (json_decode((string) preg_replace('/^.*\n(?=\{)/s', '', trim($dsFirst['out'])), true) ?: [])['team'] ?? '';
+check($dsFirst['code'] === 0 && $dsTeam !== '', 'demo seed: seeds an empty database' . ($dsFirst['code'] !== 0 ? ': ' . $dsFirst['err'] : ''));
+$dsDb = new PDO("mysql:host={$host};dbname={$dsName}", $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+// What the demo holds: every table's rows of the demo team, the logins, and the ids and content of the people, plans and laps.
+$dsState = function () use ($dsDb, $dsTeam): array {
+	$st = [];
+	foreach ($dsDb->query("SELECT table_name FROM information_schema.columns WHERE table_schema = DATABASE() AND column_name = 'team_id' ORDER BY table_name")->fetchAll(PDO::FETCH_COLUMN) as $t) {
+		$q = $dsDb->prepare("SELECT COUNT(*) FROM `$t` WHERE team_id = ?");
+		$q->execute([$dsTeam]);
+		$st[$t] = (int) $q->fetchColumn();
+	}
+	$st['users'] = $dsDb->query("SELECT GROUP_CONCAT(CONCAT(id, ' ', email) ORDER BY email) FROM users")->fetchColumn();
+	$st['teams'] = $dsDb->query('SELECT GROUP_CONCAT(id) FROM teams')->fetchColumn();
+	$st['people'] = $dsDb->query("SELECT GROUP_CONCAT(CONCAT(id, ' ', first_name, ' ', COALESCE(last_name, '')) ORDER BY id) FROM people")->fetchColumn();
+	$st['plans'] = $dsDb->query('SELECT GROUP_CONCAT(CONCAT(id, name, race_start_at, timing_from_at, retired_lap IS NULL) ORDER BY id) FROM strategy_plans')->fetchColumn();
+	$st['laps'] = $dsDb->query('SELECT MD5(GROUP_CONCAT(CONCAT_WS("|", id, plan_id, seq, lap_ms, entered_ms, flag, driver_person_id) ORDER BY id)) FROM strategy_laps')->fetchColumn();
+	return $st;
+};
+$dsOnce = $dsState();
+check($dsOnce['strategy_plans'] === 2 && $dsOnce['strategy_laps'] === 167 + 121 && str_contains((string) $dsOnce['people'], 'Cody Forbes') && str_contains((string) $dsOnce['users'], 'demo@demo.local'),
+	'demo seed: both run sheets with every lap, the drivers, the demo login: ' . $dsOnce['strategy_laps'] . ' laps');
+// A lap the demo's live timing added since, as a run does: gone after the next seed.
+$dsDb->exec("INSERT INTO strategy_laps (id, team_id, plan_id, seq, created_at, updated_at) VALUES ('01a20000-0000-7000-8000-0000000000aa', '{$dsTeam}', '01a229e5-92f3-795d-a429-787bf4bc880d', 999, UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+check($dsState() !== $dsOnce, 'demo seed: (the added lap is there)');
+check($dsRun()['code'] === 0 && $dsState() === $dsOnce, 'demo seed: a second run leaves exactly what the first did');
+$dsSim = $dsRun(['--race', '2', '--at', '45', '--start-ms', (string) ((time() + 20) * 1000)]);
+$dsLaps = fn (string $plan) => (int) $dsDb->query("SELECT COUNT(*) FROM strategy_laps WHERE plan_id = '{$plan}'")->fetchColumn();
+check($dsSim['code'] === 0 && $dsLaps('01a229e5-92f3-795d-a429-787bf4bc880d') === 45 + 2 && $dsLaps('01a229e5-92f2-7227-934e-8a35ba6b3c5e') === 167,
+	'demo seed: a sim cuts its race back to the lap (its two pace rows kept), the other race whole');
+check($dsRun()['code'] === 0 && $dsState() === $dsOnce, 'demo seed: seeding again after a sim gives the finished demo back');
+$dsDb->exec("INSERT INTO teams (id, name, timezone, distance_unit, created_at, updated_at) VALUES ('01a20000-0000-7000-8000-0000000000bb', 'Real team', 'UTC', 'mi', UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+$dsOther = $dsRun();
+check($dsOther['code'] !== 0 && str_contains($dsOther['err'], 'other team') && $dsState()['teams'] !== null && str_contains((string) $dsState()['teams'], '01a20000-0000-7000-8000-0000000000bb') && $dsState()['strategy_laps'] === 167 + 121,
+	'demo seed: refuses a database that holds another team, and changes nothing');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

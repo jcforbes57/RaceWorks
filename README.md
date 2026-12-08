@@ -40,6 +40,30 @@ You need PHP 8.1+ with `pdo_mysql`, and MySQL or MariaDB.
 
 To put it on HostGator next to ShopWorks, see [docs/deploy.md](docs/deploy.md).
 
+## Demo
+
+`bin/demo` runs a replay of WRL @ COTA 2026 on your own computer: Red Mist's recorded field, the team's two run sheets, and
+our car's telemetry if you have its pack. It needs PHP, MySQL and Node.
+
+```bash
+RW_DEMO_DB_HOST=127.0.0.1 RW_DEMO_DB_USER=root bin/demo up   # both races as they finished: http://localhost:8090
+bin/demo sim --race 2 --at 45 --speed 4                       # Race 2 live from lap 45, 4x speed
+bin/demo status                                               # the sign-in and each race's screen link
+bin/demo down
+```
+
+- Sign in as `demo@demo.local` / `demo-race-979`. Every page shows a yellow DEMO bar.
+- It uses its own database (`RW_DEMO_DB`, default `rw_demo`) and config (`demo/.run/<port>/config.php`). Your `config/config.php` is never read.
+- The seed refuses unless `demo.enabled` is set, and refuses a database that holds another team.
+- `config.example.php` ships `demo.enabled => false`. A real server never turns it on.
+- Red Mist: the replay hub (`demo/hub.js`, port `RW_DEMO_HUB_PORT`, default 8091) stands in for Red Mist through `redmist.base_url`.
+  Pit reports are fetched once from Red Mist's public API. Without them the demo has no pit report.
+- Telemetry: our own data, kept out of the repository. Set `RW_DEMO_TELEMETRY` to the directory holding
+  `telemetry-race1.json.gz` and `telemetry-race2.json.gz` (made by `demo/pack-telemetry.js` from the bridge's CSVs).
+  Without it the demo runs on the run sheets and Red Mist only, and says so at start.
+- PHP in Docker: `RW_DEMO_PHP="docker run --rm -i --network host -v $PWD:$PWD -w $PWD -e RW_CONFIG <php image> php"`.
+- Other ports: `RW_DEMO_PORT` and `RW_DEMO_HUB_PORT`; each port keeps its own config and logs.
+
 ## Tests
 
 ```bash

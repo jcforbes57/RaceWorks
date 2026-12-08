@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# RaceWorks demo: a replay of WRL @ COTA 2026 (Red Mist's recorded field, the team's run sheets, and our car's
+# telemetry when you have the pack) on your own machine. See README, "Demo".
+#   bin/demo up                                    both races as they finished; the field loops on laps 58-72
+#   bin/demo sim [--race 1|2] [--at LAP] [--speed N]   the race live from LAP (default: race 2 from lap 45), N x speed
+#   bin/demo down | status | seed
+# Settings (environment):
+#   RW_DEMO_PORT (8090)  RW_DEMO_HUB_PORT (8091)  RW_DEMO_DB (rw_demo)
+#   RW_DEMO_DB_HOST (127.0.0.1)  RW_DEMO_DB_PORT (3306)  RW_DEMO_DB_USER (root)  RW_DEMO_DB_PASS ('')
+#   RW_DEMO_TELEMETRY  directory holding telemetry-race1.json.gz and telemetry-race2.json.gz (demo/pack-telemetry.js)
+#   RW_DEMO_PHP        the php command (default php), e.g. "docker run --rm -i --network host -v $PWD:$PWD -w $PWD -e RW_CONFIG rw-php php"
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+PORT=${RW_DEMO_PORT:-8090}
+HUB_PORT=${RW_DEMO_HUB_PORT:-8091}
+DB=${RW_DEMO_DB:-rw_demo}
+PHP=${RW_DEMO_PHP:-php}
+RUN="demo/.run/$PORT"            # this demo's config, pids and logs (one demo per port)
+CACHE="demo/.run/cache"          # Red Mist's pit reports, fetched once
+export RW_CONFIG="$RUN/config.php"
+mkdir -p "$RUN" "$CACHE"
+log() { echo "$(date -u +%FT%TZ) $*"; }
+
+write_config() {
+	local key
+	key=$(cat "$RUN/app_key" 2>/dev/null || true)
+	if [ -z "$key" ]; then key=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n'); echo "$key" >"$RUN/app_key"; fi
+	RW_K="$key" RW_H="${RW_DEMO_DB_HOST:-127.0.0.1}" RW_P="${RW_DEMO_DB_PORT:-3306}" RW_U="${RW_DEMO_DB_USER:-root}" RW_W="${RW_DEMO_DB_PASS:-}" RW_D="$DB" RW_B="http://localhost:$HUB_PORT/status" \
+	node -e '
+		const e = process.env, q = (s) => JSON.stringify(String(s)).replace(/\$/g, "\\$");
+		process.stdout.write("<?php\n// Written by bin/demo for this demo only; never a real server'"'"'s config.\nreturn [\n" +
+			"\t\"db\" => [\"host\" => " + q(e.RW_H) + ", \"port\" => " + Number(e.RW_P) + ", \"name\" => " + q(e.RW_D) + ", \"user\" => " + q(e.RW_U) + ", \"pass\" => " + q(e.RW_W) + "],\n" +
+			"\t\"app_key\" => " + q(e.RW_K) + ",\n\t\"base_path\" => \"\",\n\t\"debug\" => true,\n" +
+			"\t\"redmist\" => [\"client_id\" => \"\", \"client_secret\" => \"\", \"base_url\" => " + q(e.RW_B) + "],\n" +
+			"\t\"demo\" => [\"enabled\" => true],\n];\n");
+	' >"$RUN/config.php"
+	chmod 600 "$RUN/config.php"
+}
+
+# Red Mist's pit reports for both races (public, anonymous), kept in $CACHE; the hub serves them. Without them the
+# demo has no pit report, as for a series without one.
+fetch_pit_reports() {
+	local sid
+	for sid in 34 35; do
+		[ -s "$CACHE/pitstops-$sid.json" ] && continue
+		if curl -fsS --max-time 30 "https://api.redmist.racing/status/Exports/GetPitStops?eventId=540&sessionId=$sid&format=json" -o "$CACHE/pitstops-$sid.json.tmp"; then
+			mv "$CACHE/pitstops-$sid.json.tmp" "$CACHE/pitstops-$sid.json"
+		else
+			rm -f "$CACHE/pitstops-$sid.json.tmp"; log "could not fetch Red Mist's pit report for session $sid; the demo runs without it"
+		fi
+	done
+}
+
+alive() { [ -f "$RUN/$1.pid" ] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
+stop() { if alive "$1"; then kill "$(cat "$RUN/$1.pid")" 2>/dev/null || true; fi; rm -f "$RUN/$1.pid"; }
+seed() { $PHP demo/seed.php "$@"; }
+start_app() {
+	stop app
+	nohup $PHP -S "127.0.0.1:$PORT" bin/dev-router.php >>"$RUN/app.log" 2>&1 </dev/null &
+	echo $! >"$RUN/app.pid"
+	for _ in $(seq 1 40); do curl -s -o /dev/null "http://127.0.0.1:$PORT/login" && return 0; sleep 0.25; done
+	log "the app did not start on :$PORT (see $RUN/app.log)"; exit 1
+}
+start_replay() {
+	stop replay
+	[ -n "${RW_DEMO_TELEMETRY:-}" ] || log "No telemetry: RW_DEMO_TELEMETRY is not set, so the demo runs on the run sheets and Red Mist's replay only."
+	nohup node demo/run.js --app "http://127.0.0.1:$PORT" --hub-port "$HUB_PORT" --cache "$CACHE" ${RW_DEMO_TELEMETRY:+--telemetry "$RW_DEMO_TELEMETRY"} "$@" >>"$RUN/replay.log" 2>&1 </dev/null &
+	echo $! >"$RUN/replay.pid"
+}
+status() {
+	echo "app:    $(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/login") http://localhost:$PORT  (sign in demo@demo.local / demo-race-979)"
+	echo "replay: $(alive replay && echo "running, Red Mist stand-in on :$HUB_PORT" || echo down)  mode $(cat "$RUN/mode" 2>/dev/null || echo none)"
+	grep -h '"plans"' "$RUN/seed.out" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{if(!s)return;const o=JSON.parse(s.trim().split("\n").pop());Object.entries(o.plans).forEach(([k,v])=>console.log("        http://localhost:'"$PORT"'/strategy/"+v+"/screen   "+k))})'
+}
+
+cmd=${1:-}; shift || true
+case "$cmd" in
+up)
+	write_config; fetch_pit_reports
+	if [ "$(cat "$RUN/mode" 2>/dev/null)" != finished ]; then seed | tee "$RUN/seed.out"; echo finished >"$RUN/mode"; fi
+	start_app; start_replay; sleep 1; status ;;
+sim)
+	RACE=2; AT=; SPEED=4
+	while [ $# -gt 0 ]; do case "$1" in --race) RACE=$2; shift 2 ;; --at) AT=$2; shift 2 ;; --speed) SPEED=$2; shift 2 ;; *) echo "unknown $1"; exit 1 ;; esac; done
+	[ "$RACE" = 1 ] || [ "$RACE" = 2 ] || { echo "--race is 1 or 2"; exit 1; }
+	[ -n "$AT" ] || AT=$(node -e "console.log(require('./demo/races.json').races[$RACE].atLap)")
+	write_config; fetch_pit_reports; stop replay
+	START=$(( $(date +%s%3N) + 20000 ))
+	seed --race "$RACE" --at "$AT" --start-ms "$START" | tee "$RUN/seed.out"; echo "sim race $RACE" >"$RUN/mode"
+	start_app; start_replay --sim --race "$RACE" --at "$AT" --speed "$SPEED" --epoch-ms "$START"
+	log "race $RACE: our car crosses lap $AT in 20 s (open the screen now); replay ${SPEED}x to the real finish"; sleep 1; status ;;
+seed) write_config; seed | tee "$RUN/seed.out"; echo finished >"$RUN/mode" ;;
+down) stop replay; stop app; echo stopped ;;
+status) status ;;
+*) echo "usage: bin/demo up | sim [--race 1|2] [--at LAP] [--speed N] | down | status | seed"; exit 1 ;;
+esac

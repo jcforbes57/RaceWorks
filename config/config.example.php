@@ -38,5 +38,14 @@ return [
 	'redmist' => [
 		'client_id' => '',
 		'client_secret' => '',
+		// Where Red Mist's API lives. Leave it; only the demo (bin/demo) points it
+		// at its local replay. Credentials are used only with the real one.
+		'base_url' => 'https://api.redmist.racing/status',
+	],
+
+	// The demo (bin/demo): a replay of recorded races with a DEMO bar on every
+	// page. Never true on a real server.
+	'demo' => [
+		'enabled' => false,
 	],
 ];

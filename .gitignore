@@ -30,3 +30,8 @@ error_log
 #  CLAUDE CODE LOCAL SETTINGS
 # =========================
 .claude/
+
+# =========================
+#  DEMO (bin/demo): its config, logs and Red Mist cache
+# =========================
+demo/.run/

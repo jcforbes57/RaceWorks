@@ -1,0 +1,9 @@
+{
+	"_about": "The two WRL @ COTA 2026 races the demo replays. greenUtcMs: Red Mist race time 0 on the bridge's UTC clock, as measured when the demo was built (it lines the telemetry up with the field). rowOffset: pace rows on the sheet ahead of its lap 1. atLap: where 'bin/demo sim' starts by default.",
+	"event": 540,
+	"car": "979",
+	"races": {
+		"1": { "name": "Race 1", "session": 34, "hours": 8, "greenUtcMs": 1796482804291, "sheet": "sheet-race1.json", "telemetry": "telemetry-race1.json.gz", "rowOffset": 0, "atLap": 28, "retires": false },
+		"2": { "name": "Race 2", "session": 35, "hours": 7, "greenUtcMs": 1796565604296, "sheet": "sheet-race2.json", "telemetry": "telemetry-race2.json.gz", "rowOffset": 2, "atLap": 45, "retires": true }
+	}
+}

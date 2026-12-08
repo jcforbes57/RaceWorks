@@ -23,8 +23,9 @@ final class RedMistToken {
 	 */
 	public static ?\Closure $post = null;
 
+	/** Credentials are set and the API is Red Mist's own (RedMistApi): never sent to a stand-in. */
 	public static function configured(): bool {
-		return trim((string) config('redmist.client_id', '')) !== '' && trim((string) config('redmist.client_secret', '')) !== '';
+		return RedMistApi::official() && trim((string) config('redmist.client_id', '')) !== '' && trim((string) config('redmist.client_secret', '')) !== '';
 	}
 
 	/**
