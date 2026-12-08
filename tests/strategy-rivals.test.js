@@ -7,11 +7,7 @@ function test(name, fn) {
 	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e.stack || e.message)); process.exitCode = 1; }
 }
 
-function fmt(ms) {
-	const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), sec = (ms % 60000) / 1000;
-	return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${sec.toFixed(3).padStart(6, '0')}`;
-}
-
+const { fmt, mini, lapsOf, mark } = require('./mini-session.js');
 const GREEN_LOSS = 75000;
 const YELLOW_LOSS = 35000;
 const YELLOW_LAP = 200000;
@@ -174,6 +170,19 @@ test('yellow now: the gain is measured green loss minus yellow loss, and whether
 	assert.match(early.note, /not fuel-legal yet: window opens lap \d+ \(in 3\)/);
 	const none = RV.yellowPitValue(s, '979', { windows: [] }, NOW, END);
 	assert.match(none.note, /no fuel stop needed/);
+});
+
+test('a red flag is not a yellow: no "stop now", the pits are closed', () => {
+	const { s } = race({ flag: 'Red' });
+	const lap = s.byNumber('979').laps;
+	const v = RV.yellowPitValue(s, '979', { window: { earliest: lap - 2, latest: lap + 5 } }, NOW, END);
+	assert.strictEqual(v.yellow, false);
+	assert.doesNotMatch(v.note, /^Yellow: |Pit: fuel-legal now/);
+	assert.match(v.note, /^If a yellow comes: /);
+	['Code 60', 'Code 35', 'FCY'].forEach((f) => {
+		const y = RV.yellowPitValue(race({ flag: f }).s, '979', { window: { earliest: lap - 2, latest: lap + 5 } }, NOW, END);
+		assert.strictEqual(y.yellow, true, f);
+	});
 });
 
 test('green flag: "if a yellow comes", with the defaults until stops are seen', () => {
@@ -366,6 +375,69 @@ test('time left: the flag time given, else Race Monitor\'s time to go, else the 
 	assert.strictEqual(by(RV.analyse(s, '979', NOW, null, { timeLeftMs: 7200000 })), twoHours, 'the sheet\'s time left');
 });
 
+const FX = require('./field-fixture.js');
+const hist = (s, no) => RV.histories(s, {}, 1)[s.byNumber(no).id];
+
+test('real field, Race 1 at lap 72: lap times alone find all three of 979\'s stops under a yellow', () => {
+	const at = FX.raceTimeAt(1, '979', 72);
+	// 979 stopped at 24-25 (a red flag), 47-48 and 70, all under a yellow.
+	const inferred = hist(FX.session(1, at), '979').stops.map((x) => [x.lap, x.lastLap]);
+	assert.deepStrictEqual(inferred.map((x) => x[0]), [24, 48, 70]);
+	const rm = hist(FX.session(1, at, { redMist: true }), '979').stops.map((x) => [x.lap, x.lastLap]);
+	assert.deepStrictEqual(rm, [[24, 25], [47, 48], [70, 70]], 'Red Mist marks the pit laps themselves');
+});
+
+/**
+ * Lap-time stops against Red Mist's pit marks, over a whole race, for every
+ * car of a class: truth stops (runs of pit laps) found within a lap, and
+ * stops found where Red Mist saw none. "Caution" counts the stops with a
+ * caution lap in them.
+ */
+function scoreRace(race, cls) {
+	const doc = FX.load(race);
+	const end = Math.max(...doc.cars.flatMap((c) => c.laps.map((l) => l[1])));
+	const s = FX.session(race, end);
+	const h = RV.histories(s, {}, 1);
+	const out = { all: { hit: 0, of: 0 }, caution: { hit: 0, of: 0 }, falseStops: 0, cars: 0, falseAt: [] };
+	doc.cars.filter((c) => c.cls === cls).forEach((c) => {
+		const rows = c.laps.map((l, i) => ({ lap: l[0], pit: !!l[3] && l[0] > 1, caution: l[4] !== 1 || (i > 0 && c.laps[i - 1][4] !== 1) }));
+		const truth = [];
+		rows.forEach((r, i) => {
+			if (!r.pit) { return; }
+			if (i > 0 && rows[i - 1].pit) { truth[truth.length - 1].last = r.lap; truth[truth.length - 1].caution = truth[truth.length - 1].caution || r.caution; } else { truth.push({ first: r.lap, last: r.lap, caution: r.caution }); }
+		});
+		const found = h[s.byNumber(c.n).id].stops;
+		const near = (st, t) => st.lap >= t.first - 1 && st.lap <= t.last + 1;
+		truth.forEach((t) => {
+			const hit = found.some((st) => near(st, t));
+			out.all.of++; if (hit) { out.all.hit++; }
+			if (t.caution) { out.caution.of++; if (hit) { out.caution.hit++; } }
+		});
+		found.forEach((st) => { if (!truth.some((t) => near(st, t))) { out.falseStops++; out.falseAt.push(c.n + '@' + st.lap); } });
+		out.cars++;
+	});
+	return out;
+}
+
+test('lap-time stops across our class (GTO), both races, Red Mist\'s pit marks as truth', () => {
+	const r1 = scoreRace(1, 'GTO'), r2 = scoreRace(2, 'GTO');
+	const line = (n, r) => 'Race ' + n + ': caution stops ' + r.caution.hit + '/' + r.caution.of + ', all stops ' + r.all.hit + '/' + r.all.of + ', false stops ' + r.falseStops + ' over ' + r.cars + ' cars';
+	console.log('  ' + line(1, r1) + '\n  ' + line(2, r2));
+	// cautionStopS was tuned on these same two races, so this score is in-sample; Red Mist's pit marks, the truth, are independent of it.
+	// The trade: cautionStopS 1000 (the caution-run test off) finds 132/175 and 106/164 with 0 and 11 false;
+	// 18 finds 154/175 and 115/164 with 9 and 27 false; 30 misses 979's stop at 47-48 (found up to 29: 24 keeps a margin).
+	assert.ok(r1.caution.hit >= 142 && r2.caution.hit >= 110, 'caution stops found');
+	assert.ok(r1.falseStops <= 4 && r2.falseStops <= 18, 'false stops no more than measured');
+});
+
+test('Red Mist pit marks win over the lap-time guess, both ways', () => {
+	const at = FX.raceTimeAt(1, '979', 40);
+	const s = FX.session(1, at, { redMist: true });
+	const c = s.byNumber('979');
+	c.crossings.forEach((x) => { if (x.lap === 30) { x.pit = true; } if (x.lap === 24 || x.lap === 25) { x.pit = false; } });
+	assert.deepStrictEqual(RV.histories(s, {}, 2)[c.id].stops.map((x) => x.lap), [30]);
+});
+
 test('a real field replayed (Race Monitor race 171638, ~10 min): never throws, one class, sane paces', () => {
 	const text = require('fs').readFileSync(__dirname + '/fixtures/rm-171638-sample.txt', 'utf8');
 	const lines = text.split('\n').filter(l => l && l[0] !== '#').map(l => { const i = l.indexOf('\t'); return [Number(l.slice(0, i)), l.slice(i + 1)]; });
@@ -397,6 +469,77 @@ test('a real field replayed (Race Monitor race 171638, ~10 min): never throws, o
 	});
 	const v = RV.yellowPitValue(s, us.number, {}, now, now + 3600000);
 	assert.ok(v.gainS >= 0 && typeof v.note === 'string');
+});
+
+// ── Money rules (hand-worked) ───────────────────────────────────────────────
+
+const laps8 = (s, no) => RV.histories(s, {}, 1)[s.byNumber(no).id].laps;
+
+test('Red Mist flag codes make the lap letters: red is R, a caution coming out is GY, going on Y, ending YG', () => {
+	const s = mini([{ no: '979', laps: lapsOf(8) }]);
+	// Codes: 1 green, 2 yellow, 3 red.
+	mark(s, '979', { 1: { flag: 1 }, 2: { flag: 1 }, 3: { flag: 2 }, 4: { flag: 2 }, 5: { flag: 1 }, 6: { flag: 3 }, 7: { flag: 1 }, 8: { flag: 1 } });
+	const l = laps8(s, '979');
+	assert.deepStrictEqual(l.map((x) => x.flag), ['G', 'G', 'GY', 'Y', 'YG', 'R', 'G', 'G']);
+	assert.strictEqual(l[5].green, false, 'a red-flag lap is not green pace');
+	assert.strictEqual(l[6].green, true, 'the lap after a red carries no caution');
+});
+
+test('Race Monitor only: the laps either side of a slow lap are GY and YG', () => {
+	// Everyone's lap 5 is 150 s: 3 other cars slow with ours is a yellow.
+	const cars = [{ no: '979', laps: lapsOf(8, { 5: 150000 }) }].concat([10, 11, 12].map((n) => ({ no: String(n), laps: lapsOf(8, { 5: 150000 }) })));
+	const l = laps8(mini(cars), '979');
+	assert.deepStrictEqual(l.map((x) => x.flag), ['G', 'G', 'G', 'GY', 'Y', 'YG', 'G', 'G']);
+});
+
+test('a pit-lane start on lap 1 is not a stop; a marked pit lap later is, and a mark says no when the lap was just slow', () => {
+	const s = mini([{ no: '979', laps: lapsOf(10, { 1: 170000, 5: 175000, 8: 175000 }) }]);
+	mark(s, '979', { 1: { pit: true }, 2: { pit: false }, 3: { pit: false }, 4: { pit: false }, 5: { pit: true }, 6: { pit: false }, 7: { pit: false }, 8: { pit: false } });
+	const h = RV.histories(s, {}, 1)[s.byNumber('979').id];
+	assert.deepStrictEqual(h.stops.map((x) => [x.lap, x.lastLap]), [[5, 5]], 'lap 1 (marked) and lap 8 (slow but marked not a pit) are no stops');
+});
+
+test('caution stops: a slow lap in a caution run is a stop when it is well over what the car usually gives away, but never on lap 1', () => {
+	// The field is under caution on lap `at` (130, 130, 170, 170 s) and again on laps 6-8 (all 140 s); we run 165 s on lap `at`.
+	const field = (at) => {
+		const slow = { 6: 140000, 7: 140000, 8: 140000 };
+		const mk = (no, ms) => ({ no, laps: lapsOf(10, Object.assign({ [at]: ms }, slow)) });
+		return mini([mk('979', 165000), mk('11', 130000), mk('12', 130000), mk('13', 170000), mk('14', 170000)]);
+	};
+	const stopsAt = (at) => RV.histories(field(at), {}, 1)[field(at).byNumber('979').id].stops.map((x) => [x.lap, x.yellow]);
+	assert.deepStrictEqual(stopsAt(3), [[3, true]], 'inferred on lap 3');
+	assert.deepStrictEqual(stopsAt(1), [], 'lap 1 is the start: a slow first lap is not a stop');
+});
+
+test('the field only vouches for a slow lap with three other cars on the track', () => {
+	// Every car's lap 5 takes 150 s: 50 s over its green lap, past the 40 s a pit lap needs.
+	const field = (others) => mini([{ no: '979', laps: lapsOf(8, { 5: 150000 }) }].concat(Array.from({ length: others }, (_, k) => ({ no: String(10 + k), laps: lapsOf(8, { 5: 150000 }) }))), '01:00:00');
+	const ours = (s) => RV.analyse(s, '979', 0, 0).find((r) => r.us);
+	assert.strictEqual(ours(field(3)).stops, 0, 'three other cars slow with us: a yellow, not a stop');
+	assert.strictEqual(ours(field(2)).stops, 1, 'two cars are not a field: our slow lap is a stop');
+});
+
+test('a stint of 2 laps is a penalty or a splash, not a fuel stint: the typical stint skips it', () => {
+	// #11 pits on laps 2, 4 and 24 (75 s lost each), so its stints run 2, 2 and 20 laps.
+	const stintLaps = lapsOf(30, { 2: 175000, 4: 175000, 24: 175000 });
+	const s = mini([{ no: '979', laps: lapsOf(30) }, { no: '11', laps: stintLaps }], '01:00:00');
+	const r = RV.analyse(s, '979', 0, 0).find((x) => x.car === '11');
+	assert.deepStrictEqual([r.stops, r.stintsSeen, r.stintLapsTypical], [3, 1, 20]);
+	const three = mini([{ no: '979', laps: lapsOf(30) }, { no: '11', laps: lapsOf(30, { 3: 175000, 6: 175000, 26: 175000 }) }], '01:00:00');
+	const r3 = RV.analyse(three, '979', 0, 0).find((x) => x.car === '11');
+	assert.deepStrictEqual([r3.stintsSeen, r3.stintLapsTypical], [3, 3], 'stints of exactly 3, 3 and 20 laps count (the median is 3)');
+});
+
+test('time left: the flag time when given, else Race Monitor\'s time to go, else the sheet\'s', () => {
+	// 2 h to go at a 100 s pace is 72 laps; #11 has run 30 laps since its last stop of a 20-lap stint pattern.
+	const s = mini([{ no: '979', laps: lapsOf(30) }, { no: '11', laps: lapsOf(30, { 10: 175000, 20: 175000, 30: 175000 }) }], '02:00:00');
+	const left = (plan, nowMs, endMs) => RV.analyse(s, '979', nowMs, endMs, plan).find((x) => x.car === '11').stopsLeftEst;
+	const withRM = left({ timeLeftMs: 3600000 }, 0, 0);
+	assert.strictEqual(withRM, left({}, 0, 0), 'Race Monitor\'s 2 h wins over a sheet that says 1 h');
+	const onlySheet = RV.analyse(mini([{ no: '979', laps: lapsOf(30) }, { no: '11', laps: lapsOf(30, { 10: 175000, 20: 175000, 30: 175000 }) }], '00:00:00'), '979', 0, 0, { timeLeftMs: 3600000 }).find((x) => x.car === '11').stopsLeftEst;
+	assert.ok(withRM > onlySheet, 'no time to go from Race Monitor: the sheet\'s hour gives fewer stops (' + onlySheet + ' < ' + withRM + ')');
+	const flag = left({ timeLeftMs: 3600000 }, 1000, 1000 + 3600000);
+	assert.strictEqual(flag, onlySheet, 'a flag time of an hour from now is the same hour');
 });
 
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

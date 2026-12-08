@@ -19,11 +19,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./fuel-anchor.js'));
+		module.exports = factory(require('./fuel-anchor.js'), require('./rw-flags.js'), require('./rw-time.js'));
 	} else {
-		root.RWStrategy = factory(root.RWFuelAnchor);
+		root.RWStrategy = factory(root.RWFuelAnchor, root.RWFlags, root.RWTime);
 	}
-})(typeof self !== 'undefined' ? self : this, function (FuelAnchor) {
+})(typeof self !== 'undefined' ? self : this, function (FuelAnchor, Flags, Time) {
 	'use strict';
 
 	function num(v) {
@@ -39,6 +39,47 @@
 	 * Blank rates fall back the way the spreadsheet's driver table does:
 	 * yellow → green, pace → yellow, fuel save → green.
 	 */
+	/** How far over the car's last best lap at the track the plan target may sit and still be believed. */
+	var TARGET_PLAUSIBLE = 0.05;
+
+	/**
+	 * The lap time a sheet assumes after the start, before its first green lap:
+	 * this car's average green on its last sheet at the track (plan.prior_pace,
+	 * from the server), else the plan target when it is no faster than that
+	 * sheet's best lap and within TARGET_PLAUSIBLE over it (an older sheet
+	 * stores only its best; an average green is never under the best), else none.
+	 * A target with nothing to check it against is not used: a leftover 1:25 at
+	 * a 2:29 track would make every pace-dependent cell confidently wrong.
+	 *
+	 * @return {{ms: number, from: 'prior'|'target', note: string}|null}
+	 */
+	function startPace(plan) {
+		var prior = plan.prior_pace || null;
+		var where = prior ? prior.plan + (prior.event ? ' (' + prior.event + ')' : '') : '';
+		var avg = prior ? num(prior.avg_green_ms) : null;
+		if (avg > 0) {
+			return { ms: avg, from: 'prior', note: 'avg green at ' + where };
+		}
+		var best = prior ? num(prior.best_ms) : null;
+		var target = num(plan.target_lap_ms);
+		if (best > 0 && target >= best && target <= best * (1 + TARGET_PLAUSIBLE)) {
+			return { ms: target, from: 'target', note: 'the plan target (' + fmtMs(target) + ')' };
+		}
+		return null;
+	}
+
+	/**
+	 * The pace stop planning assumes: { ms, from: 'green' | 'prior' | 'target' |
+	 * 'plan' | null, note }. The average green lap; before one, the start pace
+	 * (startPace); else the plan target unchecked, as a last resort ('plan',
+	 * shown as an estimate); with no target, none (ms null).
+	 */
+	function sheetPace(p, greenCount, greenSum) {
+		if (greenCount > 0) { return { ms: greenSum / greenCount, from: 'green', note: null }; }
+		if (p.startPace) { return p.startPace; }
+		return p.targetMs ? { ms: p.targetMs, from: 'plan', note: 'the plan target (' + fmtMs(p.targetMs) + ')' } : { ms: null, from: null, note: null };
+	}
+
 	function normalisePlan(p) {
 		var capacity = num(p.tank_capacity_l) || 0;
 		var green = num(p.fuel_per_lap_l) || 0;
@@ -79,6 +120,8 @@
 			saveExplicit: saveExplicit,
 			driverRates: p.driver_rates || {},
 			targetMs: num(p.target_lap_ms) || 0,
+			// The pace to assume once the race is on but no green lap is in yet (startPace).
+			startPace: startPace(p),
 			refuelRate: fill && fill > 0 ? capacity / fill : null,   // litres per second
 			requiredStops: num(p.required_stops) || 0,
 			minStopMs: num(p.min_stop_ms),
@@ -208,6 +251,9 @@
 		var tires = p.startTires ? Object.assign({}, p.startTires.tires) : {};
 		var tireSetId = p.startTires ? p.startTires.set_id || null : null;
 		var lapsOnTires = 0;
+		// Laps each corner's tire has run on this sheet: a tire swapped at a stop starts again while the others go on.
+		var cornerLaps = {};
+		Object.keys(tires).forEach(function (pos) { cornerLaps[pos] = 0; });
 		var stintMs = 0;
 		var stintDriver = null;
 		var stops = 0;
@@ -381,12 +427,14 @@
 
 			// Tires this lap ran on. Tires fitted at a stop run from the next lap.
 			lapsOnTires += 1;
+			Object.keys(tires).forEach(function (pos) { cornerLaps[pos] = (cornerLaps[pos] || 0) + 1; });
 			row.tires = Object.assign({}, tires);
 			row.tireSetId = tireSetId;
 			row.lapsOnTires = lapsOnTires;
 			var stop = lap.stop_data || null;
 			if (isPit && stop && stop.tires) {
 				tires = Object.assign({}, tires, stop.tires);
+				Object.keys(stop.tires).forEach(function (pos) { cornerLaps[pos] = 0; });
 				tireSetId = stop.tire_set_id || null;
 				lapsOnTires = 0;
 				row.tireChange = true;
@@ -394,7 +442,7 @@
 
 			// Average green lap leaves out pit (in) laps and out laps, which
 			// would drag the average and every "laps left" figure off.
-			if (flag === 'G' && !isPit && !prevPit && lapMs !== null && !excluded) {
+			if (greenLap({ lap: raceLap, flag: flag, lapMs: lapMs, pit: isPit, afterPit: prevPit, excluded: excluded })) {
 				greenSum += lapMs;
 				greenCount += 1;
 			}
@@ -469,6 +517,8 @@
 						measuredRate = row.measuredRate;
 					}
 				}
+				// True when the litres added were typed or weighed, not worked out from the tank.
+				row.fuelMeasured = measured !== null;
 				stintStartFuel = fuel;
 				usedThisStint = 0;
 				sinceStop = 0;
@@ -534,7 +584,7 @@
 				}
 			}
 
-			var avgGreen = greenCount > 0 ? greenSum / greenCount : (p.targetMs || null);
+			var avgGreen = greenCount > 0 ? greenSum / greenCount : (p.startPace ? p.startPace.ms : null);
 			var avgLap = raceLap > 0 && elapsed > 0 ? elapsed / raceLap : avgGreen;
 			var timeLeft = p.raceMs - elapsed;
 			var running = timeLeft > 0;
@@ -572,6 +622,9 @@
 			row.dashLeft = dashLeft;
 			row.dashLapsLeft = dashLeft !== null && rates.racing > 0 ? (dashLeft - p.reserve) / rates.racing : null;
 			row.avgGreenMs = greenCount > 0 ? greenSum / greenCount : null;
+			// Where an assumed pace stands in for the average green ('prior' | 'target'), and what it is.
+			row.paceFrom = greenCount > 0 || !p.startPace ? null : p.startPace.from;
+			row.paceNote = row.paceFrom ? p.startPace.note : null;
 			row.avgLapMs = raceLap > 0 && elapsed > 0 ? elapsed / raceLap : null;
 			row.elapsedMs = elapsed;
 			row.timeLeftMs = timeLeft;
@@ -582,8 +635,8 @@
 			// Stops still to make: the same sum as the progress bar's windows
 			// (current burn rate, finish lap net of the time the stops cost),
 			// so the column, the read-out and the bar always agree.
-			row.tanksLeft = tanksNeeded(p, raceLap, fuel, rates.racing,
-				raceLap + finishLaps(p, raceLap, fuel, rates.racing, timeLeft, avgGreen));
+			row.tanksLeft = avgGreen ? tanksNeeded(p, raceLap, fuel, rates.racing,
+				raceLap + finishLaps(p, raceLap, fuel, rates.racing, timeLeft, avgGreen)) : null;
 			row.stopsLeft = row.tanksLeft !== null ? Math.ceil(row.tanksLeft - 1e-9) : null;
 			row.excluded = excluded;
 			row.stintMs = stintMs;
@@ -606,6 +659,7 @@
 			tires: tires,
 			tireSetId: tireSetId,
 			lapsOnTires: lapsOnTires,
+			cornerLaps: cornerLaps,
 			fueling: p.fueling,
 			jugFill: p.jugFill,
 			jugFillSource: p.jugFillSource,
@@ -619,6 +673,16 @@
 			lapsToReserve: last ? last.lapsToReserve : (lastRates.racing > 0 ? (fuel - p.reserve) / lastRates.racing : null),
 			pitByLap: null,
 			avgGreenMs: greenCount > 0 ? greenSum / greenCount : null,
+			// The lap time stop planning assumes (sheetPace): the average green;
+			// before one, the start pace, else the plan target. The row cells
+			// take only the average green or the start pace.
+			paceMs: sheetPace(p, greenCount, greenSum).ms,
+			paceFrom: sheetPace(p, greenCount, greenSum).from,
+			paceNote: sheetPace(p, greenCount, greenSum).note,
+			// In the race on an assumed pace: the stop call, windows and finish are estimates.
+			paceEstimated: rows.length > 0 && greenCount === 0 && sheetPace(p, greenCount, greenSum).ms !== null,
+			// In the race with no pace to assume at all: no finish, no windows, "no pace yet".
+			noPace: rows.length > 0 && sheetPace(p, greenCount, greenSum).ms === null,
 			bestMs: bestMs,
 			lastMs: last ? num(last.lap_ms) : null,
 			lapsLeftGreen: last ? last.lapsLeftGreen : (p.targetMs ? p.raceMs / p.targetMs : null),
@@ -635,6 +699,9 @@
 			measuredRate: measuredRate,
 			jugsToFull: p.jugFill ? Math.max(p.capacity - fuel, 0) / p.jugFill : null,
 			jugsToEnd: last ? last.jugsToEnd : null,
+			// Rig mode: the fill time to a full tank, and how the latest stop went (seconds plugged in, stop length).
+			secsToFull: p.refuelRate ? Math.max(p.capacity - fuel, 0) / p.refuelRate : null,
+			lastStop: lastStopOf(rows),
 			fuelToAddToFinish: null,
 			secondsToAddToFinish: null,
 			jugsToFinish: null,
@@ -664,13 +731,18 @@
 		}
 		// Where the race ends and where the stops have to go, at the current
 		// burn rate (the latest lap's driver and mode).
-		var avgG = summary.avgGreenMs || p.targetMs;
+		var avgG = summary.paceMs;
 		summary.thresholds = p.thresholds;
 		summary.burnRate = lastRates.racing;
-		summary.lapsToFinish = finishLaps(p, raceLap, fuel, lastRates.racing, summary.timeLeftMs, avgG);
-		summary.finishLap = raceLap + summary.lapsToFinish;
+		summary.lapsToFinish = summary.noPace ? null : finishLaps(p, raceLap, fuel, lastRates.racing, summary.timeLeftMs, avgG);
+		summary.finishLap = summary.noPace ? null : raceLap + summary.lapsToFinish;
 		summary.pitLaps = rows.filter(function (r) { return r.isPit; }).map(function (r) { return r.raceLap; });
-		summary.windows = stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap, stops);
+		summary.windows = summary.noPace ? [] : stopWindows(p, raceLap, fuel, lastRates.racing, summary.finishLap, stops);
+		if (last && last.tanksLeft === null && avgG) {
+			// The row has no pace of its own yet (no green lap, no start pace): the stops left on the planning pace.
+			summary.tanksLeft = tanksNeeded(p, raceLap, fuel, lastRates.racing, summary.finishLap);
+			summary.stopsLeft = summary.tanksLeft !== null ? Math.ceil(summary.tanksLeft - 1e-9) : null;
+		}
 		summary.runs = runsOf(rows, p);
 		summary.drive = driveNow(rows, summary, p);
 		return { rows: rows, summary: summary };
@@ -806,9 +878,9 @@
 		return ms >= p.maxDriveMs ? 'over' : (p.maxDriveMs - ms <= p.driveWarnMs ? 'near' : 'ok');
 	}
 
-	/** The lap time to assume where none is known: the average green lap, else the plan's target, else 0. */
-	function paceMs(s, p) {
-		return Math.round(s.avgGreenMs || p.targetMs || 0);
+	/** The lap time to assume (summary.paceMs), else 0. */
+	function paceMs(s) {
+		return Math.round(s.paceMs || 0);
 	}
 
 	/**
@@ -830,7 +902,7 @@
 	 *   had they stayed in (stayedDriverId), and its stayedState.
 	 */
 	function driveNow(rows, s, p) {
-		var all = driveStretches(rows, paceMs(s, p));
+		var all = driveStretches(rows, paceMs(s));
 		var cur = all.length ? all[all.length - 1] : { driverId: null, ms: 0, laps: 0, firstLabel: null, lastLabel: null, blankLaps: 0, estimatedLaps: 0 };
 		var max = p.maxDriveMs;
 		var d = {
@@ -854,7 +926,7 @@
 		d.leftMs = Math.max(max - cur.ms, 0);
 		d.afterFlag = d.leftMs >= s.timeLeftMs;
 		d.state = driveState(cur.ms, p);
-		var lapMs = paceMs(s, p);
+		var lapMs = paceMs(s);
 		if (d.state === 'over' || d.afterFlag || !lapMs) {
 			return d;
 		}
@@ -933,6 +1005,25 @@
 	 * (driving off to the crossing)}. Null on other rows, or with no stop time
 	 * inside the lap (a crew tick on its own).
 	 */
+	// The lap table columns that belong to one fueling mode: jug counts with jugs, the rig's seconds with the rig. Every
+	// other column, and every column of the other session modes, is in both. The only place this is decided.
+	var FUEL_ONLY = { jugsToFull: 'jugs', jugsToEnd: 'jugs', secsToFull: 'rig' };
+	/** The column keys that exist when the event fuels this way ('jugs', else the rig). */
+	function inFueling(keys, fueling) {
+		var mode = fueling === 'jugs' ? 'jugs' : 'rig';
+		return keys.filter(function (k) { return !FUEL_ONLY[k] || FUEL_ONLY[k] === mode; });
+	}
+	/** The latest stop's own figures: seconds plugged in the fuel rig and the stop's length; null before the first stop. */
+	function lastStopOf(rows) {
+		for (var i = rows.length - 1; i >= 0; i--) {
+			var r = rows[i];
+			if (r.isPit && !r.predicted) {
+				var plugged = num(r.seconds_plugged), stop = num(r.stop_ms);
+				return { stopNo: r.stopNo || null, pluggedS: plugged, stopMs: stop !== null && stop > 0 ? stop : null };
+			}
+		}
+		return null;
+	}
 	function pitSplit(row) {
 		var lapMs = num(row.lap_ms);
 		var before = num(row.stop_offset_ms);
@@ -964,8 +1055,8 @@
 			return null;
 		}
 		var usedL = num(live.used_l);
-		var sampleMs = Date.parse(String(live.utc).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(live.utc)) ? '' : 'Z'));
-		if (usedL === null || !(Number(live.trusted) === 1) || !isFinite(sampleMs) || nowMs - sampleMs > LIVE_FUEL_MAX_AGE_MS) {
+		var sampleMs = Time.utcMs(live.utc);
+		if (usedL === null || !(Number(live.trusted) === 1) || sampleMs === null || nowMs - sampleMs > LIVE_FUEL_MAX_AGE_MS) {
 			return null;
 		}
 		var p = normalisePlan(plan);
@@ -988,7 +1079,12 @@
 		var out = { fuelLeft: fuel, refuelSeen: refuelSeen, refuelUtc: refuelSeen ? live.utc : null, utc: live.utc };
 		out.lapsToReserve = rate > 0 ? (fuel - p.reserve) / rate : null;
 		out.pitByLap = out.lapsToReserve !== null ? s.lap + Math.floor(Math.max(out.lapsToReserve, 0)) : null;
-		var finishLap = s.lap + finishLaps(p, s.lap, fuel, rate, s.timeLeftMs, s.avgGreenMs || p.targetMs);
+		if (s.noPace) {
+			out.windows = [];
+			out.stopsLeft = null;
+			return out;
+		}
+		var finishLap = s.lap + finishLaps(p, s.lap, fuel, rate, s.timeLeftMs, s.paceMs);
 		out.windows = stopWindows(p, s.lap, fuel, rate, finishLap, s.stops + (refuelSeen ? 1 : 0));
 		var tanks = tanksNeeded(p, s.lap, fuel, rate, finishLap);
 		out.stopsLeft = tanks !== null ? Math.ceil(tanks - 1e-9) : null;
@@ -1020,7 +1116,7 @@
 			var outLap = i === run.first && i > 0;
 			if (ms !== null && !r.isPace && !r.excluded && !r.isPit && !outLap) {
 				if (run.bestMs === null || ms < run.bestMs) { run.bestMs = ms; }
-				if (r.flag === 'G') { run.greenSum += ms; run.greenCount += 1; }
+				if (rowGreen(rows, i)) { run.greenSum += ms; run.greenCount += 1; }
 			}
 			if (r.isPit) {
 				run.fuelEnd = r.fuelBeforeStop;
@@ -1124,7 +1220,7 @@
 		var real = laps.filter(function (l) { return !l.deleted_at && !l.deleted; })
 			.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
 		var last = real.length ? real[real.length - 1] : null;
-		var avgG = Math.round(s.avgGreenMs || p.targetMs || 0);
+		var avgG = Math.round(s.paceMs || 0);
 		var n = Math.min(s.lapsToFinish, 1000);
 		if (!avgG || n <= 0) {
 			return actual;
@@ -1233,7 +1329,7 @@
 		var rows = computed.rows;
 		// Who drove each row, and drive time per driver, from the stretches:
 		// the same attribution as the driver time card.
-		var stretches = driveStretches(rows, paceMs(computed.summary, normalisePlan(plan)));
+		var stretches = driveStretches(rows, paceMs(computed.summary));
 		var driverAt = {};
 		var by = {};
 		var overall = { laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
@@ -1311,7 +1407,7 @@
 					if (b.bestMs === null || ms < b.bestMs) { b.bestMs = ms; }
 					if (overall.bestMs === null || ms < overall.bestMs) { overall.bestMs = ms; }
 				}
-				if (r.flag === 'G' && !r.isPit && !prevPit && ms !== null && !r.excluded) {
+				if (greenLap({ lap: r.raceLap, flag: r.flag, lapMs: ms, pit: r.isPit, afterPit: prevPit, excluded: r.excluded })) {
 					b.greenSum += ms; b.greenCount += 1;
 					overall.greenSum += ms; overall.greenCount += 1;
 				}
@@ -1361,6 +1457,41 @@
 		};
 	}
 
+	/**
+	 * Whether a run's end record has pressure readings taken at its stop: hot,
+	 * bled-to or average temperature at any corner, or air / track temperature.
+	 */
+	function hasPressureReading(end, positions) {
+		end = end || {};
+		var has = function (v) { return v !== undefined && v !== null && v !== ''; };
+		var w = end.weather || {};
+		if (has(w.air_c) || has(w.track_c)) { return true; }
+		return positions.some(function (pos) {
+			var h = (end.hot || {})[pos] || {};
+			return has(h.kpa) || has(h.avg_c) || has((end.bled || {})[pos]);
+		});
+	}
+	/**
+	 * Which stops the Tire pressures panel lists and what "Log pressures" offers.
+	 * runs: [{ afterLapId, endLapId, ... }]; hasReading(run) says a run has a
+	 * saved measurement; open: {key: true} for forms opened for editing or logging.
+	 * Returns { saved: runs with a measurement, forms: runs whose entry form is open
+	 * (saved or new), choices: runs without a measurement and no form open,
+	 * defaultKey: the latest such stop, else the run still out, else null }.
+	 */
+	function runKeyOf(run) { return run.afterLapId || 'first'; }
+	function pressureLogChoices(runs, hasReading, open) {
+		open = open || {};
+		var saved = [], forms = [], choices = [];
+		runs.forEach(function (run) {
+			var has = hasReading(run);
+			if (has) { saved.push(run); }
+			if (open[runKeyOf(run)]) { forms.push(run); } else if (!has) { choices.push(run); }
+		});
+		var stops = choices.filter(function (r) { return r.endLapId; });
+		var pick = stops.length ? stops[stops.length - 1] : choices[choices.length - 1];
+		return { saved: saved, forms: forms, choices: choices, defaultKey: pick ? runKeyOf(pick) : null };
+	}
 	/**
 	 * The baseline tire pressure method (from the team's tire workbooks).
 	 *
@@ -1519,62 +1650,14 @@
 		return 'none';
 	}
 
-	/** 95500 → "1:35.500"; 7200000 → "2:00:00.000" with hours. */
+	/** Milliseconds as a lap time ("1:35.500", "0:01:35.500" with withHours): RWTime.lap. */
 	function fmtMs(ms, withHours, decimals) {
-		if (ms === null || ms === undefined || !isFinite(ms)) {
-			return '';
-		}
-		var d = decimals === undefined ? 3 : decimals;
-		var sign = ms < 0 ? '-' : '';
-		ms = Math.abs(Math.round(ms));
-		var h = Math.floor(ms / 3600000);
-		var m = Math.floor((ms % 3600000) / 60000);
-		var s = (ms % 60000) / 1000;
-		var sText = d > 0 ? s.toFixed(d) : String(Math.floor(s));
-		if (s < 10) {
-			sText = '0' + sText;
-		}
-		if (withHours || h > 0) {
-			return sign + h + ':' + (m < 10 ? '0' : '') + m + ':' + sText;
-		}
-		return sign + m + ':' + sText;
+		return Time.lap(ms, decimals, withHours);
 	}
 
-	/** "1:35.5", "95.5", "2:00:00" → milliseconds (null if it can't be read). */
-	/**
-	 * "1:35.500" → 95500 ms. Phone number pads have no colon, so dots and
-	 * commas work too: with two or more, all but the last are colons
-	 * ("1.35.500", "1,35,500"); a single one is the decimal point
-	 * ("95.5", "95,5" = 95.5 s). Server twin: Time::parseDuration.
-	 */
-	function normaliseTime(t) {
-		t = t.replace(/,/g, '.');
-		var parts = t.split('.');
-		if (t.indexOf(':') === -1 && parts.length >= 3) {
-			t = parts.slice(0, -1).join(':') + '.' + parts[parts.length - 1];
-		}
-		return t;
-	}
-
+	/** A typed time ("1:35.500", "95.5", phone-pad "1.35.500") as milliseconds, or null: RWTime.parse. Server twin: Time::parseDuration. */
 	function parseMs(text) {
-		var t = normaliseTime(String(text === undefined || text === null ? '' : text).trim());
-		if (t === '') {
-			return null;
-		}
-		var m = /^(-)?(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
-		if (!m) {
-			return null;
-		}
-		var hours = 0;
-		var minutes = 0;
-		if (m[3] !== undefined) {
-			hours = Number(m[2]);
-			minutes = Number(m[3]);
-		} else if (m[2] !== undefined) {
-			minutes = Number(m[2]);
-		}
-		var ms = Math.round((hours * 3600 + minutes * 60 + Number(m[4])) * 1000);
-		return m[1] ? -ms : ms;
+		return Time.parse(text);
 	}
 
 	/** Median of a list of numbers (null for an empty list). */
@@ -1595,18 +1678,62 @@
 	var CAUTION_LAPS_USED = 5;
 	var CAUTION_LAPS_MIN = 2;
 
-	/** True for a flag text that means a full-course caution (Race Monitor's or the FT200's wording). */
+	/** True for a flag text that means a full-course caution (Race Monitor's, Red Mist's or the FT200's wording): the flag table's call. */
 	function isCautionFlagText(text) {
-		return /yellow|fcy|caution|full[\s-]*course|code[\s-]*35/i.test(String(text || ''));
+		return Flags.isCaution(text);
+	}
+
+	// Red Mist's track flag codes that are a caution (docs/redmist.md, Flags): 2 Yellow, 7 Code 35, 8 Code 60, 12 Yellow.
+	var RM_CAUTION_CODES = { 2: true, 7: true, 8: true, 12: true };
+
+	/** The one caution test: a Red Mist flag code (a number), else flag text as isCautionFlagText reads it. */
+	function isCautionFlag(flag) {
+		return typeof flag === 'number' ? !!RM_CAUTION_CODES[flag] : isCautionFlagText(flag);
+	}
+
+	/**
+	 * What a lap's flag letter means: 'green' (G, or none typed), 'yellow' (Y),
+	 * 'yellow-part' (a lap that was green and yellow, GY or YG), 'red' (R),
+	 * 'pace' (P), 'black' (B), or 'other'. flagBand and greenLap read flags
+	 * through this one table.
+	 */
+	var FLAG_KINDS = { G: 'green', Y: 'yellow', GY: 'yellow-part', YG: 'yellow-part', R: 'red', P: 'pace', B: 'black' };
+	function flagKind(flag) {
+		return flag === null || flag === undefined || flag === '' ? 'green' : FLAG_KINDS[flag] || 'other';
 	}
 
 	/**
 	 * The colour band a lap's flag reads as on the run sheet, for the table's
-	 * rows and the race timeline alike: 'yellow', 'yellow-part' (a lap that
-	 * was green and yellow, GY or YG), 'red', or null (green, pace, black).
+	 * rows and the race timeline alike: 'yellow', 'yellow-part', 'red', or
+	 * null (green, pace, black).
 	 */
 	function flagBand(flag) {
-		return { Y: 'yellow', GY: 'yellow-part', YG: 'yellow-part', R: 'red' }[flag] || null;
+		var kind = flagKind(flag);
+		return kind === 'yellow' || kind === 'yellow-part' || kind === 'red' ? kind : null;
+	}
+
+	/** The green racing laps rule in words, for the footnote under every rate worked out from them. */
+	var GREEN_LAPS_RULE = 'Green racing laps: all green, not lap 1, pit, out, pace or excluded laps.';
+
+	/**
+	 * The one rule for a green racing lap, used by every pace and rate on the
+	 * sheet and the control screen: lap { lap, flag, lapMs, pit, afterPit,
+	 * pace, excluded }, lap being the race lap number. Race lap 1 is the
+	 * start, from the grid and behind the pace car until the flag: never a
+	 * racing lap. For other cars, whose laps carry no flag, flag is 'Y' on a
+	 * lap the field ran slow (strategy-rivals.js) and pit is a seen or
+	 * inferred stop.
+	 */
+	function greenLap(lap) {
+		var ms = lap.lapMs;
+		return flagKind(lap.flag) === 'green' && lap.lap !== 1 && !lap.pit && !lap.afterPit && !lap.pace && !lap.excluded &&
+			ms !== null && ms !== undefined && ms > 0;
+	}
+
+	/** greenLap for compute() row i: the lap after a pit row is an out-lap. */
+	function rowGreen(rows, i) {
+		var r = rows[i];
+		return greenLap({ lap: r.raceLap, flag: r.flag, lapMs: num(r.lap_ms), pit: r.isPit, afterPit: i > 0 && !!rows[i - 1].isPit, pace: r.isPace, excluded: r.excluded });
 	}
 
 	/**
@@ -1677,8 +1804,9 @@
 	function sessionOver(inp) {
 		var crossing = num(inp.lastCrossingMs);
 		var rmEnd = num(inp.endMs);
-		var checkered = /finish|checker/.test(String(inp.flag || '').toLowerCase());
 		var flagAt = num(inp.checkeredAtMs);
+		// A feed that has gone quiet after the race sends no flag text, but the time it turned checkered is kept.
+		var checkered = flagAt !== null || Flags.kind(inp.flag) === 'checkered';
 		var res = function (over, official, why, lastLap, end) { return { over: over, official: official, why: why, lastLap: lastLap, endMs: end }; };
 		if (crossing === null) {
 			return res(false, false, '', false, rmEnd);
@@ -1707,6 +1835,19 @@
 			return res(true, false, 'parked', false, end);
 		}
 		return res(false, false, '', past || checkered, end);
+	}
+
+	/**
+	 * When the checkered flag fell, from what the page has seen: the leader's last crossing (the flag comes out as
+	 * the leader finishes) when it is known, before the sighting and within 3 laps of it, else the sighting itself.
+	 * A page opened after the flag fell would otherwise date it by its own load, after our final crossing.
+	 */
+	function checkeredDroppedAt(seenMs, leaderCrossedMs, expectedLapMs) {
+		var seen = num(seenMs), at = num(leaderCrossedMs), lap = num(expectedLapMs);
+		if (seen === null || at === null || at > seen || !(lap > 0) || seen - at > 3 * lap) {
+			return seen;
+		}
+		return at;
 	}
 
 	/**
@@ -1910,12 +2051,79 @@
 			.filter(Boolean);
 	}
 
-	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, caution), or null. */
-	function liveFlagBand(text) {
-		if (/\bred\b/i.test(String(text || ''))) {
-			return 'red';
+	/**
+	 * The flag the car is running under, as a sheet flag letter ('G', 'Y', 'R') or null: Race Monitor's live flag while it
+	 * is live and fresh, else the flag receiver's track flag while its telemetry is fresh, by the flag table's precedence.
+	 * o: { official: {live, stale, flag} | null, track: the receiver's track level, telemetryAgeS, staleS }.
+	 */
+	function liveFlagLetter(o) {
+		var off = o.official && o.official.live && !o.official.stale ? o.official.flag : null;
+		var fresh = o.telemetryAgeS !== null && o.telemetryAgeS !== undefined && o.telemetryAgeS <= o.staleS;
+		var track = fresh ? o.track || null : null;
+		return Flags.letter({ official: off, ft200: track, code35: Flags.kind(track) === 'code35' });
+	}
+
+	/**
+	 * What the flag banner shows, one entry per flag worth shouting about: a track flag other than green while it lasts,
+	 * green for greenShownMs after a caution ends, a flag for our car, the flag station's caution, the receiver's warnings.
+	 * t: the telemetry status ({flags: {track, car, local, device}, incidents, car}).
+	 */
+	function flagBannerItems(t, nowMs, greenShownMs) {
+		var f = t && t.flags;
+		if (!f) { return []; }
+		var items = [];
+		var tr = f.track;
+		var trKind = tr ? Flags.kind(tr.level) : null;
+		if (tr && trKind !== null && trKind !== 'green') {
+			items.push({ kind: 'track', level: tr.level, label: tr.label, since: tr.start_ms });
+		} else if (tr && trKind === 'green' && nowMs - tr.start_ms < greenShownMs &&
+			(t.incidents || []).some(function (i) { return i.scope === 'track' && i.end_ms === tr.start_ms; })) {
+			items.push({ kind: 'track', level: 'green', label: 'Green', since: tr.start_ms });
 		}
-		return isCautionFlagText(text) ? 'yellow' : null;
+		if (f.car && f.car.level !== 'none' && f.car.level !== 'info') {
+			items.push({ kind: 'car', level: f.car.level, label: f.car.label + (t.car ? ' · ' + t.car : ''), since: f.car.start_ms, state: f.car.state });
+		}
+		// The flag station the car is passing: shown while it's a caution, never counted as a caution lap.
+		if (f.local && Flags.prop(Flags.kind(f.local.level), 'lapCaution') === true) {
+			items.push({ kind: 'local', level: f.local.level, label: f.local.label + ' · flag station', since: f.local.start_ms });
+		}
+		if (f.device && f.device.level === 'warn') {
+			items.push({ kind: 'device', level: 'warn', label: f.device.label, since: f.device.start_ms });
+		}
+		return items;
+	}
+
+	/**
+	 * What Race Monitor has shown in this session: when its clock reaches 0 (the end it implies) and when its flag first
+	 * turned checkered. prev is the last answer (null for none); returns the new one, or null when Race Monitor isn't live.
+	 * o: {live, stale, flag}; key names the session; togoMs is its time to go (null when none); nowMs the server clock; checkeredAtMs when the flag is first seen checkered (default nowMs: the caller may date it by the leader's crossing).
+	 */
+	function raceEndSeen(prev, o, key, togoMs, nowMs, checkeredAtMs) {
+		if (!o || !o.live) { return null; }
+		var r = prev && prev.session === key ? prev : { session: key, endMs: null, checkeredAtMs: null };
+		if (o.stale) { return r; }
+		var next = { session: r.session, endMs: r.endMs, checkeredAtMs: r.checkeredAtMs };
+		if (togoMs !== null && togoMs > 0) { next.endMs = nowMs + togoMs; }
+		if (Flags.kind(o.flag) === 'checkered') {
+			if (next.checkeredAtMs === null) { next.checkeredAtMs = checkeredAtMs === undefined ? nowMs : checkeredAtMs; }
+		} else {
+			next.checkeredAtMs = null;
+		}
+		return next;
+	}
+
+	/** The clock (seconds) a rival projection counts down: Race Monitor's time to go, else (race not finished, sheet has time) the run sheet's. */
+	function raceClockSource(togoS, flag, sheetLeftS, sourceName) {
+		var feed = sourceName || 'Race Monitor';
+		if (togoS) { return { togo: togoS, clock: feed }; }
+		if (Flags.kind(flag) !== 'checkered' && sheetLeftS > 0) { return { togo: sheetLeftS, clock: 'run sheet' }; }
+		return { togo: togoS, clock: feed };
+	}
+
+	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, Code 60, purple, caution), or null. */
+	function liveFlagBand(text) {
+		var kind = Flags.kind(text);
+		return kind === 'red' ? 'red' : Flags.prop(kind, 'caution') === true ? 'yellow' : null;
 	}
 
 	/**
@@ -1962,7 +2170,7 @@
 	 * has already run of the lap in progress.
 	 *
 	 * Green: lap time = median of the last 5 green laps of the current stint
-	 * (3 at least), else the sheet's average green lap, else the plan's target.
+	 * (3 at least), else the sheet's assumed pace (summary.paceMs).
 	 *
 	 * Caution (the live flag says so, or with no live flag the latest lap's
 	 * flag is Y, GY, YG, R or B): lap time and fuel per lap are the medians of
@@ -1975,7 +2183,7 @@
 	 * decided at green pace, never by the caution assumption.
 	 *
 	 * in:  rows (compute() rows), windows, lap, fuelLeft, reserve, burnRate,
-	 *      avgGreenMs, targetMs, timeLeftMs, nowMs, lastCrossingMs,
+	 *      paceMs (summary.paceMs: the average green, else the assumed pace), timeLeftMs, nowMs, lastCrossingMs,
 	 *      liveFlag ({live, stale, flag} from field timing, or null),
 	 *      cautionRateKnown, cautionRateL (the plan's yellow litres per lap or null), lapFactor, fuelFactor,
 	 *      cautionLaps
@@ -2011,7 +2219,7 @@
 			if (!usable(r, i)) {
 				return;
 			}
-			if (r.flag === 'G' && i >= stintStart) {
+			if (rowGreen(rows, i) && i >= stintStart) {
 				greens.push(num(r.lap_ms));
 			} else if (r.flag === 'Y') {
 				cautions.push(r);
@@ -2019,7 +2227,7 @@
 		});
 		greens = greens.slice(-GREEN_LAPS_USED);
 		cautions = cautions.slice(-CAUTION_LAPS_USED);
-		var greenMs = greens.length >= GREEN_LAPS_MIN ? median(greens) : (o.avgGreenMs || o.targetMs || null);
+		var greenMs = greens.length >= GREEN_LAPS_MIN ? median(greens) : (o.paceMs || null);
 
 		var lapMs = greenMs;
 		var burn = o.burnRate;
@@ -2170,18 +2378,28 @@
 		};
 	}
 
-	/** "PIT IN 6": laps from the last lap done to the last lap of the next stop window. */
+	/**
+	 * "PIT IN 6": laps from the last lap done to the last lap of the next stop
+	 * window; kind 'nopace' in the race with no pace to plan on (summary.noPace),
+	 * with pitByLap, the last lap the fuel reaches (fuel only, no pace needed), or null.
+	 */
 	function pitIn(s) {
+		if (s && s.noPace) {
+			var by = s.pitByLap === null || s.pitByLap === undefined ? null : s.pitByLap;
+			return { kind: 'nopace', laps: null, soon: false, open: false, estimated: false, pitByLap: by };
+		}
 		var w = s && s.windows && s.windows.length ? s.windows[0] : null;
 		if (!w || s.pitByLap === null || s.pitByLap === undefined) {
-			return { kind: 'none', laps: null, soon: false, open: false };
+			return { kind: 'none', laps: null, soon: false, open: false, estimated: !!(s && s.paceEstimated) };
 		}
 		var laps = s.pitByLap - s.lap;
 		return {
 			kind: laps <= 0 ? 'now' : 'in',
 			laps: Math.max(laps, 0),
 			soon: laps <= 3,
-			open: w.earliest <= s.lap + 1
+			open: w.earliest <= s.lap + 1,
+			// The windows rest on an assumed pace (no green lap yet).
+			estimated: !!s.paceEstimated
 		};
 	}
 
@@ -2277,7 +2495,15 @@
 		isCautionFlagText: isCautionFlagText,
 		median: median,
 		flagBand: flagBand,
+		flagKind: flagKind,
+		greenLap: greenLap,
+		isCautionFlag: isCautionFlag,
+		GREEN_LAPS_RULE: GREEN_LAPS_RULE,
 		liveFlagBand: liveFlagBand,
+		liveFlagLetter: liveFlagLetter,
+		flagBannerItems: flagBannerItems,
+		raceEndSeen: raceEndSeen,
+		raceClockSource: raceClockSource,
 		flagSpans: flagSpans,
 		lapEndsMs: lapEndsMs,
 		msToLap: msToLap,
@@ -2285,6 +2511,7 @@
 		liveUntil: liveUntil,
 		sessionOver: sessionOver,
 		raceOverChanged: raceOverChanged,
+		checkeredDroppedAt: checkeredDroppedAt,
 		sessionState: sessionState,
 		sessionEnded: sessionEnded,
 		endQuietMs: endQuietMs,
@@ -2304,12 +2531,17 @@
 		driveStretches: driveStretches,
 		stats: stats,
 		pressureMethod: pressureMethod,
+		hasPressureReading: hasPressureReading,
+		pressureLogChoices: pressureLogChoices,
 		fuelPlan: fuelPlan,
 		stopWindows: stopWindows,
 		planSummary: planSummary,
 		normalisePlan: normalisePlan,
+		startPace: startPace,
 		ratesFor: ratesFor,
 		fmtMs: fmtMs,
-		parseMs: parseMs
+		parseMs: parseMs,
+		FUEL_ONLY: FUEL_ONLY,
+		inFueling: inFueling
 	};
 });

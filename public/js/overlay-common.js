@@ -1,6 +1,6 @@
 /*
  * Shared by the stream overlay looks (overlay-b.js, overlay-c.js): poll the car's
- * JSON, format values, decide which flag is showing, draw the track, and place
+ * JSON, format values, decide which flag is showing, draw the track map, and place
  * blocks on the 1920x1080 frame.
  *
  * Every string from the JSON goes through esc() before it reaches innerHTML:
@@ -23,76 +23,36 @@
 			return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
 		});
 	}
-	function fmtLap(ms) {
-		if (ms == null) { return '–:––.–––'; }
-		var m = Math.floor(ms / 60000), s = (ms % 60000) / 1000;
-		return m + ':' + s.toFixed(3).padStart(6, '0');
-	}
-	function fmtGap(ms) { return ms == null ? '—' : (ms / 1000).toFixed(3); }
-	function fmtClock(s) {
-		if (s == null) { return '–:––:––'; }
-		var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = Math.floor(s % 60);
-		return h + ':' + String(m).padStart(2, '0') + ':' + String(x).padStart(2, '0');
-	}
+	function fmtLap(ms) { return ms == null ? '–:––.–––' : root.RWTime.lap(ms, 3); }
+	function fmtGap(ms) { return ms == null ? '—' : root.RWTime.gap(ms, { decimals: 3, signed: false }); }
+	function fmtClock(s) { return s == null ? '–:––:––' : root.RWTime.clock(s * 1000); }
 	// Live delta to the best lap: {text, cls}; cls is faster (green), slower (red) or even.
 	function fmtDelta(ms) {
 		if (ms == null) { return { text: '—', cls: 'even' }; }
-		var s = (Math.abs(ms) / 1000).toFixed(2);
-		return ms < 0 ? { text: '−' + s, cls: 'faster' } : ms > 0 ? { text: '+' + s, cls: 'slower' } : { text: '±0.00', cls: 'even' };
+		var text = root.RWTime.signed(ms / 1000, 2);
+		return { text: text, cls: Number(text) === 0 ? 'even' : ms < 0 ? 'faster' : 'slower' };
 	}
 
-	// Race Monitor's and the FT200's flag names, lowercase fragments, per treatment. Checked in
-	// this order, so "code 35" is never read as a yellow. The same words are in Live::FLAG_WORDS
-	// (src/Live.php), which blanks the predicted lap under them.
-	var FLAG_WORDS = {
-		code35: ['code 35', 'code35', 'code-35', 'purple'],
-		red: ['red'],
-		yellow: ['yellow', 'fcy', 'caution', 'full course'],
-		checkered: ['finish', 'checker'],
-		white: ['white'],
-		green: ['green']
-	};
-	var FLAG_LABELS = { code35: 'CODE 35', red: 'RED FLAG', yellow: 'FULL COURSE YELLOW', checkered: 'CHECKERED', white: 'WHITE FLAG', green: 'GREEN' };
-	var LOUD = { code35: true, red: true, yellow: true };
-
-	function flagKind(name) {
-		var raw = String(name || '').toLowerCase();
-		for (var kind in FLAG_WORDS) {
-			if (FLAG_WORDS[kind].some(function (w) { return raw.indexOf(w) >= 0; })) { return kind; }
-		}
-		return null;
-	}
-
-	// One decision for every look: which flag is showing and whether it is loud (a caution).
-	// Code 35 and the car's local flag (FT200) outrank the session flag.
+	// One decision for every look: which flag is showing and whether it is loud (a caution). The flag table
+	// (config/flags.json, public/js/rw-flags.js) says which flag wins: the official one while it is fresh, else the
+	// FT200's track flag, with Code 35 over an official all-clear or yellow.
 	function flagState(d) {
-		var f = d.flag || {}, kind = f.code35 ? 'code35' : (flagKind(f.local) || flagKind(f.official));
-		if (!kind) { return { kind: 'none', label: '', loud: false }; }
-		var label = FLAG_LABELS[kind];
-		if (kind === 'yellow' && f.local && flagKind(f.official) !== 'yellow') { label = 'LOCAL YELLOW'; }
-		return { kind: kind, label: label, loud: !!LOUD[kind] };
+		var F = root.RWFlags, f = d.flag || {};
+		if (!F) { throw new Error('overlay-common.js: rw-flags.js did not load (no flag table on the page)'); }
+		var dec = F.decide({ official: f.official, ft200: f.track, code35: f.code35, officialFresh: f.official_fresh !== false, carNo: d.car ? d.car.number : null });
+		if (!dec.kind) { return { kind: 'none', label: '', short: '', loud: false, local: false, color: null, hud: '' }; }
+		return { kind: dec.kind, label: F.prop(dec.kind, 'label'), short: F.prop(dec.kind, 'short'), loud: F.prop(dec.kind, 'loud') === true, local: F.prop(dec.kind, 'local') === true, color: F.prop(dec.kind, 'color'),
+			// Look C's HUD word: the short form for a loud flag, the full label otherwise.
+			hud: F.prop(dec.kind, 'loud') === true ? F.prop(dec.kind, 'short') : F.prop(dec.kind, 'label') };
 	}
 
-	// The track outline and car dot as SVG in a w x h box, north up, longitude scaled by cos(lat).
-	// Without an outline: an empty box of the same size.
-	function trackSvg(map, w, h, o) {
-		o = o || {};
-		if (!map || !map.outline || !map.outline.length) { return '<svg width="' + w + '" height="' + h + '"></svg>'; }
-		var pad = o.pad !== undefined ? o.pad : 10, k = Math.cos(map.outline[0][0] * Math.PI / 180);
-		var xy = function (p) { return [p[1] * k, -p[0]]; };
-		var P = map.outline.map(xy), xs = P.map(function (p) { return p[0]; }), ys = P.map(function (p) { return p[1]; });
-		var x0 = Math.min.apply(null, xs), y0 = Math.min.apply(null, ys), sx = Math.max.apply(null, xs) - x0, sy = Math.max.apply(null, ys) - y0;
-		var sc = Math.min((w - 2 * pad) / Math.max(sx, 1e-9), (h - 2 * pad) / Math.max(sy, 1e-9));
-		var ox = (w - sx * sc) / 2, oy = (h - sy * sc) / 2;
-		var tr = function (p) { return [ox + (p[0] - x0) * sc, oy + (p[1] - y0) * sc]; };
-		var d = P.map(function (p, i) { return (i ? 'L' : 'M') + tr(p).map(function (v) { return v.toFixed(1); }).join(','); }).join('') + 'Z';
-		var car = map.car ? tr(xy([map.car.lat, map.car.lon])) : null, sf = tr(P[0]), width = o.width || 5, dot = o.dot || 9;
-		return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
-			'<path d="' + d + '" fill="none" stroke="' + (o.under || 'rgba(0,0,0,.6)') + '" stroke-width="' + (width + 4) + '" stroke-linejoin="round"/>' +
-			'<path d="' + d + '" fill="none" stroke="' + (o.stroke || '#fff') + '" stroke-width="' + width + '" stroke-linejoin="round"/>' +
-			'<rect x="' + (sf[0] - 2) + '" y="' + (sf[1] - 9) + '" width="4" height="18" fill="' + (o.sf || '#fff') + '" transform="rotate(35 ' + sf[0] + ' ' + sf[1] + ')"/>' +
-			(car ? '<circle cx="' + car[0] + '" cy="' + car[1] + '" r="' + (dot + 3) + '" fill="#000"/><circle cx="' + car[0] + '" cy="' + car[1] + '" r="' + dot + '" fill="' + (o.dotColor || '#ff6b35') + '"/>' : '') +
-			'</svg>';
+	// The track outline and a gliding car dot in el (overlay-map.js, which the page loads first). Without
+	// the module or an outline: an empty box of the same size.
+	var mapView = null;
+	function drawMap(el, map, w, h, o, speedMph) {
+		if (!root.OverlayMap) { el.innerHTML = '<svg width="' + w + '" height="' + h + '"></svg>'; return; }
+		mapView = mapView || root.OverlayMap.create();
+		mapView.draw(el, map, w, h, o, speedMph);
 	}
 
 	// Put el at c.pos on the frame (plus x, y), scaled. Corner and side positions start below
@@ -146,5 +106,5 @@
 		setInterval(tick, boot.everyMs || 1000);
 	}
 
-	root.RWOverlay = { esc: esc, fmtLap: fmtLap, fmtGap: fmtGap, fmtClock: fmtClock, fmtDelta: fmtDelta, flagState: flagState, flagKind: flagKind, trackSvg: trackSvg, place: place, layout: layout, run: run };
+	root.RWOverlay = { esc: esc, fmtLap: fmtLap, fmtGap: fmtGap, fmtClock: fmtClock, fmtDelta: fmtDelta, flagState: flagState, drawMap: drawMap, place: place, layout: layout, run: run };
 })(window);

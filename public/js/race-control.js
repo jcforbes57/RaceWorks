@@ -4,7 +4,8 @@
  * every screen, every 20 s); this draws:
  *   #rc-ours        a strip for our cars: penalties, warning count, latest call
  *   #race-control   the day's log, newest first, filterable
- * Rows new since the last look are highlighted for a moment.
+ * Rows new since the last look are highlighted for a moment. Each read is
+ * also sent as the "rw:race-control" event (detail: the server's answer).
  */
 (function () {
 	'use strict';
@@ -18,12 +19,7 @@
 	var data = null;
 	var seen = null;   // keys of rows already shown
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined && text !== null) { e.textContent = text; }
-		return e;
-	}
+	var el = window.RWDom.el;
 	function key(r) { return [r.time, r.cars.join('/'), r.note, r.penalty].join('|'); }
 	function cars(list) { return list.map(function (c) { return '#' + c; }).join(' / '); }
 	/** "T5" from the sheet's corner ("5", "T5", "Turn 5"; anything else as typed). */
@@ -110,6 +106,8 @@
 
 	function draw(d) {
 		data = d;
+		// The control screen's alert strip (screen-alerts.js) shows our cars' penalties from this.
+		document.dispatchEvent(new CustomEvent('rw:race-control', { detail: d }));
 		section.hidden = false;
 		source.textContent = '';
 		if (d.unavailable) {
@@ -124,7 +122,7 @@
 		link.href = d.link;
 		link.target = '_blank';
 		link.rel = 'noopener';
-		source.appendChild(document.createTextNode('WRL sheet, '));
+		source.appendChild(document.createTextNode('Series sheet, '));
 		source.appendChild(link);
 		source.appendChild(document.createTextNode((d.auto ? ' (picked for ' + d.day + ')' : '') + (d.fetched ? ' · read ' + d.fetched : '') + (d.stale ? ' · couldn’t refresh, showing the last copy' : '')));
 		drawStrip();

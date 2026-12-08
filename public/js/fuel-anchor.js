@@ -396,7 +396,7 @@
 				+ (info.anchor.estimated ? ' (raw at lap ' + info.anchor.label + ' estimated: ' + show(info.anchor.raw) + ')' : '');
 		}
 		return text + ', ' + kText(info.k) + ' calibration' + (info.fromEarlier ? ' from an earlier stint' : '') + clampNote(info)
-			+ (info.carried ? '. The counter didn\u2019t restart at the stop (the bridge missed the fill): counted from the in-lap\u2019s ' + show(info.carried) : '');
+			+ (info.carried ? '\nThe counter didn\u2019t restart at the stop (the bridge missed the fill): counted from the in-lap\u2019s ' + show(info.carried) : '');
 	}
 
 	/** The header's short read-out of the calibration in use, e.g. "dash cal ×0.96", and its tooltip. */

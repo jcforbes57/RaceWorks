@@ -3,14 +3,20 @@
  *
  * The outline and our car's GPS come from the server (/strategy/{id}/map.json,
  * src/TrackMap.php), polled every POLL_MS. Every other car comes from the live
- * Race Monitor session field-timing.js already keeps (RWField.read()): no
- * second socket. Those cars have no GPS, so each is placed by the time since
- * its last line crossing over its expected lap (track-map-core.js) and drawn
- * dashed. Our car is drawn solid at its GPS fix while one is fresh, else
- * estimated like the others.
+ * session field-timing.js already keeps (RWField.read()): no second socket.
+ * With Red Mist, a car carries its GPS fix (car.lat/lon, TrackMapCore.hasFix)
+ * and is drawn solid on the outline nearest it, as a square in the pit lane
+ * (TrackMapCore.pitOf; the map has no pit-lane line, so beside it);
+ * a car without one, every car with Race Monitor, and every car while the
+ * feed or the car is stale, is placed by the time since its last line
+ * crossing over its expected lap (track-map-core.js) and drawn dashed. Our
+ * car is drawn at our logger's GPS fix while one is fresh, else at Red Mist's,
+ * else estimated like the others. Marks are drawn by TrackMapDraw.drawCar,
+ * as the control screen's field map draws them.
  *
- * Colours: our car highlighted, our class solid, other classes muted. The
- * class chips show one class at a time (our car always stays). Car numbers
+ * Colours: our car highlighted, every other car in its class colour (the
+ * Field map's). The class chips (All, the focused car's class, the others;
+ * one setting shared with the Field map) mute the other classes. Car numbers
  * show on hover, and always on our car and the cars just ahead and behind
  * in class.
  */
@@ -18,18 +24,21 @@
 	'use strict';
 	var box = document.getElementById('track-map');
 	var T = window.TrackMapCore, D = window.TrackMapDraw;
-	if (!box || !T || !D) { return; }
+	if (!box) { return; }
+	if (!window.RW.needs('track-map.js', ['TrackMapCore', 'TrackMapDraw', 'RWFlags'])) { return; }
 	var NS = 'http://www.w3.org/2000/svg';
 	var POLL_MS = 1000;
 	var DRAW_MS = 500;
 	/** Our car's fix older than this is not where the car is now. */
 	var GPS_FRESH_MS = 15000;
 	var KEY_OPEN = 'rw.trackmap.open';
-	var KEY_CLASS = 'rw.trackmap.class';
 
 	var svg = box.querySelector('.tm-svg');
 	var emptyEl = box.querySelector('.tm-empty');
 	var notesEl = box.querySelector('.tm-notes');
+	var pitEl = box.querySelector('.tm-pitcol');
+	var stageBox = box.querySelector('.tm-stage');
+	var pitSince = {};        // car number → when this page first saw it in the pit lane
 	var statusEl = box.querySelector('.tm-status');
 	var chipsEl = box.querySelector('.tm-classes');
 	var url = box.getAttribute('data-url');
@@ -41,8 +50,8 @@
 	var track = null;
 	var trackKey = '';
 	var layer = null;         // the cars' <g>
+	var anim = window.MapAnim ? window.MapAnim.create() : null;   // moves the marks between fixes (map-anim.js)
 	var size = 1;             // the outline's larger extent, metres (dot sizes scale with it)
-	var classFilter = store(KEY_CLASS) || '';
 	// What the session flag was as each car completed each lap (only laps seen live;
 	// laps from the join snapshot are unknown and count as green).
 	var lapFlags = {};        // car id → { lap: green? }
@@ -61,12 +70,7 @@
 		} catch (e) { /* private mode */ }
 		return null;
 	}
-	function el(tag, attrs, text) {
-		var e = document.createElementNS(NS, tag);
-		for (var k in attrs) { if (Object.prototype.hasOwnProperty.call(attrs, k)) { e.setAttribute(k, attrs[k]); } }
-		if (text !== undefined) { e.textContent = text; }
-		return e;
-	}
+	var el = window.RWDom.svg;
 	function isOpen() { return box.tagName !== 'DETAILS' || box.open; }
 
 	// ── Server data ─────────────────────────────────────────────────────────
@@ -76,12 +80,20 @@
 		data = d;
 		if (skew !== null) { skewMs = skew; }
 		var key = (d.outline || []).length ? d.outline_source + ':' + d.outline.length + ':' + d.outline[0].join(',') : '';
-		if (key !== trackKey) { trackKey = key; track = key ? T.build(d.outline) : null; drawTrack(); }
+		if (key !== trackKey) { trackKey = key; track = key ? T.build(d.outline) : null; if (anim) { anim.setTrack(track); } drawTrack(); }
 		draw();
 	}
 	function onError() { fetchFailed = true; draw(); }
 	function poll() { if (window.RWMapFeed) { window.RWMapFeed.poll(); } }
 	if (window.RWMapFeed) { window.RWMapFeed.subscribe(url, { want: isOpen, onData: onData, onError: onError }); }
+	// Our car's logged speeds round the lap: every dot runs on them between fixes (else on the outline's corners).
+	if (window.RWMapFeed && anim) { window.RWMapFeed.speedProfile(url, anim.setProfile); }
+
+	var stageEl = box.querySelector('.tm-stage');
+	if (stageEl && D.fitStage) {
+		var refit = D.fitStage(box, stageEl, 80, function () { return box.tagName === 'DETAILS' && box.open && box.matches('.dock-body > details.track-map'); });
+		box.addEventListener('toggle', refit);
+	}
 
 	// ── The outline ─────────────────────────────────────────────────────────
 
@@ -97,9 +109,7 @@
 	// ── The cars ────────────────────────────────────────────────────────────
 
 	function caution(session) {
-		var flag = session ? session.flag : '';
-		var S = window.RWStrategy;
-		return !!flag && ((S && S.isCautionFlagText ? S.isCautionFlagText(flag) : /yellow|caution|fcy|code/i.test(flag)) || /red/i.test(flag));
+		return !!session && window.RWFlags.isCaution(session.flag);
 	}
 
 	/** Note a caution coming out or ending. */
@@ -140,30 +150,57 @@
 		return T.estimate(now, crossed, expected, underCaution, T.lapInCaution(cautions, crossed));
 	}
 
-	function drawChips(classes, counts, ourClass) {
-		var ids = Object.keys(counts).sort(function (a, b) { return a === ourClass ? -1 : b === ourClass ? 1 : String(classes[a] || a).localeCompare(String(classes[b] || b)); });
-		var sig = ids.map(function (id) { return id + ':' + counts[id]; }).join('|') + '|' + classFilter;
+	var pointerBox = box.querySelector('.tm-pointer-toggle input');
+	if (pointerBox) {
+		pointerBox.checked = D.pointerPref();
+		pointerBox.addEventListener('change', function () { D.setPointerPref(pointerBox.checked); draw(); });
+	}
+
+	/** The sheet's hub, or null (the pop-out page has none). */
+	function sheetHub() {
+		var hub = window.RWHub, bootEl = document.getElementById('strategy-boot');
+		if (!hub || !bootEl) { return null; }
+		try { return hub.forSheet(JSON.parse(bootEl.textContent).planId); } catch (e) { return null; }
+	}
+
+	/** The car the map is about: the control screen's Focus dropdown's car, else ours. */
+	function focusCar(ourNumber) {
+		var FO = window.RWScreenFocus, h = sheetHub();
+		if (!h || !FO) { return ourNumber; }
+		return FO.carOf(FO.clean(h.get('focus')), ourNumber || '') || ourNumber;
+	}
+
+	// The control screen's per-window vs choice: a select in the bar, and a ring on the set's cars.
+	// The hub script may load after this one, so it is looked for on the first draw.
+	var vsHub = null, vsTried = false;
+	var VS_LABELLED = 8;   // a set this small is labelled with its car numbers; a bigger one only rings
+	function vsSetup() {
+		if (vsTried) { return; }
+		vsTried = true;
+		var bar = box.querySelector('.tm-bar'), WV = window.RWWindowVs, keep = window.RWKeepView;
+		vsHub = sheetHub();
+		if (!vsHub || !WV || !keep || !bar) { vsHub = null; return; }
+		var put = function () { if (vsHub.get('vs') !== undefined) { WV.bar(bar, vsHub, 'track-map', keep); } };
+		vsHub.on('vs', function () { put(); setTimeout(draw, 0); });
+		vsHub.on('focus', put);
+	}
+
+	function drawChips(session, counts, focusClassId) {
+		var classes = Object.keys(counts).map(function (id) { return { id: id, name: session && session.classes && session.classes[id] || 'Class ' + id, count: counts[id] }; });
+		var sig = classes.map(function (k) { return k.id + ':' + k.count; }).join('|') + '|' + D.classSetting() + '|' + focusClassId;
 		if (chipsEl.getAttribute('data-sig') === sig) { return; }
 		chipsEl.setAttribute('data-sig', sig);
-		chipsEl.textContent = '';
-		var total = ids.reduce(function (n, id) { return n + counts[id]; }, 0);
-		[['', 'All ' + total]].concat(ids.map(function (id) { return [id, (classes[id] || 'Class ' + id) + ' ' + counts[id]]; })).forEach(function (c) {
-			var b = document.createElement('button');
-			b.type = 'button';
-			b.className = 'btn btn-small';
-			b.textContent = c[1];
-			b.setAttribute('aria-pressed', String(classFilter === c[0]));
-			b.addEventListener('click', function () { classFilter = c[0]; store(KEY_CLASS, classFilter); chipsEl.removeAttribute('data-sig'); draw(); });
-			chipsEl.appendChild(b);
-		});
-		chipsEl.hidden = ids.length < 2;
+		D.drawClassChips(chipsEl, classes, focusClassId, function () { chipsEl.removeAttribute('data-sig'); draw(); });
+		chipsEl.hidden = classes.length < 2;
 	}
 
 	function draw() {
 		if (!isOpen()) { return; }
+		vsSetup();
 		var field = window.RWField ? window.RWField.read() : null;
 		var session = field ? field.session : null;
-		var usNumber = field && field.car ? String(field.car) : fixedCar;
+		var ourNumber = field && field.car ? String(field.car) : fixedCar;
+		var usNumber = focusCar(ourNumber);   // the car the highlight and the pointer follow
 		var now = Date.now();
 
 		if (!track) {
@@ -190,60 +227,93 @@
 			if (a && a.ahead) { near[a.ahead.car.id] = 'ahead'; }
 			if (a && a.behind) { near[a.behind.car.id] = 'behind'; }
 		}
+		var vsSet = us && vsHub && window.RWWindowVs && vsHub.get('vs') !== undefined ? window.RWWindowVs.resolve(vsHub, 'track-map', session, usNumber) : [];
 		var counts = {};
 		cars.forEach(function (c) { counts[c.classId] = (counts[c.classId] || 0) + 1; });
-		if (classFilter && !counts[classFilter]) { classFilter = ''; }
-		drawChips(session ? session.classes : {}, counts, ourClass);
+		var fClass = ourClass;   // ourClass is the focus car's class: us is the focus car
+		var classIds = T.classOrder(Object.keys(counts), fClass);
+		drawChips(session, counts, fClass);
+		var setting = T.classSettingFor(D.classSetting(), Object.keys(counts));
 
-		var gps = data && data.car && (now + skewMs) - data.car.utc <= GPS_FRESH_MS ? data.car : null;
-		var placed = [], overdue = [], noLap = [];
+		// Our logger's fix is our car's: another focus car is placed like the rest.
+		var gps = usNumber === ourNumber && data && data.car && (now + skewMs) - data.car.utc <= GPS_FRESH_MS ? data.car : null;
+		var fieldStale = !!(field && field.stale);
+		var placed = [], overdue = [], noLap = [], fixed = 0, pitted = [];
 		cars.forEach(function (c) {
 			if (c === us && gps) { return; }
-			if (c !== us && classFilter && c.classId !== classFilter) { return; }
+			if (!fieldStale && !c.stale && T.hasFix(c)) {
+				var pit = T.pitOf(c);
+				if (c !== us) { fixed++; }
+				placed.push({ car: c, xy: T.toXY(track, c.lat, c.lon), est: false, pit: pit, redMist: true,
+					spec: { lat: c.lat, lon: c.lon, pit: !!pit, stale: false, speedMph: typeof c.speedMph === 'number' ? c.speedMph : undefined } });
+				return;
+			}
 			var e = estimateCar(session, c, now, underCaution);
 			if (!e) { noLap.push(c); return; }
 			if (e.state === 'overdue') { overdue.push(c); return; }
-			placed.push({ car: c, xy: T.pointAt(track, e.frac), est: true, held: e.state === 'held' });
+			placed.push({ car: c, xy: T.pointAt(track, e.frac), est: true, held: e.state === 'held', spec: { frac: e.frac } });
 		});
-		if (gps) { placed.push({ car: us || { id: '_us', number: usNumber || '', name: '', classId: ourClass }, xy: T.aheadOf(track, gps.lat, gps.lon, gps.speed_mps, (now + skewMs) - gps.utc), est: false }); }
+		if (gps) {
+			var ours = T.aheadOf(track, gps.lat, gps.lon, gps.speed_mps, (now + skewMs) - gps.utc);
+			// The fix with the time it was taken: the dot runs on from there (map-anim-core.js), as aheadOf does for a still map.
+			placed.push({ car: us || { id: '_us', number: usNumber || '', name: '', classId: ourClass }, xy: ours, est: false,
+				spec: { lat: gps.lat, lon: gps.lon, fixMs: gps.utc - skewMs, speedMps: gps.speed_mps, moving: !(gps.speed_mps < 1) } });
+		}
 
 		// Others under our class, our class under the cars beside us, our car on top.
-		var rank = function (p) { return p.car === us || p.car.id === '_us' ? 3 : near[p.car.id] ? 2 : p.car.classId === ourClass ? 1 : 0; };
+		var rank = function (p) { return p.car === us || p.car.id === '_us' ? 3 : near[p.car.id] ? 2 : p.car.classId === fClass ? 1 : 0; };
+		// Cars in the pit lane are listed beside the map, not drawn on the circuit.
+		cars.forEach(function (c) { var ph = T.pitOf(c); if (ph && !fieldStale && !c.stale && c !== us) { pitted.push({ number: c.number, classId: c.classId, phase: ph }); } });
+		if (us && T.pitOf(us)) { pitted.push({ number: us.number, classId: us.classId, phase: T.pitOf(us) }); }
+		placed = placed.filter(function (p) { return !p.pit; });
 		placed.sort(function (a, b) { return rank(a) - rank(b); });
 		if (!layer) { return; }
 		layer.textContent = '';
 		var r = size * 0.011;
 		placed.forEach(function (p) {
 			var c = p.car, isUs = c === us || c.id === '_us';
-			var cls = 'tm-car ' + (isUs ? 'tm-us' : c.classId === ourClass || ourClass === null ? 'tm-class' : 'tm-other') +
-				(p.est ? ' tm-est' : '') + (p.held ? ' tm-held' : '') + (isUs || near[c.id] ? ' tm-label' : '');
-			var g = el('g', { 'class': cls, transform: 'translate(' + p.xy[0].toFixed(1) + ' ' + (-p.xy[1]).toFixed(1) + ')' });
 			var cname = session && session.classes[c.classId] ? ' (' + session.classes[c.classId] + ')' : '';
-			g.appendChild(el('title', {}, '#' + c.number + (c.name ? ' ' + c.name : '') + cname +
-				(p.est ? ' · estimated from its last crossing' + (p.held ? ', held short of the line until it crosses' : '') : ' · GPS') +
-				(near[c.id] ? ' · ' + near[c.id] + ' of us in class' : '')));
-			g.appendChild(el('circle', { r: (isUs ? r * 1.5 : r).toFixed(1), 'stroke-width': (r * 0.35).toFixed(1) }));
-			// Our number sits below our dot, every other above, so the cars beside us keep theirs readable.
-			g.appendChild(el('text', { y: (isUs ? r * 4 : -r * 1.6).toFixed(1), 'font-size': (r * (isUs ? 2.4 : 2)).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) }, '#' + c.number));
-			layer.appendChild(g);
+			var mark = D.drawCar(layer, {
+				xy: anim && p.spec ? anim.place(c.id, p.spec) : p.xy, size: isUs ? 1.5 : 1, square: !!p.pit, below: isUs, label: '#' + c.number,
+				cls: 'tm-car ' + (isUs ? 'tm-us' : 'fm-c' + (Math.max(classIds.indexOf(String(c.classId)), 0) % 6)) + (!isUs && T.classTreatment(c.classId, fClass, setting).muted ? ' tm-muted' : '') +
+					(p.est ? ' tm-est' : '') + (p.held ? ' tm-held' : '') + (p.pit ? ' tm-pit' : '') + (isUs || near[c.id] ? ' tm-label' : '') + (!isUs && vsSet.indexOf(String(c.number)) >= 0 ? ' tm-vs' + (vsSet.length <= VS_LABELLED ? ' tm-label' : '') : ''),
+				title: '#' + c.number + (c.name ? ' ' + c.name : '') + cname +
+					(p.est ? ' · estimated from its last crossing' + (p.held ? ', held short of the line until it crosses' : '') : p.redMist ? ' · live timing GPS' + (p.pit ? ', pit lane: ' + p.pit : '') : ' · GPS') +
+					(near[c.id] ? ' · ' + near[c.id] + ' of us in class' : '') + (!isUs && vsSet.indexOf(String(c.number)) >= 0 ? ' · in the vs set' : '')
+			}, r);
+			if (anim) { anim.bind(c.id, mark); }
 		});
+		if (anim) { anim.sweep(); anim.follow('pointer', null); }
+		var ourMark = placed.filter(function (p) { return p.car === us || p.car.id === '_us'; })[0];
+		if (ourMark && D.pointerPref()) {
+			var ourKey = ourMark.car.id;
+			D.drawPointer(layer, track, ourKey, anim && anim.xy(ourKey) || ourMark.xy, 'tm-pointer-us', size, anim);
+		}
 
 		// Under the map: where our car comes from, and who isn't drawn.
 		var notes = [];
+		var who = usNumber === ourNumber ? 'Our car' : '#' + usNumber;
+		var usFix = placed.some(function (p) { return p.car === us && p.redMist; });
 		if (gps) {
-			notes.push('Our car: GPS, ' + Math.max(0, Math.round(((now + skewMs) - gps.utc) / 1000)) + ' s old' + (gps.speed_mps > 0 ? ', moved on by its speed.' : '.'));
+			notes.push(who + ': GPS, ' + Math.max(0, Math.round(((now + skewMs) - gps.utc) / 1000)) + ' s old' + (gps.speed_mps > 0 ? ', moved on by its speed.' : '.'));
+		} else if (usFix) {
+			notes.push(who + ': live timing GPS (no fresh fix from our logger).');
 		} else if (us) {
-			notes.push('Our car: no GPS fix, so estimated from timing like the others (dashed).');
+			notes.push(who + ': no GPS fix, so estimated from timing like the others (dashed).');
 		} else if (usNumber) {
-			notes.push('Our car: no GPS fix' + (session ? ' and #' + usNumber + ' isn’t in the timing session.' : '.'));
+			notes.push('#' + usNumber + ': no GPS fix' + (session ? ' and it isn’t in the timing session.' : '.'));
 		}
 		if (!field) {
-			notes.push('Race Monitor isn’t set up for this event, so only our car shows.');
+			notes.push('Live timing (Red Mist or Race Monitor) isn’t set up for this event, so only our car shows.');
 		} else if (!cars.length) {
-			notes.push('No live timing session: other cars show once Race Monitor sends one (Live timing light).');
+			notes.push('No live timing session: other cars show once live timing sends one (Live timing light).');
+		} else if (fixed) {
+			notes.push('Other cars: live timing GPS (solid), on the outline nearest the fix.');
+			notes.push('Any without a fix are estimated from their last line crossing (dashed).');
 		} else {
-			notes.push('Other cars are estimated from their last line crossing and recent green laps (dashed).' + (underCaution ? ' Under caution: cars due at the line are held just short of it.' : '') +
-				(cautions.length ? ' A lap that ran into a caution is reckoned at twice the usual lap until the car crosses the line.' : ''));
+			notes.push('Other cars are estimated from their last line crossing and recent green laps (dashed).');
+			if (underCaution) { notes.push('Under caution, cars due at the line are held just short of it.'); }
+			if (cautions.length) { notes.push('A lap that ran into a caution counts as twice the usual lap until the car crosses.'); }
 		}
 		var nums = function (list) {
 			var shown = list.slice(0, 12).map(function (c) { return '#' + c.number; }).join(', ');
@@ -251,9 +321,16 @@
 		};
 		if (overdue.length) { notes.push('Overdue (in the pits or stopped): ' + nums(overdue) + '.'); }
 		if (noLap.length) { notes.push('No lap yet: ' + nums(noLap) + '.'); }
-		if (field && field.stale && cars.length) { notes.push('Race Monitor has gone quiet: the estimates run on from the last crossings it sent.'); }
+		if (field && field.stale && cars.length) { notes.push((field.sourceName || 'Live timing') + ' has gone quiet: the estimates run on from the last crossings it sent.'); }
 		if (fetchFailed) { notes.push('Couldn’t reach the server for our GPS (trying again).'); }
-		notesEl.textContent = notes.join(' ');
+		notesEl.textContent = '';
+		notes.forEach(function (n) { var li = document.createElement('li'); li.textContent = n; notesEl.appendChild(li); });
+		if (pitEl) {
+			pitSince = T.pitSince(pitSince, pitted.map(function (p) { return p.number; }), now);
+			D.drawPitColumn(pitEl, T.pitColumn(pitted, { since: pitSince, nowMs: now, ourNo: ourNumber, focusNo: usNumber, focusClassId: fClass, setting: setting, max: 8 }),
+				function (id) { return Math.max(classIds.indexOf(String(id)), 0); });
+			D.placePitColumn(stageBox, svg);
+		}
 		statusEl.textContent = (data && data.track ? data.track : '') + (session && session.flag ? ' · ' + session.flag : '');
 	}
 

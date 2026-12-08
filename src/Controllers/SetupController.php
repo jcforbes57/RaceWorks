@@ -215,7 +215,12 @@ final class SetupController {
 
 	public function migrate(Request $request): Response {
 		$migrator = new Migrator(db(), RW_ROOT . '/migrations');
-		$done = $migrator->migrate();
+		try {
+			$done = $migrator->migrate();
+		} catch (\RuntimeException $e) {
+			flash($e->getMessage(), 'warn');
+			return redirect('/');
+		}
 		flash($done ? 'Applied: ' . implode(', ', $done) : 'The database was already up to date.');
 		return redirect('/');
 	}

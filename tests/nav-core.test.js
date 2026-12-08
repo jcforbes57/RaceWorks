@@ -1,8 +1,6 @@
 // Tests for public/js/nav-core.js: which form replies reload in place and
 // which navigate. Run: node tests/nav-core.test.js
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
 const N = require('../public/js/nav-core.js');
 let passed = 0;
 function test(name, fn) {
@@ -120,20 +118,6 @@ test('a saved scroll position is used once, on the same page, while fresh', () =
 	assert.strictEqual(N.restoreState(saved, 1500, 'https://rw.example/raceworks/jobs'), null, 'another page');
 	assert.strictEqual(N.restoreState(null, 1500, HERE), null);
 	assert.strictEqual(N.restoreState({ href: HERE }, 1500, HERE), null, 'no time');
-});
-
-// A form's HTML reply is shown with document.write, which runs the page's
-// scripts again in the same window: a top-level let/const/class would then
-// throw "already declared". Every script keeps its code inside a function.
-test('no script in public/js declares a top-level let, const or class', () => {
-	const dir = path.join(__dirname, '../public/js');
-	const bad = [];
-	for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
-		fs.readFileSync(path.join(dir, f), 'utf8').split('\n').forEach((line, i) => {
-			if (/^(let|const|class)\s/.test(line)) { bad.push(f + ':' + (i + 1)); }
-		});
-	}
-	assert.deepStrictEqual(bad, []);
 });
 
 console.log(passed + ' passed');

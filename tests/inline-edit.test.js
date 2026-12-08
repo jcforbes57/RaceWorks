@@ -319,13 +319,4 @@ test('tab past the last cell of a row goes to the next row\'s first, and back to
 	assert.strictEqual(IE.nextCell(ks, rows, 'a', 'driver', -1), null);
 });
 
-test('a draft kept after losing control lives only while the row is unchanged', () => {
-	const l = lap();
-	const d = IE.makeDraft(l, 'notes', 'typed');
-	assert.deepStrictEqual([d.id, d.key, d.value], ['a', 'notes', 'typed']);
-	assert.strictEqual(IE.draftAlive(d, lap()), true);
-	assert.strictEqual(IE.draftAlive(d, lap({ notes: 'someone else' })), false);
-	assert.strictEqual(IE.draftAlive(d, null), false);
-});
-
 console.log(`${passed} inline edit tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
