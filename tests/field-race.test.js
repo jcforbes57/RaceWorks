@@ -245,9 +245,7 @@ test('pit ghost: carries every class car\'s gap to us, and the due cars\' stop l
 	const g = FR.ghost(s, '979', 75000, rows);
 	assert.deepStrictEqual(g.afterDue.lossMs, { [now.ahead.car.number]: 70000 });
 	const PG = require('../public/js/pit-ghost-core.js');
-	const st = PG.strip(g, 75000);
-	assert.strictEqual(st.now.place, now.position);
-	assert.strictEqual(st.after.place, g.afterDue.position, 'the strip\'s second row ends at the same place as ghost().afterDue');
+	assert.strictEqual(PG.placeFor(g.now.rel, 75000), now.position, 'the ghost\'s place from the strip\'s own numbers is pitGhost\'s');
 });
 
 test('Race 2 too: laps, a gap series and the ghost work on the other race\'s field', () => {

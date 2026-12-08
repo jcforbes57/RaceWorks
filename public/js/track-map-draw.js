@@ -28,6 +28,7 @@
 		var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs), minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
 		var size = Math.max(maxX - minX, maxY - minY, 1);
 		var m = size * (pad === undefined ? 0.05 : pad);
+		svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');   // centred both ways in whatever room the box leaves
 		svg.setAttribute('viewBox', [minX - m, minY - m, maxX - minX + 2 * m, maxY - minY + 2 * m].map(function (v) { return v.toFixed(1); }).join(' '));
 		var d = 'M' + track.pts.map(function (p) { return p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1); }).join('L') + 'Z';
 		svg.appendChild(el('path', { 'class': 'tm-road-edge', d: d, 'stroke-width': (size * 0.022).toFixed(1) }));
@@ -60,6 +61,39 @@
 		}
 		layer.appendChild(g);
 		return g;
+	}
+
+	/**
+	 * Give a map's stage exactly the room its window has left: the window's height less
+	 * everything else in it (the header, the class chips, the lane line, a help block's
+	 * summary). The map is centred in that box, so it sits in the middle of the free
+	 * space and not of a box that runs past the window's edge; an open help block's text
+	 * scrolls below it. Redone whenever the window or anything beside the stage resizes.
+	 * when(): whether the window fills a dock panel now (else the stage keeps its CSS size).
+	 * Returns the function that does it (call it after a layout change you know of).
+	 */
+	function fitStage(host, stage, minPx, when) {
+		function fit() {
+			if (when && !when()) { stage.style.flex = ''; return; }
+			var used = 0;
+			Array.prototype.forEach.call(host.children, function (c) {
+				if (c === stage) { return; }
+				var cs = c.ownerDocument.defaultView.getComputedStyle(c);
+				if (cs.display === 'none' || cs.position === 'absolute' || cs.position === 'fixed') { return; }
+				var h = c.classList.contains('help') && c.firstElementChild ? c.firstElementChild.offsetHeight : c.offsetHeight;
+				used += h + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+			});
+			var px = Math.max(minPx || 80, host.clientHeight - used);
+			stage.style.flex = '0 0 ' + Math.floor(px) + 'px';
+		}
+		var Obs = host.ownerDocument.defaultView.ResizeObserver || root.ResizeObserver;
+		if (Obs) {
+			var ro = new Obs(fit);
+			ro.observe(host);
+			Array.prototype.forEach.call(host.children, function (c) { if (c !== stage) { ro.observe(c); } });
+		}
+		fit();
+		return fit;
 	}
 
 	var POINTER_PREF = 'rw.map.pointer';
@@ -124,5 +158,5 @@
 		return setting;
 	}
 
-	root.TrackMapDraw = { classSetting: classSetting, setClassSetting: setClassSetting, drawClassChips: drawClassChips, drawRoad: drawRoad, drawCar: drawCar, el: el, drawPointer: drawPointer, pointerPref: pointerPref, setPointerPref: setPointerPref };
+	root.TrackMapDraw = { fitStage: fitStage, classSetting: classSetting, setClassSetting: setClassSetting, drawClassChips: drawClassChips, drawRoad: drawRoad, drawCar: drawCar, el: el, drawPointer: drawPointer, pointerPref: pointerPref, setPointerPref: setPointerPref };
 }(window));

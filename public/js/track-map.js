@@ -89,6 +89,12 @@
 	function poll() { if (window.RWMapFeed) { window.RWMapFeed.poll(); } }
 	if (window.RWMapFeed) { window.RWMapFeed.subscribe(url, { want: isOpen, onData: onData, onError: onError }); }
 
+	var stageEl = box.querySelector('.tm-stage');
+	if (stageEl && D.fitStage) {
+		var refit = D.fitStage(box, stageEl, 80, function () { return box.tagName === 'DETAILS' && box.open && box.matches('.dock-body > details.track-map'); });
+		box.addEventListener('toggle', refit);
+	}
+
 	// ── The outline ─────────────────────────────────────────────────────────
 
 	function drawTrack() {

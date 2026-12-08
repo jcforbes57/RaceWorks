@@ -181,37 +181,61 @@ tr.fc-other > td { opacity: 0.45; }
 .closing-row.closing-amber strong { color: var(--yellow, #f2c418); }
 .closing-row.closing-red { background: var(--red, #ff5252); color: #fff; }
 .closing-row.closing-red .muted { color: #fff; }
-.ghost-big .ghost-after { color: var(--text-2, #b3b3b3); }
-.ghost-lines { margin: 0 0 6px; padding-left: 18px; font-size: 0.85rem; }
-.ghost-big { margin: 2px 0 2px; font-size: 0.85rem; line-height: 1.3; }
-.ghost-big strong { font-size: 1.25rem; margin: 0 2px; }
 
 /* Pit ghost (windows/competitors.js): the class strip by time gap, and the track with the ghost on it. Colours are the theme's;
    a car is a filled dot, the ghost a hollow one, and a car due to stop wears a ring and a "P". */
-.pg-pics { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: flex-start; }
+.pg-pics { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .pg-stripbox { flex: 1 1 300px; min-width: 0; }
 .pg-mapbox { flex: 0 1 190px; min-width: 120px; margin-left: auto; }
-.pg-strip { display: block; width: 100%; max-width: 640px; height: auto; }
+.pg-strip { display: block; width: 100%; max-width: 640px; height: auto; overflow: visible; }
 .pg-map { display: block; width: 100%; height: auto; max-height: 200px; }
-.pg-rowlabel { fill: var(--text-2, #b3b3b3); font: 600 10px var(--mono, monospace); }
 .pg-axis { stroke: var(--line, #3a3a3a); stroke-width: 2; }
 .pg-span { stroke: var(--pgc, var(--orange, #ff8c1a)); stroke-width: 4; opacity: 0.35; }
 .pg-dot { fill: var(--text-2, #b3b3b3); stroke: #0c0c0c; stroke-width: 1.5; }
 .pg-us .pg-dot { fill: var(--orange, #ff8c1a); stroke: var(--text, #f0f0f0); }
 .pg-ghost .pg-dot { fill: none; stroke: var(--pgc, var(--orange, #ff8c1a)); stroke-width: 2.5; stroke-dasharray: 3 2; }
+.pg-ghost.pg-best .pg-dot { fill: var(--pgc); fill-opacity: 0.3; stroke-width: 3.5; stroke-dasharray: none; }
+.pg-ghost.pg-best .pg-glabel { font-size: 11px; }
+.pg-ghost.pg-dim { opacity: 0.5; }
+.pg-leader { stroke: var(--pgc); stroke-width: 1; opacity: 0.6; }
+.pg-glabel { fill: var(--pgc); font-weight: 700; }
+.pg-hit { fill: transparent; }
+.pg-dot-due { fill: var(--yellow, #f2c418); stroke: #0c0c0c; }
+.pg-pit { fill: #0c0c0c; }
+.pg-after { display: none; pointer-events: none; }
+.pg-due:hover .pg-after { display: block; }
+.pg-afterline { stroke: var(--yellow, #f2c418); stroke-width: 1.5; stroke-dasharray: 3 2; }
+.pg-afterdot { fill: none; stroke: var(--yellow, #f2c418); stroke-width: 2; stroke-dasharray: 3 2; }
+.pg-afterlabel { fill: var(--yellow, #f2c418); text-anchor: middle; }
+/* The verdict, in large type, and the table under it. */
+.pg-verdict { margin: 2px 0 6px; font: 700 1.25rem/1.25 var(--font, sans-serif); }
+.pg-v-wash { color: var(--text-2, #b3b3b3); }
+.pg-v-best { color: var(--green-hi, #6fcf73); }
+.pg-verdict .pg-now { font-size: 0.8rem; font-weight: 400; }
+.pg-table { margin: 0 0 8px; }
+.pg-table td { vertical-align: middle; }
+.pg-table .pg-name { white-space: nowrap; }
+.pg-swatch::before { content: '\25CB\00a0'; color: var(--pgc); }
+.pg-table .pg-place { font: 700 1.3rem var(--mono, monospace); }
+.pg-table .pg-same { color: var(--text-3, #7a7a7a); font-weight: 400; }
+.pg-table tr.pg-best td { background: rgba(111, 207, 115, 0.14); }
+.pg-table tr.pg-best td:first-child { box-shadow: inset 3px 0 0 var(--green-hi, #6fcf73); }
+.pg-table tr.pg-dim td { color: var(--text-2, #b3b3b3); }
+.pg-tag { margin-left: 8px; padding: 0 6px; border-radius: 3px; background: var(--green-hi, #6fcf73); color: #000; font: 700 0.65rem var(--mono, monospace); letter-spacing: 0.08em; vertical-align: 2px; }
+.pg-table td.good { color: var(--green-hi, #6fcf73); }
+.pg-table td.bad { color: var(--red, #ff5252); }
+.pg-loss { margin-left: 6px; }
 .pg-duering { fill: none; stroke: var(--yellow, #f2c418); stroke-width: 1.5; stroke-dasharray: 2 2; }
 .pg-num { fill: var(--text, #f0f0f0); font: 9px var(--mono, monospace); text-anchor: middle; }
 .pg-us .pg-num { fill: var(--orange, #ff8c1a); font-weight: 700; }
 .pg-ghost .pg-num { fill: var(--pgc, var(--orange, #ff8c1a)); font-weight: 700; }
-.pg-pit { fill: var(--yellow, #f2c418); font: 700 9px var(--mono, monospace); text-anchor: middle; }
-.pg-break { stroke: var(--text-2, #b3b3b3); stroke-width: 1.5; fill: none; }
+.pg-pit { font: 700 9px var(--mono, monospace); text-anchor: middle; }
 .pg-more { fill: var(--text-2, #b3b3b3); font: 9px var(--mono, monospace); }
 .pg-more-end { text-anchor: end; }
-.pg-key { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0 0 2px; }
-.pg-k-us::before { content: '\25CF\00a0'; color: var(--orange, #ff8c1a); }
-.pg-k-ghost::before { content: '\25CB\00a0'; color: var(--pgc, var(--orange, #ff8c1a)); }
-.pg-k-due::before { content: '\25CC\00a0'; color: var(--yellow, #f2c418); }
 /* On a map: the arc back to the ghost, the ghost, the cars it would lose us places to. */
+.pg-arc.pg-dim { opacity: 0.2; }
+g.pg-ghost.pg-dim { opacity: 0.45; }
+.pg-ghost.pg-best circle { stroke-dasharray: none; stroke-width: 3; fill: var(--pgc); fill-opacity: 0.3; }
 .pg-arc { fill: none; stroke: var(--pgc, var(--orange, #ff8c1a)); opacity: 0.55; stroke-linecap: round; stroke-dasharray: 6 5; }
 .pg-ghost circle { fill: none; stroke: var(--pgc, var(--orange, #ff8c1a)); stroke-dasharray: 3 2; }
 .pg-ghost text { fill: var(--pgc, var(--orange, #ff8c1a)); stroke: #0c0c0c; paint-order: stroke; text-anchor: middle; font-family: var(--mono, monospace); font-weight: 700; }
@@ -337,9 +361,6 @@ body.drag-float .screen-dock { box-shadow: inset 0 0 0 3px rgba(255, 107, 53, 0.
 .pg-pick label::before { content: '\25CB'; color: var(--pgc); order: -1; }
 .pg-pick .pg-off { color: var(--text-3, #7a7a7a); }
 .pg-pick select { font-size: 0.8rem; width: auto; flex: none; }
-.pg-compare { margin: 2px 0; font: 600 0.9rem var(--mono, monospace); }
-.pg-compare .pg-c { white-space: nowrap; }
-.pg-compare .pg-c::before { content: '\25CB\00a0'; color: var(--pgc); }
 
 /* Pace chips (Battle, Cars closing): colour says whose way the pace runs; the text wraps rather than clips. */
 .pace-chip { white-space: nowrap; display: inline-block; padding: 1px 7px; border-radius: var(--radius, 3px); font: 600 0.78rem/1.5 var(--mono, monospace); border: 1px solid var(--line-strong, #383838); }
