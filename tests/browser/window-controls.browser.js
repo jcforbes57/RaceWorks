@@ -1,7 +1,8 @@
 // Browser test for the control screen against a running RaceWorks with a race sheet that has data (the demo does): a
 // control a person has open or is using in any registered window survives redraws. For each window, the first select,
-// text field and open <details> in it is focused (details opened), the window is redrawn three times, and it must be the
-// same element, still in the page, still focused (still open), and nothing around it hidden or removed on the way:
+// text field and open <details> in it is focused (details opened; of a select and a field, the field ends up focused),
+// the window is redrawn three times, and it must be the same element, still in the page, the focused one still focused
+// (still open), and nothing around it hidden or removed on the way:
 // a native dropdown closes when its select or any ancestor is re-inserted or hidden. Setup and environment:
 // tests/browser/_live.js.
 //
@@ -22,7 +23,9 @@ const ARM = (id) => {
 	first('input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=button]):not([type=submit]), textarea', 'field');
 	const det = [...box.querySelectorAll('details')].find((x) => visible(x) && x.querySelector('summary'));
 	if (det) { det.open = true; picks.push(['details', det]); }
+	// Only one control can hold focus: the last select or field focused. The others must stay in place, unhidden.
 	window.__ctl = { id, picks: picks.map(([k, el], i) => { el.__ctlMark = id + ':' + i; if (k !== 'details') { el.focus(); } return { kind: k, mark: id + ':' + i, label: el.tagName.toLowerCase() + (el.className ? '.' + String(el.className).split(' ')[0] : '') + (el.id ? '#' + el.id : '') }; }), problems: [] };
+	window.__ctlFocused = document.activeElement;
 	window.__ctlEls = picks.map((p) => p[1]);
 	window.__ctlIdx = picks.map((p) => [...box.querySelectorAll('details')].indexOf(p[1]));
 	const chain = (el) => { const out = []; for (let n = el; n && n !== document.body; n = n.parentNode) { out.push(n); } return out; };
@@ -44,7 +47,7 @@ const CHECK = () => {
 		let cur = el;
 		if (p.kind === 'details') { const all = [...document.querySelector('[data-dock="' + window.__ctl.id + '"]').querySelectorAll('details')]; cur = all[window.__ctlIdx[i]] || el; }
 		const live = p.kind === 'details' ? true : el.isConnected && el.__ctlMark === p.mark;
-		const held = p.kind === 'details' ? cur.open : document.activeElement === el;
+		const held = p.kind === 'details' ? cur.open : el !== window.__ctlFocused || document.activeElement === el;
 		return { label: p.label, kind: p.kind, live, held, problems: window.__ctl.problems.filter((x) => x.indexOf(p.label + ':') === 0) };
 	});
 };
