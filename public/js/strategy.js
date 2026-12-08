@@ -891,6 +891,26 @@
 		pn.appendChild(d);
 		return d;
 	}
+	// ── Links from the cards to the windows and settings behind each figure (window-goto.js) ──
+	// A target is { window, ... }; a settings link is the plan form's field (boot.links.plan). Absent helpers or rights: no link.
+	var CL = window.CardLinks;
+	function toWindow(el, target, tip) {
+		if (!el || !window.RWGoto) { return el; }
+		window.RWGoto.attach(hub);
+		return window.RWGoto.cardLink(el, target, tip);
+	}
+	function toPlanField(el, field, tip) {
+		var base = boot.links && boot.links.plan;
+		if (!el || !base || !window.RWGoto) { return el; }
+		return window.RWGoto.cardPage(el, base + '#f_' + field, tip);
+	}
+	/** The id of the last lap run, and of the best one, for linking a figure to its row in the Lap list. */
+	function lapRowIds() {
+		var done = (sheetRows || []).filter(function (r) { return !r.predicted && !r.isPace && num0(r.lap_ms); });
+		var best = done.filter(function (r) { return r.isBest; });
+		return { last: done.length ? done[done.length - 1].id : null, best: best.length ? best[best.length - 1].id : null };
+	}
+	function num0(x) { return x !== null && x !== undefined && x !== '' && Number(x) > 0; }
 	function liveTag(pn) { if (readoutLive) { pn.querySelector('.lbl').appendChild(cell('span', 'live', 'live-tag')); } }
 
 	// The Race panel's clock: Race Monitor's official time to go, or our own
@@ -982,6 +1002,9 @@
 		rb.insertBefore(document.createTextNode(''), rb.firstChild);
 		var lapKv = kv('lap', s.lap + ' / ~' + (ofLaps || '?'));
 		if (s.paceEstimated) { lapKv.classList.add('est'); lapKv.title = paceEstTip(s); }
+		var rows0 = lapRowIds();
+		toWindow(lapKv, { window: CL.window.raceLap, lap: rows0.last }, 'Show this lap in the Lap list');
+		toWindow(race.querySelector('i'), { window: CL.window.raceNote }, 'Open Race control');
 		// Headline and two lines at most: what is left of the minimum drive time is on hover.
 		var raceLines = [[lapKv], [kv('laps left', n1(s.lapsLeftAvg), true)]];
 		if (s.minDriveLeftMs !== null) { race.title = 'Minimum drive time left: ' + (s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met'); }
@@ -996,19 +1019,21 @@
 		stops.querySelector('i').id = 'ro-stops-note';
 		if (s.paceEstimated) { stops.title = paceEstTip(s); }
 		var stopsLeft = s.stopsLeft === null ? '' : String(s.stopsLeft) + (s.requiredStopsLeft > (s.stopsLeft || 0) ? ' (rules ' + s.requiredStopsLeft + ')' : '');
+		var stopsBig;
 		if (pi.kind === 'nopace') {
-			bigLine(stops, '—');
+			stopsBig = bigLine(stops, '—');
 			var noPaceLines = [[seg('no pace yet: no green lap, no earlier sheet at this track, no plan target')]];
 			if (pi.pitByLap !== null) { noPaceLines.push([kv('pit by lap', String(pi.pitByLap), true)]); }
 			subLines(stops, noPaceLines);
 		} else if (pi.kind === 'none') {
-			bigLine(stops, !s.burnRate ? '—' : (s.timeLeftMs > 0 ? 'NO STOP' : 'RACE OVER'));
+			stopsBig = bigLine(stops, !s.burnRate ? '—' : (s.timeLeftMs > 0 ? 'NO STOP' : 'RACE OVER'));
 			subLines(stops, [[seg(!s.burnRate ? 'no fuel rate yet' : (s.timeLeftMs > 0 ? 'fuel lasts to the flag' : ''))], [kv('stops left', stopsLeft, true)]]);
 		} else {
-			bigLine(stops, pi.kind === 'now' ? 'PIT NOW' : 'PIT IN ' + pi.laps, pi.kind === 'now' ? '' : (pi.laps === 1 ? 'lap' : 'laps'));
+			stopsBig = bigLine(stops, pi.kind === 'now' ? 'PIT NOW' : 'PIT IN ' + pi.laps, pi.kind === 'now' ? '' : (pi.laps === 1 ? 'lap' : 'laps'));
 			var w = s.windows[0];
 			var winSp = kv('', (w.earliest === w.latest ? 'L' + w.latest : 'L' + w.earliest + '–' + w.latest));
 			winSp.title = 'Pit window, laps ' + (w.earliest === w.latest ? w.latest : w.earliest + '–' + w.latest);
+			toWindow(winSp, { window: CL.window.stopsWindow }, 'Open Pit cycle');
 			var line1 = [winSp];
 			if (sx) {
 				var clockSp = cell('span', sx.text, 'stop-time ' + sx.cls);
@@ -1020,6 +1045,7 @@
 			closesSp.id = 'ro-stop-closes';
 			subLines(stops, [line1, [closesSp, kv('left', stopsLeft, true)]]);
 		}
+		toWindow(stopsBig, { window: CL.window.stopsHeadline }, 'Open Stops');
 		liveTag(stops);
 		if (!fin) { box.appendChild(stops); }
 
@@ -1068,6 +1094,8 @@
 			else if (!jugMode && s.secondsToAddToFinish !== null && s.secondsToAddToFinish > 0.05) { addFigs.push(titled(kv('fill', n1(s.secondsToAddToFinish) + ' s'), 'Fill time to finish')); }
 		}
 		var joined = function (list) { var out = []; list.forEach(function (x, i) { if (i) { out.push(dot()); } out.push(x); }); return out; };
+		rates.forEach(function (sp) { toWindow(sp, { window: CL.window.fuelRates }, 'Open Driver fuel rates'); });
+		if (jugMode) { modeFigs.forEach(function (sp) { toPlanField(sp, CL.field.jugSize, 'Change the jug size in the plan settings'); }); }
 		var fuelLines = [joined(rates), joined(addFigs.length ? addFigs : modeFigs)];
 		fuelPn.title = tip.join('\n');
 		// The Jugs / Rig switch takes the label line's right end (the badge says what the laps figure is).
@@ -1075,6 +1103,8 @@
 		if (boot.canFueling) { lblNote.textContent = ''; lblNote.appendChild(fuelSwitch(jugMode)); }
 		lapsChip.title = 'Laps to the fuel reserve';
 		subLines(fuelPn, fuelLines.filter(function (l) { return l.length; }));
+		var fuelCmds = window.RWFuelCmd ? window.RWFuelCmd.pair(document) : null;
+		if (fuelCmds) { fuelPn.appendChild(fuelCmds); }
 		liveTag(fuelPn);
 		if (!fin) { box.appendChild(fuelPn); }
 
@@ -1084,7 +1114,8 @@
 			var drv = panel('drv ' + dv.state, 'Driver', 'consecutive');
 			// The wording (clock deadline, "if green", "~", no-driver notes) is driveParts': one place decides.
 			var dp = driveParts(s);
-			bigLine(drv, dp.time, dp.max ? '/ ' + dp.max : '');
+			var drvBig = bigLine(drv, dp.time, dp.max ? '/ ' + dp.max : '');
+			if (dp.max) { toPlanField(drvBig.querySelector('small'), CL.field.maxDrive, 'Change the maximum drive time in the plan settings'); }
 			drv.title = dp.title;
 			if (dv.pct !== null) {
 				var bar = document.createElement('div');
@@ -1097,7 +1128,8 @@
 			// A change nobody has named is "change?" up top, so its first line is the pit and the guess.
 			var dlines = [dp.noteRow ? [seg(dp.sub)] : [seg([dp.name, 'who'], dp.sub ? ' · ' + dp.sub : '')]];
 			if (dp.note) { dlines.push([dp.noteRow ? setDriverLink(dp.noteRow) : seg([dp.note])]); }
-			subLines(drv, dlines);
+			var drvLines = subLines(drv, dlines);
+			toWindow(drvLines.querySelector('.who'), { window: CL.window.driverName }, 'Open the Driver report');
 			box.appendChild(drv);
 		}
 		if (!fin) { box.classList.toggle('n4', !dv); }
@@ -1125,6 +1157,11 @@
 		];
 		pace.title = 'avg = average green-flag lap';
 		paceLines[0][1].classList.add('best');
+		var rows1 = lapRowIds();
+		toWindow(inner.querySelector('.big'), { window: CL.window.paceLast, lap: rows1.last }, 'Show the last lap in the Lap list');
+		toWindow(paceLines[0][0], { window: CL.window.paceAvg }, 'Open Stats');
+		toWindow(paceLines[0][1], { window: CL.window.paceBest, lap: rows1.best }, 'Show the best lap in the Lap list');
+		toWindow(paceLines[1][0], { window: CL.window.paceStint }, 'Open Stints');
 		subLines(inner, paceLines);
 		det.appendChild(inner);
 		if (state.paceOpen === undefined) { state.paceOpen = !(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); }
@@ -1221,6 +1258,7 @@
 		var age0 = setAge(s);
 		var big = cell('div', String(age0), 'big');
 		big.appendChild(cell('small', age0 === 1 ? 'lap' : 'laps'));
+		toWindow(big, { window: CL.window.tiresLaps }, 'Open Stints');
 		pn.appendChild(big);
 		var st = s.tireSetId ? setById[s.tireSetId] : null;
 		var name = setLabel(s.tireSetId, s.tires);
@@ -1241,7 +1279,8 @@
 		});
 		if (oddText.length) { lines.push([seg([oddText[0], 'k'], oddText.length > 1 ? ' +' + (oddText.length - 1) + ' more' : '')]); } else if (race) { lines.push([seg(race)]); }
 		pn.title = [tiresTitle(s.tires), race].concat(oddText).filter(Boolean).join('\n');
-		subLines(pn, lines);
+		var tireLines = subLines(pn, lines);
+		toWindow(tireLines.querySelector('.v'), { window: CL.window.tiresSet, set: s.tireSetId }, 'Open Tire pressures');
 		return pn;
 	}
 
@@ -2850,15 +2889,9 @@
 			render();
 		}
 	});
-	Array.prototype.forEach.call(document.querySelectorAll('.fuel-cmd[data-url]'), function (button) {
-		button.addEventListener('click', function () {
-			var kind = button.getAttribute('data-kind');
-			var sure = kind === 'undo'
-				? 'Undo the last refuel? Dash used goes back to what it was before that refuel, and the stop it ticked is unticked.'
-				: 'Mark the car as refuelled now? Dash used restarts at 0 on the car\u2019s next lap.';
-			if (!window.confirm(sure) || button.disabled) { return; }
-			fuelPress.press(kind, button.getAttribute('data-url'));
-		});
+	window.RWFuelCmd.bind(document, {
+		confirm: function (text) { return window.confirm(text); },
+		press: function (kind, url) { fuelPress.press(kind, url); }
 	});
 
 	// ── Feed lights (telemetry, live timing) ────────────────────────────────

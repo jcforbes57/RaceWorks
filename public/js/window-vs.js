@@ -38,9 +38,22 @@
 	}
 
 	/** The options of a window's select: Screen (with the header's current choice), then each set. */
-	function items(focus) {
+	function items(focus, own) {
 		var head = FO.clean(focus).set;
-		return [{ value: 'screen', label: 'Screen (' + LABELS[head] + ')' }].concat(FO.SETS.map(function (s) { return { value: s, label: LABELS[s] }; }));
+		var list = [{ value: 'screen', label: 'Screen (' + LABELS[head] + ')' }].concat(FO.SETS.map(function (s) { return { value: s, label: LABELS[s] }; }));
+		// A window set to one car shows it as a choice of its own.
+		if (own && /^car:/.test(own)) { list.push({ value: own, label: 'Car #' + own.slice(4) }); }
+		return list;
+	}
+
+	/** A window's change of choice (as its select makes it): screen.js saves it and republishes "vs". */
+	function pick(hub, id, set) { hub.publish('vs-pick', { id: id, set: set, n: ++pickN }); }
+
+	/** Set a window to compare with one car alone (a goto from a card or another window). */
+	function pickCar(hub, id, number) {
+		var choice = FO.carChoice(number);
+		if (choice) { pick(hub, id, choice); }
+		return choice;
 	}
 
 	/** The titles of the windows (ids given) that follow the header's choice. */
@@ -64,7 +77,7 @@
 		var sel = doc.createElement('select');
 		sel.className = 'cw-vs-select';
 		sel.title = 'Which cars this window compares the focus car with';
-		sel.addEventListener('change', function () { hub.publish('vs-pick', { id: id, set: sel.value, n: ++pickN }); });
+		sel.addEventListener('change', function () { pick(hub, id, sel.value); });
 		label.appendChild(sel);
 		return label;
 	}
@@ -73,7 +86,7 @@
 	function paint(label, hub, id, keep) {
 		var sel = label.querySelector('select');
 		var own = override(hub, id);
-		keep.options(sel, items(hub.get('focus')), own || 'screen');
+		keep.options(sel, items(hub.get('focus'), own), own || 'screen');
 		label.classList.toggle('cw-vs-follows', !own);
 		label.querySelector('.cw-vs-mark').title = own ? 'This window has its own vs choice' : 'Follows the screen’s vs choice';
 	}
@@ -85,5 +98,5 @@
 		return label;
 	}
 
-	return { LABELS: LABELS, USERS: USERS, override: override, resolve: resolve, items: items, first: first, followers: followers, build: build, paint: paint, bar: bar };
+	return { LABELS: LABELS, USERS: USERS, override: override, resolve: resolve, items: items, pick: pick, pickCar: pickCar, first: first, followers: followers, build: build, paint: paint, bar: bar };
 });

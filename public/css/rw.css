@@ -2157,3 +2157,11 @@ table.sheet th.has-gap { z-index: 2; }
 .rw-help-pop li::marker { color: var(--text-3); }
 .rw-help-pop-block + .rw-help-pop-block { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 .rw-help-pop-title { margin: 0 0 2px; font: 700 0.7rem var(--font); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }
+
+/* Summary cards: a figure that links elsewhere looks as it did until it is hovered or focused. */
+.card-link { color: inherit; text-decoration: none; cursor: pointer; }
+.card-link:hover, .card-link:focus-visible { text-decoration: underline; text-decoration-color: var(--text-3); text-underline-offset: 2px; }
+.fuel-cmds { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 5px; }
+.fuel-cmd-card { flex: 1 1 auto; min-width: 0; padding: 2px 6px; font: 600 0.66rem var(--font); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); background: var(--bg-field); border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; }
+.fuel-cmd-card:hover:not(:disabled), .fuel-cmd-card:focus-visible { color: var(--text); border-color: var(--text-3); }
+.fuel-cmd-card:disabled { opacity: 0.5; cursor: default; }

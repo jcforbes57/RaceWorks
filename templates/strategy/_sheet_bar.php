@@ -72,14 +72,6 @@ $stream = $stream ?? null;
 		<?php endif; ?>
 		<span class="control-state" id="control" aria-live="polite"></span>
 		<span class="sp"></span>
-		<?php if ($fuelCmds): ?>
-		<span class="acts">
-			<button type="button" class="btn btn-s fuel-cmd" id="fuel-refuel" data-kind="refuel" data-url="<?= e(url('/strategy/' . $plan['id'] . '/fuel-command')) ?>" title="Tell the bridge the car has just been refuelled.
-Dash used restarts at 0, and the stop is ticked on the next lap.">Refuelled now</button>
-			<button type="button" class="btn btn-s fuel-cmd" id="fuel-undo" data-kind="undo" data-url="<?= e(url('/strategy/' . $plan['id'] . '/fuel-command')) ?>" title="Take back the last refuel the bridge counted (wheel button, tank level or Refuelled now).
-Dash used goes back, and its stop is unticked.">Undo</button>
-		</span>
-		<?php endif; ?>
 		<?php if (empty($screen)): ?><button type="button" class="btn pin-btn" id="pinbtn" aria-pressed="false" title="Pin the whole header to the top of the window while the laps scroll under it">
 			<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 1h6v1.5l-1 1v3.2l2.2 2.3V10H8.7V15H7.3V10H3.8V9l2.2-2.3V3.5l-1-1z" fill="currentColor"/></svg>
 		</button>
@@ -100,6 +92,13 @@ Dash used goes back, and its stop is unticked.">Undo</button>
 					<div id="layout-menu-body"></div>
 				</details>
 				<hr><?php endif; ?>
+				<?php if ($fuelCmds): ?>
+				<button type="button" class="mi fuel-cmd" role="menuitem" id="fuel-refuel" data-kind="refuel" data-card-label="Refuelled now" data-url="<?= e(url('/strategy/' . $plan['id'] . '/fuel-command')) ?>" title="Tell the bridge the car has just been refuelled.
+Dash used restarts at 0, and the stop is ticked on the next lap.">Refuelled now</button>
+				<button type="button" class="mi fuel-cmd" role="menuitem" id="fuel-undo" data-kind="undo" data-card-label="Undo refuel" data-url="<?= e(url('/strategy/' . $plan['id'] . '/fuel-command')) ?>" title="Take back the last refuel the bridge counted (wheel button, tank level or Refuelled now).
+Dash used goes back, and its stop is unticked.">Undo refuel</button>
+				<hr>
+				<?php endif; ?>
 				<?php if (can('strategy.edit')): ?><a role="menuitem" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Settings</a><?php endif; ?>
 				<a role="menuitem" data-fuel="jugs"<?= $event['fueling'] === 'jugs' ? '' : ' hidden' ?> href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a>
 				<?php if (can('notes.add')): ?><a role="menuitem" href="<?= e(url('/events/' . $event['id'] . '/notes', ['plan' => $plan['id']])) ?>" target="_blank" rel="noopener" title="Write an event note about this session (opens in a new tab, so this sheet keeps running)">Note</a><?php endif; ?>
