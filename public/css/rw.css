@@ -1625,6 +1625,13 @@ table.sheet td.edit-cell:hover { outline: 1px solid var(--line-strong); }
 	padding: 8px 0;
 }
 .plan-details .readout { margin-top: 6px; }
+/* Plan numbers: cells wrap their value, label and "set by" line instead of overflowing at any window width. */
+.readout.plan-figures { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.plan-fig { min-width: 0; }
+.plan-fig .val { white-space: normal; overflow-wrap: anywhere; }
+.plan-fig .val small { font: 500 0.8rem var(--font); color: var(--text-2); margin-left: 4px; white-space: nowrap; }
+.plan-fig .lbl { overflow-wrap: anywhere; }
+.plan-setby { display: block; margin-top: 4px; font-size: 0.7rem; color: var(--text-3); overflow-wrap: anywhere; }
 
 /* 13. Event doc & print ------------------------------------------------ */
 .doc-toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }

@@ -53,11 +53,37 @@
 	var NUM_HEADS = ['Total', 'Stationary', 'Fuel'];
 	var FUEL_TIPS = { typed: 'Typed or weighed', reading: 'From the fuel in the car', plugged: 'Estimated from seconds plugged in', assumed: 'Full tank assumed' };
 
-	function drawStops(el, v, hub) {
+	// Red Mist's pit report for our car (the sheet's pit-stops.json), for each stop's total time. Read again when a
+	// stop is added and every PIT_REFRESH_MS after while the session is live; a failure or no report leaves "—".
+	var PIT_REFRESH_MS = 60000;
+	var pitReport = { stops: [], count: -1, at: 0, live: false, busy: false };
+
+	function loadPitReport(el, v, hub) {
+		var url = v.boot && v.boot.links ? v.boot.links.pitStops : null;
+		if (!url || pitReport.busy) { return; }
+		var count = v.rows.filter(function (r) { return r.isPit && !r.predicted; }).length;
+		var now = Date.now();
+		if (count === pitReport.count && !(pitReport.live && now - pitReport.at > PIT_REFRESH_MS)) { return; }
+		pitReport.busy = true;
+		pitReport.count = count;
+		window.fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+			.then(function (res) { return res.ok ? res.json() : null; })
+			.catch(function () { return null; })
+			.then(function (data) {
+				pitReport.busy = false;
+				pitReport.at = Date.now();
+				pitReport.live = !!(data && data.live);
+				pitReport.stops = data && Array.isArray(data.stops) ? data.stops : [];
+				if (el.isConnected) { drawStops(el, v, hub, true); }
+			});
+	}
+
+	function drawStops(el, v, hub, fetched) {
 		var box = el.querySelector('#stops-list');
 		if (!box) { return; }
 		var K = v.kit;
-		var recs = window.StopRecords.stopRecords(v.rows, (v.summary && v.summary.runs) || [], { records: v.runs || [], positions: K.TI.positions });
+		var recs = window.StopRecords.stopRecords(v.rows, (v.summary && v.summary.runs) || [], { records: v.runs || [], positions: K.TI.positions, official: pitReport.stops });
+		if (!fetched) { loadPitReport(el, v, hub); }
 		box.textContent = '';
 		el.hidden = !recs.length;
 		if (!recs.length) { return; }
@@ -364,23 +390,51 @@
 
 	// ── Plan numbers (before the race) ──────────────────────────────────────
 
+	/**
+	 * One figure of the plan: the value (an optional small note after it), its label, and under them the plan
+	 * settings that decide it as links to the plan's settings form (PlanInputs), when the form is reachable.
+	 */
+	function planFigure(box, K, figure, label, value, note, planUrl) {
+		var div = document.createElement('div');
+		div.className = 'plan-fig';
+		var val = K.cell('span', value === '' || value === null || value === undefined ? '—' : value, 'val');
+		if (note) { val.appendChild(K.cell('small', note)); }
+		div.appendChild(val);
+		div.appendChild(K.cell('span', label, 'lbl'));
+		var inputs = planUrl ? window.PlanInputs.inputsFor(figure) : [];
+		if (inputs.length) {
+			var by = document.createElement('span');
+			by.className = 'plan-setby';
+			by.appendChild(document.createTextNode('set by: '));
+			inputs.forEach(function (i, k) {
+				if (k) { by.appendChild(document.createTextNode(' · ')); }
+				by.appendChild(window.RWGoto.page(planUrl + '#f_' + i.field, i.label === 'fuel/lap' ? K.U.fuel + '/lap' : i.label, 'Change ' + i.label + ' in the plan settings'));
+			});
+			div.appendChild(by);
+		}
+		box.appendChild(div);
+	}
+
 	function drawPlan(el, v) {
 		var box = el.querySelector('#plan-summary');
 		if (!box || !v.summary) { return; }
-		var K = v.kit, U = K.U, n1 = K.n1, p = v.summary.plan, cellOf = K.readoutCell;
+		var K = v.kit, U = K.U, n1 = K.n1, p = v.summary.plan;
+		var url = v.boot && v.boot.links ? v.boot.links.plan : null;
+		var add = function (figure, label, value, note) { planFigure(box, K, figure, label, value, note, url); };
 		box.textContent = '';
-		cellOf(box, 'Laps per tank', n1(p.lapsPerTank));
-		cellOf(box, 'Time per tank', K.fmtClock(p.timePerTankMs));
-		cellOf(box, 'Est. total laps', n1(p.totalLaps));
-		cellOf(box, 'Est. total fuel ' + U.fuel, K.fuel(p.totalFuel));
-		cellOf(box, 'Est. distance ' + U.distance, p.totalKm === null ? '' : (p.totalKm / U.kmPerUnit).toFixed(1));
-		cellOf(box, 'Refuel ' + U.fuel + '/s', p.refuelRate === null ? '' : (p.refuelRate / U.litresPerUnit).toFixed(3));
-		cellOf(box, 'Fuel stops', p.fuelStops === null ? '' : p.fuelStops + ' (' + n1(p.extraTanks) + ' tanks)');
-		cellOf(box, 'Planned stops', p.plannedStops);
-		cellOf(box, 'Full fill', p.fullFillMs === null ? '' : n1(p.fullFillMs / 1000) + 's');
+		box.classList.add('plan-figures');
+		add('lapsPerTank', 'Laps per tank', n1(p.lapsPerTank));
+		add('timePerTank', 'Time per tank', K.fmtClock(p.timePerTankMs));
+		add('totalLaps', 'Est. total laps', n1(p.totalLaps));
+		add('totalFuel', 'Est. total fuel ' + U.fuel, K.fuel(p.totalFuel));
+		add('distance', 'Est. distance ' + U.distance, p.totalKm === null ? '' : (p.totalKm / U.kmPerUnit).toFixed(1));
+		add('refuelRate', 'Refuel ' + U.fuel + '/s', p.refuelRate === null ? '' : (p.refuelRate / U.litresPerUnit).toFixed(3));
+		add('fuelStops', 'Fuel stops', p.fuelStops === null ? '' : String(p.fuelStops), p.fuelStops === null ? '' : '(' + n1(p.extraTanks) + ' tanks)');
+		add('plannedStops', 'Planned stops', p.plannedStops);
+		add('fullFill', 'Full fill', p.fullFillMs === null ? '' : n1(p.fullFillMs / 1000) + 's');
 		if (v.plan.fueling === 'jugs') {
 			var src = { plan: 'plan setting', measured: 'measured at the latest stop', 'default': 'default, until a stop is weighed' }[v.summary.jugFillSource];
-			cellOf(box, 'Fuel per jug ' + U.fuel + ' · ' + src, K.fuel(v.summary.jugFill));
+			add('jug', 'Fuel per jug ' + U.fuel + ' · ' + src, K.fuel(v.summary.jugFill));
 		}
 	}
 
