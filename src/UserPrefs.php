@@ -140,6 +140,15 @@ final class UserPrefs {
 				$out['columns'] = $columns;
 			}
 		}
+		if (array_key_exists('vs', $doc)) {
+			$vs = self::cleanWindowSets($doc['vs']);
+			if ($vs === null) {
+				return null;
+			}
+			if ($vs) {
+				$out['vs'] = $vs;
+			}
+		}
 		if (array_key_exists('sized', $doc)) {
 			$sized = $doc['sized'];
 			if (!is_array($sized) || !array_is_list($sized) || count($sized) > self::SCREEN_MAX_DOCKS || count(array_unique($sized)) !== count($sized)) {
@@ -293,6 +302,19 @@ final class UserPrefs {
 	 * Per window, the lap table columns that are hidden: { window id => [column key, ...] }. At most 8 windows, 40
 	 * columns each, no repeats. Empty lists are dropped (nothing hidden is the default); null when it is anything else.
 	 */
+	/** Each window's own comparison set: {window id: near|class|field|list|none}. At most 24 windows. */
+	private static function cleanWindowSets(mixed $doc): ?array {
+		if (!is_array($doc) || ($doc && array_is_list($doc)) || count($doc) > 24) {
+			return null;
+		}
+		foreach ($doc as $window => $set) {
+			if (!is_string($window) || !preg_match('/^[a-z][a-z0-9-]{0,31}$/', $window) || !in_array($set, ['near', 'class', 'field', 'list', 'none'], true)) {
+				return null;
+			}
+		}
+		return $doc;
+	}
+
 	private static function cleanColumnLists(mixed $doc): ?array {
 		if (!is_array($doc) || ($doc && array_is_list($doc)) || count($doc) > self::SCREEN_MAX_COLUMN_WINDOWS) {
 			return null;

@@ -189,4 +189,86 @@ test('stripState: green after a caution or red flashes once for FLASH_MS, then g
 	assert.strictEqual(state(at('Green'), state(at('Finish'), null, 0), 100).state, 'calm', 'after the checkered it is just green');
 });
 
+// ── The comparison set's events, on the real field (tests/fixtures/field-cota-race1.json) ──
+const FX = require('./field-fixture.js');
+const FR = require('../public/js/field-race.js');
+const TM = require('../public/js/track-map-core.js');
+
+/** What competitors.js's RWVsWatch gives the strip: the set's cars with pit phase, laps, stops and pace call. */
+function watch(race, lap, setCars, dt) {
+	const s = FX.session(race, FX.raceTimeAt(race, '979', lap) + (dt || 0), { redMist: true, gps: true });
+	const rows = FR.battle(s, '979', setCars, { lapsLeft: 112 - lap, raceLaps: 112, rivals: [] }).rows.filter((r) => !r.us);
+	return rows.map((r) => ({ car: r.car, pit: TM.pitOf(s.byNumber(r.car)), laps: s.byNumber(r.car).laps, stops: r.stops, pace: r.pace }));
+}
+const texts = (r) => r.alerts.map((a) => a.text);
+
+test('vs: a car coming into the pit lane alerts once, with the lap it came in on', () => {
+	const cars = watch(1, 45, ['14', '91']);
+	assert.strictEqual(cars.find((c) => c.car === '14').pit, 'in box', 'the fixture has #14 in its stop');
+	const r = A.vsAlerts({ cars, nowMs: 1000 }, null);
+	assert.deepStrictEqual(texts(r).filter((t) => /pitted/.test(t)), ['#14 pitted · L45']);
+	// The same stop at the next redraw, and after it moved on a lap in the lane: nothing new, nothing doubled.
+	const again = A.vsAlerts({ cars: cars.map((c) => Object.assign({}, c, { laps: c.pit ? c.laps + 1 : c.laps })), nowMs: 4000 }, r.state);
+	assert.deepStrictEqual(texts(again).filter((t) => /pitted/.test(t)), ['#14 pitted · L45']);
+	assert.strictEqual(Object.keys(again.state.events).filter((k) => /:pit:/.test(k)).length, 1);
+});
+
+test('vs: a reload does not raise a stop again, and the alert is gone once its time is up', () => {
+	const cars = watch(1, 45, ['14']);
+	const first = A.vsAlerts({ cars, nowMs: 0 }, null);
+	const saved = JSON.parse(JSON.stringify(first.state));   // what localStorage hands back after the reload
+	assert.strictEqual(texts(A.vsAlerts({ cars, nowMs: 30000 }, saved)).length, 1, 'still showing inside its time, with its first-seen time kept');
+	assert.strictEqual(texts(A.vsAlerts({ cars, nowMs: A.VS_TTL_MS + 1 }, saved)).length, 0, 'expired, from the first sighting not the reload');
+	const out = watch(1, 52, ['14']);
+	assert.strictEqual(out[0].pit, null);
+	const left = A.vsAlerts({ cars: out, nowMs: A.VS_TTL_MS + 2 }, saved);
+	assert.deepStrictEqual(left.state.inPit, {}, 'the car is out of the lane');
+	// Its next stop is a new event.
+	const next = A.vsAlerts({ cars: [Object.assign({}, cars[0], { laps: cars[0].laps + 30 })], nowMs: 2 * A.VS_TTL_MS }, left.state);
+	assert.deepStrictEqual(texts(next), ['#14 pitted · L75']);
+});
+
+test('vs: closing alerts only when the pace call says Defend (closing, catch inside its horizon)', () => {
+	// Race 1, lap 34: #91 is 5.4 s behind and quicker, catching in 2.95 laps before our stop 14 laps on; #14 pulls away, #92 holds our pace.
+	const cars = watch(1, 34, ['91', '14', '92']);
+	assert.deepStrictEqual(cars.map((c) => [c.car, c.pace.kind, c.pace.call]), [['91', 'closing', 'defend'], ['14', 'pulling-away', 'out-of-reach'], ['92', 'holding', null]]);
+	assert.deepStrictEqual(texts(A.vsAlerts({ cars, nowMs: 0 }, null)), ['#91 closing · catch in ~3 laps']);
+	// The catch falls after the horizon (our stop is a lap away): paceCall says Safe, so no alert.
+	const late = FR.battle(FX.session(1, FX.raceTimeAt(1, '979', 34), { redMist: true }), '979', ['91'], { lapsLeft: 1, raceLaps: 112, rivals: [] }).rows.filter((r) => !r.us);
+	assert.deepStrictEqual([late[0].pace.kind, late[0].pace.call], ['closing', 'safe']);
+	assert.deepStrictEqual(texts(A.vsAlerts({ cars: [{ car: '91', pit: null, laps: 34, stops: 0, pace: late[0].pace }], nowMs: 0 }, null)), []);
+});
+
+test('vs: closing alerts once per car and stint, across redraws and a reload', () => {
+	const cars = watch(1, 34, ['91']);
+	let r = A.vsAlerts({ cars, nowMs: 0 }, null);
+	for (let t = 1000; t < 20000; t += 1000) { r = A.vsAlerts({ cars, nowMs: t }, JSON.parse(JSON.stringify(r.state))); }
+	assert.strictEqual(Object.keys(r.state.events).length, 1);
+	assert.strictEqual(texts(r).length, 1);
+	assert.strictEqual(texts(A.vsAlerts({ cars, nowMs: A.VS_TTL_MS + 5000 }, r.state)).length, 0, 'a shown alert times out and stays out while the same stint goes on');
+	const stinted = cars.map((c) => Object.assign({}, c, { stops: 1 }));
+	assert.strictEqual(texts(A.vsAlerts({ cars: stinted, nowMs: A.VS_TTL_MS + 6000 }, r.state)).length, 1, 'the next stint is a new event');
+});
+
+test('vs: catching a car ahead alerts when paceCall says Push', () => {
+	// Race 1, lap 32: #410 is ahead and slower, and we catch it in about 3 laps; #37 is ahead too.
+	const cars = watch(1, 32, ['410']);
+	assert.deepStrictEqual([cars[0].pace.kind, cars[0].pace.call], ['closing-in', 'push']);
+	assert.deepStrictEqual(texts(A.vsAlerts({ cars, nowMs: 0 }, null)), ['catching #410 · ~3 laps']);
+	// The flag comes first: out of reach, so no alert.
+	const far = FR.battle(FX.session(1, FX.raceTimeAt(1, '979', 32), { redMist: true }), '979', ['410'], { lapsLeft: 1, raceLaps: 112, rivals: [] }).rows.filter((r) => !r.us);
+	assert.deepStrictEqual([far[0].pace.kind, far[0].pace.call], ['closing-in', 'out-of-reach']);
+	assert.deepStrictEqual(texts(A.vsAlerts({ cars: [{ car: '410', pit: null, laps: 32, stops: 0, pace: far[0].pace }], nowMs: 0 }, null)), []);
+});
+
+test('vs: events are in the strip after the penalties, and the strip carries what it is given', () => {
+	const list = A.alerts({ mode: 'race', vs: [{ id: 'vs-1', kind: 'vs', level: 'info', icon: '◎', text: 'x' }] });
+	assert.ok(ids(list).indexOf('vs-1') >= 0);
+});
+
+test('vs: seen events older than the keep time are forgotten', () => {
+	const r = A.vsAlerts({ cars: [], nowMs: 5 * 24 * 3600 * 1000 }, { events: { '1:pit:3': 0, '2:pit:3': 5 * 24 * 3600 * 1000 - 10 }, inPit: {} });
+	assert.deepStrictEqual(Object.keys(r.state.events), ['2:pit:3']);
+});
+
 console.log(passed + ' passed');

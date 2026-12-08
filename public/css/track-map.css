@@ -63,3 +63,7 @@
 .pit-row.pit-us .pit-no, .pit-row.pit-focus .pit-no { color: var(--orange, #ff8c1a); }
 .pit-row.pit-us, .pit-row.pit-focus { font-weight: 700; }
 .pit-more { color: var(--text-3, #7a7a7a); cursor: help; }
+
+/* Cars in the window's vs set: a ring in the focus colour, kept even where the car's class is faded. */
+.tm-car.tm-vs circle, .tm-car.tm-vs rect { stroke: var(--orange); stroke-width: 5; }
+.tm-car.tm-vs.tm-muted { opacity: 1; }
