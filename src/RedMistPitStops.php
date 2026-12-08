@@ -32,9 +32,11 @@ final class RedMistPitStops {
 		$none = $r['body'] !== null && (json_decode($r['body'], true)['noReport'] ?? false) === true;
 		if ($r['body'] === null || ($none && $r['stale'])) {
 			// No report (a series without pit data answers 404) and none kept: remembered, so polling doesn't ask Red Mist each time.
-			// For good once the session is over (Red Mist's availability says so), else for LIVE_SECONDS like a live report.
+			// For good only when the session is over and Red Mist's availability says it has no pit report; any other miss
+			// (a timeout, an error, a report that exists but didn't arrive) is asked again after LIVE_SECONDS.
 			$avail = Http::get('https://api.redmist.racing/status/Exports/GetAvailability?eventId=' . $event . '&sessionId=' . $session);
-			$over = ($avail !== null ? (json_decode($avail, true)['sessionCompleted'] ?? false) : false) === true;
+			$a = $avail === null ? null : json_decode($avail, true);
+			$over = is_array($a) && ($a['sessionCompleted'] ?? false) === true && ($a['pitReportAvailable'] ?? true) === false;
 			db()->run(
 				'INSERT INTO feed_cache (cache_key, fetched_at, body) VALUES (:k, UTC_TIMESTAMP(), :b)
 				 ON DUPLICATE KEY UPDATE fetched_at = VALUES(fetched_at), body = VALUES(body)',

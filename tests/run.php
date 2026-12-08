@@ -3744,7 +3744,7 @@ $rmChampFetches = [];
 $rmChampDone = false;
 \RaceWorks\Http::$fetch = function (string $url) use (&$rmChampFetches, &$rmChampDone) {
 	$rmChampFetches[] = $url;
-	return str_contains($url, 'GetAvailability') ? json_encode(['sessionCompleted' => $rmChampDone, 'carNumbers' => []]) : null;
+	return str_contains($url, 'GetAvailability') ? json_encode(['sessionCompleted' => $rmChampDone, 'pitReportAvailable' => false, 'carNumbers' => []]) : null;
 };
 $rmChampPits = function () use (&$rmChampFetches) { return count(array_filter($rmChampFetches, fn ($u) => str_contains($u, 'GetPitStops'))); };
 $rmChampRes = $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
@@ -3759,6 +3759,21 @@ check($rmChampPits() === 2, 'pit stops: and asked again after the window');
 db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE cache_key = 'rm-pits:575:46'");
 $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
 check($rmChampPits() === 2 && $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer)->status === 404, 'pit stops: once the session is over, "no pit data" is kept for good');
+// A miss that isn't Red Mist saying "no report" (a timeout after the session ended, or availability unreachable) is asked again after 30 s.
+$rmTimeoutPlan = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'entry_id' => $rmPitEntry, 'name' => 'Timeout', 'race_length_ms' => 28800000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000, 'timing_session' => 'redmist:575:47']);
+$rmTimeoutFetches = [];
+foreach ([['sessionCompleted' => true, 'pitReportAvailable' => true], null] as $rmAvail) {
+	db()->run("DELETE FROM feed_cache WHERE cache_key = 'rm-pits:575:47'");
+	$rmTimeoutFetches = [];
+	\RaceWorks\Http::$fetch = function (string $url) use (&$rmTimeoutFetches, $rmAvail) { $rmTimeoutFetches[] = $url; return str_contains($url, 'GetAvailability') && $rmAvail !== null ? json_encode($rmAvail) : null; };
+	$tsCall('GET', '/strategy/' . $rmTimeoutPlan . '/pit-stops.json', $tsViewer);
+	$tsCall('GET', '/strategy/' . $rmTimeoutPlan . '/pit-stops.json', $tsViewer);
+	$first = count(array_filter($rmTimeoutFetches, fn ($u) => str_contains($u, 'GetPitStops')));
+	db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE cache_key = 'rm-pits:575:47'");
+	$tsCall('GET', '/strategy/' . $rmTimeoutPlan . '/pit-stops.json', $tsViewer);
+	check($first === 1 && count(array_filter($rmTimeoutFetches, fn ($u) => str_contains($u, 'GetPitStops'))) === 2, 'pit stops: a fetch that failed after the session ended' . ($rmAvail === null ? ' (availability unreachable too)' : ' (Red Mist says the report exists)') . ' is asked again once the 30 s are up');
+}
+\RaceWorks\Http::$fetch = null;
 \RaceWorks\Http::$fetch = null;
 
 // The bridge's Red Mist items for an event timed only by Red Mist: filed by the event's Red Mist id.

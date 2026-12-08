@@ -276,17 +276,17 @@ final class Timing {
 		return $sessionKey;
 	}
 
-	/**
-	 * Keep the best lap in our class for a timing session (for the debrief):
-	 * {class, ms, car, name} as the browser saw it. Only ever improves, so a
-	 * screen that joined late can't replace it with a slower one.
-	 */
 	/** A class as sent by a timing source: trimmed; Red Mist's "0" (a car with no class) is none, as the browser reads it (redmist.js isClassName). */
 	public static function className(mixed $class): string {
 		$t = trim((string) ($class ?? ''));
 		return $t === '0' ? '' : mb_substr($t, 0, 80);
 	}
 
+	/**
+	 * Keep the best lap in our class for a timing session (for the debrief):
+	 * {class, ms, car, name} as the browser saw it. Only ever improves, so a
+	 * screen that joined late can't replace it with a slower one.
+	 */
 	public function classBest(string $sessionKey, ?string $sessionName, mixed $best): void {
 		if (!is_array($best) || !is_numeric($best['ms'] ?? null) || $best['ms'] < 1000 || $best['ms'] > 86_400_000 || trim((string) ($best['car'] ?? '')) === '') {
 			return;
