@@ -405,6 +405,62 @@
 		return ids.some(function (id) { return String(id) === String(setting); }) ? setting : 'all';
 	}
 
+	// ── The pit column ──────────────────────────────────────────────────────
+
+	var PIT_STATE = { entered: 'entered', 'in box': 'box', exiting: 'out', 'in pit': 'pit' };
+
+	/**
+	 * When each car went into the pit lane, as this page saw it: prev { number: ms } carried on for the cars still
+	 * in the pit (pitted: their numbers), a car newly in the pit stamped nowMs, a car that left forgotten.
+	 */
+	function pitSince(prev, pitted, nowMs) {
+		var out = {};
+		(pitted || []).forEach(function (n) { out[String(n)] = prev && typeof prev[String(n)] === 'number' ? prev[String(n)] : nowMs; });
+		return out;
+	}
+
+	function mmss(ms) {
+		var t = Math.max(Math.floor(ms / 1000), 0);
+		return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2);
+	}
+
+	/**
+	 * The rows of the pit column. cars: [{ number, classId, phase (a pitOf value) }], the cars in the pit lane now.
+	 * o: { since (pitSince), nowMs, ourNo, focusNo, focusClassId, setting (the class setting: the same filter as the dots),
+	 *      max (rows shown, default 8) }.
+	 * Our car, then the focus car, then the longest in the pit first; a class the setting mutes on the map is left out of the list (ours and
+	 * the focus car never are). Returns { rows: [{ number, classId, state, time, text, role: 'us'|'focus'|'other' }],
+	 * more: [rows past max] }.
+	 */
+	function pitColumn(cars, o) {
+		var ourNo = o.ourNo === undefined || o.ourNo === null ? null : String(o.ourNo);
+		var focusNo = o.focusNo === undefined || o.focusNo === null ? null : String(o.focusNo);
+		var rows = (cars || []).map(function (c) {
+			var n = String(c.number), since = o.since && typeof o.since[n] === 'number' ? o.since[n] : o.nowMs;
+			var state = PIT_STATE[c.phase] || 'pit', time = mmss(o.nowMs - since);
+			return { number: n, classId: c.classId, state: state, time: time, text: '#' + n + ' ' + state + ' ' + time, ms: o.nowMs - since,
+				role: n === ourNo ? 'us' : n === focusNo ? 'focus' : 'other' };
+		}).filter(function (r) { return r.role !== 'other' || !classTreatment(r.classId, o.focusClassId, o.setting).muted; });
+		var rank = { us: 0, focus: 1, other: 2 };
+		rows.sort(function (a, b) { return rank[a.role] - rank[b.role] || b.ms - a.ms || (a.number < b.number ? -1 : 1); });
+		var max = o.max === undefined ? 8 : o.max;
+		return { rows: rows.slice(0, max), more: rows.slice(max) };
+	}
+
+	/**
+	 * Which side of a map the pit column goes on: the side the outline leaves empty. stage and view: { w, h } of
+	 * the box and of the outline's viewBox. A box wider than the outline has room on the right; a taller one,
+	 * below. With less than minPx spare either way the column takes the right and the map gives way a little.
+	 */
+	function pitSide(stage, view, minPx) {
+		var min = minPx === undefined ? 100 : minPx;
+		if (!(stage.w > 0 && stage.h > 0 && view.w > 0 && view.h > 0)) { return 'right'; }
+		var spareW = stage.w - stage.h * view.w / view.h, spareH = stage.h - stage.w * view.h / view.w;
+		if (spareW >= min) { return 'right'; }
+		if (spareH >= min * 0.6) { return 'bottom'; }
+		return 'right';
+	}
+
 	/**
 	 * Which labels to draw when cars are close: items [{ key, x, y }] in the order of importance (ours first);
 	 * one is kept unless a kept one is within minDist, so of two overlapping labels the less important goes.
@@ -419,7 +475,7 @@
 	}
 
 	return {
-		labelsKept: labelsKept, classChips: classChips, classSettingFor: classSettingFor, classTreatment: classTreatment, classOrder: classOrder, centre: centre, CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
+		pitSince: pitSince, pitColumn: pitColumn, pitSide: pitSide, labelsKept: labelsKept, classChips: classChips, classSettingFor: classSettingFor, classTreatment: classTreatment, classOrder: classOrder, centre: centre, CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
 		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, ROAD_W: ROAD_W, roadHalf: roadHalf, racingLine: racingLine, lineOffset: lineOffset, lineAt: lineAt, lineStretch: lineStretch, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
 		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution, hasFix: hasFix, pitOf: pitOf
 	};

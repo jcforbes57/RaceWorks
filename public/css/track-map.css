@@ -10,12 +10,12 @@
 .track-map .tm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 6px 0; }
 .track-map .tm-classes { display: flex; gap: 6px; flex-wrap: wrap; margin: 0; }
 .track-map .tm-classes .btn[aria-pressed="true"] { border-color: var(--orange); color: var(--text); }
-.track-map .tm-stage { background: var(--bg-raise); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; }
+.track-map .tm-stage { display: flex; background: var(--bg-raise); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; }
+.track-map .tm-stage > .tm-svg { flex: 1 1 0; min-width: 0; }
 .track-map .tm-svg { display: block; width: 100%; height: auto; max-height: 70vh; }
 .track-map.tm-full .tm-svg { height: calc(100vh - 230px); max-height: none; min-height: 360px; }
 .track-map .tm-empty { margin: 24px 12px; }
 .track-map .tm-notes { margin: 6px 0 0; }
-.track-map .tm-lane { margin: 4px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .tm-road-edge { fill: none; stroke: #2c2f36; stroke-linejoin: round; }
 .tm-road { fill: none; stroke: #4a4f5a; stroke-linejoin: round; }
@@ -50,3 +50,15 @@
 .tm-car.tm-muted { opacity: 0.3; }
 .map-class-chip { display: inline-flex; align-items: center; gap: 5px; }
 .map-class-chip[aria-pressed="true"] { border-color: var(--orange); color: var(--text); }
+
+/* The pit column beside a map (both maps): one chip per car in the pit, on the side the outline leaves empty. */
+.pit-col { flex: 0 0 auto; display: flex; flex-direction: column; gap: 3px; width: 130px; padding-left: 8px; overflow: hidden; font: 0.8rem var(--mono, monospace); }
+.pit-col[hidden] { display: none; }
+[data-pit-side="bottom"] { flex-direction: column; }
+[data-pit-side="bottom"] > .pit-col { width: auto; max-height: 38%; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 4px 0 0; gap: 3px 10px; }
+.pit-head { color: var(--text-3, #7a7a7a); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.65rem; }
+.pit-row { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--text-2, #b3b3b3); }
+.pit-row .pit-no { color: var(--text, #f0f0f0); }
+.pit-row.pit-us .pit-no, .pit-row.pit-focus .pit-no { color: var(--orange, #ff8c1a); }
+.pit-row.pit-us, .pit-row.pit-focus { font-weight: 700; }
+.pit-more { color: var(--text-3, #7a7a7a); cursor: help; }

@@ -35,7 +35,9 @@
 	var svg = box.querySelector('.tm-svg');
 	var emptyEl = box.querySelector('.tm-empty');
 	var notesEl = box.querySelector('.tm-notes');
-	var laneEl = box.querySelector('.tm-lane');
+	var pitEl = box.querySelector('.tm-pitcol');
+	var stageBox = box.querySelector('.tm-stage');
+	var pitSince = {};        // car number → when this page first saw it in the pit lane
 	var statusEl = box.querySelector('.tm-status');
 	var chipsEl = box.querySelector('.tm-classes');
 	var url = box.getAttribute('data-url');
@@ -219,12 +221,11 @@
 		// Our logger's fix is our car's: another focus car is placed like the rest.
 		var gps = usNumber === ourNumber && data && data.car && (now + skewMs) - data.car.utc <= GPS_FRESH_MS ? data.car : null;
 		var fieldStale = !!(field && field.stale);
-		var placed = [], overdue = [], noLap = [], fixed = 0, lane = [];
+		var placed = [], overdue = [], noLap = [], fixed = 0, pitted = [];
 		cars.forEach(function (c) {
 			if (c === us && gps) { return; }
 			if (!fieldStale && !c.stale && T.hasFix(c)) {
 				var pit = T.pitOf(c);
-				if (pit) { lane.push('#' + c.number + ' ' + pit); }
 				if (c !== us) { fixed++; }
 				placed.push({ car: c, xy: T.toXY(track, c.lat, c.lon), est: false, pit: pit, redMist: true,
 					spec: { lat: c.lat, lon: c.lon, pit: !!pit, stale: false, speedMph: typeof c.speedMph === 'number' ? c.speedMph : undefined } });
@@ -242,6 +243,10 @@
 
 		// Others under our class, our class under the cars beside us, our car on top.
 		var rank = function (p) { return p.car === us || p.car.id === '_us' ? 3 : near[p.car.id] ? 2 : p.car.classId === fClass ? 1 : 0; };
+		// Cars in the pit lane are listed beside the map, not drawn on the circuit.
+		cars.forEach(function (c) { var ph = T.pitOf(c); if (ph && !fieldStale && !c.stale && c !== us) { pitted.push({ number: c.number, classId: c.classId, phase: ph }); } });
+		if (us && T.pitOf(us)) { pitted.push({ number: us.number, classId: us.classId, phase: T.pitOf(us) }); }
+		placed = placed.filter(function (p) { return !p.pit; });
 		placed.sort(function (a, b) { return rank(a) - rank(b); });
 		if (!layer) { return; }
 		layer.textContent = '';
@@ -298,10 +303,11 @@
 		if (field && field.stale && cars.length) { notes.push('Race Monitor has gone quiet: the estimates run on from the last crossings it sent.'); }
 		if (fetchFailed) { notes.push('Couldn’t reach the server for our GPS (trying again).'); }
 		notesEl.textContent = notes.join(' ');
-		// The pit lane stays visible outside the closed Key, as one short line.
-		if (laneEl) {
-			laneEl.textContent = fixed && cars.length && lane.length ? 'Pit lane: ' + lane.join(', ') + '.' : '';
-			laneEl.hidden = !laneEl.textContent;
+		if (pitEl) {
+			pitSince = T.pitSince(pitSince, pitted.map(function (p) { return p.number; }), now);
+			D.drawPitColumn(pitEl, T.pitColumn(pitted, { since: pitSince, nowMs: now, ourNo: ourNumber, focusNo: usNumber, focusClassId: fClass, setting: setting, max: 8 }),
+				function (id) { return Math.max(classIds.indexOf(String(id)), 0); });
+			D.placePitColumn(stageBox, svg);
 		}
 		statusEl.textContent = (data && data.track ? data.track : '') + (session && session.flag ? ' · ' + session.flag : '');
 	}

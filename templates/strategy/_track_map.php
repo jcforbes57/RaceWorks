@@ -31,15 +31,16 @@ $full = !empty($full);
 	</div>
 	<div class="tm-stage">
 		<svg class="tm-svg" role="img" aria-label="Track map with cars" hidden></svg>
+		<div class="tm-pitcol pit-col" aria-label="Cars in the pit lane" hidden></div>
 		<p class="tm-empty empty">Loading the track…</p>
 	</div>
-	<p class="tm-lane muted small" hidden></p>
 	<?php help_begin(); ?>
 		<p class="tm-notes muted small"></p>
 		<p class="hint">Our car is orange. Other cars are class-coloured; the chips above show one class or all.</p>
 		<ul class="hint">
 			<li>Solid dot: GPS. Dashed dot: estimated from the last line crossing.</li>
-			<li>Square: in the pit lane.</li>
+			<li>Cars in the pit lane are listed beside the map, not drawn on it.</li>
+			<li>Pit list: state and time in the pit, counted from when this page first saw the car there.</li>
 			<li>Car pointer: a line from the track's centre to our car.</li>
 			<li>Numbers show on hover, and always for us and the cars just ahead and behind in class.</li>
 		</ul>

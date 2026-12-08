@@ -1012,6 +1012,7 @@
 
 	// The track outline, from the sheet's map.json (public/js/map-feed.js, shared with the Track map window).
 	var mapTrack = null, mapTrackKey = '';
+	var fieldPitSince = {};   // car number → when this page first saw it in the pit lane (the Field map's column)
 	var ghostAnim = null;   // the same, for the Pit ghost window's map
 	var fieldAnim = null;   // moves the field map's marks between fixes (map-anim.js)
 	var MAP_CLASSES = 6;   // class colours fm-c0 … fm-c5 (screen.css); more classes reuse them
@@ -1098,6 +1099,7 @@
 		var classSetting = T.classSettingFor(D.classSetting(), m.classes.map(function (k) { return k.id; }));
 		var labelled = [];   // the cars wearing a number, for keeping close ones readable
 		m.cars.forEach(function (x, i) {
+			if (x.pit) { return; }
 			var at = fieldAnim ? fieldAnim.place(x.car, { lat: x.lat, lon: x.lon, pit: !!x.pit, stale: x.stale, speedMph: x.speedMph === null ? undefined : x.speedMph }) : xy[i];
 			if (x.role !== 'other') { labelled.push({ key: x.car, x: at[0], y: at[1], us: x.role === 'us' }); }
 			var mark = D.drawCar(root, {
@@ -1164,17 +1166,17 @@
 		ptog.appendChild(document.createTextNode('Car pointer'));
 		legend.appendChild(ptog);
 		body.appendChild(legend);
-		body.appendChild(root);
-		var lane = el('p', 'fm-lane small');
-		if (m.pitLane.length) {
-			lane.appendChild(el('strong', '', 'Pit lane: '));
-			m.pitLane.forEach(function (p, i) {
-				lane.appendChild(el('span', 'fm-lane-car fm-' + p.role, (i ? ', ' : '') + '#' + p.car + ' ' + p.phase));
-			});
-		} else {
-			lane.appendChild(el('span', 'muted', 'Pit lane: empty.'));
-		}
-		body.appendChild(lane);
+		var stage = el('div', 'fm-stage');
+		var pitCol = el('div', 'pit-col fm-pitcol');
+		stage.appendChild(root);
+		stage.appendChild(pitCol);
+		body.appendChild(stage);
+		var inPit = m.pitLane.map(function (p) { var k = c.session.byNumber(p.car); return { number: p.car, classId: k ? k.classId : null, phase: p.phase }; });
+		fieldPitSince = T.pitSince(fieldPitSince, inPit.map(function (p) { return p.number; }), Date.now());
+		var ourNo = window.RWField && window.RWField.read ? window.RWField.read().car : null;
+		D.drawPitColumn(pitCol, T.pitColumn(inPit, { since: fieldPitSince, nowMs: Date.now(), ourNo: ourNo, focusNo: c.car, focusClassId: focusClassId, setting: classSetting, max: 8 }),
+			function (id) { var k = m.classes.filter(function (q) { return String(q.id) === String(id); })[0]; return k ? k.index : 0; });
+		D.placePitColumn(stage, root);
 		var notes = [];
 		if (!mapTrack) { notes.push('No track outline for this event yet: cars only, at their GPS fixes, and no catch points.'); }
 		if (caught) { notes.push(caught); }
@@ -1184,7 +1186,8 @@
 		foot(body, 'field-map-key', { lead: 'Every car at its Red Mist GPS fix, on the track outline.', items: [
 			'#' + c.car + ' is large, the comparison set is labelled, the rest faded.',
 			'Colour is class. The chips above show one class or all.',
-			'Square: in the pit lane. Dashed outline: Red Mist marks the fix stale.',
+			'Dashed outline: Red Mist marks the fix stale.',
+			'Cars in the pit lane are listed beside the map, with state and time in the pit.',
 			'Car pointer: a line from the track’s centre to our car.'
 		].concat(notes) });
 	}

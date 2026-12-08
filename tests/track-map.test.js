@@ -301,4 +301,46 @@ test('labelsKept: of two labels too close the less important goes; far ones stay
 	assert.deepStrictEqual(T.labelsKept([], 10), []);
 });
 
+test('pitSince: a car keeps the time it went in, a newcomer is stamped now, one that left is forgotten', () => {
+	assert.deepStrictEqual(T.pitSince({ 5: 1000, 7: 2000 }, ['5', '9'], 9000), { 5: 1000, 9: 9000 });
+	assert.deepStrictEqual(T.pitSince(null, [], 5), {});
+});
+
+const pc = (list, o) => T.pitColumn(list.map(([number, classId, phase]) => ({ number, classId, phase: phase || 'in box' })), Object.assign({ nowMs: 100000, since: {}, focusClassId: 'A', setting: 'all' }, o));
+
+test('pitColumn: our car first, then the focus car, then the longest in the pit; state words and m:ss', () => {
+	const r = pc([['11', 'A', 'entered'], ['928', 'A'], ['5', 'B', 'exiting'], ['979', 'A'], ['42', 'A', 'in pit']],
+		{ ourNo: '979', focusNo: '5', since: { 11: 95000, 928: 58000, 979: 90000, 5: 99000, 42: 70000 } });
+	assert.deepStrictEqual(r.rows.map((x) => x.number), ['979', '5', '928', '42', '11']);
+	assert.deepStrictEqual(r.rows.map((x) => x.role), ['us', 'focus', 'other', 'other', 'other']);
+	assert.strictEqual(r.rows[2].text, '#928 box 0:42');
+	assert.strictEqual(r.rows[1].state, 'out');
+	assert.strictEqual(r.rows[3].state, 'pit');
+	assert.strictEqual(r.rows[4].state, 'entered');
+});
+
+test('pitColumn: the class filter leaves other classes\' cars out but never ours or the focus car', () => {
+	const cars = [['1', 'A'], ['2', 'B'], ['3', 'B'], ['979', 'C']];
+	assert.deepStrictEqual(pc(cars, { setting: 'all', ourNo: '979' }).rows.map((x) => x.number).sort(), ['1', '2', '3', '979']);
+	assert.deepStrictEqual(pc(cars, { setting: 'focus', ourNo: '979', focusNo: '3' }).rows.map((x) => x.number).sort(), ['1', '3', '979'], 'my class (A) plus ours and the focus car');
+	assert.deepStrictEqual(pc(cars, { setting: 'B' }).rows.map((x) => x.number).sort(), ['2', '3']);
+});
+
+test('pitColumn: more cars than rows leaves the rest in "more", in the same order', () => {
+	const cars = Array.from({ length: 12 }, (_, i) => [String(i + 1), 'A']);
+	const since = {}; cars.forEach(([n], i) => { since[n] = 100000 - (i + 1) * 1000; });
+	const r = pc(cars, { max: 8, since });
+	assert.strictEqual(r.rows.length, 8);
+	assert.deepStrictEqual(r.more.map((x) => x.number), ['4', '3', '2', '1'], 'the most recent entries');
+	assert.deepStrictEqual(r.rows.map((x) => x.number), ['12', '11', '10', '9', '8', '7', '6', '5'], 'longest in the pit first');
+	assert.deepStrictEqual(pc([], {}), { rows: [], more: [] });
+});
+
+test('pitSide: the column goes where the outline leaves room', () => {
+	assert.strictEqual(T.pitSide({ w: 800, h: 400 }, { w: 100, h: 100 }), 'right', '400 px spare beside a square outline');
+	assert.strictEqual(T.pitSide({ w: 400, h: 800 }, { w: 100, h: 100 }), 'bottom', '400 px spare below it');
+	assert.strictEqual(T.pitSide({ w: 410, h: 400 }, { w: 100, h: 100 }), 'right', 'no room either way: the right, and the map gives way');
+	assert.strictEqual(T.pitSide({ w: 0, h: 0 }, { w: 1, h: 1 }), 'right');
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

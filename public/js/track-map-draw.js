@@ -96,6 +96,42 @@
 		return fit;
 	}
 
+	/**
+	 * The pit column's rows into col (an element beside the map): a heading with the count, a class-coloured chip
+	 * for each car in the pit with its state and time, and "+N more" (its tooltip lists them) past the rows.
+	 * model: TrackMapCore.pitColumn(); classIndex(classId): the colour index the map draws that class in.
+	 * Hidden when nobody is in the pit.
+	 */
+	function drawPitColumn(col, model, classIndex) {
+		var doc = col.ownerDocument;
+		var mk = function (tag, cls, text) { var e = doc.createElement(tag); if (cls) { e.className = cls; } if (text !== undefined) { e.textContent = text; } return e; };
+		col.textContent = '';
+		var n = model.rows.length + model.more.length;
+		col.hidden = n === 0;
+		if (!n) { return; }
+		col.appendChild(mk('div', 'pit-head', 'In the pits ' + n));
+		model.rows.forEach(function (r) {
+			var row = mk('div', 'pit-row pit-' + r.role + ' fm-c' + ((classIndex(r.classId) || 0) % 6));
+			row.title = r.text;
+			row.appendChild(mk('i', 'fm-swatch'));
+			row.appendChild(mk('b', 'pit-no', '#' + r.number));
+			row.appendChild(mk('span', 'pit-state', r.state + ' ' + r.time));
+			col.appendChild(row);
+		});
+		if (model.more.length) {
+			var more = mk('div', 'pit-more', '+' + model.more.length + ' more');
+			more.title = model.more.map(function (r) { return r.text; }).join('\n');
+			col.appendChild(more);
+		}
+	}
+
+	/** Put the pit column on the side of the stage that the outline leaves empty (CSS reads data-pit-side). */
+	function placePitColumn(stage, svg) {
+		var T = root.TrackMapCore, vb = svg.viewBox && svg.viewBox.baseVal;
+		if (!T || !vb || !vb.width) { return; }
+		stage.setAttribute('data-pit-side', T.pitSide({ w: stage.clientWidth, h: stage.clientHeight }, { w: vb.width, h: vb.height }));
+	}
+
 	var POINTER_PREF = 'rw.map.pointer';
 	/** Whether the maps draw the car pointer (on unless turned off; remembered in this browser). */
 	function pointerPref() {
@@ -159,5 +195,5 @@
 		return setting;
 	}
 
-	root.TrackMapDraw = { fitStage: fitStage, classSetting: classSetting, setClassSetting: setClassSetting, drawClassChips: drawClassChips, drawRoad: drawRoad, drawCar: drawCar, el: el, drawPointer: drawPointer, pointerPref: pointerPref, setPointerPref: setPointerPref };
+	root.TrackMapDraw = { drawPitColumn: drawPitColumn, placePitColumn: placePitColumn, fitStage: fitStage, classSetting: classSetting, setClassSetting: setClassSetting, drawClassChips: drawClassChips, drawRoad: drawRoad, drawCar: drawCar, el: el, drawPointer: drawPointer, pointerPref: pointerPref, setPointerPref: setPointerPref };
 }(window));

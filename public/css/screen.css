@@ -247,7 +247,10 @@ g.pg-ghost.pg-dim { opacity: 0.45; }
 .dock-body > .competitor-window[data-window="pit-ghost"] .cw-body { overflow: auto; }
 
 /* Field map (windows/competitors.js): class colours, our car, the comparison set, the rest faded. */
+.fm-stage { display: flex; }
+.fm-stage[data-pit-side="bottom"] { flex-direction: column; }
 .field-map { display: block; width: 100%; height: auto; max-height: 70vh; }
+.fm-stage > .field-map { flex: 1 1 0; min-width: 0; }
 /* The track map and the field map fill their window: the SVG scales to what is left under the header and legend
    (its viewBox keeps the aspect ratio) and refits when the window is resized. */
 .dock-body > details.track-map[data-window][open] { display: flex; flex-direction: column; height: 100%; margin: 0; }
@@ -256,8 +259,9 @@ g.pg-ghost.pg-dim { opacity: 0.45; }
 .dock-body > details.track-map[data-window][open] .tm-svg { flex: 1 1 0; min-width: 0; min-height: 0; width: 100%; height: 100%; max-height: none; }
 .dock-body > .competitor-window[data-window="field-map"] { display: flex; flex-direction: column; height: 100%; }
 .dock-body > .competitor-window[data-window="field-map"] > .cw-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
-.dock-body > .competitor-window[data-window="field-map"] .cw-body > :not(.field-map) { flex: 0 0 auto; }
-.dock-body > .competitor-window[data-window="field-map"] .field-map { flex: 1 1 0; min-height: 0; max-height: none; width: 100%; height: 100%; }
+.dock-body > .competitor-window[data-window="field-map"] .cw-body > :not(.fm-stage) { flex: 0 0 auto; }
+.dock-body > .competitor-window[data-window="field-map"] .fm-stage { flex: 1 1 0; min-height: 0; }
+.dock-body > .competitor-window[data-window="field-map"] .field-map { flex: 1 1 0; min-width: 0; min-height: 0; max-height: none; width: 100%; height: 100%; }
 .fm-car circle, .fm-car rect { stroke: #0c0c0c; }
 .fm-car text { fill: var(--text, #f0f0f0); stroke: #0c0c0c; paint-order: stroke; text-anchor: middle; font-family: var(--mono, monospace); }
 .fm-car circle, .fm-car rect { fill: var(--fm); }
@@ -269,9 +273,6 @@ g.pg-ghost.pg-dim { opacity: 0.45; }
 .fm-stale circle, .fm-stale rect { stroke-dasharray: 3 2; fill-opacity: 0.5; }
 .fm-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 0.8rem; color: var(--text-2, #b3b3b3); margin-bottom: 4px; }
 .fm-chip { display: inline-flex; align-items: center; gap: 5px; }
-.fm-lane { margin: 6px 0 0; }
-.fm-lane-car.fm-us { color: var(--orange, #ff8c1a); font-weight: 600; }
-.fm-lane-car.fm-other { color: var(--text-3, #7a7a7a); }
 .fm-catch circle { fill: none; stroke: var(--text-2, #b3b3b3); stroke-dasharray: 4 3; }
 .fm-catch text { fill: var(--text-2, #b3b3b3); stroke: #0c0c0c; paint-order: stroke; font-family: var(--mono, monospace); }
 .fm-catch-amber circle { stroke: var(--yellow, #f2c418); } .fm-catch-amber text { fill: var(--yellow, #f2c418); }
