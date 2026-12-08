@@ -13,7 +13,7 @@ const { test } = require('./_lib.js');
 const css = ['rw.css', 'screen.css'].map((f) => fs.readFileSync(path.join(__dirname, '../../public/css', f), 'utf8')).join('\n');
 const js = fs.readFileSync(path.join(__dirname, '../../public/js/keep-view.js'), 'utf8');
 const html = '<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark">'
-	+ '<div class="dock-body" id="dock" style="width:500px;height:300px;overflow:auto"><div id="body"></div></div></div></body>';
+	+ '<div class="dock-body" id="dock" style="width:500px;height:300px;overflow:auto"><section class="competitor-window"><div class="cw-body" id="body"></div></section></div></div></body>';
 
 // What a competitor window does on every event: the picker lives in the top bar (built once, its options brought
 // up to date), and the view under it is cleared and rebuilt with a wide table.
@@ -40,6 +40,9 @@ const setup = () => {
 			wrap.style.cssText = 'width:300px;overflow:auto';
 			wrap.innerHTML = '<table><tr>' + Array.from({ length: 30 }, (_, i) => '<td style="min-width:80px">c' + i + '</td>').join('') + '</tr></table>';
 			p.view.appendChild(wrap);
+			const tall = document.createElement('div');
+			tall.style.height = '900px';
+			p.view.appendChild(tall);
 			window.draws++;
 		});
 	};
@@ -63,6 +66,11 @@ const setup = () => {
 		await page.evaluate(() => { document.querySelector('.table-scroll').scrollLeft = 400; });
 		await page.evaluate(() => window.redraw());
 		assert.strictEqual((await state()).x, 400);
+	});
+	await test('the window scrolled down stays where it is through a rebuild (no re-anchoring)', async () => {
+		await page.evaluate(() => { document.getElementById('dock').scrollTop = 80; });
+		for (let i = 0; i < 3; i++) { await page.evaluate(() => window.redraw()); await page.waitForTimeout(60); }
+		assert.strictEqual(await page.evaluate(() => document.getElementById('dock').scrollTop), 80);
 	});
 	await test('a select that has focus, with nothing changed, does not stop the window drawing', async () => {
 		await page.focus('select');
