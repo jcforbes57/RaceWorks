@@ -15,8 +15,12 @@ function test(name, fn) {
 }
 
 const built = T.build(FX.outline);
-const track = { length: built.length, pointAt: (f) => T.pointAt(built, f), project: (x, y) => T.project(built, x, y), toXY: (la, lo) => T.toXY(built, la, lo),
+const mo = T.motion(T.cornerSpeeds(built));
+/** The outline as map-anim.js hands it to the core, with the outline's own corner model as the speed profile. */
+const track = { phase: mo.phase, frac: mo.frac, rate: mo.rate, length: built.length, pointAt: (f) => T.pointAt(built, f), project: (x, y) => T.project(built, x, y), toXY: (la, lo) => T.toXY(built, la, lo),
 	at: (f, lat) => T.lineAt(built, f, lat), lineOffset: (f) => T.lineOffset(built, f) };
+/** The same with no speed profile: the demo hub lays its Red Mist cars' fixes along the outline at a constant speed. */
+const flat = Object.assign({}, track, { phase: undefined, frac: undefined, rate: undefined });
 const FRAME = 16, DRAW = 500, END = 60000, WARM = 4000;
 
 /**
@@ -43,16 +47,16 @@ function truthAt(tr, t) {
  * against where the car really was, after the warm-up: per-frame speeds (m/s), the dot's speed over the car's,
  * the largest frame-to-frame change of speed, the dot's distance from the car.
  */
-function drive(fixes, spec, key) {
+function drive(fixes, spec, key, geo) {
 	const tr = truth(fixes, key), car = A.newCar(), rows = [];
 	let next = 0, latest = null, off = null;
 	for (let t = 0; t <= END; t += FRAME) {
 		if (t % DRAW < FRAME) {
 			while (next < fixes.length && fixes[next].at <= t) { latest = fixes[next++]; }
-			if (latest) { A.observe(car, A.fixFrom(spec(latest), track, null), t, track); }
+			if (latest) { A.observe(car, A.fixFrom(spec(latest), geo, null), t, geo); }
 		}
 		if (!latest) { continue; }
-		A.advance(car, t, track);
+		A.advance(car, t, geo);
 		const real = truthAt(tr, t);
 		if (real === null || t < WARM) { continue; }
 		let m = car.d * built.length;
@@ -97,13 +101,17 @@ function steady(m, who, fast, slow, near) {
 	assert.ok(m.missMed <= near, say + 'drawn within ' + near + ' m of the car, by the median');
 }
 
-test('our car, from our logger\'s GPS (about 1 a second, arriving 0.5 to 3.6 s old, some missed)', () => {
-	steady(drive(FX.ours, ours, 'fixAt'), '#979', 3.5, 0.2, 100);
+test('our car, from our logger\'s GPS (about 1 a second, arriving 0.5 to 3.6 s old, some missed), run on through the corners', () => {
+	const m = drive(FX.ours, ours, 'fixAt', track);
+	steady(m, '#979', 4, 0.3, 30);
+	assert.ok(m.speedErr <= 0.35, 'the corner model keeps its speed close to the car\'s: ' + m.speedErr.toFixed(2));
+	const constant = drive(FX.ours, ours, 'fixAt', flat);
+	assert.ok(m.missMed < constant.missMed / 2, 'nearer the car than a constant speed: ' + m.missMed.toFixed(0) + ' m vs ' + constant.missMed.toFixed(0) + ' m');
 });
 
 Object.keys(FX.redMist).forEach((n) => {
 	test('Red Mist car #' + n + ' (a fix every 1 to 1.5 s, timed by the draw that carried it)', () => {
-		steady(drive(FX.redMist[n], redMist, 'at'), '#' + n, 2, 0.5, 50);
+		steady(drive(FX.redMist[n], redMist, 'at', flat), '#' + n, 2, 0.5, 50);
 	});
 });
 

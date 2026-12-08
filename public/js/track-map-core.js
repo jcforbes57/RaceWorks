@@ -158,6 +158,80 @@
 		return track.rl;
 	}
 
+	/** The cornering model of cornerSpeeds: lateral grip, top speed, acceleration and braking (m/s, m/s²). */
+	var CORNER = { lat: 1.3 * 9.81, top: 65, accel: 4, brake: 1.2 * 9.81 };
+
+	/**
+	 * A speed profile from the outline alone (no logged laps): every RL_STEP
+	 * metres round the lap, the speed the car could carry there, in m/s:
+	 * sqrt(lateral grip × corner radius), capped at a top speed, then limited
+	 * by how fast it can accelerate out of the corner behind and brake for the
+	 * one ahead. Only its shape matters to motion(), which runs it at each
+	 * car's own pace. opts overrides CORNER's figures.
+	 */
+	function cornerSpeeds(track, opts) {
+		var o = Object.assign({}, CORNER, opts || {});
+		var L = track.length, n = Math.max(16, Math.min(4000, Math.ceil(L / RL_STEP))), step = L / n, i;
+		var dh = Math.max(step, 10) / L, head = [];
+		for (i = 0; i < n; i++) {
+			var a = pointAt(track, i / n - dh), b = pointAt(track, i / n + dh);
+			head.push(Math.atan2(b[1] - a[1], b[0] - a[0]));
+		}
+		var w = Math.max(1, Math.round(15 / step)), v = [];
+		for (i = 0; i < n; i++) {
+			var k = Math.abs(angleDiff(head[(i - w + n) % n], head[(i + w) % n])) / (2 * w * step);
+			v.push(k > 0 ? Math.min(o.top, Math.sqrt(o.lat / k)) : o.top);
+		}
+		// Twice round, so the limits carry across the line.
+		for (var pass = 0; pass < 2; pass++) {
+			for (i = 1; i <= n; i++) { v[i % n] = Math.min(v[i % n], Math.sqrt(v[i - 1] * v[i - 1] + 2 * o.accel * step)); }
+			for (i = n - 1; i >= 0; i--) { v[i] = Math.min(v[i], Math.sqrt(v[(i + 1) % n] * v[(i + 1) % n] + 2 * o.brake * step)); }
+		}
+		return v;
+	}
+
+	/**
+	 * How a car moves round the lap at a given pace: speeds (any number of
+	 * values, equally spaced by fraction from the line, any unit; from logged
+	 * laps or cornerSpeeds) become a "phase" that runs evenly with time. A car
+	 * on pace gains phase at a constant rate (1 / its lap time, so a lap is
+	 * phase 0 to 1), slow in the corners and quick on the straights when turned
+	 * back into a fraction. phase(frac) and frac(phase) work on unwrapped values
+	 * (2.25 is a quarter into the third lap); rate(frac) is d phase / d frac
+	 * there (1 / the relative speed).
+	 */
+	function motion(speeds) {
+		var n = speeds.length, i, top = 0;
+		for (i = 0; i < n; i++) { top = Math.max(top, speeds[i] || 0); }
+		if (!(n >= 2 && top > 0)) { return null; }
+		// 1 / speed at each point, linear between points (so the speed never steps), integrated to the phase at each point.
+		var floor = top * 0.1, inv = [], tau = [0];
+		for (i = 0; i < n; i++) { inv.push(1 / Math.max(floor, speeds[i] || 0)); }
+		inv.push(inv[0]);
+		for (i = 0; i < n; i++) { tau.push(tau[i] + (inv[i] + inv[i + 1]) / 2); }
+		var total = tau[n];
+		for (i = 0; i <= n; i++) { tau[i] /= total; inv[i] /= total; }
+		/** Phase gained t (0..1) of the way through interval j. */
+		function within(j, t) { return tau[j] + inv[j] * t + (inv[j + 1] - inv[j]) * t * t / 2; }
+		function phase(f) {
+			var lap = Math.floor(f), x = (f - lap) * n, j = Math.min(n - 1, Math.floor(x));
+			return lap + within(j, x - j);
+		}
+		function frac(p) {
+			var lap = Math.floor(p), q = p - lap, lo = 0, hi = n;
+			while (hi - lo > 1) { var mid = (lo + hi) >> 1; if (tau[mid] <= q) { lo = mid; } else { hi = mid; } }
+			// Solve within(lo, t) = q for t in 0..1.
+			var a = (inv[lo + 1] - inv[lo]) / 2, b = inv[lo], c = tau[lo] - q, t;
+			if (Math.abs(a) < 1e-12 * b) { t = -c / b; } else { t = (-b + Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a); }
+			return lap + (lo + Math.max(0, Math.min(1, t))) / n;
+		}
+		function rate(f) {
+			var x = (f - Math.floor(f)) * n, j = Math.min(n - 1, Math.floor(x)), t = x - j;
+			return (inv[j] + (inv[j + 1] - inv[j]) * t) * n;
+		}
+		return { phase: phase, frac: frac, rate: rate, n: n };
+	}
+
 	/** The racing line's offset (metres left of the centre line) at a fraction of the lap, interpolated. */
 	function lineOffset(track, frac) {
 		var rl = racingLine(track), x = (frac - Math.floor(frac)) * rl.n, i = Math.floor(x) % rl.n, t = x - Math.floor(x);
@@ -420,7 +494,7 @@
 
 	return {
 		labelsKept: labelsKept, classChips: classChips, classSettingFor: classSettingFor, classTreatment: classTreatment, classOrder: classOrder, centre: centre, CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
-		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, ROAD_W: ROAD_W, roadHalf: roadHalf, racingLine: racingLine, lineOffset: lineOffset, lineAt: lineAt, lineStretch: lineStretch, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
+		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, ROAD_W: ROAD_W, roadHalf: roadHalf, racingLine: racingLine, cornerSpeeds: cornerSpeeds, CORNER: CORNER, motion: motion, lineOffset: lineOffset, lineAt: lineAt, lineStretch: lineStretch, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
 		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution, hasFix: hasFix, pitOf: pitOf
 	};
 }));

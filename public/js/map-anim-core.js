@@ -14,6 +14,13 @@
  * to be now: fix + speed × age, the age capped at EXTRAP_MAX_MS so a car
  * whose fixes stop does not run on forever.
  *
+ * Time along the lap runs through the track's speed profile (track.phase:
+ * TrackMapCore.motion, from our logged laps or the outline's corners): a
+ * car's position is a phase that a car on a steady pace gains evenly, so a
+ * dot run on between fixes brakes into each corner and accelerates out of
+ * it, and every car's pace (its phase per second, measured from its own
+ * fixes) scales the same profile. Without a profile, phase is the fraction.
+ *
  * advance() moves the dot like a phase-locked follower: it runs at the
  * car's speed plus the gap to the target over CONVERGE_S, so a new fix bends
  * its speed and it closes the gap over a few seconds, never jumping or
@@ -75,13 +82,14 @@
 	}
 
 	function newCar() {
-		return { mode: null, d: 0, anchor: 0, anchorMs: 0, v: 0, u: null, xy: null, fixXY: null, sig: null, est: false, pit: false, lat: null, resid: 0, fixLat: null, changeMs: 0, moving: true, stale: false, lastMs: null };
+		return { mode: null, d: 0, anchor: 0, anchorMs: 0, v: 0, u: null, p: 0, anchorF: 0, xy: null, fixXY: null, sig: null, est: false, pit: false, lat: null, resid: 0, fixLat: null, changeMs: 0, moving: true, stale: false, lastMs: null };
 	}
 
 	/**
 	 * A page's car spec as observe() takes it. spec: { lat, lon } (GPS) or
 	 * { frac } (an estimate), pit, stale, moving, speedMps (m/s), speedMph,
-	 * paceLapsPerS, fixMs (when the fix was taken, on the caller's clock). track: { pointAt(frac), project(x, y) → { frac }, toXY(lat, lon), length }
+	 * paceLapsPerS, fixMs (when the fix was taken, on the caller's clock). track: { pointAt(frac), project(x, y) → { frac }, toXY(lat, lon), length,
+	 * and phase/frac/rate from TrackMapCore.motion }
 	 * for a map with an outline, else null; toXY(lat, lon): the plane a map
 	 * with no outline lays fixes on. On an outline every fix gets a fraction
 	 * (a GPS fix that of the outline point nearest it, however far off), so
@@ -145,24 +153,28 @@
 		car.fixLat = typeof fix.lat === 'number' ? fix.lat : null;
 		car.resid = car.fixLat !== null && track.lineOffset ? car.fixLat - track.lineOffset(f) : 0;
 		car.residMs = nowMs;
+		// A reported speed (laps per second here) as a rate of phase: what pace it means at this point of the lap.
+		var seed = car.pit ? 0 : fix.speed > 0 ? fix.speed * rateAt(track, f) : fix.pace > 0 ? fix.pace : 0;
 		if (car.mode !== 'track') {
-			car.anchor = f;
-			car.v = car.pit ? 0 : fix.speed > 0 ? fix.speed : fix.pace > 0 ? fix.pace : 0;
+			car.anchorF = f;
+			car.anchor = phaseOf(track, f);
+			car.v = seed;
 			car.haveV = false;
 			car.mode = 'track';
 			car.anchorMs = fixMs;
-			car.d = target(car, nowMs);
+			car.p = targetPhase(car, nowMs);
+			car.d = fracOf(track, car.p);
 			car.u = null;
 			return car;
 		}
-		var fu = car.anchor + wrapDelta(car.anchor, f);
+		var fuF = car.anchorF + wrapDelta(car.anchorF, f), fu = phaseOf(track, fuF);
 		var dt = (fixMs - car.anchorMs) / 1000, step = fu - car.anchor;
 		// The step from an estimate to a GPS fix (or back) is the two sources disagreeing, not the car's speed;
 		// a jump (a placeholder fix, a GPS fault) says nothing of it either, and the speed is learnt afresh.
-		var jump = Math.abs(step) > SNAP_FRAC;
+		var jump = Math.abs(fuF - car.anchorF) > SNAP_FRAC;
 		var measured = !switched && !jump && dt >= MIN_SPEED_DT_S && dt <= MAX_SPEED_DT_S && step >= 0 ? step / dt : null;
 		if (jump) {
-			car.v = car.pit ? 0 : fix.speed > 0 ? fix.speed : fix.pace > 0 ? fix.pace : 0;
+			car.v = seed;
 			car.haveV = false;
 		} else if (car.pit) {
 			car.v = 0;
@@ -171,19 +183,40 @@
 			car.v = car.haveV ? car.v * (1 - SPEED_BLEND) + measured * SPEED_BLEND : measured;
 			car.haveV = true;
 		} else if (!car.haveV && fix.speed > 0) {
-			car.v = fix.speed;
+			car.v = seed;
 		} else if (fix.pace > 0 && !(car.v > 0)) {
 			car.v = fix.pace;
 		}
+		car.anchorF = fuF;
 		car.anchor = fu;
 		car.anchorMs = fixMs;
 		return car;
 	}
 
-	/** Where the car is meant to be at nowMs: the anchor run on by its speed, the age capped. */
-	function target(car, nowMs) {
+	/** The phase of an unwrapped fraction on the track's speed profile (track.phase; without one, the fraction itself). */
+	function phaseOf(track, f) { return track && track.phase ? track.phase(f) : f; }
+	function fracOf(track, p) { return track && track.frac ? track.frac(p) : p; }
+	function rateAt(track, f) { return track && track.rate ? track.rate(f) : 1; }
+
+	/** The phase the car is meant to be at at nowMs: the anchor run on by its pace, the age capped. */
+	function targetPhase(car, nowMs) {
 		var age = Math.min(Math.max(0, nowMs - car.anchorMs), EXTRAP_MAX_MS);
 		return car.anchor + (car.stale || isStale(car, nowMs) ? 0 : car.v * age / 1000);
+	}
+
+	/** Where (unwrapped fraction) the car is meant to be at nowMs. */
+	function target(car, nowMs, track) { return fracOf(track, targetPhase(car, nowMs)); }
+
+	/**
+	 * The track's speed profile changed (logged laps replaced the outline's
+	 * own): the car's phases are re-read from its fractions, so it stays where
+	 * it is drawn and keeps its pace.
+	 */
+	function rephase(car, track) {
+		if (car.mode !== 'track') { return car; }
+		car.anchor = phaseOf(track, car.anchorF);
+		car.p = phaseOf(track, car.d);
+		return car;
 	}
 
 	function isStale(car, nowMs) {
@@ -232,18 +265,20 @@
 		var k = snap ? 1 : 1 - Math.exp(-dt / TAU_MS);
 		var stale = car.stale || isStale(car, nowMs);
 		if (car.mode === 'track' && track) {
-			var tgt = snap ? car.anchor : target(car, nowMs);
+			// Followed in phase, so at a steady pace the dot brakes into corners and accelerates out (track.phase).
+			var tgt = snap ? car.anchor : targetPhase(car, nowMs);
 			var running = !stale && nowMs - car.anchorMs < EXTRAP_MAX_MS;
 			var vt = running ? car.v : 0;   // how fast the target moves now
-			if (Math.abs(tgt - car.d) > SNAP_FRAC) {
-				car.d = tgt;
+			if (Math.abs(tgt - car.p) > SNAP_FRAC) {
+				car.p = tgt;
 				car.u = vt;
 			} else if (snap) {
-				if (tgt > car.d) { car.d = tgt; }
+				if (tgt > car.p) { car.p = tgt; }
 				car.u = 0;
 			} else {
-				car.d += follow(car, tgt - car.d, vt, dt);
+				car.p += follow(car, tgt - car.p, vt, dt);
 			}
+			car.d = fracOf(track, car.p);
 			car.xy = track.at ? track.at(car.d, lateral(car, nowMs, track, snap ? 1 : k)) : track.pointAt(car.d);
 		} else if (car.fixXY) {
 			if (!car.xy || snap) { car.xy = car.fixXY.slice(); }
@@ -254,6 +289,6 @@
 
 	return {
 		EXTRAP_MAX_MS: EXTRAP_MAX_MS, STALE_MS: STALE_MS, TAU_MS: TAU_MS, SNAP_FRAC: SNAP_FRAC, CONVERGE_S: CONVERGE_S, MIN_RATE: MIN_RATE, MAX_RATE: MAX_RATE,
-		wrapDelta: wrapDelta, newCar: newCar, fixFrom: fixFrom, observe: observe, advance: advance, target: target
+		wrapDelta: wrapDelta, newCar: newCar, fixFrom: fixFrom, observe: observe, advance: advance, target: target, rephase: rephase
 	};
 }));

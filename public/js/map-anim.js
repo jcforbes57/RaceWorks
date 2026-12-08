@@ -9,6 +9,7 @@
  *   var anim = MapAnim.create();
  *   anim.setTrack(track);                       // TrackMapCore.build, or null for no outline
  *   anim.setPlane(plane);                       // with no outline: the plane the fixes are laid on
+ *   anim.setProfile(speeds);                    // our logged speeds round the lap (else the outline's corners set the pace)
  *   // on each (re)draw of the map:
  *   var xy = anim.place(key, { lat, lon, pit, stale, speedMps, paceLapsPerS, moving, fixMs });
  *   var g = TrackMapDraw.drawCar(layer, { xy: xy, ... }, r);
@@ -39,10 +40,14 @@
 	function create() {
 		var inst = {
 			track: null, plane: null, wrap: null, cars: {}, marks: {}, seen: {}, followers: {}, visible: true, checkedAt: -1e9, resync: true,
+			speeds: null,
 			setTrack: function (track) {
 				if (track === inst.track) { return; }
 				inst.track = track;
+				inst.speeds = null;
+				var mo = track ? T.motion(T.cornerSpeeds(track)) : null;
 				inst.wrap = track ? {
+					phase: mo && mo.phase, frac: mo && mo.frac, rate: mo && mo.rate,
 					length: track.length,
 					pointAt: function (f) { return T.pointAt(track, f); },
 					at: function (f, lat) { return T.lineAt(track, f, lat); },
@@ -51,6 +56,19 @@
 					toXY: function (lat, lon) { return T.toXY(track, lat, lon); }
 				} : null;
 				inst.cars = {};   // fractions are meaningless on another outline
+			},
+			/**
+			 * Our car's logged speeds round the lap (equally spaced by fraction, from map.json's speed_profile) to run
+			 * every car's dot on in place of the outline's own corner model; null goes back to the corner model.
+			 */
+			setProfile: function (speeds) {
+				var key = speeds && speeds.length ? speeds.join(',') : null;
+				if (!inst.wrap || key === inst.speeds) { return; }
+				inst.speeds = key;
+				var mo = T.motion(key ? speeds : T.cornerSpeeds(inst.track));
+				if (!mo) { return; }
+				inst.wrap.phase = mo.phase; inst.wrap.frac = mo.frac; inst.wrap.rate = mo.rate;
+				Object.keys(inst.cars).forEach(function (k) { C.rephase(inst.cars[k], inst.wrap); });
 			},
 			/** The flat plane to place fixes on when there is no outline (TrackMapCore.build's lat0, lon0, k). */
 			setPlane: function (plane) { inst.plane = plane; },
