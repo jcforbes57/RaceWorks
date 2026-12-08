@@ -289,7 +289,7 @@
 			notes.push('#' + usNumber + ': no GPS fix' + (session ? ' and it isn’t in the timing session.' : '.'));
 		}
 		if (!field) {
-			notes.push('Live timing (Red Mist or Race Monitor) isn’t set up for this event, so only our car shows.');
+			notes.push('Race Monitor isn’t set up for this event, so only our car shows.');
 		} else if (!cars.length) {
 			notes.push('No live timing session: other cars show once Race Monitor sends one (Live timing light).');
 		} else if (fixed) {
@@ -306,7 +306,7 @@
 		};
 		if (overdue.length) { notes.push('Overdue (in the pits or stopped): ' + nums(overdue) + '.'); }
 		if (noLap.length) { notes.push('No lap yet: ' + nums(noLap) + '.'); }
-		if (field && field.stale && cars.length) { notes.push((field.sourceName || 'Live timing') + ' has gone quiet: the estimates run on from the last crossings it sent.'); }
+		if (field && field.stale && cars.length) { notes.push('Race Monitor has gone quiet: the estimates run on from the last crossings it sent.'); }
 		if (fetchFailed) { notes.push('Couldn’t reach the server for our GPS (trying again).'); }
 		notesEl.textContent = '';
 		notes.forEach(function (n) { var li = document.createElement('li'); li.textContent = n; notesEl.appendChild(li); });
