@@ -11,6 +11,7 @@
 	var list = document.getElementById('redmist-find-list');
 	var browseButton = document.getElementById('redmist-browse');
 	var orgSelect = document.getElementById('redmist-org');
+	var note = document.getElementById('redmist-find-note');
 	if (!button || !field || !window.RedMist) { return; }
 	var RM = window.RedMist;
 
@@ -24,19 +25,46 @@
 	}
 	function say(text, cls) { msg.textContent = text; msg.className = 'small ' + (cls || 'muted'); }
 
-	/** The events as buttons; each picks itself. */
-	function show(events) {
+	/** The events as buttons; each picks itself. twin: ids of events another organization timed the same day at the same track. */
+	function show(events, twin) {
+		twin = twin || {};
 		events.forEach(function (ev) {
 			var b = document.createElement('button');
 			b.type = 'button';
 			b.className = 'linkish';
-			b.textContent = (ev.name || ev.org) + ' · ' + ev.org + ' · ' + ev.date + (ev.track ? ' · ' + ev.track : '') + ' · #' + ev.id +
+			b.textContent = (ev.name || ev.org) + ' · ' + ev.org + ' · ' + ev.date + (ev.track ? ' · ' + ev.track : '') + ' · #' + ev.id + (twin[ev.id] && ev.orgId !== null ? ' · org ' + ev.orgId : '') +
 				(ev.live ? ' · live now' : '') + (ev.private ? ' · needs an access code' : '') + (ev.why && ev.why.length ? ' · matches ' + ev.why.join(', ') : '');
 			b.addEventListener('click', function () { pick(ev); });
 			var row = document.createElement('div');
 			row.appendChild(b);
 			list.appendChild(row);
+			// Two organizations' feeds of one weekend differ: say how big each is, so the user can choose.
+			if (twin[ev.id]) {
+				var size = document.createElement('span');
+				size.className = 'small muted';
+				row.appendChild(size);
+				RM.probe(window.fetch.bind(window), ev.id).then(function (info) {
+					size.textContent = info ? ' (' + info.cars + ' cars, ' + info.sessions + ' session' + (info.sessions === 1 ? '' : 's') + ')' : ' (no session yet)';
+				}).catch(function () { size.textContent = ''; });
+			}
 		});
+	}
+
+	/** What the chosen event's feed carries (lead line, then what it lacks), under the list. */
+	function describe(ev) {
+		if (!note) { return; }
+		note.textContent = '';
+		RM.probe(window.fetch.bind(window), ev.id).then(function (info) {
+			var c = RM.capability(info);
+			var lead = document.createElement('div');
+			lead.textContent = c.lead;
+			note.appendChild(lead);
+			if (c.lacks.length) {
+				var ul = document.createElement('ul');
+				c.lacks.forEach(function (t) { var li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+				note.appendChild(ul);
+			}
+		}).catch(function () { note.textContent = ''; });
 	}
 
 	function look(quiet) {
@@ -50,7 +78,7 @@
 				return;
 			}
 			say('Red Mist event' + (found.length > 1 ? 's that could be this one' : ' that could be this one') + ' (pick one to fill the field; saving the event keeps it):');
-			show(found.slice(0, 6));
+			show(found.slice(0, 6), RM.twins(events));
 		}).catch(function () { say(quiet ? '' : 'Couldn’t read Red Mist’s list; paste the link or number.', 'warn-text'); });
 	}
 
@@ -69,13 +97,14 @@
 			}
 			var found = RM.browse(events, orgSelect ? orgSelect.value : '');
 			say(found.length ? 'Red Mist’s recent events' + (orgSelect && orgSelect.value ? ' for ' + orgSelect.value : '') + ' (pick one to fill the field):' : 'Red Mist lists no events for that organization.');
-			show(found.slice(0, 30));
+			show(found.slice(0, 30), RM.twins(events));
 		}).catch(function () { say('Couldn’t read Red Mist’s list; paste the link or number.', 'warn-text'); });
 	}
 
 	function pick(ev) {
 		field.value = String(ev.id);
 		list.textContent = '';
+		describe(ev);
 		say('Red Mist event ' + ev.id + ' chosen: ' + (ev.live ? 'live now.' : 'not live now (run sheets connect when it is).') + ' Save the event to keep it.');
 	}
 

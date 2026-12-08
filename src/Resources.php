@@ -463,7 +463,7 @@ final class Resources {
 							. '<script src="' . e(asset('js/rm-finder.js')) . '" defer></script>'],
 					'redmist_event' => ['label' => 'Red Mist event', 'max' => 255, 'placeholder' => 'https://redmist.racing/event/540',
 						'help' => 'Paste the event\'s Red Mist link (or its number), or pick it with Suggest or Browse (any series on Red Mist). When set, run sheets read live timing from Red Mist first and fall back to Race Monitor.',
-						'after' => '<div class="rm-finder"><button type="button" class="btn" id="redmist-find">Suggest</button> <button type="button" class="btn" id="redmist-browse">Browse</button> <select id="redmist-org" aria-label="Red Mist organization"><option value="">Any series</option></select> <span id="redmist-find-msg" class="small muted"></span><div id="redmist-find-list"></div></div>'
+						'after' => '<div class="rm-finder"><button type="button" class="btn" id="redmist-find">Suggest</button> <button type="button" class="btn" id="redmist-browse">Browse</button> <select id="redmist-org" aria-label="Red Mist organization"><option value="">Any series</option></select> <span id="redmist-find-msg" class="small muted"></span><div id="redmist-find-list"></div><div id="redmist-find-note" class="small muted"></div></div>'
 							. '<script src="' . e(asset('js/rmonitor.js')) . '" defer></script><script src="' . e(asset('js/msgpack.js')) . '" defer></script>'
 							. '<script src="' . e(asset('js/redmist.js')) . '" defer></script>'
 							. '<script src="' . e(asset('js/redmist-finder.js')) . '" defer></script>'],

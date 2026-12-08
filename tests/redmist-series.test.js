@@ -7,8 +7,14 @@ const P = require('./redmist-replay.js');
 const rows = require('./fixtures/redmist-vir-46.json').rows;
 
 let passed = 0;
+const pending = [];
 function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.stack); process.exitCode = 1; }
+	const fail = (e) => { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; };
+	try {
+		const r = fn();
+		if (r && typeof r.then === 'function') { pending.push(r.then(() => { passed++; }, fail)); return; }
+		passed++;
+	} catch (e) { fail(e); }
 }
 
 const START = Date.UTC(2026, 11, 5, 17, 19, 53);
@@ -124,4 +130,61 @@ test('suggest finds a ChampCar event by its series and track, and a pasted Champ
 	assert.strictEqual(RM.eventIdFrom('https://redmist.racing/event/575'), 575);
 });
 
-console.log('redmist-series: ' + passed + ' passed');
+
+
+const meta = require('./fixtures/redmist-vir-575-meta.json');
+const wrl = require('./fixtures/redmist-cota-35.json').rows;
+
+/** A fetch answering what Red Mist stored for event 575: sessions, availability, and one fixture car's laps for any car asked. */
+function fakeFetch(calls) {
+	return (url) => {
+		calls.push(url);
+		const u = new URL(url);
+		let body = null;
+		if (u.pathname.endsWith('/Events/LoadSessions')) { body = meta.sessions; }
+		if (u.pathname.endsWith('/Exports/GetAvailability')) { body = meta.availability[u.searchParams.get('sessionId')]; }
+		if (u.pathname.endsWith('/Events/LoadCarLaps')) { body = rows.filter((r) => r.n === '14'); }
+		return Promise.resolve({ ok: body !== null, status: body === null ? 404 : 200, json: () => Promise.resolve(body) });
+	};
+}
+
+test('features: ChampCar laps carry no drivers, GPS or pit durations; WRL laps carry all three', () => {
+	assert.deepStrictEqual(RM.featuresOf(rows), { drivers: false, gps: false, pitStats: false });
+	assert.deepStrictEqual(RM.featuresOf(wrl), { drivers: true, gps: true, pitStats: true });
+	assert.deepStrictEqual(RM.featuresOf([]), { drivers: false, gps: false, pitStats: false });
+});
+
+test('capability: one lead line, then what the feed lacks; a full feed lacks nothing', () => {
+	const champ = RM.capability({ sessions: 3, cars: 77, lapData: true, pitReport: false, features: RM.featuresOf(rows) });
+	assert.strictEqual(champ.lead, 'This feed: laps, gaps, classes and flags.');
+	assert.deepStrictEqual(champ.lacks.map((t) => t.split(':')[0]), ['No driver names', 'No GPS', 'No pit durations', 'No pit report']);
+	assert.ok(champ.lacks.every((t) => t.split(/\s+/).length <= 15));
+	const full = RM.capability({ sessions: 2, cars: 88, lapData: true, pitReport: true, features: RM.featuresOf(wrl) });
+	assert.strictEqual(full.lead, 'This feed: laps, gaps, classes and flags, driver names, GPS, pit durations.');
+	assert.deepStrictEqual(full.lacks, []);
+	assert.deepStrictEqual(RM.capability(null).lacks, []);
+	assert.ok(RM.capability({ sessions: 1, cars: 0, lapData: false, pitReport: false, features: RM.featuresOf([]) }).lacks[0].startsWith('No stored laps'));
+});
+
+test('probe: the session with the most cars, its car count and one car\'s laps; never a session\'s laps', async () => {
+	const calls = [];
+	const info = await RM.probe(fakeFetch(calls), 575);
+	assert.strictEqual(info.session.id, 46, 'the session with the most cars');
+	assert.strictEqual(info.sessions, 3);
+	assert.strictEqual(info.cars, 77);
+	assert.strictEqual(info.pitReport, false);
+	assert.deepStrictEqual(info.features, { drivers: false, gps: false, pitStats: false });
+	assert.ok(!calls.some((u) => /LoadSessionLaps/.test(u)));
+	assert.strictEqual(calls.length, 5, 'sessions, availability of each of 3, one car');
+});
+
+test('twins: events of two organizations on one day at one track; a lone event is not one', () => {
+	const two = [
+		{ eid: 575, oid: 25, ed: '2026-12-05', t: 'VIR Full' }, { eid: 574, oid: 5, ed: '2026-12-05', t: 'VIR Full' },
+		{ eid: 576, oid: 25, ed: '2026-12-06', t: 'VIR' }, { eid: 540, oid: 1, ed: '2026-12-03', t: 'Circuit of the Americas' },
+	];
+	assert.deepStrictEqual(Object.keys(RM.twins(two)).sort(), ['574', '575']);
+	assert.deepStrictEqual(RM.twins([]), {});
+});
+
+Promise.all(pending).then(() => console.log('redmist-series: ' + passed + ' passed'));

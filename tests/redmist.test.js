@@ -663,7 +663,7 @@ const LIST = [
 ];
 
 test('events: find ours and whether it is live; suggest by date, track and series; read a pasted link', () => {
-	assert.deepStrictEqual(RM.findEvent(LIST, 540), { id: 540, live: true, name: 'World Racing League - Circuit of the Amerias', org: 'World Racing League', date: '2026-12-03', track: 'Circuit of the Americas', private: false });
+	assert.deepStrictEqual(RM.findEvent(LIST, 540), { id: 540, orgId: 1, live: true, name: 'World Racing League - Circuit of the Amerias', org: 'World Racing League', date: '2026-12-03', track: 'Circuit of the Americas', private: false });
 	assert.strictEqual(RM.findEvent(LIST, '576').live, false);
 	assert.strictEqual(RM.findEvent(LIST, 1), null);
 	const s = RM.suggest(LIST, { start: '2026-12-03', end: '2026-12-06', track: 'COTA - Circuit of the Americas', series: 'World Racing League' });
