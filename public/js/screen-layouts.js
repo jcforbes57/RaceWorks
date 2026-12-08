@@ -297,6 +297,32 @@
 			&& ((a.floatingGroups || []).length === (b.floatingGroups || []).length) && ((a.popoutGroups || []).length === (b.popoutGroups || []).length);
 	}
 
+	/**
+	 * A fingerprint of a built-in preset's definition (its steps), 8 hex digits. A saved arrangement keeps the one of the
+	 * preset it was last in step with, so a changed definition shows up as a different value.
+	 */
+	function presetHash(id) {
+		var p = preset(id);
+		if (!p) { return ''; }
+		var s = JSON.stringify(p.steps), h = 0x811c9dc5;
+		for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+		return ('00000000' + h.toString(16)).slice(-8);
+	}
+
+	/** The built-in preset that changed since this arrangement was kept, {id, label}, or null. hasSaved: the person has an arrangement of it. */
+	function updatedPreset(doc, id, hasSaved) {
+		var p = hasSaved && doc ? preset(id) : null;
+		var seen = p && doc.built ? doc.built[id] : null;
+		return p && seen && seen !== presetHash(id) ? { id: id, label: p.label } : null;
+	}
+
+	/** The built map with this preset marked as up to date (a new object; the doc is not changed). */
+	function stamped(built, id) {
+		var out = Object.assign({}, built || {});
+		if (preset(id)) { out[id] = presetHash(id); }
+		return out;
+	}
+
 	/** The saved document as the screen uses it, or a fresh one when it is missing, of another version or broken. */
 	function read(doc) {
 		var fresh = { v: VERSION, active: DEFAULT, docks: {}, compact: false };
@@ -318,6 +344,12 @@
 			var mine = {};
 			Object.keys(doc.mine).forEach(function (k) { var arr = preset(k) ? cleanArrangement(doc.mine[k]) : null; if (arr) { mine[k] = arr; } });
 			if (Object.keys(mine).length) { out.mine = mine; }
+		}
+		// The built-in presets' definitions as they were when this person's arrangements were last in step with them.
+		if (doc.built && typeof doc.built === 'object' && !Array.isArray(doc.built)) {
+			var built = {};
+			Object.keys(doc.built).forEach(function (k) { if (preset(k) && typeof doc.built[k] === 'string' && /^[0-9a-f]{8}$/.test(doc.built[k])) { built[k] = doc.built[k]; } });
+			if (Object.keys(built).length) { out.built = built; }
 		}
 		var known = function (k) { return !!preset(k) || layouts.some(function (l) { return l.id === k; }); };
 		out.active = known(doc.active) ? doc.active : DEFAULT;
@@ -414,7 +446,7 @@
 	}
 
 	return {
-		landing: landing, NATURAL: NATURAL,
+		landing: landing, NATURAL: NATURAL, presetHash: presetHash, updatedPreset: updatedPreset, stamped: stamped,
 		MAX_LAYOUTS: MAX_LAYOUTS, MAX_NAME: MAX_NAME, cleanName: cleanName, nameProblem: nameProblem, nextLayoutId: nextLayoutId, baseOf: baseOf, choices: choices, sameLayout: sameLayout,
 		VERSION: VERSION, restorable: restorable, MAX_BYTES: MAX_BYTES, PRESETS: PRESETS, DEFAULT: DEFAULT, WHERE: WHERE,
 		preset: preset, plan: plan, size: size, fitsContent: fitsContent, empty: empty, whereText: whereText, fitHeight: fitHeight, needsFit: needsFit, cardIds: cardIds, phoneOrder: phoneOrder, read: read, fit: fit, dockWindows: dockWindows

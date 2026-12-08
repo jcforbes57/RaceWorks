@@ -34,6 +34,7 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 		</span>
 		<span class="sp"></span>
 		<label class="screen-preset">Layout <select id="screen-preset"></select></label><span class="layout-dirty" id="screen-dirty" hidden title="This arrangement differs from the saved layout">modified</span>
+		<span class="preset-note" id="screen-note" role="status" hidden><span id="screen-note-text"></span> <button type="button" class="btn btn-s" id="screen-note-reset" title="Rebuild this layout from the preset as it is now">Reset to see it</button><button type="button" class="preset-note-x" id="screen-note-x" aria-label="Dismiss" title="Dismiss">×</button></span>
 		<button type="button" class="btn btn-s" id="screen-reset" title="Put this layout back as the preset has it">Reset</button>
 		<button type="button" class="btn btn-s" id="screen-add" title="Find, show or open a window: every window with where it is (Ctrl-K)" aria-haspopup="dialog">Windows <kbd>Ctrl K</kbd></button>
 	</div>

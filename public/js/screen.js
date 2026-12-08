@@ -531,6 +531,8 @@
 	function keepLayout() {
 		if (restoring || !api) { return; }
 		try { prefs.docks[prefs.active] = api.toJSON(); } catch (e) { log('layout not read: ' + e.message); return; }
+		// An arrangement kept for the first time is in step with the preset as it is now.
+		if (L.preset(prefs.active) && !(prefs.built || {})[prefs.active]) { prefs.built = L.stamped(prefs.built, prefs.active); }
 		save();
 	}
 
@@ -671,8 +673,26 @@
 		dirtyTimer = setTimeout(function () { if (dirtyEl) { dirtyEl.hidden = !isModified(); } }, 300);
 	}
 
+	/** A built-in preset's definition changed since this person kept their arrangement of it: a line by the Layout list says so. */
+	var noteEl = $('screen-note');
+	function paintPresetNote() {
+		if (!noteEl) { return; }
+		var id = prefs.active;
+		var up = L.preset(id) ? L.updatedPreset(prefs, id, !!(prefs.docks[id] || (prefs.mine || {})[id])) : null;
+		noteEl.hidden = !up;
+		if (up) { $('screen-note-text').textContent = up.label + ' was updated'; }
+	}
+	if (noteEl) {
+		$('screen-note-reset').addEventListener('click', function () { resetLayout(); });
+		$('screen-note-x').addEventListener('click', function () {
+			if (L.preset(prefs.active)) { prefs.built = L.stamped(prefs.built, prefs.active); save(); }
+			paintPresetNote();
+		});
+	}
+
 	/** The Layout list: the built-in presets, then the person's own, then what can be done with them. */
 	function fillLayouts() {
+		paintPresetNote();
 		if (!presetSel) { return; }
 		presetSel.textContent = '';
 		var add = function (parent, value, text) { var o = document.createElement('option'); o.value = value; o.textContent = text; parent.appendChild(o); return o; };
@@ -729,7 +749,7 @@
 			if (!Object.keys(prefs.mine).length) { delete prefs.mine; }
 		}
 		delete prefs.docks[id];
-		if (own) { takeArrangement(own, id); }
+		if (own) { takeArrangement(own, id); } else if (L.preset(id)) { prefs.built = L.stamped(prefs.built, id); }
 		save();
 		if (api) {
 			restoring = true;

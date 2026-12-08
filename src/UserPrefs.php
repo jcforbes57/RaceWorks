@@ -181,6 +181,18 @@ final class UserPrefs {
 				$out['mine'][$name] = $kept;
 			}
 		}
+		if (array_key_exists('built', $doc)) {
+			$built = $doc['built'];
+			if (!is_array($built) || ($built && array_is_list($built)) || count($built) > self::SCREEN_MAX_DOCKS) {
+				return null;
+			}
+			foreach ($built as $name => $hash) {
+				if (!is_string($name) || !preg_match('/^[a-z][a-z0-9-]{0,31}$/', $name) || !is_string($hash) || !preg_match('/^[0-9a-f]{8}$/', $hash)) {
+					return null;
+				}
+				$out['built'][$name] = $hash;
+			}
+		}
 		$docks = $doc['docks'] ?? [];
 		if (!is_array($docks) || count($docks) > self::SCREEN_MAX_DOCKS) {
 			return null;
