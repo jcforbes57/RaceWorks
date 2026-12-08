@@ -1216,6 +1216,8 @@ final class Resources {
 				},
 				'after_save' => function (string $id, array $data, ?array $row): void {
 					if ($row !== null) {
+						// A person's save: a window saving after it merges against these values (Concurrency).
+						scope()->update('strategy_plans', $id, \RaceWorks\Concurrency::stamp($row, \RaceWorks\Concurrency::changedPaths(array_intersect_key($row, $data), $data)), false);
 						\RaceWorks\Plans::touch(scope(), $id);
 						// Name, mode, start or car changed: its session follows.
 						\RaceWorks\Controllers\StrategyController::syncTrackSession(scope(), scope()->find('strategy_plans', $id));

@@ -11,6 +11,8 @@ use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
+use RaceWorks\Concurrency;
+use RaceWorks\ConflictException;
 use RaceWorks\FuelCommands;
 use RaceWorks\FuelJugs;
 use RaceWorks\LapDriver;
@@ -18,21 +20,26 @@ use RaceWorks\PlannedNotes;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
 use RaceWorks\RunSheetTires;
+use RaceWorks\SheetPresence;
 use RaceWorks\Stream;
 use RaceWorks\Telemetry;
 use RaceWorks\Timing;
+use RaceWorks\TimingWriter;
 
 /**
  * Run sheets: the live lap log, in practice, qualifying or race mode.
  * URLs and code call them strategy plans.
  *
- * One person at a time is "in control" and types laps; everyone else views.
- * Control is a lock on the plan row (editor_user_id + editor_seen_at): the
- * editor's browser renews it every 20 seconds, and a lock not renewed for
- * 60 seconds is free for someone else to take. Anyone with strategy.edit can
- * also take over on purpose (the engineer hands off at a driver change).
+ * Everyone with strategy.edit types at once. Every editable record (a lap,
+ * the plan's fields, a run's readings, a planned note, a driver's rates)
+ * carries edit_rev; a save sends the values it started from, and the server
+ * merges field by field (src/Concurrency.php): changes to different fields
+ * all land, and two different values for one field come back as a conflict
+ * the browser asks about. Each tab says who is on the sheet and where they
+ * are typing with its poll (src/SheetPresence.php); official laps come from
+ * one elected writer (src/TimingWriter.php).
  *
- * Viewers poll /state every few seconds. Each save bumps the plan's revision
+ * Everyone polls /state every few seconds. Each save bumps the plan's revision
  * number, so a poll that finds the same revision returns almost nothing.
  *
  * Laps carry ids made in the browser (UUIDv7). Saving the same lap twice
@@ -40,7 +47,6 @@ use RaceWorks\Timing;
  * strategy.js safe: anything not confirmed is simply sent again.
  */
 final class StrategyController {
-	private const LOCK_SECONDS = 60;
 	private const FLAGS = ['P', 'G', 'Y', 'GY', 'YG', 'R', 'B'];
 
 	private const MODES = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', 'race' => 'Race'];
@@ -427,7 +433,6 @@ final class StrategyController {
 				'runs' => $this->runs($plan['id']),
 				'nowMs' => self::nowMs(),
 				'canRuns' => can('strategy.edit') || can('garage.edit'),
-				'editor' => $this->editorInfo($plan),
 				'telemetry' => $telemetry,
 				'zone' => Lookup::eventZone($event),
 				'drivers' => $this->drivers($event['id']),
@@ -450,13 +455,24 @@ final class StrategyController {
 		];
 	}
 
-	/** Polled by every open sheet. Returns laps only when the revision moved. */
+	/**
+	 * Polled by every open sheet. Returns laps only when the revision moved.
+	 * Every poll also says who is on the sheet (presence) and who posts
+	 * official laps (writer). The tab sends its client id; while typing in a
+	 * window, editing=<window>[:<record>]; with a live timing feed, feed=1.
+	 */
 	public function state(Request $request, string $id): Response {
 		$plan = $this->plan($id);
+		$client = self::clientId($request->query('client'));
+		$me = Auth::userId();
+		if ($client !== null && $me !== null) {
+			SheetPresence::seen(scope(), $plan['id'], $client, $me, can('strategy.edit') ? SheetPresence::parseEditing($request->query('editing')) : null);
+		}
 		$payload = [
 			'revision' => (int) $plan['revision'],
-			'editor' => $this->editorInfo($plan),
 			'nowMs' => self::nowMs(),
+			'presence' => SheetPresence::forPlan(scope(), $plan['id'], $me),
+			'writer' => TimingWriter::poll(scope(), $plan, $client, $me, can('strategy.edit') && (string) $request->query('feed', '') === '1'),
 			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
 			// The car's stream (null when it has none): the Stream light and its popover.
 			'stream' => Stream::forPlan(scope(), $plan),
@@ -474,49 +490,18 @@ final class StrategyController {
 		return Response::json($payload);
 	}
 
-	/** take | heartbeat | release */
-	public function control(Request $request, string $id): Response {
-		$plan = $this->plan($id);
-		$body = $request->json();
-		$action = (string) ($body['action'] ?? $request->post('action', ''));
-		$me = Auth::userId();
-		$editor = $this->editorInfo($plan);
-		$now = Time::nowUtc();
-
-		switch ($action) {
-			case 'take':
-				if ($editor['active'] && !$editor['is_me'] && empty($body['force'])) {
-					return Response::json(['error' => 'held', 'editor' => $editor], 409);
-				}
-				scope()->update('strategy_plans', $id, ['editor_user_id' => $me, 'editor_seen_at' => $now], false);
-				if (!$editor['is_me']) {
-					scope()->audit('strategy_plans', $id, 'update', ['control' => 'taken' . ($editor['active'] ? ' from ' . $editor['name'] : '')]);
-				}
-				break;
-			case 'heartbeat':
-				if (!$editor['is_me']) {
-					return Response::json(['error' => 'not_editor', 'editor' => $editor], 409);
-				}
-				scope()->update('strategy_plans', $id, ['editor_seen_at' => $now], false);
-				break;
-			case 'release':
-				if ($editor['is_me']) {
-					scope()->update('strategy_plans', $id, ['editor_user_id' => null, 'editor_seen_at' => null], false);
-				}
-				break;
-			default:
-				return Response::json(['error' => 'unknown action'], 400);
-		}
-		return Response::json(['ok' => true, 'editor' => $this->editorInfo($this->plan($id))]);
+	/** A browser tab's id (a UUID it keeps in sessionStorage), or null. */
+	private static function clientId(mixed $raw): ?string {
+		return is_string($raw) && Uuid::valid($raw) ? $raw : null;
 	}
 
-	/** Save a batch of new or changed laps from the editor's outbox. */
+	/**
+	 * Save a batch of new or changed laps from a browser's outbox. Each lap is
+	 * merged on its own (storeLaps): a lap that clashes with someone else's
+	 * change comes back in `conflicts` and is not written; the rest land.
+	 */
 	public function saveLaps(Request $request, string $id): Response {
 		$plan = $this->plan($id);
-		$editor = $this->editorInfo($plan);
-		if (!$editor['is_me']) {
-			return Response::json(['error' => 'not_editor', 'editor' => $editor], 409);
-		}
 		$incoming = $request->json()['laps'] ?? null;
 		if (!is_array($incoming) || count($incoming) > 500) {
 			return Response::json(['error' => 'Send laps as a list (at most 500 at a time).'], 400);
@@ -525,15 +510,21 @@ final class StrategyController {
 		$saved = [];
 		$rejected = [];
 		$absorbed = [];
+		$conflicts = [];
+		$mergedInto = [];
 
-		scope()->transaction(function ($s) use ($incoming, $plan, $people, &$saved, &$rejected, &$absorbed) {
-			$this->storeLaps($s, $plan, $incoming, $people, $saved, $rejected, $absorbed);
+		scope()->transaction(function ($s) use ($incoming, $plan, $people, &$saved, &$rejected, &$absorbed, &$conflicts, &$mergedInto) {
+			$this->storeLaps($s, $plan, $incoming, $people, $saved, $rejected, $absorbed, $conflicts, $mergedInto);
 		});
+		SheetPresence::saved(scope(), $plan['id'], self::clientId($request->json()['client'] ?? null));
 		RunSheetTires::rebuild(scope(), $plan['id']);
 		RunSheetTires::syncInstalled(scope(), $plan['id']);
 		FuelJugs::ensureStops(scope(), $plan['id']);
 		self::syncTrackSession(scope(), $plan);
-		$this->saveSummary($plan['id'], $request->json()['summary'] ?? null);
+		// The summary came worked out with these laps in: kept when they all landed and nothing else changed the sheet.
+		if (!$conflicts && ($request->json()['summary_rev'] ?? null) === (int) $plan['revision']) {
+			$this->saveSummary($plan['id'], $request->json()['summary'] ?? null, (int) $plan['revision'] + 1);
+		}
 		$revision = \RaceWorks\Plans::revision(scope(), $plan['id']);
 		return Response::json([
 			'ok' => true,
@@ -541,6 +532,9 @@ final class StrategyController {
 			'saved' => $saved,
 			'rejected' => array_values(array_filter($rejected)),
 			'absorbed' => $absorbed,
+			// A new lap typed on a lap number someone else's row already had: merged into that row (mine => theirs).
+			'merged_into' => (object) $mergedInto,
+			'conflicts' => $conflicts,
 			'planned_notes' => (object) PlannedNotes::forPlan(scope(), $plan['id']),
 			// The saved rows as stored now, with anything telemetry filled.
 			'laps' => array_values(array_filter($this->laps($plan['id']), fn ($l) => in_array($l['id'], $saved, true))),
@@ -550,10 +544,6 @@ final class StrategyController {
 	/** Set or clear the note on a lap that has no row yet: {seq, note}, or merge it into the row that arrived in place of `replaces`. */
 	public function savePlannedNote(Request $request, string $id): Response {
 		$plan = $this->plan($id);
-		$editor = $this->editorInfo($plan);
-		if (!$editor['is_me']) {
-			return Response::json(['error' => 'not_editor', 'editor' => $editor], 409);
-		}
 		$body = $request->json();
 		$seq = $body['seq'] ?? null;
 		$note = $body['note'] ?? null;
@@ -561,7 +551,15 @@ final class StrategyController {
 		if (!is_int($seq) || $seq < 1 || $seq > 5000 || ($note !== null && !is_string($note)) || ($replaces !== null && !is_string($replaces))) {
 			return Response::json(['error' => 'Send a lap number and a note.'], 400);
 		}
-		$where = PlannedNotes::set(scope(), $plan['id'], $seq, $note, $replaces);
+		// base.note: the note as the page showed it.
+		$base = Concurrency::base($body);
+		$baseNote = $base['note'] ?? null;
+		try {
+			$where = PlannedNotes::set(scope(), $plan['id'], $seq, $note, $replaces, $base !== null && array_key_exists('note', $base) && ($baseNote === null || is_string($baseNote)), is_string($baseNote) ? $baseNote : null);
+		} catch (ConflictException $e) {
+			return self::conflictReply($e);
+		}
+		SheetPresence::saved(scope(), $plan['id'], self::clientId($body['client'] ?? null));
 		$this->bumpPlan($plan['id']);
 		return Response::json([
 			'ok' => true,
@@ -572,13 +570,28 @@ final class StrategyController {
 		]);
 	}
 
+	/** The lap fields people edit, compared one by one when two saves meet (Concurrency). */
+	private const LAP_FIELDS = ['flag', 'driver_person_id', 'lap_ms', 'is_pit', 'full_tank', 'fuel_save', 'excluded',
+		'fuel_in_car_l', 'fuel_added_l', 'seconds_plugged', 'dash_fuel_used_l', 'notes', 'deleted'];
+	private const LAP_LABELS = ['flag' => 'Flag', 'driver_person_id' => 'Driver', 'lap_ms' => 'Lap time', 'is_pit' => 'Pit stop',
+		'full_tank' => 'Filled to full', 'fuel_save' => 'Fuel save', 'excluded' => 'Left out of averages', 'fuel_in_car_l' => 'Fuel in car',
+		'fuel_added_l' => 'Fuel added', 'seconds_plugged' => 'Seconds plugged', 'dash_fuel_used_l' => 'Used dash', 'notes' => 'Notes',
+		'deleted' => 'Deleted', 'stop_data' => 'Stop'];
+
 	/**
 	 * Store one saveLaps batch inside the plan's transaction: lock the plan,
 	 * write each lap, then settle drivers (LapDriver) and reconcile.
 	 *
+	 * A lap sent with base (the row as that browser last had it) and a
+	 * base_rev older than the row's edit_rev met another person's save: the
+	 * two are merged field by field, and a clash leaves the lap unwritten
+	 * with a conflict in $conflicts. A new lap on a lap number another
+	 * person's row already has is the same lap: merged into that row against
+	 * an empty base ($mergedInto: mine => theirs).
+	 *
 	 * @param array<string, int> $people
 	 */
-	public function storeLaps(Scope $s, array $plan, array $incoming, array $people, array &$saved, array &$rejected, array &$absorbed): void {
+	public function storeLaps(Scope $s, array $plan, array $incoming, array $people, array &$saved, array &$rejected, array &$absorbed, array &$conflicts = [], array &$mergedInto = []): void {
 		$created = [];
 		$driverSet = [];
 		// Lock the plan row first: telemetry filling this sheet takes the
@@ -596,28 +609,35 @@ final class StrategyController {
 				continue;
 			}
 			if ($existing !== null) {
-				if ($row['driver_person_id'] !== null && $row['driver_person_id'] !== $existing['driver_person_id']) {
-					$driverSet[$row['id']] = $existing['driver_person_id'];
+				$base = Concurrency::base($lap);
+				if ($base !== null && Concurrency::baseRev($lap) !== (int) $existing['edit_rev']) {
+					$merged = $this->mergeLap($row, $existing, $this->lapView($base, true), $plan, $conflicts);
+					if ($merged === null) {
+						$conflicts[array_key_last($conflicts)]['sent_id'] = $row['id'];
+						continue;
+					}
+					$row = $merged;
 				}
-				if ($row['driver_person_id'] === $existing['driver_person_id']) {
-					unset($row['driver_carried']);
-				}
-				$kept = Telemetry::dashSource(Telemetry::keepFilled($row, $existing, Auth::userId(),
-					isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
-					isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null,
-					isset($lap['dash_seen']) && is_numeric($lap['dash_seen']) ? (float) $lap['dash_seen'] : null), $existing, Telemetry::DASH_TYPED);
-				if (!empty($kept['_dash_restored'])) {
-					$kept['dash_fuel_source'] = Telemetry::DASH_TELEMETRY;   // a cleared typed reading: telemetry's is back
-				}
-				unset($kept['_dash_restored']);
-				$s->update('strategy_laps', $row['id'], array_diff_key($kept, ['id' => 1]), false);
-				if ((int) $existing['is_pit'] === 0 && (int) ($s->find('strategy_laps', $row['id'])['is_pit'] ?? 0) === 1) {
-					LapDriver::pitTicked($s, $row['id']);
-				} elseif ((int) $existing['is_pit'] === 1 && empty($row['is_pit'])) {
-					LapDriver::pitUnticked($s, $row['id']);
-				}
+				$this->updateLap($s, $plan, $row, $existing, $lap, $driverSet);
 			} else {
 				$row = Telemetry::absorbTwin($s, $plan['id'], $row, $absorbed);
+				$twin = $row['deleted_at'] === null ? $s->one(
+					'SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND seq = :seq AND deleted_at IS NULL AND id <> :id ORDER BY created_at LIMIT 1',
+					['plan' => $plan['id'], 'seq' => $row['seq'], 'id' => $row['id']],
+				) : null;
+				if ($twin !== null) {
+					// Someone else's row for this lap: the same lap, typed twice.
+					$merged = $this->mergeLap(['id' => $twin['id'], 'seq' => (int) $twin['seq']] + $row, $twin, $this->lapView(null), $plan, $conflicts, 'insert');
+					if ($merged === null) {
+						// The lap this browser sent, so it knows which of its laps waits for an answer.
+						$conflicts[array_key_last($conflicts)]['sent_id'] = $row['id'];
+						continue;
+					}
+					$this->updateLap($s, $plan, $merged, $twin, [], $driverSet);
+					$mergedInto[$row['id']] = $twin['id'];
+					$saved[] = $twin['id'];
+					continue;
+				}
 				if (!array_key_exists('dash_fuel_source', $row)) {
 					$row = Telemetry::dashSource($row, null, Telemetry::DASH_TYPED);
 				}
@@ -628,7 +648,8 @@ final class StrategyController {
 					$row['driver_person_id'] = null;
 					$row['driver_carried'] = 0;
 				}
-				PlannedNotes::insertLap($s, $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()]);
+				PlannedNotes::insertLap($s, $row + ['plan_id' => $plan['id'], 'created_by' => Auth::userId()]
+					+ Concurrency::stamp([], Concurrency::changedPaths($this->lapView(null), $this->lapView($row))));
 				$created[$row['id']] = $row;
 				if ($row['driver_person_id'] !== null) {
 					$driverSet[$row['id']] = null;
@@ -651,7 +672,140 @@ final class StrategyController {
 			LapDriver::cascade($s, $plan['id'], $rid, $was);
 		}
 		Telemetry::reconcile($s, $plan['id']);
-		\RaceWorks\Plans::touch($s, $plan['id'], ['editor_seen_at' => Time::nowUtc()]);
+		\RaceWorks\Plans::touch($s, $plan['id']);
+	}
+
+	/** Write a person's save over a stored lap: telemetry's values kept where it owns them (keepFilled), the pit tick's driver rules. */
+	private function updateLap(Scope $s, array $plan, array $row, array $existing, array $lap, array &$driverSet): void {
+		if ($row['driver_person_id'] !== null && $row['driver_person_id'] !== $existing['driver_person_id']) {
+			$driverSet[$row['id']] = $existing['driver_person_id'];
+		}
+		if ($row['driver_person_id'] === $existing['driver_person_id']) {
+			unset($row['driver_carried']);
+		}
+		$kept = Telemetry::dashSource(Telemetry::keepFilled($row, $existing, Auth::userId(),
+			isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
+			isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null,
+			isset($lap['dash_seen']) && is_numeric($lap['dash_seen']) ? (float) $lap['dash_seen'] : null), $existing, Telemetry::DASH_TYPED);
+		if (!empty($kept['_dash_restored'])) {
+			$kept['dash_fuel_source'] = Telemetry::DASH_TELEMETRY;   // a cleared typed reading: telemetry's is back
+		}
+		unset($kept['_dash_restored']);
+		$changed = Concurrency::changedPaths($this->lapView($existing), $this->lapView(array_merge($existing, $kept)));
+		$s->update('strategy_laps', $row['id'], array_diff_key($kept, ['id' => 1]) + Concurrency::stamp($existing, $changed), false);
+		if ((int) $existing['is_pit'] === 0 && (int) ($s->find('strategy_laps', $row['id'])['is_pit'] ?? 0) === 1) {
+			LapDriver::pitTicked($s, $row['id']);
+		} elseif ((int) $existing['is_pit'] === 1 && empty($row['is_pit'])) {
+			LapDriver::pitUnticked($s, $row['id']);
+		}
+	}
+
+	/**
+	 * A lap as the merge compares it: the editable fields, a driver only when typed (a carried copy counts as
+	 * none), deleted as 0/1, and the stop's data leaf by leaf (stop_data.readings.FL.kpa). $raw: a browser's
+	 * copy, whose stop data is cleaned first so it rounds like the stored one. Null: a lap nobody has typed.
+	 */
+	private function lapView(?array $r, bool $raw = false): array {
+		$v = ['flag' => null, 'driver_person_id' => null, 'lap_ms' => null, 'is_pit' => 0, 'full_tank' => 0, 'fuel_save' => 0, 'excluded' => 0,
+			'fuel_in_car_l' => null, 'fuel_added_l' => null, 'seconds_plugged' => null, 'dash_fuel_used_l' => null, 'notes' => null, 'deleted' => 0];
+		if ($r === null) {
+			return $v;
+		}
+		foreach (self::LAP_FIELDS as $f) {
+			if (array_key_exists($f, $r) && $f !== 'deleted' && $f !== 'driver_person_id') {
+				$v[$f] = in_array($f, ['is_pit', 'full_tank', 'fuel_save', 'excluded'], true) ? (int) (bool) $r[$f] : $r[$f];
+			}
+		}
+		$v['driver_person_id'] = !empty($r['driver_carried']) || !empty($r['driver_prefilled']) ? null : ($r['driver_person_id'] ?? null);
+		$v['deleted'] = !empty($r['deleted']) || !empty($r['deleted_at']) ? 1 : 0;
+		$stop = $r['stop_data'] ?? null;
+		if ($raw) {
+			$stop = $this->cleanStop($stop);
+		}
+		$stop = is_string($stop) ? json_decode($stop, true) : $stop;
+		return $v + Concurrency::flatten(is_array($stop) ? $stop : [], 'stop_data');
+	}
+
+	/**
+	 * Merge a person's lap ($row, cleaned) with the stored one against their base. Returns the row to write
+	 * (their unchanged fields replaced by what is stored now), or null after adding a conflict.
+	 */
+	private function mergeLap(array $row, array $existing, array $base, array $plan, array &$conflicts, string $kind = 'edit'): ?array {
+		$current = $this->lapView($existing);
+		$mine = $this->lapView($row);
+		$keys = array_values(array_unique(array_merge(array_keys($base), array_keys($current), array_keys($mine))));
+		// A stop reading missing from the base was blank there.
+		$base += array_fill_keys($keys, null);
+		// Fields telemetry or timing filled are settled by keepFilled, as for one person.
+		$skip = [];
+		if (!in_array($existing['lap_source'] ?? null, [null, Timing::MANUAL], true)) {
+			$skip[] = 'lap_ms';
+		}
+		if ((int) ($existing['telemetry_flag'] ?? 0) === 1) {
+			$skip[] = 'flag';
+		}
+		if ((int) ($existing['telemetry_pit'] ?? 0) === 1 && (int) ($existing['telemetry_pit_crew'] ?? 0) === 0) {
+			array_push($skip, 'is_pit', 'full_tank');
+		}
+		if (($existing['dash_fuel_source'] ?? null) === Telemetry::DASH_TELEMETRY) {
+			$skip[] = 'dash_fuel_used_l';
+		}
+		$compare = array_values(array_diff($keys, $skip, ['deleted']));
+		$fields = [];
+		$conflictKind = $kind;
+		if ($mine['deleted'] === 1 && $base['deleted'] === 0) {
+			$fields = $current['deleted'] === 1 ? [] : Concurrency::theirChanges($current, $base, $compare);
+			$conflictKind = 'delete_mine';
+		} elseif ($current['deleted'] === 1 && $base['deleted'] === 0) {
+			$fields = [['path' => 'deleted', 'base' => 0, 'mine' => 0, 'theirs' => 1]];
+			$conflictKind = 'deleted_theirs';
+		}
+		$m = Concurrency::merge($current, $base, $mine, $compare, $skip);
+		if (!$fields && $m['conflicts']) {
+			$fields = $m['conflicts'];
+			$conflictKind = $kind;
+		}
+		if ($fields) {
+			$now = array_values(array_filter($this->laps($plan['id'], true), fn ($l) => $l['id'] === $existing['id']));
+			$conflicts[] = Concurrency::conflict(['type' => 'lap', 'id' => $existing['id'], 'label' => $this->lapLabel($existing)],
+				$conflictKind, $fields, self::LAP_LABELS, $existing, $now[0] ?? null);
+			return null;
+		}
+		foreach (self::LAP_FIELDS as $f) {
+			if ($f === 'deleted' || in_array($f, $m['changed'], true)) {
+				continue;
+			}
+			$row[$f] = $existing[$f];
+			if ($f === 'driver_person_id') {
+				$row['driver_carried'] = (int) $existing['driver_carried'];
+			}
+		}
+		if (!in_array('deleted', $m['changed'], true) && $mine['deleted'] === $base['deleted']) {
+			$row['deleted_at'] = $existing['deleted_at'];
+		}
+		$stopPaths = array_filter($m['changed'], fn ($k) => str_starts_with($k, 'stop_data.'));
+		if (!$stopPaths) {
+			$row['stop_data'] = $existing['stop_data'];
+		} else {
+			$flat = array_filter($current, fn ($k) => str_starts_with($k, 'stop_data.'), ARRAY_FILTER_USE_KEY);
+			foreach ($stopPaths as $k) {
+				$flat[$k] = $m['merged'][$k];
+			}
+			$doc = Concurrency::unflatten($flat)['stop_data'] ?? [];
+			$row['stop_data'] = $doc ? json_encode($doc, JSON_UNESCAPED_UNICODE) : null;
+		}
+		return $row;
+	}
+
+	/** "Lap 12", "P2" for a pace row, as the sheet numbers them (pace rows don't count as laps). */
+	private function lapLabel(array $lap): string {
+		$plan = $lap['plan_id'];
+		$pace = $lap['flag'] === 'P';
+		$n = (int) scope()->value(
+			"SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL AND seq <= :seq AND (flag = 'P') = :pace",
+			['p' => $plan, 'seq' => (int) $lap['seq'], 'pace' => $pace ? 1 : 0],
+		);
+		return ($pace ? 'P' : 'Lap ') . max(1, $n);
 	}
 
 	/**
@@ -661,11 +815,8 @@ final class StrategyController {
 	 */
 	public function telemetry(Request $request, string $id): Response {
 		$plan = $this->plan($id);
-		// Like typing laps: whoever is in control decides, or anyone with
-		// strategy.edit while nobody is.
-		$editor = $this->editorInfo($plan);
-		if ($editor['active'] && !$editor['is_me']) {
-			return $this->fillReply($request, $id, $editor['name'] . ' is in control of the lap log. Take control to change telemetry fill.', true);
+		if (($settled = $this->fillSettled($request, $plan, 'telemetry_fill', 'Telemetry fill')) !== null) {
+			return $settled;
 		}
 		if (self::fillParam($request)) {
 			$base = (int) scope()->value(
@@ -701,6 +852,11 @@ final class StrategyController {
 		if ($assetId === null) {
 			return Response::json(['error' => 'Choose the car for this run sheet first.'], 422);
 		}
+		// seen: the newest command the page showed (a page that sends none presses as before).
+		$clash = array_key_exists('seen', $request->json()) ? $this->pressClash($assetId, $kind, is_string($clientId) ? $clientId : null, $request->json()['seen']) : null;
+		if ($clash !== null) {
+			return self::conflictReply(new ConflictException([$clash]));
+		}
 		try {
 			$press = FuelCommands::press(scope(), $assetId, $kind, Auth::userId(), is_string($clientId) ? $clientId : null);
 		} catch (\InvalidArgumentException $e) {
@@ -717,19 +873,47 @@ final class StrategyController {
 		]);
 	}
 
+	/** Two people pressing for the same stop: a press of this kind made within this long, that the presser hadn't seen, asks first. */
+	private const PRESS_CLASH_S = 120;
+
+	/**
+	 * Someone else pressed the same button for the car moments ago, and this page hadn't shown it ($seen: the id
+	 * of the newest command it had shown, or null). Pressing again would refuel or undo twice: a conflict, unless
+	 * this is a resend of a press already stored (its client id). "Use mine" sends seen = that command.
+	 */
+	private function pressClash(string $assetId, string $kind, ?string $clientId, mixed $seen): ?array {
+		if ($clientId !== null && scope()->value('SELECT 1 FROM fuel_commands WHERE team_id = :team_id AND client_id = :c', ['c' => $clientId])) {
+			return null;
+		}
+		$recent = scope()->one(
+			'SELECT id, kind, created_by, created_at FROM fuel_commands WHERE team_id = :team_id AND asset_id = :a AND kind = :k
+			 AND created_at >= UTC_TIMESTAMP(3) - INTERVAL ' . self::PRESS_CLASH_S . ' SECOND ORDER BY created_at DESC LIMIT 1',
+			['a' => $assetId, 'k' => $kind],
+		);
+		if ($recent === null || $recent['id'] === $seen) {
+			return null;
+		}
+		$label = $kind === 'undo' ? 'Undo last refuel' : 'Refuelled now';
+		return Concurrency::conflict(['type' => 'fuel_command', 'id' => $recent['id'], 'label' => $label], 'edit',
+			[['path' => 'press', 'base' => null, 'mine' => 'press', 'theirs' => 'pressed']], ['press' => $label],
+			['edited_by' => $recent['created_by'], 'edited_at' => $recent['created_at'], 'edit_rev' => 0], ['id' => $recent['id'], 'kind' => $recent['kind']]);
+	}
+
 	/**
 	 * Official laps for this sheet's car, sent by the page's Race Monitor
 	 * feed (field-timing.js): {session: {key, name}, car, sent_ms, laps:
 	 * [{lap, lap_ms, total_ms, crossed_ms}]}. crossed_ms is on the browser's
 	 * clock; sent_ms (the browser's clock when sent) puts it on the server's.
-	 * Any browser with strategy.edit may send: a lap is kept once per car.
+	 * Only the elected writer's posts are taken (TimingWriter); client is the
+	 * tab's id. A lap is kept once per car.
 	 */
 	public function timing(Request $request, string $id): Response {
 		$plan = $this->plan($id);
-		if (($refused = $this->notWriter($plan)) !== null) {
-			return $refused;
-		}
 		$body = $request->json();
+		// One writer posts official laps (TimingWriter): the bridge, or the tab holding the lease.
+		if (($writer = TimingWriter::refuse(scope(), $plan, self::clientId($body['client'] ?? null))) !== null) {
+			return Response::json(['error' => 'not_writer', 'writer' => $writer], 409);
+		}
 		$entry = $plan['entry_id'] ? scope()->one('SELECT asset_id, race_number FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
 		$car = trim((string) ($body['car'] ?? ''));
 		if ($entry === null || $entry['asset_id'] === null || $car === '' || (string) $entry['race_number'] !== $car) {
@@ -758,9 +942,8 @@ final class StrategyController {
 	 */
 	public function timingFill(Request $request, string $id): Response {
 		$plan = $this->plan($id);
-		$editor = $this->editorInfo($plan);
-		if ($editor['active'] && !$editor['is_me']) {
-			return $this->fillReply($request, $id, $editor['name'] . ' is in control of the lap log. Take control to change live timing.', true);
+		if (($settled = $this->fillSettled($request, $plan, 'timing_fill', 'Live timing')) !== null) {
+			return $settled;
 		}
 		if (self::fillParam($request)) {
 			scope()->update('strategy_plans', $id, [
@@ -777,6 +960,24 @@ final class StrategyController {
 		}
 		$this->bumpPlan($id);
 		return $this->fillReply($request, $id, $message);
+	}
+
+	/**
+	 * A fill switch already at the setting asked for (someone else switched it first, and this page hadn't
+	 * seen it yet): nothing to do, so a fill already running keeps where it started. Null: go ahead.
+	 */
+	private function fillSettled(Request $request, array $plan, string $column, string $label): ?Response {
+		$on = self::fillParam($request) ? 1 : 0;
+		if ((int) $plan[$column] === $on) {
+			return $this->fillReply($request, $plan['id'], $label . ($on ? ' is already on.' : ' is already off.'));
+		}
+		scope()->update('strategy_plans', $plan['id'], Concurrency::stamp($plan, [$column]), false);
+		return null;
+	}
+
+	/** A save refused by a merge: 409 with the conflicts (Concurrency::conflict). */
+	private static function conflictReply(ConflictException $e): Response {
+		return Response::json(['error' => 'conflict', 'conflicts' => $e->conflicts], 409);
 	}
 
 	/** The fill switch's new setting, from a form ("fill" = 1) or the run sheet's lights (JSON). */
@@ -933,30 +1134,33 @@ final class StrategyController {
 		return $out;
 	}
 
-	/** The editor's page sends its summary when the stored one is out of date. */
+	/**
+	 * A sheet sends its summary when the stored one is out of date, with rev:
+	 * the sheet revision it was worked out from. It is kept only while that is
+	 * still the plan's revision, so a page that hasn't seen the latest laps
+	 * never writes old figures (kept: false).
+	 */
 	public function summary(Request $request, string $id): Response {
 		$plan = $this->plan($id);
-		if (($refused = $this->notWriter($plan)) !== null) {
-			return $refused;
-		}
-		$this->saveSummary($plan['id'], $request->json()['summary'] ?? null);
-		return Response::json(['ok' => true]);
+		$rev = $request->json()['rev'] ?? null;
+		return Response::json(['ok' => true, 'kept' => is_int($rev) && $this->saveSummary($plan['id'], $request->json()['summary'] ?? null, $rev)]);
 	}
 
-	private function saveSummary(string $planId, mixed $summary): void {
+	/** Store a summary worked out at sheet revision $rev, if the plan is still at it. */
+	private function saveSummary(string $planId, mixed $summary, int $rev): bool {
 		if (!is_array($summary)) {
-			return;
+			return false;
 		}
 		$int = fn ($v, int $max) => is_numeric($v) && $v > 0 && $v < $max ? (int) round((float) $v) : null;
 		$fuel = is_numeric($summary['fuel_per_lap_l'] ?? null) && $summary['fuel_per_lap_l'] > 0 && $summary['fuel_per_lap_l'] < 100
 			? round((float) $summary['fuel_per_lap_l'], 4) : null;
 		$fuelLaps = $int($summary['fuel_laps'] ?? null, 100000);
-		scope()->update('strategy_plans', $planId, [
-			'summary_best_ms' => $int($summary['best_ms'] ?? null, 3_600_000),
-			'summary_avg_green_ms' => $int($summary['avg_green_ms'] ?? null, 3_600_000),
-			'summary_fuel_per_lap_l' => $fuelLaps ? $fuel : null,
-			'summary_fuel_laps' => $fuel !== null ? $fuelLaps : null,
-		], false);
+		return scope()->execute(
+			'UPDATE strategy_plans SET summary_best_ms = :best, summary_avg_green_ms = :avg, summary_fuel_per_lap_l = :fuel, summary_fuel_laps = :laps, summary_rev = :rev
+			 WHERE id = :id AND team_id = :team_id AND revision = :rev',
+			['id' => $planId, 'rev' => $rev, 'best' => $int($summary['best_ms'] ?? null, 3_600_000), 'avg' => $int($summary['avg_green_ms'] ?? null, 3_600_000),
+				'fuel' => $fuelLaps ? $fuel : null, 'laps' => $fuel !== null ? $fuelLaps : null],
+		) > 0 || (int) scope()->value('SELECT summary_rev FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $planId]) === $rev;
 	}
 
 	/**
@@ -1174,6 +1378,13 @@ final class StrategyController {
 		if (!in_array($mode, ['rig', 'jugs'], true)) {
 			return Response::json(['error' => 'fueling must be rig or jugs'], 422);
 		}
+		$base = Concurrency::base($request->json());
+		$event = scope()->findOrFail('events', $plan['event_id']);
+		$m = $base !== null && array_key_exists('fueling', $base) ? Concurrency::merge($event, $base, ['fueling' => $mode], ['fueling']) : null;
+		if ($m !== null && $m['conflicts']) {
+			return self::conflictReply(new ConflictException([Concurrency::conflict(['type' => 'event', 'id' => $event['id'], 'label' => 'Fueling'], 'edit',
+				$m['conflicts'], ['fueling' => 'Jugs or rig'], null, ['fueling' => $event['fueling']])]));
+		}
 		scope()->update('events', $plan['event_id'], ['fueling' => $mode]);   // audited with the before and after
 		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE team_id = :team_id AND event_id = :event', ['event' => $plan['event_id']]);
 		$fresh = $this->plan($id);
@@ -1187,22 +1398,57 @@ final class StrategyController {
 	public function saveDrivers(Request $request, string $id): Response {
 		$plan = $this->plan($id);
 		$unit = fuel_unit();
-		foreach ((array) $request->post('rate', []) as $assignmentId => $values) {
-			$assignment = scope()->find('event_assignments', (string) $assignmentId);
-			if ($assignment === null || $assignment['event_id'] !== $plan['event_id'] || !is_array($values)) {
-				continue;
-			}
+		$rates = function (array $values) use ($unit): array {
 			$data = [];
 			foreach (['green', 'caution', 'save'] as $k) {
-				$raw = str_replace(',', '.', trim((string) ($values[$k] ?? '')));
+				if (!array_key_exists($k, $values)) {
+					continue;
+				}
+				$raw = str_replace(',', '.', trim((string) $values[$k]));
 				$data['fuel_' . $k . '_l'] = (is_numeric($raw) && (float) $raw > 0 && (float) $raw < 50)
 					? round((float) Units::toLitres((float) $raw, $unit), 3)
 					: null;
 			}
-			scope()->update('event_assignments', $assignment['id'], $data);
+			return $data;
+		};
+		$bases = (array) $request->post('rate_base', []);
+		$clashed = [];
+		foreach ((array) $request->post('rate', []) as $assignmentId => $values) {
+			if (!is_array($values)) {
+				continue;
+			}
+			// The rates the page showed (rate_base): someone else's change since is kept, and a clash is not saved.
+			$clash = scope()->transaction(function () use ($assignmentId, $values, $bases, $rates, $plan): ?string {
+				$assignment = Concurrency::lock(scope(), 'event_assignments', (string) $assignmentId);
+				if ($assignment === null || $assignment['event_id'] !== $plan['event_id']) {
+					return null;
+				}
+				$data = $rates($values + ['green' => '', 'caution' => '', 'save' => '']);
+				$base = is_array($bases[$assignmentId] ?? null) ? $rates($bases[$assignmentId]) : null;
+				if ($base !== null) {
+					$m = Concurrency::merge($assignment, $base, $data, array_keys($data));
+					if ($m['conflicts']) {
+						$who = $assignment['edited_by'] ? db()->value('SELECT name FROM users WHERE id = :id', ['id' => $assignment['edited_by']]) : null;
+						$name = scope()->value('SELECT COALESCE(NULLIF(nickname, \'\'), first_name) FROM people WHERE id = :id AND team_id = :team_id', ['id' => $assignment['person_id']]);
+						return $name . ($who ? ' (changed by ' . $who . ')' : '');
+					}
+					$data = array_intersect_key($m['merged'], array_flip($m['changed']));
+				}
+				if ($data) {
+					scope()->update('event_assignments', $assignment['id'], $data + Concurrency::stamp($assignment, Concurrency::changedPaths(array_intersect_key($assignment, $data), $data)));
+				}
+				return null;
+			});
+			if ($clash !== null) {
+				$clashed[] = $clash;
+			}
 		}
 		\RaceWorks\Plans::touchEvent(scope(), $plan['event_id']);
-		flash('Driver fuel rates saved. Every plan at this event uses them.');
+		if ($clashed) {
+			flash('Not saved for ' . implode(', ', $clashed) . ': their rates changed since this page opened. Check them and save again.', 'error');
+		} else {
+			flash('Driver fuel rates saved. Every plan at this event uses them.');
+		}
 		return redirect('/strategy/' . $id . '#driver-rates');
 	}
 
@@ -1214,24 +1460,32 @@ final class StrategyController {
 	public function saveFuelPlan(Request $request, string $id): Response {
 		$plan = $this->plan($id);
 		$body = $request->json();
-		$data = [];
-		foreach (['start_fuel_l' => 500, 'transit_fuel_l' => 100, 'pumpout_l' => 500, 'dash_start_l' => 500, 'dash_end_l' => 500, 'fuel_per_lap_l' => 50] as $key => $max) {
-			if (!array_key_exists($key, $body)) {
-				continue;
+		$clean = function (array $src) use ($plan): array {
+			$data = [];
+			foreach (['start_fuel_l' => 500, 'transit_fuel_l' => 100, 'pumpout_l' => 500, 'dash_start_l' => 500, 'dash_end_l' => 500, 'fuel_per_lap_l' => 50] as $key => $max) {
+				if (!array_key_exists($key, $src)) {
+					continue;
+				}
+				$v = $src[$key];
+				$data[$key] = ($v === null || $v === '') ? null : (is_numeric($v) && (float) $v >= 0 && (float) $v <= $max ? round((float) $v, 3) : ($plan[$key] ?? null));
 			}
-			$v = $body[$key];
-			$data[$key] = ($v === null || $v === '') ? null : (is_numeric($v) && (float) $v >= 0 && (float) $v <= $max ? round((float) $v, 3) : ($plan[$key] ?? null));
-		}
-		if (array_key_exists('intended_laps', $body)) {
-			$v = $body['intended_laps'];
-			$data['intended_laps'] = is_numeric($v) && (int) $v >= 0 && (int) $v <= 2000 ? (int) $v : null;
-		}
+			if (array_key_exists('intended_laps', $src)) {
+				$v = $src['intended_laps'];
+				$data['intended_laps'] = is_numeric($v) && (int) $v >= 0 && (int) $v <= 2000 ? (int) $v : null;
+			}
+			return $data;
+		};
+		$data = $clean($body);
 		if (array_key_exists('fuel_per_lap_l', $data) && $data['fuel_per_lap_l'] === null) {
 			unset($data['fuel_per_lap_l']);   // required on the plan
 		}
-		if ($data) {
-			scope()->update('strategy_plans', $id, $data);
+		$base = Concurrency::base($body);
+		try {
+			$this->savePlanFields($id, $data, $base === null ? null : $clean($base), self::FUEL_PLAN_LABELS);
+		} catch (ConflictException $e) {
+			return self::conflictReply($e);
 		}
+		SheetPresence::saved(scope(), $id, self::clientId($body['client'] ?? null));
 		$warning = null;
 		foreach (['start' => 'odo_start', 'end' => 'odo_end'] as $which => $key) {
 			if (array_key_exists($key, $body)) {
@@ -1244,6 +1498,38 @@ final class StrategyController {
 		\RaceWorks\Plans::touch(scope(), $id);
 		$fresh = $this->plan($id);
 		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh), 'warning' => $warning]);
+	}
+
+	private const FUEL_PLAN_LABELS = ['start_fuel_l' => 'Start fuel', 'transit_fuel_l' => 'Transit fuel', 'pumpout_l' => 'Pumped out',
+		'dash_start_l' => 'Dash at start', 'dash_end_l' => 'Dash at end', 'fuel_per_lap_l' => 'Fuel per lap', 'intended_laps' => 'Intended laps'];
+
+	/**
+	 * Save some of the plan's fields from a window, merged with what is stored against the values the window
+	 * started from ($base; null from a page that sends none: its values are written as they are). Only the
+	 * fields this person changed are written; a field someone else changed to another value throws
+	 * ConflictException and nothing is written. Returns the fields written.
+	 *
+	 * @param array<string, mixed> $data
+	 * @param array<string, string> $labels
+	 */
+	private function savePlanFields(string $id, array $data, ?array $base, array $labels): array {
+		return scope()->transaction(function () use ($id, $data, $base, $labels): array {
+			$stored = Concurrency::lock(scope(), 'strategy_plans', $id);
+			$apply = $data;
+			if ($base !== null) {
+				$m = Concurrency::merge($stored, $base, $data, array_keys($data));
+				if ($m['conflicts']) {
+					throw new ConflictException([Concurrency::conflict(['type' => 'plan', 'id' => $id, 'label' => (string) $stored['name']], 'edit',
+						$m['conflicts'], $labels, $stored, $this->planPayload($stored))]);
+				}
+				$apply = array_intersect_key($m['merged'], array_flip($m['changed']));
+			}
+			if ($apply) {
+				scope()->update('strategy_plans', $id, $apply);
+				scope()->update('strategy_plans', $id, Concurrency::stamp($stored, Concurrency::changedPaths(array_intersect_key($stored, $apply), $apply)), false);
+			}
+			return $apply;
+		});
 	}
 
 	/**
@@ -1270,9 +1556,15 @@ final class StrategyController {
 			$run = (int) scope()->value("SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL AND COALESCE(flag, 'G') <> 'P'", ['p' => $id]);
 			$lap = min($lap, $run);
 		}
-		scope()->update('strategy_plans', $id, $lap === null
-			? ['retired_lap' => null, 'retired_at' => null]
-			: ['retired_lap' => $lap, 'retired_at' => Time::nowUtc()]);
+		$base = Concurrency::base($body);
+		try {
+			$done = $this->savePlanFields($id, ['retired_lap' => $lap], $base === null || !array_key_exists('retired_lap', $base) ? null : ['retired_lap' => $base['retired_lap']], ['retired_lap' => 'Retired on lap']);
+		} catch (ConflictException $e) {
+			return self::conflictReply($e);
+		}
+		if ($done) {
+			scope()->update('strategy_plans', $id, ['retired_at' => $lap === null ? null : Time::nowUtc()], false);
+		}
 		$this->bumpPlan($id);
 		$fresh = $this->plan($id);
 		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh)]);
@@ -1405,20 +1697,22 @@ final class StrategyController {
 	/** What's recorded about each practice run, keyed by the pit lap that started it. */
 	private function runs(string $planId): array {
 		$out = [];
-		foreach (scope()->all('SELECT id, after_lap_id, data FROM strategy_runs WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $planId]) as $r) {
+		foreach (scope()->all('SELECT id, after_lap_id, data, edit_rev FROM strategy_runs WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $planId]) as $r) {
 			$data = json_decode($r['data'], true) ?: [];
 			// Keep empty start / end as {} on the way out (see saveRun).
 			$data['start'] = (object) ($data['start'] ?? []);
 			$data['end'] = (object) ($data['end'] ?? []);
-			$out[] = ['id' => $r['id'], 'after_lap_id' => $r['after_lap_id'], 'data' => $data];
+			$out[] = ['id' => $r['id'], 'after_lap_id' => $r['after_lap_id'], 'data' => $data, 'edit_rev' => (int) $r['edit_rev']];
 		}
 		return $out;
 	}
 
 	/**
 	 * Save one run's start / end record (practice). Anyone who can edit the
-	 * run sheet or the garage can do this without control of the lap log, so
-	 * the crew can type pressures while the engineer types laps.
+	 * run sheet or the garage can do this, so the crew types pressures while
+	 * the engineer types laps. base: the record as the page had it. Readings
+	 * merge one by one: cold pressures from one person and hot pressures from
+	 * another both land; two values for one reading answer 409.
 	 */
 	public function saveRun(Request $request, string $id): Response {
 		if (!can('strategy.edit') && !can('garage.edit')) {
@@ -1434,18 +1728,44 @@ final class StrategyController {
 			}
 		}
 		$data = $this->cleanRun(is_array($body['data'] ?? null) ? $body['data'] : []);
-		$existing = scope()->one(
-			'SELECT id FROM strategy_runs WHERE team_id = :team_id AND plan_id = :plan AND ' . ($after === null ? 'after_lap_id IS NULL' : 'after_lap_id = :after'),
-			['plan' => $plan['id']] + ($after === null ? [] : ['after' => $after]),
-		);
-		// (object): an empty start or end is stored as {} not [], so the page
-		// can add readings to it.
-		$json = json_encode(['start' => (object) $data['start'], 'end' => (object) $data['end']] + $data, JSON_UNESCAPED_UNICODE);
-		if ($existing) {
-			scope()->update('strategy_runs', $existing['id'], ['data' => $json]);
-		} else {
-			scope()->insert('strategy_runs', ['plan_id' => $plan['id'], 'after_lap_id' => $after, 'data' => $json]);
+		$base = Concurrency::base($body);
+		$base = $base === null ? null : $this->cleanRun($base);
+		try {
+			scope()->transaction(function () use ($plan, $after, $data, $base) {
+				// The plan row first, so two first saves of one run make one row.
+				scope()->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
+				$existing = scope()->one(
+					'SELECT * FROM strategy_runs WHERE team_id = :team_id AND plan_id = :plan AND ' . ($after === null ? 'after_lap_id IS NULL' : 'after_lap_id = :after') . ' FOR UPDATE',
+					['plan' => $plan['id']] + ($after === null ? [] : ['after' => $after]),
+				);
+				if ($existing && $base !== null) {
+					$current = Concurrency::flatten(json_decode((string) $existing['data'], true) ?: []);
+					$mine = Concurrency::flatten($data);
+					$keys = array_values(array_unique(array_merge(array_keys($current), array_keys($mine), array_keys(Concurrency::flatten($base)))));
+					// A reading missing from the base was blank there.
+					$was = Concurrency::flatten($base) + array_fill_keys($keys, null);
+					$m = Concurrency::merge($current, $was, $mine, $keys);
+					if ($m['conflicts']) {
+						throw new ConflictException([Concurrency::conflict(['type' => 'run', 'id' => $existing['id'], 'label' => 'Run'], 'edit', $m['conflicts'], self::RUN_LABELS, $existing,
+							array_values(array_filter($this->runs($plan['id']), fn ($r) => $r['id'] === $existing['id']))[0] ?? null)]);
+					}
+					$data = Concurrency::unflatten($m['merged']) + ['start' => [], 'end' => []];
+				}
+				// (object): an empty start or end is stored as {} not [], so the page
+				// can add readings to it.
+				$json = json_encode(['start' => (object) $data['start'], 'end' => (object) $data['end']] + $data, JSON_UNESCAPED_UNICODE);
+				if ($existing) {
+					scope()->update('strategy_runs', $existing['id'], ['data' => $json]);
+					$changed = Concurrency::changedPaths(Concurrency::flatten(json_decode((string) $existing['data'], true) ?: []), Concurrency::flatten($data));
+					scope()->update('strategy_runs', $existing['id'], Concurrency::stamp($existing, $changed), false);
+				} else {
+					scope()->insert('strategy_runs', ['plan_id' => $plan['id'], 'after_lap_id' => $after, 'data' => $json] + Concurrency::stamp([], array_keys(Concurrency::flatten($data))));
+				}
+			});
+		} catch (ConflictException $e) {
+			return self::conflictReply($e);
 		}
+		SheetPresence::saved(scope(), $plan['id'], self::clientId($body['client'] ?? null));
 		// The pressure method's results, as worked out on the sheet: the next
 		// run sheet's baseline and the tire set history read this.
 		if (is_array($body['summary'] ?? null)) {
@@ -1458,6 +1778,11 @@ final class StrategyController {
 		$revision = \RaceWorks\Plans::revision(scope(), $plan['id']);
 		return Response::json(['ok' => true, 'revision' => $revision, 'runs' => $this->runs($plan['id'])]);
 	}
+
+	/** What each part of a run's record is called, for a conflict (by its first path part, or the whole path). */
+	private const RUN_LABELS = ['start.baseline' => 'Baseline pressure', 'start.cold' => 'Cold pressure', 'start.target' => 'Target pressure',
+		'start.weather' => 'Weather at the start', 'start.setup' => 'Setup', 'end.hot' => 'Hot reading', 'end.bled' => 'Bled to',
+		'end.weather' => 'Weather at the end', 'end.brakes' => 'Brake temperature', 'end.driver' => 'Driver notes', 'end.engineer' => 'Engineer notes'];
 
 	/**
 	 * Keep only known fields in range. Readings arrive as kPa and °C.
@@ -1523,17 +1848,20 @@ final class StrategyController {
 		return $out;
 	}
 
-	private function laps(string $planId): array {
+	/** The sheet's laps as the browser takes them; $withDeleted: deleted rows too (marked deleted: 1), for a conflict's current row. */
+	private function laps(string $planId, bool $withDeleted = false): array {
 		$rows = scope()->all(
-			'SELECT id, seq, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, excluded, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, dash_fuel_source, stop_data, notes, entered_ms,
+			'SELECT id, seq, edit_rev, deleted_at IS NOT NULL AS deleted, flag, driver_person_id, lap_ms, is_pit, full_tank, fuel_save, excluded, fuel_in_car_l, fuel_added_l, seconds_plugged, dash_fuel_used_l, dash_fuel_source, stop_data, notes, entered_ms,
 				telemetry_fuel_used_l, telemetry_fuel_before_l, telemetry_fuel_after_l, telemetry_fuel_done, telemetry_lap_id, telemetry_placeholder, telemetry_flag, timing_lap_id, lap_source, stop_offset_ms, stop_ms, driver_carried,
 				(created_by IS NULL AND (telemetry_lap_id IS NOT NULL OR timing_lap_id IS NOT NULL OR telemetry_placeholder = 1)) AS telemetry_unclaimed,
 				(SELECT dr.used_l FROM telemetry_pit_stops ps JOIN telemetry_dash_resets dr ON dr.team_id = ps.team_id AND dr.asset_id = ps.asset_id AND dr.pit_start_at = ps.start_at
 				 WHERE ps.team_id = strategy_laps.team_id AND ps.strategy_lap_id = strategy_laps.id ORDER BY dr.at DESC LIMIT 1) AS telemetry_dash_reset_l
-			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
+			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan' . ($withDeleted ? '' : ' AND deleted_at IS NULL') . ' ORDER BY seq',
 			['plan' => $planId],
 		);
 		foreach ($rows as &$row) {
+			$row['edit_rev'] = (int) $row['edit_rev'];
+			$row['deleted'] = (int) $row['deleted'];
 			$row['stop_data'] = $row['stop_data'] ? json_decode($row['stop_data'], true) : null;
 			$row['entered_ms'] = $row['entered_ms'] === null ? null : (int) $row['entered_ms'];
 			$row['stop_offset_ms'] = $row['stop_offset_ms'] === null ? null : (int) $row['stop_offset_ms'];
@@ -1587,40 +1915,33 @@ final class StrategyController {
 		$plan = $this->plan($id);
 		$body = $request->json();
 		$tires = RunSheetTires::clean(scope(), $body['set_id'] ?? null, $body['tires'] ?? null);
-		scope()->update('strategy_plans', $id, ['start_tires' => $tires ? json_encode($tires) : null]);
+		$base = Concurrency::base($body);
+		// base.start_tires: the starting tires as the page showed them.
+		$base = $base !== null && array_key_exists('start_tires', $base) ? $base : null;
+		$shown = is_array($base['start_tires'] ?? null) ? $base['start_tires'] : [];
+		$was = $base === null ? null : RunSheetTires::clean(scope(), $shown['set_id'] ?? null, $shown['tires'] ?? null);
+		try {
+			scope()->transaction(function () use ($id, $tires, $base, $was) {
+				$stored = Concurrency::lock(scope(), 'strategy_plans', $id);
+				$now = $stored['start_tires'] ? json_decode((string) $stored['start_tires'], true) : null;
+				$m = $base === null ? null : Concurrency::merge(['start_tires' => $now], ['start_tires' => $was ?: null], ['start_tires' => $tires ?: null], ['start_tires']);
+				if ($m !== null && $m['conflicts']) {
+					throw new ConflictException([Concurrency::conflict(['type' => 'plan', 'id' => $id, 'label' => (string) $stored['name']], 'edit',
+						$m['conflicts'], ['start_tires' => 'Starting tires'], $stored, $this->planPayload($stored))]);
+				}
+				if ($m === null || $m['changed']) {
+					scope()->update('strategy_plans', $id, ['start_tires' => $tires ? json_encode($tires) : null]);
+					scope()->update('strategy_plans', $id, Concurrency::stamp($stored, ['start_tires']), false);
+				}
+			});
+		} catch (ConflictException $e) {
+			return self::conflictReply($e);
+		}
 		\RaceWorks\Plans::touch(scope(), $id);
 		RunSheetTires::rebuild(scope(), $id);
 		RunSheetTires::syncInstalled(scope(), $id);
 		$revision = \RaceWorks\Plans::revision(scope(), $id);
 		return Response::json(['ok' => true, 'revision' => $revision, 'plan' => $this->planPayload($this->plan($id))]);
-	}
-
-	/** @return array{user_id: ?string, name: ?string, active: bool, is_me: bool, seen_at: ?string} */
-	/**
-	 * Official laps and the summary come from one screen: the one holding the editor lock. Every other screen's post
-	 * is refused (409), so N open screens are one writer, not N.
-	 */
-	private function notWriter(array $plan): ?Response {
-		$editor = $this->editorInfo($plan);
-		return $editor['is_me'] ? null : Response::json(['error' => 'not_editor', 'editor' => $editor], 409);
-	}
-
-	private function editorInfo(array $plan): array {
-		$active = $plan['editor_user_id'] !== null && $plan['editor_seen_at'] !== null
-			&& strtotime($plan['editor_seen_at']) >= time() - self::LOCK_SECONDS;
-		$name = $plan['editor_user_id'] ? db()->value('SELECT name FROM users WHERE id = :id', ['id' => $plan['editor_user_id']]) : null;
-		return [
-			'user_id' => $active ? $plan['editor_user_id'] : null,
-			'name' => $active ? $name : null,
-			'active' => $active,
-			// Mine while the lock is in my name, even if it has lapsed: after a
-			// dropped connection the same device carries on (its waiting laps go
-			// through, the heartbeat renews it) without anyone clicking. A lapsed
-			// lock is still free for anyone else to take ("active" is false), and
-			// once they do it's no longer mine.
-			'is_me' => $plan['editor_user_id'] !== null && $plan['editor_user_id'] === Auth::userId(),
-			'seen_at' => $plan['editor_seen_at'],
-		];
 	}
 
 	/** Drivers to offer: the event's roster drivers first, then other drivers. */

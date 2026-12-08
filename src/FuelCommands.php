@@ -175,7 +175,7 @@ final class FuelCommands {
 	public static function recent(Scope $s, string $assetId, int $limit = 3): array {
 		self::expire($s);
 		return $s->all(
-			'SELECT fc.kind, fc.status, fc.message, fc.created_at, fc.applied_at, fc.created_by, fc.client_id FROM fuel_commands fc
+			'SELECT fc.id, fc.kind, fc.status, fc.message, fc.created_at, fc.applied_at, fc.created_by, fc.client_id FROM fuel_commands fc
 			 WHERE fc.team_id = :team_id AND fc.asset_id = :asset ORDER BY fc.created_at DESC, fc.id DESC LIMIT ' . max(1, $limit),
 			['asset' => $assetId],
 		);

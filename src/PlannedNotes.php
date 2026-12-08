@@ -37,16 +37,18 @@ final class PlannedNotes {
 	 * the text was appended to that row's notes instead. $replaces: planned
 	 * text already folded into the row that this note takes the place of (a
 	 * note still being typed when its lap's row arrived); it is taken out of
-	 * the row's notes first, whatever else they hold now.
+	 * the row's notes first, whatever else they hold now. $hasBase / $base: the
+	 * planned note this page started from; a note someone else changed since
+	 * to different text throws ConflictException, and the same text is a no-op.
 	 *
 	 * The plan row is locked first, as storeLaps and the fills do, so a note
 	 * saved as a row is created lands on the row or is folded into it, never
 	 * orphaned under a seq that already has one.
 	 */
-	public static function set(Scope $s, string $planId, int $seq, ?string $note, ?string $replaces = null): string {
+	public static function set(Scope $s, string $planId, int $seq, ?string $note, ?string $replaces = null, bool $hasBase = false, ?string $base = null): string {
 		$note = mb_substr(self::trim((string) $note), 0, self::TYPED_MAX);
 		$replaces = self::trim((string) $replaces);
-		return $s->transaction(function () use ($s, $planId, $seq, $note, $replaces) {
+		return $s->transaction(function () use ($s, $planId, $seq, $note, $replaces, $hasBase, $base) {
 			$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $planId]);
 			$lap = $s->one('SELECT id, notes FROM strategy_laps WHERE plan_id = :plan AND team_id = :team_id AND seq = :seq AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1', ['plan' => $planId, 'seq' => $seq]);
 			if ($lap !== null) {
@@ -59,15 +61,25 @@ final class PlannedNotes {
 				}
 				return 'row';
 			}
-			$row = $s->one('SELECT id FROM lap_notes_planned WHERE plan_id = :plan AND seq = :seq AND team_id = :team_id FOR UPDATE', ['plan' => $planId, 'seq' => $seq]);
+			$row = $s->one('SELECT * FROM lap_notes_planned WHERE plan_id = :plan AND seq = :seq AND team_id = :team_id FOR UPDATE', ['plan' => $planId, 'seq' => $seq]);
+			// Someone else changed this lap's note since this person's copy (base): ask, don't overwrite.
+			$merge = $hasBase ? Concurrency::merge(['note' => $row['note'] ?? null], ['note' => $base], ['note' => $note], ['note']) : null;
+			if ($merge !== null && $merge['conflicts']) {
+				throw new ConflictException([Concurrency::conflict(['type' => 'planned_note', 'id' => (string) $seq, 'label' => 'Lap ' . $seq], 'edit',
+					$merge['conflicts'], ['note' => 'Note'], $row === null ? null : ['edited_by' => $row['edited_by'] ?? $row['updated_by']] + $row, ['seq' => $seq, 'note' => $row['note'] ?? null])]);
+			}
+			if ($merge !== null && !$merge['changed']) {
+				return 'planned';
+			}
+			$stamp = Concurrency::stamp($row ?? [], ['note']);
 			if ($note === '') {
 				if ($row !== null) {
 					$s->delete('lap_notes_planned', $row['id']);
 				}
 			} elseif ($row !== null) {
-				$s->update('lap_notes_planned', $row['id'], ['note' => $note, 'updated_by' => Auth::userId()]);
+				$s->update('lap_notes_planned', $row['id'], ['note' => $note, 'updated_by' => Auth::userId()] + $stamp);
 			} else {
-				$s->insert('lap_notes_planned', ['plan_id' => $planId, 'seq' => $seq, 'note' => $note, 'updated_by' => Auth::userId()]);
+				$s->insert('lap_notes_planned', ['plan_id' => $planId, 'seq' => $seq, 'note' => $note, 'updated_by' => Auth::userId()] + $stamp);
 			}
 			return 'planned';
 		});

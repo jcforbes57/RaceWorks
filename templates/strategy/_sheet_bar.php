@@ -1,7 +1,7 @@
 <?php
 /**
  * The run sheet's status strip and what hangs off it: the name, the official
- * flag, the forecast, the feed lights and their popovers, who is in control,
+ * flag, the forecast, the feed lights and their popovers, who is on the sheet,
  * the refuel buttons, the ⋯ menu, the problem chips, race control for our
  * cars and the error line. At the top of the long page and of the control
  * screen ($screen: true), whose ⋯ menu links back to the long page.

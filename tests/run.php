@@ -3725,7 +3725,8 @@ $ppPrior = fn () => $tsJ($tsCall('GET', '/strategy/' . $ppNow . '/state', $tsVie
 $ppGot = $ppPrior();
 check($ppGot['avg_green_ms'] === 150900 && $ppGot['plan'] === 'Sheet 2026-05-27 15:00:00' && $ppGot['best_ms'] === 148500,
 	'prior pace: the car\'s latest earlier race sheet at the same track and layout (none named is the default) with an average green; not another track, another car, another layout, a later sheet, a qualifying or practice sheet, or another team\'s sheet');
-check($tsCall('POST', '/strategy/' . $ppNoAvg . '/summary', $tsEngineer, null, json_encode(['summary' => ['best_ms' => 149000, 'avg_green_ms' => 151234.4]]))->status === 200
+check($tsCall('POST', '/strategy/' . $ppNoAvg . '/summary', $tsEngineer, null, json_encode(['summary' => ['best_ms' => 149000, 'avg_green_ms' => 151234.4],
+	'rev' => (int) $a->value('SELECT revision FROM strategy_plans WHERE team_id = :team_id AND id = :id', ['id' => $ppNoAvg])]))->status === 200
 	&& (int) $a->value('SELECT summary_avg_green_ms FROM strategy_plans WHERE team_id = :team_id AND id = :id', ['id' => $ppNoAvg]) === 151234
 	&& $ppPrior()['avg_green_ms'] === 151234, 'prior pace: a sheet\'s summary stores its average green, and the next sheet at the track takes it from there');
 $a->execute('UPDATE strategy_plans SET summary_avg_green_ms = NULL WHERE team_id = :team_id AND entry_id IN (SELECT id FROM event_entries WHERE team_id = :team_id AND asset_id = :c)', ['c' => $ppCar]);
@@ -4631,39 +4632,8 @@ check($flRead(str_repeat('0', 64) . '|' . $flPlanted) === null, 'flash: a cookie
 check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Saved.']))['message'] ?? null) === 'Saved.', 'flash: a cookie this app signed is read');
 check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Fuel | tires | notes saved.']))['message'] ?? null) === 'Fuel | tires | notes saved.', 'flash: a signed message holding the separator is read whole');
 
-// ── Official timing and summaries: only the screen holding the editor lock posts ──
-$d1User = function (string $email) use ($teamA): array {
-	$uid = Uuid::v7();
-	$now = gmdate('Y-m-d H:i:s');
-	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'x', 'created_at' => $now, 'updated_at' => $now]);
-	db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamA, 'user_id' => $uid, 'role' => 'engineer', 'created_at' => $now, 'updated_at' => $now]);
-	$raw = bin2hex(random_bytes(32));
-	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamA, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
-		'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
-	return [$uid, $raw];
-};
-[$d1Editor, $d1EditorRaw] = $d1User('d1-editor@example.com');
-[, $d1OtherRaw] = $d1User('d1-other@example.com');
-$d1Post = function (string $path, string $raw, array $body) {
-	Auth::reset();
-	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $raw;
-	$req = new Request('POST', $path, [], [], ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json',
-		'HTTP_X_CSRF_TOKEN' => hash_hmac('sha256', 'csrf|' . hash('sha256', $raw), app_key())]);
-	(new ReflectionProperty($req, 'rawBody'))->setValue($req, json_encode($body));
-	return \RaceWorks\Core\App::handle($req);
-};
-$d1Plan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'D1', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
-$d1Best = fn () => $a->value('SELECT summary_best_ms FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $d1Plan]);
-$d1Summary = ['summary' => ['best_ms' => 101000, 'fuel_per_lap_l' => 2.4, 'fuel_laps' => 10]];
-$d1Timing = ['car' => '979', 'session' => ['key' => 'rm:1:1', 'name' => 'Race'], 'laps' => [['lap' => 1, 'lap_ms' => 100000, 'total_ms' => 100000, 'crossed_ms' => 1796500000000]]];
-check($d1Post('/strategy/' . $d1Plan . '/summary', $d1OtherRaw, $d1Summary)->status === 409 && $d1Best() === null, 'timing writer: with nobody in control, no screen saves the summary');
-$a->update('strategy_plans', $d1Plan, ['editor_user_id' => $d1Editor, 'editor_seen_at' => gmdate('Y-m-d H:i:s')], false);
-check($d1Post('/strategy/' . $d1Plan . '/summary', $d1OtherRaw, $d1Summary)->status === 409 && $d1Best() === null, 'timing writer: a screen that isn\'t in control doesn\'t save the summary');
-check($d1Post('/strategy/' . $d1Plan . '/timing', $d1OtherRaw, $d1Timing)->status === 409, 'timing writer: a screen that isn\'t in control doesn\'t post official laps');
-check($d1Post('/strategy/' . $d1Plan . '/summary', $d1EditorRaw, $d1Summary)->status === 200 && (int) $d1Best() === 101000, 'timing writer: the screen in control saves the summary');
-Auth::reset();
-$_SERVER['HTTP_COOKIE'] = '';
-Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+// ── Several editors on one run sheet: merges, conflicts, presence, the timing writer ──
+require __DIR__ . '/php/integration/record-locking.php';
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

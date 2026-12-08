@@ -1323,6 +1323,17 @@ table.sheet tr.lap-red td { background: #4a0c0c; }
 table.sheet tr.pit td { background: var(--orange-tint); }
 table.sheet tr.pit td.lapno { color: var(--orange); font-weight: 700; }
 table.sheet tr.pending td { color: var(--text-3); font-style: italic; }
+table.sheet tr.conflicted td { color: var(--orange); font-style: italic; }
+/* A save that clashed with someone else's (public/js/conflict-ui.js): who, theirs and mine, Use mine / Keep theirs. */
+.rw-conflict { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--orange); border-radius: var(--radius); background: var(--orange-tint); font-size: 0.85rem; }
+.rw-conflict-float { position: fixed; z-index: var(--z-pop); top: 12px; right: 12px; max-width: 420px; background: var(--bg-raise); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6); }
+.rw-conflict-who { margin: 0 0 6px; color: var(--text); font-weight: 600; }
+.rw-conflict-fields { border-collapse: collapse; margin-bottom: 6px; }
+.rw-conflict-fields th, .rw-conflict-fields td { padding: 2px 10px 2px 0; text-align: left; font-weight: normal; }
+.rw-conflict-fields tr:first-child th { color: var(--text-3); font-size: 0.75rem; }
+.rw-conflict-actions { display: flex; gap: 6px; }
+/* "Cody editing": someone else typing in this window (public/js/strategy.js, paintPresence). */
+.rw-presence-badge { margin: 0 0 6px; font-size: 0.76rem; color: var(--orange); }
 table.sheet td.calc { color: var(--text-2); }
 /* Dash readings are measurements: shown bright, orange when they differ
    from the estimate by a litre or more. */
@@ -1927,17 +1938,14 @@ table.sheet td.ie-error { outline-color: var(--red); }
 .ie-count { margin-top: 2px; color: var(--text-3); font: 600 0.7rem var(--font); text-align: right; }
 .ie-msg { position: absolute; left: 0; top: 100%; z-index: 6; margin-top: 2px; padding: 3px 7px; background: var(--red-tint); color: var(--red); border: 1px solid var(--red); border-radius: var(--radius); font: 600 0.75rem var(--font); white-space: normal; width: max-content; max-width: 18rem; text-align: left; }
 .ie-hint { position: absolute; left: 0; bottom: 100%; z-index: 6; margin-bottom: 2px; padding: 2px 6px; background: var(--bg-raise); color: var(--text-2); border: 1px solid var(--line-strong); border-radius: var(--radius); font: 0.72rem var(--font); white-space: normal; width: max-content; max-width: min(18rem, 90vw); text-align: left; }
-.ie-pop, .ie-tip { position: fixed; z-index: 30; padding: 6px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6); display: flex; gap: 6px; align-items: center; font: 0.85rem var(--font); color: var(--text); }
+.ie-pop { position: fixed; z-index: 30; padding: 6px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6); display: flex; gap: 6px; align-items: center; font: 0.85rem var(--font); color: var(--text); }
 .ie-pop label { display: flex; align-items: center; gap: 4px; padding: 6px 8px; min-height: 34px; white-space: nowrap; }
 .ie-pop input[type=checkbox] { width: 20px; height: 20px; }
 .ie-flag-btn { min-width: 40px; min-height: 38px; padding: 4px 8px; font: 700 0.9rem var(--font); background: var(--bg-field); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; }
 .ie-flag-btn[aria-pressed=true] { outline: 2px solid var(--green); }
-.ie-tip { padding: 6px 10px; }
 table.sheet td.ie-flash { animation: ie-flash 0.9s ease-out; }
 @keyframes ie-flash { from { box-shadow: inset 0 0 0 40px rgba(76, 175, 80, 0.55); } to { box-shadow: inset 0 0 0 40px rgba(76, 175, 80, 0); } }
 table.sheet td.ie-error .ie-input { border-color: var(--red); outline: 2px solid var(--red); }
-table.sheet td.ie-draft { outline-color: var(--orange); font-style: italic; position: relative; }
-.ie-draft-msg { left: auto; right: 0; color: var(--orange); border-color: var(--orange); background: var(--orange-tint); }
 table.sheet td.lapno.edit-cell { text-decoration: underline dotted var(--text-3); }
 table.sheet td[data-hint] { position: relative; }
 table.sheet td[data-hint]:hover::after { content: attr(data-hint); position: absolute; left: 100%; top: 50%; transform: translateY(-50%); z-index: 8; padding: 3px 8px; background: var(--bg-raise); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius); font: 0.75rem var(--font); white-space: nowrap; pointer-events: none; }

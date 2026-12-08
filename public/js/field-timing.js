@@ -25,10 +25,12 @@
  * and the class order.
  *
  * Official laps: each lap our car completes (lap, lap time, race time at the
- * line, and when it crossed) is sent to the server (boot.post) by the
- * run sheet screen in control of the lap log only. The server keeps it for the car, pairs it with the
- * telemetry lap for the same crossing, and fills the lap log
- * (src/Timing.php).
+ * line, and when it crossed) is sent to the server (boot.post) by one tab
+ * only: the one the server elected while no bridge follows the race
+ * (src/TimingWriter.php; RW.timingWriter asks). The server keeps it for
+ * the car, pairs it with the telemetry lap for the same crossing, and fills
+ * the lap log (src/Timing.php). RW.timingFeedLive tells the sheet's poll this
+ * tab has a live feed, so it may be elected.
  */
 (function () {
 	'use strict';
@@ -58,6 +60,8 @@
 	var lastSend = 0;
 	var renderQueued = false;
 	var timingStatus = document.getElementById('timing-status');
+	window.RW = window.RW || {};
+	window.RW.timingFeedLive = function () { return !!(on && boot.post && boot.car && lastData && Date.now() - lastData <= STALE_S * 1000); };
 
 	function el(tag, cls, text) {
 		var e = document.createElement(tag);
@@ -240,8 +244,8 @@
 	var sentBest = {};        // session key → the class best last sent (as text)
 
 	function sendLaps() {
-		// Only the run sheet screen in control posts; the laps wait here until this screen takes control.
-		if (!boot.post || !boot.car || sending || !window.RW || !RW.sheetInControl || !RW.sheetInControl()) { return; }
+		// Only the elected tab posts; the laps wait here until this tab is elected (or the bridge has them).
+		if (!boot.post || !boot.car || sending || !window.RW || !RW.timingWriter || !RW.timingWriter()) { return; }
 		var key = sessionKey();
 		if (!key) { return; }
 		var have = sent[key] || (sent[key] = {});
@@ -258,6 +262,7 @@
 			session: { key: key, name: session.name },
 			car: boot.car,
 			sent_ms: Date.now(),
+			client: RW.sheetClientId || null,
 			class_best: best,
 			laps: laps.map(function (x) { return { lap: x.lap, lap_ms: x.lapMs, total_ms: x.totalMs, crossed_ms: x.crossedMs }; })
 		}).then(function (res) {

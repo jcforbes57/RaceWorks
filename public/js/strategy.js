@@ -9,8 +9,10 @@
  * "server" holds laps the server has confirmed. "outbox" holds laps typed
  * here but not confirmed yet; it's mirrored to localStorage so a dropped
  * connection, a closed tab or a dead phone battery doesn't lose them. Every
- * few seconds the outbox is sent and the server is polled for changes from
- * whoever is in control.
+ * few seconds the outbox is sent and the server is polled for everyone's
+ * changes. Everyone who can edit types at once: each save carries the values
+ * it started from (base), the server merges field by field, and a clash
+ * comes back as a conflict this page asks about (conflict-core.js).
  *
  * Everything user-typed is written with textContent, never innerHTML, so a
  * note like "<b>" shows as text.
@@ -27,16 +29,28 @@
 	// This tab's unsent laps (public/js/sheet-outbox.js): its own key, so other tabs of the sheet never drop them.
 	var outboxStore = window.RWOutbox.create(webStorage('localStorage'), planId, null, webStorage('sessionStorage'));
 	window.addEventListener('pagehide', outboxStore.release);
-	var POLL_VIEW_MS = 4000;
-	var POLL_EDIT_MS = 10000;
-	var HEARTBEAT_MS = 20000;
+	var POLL_MS = 4000;
+	var CF = window.RWConflict;
+	// This page's id: who is on the sheet (presence) and which tab posts official timing (the writer lease).
+	var clientId = RW.uuid();
+	var typing = window.PresenceCore.tracker(function () { return Date.now(); });
+	// A window's save: says which tab it is, so the server clears this tab's "editing" with it.
+	function sheetPost(url, body) {
+		body.client = clientId;
+		typing.saved();
+		return RW.postJSON(url, body);
+	}
 
 	var state = {
 		plan: boot.plan,
 		server: {},
 		outbox: loadOutbox(),
 		revision: boot.revision,
-		editor: boot.editor,
+		// Who is on the sheet and who posts official laps, from each poll.
+		presence: [],
+		writer: null,
+		// Outbox laps a merge refused, by lap id: held, not sent again, until someone answers.
+		conflicts: {},
 		telemetry: boot.telemetry || null,
 		editingId: null,
 		editSeen: null,
@@ -294,7 +308,6 @@
 
 	function render() {
 		safely('control', renderControl);
-		safely('inline editor', settleInlineDraft);
 		safely('telemetry', renderTelemetry);
 		safely('lights', paintLights);
 		safely('problems', renderProblems);
@@ -333,8 +346,38 @@
 			window.RWSheet = { plan: state.plan, laps: merged, drivers: boot.drivers, tireSets: (boot.tires && boot.tires.sets) || [] };
 			document.dispatchEvent(new CustomEvent('rw:sheet'));
 		});
+		safely('presence', paintPresence);
 		return result;
 	}
+
+	// "Cody editing" at the top of each window someone else is typing in (from the poll's presence).
+	function paintPresence() {
+		window.RWWindows.list().forEach(function (w) {
+			var root = window.RWWindows.rootOf(w.id);
+			if (!root) { return; }
+			var names = window.PresenceCore.editingIn(state.presence, w.id);
+			var badge = root.querySelector(':scope > .rw-presence-badge');
+			if (!names.length) { if (badge) { badge.remove(); } return; }
+			if (!badge) {
+				badge = root.ownerDocument.createElement('div');
+				badge.className = 'rw-presence-badge';
+				badge.setAttribute('role', 'status');
+				root.insertBefore(badge, root.firstChild && root.firstChild.tagName === 'SUMMARY' ? root.firstChild.nextSibling : root.firstChild);
+			}
+			badge.textContent = names.join(', ') + ' editing';
+		});
+	}
+
+	// This tab's typing, for the poll: the window (and lap) of the focused field, until a minute without a keystroke.
+	eachDocument(function (doc) {
+		doc.addEventListener('focusin', function (e) {
+			var w = e.target.closest ? e.target.closest('[data-window]') : null;
+			var lap = e.target.closest ? e.target.closest('[data-lap-id]') : null;
+			if (w) { typing.focus(w.getAttribute('data-window'), lap ? lap.getAttribute('data-lap-id') : null); } else { typing.blur(); }
+		});
+		doc.addEventListener('focusout', function () { typing.blur(); });
+		doc.addEventListener('input', function () { typing.typed(); });
+	});
 
 	// ── The hub: what the windows read (public/js/sheet-hub.js) ─────────────
 	// "sheet": the view after each redraw, for this page's windows (and its
@@ -352,7 +395,7 @@
 		safely('stats', function () { stats = S.stats(state.plan, merged()); });
 		hub.publish('sheet', {
 			boot: boot, kit: K, plan: state.plan, mode: mode(), rows: result.rows, summary: result.summary, stats: stats,
-			readout: readoutSummary, runs: state.runs, telemetry: state.telemetry, official: state.official, editor: state.editor,
+			readout: readoutSummary, runs: state.runs, telemetry: state.telemetry, official: state.official, presence: state.presence,
 			session: state.session, raceOver: state.raceOver, clockOffset: state.clockOffset, chips: state.chips || [], safely: safely
 		});
 	}
@@ -384,12 +427,12 @@
 		}
 		var body = $('sheet-body');
 		var frag = document.createDocumentFragment();
-		var editable = state.editor.is_me;
+		var editable = !!boot.canEdit;
 		// Building the new row moves the editor's element, which drops its focus: note it first.
 		var caret = inlineCaret();
 		var lastReal = null;
 		// An open inline editor follows its lap through the redraw; a lap that is gone takes it with it.
-		var arrived = inline.open && inline.open.el && state.editor.is_me && IE.reanchor(rows, inline.open) < 0
+		var arrived = inline.open && inline.open.el && editable && IE.reanchor(rows, inline.open) < 0
 			? IE.arrivedNote(rows, inline.open, inline.open.el.value) : null;
 		if (arrived && find(arrived.id)) {
 			// The lap in progress completed while its note was being typed: the
@@ -409,7 +452,7 @@
 			// A forecast lap whose row just arrived: what was typed goes to that lap's notes, not away.
 			var gone = inline.open;
 			var ahead = /^forecast-(\d+)$/.exec(gone.id);
-			var typed = ahead && gone.key === 'notes' && gone.el && state.editor.is_me && gone.el.value.trim() !== String(gone.opening || '').trim() ? gone.el.value : null;
+			var typed = ahead && gone.key === 'notes' && gone.el && editable && gone.el.value.trim() !== String(gone.opening || '').trim() ? gone.el.value : null;
 			dropInline();
 			if (typed !== null) { setTimeout(function () { savePlannedNote(Number(ahead[1]), typed, null, gone.id); }, 0); }
 		}
@@ -433,7 +476,7 @@
 			var band = S.flagBand(r.flag);
 			if (band) { classes.push('lap-' + band); }
 			if (r.predicted) { classes.push('predicted'); }
-			if (state.outbox[r.id]) { classes.push('pending'); }
+			if (state.outbox[r.id]) { classes.push(state.conflicts[r.id] ? 'conflicted' : 'pending'); }
 			tr.className = classes.join(' ');
 			tr.dataset.lapId = r.id;
 			COLS.forEach(function (c, ci) {
@@ -463,12 +506,6 @@
 				if (inline.flash && inline.flash.id === r.id && inline.flash.key === key) { td.className += ' ie-flash'; }
 				if (inline.open && inline.open.id === r.id && inline.open.key === key && editable) { mountInline(td, r); }
 				if (key === 'lap' && boot.canEdit && !r.predicted) { td.dataset.hint = 'Edit the whole lap'; }
-				if (inline.draft && inline.draft.id === r.id && inline.draft.key === key && !editable) {
-					td.textContent = inline.draft.value;
-					td.className += ' ie-active ie-draft';
-					td.title = 'You lost control: take over to save';
-					td.appendChild(cell('div', 'Not saved. You lost control: take over to save.', 'ie-msg ie-draft-msg'));
-				}
 				tr.appendChild(td);
 			});
 			if (!r.predicted) { lastReal = tr; }
@@ -1147,13 +1184,17 @@
 		b.addEventListener('click', function () {
 			if (!window.confirm('Changes fueling for every sheet at ' + boot.eventName + ' to ' + (jugMode ? 'the fuel rig' : 'jugs') + '.')) { return; }
 			b.disabled = true;
-			RW.postJSON('/strategy/' + planId + '/fueling', { fueling: jugMode ? 'rig' : 'jugs' })
-				.then(function (res) {
+			RWConflictUI.save(sheetPost, b.closest('[data-window]'), '/strategy/' + planId + '/fueling', { fueling: jugMode ? 'rig' : 'jugs', base: { fueling: jugMode ? 'jugs' : 'rig' } }, {
+				format: function (path, v) { return v === 'jugs' ? 'Jugs' : 'Rig'; },
+				held: function () { b.disabled = false; },
+				theirs: function () { poll(); },
+				done: function (res) {
 					state.plan = res.plan;
 					adoptRevision(res.revision);
 					render();
-				})
-				.catch(function () { b.disabled = false; state.problem = 'Could not change the fueling. Check the connection.'; renderControl(); });
+				},
+				fail: function () { b.disabled = false; state.problem = 'Could not change the fueling. Check the connection.'; renderControl(); }
+			});
 		});
 		return b;
 	}
@@ -1367,15 +1408,19 @@
 			var tires = {};
 			TI.positions.forEach(function (pos) { if (corners[pos].value) { tires[pos] = corners[pos].value; } });
 			save.disabled = true;
-			RW.postJSON('/strategy/' + planId + '/tires', { set_id: setSel.value || null, tires: tires })
-				.then(function (res) {
+			RWConflictUI.save(sheetPost, box, '/strategy/' + planId + '/tires', { set_id: setSel.value || null, tires: tires, base: { start_tires: CF.baseOf(state.plan).start_tires || null } }, {
+				format: function (path, v) { return v && v.set_id && setById[v.set_id] ? setById[v.set_id].name : (v ? 'Other tires' : 'None'); },
+				held: function () { save.disabled = false; },
+				theirs: function (c) { if (c.current) { state.plan = c.current; render(); } },
+				done: function (res) {
 					state.plan = res.plan;
 					adoptRevision(res.revision);
 					state.tiresOpen = false;
 					save.blur();
 					render();
-				})
-				.catch(function () { save.disabled = false; window.alert('Could not save the tires. Check the connection.'); });
+				},
+				fail: function () { save.disabled = false; window.alert('Could not save the tires. Check the connection.'); }
+			});
 		});
 		row.appendChild(save);
 		det.appendChild(row);
@@ -1603,10 +1648,22 @@
 		}
 		if (v === null) { delete node[parts[parts.length - 1]]; } else { node[parts[parts.length - 1]] = v; }
 	}
+	// A run reading as its input shows it, to tell an input nobody touched from a typed one.
+	function shownText(el, v) {
+		if (v === null || v === undefined || v === '') { return ''; }
+		return String(el.dataset.kind === 'p' ? pOut(v) : el.dataset.kind === 't' ? tOut(v) : v).trim();
+	}
+	function pathValue(doc, path) {
+		return path.split('.').reduce(function (n, k) { return n && typeof n === 'object' ? n[k] : undefined; }, doc);
+	}
 	// inputs: elements with data-run (pit lap id, or '' for run 1) and data-path.
-	// Returns a promise; rejects with 'numbers' when a reading isn't a number.
-	function saveRunInputs(inputs, withSummary) {
+	// Returns a promise; rejects with 'numbers' when a reading isn't a number,
+	// and 'conflict' when someone else changed one of the same readings (the
+	// window shows both). Inputs left as they showed keep the stored reading,
+	// so someone else's change to it since stays.
+	function saveRunInputs(inputs, withSummary, windowId) {
 		var byRun = {};
+		var bases = {};
 		var bad = false;
 		inputs.forEach(function (el) {
 			var v = readInput(el);
@@ -1616,8 +1673,10 @@
 			if (!byRun[key]) {
 				var existing = null;
 				state.runs.forEach(function (r) { if ((r.after_lap_id || '') === key) { existing = r.data; } });
+				bases[key] = JSON.parse(JSON.stringify(existing || { start: {}, end: {} }));
 				byRun[key] = JSON.parse(JSON.stringify(existing || { start: {}, end: {} }));
 			}
+			if (el.value.trim() === shownText(el, pathValue(bases[key], el.dataset.path))) { return; }
 			setPath(byRun[key], el.dataset.path, v);
 		});
 		if (bad) { return Promise.reject('numbers'); }
@@ -1631,10 +1690,21 @@
 		var chain = Promise.resolve(null);
 		keys.forEach(function (key, i) {
 			chain = chain.then(function () {
-				var payload = { after_lap_id: key || null, data: byRun[key] };
+				var payload = { after_lap_id: key || null, data: byRun[key], base: bases[key] };
 				if (summary && i === keys.length - 1) { payload.summary = summary; }
-				return RW.postJSON('/strategy/' + planId + '/runs', payload);
+				var took = function (res) { state.runs = res.runs; adoptRevision(res.revision); render(); };
+				return RWConflictUI.save(sheetPost, windowId || 'pressures', '/strategy/' + planId + '/runs', payload, {
+					format: function (path, v) {
+						if (v === null || v === undefined || v === '') { return '(blank)'; }
+						if (/kpa$|\.(cold|target|baseline|bled)\.\w+$/.test(path)) { return pOut(v) + ' ' + U.pressure; }
+						if (/_c$/.test(path)) { return tOut(v) + ' °' + U.temp; }
+						return String(v);
+					},
+					theirs: function (c) { poll(); },
+					done: function (res) { if (res.runs && !res.conflict) { took(res); } }
+				});
 			}).then(function (res) {
+				if (res && res.conflict) { throw 'conflict'; }
 				state.runs = res.runs;
 				adoptRevision(res.revision);
 				return res;
@@ -1782,11 +1852,11 @@
 		save.addEventListener('click', function () {
 			save.disabled = true;
 			msg.textContent = 'Saving…';
-			saveRunInputs(inputs, true)
+			saveRunInputs(inputs, true, 'runs')
 				.then(function () { markSaved('run:' + runKey(run)); save.blur(); box.dataset.sig = ''; render(); })
 				.catch(function (err) {
 					save.disabled = false;
-					msg.textContent = err === 'numbers' ? 'Readings must be numbers.' : 'Could not save. Check the connection.';
+					msg.textContent = err === 'numbers' ? 'Readings must be numbers.' : err === 'conflict' ? 'Not saved: see above.' : 'Could not save. Check the connection.';
 				});
 		});
 		actions.appendChild(save);
@@ -1823,7 +1893,8 @@
 			// int and odo (odometer, in the car's own unit) are shown as typed; fuel is converted.
 			el.value = kind === 'int' || kind === 'odo' ? (value === null || value === undefined ? '' : value) : toUnit(pnum(value));
 			el.addEventListener('input', refresh);
-			fields[key] = { el: el, kind: kind || 'fuel' };
+			// shown / stored: what the field opened with, so an untouched field sends the stored value back unchanged.
+			fields[key] = { el: el, kind: kind || 'fuel', shown: el.value, stored: value === undefined ? null : value };
 			wrap.appendChild(el);
 			return wrap;
 		}
@@ -1985,26 +2056,39 @@
 		save.type = 'button';
 		var msg = cell('span', '', 'muted');
 		save.addEventListener('click', function () {
-			var body = {};
+			// Each field as it opened (base) and as it is now; the server keeps anyone else's change to a field left alone.
+			var body = { base: {} };
 			var bad = false;
 			Object.keys(fields).forEach(function (k) {
-				var raw = numOrNull(fields[k].el.value);
+				var fd = fields[k];
+				var raw = numOrNull(fd.el.value);
 				if (Number.isNaN(raw)) { bad = true; return; }
-				body[k] = value(k);
+				var touched = fd.el.value !== fd.shown;
+				if (fd.kind === 'odo') {
+					if (touched) { body[k] = value(k); }
+					return;
+				}
+				body.base[k] = fd.stored === null || fd.stored === '' ? null : Number(fd.stored);
+				body[k] = touched ? value(k) : body.base[k];
 			});
 			if (bad) { msg.textContent = 'Numbers only.'; return; }
 			save.disabled = true;
 			msg.textContent = 'Saving…';
-			RW.postJSON('/strategy/' + planId + '/fuel-plan', body)
-				.then(function (res) {
+			var fieldUnit = function (path, v) { return v === null || v === undefined ? '(blank)' : (path === 'intended_laps' ? String(v) : toUnit(Number(v)) + ' ' + U.fuel); };
+			RWConflictUI.save(sheetPost, box, '/strategy/' + planId + '/fuel-plan', body, {
+				format: fieldUnit,
+				held: function () { save.disabled = false; msg.textContent = 'Not saved: see above.'; },
+				theirs: function () { box.dataset.sig = ''; poll(); },
+				done: function (res) {
 					state.plan = res.plan;
 					state.fuelPlanNote = res.warning || null;
 					adoptRevision(res.revision);
 					save.blur();
 					box.dataset.sig = '';
 					render();
-				})
-				.catch(function () { save.disabled = false; msg.textContent = 'Could not save. Check the connection.'; });
+				},
+				fail: function () { save.disabled = false; msg.textContent = 'Could not save. Check the connection.'; }
+			});
 		});
 		actions.appendChild(save);
 		if (state.fuelPlanNote) { actions.appendChild(cell('span', state.fuelPlanNote, 'warn-text')); }
@@ -2691,7 +2775,7 @@
 		var dot = line && line.querySelector('.lap-clock-dot');
 		var text = line && line.querySelector('.lap-clock-text');
 		var real = clockRows.filter(function (r) { return !r.predicted; });
-		var flag = liveFlagLetter() || (state.editor.is_me ? state.flag : (real.length ? real[real.length - 1].flag : 'G'));
+		var flag = liveFlagLetter() || (boot.canEdit ? state.flag : (real.length ? real[real.length - 1].flag : 'G'));
 		var expected = expectedLapMs(clockRows, flag);
 		var from = lastCrossingMs(clockRows);
 		var end = raceOverNow(clockRows);
@@ -2823,7 +2907,24 @@
 
 	// Each press carries a client id, and a timed-out one holds its button until a poll answers (public/js/fuel-press.js).
 	var fuelPress = window.RWFuelPress.create({
-		post: function (url, body) { return RW.postJSON(url, body); },
+		// seen: the newest command this page shows. One pressed meanwhile by someone else is asked about first.
+		post: function (url, body) {
+			var shown = (state.telemetry && state.telemetry.fuel_commands) || [];
+			body.seen = shown.length && shown[0].id ? shown[0].id : null;
+			var send = function (b) {
+				return RW.postJSON(url, b).catch(function (err) {
+					var c = err && err.status === 409 && err.data && err.data.conflicts && err.data.conflicts[0];
+					if (!c) { throw err; }
+					// Both answers end this press; "Use mine" sends it again as a new one, on purpose.
+					RWConflictUI.show(null, c, { onMine: function () { send(CF.resolve(c, 'mine', b)).then(function (res) { if (res.telemetry) { state.telemetry = res.telemetry; } render(); }); } });
+					var e = new Error('conflict');
+					e.status = 409;
+					e.data = { error: CF.text(c).who + '. Not sent again: answer the question on the screen.' };
+					throw e;
+				});
+			};
+			return send(body);
+		},
 		uuid: RW.uuid,
 		setBusy: function (kind, busy) {
 			Array.prototype.forEach.call(document.querySelectorAll('.fuel-cmd[data-kind="' + kind + '"]'), function (b) { b.disabled = busy; });
@@ -2881,8 +2982,9 @@
 	}
 	window.RW = window.RW || {};
 	RW.feedLightTitle = feedLightTitle;
-	// Official laps go to the server from the screen in control only (field-timing.js asks).
-	RW.sheetInControl = function () { return !!(state.editor && state.editor.is_me); };
+	// Official laps go to the server from the tab the server elected (field-timing.js asks).
+	RW.timingWriter = function () { return !!(state.writer && state.writer.me); };
+	RW.sheetClientId = clientId;
 
 	/** Tell the other scripts on the page (field-timing.js) the sheet's settings changed. */
 	function announcePlan() {
@@ -2893,11 +2995,8 @@
 		var light = $(sw.getAttribute('data-light'));
 		if (!light || light.getAttribute('data-busy')) { return; }
 		var turnOn = light.getAttribute('data-on') !== '1';
-		if (state.editor && state.editor.active && !state.editor.is_me) {
-			window.alert((state.editor.name || 'Someone') + ' is in control of the lap log. Take control to switch ' + light.getAttribute('data-label').toLowerCase() + ' ' + (turnOn ? 'on' : 'off') + '.');
-			return;
-		}
 		light.setAttribute('data-busy', '1');
+		// Someone else switched it first: the server answers that it already is, and leaves a running fill alone.
 		RW.postJSON(sw.getAttribute('data-url'), { fill: turnOn ? 1 : 0 })
 			.then(function (res) {
 				light.removeAttribute('data-busy');
@@ -2991,13 +3090,17 @@
 				if (!Number.isInteger(lap) || lap < 0 || lap > 5000) { window.alert('A lap number, please.'); return; }
 				body = { lap: lap };
 			}
-			RW.postJSON('/strategy/' + planId + '/retired', body)
-				.then(function (res) {
+			body.base = { retired_lap: state.plan.retired_lap === null || state.plan.retired_lap === undefined ? null : Number(state.plan.retired_lap) };
+			RWConflictUI.save(sheetPost, 'boxes', '/strategy/' + planId + '/retired', body, {
+				format: function (path, v) { return v === null || v === undefined ? 'In the race' : 'Retired on lap ' + v; },
+				theirs: function (c) { if (c.current) { state.plan = c.current; render(); } },
+				done: function (res) {
 					state.plan = res.plan;
 					adoptRevision(res.revision);
 					render();
-				})
-				.catch(function () { window.alert('Could not save. Check the connection.'); });
+				},
+				fail: function () { window.alert('Could not save. Check the connection.'); }
+			});
 		});
 	}
 
@@ -3178,38 +3281,21 @@
 				: 'Complete lap (' + fmt(Number(w.lap_ms)) + (w.lap_source === 'official' ? ' official' : ' from telemetry') + ')');
 	}
 
+	// The header line: who is on the sheet, and this page's sending state.
 	function renderControl() {
 		var box = $('control');
 		box.textContent = '';
-		var e = state.editor;
-		var line = document.createElement('span');
-		line.className = 'edit';
-		if (e.is_me) {
-			line.appendChild(cell('span', 'You', 'who'));
-			line.appendChild(document.createTextNode(' in control'));
-			line.title = 'You are in control: everyone else sees your laps within a few seconds.';
-		} else if (e.active) {
-			line.appendChild(cell('span', e.name, 'who'));
-			line.appendChild(document.createTextNode(' editing'));
-			line.title = e.name + ' is entering laps. You are viewing.';
-		} else {
-			line.appendChild(document.createTextNode('Nobody editing'));
-			line.title = 'Nobody is entering laps.';
-		}
+		var line = cell('span', window.PresenceCore.header(state.presence), 'edit');
+		line.title = 'Everyone with this sheet open. Anyone who can edit types at once; a clash on one value asks which to keep.';
 		box.appendChild(line);
 
-		if (boot.canEdit) {
-			var btn = document.createElement('button');
-			btn.type = 'button';
-			btn.className = 'btn btn-small' + (e.is_me ? '' : ' btn-primary');
-			btn.textContent = e.is_me ? 'Hand off' : (e.active ? 'Take over' : 'Take control');
-			btn.addEventListener('click', e.is_me ? release : take);
-			box.appendChild(btn);
-		}
-
 		var pending = Object.keys(state.outbox).length;
+		var held = Object.keys(state.conflicts).length;
 		var sync = cell('span', '', 'sync-state');
-		if (state.problem) {
+		if (held) {
+			sync.textContent = held + (held === 1 ? ' lap needs' : ' laps need') + ' an answer (Lap list)';
+			sync.className += ' pending';
+		} else if (state.problem) {
 			sync.textContent = state.problem;
 			sync.className += ' pending';
 		} else if (pending) {
@@ -3219,12 +3305,12 @@
 			sync.textContent = 'Connection lost — retrying';
 			sync.className += ' pending';
 		} else {
-			sync.textContent = e.is_me ? 'All laps saved' : 'Live';
+			sync.textContent = boot.canEdit ? 'All laps saved' : 'Live';
 			sync.className += ' ok';
 		}
 		box.appendChild(sync);
 
-		form.hidden = !e.is_me;
+		form.hidden = !boot.canEdit;
 	}
 
 	// ── Lap entry ───────────────────────────────────────────────────────────
@@ -3419,7 +3505,25 @@
 		}, values), seen);
 	}
 
+	// The lap fields a save sends its base for: the row as this page last had it from the server.
+	var LAP_BASE = ['flag', 'driver_person_id', 'driver_carried', 'lap_ms', 'is_pit', 'full_tank', 'fuel_save', 'excluded',
+		'fuel_in_car_l', 'fuel_added_l', 'seconds_plugged', 'dash_fuel_used_l', 'notes', 'stop_data', 'deleted'];
+
 	function queue(lap) {
+		// The base is taken at the first edit and kept through later edits until the server confirms the lap.
+		var prev = state.outbox[lap.id];
+		var stored = state.server[lap.id];
+		if (prev && prev.base) {
+			lap.base = prev.base;
+			lap.base_rev = prev.base_rev;
+		} else if (stored) {
+			lap.base = CF.baseOf(stored, LAP_BASE);
+			lap.base_rev = stored.edit_rev;
+		} else {
+			delete lap.base;
+			delete lap.base_rev;
+		}
+		delete state.conflicts[lap.id];
 		lap._v = Date.now() + Math.random();
 		state.outbox[lap.id] = lap;
 		saveOutbox();
@@ -3535,7 +3639,7 @@
 
 	var FLAG_CHOICES = [['G', 'Green'], ['Y', 'Yellow'], ['GY', 'Green, then yellow'], ['YG', 'Yellow, then green'], ['R', 'Red flag'], ['B', 'Black flag'], ['P', 'Pace lap']];
 	// open: the editor's cell {id, key, kind, seen, el, pop, error}. flash: the cell just saved.
-	var inline = { open: null, draft: null, flash: null, rendering: false, tip: null };
+	var inline = { open: null, flash: null, rendering: false };
 	// Used dash as the editor opens it: the row's reading as the car's dash shows
 	// it (anchored to typed readings, counted from the driver's reset), which is
 	// what anybody types there. The cell itself shows it from the line.
@@ -3595,22 +3699,33 @@
 			if (text) { state.planned[seq] = text; } else { delete state.planned[seq]; }
 		}
 		render();
-		RW.postJSON('/strategy/' + planId + '/planned-note', onRow ? { seq: seq, note: text, replaces: replaces } : { seq: seq, note: text })
-			.then(function (res) {
+		var undo = function () {
+			if (!onRow) {
+				if (was) { state.planned[seq] = was; } else { delete state.planned[seq]; }
+			}
+		};
+		// base.note: the note as this page had it, so someone else's newer note is asked about, not overwritten.
+		var body = onRow ? { seq: seq, note: text, replaces: replaces } : { seq: seq, note: text, base: { note: was || null } };
+		body.client = clientId;
+		typing.saved();
+		RWConflictUI.save(sheetPost, 'laps', '/strategy/' + planId + '/planned-note', body, {
+			held: function () { undo(); render(); },
+			theirs: function (c) {
+				if (c.current && c.current.note) { state.planned[seq] = c.current.note; } else { delete state.planned[seq]; }
+				render();
+			},
+			done: function (res) {
 				state.planned = res.planned_notes;
 				adoptRevision(res.revision, !!res.appended);
 				render();
-			})
-			.catch(function (err) {
-				var lost = err.status === 409 && err.data && err.data.editor;
-				if (lost) { state.editor = err.data.editor; }
-				if (!onRow) {
-					if (was) { state.planned[seq] = was; } else { delete state.planned[seq]; }
-				}
-				state.problem = lost ? 'You are no longer in control. That note was not saved.' : 'Offline. That note was not saved.';
+			},
+			fail: function () {
+				undo();
+				state.problem = 'Offline. That note was not saved.';
 				render();
 				poll();
-			});
+			}
+		});
 		return { saved: true };
 	}
 
@@ -3624,9 +3739,9 @@
 	function closeInline(save) {
 		var o = inline.open;
 		if (!o) { return true; }
-		var moved = save && o.el && state.editor.is_me && o.moved ? IE.movedNoteSave(o.moved, o.el.value) : null;
+		var moved = save && o.el && boot.canEdit && o.moved ? IE.movedNoteSave(o.moved, o.el.value) : null;
 		var res = moved ? savePlannedNote(moved.seq, moved.note, dropInline, o.id, moved.replaces)
-			: (save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline, o.opening) : { saved: false });
+			: (save && o.el && boot.canEdit ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline, o.opening) : { saved: false });
 		if (res.error) {
 			o.error = res.error;
 			paintInlineError();
@@ -3657,7 +3772,6 @@
 		if (!closeInline(true)) { return; }
 		var lap = find(id) || sheetRow(id);
 		if (!lap) { return; }
-		hideTip();
 		inline.open = { id: id, key: key, kind: kind, seen: IE.seenOf(lap), el: null, pop: null, error: '' };
 		render();
 		focusInline(true);
@@ -3888,65 +4002,6 @@
 		}
 	}
 
-	// Lost control (someone took over) with a value half typed: it stays in its
-	// cell as a marked draft that is not queued, so the other editor's row is
-	// never overwritten from here. It is dropped if the row changes, and comes
-	// back as an open editor, still unsaved, when this browser takes control again.
-	function settleInlineDraft() {
-		if (inline.rendering) { return; }
-		var o = inline.open;
-		if (o && !state.editor.is_me) {
-			var lap = find(o.id);
-			if (o.el && lap && o.el.value !== IE.initialText(lap, o.key, inlineText)) { inline.draft = IE.makeDraft(lap, o.key, o.el.value); }
-			dropInline();
-		}
-		var d = inline.draft;
-		if (!d) { return; }
-		var now = find(d.id);
-		if (!IE.draftAlive(d, now)) { inline.draft = null; return; }
-		var row = sheetRow(d.id);
-		if (state.editor.is_me && row && IE.kindOf(d.key, row)) {
-			inline.draft = null;
-			inline.open = { id: d.id, key: d.key, kind: IE.kindOf(d.key, row), seen: IE.seenOf(now), el: null, pop: null, error: '' };
-			inline.open.el = buildInput(inline.open, now);
-			inline.open.el.value = d.value;
-			setTimeout(function () { focusInline(false); }, 0);
-		}
-	}
-
-	// A viewer's click: say who is editing and offer the existing take-over, nothing more.
-	function showTip(td) {
-		hideTip();
-		var tip = document.createElement('div');
-		tip.className = 'ie-tip';
-		tip.setAttribute('role', 'status');
-		var e = state.editor;
-		tip.appendChild(document.createTextNode(e.active ? e.name + ' is editing' : 'Nobody is editing'));
-		var btn = cell('button', e.active ? 'Take over' : 'Take control', 'btn btn-small');
-		btn.type = 'button';
-		btn.addEventListener('click', function () { hideTip(); take(); });
-		tip.appendChild(document.createTextNode(' · '));
-		tip.appendChild(btn);
-		var doc = td.ownerDocument, win = doc.defaultView || window;
-		doc.body.appendChild(tip);
-		var box = td.getBoundingClientRect();
-		tip.style.left = Math.max(4, Math.min(box.left, win.innerWidth - tip.offsetWidth - 4)) + 'px';
-		tip.style.top = (box.bottom + 2 + tip.offsetHeight > win.innerHeight ? box.top - tip.offsetHeight - 2 : box.bottom + 2) + 'px';
-		inline.tip = { el: tip, timer: setTimeout(hideTip, 7000) };
-	}
-	function hideTip() {
-		if (!inline.tip) { return; }
-		clearTimeout(inline.tip.timer);
-		inline.tip.el.remove();
-		inline.tip = null;
-	}
-	eachDocument(function (doc) {
-		doc.addEventListener('mousedown', function (e) {
-			if (inline.tip && !inline.tip.el.contains(e.target)) { hideTip(); }
-		}, true);
-		doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hideTip(); } });
-	});
-
 	$('sheet-body').addEventListener('click', function (e) {
 		var td = e.target.closest ? e.target.closest('td[data-col]') : null;
 		var id = td && td.parentNode.dataset.lapId;
@@ -3955,7 +4010,6 @@
 		var row = sheetRow(id);
 		var kind = row && IE.kindOf(key, row);
 		if (!kind) { return; }
-		if (!state.editor.is_me) { showTip(td); return; }
 		// The tick saves itself on change; a click beside it toggles it.
 		if (kind === 'toggle') {
 			if (e.target.type !== 'checkbox') { saveCell(id, 'incl', !!row.excluded); }
@@ -3999,7 +4053,7 @@
 	// changed the fuel sums)? Send it once; lap saves keep it current after that.
 	var summarySent = null;
 	function checkSummary() {
-		if (!boot.canEdit || !state.editor.is_me || Object.keys(state.outbox).length) { return; }
+		if (!boot.canEdit || Object.keys(state.outbox).length) { return; }
 		var now = summary();
 		if (!now) { return; }
 		var p = state.plan;
@@ -4009,7 +4063,9 @@
 		var key = JSON.stringify(now);
 		if (summarySent === key) { return; }
 		summarySent = key;
-		RW.postJSON('/strategy/' + planId + '/summary', { summary: now }).then(function () {
+		// rev: the sheet as worked out; the server keeps it only while that is still the sheet's revision.
+		RW.postJSON('/strategy/' + planId + '/summary', { summary: now, rev: state.revision }).then(function (res) {
+			if (!res.kept) { summarySent = null; return; }
 			p.summary_best_ms = now.best_ms;
 			p.summary_avg_green_ms = now.avg_green_ms;
 			p.summary_fuel_per_lap_l = now.fuel_per_lap_l;
@@ -4023,15 +4079,17 @@
 		var before = Object.keys(state.outbox).length;
 		saveOutbox();
 		if (Object.keys(state.outbox).length !== before) { render(); }
-		var ids = Object.keys(state.outbox);
-		if (!ids.length || state.syncing || !state.editor.is_me) {
+		// A lap waiting for an answer to a conflict is not sent until it gets one.
+		var ids = Object.keys(state.outbox).filter(function (id) { return !state.conflicts[id]; });
+		if (!ids.length || state.syncing || !boot.canEdit) {
 			renderControl();
 			return;
 		}
 		state.syncing = true;
 		var sent = {};
 		ids.forEach(function (id) { sent[id] = state.outbox[id]._v; });
-		RW.postJSON('/strategy/' + planId + '/laps', { laps: ids.map(function (id) { return strip(state.outbox[id]); }), summary: summary() }, { timeoutMs: LAPS_TIMEOUT_MS })
+		typing.saved();
+		RW.postJSON('/strategy/' + planId + '/laps', { laps: ids.map(function (id) { return strip(state.outbox[id]); }), summary: summary(), summary_rev: state.revision, client: clientId }, { timeoutMs: LAPS_TIMEOUT_MS })
 			.then(function (res) {
 				var stored = {};
 				(res.laps || []).forEach(function (l) { stored[l.id] = l; });
@@ -4051,15 +4109,20 @@
 				(res.rejected || []).forEach(function (id) { delete state.outbox[id]; });
 				// Rows telemetry had added for laps just sent: the sent laps replaced them.
 				(res.absorbed || []).forEach(function (id) { delete state.server[id]; });
-				adoptRevision(res.revision, (res.absorbed || []).length > 0);
+				// A lap someone else had already logged under this number: merged into their row.
+				var mergedInto = res.merged_into || {};
+				Object.keys(mergedInto).forEach(function (mine) {
+					var lap = state.outbox[mine];
+					if (lap && lap._v === sent[mine]) { delete state.outbox[mine]; }
+					if (stored[mergedInto[mine]]) { state.server[mergedInto[mine]] = stored[mergedInto[mine]]; }
+				});
+				(res.conflicts || []).forEach(holdLap);
+				adoptRevision(res.revision, (res.absorbed || []).length > 0 || Object.keys(mergedInto).length > 0 || (res.conflicts || []).length > 0);
 				state.problem = null;
 				state.offline = false;
 			})
 			.catch(function (err) {
-				if (err.status === 409 && err.data && err.data.editor) {
-					state.editor = err.data.editor;
-					state.problem = 'You are no longer in control. Unsent laps are kept on this device.';
-				} else if (err.status === 401) {
+				if (err.status === 401) {
 					state.problem = 'Signed out. Sign in again (in another tab) to send laps.';
 				} else if (err.status === 419) {
 					state.problem = 'Page expired. Reload to keep sending (unsent laps are kept).';
@@ -4076,6 +4139,48 @@
 			});
 	}
 
+	/**
+	 * A lap the server refused because someone else changed the same field (or logged the same lap): held in
+	 * the outbox, not sent again, with the question in the Lap list. "Use mine" sends it again over theirs;
+	 * "Keep theirs" drops it and takes their row.
+	 */
+	function holdLap(c) {
+		var id = c.sent_id || c.record.id;
+		var lap = state.outbox[id];
+		if (!lap) { return; }
+		state.conflicts[id] = c;
+		RWConflictUI.show('laps', c, {
+			format: function (path, v) {
+				if (v === null || v === undefined || v === '') { return '(blank)'; }
+				if (path === 'lap_ms') { return fmt(Number(v)); }
+				if (/_l$/.test(path)) { return fuel(Number(v)) + ' ' + U.fuel; }
+				if (path === 'driver_person_id') { return driverNames[v] || 'Another driver'; }
+				if (/^(is_pit|full_tank|fuel_save|excluded|deleted)$/.test(path)) { return Number(v) ? 'Yes' : 'No'; }
+				return typeof v === 'object' ? JSON.stringify(v) : String(v);
+			},
+			onMine: function () {
+				var again = CF.resolve(c, 'mine', state.outbox[id] || lap);
+				delete state.conflicts[id];
+				delete state.outbox[id];
+				again._v = Date.now() + Math.random();
+				state.outbox[again.id] = again;
+				saveOutbox();
+				render();
+				sync();
+			},
+			onTheirs: function () {
+				delete state.conflicts[id];
+				delete state.outbox[id];
+				if (c.current && c.current.id) {
+					if (c.current.deleted) { delete state.server[c.current.id]; } else { state.server[c.current.id] = c.current; }
+				}
+				saveOutbox();
+				render();
+				poll();
+			}
+		});
+	}
+
 	/** The connection to RaceWorks, for the control screen's alert strip ("conn"): offline, and why. */
 	function publishConn() {
 		hub.publish('conn', { offline: !!state.offline, problem: state.problem || null });
@@ -4086,7 +4191,10 @@
 		// Live logger values: ask only for laps after the newest we have, for the columns we show.
 		var lg = state.plan && state.plan.logger;
 		var loggerQs = lg && lg.live ? '&logger_after=' + (lg.cursor || 0) + '&logger_cols=' + encodeURIComponent((state.plan.data_columns || []).join('\n')) : '';
-		RW.getJSON('/strategy/' + planId + '/state?rev=' + state.revision + loggerQs)
+		// Who this tab is, where it is typing, and whether it has a live official-timing feed (the writer lease).
+		var feed = RW.timingFeedLive && RW.timingFeedLive() ? '&feed=1' : '';
+		var editing = typing.param();
+		RW.getJSON('/strategy/' + planId + '/state?rev=' + state.revision + '&client=' + clientId + (editing ? '&editing=' + encodeURIComponent(editing) : '') + feed + loggerQs)
 			.then(function (res) {
 				if (res.nowMs) {
 					// Assume the server read its clock halfway through the round trip.
@@ -4094,8 +4202,10 @@
 				}
 				if (res.runs) { state.runs = res.runs; }
 				if (res.planned_notes) { state.planned = res.planned_notes; }
-				var wasMe = state.editor.is_me;
-				state.editor = res.editor;
+				state.presence = res.presence || [];
+				state.writer = res.writer || null;
+				// Every poll, not only those that redraw: someone starting or stopping typing changes no revision.
+				safely('presence', paintPresence);
 				if (res.telemetry) {
 					state.telemetry = res.telemetry;
 					fuelPress.seen(res.telemetry.fuel_commands || [], asked);
@@ -4115,7 +4225,6 @@
 					if (Number(wasTiming) !== Number(res.plan.timing_fill)) { announcePlan(); }
 				}
 				state.offline = false;
-				if (!wasMe && state.editor.is_me) { fillDrivers(); }
 				if (state.problem && state.problem.indexOf('Offline') === 0) { state.problem = null; }
 				publishConn();
 				render();
@@ -4125,52 +4234,6 @@
 				state.offline = true;
 				publishConn();
 				renderControl();
-			});
-	}
-
-	function take() {
-		RW.postJSON('/strategy/' + planId + '/control', { action: 'take' })
-			.catch(function (err) {
-				if (err.status === 409 && err.data && err.data.editor) {
-					if (!window.confirm(err.data.editor.name + ' is entering laps. Take over? They will switch to viewing.')) {
-						return null;
-					}
-					return RW.postJSON('/strategy/' + planId + '/control', { action: 'take', force: true });
-				}
-				throw err;
-			})
-			.then(function (res) {
-				if (res && res.editor) {
-					state.editor = res.editor;
-					state.problem = null;
-					fillDrivers();
-					render();
-					sync();
-					f.lap.focus();
-				}
-			})
-			.catch(function () { state.problem = 'Could not take control. Check the connection.'; renderControl(); });
-	}
-
-	function release() {
-		var pending = Object.keys(state.outbox).length;
-		if (pending && !window.confirm(pending + ' laps have not been sent yet. Hand off anyway? They stay on this device.')) {
-			return;
-		}
-		RW.postJSON('/strategy/' + planId + '/control', { action: 'release' })
-			.then(function (res) { state.editor = res.editor; render(); })
-			.catch(function () { state.problem = 'Could not hand off. Check the connection.'; renderControl(); });
-	}
-
-	function heartbeat() {
-		if (!state.editor.is_me) { return; }
-		RW.postJSON('/strategy/' + planId + '/control', { action: 'heartbeat' })
-			.catch(function (err) {
-				if (err.status === 409 && err.data && err.data.editor) {
-					state.editor = err.data.editor;
-					state.problem = 'Someone else took control.';
-					render();
-				}
 			});
 	}
 
@@ -4229,9 +4292,8 @@
 	sync();
 	(function loop() {
 		poll();
-		setTimeout(loop, state.editor.is_me ? POLL_EDIT_MS : POLL_VIEW_MS);
+		setTimeout(loop, POLL_MS);
 	})();
-	setInterval(heartbeat, HEARTBEAT_MS);
 	setInterval(function () { safely('lap clock', tickLapClock); }, 250);
 	setInterval(function () { safely('flags', tickFlags); }, 1000);
 	setInterval(function () { safely('stop time', tickStopTime); }, 1000);

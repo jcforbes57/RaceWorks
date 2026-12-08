@@ -79,6 +79,9 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 <script src="<?= e(asset('js/sheet-windows.js')) ?>" defer></script>
 <script src="<?= e(asset('js/sheet-kit.js')) ?>" defer></script>
 <script src="<?= e(asset('js/sheet-outbox.js')) ?>" defer></script>
+<script src="<?= e(asset('js/conflict-core.js')) ?>" defer></script>
+<script src="<?= e(asset('js/conflict-ui.js')) ?>" defer></script>
+<script src="<?= e(asset('js/presence-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/fuel-press.js')) ?>" defer></script>
 <?php if ($stream): ?>
 <script src="<?= e(asset('js/stream-core.js')) ?>" defer></script>
