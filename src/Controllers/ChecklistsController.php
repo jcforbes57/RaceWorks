@@ -439,7 +439,7 @@ final class ChecklistsController {
 
 	/** Open run sheets pick up the change on their next poll. */
 	private function bump(string $planId): void {
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+		\RaceWorks\Plans::touch(scope(), $planId);
 	}
 
 	/** The same car's run sheet before this one (by start time, else when made). */

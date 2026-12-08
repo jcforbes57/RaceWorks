@@ -13,8 +13,15 @@ namespace RaceWorks\Core;
  * Setup page in the browser or `php bin/migrate.php` in cPanel's Terminal.
  *
  * MySQL can't roll back CREATE/ALTER TABLE, so a file that fails halfway
- * leaves the statements before the failure applied. The CREATE TABLE IF NOT
- * EXISTS style in our files means fixing the problem and re-running is safe.
+ * leaves the statements before the failure applied, and running it again
+ * repeats them: CREATE TABLE IF NOT EXISTS is safe to repeat, ALTER TABLE ADD
+ * COLUMN is not. A failed file needs a look at what it applied before a re-run.
+ *
+ * One run at a time: a run takes a database lock, so two "Apply updates"
+ * clicks, or the browser and bin/migrate.php, never apply the same file twice.
+ *
+ * One-off data fixes for one database go in bin/, never in migrations/: every
+ * new install would run them too.
  */
 final class Migrator {
 	public function __construct(private Db $db, private string $dir) {
@@ -46,18 +53,29 @@ final class Migrator {
 		return array_values(array_diff($this->available(), $this->applied()));
 	}
 
-	/** Run everything pending. Returns the versions applied. */
-	public function migrate(): array {
-		$done = [];
-		foreach ($this->pending() as $version) {
-			$sql = (string) file_get_contents($this->dir . '/' . $version . '.sql');
-			foreach (self::split($sql) as $statement) {
-				$this->db->run($statement);
-			}
-			$this->db->insert('schema_migrations', ['version' => $version, 'applied_at' => gmdate('Y-m-d H:i:s')]);
-			$done[] = $version;
+	/**
+	 * Run everything pending. Returns the versions applied. Waits up to $waitSeconds for a run already going; past
+	 * that it throws and applies nothing.
+	 */
+	public function migrate(int $waitSeconds = 30): array {
+		$got = $this->db->value("SELECT GET_LOCK(CONCAT('rw_migrate:', DATABASE()), :wait)", ['wait' => $waitSeconds]);
+		if ((int) $got !== 1) {
+			throw new \RuntimeException('Another database update is running. Try again in a minute.');
 		}
-		return $done;
+		try {
+			$done = [];
+			foreach ($this->pending() as $version) {
+				$sql = (string) file_get_contents($this->dir . '/' . $version . '.sql');
+				foreach (self::split($sql) as $statement) {
+					$this->db->run($statement);
+				}
+				$this->db->insert('schema_migrations', ['version' => $version, 'applied_at' => gmdate('Y-m-d H:i:s')]);
+				$done[] = $version;
+			}
+			return $done;
+		} finally {
+			$this->db->value("SELECT RELEASE_LOCK(CONCAT('rw_migrate:', DATABASE()))");
+		}
 	}
 
 	/**

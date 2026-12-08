@@ -211,7 +211,7 @@ final class LapFlags {
 				}
 			}
 			if ($apply && $changes) {
-				$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+				Plans::touch($this->s, $planId);
 			}
 			return $changes;
 		});

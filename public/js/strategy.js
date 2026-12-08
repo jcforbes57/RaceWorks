@@ -1795,7 +1795,8 @@
 		box.dataset.sig = sig;
 		box.textContent = '';
 		var canEdit = !!boot.canEdit;
-		var density = pnum(p.density) || 0.725;
+		// The server always sends the density: the event's, else the team's.
+		var density = pnum(p.density);
 		function toUnit(l) { return l === null || l === undefined || !isFinite(l) ? '' : (l / U.litresPerUnit).toFixed(2); }
 		function toWeight(l) { return l === null || l === undefined || !isFinite(l) ? '' : (l * density / U.kgPerUnit).toFixed(2); }
 		var fields = {};
@@ -2696,6 +2697,8 @@
 	}
 	window.RW = window.RW || {};
 	RW.feedLightTitle = feedLightTitle;
+	// Official laps go to the server from the screen in control only (field-timing.js asks).
+	RW.sheetInControl = function () { return !!(state.editor && state.editor.is_me); };
 
 	/** Tell the other scripts on the page (field-timing.js) the sheet's settings changed. */
 	function announcePlan() {
@@ -3852,7 +3855,7 @@
 	// changed the fuel sums)? Send it once; lap saves keep it current after that.
 	var summarySent = null;
 	function checkSummary() {
-		if (!boot.canEdit || Object.keys(state.outbox).length) { return; }
+		if (!boot.canEdit || !state.editor.is_me || Object.keys(state.outbox).length) { return; }
 		var now = summary();
 		if (!now) { return; }
 		var p = state.plan;

@@ -46,6 +46,7 @@ use RaceWorks\Debrief;
 use RaceWorks\Garage;
 use RaceWorks\Flags;
 use RaceWorks\LapFlags;
+use RaceWorks\Members;
 use RaceWorks\PartNaming;
 use RaceWorks\RaceMonitorFinder;
 use RaceWorks\StartGate;
@@ -3519,6 +3520,31 @@ $rtNow = $rtRow();
 check($rtRes->status === 200 && (int) $rtNow['retired_lap'] === 2 && $rtNow['retired_at'] !== null && abs(strtotime($rtNow['retired_at'] . ' UTC') - time()) < 60 && (int) $rtNow['revision'] === $rtRev + 1
 	&& (int) $tsJ($rtRes)['plan']['retired_lap'] === 2 && (int) $tsJ($rtRes)['revision'] === $rtRev + 1, 'retired: an editor marks the lap and the time, the revision steps and the plan comes back');
 check($rtPost($tsEngineer, '{"lap":119}')->status === 200 && (int) $rtRow()['retired_lap'] === 3, 'retired: a lap past the last one run is the last race lap (the pace row not counted)');
+// The "last race used X L/lap" a new sheet starts from: the latest earlier sheet of the same entry with laps, the pump-out first.
+$pfCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'PF', 'base_km' => 0]);
+$pfEvent = $a->insert('events', ['name' => 'Previous fuel', 'start_date' => '2026-06-01', 'end_date' => '2026-06-02']);
+$pfEntry = $a->insert('event_entries', ['event_id' => $pfEvent, 'asset_id' => $pfCar]);
+$pfPlan = fn (string $name, string $start, array $more = []) => $a->insert('strategy_plans', ['event_id' => $pfEvent, 'entry_id' => $pfEntry, 'name' => $name, 'race_start_at' => $start . ' 12:00:00',
+	'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000] + $more);
+$pfLaps = function (string $plan, int $green, int $pace = 0) use ($a) {
+	for ($n = 1; $n <= $pace + $green; $n++) {
+		$a->insert('strategy_laps', ['plan_id' => $plan, 'seq' => $n, 'flag' => $n <= $pace ? 'P' : 'G', 'lap_ms' => 95000]);
+	}
+};
+$pfNoLaps = $pfPlan('No laps', '2026-05-01', ['start_fuel_l' => 80, 'pumpout_l' => 40]);
+$pfOld = $pfPlan('Old race', '2026-04-01', ['start_fuel_l' => 80, 'pumpout_l' => 10, 'dash_start_l' => 70, 'dash_end_l' => 20]);
+$pfLaps($pfOld, 35, 3);
+$pfLater = $pfPlan('Later race', '2026-07-01', ['start_fuel_l' => 99, 'pumpout_l' => 0]);
+$pfLaps($pfLater, 1);
+$pfCur = $pfPlan('Current', '2026-06-01');
+$pfPrev = fn () => $tsJ($tsCall('GET', '/strategy/' . $pfCur . '/state', $tsEngineer, null, null, ['rev' => '-1']))['plan']['previous_fuel'];
+// (80 - 10) L over the 35 racing laps (the 3 pace laps don't count) is 2.0 L a lap; the dash's (70 - 20) / 35 is not preferred over the pump.
+check($pfPrev() == ['plan' => 'Old race', 'rate' => 2.0, 'how' => 'pump'], 'previous fuel: the pump-out over the racing laps of the latest earlier sheet that has laps (a later sheet and one with no laps are skipped): ' . json_encode($pfPrev()));
+$a->update('strategy_plans', $pfOld, ['pumpout_l' => null]);
+check($pfPrev() == ['plan' => 'Old race', 'rate' => 1.429, 'how' => 'dash'], 'previous fuel: with no pump-out the dash start less end over the racing laps: ' . json_encode($pfPrev()));
+$a->update('strategy_plans', $pfOld, ['dash_end_l' => null]);
+check($pfPrev() === null, 'previous fuel: no measurement, no figure');
+
 $rtState = $tsJ($tsCall('GET', '/strategy/' . $tsPlan . '/state', $tsViewer, null, null, ['rev' => '-1']));
 check((int) $rtState['plan']['retired_lap'] === 3 && $rtState['plan']['retired_at'] !== null, 'retired: a viewer\'s sheet gets the mark with the plan');
 $rtAudit = $a->all("SELECT changes FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_plans' AND entity_id = :id AND changes LIKE '%retired_lap%' ORDER BY created_at, id", ['id' => $tsPlan]);
@@ -4297,7 +4323,7 @@ Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' =>
 // The flash's Undo is a form for one of our own pages, never anywhere else.
 $lsFlash = function (array $cookie) {
 	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
-	$_COOKIE['rw_flash'] = json_encode($cookie);
+	$_COOKIE['rw_flash'] = \RaceWorks\Core\Flash::encode($cookie);
 	$got = \RaceWorks\Core\Flash::take();
 	unset($_COOKIE['rw_flash']);
 	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
@@ -4306,6 +4332,304 @@ $lsFlash = function (array $cookie) {
 $lsU = $lsFlash(['t' => 'ok', 'm' => '2 jobs marked done.', 'u' => ['action' => '/jobs/bulk', 'fields' => ['action' => 'undone', 'ids' => ['a', 'b']]]]);
 check($lsU['undo'] === ['action' => '/jobs/bulk', 'fields' => ['action' => 'undone', 'ids' => ['a', 'b']]], 'flash: carries its Undo form');
 check($lsFlash(['t' => 'ok', 'm' => 'x', 'u' => ['action' => '//evil.example/x', 'fields' => []]])['undo'] === null && $lsFlash(['t' => 'ok', 'm' => 'x'])['undo'] === null, 'flash: an Undo for another site is dropped');
+
+// ── Plan revisions: a save that changes what a sheet reads reaches the open sheets ──
+$pvSeries = $a->insert('series', ['name' => 'PV series']);
+$pvEvent = $a->insert('events', ['name' => 'PV', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02', 'series_id' => $pvSeries]);
+$pvOther = $a->insert('events', ['name' => 'PV other', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02']);
+$pvPlan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'PV', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pvElse = $a->insert('strategy_plans', ['event_id' => $pvOther, 'name' => 'PV else', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pvDriver = $a->insert('people', ['first_name' => 'Pat', 'is_crew' => 1]);
+$pvAssign = $a->insert('event_assignments', ['event_id' => $pvEvent, 'person_id' => $pvDriver, 'is_driver' => 1]);
+$pvJug = $a->insert('fuel_jugs', ['label' => 'PV1', 'capacity_l' => 20, 'empty_kg' => 2.5]);
+// The resource form's save: the row updated, then its after_save hook, as ResourceController::edit runs them.
+$pvSave = function (string $resource, string $id, array $data) use ($a): void {
+	$def = Resources::get($resource);
+	$row = $a->find($def['table'], $id);
+	$parent = isset($def['parent']) ? $a->find($def['parent']['table'], (string) $row[$def['parent']['key']]) : null;
+	$a->update($def['table'], $id, $data);
+	if (isset($def['after_save'])) {
+		($def['after_save'])($id, $data, $row, $parent, []);
+	}
+};
+$pvRev = fn (string $plan) => (int) $a->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan]);
+foreach ([
+	['events', $pvEvent, ['fueling' => 'jugs'], 'Fueling on the event form', [$pvPlan], [$pvElse]],
+	['events', $pvEvent, ['fuel_density_kg_l' => 0.74], 'Fuel density on the event form', [$pvPlan], [$pvElse]],
+	['series', $pvSeries, ['cold_min_front_kpa' => 180], 'a series\' tire minimums', [$pvPlan], [$pvElse]],
+	['fuel-jugs', $pvJug, ['empty_kg' => 2.6], 'a fuel jug\'s dry weight', [$pvPlan, $pvElse], []],
+	['assignments', $pvAssign, ['fuel_green_l' => 3.1], 'a driver\'s fuel rates at the event', [$pvPlan], [$pvElse]],
+] as [$res, $id, $data, $what, $bumped, $kept]) {
+	$before = array_map($pvRev, array_merge($bumped, $kept));
+	$pvSave($res, $id, $data);
+	$after = array_map($pvRev, array_merge($bumped, $kept));
+	$want = array_merge(array_map(fn ($r) => $r + 1, array_slice($before, 0, count($bumped))), array_slice($before, count($bumped)));
+	check($after === $want, "plan revision: saving {$what} bumps the plans that read it, and only those");
+}
+
+// ── Logger data: a corrupt or empty stored import reads as no logger, never an error ──
+$lgCtl = new \RaceWorks\Controllers\StrategyController();
+$lgPayload = new \ReflectionMethod(\RaceWorks\Controllers\StrategyController::class, 'loggerPayload');
+foreach (['not json' => ['{', '[['], 'empty' => ['', ''], 'null' => ['null', 'null']] as $lgWhat => [$lgCols, $lgRows]) {
+	$lgPlan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'LG ' . $lgWhat, 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+	$a->insert('strategy_logger', ['plan_id' => $lgPlan, 'source_name' => 'bad.csv', 'columns_json' => $lgCols, 'rows_json' => $lgRows]);
+	$lgGot = null;
+	try {
+		$lgGot = $lgPayload->invoke($lgCtl, $a->find('strategy_plans', $lgPlan));
+	} catch (Throwable $e) {
+		$lgGot = get_class($e) . ': ' . $e->getMessage();
+	}
+	check(is_array($lgGot) && $lgGot['columns'] === [] && (array) $lgGot['laps'] === [], "logger: a stored import that is {$lgWhat} gives the sheet no logger columns" . (is_string($lgGot) ? " ({$lgGot})" : ''));
+	$lgPage = null;
+	try {
+		$lgPage = $lgCtl->logger(new Request('GET', '/strategy/' . $lgPlan . '/logger'), $lgPlan);
+	} catch (Throwable $e) {
+		$lgPage = get_class($e) . ': ' . $e->getMessage();
+	}
+	check(is_string($lgPage) && !str_contains($lgPage, 'Error:') && str_contains($lgPage, 'Logger'), "logger: the import page opens when the stored import is {$lgWhat}" . (is_string($lgPage) && strlen($lgPage) < 300 ? " ({$lgPage})" : ''));
+}
+
+// ── Ingest: counts what was stored; text that isn't UTF-8 is stored with substitutes ──
+$igT = 1796500000000;
+$igSession = ['kind' => 'session', 'event_device_id' => 'ed-ig', 'device' => ['id' => 'dev-ig', 'name' => 'IG', 'streamingKey' => 'NOCAR'], 'event' => ['id' => 'ev-ig', 'name' => 'IG'],
+	'start_time' => '2026-12-08T10:00:00+00:00', 'channels' => [['name' => 'oil', 'units' => '']]];
+$tA->ingest(['event_device_id' => 'ed-ig', 'items' => [$igSession]]);
+$igSid = (string) $a->value("SELECT id FROM telemetry_sessions WHERE team_id = :team_id AND podium_event_device_id = 'ed-ig'");
+// A row already under (session, at) that this team's reads don't see: the insert finds the key taken.
+db()->run('INSERT INTO telemetry_samples (session_id, at, team_id, data_json) VALUES (:s, :at, :t, :d)', ['s' => $igSid, 'at' => Telemetry::dt($igT), 't' => $teamB, 'd' => '{}']);
+$igDup = $tA->ingest(['event_device_id' => 'ed-ig', 'items' => [['kind' => 'sample', 'utc' => $igT, 'data' => ['oil' => 90]]]]);
+check($igDup['samples'] === 0, 'ingest: a sample whose key is already stored counts 0 samples, not 1');
+$igBad = $tA->ingest(['event_device_id' => 'ed-ig', 'items' => [['kind' => 'sample', 'utc' => $igT + 5000, 'data' => ['oil' => 91, "na\xC3me" => "bad\xFFtext"]]]]);
+$igRow = (string) $a->value('SELECT data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at = :at', ['s' => $igSid, 'at' => Telemetry::dt($igT + 5000)]);
+$igData = json_decode($igRow, true);
+check($igBad['samples'] === 1 && is_array($igData) && ($igData['oil'] ?? null) === 91 && ($igData["na\u{FFFD}me"] ?? null) === "bad\u{FFFD}text",
+	'ingest: a sample with text that isn\'t UTF-8 is stored with U+FFFD in its place, and its other channels read back');
+db()->run('DELETE FROM telemetry_samples WHERE session_id = :s', ['s' => $igSid]);
+
+// ── Migrations: one run at a time ────────────────────────────────────────────
+$mgDir = sys_get_temp_dir() . '/rw-mig-' . bin2hex(random_bytes(4));
+mkdir($mgDir);
+file_put_contents($mgDir . '/999_lock_test.sql', "CREATE TABLE lock_test (x INT);\n");
+$mgOther = new PDO("mysql:host={$host};dbname=" . Config::get('db.name'), $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$mgOther->query("SELECT GET_LOCK(CONCAT('rw_migrate:', DATABASE()), 5)")->fetchColumn();
+$mgRan = null;
+try {
+	$mgRan = (new Migrator(db(), $mgDir))->migrate(0);
+} catch (RuntimeException $e) {
+	$mgRan = 'refused';
+}
+$mgTable = (int) db()->value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'lock_test'");
+check($mgRan === 'refused' && $mgTable === 0 && !in_array('999_lock_test', db()->column('SELECT version FROM schema_migrations'), true),
+	'migrations: a run while another holds the lock applies nothing and says so');
+$mgOther->query("SELECT RELEASE_LOCK(CONCAT('rw_migrate:', DATABASE()))");
+check((new Migrator(db(), $mgDir))->migrate(0) === ['999_lock_test'], 'migrations: once the lock is free the run goes ahead');
+db()->run('DROP TABLE lock_test');
+db()->run("DELETE FROM schema_migrations WHERE version = '999_lock_test'");
+unlink($mgDir . '/999_lock_test.sql');
+rmdir($mgDir);
+
+// ── Flash cookie: only one this app signed is read ───────────────────────────
+$flRead = function (string $cookie) {
+	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
+	$_COOKIE['rw_flash'] = $cookie;
+	$got = \RaceWorks\Core\Flash::take();
+	unset($_COOKIE['rw_flash']);
+	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
+	return $got;
+};
+$flPlanted = json_encode(['t' => 'ok', 'm' => 'Planted', 'u' => ['action' => '/jobs/bulk', 'fields' => ['action' => 'delete', 'ids' => ['j1']]]]);
+check($flRead($flPlanted) === null, 'flash: a cookie without a signature (another app on the host) is ignored');
+check($flRead(str_repeat('0', 64) . '|' . $flPlanted) === null, 'flash: a cookie with a wrong signature is ignored');
+check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Saved.']))['message'] ?? null) === 'Saved.', 'flash: a cookie this app signed is read');
+check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Fuel | tires | notes saved.']))['message'] ?? null) === 'Fuel | tires | notes saved.', 'flash: a signed message holding the separator is read whole');
+
+// ── Official timing and summaries: only the screen holding the editor lock posts ──
+$d1User = function (string $email) use ($teamA): array {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'x', 'created_at' => $now, 'updated_at' => $now]);
+	db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamA, 'user_id' => $uid, 'role' => 'engineer', 'created_at' => $now, 'updated_at' => $now]);
+	$raw = bin2hex(random_bytes(32));
+	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamA, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+		'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+	return [$uid, $raw];
+};
+[$d1Editor, $d1EditorRaw] = $d1User('d1-editor@example.com');
+[, $d1OtherRaw] = $d1User('d1-other@example.com');
+$d1Post = function (string $path, string $raw, array $body) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $raw;
+	$req = new Request('POST', $path, [], [], ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json',
+		'HTTP_X_CSRF_TOKEN' => hash_hmac('sha256', 'csrf|' . hash('sha256', $raw), app_key())]);
+	(new ReflectionProperty($req, 'rawBody'))->setValue($req, json_encode($body));
+	return \RaceWorks\Core\App::handle($req);
+};
+$d1Plan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'D1', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$d1Best = fn () => $a->value('SELECT summary_best_ms FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $d1Plan]);
+$d1Summary = ['summary' => ['best_ms' => 101000, 'fuel_per_lap_l' => 2.4, 'fuel_laps' => 10]];
+$d1Timing = ['car' => '979', 'session' => ['key' => 'rm:1:1', 'name' => 'Race'], 'laps' => [['lap' => 1, 'lap_ms' => 100000, 'total_ms' => 100000, 'crossed_ms' => 1796500000000]]];
+check($d1Post('/strategy/' . $d1Plan . '/summary', $d1OtherRaw, $d1Summary)->status === 409 && $d1Best() === null, 'timing writer: with nobody in control, no screen saves the summary');
+$a->update('strategy_plans', $d1Plan, ['editor_user_id' => $d1Editor, 'editor_seen_at' => gmdate('Y-m-d H:i:s')], false);
+check($d1Post('/strategy/' . $d1Plan . '/summary', $d1OtherRaw, $d1Summary)->status === 409 && $d1Best() === null, 'timing writer: a screen that isn\'t in control doesn\'t save the summary');
+check($d1Post('/strategy/' . $d1Plan . '/timing', $d1OtherRaw, $d1Timing)->status === 409, 'timing writer: a screen that isn\'t in control doesn\'t post official laps');
+check($d1Post('/strategy/' . $d1Plan . '/summary', $d1EditorRaw, $d1Summary)->status === 200 && (int) $d1Best() === 101000, 'timing writer: the screen in control saves the summary');
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = '';
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+// ── Members: who may change, reset or remove whom ──
+
+$mbMake = function (string $role, string $email, bool $alsoTeamB = false) use ($teamA, $teamB) {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'old-hash', 'created_at' => $now, 'updated_at' => $now]);
+	$mid = Uuid::v7();
+	db()->insert('team_members', ['id' => $mid, 'team_id' => $teamA, 'user_id' => $uid, 'role' => $role, 'created_at' => $now, 'updated_at' => $now]);
+	if ($alsoTeamB) {
+		db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamB, 'user_id' => $uid, 'role' => 'owner', 'created_at' => $now, 'updated_at' => $now]);
+	}
+	return $mid;
+};
+$mbPost = function (string $path, array $post, string $session) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $session;
+	$req = new Request('POST', $path, [], $post + ['_csrf' => hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key())], []);
+	try {
+		return \RaceWorks\Core\App::handle($req);
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return new Response('', $e->status);
+	}
+};
+$mbHash = fn (string $mid) => db()->value('SELECT u.password_hash FROM team_members m JOIN users u ON u.id = m.user_id WHERE m.id = :id', ['id' => $mid]);
+$mbRole = fn (string $mid) => db()->value('SELECT role FROM team_members WHERE id = :id', ['id' => $mid]);
+$mbAdmin = $tsUser('admin', 'mb-admin@example.com');
+$mbOwner = $tsUser('owner', 'mb-owner@example.com');
+$mbEng = $tsUser('engineer', 'mb-eng@example.com');
+$mbReset = fn (string $mid, string $session) => $mbPost('/settings/members/' . $mid . '/reset', [], $session);
+
+$mbOwn = $mbMake('owner', 'mb-owner2@example.com');
+$r = $mbReset($mbOwn, $mbAdmin);
+check($r->status === 403 && $mbHash($mbOwn) === 'old-hash', 'members: an admin cannot reset an owner\'s password');
+
+$mbShared = $mbMake('crew', 'mb-shared@example.com', true);
+$r = $mbReset($mbShared, $mbOwner);
+check($r->status === 403 && $mbHash($mbShared) === 'old-hash', 'members: a reset is refused when the account is also on another team, even for an owner');
+
+$mbOwn2 = $mbMake('owner', 'mb-owner3@example.com');
+$r1 = $mbPost('/settings/members/' . $mbOwn2, ['role' => 'viewer'], $mbAdmin);
+$r2 = $mbPost('/settings/members/' . $mbOwn2 . '/remove', [], $mbAdmin);
+check($r1->status === 403 && $r2->status === 403 && $mbRole($mbOwn2) === 'owner', 'members: an admin cannot demote or remove an owner who is not the last one');
+
+$mbAdm2 = $mbMake('admin', 'mb-admin2@example.com');
+$mbCrew = $mbMake('crew', 'mb-crew@example.com');
+$r1 = $mbReset($mbAdm2, $mbOwner);
+$r2 = $mbReset($mbCrew, $mbAdmin);
+check($r1->status === 200 && $mbHash($mbAdm2) !== 'old-hash' && $r2->status === 200 && $mbHash($mbCrew) !== 'old-hash', 'members: an owner can reset an admin\'s password, and an admin a crew member\'s');
+
+// Role change, reset and removal over each (caller, target) pair, [change, reset, remove]: a manager manages only lower ranks;
+// an owner also changes and removes a co-owner but can't reset one directly; an engineer manages no one.
+$mbRoles = ['owner', 'admin', 'manager', 'engineer', 'crew', 'viewer'];
+$mbAllowed = ['admin' => ['owner' => [0, 0, 0], 'admin' => [0, 0, 0]], 'owner' => ['owner' => [1, 0, 1], 'admin' => [1, 1, 1]], 'engineer' => []];
+foreach (['manager', 'engineer', 'crew', 'viewer'] as $low) {
+	$mbAllowed['admin'][$low] = [1, 1, 1];
+	$mbAllowed['owner'][$low] = [1, 1, 1];
+}
+foreach ($mbRoles as $t) {
+	$mbAllowed['engineer'][$t] = [0, 0, 0];
+}
+$mbSessions = ['admin' => $mbAdmin, 'owner' => $mbOwner, 'engineer' => $mbEng];
+$mbWrong = [];
+foreach ($mbAllowed as $caller => $targets) {
+	foreach ($targets as $target => $want) {
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-u-" . getmypid() . '@example.com');
+		$did = $mbPost('/settings/members/' . $mid, ['role' => $target === 'crew' ? 'viewer' : 'crew'], $mbSessions[$caller]);
+		$changed = $did->status === 303 && $mbRole($mid) !== $target;
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-r-" . getmypid() . '@example.com');
+		$reset = $mbReset($mid, $mbSessions[$caller]);
+		$resetDone = $reset->status === 200 && $mbHash($mid) !== 'old-hash';
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-d-" . getmypid() . '@example.com');
+		$gone = $mbPost('/settings/members/' . $mid . '/remove', [], $mbSessions[$caller]);
+		$removed = $gone->status === 303 && $mbRole($mid) === null;
+		if ([(int) $changed, (int) $resetDone, (int) $removed] !== $want) {
+			$mbWrong[] = "{$caller} on {$target}: change " . (int) $changed . ', reset ' . (int) $resetDone . ', remove ' . (int) $removed;
+		}
+	}
+}
+check($mbWrong === [], 'members: role change, reset and removal follow the rank rule for every caller and target: ' . implode('; ', $mbWrong));
+
+// Nobody resets their own password here, whatever their role.
+$mbSelf = function (string $role, string $email) use ($tsUser, $mbReset, $mbHash) {
+	$session = $tsUser($role, $email);
+	$mid = db()->value('SELECT m.id FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e', ['e' => $email]);
+	return [$mbReset($mid, $session)->status, $mbHash($mid)];
+};
+check($mbSelf('admin', 'mb-self-admin@example.com') === [403, 'x'] && $mbSelf('owner', 'mb-self-owner@example.com') === [403, 'x'], 'members: a member cannot reset their own password, an owner included');
+
+// Only an owner makes owners, for anyone and for themselves.
+$mbSelfAdmin = db()->value('SELECT m.id FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e', ['e' => 'mb-self-admin@example.com']);
+$mbSelfSession = $tsUser('admin', 'mb-self-acts@example.com');
+$mbSelfMid = db()->value('SELECT m.id FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e', ['e' => 'mb-self-acts@example.com']);
+$mbLow = $mbMake('viewer', 'mb-promote@example.com');
+$r1 = $mbPost('/settings/members/' . $mbLow, ['role' => 'owner'], $mbAdmin);
+$r2 = $mbPost('/settings/members/' . $mbSelfMid, ['role' => 'owner'], $mbSelfSession);
+check($r1->status === 403 && $mbRole($mbLow) === 'viewer' && $r2->status === 403 && $mbRole($mbSelfMid) === 'admin', 'members: an admin cannot make anyone an owner, themselves included');
+// Strict rank: an admin acts on no admin, so not on their own row either (a role change, a demotion, removal).
+$r1 = $mbPost('/settings/members/' . $mbSelfMid, ['role' => 'crew'], $mbSelfSession);
+$r2 = $mbPost('/settings/members/' . $mbSelfMid . '/remove', [], $mbSelfSession);
+check($r1->status === 403 && $r2->status === 403 && $mbRole($mbSelfMid) === 'admin', 'members: an admin can neither re-role nor remove themselves here');
+
+// An account on another team is not attached by an email; a new email still makes a new account.
+$mbElsewhere = $mbMake('crew', 'mb-elsewhere@example.com', true);
+$mbUid = db()->value('SELECT user_id FROM team_members WHERE id = :id', ['id' => $mbElsewhere]);
+db()->delete('team_members', ['id' => $mbElsewhere]);
+$mbCount = fn (string $email) => (int) db()->value('SELECT COUNT(*) FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e AND m.team_id = :t', ['e' => $email, 't' => $teamA]);
+$r = $mbPost('/settings/members', ['email' => 'mb-elsewhere@example.com', 'role' => 'viewer'], $mbAdmin);
+check($r->status === 303 && $mbCount('mb-elsewhere@example.com') === 0 && (int) db()->value('SELECT COUNT(*) FROM team_members WHERE user_id = :u', ['u' => $mbUid]) === 1, 'members: adding an email whose account is on another team attaches nothing');
+$r = $mbPost('/settings/members', ['email' => 'mb-brand-new@example.com', 'name' => 'Brand New', 'role' => 'viewer'], $mbAdmin);
+check($r->status === 200 && $mbCount('mb-brand-new@example.com') === 1, 'members: adding a new email still creates the account and the membership');
+
+// An account left on no team is not handed to the next team with its old password: attaching it resets the password and signs its devices out.
+$mbOldPw = 'known-to-team-a';
+$mbAlice = $mbMake('crew', 'mb-alice-' . getmypid() . '@example.com');
+$mbAliceUid = db()->value('SELECT user_id FROM team_members WHERE id = :id', ['id' => $mbAlice]);
+db()->update('users', ['password_hash' => password_hash($mbOldPw, PASSWORD_DEFAULT), 'force_password_change' => 0], ['id' => $mbAliceUid]);
+$mbAliceSession = bin2hex(random_bytes(32));
+db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $mbAliceUid, 'team_id' => $teamA, 'token_hash' => hash('sha256', $mbAliceSession), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+	'created_at' => gmdate('Y-m-d H:i:s'), 'last_seen_at' => gmdate('Y-m-d H:i:s'), 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+$mbPost('/settings/members/' . $mbAlice . '/remove', [], $mbAdmin);
+$mbBOwner = bin2hex(random_bytes(32));
+$mbBUid = Uuid::v7();
+db()->insert('users', ['id' => $mbBUid, 'email' => 'mb-b-owner-' . getmypid() . '@example.com', 'name' => 'B', 'password_hash' => 'x', 'created_at' => gmdate('Y-m-d H:i:s'), 'updated_at' => gmdate('Y-m-d H:i:s')]);
+db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamB, 'user_id' => $mbBUid, 'role' => 'owner', 'created_at' => gmdate('Y-m-d H:i:s'), 'updated_at' => gmdate('Y-m-d H:i:s')]);
+db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $mbBUid, 'team_id' => $teamB, 'token_hash' => hash('sha256', $mbBOwner), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+	'created_at' => gmdate('Y-m-d H:i:s'), 'last_seen_at' => gmdate('Y-m-d H:i:s'), 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+$r = $mbPost('/settings/members', ['email' => 'mb-alice-' . getmypid() . '@example.com', 'role' => 'admin'], $mbBOwner);
+$mbAliceRow = db()->one('SELECT password_hash, force_password_change FROM users WHERE id = :id', ['id' => $mbAliceUid]);
+check($r->status === 200 && (int) db()->value('SELECT COUNT(*) FROM team_members WHERE user_id = :u AND team_id = :t', ['u' => $mbAliceUid, 't' => $teamB]) === 1
+	&& !password_verify($mbOldPw, $mbAliceRow['password_hash']) && (int) $mbAliceRow['force_password_change'] === 1
+	&& db()->value('SELECT revoked_at FROM user_sessions WHERE token_hash = :h', ['h' => hash('sha256', $mbAliceSession)]) !== null
+	&& str_contains($r->body, 'temporary password')
+	&& str_contains((string) db()->value("SELECT changes FROM audit_log WHERE entity_type = 'team_members' AND action = 'create' AND changes LIKE :e ORDER BY created_at DESC LIMIT 1", ['e' => '%mb-alice-' . getmypid() . '%']), '"password":"reset"'), 'members: attaching an account left on no team gives it a new password, signs its devices out and shows the password');
+
+// A member on several teams can still be re-roled and removed here: only a reset is refused for them.
+$mbMulti = $mbMake('crew', 'mb-multi@example.com', true);
+$r1 = $mbPost('/settings/members/' . $mbMulti, ['role' => 'viewer'], $mbAdmin);
+$r2 = $mbPost('/settings/members/' . $mbMulti . '/remove', [], $mbAdmin);
+check($r1->status === 303 && $r2->status === 303 && $mbRole($mbMulti) === null, 'members: a member on several teams can be given another role and removed here');
+
+// The screen offers what the server allows.
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $mbAdmin;
+$mbPage = \RaceWorks\Core\App::handle(new Request('GET', '/settings/members'))->body;
+$mbOwnerMid = db()->value('SELECT m.id FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e', ['e' => 'mb-owner@example.com']);
+$mbCrewMid = $mbMake('crew', 'mb-shown@example.com');
+$mbPage2 = \RaceWorks\Core\App::handle(new Request('GET', '/settings/members'))->body;
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $mbSelfSession;
+$mbPageSelf = \RaceWorks\Core\App::handle(new Request('GET', '/settings/members'))->body;
+check(!str_contains($mbPage, '/settings/members/' . $mbOwnerMid) && str_contains($mbPage2, '/settings/members/' . $mbCrewMid . '/reset') && str_contains($mbPage2, '/settings/members/' . $mbCrewMid . '/remove'), 'members: an admin\'s screen offers nothing on an owner and Save, Reset and Remove on a crew member');
+check(str_contains($mbPageSelf, '/settings/members/' . $mbCrewMid . '/reset') && !str_contains($mbPageSelf, '/settings/members/' . $mbSelfMid), 'members: an admin\'s own row offers no Reset, Save or Remove, while a crew member\'s offers Reset');
+check(Members::canManage('admin', 'owner') === false && Members::canManage('admin', 'admin') === false && Members::canManage('admin', 'manager') === true && Members::canManage('owner', 'owner') === true && Members::canManage('owner', 'owner', false, true) === false && Members::canManage('admin', 'crew', true, true) === false && Members::canManage('admin', 'crew', true) === true && Members::canManage('crew', 'viewer') === false && Members::canManage(null, 'viewer') === false, 'Members::canManage: the rule itself');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

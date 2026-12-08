@@ -287,4 +287,51 @@ test('fuel save: the saving for one stop fewer and whether it pays', () => {
 	assert.ok(M.fuelSave({}).why);
 });
 
+// ── Money rules (hand-worked) ───────────────────────────────────────────────
+
+test('pace laps don\'t count toward the laps run on a tank', () => {
+	const rows = [{ isPace: true, lap_ms: 160000 }, { isPace: true, lap_ms: 160000 }, { lap_ms: 150000 }, { lap_ms: 150000 }, { lap_ms: 150000 }]
+		.map((r) => Object.assign({ flag: 'G', isPit: false, driver_person_id: 'c' }, r));
+	const laps = M.greenLaps(rows, null, {});
+	assert.deepStrictEqual(laps.map((l) => l.fuelLaps), [1, 2, 3], 'the first green lap is the first lap on the tank');
+	assert.deepStrictEqual(laps.map((l) => l.tireAge), [1, 2, 3]);
+});
+
+test('a driver with exactly the minimum laps is fitted; one lap fewer is not', () => {
+	const lapsOf = (id, n) => Array.from({ length: n }, (_, i) => ({ driverId: id, lapS: 150 - 0.05 * (i + 1), fuelLaps: i + 1, tireAge: i + 1 }));
+	const opts = { minLapsPerDriver: 5, minLapsForFit: 5 };
+	const five = M.fit(lapsOf('c', 5), [{ id: 'c', name: 'Cody' }], opts);
+	assert.deepStrictEqual([five.drivers.c.source, five.drivers.c.laps, five.source.fuel], ['fit', 5, 'fit']);
+	const four = M.fit(lapsOf('c', 4), [{ id: 'c', name: 'Cody' }], opts);
+	assert.deepStrictEqual([four.drivers.c.source, four.source.fuel], ['default', 'default']);
+});
+
+test('a fitted wear within 2 standard errors of 0 is marked zero', () => {
+	const r = race();   // the cars' true wear is 0; the fixed noise leaves a fitted term well inside 2 se
+	const f = M.fit(M.greenLaps(r.rows, r.driverAt), DRIVERS);
+	assert.ok(f.wear && f.wear.se > 0, 'a wear term was fitted');
+	assert.ok(Math.abs(f.wear.b) < 2 * f.wear.se, 'inside 2 se: ' + f.wear.b + ' / ' + f.wear.se);
+	assert.strictEqual(f.wear.zero, true);
+});
+
+test('runFor: a stop without new tires keeps the tire age, with new tires it resets', () => {
+	// Lap time = 100 s + 1 s per lap of tire age. Lap 1 takes 101 s, then a 10 s stop.
+	const f = { a: 0, b: 1, drivers: { d: { offset: 100 } } };
+	const order = [{ driverId: 'd', maxS: 1e9 }];
+	const run = (tiresAtStop) => M.runFor(f, 213, { fuelLaps: 0, tireAge: 0 }, order, { toStop: 1, stintLaps: 1, stopS: 10, tiresAtStop });
+	// Old tires: lap 2 is 102 s, and 101 + 10 + 102 = 213 s is all the time there is.
+	const old = run(false);
+	assert.deepStrictEqual([old.laps, old.stops], [2, 1]);
+	// New tires: lap 2 is 101 s, leaving 1 s, which runs into the next stop.
+	const fresh = run(true);
+	assert.deepStrictEqual([fresh.stops], [2]);
+});
+
+test('tires now: break-even is not worth it, a second over is', () => {
+	// 0.5 s a lap of wear, 20-lap-old tires, 10 laps after the stop: 100 s gained.
+	const at = (changeS) => M.tiresNow({ b: 0.5, source: { tire: 'fit' } }, 20, 10, changeS);
+	assert.deepStrictEqual([at(100).gainS, at(100).netS, at(100).worth], [100, 0, false]);
+	assert.strictEqual(at(99.9).worth, true);
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

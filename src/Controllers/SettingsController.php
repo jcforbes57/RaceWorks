@@ -15,6 +15,7 @@ use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\Lookup;
+use RaceWorks\Members;
 use RaceWorks\Resources;
 use RaceWorks\Telemetry;
 
@@ -96,6 +97,15 @@ final class SettingsController {
 			 WHERE m.team_id = :team ORDER BY FIELD(m.role, 'owner', 'admin', 'manager', 'engineer', 'crew', 'viewer'), u.name",
 			['team' => Auth::teamId()],
 		);
+		$elsewhere = array_column(db()->all(
+			'SELECT user_id, COUNT(*) AS n FROM team_members WHERE team_id <> :team AND user_id IN (SELECT user_id FROM team_members WHERE team_id = :team2) GROUP BY user_id',
+			['team' => Auth::teamId(), 'team2' => Auth::teamId()],
+		), 'n', 'user_id');
+		foreach ($members as &$m) {
+			$m['can_change'] = Members::canManage(Auth::role(), $m['role']);
+			$m['can_reset'] = Members::canManage(Auth::role(), $m['role'], ($elsewhere[$m['user_id']] ?? 0) > 0, true);
+		}
+		unset($m);
 		return view('settings/members', [
 			'title' => 'Members',
 			'members' => $members,
@@ -118,59 +128,75 @@ final class SettingsController {
 			$personId = '';
 		}
 
-		$user = db()->one('SELECT * FROM users WHERE email = :email', ['email' => $email]);
+		$user = null;
 		$tempPassword = null;
-		$now = gmdate('Y-m-d H:i:s');
-		if ($user === null) {
-			if ($name === '') {
-				flash('Enter a name for the new account.', 'error');
-				return redirect('/settings/members');
+		$early = db()->transaction(function () use ($email, $name, $role, $personId, &$user, &$tempPassword) {
+			$user = db()->one('SELECT * FROM users WHERE email = :email FOR UPDATE', ['email' => $email]);
+			$now = gmdate('Y-m-d H:i:s');
+			if ($user === null) {
+				if ($name === '') {
+					flash('Enter a name for the new account.', 'error');
+					return redirect('/settings/members');
+				}
+				$tempPassword = self::tempPassword();
+				$userId = Uuid::v7();
+				db()->insert('users', [
+					'id' => $userId,
+					'email' => $email,
+					'name' => $name,
+					'password_hash' => password_hash($tempPassword, PASSWORD_DEFAULT),
+					'force_password_change' => 1,
+					'created_at' => $now,
+					'updated_at' => $now,
+				]);
+			} else {
+				$userId = $user['id'];
+				$already = db()->value('SELECT id FROM team_members WHERE team_id = :team AND user_id = :user', ['team' => Auth::teamId(), 'user' => $userId]);
+				if ($already) {
+					flash($email . ' is already a member.', 'warn');
+					return redirect('/settings/members');
+				}
+				// An account on another team is theirs to bring across, not ours to attach.
+				if ($this->otherTeams($userId) > 0) {
+					flash('That person already has an account. Ask them to join.', 'error');
+					return redirect('/settings/members');
+				}
+				// An account on no team may still be known to the admin who last held it: it comes over with a new
+				// password, as if it were created now, and its devices are signed out.
+				$tempPassword = self::tempPassword();
+				db()->update('users', [
+					'password_hash' => password_hash($tempPassword, PASSWORD_DEFAULT),
+					'force_password_change' => 1,
+					'updated_at' => $now,
+				], ['id' => $userId]);
+				db()->run('UPDATE user_sessions SET revoked_at = :now WHERE user_id = :user AND revoked_at IS NULL', ['now' => $now, 'user' => $userId]);
 			}
-			$tempPassword = self::tempPassword();
-			$userId = Uuid::v7();
-			db()->insert('users', [
-				'id' => $userId,
-				'email' => $email,
-				'name' => $name,
-				'password_hash' => password_hash($tempPassword, PASSWORD_DEFAULT),
-				'force_password_change' => 1,
+			$memberId = Uuid::v7();
+			db()->insert('team_members', [
+				'id' => $memberId,
+				'team_id' => Auth::teamId(),
+				'user_id' => $userId,
+				'role' => $role,
+				'person_id' => $personId !== '' ? $personId : null,
 				'created_at' => $now,
 				'updated_at' => $now,
 			]);
-		} else {
-			$userId = $user['id'];
-			$already = db()->value('SELECT id FROM team_members WHERE team_id = :team AND user_id = :user', ['team' => Auth::teamId(), 'user' => $userId]);
-			if ($already) {
-				flash($email . ' is already a member.', 'warn');
-				return redirect('/settings/members');
-			}
+			scope()->audit('team_members', $memberId, 'create', ['email' => $email, 'role' => $role] + ($user === null ? [] : ['password' => 'reset']));
+			return null;
+		});
+		if ($early !== null) {
+			return $early;
 		}
-		$memberId = Uuid::v7();
-		db()->insert('team_members', [
-			'id' => $memberId,
-			'team_id' => Auth::teamId(),
-			'user_id' => $userId,
-			'role' => $role,
-			'person_id' => $personId !== '' ? $personId : null,
-			'created_at' => $now,
-			'updated_at' => $now,
+		// Shown once, on this page, never stored in plain text or sent in a cookie.
+		return $this->members($request, [
+			'email' => $email,
+			'password' => $tempPassword,
+			'text' => ($user === null ? 'Account created.' : 'Account added with a new password; its old one no longer works.') . ' Give them this temporary password; they must change it when they first sign in.',
 		]);
-		scope()->audit('team_members', $memberId, 'create', ['email' => $email, 'role' => $role]);
-
-		if ($tempPassword !== null) {
-			// Shown once, on this page, never stored in plain text or sent in a cookie.
-			return $this->members($request, [
-				'email' => $email,
-				'password' => $tempPassword,
-				'text' => 'Account created. Give them this temporary password; they must change it when they first sign in.',
-			]);
-		}
-		flash($email . ' already had an account and has been added to the team.');
-		return redirect('/settings/members');
 	}
 
 	public function updateMember(Request $request, string $id): Response {
-		$member = $this->member($id);
+		$member = $this->manageable($id);
 		$role = $request->str('role');
 		$personId = $request->str('person_id');
 		if (!isset($this->assignableRoles()[$role])) {
@@ -194,7 +220,7 @@ final class SettingsController {
 	}
 
 	public function resetPassword(Request $request, string $id): Response|string {
-		$member = $this->member($id);
+		$member = $this->manageable($id, true);
 		$temp = self::tempPassword();
 		db()->update('users', [
 			'password_hash' => password_hash($temp, PASSWORD_DEFAULT),
@@ -211,7 +237,7 @@ final class SettingsController {
 	}
 
 	public function removeMember(Request $request, string $id): Response {
-		$member = $this->member($id);
+		$member = $this->manageable($id);
 		if ($member['user_id'] === Auth::userId()) {
 			flash('You can\'t remove yourself.', 'error');
 			return redirect('/settings/members');
@@ -235,6 +261,24 @@ final class SettingsController {
 			throw new HttpException(404);
 		}
 		return $member;
+	}
+
+	/**
+	 * A member of this team the caller may change, remove or (reset) reset the password of (Members::canManage), else a 403.
+	 * Strict rank means nobody resets their own password here: that is the account page, which asks for the current one.
+	 */
+	private function manageable(string $id, bool $reset = false): array {
+		$member = $this->member($id);
+		$elsewhere = $reset && $this->otherTeams($member['user_id']) > 0;
+		if (!Members::canManage(Auth::role(), $member['role'], $elsewhere, $reset)) {
+			throw new HttpException(403, 'You can\'t manage this member.');
+		}
+		return $member;
+	}
+
+	/** How many other teams an account belongs to. */
+	private function otherTeams(string $userId): int {
+		return (int) db()->value('SELECT COUNT(*) FROM team_members WHERE user_id = :user AND team_id <> :team', ['user' => $userId, 'team' => Auth::teamId()]);
 	}
 
 	private function ownerCount(): int {

@@ -25,8 +25,8 @@
  * and the class order.
  *
  * Official laps: each lap our car completes (lap, lap time, race time at the
- * line, and when it crossed) is sent to the server (boot.post, only for
- * people who can edit). The server keeps it for the car, pairs it with the
+ * line, and when it crossed) is sent to the server (boot.post) by the
+ * run sheet screen in control of the lap log only. The server keeps it for the car, pairs it with the
  * telemetry lap for the same crossing, and fills the lap log
  * (src/Timing.php).
  */
@@ -231,7 +231,8 @@
 	var sentBest = {};        // session key → the class best last sent (as text)
 
 	function sendLaps() {
-		if (!boot.post || !boot.car || sending || !window.RW) { return; }
+		// Only the run sheet screen in control posts; the laps wait here until this screen takes control.
+		if (!boot.post || !boot.car || sending || !window.RW || !RW.sheetInControl || !RW.sheetInControl()) { return; }
 		var key = sessionKey();
 		if (!key) { return; }
 		var have = sent[key] || (sent[key] = {});

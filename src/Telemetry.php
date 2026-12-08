@@ -142,12 +142,13 @@ final class Telemetry {
 						$counts['samples_dropped']++;
 						continue;
 					}
-					$this->s->execute(
+					// Text that isn't UTF-8 is stored with U+FFFD in its place, never as an empty row.
+					$counts['samples'] += $this->s->execute(
 						'INSERT IGNORE INTO telemetry_samples (session_id, at, team_id, data_json) VALUES (:session, :at, :team_id, :data)',
-						['session' => $session['id'], 'at' => self::dt($utc), 'data' => json_encode($data, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION)],
+						['session' => $session['id'], 'at' => self::dt($utc),
+							'data' => json_encode($data, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)],
 					);
 					$lastSampleMs = $utc;
-					$counts['samples']++;
 				} elseif ($kind === 'flag') {
 					if (!$this->flag($session, $item)) {
 						$counts['ignored']++;
@@ -753,7 +754,7 @@ final class Telemetry {
 					$gap = $rows[$index - 1];
 					if ($gap['notes'] === null && (int) $this->s->value('SELECT created_at < UTC_TIMESTAMP() - INTERVAL ' . self::STOP_WAIT_NOTE_S . ' SECOND FROM telemetry_pit_stops WHERE id = :id AND team_id = :team_id', ['id' => $stop['id']]) === 1) {
 						self::write($this->s, 'strategy_laps', $gap['id'], ['notes' => sprintf(self::STOP_WAITING_NOTE, gmdate('H:i:s', intdiv($startMs, 1000)))]);
-						$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+						Plans::touch($this->s, $planId);
 					}
 					return;
 				}
@@ -795,7 +796,7 @@ final class Telemetry {
 					LapDriver::pitTicked($this->s, $target['id']);
 					$target['is_pit'] = 1;
 					self::reconcile($this->s, $planId);
-					$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+					Plans::touch($this->s, $planId);
 				}
 				// The row holding the stop's tick: the target, else the near row whose tick settled it.
 				$holder = $target;
@@ -808,7 +809,7 @@ final class Telemetry {
 				foreach ($rows as $r) {
 					if (PlannedNotes::without($r['notes'], $waiting) !== $r['notes']) {
 						self::write($this->s, 'strategy_laps', $r['id'], ['notes' => PlannedNotes::without($r['notes'], $waiting)]);
-						$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+						Plans::touch($this->s, $planId);
 					}
 				}
 				$this->s->execute('UPDATE telemetry_pit_stops SET applied_at = UTC_TIMESTAMP() WHERE id = :id AND team_id = :team_id', ['id' => $stop['id']]);
@@ -843,7 +844,7 @@ final class Telemetry {
 		}
 		$startMs = self::dtToMs($stop['start_at']);
 		self::write($this->s, 'strategy_laps', $target['id'], ['stop_offset_ms' => $startMs - $prev, 'stop_ms' => self::dtToMs($stop['end_at']) - $startMs]);
-		$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+		Plans::touch($this->s, $planId);
 	}
 
 	/**
@@ -1198,7 +1199,7 @@ final class Telemetry {
 			$this->keepRefuel($fuel, $lap, $plan, $here, $pace, $linked['id']);
 			$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], (int) $linked['seq'], $fuel['undo']);
 			self::reconcile($this->s, $plan['id']);
-			$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+			Plans::touch($this->s, $plan['id']);
 			return true;
 		}
 		$gate = new StartGate($this->s);
@@ -1313,7 +1314,7 @@ final class Telemetry {
 		$this->keepRefuel($fuel, $lap, $plan, $here, $pace, $rowId);
 		$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], $seq, $fuel['undo']);
 		self::reconcile($this->s, $plan['id']);
-		$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+		Plans::touch($this->s, $plan['id']);
 		\RaceWorks\Controllers\StrategyController::syncTrackSession($this->s, $plan, false);
 		return true;
 	}
@@ -1455,7 +1456,7 @@ final class Telemetry {
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
 		);
-		$same = fn ($a, $b) => $a === null ? $b === null : ($b !== null && abs((float) $a - (float) $b) < 0.005);
+		$same = fn ($a, $b) => $a === null ? $b === null : ($b !== null && abs((float) $a - (float) $b) < Units::SAME_LITRES);
 		foreach ($rows as $i => $r) {
 			if ((int) $r['telemetry_pit'] !== 1 || (int) $r['telemetry_pit_crew'] === 1) {
 				continue;
@@ -1504,7 +1505,7 @@ final class Telemetry {
 		$old = $existing['dash_fuel_used_l'] ?? null;
 		if ($new === null) {
 			$values['dash_fuel_source'] = null;
-		} elseif ($old === null || abs((float) $new - (float) $old) >= 0.005) {
+		} elseif ($old === null || abs((float) $new - (float) $old) >= Units::SAME_LITRES) {
 			$values['dash_fuel_source'] = $by;
 		}
 		return $values;
@@ -1600,7 +1601,7 @@ final class Telemetry {
 		// the fill on a pit lap), or blank when telemetry has nothing. The
 		// caller stamps it as telemetry's (_dash_restored).
 		if ($existing['telemetry_lap_id'] !== null && array_key_exists('dash_fuel_used_l', $row) && $row['dash_fuel_used_l'] === null
-			&& $dashSeen !== null && $existing['dash_fuel_used_l'] !== null && abs((float) $existing['dash_fuel_used_l'] - $dashSeen) < 0.005) {
+			&& $dashSeen !== null && $existing['dash_fuel_used_l'] !== null && abs((float) $existing['dash_fuel_used_l'] - $dashSeen) < Units::SAME_LITRES) {
 			$pit = (int) ($row['is_pit'] ?? $existing['is_pit']) === 1;
 			$tele = $pit ? ($existing['telemetry_fuel_before_l'] ?? $existing['telemetry_fuel_used_l'] ?? null) : ($existing['telemetry_fuel_used_l'] ?? null);
 			$row['dash_fuel_used_l'] = $tele;

@@ -118,9 +118,8 @@ final class EventsController {
 
 	public function sessions(Request $request, string $id): string {
 		$event = $this->load($id);
-		// Run sheets from before laps kept their session up to date on their
-		// own (never logged, or logged with the old button and laps added since)
-		// are caught up here. Unchanged sessions aren't rewritten.
+		// A run sheet whose session is behind its laps (never logged, or laps
+		// added since) is caught up here. Unchanged sessions aren't rewritten.
 		foreach (scope()->all(
 			'SELECT sp.* FROM strategy_plans sp WHERE sp.team_id = :team_id AND sp.event_id = :event
 			 AND (sp.session_id IS NOT NULL OR EXISTS (SELECT 1 FROM strategy_laps l WHERE l.plan_id = sp.id AND l.deleted_at IS NULL))',

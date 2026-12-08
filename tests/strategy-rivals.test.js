@@ -412,4 +412,57 @@ test('a real field replayed (Race Monitor race 171638, ~10 min): never throws, o
 	assert.ok(v.gainS >= 0 && typeof v.note === 'string');
 });
 
+// ── Money rules (hand-worked) ───────────────────────────────────────────────
+
+/** A one-class session of cars with exact lap times: each { no, laps: [ms, ...] }; ends the stream at `toGo` (an h:mm:ss time to go). */
+function mini(cars, toGo) {
+	const s = new R.Session();
+	s.feed(['$B,9,"Mini"', '$C,1,"GT4"', '$RMS,"race"'].concat(cars.map((c, i) => `$A,"${i + 1}","${c.no}","${i + 1}","Car","${c.no}","USA",1`)).join('\n'));
+	const events = [];
+	cars.forEach((c, i) => {
+		let t = 0;
+		c.laps.forEach((ms, k) => { t += ms; events.push({ id: String(i + 1), lap: k + 1, ms, t }); });
+	});
+	events.sort((a, b) => a.t - b.t);
+	const last = {};
+	events.forEach((e) => {
+		last[e.id] = e;
+		s.feed(`$J,"${e.id}","${fmt(e.ms)}","${fmt(e.t)}"\n$G,1,"${e.id}",${e.lap},"${fmt(e.t)}"`);
+	});
+	s.feed(`$F,9999,"${toGo}","12:00:00","00:20:00","Green"`);
+	return s;
+}
+const lapsOf = (n, slow) => Array.from({ length: n }, (_, k) => (slow && slow[k + 1]) || 100000);
+
+test('the field only vouches for a slow lap with three other cars on the track', () => {
+	// Every car's lap 5 takes 150 s: 50 s over its green lap, past the 40 s a pit lap needs.
+	const field = (others) => mini([{ no: '979', laps: lapsOf(8, { 5: 150000 }) }].concat(Array.from({ length: others }, (_, k) => ({ no: String(10 + k), laps: lapsOf(8, { 5: 150000 }) }))), '01:00:00');
+	const ours = (s) => RV.analyse(s, '979', 0, 0).find((r) => r.us);
+	assert.strictEqual(ours(field(3)).stops, 0, 'three other cars slow with us: a yellow, not a stop');
+	assert.strictEqual(ours(field(2)).stops, 1, 'two cars are not a field: our slow lap is a stop');
+});
+
+test('a stint of 2 laps is a penalty or a splash, not a fuel stint: the typical stint skips it', () => {
+	// #11 pits on laps 2, 4 and 24 (75 s lost each), so its stints run 2, 2 and 20 laps.
+	const stintLaps = lapsOf(30, { 2: 175000, 4: 175000, 24: 175000 });
+	const s = mini([{ no: '979', laps: lapsOf(30) }, { no: '11', laps: stintLaps }], '01:00:00');
+	const r = RV.analyse(s, '979', 0, 0).find((x) => x.car === '11');
+	assert.deepStrictEqual([r.stops, r.stintsSeen, r.stintLapsTypical], [3, 1, 20]);
+	const three = mini([{ no: '979', laps: lapsOf(30) }, { no: '11', laps: lapsOf(30, { 3: 175000, 6: 175000, 26: 175000 }) }], '01:00:00');
+	const r3 = RV.analyse(three, '979', 0, 0).find((x) => x.car === '11');
+	assert.deepStrictEqual([r3.stintsSeen, r3.stintLapsTypical], [3, 3], 'stints of exactly 3, 3 and 20 laps count (the median is 3)');
+});
+
+test('time left: the flag time when given, else Race Monitor\'s time to go, else the sheet\'s', () => {
+	// 2 h to go at a 100 s pace is 72 laps; #11 has run 30 laps since its last stop of a 20-lap stint pattern.
+	const s = mini([{ no: '979', laps: lapsOf(30) }, { no: '11', laps: lapsOf(30, { 10: 175000, 20: 175000, 30: 175000 }) }], '02:00:00');
+	const left = (plan, nowMs, endMs) => RV.analyse(s, '979', nowMs, endMs, plan).find((x) => x.car === '11').stopsLeftEst;
+	const withRM = left({ timeLeftMs: 3600000 }, 0, 0);
+	assert.strictEqual(withRM, left({}, 0, 0), 'Race Monitor\'s 2 h wins over a sheet that says 1 h');
+	const onlySheet = RV.analyse(mini([{ no: '979', laps: lapsOf(30) }, { no: '11', laps: lapsOf(30, { 10: 175000, 20: 175000, 30: 175000 }) }], '00:00:00'), '979', 0, 0, { timeLeftMs: 3600000 }).find((x) => x.car === '11').stopsLeftEst;
+	assert.ok(withRM > onlySheet, 'no time to go from Race Monitor: the sheet\'s hour gives fewer stops (' + onlySheet + ' < ' + withRM + ')');
+	const flag = left({ timeLeftMs: 3600000 }, 1000, 1000 + 3600000);
+	assert.strictEqual(flag, onlySheet, 'a flag time of an hour from now is the same hour');
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

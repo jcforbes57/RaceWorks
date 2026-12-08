@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Units;
 
 /**
  * Run sheet basics that live elsewhere: the car's usable fuel capacity (on
@@ -80,15 +81,15 @@ final class RunSheetDefaults {
 	 * Returns how many run sheets changed.
 	 */
 	public function carTankChanged(string $assetId, ?float $old, ?float $new): int {
-		if ($new === null || $old === null || abs($old - $new) < 0.005) {
+		if ($new === null || $old === null || abs($old - $new) < Units::SAME_LITRES) {
 			return 0;
 		}
 		return $this->follow(
 			'SELECT sp.id FROM strategy_plans sp
 			 JOIN event_entries en ON en.id = sp.entry_id
 			 JOIN events e ON e.id = sp.event_id
-			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND e.end_date >= :today AND ABS(sp.tank_capacity_l - :old) < 0.005',
-			['asset' => $assetId, 'today' => gmdate('Y-m-d'), 'old' => $old],
+			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND e.end_date >= :today AND ABS(sp.tank_capacity_l - :old) < :same',
+			['asset' => $assetId, 'today' => gmdate('Y-m-d'), 'old' => $old, 'same' => Units::SAME_LITRES],
 			['tank_capacity_l' => $new],
 		);
 	}
@@ -111,7 +112,7 @@ final class RunSheetDefaults {
 		$ids = $this->s->column($sql, $params);
 		foreach ($ids as $id) {
 			$this->s->update('strategy_plans', (string) $id, $set);
-			$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+			Plans::touch($this->s, $id);
 		}
 		return count($ids);
 	}
