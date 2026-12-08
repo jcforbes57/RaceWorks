@@ -41,7 +41,7 @@ $full = !empty($full);
 			<li>Square: in the pit lane.</li>
 			<li>Car numbers show on hover, and always for us and the cars just ahead and behind in class.</li>
 		</ul>
-		<p class="tm-notes muted small"></p>
+		<ul class="tm-notes"></ul>
 	<?php help_end('track-map-key'); ?>
 <?= $full ? '</section>' : '</details>' ?>
 <script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>

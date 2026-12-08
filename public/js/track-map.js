@@ -242,8 +242,9 @@
 		} else if (!cars.length) {
 			notes.push('No live timing session: other cars show once Race Monitor sends one (Live timing light).');
 		} else {
-			notes.push('Other cars are estimated from their last line crossing and recent green laps (dashed).' + (underCaution ? ' Under caution: cars due at the line are held just short of it.' : '') +
-				(cautions.length ? ' A lap that ran into a caution is reckoned at twice the usual lap until the car crosses the line.' : ''));
+			notes.push('Other cars are estimated from their last line crossing and recent green laps (dashed).');
+			if (underCaution) { notes.push('Under caution, cars due at the line are held just short of it.'); }
+			if (cautions.length) { notes.push('A lap that ran into a caution counts as twice the usual lap until the car crosses.'); }
 		}
 		var nums = function (list) {
 			var shown = list.slice(0, 12).map(function (c) { return '#' + c.number; }).join(', ');
@@ -253,7 +254,8 @@
 		if (noLap.length) { notes.push('No lap yet: ' + nums(noLap) + '.'); }
 		if (field && field.stale && cars.length) { notes.push('Race Monitor has gone quiet: the estimates run on from the last crossings it sent.'); }
 		if (fetchFailed) { notes.push('Couldn’t reach the server for our GPS (trying again).'); }
-		notesEl.textContent = notes.join(' ');
+		notesEl.textContent = '';
+		notes.forEach(function (n) { var li = document.createElement('li'); li.textContent = n; notesEl.appendChild(li); });
 		statusEl.textContent = (data && data.track ? data.track : '') + (session && session.flag ? ' · ' + session.flag : '');
 	}
 
