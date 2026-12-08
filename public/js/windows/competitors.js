@@ -57,7 +57,8 @@
 		var plan = RV && v.summary ? RV.planFromForecast(v.summary, v.plan) : {};
 		var session = f.session;
 		var us = session.byNumber(car);
-		var lapsLeft = plan.finishLap && us.laps !== null ? Math.max(plan.finishLap - us.laps, 0) : null;
+		// The sheet's finish lap is our car's: another focus car has no laps-to-flag from it.
+		var lapsLeft = car === ours && plan.finishLap && us.laps !== null ? Math.max(plan.finishLap - us.laps, 0) : null;
 		var nowRace = session.startedAt ? Date.now() - session.startedAt : null;
 		var rivals = RV ? RV.analyse(session, car, Date.now(), undefined, plan) : [];
 		return { session: session, ours: ours, car: car, focus: focus, plan: plan, lapsLeft: lapsLeft, nowRace: nowRace, rivals: rivals,
@@ -96,7 +97,7 @@
 	}
 
 	function drawBattle(body, c) {
-		var b = FR.battle(c.session, c.car, c.set, { lapsLeft: c.lapsLeft, raceLaps: c.plan.finishLap || null, ourWindow: ourWindow(), rivals: c.rivals });
+		var b = FR.battle(c.session, c.car, c.set, { lapsLeft: c.lapsLeft, raceLaps: c.plan.finishLap || null, ourWindow: c.car === c.ours ? ourWindow() : null, rivals: c.rivals });
 		body.textContent = '';
 		if (b.rows.length < 2) { note(body, 'No cars to compare with: pick a comparison set in the top bar.'); return; }
 		var wrap = el('div', 'table-scroll');
@@ -138,7 +139,7 @@
 		t.appendChild(tb);
 		wrap.appendChild(t);
 		body.appendChild(wrap);
-		foot(body, 'battle-help', b.footnote.concat(c.lapsLeft === null ? 'No finish lap on the sheet yet: the window is 10 laps and the flag is no horizon.' : 'Laps to the flag: ' + c.lapsLeft + ', from the sheet.'));
+		foot(body, 'battle-help', b.footnote.concat(c.lapsLeft === null ? 'No finish lap for this car: the window is 10 laps and the flag is no horizon.' : 'Laps to the flag: ' + c.lapsLeft + ', from the sheet.'));
 	}
 
 	// ── Gap evolution ───────────────────────────────────────────────────────
@@ -409,7 +410,7 @@
 	// ── Pit cycle ───────────────────────────────────────────────────────────
 
 	function drawPitCycle(body, c) {
-		var rows = FR.pitCycle(c.session, c.car, c.set, ourWindow());
+		var rows = FR.pitCycle(c.session, c.car, c.set, c.car === c.ours ? ourWindow() : null);
 		body.textContent = '';
 		if (!rows.length) { note(body, 'No cars to show.'); return; }
 		var us = rows[0].us ? rows[0] : null;

@@ -471,6 +471,16 @@
 	}
 
 	/**
+	 * Laps until a car's next stop, from its pitCycle row: to the window's opening, or once it is open to its close
+	 * (the latest the stop can come). null with no window, or when the close has gone by (overdue: no horizon from it).
+	 */
+	function stopHorizon(p) {
+		if (p.open === null || p.close === null) { return null; }
+		if (p.open > p.laps) { return p.open - p.laps; }
+		return p.close > p.laps ? p.close - p.laps : null;
+	}
+
+	/**
 	 * The Battle window: the focus car and its comparison set as rows
 	 * { car, us, name, cls, gapS, gapLaps, trendS, lastS, driver, stops, sinceStop, sinceKnown, paceS, pace (paceCall), callout (callOf) }.
 	 * ctx: { lapsLeft, raceLaps, ourWindow ({earliest, latest} of our next stop), rivals (RWRivals.analyse rows, for stops left and the finish after everyone's stops) }.
@@ -483,7 +493,10 @@
 		var byCar = {};
 		(ctx.rivals || []).forEach(function (r) { byCar[String(r.car)] = r; });
 		var stopIn = {};   // car -> laps until its next stop window opens
-		pitCycle(session, usNo, set, ctx.ourWindow || null).forEach(function (p) { if (p.open !== null) { stopIn[p.car] = Math.max(p.open - p.laps, 0); } });
+		pitCycle(session, usNo, set, ctx.ourWindow || null).forEach(function (p) {
+			var n = stopHorizon(p);
+			if (n !== null) { stopIn[p.car] = n; }
+		});
 		var raceLaps = finite(ctx.raceLaps) ? ctx.raceLaps : finite(ctx.lapsLeft) && us.laps !== null ? us.laps + ctx.lapsLeft : null;
 		var row = function (car) {
 			var L = laps(session, car.number);

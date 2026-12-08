@@ -722,20 +722,35 @@ test('sheetLaps: a stop logged on two pit rows in a row is one stop, its in-lap 
 
 // ── Pace calls on the real field ──
 
-test('battle: each rival row carries its paceCall and call, built from the same stint laps', () => {
-	const s = FX.session(1, at(1, 72), { redMist: true });
-	const b = FR.battle(s, '979', s.order().map((c) => c.number).filter((n) => n !== '979').slice(0, 6), { lapsLeft: 40, raceLaps: 112, rivals: [] });
-	const rows = b.rows.filter((r) => !r.us);
-	assert.ok(rows.length);
-	rows.forEach((r) => {
-		assert.ok(r.pace && ['settling', 'holding', 'closing', 'dropping-back', 'pulling-away', 'closing-in', 'lapped', 'unknown'].includes(r.pace.kind), '#' + r.car + ' ' + (r.pace && r.pace.kind));
-		const again = FR.paceCall({ gapS: r.gapS, gapLaps: r.gapLaps, ourLaps: s.byNumber('979').laps, ourGreenS: stintGreen(s, '979'), theirGreenS: stintGreen(s, r.car),
-			raceLaps: 112, lapsLeft: 40, ourStopIn: r.pace.horizon && r.pace.horizon.source === 'our stop' ? r.pace.horizon.laps : null,
-			theirStopIn: r.pace.horizon && r.pace.horizon.source === 'their stop' ? r.pace.horizon.laps : null }, undefined);
-		assert.strictEqual(again.kind, r.pace.kind, '#' + r.car);
-		if (r.callout) { assert.ok(FR.CALLOUTS[r.callout.kind], r.callout.kind); }
+test('battle: calls on the real field, with the stop horizon from the stop window and never 0 while a window is open', () => {
+	// Race 1 as we cross the line at lap 34: #91 is 5.4 s behind and 1.8 s/lap quicker, #14 is 32 s ahead and quicker, #92 is 39 s ahead on our pace.
+	const s = FX.session(1, at(1, 34), { redMist: true });
+	const ctx = { lapsLeft: 78, raceLaps: 112, rivals: [] };
+	const rows = (o) => FR.battle(s, '979', ['91', '14', '92'], Object.assign({}, ctx, o)).rows.filter((r) => !r.us);
+	const by = (rs, n) => rs.find((r) => r.car === n);
+	const none = rows({});
+	assert.deepStrictEqual([by(none, '91').pace.kind, by(none, '91').pace.call, by(none, '91').callout.kind], ['closing', 'defend', 'defend']);
+	assert.deepStrictEqual(by(none, '91').pace.horizon, { laps: 14, source: 'our stop' }, 'no sheet window: our stop from our own stints');
+	near(by(none, '91').pace.catchLaps, 2.95, 0.01);
+	assert.deepStrictEqual([by(none, '14').pace.kind, by(none, '14').pace.call], ['pulling-away', 'out-of-reach']);
+	assert.deepStrictEqual([by(none, '92').pace.kind, by(none, '92').pace.call, by(none, '92').callout], ['holding', null, null]);
+	// The sheet's window already open (laps 30 to 40, we are on 34): the horizon is its close, 6 laps, not 0.
+	const open = rows({ ourWindow: { earliest: 30, latest: 40 } });
+	assert.deepStrictEqual([by(open, '91').pace.call, by(open, '91').pace.horizon], ['defend', { laps: 6, source: 'our stop' }]);
+	// A window already shut (latest 33 < 34): overdue, so none from our stop; the soonest left is #91's own, 16 laps on.
+	const over = rows({ ourWindow: { earliest: 30, latest: 33 } });
+	assert.deepStrictEqual([by(over, '91').pace.call, by(over, '91').pace.horizon], ['defend', { laps: 16, source: 'their stop' }]);
+	// Across the whole class at laps 20 to 100: no row has a stop horizon of 0.
+	[1, 2].forEach((race) => {
+		for (let lap = 20; lap <= 100; lap += 8) {
+			const t = FX.raceTimeAt(race, '979', lap);
+			if (t === null) { continue; }
+			const ss = FX.session(race, t, { redMist: true });
+			const set = ss.order(ss.byNumber('979').classId).map((c) => String(c.number)).filter((n) => n !== '979');
+			FR.battle(ss, '979', set, { lapsLeft: 112 - lap, raceLaps: 112, rivals: [] }).rows.filter((r) => r.pace && r.pace.horizon).forEach((r) => assert.ok(r.pace.horizon.laps > 0, 'race ' + race + ' lap ' + lap + ' #' + r.car));
+		}
 	});
-	assert.strictEqual(b.rows.filter((r) => r.us)[0].pace, null);
+	assert.strictEqual(FR.battle(s, '979', ['91'], ctx).rows.filter((r) => r.us)[0].pace, null);
 });
 
 function stintGreen(s, n) {
