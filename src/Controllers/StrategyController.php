@@ -86,8 +86,7 @@ final class StrategyController {
 				flash('Saved.');
 				return redirect('/strategy/' . $id);
 			} else {
-				$meta = json_decode($row['columns_json'], true);
-				$blocks = json_decode($row['rows_json'], true);
+				[$meta, $blocks] = self::loggerImport($row);
 				$meta['block'] = max(0, min(count($blocks) - 1, (int) $request->post('block', $meta['block'])));
 				$show = array_values(array_intersect((array) $request->post('show', []), $meta['columns']));
 				scope()->update('strategy_logger', $row['id'], ['columns_json' => json_encode($meta, JSON_UNESCAPED_UNICODE)]);
@@ -98,8 +97,7 @@ final class StrategyController {
 			}
 		}
 		$liveColumns = $row ? [] : Telemetry::liveColumns(scope(), $plan);
-		$meta = $row ? json_decode($row['columns_json'], true) : ($liveColumns ? ['columns' => $liveColumns, 'block' => 0] : null);
-		$blocks = $row ? json_decode($row['rows_json'], true) : [];
+		[$meta, $blocks] = $row ? self::loggerImport($row) : [$liveColumns ? ['columns' => $liveColumns, 'block' => 0] : null, []];
 		return view('strategy/logger', [
 			'title' => 'Logger data · ' . $plan['name'],
 			'nav' => 'strategy',
@@ -112,6 +110,19 @@ final class StrategyController {
 			'live' => (bool) $liveColumns,
 			'error' => $error,
 		]);
+	}
+
+	/**
+	 * A stored CSV import: [meta {columns, block, ...}, session blocks]. A row that is corrupt or empty reads as an
+	 * import with no columns and no blocks.
+	 */
+	private static function loggerImport(array $row): array {
+		$meta = json_decode((string) $row['columns_json'], true);
+		$blocks = json_decode((string) $row['rows_json'], true);
+		$meta = is_array($meta) ? $meta : [];
+		$meta['columns'] = is_array($meta['columns'] ?? null) ? array_values(array_filter($meta['columns'], 'is_string')) : [];
+		$meta['block'] = (int) ($meta['block'] ?? 0);
+		return [$meta, is_array($blocks) ? array_values(array_filter($blocks, 'is_array')) : []];
 	}
 
 	/** Remove a CSV import, so the sheet shows live telemetry channels instead. */
@@ -149,8 +160,7 @@ final class StrategyController {
 			$live = (new Telemetry(scope()))->liveLogger($plan, $shown, $afterMs);
 			return ['live' => true, 'columns' => $shown, 'byTelemetry' => (object) $live['laps'], 'since' => $afterMs, 'cursor' => $live['cursor']];
 		}
-		$meta = json_decode($row['columns_json'], true);
-		$blocks = json_decode($row['rows_json'], true);
+		[$meta, $blocks] = self::loggerImport($row);
 		$keep = array_flip(array_merge($shown, preg_grep('/fuel.?lap|fuellap|fuel.?per.?lap/i', $meta['columns']) ?: []));
 		$laps = [];
 		foreach ($blocks[$meta['block']] ?? [] as $r) {

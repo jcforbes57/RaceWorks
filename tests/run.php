@@ -4244,5 +4244,27 @@ foreach ([
 	check($after === $want, "plan revision: saving {$what} bumps the plans that read it, and only those");
 }
 
+// ── Logger data: a corrupt or empty stored import reads as no logger, never an error ──
+$lgCtl = new \RaceWorks\Controllers\StrategyController();
+$lgPayload = new \ReflectionMethod(\RaceWorks\Controllers\StrategyController::class, 'loggerPayload');
+foreach (['not json' => ['{', '[['], 'empty' => ['', ''], 'null' => ['null', 'null']] as $lgWhat => [$lgCols, $lgRows]) {
+	$lgPlan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'LG ' . $lgWhat, 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+	$a->insert('strategy_logger', ['plan_id' => $lgPlan, 'source_name' => 'bad.csv', 'columns_json' => $lgCols, 'rows_json' => $lgRows]);
+	$lgGot = null;
+	try {
+		$lgGot = $lgPayload->invoke($lgCtl, $a->find('strategy_plans', $lgPlan));
+	} catch (Throwable $e) {
+		$lgGot = get_class($e) . ': ' . $e->getMessage();
+	}
+	check(is_array($lgGot) && $lgGot['columns'] === [] && (array) $lgGot['laps'] === [], "logger: a stored import that is {$lgWhat} gives the sheet no logger columns" . (is_string($lgGot) ? " ({$lgGot})" : ''));
+	$lgPage = null;
+	try {
+		$lgPage = $lgCtl->logger(new Request('GET', '/strategy/' . $lgPlan . '/logger'), $lgPlan);
+	} catch (Throwable $e) {
+		$lgPage = get_class($e) . ': ' . $e->getMessage();
+	}
+	check(is_string($lgPage) && !str_contains($lgPage, 'Error:') && str_contains($lgPage, 'Logger'), "logger: the import page opens when the stored import is {$lgWhat}" . (is_string($lgPage) && strlen($lgPage) < 300 ? " ({$lgPage})" : ''));
+}
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
