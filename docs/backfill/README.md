@@ -10,4 +10,4 @@
 - `race1-20261205-dash.json`: the readings, from `race1-counter-at-line.py` over the bridge's recorded samples and the sheet's export. A reading is the injector count (calc_fuel_used_l) at the official crossing. That is the value the live ingest puts in Used dash, so it is in the sheet's own units. Only counts the bridge marked trusted are included. These run until 17:00Z; after that, link-hole estimates made the count untrusted.
 - `race1-20261205-dryrun.txt`: the dry run against a copy of the sheet. It would fill rows 1, 2, 3, 12, 24 and 27.
 - Plan id: `01a229e5-92f2-7227-934e-8a35ba6b3c5e`.
-- Applied by migration `045_race1_dash_backfill.sql` (Apply updates), generated from the JSON with the same rules as the script; nothing to run by hand. The script stays for future gaps.
+- The fix is `bin/one-off/race1-20261205-dash-backfill.sql`, generated from the JSON with the same rules as the script. A database that ran it as migration 045 keeps that row in `schema_migrations`; elsewhere it matches nothing. The script stays for future gaps.

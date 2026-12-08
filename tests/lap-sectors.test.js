@@ -111,33 +111,66 @@ test('whole-second laps give exact splits, and the lap total is their sum', () =
 	assert.deepStrictEqual(l.rated.map((r) => r.cls), ['', '', ''], 'the first lap has nothing to compare with');
 });
 
-test('colours: purple beats every earlier lap\'s sector, green beats the best lap\'s, yellow is slower, level is plain', () => {
+test('colours: purple is our best sector, green is within our usual, amber is slower; two green laps first', () => {
 	const tr = started();
-	let t = runLap(tr, T0, [30, 32, 28]);          // A: 90 s
-	t = runLap(tr, t, [31, 31, 29]);               // B: 91 s: S1 slower than A, S2 faster
-	assert.deepStrictEqual(tr.laps()[1].rated.map((r) => r.cls), ['yellow', 'purple', 'yellow'], 'against A (the best lap): S1 +1 s, S2 -1 s (purple: faster than any lap so far), S3 +1 s');
-	assert.deepStrictEqual(tr.laps()[1].rated.map((r) => r.deltaMs), [1000, -1000, 1000]);
-	// C is running: its S1 is compared with the best lap (A: 30 s), purple only if under every earlier S1 (30 s, 31 s).
-	runLap(tr, t, [29, 32, 28]);
-	const c = tr.laps()[2].rated;
-	assert.deepStrictEqual(c.map((r) => r.cls), ['purple', '', ''], 'S1 beats both laps; S2 and S3 equal the best lap\'s: plain (S2 is not purple: B ran 31)');
-	assert.deepStrictEqual(c[1].deltaMs, 0);
+	let t = runLap(tr, T0, [30, 32, 28]);          // A
+	t = runLap(tr, t, [31, 31, 29]);               // B
+	assert.deepStrictEqual(tr.laps()[1].rated.map((r) => r.cls), ['', '', ''], 'one earlier lap is too few to go by');
+	// A and B: our usual (median) is 30.5 / 31.5 / 28.5 s, our best 30 / 31 / 28 s.
+	runLap(tr, t, [29, 32, 28]);                   // C: S1 beats our best, S2 is over 1.5% above the usual, S3 is on it
+	const c = tr.lastLap().rated;
+	assert.deepStrictEqual(c.map((r) => r.cls), ['purple', 'amber', 'green']);
+	assert.deepStrictEqual(c.map((r) => r.deltaMs), [-1500, 500, -500], 'the delta is to the median');
 });
 
-test('green: faster than the best lap\'s sector but not the fastest ever in it', () => {
+test('green holds up to 1.5% above the usual and amber begins beyond it', () => {
 	const tr = started();
-	let t = runLap(tr, T0, [30, 33, 28]);          // A: 91 s, the best lap so far
-	t = runLap(tr, t, [28, 30, 40]);               // B: 98 s, fast S1 and S2, slow S3 (not the best lap)
-	// Now A (91 s) is still the best lap. C: S1 29 (slower than B's 28 so not purple, faster than A's 30), S2 31.
-	runLap(tr, t, [29, 31, 28]);
-	assert.deepStrictEqual(tr.laps()[2].rated.map((r) => r.cls), ['green', 'green', ''], 'S1/S2 beat the best lap but B holds the best sectors; S3 matches A');
-	// B's S3 was 40: slower than A's 28 -> yellow when it was rated.
-	assert.strictEqual(tr.laps()[1].rated[2].cls, 'yellow');
+	let t = runLap(tr, T0, [100, 100, 100]);
+	t = runLap(tr, t, [100, 100, 100]);            // our usual is 100 s a sector, best 100 s
+	runLap(tr, t, [101, 102, 99]);
+	assert.deepStrictEqual(tr.lastLap().rated.map((r) => r.cls), ['green', 'amber', 'purple'], '101 s is +1% (green), 102 s +2% (amber), 99 s beats our best');
 });
 
-test('view in the middle of a lap rates the sectors done so far against the stint\'s best lap', () => {
+test('a lap run under a caution, or an out-lap, sets no best, enters no median and is not coloured', () => {
 	const tr = started();
 	let t = runLap(tr, T0, [30, 32, 28]);
+	t = runLap(tr, t, [30, 32, 28]);
+	tr.mark('yellow');
+	t = runLap(tr, t, [20, 20, 20]);               // fast, but under yellow
+	assert.strictEqual(tr.lastLap().green, false);
+	assert.deepStrictEqual(tr.lastLap().rated.map((r) => r.cls), ['', '', ''], 'its own sectors are not coloured');
+	assert.strictEqual(tr.laps().length, 2, 'it is not one of our green laps');
+	tr.mark('green', true);                        // out-lap
+	t = runLap(tr, t, [25, 25, 25]);
+	assert.strictEqual(tr.lastLap().green, false);
+	runLap(tr, t, [29, 32, 28]);                   // the best is still 30 / 32 / 28, not 20 or 25
+	assert.deepStrictEqual(tr.lastLap().rated.map((r) => r.cls), ['purple', 'green', 'green']);
+});
+
+test('a lap far slower than our usual (an in-lap) is not a green racing lap even under a green flag', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 32, 28]);
+	t = runLap(tr, t, [30, 32, 28]);
+	t = runLap(tr, t, [30, 52, 28]);               // 110 s against a 90 s median: over 10% slower
+	assert.strictEqual(tr.lastLap().green, false);
+	assert.strictEqual(tr.laps().length, 2);
+	runLap(tr, t, [30, 32, 28]);
+	assert.deepStrictEqual(tr.lastLap().rated.map((r) => r.cls), ['green', 'green', 'green'], 'the slow sector did not drag the usual up');
+});
+
+test('a caution seen at any time in the lap spoils it; later green does not undo that', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 32, 28]);
+	t = runLap(tr, t, [30, 32, 28]);
+	tr.mark('green'); tr.mark('yellow'); tr.mark('green');
+	runLap(tr, t, [30, 32, 28]);
+	assert.strictEqual(tr.lastLap().green, false);
+});
+
+test('view in the middle of a lap rates the sectors done so far against our usual', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 32, 28]);
+	t = runLap(tr, t, [30, 32, 28]);
 	// Next lap: S1 in 29 s (done), now 5 s into S2.
 	for (let s = 0; s <= 34; s++) {
 		const f = s <= 29 ? s / 29 / 3 : 1 / 3 + (s - 29) / 32 / 3;
@@ -148,18 +181,18 @@ test('view in the middle of a lap rates the sectors done so far against the stin
 	assert.strictEqual(v.sectors[0].splitMs, 29000);
 	assert.strictEqual(v.sectors[0].deltaMs, -1000);
 	assert.strictEqual(v.sectors[0].cls, 'purple');
+	assert.deepStrictEqual(v.usual.medians, [30000, 32000, 28000]);
 	near(v.sectors[1].elapsedMs, 5000, 1);
 	near(v.lapMs, 34_000, 1);
+	tr.mark('yellow');
+	assert.strictEqual(tr.view(t + 34_000).sectors[0].cls, '', 'a caution seen now un-colours the sectors of this lap');
 });
 
-test('a new stint clears the reference; the same key changes nothing', () => {
+test('our usual carries across stints: there is nothing to reset', () => {
 	const tr = started();
-	tr.setStint('a');
+	assert.strictEqual(tr.setStint, undefined);
 	runLap(tr, T0, [30, 32, 28]);
-	tr.setStint('a');
 	assert.strictEqual(tr.laps().length, 1);
-	tr.setStint('b');
-	assert.strictEqual(tr.laps().length, 0);
 });
 
 test('a fix that jumps (off, pit, GPS glitch) spoils the lap in progress but not the next', () => {
@@ -285,7 +318,7 @@ test('formatting', () => {
 	assert.strictEqual(LS.fmtSplit(null), '\u2013');
 	assert.strictEqual(LS.fmtDelta(123), '+0.123');
 	assert.strictEqual(LS.fmtDelta(-1500), '\u22121.500');
-	assert.strictEqual(LS.fmtDelta(0), '+0.000');
+	assert.strictEqual(LS.fmtDelta(0), '0.000');
 	assert.strictEqual(LS.fmtDelta(null), '');
 });
 
@@ -349,6 +382,109 @@ test('corner ticks: confirmed and suggested are told apart, the title carries th
 	assert.ok(/suggested/.test(ticks[1].title) && /not confirmed/.test(ticks[2].title));
 	assert.deepStrictEqual(ticks.map((t) => t.confirmed), [true, false, false]);
 	assert.deepStrictEqual(LS.cornerTicks(null, 0.1), []);
+});
+
+
+// The lap clock's pace fill: one decision, with a dead band so a lap on the line does not flicker.
+{
+	const base = { predictedMs: 147000, predictedUtc: 100000, nowMs: 101000, expectedMs: 147000, bestMs: 145000, group: 'green' };
+	const tone = (o) => LS.paceTone(Object.assign({}, base, o));
+	test('paceTone: on the expected lap is ahead (green), inside the band either side', () => {
+		assert.strictEqual(tone({}), 'ahead');
+		assert.strictEqual(tone({ predictedMs: 147300 }), 'ahead', 'the band edge is still on pace');
+		assert.strictEqual(tone({ predictedMs: 146500 }), 'ahead');
+	});
+	test('paceTone: more than the band slower than expected is slow (amber)', () => {
+		assert.strictEqual(tone({ predictedMs: 147301 }), 'slow');
+		assert.strictEqual(tone({ predictedMs: 150000 }), 'slow');
+	});
+	test('paceTone: a predicted lap that beats our best this race is best (purple), only under green', () => {
+		assert.strictEqual(tone({ predictedMs: 144900 }), 'best');
+		assert.strictEqual(tone({ predictedMs: 145000 }), 'ahead', 'equal to the best does not beat it');
+		assert.strictEqual(tone({ predictedMs: 144900, group: 'yellow', expectedMs: 190000 }), 'ahead', 'under a caution the comparison is with the caution lap');
+		assert.strictEqual(tone({ predictedMs: 144900, bestMs: null }), 'ahead', 'no best yet');
+	});
+	test('paceTone: nothing to judge by is none: no prediction, a stale one, no expected lap, red or black', () => {
+		assert.strictEqual(tone({ predictedMs: null }), 'none');
+		assert.strictEqual(tone({ predictedMs: 0 }), 'none');
+		assert.strictEqual(tone({ nowMs: 100000 + LS.PRED_FRESH_MS + 1 }), 'none');
+		assert.strictEqual(tone({ nowMs: 100000 + LS.PRED_FRESH_MS }), 'ahead');
+		assert.strictEqual(tone({ expectedMs: null }), 'none');
+		assert.strictEqual(tone({ predictedUtc: null }), 'none');
+		assert.strictEqual(tone({ group: 'red' }), 'none');
+		assert.strictEqual(tone({ group: 'black' }), 'none');
+		assert.strictEqual(LS.paceTone(null), 'none');
+	});
+}
+
+
+// ── A reload rebuilds what the open page had learned ───────────────────────
+
+/** Fixes of a car round the rect, one a second, each lap at its own steady speed; with each lap's start and end time. */
+function runLaps(speeds, t0 = 1_000_000) {
+	const fixes = [], laps = [];
+	let t = t0, d = 0, lap = 0, start = t0;
+	while (lap < speeds.length) {
+		fixes.push({ frac: (d / track.length) % 1, utc: t });
+		const next = d + speeds[lap];
+		if (next >= (lap + 1) * track.length) {
+			const end = t + ((lap + 1) * track.length - d) / speeds[lap] * 1000;
+			laps.push({ start, end });
+			start = end;
+			lap += 1;
+		}
+		d = next;
+		t += 1000;
+	}
+	return { fixes, laps };
+}
+
+/** What the page knows about the flag at time t, and the sheet's rows built from the same events afterwards. */
+function scenario() {
+	const { fixes, laps } = runLaps([30, 31, 30, 32, 30, 33, 30, 31, 30, 32, 31]);
+	const yellow = [laps[3].start + 40_000, laps[3].start + 70_000];   // a caution inside lap 4
+	const pitLap = 6;                                                   // lap 7 (index 6) ends in the pits
+	const inYellow = (t) => t >= yellow[0] && t <= yellow[1];
+	const rows = laps.map((l, i) => ({ endMs: l.end, flag: laps[i] && (inYellow(l.start) || inYellow(l.end) || (l.start < yellow[0] && l.end > yellow[1])) ? 'Y' : 'G', isPit: i === pitLap }));
+	const spec = {
+		laps: rows.map((r, i) => ({ endMs: r.endMs, group: r.flag === 'G' ? 'green' : 'yellow', pit: i > 0 && rows[i - 1].isPit })),
+		current: { group: 'green', pit: rows[rows.length - 1].isPit }
+	};
+	return { fixes, laps, rows, spec, inYellow };
+}
+
+test('reload: a tracker rebuilt from the stored fixes has the usual, bests and laps of one that watched them live', () => {
+	const sc = scenario();
+	const live = LS.createTracker(FR);
+	sc.fixes.forEach((f) => {
+		live.feed(f.frac, f.utc);
+		const done = sc.rows.filter((r) => r.endMs < f.utc);
+		live.mark(sc.inYellow(f.utc) ? 'yellow' : 'green', done.length > 0 && done[done.length - 1].isPit);
+	});
+	const reloaded = LS.createTracker(FR);
+	LS.replay(reloaded, sc.fixes, sc.spec);
+	const now = sc.fixes[sc.fixes.length - 1].utc;
+	assert.deepStrictEqual(reloaded.laps(), live.laps());
+	assert.deepStrictEqual(reloaded.view(now), live.view(now));
+	// The scenario is not trivial: the caution lap and the out-lap were left out, the rest kept.
+	assert.strictEqual(live.laps().length, 7, 'of the 9 laps the tracker saw whole: all but the caution lap and the out-lap');
+	assert.ok(live.view(now).usual && live.view(now).usual.laps === 7);
+});
+
+test('reload: without the sheet\'s flags a caution lap would count as green (the marks are what make the replay match)', () => {
+	const sc = scenario();
+	const blind = LS.createTracker(FR);
+	LS.replay(blind, sc.fixes, { laps: [], current: { group: 'green', pit: false } });
+	assert.ok(blind.laps().length > 7);
+});
+
+test('reload: the lap a time falls in decides its flag; after the last lap it is the current one', () => {
+	const spec = { laps: [{ endMs: 100, group: 'green', pit: false }, { endMs: 200, group: 'yellow', pit: false }], current: { group: 'red', pit: true } };
+	assert.strictEqual(LS.markAt(spec, 50).group, 'green');
+	assert.strictEqual(LS.markAt(spec, 100).group, 'green');
+	assert.strictEqual(LS.markAt(spec, 101).group, 'yellow');
+	assert.strictEqual(LS.markAt(spec, 201).group, 'red');
+	assert.deepStrictEqual(LS.markAt(null, 5), { group: 'green', pit: false });
 });
 
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

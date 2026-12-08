@@ -20,7 +20,12 @@
 <div id="edge"></div><div id="tab"></div>
 <div id="hud"></div>
 <script type="application/json" id="overlay-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES) ?></script>
-<script src="<?= e(asset('js/overlay-common.js')) ?>"></script>
+<?= flags_table_tag() ?>
+<script src="<?= e(asset('js/rw-flags.js')) ?>"></script>
+<script src="<?= e(asset('js/rw-time.js')) ?>"></script>
+<?php foreach (['track-map-core', 'map-anim-core', 'map-anim', 'overlay-map', 'overlay-common'] as $js): ?>
+<script src="<?= e(asset('js/' . $js . '.js')) ?>"></script>
+<?php endforeach; ?>
 <script src="<?= e(asset('js/overlay-c.js')) ?>"></script>
 </body>
 </html>

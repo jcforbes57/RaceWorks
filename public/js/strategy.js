@@ -9,8 +9,10 @@
  * "server" holds laps the server has confirmed. "outbox" holds laps typed
  * here but not confirmed yet; it's mirrored to localStorage so a dropped
  * connection, a closed tab or a dead phone battery doesn't lose them. Every
- * few seconds the outbox is sent and the server is polled for changes from
- * whoever is in control.
+ * few seconds the outbox is sent and the server is polled for everyone's
+ * changes. Everyone who can edit types at once: each save carries the values
+ * it started from (base), the server merges field by field, and a clash
+ * comes back as a conflict this page asks about (conflict-core.js).
  *
  * Everything user-typed is written with textContent, never innerHTML, so a
  * note like "<b>" shows as text.
@@ -19,22 +21,40 @@
 	'use strict';
 
 	var S = window.RWStrategy;
+	var RWTime = window.RWTime;
 	var IE = window.RWInlineEdit;
 	var RW = window.RW;
+	var RWSave = window.RWSave;
 	var boot = JSON.parse(document.getElementById('strategy-boot').textContent);
 	var planId = boot.planId;
 	var U = boot.units;
-	var OUTBOX_KEY = 'rw-strategy-outbox-' + planId;
-	var POLL_VIEW_MS = 4000;
-	var POLL_EDIT_MS = 10000;
-	var HEARTBEAT_MS = 20000;
+	// This tab's unsent laps (public/js/sheet-outbox.js): its own key, so other tabs of the sheet never drop them.
+	var outboxStore = window.RWOutbox.create(webStorage('localStorage'), planId, null, webStorage('sessionStorage'));
+	window.addEventListener('pagehide', outboxStore.release);
+	var POLL_MS = 4000;
+	var CF = window.RWConflict;
+	// This page's id: who is on the sheet (presence) and which tab posts official timing (the writer lease).
+	var clientId = RW.uuid();
+	var typing = window.PresenceCore.tracker(function () { return Date.now(); });
+	// A window's save: says which tab it is, so the server clears this tab's "editing" with it.
+	function sheetPost(url, body) {
+		body.client = clientId;
+		typing.saved();
+		return RW.postJSON(url, body);
+	}
+	/** A flag reading older than this many seconds is stale. */
+	var FLAG_STALE_S = 60;
 
 	var state = {
 		plan: boot.plan,
 		server: {},
 		outbox: loadOutbox(),
 		revision: boot.revision,
-		editor: boot.editor,
+		// Who is on the sheet and who posts official laps, from each poll.
+		presence: [],
+		writer: null,
+		// Outbox laps a merge refused, by lap id: held, not sent again, until someone answers.
+		conflicts: {},
 		telemetry: boot.telemetry || null,
 		editingId: null,
 		editSeen: null,
@@ -68,10 +88,11 @@
 	// practice | qualifying | race (older run sheets have no mode: race).
 	function mode() { return state.plan.mode || 'race'; }
 
-	var driverNames = {};
-	boot.drivers.forEach(function (d) { driverNames[d.id] = d.name; });
 
-	var $ = function (id) { return document.getElementById(id); };
+	// By id in this page or a pop-out window it was moved to (public/js/sheet-windows.js).
+	var $ = window.RWWindows ? window.RWWindows.byId : function (id) { return document.getElementById(id); };
+	// Listeners every document needs: the page's and each pop-out's (public/js/sheet-windows.js).
+	var eachDocument = window.RWWindows ? window.RWWindows.eachDocument : function (fn) { fn(document); };
 	var form = $('lap-entry');
 	var f = {
 		driver: $('f-driver'), lap: $('f-lap'), pit: $('f-pit'), full: $('f-full'), incar: $('f-incar'), added: $('f-added'),
@@ -80,60 +101,27 @@
 		tireset: $('f-tireset'), corners: $('f-corners')
 	};
 
-	// ── Tires: inventory from the garage ────────────────────────────────────
-	var TI = boot.tires || { positions: ['FL', 'FR', 'RL', 'RR'], sets: [], tires: [] };
-	var tireLabel = {};
-	TI.tires.forEach(function (t) { tireLabel[t.id] = t.label; });
-	var setById = {};
-	TI.sets.forEach(function (st) { setById[st.id] = st; });
-	function serialOf(id) { return id ? (tireLabel[id] || '?').replace(/ \(.*\)$/, '') : '—'; }
-	// "Set 3", "Set 3*" (a tire swapped from another set) or "Mixed".
-	function setLabel(setId, tires) {
-		if (!tires || !Object.keys(tires).length) { return ''; }
-		var st = setId ? setById[setId] : null;
-		if (!st) { return 'Mixed'; }
-		var same = TI.positions.every(function (pos) { return !st.tires[pos] || tires[pos] === st.tires[pos]; });
-		return st.name + (same ? '' : '*');
-	}
-	function tiresTitle(tires) {
-		return TI.positions.map(function (pos) { return pos + ' ' + serialOf(tires && tires[pos]); }).join(' · ');
-	}
-	function tireSelect(value, cls) {
-		var sel = document.createElement('select');
-		if (cls) { sel.className = cls; }
-		sel.appendChild(cell('option', '—'));
-		sel.lastChild.value = '';
-		TI.tires.forEach(function (t) {
-			var o = cell('option', t.label);
-			o.value = t.id;
-			sel.appendChild(o);
-		});
-		sel.value = value || '';
-		return sel;
-	}
-
-	// Pressure and temperature: stored as kPa and °C, shown in the team's units.
-	// Pressures to the gauge's resolution: psi 0.01 (the baseline method works in hundredths), bar 0.001, kPa 0.1.
-	var P_DECIMALS = { psi: 2, bar: 3, kPa: 1 };
-	function pOut(kpa) { return kpa === undefined || kpa === null ? '' : (kpa / U.kpaPerUnit).toFixed(P_DECIMALS[U.pressure] === undefined ? 2 : P_DECIMALS[U.pressure]); }
-	function pIn(text) { var v = numOrNull(text); return v === null || Number.isNaN(v) ? v : Math.round(v * U.kpaPerUnit * 100) / 100; }
-	function tOut(c) { return c === undefined || c === null ? '' : (U.temp === 'F' ? c * 9 / 5 + 32 : c).toFixed(0); }
-	function tIn(text) { var v = numOrNull(text); return v === null || Number.isNaN(v) ? v : Math.round((U.temp === 'F' ? (v - 32) * 5 / 9 : v) * 100) / 100; }
+	// ── Formatting, units and the garage's tires (public/js/sheet-kit.js) ───
+	var K = window.RWSheetKit.create(boot, S);
+	var TI = K.TI, setById = K.setById, driverNames = K.driverNames;
+	var serialOf = K.serialOf, setLabel = K.setLabel, tiresTitle = K.tiresTitle, tireSelect = K.tireSelect;
+	var pOut = K.pOut, pIn = K.pIn, tOut = K.tOut, tIn = K.tIn, numOrNull = K.numOrNull, toLitres = K.toLitres;
+	var fmt = K.fmt, fmtClock = K.fmtClock, n1 = K.n1, fuel = K.fuel, jugs = K.jugs, delta = K.delta, band = K.band;
+	var cell = K.cell, readoutCell = K.readoutCell, clockLen = K.clockLen;
 
 	// ── Storage ─────────────────────────────────────────────────────────────
 
-	function loadOutbox() {
-		try {
-			return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '{}') || {};
-		} catch (e) {
-			return {};
-		}
+	function webStorage(name) {
+		try { return window[name]; } catch (e) { return null; }
 	}
 
+	function loadOutbox() {
+		return outboxStore.load();
+	}
+
+	// Laps another tab took over while this one was frozen drop out here (sheet-outbox.js).
 	function saveOutbox() {
-		try {
-			localStorage.setItem(OUTBOX_KEY, JSON.stringify(state.outbox));
-		} catch (e) { /* private mode: the outbox still works until the tab closes */ }
+		state.outbox = outboxStore.write(state.outbox);
 	}
 
 	function merged() {
@@ -147,9 +135,6 @@
 
 	// ── Formatting ──────────────────────────────────────────────────────────
 
-	function fmt(ms) { return ms === null || ms === undefined ? '' : S.fmtMs(ms, false, 3); }
-	function fmtClock(ms) { return ms === null || ms === undefined ? '' : S.fmtMs(ms, true, 0); }
-	function n1(v) { return v === null || v === undefined || !isFinite(v) ? '' : v.toFixed(1); }
 	/** A Used dash tooltip, with who wrote the reading first (bold in the table when typed). */
 	function withDashSource(r, tip) {
 		var who = r.dashSource === 'typed' ? 'Typed by hand' : (r.dashSource === 'telemetry' ? 'From the car\u2019s telemetry' : '');
@@ -158,56 +143,21 @@
 			var line = 'From the line after the fill: ' + fuel(r.dashOffset) + ' ' + U.fuel + ' were used before it ('
 				+ fuel(window.RWFuelAnchor.sinceFill(r.usedDash, r.dashOffset)) + ' since the fill'
 				+ (r.dashReading !== null && r.dashReading !== undefined ? ', ' + fuel(r.dashReading) + ' on the dash' : '') + ')';
-			who = who ? who + '. ' + line : line;
+			who = who ? who + '\n' + line : line;
 		}
-		return who && tip ? who + '. ' + tip : (who || tip);
-	}
-	function fuel(litres) { return litres === null || litres === undefined ? '' : (litres / U.litresPerUnit).toFixed(1); }
-	function toLitres(text) {
-		var t = String(text || '').trim().replace(',', '.');
-		if (t === '') { return null; }
-		var v = Number(t);
-		return isFinite(v) ? Math.round(v * U.litresPerUnit * 100) / 100 : NaN;
-	}
-	function numOrNull(text) {
-		var t = String(text || '').trim().replace(',', '.');
-		if (t === '') { return null; }
-		var v = Number(t);
-		return isFinite(v) ? v : NaN;
+		return who && tip ? who + '\n' + tip : (who || tip);
 	}
 
 	// ── Columns of the lap table ────────────────────────────────────────────
 	// [heading, value(row), class(row)]. Mirrors the spreadsheet's columns;
 	// see docs/strategy-formulas.md for each formula. Jug events swap
 	// "Secs to full" for "Jugs to full" and add "Jugs to end".
-	// Green above "warn", yellow down to "danger", then shading to red at 0.
-	// Returns the fill and a text colour that stays readable on it: white on
-	// the deep green and red, near-black on yellow (picked by brightness).
-	var BAND_GREEN = [46, 125, 50], BAND_YELLOW = [242, 196, 24], BAND_RED = [198, 40, 40];
-	function band(value, warn, danger) {
-		if (value === null || value === undefined || !isFinite(value)) {
-			return null;
-		}
-		var c;
-		if (value > warn) {
-			c = BAND_GREEN;
-		} else if (value > danger) {
-			c = BAND_YELLOW;
-		} else {
-			var t = danger > 0 ? Math.max(0, Math.min(1, value / danger)) : 0;
-			c = BAND_RED.map(function (to, i) { return Math.round(to + (BAND_YELLOW[i] - to) * t); });
-		}
-		// Perceived brightness (Rec. 601 weights), 0–255.
-		var bright = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
-		return { bg: 'rgb(' + c.join(', ') + ')', fg: bright > 140 ? '#111' : '#fff' };
-	}
+	// Fuel and laps to reserve are banded green / yellow / red (K.band) at the plan's thresholds.
 	function th() { return (lastSummary && lastSummary.thresholds) || { fuelWarn: 20, fuelDanger: 10, lapsWarn: 10, lapsDanger: 5 }; }
 	function fuelBand(litres) { return band(litres, th().fuelWarn, th().fuelDanger); }
 	function lapsBand(laps) { return band(laps, th().lapsWarn, th().lapsDanger); }
 
 	var SOURCE_MARK = { full: ' F', jugs: ' J', typed: '', reading: '', plugged: ' s', assumed: ' ?' };
-	function jugs(x) { return x === null || x === undefined ? '' : Math.ceil(x - 1e-9) + ' (' + x.toFixed(1) + ')'; }
-	function delta(ms) { return ms === null || ms === undefined ? '' : (ms > 0 ? '+' : ms < 0 ? '−' : '±') + (Math.abs(ms) / 1000).toFixed(3); }
 	function stopSummary(r) {
 		var st = r.stop_data;
 		if (!r.isPit || !st) { return ''; }
@@ -231,6 +181,13 @@
 		if (st.setup) { lines.push('Setup: ' + st.setup.replace(/\n/g, '; ')); }
 		return lines.join('\n');
 	}
+	// Cells that run on the green pace: before the first green lap they assume
+	// the start pace (S.startPace), and look and say so.
+	function paceClass(r) { return r.paceFrom ? 'calc est' : 'calc'; }
+	function paceTip(r) { return r.paceFrom ? 'Estimated: no green lap yet, so this assumes ' + r.paceNote : ''; }
+	// Laps to go runs on the average lap so far; on the pace laps there is none, and it too assumes the start pace.
+	function avgLapClass(r) { return r.paceFrom && r.avgLapMs === null ? 'calc est' : 'calc'; }
+	function avgLapTip(r) { return r.paceFrom && r.avgLapMs === null ? paceTip(r) : ''; }
 	var COL = {
 		lap: ['Lap', function (r) { return r.label; }, function () { return 'l lapno'; }],
 		incl: ['Incl.', function () { return ''; }, function (r) { return 'incl' + (r.excluded ? ' is-excluded' : ''); }],
@@ -265,7 +222,7 @@
 					return rate(r.dashRecent.rate) + ' ' + U.fuel + '/lap since lap ' + r.dashRecent.fromLabel + ' (' + r.dashRecent.laps + ' laps) \u00b7 stint ' + rate(r.dashRate) + ' over ' + r.dashLaps + ' laps' + (r.dashRecent.noisy ? ' (' + (r.dashRecent.cautionLaps ? 'recent includes caution laps' : 'recent differs from stint by ' + (r.dashRecent.diffPct === null ? 'a lot' : r.dashRecent.diffPct + '%') + (r.dashRecent.wholeLitres ? ': whole-litre dash' : '')) + ')' : '');
 				};
 				var anchorTip = r.dashAnchor && !(r.dashAnchor.check && r.dashAfterFill) ? window.RWFuelAnchor.describe(r.dashAnchor, rate) : '';
-				if (anchorTip) { return anchorTip + (r.dashRestart || r.dashAfterFill || !r.dashRate ? '' : '. ' + rates()); }
+				if (anchorTip) { return anchorTip + (r.dashRestart || r.dashAfterFill || !r.dashRate ? '' : '\n' + rates()); }
 				if (r.dashRestart) {
 					return 'Dash went down from ' + fuel(r.dashRestart.litres) + ' ' + U.fuel + ' (lap ' + r.dashRestart.label + '): stop not ticked? Assuming no fuel added: tick the stop and enter the fill.';
 				}
@@ -275,16 +232,16 @@
 				return r.dashRate ? rates() : '';
 			}())); }],
 		lapsToRes: ['Laps to res.', function (r) { return n1(r.lapsToReserve); }, function () { return 'calc banded'; }, function (r) { return lapsBand(r.lapsToReserve); }],
-		timeToRes: ['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, function () { return 'calc'; }],
+		timeToRes: ['Time to res.', function (r) { return fmtClock(r.timeToReserveMs); }, paceClass, null, paceTip],
 		jugsToFull: ['Jugs to full', function (r) { return jugs(r.jugsToFull); }, function () { return 'calc jugs'; }],
 		secsToFull: ['Secs to full', function (r) { return n1(r.secsToFull); }, function () { return 'calc'; }],
 		avgGreen: ['Avg green', function (r) { return fmt(r.avgGreenMs); }, function () { return 'calc'; }],
 		elapsed: ['Elapsed', function (r) { return fmtClock(r.elapsedMs); }, function () { return 'calc'; }],
 		timeLeft: ['Time left', function (r) { return fmtClock(r.timeLeftMs); }, function () { return 'calc'; }],
-		lapsToGo: ['Laps to go', function (r) { return n1(r.lapsLeftAvg); }, function () { return 'calc'; }],
-		maxLaps: ['Max laps', function (r) { return n1(r.lapsLeftGreen); }, function () { return 'calc'; }],
-		stopsLeft: ['Stops left', function (r) { return r.tanksLeft === null ? '' : r.stopsLeft + ' (' + r.tanksLeft.toFixed(1) + ')'; }, function () { return 'calc'; }],
-		jugsToEnd: ['Jugs to end', function (r) { return n1(r.jugsToEnd); }, function () { return 'calc'; }],
+		lapsToGo: ['Laps to go', function (r) { return n1(r.lapsLeftAvg); }, avgLapClass, null, avgLapTip],
+		maxLaps: ['Max laps', function (r) { return n1(r.lapsLeftGreen); }, paceClass, null, paceTip],
+		stopsLeft: ['Stops left', function (r) { return r.tanksLeft === null ? '' : r.stopsLeft + ' (' + r.tanksLeft.toFixed(1) + ')'; }, paceClass, null, paceTip],
+		jugsToEnd: ['Jugs to end', function (r) { return n1(r.jugsToEnd); }, avgLapClass, null, avgLapTip],
 		stint: ['Stint', function (r) { return fmtClock(r.stintMs); }, function (r) { return 'stint-' + r.stintState; }],
 		tires: ['Tires', function (r) { return setLabel(r.tireSetId, r.tires); }, function (r) { return 'calc tires' + (r.tireChange ? ' tire-change' : ''); }, null,
 			function (r) { return r.tires && Object.keys(r.tires).length ? tiresTitle(r.tires) + ' · lap ' + r.lapsOnTires + ' on these' : ''; }],
@@ -300,9 +257,9 @@
 				'elapsed', 'timeLeft', 'stint', 'tires', 'stop', 'notes'];
 		} else {
 			names = ['lap', 'incl', 'driver', 'flag', 'lapTime', 'sinceStop', 'added', 'fuelLeft', 'usedEst', 'usedDash', 'lapsToRes', 'timeToRes',
-				jugMode ? 'jugsToFull' : 'secsToFull', 'avgGreen', 'elapsed', 'timeLeft', 'lapsToGo', 'maxLaps', 'stopsLeft']
-				.concat(jugMode ? ['jugsToEnd'] : []).concat(['stint', 'tires', 'notes']);
+				'jugsToFull', 'secsToFull', 'avgGreen', 'elapsed', 'timeLeft', 'lapsToGo', 'maxLaps', 'stopsLeft', 'jugsToEnd', 'stint', 'tires', 'notes'];
 		}
+		names = S.inFueling(names, jugMode ? 'jugs' : 'rig');
 		var cols = names.map(function (n) { return COL[n]; });
 		// Logger channels chosen on the Logger data page, before Notes.
 		var lg = state.plan.logger;
@@ -323,12 +280,6 @@
 	}
 	var COLS = buildCols(state.plan.fueling === 'jugs');
 
-	function cell(tag, text, cls) {
-		var el = document.createElement(tag);
-		el.textContent = text === null || text === undefined ? '' : String(text);
-		if (cls) { el.className = cls; }
-		return el;
-	}
 
 	// ── Rendering ───────────────────────────────────────────────────────────
 
@@ -361,7 +312,6 @@
 
 	function render() {
 		safely('control', renderControl);
-		safely('inline editor', settleInlineDraft);
 		safely('telemetry', renderTelemetry);
 		safely('lights', paintLights);
 		safely('problems', renderProblems);
@@ -387,27 +337,99 @@
 		safely('progress bar', function () { renderBar(result.summary, result.rows); });
 		safely('read-out', function () { renderReadout(result.summary, liveFuelNow()); pinVisibility(); });
 		safely('table', function () { renderTable(result.rows); });
-		safely('stats', function () { renderStats(S.stats(state.plan, merged())); });
+		// The windows that draw from the hub (public/js/windows/*.js) redraw now.
+		publishView(result);
 		safely('summary', checkSummary);
 		safely('tires', function () { renderTires(result.summary); });
-		safely('stops', function () { renderStops(result.rows); });
 		safely('runs', function () { renderRunPanel(result.rows); });
 		safely('tire pressures', function () { renderPressures(result.rows); });
 		safely('fuel plan', function () { renderFuelPlan(result.summary); });
 		safely('lap clock', function () { renderLapClock(result.rows); });
-		safely('plan', function () { renderPlan(result.summary.plan); });
 		// The Strategy panel (strategy-panel.js) reads the sheet from here: laps() is only called while it is open.
 		safely('strategy panel', function () {
 			window.RWSheet = { plan: state.plan, laps: merged, drivers: boot.drivers, tireSets: (boot.tires && boot.tires.sets) || [], paceHistory: boot.paceHistory || null };
 			document.dispatchEvent(new CustomEvent('rw:sheet'));
 		});
+		safely('presence', paintPresence);
 		return result;
 	}
 
+	// "Cody editing" at the top of each window someone else is typing in (from the poll's presence).
+	function paintPresence() {
+		window.RWWindows.list().forEach(function (w) {
+			var root = window.RWWindows.rootOf(w.id);
+			if (!root) { return; }
+			var names = window.PresenceCore.editingIn(state.presence, w.id);
+			var badge = root.querySelector(':scope > .rw-presence-badge');
+			if (!names.length) { if (badge) { badge.remove(); } return; }
+			if (!badge) {
+				badge = root.ownerDocument.createElement('div');
+				badge.className = 'rw-presence-badge';
+				badge.setAttribute('role', 'status');
+				root.insertBefore(badge, root.firstChild && root.firstChild.tagName === 'SUMMARY' ? root.firstChild.nextSibling : root.firstChild);
+			}
+			badge.textContent = names.join(', ') + ' editing';
+		});
+	}
+
+	// This tab's typing, for the poll: the window (and lap) of the focused field, until a minute without a keystroke.
+	eachDocument(function (doc) {
+		doc.addEventListener('focusin', function (e) {
+			var w = e.target.closest ? e.target.closest('[data-window]') : null;
+			var lap = e.target.closest ? e.target.closest('[data-lap-id]') : null;
+			if (w) { typing.focus(w.getAttribute('data-window'), lap ? lap.getAttribute('data-lap-id') : null); } else { typing.blur(); }
+		});
+		doc.addEventListener('focusout', function () { typing.blur(); });
+		doc.addEventListener('input', function () { typing.typed(); });
+	});
+
+	// ── The hub: what the windows read (public/js/sheet-hub.js) ─────────────
+	// "sheet": the view after each redraw, for this page's windows (and its
+	// pop-outs, which run in this page's script). "conn": the connection to
+	// RaceWorks. Every tab polls for itself, as the long page always has.
+	var hub = window.RWHub.forSheet(planId);
+
+	// Focus inside node, in whichever document it is now (a popped-out window is in its own).
+	function focusIn(node) {
+		var d = node && node.ownerDocument;
+		return !!d && !!d.activeElement && node.contains(d.activeElement);
+	}
+	/**
+	 * Whether a redraw of node must wait: a dropdown in it has the focus (its open list closes when it is rebuilt). A field
+	 * with the focus does not hold a redraw back: holdFields() keeps it, and any typing not yet committed, through it.
+	 */
+	function redrawBlocked(node) {
+		if (!window.RWScrollKeep) { return focusIn(node); }
+		var d = node && node.ownerDocument;
+		var a = d && d.activeElement;
+		return !!a && node.contains(a) && a.tagName === 'SELECT';
+	}
+	function holdFields(node) { if (window.RWScrollKeep) { window.RWScrollKeep.hold(node); } }
+	function publishView(result) {
+		var stats = null;
+		safely('stats', function () { stats = S.stats(state.plan, merged()); });
+		hub.publish('sheet', {
+			boot: boot, kit: K, plan: state.plan, mode: mode(), rows: result.rows, summary: result.summary, stats: stats,
+			readout: readoutSummary, runs: state.runs, telemetry: state.telemetry, official: state.official, presence: state.presence,
+			session: state.session, raceOver: state.raceOver, clockOffset: state.clockOffset, chips: state.chips || [], safely: safely
+		});
+	}
+
+	/** What only one fueling mode has (a menu entry, a sentence of a legend) shows with that mode: data-fuel="jugs" or "rig". */
+	function applyFuelMode() {
+		var mode = state.plan.fueling === 'jugs' ? 'jugs' : 'rig';
+		eachDocument(function (doc) {
+			Array.prototype.forEach.call(doc.querySelectorAll('[data-fuel]'), function (el) { el.hidden = el.getAttribute('data-fuel') !== mode; });
+		});
+	}
+
 	function renderTable(rows) {
+		applyFuelMode();
 		COLS = buildCols(state.plan.fueling === 'jugs');
 		var head = $('sheet-head');
-		if (head.childElementCount !== COLS.length) {
+		var sig = COLS.map(function (c) { return c[0]; }).join('|');
+		if (head.childElementCount !== COLS.length || head.dataset.sig !== sig) {
+			head.dataset.sig = sig;
 			head.textContent = '';
 			COLS.forEach(function (c) {
 				var th = cell('th', c[0], c === COL.notes ? 'l' : '');
@@ -420,12 +442,12 @@
 		}
 		var body = $('sheet-body');
 		var frag = document.createDocumentFragment();
-		var editable = state.editor.is_me;
+		var editable = !!boot.canEdit;
 		// Building the new row moves the editor's element, which drops its focus: note it first.
 		var caret = inlineCaret();
 		var lastReal = null;
 		// An open inline editor follows its lap through the redraw; a lap that is gone takes it with it.
-		var arrived = inline.open && inline.open.el && state.editor.is_me && IE.reanchor(rows, inline.open) < 0
+		var arrived = inline.open && inline.open.el && editable && IE.reanchor(rows, inline.open) < 0
 			? IE.arrivedNote(rows, inline.open, inline.open.el.value) : null;
 		if (arrived && find(arrived.id)) {
 			// The lap in progress completed while its note was being typed: the
@@ -445,7 +467,7 @@
 			// A forecast lap whose row just arrived: what was typed goes to that lap's notes, not away.
 			var gone = inline.open;
 			var ahead = /^forecast-(\d+)$/.exec(gone.id);
-			var typed = ahead && gone.key === 'notes' && gone.el && state.editor.is_me && gone.el.value.trim() !== String(gone.opening || '').trim() ? gone.el.value : null;
+			var typed = ahead && gone.key === 'notes' && gone.el && editable && gone.el.value.trim() !== String(gone.opening || '').trim() ? gone.el.value : null;
 			dropInline();
 			if (typed !== null) { setTimeout(function () { savePlannedNote(Number(ahead[1]), typed, null, gone.id); }, 0); }
 		}
@@ -469,7 +491,7 @@
 			var band = S.flagBand(r.flag);
 			if (band) { classes.push('lap-' + band); }
 			if (r.predicted) { classes.push('predicted'); }
-			if (state.outbox[r.id]) { classes.push('pending'); }
+			if (state.outbox[r.id]) { classes.push(state.conflicts[r.id] ? 'conflicted' : 'pending'); }
 			tr.className = classes.join(' ');
 			tr.dataset.lapId = r.id;
 			COLS.forEach(function (c, ci) {
@@ -499,12 +521,6 @@
 				if (inline.flash && inline.flash.id === r.id && inline.flash.key === key) { td.className += ' ie-flash'; }
 				if (inline.open && inline.open.id === r.id && inline.open.key === key && editable) { mountInline(td, r); }
 				if (key === 'lap' && boot.canEdit && !r.predicted) { td.dataset.hint = 'Edit the whole lap'; }
-				if (inline.draft && inline.draft.id === r.id && inline.draft.key === key && !editable) {
-					td.textContent = inline.draft.value;
-					td.className += ' ie-active ie-draft';
-					td.title = 'You lost control: take over to save';
-					td.appendChild(cell('div', 'Not saved. You lost control: take over to save.', 'ie-msg ie-draft-msg'));
-				}
 				tr.appendChild(td);
 			});
 			if (!r.predicted) { lastReal = tr; }
@@ -547,14 +563,6 @@
 		if ($('sheet-count')) { $('sheet-count').textContent = rows.length ? rows.length + ' rows.' : 'No laps yet.'; }
 	}
 
-	function readoutCell(container, label, value, cls, bg) {
-		var div = document.createElement('div');
-		if (cls) { div.className = cls; }
-		if (bg) { div.style.background = bg.bg; div.style.color = bg.fg; }
-		div.appendChild(cell('span', value === '' || value === null || value === undefined ? '—' : value, 'val'));
-		div.appendChild(cell('span', label, 'lbl'));
-		container.appendChild(div);
-	}
 
 	// ── Official time to go (Race Monitor, via field-timing.js) ────────────
 	// Shown beside the sheet's own time left while Race Monitor has a live
@@ -562,21 +570,17 @@
 	// sheet's green time or session length is off (or a red flag stopped the
 	// official clock), so the box turns amber and says by how much.
 	state.official = { live: false };
-	function hmsToMs(text) {
-		var m = /^\s*(\d+):(\d{1,2}):(\d{1,2})(?:\.\d+)?\s*$/.exec(text || '');
-		return m ? ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000 : null;
-	}
 	function officialParts(s) {
 		var o = state.official;
-		var ms = o.live ? hmsToMs(o.timeToGo) : null;
+		var ms = o.live ? RWTime.hms(o.timeToGo) : null;
 		if (ms === null) { return null; }
 		var diff = s && s.timeLeftMs !== null && s.timeLeftMs !== undefined ? s.timeLeftMs - ms : null;
 		var off = diff !== null && Math.abs(diff) > 60000;
 		return {
 			text: fmtClock(ms),
 			cls: 'official-clock' + (o.stale ? ' stale' : '') + (off ? ' warn' : ''),
-			title: 'Race Monitor\'s time to go' + (o.session ? ' (' + o.session + ')' : '') + (o.stale ? ', not updated lately' : '')
-				+ (off ? '. The sheet\'s time left is ' + fmtClock(Math.abs(diff)) + (diff > 0 ? ' more' : ' less') + ': check the green time and session length in Settings.' : '')
+			title: (o.sourceName || 'Race Monitor') + '\'s time to go' + (o.session ? ' (' + o.session + ')' : '') + (o.stale ? '\nNot updated lately.' : '')
+				+ (off ? '\nThe sheet\'s time left is ' + fmtClock(Math.abs(diff)) + (diff > 0 ? ' more' : ' less') + '.\nCheck the green time and session length in Settings.' : '')
 		};
 	}
 	function officialCell(box, s, extra) {
@@ -588,7 +592,7 @@
 		div.title = x.title;
 	}
 	document.addEventListener('rw:timing', function (e) {
-		var was = state.official.live && hmsToMs(state.official.timeToGo) !== null;
+		var was = state.official.live && RWTime.hms(state.official.timeToGo) !== null;
 		state.official = e.detail || { live: false };
 		noteOfficialEnd(state.official);
 		safely('stop time', tickStopTime);
@@ -597,7 +601,7 @@
 		if (lastSummary && liveBand !== (state.barLiveBand || null)) {
 			safely('progress bar', function () { renderBar(lastSummary, sheetRows); });
 		}
-		var now = state.official.live && hmsToMs(state.official.timeToGo) !== null;
+		var now = state.official.live && RWTime.hms(state.official.timeToGo) !== null;
 		if (mode() === 'race') {
 			// The Race panel's clock is in place whichever source it shows: just repaint it.
 			if (lastSummary) { safely('race clock', function () { paintRaceClock(readoutSummary || lastSummary); paintPinned(); }); }
@@ -633,13 +637,13 @@
 	function stopEstimate(s) {
 		if (!s || mode() !== 'race' || state.raceOver || !s.windows || !s.windows.length) { return null; }
 		var o = state.official || { live: false };
-		var official = o.live ? hmsToMs(o.timeToGo) : null;
+		var official = o.live ? RWTime.hms(o.timeToGo) : null;
 		var p = S.normalisePlan(state.plan);
 		var driverCaution = Object.keys(p.driverRates).some(function (k) { return pnum(p.driverRates[k].caution_l) !== null; });
 		var now = serverNow();
 		return S.stopTime({
 			rows: sheetRows, windows: s.windows, lap: s.lap, fuelLeft: s.fuelLeft, reserve: p.reserve, burnRate: s.burnRate,
-			avgGreenMs: s.avgGreenMs, targetMs: p.targetMs, timeLeftMs: official !== null ? official : s.timeLeftMs,
+			paceMs: s.paceMs, timeLeftMs: official !== null ? official : s.timeLeftMs,
 			nowMs: now, lastCrossingMs: lastCrossingMs(sheetRows),
 			liveFlag: o.live ? { live: true, stale: !!o.stale, flag: o.flag } : null,
 			cautionRateKnown: p.cautionExplicit !== null || driverCaution, cautionRateL: p.cautionExplicit,
@@ -648,13 +652,14 @@
 	}
 	function stopTimeParts(est) {
 		if (!est || est.status === 'none') { return null; }
-		var count = function (ms) { return S.fmtMs(ms, false, 0); };
+		// A countdown shows whole seconds left, never rounded up.
+		var count = function (ms) { return S.fmtMs(Math.floor(ms / 1000) * 1000, false, 0); };
 		var tag = est.caution ? ' (under caution)' : '';
 		var parts = {
 			cls: est.caution ? 'warn' : '', closes: '', label: 'Pit by time' + tag,
 			title: 'Expecting ' + fmt(est.lapMs) + ' laps' + (est.caution ? ' under caution' : ' at green pace') + ', pit by lap ' + est.latestLap
 				+ (est.earliestLap !== est.latestLap ? ' (window from lap ' + est.earliestLap + ')' : '')
-				+ (est.caution ? '. Assumes ' + est.cautionLeft + ' more caution lap' + (est.cautionLeft === 1 ? '' : 's') + ', then green' : '')
+				+ (est.caution ? '\nAssumes ' + est.cautionLeft + ' more caution lap' + (est.cautionLeft === 1 ? '' : 's') + ', then green.' : '')
 		};
 		if (est.status === 'finish') {
 			return Object.assign(parts, { text: 'No stop needed', sub: 'fuel lasts to the flag', cls: 'good' });
@@ -683,20 +688,18 @@
 		var closes = $('ro-stop-closes');
 		if (closes) { closes.textContent = x.closes; }
 		var note = $('ro-stops-note');
-		if (note) { note.textContent = stopsNote(stopEstimate(s)); }
+		if (note) { note.textContent = stopsNote(stopEstimate(s), s); }
 	}
-	function stopsNote(est) { return est && est.caution ? 'under caution' : 'next window'; }
+	function stopsNote(est, s) { return est && est.caution ? 'under caution' : (s && s.paceEstimated ? 'next window, estimated' : 'next window'); }
+	// The stop plan rests on an assumed pace until the first green lap: say which.
+	function paceEstTip(s) { return s.paceEstimated ? 'Estimated: no green lap yet, so this assumes ' + s.paceNote : ''; }
 
 	// ── Stint and driver time ─────────────────────────────────────────────
 	// Two different clocks: the stint restarts at every stop (and on a driver
 	// change), the driver time only when another driver gets in.
 	function stintCell(box, s, cls) {
 		readoutCell(box, 'Fuel stint', fmtClock(s.stintMs), cls);
-		box.lastChild.title = 'Time since the last pit stop or driver change. Restarts at every stop, even when the same driver stays in. Driver time counts from when the driver got in.';
-	}
-	function hoursMinutes(ms) {
-		var m = Math.round(ms / 60000);
-		return Math.floor(m / 60) + ':' + (m % 60 < 10 ? '0' : '') + (m % 60);
+		box.lastChild.title = 'Time since the last pit stop or driver change.\nRestarts at every stop, even when the same driver stays in.\nDriver time counts from when the driver got in.';
 	}
 	// Under a caution the lap estimate (at green pace) comes too early in the race but too late on the clock: say so.
 	function underCaution() {
@@ -707,6 +710,27 @@
 		}
 		return flag === 'Y' || flag === 'R' || flag === 'YG';
 	}
+	/** "set driver": takes the Lap list to the pit row nobody has named a driver on. */
+	function setDriverLink(label) {
+		var a = document.createElement('a');
+		a.href = '#';
+		a.className = 'set-fill';
+		a.textContent = 'set driver';
+		a.title = 'Name who got in on the pit row (lap ' + label + ')';
+		a.addEventListener('click', function (e) {
+			e.preventDefault();
+			var rows = $('sheet-body') ? $('sheet-body').querySelectorAll('tr[data-lap-id]') : [];
+			for (var i = 0; i < rows.length; i++) {
+				var first = rows[i].querySelector('td');
+				if (first && first.textContent.trim() === String(label)) {
+					var td = rows[i].querySelector('td[data-col="driver"]');
+					if (td) { td.scrollIntoView({ block: 'center' }); td.click(); }
+					return;
+				}
+			}
+		});
+		return a;
+	}
 	function driveParts(s) {
 		var d = s.drive;
 		if (!d || !d.laps) { return null; }
@@ -715,13 +739,13 @@
 			// name/time/max feed the header's Driver panel and pinned line, as in the normal case below;
 			// stayed is the worst case, the driver before having stayed in, and the colour is by it.
 			var stayed = d.stayedDriverId ? driverNames[d.stayedDriverId] || 'Driver' : null;
-			var worst = stayed ? 'if ' + stayed + ' stayed in: ' + hoursMinutes(d.stayedMs) + (d.maxMs ? ' / ' + hoursMinutes(d.maxMs) : '') : '';
+			var worst = stayed ? 'if ' + stayed + ' stayed in: ' + RWTime.hm(d.stayedMs) + (d.maxMs ? ' / ' + RWTime.hm(d.maxMs) : '') : '';
 			return {
 				text: 'driver change?',
 				name: 'Driver?', time: 'change?', max: '', stayed: worst,
-				cls: { over: 'bad' }[d.stayedState] || 'warn', sub: '(pit at lap ' + d.changeAtPit + ')' + (worst ? ' · ' + worst : ''), note: 'name who got in on that row',
-				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver. A pit row holds the driver getting in; enter them there and the drive time picks up from that stop.'
-					+ (stayed ? ' Until then the time shown is ' + stayed + '’s if they stayed in.' : '')
+				cls: { over: 'bad' }[d.stayedState] || 'warn', sub: 'pit L' + d.changeAtPit + (stayed ? ' · ' + stayed + ' stayed? ' + hoursMinutes(d.stayedMs) : ''), note: 'set driver', noteRow: d.changeAtPit,
+				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver.\nEnter the driver getting in on its pit row: the drive time picks up from that stop.'
+					+ (stayed ? '\nUntil then the time shown is ' + stayed + '’s, if they stayed in.' : '')
 			};
 		}
 		var name = d.driverId ? (driverNames[d.driverId] || 'Driver') : 'Driver?';
@@ -733,14 +757,14 @@
 			notes.push(d.estimatedLaps + ' lap' + (d.estimatedLaps === 1 ? '' : 's') + ' with no time counted at the average lap');
 		}
 		var parts = {
-			text: name + ' ' + (d.estimatedLaps ? '~' : '') + fmtClock(d.ms) + (d.maxMs ? ' / ' + hoursMinutes(d.maxMs) : ''),
+			text: name + ' ' + (d.estimatedLaps ? '~' : '') + fmtClock(d.ms) + (d.maxMs ? ' / ' + RWTime.hm(d.maxMs) : ''),
 			cls: { near: 'warn', over: 'bad' }[d.state] || '',
 			name: name,
 			time: (d.estimatedLaps ? '~' : '') + fmtClock(d.ms),
-			max: d.maxMs ? hoursMinutes(d.maxMs) : '',
+			max: d.maxMs ? RWTime.hm(d.maxMs) : '',
 			sub: '',
 			note: notes.join('; '),
-			title: 'Time since ' + name + ' got in (from lap ' + d.firstLabel + '). Fuel stops with the same driver don’t restart it; pace laps and time in the pits count.'
+			title: 'Time since ' + name + ' got in (from lap ' + d.firstLabel + ').\nFuel stops with the same driver don’t restart it.\nPace laps and time in the pits count.'
 		};
 		if (!d.maxMs) { return parts; }
 		if (d.state === 'over') {
@@ -754,8 +778,8 @@
 			var crossing = lastCrossingMs(sheetRows) || serverNow();
 			var lap = d.changeLap !== null ? ' (~lap ' + d.changeLap + (underCaution() ? ' if green' : '') + ')' : '';
 			parts.sub = 'change by ~' + clockOfDay(crossing + d.leftMs) + lap;
-			parts.title += ' Max is reached at about ' + clockOfDay(crossing + d.leftMs) + ' by the clock.'
-				+ (d.changeLap !== null ? ' Lap ' + d.changeLap + ' is the last lap inside it at the average green lap, with the forecast’s fuel stops; under a caution the laps are slower, so it comes after the clock time.' : '');
+			parts.title += '\nMax is reached at about ' + clockOfDay(crossing + d.leftMs) + ' by the clock.'
+				+ (d.changeLap !== null ? '\nLap ' + d.changeLap + ' is the last lap inside it, at the average green lap and with the forecast’s fuel stops.\nUnder a caution the laps are slower, so it comes after the clock time.' : '');
 		}
 		return parts;
 	}
@@ -796,7 +820,7 @@
 		if (note) {
 			note.hidden = !(live && live.refuelSeen);
 			if (live && live.refuelSeen) {
-				var at = new Date(Date.parse(String(live.refuelUtc).replace(' ', 'T') + 'Z'));
+				var at = new Date(RWTime.utcMs(live.refuelUtc));
 				note.textContent = 'Refuel seen ' + at.toLocaleTimeString([], { hour12: false }) + ', waiting for the lap';
 			}
 		}
@@ -900,6 +924,26 @@
 		pn.appendChild(d);
 		return d;
 	}
+	// ── Links from the cards to the windows and settings behind each figure (window-goto.js) ──
+	// A target is { window, ... }; a settings link is the plan form's field (boot.links.plan). Absent helpers or rights: no link.
+	var CL = window.CardLinks;
+	function toWindow(el, target, tip) {
+		if (!el || !window.RWGoto) { return el; }
+		window.RWGoto.attach(hub);
+		return window.RWGoto.cardLink(el, target, tip);
+	}
+	function toPlanField(el, field, tip) {
+		var base = boot.links && boot.links.plan;
+		if (!el || !base || !window.RWGoto) { return el; }
+		return window.RWGoto.cardPage(el, base + '#f_' + field, tip);
+	}
+	/** The id of the last lap run, and of the best one, for linking a figure to its row in the Lap list. */
+	function lapRowIds() {
+		var done = (sheetRows || []).filter(function (r) { return !r.predicted && !r.isPace && num0(r.lap_ms); });
+		var best = done.filter(function (r) { return r.isBest; });
+		return { last: done.length ? done[done.length - 1].id : null, best: best.length ? best[best.length - 1].id : null };
+	}
+	function num0(x) { return x !== null && x !== undefined && x !== '' && Number(x) > 0; }
 	function liveTag(pn) { if (readoutLive) { pn.querySelector('.lbl').appendChild(cell('span', 'live', 'live-tag')); } }
 
 	// The Race panel's clock: Race Monitor's official time to go, or our own
@@ -911,9 +955,9 @@
 		var o = state.official;
 		return {
 			text: x.text,
-			note: 'official · ' + (!o.stale && S.isCautionFlagText(o.flag) ? 'under caution' : 'Race Monitor') + (o.stale ? ' (no update)' : ''),
+			note: 'official · ' + (!o.stale && S.isCautionFlagText(o.flag) ? 'under caution' : (o.sourceName || 'Race Monitor')) + (o.stale ? ' (no update)' : ''),
 			cls: x.cls.replace('official-clock', '').trim(),
-			title: x.title + '. Our own clock: ' + own
+			title: x.title + '\nOur own clock: ' + own
 		};
 	}
 	function paintRaceClock(s) {
@@ -989,10 +1033,14 @@
 		var rb = bigLine(race, '', 'to go');
 		rb.id = 'ro-race-big';
 		rb.insertBefore(document.createTextNode(''), rb.firstChild);
-		var raceLines = [[kv('lap', s.lap + ' / ~' + (ofLaps || '?')), kv('laps left', n1(s.lapsLeftAvg), true)]];
-		if (s.minDriveLeftMs !== null) {
-			raceLines.push([kv('min drive left', s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met')]);
-		}
+		var lapKv = kv('lap', s.lap + ' / ~' + (ofLaps || '?'));
+		if (s.paceEstimated) { lapKv.classList.add('est'); lapKv.title = paceEstTip(s); }
+		var rows0 = lapRowIds();
+		toWindow(lapKv, { window: CL.window.raceLap, lap: rows0.last }, 'Show this lap in the Lap list');
+		toWindow(race.querySelector('i'), { window: CL.window.raceNote }, 'Open Race control');
+		// Headline and two lines at most: what is left of the minimum drive time is on hover.
+		var raceLines = [[lapKv], [kv('laps left', n1(s.lapsLeftAvg), true)]];
+		if (s.minDriveLeftMs !== null) { race.title = 'Minimum drive time left: ' + (s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met'); }
 		subLines(race, raceLines);
 		if (!fin) { box.appendChild(race); paintRaceClock(s); }
 
@@ -1000,27 +1048,37 @@
 		var pi = S.pitIn(s);
 		var est = stopEstimate(s);
 		var sx = stopTimeParts(est);
-		var stops = panel('stops' + (pi.kind === 'now' ? ' now' : (pi.soon && pi.kind === 'in' ? ' soon' : '')), 'Stops', stopsNote(est));
+		var stops = panel('stops' + (pi.kind === 'now' ? ' now' : (pi.soon && pi.kind === 'in' ? ' soon' : '')), 'Stops', stopsNote(est, s));
 		stops.querySelector('i').id = 'ro-stops-note';
+		if (s.paceEstimated) { stops.title = paceEstTip(s); }
 		var stopsLeft = s.stopsLeft === null ? '' : String(s.stopsLeft) + (s.requiredStopsLeft > (s.stopsLeft || 0) ? ' (rules ' + s.requiredStopsLeft + ')' : '');
-		if (pi.kind === 'none') {
-			bigLine(stops, !s.burnRate ? '—' : (s.timeLeftMs > 0 ? 'NO STOP' : 'RACE OVER'));
+		var stopsBig;
+		if (pi.kind === 'nopace') {
+			stopsBig = bigLine(stops, '—');
+			var noPaceLines = [[seg('no pace yet: no green lap, no earlier sheet at this track, no plan target')]];
+			if (pi.pitByLap !== null) { noPaceLines.push([kv('pit by lap', String(pi.pitByLap), true)]); }
+			subLines(stops, noPaceLines);
+		} else if (pi.kind === 'none') {
+			stopsBig = bigLine(stops, !s.burnRate ? '—' : (s.timeLeftMs > 0 ? 'NO STOP' : 'RACE OVER'));
 			subLines(stops, [[seg(!s.burnRate ? 'no fuel rate yet' : (s.timeLeftMs > 0 ? 'fuel lasts to the flag' : ''))], [kv('stops left', stopsLeft, true)]]);
 		} else {
-			bigLine(stops, pi.kind === 'now' ? 'PIT NOW' : 'PIT IN ' + pi.laps, pi.kind === 'now' ? '' : (pi.laps === 1 ? 'lap' : 'laps'));
+			stopsBig = bigLine(stops, pi.kind === 'now' ? 'PIT NOW' : 'PIT IN ' + pi.laps, pi.kind === 'now' ? '' : (pi.laps === 1 ? 'lap' : 'laps'));
 			var w = s.windows[0];
-			var lines = [[kv('window ' + (w.earliest === w.latest ? 'lap' : 'laps'), w.earliest === w.latest ? String(w.latest) : w.earliest + '–' + w.latest)]];
+			var winSp = kv('', (w.earliest === w.latest ? 'L' + w.latest : 'L' + w.earliest + '–' + w.latest));
+			winSp.title = 'Pit window, laps ' + (w.earliest === w.latest ? w.latest : w.earliest + '–' + w.latest);
+			toWindow(winSp, { window: CL.window.stopsWindow }, 'Open Pit cycle');
+			var line1 = [winSp];
 			if (sx) {
 				var clockSp = cell('span', sx.text, 'stop-time ' + sx.cls);
 				clockSp.id = 'ro-stop';
 				clockSp.title = sx.title;
-				lines.push([clockSp]);
+				line1.push(clockSp);
 			}
 			var closesSp = cell('span', sx ? sx.closes : '', 'stop-closes');
 			closesSp.id = 'ro-stop-closes';
-			lines.push([closesSp, kv('stops left', stopsLeft, true)]);
-			subLines(stops, lines);
+			subLines(stops, [line1, [closesSp, kv('left', stopsLeft, true)]]);
 		}
+		toWindow(stopsBig, { window: CL.window.stopsHeadline }, 'Open Stops');
 		liveTag(stops);
 		if (!fin) { box.appendChild(stops); }
 
@@ -1035,31 +1093,51 @@
 		if (lbg) { lapsChip.style.background = lbg.bg; lapsChip.style.color = lbg.fg; }
 		fb.appendChild(fuelChip);
 		fb.appendChild(lapsChip);
-		// Short labels, each before its value, keep the card as short as the
-		// others; units stay on the card and each figure's tooltip has the full wording.
+		// Headline and two lines at most. Labels are short, each before its value; every figure is also in the card's tooltip.
 		var rate = function (v) { return (v / U.litresPerUnit).toFixed(2); };
 		var titled = function (sp, title) { sp.title = title; return sp; };
-		var figs = [];
-		// The rates' unit leads the first of them: "L/lap meas 3.18  dash 2.67".
+		var dot = function () { return seg(' · '); };
 		var perLap = U.fuel + '/lap ';
-		if (s.measuredRate !== null) { figs.push(titled(kv(perLap + 'meas', rate(s.measuredRate)), U.fuel + '/lap measured')); }
-		if (s.dashRate !== null) { figs.push(titled(kv((s.measuredRate !== null ? '' : perLap) + 'dash', rate(s.dashRate)), U.fuel + '/lap from the dash readings')); }
+		var rates = [];
+		var tip = [];
+		if (s.measuredRate !== null) { rates.push(titled(kv(perLap + 'meas', rate(s.measuredRate)), U.fuel + '/lap measured')); tip.push(perLap + 'measured ' + rate(s.measuredRate)); }
+		if (s.dashRate !== null) { rates.push(titled(kv((s.measuredRate !== null ? '' : perLap) + 'dash', rate(s.dashRate)), U.fuel + '/lap from the dash readings')); tip.push(perLap + 'from the dash ' + rate(s.dashRate)); }
 		var dashCal = window.RWFuelAnchor.headerText(s.dashCal);
 		// The calibration scales the headline figure, so it sits in the box's label line, after "Fuel".
+		var lblEl = fuelPn.querySelector('.lbl');
 		if (dashCal) {
-			var lblEl = fuelPn.querySelector('.lbl');
 			lblEl.insertBefore(titled(kv('cal', dashCal.text.replace(/^dash cal /, '')), 'Dash ' + dashCal.text.replace(/^dash /, '') + ': ' + dashCal.title), lblEl.querySelector('i'));
+			tip.push(dashCal.text + ': ' + dashCal.title);
 		}
 		var jugMode = s.fueling === 'jugs';
-		if (jugMode) { figs.push(titled(kv('jugs full', jugs(s.jugsToFull)), 'Jugs to full'), titled(kv('jugs end', n1(s.jugsToEnd)), 'Jugs to the end of the race')); }
-		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
-			figs.push(titled(kv('add', '+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel), 'Add now to finish'));
-			if (jugMode && s.jugsToFinish !== null) { figs.push(titled(kv('add jugs', jugs(s.jugsToFinish)), 'Jugs to add now to finish')); }
-			else if (s.secondsToAddToFinish !== null) { figs.push(titled(kv('fill', n1(s.secondsToAddToFinish) + ' s'), 'Fill time to finish')); }
+		// The mode's own figures, one line.
+		var modeFigs = [];
+		if (jugMode) {
+			modeFigs.push(titled(kv('jugs full', jugs(s.jugsToFull)), 'Jugs to full'), titled(kv('end', n1(s.jugsToEnd)), 'Jugs to the end of the race'));
+			tip.push('jugs to full ' + jugs(s.jugsToFull), 'jugs to the end ' + n1(s.jugsToEnd));
+		} else {
+			rigFigures(modeFigs, s, titled, tip);
 		}
-		// One line that wraps where it must packs the figures into the fewest lines.
-		var fuelLines = [figs];
+		// What to add to finish, only when there is something to add: it takes the mode line's place.
+		var addFigs = [];
+		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null && s.fuelToAddToFinish > 0.05) {
+			addFigs.push(titled(kv('add', '+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel), 'Add now to finish'));
+			tip.push('add now to finish +' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel);
+			if (jugMode && s.jugsToFinish !== null && s.jugsToFinish > 0.05) { addFigs.push(titled(kv('jugs', jugs(s.jugsToFinish)), 'Jugs to add now to finish')); }
+			else if (!jugMode && s.secondsToAddToFinish !== null && s.secondsToAddToFinish > 0.05) { addFigs.push(titled(kv('fill', n1(s.secondsToAddToFinish) + ' s'), 'Fill time to finish')); }
+		}
+		var joined = function (list) { var out = []; list.forEach(function (x, i) { if (i) { out.push(dot()); } out.push(x); }); return out; };
+		rates.forEach(function (sp) { toWindow(sp, { window: CL.window.fuelRates }, 'Open Driver fuel rates'); });
+		if (jugMode) { modeFigs.forEach(function (sp) { toPlanField(sp, CL.field.jugSize, 'Change the jug size in the plan settings'); }); }
+		var fuelLines = [joined(rates), joined(addFigs.length ? addFigs : modeFigs)];
+		fuelPn.title = tip.join('\n');
+		// The Jugs / Rig switch takes the label line's right end (the badge says what the laps figure is).
+		var lblNote = lblEl.querySelector('i');
+		if (boot.canFueling) { lblNote.textContent = ''; lblNote.appendChild(fuelSwitch(jugMode)); }
+		lapsChip.title = 'Laps to the fuel reserve';
 		subLines(fuelPn, fuelLines.filter(function (l) { return l.length; }));
+		var fuelCmds = window.RWFuelCmd ? window.RWFuelCmd.pair(document) : null;
+		if (fuelCmds) { fuelPn.appendChild(fuelCmds); }
 		liveTag(fuelPn);
 		if (!fin) { box.appendChild(fuelPn); }
 
@@ -1069,7 +1147,8 @@
 			var drv = panel('drv ' + dv.state, 'Driver', 'consecutive');
 			// The wording (clock deadline, "if green", "~", no-driver notes) is driveParts': one place decides.
 			var dp = driveParts(s);
-			bigLine(drv, dp.time, dp.max ? '/ ' + dp.max : '');
+			var drvBig = bigLine(drv, dp.time, dp.max ? '/ ' + dp.max : '');
+			if (dp.max) { toPlanField(drvBig.querySelector('small'), CL.field.maxDrive, 'Change the maximum drive time in the plan settings'); }
 			drv.title = dp.title;
 			if (dv.pct !== null) {
 				var bar = document.createElement('div');
@@ -1079,9 +1158,11 @@
 				bar.appendChild(fill);
 				drv.appendChild(bar);
 			}
-			var dlines = [[seg([dp.name, 'who'], dp.sub ? ' · ' + dp.sub : '')]];
-			if (dp.note) { dlines.push([seg([dp.note])]); }
-			subLines(drv, dlines);
+			// A change nobody has named is "change?" up top, so its first line is the pit and the guess.
+			var dlines = [dp.noteRow ? [seg(dp.sub)] : [seg([dp.name, 'who'], dp.sub ? ' · ' + dp.sub : '')]];
+			if (dp.note) { dlines.push([dp.noteRow ? setDriverLink(dp.noteRow) : seg([dp.note])]); }
+			var drvLines = subLines(drv, dlines);
+			toWindow(drvLines.querySelector('.who'), { window: CL.window.driverName }, 'Open the Driver report');
 			box.appendChild(drv);
 		}
 		if (!fin) { box.classList.toggle('n4', !dv); }
@@ -1090,6 +1171,9 @@
 		var pace = document.createElement('div');
 		pace.className = 'pn pace';
 		var det = document.createElement('details');
+		// The readout is redrawn every second: the block stays open or shut as the person left it.
+		if (state.paceOpen) { det.open = true; }
+		det.addEventListener('toggle', function () { state.paceOpen = det.open; });
 		var sum = document.createElement('summary');
 		sum.appendChild(document.createTextNode('Pace '));
 		sum.appendChild(cell('b', 'last ' + (fmt(s.lastMs) || '—')));
@@ -1100,28 +1184,25 @@
 		inner.lastChild.appendChild(cell('i', 'last lap'));
 		inner.appendChild(cell('div', fmt(s.lastMs) || '—', 'big'));
 		var stintCls = { ok: 'good', near: 'warn', over: 'bad' }[s.stintState] || '';
-		var tiresSp = null;
-		if (s.tires && Object.keys(s.tires).length) {
-			var tn = cell('span', setLabel(s.tireSetId, s.tires), 'tires');
-			tn.title = tiresTitle(s.tires);
-			tiresSp = seg(tn, ' ', ['·'], ' ', kv('laps', String(s.lapsOnTires), true));
-		}
 		var paceLines = [
-			[kv('avg green', fmt(s.avgGreenMs)), kv('best', fmt(s.bestMs))],
+			[kv('avg', fmt(s.avgGreenMs)), kv('best', fmt(s.bestMs))],
 			[kv('stint', fmtClock(s.stintMs), false, stintCls)]
 		];
+		pace.title = 'avg = average green-flag lap';
 		paceLines[0][1].classList.add('best');
-		if (tiresSp) { paceLines[1].push(tiresSp); }
+		var rows1 = lapRowIds();
+		toWindow(inner.querySelector('.big'), { window: CL.window.paceLast, lap: rows1.last }, 'Show the last lap in the Lap list');
+		toWindow(paceLines[0][0], { window: CL.window.paceAvg }, 'Open Stats');
+		toWindow(paceLines[0][1], { window: CL.window.paceBest, lap: rows1.best }, 'Show the best lap in the Lap list');
+		toWindow(paceLines[1][0], { window: CL.window.paceStint }, 'Open Stints');
 		subLines(inner, paceLines);
-		if (s.tires && Object.keys(s.tires).length) {
-			inner.appendChild(cell('div', tiresTitle(s.tires), 'corners'));
-		}
 		det.appendChild(inner);
 		if (state.paceOpen === undefined) { state.paceOpen = !(window.matchMedia && window.matchMedia('(max-width: 760px)').matches); }
 		det.open = state.paceOpen;
 		det.addEventListener('toggle', function () { state.paceOpen = det.open; });
 		pace.appendChild(det);
 		box.appendChild(pace);
+		box.appendChild(tiresCard(s));
 
 		// Gaps: from the live session (public/js/sheet-layout.js), so it draws with the rest.
 		if (window.RWLayout) {
@@ -1131,6 +1212,113 @@
 
 		pinData = { s: s, pi: pi, dv: dv, dp: dv ? driveParts(s) : null };
 		paintPinned();
+	}
+
+	/** The Jugs / Rig switch, on the Fuel card's last line (its header has no room beside the calibration and the live tag): the current mode in bold, a click asks, then changes the event. */
+	var fuelSwitchEl = null, fuelSwitchMode = null;
+	function fuelSwitch(jugMode) {
+		// One button for the life of the page: the card is redrawn every second, and a press that began on a button
+		// removed before it ended would not click.
+		if (fuelSwitchEl && fuelSwitchMode === jugMode) { return fuelSwitchEl; }
+		var b = fuelSwitchEl = document.createElement('button');
+		fuelSwitchMode = jugMode;
+		b.type = 'button';
+		b.className = 'fuel-mode';
+		b.title = 'Fueling for this event: ' + (jugMode ? 'jugs' : 'the fuel rig') + '. Click to switch.';
+		[['Jugs', jugMode], ['Rig', !jugMode]].forEach(function (m, i) {
+			if (i) { b.appendChild(document.createTextNode(' ⇄ ')); }
+			b.appendChild(cell('span', m[0], m[1] ? 'on' : ''));
+		});
+		b.addEventListener('click', function () {
+			if (!window.confirm('Changes fueling for every sheet at ' + boot.eventName + ' to ' + (jugMode ? 'the fuel rig' : 'jugs') + '.')) { return; }
+			b.disabled = true;
+			RWConflictUI.save(sheetPost, b.closest('[data-window]'), '/strategy/' + planId + '/fueling', { fueling: jugMode ? 'rig' : 'jugs', base: { fueling: jugMode ? 'jugs' : 'rig' } }, {
+				format: function (path, v) { return v === 'jugs' ? 'Jugs' : 'Rig'; },
+				held: function () { b.disabled = false; },
+				theirs: function () { poll(); },
+				done: function (res) {
+					state.plan = res.plan;
+					adoptRevision(res.revision);
+					render();
+				},
+				fail: function () { b.disabled = false; state.problem = 'Could not change the fueling. Check the connection.'; renderControl(); }
+			});
+		});
+		return b;
+	}
+	/**
+	 * The fuel rig's figures for the Fuel card: seconds to fill the tank, and how the latest stop went. A rig with no fill
+	 * time cannot work any of them out, so the card says what to set rather than showing blanks.
+	 */
+	function rigFigures(figs, s, titled, tip) {
+		if (!s.plan.refuelRate) {
+			var a = document.createElement('a');
+			a.href = '/plans/' + planId + '/edit';
+			a.className = 'set-fill';
+			a.textContent = 'Set the fill time';
+			a.title = 'The fuel rig needs the time to fill an empty tank (Plan settings).\nUntil then the seconds figures are blank.';
+			figs.push(a);
+			return;
+		}
+		if (s.secsToFull !== null) { figs.push(titled(kv('fill', n1(s.secsToFull) + ' s'), 'Seconds on the rig to fill the tank now')); tip.push('seconds to fill the tank ' + n1(s.secsToFull)); }
+		var ls = s.lastStop;
+		// The latest stop's plugged time is on hover; its length is the line's second figure.
+		if (ls && ls.pluggedS !== null) { tip.push('plugged ' + n1(ls.pluggedS) + ' s at the latest stop'); }
+		if (ls && ls.stopMs !== null) { figs.push(titled(kv('stop', fmtClock(ls.stopMs)), 'Length of the latest stop' + (ls.pluggedS !== null ? ' (plugged ' + n1(ls.pluggedS) + ' s)' : ''))); tip.push('latest stop ' + fmtClock(ls.stopMs)); }
+	}
+	/** Laps on the set: the age most of its corners share (the oldest when they all differ). */
+	function setAge(s) {
+		var ages = s.cornerLaps ? Object.keys(s.cornerLaps).map(function (p) { return s.cornerLaps[p]; }) : [];
+		if (!ages.length) { return s.lapsOnTires; }
+		var count = {};
+		ages.forEach(function (a) { count[a] = (count[a] || 0) + 1; });
+		return ages.reduce(function (best, a) { return count[a] > count[best] || (count[a] === count[best] && a > best) ? a : best; }, ages[0]);
+	}
+	/**
+	 * The Tires card: the set on the car (with its brand), laps on it as the headline, and, only when a corner is not
+	 * like the rest, that corner's tire and age. The serials of all four are on hover.
+	 */
+	function tiresCard(s) {
+		var pn = document.createElement('div');
+		pn.className = 'pn tires';
+		var have = s.tires && Object.keys(s.tires).length;
+		var lbl = cell('div', 'Tires', 'lbl');
+		lbl.appendChild(cell('i', have ? 'on the car' : ''));
+		pn.appendChild(lbl);
+		if (!have) {
+			var none = cell('div', '—', 'big stale');
+			none.appendChild(cell('small', 'no tires recorded'));
+			pn.appendChild(none);
+			return pn;
+		}
+		// The set's age is what most of its corners have run (a single swapped tire starts again on its own).
+		var age0 = setAge(s);
+		var big = cell('div', String(age0), 'big');
+		big.appendChild(cell('small', age0 === 1 ? 'lap' : 'laps'));
+		toWindow(big, { window: CL.window.tiresLaps }, 'Open Stints');
+		pn.appendChild(big);
+		var st = s.tireSetId ? setById[s.tireSetId] : null;
+		var name = setLabel(s.tireSetId, s.tires);
+		var brand = st && st.brand ? st.brand : '';
+		var lines = [[seg([name, 'v'], brand ? ' · ' + brand : '')]];
+		var race = s.lap ? 'this race ' + s.lap + ' laps' : '';
+		// A corner shows only when it differs: another tire than the set's, or a different age than the set's.
+		var odd = TI.positions.filter(function (pos) {
+			var age = s.cornerLaps ? s.cornerLaps[pos] : undefined;
+			var other = st && st.tires[pos] && st.tires[pos] !== s.tires[pos];
+			return s.tires[pos] && (other || (age !== undefined && age !== age0));
+		});
+		// Headline and two lines at most: a corner that is not like the rest is the second line (the first, and how many
+		// more); otherwise the second line is the laps this race.
+		var oddText = odd.map(function (pos) {
+			var age = s.cornerLaps && s.cornerLaps[pos] !== undefined ? s.cornerLaps[pos] : age0;
+			return pos + ' ' + serialOf(s.tires[pos]) + ' · ' + age + ' ' + (age === 1 ? 'lap' : 'laps');
+		});
+		if (oddText.length) { lines.push([seg([oddText[0], 'k'], oddText.length > 1 ? ' +' + (oddText.length - 1) + ' more' : '')]); } else if (race) { lines.push([seg(race)]); }
+		pn.title = [tiresTitle(s.tires), race].concat(oddText).filter(Boolean).join('\n');
+		var tireLines = subLines(pn, lines);
+		toWindow(tireLines.querySelector('.v'), { window: CL.window.tiresSet, set: s.tireSetId }, 'Open Tire pressures');
+		return pn;
 	}
 
 	// ── The pinned line ────────────────────────────────────────────────────
@@ -1158,7 +1346,12 @@
 			var wcp = S.windowClock(stopEstimate(s), boot.zone, serverNow());
 			pit.appendChild(cell('span', '(' + (s.windows[0].earliest === s.windows[0].latest ? 'lap ' : 'laps ') + (s.windows[0].earliest === s.windows[0].latest ? s.windows[0].latest : s.windows[0].earliest + '–' + s.windows[0].latest) + (wcp ? ' · ' + wcp.text : '') + ')', 'lv'));
 		}
+		else if (pi.kind === 'nopace') {
+			pit.appendChild(cell('b', 'no pace yet'));
+			if (pi.pitByLap !== null) { pit.appendChild(cell('span', ' (pit by lap ' + pi.pitByLap + ', fuel)', 'lv')); }
+		}
 		else { pit.appendChild(cell('b', pi.kind === 'now' ? 'PIT NOW' : (s.burnRate ? 'NO STOP' : '—'))); }
+		if (pi.estimated) { pit.classList.add('est'); pit.title = paceEstTip(s); }
 		box.appendChild(pit);
 		var fuelSp = cell('span', '', '');
 		fuelSp.appendChild(cell('b', fuel(s.fuelLeft) + ' ' + U.fuel));
@@ -1209,7 +1402,8 @@
 	// Tires panel: what's on the car now; starting tires can be set here.
 	function renderTires(s) {
 		var box = $('tires-panel');
-		if (!box || box.contains(document.activeElement)) { return; }   // don't redraw under someone choosing
+		if (!box || redrawBlocked(box)) { return; }   // don't redraw under someone choosing
+		holdFields(box);
 		box.textContent = '';
 		var head = document.createElement('div');
 		head.className = 'tires-now';
@@ -1219,9 +1413,20 @@
 			TI.positions.forEach(function (pos) { head.appendChild(cell('span', pos + ' ' + serialOf(s.tires[pos]), 'tire-serial')); });
 			head.appendChild(cell('span', s.lapsOnTires + (s.lapsOnTires === 1 ? ' lap' : ' laps') + ' on these', 'muted'));
 		} else {
-			head.appendChild(cell('span', TI.tires.length ? 'None chosen: set the starting tires to count laps against them.' : 'No tires in the garage yet. Add tires (Garage) to record laps against them.', 'muted'));
+			if (TI.tires.length) { head.appendChild(cell('span', 'None chosen: set the starting tires to count laps against them.', 'muted')); }
 		}
 		box.appendChild(head);
+		if (!TI.tires.length) {
+			// Nothing to choose from yet: say where tires come from, and go there.
+			var none = document.createElement('p');
+			none.className = 'muted small';
+			none.appendChild(document.createTextNode('No tires in the garage yet: add tires there to record laps against them. '));
+			var gl = cell('a', 'Open the Garage', 'btn btn-small');
+			gl.href = '/garage';
+			none.appendChild(gl);
+			box.appendChild(none);
+		}
+		if (TI.tires.length && !boot.canEdit) { box.appendChild(cell('p', 'View only: someone who can edit sets the starting tires.', 'muted small')); }
 		if (!boot.canEdit || !TI.tires.length) { return; }
 
 		var start = state.plan.start_tires || { set_id: null, tires: {} };
@@ -1248,24 +1453,31 @@
 			var st = setById[setSel.value];
 			if (st) { TI.positions.forEach(function (pos) { corners[pos].value = st.tires[pos] || ''; }); }
 		});
-		var save = cell('button', 'Save starting tires', 'btn btn-small');
+		var save = cell('button', 'Save starting tires', 'btn rw-save');
 		save.type = 'button';
-		save.addEventListener('click', function () {
-			var tires = {};
-			TI.positions.forEach(function (pos) { if (corners[pos].value) { tires[pos] = corners[pos].value; } });
-			save.disabled = true;
-			RW.postJSON('/strategy/' + planId + '/tires', { set_id: setSel.value || null, tires: tires })
-				.then(function (res) {
-					state.plan = res.plan;
-					adoptRevision(res.revision);
-					state.tiresOpen = false;
-					save.blur();
-					render();
-				})
-				.catch(function () { save.disabled = false; window.alert('Could not save the tires. Check the connection.'); });
-		});
-		row.appendChild(save);
 		det.appendChild(row);
+		det.appendChild(RWSave.row(document, save));
+		// The starting tires as this form was drawn: the base its save is merged from.
+		var tiresBase = { start_tires: CF.baseOf(state.plan, ['start_tires']).start_tires };
+		var tiresSave = RWSave.wire(save, {
+			key: 'starting-tires', watch: row,
+			save: function () {
+				var tires = {};
+				TI.positions.forEach(function (pos) { if (corners[pos].value) { tires[pos] = corners[pos].value; } });
+				return RWConflictUI.saving(sheetPost, box, '/strategy/' + planId + '/tires', { set_id: setSel.value || null, tires: tires, base: tiresBase }, {
+					format: function (path, v) { return v && v.set_id && setById[v.set_id] ? setById[v.set_id].name : (v ? 'Other tires' : 'None'); },
+					theirs: function (c) { if (c.current) { state.plan = c.current; render(); } },
+					retry: function (send) { tiresSave.run(send); }
+				});
+			},
+			done: function (res) {
+				state.plan = res.plan;
+				adoptRevision(res.revision);
+				state.tiresOpen = false;
+				render();
+			},
+			error: function (err) { return CF.heldText(err) || 'Could not save the tires. Check the connection.'; }
+		});
 		box.appendChild(det);
 	}
 	function labelled(text, control) {
@@ -1273,108 +1485,6 @@
 		wrap.className = 'tire-corner';
 		wrap.appendChild(cell('span', text));
 		wrap.appendChild(control);
-		return wrap;
-	}
-
-	// Stops log: every stop with something recorded, and the end of the
-	// session once it has readings. A stop shows what was done on the pit lap
-	// (tires fitted, setup changes, and readings from before runs had their
-	// own records) and the end-of-run readings of the run that stop ended:
-	// hot pressure, bled to, tire and brake temperatures, as typed in the
-	// Tire pressures panel or the run panel. Those live on the run's record
-	// (state.runs), not on the lap, so they're looked up by the run.
-	function renderStops(rows) {
-		var box = $('stops-list');
-		if (!box) { return; }
-		box.textContent = '';
-		var runs = (lastSummary && lastSummary.runs) || [];
-		var runEndingAt = {};
-		var openRun = null;
-		runs.forEach(function (run) { if (run.endLapId) { runEndingAt[run.endLapId] = run; } else { openRun = run; } });
-		rows.forEach(function (r) {
-			if (!r.isPit || r.predicted) { return; }
-			var run = runEndingAt[r.id];
-			var end = run ? ((runRecord(run) || {}).end || {}) : {};
-			var item = stopItem('Stop ' + r.stopNo + ' · lap ' + r.label + (driverNames[r.driver_person_id] ? ' · ' + driverNames[r.driver_person_id] : ''), r.stop_data, end, r.tires);
-			if (item) { box.appendChild(item); }
-		});
-		if (openRun) {
-			var end = (runRecord(openRun) || {}).end || {};
-			var item = stopItem('End of session' + (openRun.lastLabel ? ' · lap ' + openRun.lastLabel + ' so far' : ''), null, end, null);
-			if (item) { box.appendChild(item); }
-		}
-		$('stops-log').hidden = !box.childElementCount;
-	}
-
-	/** One entry of the stops log, or null when nothing was recorded. */
-	function stopItem(title, st, end, tiresBefore) {
-		st = st || {};
-		var hasEnd = ['hot', 'bled', 'brakes'].some(function (k) { return end[k] && Object.keys(end[k]).length; });
-		if (!st.tires && !st.readings && !st.setup && !hasEnd) { return null; }
-		var item = document.createElement('div');
-		item.className = 'stop-item';
-		item.appendChild(cell('h3', title));
-		if (st.tires) {
-			item.appendChild(cell('p', 'Fitted ' + setLabel(st.tire_set_id, Object.assign({}, tiresBefore, st.tires)) + ': ' + tiresTitle(Object.assign({}, tiresBefore, st.tires))));
-		}
-		if (hasEnd) { item.appendChild(endReadingsTable(end)); }
-		if (st.readings) {
-			// Readings kept on the pit lap by older sheets.
-			var t = document.createElement('table');
-			t.className = 'grid readings-view';
-			var h = document.createElement('tr');
-			['', U.pressure, 'In °' + U.temp, 'Mid °' + U.temp, 'Out °' + U.temp].forEach(function (x) { h.appendChild(cell('th', x)); });
-			t.appendChild(h);
-			TI.positions.forEach(function (pos) {
-				var x = st.readings[pos];
-				if (!x) { return; }
-				var tr = document.createElement('tr');
-				[pos, pOut(x.kpa), tOut(x.in_c), tOut(x.mid_c), tOut(x.out_c)].forEach(function (v, i) { tr.appendChild(cell('td', v, i ? 'num' : '')); });
-				t.appendChild(tr);
-			});
-			item.appendChild(t);
-		}
-		if (st.setup) {
-			var ul = document.createElement('ul');
-			ul.className = 'setup-changes';
-			st.setup.split('\n').forEach(function (line) { if (line.trim()) { ul.appendChild(cell('li', line.trim())); } });
-			item.appendChild(ul);
-		}
-		return item;
-	}
-
-	/** End-of-run readings per corner: only the columns something was typed in. */
-	function endReadingsTable(end) {
-		var hot = end.hot || {}, bled = end.bled || {}, br = end.brakes || {};
-		var avg = function (x) {
-			if (x.avg_c !== undefined && x.avg_c !== null) { return x.avg_c; }
-			var v = [x.in_c, x.mid_c, x.out_c].filter(function (y) { return y !== undefined && y !== null; });
-			return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null;
-		};
-		var cols = [
-			['Hot ' + U.pressure, function (pos) { return hot[pos] && hot[pos].kpa !== undefined ? pOut(hot[pos].kpa) : ''; }],
-			['Bled to', function (pos) { return bled[pos] !== undefined ? pOut(bled[pos]) : ''; }],
-			['In / Mid / Out °' + U.temp, function (pos) { var x = hot[pos] || {}; return [x.in_c, x.mid_c, x.out_c].some(function (y) { return y !== undefined && y !== null; }) ? [x.in_c, x.mid_c, x.out_c].map(function (y) { return y === undefined || y === null ? '–' : tOut(y); }).join(' / ') : ''; }],
-			['Avg °' + U.temp, function (pos) { var a = hot[pos] ? avg(hot[pos]) : null; return a === null ? '' : tOut(a); }],
-			['Disc / Caliper °' + U.temp, function (pos) { var b = br[pos] || {}; return b.disc_c !== undefined || b.caliper_c !== undefined ? [b.disc_c, b.caliper_c].map(function (y) { return y === undefined || y === null ? '–' : tOut(y); }).join(' / ') : ''; }]
-		].filter(function (c) { return TI.positions.some(function (pos) { return c[1](pos) !== ''; }); });
-		var t = document.createElement('table');
-		t.className = 'grid readings-view';
-		var h = document.createElement('tr');
-		h.appendChild(cell('th', ''));
-		cols.forEach(function (c) { h.appendChild(cell('th', c[0], 'num')); });
-		t.appendChild(h);
-		TI.positions.forEach(function (pos) {
-			var vals = cols.map(function (c) { return c[1](pos); });
-			if (vals.every(function (v) { return v === ''; })) { return; }
-			var tr = document.createElement('tr');
-			tr.appendChild(cell('td', pos));
-			vals.forEach(function (v) { tr.appendChild(cell('td', v, 'num')); });
-			t.appendChild(tr);
-		});
-		var wrap = document.createElement('div');
-		wrap.className = 'table-scroll';
-		wrap.appendChild(t);
 		return wrap;
 	}
 
@@ -1389,7 +1499,7 @@
 		if (!box) { return; }
 		box.textContent = '';
 		var total = Math.max(s.finishLap || 0, s.lap, 1);
-		var avgMs = s.avgGreenMs || (s.plan && s.plan.targetMs) || 0;
+		var avgMs = s.paceMs || 0;
 		var ends = S.lapEndsMs(rows, avgMs);
 		var lapMs = function (lap) { return S.lapToMs(ends, lap, avgMs); };
 		var axisMs = Math.max(s.elapsedMs + Math.max(s.timeLeftMs, 0), lapMs(total), 1);
@@ -1431,7 +1541,7 @@
 		var o = state.official || {};
 		state.barLiveBand = mode() === 'race' && o.live && !o.stale ? S.liveFlagBand(o.flag) : null;
 		if (state.barLiveBand && s.lap < total) {
-			flagSpan(s.lap, s.lap + 1, state.barLiveBand + ' live', 'Now: ' + o.flag);
+			flagSpan(s.lap, s.lap + 1, state.barLiveBand + ' now', 'Now: ' + o.flag);
 		}
 
 		// Not an hour line in the last 2% of the bar, where it would sit on the finish.
@@ -1592,10 +1702,30 @@
 		}
 		if (v === null) { delete node[parts[parts.length - 1]]; } else { node[parts[parts.length - 1]] = v; }
 	}
+	// A run reading as its input shows it, to tell an input nobody touched from a typed one.
+	function shownText(el, v) {
+		if (v === null || v === undefined || v === '') { return ''; }
+		return String(el.dataset.kind === 'p' ? pOut(v) : el.dataset.kind === 't' ? tOut(v) : v).trim();
+	}
+	function pathValue(doc, path) {
+		return path.split('.').reduce(function (n, k) { return n && typeof n === 'object' ? n[k] : undefined; }, doc);
+	}
 	// inputs: elements with data-run (pit lap id, or '' for run 1) and data-path.
-	// Returns a promise; rejects with 'numbers' when a reading isn't a number.
-	function saveRunInputs(inputs, withSummary) {
+	// Returns a promise; rejects with 'numbers' when a reading isn't a number,
+	// and { conflict } when someone else changed one of the same readings (the
+	// window shows both; RWConflict.heldText words it). Inputs left as they
+	// showed keep the stored reading, so someone else's change to it since
+	// stays. opts: { windowId (where the conflict shows), retry (a save
+	// button's run, for "Use mine") }.
+	function runFormat(path, v) {
+		if (v === null || v === undefined || v === '') { return '(blank)'; }
+		if (/kpa$|\.(cold|target|baseline|bled)\.\w+$/.test(path)) { return pOut(v) + ' ' + U.pressure; }
+		if (/_c$/.test(path)) { return tOut(v) + ' °' + U.temp; }
+		return String(v);
+	}
+	function saveRunInputs(inputs, withSummary, opts) {
 		var byRun = {};
+		var bases = {};
 		var bad = false;
 		inputs.forEach(function (el) {
 			var v = readInput(el);
@@ -1605,8 +1735,14 @@
 			if (!byRun[key]) {
 				var existing = null;
 				state.runs.forEach(function (r) { if ((r.after_lap_id || '') === key) { existing = r.data; } });
+				bases[key] = JSON.parse(JSON.stringify(existing || { start: {}, end: {} }));
 				byRun[key] = JSON.parse(JSON.stringify(existing || { start: {}, end: {} }));
 			}
+			// The base of a reading is what its input was drawn with (rwDrawn), so a change someone else saved since
+			// is a conflict, not overwritten; an input left as drawn sends nothing of its own.
+			var drawn = 'rwDrawn' in el ? el.rwDrawn : pathValue(bases[key], el.dataset.path);
+			if (el.value.trim() === shownText(el, drawn)) { return; }
+			setPath(bases[key], el.dataset.path, drawn === undefined ? null : drawn);
 			setPath(byRun[key], el.dataset.path, v);
 		});
 		if (bad) { return Promise.reject('numbers'); }
@@ -1617,16 +1753,15 @@
 				.concat([{ after_lap_id: k || null, data: byRun[k] }]);
 		});
 		var summary = withSummary ? pressureSnapshot() : null;
+		var took = function (res) { state.runs = res.runs; adoptRevision(res.revision); return res; };
+		var send = { format: runFormat, theirs: function () { poll(); } };
+		if (opts && opts.retry) { send.retry = function (again) { opts.retry(function () { return again().then(took); }); }; }
 		var chain = Promise.resolve(null);
 		keys.forEach(function (key, i) {
 			chain = chain.then(function () {
-				var payload = { after_lap_id: key || null, data: byRun[key] };
+				var payload = { after_lap_id: key || null, data: byRun[key], base: bases[key] };
 				if (summary && i === keys.length - 1) { payload.summary = summary; }
-				return RW.postJSON('/strategy/' + planId + '/runs', payload);
-			}).then(function (res) {
-				state.runs = res.runs;
-				adoptRevision(res.revision);
-				return res;
+				return RWConflictUI.saving(sheetPost, (opts && opts.windowId) || 'pressures', '/strategy/' + planId + '/runs', payload, send).then(took);
 			});
 		});
 		return chain;
@@ -1644,8 +1779,9 @@
 		var rec = runRecord(run) || legacyRun(run, rows);
 		// Don't redraw under someone typing, or when nothing it shows has changed.
 		var sig = JSON.stringify([runKey(run), run.lastLabel, run.open, rec, run.tires]);
-		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+		if (redrawBlocked(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
+		holdFields(box);
 		box.textContent = '';
 		var canEdit = !!boot.canRuns;
 		var start = rec.start || {};
@@ -1668,6 +1804,7 @@
 			el.dataset.path = path;
 			el.dataset.run = run.afterLapId || '';
 			el.dataset.kind = kind;
+			el.rwDrawn = value === undefined ? null : value;
 			if (label) { el.setAttribute('aria-label', label); }
 			inputs.push(el);
 			return el;
@@ -1683,6 +1820,7 @@
 			ta.dataset.path = path;
 			ta.dataset.run = run.afterLapId || '';
 			ta.dataset.kind = 'text';
+			ta.rwDrawn = value === undefined ? null : value;
 			inputs.push(ta);
 			wrap.appendChild(ta);
 			return wrap;
@@ -1763,24 +1901,16 @@
 		box.appendChild(cols);
 
 		if (!canEdit) { return; }
-		var actions = document.createElement('div');
-		actions.className = 'form-actions';
-		var save = cell('button', 'Save run ' + run.no, 'btn btn-primary');
+		var save = cell('button', 'Save run ' + run.no, 'btn rw-save');
 		save.type = 'button';
 		var msg = savedNote('run:' + runKey(run));
-		save.addEventListener('click', function () {
-			save.disabled = true;
-			msg.textContent = 'Saving…';
-			saveRunInputs(inputs, true)
-				.then(function () { markSaved('run:' + runKey(run)); save.blur(); box.dataset.sig = ''; render(); })
-				.catch(function (err) {
-					save.disabled = false;
-					msg.textContent = err === 'numbers' ? 'Readings must be numbers.' : 'Could not save. Check the connection.';
-				});
+		box.appendChild(RWSave.row(document, save, [], msg));
+		var runSave = RWSave.wire(save, {
+			key: 'run:' + runKey(run), watch: cols, status: msg,
+			save: function () { return saveRunInputs(inputs, true, { windowId: 'runs', retry: function (send) { runSave.run(send); } }); },
+			done: function () { markSaved('run:' + runKey(run)); box.dataset.sig = ''; render(); },
+			error: function (err) { return err === 'numbers' ? 'Readings must be numbers.' : CF.heldText(err) || 'Could not save. Check the connection.'; }
 		});
-		actions.appendChild(save);
-		actions.appendChild(msg);
-		box.appendChild(actions);
 	}
 
 	// ── Fuel plan (no fuel stops: sprint, practice, qualifying) ─────────────
@@ -1793,11 +1923,13 @@
 		var p = state.plan;
 		var sig = JSON.stringify([p.logger ? Object.keys(p.logger.laps || p.logger.byTelemetry || {}).length : 0, p.race_length_ms, p.target_lap_ms, p.fuel_per_lap_l, p.reserve_l, p.transit_fuel_l, p.intended_laps, p.tank_capacity_l,
 			p.start_fuel_l, p.pumpout_l, p.dash_start_l, p.dash_end_l, p.density, s.lap, s.dashRate, p.previous_fuel, p.odometer, state.fuelPlanNote]);
-		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+		if (redrawBlocked(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
+		holdFields(box);
 		box.textContent = '';
 		var canEdit = !!boot.canEdit;
-		var density = pnum(p.density) || 0.725;
+		// The server always sends the density: the event's, else the team's.
+		var density = pnum(p.density);
 		function toUnit(l) { return l === null || l === undefined || !isFinite(l) ? '' : (l / U.litresPerUnit).toFixed(2); }
 		function toWeight(l) { return l === null || l === undefined || !isFinite(l) ? '' : (l * density / U.kgPerUnit).toFixed(2); }
 		var fields = {};
@@ -1811,7 +1943,8 @@
 			// int and odo (odometer, in the car's own unit) are shown as typed; fuel is converted.
 			el.value = kind === 'int' || kind === 'odo' ? (value === null || value === undefined ? '' : value) : toUnit(pnum(value));
 			el.addEventListener('input', refresh);
-			fields[key] = { el: el, kind: kind || 'fuel' };
+			// shown / stored: what the field opened with, so an untouched field sends the stored value back unchanged.
+			fields[key] = { el: el, kind: kind || 'fuel', shown: el.value, stored: value === undefined ? null : value };
 			wrap.appendChild(el);
 			return wrap;
 		}
@@ -1967,37 +2100,44 @@
 		refresh();
 
 		if (!canEdit) { return; }
-		var actions = document.createElement('div');
-		actions.className = 'form-actions';
-		var save = cell('button', 'Save fuel plan', 'btn btn-primary');
+		var save = cell('button', 'Save fuel plan', 'btn rw-save');
 		save.type = 'button';
-		var msg = cell('span', '', 'muted');
-		save.addEventListener('click', function () {
-			var body = {};
-			var bad = false;
-			Object.keys(fields).forEach(function (k) {
-				var raw = numOrNull(fields[k].el.value);
-				if (Number.isNaN(raw)) { bad = true; return; }
-				body[k] = value(k);
-			});
-			if (bad) { msg.textContent = 'Numbers only.'; return; }
-			save.disabled = true;
-			msg.textContent = 'Saving…';
-			RW.postJSON('/strategy/' + planId + '/fuel-plan', body)
-				.then(function (res) {
-					state.plan = res.plan;
-					state.fuelPlanNote = res.warning || null;
-					adoptRevision(res.revision);
-					save.blur();
-					box.dataset.sig = '';
-					render();
-				})
-				.catch(function () { save.disabled = false; msg.textContent = 'Could not save. Check the connection.'; });
+		if (state.fuelPlanNote) { box.appendChild(cell('p', state.fuelPlanNote, 'warn-text')); }
+		box.appendChild(RWSave.row(document, save));
+		var fpSave = RWSave.wire(save, {
+			key: 'fuel-plan', watch: cols,
+			save: function () {
+				// Each field as it opened (base) and as it is now; the server keeps anyone else's change to a field left alone.
+				var body = { base: {} };
+				var bad = false;
+				Object.keys(fields).forEach(function (k) {
+					var fd = fields[k];
+					var raw = numOrNull(fd.el.value);
+					if (Number.isNaN(raw)) { bad = true; return; }
+					var touched = fd.el.value !== fd.shown;
+					if (fd.kind === 'odo') {
+						if (touched) { body[k] = value(k); }
+						return;
+					}
+					body.base[k] = fd.stored === null || fd.stored === '' ? null : Number(fd.stored);
+					body[k] = touched ? value(k) : body.base[k];
+				});
+				if (bad) { return Promise.reject('numbers'); }
+				return RWConflictUI.saving(sheetPost, box, '/strategy/' + planId + '/fuel-plan', body, {
+					format: function (path, v) { return v === null || v === undefined ? '(blank)' : (path === 'intended_laps' ? String(v) : toUnit(Number(v)) + ' ' + U.fuel); },
+					theirs: function () { box.dataset.sig = ''; poll(); },
+					retry: function (send) { fpSave.run(send); }
+				});
+			},
+			done: function (res) {
+				state.plan = res.plan;
+				state.fuelPlanNote = res.warning || null;
+				adoptRevision(res.revision);
+				box.dataset.sig = '';
+				render();
+			},
+			error: function (err) { return err === 'numbers' ? 'Numbers only.' : CF.heldText(err) || 'Could not save. Check the connection.'; }
 		});
-		actions.appendChild(save);
-		if (state.fuelPlanNote) { actions.appendChild(cell('span', state.fuelPlanNote, 'warn-text')); }
-		actions.appendChild(msg);
-		box.appendChild(actions);
 	}
 
 	// ── Tire pressures (the baseline method; formulas in the engine) ────────
@@ -2048,15 +2188,147 @@
 			conditions: { tire_c: opts.start.tire_c, track_c: opts.start.track_c }, corners: corners };
 	}
 
+	// The button that adds a measurement; the label lives here only.
+	var LOG_PRESSURES_LABEL = 'Log pressures';
+	// Runs whose measurement form is open without a saved measurement yet, and
+	// what was typed in fields that haven't been saved, so adding a form never
+	// loses typing.
+	var pressureLogging = {};
+	var pressureDraft = {};
+	function hasPressureReading(run) { return S.hasPressureReading((runRecord(run) || {}).end, TI.positions); }
+	// Where a measurement was taken: the stop and its lap, or the session so
+	// far for the run still out; with the tires changed there.
+	function pressureStopTitle(run) {
+		var title = run.endLapId ? 'Stop ' + run.no + ' · lap ' + run.lastLabel : (run.lastLabel ? 'End of session (lap ' + run.lastLabel + ' so far)' : 'End of session');
+		var changedRow = lastRows.filter(function (r) { return r.id === run.endLapId; })[0];
+		if (changedRow && changedRow.stop_data && changedRow.stop_data.tires) { title += ' · tires changed: ' + Object.keys(changedRow.stop_data.tires).join(', '); }
+		return title;
+	}
+	// Saves the pressure inputs' current values (the one place the panel saves).
+	// retry: the save button's run, for a conflict's "Use mine".
+	function savePressureValues(inputs, retry) {
+		var after = function (res) {
+			pressureDraft = {}; pressureLogging = {}; markSaved('pressures');
+			// A saved stop goes back to the default fold: the newest open, older ones folded.
+			if (window.RWLayout && RWLayout.clearTireFolds) { RWLayout.clearTireFolds(planId, 'stop:'); } else { pressureOpenLocal = {}; }
+			return res;
+		};
+		var again = retry ? function (send) { retry(function () { return send().then(after); }); } : null;
+		return saveRunInputs(inputs, true, { windowId: 'pressures', retry: again }).then(after);
+	}
+
+	// Each measurement area (Start, each logged stop, an open form) folds to one
+	// header line. Which are open is kept in this login's prefs (RWLayout,
+	// sheet-layout.js), so every device and both pages share it.
+	var pressureOpenLocal = {};
+	function pressureOpenGet(key) {
+		var v = window.RWLayout && RWLayout.tireFold ? RWLayout.tireFold(planId, key) : pressureOpenLocal[key];
+		return v === undefined ? undefined : !!v;
+	}
+	function setPressureOpen(key, open) {
+		if (window.RWLayout && RWLayout.setTireFold) { RWLayout.setTireFold(planId, key, open); } else { pressureOpenLocal[key] = open; }
+	}
+	// body: the section's content (a plain block, hidden while folded); texts: the
+	// header line when folded and when open; extras: buttons beside the toggle.
+	function pressureSection(key, defOpen, foldedText, openText, body, extras, cls) {
+		var wrap = document.createElement('div');
+		wrap.className = 'tp-sec' + (cls ? ' ' + cls : '');
+		var head = document.createElement('div');
+		head.className = 'tp-sec-head';
+		var tg = document.createElement('button');
+		tg.type = 'button';
+		tg.className = 'tp-toggle';
+		function isOpen() { var v = pressureOpenGet(key); return v !== undefined ? v : defOpen; }
+		function paint() {
+			var open = isOpen();
+			tg.textContent = (open ? '▾ ' : '▸ ') + (open ? openText : foldedText);
+			tg.setAttribute('aria-expanded', open ? 'true' : 'false');
+			body.hidden = !open;
+		}
+		tg.addEventListener('click', function () { setPressureOpen(key, !isOpen()); paint(); });
+		head.appendChild(tg);
+		(extras || []).forEach(function (el) { head.appendChild(el); });
+		wrap.appendChild(head);
+		wrap.appendChild(body);
+		paint();
+		return wrap;
+	}
+	// "FL 36.5 FR 36.0": the corners with a hot pressure, for a folded header.
+	function pressureCornerBits(run) {
+		var end = (runRecord(run) || {}).end || {};
+		return TI.positions.filter(function (pos) { return pnum(((end.hot || {})[pos] || {}).kpa) !== null; })
+			.map(function (pos) { return pos + ' ' + pOut(pnum(end.hot[pos].kpa)); }).join(' ');
+	}
+	function pressureShortTitle(run) { return pressureStopTitle(run).split(' · tires')[0]; }
+
+	// A plain top-down outline of a rear-engined sports car (nose at the top),
+	// the frame the corner values sit around.
+	var CAR_SVG_NS = 'http://www.w3.org/2000/svg';
+	function carOutline() {
+		var C = window.RWTireCar;
+		var svg = document.createElementNS(CAR_SVG_NS, 'svg');
+		svg.setAttribute('viewBox', C.viewBox);
+		svg.setAttribute('class', 'tire-car-outline');
+		svg.setAttribute('aria-hidden', 'true');
+		svg.setAttribute('focusable', 'false');
+		[['car-lines', C.lines], ['car-dark', C.dark]].forEach(function (x) {
+			var path = document.createElementNS(CAR_SVG_NS, 'path');
+			path.setAttribute('class', x[0]);
+			path.setAttribute('fill-rule', 'evenodd');
+			path.setAttribute('d', x[1]);
+			svg.appendChild(path);
+		});
+		C.wheels.forEach(function (w) {
+			var r = document.createElementNS(CAR_SVG_NS, 'rect');
+			r.setAttribute('class', 'car-wheel');
+			['x', 'y', 'width', 'height'].forEach(function (k, i) { r.setAttribute(k, w[i]); });
+			r.setAttribute('rx', 4);
+			svg.appendChild(r);
+		});
+		return svg;
+	}
+
+	// A logged measurement in one compact block: the corners' hot → bled-to
+	// pressures and average temperatures. Tapping it opens its entry form.
+	function pressureSummary(run, canEdit) {
+		var end = (runRecord(run) || {}).end || {};
+		var w = end.weather || {};
+		var el = document.createElement(canEdit ? 'button' : 'div');
+		if (canEdit) { el.type = 'button'; el.title = 'Edit these pressures'; }
+		el.className = 'pressure-stop pressure-summary';
+		var wx = [];
+		if (pnum(w.air_c) !== null) { wx.push('air ' + tOut(pnum(w.air_c)) + '°'); }
+		if (pnum(w.track_c) !== null) { wx.push('track ' + tOut(pnum(w.track_c)) + '°'); }
+		if (wx.length) { el.appendChild(cell('span', wx.join(' · '), 'ps-head muted')); }
+		var grid = cell('span', '', 'ps-corners');
+		TI.positions.forEach(function (pos) {
+			var h = (end.hot || {})[pos] || {};
+			var bits = [];
+			if (pnum(h.kpa) !== null) { bits.push(pOut(pnum(h.kpa)) + (pnum((end.bled || {})[pos]) !== null ? ' → ' + pOut(pnum(end.bled[pos])) : '')); }
+			else if (pnum((end.bled || {})[pos]) !== null) { bits.push('→ ' + pOut(pnum(end.bled[pos]))); }
+			if (pnum(h.avg_c) !== null) { bits.push(tOut(pnum(h.avg_c)) + '°'); }
+			var c = cell('span', '', 'ps-corner');
+			c.appendChild(cell('i', pos));
+			c.appendChild(document.createTextNode(bits.length ? bits.join(' · ') : '—'));
+			grid.appendChild(c);
+		});
+		el.appendChild(grid);
+		if (canEdit) {
+			el.addEventListener('click', function () { pressureLogging[runKey(run)] = true; setPressureOpen('stop:' + runKey(run), true); el.blur(); $('tire-pressures').dataset.sig = ''; render(); });
+		}
+		return el;
+	}
+
 	function renderPressures(rows) {
 		var box = $('tire-pressures');
 		if (!box) { return; }
 		lastRows = rows.filter(function (r) { return !r.predicted; });
 		var runs = pressureRuns();
 		var sig = JSON.stringify([runs.map(function (r) { return [runKey(r), r.endLapId, r.lastLabel]; }), state.runs, state.plan.tire_base_tire_c,
-			state.plan.tire_base_track_c, state.plan.cold_min_front_kpa, state.plan.cold_min_rear_kpa, state.plan.hot_min_kpa]);
-		if (box.contains(document.activeElement) || box.dataset.sig === sig) { return; }
+			state.plan.tire_base_track_c, state.plan.cold_min_front_kpa, state.plan.cold_min_rear_kpa, state.plan.hot_min_kpa, pressureLogging]);
+		if (redrawBlocked(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
+		holdFields(box);
 		box.textContent = '';
 		var canEdit = !!boot.canRuns;
 		var inputs = [];
@@ -2069,8 +2341,11 @@
 			el.dataset.run = run.afterLapId || '';
 			el.dataset.path = path;
 			el.dataset.kind = kind;
+			el.rwDrawn = value === undefined ? null : value;
 			if (label) { el.setAttribute('aria-label', label); }
-			el.addEventListener('input', refresh);
+			var dk = el.dataset.run + '|' + path;
+			if (pressureDraft[dk] !== undefined) { el.value = pressureDraft[dk]; }
+			el.addEventListener('input', function () { pressureDraft[dk] = el.value; refresh(); });
 			inputs.push(el);
 			return el;
 		}
@@ -2079,19 +2354,56 @@
 			calc.push(function (res) { fn(span, res); });
 			return span;
 		}
-		function table(heads, rowFn) {
-			var t = document.createElement('table');
-			t.className = 'readings-grid pressure-grid';
-			var h = document.createElement('tr');
-			[''].concat(heads).forEach(function (x) { h.appendChild(cell('th', x)); });
-			t.appendChild(h);
+		// The four corners laid out around a top-down car: fronts above, rears
+		// below, each corner's values beside its wheel. DOM order is FL, FR, RL,
+		// RR, which is the tab order; the grid places them around the body.
+		function table(heads, rowFn, extraFn) {
+			var t = document.createElement('div');
+			t.className = 'tire-car';
+			t.appendChild(carOutline());
 			TI.positions.forEach(function (pos) {
-				var tr = document.createElement('tr');
-				tr.appendChild(cell('th', pos));
-				rowFn(pos).forEach(function (el) { var td = document.createElement('td'); td.appendChild(el); tr.appendChild(td); });
-				t.appendChild(tr);
+				var corner = document.createElement('div');
+				corner.className = 'tire-corner-box pos-' + pos.toLowerCase();
+				corner.appendChild(cell('span', pos, 'tc-name'));
+				rowFn(pos).forEach(function (el, i) {
+					var f = document.createElement('label');
+					f.className = 'tc-field' + (heads[i] ? '' : ' tc-wide');
+					if (heads[i]) { f.appendChild(cell('span', heads[i], 'tc-lab')); }
+					f.appendChild(el);
+					corner.appendChild(f);
+				});
+				if (extraFn) { corner.appendChild(extraFn(pos)); }
+				t.appendChild(corner);
 			});
 			return t;
+		}
+		// A corner's results under its start figures: the suggested new baseline
+		// and what it came from (read-only, worked out from the inputs).
+		var warnWords = { cold: 'start under legal min', hot: 'hot under legal min', suggested: 'suggestion under legal min' };
+		function resultsFor(pos) {
+			var c = cell('div', '', 'tc-results');
+			c.appendChild(cell('span', 'New', 'tc-lab'));
+			var sug = out(function (span, res) {
+				var x = res[pos];
+				span.textContent = x.suggested === null ? '—' : pOut(x.suggested);
+				span.className = 'calc-val res-sug' + (x.warnings.indexOf('suggested') >= 0 ? ' under-min' : '');
+			});
+			sug.title = 'Suggested new baseline';
+			c.appendChild(sug);
+			c.appendChild(out(function (span, res) {
+				var x = res[pos], bits = [];
+				if (x.hotEq !== null) { bits.push('hot ' + pOut(x.hotEq)); }
+				if (x.growth !== null) { bits.push('+' + pOut(x.growth)); }
+				if (x.bleed) { bits.push('bled ' + pOut(x.bleed)); }
+				span.textContent = bits.join(' · ');
+				span.className = 'calc-val res-detail';
+				span.title = 'Hot (bleeds added back), growth, total bleed';
+			}));
+			c.appendChild(out(function (span, res) {
+				span.textContent = res[pos].warnings.map(function (x) { return warnWords[x]; }).join(', ');
+				span.className = 'calc-val warn-text';
+			}));
+			return c;
 		}
 		// Current inputs as records, for live results before saving.
 		function liveRecOf() {
@@ -2157,9 +2469,14 @@
 		var cols = document.createElement('div');
 		cols.className = 'run-cols';
 
+		var plan = S.pressureLogChoices(runs, hasPressureReading, pressureLogging);
+		var formKeys = {};
+		plan.forms.forEach(function (run) { formKeys[runKey(run)] = true; });
+		var savedKeys = {};
+		plan.saved.forEach(function (run) { savedKeys[runKey(run)] = true; });
 		// Start of session
 		var startCol = document.createElement('section');
-		startCol.appendChild(cell('h3', 'Start', 'run-col-head'));
+		var startBody = document.createElement('div');
 		var cond = document.createElement('div');
 		cond.className = 'run-weather';
 		[['Tires °' + U.temp, 'start.weather.tire_c', w.tire_c], ['Track °' + U.temp, 'start.weather.track_c', w.track_c], ['Air °' + U.temp, 'start.weather.air_c', w.air_c]].forEach(function (x) {
@@ -2168,8 +2485,8 @@
 			l.appendChild(input(first, x[1], x[2], 't'));
 			cond.appendChild(l);
 		});
-		startCol.appendChild(cond);
-		startCol.appendChild(table(['Baseline', 'Corrected start', 'Actual start', 'Hot target'], function (pos) {
+		startBody.appendChild(cond);
+		startBody.appendChild(table(['Baseline', 'Corrected', 'Actual', 'Target'], function (pos) {
 			var corrected = out(function (span, res) {
 				var c = res[pos];
 				span.textContent = c.corrected === null ? '—' : pOut(c.corrected);
@@ -2179,21 +2496,37 @@
 			calc.push(function (res) { actual.classList.toggle('under-min', res[pos].warnings.indexOf('cold') >= 0); });
 			return [input(first, 'start.baseline.' + pos, st.baseline && st.baseline[pos], 'p', pos + ' baseline'), corrected, actual,
 				input(first, 'start.target.' + pos, st.target && st.target[pos], 'p', pos + ' hot target')];
-		}));
+		}, resultsFor));
+		var startSet = TI.positions.filter(function (pos) {
+			return ['baseline', 'cold', 'target'].some(function (k) { return pnum((st[k] || {})[pos]) !== null; });
+		}).length;
+		startCol.appendChild(pressureSection('start', !plan.saved.length && !plan.forms.length, 'Start · ' + startSet + ' of ' + TI.positions.length + ' corners set', 'Start', startBody, null, 'tp-start'));
 		cols.appendChild(startCol);
 
 		// Stops, then end of session
 		var stopsCol = document.createElement('section');
 		stopsCol.appendChild(cell('h3', 'Stops', 'run-col-head'));
+		var sumWrap = cell('div', '', 'pressure-summaries');
+		stopsCol.appendChild(sumWrap);
 		runs.forEach(function (run, i) {
+			var key = runKey(run);
+			var saved = !!savedKeys[key];
+			var newest = plan.saved.length && plan.saved[plan.saved.length - 1] === run;
+			if (saved && !formKeys[key]) {
+				var summ = pressureSummary(run, canEdit);
+				var sbody = document.createElement('div');
+				sbody.appendChild(summ);
+				sumWrap.appendChild(pressureSection('stop:' + key, !!newest, pressureShortTitle(run) + ' · ' + pressureCornerBits(run), pressureShortTitle(run), sbody));
+				return;
+			}
+			if (!formKeys[key]) { return; }
 			var end = (runRecord(run) || {}).end || {};
 			var ew = end.weather || {};
 			var block = document.createElement('div');
 			block.className = 'pressure-stop';
-			var title = run.endLapId ? 'Stop ' + run.no + ' · lap ' + run.lastLabel : (run.lastLabel ? 'End of session (lap ' + run.lastLabel + ' so far)' : 'End of session');
-			var changedRow = lastRows.filter(function (r) { return r.id === run.endLapId; })[0];
-			if (changedRow && changedRow.stop_data && changedRow.stop_data.tires) { title += ' · tires changed: ' + Object.keys(changedRow.stop_data.tires).join(', '); }
-			block.appendChild(cell('h4', title));
+			var input0 = inputs.length;
+			var bhead = document.createElement('div');
+			bhead.className = 'pressure-stop-head';
 			var wx = document.createElement('div');
 			wx.className = 'run-weather';
 			[['Air °' + U.temp, 'end.weather.air_c', ew.air_c], ['Track °' + U.temp, 'end.weather.track_c', ew.track_c]].forEach(function (x) {
@@ -2220,57 +2553,81 @@
 				if (imo.length === 3) { avg.placeholder = tOut((imo[0] + imo[1] + imo[2]) / 3); }
 				return [hotIn, input(run, 'end.bled.' + pos, end.bled && end.bled[pos], 'p', pos + ' bled to'), delta, avg];
 			}));
-			stopsCol.appendChild(block);
+			var blockInputs = inputs.slice(input0);
+			if (canEdit) {
+				function close() {
+					delete pressureLogging[key];
+					blockInputs.forEach(function (el) { delete pressureDraft[el.dataset.run + '|' + el.dataset.path]; });
+					box.dataset.sig = '';
+					if (document.activeElement && box.contains(document.activeElement)) { document.activeElement.blur(); }
+					render();
+				}
+				var cancel = cell('button', 'Cancel', 'btn btn-small');
+				cancel.type = 'button';
+				cancel.addEventListener('click', close);
+				bhead.appendChild(cancel);
+				if (saved) {
+					// A saved measurement is deleted by clearing its fields and saving.
+					var rm = cell('button', 'Delete', 'btn btn-small');
+					rm.type = 'button';
+					rm.addEventListener('click', function () {
+						if (!window.confirm('Delete the pressures logged for ' + pressureStopTitle(run).split(' · tires')[0] + '?')) { return; }
+						blockInputs.forEach(function (el) { el.value = ''; });
+						rm.disabled = true;
+						saveRunInputs(blockInputs, true).then(close).catch(function () { rm.disabled = false; });
+					});
+					bhead.appendChild(rm);
+				}
+			}
+			var fbody = document.createElement('div');
+			fbody.appendChild(block);
+			stopsCol.appendChild(pressureSection('stop:' + key, true, pressureShortTitle(run) + (saved ? ' · ' + pressureCornerBits(run) : ' · new'), pressureStopTitle(run), fbody,
+				Array.prototype.slice.call(bhead.children), 'tp-form'));
 		});
+		if (!plan.saved.length && !plan.forms.length) { stopsCol.appendChild(cell('p', 'No pressures logged at a stop yet.', 'muted small')); }
+		if (canEdit && plan.choices.length) {
+			var adder = document.createElement('div');
+			adder.className = 'pressure-add';
+			var pick = document.createElement('select');
+			pick.setAttribute('aria-label', 'Where the pressures were taken');
+			plan.choices.forEach(function (run) {
+				var o = document.createElement('option');
+				o.value = runKey(run);
+				o.textContent = run.endLapId ? 'Stop ' + run.no + ' · lap ' + run.lastLabel : 'Now (not at a stop)';
+				pick.appendChild(o);
+			});
+			if (plan.defaultKey) { pick.value = plan.defaultKey; }
+			var add = cell('button', LOG_PRESSURES_LABEL, 'btn btn-small');
+			add.type = 'button';
+			add.addEventListener('click', function () {
+				pressureLogging[pick.value] = true;
+				setPressureOpen('stop:' + pick.value, true);
+				add.blur(); pick.blur();
+				box.dataset.sig = ''; render();
+			});
+			adder.appendChild(add);
+			adder.appendChild(pick);
+			stopsCol.appendChild(adder);
+		}
 		cols.appendChild(stopsCol);
 		box.appendChild(cols);
 
-		// Results
-		var resBox = document.createElement('section');
-		resBox.className = 'pressure-results';
-		resBox.appendChild(cell('h3', 'Results', 'run-col-head'));
-		resBox.appendChild(table(['Hot (bleeds added back)', 'Growth', 'Total bleed', 'Suggested new baseline', ''], function (pos) {
-			return [
-				out(function (span, res) { span.textContent = res[pos].hotEq === null ? '—' : pOut(res[pos].hotEq); }),
-				out(function (span, res) { span.textContent = res[pos].growth === null ? '—' : '+' + pOut(res[pos].growth); }),
-				out(function (span, res) { span.textContent = res[pos].bleed ? pOut(res[pos].bleed) : '—'; }),
-				out(function (span, res) {
-					var c = res[pos];
-					span.textContent = c.suggested === null ? '—' : pOut(c.suggested);
-					span.className = 'calc-val suggested' + (c.warnings.indexOf('suggested') >= 0 ? ' under-min' : '');
-				}),
-				out(function (span, res) {
-					var wv = res[pos].warnings;
-					span.textContent = wv.map(function (x) { return { cold: 'start under legal min', hot: 'hot under legal min', suggested: 'suggestion under legal min' }[x]; }).join(', ');
-					span.className = 'calc-val warn-text';
-				})
-			];
-		}));
-		box.appendChild(resBox);
 		refresh();
 
 		if (!canEdit) {
 			inputs.forEach(function (el) { el.disabled = true; });
 			return;
 		}
-		var actions = document.createElement('div');
-		actions.className = 'form-actions';
-		var save = cell('button', 'Save tire pressures', 'btn btn-primary');
+		var save = cell('button', 'Save tire pressures', 'btn rw-save');
 		save.type = 'button';
 		var msg = savedNote('pressures');
-		save.addEventListener('click', function () {
-			save.disabled = true;
-			msg.textContent = 'Saving…';
-			saveRunInputs(inputs, true)
-				.then(function () { markSaved('pressures'); save.blur(); box.dataset.sig = ''; render(); })
-				.catch(function (err) {
-					save.disabled = false;
-					msg.textContent = err === 'numbers' ? 'Pressures and temperatures must be numbers.' : 'Could not save. Check the connection.';
-				});
+		box.appendChild(RWSave.row(document, save, [], msg));
+		var pSave = RWSave.wire(save, {
+			key: 'pressures', watch: cols, status: msg, dirty: Object.keys(pressureDraft).length > 0,
+			save: function () { return savePressureValues(inputs, function (send) { pSave.run(send); }); },
+			done: function () { box.dataset.sig = ''; render(); },
+			error: function (err) { return err === 'numbers' ? 'Pressures and temperatures must be numbers.' : CF.heldText(err) || 'Could not save. Check the connection.'; }
 		});
-		actions.appendChild(save);
-		actions.appendChild(msg);
-		box.appendChild(actions);
 	}
 
 	// Whether any of el is visible on screen and inside the scrolling box
@@ -2304,7 +2661,7 @@
 		}
 		if (!picks.length) {
 			var s = lastSummary;
-			return s && s.avgGreenMs ? s.avgGreenMs : (s && s.plan && s.plan.targetMs) || null;
+			return s && s.paceMs ? s.paceMs : null;
 		}
 		// Newest counts most: weights 3, 2, 1.
 		var weights = [3, 2, 1];
@@ -2314,7 +2671,7 @@
 	}
 	// The green flag by the clock (the sheet's green time), or null when not set.
 	function greenFlagMs() {
-		return state.plan.race_start_at ? Date.parse(String(state.plan.race_start_at).replace(' ', 'T') + 'Z') : null;
+		return state.plan.race_start_at ? RWTime.utcMs(state.plan.race_start_at) : null;
 	}
 	// When the last lap ended. If the green flag time is set and the lap times
 	// add up to within a minute of when the last lap was typed, that's exact;
@@ -2337,22 +2694,9 @@
 	// Race Monitor's live flag first, else the flag receiver's track flag.
 	// Null when neither is known, so the sheet's own flag decides.
 	function liveFlagLetter() {
-		var o = state.official;
-		var name = o && o.live && !o.stale ? String(o.flag || '').toLowerCase() : '';
-		if (name) {
-			if (/red/.test(name)) { return 'R'; }
-			if (/yellow|fcy|caution|full course|code ?-?35|purple/.test(name)) { return 'Y'; }
-			if (/green/.test(name)) { return 'G'; }
-		}
 		var t = state.telemetry;
-		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
 		var tr = t && t.flags && t.flags.track;
-		if (tr && seen !== null && seen <= FLAG_STALE_S) {
-			if (tr.level === 'red') { return 'R'; }
-			if (tr.level === 'yellow' || tr.level === 'purple') { return 'Y'; }
-			if (tr.level === 'green') { return 'G'; }
-		}
-		return null;
+		return S.liveFlagLetter({ official: state.official, track: tr ? tr.level : null, telemetryAgeS: t && t.last_seen_at ? ago(t.last_seen_at) : null, staleS: FLAG_STALE_S });
 	}
 	var clockRows = [];
 	/**
@@ -2362,20 +2706,18 @@
 	 * dropped when Race Monitor isn't live, so an old session's end never
 	 * finishes this one.
 	 */
+	/** When the overall leader last crossed the line (the session's wall clock), or null. */
+	function leaderCrossingMs(F) {
+		var session = F && F.session;
+		var lead = session && typeof session.order === 'function' ? session.order()[0] : null;
+		var crossings = lead ? session.crossings(lead.number) : [];
+		return crossings.length ? crossings[crossings.length - 1].crossedMs : null;
+	}
 	function noteOfficialEnd(o) {
-		if (!o || !o.live) { state.rmEnd = null; return; }
 		// Keyed on Race Monitor's session id ($B), the name when that isn't to hand.
 		var F = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
-		var key = F && F.session && F.session.sessionId ? 'id:' + F.session.sessionId : 'name:' + String(o.session || '');
-		if (!state.rmEnd || state.rmEnd.session !== key) { state.rmEnd = { session: key, endMs: null, checkeredAtMs: null }; }
-		if (o.stale) { return; }
-		var togo = hmsToMs(o.timeToGo);
-		if (togo !== null && togo > 0) { state.rmEnd.endMs = serverNow() + togo; }
-		if (/finish|checker/i.test(String(o.flag || ''))) {
-			if (state.rmEnd.checkeredAtMs === null) { state.rmEnd.checkeredAtMs = serverNow(); }
-		} else {
-			state.rmEnd.checkeredAtMs = null;
-		}
+		var key = F && F.session && F.session.sessionId ? 'id:' + F.session.sessionId : 'name:' + String(o && o.session || '');
+		state.rmEnd = S.raceEndSeen(state.rmEnd, o, key, o ? RWTime.hms(o.timeToGo) : null, serverNow(), S.checkeredDroppedAt(serverNow(), leaderCrossingMs(F), expectedLapMs(clockRows, 'G')));
 	}
 	var OVER_WHY = { checkered: 'checkered flag', checker: 'crossed after the clock ran out', parked: 'the clock ran out and no lap since',
 		scheduled: 'the scheduled end has passed', retired: 'marked retired' };
@@ -2383,7 +2725,7 @@
 	function retiredMark() {
 		var p = state.plan;
 		if (!p || p.retired_lap === null || p.retired_lap === undefined) { return null; }
-		return { lap: Number(p.retired_lap), atMs: p.retired_at ? Date.parse(String(p.retired_at).replace(' ', 'T') + 'Z') : null };
+		return { lap: Number(p.retired_lap), atMs: p.retired_at ? RWTime.utcMs(p.retired_at) : null };
 	}
 	/**
 	 * Where the session stands: RWStrategy.sessionState decides (running,
@@ -2418,7 +2760,44 @@
 			retired: retired
 		});
 	}
+	/** How the lap so far is going (lap-sectors-core.js paceTone): the car's predicted lap against the clock's expected one. */
+	function paceToneNow(expected, group) {
+		var LS = window.LapSectors, p = window.RWLapSectors && window.RWLapSectors.pred ? window.RWLapSectors.pred() : null;
+		if (!LS || !LS.paceTone || !p) { return 'none'; }
+		return LS.paceTone({ predictedMs: p.predictedMs, predictedUtc: p.utc, nowMs: serverNow(), expectedMs: expected, bestMs: lastSummary ? lastSummary.bestMs : null, group: group });
+	}
+	/** The lap clock bar's fill, from the lap's start to the dot, coloured by pace; its outline keeps the flag. */
+	function paintPaceFill(line, width, tone) {
+		var bar = line && line.querySelector('.lap-clock-line');
+		if (!bar) { return; }
+		var fill = bar.querySelector('.lap-clock-fill');
+		if (!fill) { fill = document.createElement('div'); fill.className = 'lap-clock-fill'; bar.insertBefore(fill, bar.firstChild); }
+		fill.style.width = width || '0%';
+		var cls = 'lap-clock-fill pace-' + tone;
+		if (fill.className !== cls) { fill.className = cls; }
+		var words = { best: 'on a lap that would beat our best', ahead: 'on or ahead of the expected lap', slow: 'slower than the expected lap', none: 'no live predicted lap to judge by' };
+		if (fill.title !== words[tone]) { fill.title = words[tone]; }
+	}
 	function renderLapClock(rows) { clockRows = rows; tickLapClock(); }
+	/** The flag the lap in progress is running under, as a sheet flag letter: the live one, else the one set on this sheet, else the last lap's. */
+	function clockFlag(real) {
+		return liveFlagLetter() || (boot.canEdit ? state.flag : (real.length ? real[real.length - 1].flag : 'G'));
+	}
+	/**
+	 * What each completed lap ran under, for the lap clock to rebuild its green laps from stored GPS after a reload
+	 * (public/js/lap-sectors.js): { laps: [{ endMs, group, pit }], current: { group, pit } }, null before the sheet has drawn.
+	 * A lap's pit is whether it was an out-lap, as the tick's is for the lap in progress.
+	 */
+	window.RWLapClockMarks = function () {
+		if (!lastSummary) { return null; }
+		var real = clockRows.filter(function (r) { return !r.predicted; });
+		var laps = [];
+		real.forEach(function (r, i) {
+			var endMs = crossingMsOf(r);
+			if (endMs !== null && endMs !== undefined) { laps.push({ endMs: endMs, group: FLAG_GROUP[r.flag] || 'green', pit: i > 0 && !!real[i - 1].isPit }); }
+		});
+		return { laps: laps, current: { group: FLAG_GROUP[clockFlag(real)] || 'green', pit: real.length > 0 && !!real[real.length - 1].isPit } };
+	};
 	function tickLapClock() {
 		// Two views of the same clock: the line under the timeline with the
 		// dot (where the car should be on this lap) and the label on the
@@ -2434,7 +2813,7 @@
 		var dot = line && line.querySelector('.lap-clock-dot');
 		var text = line && line.querySelector('.lap-clock-text');
 		var real = clockRows.filter(function (r) { return !r.predicted; });
-		var flag = liveFlagLetter() || (state.editor.is_me ? state.flag : (real.length ? real[real.length - 1].flag : 'G'));
+		var flag = clockFlag(real);
 		var expected = expectedLapMs(clockRows, flag);
 		var from = lastCrossingMs(clockRows);
 		var end = raceOverNow(clockRows);
@@ -2454,6 +2833,7 @@
 			if (window.RWLapSectors) { window.RWLapSectors.release(); }
 			if (dot) { dot.style.left = '0%'; }
 			if (line) { line.classList.remove('due'); }
+			paintPaceFill(line, null, 'none');
 			if (text) { text.textContent = over ? overText : 'Lap clock starts when the next lap is entered'; }
 			if (bar) { bar.classList.remove('due'); }
 			if (lbl) {
@@ -2475,10 +2855,11 @@
 			dot.style.left = Math.max(0, Math.min(1, frac)) * 100 + '%';
 			line.classList.toggle('due', frac >= 1);
 			// By distance when the track has sectors and the car's GPS is fresh: the dot and the text are the sector bar's then.
-			if (!(window.RWLapSectors && window.RWLapSectors.apply({ nowMs: serverNow(), stintKey: lastSummary ? lastSummary.stops : 0 }))) {
+			if (!(window.RWLapSectors && window.RWLapSectors.apply({ nowMs: serverNow(), group: group, pit: real.length > 0 && !!real[real.length - 1].isPit }))) {
 				text.textContent = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + ' ' + due + ' · expecting ' + fmt(expected) + ' (' + group + ')';
 			}
 		}
+		if (line) { paintPaceFill(line, dot.style.left, paceToneNow(expected, group)); }
 		if (bar) { bar.classList.toggle('due', since >= expected); }
 		if (lbl) {
 			lbl.textContent = (flag === 'P' ? 'P' : 'L' + lapNo) + ' ' + (left >= 0 ? Math.ceil(left / 1000) + 's' : '+' + Math.floor(-left / 1000) + 's');
@@ -2487,110 +2868,9 @@
 		if (expectEl) { expectEl.textContent = 'next ' + fmt(expected) + ' ' + group; }
 	}
 
-	// A suggested L/lap from dash readings, marked as a suggestion; "Use" fills
-	// the driver's box in the rates form (saved only when the crew saves it).
-	function droppedNote(s) {
-		return s.dropped ? ' (' + s.dropped + ' sample' + (s.dropped === 1 ? '' : 's') + ' over 6 laps left out)' : '';
-	}
-	function renderSuggestions(st) {
-		st.drivers.forEach(function (d) {
-			var who = (boot.drivers || []).filter(function (x) { return x.id === d.driverId; })[0];
-			var tr = who && who.rates_key ? document.querySelector('#driver-rates tr[data-rates-key="' + who.rates_key + '"]') : null;
-			if (!tr) { return; }
-			[['green', 'green'], ['yellow', 'caution']].forEach(function (c) {
-				var old = tr.querySelector('td[data-suggest="' + c[1] + '"]');
-				if (!old) { return; }
-				var td = suggestCell(d, c[0], c[1]);
-				td.setAttribute('data-suggest', c[1]);
-				old.replaceWith(td);
-			});
-		});
-	}
-	function suggestCell(d, cond, rateKey) {
-		var td = cell('td', '', 'num suggest');
-		var s = d.suggest && d.suggest[cond];
-		if (!s || s.rate === null) {
-			td.textContent = '\u2014';
-			td.title = s ? 'No suggestion yet: ' + s.missing + droppedNote(s) : '';
-			return td;
-		}
-		td.title = 'Suggested from dash readings, not applied: ' + s.samples.map(function (x) {
-			return 'laps ' + x.from + '\u2013' + x.to + ': ' + fuel(x.litres) + ' ' + U.fuel + ' over ' + x.laps + ' lap' + (x.laps === 1 ? '' : 's');
-		}).join('; ') + droppedNote(s);
-		td.appendChild(cell('span', (s.rate / U.litresPerUnit).toFixed(2)));
-		if (s.check) {
-			var chk = cell('span', 'check', 'suggest-check');
-			chk.title = 'More than 20% from the ' + (cond === 'green' ? 'measured ' + U.fuel + '/lap for this driver' : 'plan\u2019s yellow rate') + ': check the readings before using it.';
-			td.appendChild(chk);
-		}
-		var who = (boot.drivers || []).filter(function (x) { return x.id === d.driverId; })[0];
-		var input = who && who.rates_key ? document.querySelector('input[name="rate[' + who.rates_key + '][' + rateKey + ']"]') : null;
-		if (input) {
-			var use = cell('button', 'use', 'suggest-use');
-			use.type = 'button';
-			use.title = 'Put this in the driver\u2019s ' + cond + ' rate box (Save rates applies it)';
-			use.addEventListener('click', function () {
-				input.value = (s.rate / U.litresPerUnit).toFixed(3);
-				var box = $('driver-rates');
-				if (box) { box.open = true; }
-				input.focus();
-			});
-			td.appendChild(use);
-		}
-		return td;
-	}
-
-	// Stats at the bottom: per driver and overall, from laps actually run.
-	function renderStats(st) {
-		var body = $('stats-body');
-		if (!body) { return; }
-		body.textContent = '';
-		var line = function (name, d, cls) {
-			var tr = document.createElement('tr');
-			if (cls) { tr.className = cls; }
-			[
-				[name, ''],
-				[d.laps, 'num'],
-				[fmtClock(d.driveMs), 'num'],
-				[fmtClock(d.longestMs), 'num'],
-				[fmtClock(d.currentMs), 'num'],
-				[fmt(d.bestMs), 'num'],
-				[fmt(d.avgGreenMs), 'num'],
-				[d.fuelPerLap === null ? '' : (d.fuelPerLap / U.litresPerUnit).toFixed(2), 'num'],
-				[d.fuelLaps || '', 'num']
-			].forEach(function (c) { tr.appendChild(cell('td', c[0], c[1])); });
-			body.appendChild(tr);
-		};
-		st.drivers.forEach(function (d) { line(d.driverId ? (driverNames[d.driverId] || 'Driver') : 'No driver', d); });
-		if (st.drivers.length) {
-			line('All drivers', st.overall, 'total');
-		}
-		$('stats-empty').hidden = st.drivers.length > 0;
-		renderSuggestions(st);
-	}
-
-	function renderPlan(p) {
-		var box = $('plan-summary');
-		if (!box) { return; }
-		box.textContent = '';
-		readoutCell(box, 'Laps per tank', n1(p.lapsPerTank));
-		readoutCell(box, 'Time per tank', fmtClock(p.timePerTankMs));
-		readoutCell(box, 'Est. total laps', n1(p.totalLaps));
-		readoutCell(box, 'Est. total fuel ' + U.fuel, fuel(p.totalFuel));
-		readoutCell(box, 'Est. distance ' + U.distance, p.totalKm === null ? '' : (p.totalKm / U.kmPerUnit).toFixed(1));
-		readoutCell(box, 'Refuel ' + U.fuel + '/s', p.refuelRate === null ? '' : (p.refuelRate / U.litresPerUnit).toFixed(3));
-		readoutCell(box, 'Fuel stops', p.fuelStops === null ? '' : p.fuelStops + ' (' + n1(p.extraTanks) + ' tanks)');
-		readoutCell(box, 'Planned stops', p.plannedStops);
-		readoutCell(box, 'Full fill', p.fullFillMs === null ? '' : n1(p.fullFillMs / 1000) + 's');
-		if (state.plan.fueling === 'jugs' && lastSummary) {
-			var src = { plan: 'plan setting', measured: 'measured at the latest stop', 'default': 'default, until a stop is weighed' }[lastSummary.jugFillSource];
-			readoutCell(box, 'Fuel per jug ' + U.fuel + ' · ' + src, fuel(lastSummary.jugFill));
-		}
-	}
-
 	function ago(utc) {
-		var t = Date.parse(String(utc).replace(' ', 'T') + 'Z');
-		if (!isFinite(t)) { return null; }
+		var t = RWTime.utcMs(utc);
+		if (t === null) { return null; }
 		return Math.max(0, Math.round((serverNow() - t) / 1000));
 	}
 
@@ -2663,25 +2943,39 @@
 		box.className = 'fuel-cmd-status ' + (c.status === 'applied' ? '' : (c.status === 'failed' ? 'fuel-cmd-failed' : 'stale'));
 	}
 
-	Array.prototype.forEach.call(document.querySelectorAll('.fuel-cmd[data-url]'), function (button) {
-		button.addEventListener('click', function () {
-			var kind = button.getAttribute('data-kind');
-			var sure = kind === 'undo'
-				? 'Undo the last refuel? Dash used goes back to what it was before that refuel, and the stop it ticked is unticked.'
-				: 'Mark the car as refuelled now? Dash used restarts at 0 on the car\u2019s next lap.';
-			if (!window.confirm(sure) || button.disabled) { return; }
-			button.disabled = true;
-			RW.postJSON(button.getAttribute('data-url'), { kind: kind })
-				.then(function (res) {
-					button.disabled = false;
-					if (res.telemetry) { state.telemetry = res.telemetry; }
-					render();
-				})
-				.catch(function (err) {
-					button.disabled = false;
-					window.alert((err && err.data && err.data.error) || 'Couldn\u2019t send that. Check the connection.');
+	// Each press carries a client id, and a timed-out one holds its button until a poll answers (public/js/fuel-press.js).
+	var fuelPress = window.RWFuelPress.create({
+		// seen: the newest command this page shows. One pressed meanwhile by someone else is asked about first.
+		post: function (url, body) {
+			var shown = (state.telemetry && state.telemetry.fuel_commands) || [];
+			body.seen = shown.length && shown[0].id ? shown[0].id : null;
+			var send = function (b) {
+				return RW.postJSON(url, b).catch(function (err) {
+					var c = err && err.status === 409 && err.data && err.data.conflicts && err.data.conflicts[0];
+					if (!c) { throw err; }
+					// Both answers end this press; "Use mine" sends it again as a new one, on purpose.
+					RWConflictUI.show(null, c, { onMine: function () { send(CF.resolve(c, 'mine', b)).then(function (res) { if (res.telemetry) { state.telemetry = res.telemetry; } render(); }); } });
+					var e = new Error('conflict');
+					e.status = 409;
+					e.data = { error: CF.text(c).who + '. Not sent again: answer the question on the screen.' };
+					throw e;
 				});
-		});
+			};
+			return send(body);
+		},
+		uuid: RW.uuid,
+		setBusy: function (kind, busy) {
+			Array.prototype.forEach.call(document.querySelectorAll('.fuel-cmd[data-kind="' + kind + '"]'), function (b) { b.disabled = busy; });
+		},
+		say: function (text) { window.alert(text); },
+		onReply: function (res) {
+			if (res.telemetry) { state.telemetry = res.telemetry; }
+			render();
+		}
+	});
+	window.RWFuelCmd.bind(document, {
+		confirm: function (text) { return window.confirm(text); },
+		press: function (kind, url) { fuelPress.press(kind, url); }
 	});
 
 	// ── Feed lights (telemetry, live timing) ────────────────────────────────
@@ -2716,10 +3010,13 @@
 	function feedLightTitle(light) {
 		var on = light.getAttribute('data-on') === '1';
 		var detail = light.getAttribute('data-detail') || '';
-		light.title = light.getAttribute('data-label') + ' ' + (on ? 'on' : 'off') + (detail ? ': ' + detail : '') + ' (click for detail' + (boot.canEdit ? ' and the switch' : '') + ')';
+		light.title = light.getAttribute('data-label') + ' ' + (on ? 'on' : 'off') + (detail ? ': ' + detail : '') + '\nClick for detail' + (boot.canEdit ? ' and the switch' : '') + '.';
 	}
 	window.RW = window.RW || {};
 	RW.feedLightTitle = feedLightTitle;
+	// Official laps go to the server from the tab the server elected (field-timing.js asks).
+	RW.timingWriter = function () { return !!(state.writer && state.writer.me); };
+	RW.sheetClientId = clientId;
 
 	/** Tell the other scripts on the page (field-timing.js) the sheet's settings changed. */
 	function announcePlan() {
@@ -2730,11 +3027,8 @@
 		var light = $(sw.getAttribute('data-light'));
 		if (!light || light.getAttribute('data-busy')) { return; }
 		var turnOn = light.getAttribute('data-on') !== '1';
-		if (state.editor && state.editor.active && !state.editor.is_me) {
-			window.alert((state.editor.name || 'Someone') + ' is in control of the lap log. Take control to switch ' + light.getAttribute('data-label').toLowerCase() + ' ' + (turnOn ? 'on' : 'off') + '.');
-			return;
-		}
 		light.setAttribute('data-busy', '1');
+		// Someone else switched it first: the server answers that it already is, and leaves a running fill alone.
 		RW.postJSON(sw.getAttribute('data-url'), { fill: turnOn ? 1 : 0 })
 			.then(function (res) {
 				light.removeAttribute('data-busy');
@@ -2789,10 +3083,12 @@
 			$('menubtn').setAttribute('aria-expanded', wasOpen ? 'false' : 'true');
 		});
 	}
-	document.addEventListener('click', function (e) {
-		if (!e.target.closest('.feed-pop, .menu-pop')) { closePops(); }
+	eachDocument(function (doc) {
+		doc.addEventListener('click', function (e) {
+			if (!e.target.closest('.feed-pop, .menu-pop')) { closePops(); }
+		});
+		doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePops(); } });
 	});
-	document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePops(); } });
 	// Starting tires: opens the tires panel under the header.
 	if ($('menu-tires')) {
 		$('menu-tires').addEventListener('click', function () {
@@ -2826,13 +3122,17 @@
 				if (!Number.isInteger(lap) || lap < 0 || lap > 5000) { window.alert('A lap number, please.'); return; }
 				body = { lap: lap };
 			}
-			RW.postJSON('/strategy/' + planId + '/retired', body)
-				.then(function (res) {
+			body.base = { retired_lap: state.plan.retired_lap === null || state.plan.retired_lap === undefined ? null : Number(state.plan.retired_lap) };
+			RWConflictUI.save(sheetPost, 'boxes', '/strategy/' + planId + '/retired', body, {
+				format: function (path, v) { return v === null || v === undefined ? 'In the race' : 'Retired on lap ' + v; },
+				theirs: function (c) { if (c.current) { state.plan = c.current; render(); } },
+				done: function (res) {
 					state.plan = res.plan;
 					adoptRevision(res.revision);
 					render();
-				})
-				.catch(function () { window.alert('Could not save. Check the connection.'); });
+				},
+				fail: function () { window.alert('Could not save. Check the connection.'); }
+			});
 		});
 	}
 
@@ -2880,7 +3180,7 @@
 
 	// A live session is expected while this sheet's race is on (from half an hour before the green flag to half an hour after the flag).
 	function sessionExpected() {
-		var start = state.plan.race_start_at ? Date.parse(String(state.plan.race_start_at).replace(' ', 'T') + 'Z') : null;
+		var start = state.plan.race_start_at ? RWTime.utcMs(state.plan.race_start_at) : null;
 		if (!start) { return false; }
 		var now = serverNow();
 		return now >= start - 1800000 && now <= start + Number(state.plan.race_length_ms || 0) + 1800000;
@@ -2915,11 +3215,13 @@
 				expected: sessionExpected()
 			}
 		});
+		state.chips = chips;
 		var cmd = $('fuel-command-status');
 		if (cmd && cmd.parentNode !== row) { row.appendChild(cmd); }
 		var sig = chips.map(function (c) { return c.id + c.level + c.label; }).join('|');
 		if (sig !== chipSig) {
 			chipSig = sig;
+			hub.publish('chips', chips);
 			Array.prototype.forEach.call(row.querySelectorAll('.pchip'), function (n) { row.removeChild(n); });
 			chips.forEach(function (c) {
 				var wrap = document.createElement('span');
@@ -2941,9 +3243,6 @@
 
 	// ── Race-control flags (Flagtronics via telemetry) ──────────────────────
 
-	var FLAG_STALE_S = 60;
-	// After a caution, the banner shows green this long.
-	var GREEN_SHOWN_MS = 30000;
 	var flagTimeFmt = (function () {
 		var opts = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
 		try {
@@ -2953,44 +3252,12 @@
 		}
 	})();
 
-	function clockLen(ms) {
-		var s = Math.max(0, Math.floor(ms / 1000));
-		var h = Math.floor(s / 3600);
-		var m = Math.floor(s / 60) % 60;
-		var sec = s % 60;
-		return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
-	}
 
-	// What the banner shows: one entry per flag worth shouting about. A
-	// caution or a flag for our car while it lasts; green for a short while
-	// after a caution ends; the receiver's own warnings (no signal, speeding).
-	function flagBannerItems(t, nowMs) {
-		var f = t && t.flags;
-		if (!f) { return []; }
-		var items = [];
-		var tr = f.track;
-		if (tr && ['yellow', 'purple', 'red', 'black', 'checkered', 'white'].indexOf(tr.level) >= 0) {
-			items.push({ kind: 'track', level: tr.level, label: tr.label, since: tr.start_ms });
-		} else if (tr && tr.level === 'green' && nowMs - tr.start_ms < GREEN_SHOWN_MS &&
-			(t.incidents || []).some(function (i) { return i.scope === 'track' && i.end_ms === tr.start_ms; })) {
-			items.push({ kind: 'track', level: 'green', label: 'Green', since: tr.start_ms });
-		}
-		if (f.car && f.car.level !== 'none' && f.car.level !== 'info') {
-			items.push({ kind: 'car', level: f.car.level, label: f.car.label + (t.car ? ' · ' + t.car : ''), since: f.car.start_ms, state: f.car.state });
-		}
-		// The flag station the car is passing: shown while it's a caution, never counted as a caution lap.
-		if (f.local && ['yellow', 'purple', 'red', 'black'].indexOf(f.local.level) >= 0) {
-			items.push({ kind: 'local', level: f.local.level, label: f.local.label + ' · flag station', since: f.local.start_ms });
-		}
-		if (f.device && f.device.level === 'warn') {
-			items.push({ kind: 'device', level: 'warn', label: f.device.label, since: f.device.start_ms });
-		}
-		return items;
-	}
+	// What the banner shows (public/js/sheet-kit.js).
+	var flagBannerItems = K.flagItems;
 
 	function renderFlags() {
 		renderFlagBanner();
-		renderFlagLog();
 	}
 
 	function renderFlagBanner() {
@@ -3000,6 +3267,10 @@
 		var items = flagBannerItems(t, serverNow());
 		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
 		var stale = seen !== null && seen > FLAG_STALE_S;
+		// The same flags keep their elements, so an arrival animation plays once, not on every poll (tickFlags updates the times).
+		var sig = JSON.stringify([stale, stale ? Math.round(seen / 60) : 0, items.map(function (it) { return [it.level, it.kind, it.state, it.label, it.since]; })]);
+		if (box.getAttribute('data-sig') === sig) { return; }
+		box.setAttribute('data-sig', sig);
 		box.textContent = '';
 		items.forEach(function (it) {
 			var el = cell('div', null, 'fb fb-' + it.level + ' fb-' + it.kind + (it.state ? ' fb-' + it.state : ''));
@@ -3018,63 +3289,19 @@
 	}
 
 	// Lengths count up between polls; ongoing ones stop counting once the data is stale.
-	function flagsUntil() {
-		var t = state.telemetry;
-		var seen = t && t.last_seen_at ? Date.parse(String(t.last_seen_at).replace(' ', 'T') + 'Z') : null;
-		return S.liveUntil(serverNow(), isFinite(seen) ? seen : null, FLAG_STALE_S);
-	}
+	function flagsUntil() { return K.flagsUntil(state.telemetry, serverNow()); }
 	// How long an ongoing flag has lasted: the one rule for the first draw and every tick.
 	function flagLen(since) {
 		return clockLen(flagsUntil() - Number(since));
 	}
 	function tickFlags() {
-		document.querySelectorAll('[data-since]').forEach(function (el) {
+		var banner = $('flag-banner');
+		if (!banner) { return; }
+		banner.querySelectorAll('[data-since]').forEach(function (el) {
 			el.textContent = flagLen(el.getAttribute('data-since'));
 		});
 	}
 
-	function renderFlagLog() {
-		var box = $('flag-log');
-		if (!box) { return; }
-		var incidents = (state.telemetry && state.telemetry.incidents) || [];
-		box.hidden = !incidents.length;
-		if (!incidents.length) { return; }
-		var now = flagsUntil();
-		// Totals per kind of caution, for the line above the table.
-		var totals = {};
-		var order = [];
-		incidents.forEach(function (i) {
-			if (i.scope !== 'track') { return; }
-			var key = i.label;
-			if (!totals[key]) { totals[key] = { n: 0, ms: 0, level: i.level }; order.push(key); }
-			totals[key].n += 1;
-			totals[key].ms += (i.end_ms || now) - i.start_ms;
-		});
-		var sum = $('flag-summary');
-		sum.textContent = '';
-		order.forEach(function (k) {
-			var chip = cell('span', null, 'fchip fchip-' + totals[k].level);
-			chip.appendChild(cell('b', totals[k].n + '×'));
-			chip.appendChild(document.createTextNode(' ' + k + ' · ' + clockLen(totals[k].ms)));
-			sum.appendChild(chip);
-		});
-		var body = $('flag-rows');
-		body.textContent = '';
-		incidents.forEach(function (i) {
-			var tr = document.createElement('tr');
-			if (i.end_ms === null) { tr.className = 'ongoing'; }
-			tr.appendChild(cell('td', flagTimeFmt.format(new Date(i.start_ms)), 'num'));
-			var what = cell('td');
-			what.appendChild(cell('span', i.label, 'fchip fchip-' + i.level));
-			if (i.scope !== 'track') { what.appendChild(cell('span', i.scope === 'car' || /speeding/.test(i.state) ? ' our car' : (i.scope === 'local' ? ' flag station' : ' flag receiver'), 'muted')); }
-			tr.appendChild(what);
-			var len = cell('td', i.end_ms ? clockLen(i.end_ms - i.start_ms) : flagLen(i.start_ms), 'num');
-			if (i.end_ms === null) { len.setAttribute('data-since', i.start_ms); }
-			tr.appendChild(len);
-			tr.appendChild(cell('td', i.laps ? (i.laps[0] === i.laps[1] ? 'lap ' + i.laps[0] : 'laps ' + i.laps[0] + '–' + i.laps[1]) : '', 'num'));
-			body.appendChild(tr);
-		});
-	}
 
 	// The submit button says when "Add lap" will complete a telemetry row.
 	function labelSubmit() {
@@ -3085,38 +3312,21 @@
 				: 'Complete lap (' + fmt(Number(w.lap_ms)) + (w.lap_source === 'official' ? ' official' : ' from telemetry') + ')');
 	}
 
+	// The header line: who is on the sheet, and this page's sending state.
 	function renderControl() {
 		var box = $('control');
 		box.textContent = '';
-		var e = state.editor;
-		var line = document.createElement('span');
-		line.className = 'edit';
-		if (e.is_me) {
-			line.appendChild(cell('span', 'You', 'who'));
-			line.appendChild(document.createTextNode(' in control'));
-			line.title = 'You are in control: everyone else sees your laps within a few seconds.';
-		} else if (e.active) {
-			line.appendChild(cell('span', e.name, 'who'));
-			line.appendChild(document.createTextNode(' editing'));
-			line.title = e.name + ' is entering laps. You are viewing.';
-		} else {
-			line.appendChild(document.createTextNode('Nobody editing'));
-			line.title = 'Nobody is entering laps.';
-		}
+		var line = cell('span', window.PresenceCore.header(state.presence), 'edit');
+		line.title = 'Everyone with this sheet open. Anyone who can edit types at once; a clash on one value asks which to keep.';
 		box.appendChild(line);
 
-		if (boot.canEdit) {
-			var btn = document.createElement('button');
-			btn.type = 'button';
-			btn.className = 'btn btn-small' + (e.is_me ? '' : ' btn-primary');
-			btn.textContent = e.is_me ? 'Hand off' : (e.active ? 'Take over' : 'Take control');
-			btn.addEventListener('click', e.is_me ? release : take);
-			box.appendChild(btn);
-		}
-
 		var pending = Object.keys(state.outbox).length;
+		var held = Object.keys(state.conflicts).length;
 		var sync = cell('span', '', 'sync-state');
-		if (state.problem) {
+		if (held) {
+			sync.textContent = held + (held === 1 ? ' lap needs' : ' laps need') + ' an answer (Lap list)';
+			sync.className += ' pending';
+		} else if (state.problem) {
 			sync.textContent = state.problem;
 			sync.className += ' pending';
 		} else if (pending) {
@@ -3126,12 +3336,12 @@
 			sync.textContent = 'Connection lost — retrying';
 			sync.className += ' pending';
 		} else {
-			sync.textContent = e.is_me ? 'All laps saved' : 'Live';
+			sync.textContent = boot.canEdit ? 'All laps saved' : 'Live';
 			sync.className += ' ok';
 		}
 		box.appendChild(sync);
 
-		form.hidden = !e.is_me;
+		form.hidden = !boot.canEdit;
 	}
 
 	// ── Lap entry ───────────────────────────────────────────────────────────
@@ -3307,7 +3517,7 @@
 		// ticked for a refuel, its note.
 		var pit = f.pit.checked || !!(waiting && Number(waiting.is_pit));
 		if (waiting && values.dash_fuel_used_l === null) { values.dash_fuel_used_l = waiting.dash_fuel_used_l; }
-		return IE.withSeen(Object.assign({
+		var built = IE.withSeen(Object.assign({
 			id: editing ? editing.id : RW.uuid(),
 			seq: editing ? editing.seq : nextSeq(),
 			// Completing a waiting row keeps the flag race control showed over
@@ -3324,9 +3534,33 @@
 			entered_ms: editing && editing.entered_ms ? editing.entered_ms : serverNow(),
 			notes: f.notes.value.trim() || (waiting ? waiting.notes : null) || null
 		}, values), seen);
+		if (state.editingId && seen && seen.base) { built.opened = seen.base; }
+		return built;
+	}
+
+	// The lap fields a save sends its base for: the row as this page last had it from the server.
+	var LAP_BASE = ['flag', 'driver_person_id', 'driver_carried', 'lap_ms', 'is_pit', 'full_tank', 'fuel_save', 'excluded',
+		'fuel_in_car_l', 'fuel_added_l', 'seconds_plugged', 'dash_fuel_used_l', 'notes', 'stop_data', 'deleted'];
+
+	// What an editor (a cell, or the lap form on a row) opened with: the flags the server checks, and the row as
+	// the server had it then, the base its save is merged from. A change someone else saves while it is open is
+	// then a conflict, not overwritten.
+	function openedSeen(lap) {
+		var seen = IE.seenOf(lap);
+		var stored = state.server[lap.id];
+		if (stored) { seen.base = CF.baseOf(stored, LAP_BASE); }
+		return seen;
 	}
 
 	function queue(lap) {
+		// The base is taken at the first edit (when its editor opened) and kept through later edits until the
+		// server confirms the lap.
+		var prev = state.outbox[lap.id];
+		var stored = state.server[lap.id];
+		var opened = lap.opened;
+		delete lap.opened;
+		lap.base = CF.lapBase(prev, opened, stored, LAP_BASE);
+		delete state.conflicts[lap.id];
 		lap._v = Date.now() + Math.random();
 		state.outbox[lap.id] = lap;
 		saveOutbox();
@@ -3356,7 +3590,7 @@
 		var lap = find(id);
 		if (!lap) { return; }
 		state.editingId = id;
-		state.editSeen = IE.seenOf(lap);
+		state.editSeen = openedSeen(lap);
 		setFlag(lap.flag || 'G');
 		f.driver.value = lap.driver_person_id || '';
 		driverPrefilled = null;
@@ -3442,7 +3676,7 @@
 
 	var FLAG_CHOICES = [['G', 'Green'], ['Y', 'Yellow'], ['GY', 'Green, then yellow'], ['YG', 'Yellow, then green'], ['R', 'Red flag'], ['B', 'Black flag'], ['P', 'Pace lap']];
 	// open: the editor's cell {id, key, kind, seen, el, pop, error}. flash: the cell just saved.
-	var inline = { open: null, draft: null, flash: null, rendering: false, tip: null };
+	var inline = { open: null, flash: null, rendering: false };
 	// Used dash as the editor opens it: the row's reading as the car's dash shows
 	// it (anchored to typed readings, counted from the driver's reset), which is
 	// what anybody types there. The cell itself shows it from the line.
@@ -3484,7 +3718,9 @@
 		if (!res.changed) { return { saved: false }; }
 		if (before) { before(); }
 		inline.flash = { id: id, key: key };
-		queue(IE.withSeen(res.lap, seen || IE.seenOf(lap)));
+		var sent = IE.withSeen(res.lap, seen || IE.seenOf(lap));
+		if (seen && seen.base) { sent.opened = seen.base; }
+		queue(sent);
 		return { saved: true };
 	}
 
@@ -3502,22 +3738,33 @@
 			if (text) { state.planned[seq] = text; } else { delete state.planned[seq]; }
 		}
 		render();
-		RW.postJSON('/strategy/' + planId + '/planned-note', onRow ? { seq: seq, note: text, replaces: replaces } : { seq: seq, note: text })
-			.then(function (res) {
+		var undo = function () {
+			if (!onRow) {
+				if (was) { state.planned[seq] = was; } else { delete state.planned[seq]; }
+			}
+		};
+		// base.note: the note as this page had it, so someone else's newer note is asked about, not overwritten.
+		var body = onRow ? { seq: seq, note: text, replaces: replaces } : { seq: seq, note: text, base: { note: was || null } };
+		body.client = clientId;
+		typing.saved();
+		RWConflictUI.save(sheetPost, 'laps', '/strategy/' + planId + '/planned-note', body, {
+			held: function () { undo(); render(); },
+			theirs: function (c) {
+				if (c.current && c.current.note) { state.planned[seq] = c.current.note; } else { delete state.planned[seq]; }
+				render();
+			},
+			done: function (res) {
 				state.planned = res.planned_notes;
 				adoptRevision(res.revision, !!res.appended);
 				render();
-			})
-			.catch(function (err) {
-				var lost = err.status === 409 && err.data && err.data.editor;
-				if (lost) { state.editor = err.data.editor; }
-				if (!onRow) {
-					if (was) { state.planned[seq] = was; } else { delete state.planned[seq]; }
-				}
-				state.problem = lost ? 'You are no longer in control. That note was not saved.' : 'Offline. That note was not saved.';
+			},
+			fail: function () {
+				undo();
+				state.problem = 'Offline. That note was not saved.';
 				render();
 				poll();
-			});
+			}
+		});
 		return { saved: true };
 	}
 
@@ -3531,9 +3778,9 @@
 	function closeInline(save) {
 		var o = inline.open;
 		if (!o) { return true; }
-		var moved = save && o.el && state.editor.is_me && o.moved ? IE.movedNoteSave(o.moved, o.el.value) : null;
+		var moved = save && o.el && boot.canEdit && o.moved ? IE.movedNoteSave(o.moved, o.el.value) : null;
 		var res = moved ? savePlannedNote(moved.seq, moved.note, dropInline, o.id, moved.replaces)
-			: (save && o.el && state.editor.is_me ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline, o.opening) : { saved: false });
+			: (save && o.el && boot.canEdit ? saveCell(o.id, o.key, o.el.value, o.seen, dropInline, o.opening) : { saved: false });
 		if (res.error) {
 			o.error = res.error;
 			paintInlineError();
@@ -3564,8 +3811,7 @@
 		if (!closeInline(true)) { return; }
 		var lap = find(id) || sheetRow(id);
 		if (!lap) { return; }
-		hideTip();
-		inline.open = { id: id, key: key, kind: kind, seen: IE.seenOf(lap), el: null, pop: null, error: '' };
+		inline.open = { id: id, key: key, kind: kind, seen: openedSeen(lap), el: null, pop: null, error: '' };
 		render();
 		focusInline(true);
 	}
@@ -3695,7 +3941,7 @@
 		el.addEventListener('blur', function () {
 			// A redraw takes the element out and puts it back; only a real move away saves.
 			setTimeout(function () {
-				if (inline.open && inline.open.el === el && !inline.rendering && document.activeElement !== el) { closeInline(true); }
+				if (inline.open && inline.open.el === el && !inline.rendering && !focusIn(el)) { closeInline(true); }
 			}, 0);
 		});
 		return el;
@@ -3739,10 +3985,9 @@
 		pop.addEventListener('keydown', onEditorKey);
 		pop.addEventListener('focusout', function () {
 			setTimeout(function () {
-				if (inline.open && inline.open.pop === pop && !inline.rendering && !pop.contains(document.activeElement)) { dropInline(); render(); }
+				if (inline.open && inline.open.pop === pop && !inline.rendering && !focusIn(pop)) { dropInline(); render(); }
 			}, 0);
 		});
-		document.body.appendChild(pop);
 		return pop;
 	}
 	function syncPitBoxes(o, lap) {
@@ -3752,18 +3997,21 @@
 		full.checked = !!Number(lap.full_tank);
 		full.disabled = !on;
 	}
+	// Placed in the cell's own document and window (a popped-out lap list is in another).
 	function placePopover(o, td) {
-		var box = td.getBoundingClientRect();
 		var pop = o.pop;
-		pop.style.left = Math.max(4, Math.min(box.left, window.innerWidth - pop.offsetWidth - 4)) + 'px';
+		var doc = td.ownerDocument, win = doc.defaultView || window;
+		if (pop.parentNode !== doc.body) { doc.body.appendChild(pop); }
+		var box = td.getBoundingClientRect();
+		pop.style.left = Math.max(4, Math.min(box.left, win.innerWidth - pop.offsetWidth - 4)) + 'px';
 		var below = box.bottom + 2;
-		pop.style.top = (below + pop.offsetHeight > window.innerHeight && box.top > pop.offsetHeight ? box.top - pop.offsetHeight - 2 : below) + 'px';
+		pop.style.top = (below + pop.offsetHeight > win.innerHeight && box.top > pop.offsetHeight ? box.top - pop.offsetHeight - 2 : below) + 'px';
 	}
 
 	function inlineCaret() {
 		var o = inline.open;
 		var el = o && o.el;
-		if (!el || document.activeElement !== el) { return null; }
+		if (!el || !focusIn(el)) { return null; }
 		return { start: el.selectionStart, end: el.selectionEnd };
 	}
 	// After a redraw: focus is back where it was, with the same part of the text selected.
@@ -3793,62 +4041,6 @@
 		}
 	}
 
-	// Lost control (someone took over) with a value half typed: it stays in its
-	// cell as a marked draft that is not queued, so the other editor's row is
-	// never overwritten from here. It is dropped if the row changes, and comes
-	// back as an open editor, still unsaved, when this browser takes control again.
-	function settleInlineDraft() {
-		if (inline.rendering) { return; }
-		var o = inline.open;
-		if (o && !state.editor.is_me) {
-			var lap = find(o.id);
-			if (o.el && lap && o.el.value !== IE.initialText(lap, o.key, inlineText)) { inline.draft = IE.makeDraft(lap, o.key, o.el.value); }
-			dropInline();
-		}
-		var d = inline.draft;
-		if (!d) { return; }
-		var now = find(d.id);
-		if (!IE.draftAlive(d, now)) { inline.draft = null; return; }
-		var row = sheetRow(d.id);
-		if (state.editor.is_me && row && IE.kindOf(d.key, row)) {
-			inline.draft = null;
-			inline.open = { id: d.id, key: d.key, kind: IE.kindOf(d.key, row), seen: IE.seenOf(now), el: null, pop: null, error: '' };
-			inline.open.el = buildInput(inline.open, now);
-			inline.open.el.value = d.value;
-			setTimeout(function () { focusInline(false); }, 0);
-		}
-	}
-
-	// A viewer's click: say who is editing and offer the existing take-over, nothing more.
-	function showTip(td) {
-		hideTip();
-		var tip = document.createElement('div');
-		tip.className = 'ie-tip';
-		tip.setAttribute('role', 'status');
-		var e = state.editor;
-		tip.appendChild(document.createTextNode(e.active ? e.name + ' is editing' : 'Nobody is editing'));
-		var btn = cell('button', e.active ? 'Take over' : 'Take control', 'btn btn-small');
-		btn.type = 'button';
-		btn.addEventListener('click', function () { hideTip(); take(); });
-		tip.appendChild(document.createTextNode(' · '));
-		tip.appendChild(btn);
-		document.body.appendChild(tip);
-		var box = td.getBoundingClientRect();
-		tip.style.left = Math.max(4, Math.min(box.left, window.innerWidth - tip.offsetWidth - 4)) + 'px';
-		tip.style.top = (box.bottom + 2 + tip.offsetHeight > window.innerHeight ? box.top - tip.offsetHeight - 2 : box.bottom + 2) + 'px';
-		inline.tip = { el: tip, timer: setTimeout(hideTip, 7000) };
-	}
-	function hideTip() {
-		if (!inline.tip) { return; }
-		clearTimeout(inline.tip.timer);
-		inline.tip.el.remove();
-		inline.tip = null;
-	}
-	document.addEventListener('mousedown', function (e) {
-		if (inline.tip && !inline.tip.el.contains(e.target)) { hideTip(); }
-	}, true);
-	document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hideTip(); } });
-
 	$('sheet-body').addEventListener('click', function (e) {
 		var td = e.target.closest ? e.target.closest('td[data-col]') : null;
 		var id = td && td.parentNode.dataset.lapId;
@@ -3857,7 +4049,6 @@
 		var row = sheetRow(id);
 		var kind = row && IE.kindOf(key, row);
 		if (!kind) { return; }
-		if (!state.editor.is_me) { showTip(td); return; }
 		// The tick saves itself on change; a click beside it toggles it.
 		if (kind === 'toggle') {
 			if (e.target.type !== 'checkbox') { saveCell(id, 'incl', !!row.excluded); }
@@ -3891,7 +4082,7 @@
 	function summary() {
 		try {
 			var o = S.stats(state.plan, merged()).overall;
-			return { best_ms: o.bestMs, fuel_per_lap_l: o.fuelPerLap, fuel_laps: o.fuelLaps };
+			return { best_ms: o.bestMs, avg_green_ms: o.avgGreenMs, fuel_per_lap_l: o.fuelPerLap, fuel_laps: o.fuelLaps };
 		} catch (e) {
 			return null;
 		}
@@ -3907,54 +4098,57 @@
 		var p = state.plan;
 		var same = function (a, b, tol) { return (a === null || a === undefined) ? (b === null || b === undefined) : (b !== null && b !== undefined && Math.abs(a - b) <= tol); };
 		var stored = function (v) { return v === null || v === undefined || v === '' ? null : Number(v); };
-		if (same(now.best_ms, stored(p.summary_best_ms), 0.5) && same(now.fuel_per_lap_l, stored(p.summary_fuel_per_lap_l), 0.0001)) { return; }
+		if (same(now.best_ms, stored(p.summary_best_ms), 0.5) && same(now.avg_green_ms, stored(p.summary_avg_green_ms), 0.5) && same(now.fuel_per_lap_l, stored(p.summary_fuel_per_lap_l), 0.0001)) { return; }
 		var key = JSON.stringify(now);
 		if (summarySent === key) { return; }
 		summarySent = key;
-		RW.postJSON('/strategy/' + planId + '/summary', { summary: now }).then(function () {
+		// rev: the sheet as worked out; the server keeps it only while that is still the sheet's revision.
+		RW.postJSON('/strategy/' + planId + '/summary', { summary: now, rev: state.revision }).then(function (res) {
+			if (!res.kept) { summarySent = null; return; }
 			p.summary_best_ms = now.best_ms;
+			p.summary_avg_green_ms = now.avg_green_ms;
 			p.summary_fuel_per_lap_l = now.fuel_per_lap_l;
 		}).catch(function () { summarySent = null; });
 	}
 
+	// A big batch of laps on a slow link takes longer than a poll; a resend is harmless (laps are stored by id).
+	var LAPS_TIMEOUT_MS = 60000;
+
 	function sync() {
-		var ids = Object.keys(state.outbox);
-		if (!ids.length || state.syncing || !state.editor.is_me) {
+		var before = Object.keys(state.outbox).length;
+		saveOutbox();
+		if (Object.keys(state.outbox).length !== before) { render(); }
+		// A lap waiting for an answer to a conflict is not sent until it gets one.
+		var ids = Object.keys(state.outbox).filter(function (id) { return !state.conflicts[id]; });
+		if (!ids.length || state.syncing || !boot.canEdit) {
 			renderControl();
 			return;
 		}
 		state.syncing = true;
 		var sent = {};
-		ids.forEach(function (id) { sent[id] = state.outbox[id]._v; });
-		RW.postJSON('/strategy/' + planId + '/laps', { laps: ids.map(function (id) { return strip(state.outbox[id]); }), summary: summary() })
+		var bodies = {};
+		ids.forEach(function (id) { sent[id] = state.outbox[id]._v; bodies[id] = strip(state.outbox[id]); });
+		typing.saved();
+		RW.postJSON('/strategy/' + planId + '/laps', { laps: ids.map(function (id) { return strip(state.outbox[id]); }), summary: summary(), summary_rev: state.revision, client: clientId }, { timeoutMs: LAPS_TIMEOUT_MS })
 			.then(function (res) {
-				var stored = {};
-				(res.laps || []).forEach(function (l) { stored[l.id] = l; });
-				(res.saved || []).forEach(function (id) {
-					var lap = state.outbox[id];
-					// Only clear it if it wasn't edited again while the request was out.
-					if (lap && lap._v === sent[id]) {
-						if (lap.deleted) {
-							delete state.server[id];
-						} else {
-							// The row as the server has it, with anything telemetry filled.
-							state.server[id] = stored[id] || strip(lap);
-						}
-						delete state.outbox[id];
-					}
+				// Laps sent unchanged since leave the outbox; one edited again meanwhile is rebased on what landed
+				// (or moved to the row it merged into), so it doesn't clash with this tab's own save.
+				var settled = CF.settleLaps(state.outbox, res, sent, bodies, LAP_BASE);
+				state.outbox = settled.outbox;
+				Object.keys(settled.server).forEach(function (id) {
+					if (settled.server[id] === null) { delete state.server[id]; } else { state.server[id] = settled.server[id]; }
 				});
 				(res.rejected || []).forEach(function (id) { delete state.outbox[id]; });
 				// Rows telemetry had added for laps just sent: the sent laps replaced them.
 				(res.absorbed || []).forEach(function (id) { delete state.server[id]; });
-				adoptRevision(res.revision, (res.absorbed || []).length > 0);
+				var mergedInto = res.merged_into || {};
+				(res.conflicts || []).forEach(holdLap);
+				adoptRevision(res.revision, (res.absorbed || []).length > 0 || Object.keys(mergedInto).length > 0 || (res.conflicts || []).length > 0);
 				state.problem = null;
 				state.offline = false;
 			})
 			.catch(function (err) {
-				if (err.status === 409 && err.data && err.data.editor) {
-					state.editor = err.data.editor;
-					state.problem = 'You are no longer in control. Unsent laps are kept on this device.';
-				} else if (err.status === 401) {
+				if (err.status === 401) {
 					state.problem = 'Signed out. Sign in again (in another tab) to send laps.';
 				} else if (err.status === 419) {
 					state.problem = 'Page expired. Reload to keep sending (unsent laps are kept).';
@@ -3966,8 +4160,56 @@
 			.then(function () {
 				state.syncing = false;
 				saveOutbox();
+				publishConn();
 				render();
 			});
+	}
+
+	/**
+	 * A lap the server refused because someone else changed the same field (or logged the same lap): held in
+	 * the outbox, not sent again, with the question in the Lap list. "Use mine" sends it again over theirs;
+	 * "Keep theirs" drops it and takes their row.
+	 */
+	function holdLap(c) {
+		var id = c.sent_id || c.record.id;
+		var lap = state.outbox[id];
+		if (!lap) { return; }
+		state.conflicts[id] = c;
+		RWConflictUI.show('laps', c, {
+			format: function (path, v) {
+				if (v === null || v === undefined || v === '') { return '(blank)'; }
+				if (path === 'lap_ms') { return fmt(Number(v)); }
+				if (/_l$/.test(path)) { return fuel(Number(v)) + ' ' + U.fuel; }
+				if (path === 'driver_person_id') { return driverNames[v] || 'Another driver'; }
+				if (/^(is_pit|full_tank|fuel_save|excluded|deleted)$/.test(path)) { return Number(v) ? 'Yes' : 'No'; }
+				return typeof v === 'object' ? JSON.stringify(v) : String(v);
+			},
+			onMine: function () {
+				var again = CF.resolve(c, 'mine', state.outbox[id] || lap);
+				delete state.conflicts[id];
+				delete state.outbox[id];
+				again._v = Date.now() + Math.random();
+				state.outbox[again.id] = again;
+				saveOutbox();
+				render();
+				sync();
+			},
+			onTheirs: function () {
+				delete state.conflicts[id];
+				delete state.outbox[id];
+				if (c.current && c.current.id) {
+					if (c.current.deleted) { delete state.server[c.current.id]; } else { state.server[c.current.id] = c.current; }
+				}
+				saveOutbox();
+				render();
+				poll();
+			}
+		});
+	}
+
+	/** The connection to RaceWorks, for the control screen's alert strip ("conn"): offline, and why. */
+	function publishConn() {
+		hub.publish('conn', { offline: !!state.offline, problem: state.problem || null });
 	}
 
 	function poll() {
@@ -3975,7 +4217,10 @@
 		// Live logger values: ask only for laps after the newest we have, for the columns we show.
 		var lg = state.plan && state.plan.logger;
 		var loggerQs = lg && lg.live ? '&logger_after=' + (lg.cursor || 0) + '&logger_cols=' + encodeURIComponent((state.plan.data_columns || []).join('\n')) : '';
-		RW.getJSON('/strategy/' + planId + '/state?rev=' + state.revision + loggerQs)
+		// Who this tab is, where it is typing, and whether it has a live official-timing feed (the writer lease).
+		var feed = RW.timingFeedLive && RW.timingFeedLive() ? '&feed=1' : '';
+		var editing = typing.param();
+		RW.getJSON('/strategy/' + planId + '/state?rev=' + state.revision + '&client=' + clientId + (editing ? '&editing=' + encodeURIComponent(editing) : '') + feed + loggerQs)
 			.then(function (res) {
 				if (res.nowMs) {
 					// Assume the server read its clock halfway through the round trip.
@@ -3983,9 +4228,14 @@
 				}
 				if (res.runs) { state.runs = res.runs; }
 				if (res.planned_notes) { state.planned = res.planned_notes; }
-				var wasMe = state.editor.is_me;
-				state.editor = res.editor;
-				if (res.telemetry) { state.telemetry = res.telemetry; }
+				state.presence = res.presence || [];
+				state.writer = res.writer || null;
+				// Every poll, not only those that redraw: someone starting or stopping typing changes no revision.
+				safely('presence', paintPresence);
+				if (res.telemetry) {
+					state.telemetry = res.telemetry;
+					fuelPress.seen(res.telemetry.fuel_commands || [], asked);
+				}
 				if (res.stream) { document.dispatchEvent(new CustomEvent('rw:stream', { detail: res.stream })); }
 				if (res.laps && res.revision >= state.revision) {
 					state.server = {};
@@ -4001,60 +4251,15 @@
 					if (Number(wasTiming) !== Number(res.plan.timing_fill)) { announcePlan(); }
 				}
 				state.offline = false;
-				if (!wasMe && state.editor.is_me) { fillDrivers(); }
 				if (state.problem && state.problem.indexOf('Offline') === 0) { state.problem = null; }
+				publishConn();
 				render();
 				sync();
 			})
 			.catch(function () {
 				state.offline = true;
+				publishConn();
 				renderControl();
-			});
-	}
-
-	function take() {
-		RW.postJSON('/strategy/' + planId + '/control', { action: 'take' })
-			.catch(function (err) {
-				if (err.status === 409 && err.data && err.data.editor) {
-					if (!window.confirm(err.data.editor.name + ' is entering laps. Take over? They will switch to viewing.')) {
-						return null;
-					}
-					return RW.postJSON('/strategy/' + planId + '/control', { action: 'take', force: true });
-				}
-				throw err;
-			})
-			.then(function (res) {
-				if (res && res.editor) {
-					state.editor = res.editor;
-					state.problem = null;
-					fillDrivers();
-					render();
-					sync();
-					f.lap.focus();
-				}
-			})
-			.catch(function () { state.problem = 'Could not take control. Check the connection.'; renderControl(); });
-	}
-
-	function release() {
-		var pending = Object.keys(state.outbox).length;
-		if (pending && !window.confirm(pending + ' laps have not been sent yet. Hand off anyway? They stay on this device.')) {
-			return;
-		}
-		RW.postJSON('/strategy/' + planId + '/control', { action: 'release' })
-			.then(function (res) { state.editor = res.editor; render(); })
-			.catch(function () { state.problem = 'Could not hand off. Check the connection.'; renderControl(); });
-	}
-
-	function heartbeat() {
-		if (!state.editor.is_me) { return; }
-		RW.postJSON('/strategy/' + planId + '/control', { action: 'heartbeat' })
-			.catch(function (err) {
-				if (err.status === 409 && err.data && err.data.editor) {
-					state.editor = err.data.editor;
-					state.problem = 'Someone else took control.';
-					render();
-				}
 			});
 	}
 
@@ -4077,6 +4282,34 @@
 		a.remove();
 	});
 
+	// ── The windows this file draws (public/js/sheet-windows.js) ───────────
+	// Their drawing lives here with the sheet's state; opening one redraws the
+	// sheet, since some (the timeline, the lap list) lay out by their size.
+	var redrawQueued = false;
+	function redrawSoon() {
+		if (redrawQueued) { return; }
+		redrawQueued = true;
+		setTimeout(function () { redrawQueued = false; render(); }, 0);
+	}
+	var ALL_MODES = ['race', 'practice', 'qualifying'];
+	[
+		['boxes', 'Summary', ALL_MODES, false, 'hdr'],
+		['timeline', 'Timeline', ALL_MODES, false, 'hdr'],
+		['lap-clock', 'Lap clock', ALL_MODES, false, 'hdr'],
+		['laps', 'Lap list', ALL_MODES, true, ''],
+		['tires', 'Tires', ALL_MODES, false, ''],
+		['runs', 'Practice runs', ['practice'], true, ''],
+		['fuel-plan', 'Fuel plan', ALL_MODES, true, ''],
+		['pressures', 'Tire pressures', ALL_MODES, true, '']
+	].forEach(function (w) {
+		var draw = redrawSoon;
+		// The long page opens the Tires panel from its menu; in a window it is simply open.
+		if (w[0] === 'tires' && document.getElementById('screen-dock')) {
+			draw = function (el) { el.hidden = false; state.tiresOpen = true; redrawSoon(); };
+		}
+		window.RWWindows.register({ id: w[0], title: w[1], modes: w[2], entry: w[3], wrap: w[4], render: draw });
+	});
+
 	// ── Start ───────────────────────────────────────────────────────────────
 
 	fillDrivers();
@@ -4085,13 +4318,19 @@
 	sync();
 	(function loop() {
 		poll();
-		setTimeout(loop, state.editor.is_me ? POLL_EDIT_MS : POLL_VIEW_MS);
+		setTimeout(loop, POLL_MS);
 	})();
-	setInterval(heartbeat, HEARTBEAT_MS);
 	setInterval(function () { safely('lap clock', tickLapClock); }, 250);
 	setInterval(function () { safely('flags', tickFlags); }, 1000);
 	setInterval(function () { safely('stop time', tickStopTime); }, 1000);
 	setInterval(function () { safely('pinned line', paintPinned); }, 1000);
 	setInterval(sync, 5000);
+	// Stay "live" to the sheet's other tabs, and take over laps a closed tab left unsent.
+	setInterval(function () {
+		var before = Object.keys(state.outbox).length;
+		state.outbox = outboxStore.adopt(state.outbox);
+		saveOutbox();
+		if (Object.keys(state.outbox).length !== before) { render(); sync(); }
+	}, 30000);
 	window.addEventListener('online', sync);
 })();

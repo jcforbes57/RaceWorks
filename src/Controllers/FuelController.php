@@ -97,7 +97,7 @@ final class FuelController {
 				}
 			}
 			// Tell open strategy sheets to pick up the new fuel numbers.
-			$s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = (SELECT plan_id FROM fuel_stops WHERE id = :stop) AND team_id = :team_id', ['stop' => $stopId]);
+			\RaceWorks\Plans::touch($s, (string) $s->value('SELECT plan_id FROM fuel_stops WHERE id = :stop AND team_id = :team_id', ['stop' => $stopId]));
 		});
 		if ($changed) {
 			scope()->audit('fuel_stops', $stopId, 'update', ['name' => 'jug weights for stop ' . $stop['stop_no']]);
@@ -119,7 +119,7 @@ final class FuelController {
 				'UPDATE fuel_stops SET stop_no = stop_no - 1 WHERE team_id = :team_id AND plan_id = :plan AND stop_no > :no ORDER BY stop_no',
 				['plan' => $planId, 'no' => $stop['stop_no']],
 			);
-			$s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :plan AND team_id = :team_id', ['plan' => $planId]);
+			\RaceWorks\Plans::touch($s, $planId);
 		});
 		flash('Stop ' . $stop['stop_no'] . ' deleted. Later stops were renumbered.');
 		return redirect('/strategy/' . $planId . '/fuel');

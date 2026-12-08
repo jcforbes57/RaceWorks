@@ -89,6 +89,10 @@ return function (Router $r): void {
 	// The signed-in person's own settings (any role; they follow the login, not the team).
 	$r->get('/me/prefs/sheet-layout', [MeController::class, 'sheetLayout']);
 	$r->post('/me/prefs/sheet-layout', [MeController::class, 'sheetLayout']);
+	$r->get('/me/prefs/sheet-screen', [MeController::class, 'sheetScreen']);
+	$r->post('/me/prefs/sheet-screen', [MeController::class, 'sheetScreen']);
+	$r->get('/me/prefs/sheet-folds', [MeController::class, 'sheetFolds']);
+	$r->post('/me/prefs/sheet-folds', [MeController::class, 'sheetFolds']);
 
 	// ── Add / edit / delete for everything in src/Resources.php ───────────────
 	// Registered before the detail pages below so "/tracks/new" is never
@@ -201,19 +205,24 @@ return function (Router $r): void {
 	// ── Strategy ──────────────────────────────────────────────────────────────
 	$r->get('/strategy', [StrategyController::class, 'index']);
 	$r->get('/strategy/{id}', [StrategyController::class, 'show']);
+	$r->get('/strategy/{id}/screen', [StrategyController::class, 'screen']);
 	$r->get('/strategy/{id}/state', [StrategyController::class, 'state']);
 	$r->post('/strategy/{id}/laps', [StrategyController::class, 'saveLaps'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/planned-note', [StrategyController::class, 'savePlannedNote'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/summary', [StrategyController::class, 'summary'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/weather', [StrategyController::class, 'weather']);
+	$r->get('/strategy/{id}/redmist-token', [StrategyController::class, 'redmistToken']);
+	$r->get('/strategy/{id}/pit-stops.json', [StrategyController::class, 'pitStops']);
 	$r->get('/strategy/{id}/race-control', [StrategyController::class, 'raceControl']);
 	$r->get('/strategy/{id}/map', [TrackMapController::class, 'page']);
 	$r->get('/strategy/{id}/map.json', [TrackMapController::class, 'json']);
-	$r->post('/strategy/{id}/control', [StrategyController::class, 'control'], ['perm' => 'strategy.edit']);
+	$r->get('/strategy/{id}/fixes.json', [TrackMapController::class, 'fixes']);
+	$r->get('/strategy/{id}/speed-profile.json', [TrackMapController::class, 'speedProfile']);
 	$r->get('/strategy/{id}/export', [StrategyController::class, 'export']);
 	$r->post('/strategy/{id}/session', [StrategyController::class, 'logSession'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/drivers', [StrategyController::class, 'saveDrivers'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/tires', [StrategyController::class, 'saveTires'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/fueling', [StrategyController::class, 'setFueling'], ['perm' => 'core.edit']);   // the event's fueling mode, for every sheet at it
 	$r->post('/strategy/{id}/fuel-plan', [StrategyController::class, 'saveFuelPlan'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/retired', [StrategyController::class, 'saveRetired'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/logger', [StrategyController::class, 'logger']);

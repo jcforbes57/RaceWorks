@@ -72,6 +72,16 @@ final class Resources {
 		return count($units) === 1 ? $units[0] : null;
 	}
 
+	/** A Red Mist event id from a pasted link (redmist.racing/event/540) or a bare number; null if neither. Matches RedMist.eventIdFrom(). */
+	public static function redmistEventId(string $text): ?int {
+		$text = trim($text);
+		if (preg_match('#/event/(\d+)#i', $text, $m) || preg_match('/^(\d+)$/', $text, $m) || preg_match('/eventId=(\d+)/i', $text, $m)) {
+			$id = (int) $m[1];
+			return $id > 0 && $id <= 4294967295 ? $id : null;
+		}
+		return null;
+	}
+
 	/**
 	 * One "race control tab" choice per event day, when the event's series
 	 * has a race control sheet: blank = automatic (shows which tab that is).
@@ -301,6 +311,10 @@ final class Resources {
 					'tire_rules' => ['label' => 'Rules: tire allocation and notes', 'type' => 'textarea', 'wide' => true, 'rows' => 5,
 						'placeholder' => "Dry practice: 12 registered sets + joker\nDry Q+R: 3 sets + joker; R1 tire must be the Q tire"],
 				],
+				// Run sheets show the series' tire minimums.
+				'after_save' => function (string $id): void {
+					\RaceWorks\Plans::touchSeries(scope(), $id);
+				},
 				'trail' => fn () => [['Events', '/events'], ['Series', '/series']],
 			],
 
@@ -451,6 +465,12 @@ final class Resources {
 						'help' => 'Paste the event\'s Race Monitor live timing link (or its number). Run sheets show the field: running order, gaps around our car and where a stop would put us.',
 						'after' => '<div class="rm-finder"><button type="button" class="btn" id="rm-find" data-url="' . e(url('/race-monitor/find')) . '">Find</button> <span id="rm-find-msg" class="small muted"></span><div id="rm-find-list"></div></div>'
 							. '<script src="' . e(asset('js/rm-finder.js')) . '" defer></script>'],
+					'redmist_event' => ['label' => 'Red Mist event', 'max' => 255, 'placeholder' => 'https://redmist.racing/event/540',
+						'help' => 'Paste the event\'s Red Mist link (or its number), or pick it with Suggest or Browse (any series on Red Mist). When set, run sheets read live timing from Red Mist first and fall back to Race Monitor.',
+						'after' => '<div class="rm-finder"><button type="button" class="btn" id="redmist-find">Suggest</button> <button type="button" class="btn" id="redmist-browse">Browse</button> <select id="redmist-org" aria-label="Red Mist organization"><option value="">Any series</option></select> <span id="redmist-find-msg" class="small muted"></span><div id="redmist-find-list"></div><div id="redmist-find-note" class="small muted"></div></div>'
+							. '<script src="' . e(asset('js/rmonitor.js')) . '" defer></script><script src="' . e(asset('js/msgpack.js')) . '" defer></script>'
+							. '<script src="' . e(asset('js/redmist.js')) . '" defer></script>'
+							. '<script src="' . e(asset('js/redmist-finder.js')) . '" defer></script>'],
 				] + self::raceControlTabFields($row),
 				'defaults' => fn () => ['status' => 'planned', 'fueling' => 'rig'],
 				'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
@@ -461,6 +481,17 @@ final class Resources {
 						} else {
 							$errors['race_monitor_race'] = 'Paste a Race Monitor link like race-monitor.com/Live/Race/162619, or just its number.';
 						}
+					}
+					// Red Mist: keep the event number from a pasted link.
+					if (isset($data['redmist_event']) && trim((string) $data['redmist_event']) !== '') {
+						$id = self::redmistEventId((string) $data['redmist_event']);
+						if ($id === null) {
+							$errors['redmist_event'] = 'Paste a Red Mist link like redmist.racing/event/540, or just its number.';
+						} else {
+							$data['redmist_event'] = $id;
+						}
+					} elseif (array_key_exists('redmist_event', $data)) {
+						$data['redmist_event'] = null;
 					}
 					if (!empty($data['start_date']) && !empty($data['end_date']) && $data['end_date'] < $data['start_date']) {
 						$errors['end_date'] = 'The last day is before the first day.';
@@ -482,6 +513,8 @@ final class Resources {
 				},
 				'after_save' => function (string $id, array $data, ?array $row, ?array $parent, array $extra): void {
 					\RaceWorks\Controllers\EventsController::ensureDays($id);
+					// Run sheets read the event's fueling, fuel density and target lap.
+					\RaceWorks\Plans::touchEvent(scope(), $id);
 					if ($row !== null && array_key_exists('target_lap_ms', $data)) {
 						(new \RaceWorks\RunSheetDefaults(scope()))->eventLapChanged($id,
 							$row['target_lap_ms'] === null ? null : (int) $row['target_lap_ms'],
@@ -565,6 +598,10 @@ final class Resources {
 					}
 					$data['sort_order'] ??= 10;
 					return $data;
+				},
+				// Run sheets read the event's drivers and their fuel rates.
+				'after_save' => function (string $id, array $data, ?array $row, ?array $parent): void {
+					\RaceWorks\Plans::touchEvent(scope(), (string) $parent['id']);
 				},
 				'trail' => $eventTrail('roster', 'Roster'),
 			],
@@ -750,6 +787,10 @@ final class Resources {
 					}
 					$data['sort_order'] ??= 0;
 					return $data;
+				},
+				// Every run sheet in jug mode reads the jugs.
+				'after_save' => function (): void {
+					\RaceWorks\Plans::touchTeam(scope());
 				},
 				'trail' => fn () => [['Garage', '/garage'], ['Fuel jugs', '/garage/jugs']],
 				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM fuel_stop_jugs WHERE team_id = :team_id AND jug_id = :id', ['id' => $row['id']]) > 0
@@ -1109,7 +1150,7 @@ final class Resources {
 					'fuel_per_lap_caution_l' => ['label' => 'Fuel per yellow lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green'],
 					'fuel_per_lap_pace_l' => ['label' => 'Fuel per pace lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as yellow'],
 					'fuel_per_lap_save_l' => ['label' => 'Fuel per fuel-save lap', 'type' => 'fuel', 'decimals' => 3, 'help' => 'Blank = same as green. Drivers can have their own rates (strategy page).'],
-					'full_fill_seconds' => ['label' => 'Time to fill an empty tank', 'type' => 'decimal', 'unit' => 'seconds', 'help' => 'The BOP fuel time. Sets the refuel rate.'],
+					'full_fill_seconds' => ['label' => 'Fuel rig: time to fill an empty tank', 'type' => 'decimal', 'unit' => 'seconds', 'help' => 'The BOP fuel time. Sets the rig\'s refuel rate and the time a stop costs' . (($parent['fueling'] ?? 'rig') === 'jugs' ? '; with jugs it still sets the stop cost.' : '.')],
 				] + (($parent['fueling'] ?? 'rig') === 'jugs' ? [
 					'jug_fill_l' => ['label' => 'Fuel per jug', 'type' => 'fuel', 'decimals' => 2,
 						'help' => 'What a prepared jug holds, for jugs-to-full. Blank = average measured at the latest weighed stop (22 L until then).'],
@@ -1202,7 +1243,9 @@ final class Resources {
 				},
 				'after_save' => function (string $id, array $data, ?array $row): void {
 					if ($row !== null) {
-						scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+						// A person's save: a window saving after it merges against these values (Concurrency).
+						scope()->update('strategy_plans', $id, \RaceWorks\Concurrency::stamp($row, \RaceWorks\Concurrency::changedPaths(array_intersect_key($row, $data), $data)), false);
+						\RaceWorks\Plans::touch(scope(), $id);
 						// Name, mode, start or car changed: its session follows.
 						\RaceWorks\Controllers\StrategyController::syncTrackSession(scope(), scope()->find('strategy_plans', $id));
 					}

@@ -68,11 +68,6 @@
 		return null;
 	}
 
-	// A value typed when control was lost: kept apart from the lap, never
-	// queued, and good only while the lap is as it was.
-	function makeDraft(lap, key, value) { return { id: lap.id, key: key, value: value, sig: JSON.stringify(lap) }; }
-	function draftAlive(draft, lap) { return !!(draft && lap && JSON.stringify(lap) === draft.sig); }
-
 	// Index of the editor's lap in the freshly drawn rows, -1 when it is gone.
 	function reanchor(rows, editor) {
 		if (!editor) { return -1; }
@@ -263,6 +258,6 @@
 		return { lap: next, changed: changed };
 	}
 
-	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, makeDraft: makeDraft, draftAlive: draftAlive, reanchor: reanchor, arrivedNote: arrivedNote, movedNoteSave: movedNoteSave, withoutPlanned: withoutPlanned, noteLeft: noteLeft, NOTE_ROW_MAX: NOTE_ROW_MAX, NOTE_TYPED_MAX: NOTE_TYPED_MAX, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
+	return { kindOf: kindOf, tabOrder: tabOrder, nextKey: nextKey, nextCell: nextCell, reanchor: reanchor, arrivedNote: arrivedNote, movedNoteSave: movedNoteSave, withoutPlanned: withoutPlanned, noteLeft: noteLeft, NOTE_ROW_MAX: NOTE_ROW_MAX, NOTE_TYPED_MAX: NOTE_TYPED_MAX, initialText: initialText, dashOpening: dashOpening, dashToSave: dashToSave,
 		seenOf: seenOf, withSeen: withSeen, applyEdit: applyEdit };
 });

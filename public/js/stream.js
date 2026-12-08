@@ -12,18 +12,14 @@
 	'use strict';
 	var C = window.StreamCore;
 	var panels = Array.prototype.slice.call(document.querySelectorAll('.stream-panel'));
-	if (!C || !panels.length) { return; }
+	if (!panels.length) { return; }
+	if (!window.RW.needs('stream.js', ['StreamCore'])) { return; }
 
 	var cur = null;
 	var receivedAt = Date.now();
 	var light = document.getElementById('light-stream');
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined) { e.textContent = text; }
-		return e;
-	}
+	var el = window.RWDom.el;
 
 	function fmtTime(iso) {
 		var d = new Date(iso);
@@ -226,7 +222,7 @@
 		var check = el('button', 'btn btn-small sn-check', 'Check now');
 		check.type = 'button';
 		check.addEventListener('click', function () { sendSentinel('check', false); });
-		var apply = el('button', 'btn btn-small sn-apply', 'Apply');
+		var apply = el('button', 'btn btn-small rw-save sn-apply', 'Apply');
 		apply.type = 'button';
 		apply.addEventListener('click', openConfirm);
 		acts.appendChild(check);

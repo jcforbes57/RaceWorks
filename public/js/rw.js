@@ -11,8 +11,8 @@
  *   data-rw-native       on a <form>: leave it to the browser
  *   data-rw-stay         on a <form>: wherever it redirects, replace this page
  *
- * Also exposes window.RW with helpers other scripts use (uuid, postJSON,
- * send, follow, submit).
+ * Also exposes window.RW with helpers other scripts use (uuid, postJSON, getJSON,
+ * send, follow, submit). Tested by `node tests/rw.test.js`.
  */
 (function () {
 	'use strict';
@@ -44,6 +44,28 @@
 		return (meta('rw-base') || '') + path;
 	}
 
+	// A request that has not answered in this long rejects, so a link that
+	// stalls (Wi-Fi up, nothing coming back) reads as offline, not as waiting.
+	// A caller sending a lot (the lap outbox) may allow longer (opts.timeoutMs).
+	var TIMEOUT_MS = 20000;
+
+	/** fetch() and read(res) of its reply, rejecting with err.timeout if both take longer than ms. */
+	function fetchTimed(path, init, read, ms) {
+		var abort = typeof AbortController === 'function' ? new AbortController() : null;
+		if (abort) { init.signal = abort.signal; }
+		var timer = null;
+		var late = new Promise(function (resolve, reject) {
+			timer = setTimeout(function () {
+				if (abort) { abort.abort(); }
+				var err = new Error('No answer in ' + (ms / 1000) + ' s');
+				err.timeout = true;
+				reject(err);
+			}, ms);
+		});
+		var done = function () { clearTimeout(timer); };
+		return Promise.race([fetch(url(path), init).then(read), late]).then(function (v) { done(); return v; }, function (err) { done(); throw err; });
+	}
+
 	// Why a postJSON/getJSON call failed, in words for the person: no
 	// connection, an expired page, or what the server said.
 	function errorText(err) {
@@ -53,9 +75,10 @@
 
 	// POST JSON with the form token in a header (the server checks it like a
 	// hidden form field). Resolves with the parsed reply; rejects on network
-	// errors and non-2xx replies so callers can retry.
-	function postJSON(path, body) {
-		return fetch(url(path), {
+	// errors, timeouts and non-2xx replies so callers can retry.
+	// opts.timeoutMs: how long to wait for the answer (TIMEOUT_MS when not given).
+	function postJSON(path, body, opts) {
+		return fetchTimed(path, {
 			method: 'POST',
 			credentials: 'same-origin',
 			headers: {
@@ -64,7 +87,7 @@
 				'X-CSRF-Token': meta('csrf-token')
 			},
 			body: JSON.stringify(body || {})
-		}).then(function (res) {
+		}, function (res) {
 			return res.json().catch(function () { return {}; }).then(function (data) {
 				if (!res.ok) {
 					var err = new Error(data.error || ('HTTP ' + res.status));
@@ -74,22 +97,22 @@
 				}
 				return data;
 			});
-		});
+		}, (opts && opts.timeoutMs) || TIMEOUT_MS);
 	}
 
 	function getJSON(path) {
-		return fetch(url(path), {
+		return fetchTimed(path, {
 			credentials: 'same-origin',
 			headers: { 'Accept': 'application/json' },
 			cache: 'no-store'
-		}).then(function (res) {
+		}, function (res) {
 			if (!res.ok) {
 				var err = new Error('HTTP ' + res.status);
 				err.status = res.status;
 				throw err;
 			}
 			return res.json();
-		});
+		}, TIMEOUT_MS);
 	}
 
 	// ── Forms without history ───────────────────────────────────────────────
@@ -365,9 +388,23 @@
 		}
 	})();
 
-	window.RW = { uuid: uuid, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta, send: send, follow: follow,
+	/**
+	 * Whether every named global exists. When one is missing, logs one timestamped warning naming it, so a page
+	 * script that gives up for want of a dependency says which (the script list is templates/strategy/_scripts.php).
+	 */
+	var warned = {};
+	function needs(script, names) {
+		var missing = names.filter(function (n) { return !window[n]; });
+		if (missing.length && !warned[script]) {
+			warned[script] = true;
+			console.warn(new Date().toISOString() + ' ' + script + ' not started: missing ' + missing.join(', '));
+		}
+		return !missing.length;
+	}
+
+	window.RW = { uuid: uuid, needs: needs, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta, send: send, follow: follow,
 		submit: submit, problem: problem, focusKey: focusKey, findFocus: findFocus, errorText: errorText,
-		anchorOf: anchorOf, keepAnchor: keepAnchor };
+		anchorOf: anchorOf, keepAnchor: keepAnchor, TIMEOUT_MS: TIMEOUT_MS };
 
 	document.addEventListener('submit', function (e) {
 		var form = e.target;

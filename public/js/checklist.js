@@ -24,12 +24,7 @@
 	var timers = {};
 	var STATUS = [['ok', 'OK'], ['not_ok', 'NOT OK'], ['na', 'N/A']];
 
-	function el(tag, cls, text) {
-		var n = document.createElement(tag);
-		if (cls) { n.className = cls; }
-		if (text !== undefined && text !== null) { n.textContent = text; }
-		return n;
-	}
+	var el = window.RWDom.el;
 	function num(text) {
 		var t = String(text || '').trim().replace(',', '.');
 		if (t === '') { return null; }

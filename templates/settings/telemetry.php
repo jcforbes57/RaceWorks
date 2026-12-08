@@ -39,9 +39,9 @@ $tone = [
 ];
 $rmTone = ['refused' => ['bad', 'Refused: approved sites only']];
 $word = fn (string $state, array $map = []) => $map[$state] ?? $tone[$state] ?? ['idle', $state !== '' ? $state : 'unknown'];
-$flagClass = fn (string $f) => match (strtolower($f)) {
-	'green' => 'flag-g', 'yellow', 'caution', 'fcy', 'code 35', 'code35' => 'flag-y', 'red' => 'flag-r',
-	'black' => 'flag-b', 'white' => 'flag-w', 'finish', 'checkered', 'chequered' => 'flag-c', default => 'flag-x',
+$flagClass = fn (string $f) => match (\RaceWorks\Flags::kind($f)) {
+	'green' => 'flag-g', 'yellow', 'code35', 'code60', 'debris' => 'flag-y', 'red' => 'flag-r',
+	'black', 'meatball' => 'flag-b', 'white' => 'flag-w', 'checkered' => 'flag-c', default => 'flag-x',
 };
 $flagSvg = '<svg class="tap-flagico" viewBox="0 0 20 20" aria-hidden="true"><defs><pattern id="tapchk" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="4" fill="#fff"/><rect width="2" height="2" fill="#000"/><rect x="2" y="2" width="2" height="2" fill="#000"/></pattern></defs><path d="M4 1.5v17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path class="cloth" d="M5 2.5c3-1.4 5 1.4 8 0s3.5-.4 3.5-.4v8.4s-1 .9-3.5.4-5-1.4-8 0z"/></svg>';
 ?>

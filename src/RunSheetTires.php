@@ -29,7 +29,7 @@ final class RunSheetTires {
 	 * What the run sheet's tire pickers offer: every tire not retired, and
 	 * every tire set not retired with its members by position.
 	 *
-	 * @return array{positions: string[], sets: list<array{id: string, name: string, tires: array<string, string>}>, tires: list<array{id: string, label: string, set: ?string}>}
+	 * @return array{positions: string[], sets: list<array{id: string, name: string, brand: string, tires: array<string, string>}>, tires: list<array{id: string, label: string, set: ?string}>}
 	 */
 	public static function inventory(Scope $s): array {
 		$positions = self::positions($s);
@@ -39,6 +39,7 @@ final class RunSheetTires {
 			 ORDER BY p.serial"
 		);
 		$members = [];
+		$brandOf = array_column($tires, 'brand', 'id');
 		foreach ($s->all(
 			"SELECT m.set_id, m.part_id, m.slot, ps.name FROM part_set_members m
 			 JOIN part_sets ps ON ps.id = m.set_id
@@ -47,6 +48,7 @@ final class RunSheetTires {
 			 ORDER BY ps.name, m.slot"
 		) as $m) {
 			$members[$m['set_id']]['name'] = $m['name'];
+			$members[$m['set_id']]['brands'][(string) ($brandOf[$m['part_id']] ?? '')] = true;
 			$members[$m['set_id']]['rows'][] = $m;
 		}
 		$setOf = [];
@@ -69,7 +71,9 @@ final class RunSheetTires {
 					$byPos[$pos] = array_shift($loose);
 				}
 			}
-			$sets[] = ['id' => $setId, 'name' => $info['name'], 'tires' => $byPos];
+			// The set's brand when every tire in it is the same make; blank when they differ or none is recorded.
+			$brands = array_keys($info['brands']);
+			$sets[] = ['id' => $setId, 'name' => $info['name'], 'brand' => count($brands) === 1 ? $brands[0] : '', 'tires' => $byPos];
 		}
 		usort($sets, fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
 		return [

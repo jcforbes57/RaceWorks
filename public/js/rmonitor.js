@@ -33,20 +33,14 @@
  * public/js/field-timing.js.
  */
 (function (root, factory) {
-	if (typeof module === 'object' && module.exports) { module.exports = factory(); } else { root.RMonitor = factory(); }
-}(typeof self !== 'undefined' ? self : this, function () {
+	if (typeof module === 'object' && module.exports) { module.exports = factory(require('./rw-time.js')); } else { root.RMonitor = factory(root.RWTime); }
+}(typeof self !== 'undefined' ? self : this, function (Time) {
 	'use strict';
 
 	/** "01:02:03.456" / "02:03.456" / "63.4" → ms; "" or junk → null. */
 	function toMs(t) {
-		if (t === undefined || t === null) { return null; }
-		t = String(t).trim();
-		if (t === '' || t === '00:59:59.999') { return null; }
-		var m = /^(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
-		if (!m) { return null; }
-		var h = 0, min = 0;
-		if (m[2] !== undefined) { h = Number(m[1]); min = Number(m[2]); } else if (m[1] !== undefined) { min = Number(m[1]); }
-		return Math.round((h * 3600 + min * 60 + Number(m[3])) * 1000);
+		t = t === undefined || t === null ? '' : String(t).trim();
+		return t === '00:59:59.999' ? null : Time.parse(t);
 	}
 
 	/** A line → [record, values…] with the quotes taken off the values. */
@@ -98,6 +92,42 @@
 		return x;
 	}
 
+	/**
+	 * A car's lap count and its race time at the line (Race Monitor's $G, a
+	 * Red Mist lap). Keeps one history point per completed lap (gaps and
+	 * trends are built from these) and the crossing's lap number.
+	 */
+	function noteLaps(c, laps, total) {
+		if (laps !== null && total !== null && (c.history.length === 0 || c.history[c.history.length - 1].laps !== laps)) {
+			c.history.push({ laps: laps, totalMs: total });
+			if (c.history.length > 400) { c.history.shift(); }
+		}
+		if (laps !== null && laps > 0 && total !== null) { crossing(c, total).lap = laps; }
+		c.laps = laps; c.totalMs = total;
+	}
+
+	/** A car's last lap time and the race time it ended at ($J, a Red Mist lap): the crossing's lap time. */
+	function noteLapTime(c, lastMs, total) {
+		c.lastMs = lastMs;
+		if (total !== null) {
+			c.totalMs = total;
+			if (lastMs !== null) { crossing(c, total).lapMs = lastMs; }
+		}
+	}
+
+	/**
+	 * The session's race clock read at `now`. Race time comes in whole
+	 * seconds and arrives late, so now − race time is never earlier than the
+	 * real start: the earliest seen is the closest (a jump of over 5 s later
+	 * means the clock restarted).
+	 */
+	Session.prototype.noteRaceTime = function (raceMs, now) {
+		if (raceMs !== null && raceMs > 0) {
+			var start = now - raceMs;
+			if (this.startedAt === null || start < this.startedAt || start - this.startedAt > 5000) { this.startedAt = start; }
+		}
+	};
+
 	/** Apply one message (one or more lines). Returns true when anything changed. */
 	Session.prototype.feed = function (text, now) {
 		var changed = false;
@@ -110,14 +140,7 @@
 			try {
 				if (rec === '$F' && f.length >= 6) {
 					this.lapsToGo = f[1]; this.timeToGo = f[2]; this.timeOfDay = f[3]; this.flag = f[5];
-					// Race time comes in whole seconds and arrives late, so now − race
-					// time is never earlier than the real start: the earliest seen is
-					// the closest (a jump of over 5 s later means the clock restarted).
-					var raceMs = toMs(f[4]);
-					if (raceMs !== null && raceMs > 0) {
-						var start = now - raceMs;
-						if (this.startedAt === null || start < this.startedAt || start - this.startedAt > 5000) { this.startedAt = start; }
-					}
+					this.noteRaceTime(toMs(f[4]), now);
 				} else if (rec === '$A' && f.length >= 8) {
 					c = this.car(f[1]); c.number = f[2]; c.name = (f[4] + ' ' + f[5]).trim(); c.classId = f[7]; changed = true;
 				} else if (rec === '$COMP' && f.length >= 8) {
@@ -132,25 +155,11 @@
 				} else if (rec === '$G' && f.length >= 5) {
 					c = this.car(f[2]);
 					c.position = parseInt(f[1], 10) || null;
-					var laps = f[3] === '' ? null : parseInt(f[3], 10);
-					var total = toMs(f[4]);
-					// Keep one point per completed lap: the gap history is built from these.
-					if (laps !== null && total !== null && (c.history.length === 0 || c.history[c.history.length - 1].laps !== laps)) {
-						c.history.push({ laps: laps, totalMs: total });
-						if (c.history.length > 400) { c.history.shift(); }
-					}
-					if (laps !== null && laps > 0 && total !== null) { crossing(c, total).lap = laps; }
-					c.laps = laps; c.totalMs = total; changed = true;
+					noteLaps(c, f[3] === '' ? null : parseInt(f[3], 10), toMs(f[4])); changed = true;
 				} else if (rec === '$H' && f.length >= 5) {
 					c = this.car(f[2]); c.bestPosition = parseInt(f[1], 10) || null; c.bestLap = f[3]; c.bestMs = toMs(f[4]); changed = true;
 				} else if (rec === '$J' && f.length >= 4) {
-					c = this.car(f[1]); c.lastMs = toMs(f[2]);
-					var t = toMs(f[3]);
-					if (t !== null) {
-						c.totalMs = t;
-						if (c.lastMs !== null) { crossing(c, t).lapMs = c.lastMs; }
-					}
-					changed = true;
+					c = this.car(f[1]); noteLapTime(c, toMs(f[2]), toMs(f[3])); changed = true;
 				} else if (rec === '$RMLT' && f.length >= 3) {
 					// The car's latest crossing, on the timing system's clock.
 					c = this.car(f[1]);
@@ -189,7 +198,8 @@
 	};
 
 	/**
-	 * A car's completed laps, oldest first: { lap, lapMs, totalMs, crossedMs }.
+	 * A car's completed laps, oldest first: { lap, lapMs, totalMs, crossedMs },
+	 * plus pit (bool), driver and flag (Red Mist's number) where the source marks them.
 	 * crossedMs (wall clock) is null until the session's start is known.
 	 */
 	Session.prototype.crossings = function (number) {
@@ -199,7 +209,12 @@
 		return c.crossings.filter(function (x) { return x.lap !== null && x.lapMs !== null; }).map(function (x) {
 			var est = start === null ? null : Math.round(start + x.totalMs);
 			if (x.wallMs !== null && (est === null || est < x.wallMs || est >= x.wallMs + 1000)) { est = x.wallMs + 500; }
-			return { lap: x.lap, lapMs: x.lapMs, totalMs: x.totalMs, crossedMs: est };
+			var out = { lap: x.lap, lapMs: x.lapMs, totalMs: x.totalMs, crossedMs: est };
+			// Marks a source may add (Red Mist): pit, driver, flag. Absent means not known.
+			if (x.pit !== undefined) { out.pit = x.pit; }
+			if (x.driver !== undefined) { out.driver = x.driver; }
+			if (x.flag !== undefined) { out.flag = x.flag; }
+			return out;
 		});
 	};
 
@@ -233,6 +248,40 @@
 			if (t !== null && t <= tb) { down++; }
 		}
 		return { ms: tb - ta, laps: down };
+	}
+
+	/**
+	 * A gap as the sheet writes it, in every window (Field, Rivals, Battle, Gap evolution): "+N laps" for a car laps
+	 * down, "+1.2" seconds behind, "−1.2" seconds ahead (a true minus), "±0.0" level, '' when unknown.
+	 * seconds and laps are signed the same way: positive = the other car is behind.
+	 */
+	function fmtGap(seconds, laps, digits) {
+		if (laps) {
+			var n = Math.abs(laps);
+			return (laps > 0 ? '+' : '\u2212') + n + (n === 1 ? ' lap' : ' laps');
+		}
+		if (seconds === null || seconds === undefined || isNaN(seconds)) { return ''; }
+		var d = digits === undefined ? 1 : digits;
+		var text = Math.abs(seconds).toFixed(d);
+		return (seconds > 0 && Number(text) !== 0 ? '+' : seconds < 0 && Number(text) !== 0 ? '\u2212' : '\u00b1') + text;
+	}
+	/**
+	 * The gap column for car b measured from reference car a (the leader, or our car): "+N laps" when b is whole laps
+	 * behind, seconds when it is on a's lap. Laps down come from the completed laps and the crossing order together:
+	 * a has completed `fewer` more laps than b; if b crossed the line after a did at b's lap count, a has only just
+	 * crossed and b is `fewer - 1` laps down (a time gap when that is 0); if b crossed first yet is still a lap behind
+	 * a, it is `fewer` laps down, never a negative time.
+	 */
+	function gapColumn(a, b) {
+		var g = gap(a, b);
+		if (!g) { return ''; }
+		var laps = g.laps;
+		var fewer = a.laps - b.laps;
+		if (fewer >= 1) {
+			var crossedAfter = g.ms !== null && g.ms > 0;
+			laps = Math.max(laps, crossedAfter ? fewer - 1 : fewer);
+		}
+		return fmtGap(g.ms === null || laps ? null : g.ms / 1000, laps);
 	}
 
 	/**
@@ -317,10 +366,23 @@
 		return {
 			position: ahead.length + 1,
 			classSize: list.length,
+			rel: placed.map(function (p) { return { car: String(p.car.number), gapMs: p.at - us.totalMs }; }),
 			ahead: ahead.length ? { car: ahead[0].car, gapMs: ours - ahead[0].at } : null,
 			behind: behind.length ? { car: behind[0].car, gapMs: behind[0].at - ours } : null
 		};
 	}
 
-	return { Session: Session, toMs: toMs, fields: fields, gap: gap, trend: trend, around: around, pitGhost: pitGhost };
+	/**
+	 * Which cells of a table row changed: the indexes where `next` differs from `prev`.
+	 * A row with no `prev` (first draw, or a car new to the table) has no changes: it
+	 * is new, not changed.
+	 */
+	function changedCells(prev, next) {
+		if (!prev) { return []; }
+		var out = [];
+		next.forEach(function (v, i) { if (prev[i] !== v) { out.push(i); } });
+		return out;
+	}
+
+	return { Session: Session, changedCells: changedCells, toMs: toMs, fields: fields, gap: gap, fmtGap: fmtGap, gapColumn: gapColumn, trend: trend, around: around, pitGhost: pitGhost, noteLaps: noteLaps, noteLapTime: noteLapTime };
 }));

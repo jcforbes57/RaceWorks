@@ -4,9 +4,9 @@
  * fuel to skip a stop pays.
  *
  * Pure functions, no page access: `node tests/strategy-model.test.js`.
- * Times in seconds unless a name ends in Ms. Green pace only: yellows,
- * pit in- and out-laps and outliers are left out, and the projection
- * assumes green running to the flag.
+ * Times in seconds unless a name ends in Ms. Green pace only: the laps
+ * RWStrategy.greenLap counts (strategy-engine.js, loaded first), less
+ * outliers, and the projection assumes green running to the flag.
  *
  * Pace model, fitted by least squares over every driver's green laps:
  *
@@ -19,11 +19,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory();
+		module.exports = factory(require('./strategy-engine.js'));
 	} else {
-		root.RWStrategyModel = factory();
+		root.RWStrategyModel = factory(root.RWStrategy);
 	}
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (S) {
 	'use strict';
 
 	// The fuel effect until a sheet has enough laps to fit its own: measured
@@ -67,7 +67,7 @@
 			if (!r.isPace) { sinceFill += 1; }
 			var ms = num(r.lap_ms);
 			var id = driverAt ? driverAt[i] : r.driver_person_id;
-			var ok = !r.isPace && !r.isPit && !prevPit && (r.flag || 'G') === 'G' && !r.excluded && ms !== null && ms > 0 && id;
+			var ok = S.greenLap({ lap: r.raceLap, flag: r.flag, lapMs: ms, pit: r.isPit, afterPit: prevPit, pace: r.isPace, excluded: r.excluded }) && id;
 			if (ok) {
 				out.push({ driverId: id, lapS: ms / 1000, fuelLaps: sinceFill, tireAge: num(r.lapsOnTires) !== null ? num(r.lapsOnTires) : sinceFill,
 					index: i, stint: stint, tireSetId: r.tireSetId || null, label: r.label !== undefined && r.label !== null ? String(r.label) : String(i + 1),

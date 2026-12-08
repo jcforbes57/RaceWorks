@@ -12,20 +12,23 @@
  * the lap total come from the same GPS clock, whatever Race Monitor says.
  *
  * A lap is kept only when the tracker saw all of it: it joined the lap at the
- * line and every boundary was crossed in order. Laps are compared within a
- * stint (the caller says when one ends): the reference is the stint's best
- * lap, and a split is
- *   purple  faster than that sector in every earlier lap of the stint,
- *   green   faster than the best lap's sector,
- *   yellow  slower than the best lap's sector,
- * and uncoloured with no earlier lap, or level.
+ * line and every boundary was crossed in order. A sector is coloured as it
+ * completes, against our own green laps this race (a stint change does not
+ * reset them):
+ *   purple  faster than that sector in every earlier green lap (our best),
+ *   green   within USUAL_BAND of the median of our green laps' sector,
+ *   amber   slower than that.
+ * Only green laps count: one run under a caution or a red, an out-lap, or a lap
+ * far slower than our usual (an in-lap) neither sets a best nor enters the
+ * median, and its own sectors are left uncoloured. With fewer than MIN_LAPS
+ * earlier green laps nothing is coloured.
  *
  * mode() says whether the bar can be drawn by distance at all; anything it
  * refuses leaves the time-based bar as it always was.
  */
 (function (root, factory) {
-	if (typeof module === 'object' && module.exports) { module.exports = factory(); } else { root.LapSectors = factory(); }
-}(typeof self !== 'undefined' ? self : this, function () {
+	if (typeof module === 'object' && module.exports) { module.exports = factory(require('./rw-time.js')); } else { root.LapSectors = factory(root.RWTime); }
+}(typeof self !== 'undefined' ? self : this, function (Time) {
 	'use strict';
 
 	/** A GPS fix older than this (at the time of drawing) is not where the car is: use the time-based bar. */
@@ -36,8 +39,19 @@
 	var JITTER = 0.02;
 	/** Fixes further apart than this are a hole (link down, tab hidden): the lap in progress is not timed through it. */
 	var MAX_FIX_GAP_MS = 5000;
-	/** Laps kept per stint. */
+	/** Laps kept for the median. */
 	var MAX_LAPS = 60;
+	/** A sector within this share above the median of our green laps' is on our usual pace. */
+	var USUAL_BAND = 0.015;
+	/** Earlier green laps needed before a sector is coloured. */
+	var MIN_LAPS = 2;
+	/** A lap this much slower than the median green lap is not a green racing lap (pit in-lap, a spin). */
+	var SLOW_LAP = 0.10;
+
+	function median(xs) {
+		var a = xs.slice().sort(function (x, y) { return x - y; }), m = a.length >> 1;
+		return a.length ? (a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2) : null;
+	}
 
 	/** Boundary fractions in lap order, keeping only those strictly inside the lap, one per value. */
 	function cleanFracs(fracs) {
@@ -89,11 +103,11 @@
 		var n = fracs.length;
 		var last = null;           // { frac, utc } of the previous fix
 		var cur = fresh(null);     // the lap in progress
-		var laps = [];             // finished laps of this stint: { totalMs, splits }
-		var stintKey = null;
+		var laps = [];             // our green laps this race, for the median: { totalMs, splits }
+		var secBest = [];          // the fastest split in each sector over all of them
 		var lastLap = null;
 
-		function fresh(startMs) { return { startMs: startMs, cross: [], valid: startMs !== null }; }
+		function fresh(startMs) { return { startMs: startMs, cross: [], valid: startMs !== null, green: true }; }
 
 		/** Time at which the car passed `at` on the unwrapped axis, between fix a (frac fa) and b (frac fb, unwrapped). */
 		function lerp(a, fa, b, fb, at) { return fb === fa ? b : a + (at - fa) / (fb - fa) * (b - a); }
@@ -107,30 +121,32 @@
 			}
 		}
 
-		/** The stint's best lap and its fastest time in each sector, from the laps so far. */
-		function reference() {
-			var best = null, secBest = [];
-			laps.forEach(function (l) {
-				if (!best || l.totalMs < best.totalMs) { best = l; }
-				l.splits.forEach(function (s, i) { if (secBest[i] === undefined || s < secBest[i]) { secBest[i] = s; } });
-			});
-			return { best: best, secBest: secBest };
+		/** Our usual and best in each sector from the green laps so far, or null with too few. */
+		function usual() {
+			if (laps.length < MIN_LAPS) { return null; }
+			var med = [];
+			for (var i = 0; i <= n; i++) { med.push(median(laps.map(function (l) { return l.splits[i]; }))); }
+			return { medians: med, bests: secBest.slice(), laps: laps.length };
 		}
 
-		/** A split against the reference: { deltaMs, cls } (none without an earlier lap). */
-		function rate(ref, i, splitMs) {
-			if (!ref.best || splitMs === null) { return { deltaMs: null, cls: '' }; }
-			var delta = splitMs - ref.best.splits[i];
-			return { deltaMs: delta, cls: splitMs < ref.secBest[i] ? 'purple' : (delta < 0 ? 'green' : (delta > 0 ? 'yellow' : '')) };
+		/** A split against our usual: { deltaMs (to the median), cls }; nothing for a lap that is not green or with too few laps to go by. */
+		function rate(ref, i, splitMs, green) {
+			if (!ref || !green || splitMs === null) { return { deltaMs: null, cls: '' }; }
+			var med = ref.medians[i];
+			return { deltaMs: splitMs - med, cls: splitMs < ref.bests[i] ? 'purple' : (splitMs <= med * (1 + USUAL_BAND) ? 'green' : 'amber') };
 		}
 
 		function finishLap(tFinish) {
 			if (cur.valid && cur.startMs !== null && cur.cross.length === n) {
-				var edges = [cur.startMs].concat(cur.cross, [tFinish]), splits = [], ref = reference();
+				var edges = [cur.startMs].concat(cur.cross, [tFinish]), splits = [], ref = usual(), totalMs = tFinish - cur.startMs;
 				for (var i = 0; i < edges.length - 1; i++) { splits.push(edges[i + 1] - edges[i]); }
-				lastLap = { totalMs: tFinish - cur.startMs, splits: splits, rated: splits.map(function (ms, k) { return rate(ref, k, ms); }) };
-				laps.push(lastLap);
-				if (laps.length > MAX_LAPS) { laps.shift(); }
+				var green = cur.green && (!laps.length || totalMs <= median(laps.map(function (l) { return l.totalMs; })) * (1 + SLOW_LAP));
+				lastLap = { totalMs: totalMs, splits: splits, green: green, rated: splits.map(function (ms, k) { return rate(ref, k, ms, green); }) };
+				if (green) {
+					laps.push(lastLap);
+					if (laps.length > MAX_LAPS) { laps.shift(); }
+					splits.forEach(function (ms, k) { if (secBest[k] === undefined || ms < secBest[k]) { secBest[k] = ms; } });
+				}
 			}
 			cur = fresh(tFinish);
 		}
@@ -168,14 +184,14 @@
 			return cur.startMs !== null && cur.valid && cur.cross[i] !== undefined && from !== undefined && from !== null ? cur.cross[i] - from : null;
 		}
 
-		/** What to draw now: each sector's state, split and colour against the stint's laps, and the lap so far. */
+		/** What to draw now: each sector's state, split and colour against our usual, and the lap so far. */
 		function view(nowMs) {
-			var ref = reference();
+			var ref = usual();
 			var sectors = sectorEdges(fracs).map(function (e, i) {
 				var done = i < cur.cross.length, s = { n: e.n, start: e.start, end: e.end, state: done ? 'done' : (i === cur.cross.length ? 'current' : 'ahead'), splitMs: null, deltaMs: null, cls: '', elapsedMs: null };
 				if (done) {
 					s.splitMs = split(i);
-					var r = rate(ref, i, s.splitMs);
+					var r = rate(ref, i, s.splitMs, cur.green);
 					s.deltaMs = r.deltaMs;
 					s.cls = r.cls;
 				} else if (s.state === 'current' && cur.startMs !== null && cur.valid) {
@@ -183,18 +199,44 @@
 				}
 				return s;
 			});
-			return { sectors: sectors, startMs: cur.startMs, crossings: cur.cross.slice(), valid: cur.valid, lapMs: cur.startMs !== null && cur.valid ? Math.max(0, nowMs - cur.startMs) : null, best: ref.best, lastLap: lastLap, laps: laps.length };
+			return { sectors: sectors, startMs: cur.startMs, crossings: cur.cross.slice(), valid: cur.valid, lapMs: cur.startMs !== null && cur.valid ? Math.max(0, nowMs - cur.startMs) : null, usual: ref, green: cur.green, lastLap: lastLap, laps: laps.length };
 		}
 
-		/** A new stint: the earlier laps no longer set the reference. A null/same key changes nothing. */
-		function setStint(key) {
-			if (key === stintKey) { return; }
-			var first = stintKey === null;
-			stintKey = key;
-			if (!first) { laps = []; lastLap = null; }
+		/**
+		 * The conditions the lap in progress is running under, any number of times: a flag group other than 'green', or an
+		 * out-lap (pit), keeps the lap from setting a best or entering the median.
+		 */
+		function mark(group, pit) {
+			if ((group && group !== 'green') || pit) { cur.green = false; }
 		}
 
-		return { feed: feed, view: view, setStint: setStint, laps: function () { return laps.slice(); } };
+		return { feed: feed, view: view, mark: mark, laps: function () { return laps.slice(); }, lastLap: function () { return lastLap; } };
+	}
+
+	/**
+	 * What the lap a time falls in was run under: { group, pit }. spec.laps are the sheet's completed laps, oldest first:
+	 * { endMs, group (the flag it ran under: green|yellow|red|black|pace), pit (it was an out-lap) }; spec.current is the
+	 * lap in progress. A time after the last lap's end is in the current lap.
+	 */
+	function markAt(spec, utc) {
+		var laps = (spec && spec.laps) || [];
+		for (var i = 0; i < laps.length; i++) {
+			if (utc <= laps[i].endMs) { return laps[i]; }
+		}
+		return (spec && spec.current) || { group: 'green', pit: false };
+	}
+
+	/**
+	 * Feed a stored run of fixes ({ frac, utc }, oldest first) to a tracker as if it had watched them live: each fix is
+	 * fed, then the lap in progress is told what it is running under, as the lap clock does on every tick. This is how a
+	 * reloaded page rebuilds the green laps, usual and best sector times it would have kept had it stayed open.
+	 */
+	function replay(tracker, fixes, spec) {
+		(fixes || []).forEach(function (f) {
+			tracker.feed(f.frac, f.utc);
+			var m = markAt(spec, f.utc);
+			tracker.mark(m.group, m.pit);
+		});
 	}
 
 	/**
@@ -222,22 +264,36 @@
 		});
 	}
 
-	function pad(n, w) { return ('000' + n).slice(-w); }
+	/** A prediction older than this says nothing (the logger leaves PredTime out of some samples, so it can be several seconds behind) about the lap now. */
+	var PRED_FRESH_MS = 8000;
+	/** The predicted lap within this of the expected one counts as on pace (no flicker round the line). */
+	var PACE_BAND_MS = 300;
+	/**
+	 * How the lap so far is going, for the lap clock's fill: 'best' (the predicted lap would beat our best lap this race),
+	 * 'ahead' (on or ahead of the expected lap), 'slow' (more than the band behind it) or 'none' (nothing to judge by:
+	 * no prediction, a stale one, no expected lap, a red or black flag). The expected lap is the clock's own figure for
+	 * the flag showing, so under a caution the comparison is with the caution lap. A best lap only counts under green.
+	 * in: { predictedMs, predictedUtc, nowMs, expectedMs, bestMs, group: 'green'|'yellow'|'red'|'black'|'pace' }
+	 */
+	function paceTone(x) {
+		if (!x || !(x.predictedMs > 0) || !(x.expectedMs > 0) || !(x.predictedUtc > 0)) { return 'none'; }
+		if (!(x.nowMs - x.predictedUtc <= PRED_FRESH_MS) || x.nowMs < x.predictedUtc - PRED_FRESH_MS) { return 'none'; }
+		if (x.group === 'red' || x.group === 'black' || x.group === 'pace') { return 'none'; }
+		if (x.group === 'green' && x.bestMs > 0 && x.predictedMs < x.bestMs) { return 'best'; }
+		return x.predictedMs - x.expectedMs <= PACE_BAND_MS ? 'ahead' : 'slow';
+	}
+
 	/** A sector time: 34.512, or 1:02.341 from a minute. */
 	function fmtSplit(ms) {
-		if (ms === null || ms === undefined || !isFinite(ms)) { return '–'; }
-		var t = Math.round(ms), m = Math.floor(t / 60000), s = Math.floor(t % 60000 / 1000);
-		return m > 0 ? m + ':' + pad(s, 2) + '.' + pad(t % 1000, 3) : s + '.' + pad(t % 1000, 3);
+		return ms === null || ms === undefined || !isFinite(ms) ? '–' : Time.split(ms, 3);
 	}
-	/** A difference: +0.123 or −0.123 (a real minus sign). */
+	/** A difference: +0.123 or −0.123 (a real minus sign); zero is 0.000. */
 	function fmtDelta(ms) {
-		if (ms === null || ms === undefined || !isFinite(ms)) { return ''; }
-		var t = Math.round(Math.abs(ms)), m = Math.floor(t / 60000), s = Math.floor(t % 60000 / 1000);
-		return (ms < 0 ? '−' : '+') + (m > 0 ? m + ':' + pad(s, 2) : s) + '.' + pad(t % 1000, 3);
+		return Time.gap(ms, { decimals: 3 });
 	}
 
 	return {
-		FIX_FRESH_MS: FIX_FRESH_MS, MAX_FIX_GAP_MS: MAX_FIX_GAP_MS, OFF_TRACK_M: OFF_TRACK_M, MAX_LAPS: MAX_LAPS,
-		cleanFracs: cleanFracs, sectorEdges: sectorEdges, cornerTicks: cornerTicks, mode: mode, progress: progress, createTracker: createTracker, fmtSplit: fmtSplit, fmtDelta: fmtDelta
+		FIX_FRESH_MS: FIX_FRESH_MS, MAX_FIX_GAP_MS: MAX_FIX_GAP_MS, OFF_TRACK_M: OFF_TRACK_M, MAX_LAPS: MAX_LAPS, USUAL_BAND: USUAL_BAND, MIN_LAPS: MIN_LAPS, SLOW_LAP: SLOW_LAP,
+		cleanFracs: cleanFracs, markAt: markAt, replay: replay, sectorEdges: sectorEdges, cornerTicks: cornerTicks, mode: mode, progress: progress, createTracker: createTracker, fmtSplit: fmtSplit, fmtDelta: fmtDelta, paceTone: paceTone, PACE_BAND_MS: PACE_BAND_MS, PRED_FRESH_MS: PRED_FRESH_MS
 	};
 }));

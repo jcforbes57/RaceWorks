@@ -66,6 +66,24 @@
 			"notes": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr · bo",
 			"planned": "box now",
 			"want": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr · bo"
+		},
+		{
+			"why": "no-break spaces round the notes and the planned text are trimmed, as JS trim() does",
+			"notes": "\u00a0refuel detected · box\u00a0",
+			"planned": "\u00a0box\u00a0",
+			"want": "refuel detected"
+		},
+		{
+			"why": "ideographic spaces (U+3000) at both ends are trimmed too",
+			"notes": "\u3000box\u3000",
+			"planned": "box",
+			"want": ""
+		},
+		{
+			"why": "a no-break space inside the text stays",
+			"notes": "pit\u00a0in · box",
+			"planned": "box",
+			"want": "pit\u00a0in"
 		}
 	]
 }
