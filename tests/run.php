@@ -1,14 +1,20 @@
 <?php
 /**
- * tests/run.php — integration tests against a real MySQL/MariaDB database.
+ * tests/run.php — the PHP tests: pure rules first, then integration tests against a real MySQL/MariaDB database.
  *
- *     php tests/run.php
+ *     RW_TEST_STRICT=1 php tests/run.php
  *
- * Like ShopWorks' tests, it creates a scratch database, runs every migration
- * into it, exercises the code, then drops it. It never touches the app's own
- * database. Connection details come from RW_TEST_DB_HOST / RW_TEST_DB_USER /
- * RW_TEST_DB_PASS (defaults: 127.0.0.1, root, no password). Without a
- * database it prints SKIP and exits 0.
+ * tests/php/unit/*.php run first and need no database. Then, like ShopWorks' tests, it creates a scratch
+ * database, runs every migration into it, exercises the code, and drops it. It never touches the app's own
+ * database. Connection details come from RW_TEST_DB_HOST / RW_TEST_DB_USER / RW_TEST_DB_PASS (defaults:
+ * 127.0.0.1, root, no password). The scratch database has a random name, so runs at the same time don't
+ * collide.
+ *
+ * - No server reachable: SKIP and exit 0, or FAIL and exit 1 under RW_TEST_STRICT=1 (gate runs set it).
+ * - A server that is reachable but won't create the scratch database: FAIL.
+ * - Past RW_TEST_TIMEOUT_S (default 480) the run is killed and fails; the scratch database is dropped
+ *   whichever way the run ends.
+ * - The last line is "N passed, M failed".
  *
  * What it guards, most important first:
  *   - one team can never read or attach another team's records
@@ -47,19 +53,46 @@ use RaceWorks\LapDriver;
 use RaceWorks\PlannedNotes;
 use RaceWorks\Timing;
 
+require __DIR__ . '/php/_check.php';
+
 $host = getenv('RW_TEST_DB_HOST') ?: '127.0.0.1';
 $user = getenv('RW_TEST_DB_USER') ?: 'root';
 $pass = getenv('RW_TEST_DB_PASS') ?: '';
-$name = 'rw_test_' . getmypid();
+$strict = getenv('RW_TEST_STRICT') === '1';
 
-try {
-	$server = new PDO("mysql:host={$host}", $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-	$server->exec("CREATE DATABASE `{$name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-} catch (PDOException $e) {
-	echo "SKIP: no test database reachable ({$host} as {$user}): {$e->getMessage()}\n";
-	exit(0);
+// The watchdog: this process names the scratch database, runs the tests in a child, kills the child
+// past RW_TEST_TIMEOUT_S, and drops the database however the child ended.
+if (getenv('RW_TEST_CHILD') !== '1') {
+	// Not the pid: in Docker every run is pid 1, so two runs at once would share one database.
+	$name = 'rw_test_' . bin2hex(random_bytes(4));
+	$limit = (int) (getenv('RW_TEST_TIMEOUT_S') ?: 480);
+	$env = getenv();
+	$env['RW_TEST_CHILD'] = '1';
+	$env['RW_TEST_DB_NAME'] = $name;
+	$proc = proc_open([PHP_BINARY, __FILE__], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, null, $env);
+	$deadline = microtime(true) + $limit;
+	$code = 1;
+	while (true) {
+		$st = proc_get_status($proc);
+		if (!$st['running']) {
+			$code = $st['exitcode'];
+			break;
+		}
+		if (microtime(true) > $deadline) {
+			proc_terminate($proc, 9);
+			echo "FAIL: tests/run.php timed out after {$limit} s (RW_TEST_TIMEOUT_S)\n";
+			break;
+		}
+		usleep(100000);
+	}
+	try {
+		(new PDO("mysql:host={$host}", $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]))->exec("DROP DATABASE IF EXISTS `{$name}`");
+	} catch (PDOException) {
+		// No server reachable: nothing was created.
+	}
+	exit($code);
 }
-register_shutdown_function(fn () => $server->exec("DROP DATABASE IF EXISTS `{$name}`"));
+$name = (string) getenv('RW_TEST_DB_NAME');
 
 Config::set([
 	'db' => ['host' => $host, 'port' => 3306, 'name' => $name, 'user' => $user, 'pass' => $pass],
@@ -67,25 +100,25 @@ Config::set([
 	'base_path' => '',
 ]);
 
-$passed = 0;
-$failed = 0;
-function check(bool $ok, string $label): void {
-	global $passed, $failed;
-	if ($ok) {
-		$passed++;
-	} else {
-		$failed++;
-		echo "FAIL: {$label}\n";
-	}
+// ── Pure rules: tests/php/unit, no database ──────────────────────────────────
+foreach (glob(__DIR__ . '/php/unit/*.php') as $unitFile) {
+	require $unitFile;
 }
-function throws(callable $fn): bool {
-	try {
-		$fn();
-	} catch (Throwable) {
-		return true;
-	}
-	return false;
+
+try {
+	$server = new PDO("mysql:host={$host}", $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+} catch (PDOException $e) {
+	echo ($strict ? 'FAIL' : 'SKIP') . ": no test database reachable ({$host} as {$user}): {$e->getMessage()}\n";
+	echo "{$passed} passed, " . ($failed + ($strict ? 1 : 0)) . " failed (database tests not run)\n";
+	exit($strict || $failed > 0 ? 1 : 0);
 }
+try {
+	$server->exec("CREATE DATABASE `{$name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+} catch (PDOException $e) {
+	echo "FAIL: the server at {$host} is reachable but won't create the scratch database {$name}: {$e->getMessage()}\n";
+	exit(1);
+}
+register_shutdown_function(fn () => $server->exec("DROP DATABASE IF EXISTS `{$name}`"));
 
 // ── Schema ───────────────────────────────────────────────────────────────────
 $migrator = new Migrator(db(), RW_ROOT . '/migrations');
@@ -359,10 +392,6 @@ check(\RaceWorks\Garage::setPositions($pad, 'front') === ['FL', 'FR'] && \RaceWo
 check(\RaceWorks\Garage::setPositions(['category' => 'tire', 'positions' => 'FL,FR,RL,RR'], 'front') === ['FL', 'FR', 'RL', 'RR'], 'tire sets cover every corner, whatever axle says');
 check(\RaceWorks\Garage::setPositions($pad, null) === ['FL', 'FR', 'RL', 'RR'], 'a pad set with no axle yet still lists every corner (flagged on the Sets page)');
 
-// ── Typing times on a phone number pad ───────────────────────────────────────
-check(\RaceWorks\Core\Time::parseDuration('1.35.500') === 95500 && \RaceWorks\Core\Time::parseDuration('1,35,5') === 95500
-	&& \RaceWorks\Core\Time::parseDuration('95,5') === 95500 && \RaceWorks\Core\Time::parseDuration('0.30.00') === 30000 && \RaceWorks\Core\Time::parseDuration('0.30.00.0') === 1800000, 'times: dots and commas stand in for colons (two or more), the last is always the decimal point');
-
 // ── Weather ──────────────────────────────────────────────────────────────────
 check(\RaceWorks\Weather::compass(200) === 'SSW' && \RaceWorks\Weather::compass(359) === 'N' && \RaceWorks\Weather::compass(90) === 'E', 'weather: wind direction as a compass point');
 $fc = ['hourly' => ['time' => [0, 3600, 7200, 10800, 14400], 'precipitation_probability' => [10, 60, 80, 20, 50], 'precipitation' => [0, 0, 1.2, 0, 0],
@@ -416,24 +445,6 @@ $lg = \RaceWorks\LoggerImport::parse("Lap number;Laps;Oil (°C);Lap time;Lap num
 check($lg['lapColumn'] === 'Laps' && $lg['columns'] === ['Oil (°C)', 'Lap time'], 'logger: lap column found, repeated lap columns skipped, semicolons');
 check(count($lg['blocks']) === 2 && $lg['blocks'][0][0]['lap'] === 1 && $lg['blocks'][1][0]['lap'] === 0, 'logger: a restart in lap numbers starts a new session');
 check($lg['blocks'][0][0]['values']['Oil (°C)'] === 88.5 && abs($lg['blocks'][0][1]['values']['Lap time'] - 132.821) < 1e-9, 'logger: decimal commas and mm:ss lap times');
-
-// ── Encryption ───────────────────────────────────────────────────────────────
-$secret = Crypto::encrypt('TT1274B76');
-check(str_starts_with((string) $secret, 'v1:') && !str_contains((string) $secret, 'TT1274'), 'encrypted value hides the plain text');
-check(Crypto::decrypt($secret) === 'TT1274B76', 'decrypts back to the original');
-$tampered = substr((string) $secret, 0, -2) . (substr((string) $secret, -2) === 'AA' ? 'BB' : 'AA');
-check(Crypto::decrypt($tampered) === null, 'a tampered value fails to decrypt instead of returning garbage');
-check(Crypto::mask('TT1274B76') === '••••B76', 'masking shows only the tail');
-
-// ── Time, units, durations ───────────────────────────────────────────────────
-check(Time::toUtc('2026-12-05T10:00', 'America/Chicago') === '2026-12-05 16:00:00', 'track local time → UTC (CST)');
-check(Time::toUtc('2026-07-05T10:00', 'America/Chicago') === '2026-07-05 15:00:00', 'track local time → UTC (CDT)');
-check(Time::inputValue('2026-12-05 16:00:00', 'America/Chicago') === '2026-12-05T10:00', 'UTC → form value in track time');
-check(Time::parseDuration('1:35.5') === 95500 && Time::parseDuration('2:00:00') === 7200000, 'durations parse');
-check(Time::duration(95500) === '1:35.500' && Time::duration(7200000, true, 0) === '2:00:00', 'durations format');
-check(abs(Units::toKm(2.279, 'mi') - 3.66766) < 0.0001, 'miles → km');
-check(abs(Units::mmTo(Units::toMm(10.0, '32nds'), '32nds') - 10.0) < 1e-9, 'tread 32nds round-trip');
-check(Uuid::valid(Uuid::v7()) && Uuid::v7() !== Uuid::v7(), 'UUIDv7 ids are valid and unique');
 
 // ── Setup sheets ─────────────────────────────────────────────────────────────
 $sheet = \RaceWorks\SetupSheet::parse("# comment\n## Alignment\nCamber | deg | corners\nCaster | deg | axle\n## Aero\nRear wing | deg\nRear wing | deg");
@@ -2526,8 +2537,6 @@ $tg2 = FuelCommands::create($a, $tgCar, 'refuel', $editor);
 $tg3 = FuelCommands::create($a, $tgCar, 'undo', $editor);
 check($tgTarget() === [$tg1 => 4, $tg3 => null] && $a->find('fuel_commands', $tg2)['kind'] === 'refuel', 'commands: with commands still pending the count it will target is unknown, so no target');
 
-// refuels going up with a matching undo is no refuel; one without an undone channel behaves as before.
-check(Telemetry::DEFAULT_UNDONE_CHANNEL === 'calc_fuel_undone', 'undo: the channel is calc_fuel_undone');
 // ── Pit stops from the bridge's pit_stop items ──────────────────────────────
 $xCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '979', 'base_km' => 0, 'podium_device' => 'x-dev', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
 $xEntry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $xCar]);
@@ -2999,7 +3008,9 @@ check(count($pnCases) >= 10 && $pnBad === [], 'planned notes: withoutPlanned run
 // Text a person typed is never cut or dropped: each typed piece is capped at 255 where it is typed, a lap's notes hold 1000
 // (migration 050), so the pieces of one lap fit side by side. Past 1000, automatic and planned text give way.
 $pnT250 = str_repeat('T', 250);
-check(PlannedNotes::MAX === 1000 && PlannedNotes::TYPED_MAX === 255, 'notes: a lap holds 1000 characters, each typed piece 255');
+$sl($pnPlan, [$slLap(Uuid::v7(), 40)]);
+PlannedNotes::set($a, $pnPlan, 40, str_repeat('T', 256), '');
+check($pnRow(40) === str_repeat('T', 255), 'notes: 256 typed characters store 255');
 $sl($pnPlan, [$slLap(Uuid::v7(), 6)]);
 $a->execute("UPDATE strategy_laps SET notes = 'refuel detected' WHERE team_id = :team_id AND plan_id = :p AND seq = 6", ['p' => $pnPlan]);
 PlannedNotes::set($a, $pnPlan, 6, $pnT250, '');
@@ -4338,16 +4349,6 @@ check(array_column($guestTrail, 0) === ['Events', 'Nav test', 'Logistics'], 'a r
 $jobTrail = (Resources::get('jobs')['trail'])(['id' => 'j1', 'list_id' => 'l1'], ['id' => 'l1', 'title' => 'Prep']);
 check($jobTrail === [['Jobs', '/jobs'], ['Prep', '/job-lists/l1']], 'a job\'s edit page goes up to its list');
 
-// Every page with a parent says so through page_head/nav_up: no template
-// writes its own header or crumbs.
-$handMade = [];
-foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(RW_ROOT . '/templates')) as $f) {
-	if ($f->isFile() && preg_match('/class="(page-head|crumbs)"/', (string) file_get_contents($f->getPathname()))) {
-		$handMade[] = substr($f->getPathname(), strlen(RW_ROOT) + 1);
-	}
-}
-check($handMade === [], 'no template builds its own page header: ' . implode(', ', $handMade));
-
 // ── Lists: row and list markup, bulk actions, Undo ──────────────────────────
 
 // A list says what it is and what select mode offers; a row, its id, its
@@ -4510,7 +4511,7 @@ Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' =>
 // The flash's Undo is a form for one of our own pages, never anywhere else.
 $lsFlash = function (array $cookie) {
 	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
-	$_COOKIE['rw_flash'] = json_encode($cookie);
+	$_COOKIE['rw_flash'] = \RaceWorks\Core\Flash::encode($cookie);
 	$got = \RaceWorks\Core\Flash::take();
 	unset($_COOKIE['rw_flash']);
 	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
@@ -4520,17 +4521,149 @@ $lsU = $lsFlash(['t' => 'ok', 'm' => '2 jobs marked done.', 'u' => ['action' => 
 check($lsU['undo'] === ['action' => '/jobs/bulk', 'fields' => ['action' => 'undone', 'ids' => ['a', 'b']]], 'flash: carries its Undo form');
 check($lsFlash(['t' => 'ok', 'm' => 'x', 'u' => ['action' => '//evil.example/x', 'fields' => []]])['undo'] === null && $lsFlash(['t' => 'ok', 'm' => 'x'])['undo'] === null, 'flash: an Undo for another site is dropped');
 
-// Lists that are not for swiping: the run sheet, fuel grids, a checklist
-// being run, the track editor. And one script reorders: no page has its own.
-$lsNo = [];
-foreach (['strategy/show.php', 'strategy/fuel.php', 'checklists/show.php', 'tracks/sectors.php'] as $f) {
-	$src = is_file(RW_ROOT . '/templates/' . $f) ? (string) file_get_contents(RW_ROOT . '/templates/' . $f) : '';
-	if (str_contains($src, 'data-list') || str_contains($src, 'list_attrs(')) {
-		$lsNo[] = $f;
+// ── Plan revisions: a save that changes what a sheet reads reaches the open sheets ──
+$pvSeries = $a->insert('series', ['name' => 'PV series']);
+$pvEvent = $a->insert('events', ['name' => 'PV', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02', 'series_id' => $pvSeries]);
+$pvOther = $a->insert('events', ['name' => 'PV other', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02']);
+$pvPlan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'PV', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pvElse = $a->insert('strategy_plans', ['event_id' => $pvOther, 'name' => 'PV else', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pvDriver = $a->insert('people', ['first_name' => 'Pat', 'is_crew' => 1]);
+$pvAssign = $a->insert('event_assignments', ['event_id' => $pvEvent, 'person_id' => $pvDriver, 'is_driver' => 1]);
+$pvJug = $a->insert('fuel_jugs', ['label' => 'PV1', 'capacity_l' => 20, 'empty_kg' => 2.5]);
+// The resource form's save: the row updated, then its after_save hook, as ResourceController::edit runs them.
+$pvSave = function (string $resource, string $id, array $data) use ($a): void {
+	$def = Resources::get($resource);
+	$row = $a->find($def['table'], $id);
+	$parent = isset($def['parent']) ? $a->find($def['parent']['table'], (string) $row[$def['parent']['key']]) : null;
+	$a->update($def['table'], $id, $data);
+	if (isset($def['after_save'])) {
+		($def['after_save'])($id, $data, $row, $parent, []);
 	}
+};
+$pvRev = fn (string $plan) => (int) $a->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan]);
+foreach ([
+	['events', $pvEvent, ['fueling' => 'jugs'], 'Fueling on the event form', [$pvPlan], [$pvElse]],
+	['events', $pvEvent, ['fuel_density_kg_l' => 0.74], 'Fuel density on the event form', [$pvPlan], [$pvElse]],
+	['series', $pvSeries, ['cold_min_front_kpa' => 180], 'a series\' tire minimums', [$pvPlan], [$pvElse]],
+	['fuel-jugs', $pvJug, ['empty_kg' => 2.6], 'a fuel jug\'s dry weight', [$pvPlan, $pvElse], []],
+	['assignments', $pvAssign, ['fuel_green_l' => 3.1], 'a driver\'s fuel rates at the event', [$pvPlan], [$pvElse]],
+] as [$res, $id, $data, $what, $bumped, $kept]) {
+	$before = array_map($pvRev, array_merge($bumped, $kept));
+	$pvSave($res, $id, $data);
+	$after = array_map($pvRev, array_merge($bumped, $kept));
+	$want = array_merge(array_map(fn ($r) => $r + 1, array_slice($before, 0, count($bumped))), array_slice($before, count($bumped)));
+	check($after === $want, "plan revision: saving {$what} bumps the plans that read it, and only those");
 }
-check($lsNo === [], 'no swipe lists on the run sheet, fuel, checklist run or track editor: ' . implode(', ', $lsNo));
-check(!is_file(RW_ROOT . '/public/js/job-sort.js') && !str_contains((string) file_get_contents(RW_ROOT . '/templates/jobs/show.php'), '<script'), 'job reordering is lists.js, with no script of its own');
+
+// ── Logger data: a corrupt or empty stored import reads as no logger, never an error ──
+$lgCtl = new \RaceWorks\Controllers\StrategyController();
+$lgPayload = new \ReflectionMethod(\RaceWorks\Controllers\StrategyController::class, 'loggerPayload');
+foreach (['not json' => ['{', '[['], 'empty' => ['', ''], 'null' => ['null', 'null']] as $lgWhat => [$lgCols, $lgRows]) {
+	$lgPlan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'LG ' . $lgWhat, 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+	$a->insert('strategy_logger', ['plan_id' => $lgPlan, 'source_name' => 'bad.csv', 'columns_json' => $lgCols, 'rows_json' => $lgRows]);
+	$lgGot = null;
+	try {
+		$lgGot = $lgPayload->invoke($lgCtl, $a->find('strategy_plans', $lgPlan));
+	} catch (Throwable $e) {
+		$lgGot = get_class($e) . ': ' . $e->getMessage();
+	}
+	check(is_array($lgGot) && $lgGot['columns'] === [] && (array) $lgGot['laps'] === [], "logger: a stored import that is {$lgWhat} gives the sheet no logger columns" . (is_string($lgGot) ? " ({$lgGot})" : ''));
+	$lgPage = null;
+	try {
+		$lgPage = $lgCtl->logger(new Request('GET', '/strategy/' . $lgPlan . '/logger'), $lgPlan);
+	} catch (Throwable $e) {
+		$lgPage = get_class($e) . ': ' . $e->getMessage();
+	}
+	check(is_string($lgPage) && !str_contains($lgPage, 'Error:') && str_contains($lgPage, 'Logger'), "logger: the import page opens when the stored import is {$lgWhat}" . (is_string($lgPage) && strlen($lgPage) < 300 ? " ({$lgPage})" : ''));
+}
+
+// ── Ingest: counts what was stored; text that isn't UTF-8 is stored with substitutes ──
+$igT = 1796500000000;
+$igSession = ['kind' => 'session', 'event_device_id' => 'ed-ig', 'device' => ['id' => 'dev-ig', 'name' => 'IG', 'streamingKey' => 'NOCAR'], 'event' => ['id' => 'ev-ig', 'name' => 'IG'],
+	'start_time' => '2026-12-08T10:00:00+00:00', 'channels' => [['name' => 'oil', 'units' => '']]];
+$tA->ingest(['event_device_id' => 'ed-ig', 'items' => [$igSession]]);
+$igSid = (string) $a->value("SELECT id FROM telemetry_sessions WHERE team_id = :team_id AND podium_event_device_id = 'ed-ig'");
+// A row already under (session, at) that this team's reads don't see: the insert finds the key taken.
+db()->run('INSERT INTO telemetry_samples (session_id, at, team_id, data_json) VALUES (:s, :at, :t, :d)', ['s' => $igSid, 'at' => Telemetry::dt($igT), 't' => $teamB, 'd' => '{}']);
+$igDup = $tA->ingest(['event_device_id' => 'ed-ig', 'items' => [['kind' => 'sample', 'utc' => $igT, 'data' => ['oil' => 90]]]]);
+check($igDup['samples'] === 0, 'ingest: a sample whose key is already stored counts 0 samples, not 1');
+$igBad = $tA->ingest(['event_device_id' => 'ed-ig', 'items' => [['kind' => 'sample', 'utc' => $igT + 5000, 'data' => ['oil' => 91, "na\xC3me" => "bad\xFFtext"]]]]);
+$igRow = (string) $a->value('SELECT data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at = :at', ['s' => $igSid, 'at' => Telemetry::dt($igT + 5000)]);
+$igData = json_decode($igRow, true);
+check($igBad['samples'] === 1 && is_array($igData) && ($igData['oil'] ?? null) === 91 && ($igData["na\u{FFFD}me"] ?? null) === "bad\u{FFFD}text",
+	'ingest: a sample with text that isn\'t UTF-8 is stored with U+FFFD in its place, and its other channels read back');
+db()->run('DELETE FROM telemetry_samples WHERE session_id = :s', ['s' => $igSid]);
+
+// ── Migrations: one run at a time ────────────────────────────────────────────
+$mgDir = sys_get_temp_dir() . '/rw-mig-' . bin2hex(random_bytes(4));
+mkdir($mgDir);
+file_put_contents($mgDir . '/999_lock_test.sql', "CREATE TABLE lock_test (x INT);\n");
+$mgOther = new PDO("mysql:host={$host};dbname=" . Config::get('db.name'), $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$mgOther->query("SELECT GET_LOCK(CONCAT('rw_migrate:', DATABASE()), 5)")->fetchColumn();
+$mgRan = null;
+try {
+	$mgRan = (new Migrator(db(), $mgDir))->migrate(0);
+} catch (RuntimeException $e) {
+	$mgRan = 'refused';
+}
+$mgTable = (int) db()->value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'lock_test'");
+check($mgRan === 'refused' && $mgTable === 0 && !in_array('999_lock_test', db()->column('SELECT version FROM schema_migrations'), true),
+	'migrations: a run while another holds the lock applies nothing and says so');
+$mgOther->query("SELECT RELEASE_LOCK(CONCAT('rw_migrate:', DATABASE()))");
+check((new Migrator(db(), $mgDir))->migrate(0) === ['999_lock_test'], 'migrations: once the lock is free the run goes ahead');
+db()->run('DROP TABLE lock_test');
+db()->run("DELETE FROM schema_migrations WHERE version = '999_lock_test'");
+unlink($mgDir . '/999_lock_test.sql');
+rmdir($mgDir);
+
+// ── Flash cookie: only one this app signed is read ───────────────────────────
+$flRead = function (string $cookie) {
+	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
+	$_COOKIE['rw_flash'] = $cookie;
+	$got = \RaceWorks\Core\Flash::take();
+	unset($_COOKIE['rw_flash']);
+	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
+	return $got;
+};
+$flPlanted = json_encode(['t' => 'ok', 'm' => 'Planted', 'u' => ['action' => '/jobs/bulk', 'fields' => ['action' => 'delete', 'ids' => ['j1']]]]);
+check($flRead($flPlanted) === null, 'flash: a cookie without a signature (another app on the host) is ignored');
+check($flRead(str_repeat('0', 64) . '|' . $flPlanted) === null, 'flash: a cookie with a wrong signature is ignored');
+check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Saved.']))['message'] ?? null) === 'Saved.', 'flash: a cookie this app signed is read');
+check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Fuel | tires | notes saved.']))['message'] ?? null) === 'Fuel | tires | notes saved.', 'flash: a signed message holding the separator is read whole');
+
+// ── Official timing and summaries: only the screen holding the editor lock posts ──
+$d1User = function (string $email) use ($teamA): array {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'x', 'created_at' => $now, 'updated_at' => $now]);
+	db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamA, 'user_id' => $uid, 'role' => 'engineer', 'created_at' => $now, 'updated_at' => $now]);
+	$raw = bin2hex(random_bytes(32));
+	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamA, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+		'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+	return [$uid, $raw];
+};
+[$d1Editor, $d1EditorRaw] = $d1User('d1-editor@example.com');
+[, $d1OtherRaw] = $d1User('d1-other@example.com');
+$d1Post = function (string $path, string $raw, array $body) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $raw;
+	$req = new Request('POST', $path, [], [], ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json',
+		'HTTP_X_CSRF_TOKEN' => hash_hmac('sha256', 'csrf|' . hash('sha256', $raw), app_key())]);
+	(new ReflectionProperty($req, 'rawBody'))->setValue($req, json_encode($body));
+	return \RaceWorks\Core\App::handle($req);
+};
+$d1Plan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'D1', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$d1Best = fn () => $a->value('SELECT summary_best_ms FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $d1Plan]);
+$d1Summary = ['summary' => ['best_ms' => 101000, 'fuel_per_lap_l' => 2.4, 'fuel_laps' => 10]];
+$d1Timing = ['car' => '979', 'session' => ['key' => 'rm:1:1', 'name' => 'Race'], 'laps' => [['lap' => 1, 'lap_ms' => 100000, 'total_ms' => 100000, 'crossed_ms' => 1796500000000]]];
+check($d1Post('/strategy/' . $d1Plan . '/summary', $d1OtherRaw, $d1Summary)->status === 409 && $d1Best() === null, 'timing writer: with nobody in control, no screen saves the summary');
+$a->update('strategy_plans', $d1Plan, ['editor_user_id' => $d1Editor, 'editor_seen_at' => gmdate('Y-m-d H:i:s')], false);
+check($d1Post('/strategy/' . $d1Plan . '/summary', $d1OtherRaw, $d1Summary)->status === 409 && $d1Best() === null, 'timing writer: a screen that isn\'t in control doesn\'t save the summary');
+check($d1Post('/strategy/' . $d1Plan . '/timing', $d1OtherRaw, $d1Timing)->status === 409, 'timing writer: a screen that isn\'t in control doesn\'t post official laps');
+check($d1Post('/strategy/' . $d1Plan . '/summary', $d1EditorRaw, $d1Summary)->status === 200 && (int) $d1Best() === 101000, 'timing writer: the screen in control saves the summary');
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = '';
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
