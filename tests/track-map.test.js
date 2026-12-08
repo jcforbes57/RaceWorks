@@ -215,10 +215,34 @@ test('lineStretch: the racing line between two fractions, forward over the line,
 	assert.ok(T.lineStretch(t, 0.6, 0.6, true).length > 500, 'or the whole lap');
 });
 
-test('centre: the bounding-box centre of the outline', () => {
-	const t = T.build(rect);
+const planeOf = (xy) => T.build(xy.map(([x, y]) => [y * deg, x * deg]));   // metres east, north on the equator
+
+test('centre: the area centroid, not the bounding-box centre (an L shape)', () => {
+	// 100 x 100 square with its top-right 50 x 50 corner cut away: area 7500, centroid (41.67, 41.67), box centre (50, 50).
+	const t = planeOf([[0, 0], [100, 0], [100, 50], [50, 50], [50, 100], [0, 100]]);
 	const c = T.centre(t);
-	near(c[0], 500, 1); near(c[1], 250, 1);
+	near(c[0], 41.667, 0.05); near(c[1], 41.667, 0.05);
+});
+
+test('centre: a rectangle\u2019s centroid is its centre, whichever way it is wound', () => {
+	const c = T.centre(T.build(rect));
+	near(c[0], 500, 0.5); near(c[1], 250, 0.5);
+	const w = T.build(rect.slice().reverse()), cw = T.centre(w);
+	const o = w.pts[0];
+	near(cw[0] - o[0], 500 - 0, 0.5, 'x from the line'); near(Math.abs(cw[1] - o[1]), 250, 0.5, 'y from the line');
+});
+
+test('centre: a horseshoe whose centroid is off the road gets the nearest point inside the outline', () => {
+	// A "U": the centroid sits in the notch of the U, outside the shape.
+	const t = planeOf([[0, 0], [300, 0], [300, 300], [200, 300], [200, 100], [100, 100], [100, 300], [0, 300]]);
+	const c = T.centre(t);
+	const inside = (x, y) => (x >= 0 && x <= 100 && y <= 300) || (x >= 200 && x <= 300 && y <= 300) || (y >= 0 && y <= 100 && x >= 0 && x <= 300);
+	assert.ok(inside(c[0], c[1]), 'inside the U: ' + c);
+});
+
+test('centre: worked out once per outline', () => {
+	const t = T.build(rect);
+	assert.strictEqual(T.centre(t), T.centre(t));
 });
 
 test('classTreatment: All shows every car unmuted', () => {

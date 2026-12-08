@@ -322,10 +322,48 @@
 		return c.inPit && c.pitPhase !== 'exited' ? 'in pit' : null;
 	}
 
-	/** The point a car pointer starts from, on the plane: the centre of the outline's bounding box. */
+	function insideLoop(pts, x, y) {
+		var c = false;
+		for (var i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+			var a = pts[i], b = pts[j];
+			if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) { c = !c; }
+		}
+		return c;
+	}
+
+	/**
+	 * The point a car pointer starts from, on the plane: the area centroid of the outline (shoelace), worked out once
+	 * per outline. When the centroid falls outside the enclosed area (a horseshoe), the nearest point inside it.
+	 */
 	function centre(track) {
-		var xs = track.pts.map(function (p) { return p[0]; }), ys = track.pts.map(function (p) { return p[1]; });
-		return [(Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2, (Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2];
+		if (track.centreXY) { return track.centreXY; }
+		var pts = track.pts, n = pts.length, a2 = 0, cx = 0, cy = 0;
+		for (var i = 0; i < n; i++) {
+			var p = pts[i], q = pts[(i + 1) % n], cr = p[0] * q[1] - q[0] * p[1];
+			a2 += cr; cx += (p[0] + q[0]) * cr; cy += (p[1] + q[1]) * cr;
+		}
+		var at;
+		if (Math.abs(a2) < 1e-9) {
+			at = [pts.reduce(function (m, p) { return m + p[0]; }, 0) / n, pts.reduce(function (m, p) { return m + p[1]; }, 0) / n];
+		} else {
+			at = [cx / (3 * a2), cy / (3 * a2)];
+		}
+		if (!insideLoop(pts, at[0], at[1])) {
+			var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; });
+			var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+			var best = null, bestD = Infinity, N = 60;
+			for (var gx = 0; gx <= N; gx++) {
+				for (var gy = 0; gy <= N; gy++) {
+					var x = x0 + (x1 - x0) * gx / N, y = y0 + (y1 - y0) * gy / N;
+					if (!insideLoop(pts, x, y)) { continue; }
+					var d = Math.hypot(x - at[0], y - at[1]);
+					if (d < bestD) { bestD = d; best = [x, y]; }
+				}
+			}
+			if (best) { at = best; }
+		}
+		track.centreXY = at;
+		return at;
 	}
 
 	/**
