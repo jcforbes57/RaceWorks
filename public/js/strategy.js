@@ -2721,6 +2721,8 @@
 	}
 	window.RW = window.RW || {};
 	RW.feedLightTitle = feedLightTitle;
+	// Official laps go to the server from the screen in control only (field-timing.js asks).
+	RW.sheetInControl = function () { return !!(state.editor && state.editor.is_me); };
 
 	/** Tell the other scripts on the page (field-timing.js) the sheet's settings changed. */
 	function announcePlan() {
@@ -3902,7 +3904,7 @@
 	// changed the fuel sums)? Send it once; lap saves keep it current after that.
 	var summarySent = null;
 	function checkSummary() {
-		if (!boot.canEdit || Object.keys(state.outbox).length) { return; }
+		if (!boot.canEdit || !state.editor.is_me || Object.keys(state.outbox).length) { return; }
 		var now = summary();
 		if (!now) { return; }
 		var p = state.plan;

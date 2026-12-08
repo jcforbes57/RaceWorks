@@ -680,6 +680,9 @@ final class StrategyController {
 	 */
 	public function timing(Request $request, string $id): Response {
 		$plan = $this->plan($id);
+		if (($refused = $this->notWriter($plan)) !== null) {
+			return $refused;
+		}
 		$body = $request->json();
 		$entry = $plan['entry_id'] ? scope()->one('SELECT asset_id, race_number FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
 		$car = trim((string) ($body['car'] ?? ''));
@@ -887,6 +890,9 @@ final class StrategyController {
 	/** The editor's page sends its summary when the stored one is out of date. */
 	public function summary(Request $request, string $id): Response {
 		$plan = $this->plan($id);
+		if (($refused = $this->notWriter($plan)) !== null) {
+			return $refused;
+		}
 		$this->saveSummary($plan['id'], $request->json()['summary'] ?? null);
 		return Response::json(['ok' => true]);
 	}
@@ -1479,6 +1485,15 @@ final class StrategyController {
 	}
 
 	/** @return array{user_id: ?string, name: ?string, active: bool, is_me: bool, seen_at: ?string} */
+	/**
+	 * Official laps and the summary come from one screen: the one holding the editor lock. Every other screen's post
+	 * is refused (409), so N open screens are one writer, not N.
+	 */
+	private function notWriter(array $plan): ?Response {
+		$editor = $this->editorInfo($plan);
+		return $editor['is_me'] ? null : Response::json(['error' => 'not_editor', 'editor' => $editor], 409);
+	}
+
 	private function editorInfo(array $plan): array {
 		$active = $plan['editor_user_id'] !== null && $plan['editor_seen_at'] !== null
 			&& strtotime($plan['editor_seen_at']) >= time() - self::LOCK_SECONDS;
