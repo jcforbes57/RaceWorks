@@ -4318,6 +4318,7 @@ $flPlanted = json_encode(['t' => 'ok', 'm' => 'Planted', 'u' => ['action' => '/j
 check($flRead($flPlanted) === null, 'flash: a cookie without a signature (another app on the host) is ignored');
 check($flRead(str_repeat('0', 64) . '|' . $flPlanted) === null, 'flash: a cookie with a wrong signature is ignored');
 check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Saved.']))['message'] ?? null) === 'Saved.', 'flash: a cookie this app signed is read');
+check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Fuel | tires | notes saved.']))['message'] ?? null) === 'Fuel | tires | notes saved.', 'flash: a signed message holding the separator is read whole');
 
 // ── Official timing and summaries: only the screen holding the editor lock posts ──
 $d1User = function (string $email) use ($teamA): array {
