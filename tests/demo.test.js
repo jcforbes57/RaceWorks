@@ -79,6 +79,22 @@ test('in a sim the pit report holds only the stops done by the replay clock, the
 	} finally { await hub.close(); await bare.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('the hub\'s stored laps are the crossings up to the replay clock, and seed Red Mist\'s reader with our car\'s history', async () => {
+	const hub = await createHub({ race: 2, port: 0, speed: 4, simLap: 45, epochMs: Date.now() + 60000 });
+	try {
+		const got = await getJson('http://127.0.0.1:' + hub.port + '/status/Events/LoadSessionLaps?eventId=540&sessionId=35');
+		assert.strictEqual(got.status, 200);
+		const ours = got.body.filter((r) => r.n === '979');
+		// The replay starts a minute from now, at the moment our car finishes lap 45: laps 1 to 45 are stored, none after.
+		assert.deepStrictEqual(ours.map((r) => r.llp), Array.from({ length: 45 }, (_, i) => i + 1));
+		const s = new RM.Session();
+		s.carNo('979');
+		assert.strictEqual(s.seedLaps(got.body), true);
+		assert.strictEqual(s.cars['979'].crossings.length, 45);
+		assert.strictEqual((await getJson('http://127.0.0.1:' + hub.port + '/status/Events/LoadSessionLaps?eventId=540&sessionId=34')).status, 404);
+	} finally { await hub.close(); }
+});
+
 test('a sim\'s telemetry lands on the replay clock: the start lap\'s moment at the epoch, at the replay speed', () => {
 	const green = 1796565604296, t0 = 600000, epoch = 2000000000000;
 	const at = green + t0;

@@ -5,7 +5,8 @@
 //   finished (no simLap): car 979's laps fromLap..toLap loop, with the full timing rows in the snapshot
 //   sim (simLap):         the race from the moment our car crosses simLap, to the real finish, no loop;
 //                         every earlier crossing is sent on subscribe, so each car's history is known
-// Pit reports (Exports/GetPitStops, GetAvailability) come from cacheDir when bin/demo fetched them from Red Mist;
+// Stored laps (Events/LoadSessionLaps) are the crossings up to the replay's race time. Pit reports
+// (Exports/GetPitStops, GetAvailability) come from cacheDir when bin/demo fetched them from Red Mist;
 // in a sim only the stops done by the replay clock, their times moved onto it. Without them those answer 404.
 'use strict';
 const fs = require('fs');
@@ -263,6 +264,18 @@ function createHub(opts) {
 			.map((p) => Object.assign({}, p, { pitEntryTime: moved(p.pitEntryTime), pitExitTime: moved(p.pitExitTime) }));
 		return Object.assign({}, rep, { sessionStillLive: raceNow() < T1, pitStops: stops, pitStopCount: stops.length });
 	}
+	// Every crossing of the race as Red Mist stores it (LoadSessionLaps rows), worked out on first ask.
+	let stored = null;
+	function storedLaps() {
+		if (!stored) {
+			const all = [];
+			cars.forEach((c) => c.laps.forEach((l) => all.push({ at: l.total, c })));
+			all.sort((a, b) => a.at - b.at);
+			stored = all.map((cr) => { const st = order(cr.at); return { at: cr.at, row: crossingRow(st.find((y) => y.c === cr.c), st) }; });
+		}
+		const now = raceNow();
+		return stored.filter((x) => x.at <= now).map((x) => x.row);
+	}
 	const cors = () => ({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Cache-Control': 'no-store' });
 	function send(res, status, type, body) { res.writeHead(status, Object.assign(cors(), { 'Content-Type': type, 'Content-Length': body.length })); res.end(body); }
 	const json = (res, body) => send(res, 200, 'application/json', Buffer.from(JSON.stringify(body)));
@@ -276,6 +289,7 @@ function createHub(opts) {
 			json(res, [{ eid: EVENT, oid: 1, on: 'World Racing League', en: 'WRL @ COTA (demo replay)', ed: new Date().toISOString().slice(0, 10), l: true, t: 'Circuit of the Americas', priv: false }]);
 			return;
 		}
+		if (p === '/status/Events/LoadSessionLaps' && Number(url.searchParams.get('sessionId')) === SID) { json(res, storedLaps()); return; }
 		if ((p === '/status/Exports/GetPitStops' || p === '/status/Exports/GetAvailability') && Number(url.searchParams.get('sessionId')) === SID) {
 			const rep = pitReport();
 			if (rep === null) { send(res, 404, 'text/plain', Buffer.from('no pit report fetched')); return; }
