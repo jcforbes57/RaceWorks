@@ -205,5 +205,111 @@
 			.map(function (c) { return c.car; });
 	}
 
-	return { DEFAULTS: DEFAULTS, direction: direction, stripRow: stripRow, strip: strip, lanes: lanes, pushTrail: pushTrail, ghostFrac: ghostFrac, arcEnds: arcEnds, carsBetween: carsBetween, wrap: wrap };
+	// ── Actions ─────────────────────────────────────────────────────────────
+
+	var ACTIONS = [
+		{ id: 'now', label: 'Now', name: 'Box now' },
+		{ id: 'yellow', label: 'Yellow', name: 'Box now under yellow' },
+		{ id: 'laps', label: '+N laps', name: 'Box in N laps' },
+		{ id: 'fuel', label: 'Fuel only', name: 'Fuel only' },
+		{ id: 'full', label: 'Full fill', name: 'Full fill' }
+	];
+	var DEFAULT_ON = ['now', 'yellow', 'laps'];
+	var DEFAULT_LAPS = 5;
+
+	function posNum(v) { return typeof v === 'number' && isFinite(v) && v > 0; }
+	function secs(ms) { return (Math.round(ms / 100) / 10) + ' s'; }
+
+	/**
+	 * The loss (ms) each action costs, with where it came from; an action the plan gives no figure for has
+	 * lossMs null and a `why` saying what to set, never a made-up number. in: {
+	 *   greenLossMs, greenNote (words for where the green loss came from),
+	 *   cautionFactor (the plan's caution lap factor), cautionFromPlan (it is the plan's own, not the default),
+	 *   pitLaneMs, minStopMs (the plan's, or null),
+	 *   secsToFull (seconds to fill the tank from what is in it now, or null), secsToAdd (seconds to add what the finish needs, or null),
+	 *   laps (N) }.
+	 * Returns [{ id, label, name, lossMs, why, source, laps? }] in ACTIONS order.
+	 */
+	function actions(inp) {
+		var i = inp || {}, n = i.laps > 0 ? Math.round(i.laps) : DEFAULT_LAPS;
+		var green = posNum(i.greenLossMs) ? i.greenLossMs : null;
+		var out = ACTIONS.map(function (a) { return { id: a.id, label: a.id === 'laps' ? '+' + n + ' laps' : a.label, name: a.id === 'laps' ? 'Box in ' + n + ' laps' : a.name, lossMs: null, why: null, source: null }; });
+		var by = {};
+		out.forEach(function (a) { by[a.id] = a; });
+		by.now.lossMs = green;
+		if (green === null) { by.now.why = 'Box now: set the pit loss in the plan.'; }
+		else { by.now.source = 'pit loss ' + secs(green) + ': ' + (i.greenNote || 'the plan'); }
+		if (green === null) {
+			by.yellow.why = by.yellow.name + ': set the pit loss in the plan.'; by.laps.why = by.laps.name + ': set the pit loss in the plan.';
+		} else {
+			if (posNum(i.cautionFactor) && i.cautionFactor > 1) {
+				by.yellow.lossMs = green / i.cautionFactor;
+				by.yellow.source = 'pit loss ' + secs(by.yellow.lossMs) + ': the green loss (' + secs(green) + ') over the ' + (i.cautionFromPlan ? 'plan\u2019s' : 'default (the plan sets none)') + ' caution lap factor ' + i.cautionFactor + ', the field running at the caution pace';
+			} else {
+				by.yellow.why = by.yellow.name + ': set the caution lap factor in the plan.';
+			}
+			by.laps.lossMs = green;
+			by.laps.laps = n;
+			by.laps.source = 'pit loss ' + secs(green) + ': ' + (i.greenNote || 'the plan') + '; the field projected ' + n + ' laps by recent pace and due stops';
+		}
+		function stop(a, name, s) {
+			if (!posNum(i.pitLaneMs)) { a.why = name + ': set the pit-lane time in the plan.'; return; }
+			if (!posNum(s)) { a.why = name + ': set the stop time in the plan (full-fill seconds).'; return; }
+			var ms = Math.max(s * 1000, posNum(i.minStopMs) ? i.minStopMs : 0);
+			a.lossMs = i.pitLaneMs + ms;
+			a.source = 'pit loss ' + secs(a.lossMs) + ': pit lane ' + secs(i.pitLaneMs) + ' + stop ' + secs(ms) + (ms > s * 1000 ? ' (the plan\u2019s minimum stop)' : ' (' + (a.id === 'fuel' ? 'fuel for the finish' : 'a fill from what is in the tank now') + ' at the plan\u2019s fill rate)') + '; tyres and driver change not in the plan, so not counted';
+		}
+		stop(by.fuel, 'Fuel only', posNum(i.secsToAdd) && posNum(i.secsToFull) ? Math.min(i.secsToAdd, i.secsToFull) : i.secsToAdd);
+		stop(by.full, 'Full fill', i.secsToFull);
+		return out;
+	}
+
+	/** 1 + the cars in rel (gapMs > 0 behind us) at or ahead of a stop of lossMs; the ghost's class place. */
+	function placeFor(rel, lossMs) {
+		return 1 + (rel || []).filter(function (r) { return r.gapMs <= lossMs; }).length;
+	}
+
+	/**
+	 * rel moved laps laps on: each rival's gap to us changes by laps x (its lap - ours), and a rival due
+	 * to stop within those laps loses its stop. o: { laps, ourPaceMs, paceMs: { car: ms }, due: { car: { inLaps, lossMs } } }.
+	 * A rival with no pace seen keeps its gap (counted in held). Returns { rel, held }.
+	 */
+	function project(rel, o) {
+		var held = 0;
+		var out = (rel || []).map(function (r) {
+			var pace = o.paceMs && o.paceMs[r.car], d = o.due && o.due[r.car];
+			var gap = r.gapMs;
+			if (posNum(pace) && posNum(o.ourPaceMs)) { gap += o.laps * (pace - o.ourPaceMs); } else { held++; }
+			if (d && d.inLaps <= o.laps && posNum(d.lossMs)) { gap += d.lossMs; }
+			return { car: r.car, gapMs: gap };
+		});
+		return { rel: out, held: held };
+	}
+
+	/**
+	 * Where, in the field as it runs now, to draw the ghost of a stop in some laps: just behind the car it would
+	 * rejoin ahead of, at that car's present gap (at least minMs behind us). Its projected rel and lossMs in; ms out.
+	 */
+	function projectedOffsetMs(nowRel, projRel, lossMs, minMs) {
+		var min = minMs > 0 ? minMs : 1000, ahead = null;
+		(projRel || []).forEach(function (r) { if (r.gapMs <= lossMs && (ahead === null || r.gapMs > ahead.gapMs)) { ahead = r; } });
+		if (!ahead) { return min; }
+		var now = (nowRel || []).filter(function (r) { return r.car === ahead.car; })[0];
+		return Math.max(now ? now.gapMs + min : min, min);
+	}
+
+	/** The compact line under the strip: [{ label, place }] as "Now P19 · Yellow P14 · +5 laps P17". */
+	function compareLine(items) {
+		return (items || []).map(function (x) { return x.label + ' P' + x.place; }).join(' \u00b7 ');
+	}
+
+	/** Which actions show, from what a person saved (any shape): { on: [ids], laps }. */
+	function readPick(saved) {
+		var known = ACTIONS.map(function (a) { return a.id; });
+		var on = saved && Array.isArray(saved.on) ? saved.on.filter(function (id) { return known.indexOf(id) >= 0; }) : DEFAULT_ON.slice();
+		var laps = saved && saved.laps >= 1 && saved.laps <= 50 ? Math.round(saved.laps) : DEFAULT_LAPS;
+		return { on: on, laps: laps };
+	}
+
+	return { ACTIONS: ACTIONS, DEFAULT_LAPS: DEFAULT_LAPS, actions: actions, placeFor: placeFor, project: project, projectedOffsetMs: projectedOffsetMs, compareLine: compareLine, readPick: readPick, DEFAULTS: DEFAULTS, direction: direction, stripRow: stripRow, strip: strip, lanes: lanes, pushTrail: pushTrail, ghostFrac: ghostFrac, arcEnds: arcEnds, carsBetween: carsBetween, wrap: wrap };
 }));

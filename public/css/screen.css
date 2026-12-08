@@ -195,25 +195,26 @@ tr.fc-other > td { opacity: 0.45; }
 .pg-map { display: block; width: 100%; height: auto; max-height: 200px; }
 .pg-rowlabel { fill: var(--text-2, #b3b3b3); font: 600 10px var(--mono, monospace); }
 .pg-axis { stroke: var(--line, #3a3a3a); stroke-width: 2; }
-.pg-span { stroke: var(--orange, #ff8c1a); stroke-width: 4; opacity: 0.35; }
+.pg-span { stroke: var(--pgc, var(--orange, #ff8c1a)); stroke-width: 4; opacity: 0.35; }
 .pg-dot { fill: var(--text-2, #b3b3b3); stroke: #0c0c0c; stroke-width: 1.5; }
 .pg-us .pg-dot { fill: var(--orange, #ff8c1a); stroke: var(--text, #f0f0f0); }
-.pg-ghost .pg-dot { fill: none; stroke: var(--orange, #ff8c1a); stroke-width: 2.5; stroke-dasharray: 3 2; }
+.pg-ghost .pg-dot { fill: none; stroke: var(--pgc, var(--orange, #ff8c1a)); stroke-width: 2.5; stroke-dasharray: 3 2; }
 .pg-duering { fill: none; stroke: var(--yellow, #f2c418); stroke-width: 1.5; stroke-dasharray: 2 2; }
 .pg-num { fill: var(--text, #f0f0f0); font: 9px var(--mono, monospace); text-anchor: middle; }
-.pg-us .pg-num, .pg-ghost .pg-num { fill: var(--orange, #ff8c1a); font-weight: 700; }
+.pg-us .pg-num { fill: var(--orange, #ff8c1a); font-weight: 700; }
+.pg-ghost .pg-num { fill: var(--pgc, var(--orange, #ff8c1a)); font-weight: 700; }
 .pg-pit { fill: var(--yellow, #f2c418); font: 700 9px var(--mono, monospace); text-anchor: middle; }
 .pg-break { stroke: var(--text-2, #b3b3b3); stroke-width: 1.5; fill: none; }
 .pg-more { fill: var(--text-2, #b3b3b3); font: 9px var(--mono, monospace); }
 .pg-more-end { text-anchor: end; }
 .pg-key { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0 0 2px; }
 .pg-k-us::before { content: '\25CF\00a0'; color: var(--orange, #ff8c1a); }
-.pg-k-ghost::before { content: '\25CB\00a0'; color: var(--orange, #ff8c1a); }
+.pg-k-ghost::before { content: '\25CB\00a0'; color: var(--pgc, var(--orange, #ff8c1a)); }
 .pg-k-due::before { content: '\25CC\00a0'; color: var(--yellow, #f2c418); }
 /* On a map: the arc back to the ghost, the ghost, the cars it would lose us places to. */
-.pg-arc { fill: none; stroke: var(--orange, #ff8c1a); opacity: 0.55; stroke-linecap: round; stroke-dasharray: 6 5; }
-.pg-ghost circle { fill: none; stroke: var(--orange, #ff8c1a); stroke-dasharray: 3 2; }
-.pg-ghost text { fill: var(--orange, #ff8c1a); stroke: #0c0c0c; paint-order: stroke; text-anchor: middle; font-family: var(--mono, monospace); font-weight: 700; }
+.pg-arc { fill: none; stroke: var(--pgc, var(--orange, #ff8c1a)); opacity: 0.55; stroke-linecap: round; stroke-dasharray: 6 5; }
+.pg-ghost circle { fill: none; stroke: var(--pgc, var(--orange, #ff8c1a)); stroke-dasharray: 3 2; }
+.pg-ghost text { fill: var(--pgc, var(--orange, #ff8c1a)); stroke: #0c0c0c; paint-order: stroke; text-anchor: middle; font-family: var(--mono, monospace); font-weight: 700; }
 .pg-ring { fill: none; stroke: var(--text, #f0f0f0); }
 .pg-between text { fill: var(--text, #f0f0f0); stroke: #0c0c0c; paint-order: stroke; text-anchor: middle; font-family: var(--mono, monospace); }
 .pg-between.fm-other { opacity: 1; }
@@ -331,3 +332,13 @@ body.drag-float .screen-dock { box-shadow: inset 0 0 0 3px rgba(255, 107, 53, 0.
 	.dock-body .readout.panels .pn.fuel button.fuel-mode span:not(.on) { display: none; }
 	.dock-body .readout.panels .pn.fuel button.fuel-mode { padding: 0 6px; }
 }
+
+/* The Pit ghost's action picker and its compact comparison line. */
+.pg-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin: 4px 0; font-size: 0.8rem; }
+.pg-pick label { display: inline-flex; align-items: center; gap: 5px; }
+.pg-pick label::before { content: '\25CB'; color: var(--pgc); order: -1; }
+.pg-pick .pg-off { color: var(--text-3, #7a7a7a); }
+.pg-pick select { font-size: 0.8rem; width: auto; flex: none; }
+.pg-compare { margin: 2px 0; font: 600 0.9rem var(--mono, monospace); }
+.pg-compare .pg-c { white-space: nowrap; }
+.pg-compare .pg-c::before { content: '\25CB\00a0'; color: var(--pgc); }

@@ -457,7 +457,14 @@
 			timeLeftMs: typeof summary.timeLeftMs === 'number' ? summary.timeLeftMs : undefined,
 			lapsPerTank: ps ? ps.lapsPerTank : null,
 			mode: rawPlan ? rawPlan.mode || 'race' : 'race',
-			stopCostS: p && p.stopCostMs ? p.stopCostMs / 1000 : null
+			stopCostS: p && p.stopCostMs ? p.stopCostMs / 1000 : null,
+			// What the Pit ghost's actions are worked from (pit-ghost-core.js actions): the plan's own figures, null where it sets none.
+			pitLaneMs: p ? p.pitLaneMs : null,
+			minStopMs: p ? p.minStopMs : null,
+			cautionLapFactor: p ? p.cautionLapFactor : null,
+			cautionFromPlan: !!(rawPlan && Number(rawPlan.caution_lap_factor) > 0),
+			secsToFull: typeof summary.secsToFull === 'number' ? summary.secsToFull : null,
+			secsToAdd: typeof summary.secondsToAddToFinish === 'number' ? summary.secondsToAddToFinish : null
 		};
 	}
 

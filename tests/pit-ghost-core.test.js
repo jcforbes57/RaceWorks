@@ -203,4 +203,96 @@ test('arc and cars between follow the driving direction in both outlines', () =>
 	assert.strictEqual(P.arcEnds(0.5, 0.5, 1, 1).whole, true, 'a full lap back is the whole lap');
 });
 
+
+// ── Actions ──
+const plan = { greenLossMs: 60000, greenNote: 'the sheet’s pit loss', cautionFactor: 1.6, cautionFromPlan: true, pitLaneMs: 20000, minStopMs: 30000, secsToFull: 50, secsToAdd: 20 };
+const byId = (list) => Object.fromEntries(list.map((a) => [a.id, a]));
+
+test('actions: box now costs the green pit loss and says where it came from', () => {
+	const a = byId(P.actions(plan));
+	assert.strictEqual(a.now.lossMs, 60000);
+	assert.ok(/60 s/.test(a.now.source) && /sheet/.test(a.now.source), a.now.source);
+});
+
+test('actions: a yellow stop costs less than green, by the plan’s caution factor', () => {
+	const a = byId(P.actions(plan));
+	assert.strictEqual(a.yellow.lossMs, 60000 / 1.6);
+	assert.ok(a.yellow.lossMs < a.now.lossMs);
+	assert.ok(/1\.6/.test(a.yellow.source) && /plan/.test(a.yellow.source));
+	assert.ok(/default/.test(byId(P.actions(Object.assign({}, plan, { cautionFromPlan: false }))).yellow.source), 'a default factor is said to be a default');
+});
+
+test('actions: fuel only is shorter than a full fill, each pit lane + the longer of the minimum stop and the fill', () => {
+	const a = byId(P.actions(plan));
+	assert.strictEqual(a.fuel.lossMs, 20000 + 30000, '20 s of fuel is under the 30 s minimum stop');
+	assert.strictEqual(a.full.lossMs, 20000 + 50000);
+	assert.ok(a.fuel.lossMs < a.full.lossMs);
+	assert.ok(/minimum stop/.test(a.fuel.source) && /tyres/.test(a.full.source));
+});
+
+test('actions: a figure the plan lacks leaves that ghost out and says what to set, never a number', () => {
+	let a = byId(P.actions(Object.assign({}, plan, { secsToFull: null, secsToAdd: null })));
+	assert.strictEqual(a.full.lossMs, null);
+	assert.strictEqual(a.fuel.lossMs, null);
+	assert.ok(/^Full fill: set the stop time in the plan/.test(a.full.why), a.full.why);
+	assert.strictEqual(a.now.lossMs, 60000, 'the others stand');
+	a = byId(P.actions(Object.assign({}, plan, { pitLaneMs: null })));
+	assert.strictEqual(a.full.lossMs, null);
+	assert.ok(/pit-lane time/.test(a.full.why));
+	a = byId(P.actions(Object.assign({}, plan, { greenLossMs: null })));
+	assert.deepStrictEqual([a.now.lossMs, a.yellow.lossMs, a.laps.lossMs], [null, null, null]);
+	a = byId(P.actions(Object.assign({}, plan, { cautionFactor: null })));
+	assert.strictEqual(a.yellow.lossMs, null);
+	assert.ok(/caution lap factor/.test(a.yellow.why));
+});
+
+test('actions: labels carry N', () => {
+	assert.deepStrictEqual(P.actions(plan).map((a) => a.label), ['Now', 'Yellow', '+5 laps', 'Fuel only', 'Full fill']);
+	const l = byId(P.actions(Object.assign({}, plan, { laps: 8 }))).laps;
+	assert.deepStrictEqual([l.label, l.name, l.laps], ['+8 laps', 'Box in 8 laps', 8]);
+});
+
+test('placeFor: a lower loss rejoins ahead of more cars', () => {
+	const r = rel(['A', -10], ['B', 20], ['C', 40], ['D', 70]);
+	assert.strictEqual(P.placeFor(r, 60000), 4);
+	assert.strictEqual(P.placeFor(r, 60000 / 1.6), 3, 'yellow: C is now ahead of us');
+	assert.strictEqual(P.placeFor(r, 40000), 4, 'a car at exactly the loss is ahead, as pitGhost counts');
+});
+
+test('project: rivals drift by their pace against ours, and a due stop costs them its loss', () => {
+	const r = rel(['A', 50], ['B', 30], ['C', 10]);
+	const p = P.project(r, { laps: 5, ourPaceMs: 100000, paceMs: { A: 99000, B: 100000 }, due: { B: { inLaps: 3, lossMs: 40000 } } });
+	const g = Object.fromEntries(p.rel.map((x) => [x.car, x.gapMs]));
+	assert.strictEqual(g.A, 50000 + 5 * -1000, 'A is a second a lap quicker: closes 5 s');
+	assert.strictEqual(g.B, 30000 + 40000, 'B holds our pace but stops within the 5 laps');
+	assert.strictEqual(g.C, 10000, 'no pace seen: held');
+	assert.strictEqual(p.held, 1);
+	const late = P.project(rel(['B', 30]), { laps: 5, ourPaceMs: 1, paceMs: { B: 1 }, due: { B: { inLaps: 6, lossMs: 40000 } } });
+	assert.strictEqual(late.rel[0].gapMs, 30000, 'a stop due after the N laps is not counted');
+});
+
+test('+N laps: the projected field gives a different place from now', () => {
+	const r = rel(['A', 50], ['B', 30], ['C', 10]);
+	const proj = P.project(r, { laps: 5, ourPaceMs: 100000, paceMs: { A: 99000, B: 100000, C: 100000 }, due: { B: { inLaps: 3, lossMs: 40000 } } }).rel;
+	assert.strictEqual(P.placeFor(r, 60000), 4);
+	assert.strictEqual(P.placeFor(proj, 60000), 3, 'B has stopped in the meantime: we rejoin ahead of it');
+});
+
+test('projectedOffsetMs: just behind the car we would rejoin ahead of, where it is now', () => {
+	const now = rel(['A', 50], ['B', 30], ['C', 10]);
+	const proj = rel(['A', 45], ['B', 70], ['C', 10]);
+	assert.strictEqual(P.projectedOffsetMs(now, proj, 60000, 1000), 51000, 'A is the last ahead of the ghost, 50 s back now, +1 s');
+	assert.strictEqual(P.projectedOffsetMs(now, rel(['A', 90]), 60000, 1000), 1000, 'no one to rejoin ahead of');
+});
+
+test('compareLine: the compact line under the strip', () => {
+	assert.strictEqual(P.compareLine([{ label: 'Now', place: 19 }, { label: 'Yellow', place: 14 }, { label: '+5 laps', place: 17 }]), 'Now P19 · Yellow P14 · +5 laps P17');
+});
+
+test('readPick: what a person saved, or the defaults', () => {
+	assert.deepStrictEqual(P.readPick(null), { on: ['now', 'yellow', 'laps'], laps: 5 });
+	assert.deepStrictEqual(P.readPick({ on: ['full', 'bogus'], laps: 8 }), { on: ['full'], laps: 8 });
+	assert.strictEqual(P.readPick({ on: [], laps: 99 }).laps, 5);
+});
+
 console.log(passed + ' passed');
