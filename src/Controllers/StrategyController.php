@@ -411,7 +411,10 @@ final class StrategyController {
 				// Which ⓘ explanations this person has open (public/js/rw-help.js).
 				'help' => Auth::userId() !== null ? \RaceWorks\UserPrefs::get(db(), Auth::userId(), \RaceWorks\UserPrefs::SHEET_HELP) : null,
 				// Where the sheet's inputs are edited, for windows that link to them (null: this person cannot edit them).
-				'links' => ['plan' => can('strategy.edit') ? url('/plans/' . $plan['id'] . '/edit') : null, 'pitStops' => url('/strategy/' . $plan['id'] . '/pit-stops.json')],
+				'links' => ['plan' => can('strategy.edit') ? url('/plans/' . $plan['id'] . '/edit') : null,
+					'car' => $entry && can('core.edit') ? url('/assets/' . $entry['asset_id'] . '/edit') : null,
+					'event' => can('core.edit') ? url('/events/' . $event['id'] . '/edit') : null,
+					'pitStops' => url('/strategy/' . $plan['id'] . '/pit-stops.json')],
 				'revision' => (int) $plan['revision'],
 				'plan' => $this->planPayload($plan),
 				'laps' => $this->laps($plan['id']),

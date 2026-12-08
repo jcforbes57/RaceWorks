@@ -392,23 +392,24 @@
 
 	/**
 	 * One figure of the plan: the value (an optional small note after it), its label, and under them the plan
-	 * settings that decide it as links to the plan's settings form (PlanInputs), when the form is reachable.
+	 * settings that decide it as links to where each is edited (PlanInputs.linksFor).
 	 */
-	function planFigure(box, K, figure, label, value, note, planUrl) {
+	function planFigure(box, K, figure, label, value, note, plan, links0) {
 		var div = document.createElement('div');
 		div.className = 'plan-fig';
 		var val = K.cell('span', value === '' || value === null || value === undefined ? '—' : value, 'val');
 		if (note) { val.appendChild(K.cell('small', note)); }
 		div.appendChild(val);
 		div.appendChild(K.cell('span', label, 'lbl'));
-		var inputs = planUrl ? window.PlanInputs.inputsFor(figure) : [];
-		if (inputs.length) {
+		var links = window.PlanInputs.linksFor(figure, plan, links0);
+		if (links.length) {
 			var by = document.createElement('span');
 			by.className = 'plan-setby';
 			by.appendChild(document.createTextNode('set by: '));
-			inputs.forEach(function (i, k) {
+			links.forEach(function (l, k) {
 				if (k) { by.appendChild(document.createTextNode(' · ')); }
-				by.appendChild(window.RWGoto.page(planUrl + '#f_' + i.field, i.label === 'fuel/lap' ? K.U.fuel + '/lap' : i.label, 'Change ' + i.label + ' in the plan settings'));
+				var name = l.key === 'rate' ? l.label.replace('fuel/lap', K.U.fuel + '/lap') : l.label;
+				by.appendChild(window.RWGoto.page(l.href, name, 'Change ' + name + ' in its settings'));
 			});
 			div.appendChild(by);
 		}
@@ -419,8 +420,8 @@
 		var box = el.querySelector('#plan-summary');
 		if (!box || !v.summary) { return; }
 		var K = v.kit, U = K.U, n1 = K.n1, p = v.summary.plan;
-		var url = v.boot && v.boot.links ? v.boot.links.plan : null;
-		var add = function (figure, label, value, note) { planFigure(box, K, figure, label, value, note, url); };
+		var links = v.boot && v.boot.links ? v.boot.links : null;
+		var add = function (figure, label, value, note) { planFigure(box, K, figure, label, value, note, v.plan, links); };
 		box.textContent = '';
 		box.classList.add('plan-figures');
 		add('lapsPerTank', 'Laps per tank', n1(p.lapsPerTank));
