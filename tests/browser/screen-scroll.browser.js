@@ -28,7 +28,18 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 		const b = await page.locator('.sheet-wrap').boundingBox();
 		await page.mouse.move(b.x + 200, b.y + 120);
 		await page.mouse.wheel(dx, dy);
-		await page.waitForTimeout(250);
+		// A wheel scrolls with an animation whose length depends on how busy the machine is: wait until the offsets stop moving.
+		await page.evaluate(() => new Promise((done) => {
+			const w = document.querySelector('.sheet-wrap');
+			let last = null, still = 0;
+			const tick = () => {
+				const cur = w.scrollLeft + ',' + w.scrollTop;
+				still = cur === last ? still + 1 : 0;
+				last = cur;
+				if (still >= 8) { done(); } else { requestAnimationFrame(tick); }
+			};
+			requestAnimationFrame(tick);
+		}));
 	};
 	const reset = () => page.evaluate(() => { const w = document.querySelector('.sheet-wrap'); w.scrollLeft = 0; w.scrollTop = 0; });
 
