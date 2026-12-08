@@ -13,6 +13,8 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 ?>
 <link rel="stylesheet" href="<?= e(asset('vendor/dockview/dockview.css')) ?>">
 <link rel="stylesheet" href="<?= e(asset('css/screen.css')) ?>">
+<?php /* A link to a place on the long page (#anchor) reaches this page first: pass it on. */ ?>
+<script>if (location.hash.length > 1) { location.replace(<?= json_encode(url('/strategy/' . $plan['id'], ['view' => 'sheet'])) ?> + location.hash); }</script>
 
 <div class="flag-banner" id="flag-banner" role="status" aria-live="assertive" hidden></div>
 

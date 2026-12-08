@@ -736,6 +736,7 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .strip .name { display: flex; align-items: baseline; gap: 8px; color: var(--text); flex: 0 0 auto; }
 .strip .name h1 { font-size: 1.15rem; margin: 0; line-height: 1; }
 .strip .name .mode-tag { margin: 0; align-self: center; }
+.strip .name .page-switch { align-self: center; margin-left: 8px; white-space: nowrap; }
 .strip .sp { flex: 1 1 0; min-width: 0; }
 .vsep { width: 1px; align-self: stretch; margin: 6px 0; background: var(--line-strong); }
 .strip .rm-flag { padding: 6px 10px; font-size: 0.7rem; line-height: 1; letter-spacing: 0.1em; }
