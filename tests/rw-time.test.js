@@ -101,4 +101,18 @@ test('throttle: the first call runs at once, a burst runs once more at the end, 
 	for (let i = 1; i < runs.length; i++) { assert.ok(runs[i] - runs[i - 1] >= 1000); }
 });
 
+test('throttle with the real timers: a burst runs once now and once more later', () => {
+	// A browser's setTimeout throws "Illegal invocation" when it is called as a method of another object.
+	const real = global.setTimeout;
+	global.setTimeout = function (f, ms) { if (this !== undefined && this !== global) { throw new TypeError('Illegal invocation'); } return real(f, ms); };
+	let n = 0;
+	const t = D.throttle(() => { n++; }, 20);
+	t(); t(); t();
+	global.setTimeout = real;
+	assert.strictEqual(n, 1);
+	setTimeout(() => {
+		try { assert.strictEqual(n, 2, 'the burst ran once more'); } catch (e) { console.error('FAIL: throttle later run\n' + e.message); process.exitCode = 1; }
+	}, 80);
+});
+
 console.log(`${passed} passed`);

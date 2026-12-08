@@ -30,7 +30,7 @@
 
 	/** now() and the timer functions are parameters so a test can run time by hand. */
 	function throttle(fn, minMs, clock) {
-		var c = clock || { now: Date.now, setTimeout: setTimeout };
+		var c = clock || { now: function () { return Date.now(); }, setTimeout: function (f, ms) { return setTimeout(f, ms); } };
 		var last = null, timer = null;
 		function run() { last = c.now(); timer = null; fn(); }
 		return function () {
