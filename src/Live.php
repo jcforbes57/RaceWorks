@@ -229,7 +229,9 @@ final class Live {
 			$official = Flags::forCar($flagRow['flag'] ?? null, $number);
 			if ($flagRow !== null) {
 				$lastLap = $s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND session_key = :k', ['k' => $session]);
-				$officialFresh = $nowMs <= LapFlags::seenUntil(Telemetry::dtToMs((string) $flagRow['started_at']), $lastLap === null ? null : Telemetry::dtToMs((string) $lastLap), self::int($st['at_ms'] ?? null));
+				$officialFresh = $nowMs <= LapFlags::seenUntil(Telemetry::dtToMs((string) $flagRow['started_at']), $lastLap === null ? null : Telemetry::dtToMs((string) $lastLap));
+				// A red, a caution or the finish is not re-sent while the field is stopped: it stands until the next flag.
+				$officialFresh = $officialFresh || Flags::prop(Flags::kind($official), 'holds') === true;
 			}
 		}
 

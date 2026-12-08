@@ -2194,12 +2194,14 @@ check($lvClear['flag'] === ['official' => 'Green', 'official_kind' => 'green', '
 // An official flag is trusted for LapFlags::GRACE_MS after the bridge's last word, then the FT200's track flag speaks.
 $lvPeriod = fn (string $level, int $at) => ['kind' => 'flag', 'scope' => 'track', 'state' => $level, 'label' => ucfirst($level), 'level' => $level, 'code' => 1, 'start_utc' => $at];
 (new Telemetry($a))->ingest(['event_device_id' => 'lv-ed', 'items' => [$lvPeriod('yellow', $lvNow - 20000)]]);
-$lvQuietAt = (int) $a->value('SELECT MAX(at_ms) FROM timing_standings WHERE team_id = :team_id') + LapFlags::GRACE_MS;   // the bridge's last standing is its last word
-check(Live::payload($a, $lvCarRow, $lvQuietAt)['flag']['official_fresh'] === true && Live::payload($a, $lvCarRow, $lvQuietAt + 1)['flag']['official_fresh'] === false, 'live JSON: the official flag is fresh for the grace after the bridge\'s last flag, lap or standing, not longer');
+$lvQuietAt = $lvNow - 50000 + LapFlags::GRACE_MS;   // the official green was last heard of at lvNow - 50 s (its laps are older)
+check(Live::payload($a, $lvCarRow, $lvQuietAt)['flag']['official_fresh'] === true && Live::payload($a, $lvCarRow, $lvQuietAt + 1)['flag']['official_fresh'] === false, 'live JSON: the official flag is fresh for the grace after the bridge\'s last flag or lap, not longer');
 $a->insert('timing_flags', ['race' => '7777', 'session_key' => $lvKey, 'flag' => 'Red', 'started_at' => Telemetry::dt($lvNow - 30000)], false);
-$lvRed = Live::payload($a, $lvCarRow, $lvNow + 100000)['flag'];
-check($lvRed['official'] === 'Red' && $lvRed['official_fresh'] === true && Live::payload($a, $lvCarRow, $lvQuietAt + 1)['flag']['official_fresh'] === false, 'live JSON: a red flag held for over the grace with no lap or new flag stays fresh while the bridge keeps sending standings');
-$a->execute("DELETE FROM timing_flags WHERE team_id = :team_id AND flag = 'Red'");
+$lvRed = Live::payload($a, $lvCarRow, $lvNow + 600000)['flag'];
+check($lvRed['official'] === 'Red' && $lvRed['official_fresh'] === true, 'live JSON: a red flag stands until the next flag: no lap or flag arrives while the field is stopped');
+$a->execute("UPDATE timing_flags SET flag = 'Green' WHERE team_id = :team_id AND flag = 'Red'");
+check(Live::payload($a, $lvCarRow, $lvNow + 600000)['flag']['official_fresh'] === false, 'live JSON: the same silence after a green is not trusted');
+$a->execute("DELETE FROM timing_flags WHERE team_id = :team_id AND started_at = :at", ['at' => Telemetry::dt($lvNow - 30000)]);
 check(Live::payload($a, $lvCarRow, $lvNow)['flag']['track'] === 'Yellow', 'live JSON: the FT200\'s track flag is what the page falls back to');
 $a->insert('timing_flags', ['race' => '7777', 'session_key' => $lvKey, 'flag' => 'Meatball #12', 'started_at' => Telemetry::dt($lvNow - 10000)], false);
 $lvMb = Live::payload($a, $lvCarRow, $lvNow)['flag'];

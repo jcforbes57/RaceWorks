@@ -37,12 +37,11 @@ final class LapFlags {
 	}
 
 	/**
-	 * When official silence stops covering a session: GRACE_MS after the latest of its last flag, its last lap and (when
-	 * the caller has one) the bridge's last standing, which keeps arriving under a red flag when no car crosses the line.
-	 * The one freshness rule for official flags, here and in Live.
+	 * When official silence stops covering a session: GRACE_MS after the later of its last flag and its last lap. The one
+	 * freshness rule for official flags, here and in Live (which also lets a flag that 'holds' stand until the next one).
 	 */
-	public static function seenUntil(int $lastFlagMs, ?int $lastLapMs, ?int $heartbeatMs = null): int {
-		return max($lastFlagMs, $lastLapMs ?? 0, $heartbeatMs ?? 0) + self::GRACE_MS;
+	public static function seenUntil(int $lastFlagMs, ?int $lastLapMs): int {
+		return max($lastFlagMs, $lastLapMs ?? 0) + self::GRACE_MS;
 	}
 
 	/** A Race Monitor flag name as a flag level (the flag table's); null for one we don't know (it says nothing). */
