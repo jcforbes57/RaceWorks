@@ -229,7 +229,7 @@ final class Live {
 			$official = Flags::forCar($flagRow['flag'] ?? null, $number);
 			if ($flagRow !== null) {
 				$lastLap = $s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND session_key = :k', ['k' => $session]);
-				$officialFresh = $nowMs <= LapFlags::seenUntil(Telemetry::dtToMs((string) $flagRow['started_at']), $lastLap === null ? null : Telemetry::dtToMs((string) $lastLap));
+				$officialFresh = $nowMs <= LapFlags::seenUntil(Telemetry::dtToMs((string) $flagRow['started_at']), $lastLap === null ? null : Telemetry::dtToMs((string) $lastLap), self::int($st['at_ms'] ?? null));
 			}
 		}
 
