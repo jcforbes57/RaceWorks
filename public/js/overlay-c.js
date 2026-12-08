@@ -16,7 +16,7 @@
 		var predicted = f.loud ? null : l.predicted_ms;
 		var cls = d.car.class ? esc(d.car.class) : '';
 		var num = function (v) { return v == null ? '—' : esc(v); };
-		document.body.className = f.loud || f.local ? 'loud ' + f.kind : '';
+		document.body.className = f.loud ? 'loud ' + f.kind : f.local ? 'local ' + f.kind : '';
 		document.body.style.setProperty('--fc', f.color || '#888');
 		tab.textContent = f.label;
 		hud.innerHTML =

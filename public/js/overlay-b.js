@@ -18,7 +18,7 @@
 		var predicted = f.loud ? null : l.predicted_ms;
 		var cls = d.car.class ? esc(d.car.class) : '';
 		var num = function (v) { return v == null ? '—' : esc(v); };
-		document.body.className = f.loud || f.local ? 'loud ' + f.kind : '';
+		document.body.className = f.loud ? 'loud ' + f.kind : f.local ? 'local ' + f.kind : '';
 		document.body.style.setProperty('--fc', (f.loud || f.local) && f.color ? f.color : '#3ccf6e');
 		$('clock').innerHTML = '<div class="sess">' + esc(d.session.name) + '</div><div class="time">' + O.fmtClock(d.session.time_left_s) + '</div><div class="fl">' + esc(f.short || '—') + '</div>';
 		$('band').innerHTML = f.loud || f.local ? '<span>' + esc(f.label) + '</span><span>' + esc(f.label) + '</span>' : '';
