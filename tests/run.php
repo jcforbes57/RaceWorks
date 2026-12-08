@@ -3899,6 +3899,8 @@ $ppPrior = fn () => $tsJ($tsCall('GET', '/strategy/' . $ppNow . '/state', $tsVie
 $ppGot = $ppPrior();
 check($ppGot['avg_green_ms'] === 150900 && $ppGot['plan'] === 'Sheet 2026-05-27 15:00:00' && $ppGot['best_ms'] === 148500,
 	'prior pace: the car\'s latest earlier race sheet at the same track and layout (none named is the default) with an average green; not another track, another car, another layout, a later sheet, a qualifying or practice sheet, or another team\'s sheet');
+// Only the screen in control saves a summary: the engineer holds the sheet.
+$a->update('strategy_plans', $ppNoAvg, ['editor_user_id' => $a->value('SELECT id FROM users WHERE email = :e', ['e' => 'ts-eng@example.com']), 'editor_seen_at' => gmdate('Y-m-d H:i:s')], false);
 check($tsCall('POST', '/strategy/' . $ppNoAvg . '/summary', $tsEngineer, null, json_encode(['summary' => ['best_ms' => 149000, 'avg_green_ms' => 151234.4]]))->status === 200
 	&& (int) $a->value('SELECT summary_avg_green_ms FROM strategy_plans WHERE team_id = :team_id AND id = :id', ['id' => $ppNoAvg]) === 151234
 	&& $ppPrior()['avg_green_ms'] === 151234, 'prior pace: a sheet\'s summary stores its average green, and the next sheet at the track takes it from there');
@@ -4074,7 +4076,7 @@ check(count($rm5Rows) === 4 && (int) $rm5Rows[3]['seq'] === 4 && (int) $rm5Rows[
 	'aliases: a lap after laps filled under the alias goes by lap number (lap 4 on row 4)');
 
 // The run sheet: Red Mist first, Race Monitor as backup, and the scripts that do it.
-$rmSheet = $tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer)->body;
+$rmSheet = $tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer, null, null, ['view' => 'sheet'])->body;
 check(str_contains($rmSheet, '&quot;redmist&quot;:540') || str_contains($rmSheet, '"redmist":540'), 'run sheet: the field timing boot carries the Red Mist event');
 check(str_contains($rmSheet, 'js/msgpack.js') && str_contains($rmSheet, 'js/redmist.js') && str_contains($rmSheet, 'js/timing-source.js') && str_contains($rmSheet, 'Red Mist (Race Monitor as backup)'),
 	'run sheet: loads the Red Mist client and the source choice, and names both sources');

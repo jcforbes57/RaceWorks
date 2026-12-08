@@ -12,7 +12,7 @@ $scList = function (array $data): array {
 $flags = [[], ['stream' => true], ['fieldTiming' => ['race' => 'x']], ['mode' => 'practice'], ['stream' => true, 'fieldTiming' => ['race' => 'x'], 'mode' => 'race']];
 
 $scBad = [];
-foreach (['sheet', 'map'] as $scPage) {
+foreach (['sheet', 'screen', 'map'] as $scPage) {
 	foreach ($flags as $f) {
 		$names = $scList(['page' => $scPage] + $f);
 		if (count($names) !== count(array_unique($names))) {
@@ -40,7 +40,7 @@ check(strpos($flBody, 'id="rw-flags-table"') !== false && strpos($flBody, 'id="r
 
 // The map page: the map and, with live timing, the field reader; none of the sheet's.
 $map = $scList(['page' => 'map']);
-check($map === ['rw-flags', 'map-feed', 'track-map-core', 'track-map-draw', 'track-map'], 'scripts: the map page without live timing loads just the map: ' . implode(', ', $map));
+check($map === ['rw-flags', 'map-feed', 'track-map-core', 'track-map-draw', 'map-anim-core', 'map-anim', 'track-map'], 'scripts: the map page without live timing loads just the map: ' . implode(', ', $map));
 $mapT = $scList(['page' => 'map', 'fieldTiming' => ['race' => 'x']]);
 check(array_diff(['strategy-engine', 'rmonitor', 'field-timing'], $mapT) === [] && !in_array('strategy', $mapT, true), 'scripts: the map page with live timing adds the field reader');
 
