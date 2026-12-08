@@ -21,7 +21,7 @@ const long = Array.from({ length: 40 }, (_, i) => 'Bullet number ' + i + ' of a 
 
 const dock = '<!doctype html><style>' + css + '</style><body class="screen-page"><div id="screen-dock" class="dockview-theme-dark">'
 	+ '<div id="g" style="position:absolute;left:40px;top:60px;width:1200px;height:700px">'
-	+ '<div class="dv-tabs-and-actions-container" style="height:32px;display:flex;justify-content:flex-end"><div class="dock-actions"><button class="dock-act dock-act-help" id="hb" type="button">?</button><button class="dock-act" type="button">▁</button></div></div>'
+	+ '<div class="dv-tabs-and-actions-container" style="height:32px;display:flex;justify-content:flex-end"><button class="dv-tab" id="tab2" type="button">Map</button><div class="dock-actions"><button class="dock-act dock-act-help" id="hb" type="button">?</button><button class="dock-act" type="button">▁</button></div></div>'
 	+ '<div class="dock-body" data-dock="strategy"><div data-window="strategy"><p id="content">Strategy content</p>'
 	+ src('driver-choice-help', 'Who should drive.', ['One']) + src('tire-wear-help', 'Lap time against tire age.', ['Two']) + '</div></div>'
 	+ '<div class="dock-body" data-dock="map"><div data-window="map"><p>Map content</p>' + src('track-map-key', 'Every car on the outline.', long) + '</div></div>'
@@ -68,6 +68,8 @@ const sheet = '<!doctype html><style>' + css + '</style><body><section data-wind
 		assert.deepStrictEqual(await box('#content'), before);
 	});
 	await test('Esc closes it', async () => {
+		if (!(await pop().count())) { await page.click('#hb'); }
+		assert.strictEqual(await pop().count(), 1);
 		await page.keyboard.press('Escape');
 		assert.strictEqual(await pop().count(), 0);
 		assert.strictEqual(await page.getAttribute('#hb', 'aria-expanded'), 'false');
@@ -94,6 +96,13 @@ const sheet = '<!doctype html><style>' + css + '</style><body><section data-wind
 		assert.strictEqual(await page.locator('.rw-help-pop-title').count(), 0);
 		const m = await page.evaluate(() => { const p = document.querySelector('.rw-help-pop'); return { sh: p.scrollHeight, ch: p.clientHeight, vh: innerHeight, bottom: p.getBoundingClientRect().bottom }; });
 		assert(m.sh > m.ch && m.bottom <= m.vh, JSON.stringify(m));
+	});
+	await test('pressing a tab of the same bar leaves the popover open for the tab switch to swap', async () => {
+		await page.keyboard.press('Escape');
+		await page.click('#hb');
+		await page.click('#tab2');
+		assert.strictEqual(await pop().count(), 1);
+		await page.keyboard.press('Escape');
 	});
 	await test('a tab with no help hides the button and closes the popover', async () => {
 		await show('plain');
