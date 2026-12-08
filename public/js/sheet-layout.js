@@ -547,6 +547,7 @@
 		}
 		var who = el('span', 'who', '#' + s.number);
 		if (s.name) { who.title = s.name; }
+		if (window.RWGoto && window.CardLinks) { window.RWGoto.cardLink(who, { window: window.CardLinks.window.gapsCar, car: String(s.number) }, 'Open the Battle window against #' + s.number); }
 		ln.appendChild(who);
 		ln.appendChild(el('span', 'v', s.gapText));
 		// The trend without its "away"/"closing" (the colour says which; the box's tooltip has the words).
@@ -569,6 +570,7 @@
 			return;
 		}
 		var big = el('div', 'big' + (p.stale ? ' stale' : ''), 'P' + p.position);
+		if (window.RWGoto && window.CardLinks) { window.RWGoto.cardLink(big, { window: window.CardLinks.window.gapsPosition }, 'Open the Field'); }
 		big.appendChild(el('small', '', 'of ' + p.size));
 		pn.appendChild(big);
 		var subs = el('div', 'subs');
