@@ -45,8 +45,9 @@
 		$('pred').innerHTML = '<span class="k">PREDICTED LAP</span><span class="v">' + O.fmtLap(predicted) + '</span><span class="dl ' + dl.cls + '">' + dl.text + '</span>';
 		$('mapp').innerHTML =
 			'<div class="top"><span>' + esc(String(d.map.track || '').toUpperCase()) + '</span><span>LIVE POSITION</span></div>' +
-			O.trackSvg(d.map, 400, 240, { stroke: '#e8eef8', under: '#22314a', width: 5, dotColor: '#ff6b35', sf: '#2fb5ff', pad: 16 }) +
+			'<span class="omap"></span>' +
 			'<div class="tele"><div>' + (t.speed_mph != null ? Math.round(t.speed_mph) : '—') + '<small>MPH</small></div><div>' + num(t.rpm) + '<small>RPM</small></div></div>';
+		O.drawMap($('mapp').querySelector('.omap'), d.map, 400, 240, { stroke: '#e8eef8', under: '#22314a', width: 5, dotColor: '#ff6b35', sf: '#2fb5ff', pad: 16 }, t.speed_mph);
 		O.place($('clock'), cfg.clock);
 		O.place($('tower'), cfg.tower, CONFIG.safeTop);
 		O.place($('lower'), cfg.lower, CONFIG.safeTop);
