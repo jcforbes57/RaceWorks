@@ -465,4 +465,97 @@ test('field map: cars with a fix, the rest first and ours last; classes, ours fi
 	assert.deepStrictEqual(FR.fieldMap(s, '979', []).classes.map((c) => c.name), ['1', '2'], 'a class with no name is its id');
 });
 
+// ── Laps, projection, windows and the head-to-head: the rest of the guards ──
+
+test('laps: a car first seen on lap 6 counts its laps since the stop from there and does not know; a car with no laps knows nothing', () => {
+	const s = mini([{ no: '979', laps: laps(10, () => 100000) }, { no: 'E', laps: [] }]);
+	s.byNumber('979').crossings = s.byNumber('979').crossings.filter((x) => x.lap >= 6);
+	const L = FR.laps(s, '979');
+	assert.deepStrictEqual([L.sinceStop, L.sinceKnown, L.stopCount, L.source], [5, false, 0, 'inferred']);
+	const E = FR.laps(s, 'E');
+	assert.deepStrictEqual([E.sinceStop, E.sinceKnown, E.stopCount], [null, false, 0]);
+});
+
+test('laps: Red Mist\'s own stop count stands once it has marked laps; its source is Red Mist when the session says so', () => {
+	const marked = mini([{ no: '979', laps: laps(10, () => 100000) }]);
+	mark(marked, '979', { 2: { pit: false } });
+	marked.byNumber('979').pitCount = 3;
+	assert.deepStrictEqual([FR.laps(marked, '979').stopCount, FR.laps(marked, '979').source], [3, 'redmist']);
+	const unmarked = mini([{ no: '979', laps: laps(10, () => 100000) }]);
+	unmarked.byNumber('979').pitCount = 3;
+	assert.deepStrictEqual([FR.laps(unmarked, '979').stopCount, FR.laps(unmarked, '979').source], [0, 'inferred'], 'a count with no marks is not Red Mist\'s');
+	unmarked.source = 'redmist';
+	assert.strictEqual(FR.laps(unmarked, '979').source, 'redmist');
+	const nan = mini([{ no: '979', laps: laps(10, () => 100000) }]);
+	mark(nan, '979', { 2: { pit: false } });
+	nan.byNumber('979').pitCount = NaN;
+	assert.strictEqual(FR.laps(nan, '979').stopCount, 0);
+});
+
+test('stint table: each car\'s class', () => {
+	assert.deepStrictEqual(FR.stintTable(closingPair(10, 120200), '979', ['14']).map((r) => [r.car, r.cls, r.us]), [['979', 'GT4', true], ['14', 'GT4', false]]);
+});
+
+test('class choices: a car whose history does not reach our lap is listed after those that do', () => {
+	const s = closingPair(10, 120200);
+	const far = mini([{ no: '979', laps: laps(10, () => 100000) }, { no: 'N', laps: laps(10, (k) => (k === 1 ? 160000 : 100000)) }, { no: 'A', laps: laps(5, () => 100000) }]);
+	assert.deepStrictEqual(FR.classChoices(far, '979').map((c) => [c.car, c.gapMs]), [['N', 60000], ['A', null]]);
+	assert.strictEqual(FR.classChoices(s, '979')[0].car, '14');
+});
+
+test('projection: it needs 2 laps at least, and takes only the number asked for', () => {
+	const g = (n, o) => FR.gapSeries(closingPair(n, 120200), '979', '14', o);
+	assert.strictEqual(g(12, { projectionLaps: 1 }).projection, null);
+	assert.deepStrictEqual([g(12, { projectionLaps: 2 }).projection.laps, g(12, { projectionLaps: 2 }).projection.msPerLap], [2, -1000]);
+});
+
+test('trend: a lap after a missing one carries no gain and is not counted in it', () => {
+	const s = closingPair(12, 120200);
+	s.byNumber('979').history = s.byNumber('979').history.filter((h) => h.laps !== 11);
+	assert.strictEqual(FR.gapSeries(s, '979', '14').trendMsPerLap, -1000);
+});
+
+test('pit cycle: with no earliest on the sheet the window opens at its latest; the car\'s run on its tank so far is taken off its range', () => {
+	const s = mini([{ no: '979', laps: laps(10, () => 100000) }]);
+	[undefined, null].forEach((e) => {
+		const r = FR.pitCycle(s, '979', [], { earliest: e, latest: 20 })[0];
+		assert.deepStrictEqual([r.open, r.close, r.basis], [20, 20, 'fuel']);
+	});
+	const r = FR.pitCycle(s, '979', [], { earliest: 15, latest: 20 })[0];
+	assert.deepStrictEqual([r.startMs, r.endMs, r.cls], [U + 5 * 100000, U + 11 * 100000, 'GT4']);
+	const f = field([stopper('14', 14, [10])]);
+	const t = tankOf(f, '14');
+	assert.deepStrictEqual([t.open, t.close, t.tankLaps], [19, 19, 9], 'a 9-lap tank, 4 laps into the next');
+	const none = tankOf(field([stopper('14', 5, [])]), '14');
+	assert.deepStrictEqual([none.close, none.startMs, none.endMs], [null, null, null]);
+});
+
+test('head to head: the source is Red Mist if either car has it; only the laps both have are rows', () => {
+	assert.strictEqual(FR.headToHead(closingPair(10, 120200), '979', '14').source, 'inferred');
+	const s = closingPair(10, 120200);
+	mark(s, '14', { 2: { pit: false } });
+	assert.strictEqual(FR.headToHead(s, '979', '14').source, 'redmist');
+	const gap = closingPair(10, 120200);
+	gap.byNumber('14').crossings = gap.byNumber('14').crossings.filter((x) => x.lap !== 5);
+	assert.deepStrictEqual(FR.headToHead(gap, '979', '14').rows.map((r) => r.lap), [1, 2, 3, 4, 6, 7, 8, 9, 10]);
+});
+
+test('paceCall: one lap short for the car with exactly 3 reads in the singular', () => {
+	assert.strictEqual(pc({ ourGreenS: rep(3, 100), theirGreenS: rep(1, 98) }).reasons[0], 'Settling: they have 1 green lap this stint, 3 needed.');
+});
+
+test('cars closing: each car carries its class', () => {
+	assert.strictEqual(FR.closing(behind(1500), '979', null).cars[0].cls, 'GT4');
+});
+
+test('catch points: where on the lap each reaches us, wrapped past the line; our place from timing is held within the lap', () => {
+	const s = behind(1500);
+	const gps = FR.catchPoints(s, '979', null, 0.9);
+	assert.deepStrictEqual([gps.from, gps.ourFrac], ['gps', 0.9]);
+	assert.ok(Math.abs(gps.points[0].frac - 0.65) < 1e-9, 'the 75 s to contact on a 100 s lap, from 0.9: 1.65');
+	assert.strictEqual(FR.catchPoints(s, '979', U + 150000, null).ourFrac, 0.999, 'never a whole lap on');
+	assert.strictEqual(FR.catchPoints(s, '979', U - 5000, null).ourFrac, 0, 'never before the line');
+	assert.strictEqual(FR.catchPoints(s, '979', U + 50000, null).from, 'timing');
+});
+
 console.log(passed + ' passed');
