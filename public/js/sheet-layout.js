@@ -501,7 +501,9 @@
 	}
 	function sideLine(label, s) {
 		var ln = el('div', 'ln');
-		ln.appendChild(el('span', 'k', label));
+		var lk = el('span', 'k', label === 'ahead' ? '▲' : label === 'behind' ? '▼' : label);
+		lk.title = label;
+		ln.appendChild(lk);
 		if (!s) {
 			ln.appendChild(el('span', '', '—'));
 			return ln;
@@ -511,7 +513,7 @@
 		ln.appendChild(who);
 		ln.appendChild(el('span', 'v', s.gapText));
 		// The trend without its "away"/"closing" (the colour says which; the box's tooltip has the words).
-		if (s.trend && s.trend.dir !== 'steady') { ln.appendChild(el('span', s.trend.tone, s.trend.text.replace(/^[a-z]+ (?=[+−-]?[0-9])/i, ''))); }
+		if (s.trend && s.trend.dir !== 'steady') { ln.appendChild(el('span', s.trend.tone, s.trend.text.replace(/^[a-z]+ (?=[+−-]?[0-9])/i, '').replace(/ s\/lap$/, '/lap'))); }
 		return ln;
 	}
 	function paintGaps(target) {
