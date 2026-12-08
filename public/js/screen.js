@@ -181,7 +181,7 @@
 	function popoutOptions() {
 		return {
 			popoutUrl: dockEl.getAttribute('data-popout') || undefined,
-			onDidOpen: function (e) { W.addDocument(e.window.document); },
+			onDidOpen: function (e) { W.addDocument(e.window.document); if (window.RWScrollKeep) { window.RWScrollKeep.attach(e.window.document); } },
 			onWillClose: function (e) { W.removeDocument(e.window.document); }
 		};
 	}
@@ -985,6 +985,8 @@
 	carSel.addEventListener('change', function () { setFocus(Object.assign({}, focus, { car: carSel.value })); });
 	setSel.addEventListener('change', function () { setFocus(Object.assign({}, focus, { set: setSel.value })); if (setSel.value === 'list') { listIn.focus(); } });
 	listIn.addEventListener('change', function () { setFocus(Object.assign({}, focus, { list: listIn.value })); });
+	// A link in a window ({window: id}) opens that window, or brings it up if it is closed or collapsed.
+	hub.on('goto', function (t) { if (t && typeof t.window === 'string' && have.indexOf(t.window) >= 0) { reveal(t.window); } });
 	hub.on('focus', function (f) { focus = F.clean(f); paintFocus(); decorate(); });
 	if (!hub.get('focus')) { hub.publish('focus', focus); }
 
