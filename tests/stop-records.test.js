@@ -74,9 +74,44 @@ test('every total is longer than the time stationary', () => {
 	records(null, { official }).forEach((x) => assert.ok(x.totalS > x.stationaryS, x.lap + ': ' + x.totalS + ' vs ' + x.stationaryS));
 });
 
+// The demo's Race 2 as it is served: the pit rows are on laps 12, 41, 64, 91 and 102 (their seqs 14, 43, 66, 93, 104),
+// one lap before the report's stop entries at 65 and 92, and the report holds a crossing entry at 40, 64 and 91 too.
+const real35 = require('./fixtures/redmist-pitstops-35.json').pitStops.filter((p) => String(p.carNumber) === '979').map((p) => ({
+	lap: p.startLap, endLap: p.endLap, inMs: p.pitEntryTime ? Date.parse(p.pitEntryTime) : null, outMs: p.pitExitTime ? Date.parse(p.pitExitTime) : null, durationMs: p.pitDurationMs
+}));
+function demoRecords(edit) {
+	return records((d) => {
+		d.laps.forEach((l) => { l.is_pit = [14, 43, 66, 93, 104].includes(l.seq) ? 1 : 0; if (l.is_pit && !l.stop_ms) { l.stop_ms = null; } });
+		if (edit) { edit(d); }
+	}, { official: real35 });
+}
+
+test('on the demo\'s pit laps (12, 41, 64, 91, 102) each total is the stop\'s entry, not a neighbouring crossing', () => {
+	const list = demoRecords();
+	assert.deepStrictEqual(list.map((x) => x.lap).reverse(), ['12', '41', '64', '91', '102']);
+	assert.deepStrictEqual(list.map((x) => x.totalS).reverse(), [73, 137, 219, 107, 94]);
+});
+
+test('no total under 15 s is shown as a stop, and none shorter than the time stationary', () => {
+	const short = demoRecords(null, null);
+	short.forEach((x) => assert.ok(x.totalS === null || x.totalS >= 15));
+	const only = records(null, { official: [{ lap: 64, endLap: 64, inMs: 1, outMs: 5262, durationMs: 5261 }] });
+	only.forEach((x) => assert.strictEqual(x.totalS, null));
+	const shorter = records(null, { official: [{ lap: 65, endLap: 65, inMs: null, outMs: null, durationMs: 100000 }] });
+	assert.strictEqual(byLap(shorter, 65).totalS, null);
+	assert.ok(/shorter/.test(byLap(shorter, 65).totalWhy));
+});
+
+test('one entry serves one stop, and an entry two laps away serves none', () => {
+	const list = records(null, { official: [{ lap: 66, endLap: 66, inMs: null, outMs: null, durationMs: 200000 }, { lap: 13, endLap: 13, inMs: null, outMs: null, durationMs: 80000 }] });
+	assert.strictEqual(byLap(list, 65).totalS, 200);
+	assert.strictEqual(byLap(list, 12).totalS, 80);
+	assert.strictEqual(byLap(list, 41).totalS, null);
+});
+
 test('total from in and out times when there is no duration; none when neither, with a reason', () => {
-	const list = records(null, { official: [{ lap: 65, endLap: 65, inMs: 1000000, outMs: 1041500, durationMs: null }, { lap: 92, endLap: 92, inMs: 5, outMs: 1, durationMs: null }] });
-	assert.strictEqual(byLap(list, 65).totalS, 41.5);
+	const list = records(null, { official: [{ lap: 65, endLap: 65, inMs: 1000000, outMs: 1250500, durationMs: null }, { lap: 92, endLap: 92, inMs: 5, outMs: 1, durationMs: null }] });
+	assert.strictEqual(byLap(list, 65).totalS, 250.5);
 	assert.strictEqual(byLap(list, 92).totalS, null);
 	assert.strictEqual(byLap(list, 41).totalS, null);
 	assert.ok(byLap(list, 41).totalWhy);
