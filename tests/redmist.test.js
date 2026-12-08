@@ -675,4 +675,56 @@ test('events: find ours and whether it is live; suggest by date, track and serie
 	assert.strictEqual(RM.eventIdFrom('cota'), null);
 });
 
+// A car patch holding only the fields given (index: value), nil elsewhere.
+const carPatch = (no, fields) => { const a = new Array(73).fill(null); a[2] = no; Object.keys(fields).forEach((k) => { a[k] = fields[k]; }); return a; };
+
+test('a session id given up on after 3 snapshots that never named it is not waited for again', () => {
+	const s = new RM.Session();
+	const at = P.toMs(row('979', 5).ttm);
+	s.applyState(P.snapshotAt(rows, at), START);
+	const next = new Array(38).fill(null);
+	next[2] = 36;
+	s.applySessionPatch(next, START + 1000);
+	assert.ok(s.newSessionPending());
+	for (let i = 0; i < 3; i++) { s.applyState(P.snapshotAt(rows, at), START + 2000 + i); }
+	assert.ok(!s.newSessionPending(), 'given up');
+	s.applySessionPatch(next, START + 9000);
+	assert.ok(!s.newSessionPending(), 'the same id again is not taken up');
+	const other = new Array(38).fill(null);
+	other[2] = 37;
+	s.applySessionPatch(other, START + 10000);
+	assert.ok(s.newSessionPending(), 'another id is');
+});
+
+test('a repeated lap count is no new lap: one crossing and one history entry each', () => {
+	const s = new RM.Session();
+	s.applyState(P.snapshotAt(rows, P.toMs(row('979', 5).ttm)), START);
+	const six = P.carArray(row('979', 6));
+	s.applyCarPatches([six], START + 1000);
+	s.applyCarPatches([six], START + 2000);
+	s.applyCarPatches([carPatch('979', { 15: 6 })], START + 3000);
+	s.applyCarPatches([carPatch('979', { 15: 6, 13: '00:18:20.846' })], START + 4000);
+	assert.strictEqual(s.byNumber('979').totalMs, P.toMs('00:18:20.846'), 'a later race time for the same lap is taken, as the same lap');
+	assert.deepStrictEqual(s.crossings('979').map((x) => x.lap), [5, 6]);
+	assert.deepStrictEqual(s.byNumber('979').history.map((h) => h.laps), [5, 6]);
+});
+
+test('a stop flag that arrives after the lap was counted still marks that lap, and only that one', () => {
+	const s = new RM.Session();
+	s.applyState(P.snapshotAt(rows, P.toMs(row('979', 5).ttm)), START);
+	const six = P.carArray(row('979', 6));
+	six[35] = false;
+	s.applyCarPatches([six], START + 1000);
+	assert.strictEqual(s.crossings('979')[1].pit, false);
+	s.applyCarPatches([carPatch('979', { 35: true })], START + 1500);
+	assert.deepStrictEqual(s.crossings('979').map((x) => x.pit), [false, true], 'lap 6 took in the stop; lap 5 is as it was');
+});
+
+test('pit phases: exiting is 3 and exited is 4', () => {
+	const s = new RM.Session();
+	s.applyState(P.snapshotAt(rows, P.toMs(row('979', 5).ttm)), START);
+	const phase = (n) => { s.applyCarPatches([carPatch('979', { 69: n })], START + 1000 + n); return s.byNumber('979').pitPhase; };
+	assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 9].map(phase), ['', 'entered', 'in box', 'exiting', 'exited', 'in pit', '']);
+});
+
 Promise.all(pending).then(() => console.log('redmist: ' + passed + ' passed'));
