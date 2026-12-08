@@ -102,6 +102,8 @@
 		hub.on('goto', function (t) {
 			if (!t) { return; }
 			if (t.window === 'laps' && t.lap) { showLap(t.lap); return; }
+			// A car for a window that compares cars: that window compares with it alone.
+			if (t.car && root.RWWindowVs) { root.RWWindowVs.pickCar(hub, t.window, t.car); }
 			var win = root.RWWindows ? root.RWWindows.rootOf(t.window) : null;
 			if (win) { win.scrollIntoView({ block: 'nearest' }); }
 		});
