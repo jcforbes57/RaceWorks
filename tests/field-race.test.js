@@ -246,12 +246,13 @@ test('callOf: Push and Defend stand; otherwise the picture after everyone\'s sto
 
 // ── Battle rows on the real field ───────────────────────────────────────────
 
-test('battle: the comparison set as rows (gap, trend, last lap, driver, stops, laps since stop) with a pace call each', () => {
+test('battle: the comparison set as rows (gap, pace, last lap, driver, stops, laps since stop) with a pace call each', () => {
 	const s = FX.session(1, at(1, 66), { redMist: true });
 	const set = ['129', '14', '25', '33'].filter((n) => s.byNumber(n));
 	const b = FR.battle(s, '979', set, { lapsLeft: 100 });
 	assert.strictEqual(b.source, 'redmist');
 	assert.strictEqual(b.rows[0].us, true);
+	b.rows.forEach((r) => assert.ok(!('trendS' in r) && !('trendLongS' in r) && !('chip' in r), 'one pace per row, from paceCall: #' + r.car));
 	const r14 = b.rows.find((r) => r.car === '14');
 	const us = raw(1, '979').find((x) => x.lap === 66), them = raw(1, '14').find((x) => x.lap === 66);
 	near(r14.gapS, (them.totalMs - us.totalMs) / 1000, 1e-9);

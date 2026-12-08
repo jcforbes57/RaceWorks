@@ -482,7 +482,7 @@
 
 	/**
 	 * The Battle window: the focus car and its comparison set as rows
-	 * { car, us, name, cls, gapS, gapLaps, trendS, lastS, driver, stops, sinceStop, sinceKnown, paceS, pace (paceCall), callout (callOf) }.
+	 * { car, us, name, cls, gapS, gapLaps, lastS, driver, stops, sinceStop, sinceKnown, paceS, pace (paceCall), callout (callOf) }.
 	 * ctx: { lapsLeft, raceLaps, ourWindow ({earliest, latest} of our next stop), rivals (RWRivals.analyse rows, for stops left and the finish after everyone's stops) }.
 	 */
 	function battle(session, usNo, set, ctx, o) {
@@ -504,13 +504,10 @@
 			var g = isUs ? null : R.gap(us, car);
 			var behindFirst = g && g.ms !== null && car.laps !== null && us.laps !== null && car.laps <= us.laps;
 			if (!isUs && !behindFirst) { var g2 = R.gap(car, us); if (g2) { g = { ms: g2.ms === null ? null : -g2.ms, laps: -g2.laps }; } }
-			var series = isUs ? null : gapSeries(session, usNo, car.number, o);
 			var lastDriver = L && L.laps.length ? L.laps[L.laps.length - 1].driver : null;
 			var r = {
 				car: String(car.number), us: isUs, name: car.name || '', cls: session.classes ? session.classes[car.classId] || '' : '',
 				gapS: isUs ? 0 : g && g.ms !== null ? g.ms / 1000 : null, gapLaps: isUs ? 0 : g ? g.laps : 0,
-				trendS: series && series.trendMsPerLap !== null ? series.trendMsPerLap / 1000 : null,
-				trendLongS: series && series.projection ? series.projection.msPerLap / 1000 : null,
 				lastS: car.lastMs ? car.lastMs / 1000 : null,
 				driver: car.driver || lastDriver || null,
 				stops: L ? L.stopCount : null, sinceStop: L ? L.sinceStop : null, sinceKnown: L ? L.sinceKnown : false,
@@ -537,7 +534,6 @@
 	function footnote(source) {
 		return ['Each car in the comparison set against ours.',
 			'Gap: their race time minus ours at the same lap count. + means they are behind.',
-			'Trend: our gain per lap over the last 5 laps that were green racing laps for both cars.',
 			'Pace: each car\u2019s mean over its last few green laps of this stint, about a tenth of the race (3 to 10 laps).',
 			'Closing or dropping back needs the difference to be over 2 \u00b1 (its error); under that it is the same pace.',
 			'Push or Defend: the catch comes before our next stop, theirs or the flag, whichever is first.',

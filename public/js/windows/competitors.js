@@ -115,12 +115,12 @@
 			name.title = r.name || '';
 			tr.appendChild(name);
 			tr.appendChild(el('td', 'num mono', r.us ? '' : window.RMonitor.fmtGap(r.gapS, r.gapLaps)));
-			var trend = el('td', 'pace-cell');
+			var paceCell = el('td', 'pace-cell');
 			if (!r.us && r.pace) {
 				var chipEl = paceChipEl(r.pace);
-				if (chipEl) { trend.appendChild(chipEl); }
+				if (chipEl) { paceCell.appendChild(chipEl); }
 			}
-			tr.appendChild(trend);
+			tr.appendChild(paceCell);
 			tr.appendChild(el('td', 'num mono', lapText(r.lastS)));
 			tr.appendChild(el('td', '', r.driver || ''));
 			tr.appendChild(el('td', 'num', r.stops === null ? '' : String(r.stops)));
