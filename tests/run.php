@@ -3746,7 +3746,7 @@ $rmChampDone = false;
 	$rmChampFetches[] = $url;
 	return str_contains($url, 'GetAvailability') ? json_encode(['sessionCompleted' => $rmChampDone, 'carNumbers' => []]) : null;
 };
-$rmChampPits = fn () => count(array_filter($rmChampFetches, fn ($u) => str_contains($u, 'GetPitStops')));
+$rmChampPits = function () use (&$rmChampFetches) { return count(array_filter($rmChampFetches, fn ($u) => str_contains($u, 'GetPitStops'))); };
 $rmChampRes = $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
 check($rmChampRes->status === 404 && $rmChampPits() === 1 && str_contains($rmChampFetches[0], 'eventId=575&sessionId=46'), 'pit stops: a series with no pit report (Red Mist 404) has none, so the window shows its total as a dash');
 $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
