@@ -36,3 +36,6 @@
 .tm-car:hover text, .tm-car.tm-label text { display: inline; }
 .tm-car.tm-us text { fill: var(--orange); }
 .tm-car:hover circle, .tm-car:hover rect { stroke: var(--yellow); }
+/* The car pointer: a faint line from the outline's centre to the focused car. */
+.tm-pointer { stroke: var(--fm, var(--orange)); stroke-opacity: 0.45; stroke-linecap: round; pointer-events: none; fill: none; }
+.track-map .tm-pointer-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); margin: 0 0 4px; }

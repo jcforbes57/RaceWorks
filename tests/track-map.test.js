@@ -215,4 +215,10 @@ test('lineStretch: the racing line between two fractions, forward over the line,
 	assert.ok(T.lineStretch(t, 0.6, 0.6, true).length > 500, 'or the whole lap');
 });
 
+test('centre: the bounding-box centre of the outline', () => {
+	const t = T.build(rect);
+	const c = T.centre(t);
+	near(c[0], 500, 1); near(c[1], 250, 1);
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

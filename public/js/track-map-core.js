@@ -322,8 +322,14 @@
 		return c.inPit && c.pitPhase !== 'exited' ? 'in pit' : null;
 	}
 
+	/** The point a car pointer starts from, on the plane: the centre of the outline's bounding box. */
+	function centre(track) {
+		var xs = track.pts.map(function (p) { return p[0]; }), ys = track.pts.map(function (p) { return p[1]; });
+		return [(Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2, (Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2];
+	}
+
 	return {
-		CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
+		centre: centre, CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
 		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, ROAD_W: ROAD_W, roadHalf: roadHalf, racingLine: racingLine, lineOffset: lineOffset, lineAt: lineAt, lineStretch: lineStretch, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
 		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution, hasFix: hasFix, pitOf: pitOf
 	};

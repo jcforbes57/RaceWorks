@@ -62,5 +62,37 @@
 		return g;
 	}
 
-	root.TrackMapDraw = { drawRoad: drawRoad, drawCar: drawCar, el: el };
+	var POINTER_PREF = 'rw.map.pointer';
+	/** Whether the maps draw the car pointer (on unless turned off; remembered in this browser). */
+	function pointerPref() {
+		try { return root.localStorage.getItem(POINTER_PREF) !== '0'; } catch (e) { return true; }
+	}
+	function setPointerPref(on) {
+		try { root.localStorage.setItem(POINTER_PREF, on ? '1' : '0'); } catch (e) { /* private mode */ }
+	}
+
+	/**
+	 * A thin line from the outline's centre (TrackMapCore.centre) out to a car, drawn under the cars.
+	 * cls: its colour classes. size: the outline's extent (the stroke scales with it). to: the car's
+	 * [x, y] now. When anim is given the line's far end follows the car's animated dot every frame
+	 * (map-anim.js follow), so it needs no loop of its own. Returns the line.
+	 */
+	function drawPointer(parent, track, key, to, cls, size, anim) {
+		var c = root.TrackMapCore.centre(track);
+		var line = el('line', { 'class': 'tm-pointer ' + (cls || ''), x1: c[0].toFixed(1), y1: (-c[1]).toFixed(1), x2: to[0].toFixed(1), y2: (-to[1]).toFixed(1), 'stroke-width': (size * 0.004).toFixed(1) });
+		parent.insertBefore(line, parent.querySelector(':scope > .tm-car, :scope > .fm-car'));
+		if (anim) {
+			anim.follow('pointer', function () {
+				var xy = anim.xy(key);
+				if (!xy || !line.isConnected) { return; }
+				var x = xy[0].toFixed(1), y = (-xy[1]).toFixed(1);
+				if (line.__x === x && line.__y === y) { return; }
+				line.__x = x; line.__y = y;
+				line.setAttribute('x2', x); line.setAttribute('y2', y);
+			});
+		}
+		return line;
+	}
+
+	root.TrackMapDraw = { drawRoad: drawRoad, drawCar: drawCar, el: el, drawPointer: drawPointer, pointerPref: pointerPref, setPointerPref: setPointerPref };
 }(window));

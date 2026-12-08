@@ -883,6 +883,16 @@
 			if (fieldAnim) { fieldAnim.bind(x.car, mark); }
 		});
 		if (fieldAnim) { fieldAnim.sweep(); }
+		var pointerOn = D.pointerPref();
+		if (fieldAnim) { fieldAnim.follow('pointer', null); }
+		if (pointerOn && mapTrack) {
+			var pi = -1;
+			m.cars.forEach(function (x, i) { if (x.car === c.car) { pi = i; } });
+			if (pi >= 0) {
+				var pcar = m.cars[pi];
+				D.drawPointer(root, mapTrack, pcar.car, fieldAnim && fieldAnim.xy(pcar.car) || xy[pi], 'fm-c' + (pcar.classIndex % MAP_CLASSES), size, fieldAnim);
+			}
+		}
 		var caught = catchMarks(root, m, c, r);
 		if (fieldAnim) { fieldAnim.follow('ghost', null); }
 		var ghostOn = ghostPref();
@@ -910,6 +920,14 @@
 		tog.appendChild(box);
 		tog.appendChild(document.createTextNode('Show pit ghost'));
 		legend.appendChild(tog);
+		var ptog = el('label', 'fm-chip fm-pointer-toggle');
+		var pbox = el('input');
+		pbox.type = 'checkbox';
+		pbox.checked = pointerOn;
+		pbox.addEventListener('change', function () { D.setPointerPref(pbox.checked); redraw('field-map'); });
+		ptog.appendChild(pbox);
+		ptog.appendChild(document.createTextNode('Car pointer'));
+		legend.appendChild(ptog);
 		body.appendChild(legend);
 		body.appendChild(root);
 		var lane = el('p', 'fm-lane small');

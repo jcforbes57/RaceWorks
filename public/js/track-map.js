@@ -147,6 +147,12 @@
 		return T.estimate(now, crossed, expected, underCaution, T.lapInCaution(cautions, crossed));
 	}
 
+	var pointerBox = box.querySelector('.tm-pointer-toggle input');
+	if (pointerBox) {
+		pointerBox.checked = D.pointerPref();
+		pointerBox.addEventListener('change', function () { D.setPointerPref(pointerBox.checked); draw(); });
+	}
+
 	function drawChips(classes, counts, ourClass) {
 		var ids = Object.keys(counts).sort(function (a, b) { return a === ourClass ? -1 : b === ourClass ? 1 : String(classes[a] || a).localeCompare(String(classes[b] || b)); });
 		var sig = ids.map(function (id) { return id + ':' + counts[id]; }).join('|') + '|' + classFilter;
@@ -245,7 +251,12 @@
 			}, r);
 			if (anim) { anim.bind(c.id, mark); }
 		});
-		if (anim) { anim.sweep(); }
+		if (anim) { anim.sweep(); anim.follow('pointer', null); }
+		var ourMark = placed.filter(function (p) { return p.car === us || p.car.id === '_us'; })[0];
+		if (ourMark && D.pointerPref()) {
+			var ourKey = ourMark.car.id;
+			D.drawPointer(layer, track, ourKey, anim && anim.xy(ourKey) || ourMark.xy, 'tm-pointer-us', size, anim);
+		}
 
 		// Under the map: where our car comes from, and who isn't drawn.
 		var notes = [];

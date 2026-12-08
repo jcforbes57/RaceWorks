@@ -26,6 +26,7 @@ $full = !empty($full);
 	</summary>
 <?php endif; ?>
 	<div class="tm-classes" role="group" aria-label="Show class" hidden></div>
+	<label class="tm-pointer-toggle small"><input type="checkbox" checked> Car pointer</label>
 	<div class="tm-stage">
 		<svg class="tm-svg" role="img" aria-label="Track map with cars" hidden></svg>
 		<p class="tm-empty empty">Loading the track…</p>
