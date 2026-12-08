@@ -327,6 +327,27 @@ Monitor's [guess: `runningRaceTime` and `totalTime` count from the same zero
 as they do in Race Monitor; settled by comparing with a car's telemetry lap
 end at the next event].
 
+## Other series (ChampCar)
+
+Nothing in the adapter names a series: the event's Red Mist id is
+`events.redmist_event`, set from a pasted link, Suggest (date, track, series) or
+Browse (any organization's recent events). What a feed carries depends on the
+series' setup [verified 2026-12-08, stored laps]:
+
+| | WRL (540/34) | ChampCar (575/46) |
+|---|---|---|
+| position, gaps, lap and race times, class, flags, penalties | yes | yes |
+| in pit, lap included a pit | yes | yes |
+| stop count, pit duration, last stop | yes | no |
+| driver name, driver id | yes | no |
+| GPS, speed, lap position | yes | no |
+| sectors | no | no |
+| `GetPitStops` | yes | 404 ("no Flagtronics driver and pit data") |
+
+ChampCar has two organizations (5 and 25); an event of one carries its own race
+times, not a copy of the other's. A car with no class has class `"0"`, which is
+no class. Live fields for ChampCar are unverified (no event was live).
+
 ## Open questions
 
 - Does the live hub accept an anonymous `SubscribeToEventV2` and send patches?

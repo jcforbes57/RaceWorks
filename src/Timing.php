@@ -276,6 +276,12 @@ final class Timing {
 		return $sessionKey;
 	}
 
+	/** A class as sent by a timing source: trimmed; Red Mist's "0" (a car with no class) is none, as the browser reads it (redmist.js isClassName). */
+	public static function className(mixed $class): string {
+		$t = trim((string) ($class ?? ''));
+		return $t === '0' ? '' : mb_substr($t, 0, 80);
+	}
+
 	/**
 	 * Keep the best lap in our class for a timing session (for the debrief):
 	 * {class, ms, car, name} as the browser saw it. Only ever improves, so a
@@ -295,7 +301,7 @@ final class Timing {
 				session_name = COALESCE(VALUES(session_name), session_name), updated_at = UTC_TIMESTAMP()',
 			[
 				'id' => Uuid::v7(), 'session' => $sessionKey, 'sname' => $sessionName,
-				'class' => mb_substr(trim((string) ($best['class'] ?? '')), 0, 80),
+				'class' => self::className($best['class'] ?? null),
 				'ms' => (int) $best['ms'],
 				'car' => mb_substr(trim((string) $best['car']), 0, 10),
 				'name' => mb_substr(trim((string) ($best['name'] ?? '')), 0, 120) ?: null,
@@ -365,7 +371,7 @@ final class Timing {
 		if ($covers && ($plan['timing_seen_session'] !== $sessionKey || $class !== null)) {
 			$s->execute(
 				'UPDATE strategy_plans SET timing_seen_session = :key, timing_class = COALESCE(:class, timing_class) WHERE id = :id AND team_id = :team_id',
-				['id' => $plan['id'], 'key' => $sessionKey, 'class' => $class === null ? null : mb_substr(trim($class), 0, 80)],
+				['id' => $plan['id'], 'key' => $sessionKey, 'class' => $class === null || self::className($class) === '' ? null : self::className($class)],
 			);
 		}
 	}

@@ -235,7 +235,15 @@
 		return true;
 	};
 
+	/** Red Mist's stand-in for a car with no class ("0", or empty): not a class to group by. */
+	function isClassName(name) {
+		var t = String(name === null || name === undefined ? '' : name).trim();
+		return t !== '' && t !== '0';
+	}
+
+	// A car sent as "0" after it had a class keeps the class: "0" is no information, not a move to no class.
 	Session.prototype.setClass = function (c, name) {
+		if (!isClassName(name)) { return; }
 		c.classId = String(name);
 		this.classes[c.classId] = c.classId;
 	};
@@ -813,7 +821,7 @@
 	}
 
 	function summary(e) {
-		return { id: e.eid, live: !!e.l, name: String(e.en || ''), org: String(e.on || ''), date: String(e.ed || ''), track: String(e.t || ''), private: !!e.priv };
+		return { id: e.eid, orgId: e.oid === undefined ? null : e.oid, live: !!e.l, name: String(e.en || ''), org: String(e.on || ''), date: String(e.ed || ''), track: String(e.t || ''), private: !!e.priv };
 	}
 
 	function words(s) {
@@ -852,6 +860,133 @@
 		return out;
 	}
 
+	/** The organizations with events in the list, the one with the newest event first: [{ name, count }]. */
+	function orgs(list) {
+		var seen = {};
+		var out = [];
+		(list || []).slice().sort(function (a, b) { return Date.parse(b.ed) - Date.parse(a.ed) || b.eid - a.eid; }).forEach(function (e) {
+			var name = String(e.on || '');
+			if (name === '') { return; }
+			if (!seen[name]) { seen[name] = { name: name, count: 0 }; out.push(seen[name]); }
+			seen[name].count++;
+		});
+		return out;
+	}
+
+	/** The listed events, newest first, of one organization by name (empty: every organization): summaries. */
+	function browse(list, org) {
+		return (list || []).filter(function (e) { return !org || String(e.on || '') === org; })
+			.map(summary)
+			.sort(function (a, b) { return Date.parse(b.date) - Date.parse(a.date) || b.id - a.id; });
+	}
+
+	/**
+	 * Events that share a date and a track with an event of another organization (ChampCar runs two
+	 * organizations per weekend, each with its own timing feed): the set of their ids, as { id: true }.
+	 */
+	function twins(list) {
+		var by = {};
+		(list || []).forEach(function (e) {
+			var k = String(e.ed || '') + '|' + String(e.t || '').toLowerCase();
+			(by[k] = by[k] || []).push(e);
+		});
+		var out = {};
+		Object.keys(by).forEach(function (k) {
+			var group = by[k];
+			var orgIds = {};
+			group.forEach(function (e) { orgIds[e.oid] = true; });
+			if (Object.keys(orgIds).length > 1) { group.forEach(function (e) { out[e.eid] = true; }); }
+		});
+		return out;
+	}
+
+	/** What a feed's stored laps (one car's LoadCarLaps rows, or a session's) carry: { drivers, gps, pitStats }. */
+	function featuresOf(rows) {
+		var f = { drivers: false, gps: false, pitStats: false };
+		(rows || []).forEach(function (r) {
+			if (r.dn) { f.drivers = true; }
+			if (r.lat || r.lon) { f.gps = true; }
+			if (r.pdm || r.psc || r.lpsd) { f.pitStats = true; }
+		});
+		return f;
+	}
+
+	/**
+	 * An event's feed, read from what Red Mist stores: its sessions, the one with the most cars (of the
+	 * latest PROBE_SESSIONS), and one of its cars' laps for the features. Resolves { sessions, session:
+	 * { id, name }, cars, lapData, pitReport, features } or null when the event has no session. A few
+	 * small requests; a session's laps are never read.
+	 */
+	var PROBE_SESSIONS = 4;
+	var PROBE_CARS = 3;
+	var PROBE_TRIES = 9;
+	function probe(fetchFn, eventId, api) {
+		var base = api || API;
+		var ev = encodeURIComponent(eventId);
+		function json(path) {
+			return fetchFn(base + path, { headers: { Accept: 'application/json' } }).then(function (r) { if (!r.ok) { throw new Error('Red Mist answered ' + r.status); } return r.json(); });
+		}
+		return json('/Events/LoadSessions?eventId=' + ev).then(function (list) {
+			list = Array.isArray(list) ? list : [];
+			var recent = list.slice().sort(function (a, b) { return Date.parse(b.st) - Date.parse(a.st); }).slice(0, PROBE_SESSIONS);
+			if (!recent.length) { return null; }
+			return Promise.all(recent.map(function (x) {
+				return json('/Exports/GetAvailability?eventId=' + ev + '&sessionId=' + x.sid).then(function (a) { return { x: x, a: a || {} }; });
+			})).then(function (got) {
+				var best = got[0];
+				got.forEach(function (g) { if ((g.a.carNumbers || []).length > (best.a.carNumbers || []).length) { best = g; } });
+				var cars = best.a.carNumbers || [];
+				var out = { sessions: list.length, session: { id: best.x.sid, name: String(best.x.n || '') }, cars: cars.length, lapRows: 0, lapData: !!best.a.lapDataAvailable, pitReport: !!best.a.pitReportAvailable, features: featuresOf([]) };
+				if (!cars.length) { return out; }
+				// A car that never ran, or never pitted, says little: the laps of the first cars that have any (PROBE_CARS of them, asked PROBE_CARS at a time, at most PROBE_TRIES cars), together.
+				var withLaps = 0;
+				var rows = [];
+				function next(from) {
+					if (withLaps >= PROBE_CARS || from >= Math.min(cars.length, PROBE_TRIES)) { return Promise.resolve(); }
+					var batch = cars.slice(from, Math.min(from + PROBE_CARS - withLaps, PROBE_TRIES));
+					return Promise.all(batch.map(function (n) {
+						return json('/Events/LoadCarLaps?eventId=' + ev + '&sessionId=' + best.x.sid + '&carNumber=' + encodeURIComponent(n));
+					})).then(function (lists) {
+						lists.forEach(function (l) { if (Array.isArray(l) && l.length) { withLaps++; rows = rows.concat(l); } });
+						return next(from + batch.length);
+					});
+				}
+				return next(0).then(function () {
+					out.lapRows = rows.length;
+					out.features = featuresOf(rows);
+					return out;
+				});
+			});
+		});
+	}
+
+	/** probe()'s answer as help text: { lead, lacks: [short sentences] }; what the feed lacks, so the sheet isn't blamed. */
+	function capability(info) {
+		if (!info) { return { lead: 'Red Mist has no session for this event yet.', lacks: [] }; }
+		var f = info.features || {};
+		// No laps read: what the feed carries is unknown, so nothing is said to be missing.
+		if (!info.lapRows) { return { lead: info.lapData ? 'Couldn’t read this feed’s laps.' : 'No stored laps yet; the sheet fills when the race runs.', lacks: [] }; }
+		var lacks = [];
+		if (!f.drivers) { lacks.push('No driver names: laps show the team only.'); }
+		if (!f.gps) { lacks.push('No GPS: the track map can’t place rivals.'); }
+		if (!f.pitStats) { lacks.push('No pit durations: stops show their lap only.'); }
+		if (!info.pitReport) { lacks.push('No pit report: stop totals show —.'); }
+		var has = [];
+		if (f.drivers) { has.push('driver names'); }
+		if (f.gps) { has.push('GPS'); }
+		if (f.pitStats) { has.push('pit durations'); }
+		return { lead: 'This feed: laps, gaps, classes and flags' + (has.length ? ', ' + has.join(', ') : '') + '.', lacks: lacks };
+	}
+
+	/**
+	 * Answers that arrive late must not overwrite newer ones: take() makes a ticket for each request, current(ticket)
+	 * is true only for the newest, and drop() (the field was edited) makes every ticket out stale.
+	 */
+	function latest() {
+		var n = 0;
+		return { take: function () { return ++n; }, current: function (t) { return t === n; }, drop: function () { n++; } };
+	}
+
 	/** A pasted Red Mist link (redmist.racing/event/540) or a bare number → the event id; null if neither. */
 	function eventIdFrom(text) {
 		var t = String(text || '').trim();
@@ -862,7 +997,7 @@
 	return {
 		API: API, HUB: HUB, FLAGS: FLAGS, Session: Session, Hub: Hub, Feed: Feed,
 		frame: frame, unframe: unframe, handshakeReply: handshakeReply, HANDSHAKE: HANDSHAKE,
-		loadEvents: loadEvents, findEvent: findEvent, suggest: suggest, eventIdFrom: eventIdFrom,
+		loadEvents: loadEvents, findEvent: findEvent, suggest: suggest, orgs: orgs, browse: browse, twins: twins, featuresOf: featuresOf, probe: probe, capability: capability, latest: latest, eventIdFrom: eventIdFrom,
 		CAR_INDEX: C, SESSION_INDEX: S
 	};
 }));

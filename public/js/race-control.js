@@ -124,7 +124,7 @@
 		link.href = d.link;
 		link.target = '_blank';
 		link.rel = 'noopener';
-		source.appendChild(document.createTextNode('WRL sheet, '));
+		source.appendChild(document.createTextNode('Series sheet, '));
 		source.appendChild(link);
 		source.appendChild(document.createTextNode((d.auto ? ' (picked for ' + d.day + ')' : '') + (d.fetched ? ' · read ' + d.fetched : '') + (d.stale ? ' · couldn’t refresh, showing the last copy' : '')));
 		drawStrip();
