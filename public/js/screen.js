@@ -982,7 +982,12 @@
 		setTimeout(function () { decorQueued = false; paintFocus(); decorate(); }, 0);
 	}
 	document.addEventListener('rw:field', decorateSoon);
-	// Rivals redraw on their own clock (every few seconds): keep their marks.
+	// A table redrawn without its marks would paint once undimmed before the next pass:
+	// mark the rows in the same task as the draw, which is before the browser paints.
+	['ft-rows', 'strategy-rivals'].forEach(function (id) {
+		var host = W.byId(id);
+		if (host && window.MutationObserver) { new MutationObserver(decorate).observe(host, { childList: true, subtree: true }); }
+	});
 	setInterval(decorate, 2000);
 
 	// ── The alert strip ─────────────────────────────────────────────────────

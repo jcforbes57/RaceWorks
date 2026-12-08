@@ -171,4 +171,12 @@ test('gapColumn: laps down against the reference from completed laps and crossin
 	for (const l of [20, 21, 22, 23]) { assert(!/[\u2212-]/.test(R.gapColumn(lead, car(l, 2100000 + l * 1000, []))), 'laps ' + l); }
 });
 
+
+test('changedCells: only a cell whose text differs is a change; a new row has none', () => {
+	assert.deepStrictEqual(R.changedCells(null, ['1', '#979', '12']), [], 'a first draw is new, not changed');
+	assert.deepStrictEqual(R.changedCells(['1', '#979', '12'], ['1', '#979', '12']), [], 'identical row: nothing');
+	assert.deepStrictEqual(R.changedCells(['1', '#979', '12', '+1.0'], ['1', '#979', '13', '+1.0']), [2]);
+	assert.deepStrictEqual(R.changedCells(['2', '#979', '12'], ['1', '#979', '13']), [0, 2], 'every differing column, no others');
+});
+
 console.log(`${passed} RMonitor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
