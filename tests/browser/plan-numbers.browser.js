@@ -9,7 +9,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright-core');
-const { test } = require('./_lib.js');
+const { test, sharedScripts } = require('./_lib.js');
 
 const root = process.env.RW_ROOT || path.join(__dirname, '../..');
 const css = ['rw.css', 'screen.css'].map((f) => fs.readFileSync(path.join(root, 'public/css', f), 'utf8')).join('\n');
@@ -25,6 +25,7 @@ const plan = { race_length_ms: 8 * 3600000, target_lap_ms: 150000, fuel_per_lap_
 	const page = await browser.newPage({ viewport: { width: 900, height: 900 } });
 	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
 	await page.setContent(html);
+	await sharedScripts(page, root);
 	for (const f of scripts) { await page.addScriptTag({ path: f }); }
 	await page.evaluate(({ boot, plan }) => {
 		const S = window.RWStrategy;

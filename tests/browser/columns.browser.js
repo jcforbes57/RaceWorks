@@ -8,7 +8,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright-core');
-const { test } = require('./_lib.js');
+const { test, sharedScripts } = require('./_lib.js');
 
 const root = path.join(__dirname, '../..');
 const css = ['rw.css'].map((f) => fs.readFileSync(path.join(root, 'public/css', f), 'utf8')).join('\n');
@@ -24,6 +24,7 @@ const html = '<!doctype html><style>' + css + '</style><body><script id="strateg
 	const page = await browser.newPage({ viewport: { width: 1400, height: 700 } });
 	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
 	await page.setContent(html);
+	await sharedScripts(page, root);
 	await page.addScriptTag({ path: path.join(root, 'public/js/rw-menu.js') });
 	await page.addScriptTag({ path: path.join(root, 'public/js/sheet-windows.js') });
 	await page.addScriptTag({ path: path.join(root, 'public/js/sheet-layout.js') });
