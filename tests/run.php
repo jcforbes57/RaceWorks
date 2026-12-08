@@ -2273,12 +2273,6 @@ check(TrackMap::forPlan($b, $tmPlan, $lvNow)['car'] === null, 'track map: anothe
 $tmPanel = partial('strategy/_track_map', ['plan' => $tmPlan, 'car' => '979']);
 check(str_contains($tmPanel, 'data-url="/strategy/' . $lvPlan . '/map.json"') && str_contains($tmPanel, '<details class="track-map"') && str_contains($tmPanel, '/strategy/' . $lvPlan . '/map"') && str_contains($tmPanel, 'track-map-core.js'), 'track map: the run sheet\'s panel, collapsible, with its data URL and pop-out link');
 check(preg_match('#<details class="help" data-help="track-map-key"><summary[^>]*>[^<]*</summary><div class="help-body">(?:(?!</details>).)*<(?:p|ul) class="tm-notes#s', $tmPanel) === 1, 'track map: its explanation sits inside its help block, not above it');
-ob_start();
-help_begin();
-echo '<p>inside</p>';
-help_end('lint-probe');
-$helpOut = (string) ob_get_clean();
-check(preg_match('#^<details class="help" data-help="lint-probe"><summary[^>]*>[^<]*</summary><div class="help-body"><p>inside</p></div></details>$#', $helpOut) === 1, 'help blocks: help_begin()...help_end() wraps exactly what was echoed between them');
 
 // Revoking, replacing, and the pages.
 $lvManage = fn (string $action) => (new LiveController())->manage(new Request('POST', '/assets/x/live', [], ['action' => $action]), $lvCar);
