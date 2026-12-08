@@ -158,7 +158,6 @@ final class PlannedNotes {
 		return (string) preg_replace('/^[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+$/u', '', $text);
 	}
 
-	/** $notes with the segment $auto taken out of a joined note; null when nothing is left. A note without it comes back as it was. */
 	/**
 	 * A person's save of a lap's notes, rebased over what telemetry wrote since their copy: $base, $stored and
 	 * $mine split into segments, those $isAuto says are automatic set apart. When the people's text in $stored is
@@ -192,6 +191,7 @@ final class PlannedNotes {
 		return [$stored, $notes === '' ? null : $notes];
 	}
 
+	/** $notes with the segment $auto taken out of a joined note; null when nothing is left. A note without it comes back as it was. */
 	public static function without(?string $notes, string $auto): ?string {
 		if ($notes === null) {
 			return null;

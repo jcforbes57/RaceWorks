@@ -143,8 +143,8 @@
 	/**
 	 * A lap edited again while a save of it was out, once that save landed: the outbox copy rebased on the row as
 	 * stored, leaf by leaf. lap: the queued copy; oldBase: its base; sent: the body that landed; stored: the row now.
-	 * - A leaf this tab hasn't changed (still its old base) takes the stored value, maybe someone else's.
-	 * - A leaf it changed keeps its value. Its new base is the stored value when that is what was sent (this tab's
+	 * - A leaf this tab hasn't changed since the send (still what it sent) takes the stored value, maybe someone else's.
+	 * - A leaf it changed since, an undo included, keeps its value. Its new base is the stored value when that is what was sent (this tab's
 	 *   own save), else the old base, so someone else's change to it still clashes.
 	 * Returns { lap, base }; the inputs are left alone.
 	 */
@@ -154,7 +154,7 @@
 		[mine, was, went, now].forEach(function (m) { Object.keys(m).forEach(function (p) { paths[p] = true; }); });
 		var lapOut = {}, baseOut = {};
 		Object.keys(paths).forEach(function (p) {
-			if (same(mine[p], was[p])) {
+			if (same(mine[p], went[p])) {
 				lapOut[p] = now[p];
 				baseOut[p] = now[p];
 			} else {

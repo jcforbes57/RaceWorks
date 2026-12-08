@@ -107,6 +107,28 @@ test('rebase keeps a real clash: a field I changed that someone else changed bef
 	assert.strictEqual(r.base.notes, 'pit', 'my own landed change is the new base');
 });
 
+test('rebase sends an undo: a change cleared while its save was out goes back, with the landed value as base', () => {
+	const oldBase = { lap_ms: 1, notes: null, fuel_added_l: 15, stop_data: null };
+	const sent = { lap_ms: 1, notes: 'pit', fuel_added_l: 20, stop_data: null };
+	const lap = { lap_ms: 1, notes: null, fuel_added_l: 15, stop_data: null };
+	const stored = { lap_ms: 1, notes: 'pit', fuel_added_l: '20.00', stop_data: null };
+	const r = C.rebase(lap, oldBase, sent, stored, LAPF);
+	assert.strictEqual(r.lap.notes, null);
+	assert.strictEqual(r.base.notes, 'pit');
+	assert.strictEqual(r.lap.fuel_added_l, 15);
+	assert.strictEqual(r.base.fuel_added_l, '20.00');
+});
+
+test('rebase reads the stored "20.00" as the 20 this tab sent: the next change to it does not clash with itself', () => {
+	const oldBase = { lap_ms: 1, notes: null, fuel_added_l: null, stop_data: null };
+	const sent = { lap_ms: 1, notes: null, fuel_added_l: 20, stop_data: null };
+	const lap = { lap_ms: 1, notes: null, fuel_added_l: 25, stop_data: null };
+	const stored = { lap_ms: 1, notes: null, fuel_added_l: '20.00', stop_data: null };
+	const r = C.rebase(lap, oldBase, sent, stored, LAPF);
+	assert.strictEqual(r.lap.fuel_added_l, 25);
+	assert.strictEqual(r.base.fuel_added_l, '20.00');
+});
+
 test('rebase goes leaf by leaf through a stop: another person\'s reading stays beside mine', () => {
 	const oldBase = { lap_ms: 1, notes: null, fuel_added_l: null, stop_data: null };
 	const sent = { lap_ms: 1, notes: 'pit', fuel_added_l: null, stop_data: null };
