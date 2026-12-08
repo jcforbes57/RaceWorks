@@ -130,8 +130,18 @@ test('callout: a car behind closing on us is Defend, at their pace, with when th
 	assert.strictEqual(c.kind, 'defend');
 	assert.strictEqual(c.tailLap, 68);
 	near(c.targetS, 149.5, 1e-9);
-	assert.strictEqual(call({ gapS: 4, trendS: -0.05 }).kind, 'safe', 'losing under 0.1 s a lap is not closing');
+	assert.strictEqual(call({ gapS: 4, trendS: -0.45 }).kind, 'safe', 'losing under 0.5 s a lap is holding, not closing');
 	assert.strictEqual(call({ gapS: 60, trendS: -0.5 }).kind, 'safe', 'closing, but not before the flag');
+});
+
+test('callout: closing or dropping needs 0.5 s a lap; under that it is holding', () => {
+	assert.strictEqual(FR.DEFAULTS.closingS, 0.5);
+	assert.strictEqual(call({ gapS: 4, trendS: -0.5 }).kind, 'defend');
+	assert.strictEqual(call({ gapS: 4, trendS: -0.49 }).kind, 'safe');
+	assert.strictEqual(call({ gapS: -6, trendS: 0.5, theirPaceS: 150.5 }).kind, 'push');
+	assert.notStrictEqual(call({ gapS: -6, trendS: 0.49 }).kind, 'push');
+	assert.strictEqual(FR.DEFAULTS.outOfReachS, 1.5);
+	assert.strictEqual(FR.DEFAULTS.soonLaps, 10);
 });
 
 test('callout: after everyone\'s stops: ahead now but behind at the flag is Gains in the pits; behind now but ahead is Net rival', () => {

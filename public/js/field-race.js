@@ -30,7 +30,7 @@
 	var DEFAULTS = {
 		trendLaps: 5,          // trend: mean gain over this many laps green for both cars
 		projectionLaps: 10,    // projection: least squares over this many
-		closingS: 0.1,         // gaining or losing less than this per lap is holding station
+		closingS: 0.5,         // gaining or losing less than this per lap is holding station
 		outOfReachS: 1.5,      // needing more than this per lap to catch is out of reach
 		contactRedS: 10,       // cars closing: red under this many seconds to contact
 		contactAmberS: 30,     // amber under this
@@ -430,6 +430,8 @@
 		return ['Each car in the comparison set against ours.',
 			'Gap: their race time minus ours at the same lap count. + means they are behind.',
 			'Trend: our gain per lap over the last 5 laps that were green racing laps for both cars.',
+			'Push and Defend need a trend of ' + DEFAULTS.closingS + ' s a lap or more; under that the gap is holding.',
+			'Out of reach: over ' + DEFAULTS.outOfReachS + ' s a lap quicker than we run now.',
 			S.GREEN_LAPS_RULE].concat(FLAG_ITEMS, source ? sourceItems(source) : []);
 	}
 
