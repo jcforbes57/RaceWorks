@@ -2209,6 +2209,11 @@ check(array_key_exists('predicted_ms', $tm['car']) && $tm['car']['predicted_ms']
 $a->execute("UPDATE telemetry_samples SET data_json = REPLACE(REPLACE(data_json, '\"PredTime\":0', '\"PredTime\":2.4625'), '\"LapDelta\":0', '\"LapDelta\":-0.07') WHERE team_id = :team_id");
 $tmP = TrackMap::forPlan($a, $tmPlan, $lvNow);
 check($tmP['car']['predicted_ms'] === 147750 && $tmP['car']['delta_ms'] === -70, 'track map: the car\'s predicted lap (PredTime minutes) and delta (LapDelta seconds) ride with its fix, for the lap clock\'s colour');
+// A second fix a second earlier, with its PredTime, so the newest one is the sample without.
+$a->execute('INSERT INTO telemetry_samples (session_id, at, team_id, data_json) SELECT session_id, at - INTERVAL 1 SECOND, team_id, data_json FROM telemetry_samples WHERE team_id = :team_id AND at = :at', ['at' => \RaceWorks\Telemetry::dt($tm['car']['utc'])]);
+$a->execute("UPDATE telemetry_samples SET data_json = REPLACE(data_json, '\"PredTime\":2.4625', '\"PredTime\":null') WHERE team_id = :team_id AND at = :at", ['at' => \RaceWorks\Telemetry::dt($tm['car']['utc'])]);
+$tmQ = TrackMap::forPlan($a, $tmPlan, $lvNow);
+check($tmQ['car']['predicted_ms'] === 147750 && $tmQ['car']['predicted_utc'] < $tmQ['car']['utc'], 'track map: a newest sample without PredTime still reports the prediction of the sample before it, with that sample\'s time');
 check(TrackMap::forPlan($a, $tmPlan, $lvNow + Live::SAMPLE_FRESH_MS + 5000)['car'] === null, 'track map: a fix older than the freshness window is not shown as where the car is');
 check(TrackMap::slug(' Circuit of the Americas ') === 'circuit-of-the-americas' && TrackMap::bundledByName(['', 'COTA']) !== null && TrackMap::bundledByName(['Circuit of the Americas']) !== null && TrackMap::bundledByName(['Road Atlanta', '']) === null, 'track map: bundled outlines are found by the track\'s name or short name');
 $tmCota = TrackMap::bundledByName(['COTA']);

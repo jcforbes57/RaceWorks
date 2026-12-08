@@ -213,7 +213,7 @@
 	}
 
 	/** The car's predicted lap from the newest answer: { predictedMs, utc } or null. */
-	function pred() { return fix && fix.predicted_ms > 0 ? { predictedMs: fix.predicted_ms, utc: fix.utc } : null; }
+	function pred() { return fix && fix.predicted_ms > 0 ? { predictedMs: fix.predicted_ms, utc: fix.predicted_utc || fix.utc } : null; }
 
 	window.RWLapSectors = { pred: pred, apply: function (ctx) { return apply(ctx); }, release: function () { var l = box.querySelector('.lap-clock-line'); if (l) { release(l); } } };
 	document.addEventListener('rw:layout', function () { if (window.RWMapFeed) { window.RWMapFeed.poll(); } });
