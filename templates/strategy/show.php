@@ -84,6 +84,7 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 <script src="<?= e(asset('js/stream-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/stream.js')) ?>" defer></script>
 <?php endif; ?>
+<script src="<?= e(asset('js/tire-car-outline.js')) ?>" defer></script>
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
 <script src="<?= e(asset('js/windows/sheet-panels.js')) ?>" defer></script>
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>

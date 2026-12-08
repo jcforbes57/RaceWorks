@@ -396,12 +396,46 @@
 		}
 	}
 
+	// Which Tire pressures sections this person has opened or folded:
+	// {sheet id: {section: open}}, the newest sheets and sections kept.
+	var FOLD_MAX_SHEETS = 8, FOLD_MAX_SECTIONS = 16;
+	function foldGet(folds, planId, key) {
+		var m = folds && folds[planId];
+		return m && typeof m[key] === 'boolean' ? m[key] : undefined;
+	}
+	function foldSet(folds, planId, key, open) {
+		var out = {};
+		var old = (folds && folds[planId]) || {};
+		Object.keys(folds || {}).forEach(function (p) { if (p !== planId) { out[p] = folds[p]; } });
+		var m = {};
+		Object.keys(old).forEach(function (k) { if (k !== key) { m[k] = old[k]; } });
+		m[key] = !!open;
+		var ks = Object.keys(m);
+		while (ks.length > FOLD_MAX_SECTIONS) { delete m[ks.shift()]; }
+		out[planId] = m;
+		var ps = Object.keys(out);
+		while (ps.length > FOLD_MAX_SHEETS) { delete out[ps.shift()]; }
+		return out;
+	}
+	/** Forget this sheet's sections whose name starts with prefix. */
+	function foldClear(folds, planId, prefix) {
+		var out = {};
+		Object.keys(folds || {}).forEach(function (p) {
+			if (p !== planId) { out[p] = folds[p]; return; }
+			var m = {};
+			Object.keys(folds[p]).forEach(function (k) { if (k.indexOf(prefix) !== 0) { m[k] = folds[p][k]; } });
+			if (Object.keys(m).length) { out[p] = m; }
+		});
+		return out;
+	}
+
 	var api = {
 		BOXES: BOXES, TOGGLES: TOGGLES, BEHAVIOURS: BEHAVIOURS, PANELS: PANELS, COLUMNS: COLUMNS, PRESETS: PRESETS,
 		resolve: resolve, toSaved: toSaved, toggle: toggle, asCustom: asCustom, columnShown: columnShown, visibleKeys: visibleKeys,
 		hiddenSelectors: hiddenSelectors, cssFor: cssFor, gridFor: gridFor, gapsParts: gapsParts,
 		cards: cards, shownCards: shownCards, withCards: withCards, withCardList: withCardList, moveCard: moveCard, dropCard: dropCard,
 		showCard: showCard, normOrder: normOrder, withNewCards: withNewCards,
+		foldGet: foldGet, foldSet: foldSet, foldClear: foldClear,
 		COLUMN_GROUPS: COLUMN_GROUPS, groupOf: groupOf, groupKeys: groupKeys, hideable: hideable, groupState: groupState, withColumn: withColumn,
 		setGroup: setGroup, onlyGroup: onlyGroup, showAllColumns: showAllColumns, hiddenColumns: hiddenColumns, columnsHiding: columnsHiding, hiddenRuns: hiddenRuns
 	};
@@ -416,6 +450,9 @@
 	var saved = null;
 	try { saved = bootEl ? (JSON.parse(bootEl.textContent).layout || null) : null; } catch (e) { saved = null; }
 	var vis = resolve(saved);
+	var folds = {};
+	try { var bootFolds = bootEl ? JSON.parse(bootEl.textContent).folds : null; folds = bootFolds && typeof bootFolds === 'object' ? bootFolds : {}; } catch (e) { folds = {}; }
+	var foldTimer = null;
 	var pageColumns = null;   // [[key, label]] the lap table has now (strategy.js)
 	var saveTimer = null;
 	var statusText = '';
@@ -571,6 +608,19 @@
 			clearTimeout(saveTimer);
 			saveTimer = setTimeout(send, RETRY_MS);
 		});
+	}
+
+	// The Tire pressures fold choices go to their own pref, so the control
+	// screen (whose layout is its own) can save them without touching this one.
+	function saveFolds() {
+		clearTimeout(foldTimer);
+		foldTimer = setTimeout(function send() {
+			if (!window.RW || !RW.postJSON) { return; }
+			RW.postJSON('/me/prefs/sheet-folds', { layout: folds }).catch(function () {
+				clearTimeout(foldTimer);
+				foldTimer = setTimeout(send, RETRY_MS);
+			});
+		}, SAVE_DELAY_MS);
 	}
 
 	function change(next) {
@@ -926,6 +976,10 @@
 		applyStyle();
 	};
 	api.current = function () { return vis; };
+	/** Whether a Tire pressures section is open for this login: true/false, or undefined when never chosen. */
+	api.tireFold = function (planId, key) { return foldGet(folds, planId, key); };
+	api.setTireFold = function (planId, key, open) { folds = foldSet(folds, planId, key, open); saveFolds(); };
+	api.clearTireFolds = function (planId, prefix) { folds = foldClear(folds, planId, prefix); saveFolds(); };
 	api.keysShown = function (columnKeys) { return visibleKeys(vis, columnKeys); };
 	return api;
 });
