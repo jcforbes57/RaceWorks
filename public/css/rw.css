@@ -826,7 +826,7 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .readout.panels .pn .subs { margin-top: 3px; font: 0.73rem/1.55 var(--mono); color: var(--text-2); }
 .readout.panels .pn .subs span { white-space: nowrap; }
 /* Each line of figures wraps on its own; a single figure only shortens (…) when it is wider than the whole panel. */
-.readout.panels .pn .subs .ln { display: flex; flex-wrap: nowrap; column-gap: 6px; }
+.readout.panels .pn .subs .ln { display: flex; flex-wrap: wrap; column-gap: 6px; }
 .readout.panels .pn .subs .ln > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .readout.panels .pn .subs .opens:empty, .readout.panels .pn .subs .stop-closes:empty { display: none; }
 @media (min-width: 761px) { .readout.panels > .pn { min-height: 118px; } }

@@ -89,6 +89,27 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 		const wide = await page.evaluate(() => new Set([...document.querySelectorAll('#readout > .pn')].map((e) => Math.round(e.getBoundingClientRect().top))).size);
 		assert.strictEqual(wide, 1, 'six cards fit in one row at 1400 px');
 	});
+	// The longest figure lines each card draws (kv() markup): no number is ever cut short, at the narrowest card the grid makes.
+	const kv = (k, v) => '<span class="kv">' + (k ? '<span class="k">' + k + '</span> ' : '') + '<span class="v">' + v + '</span></span>';
+	const ln = (...xs) => '<div class="ln">' + xs.join('') + '</div>';
+	const subs = (...ls) => '<div class="subs">' + ls.join('') + '</div>';
+	const real = '<div class="readout panels" id="readout">'
+		+ '<div class="pn race"><div class="lbl">Race</div><div class="big">15:49:27<small>to go</small></div>' + subs(ln(kv('lap', '141 / ~181')), ln(kv('laps left', '139.6', true))) + '</div>'
+		+ '<div class="pn stops"><div class="lbl">Stops</div><div class="big">PIT IN 11<small>laps</small></div>' + subs(ln(kv('', 'L143–152'), '<span class="stop-time">~18:02–18:27 CST</span>'), ln('<span class="stop-closes">closes in 24:09</span>', kv('left', '4 (rules 5)', true))) + '</div>'
+		+ '<div class="pn fuel"><div class="lbl">Fuel</div><div class="big"><span class="band">-138.7 L</span><span class="band res">-11.8 laps</span></div>' + subs(ln(kv('L/lap meas', '3.18'), kv('dash', '2.67')), ln(kv('jugs full', '13 (12.7)'), '<span> · </span>', kv('end', '19.1'))) + '</div>'
+		+ '<div class="pn pace"><div class="lbl">Pace</div><div class="big">12:31.403</div>' + subs(ln(kv('avg', '2:29.140'), kv('best', '2:25.406')), ln(kv('stint', '0:44:14'))) + '</div>'
+		+ '<div class="pn gaps"><div class="lbl">Gaps</div><div class="big">P21<small>of 32</small></div>' + subs(ln('<span class="k">▲</span>', '<span class="who">#314</span>', '<span class="v">105.3 s</span>', '<span class="good">+1.5/lap</span>'), ln('<span class="k">▼</span>', '<span class="who">#117</span>', '<span class="v">104.2 s</span>', '<span class="bad">+13.5/lap</span>')) + '</div>'
+		+ '</div>';
+	await page.setContent('<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark"><div class="dock-body" id="cards" style="height:600px">' + real + '</div></div></body>');
+	for (const w of [1600, 1280, 1100]) {
+		await test('no figure in the Summary cards is clipped in a ' + w + ' px window', async () => {
+			const clipped = await page.evaluate((width) => {
+				document.getElementById('cards').style.width = width + 'px';
+				return [...document.querySelectorAll('#readout .subs *')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.closest('.pn').className + ': ' + e.textContent);
+			}, w);
+			assert.deepStrictEqual(clipped, []);
+		});
+	}
 	await browser.close();
 	console.log(counts.passed + ' passed');
 })();
