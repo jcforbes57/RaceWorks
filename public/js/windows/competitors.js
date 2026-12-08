@@ -536,17 +536,50 @@
 			others.push({ car: String(o.number), frac: T.fractionAt(mapTrack, xy[0], xy[1]) });
 		});
 		return { ourFrac: ourFrac, g: g, between: PG.carsBetween(ourFrac, g.frac, others, g.dir),
-			pts: PG.arcFracs(g.frac, ourFrac, Math.max(8, Math.round(g.laps * 60)), g.dir).map(function (f) { return T.pointAt(mapTrack, f); }),
-			at: T.pointAt(mapTrack, g.frac) };
+			pts: ghostArc(g.frac, ourFrac, g, null),
+			at: T.lineAt(mapTrack, g.frac) };
+	}
+
+	/**
+	 * The arc a stop would cost, from the ghost at ghostFrac to our car at ourFrac, along the
+	 * racing line (TrackMapCore.lineStretch: on the road, the inside of each corner). g: the ghost
+	 * (its dir and laps). head: where our car's dot is drawn now, so the arc meets it, or null.
+	 */
+	function ghostArc(ghostFrac, ourFrac, g, head) {
+		var e = PG.arcEnds(ghostFrac, ourFrac, g.dir, g.laps);
+		var pts = window.TrackMapCore.lineStretch(mapTrack, e.from, e.to, e.whole);
+		if (head) { pts[e.usLast ? pts.length - 1 : 0] = head; }
+		return pts;
+	}
+
+	/**
+	 * Keep the ghost's arc and dot on our car as it glides: the ghost stays the lap distance
+	 * behind it that the ghost was worked out at (map-anim.js calls this each frame).
+	 */
+	function followGhost(anim, car, gt, arc, dot) {
+		var T = window.TrackMapCore, back = gt.g.frac - gt.ourFrac, last = '';
+		anim.follow('ghost', function () {
+			var us = anim.frac(car);
+			if (us === null || !arc.isConnected) { return; }
+			var gf = us + back;
+			var pts = ghostArc(gf, us, gt.g, anim.xy(car));
+			var d = 'M' + pts.map(function (p) { return p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1); }).join('L');
+			if (d === last) { return; }
+			last = d;
+			arc.setAttribute('d', d);
+			var at = T.lineAt(mapTrack, gf);
+			dot.setAttribute('transform', 'translate(' + at[0].toFixed(1) + ' ' + (-at[1]).toFixed(1) + ')');
+		});
 	}
 
 	/**
 	 * The ghost on a map svg: a faint arc back from our car to where it would be, the
 	 * hollow ghost dot there, and a ring and number on each car in between. r: the map's dot radius.
 	 */
-	function drawGhostLayer(root, gt, r, car) {
+	function drawGhostLayer(root, gt, r, car, anim) {
 		var path = 'M' + gt.pts.map(function (p) { return p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1); }).join('L');
-		root.appendChild(svg('path', { 'class': 'pg-arc', d: path, 'stroke-width': (r * 0.9).toFixed(1) }));
+		var arc = svg('path', { 'class': 'pg-arc', d: path, 'stroke-width': (r * 0.9).toFixed(1) });
+		root.appendChild(arc);
 		gt.between.forEach(function (n) {
 			var g = root.querySelector('[data-car="' + n + '"]');
 			if (!g) { return; }
@@ -568,6 +601,7 @@
 		label.textContent = '#' + car + ' ghost';
 		gg.appendChild(label);
 		root.appendChild(gg);
+		if (anim) { followGhost(anim, car, gt, arc, gg); }
 	}
 
 	function ghostMapNote(gt, car, loss) {
@@ -649,14 +683,18 @@
 			var T = window.TrackMapCore, D = window.TrackMapDraw;
 			var root = svg('svg', { 'class': 'pg-map', role: 'img', 'aria-label': 'Where we would be on track had we stopped' });
 			var size = D.drawRoad(root, mapTrack).size, r = size * 0.011;
+			if (!ghostAnim && window.MapAnim) { ghostAnim = window.MapAnim.create(); }
+			if (ghostAnim) { ghostAnim.setTrack(mapTrack); }
 			cls.forEach(function (o) {
 				if (!T.hasFix(o)) { return; }
 				var isUs = o === us;
-				var gEl = D.drawCar(root, { xy: T.toXY(mapTrack, o.lat, o.lon), size: isUs ? 1.6 : 1, square: !!T.pitOf(o), label: isUs ? '#' + o.number : null, below: true,
+				var gEl = D.drawCar(root, { xy: ghostAnim ? ghostAnim.place(String(o.number), mapSpec(o)) : T.toXY(mapTrack, o.lat, o.lon), size: isUs ? 1.6 : 1, square: !!T.pitOf(o), label: isUs ? '#' + o.number : null, below: true,
 					cls: 'fm-car ' + (isUs ? 'fm-us' : 'fm-set'), title: '#' + o.number }, r);
 				gEl.setAttribute('data-car', String(o.number));
+				if (ghostAnim) { ghostAnim.bind(String(o.number), gEl); }
 			});
-			drawGhostLayer(root, gt, r, c.car);
+			if (ghostAnim) { ghostAnim.sweep(); }
+			drawGhostLayer(root, gt, r, c.car, ghostAnim);
 			mapBox.appendChild(root);
 		}
 		pics.appendChild(mapBox);
@@ -752,6 +790,7 @@
 
 	// The track outline, from the sheet's map.json (public/js/map-feed.js, shared with the Track map window).
 	var mapTrack = null, mapTrackKey = '';
+	var ghostAnim = null;   // the same, for the Pit ghost window's map
 	var fieldAnim = null;   // moves the field map's marks between fixes (map-anim.js)
 	var MAP_CLASSES = 6;   // class colours fm-c0 … fm-c5 (screen.css); more classes reuse them
 
@@ -761,6 +800,7 @@
 		mapTrackKey = key;
 		mapTrack = key && window.TrackMapCore ? window.TrackMapCore.build(d.outline) : null;
 		if (fieldAnim) { fieldAnim.setTrack(mapTrack); }
+		if (ghostAnim) { ghostAnim.setTrack(mapTrack); }
 		soon();
 	}
 
@@ -804,6 +844,12 @@
 		try { return window.localStorage.getItem(GHOST_PREF) === '1'; } catch (e) { return false; }
 	}
 
+	/** A car record's fix, as map-anim.js takes it. */
+	function mapSpec(o) {
+		var T = window.TrackMapCore;
+		return { lat: o.lat, lon: o.lon, pit: !!T.pitOf(o), stale: !!o.stale, speedMph: typeof o.speedMph === 'number' ? o.speedMph : undefined };
+	}
+
 	function drawFieldMap(body, c) {
 		var m = FR.fieldMap(c.session, c.car, c.set);
 		body.textContent = '';
@@ -838,12 +884,13 @@
 		});
 		if (fieldAnim) { fieldAnim.sweep(); }
 		var caught = catchMarks(root, m, c, r);
+		if (fieldAnim) { fieldAnim.follow('ghost', null); }
 		var ghostOn = ghostPref();
 		var gt = null, loss = null;
 		if (ghostOn) {
 			loss = pitLoss(c);
 			gt = ghostTrack(c, loss.ms);
-			if (!gt.why) { drawGhostLayer(root, gt, r, c.car); }
+			if (!gt.why) { drawGhostLayer(root, gt, r, c.car, fieldAnim); }
 		}
 		var legend = el('div', 'fm-legend');
 		m.classes.forEach(function (k) {
@@ -881,7 +928,7 @@
 		if (gt) { notes.push(gt.why ? 'Pit ghost: ' + gt.why : ghostMapNote(gt, c.car, loss)); }
 		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
 		// The explanation sits behind a ⓘ like every window's, closed until opened.
-		foot(body, 'field-map-key', 'Every car at its Red Mist GPS fix. #' + c.car + ' large, the comparison set labelled, the rest faded; colour is class, a square is in the pit lane (Red Mist’s pit phase), a dashed outline a car Red Mist marks stale. ' + notes.join(' '));
+		foot(body, 'field-map-key', 'Every car at its Red Mist GPS fix, on the track’s outline (the point nearest its fix). #' + c.car + ' large, the comparison set labelled, the rest faded; colour is class, a square is in the pit lane (Red Mist’s pit phase, drawn on the outline beside it), a dashed outline a car Red Mist marks stale. ' + notes.join(' '));
 	}
 
 	// ── Windows ─────────────────────────────────────────────────────────────

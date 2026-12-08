@@ -31,7 +31,7 @@
 		svg.setAttribute('viewBox', [minX - m, minY - m, maxX - minX + 2 * m, maxY - minY + 2 * m].map(function (v) { return v.toFixed(1); }).join(' '));
 		var d = 'M' + track.pts.map(function (p) { return p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1); }).join('L') + 'Z';
 		svg.appendChild(el('path', { 'class': 'tm-road-edge', d: d, 'stroke-width': (size * 0.022).toFixed(1) }));
-		svg.appendChild(el('path', { 'class': 'tm-road', d: d, 'stroke-width': (size * 0.014).toFixed(1) }));
+		svg.appendChild(el('path', { 'class': 'tm-road', d: d, 'stroke-width': (size * (window.TrackMapCore ? window.TrackMapCore.ROAD_W : 0.014)).toFixed(1) }));
 		// The start/finish line: across the track at its first point.
 		var a = track.pts[0], b = track.pts[1], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
 		var nx = -(b[1] - a[1]) / len * size * 0.02, ny = (b[0] - a[0]) / len * size * 0.02;

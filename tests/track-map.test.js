@@ -185,4 +185,34 @@ test('a GPS fix (Red Mist\'s car.lat/lon): numbers, not 0,0; the pit lane by pit
 	assert.strictEqual(T.pitOf(null), null);
 });
 
+test('racing line: on the road everywhere, the inside of each corner, the centre on a long straight', () => {
+	const t = T.build(rect);
+	const rl = T.racingLine(t), half = T.roadHalf(t);
+	assert.ok(rl.max < half);
+	let worst = 0;
+	for (let f = 0; f < 1; f += 0.0005) { const p = T.lineAt(t, f); worst = Math.max(worst, T.project(t, p[0], p[1]).offset); }
+	assert.ok(worst <= rl.max + 1e-9, 'worst ' + worst + ' > ' + rl.max);
+	// The rectangle runs anticlockwise: every corner turns left, so the inside is left (positive).
+	assert.ok(T.lineOffset(t, 1000 / 3000) > rl.max * 0.5, 'inside at the SE corner: ' + T.lineOffset(t, 1000 / 3000));
+	near(T.lineOffset(t, 500 / 3000), 0, 0.01, 'mid-straight: the centre');
+	// A lat given is kept (within the max), and lineAt(f, 0) is the centre line.
+	assert.deepStrictEqual(T.lineAt(t, 0.1, 0).map(Math.round), T.pointAt(t, 0.1).map(Math.round));
+	near(T.project(t, ...T.lineAt(t, 0.1, -100)).offset, rl.max, 1e-6, 'clamped to the road');
+});
+
+test('lineStretch: the racing line between two fractions, forward over the line, on the road, points a few metres apart', () => {
+	const t = T.build(rect);
+	const s = T.lineStretch(t, 0.9, 0.4);
+	assert.ok(s.length > 1500 / 6, 'dense: ' + s.length);
+	for (let i = 1; i < s.length; i++) {
+		assert.ok(Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1]) < 8, 'spacing');
+		for (let k = 0; k <= 4; k++) {
+			const x = s[i - 1][0] + (s[i][0] - s[i - 1][0]) * k / 4, y = s[i - 1][1] + (s[i][1] - s[i - 1][1]) * k / 4;
+			assert.ok(T.project(t, x, y).offset <= T.roadHalf(t), 'off the road at ' + [x, y]);
+		}
+	}
+	assert.strictEqual(T.lineStretch(t, 0.6, 0.6).length, 2, 'the same fraction: nothing');
+	assert.ok(T.lineStretch(t, 0.6, 0.6, true).length > 500, 'or the whole lap');
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

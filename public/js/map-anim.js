@@ -14,11 +14,13 @@
  *   var g = TrackMapDraw.drawCar(layer, { xy: xy, ... }, r);
  *   anim.bind(key, g);                          // this redraw's mark for the car
  *   anim.sweep();                               // forget cars not placed since the last sweep
- *   anim.onFrame(function () { ... });          // extras that follow the cars (an arc), each frame
+ *   anim.follow(name, function () { ... });     // extras that follow the cars (an arc), each frame
+ *   anim.frac(key)                              // the fraction of the lap a car is drawn at now
  *   anim.xy(key)                                // where the car is drawn now
  *
  * An estimated car (placed from its line crossings, no GPS) is placed with
- * { frac } instead of lat/lon. The loop runs only while a bound mark is on
+ * { frac } instead of lat/lon. On a map with an outline every car, pit lane
+ * included, is drawn on the outline (map-anim-core.js fixFrom). The loop runs only while a bound mark is on
  * screen and the page is visible; with prefers-reduced-motion the marks sit
  * at their fixes.
  */
@@ -36,11 +38,18 @@
 
 	function create() {
 		var inst = {
-			track: null, plane: null, wrap: null, cars: {}, marks: {}, seen: {}, frameFns: [], visible: true, checkedAt: -1e9, resync: true,
+			track: null, plane: null, wrap: null, cars: {}, marks: {}, seen: {}, followers: {}, visible: true, checkedAt: -1e9, resync: true,
 			setTrack: function (track) {
 				if (track === inst.track) { return; }
 				inst.track = track;
-				inst.wrap = track ? { pointAt: function (f) { return T.pointAt(track, f); } } : null;
+				inst.wrap = track ? {
+					length: track.length,
+					pointAt: function (f) { return T.pointAt(track, f); },
+					at: function (f, lat) { return T.lineAt(track, f, lat); },
+					lineOffset: function (f) { return T.lineOffset(track, f); },
+					project: function (x, y) { return T.project(track, x, y); },
+					toXY: function (lat, lon) { return T.toXY(track, lat, lon); }
+				} : null;
 				inst.cars = {};   // fractions are meaningless on another outline
 			},
 			/** The flat plane to place fixes on when there is no outline (TrackMapCore.build's lat0, lon0, k). */
@@ -52,22 +61,8 @@
 			place: function (key, spec) {
 				var car = inst.cars[key] || (inst.cars[key] = C.newCar());
 				inst.seen[key] = true;
-				var track = inst.track, f = { pit: !!spec.pit, stale: !!spec.stale, moving: spec.moving };
-				var mps = spec.speedMps > 0 ? spec.speedMps : spec.speedMph > 0 ? spec.speedMph * 0.44704 : 0;
-				if (track && mps > 0) { f.speed = mps / track.length; }
-				if (spec.paceLapsPerS > 0) { f.pace = spec.paceLapsPerS; }
-				if (f.moving === undefined && typeof spec.speedMph === 'number') { f.moving = spec.speedMph > 2; }
-				if (typeof spec.lat === 'number') {
-					f.sig = spec.lat + ',' + spec.lon;
-					f.xy = T.toXY(track || inst.plane, spec.lat, spec.lon);
-					if (track && !f.pit) {
-						var p = T.project(track, f.xy[0], f.xy[1]);
-						if (p.offset <= C.MAX_OFFSET_M) { f.frac = p.frac; }
-					}
-				} else if (typeof spec.frac === 'number') {
-					f.frac = spec.frac;
-					if (track) { f.xy = T.pointAt(track, spec.frac); }
-				}
+				var plane = inst.plane;
+				var f = C.fixFrom(spec, inst.wrap, plane ? function (lat, lon) { return T.toXY(plane, lat, lon); } : null);
 				C.observe(car, f, now(), inst.wrap);
 				if (!car.xy || reduced && reduced.matches) { C.advance(car, now(), inst.wrap, { snap: true }); }
 				return car.xy || f.xy;
@@ -80,7 +75,10 @@
 				});
 				inst.seen = {};
 			},
-			onFrame: function (fn) { inst.frameFns.push(fn); },
+			/** Something drawn off the cars that must move with them (a pit-ghost arc): fn(t) each frame, replacing the one of that name; null removes it. */
+			follow: function (name, fn) { if (fn) { inst.followers[name] = fn; } else { delete inst.followers[name]; } },
+			/** The fraction of the lap (0 to 1) the car is drawn at now, or null when it is not on the outline. */
+			frac: function (key) { var c = inst.cars[key]; return c && c.mode === 'track' ? c.d - Math.floor(c.d) : null; },
 			frame: frame
 		};
 		instances.push(inst);
@@ -118,7 +116,7 @@
 			if (g.__op !== op) { g.__op = op; g.style.opacity = op; }
 		}
 		inst.resync = false;
-		for (var i = 0; i < inst.frameFns.length; i++) { inst.frameFns[i](t); }
+		for (var n in inst.followers) { inst.followers[n](t); }
 	}
 
 	function loop(t) {
