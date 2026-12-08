@@ -13,9 +13,9 @@ namespace RaceWorks\Core;
  * files can be cleaned up by other sites' garbage collection, which logs
  * people out at random.
  *
- * Two ShopWorks lessons are built in:
- *   - #418: a browser can send several cookies with the same name (from
- *     different paths). We try every value sent, not just the first.
+ * Cookies:
+ *   - A browser can send several cookies with the same name (from
+ *     different paths; ShopWorks #418). Every value sent is tried, not just the first.
  *   - Our cookie is named rw_session (not sw_session) and scoped to the
  *     app's own path, so RaceWorks and ShopWorks on one domain never collide.
  */

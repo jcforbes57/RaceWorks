@@ -36,8 +36,8 @@ final class Plans {
 	/** Every plan at the series' events: its tire minimums changed. */
 	public static function touchSeries(Scope $s, string $seriesId): void {
 		$s->execute(
-			'UPDATE strategy_plans SET revision = revision + 1 WHERE team_id = :team_id AND event_id IN (SELECT id FROM events WHERE team_id = :team_id2 AND series_id = :series)',
-			['series' => $seriesId, 'team_id2' => $s->teamId()],
+			'UPDATE strategy_plans SET revision = revision + 1 WHERE team_id = :team_id AND event_id IN (SELECT id FROM events WHERE team_id = :team_id AND series_id = :series)',
+			['series' => $seriesId],
 		);
 	}
 

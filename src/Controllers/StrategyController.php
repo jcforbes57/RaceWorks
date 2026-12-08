@@ -23,8 +23,8 @@ use RaceWorks\Telemetry;
 use RaceWorks\Timing;
 
 /**
- * Run sheets (formerly "strategy"): the live lap log, in practice,
- * qualifying or race mode. URLs and code keep the strategy name.
+ * Run sheets: the live lap log, in practice, qualifying or race mode.
+ * URLs and code call them strategy plans.
  *
  * One person at a time is "in control" and types laps; everyone else views.
  * Control is a lock on the plan row (editor_user_id + editor_seen_at): the
@@ -760,9 +760,8 @@ final class StrategyController {
 	}
 
 	/**
-	 * The manual "Log as session" button from before laps synced the session
-	 * on their own; kept so an old bookmark or a sheet open from before still
-	 * works.
+	 * Sync the run sheet's track session now. Laps keep it in sync on their
+	 * own; no page links here, and a POST to it syncs and redirects.
 	 */
 	public function logSession(Request $request, string $id): Response {
 		$plan = $this->plan($id);
@@ -885,7 +884,7 @@ final class StrategyController {
 		return $out;
 	}
 
-	/** The page sends its summary when the stored one is out of date (e.g. a sheet from before 017). */
+	/** The editor's page sends its summary when the stored one is out of date. */
 	public function summary(Request $request, string $id): Response {
 		$plan = $this->plan($id);
 		$this->saveSummary($plan['id'], $request->json()['summary'] ?? null);

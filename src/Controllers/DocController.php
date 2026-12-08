@@ -11,9 +11,8 @@ use RaceWorks\Core\Scope;
 use RaceWorks\Core\View;
 
 /**
- * The team doc: the event itinerary that used to be built by hand in a word
- * processor. Everything in it comes from the event's records, so it is never
- * out of date. Three ways to see it:
+ * The team doc: the event itinerary. Everything in it comes from the event's
+ * records, so it is never out of date. Three ways to see it:
  *
  *   /events/{id}/doc    preview inside the app, with print and share controls
  *   /events/{id}/print  just the document, for Print → Save as PDF

@@ -33,9 +33,9 @@ final class Db {
 			// than once in a query. Values are still escaped by the driver.
 			PDO::ATTR_EMULATE_PREPARES => true,
 		]);
-		// Store and compare every DATETIME in UTC. ShopWorks #434 found that
-		// PHP and MySQL on this host disagree about the time zone; pinning the
-		// connection to UTC means the database clock never matters.
+		// Store and compare every DATETIME in UTC. PHP and MySQL on a shared
+		// host can disagree about the time zone (ShopWorks #434); with the
+		// connection pinned to UTC the database clock never matters.
 		$this->pdo->exec("SET time_zone = '+00:00'");
 		// Pin SQL behaviour so the app acts the same on any MySQL/MariaDB the
 		// host runs. Strict mode turns "value too long" into an error instead
