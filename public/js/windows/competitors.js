@@ -17,6 +17,7 @@
 	var boot = JSON.parse(bootEl.textContent);
 	var hub = window.RWHub.forSheet(boot.planId);
 	var FR = window.RWFieldRace, RV = window.RWRivals, FO = window.RWScreenFocus;
+	var K = window.RWKeepView || { run: function (body, draw) { draw(); return true; } };
 	var NS = 'http://www.w3.org/2000/svg';
 
 	function el(tag, cls, text) {
@@ -165,7 +166,7 @@
 		sel.setAttribute('aria-label', 'The car to follow');
 		choices.forEach(function (n) { var o = el('option', '', '#' + n); o.value = n; sel.appendChild(o); });
 		sel.value = rivalOf[id];
-		sel.addEventListener('change', function () { rivalOf[id] = sel.value; redraw(id); });
+		sel.addEventListener('change', function () { rivalOf[id] = sel.value; redraw(id, true); });
 		bar.appendChild(el('span', 'muted', '#' + c.car + ' vs '));
 		bar.appendChild(sel);
 		body.appendChild(bar);
@@ -928,7 +929,7 @@
 		pics.appendChild(mapBox);
 		body.appendChild(pics);
 
-		if (set) { body.appendChild(drawPicker(set, function () { redraw('pit-ghost'); })); }
+		if (set) { body.appendChild(drawPicker(set, function () { redraw('pit-ghost', true); })); }
 		foot(body, 'pit-ghost-help', { lead: 'Where we would rejoin the class if we pitted now, for each way of stopping.', items: [
 			'Rejoin: our class place after the stop.',
 			'vs now: places lost against our place now.',
@@ -974,7 +975,7 @@
 		sel.value = String(n);
 		sel.addEventListener('change', function () {
 			try { window.localStorage.setItem(CROSSINGS_KEY, sel.value); } catch (e) { /* private mode */ }
-			redraw('crossing-order');
+			redraw('crossing-order', true);
 		});
 		bar.appendChild(sel);
 		bar.appendChild(el('span', 'muted', 'line crossings'));
@@ -1148,14 +1149,14 @@
 		var legend = el('div', 'fm-legend');
 		var classBox = el('span', 'fm-classes');
 		legend.appendChild(classBox);
-		D.drawClassChips(classBox, m.classes, focusClassId, function () { redraw('field-map'); });
+		D.drawClassChips(classBox, m.classes, focusClassId, function () { redraw('field-map', true); });
 		var tog = el('label', 'fm-chip fm-ghost-toggle');
 		var box = el('input');
 		box.type = 'checkbox';
 		box.checked = ghostOn;
 		box.addEventListener('change', function () {
 			try { window.localStorage.setItem(GHOST_PREF, box.checked ? '1' : '0'); } catch (e) { /* private mode */ }
-			redraw('field-map');
+			redraw('field-map', true);
 		});
 		tog.appendChild(box);
 		tog.appendChild(document.createTextNode('Show pit ghost'));
@@ -1164,7 +1165,7 @@
 		var pbox = el('input');
 		pbox.type = 'checkbox';
 		pbox.checked = pointerOn;
-		pbox.addEventListener('change', function () { D.setPointerPref(pbox.checked); redraw('field-map'); });
+		pbox.addEventListener('change', function () { D.setPointerPref(pbox.checked); redraw('field-map', true); });
 		ptog.appendChild(pbox);
 		ptog.appendChild(document.createTextNode('Car pointer'));
 		legend.appendChild(ptog);
@@ -1200,15 +1201,19 @@
 	var lastAt = {};
 	var timers = {};
 
-	function redraw(id) {
+	/** Draw a window; force (a change the person just made) draws even with a control in use. */
+	function redraw(id, force) {
 		var body = W.byId(id + '-body');
 		if (!body || !open[id]) { return; }
 		lastAt[id] = Date.now();
 		var c;
 		try {
 			c = context();
-			if (c.why && !NO_FIELD[id]) { note(body, c.why); return; }
-			DRAW[id](body, c);
+			// A picker in use (an open dropdown) and the scroll positions survive the rebuild.
+			K.run(body, function () {
+				if (c.why && !NO_FIELD[id]) { note(body, c.why); return; }
+				DRAW[id](body, c);
+			}, function () { redraw(id); }, force);
 		} catch (e) {
 			if (window.console) { console.warn(new Date().toISOString() + ' ' + TITLES[id] + ' window: ' + e.message); }
 			note(body, TITLES[id] + ' couldn’t be worked out from this timing (' + e.message + ').');
