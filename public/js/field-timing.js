@@ -60,18 +60,8 @@
 	var renderQueued = false;
 	var timingStatus = document.getElementById('timing-status');
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined && text !== null) { e.textContent = text; }
-		return e;
-	}
-	function lapTime(ms) {
-		if (ms === null || ms === undefined) { return ''; }
-		var m = Math.floor(ms / 60000);
-		var s = (ms % 60000) / 1000;
-		return (m ? m + ':' + (s < 10 ? '0' : '') : '') + s.toFixed(3);
-	}
+	var el = window.RWDom.el;
+	var lapTime = function (ms) { return window.RWTime.lap(ms, 3); };
 	function secs(ms) { return ms === null || ms === undefined ? '' : (Math.abs(ms) / 1000).toFixed(1) + ' s'; }
 	function carLabel(c) { return '#' + c.number + (c.name ? ' ' + c.name : ''); }
 

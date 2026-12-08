@@ -138,6 +138,8 @@ A name that is in this table means that module in every file. A summary object i
 
 **Which scripts a page loads.** `templates/strategy/_scripts.php` is the one list, for the run sheet and the track map page. A file is one line there: its name, the pages it is on and its condition. The order of the list is the load order. Its stylesheets go in `<head>` through the controller's `head` value. A page template or partial never carries its own script tags for these modules.
 
+**Times and DOM helpers.** `public/js/rw-time.js` (`RWTime`) writes and reads every time: laps (`lap`, always m:ss.d, rounded before it is split), countdowns (`clock`), `hm`, signed seconds and gaps (`signed`, `gap`, `gapText`: bare signed seconds under a minute, zero is `0.0`), sector `split`, `parse`, `hms` and `utcMs` for server datetimes. `public/js/rw-dom.js` (`RWDom`) has `el`, `svg`, `clear` and `throttle`. Both are standalone and load from the layouts (the clock page and the live and overlay pages carry their own tags). A new `m:ss`, `toFixed` time, `padStart` clock, `replace(' ', 'T')` parse or `createElement` helper elsewhere is a copy. The server twin is `Core\Time`, and `tests/fixtures/durations.json` holds the answers both give.
+
 ## Security notes
 
 - All output goes through `e()` (HTML escaping). The strategy page builds its table with `textContent`, never `innerHTML`.

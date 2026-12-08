@@ -21,27 +21,17 @@
 		return v === undefined ? null : v;
 	}
 
-	function pad(n, w) { return ('00' + n).slice(-w); }
 
 	var fmt = {
 		text: function (v) { return String(v); },
 		int: function (v) { return String(Math.round(v)); },
 		mph: function (v) { return String(Math.round(v)); },
 		// 146203 -> 2:26.203
-		lap: function (v) {
-			var m = Math.floor(v / 60000), s = (v % 60000) / 1000;
-			return m + ':' + (s < 10 ? '0' : '') + s.toFixed(3);
-		},
+		lap: function (v) { return root.RWTime.lap(v, 3); },
 		// 2300 -> 2.3, 75200 -> 1:15.2
-		gap: function (v) {
-			var s = v / 1000;
-			return s < 60 ? s.toFixed(1) : Math.floor(s / 60) + ':' + pad(Math.floor(s % 60), 2) + '.' + Math.floor((s * 10) % 10);
-		},
+		gap: function (v) { return root.RWTime.gap(v, { signed: false }); },
 		// seconds -> 7:53:50
-		clock: function (v) {
-			v = Math.max(0, Math.round(v));
-			return Math.floor(v / 3600) + ':' + pad(Math.floor(v % 3600 / 60), 2) + ':' + pad(v % 60, 2);
-		}
+		clock: function (v) { return root.RWTime.clock(Math.max(0, Math.round(v)) * 1000); }
 	};
 
 	function bind(scope, data) {

@@ -20,6 +20,7 @@
 <div id="edge"></div><div id="tab"></div>
 <div id="hud"></div>
 <script type="application/json" id="overlay-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES) ?></script>
+<script src="<?= e(asset('js/rw-time.js')) ?>"></script>
 <script src="<?= e(asset('js/overlay-common.js')) ?>"></script>
 <script src="<?= e(asset('js/overlay-c.js')) ?>"></script>
 </body>
