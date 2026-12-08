@@ -114,7 +114,8 @@ body.screen-page > main.wrap { flex: 1 1 auto; min-height: 0; width: 100%; max-w
 .dock-body.hdr { display: block; padding: 4px 10px 10px; }
 /* A card's headline scales with the card (its width, not the page's), and its unit drops under it rather than past the edge.
    Below ~180 px a card wraps to the next row instead of squeezing. */
-.dock-body .readout.panels { grid-template-columns: repeat(auto-fit, minmax(196px, 1fr)); }
+.dock-body .readout.panels { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.dock-body .readout.panels > .pn { padding-left: 8px; padding-right: 8px; }
 .dock-body .readout.panels .pn .subs, .dock-body .readout.panels .pn.pace .subs, .dock-body .readout.panels .pn.tires .subs { font-size: 0.7rem; }
 .dock-body .readout.panels > .pn { container-type: inline-size; }
 .dock-body .readout.panels .pn .big { font-size: clamp(1.15rem, 15cqw, 1.9rem); white-space: normal; overflow-wrap: anywhere; }

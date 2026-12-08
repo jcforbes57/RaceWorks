@@ -99,6 +99,7 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 		+ '<div class="pn fuel"><div class="lbl">Fuel</div><div class="big"><span class="band">-138.7 L</span><span class="band res">-11.8 laps</span></div>' + subs(ln(kv('L/lap meas', '3.18'), kv('dash', '2.67')), ln(kv('jugs full', '13 (12.7)'), '<span> · </span>', kv('end', '19.1'))) + '</div>'
 		+ '<div class="pn drv"><div class="lbl">Driver</div><div class="big">change?</div>' + subs(ln('<span>pit L163 · Max stayed? 1:38</span>'), ln('<a class="set-fill" href="#">set driver</a>')) + '</div>'
 		+ '<div class="pn pace"><div class="lbl">Pace</div><div class="big">12:31.403</div>' + subs(ln(kv('avg', '2:29.140'), kv('best', '2:25.406')), ln(kv('stint', '0:44:14'))) + '</div>'
+		+ '<div class="pn tires"><div class="lbl">Tires</div><div class="big">144<small>laps</small></div>' + subs(ln(kv('', '979-T25'), '<span> · Bridgestone</span>'), ln('<span>this race 142 laps</span>')) + '</div>'
 		+ '<div class="pn gaps"><div class="lbl">Gaps</div><div class="big">P21<small>of 32</small></div>' + subs(ln('<span class="k">▲</span>', '<span class="who">#314</span>', '<span class="v">105.3 s</span>', '<span class="good">+1.5/lap</span>'), ln('<span class="k">▼</span>', '<span class="who">#117</span>', '<span class="v">104.2 s</span>', '<span class="bad">+13.5/lap</span>')) + '</div>'
 		+ '</div>';
 	await page.setContent('<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark"><div class="dock-body" id="cards" style="height:600px">' + real + '</div></div></body>');
@@ -111,6 +112,24 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 			assert.deepStrictEqual(clipped, []);
 		});
 	}
+	await test('seven Summary cards share one row in a 1280 px window', async () => {
+		const tops = await page.evaluate(() => { document.getElementById('cards').style.width = '1280px'; return [...document.querySelectorAll('#readout > .pn')].map((e) => Math.round(e.getBoundingClientRect().top)); });
+		assert.strictEqual(tops.length, 7);
+		assert.strictEqual(new Set(tops).size, 1, tops.join(','));
+	});
+
+	// The Timeline: nothing it draws (the flag spans, the live-flag stripe included) reaches outside the bar's own height.
+	const flags = '<div class="dock-body hdr" id="tl" style="width:900px"><div class="tl"><div class="race-bar"><div class="race-track">'
+		+ '<div class="race-flag yellow" style="left:20%;width:10%"></div><div class="race-flag yellow now" style="left:40%;width:25%"></div><div class="race-flag red now" style="left:70%;width:5%"></div>'
+		+ '</div></div></div></div>';
+	await page.setContent('<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark">' + flags + '</div></body>');
+	await test('the Timeline\'s flag spans, live ones included, stay within the bar', async () => {
+		const out = await page.evaluate(() => {
+			const t = document.querySelector('.race-track').getBoundingClientRect();
+			return [...document.querySelectorAll('.race-flag')].map((e) => [e.className, e.getBoundingClientRect()]).filter(([, r]) => r.top < t.top - 1 || r.bottom > t.bottom + 1).map(([c, r]) => c + ' ' + Math.round(r.top - t.top) + '..' + Math.round(r.bottom - t.bottom));
+		});
+		assert.deepStrictEqual(out, []);
+	});
 	await browser.close();
 	console.log(counts.passed + ' passed');
 })();

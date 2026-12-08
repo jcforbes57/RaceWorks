@@ -1503,7 +1503,7 @@ input.under-min, .calc-val.under-min { color: var(--red) !important; border-colo
 .race-flag { position: absolute; top: 0; bottom: 0; }
 .race-flag.yellow { background-color: color-mix(in srgb, var(--yellow) 60%, var(--bg-raise)); }
 .race-flag.red { background-color: color-mix(in srgb, var(--red) 70%, var(--bg-raise)); }
-.race-flag.live { background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(0, 0, 0, 0.35) 4px 8px); }
+.race-flag.now { background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(0, 0, 0, 0.35) 4px 8px); }
 .race-window { position: absolute; height: 14px; background: rgba(255, 107, 53, 0.15); border: 1px solid var(--orange); border-radius: 2px; min-width: 4px; }
 .race-window.lane-one { top: 6px; bottom: 6px; height: auto; }
 .race-window.lane-a { top: 2px; }
