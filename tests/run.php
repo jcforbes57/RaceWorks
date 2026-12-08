@@ -39,6 +39,7 @@ use RaceWorks\DashBackfill;
 use RaceWorks\Debrief;
 use RaceWorks\Garage;
 use RaceWorks\LapFlags;
+use RaceWorks\Members;
 use RaceWorks\PartNaming;
 use RaceWorks\RaceMonitorFinder;
 use RaceWorks\StartGate;
@@ -4220,6 +4221,81 @@ foreach (['strategy/show.php', 'strategy/fuel.php', 'checklists/show.php', 'trac
 }
 check($lsNo === [], 'no swipe lists on the run sheet, fuel, checklist run or track editor: ' . implode(', ', $lsNo));
 check(!is_file(RW_ROOT . '/public/js/job-sort.js') && !str_contains((string) file_get_contents(RW_ROOT . '/templates/jobs/show.php'), '<script'), 'job reordering is lists.js, with no script of its own');
+
+// ── Members: who may change, reset or remove whom ──
+
+$mbMake = function (string $role, string $email, bool $alsoTeamB = false) use ($teamA, $teamB) {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'old-hash', 'created_at' => $now, 'updated_at' => $now]);
+	$mid = Uuid::v7();
+	db()->insert('team_members', ['id' => $mid, 'team_id' => $teamA, 'user_id' => $uid, 'role' => $role, 'created_at' => $now, 'updated_at' => $now]);
+	if ($alsoTeamB) {
+		db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamB, 'user_id' => $uid, 'role' => 'owner', 'created_at' => $now, 'updated_at' => $now]);
+	}
+	return $mid;
+};
+$mbPost = function (string $path, array $post, string $session) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $session;
+	$req = new Request('POST', $path, [], $post + ['_csrf' => hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key())], []);
+	try {
+		return \RaceWorks\Core\App::handle($req);
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return new Response('', $e->status);
+	}
+};
+$mbHash = fn (string $mid) => db()->value('SELECT u.password_hash FROM team_members m JOIN users u ON u.id = m.user_id WHERE m.id = :id', ['id' => $mid]);
+$mbRole = fn (string $mid) => db()->value('SELECT role FROM team_members WHERE id = :id', ['id' => $mid]);
+$mbAdmin = $tsUser('admin', 'mb-admin@example.com');
+$mbOwner = $tsUser('owner', 'mb-owner@example.com');
+$mbEng = $tsUser('engineer', 'mb-eng@example.com');
+$mbReset = fn (string $mid, string $session) => $mbPost('/settings/members/' . $mid . '/reset', [], $session);
+
+$mbOwn = $mbMake('owner', 'mb-owner2@example.com');
+$r = $mbReset($mbOwn, $mbAdmin);
+check($r->status === 403 && $mbHash($mbOwn) === 'old-hash', 'members: an admin cannot reset an owner\'s password');
+
+$mbShared = $mbMake('crew', 'mb-shared@example.com', true);
+$r = $mbReset($mbShared, $mbOwner);
+check($r->status === 403 && $mbHash($mbShared) === 'old-hash', 'members: a reset is refused when the account is also on another team, even for an owner');
+
+$mbOwn2 = $mbMake('owner', 'mb-owner3@example.com');
+$r1 = $mbPost('/settings/members/' . $mbOwn2, ['role' => 'viewer'], $mbAdmin);
+$r2 = $mbPost('/settings/members/' . $mbOwn2 . '/remove', [], $mbAdmin);
+check($r1->status === 403 && $r2->status === 403 && $mbRole($mbOwn2) === 'owner', 'members: an admin cannot demote or remove an owner who is not the last one');
+
+$mbAdm2 = $mbMake('admin', 'mb-admin2@example.com');
+$mbCrew = $mbMake('crew', 'mb-crew@example.com');
+$r1 = $mbReset($mbAdm2, $mbOwner);
+$r2 = $mbReset($mbCrew, $mbAdmin);
+check($r1->status === 200 && $mbHash($mbAdm2) !== 'old-hash' && $r2->status === 200 && $mbHash($mbCrew) !== 'old-hash', 'members: an owner can reset an admin\'s password, and an admin a crew member\'s');
+
+// Update, reset and remove refuse exactly the same (caller, target) pairs. Expected, by role:
+// an admin manages everyone but owners; an owner manages everyone; an engineer manages no one.
+$mbAllowed = ['admin' => ['owner' => false, 'admin' => true, 'manager' => true, 'engineer' => true, 'crew' => true, 'viewer' => true],
+	'owner' => ['owner' => true, 'admin' => true, 'manager' => true, 'engineer' => true, 'crew' => true, 'viewer' => true],
+	'engineer' => ['owner' => false, 'admin' => false, 'manager' => false, 'engineer' => false, 'crew' => false, 'viewer' => false]];
+$mbSessions = ['admin' => $mbAdmin, 'owner' => $mbOwner, 'engineer' => $mbEng];
+$mbWrong = [];
+foreach ($mbAllowed as $caller => $targets) {
+	foreach ($targets as $target => $allowed) {
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-u@example.com");
+		$did = $mbPost('/settings/members/' . $mid, ['role' => $target === 'crew' ? 'viewer' : 'crew'], $mbSessions[$caller]);
+		$changed = $did->status === 303 && $mbRole($mid) !== $target;
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-r@example.com");
+		$reset = $mbReset($mid, $mbSessions[$caller]);
+		$resetDone = $reset->status === 200 && $mbHash($mid) !== 'old-hash';
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-d@example.com");
+		$gone = $mbPost('/settings/members/' . $mid . '/remove', [], $mbSessions[$caller]);
+		$removed = $gone->status === 303 && $mbRole($mid) === null;
+		if ($changed !== $allowed || $resetDone !== $allowed || $removed !== $allowed) {
+			$mbWrong[] = "{$caller} on {$target}: update " . var_export($changed, true) . ', reset ' . var_export($resetDone, true) . ', remove ' . var_export($removed, true);
+		}
+	}
+}
+check($mbWrong === [], 'members: role change, reset and removal refuse the same caller/target pairs: ' . implode('; ', $mbWrong));
+check(Members::canManage('admin', 'owner') === false && Members::canManage('owner', 'owner') === true && Members::canManage('admin', 'crew', true) === false && Members::canManage('crew', 'viewer') === false && Members::canManage(null, 'viewer') === false, 'Members::canManage: the rule itself');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

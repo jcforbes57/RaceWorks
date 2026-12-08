@@ -15,6 +15,7 @@ use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\Lookup;
+use RaceWorks\Members;
 use RaceWorks\Resources;
 use RaceWorks\Telemetry;
 
@@ -170,7 +171,7 @@ final class SettingsController {
 	}
 
 	public function updateMember(Request $request, string $id): Response {
-		$member = $this->member($id);
+		$member = $this->manageable($id);
 		$role = $request->str('role');
 		$personId = $request->str('person_id');
 		if (!isset($this->assignableRoles()[$role])) {
@@ -194,7 +195,7 @@ final class SettingsController {
 	}
 
 	public function resetPassword(Request $request, string $id): Response|string {
-		$member = $this->member($id);
+		$member = $this->manageable($id, true);
 		$temp = self::tempPassword();
 		db()->update('users', [
 			'password_hash' => password_hash($temp, PASSWORD_DEFAULT),
@@ -211,7 +212,7 @@ final class SettingsController {
 	}
 
 	public function removeMember(Request $request, string $id): Response {
-		$member = $this->member($id);
+		$member = $this->manageable($id);
 		if ($member['user_id'] === Auth::userId()) {
 			flash('You can\'t remove yourself.', 'error');
 			return redirect('/settings/members');
@@ -233,6 +234,16 @@ final class SettingsController {
 		);
 		if ($member === null) {
 			throw new HttpException(404);
+		}
+		return $member;
+	}
+
+	/** A member of this team the caller may change, reset or remove (Members::canManage), else a 403. */
+	private function manageable(string $id, bool $reset = false): array {
+		$member = $this->member($id);
+		$elsewhere = $reset && (int) db()->value('SELECT COUNT(*) FROM team_members WHERE user_id = :user AND team_id <> :team', ['user' => $member['user_id'], 'team' => Auth::teamId()]) > 0;
+		if (!Members::canManage(Auth::role(), $member['role'], $elsewhere)) {
+			throw new HttpException(403, $elsewhere ? 'That account is on another team too, so its password can\'t be reset here.' : 'You cannot manage that member.');
 		}
 		return $member;
 	}
