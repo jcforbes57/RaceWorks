@@ -14,8 +14,9 @@
  * else estimated like the others. Marks are drawn by TrackMapDraw.drawCar,
  * as the control screen's field map draws them.
  *
- * Colours: our car highlighted, our class solid, other classes muted. The
- * class chips show one class at a time (our car always stays). Car numbers
+ * Colours: our car highlighted, every other car in its class colour (the
+ * Field map's). The class chips (All, the focused car's class, the others;
+ * one setting shared with the Field map) mute the other classes. Car numbers
  * show on hover, and always on our car and the cars just ahead and behind
  * in class.
  */
@@ -30,7 +31,6 @@
 	/** Our car's fix older than this is not where the car is now. */
 	var GPS_FRESH_MS = 15000;
 	var KEY_OPEN = 'rw.trackmap.open';
-	var KEY_CLASS = 'rw.trackmap.class';
 
 	var svg = box.querySelector('.tm-svg');
 	var emptyEl = box.querySelector('.tm-empty');
@@ -49,7 +49,6 @@
 	var layer = null;         // the cars' <g>
 	var anim = window.MapAnim ? window.MapAnim.create() : null;   // moves the marks between fixes (map-anim.js)
 	var size = 1;             // the outline's larger extent, metres (dot sizes scale with it)
-	var classFilter = store(KEY_CLASS) || '';
 	// What the session flag was as each car completed each lap (only laps seen live;
 	// laps from the join snapshot are unknown and count as green).
 	var lapFlags = {};        // car id → { lap: green? }
@@ -153,22 +152,32 @@
 		pointerBox.addEventListener('change', function () { D.setPointerPref(pointerBox.checked); draw(); });
 	}
 
-	function drawChips(classes, counts, ourClass) {
-		var ids = Object.keys(counts).sort(function (a, b) { return a === ourClass ? -1 : b === ourClass ? 1 : String(classes[a] || a).localeCompare(String(classes[b] || b)); });
-		var sig = ids.map(function (id) { return id + ':' + counts[id]; }).join('|') + '|' + classFilter;
+	/** The class a focused car (the control screen's Focus dropdown) is in, else our car's; null when unknown. */
+	function focusClass(session, usNumber, ourClass) {
+		var hub = window.RWHub, FO = window.RWScreenFocus, bootEl = document.getElementById('strategy-boot');
+		if (!hub || !FO || !bootEl || !session) { return ourClass; }
+		try {
+			var h = hub.forSheet(JSON.parse(bootEl.textContent).planId);
+			var car = FO.carOf(FO.clean(h.get('focus')), usNumber || '');
+			var c = car ? session.byNumber(car) : null;
+			return c ? c.classId : ourClass;
+		} catch (e) { return ourClass; }
+	}
+
+	function drawChips(classes, counts, focusClassId, ids) {
+		var setting = D.classSetting();
+		if (setting !== 'all' && setting !== 'focus' && !counts[setting]) { setting = 'all'; }
+		if (setting !== 'all' && setting !== 'focus' && !counts[setting]) { setting = 'all'; }
+		var sig = ids.map(function (id) { return id + ':' + counts[id]; }).join('|') + '|' + setting + '|' + focusClassId;
 		if (chipsEl.getAttribute('data-sig') === sig) { return; }
 		chipsEl.setAttribute('data-sig', sig);
-		chipsEl.textContent = '';
 		var total = ids.reduce(function (n, id) { return n + counts[id]; }, 0);
-		[['', 'All ' + total]].concat(ids.map(function (id) { return [id, (classes[id] || 'Class ' + id) + ' ' + counts[id]]; })).forEach(function (c) {
-			var b = document.createElement('button');
-			b.type = 'button';
-			b.className = 'btn btn-small';
-			b.textContent = c[1];
-			b.setAttribute('aria-pressed', String(classFilter === c[0]));
-			b.addEventListener('click', function () { classFilter = c[0]; store(KEY_CLASS, classFilter); chipsEl.removeAttribute('data-sig'); draw(); });
-			chipsEl.appendChild(b);
+		var items = [{ value: 'all', label: 'All ' + total, index: null }];
+		ids.forEach(function (id, i) {
+			var name = (classes[id] || 'Class ' + id) + ' ' + counts[id];
+			items.push({ value: String(id) === String(focusClassId) ? 'focus' : id, label: name, index: i % 6 });
 		});
+		D.drawClassChips(chipsEl, items, setting, function () { chipsEl.removeAttribute('data-sig'); draw(); });
 		chipsEl.hidden = ids.length < 2;
 	}
 
@@ -205,15 +214,16 @@
 		}
 		var counts = {};
 		cars.forEach(function (c) { counts[c.classId] = (counts[c.classId] || 0) + 1; });
-		if (classFilter && !counts[classFilter]) { classFilter = ''; }
-		drawChips(session ? session.classes : {}, counts, ourClass);
+		var fClass = focusClass(session, usNumber, ourClass);
+		var classIds = T.classOrder(Object.keys(counts), fClass);
+		drawChips(session ? session.classes : {}, counts, fClass, classIds);
+		var setting = D.classSetting();
 
 		var gps = data && data.car && (now + skewMs) - data.car.utc <= GPS_FRESH_MS ? data.car : null;
 		var fieldStale = !!(field && field.stale);
 		var placed = [], overdue = [], noLap = [], fixed = 0, lane = [];
 		cars.forEach(function (c) {
 			if (c === us && gps) { return; }
-			if (c !== us && classFilter && c.classId !== classFilter) { return; }
 			if (!fieldStale && !c.stale && T.hasFix(c)) {
 				var pit = T.pitOf(c);
 				if (pit) { lane.push('#' + c.number + ' ' + pit); }
@@ -233,7 +243,7 @@
 		}
 
 		// Others under our class, our class under the cars beside us, our car on top.
-		var rank = function (p) { return p.car === us || p.car.id === '_us' ? 3 : near[p.car.id] ? 2 : p.car.classId === ourClass ? 1 : 0; };
+		var rank = function (p) { return p.car === us || p.car.id === '_us' ? 3 : near[p.car.id] ? 2 : p.car.classId === fClass ? 1 : 0; };
 		placed.sort(function (a, b) { return rank(a) - rank(b); });
 		if (!layer) { return; }
 		layer.textContent = '';
@@ -243,7 +253,7 @@
 			var cname = session && session.classes[c.classId] ? ' (' + session.classes[c.classId] + ')' : '';
 			var mark = D.drawCar(layer, {
 				xy: anim && p.spec ? anim.place(c.id, p.spec) : p.xy, size: isUs ? 1.5 : 1, square: !!p.pit, below: isUs, label: '#' + c.number,
-				cls: 'tm-car ' + (isUs ? 'tm-us' : c.classId === ourClass || ourClass === null ? 'tm-class' : 'tm-other') +
+				cls: 'tm-car ' + (isUs ? 'tm-us' : 'fm-c' + (Math.max(classIds.indexOf(String(c.classId)), 0) % 6)) + (!isUs && T.classTreatment(c.classId, fClass, setting).muted ? ' tm-muted' : '') +
 					(p.est ? ' tm-est' : '') + (p.held ? ' tm-held' : '') + (p.pit ? ' tm-pit' : '') + (isUs || near[c.id] ? ' tm-label' : ''),
 				title: '#' + c.number + (c.name ? ' ' + c.name : '') + cname +
 					(p.est ? ' · estimated from its last crossing' + (p.held ? ', held short of the line until it crosses' : '') : p.redMist ? ' · Red Mist GPS' + (p.pit ? ', pit lane: ' + p.pit : '') : ' · GPS') +

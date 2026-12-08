@@ -328,8 +328,25 @@
 		return [(Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2, (Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2];
 	}
 
+	/**
+	 * How a map treats a car by its class. setting: 'all', 'focus' (the focused car's class) or a class id.
+	 * Returns { shown, muted }: every car is shown; with one class picked the other classes are muted
+	 * (drawn faded, still in their class colour). No focused class, or no setting, is all.
+	 */
+	function classTreatment(classId, focusClassId, setting) {
+		var pick = setting === 'focus' ? focusClassId : setting;
+		if (!pick || pick === 'all') { return { shown: true, muted: false }; }
+		return { shown: true, muted: String(classId) !== String(pick) };
+	}
+
+	/** The class ids in colour order: the focused car's class first, the rest as given. */
+	function classOrder(ids, focusClassId) {
+		var rest = ids.filter(function (id) { return String(id) !== String(focusClassId); });
+		return ids.some(function (id) { return String(id) === String(focusClassId); }) ? [focusClassId].concat(rest) : rest;
+	}
+
 	return {
-		centre: centre, CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
+		classTreatment: classTreatment, classOrder: classOrder, centre: centre, CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
 		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, ROAD_W: ROAD_W, roadHalf: roadHalf, racingLine: racingLine, lineOffset: lineOffset, lineAt: lineAt, lineStretch: lineStretch, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
 		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution, hasFix: hasFix, pitOf: pitOf
 	};

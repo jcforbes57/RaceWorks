@@ -259,8 +259,11 @@
 			a.lossMs = i.pitLaneMs + ms;
 			a.source = 'pit loss ' + secs(a.lossMs) + ': pit lane ' + secs(i.pitLaneMs) + ' + stop ' + secs(ms) + (ms > s * 1000 ? ' (the plan\u2019s minimum stop)' : ' (' + (a.id === 'fuel' ? 'fuel for the finish' : 'a fill from what is in the tank now') + ' at the plan\u2019s fill rate)') + '; tyres and driver change not in the plan, so not counted';
 		}
+		// A stop is drawn on the map where the car would be had it stopped that long ago, whichever lap it is made on:
+		// the same loss gives the same place on the lap as on the strip.
 		stop(by.fuel, 'Fuel only', posNum(i.secsToAdd) && posNum(i.secsToFull) ? Math.min(i.secsToAdd, i.secsToFull) : i.secsToAdd);
 		stop(by.full, 'Full fill', i.secsToFull);
+		out.forEach(function (a) { a.offsetMs = a.lossMs; });
 		return out;
 	}
 
@@ -286,21 +289,9 @@
 		return { rel: out, held: held };
 	}
 
-	/**
-	 * Where, in the field as it runs now, to draw the ghost of a stop in some laps: just behind the car it would
-	 * rejoin ahead of, at that car's present gap (at least minMs behind us). Its projected rel and lossMs in; ms out.
-	 */
-	function projectedOffsetMs(nowRel, projRel, lossMs, minMs) {
-		var min = minMs > 0 ? minMs : 1000, ahead = null;
-		(projRel || []).forEach(function (r) { if (r.gapMs <= lossMs && (ahead === null || r.gapMs > ahead.gapMs)) { ahead = r; } });
-		if (!ahead) { return min; }
-		var now = (nowRel || []).filter(function (r) { return r.car === ahead.car; })[0];
-		return Math.max(now ? now.gapMs + min : min, min);
-	}
-
-	/** The compact line under the strip: [{ label, place }] as "Now P19 · Yellow P14 · +5 laps P17". */
-	function compareLine(items) {
-		return (items || []).map(function (x) { return x.label + ' P' + x.place; }).join(' \u00b7 ');
+	/** One action's entry in the compact line under the strip: "Now P19 (60 s)": its place and the stop loss it was worked at. */
+	function compareItem(a) {
+		return a.label + ' P' + a.place + ' (' + Math.round(a.lossMs / 1000) + ' s)';
 	}
 
 	/** Which actions show, from what a person saved (any shape): { on: [ids], laps }. */
@@ -311,5 +302,5 @@
 		return { on: on, laps: laps };
 	}
 
-	return { ACTIONS: ACTIONS, DEFAULT_LAPS: DEFAULT_LAPS, actions: actions, placeFor: placeFor, project: project, projectedOffsetMs: projectedOffsetMs, compareLine: compareLine, readPick: readPick, DEFAULTS: DEFAULTS, direction: direction, stripRow: stripRow, strip: strip, lanes: lanes, pushTrail: pushTrail, ghostFrac: ghostFrac, arcEnds: arcEnds, carsBetween: carsBetween, wrap: wrap };
+	return { ACTIONS: ACTIONS, DEFAULT_LAPS: DEFAULT_LAPS, actions: actions, placeFor: placeFor, project: project, compareItem: compareItem, readPick: readPick, DEFAULTS: DEFAULTS, direction: direction, stripRow: stripRow, strip: strip, lanes: lanes, pushTrail: pushTrail, ghostFrac: ghostFrac, arcEnds: arcEnds, carsBetween: carsBetween, wrap: wrap };
 }));

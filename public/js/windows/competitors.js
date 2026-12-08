@@ -696,12 +696,9 @@
 			var rel = a.id === 'laps' ? proj.rel : rel0;
 			a.rel = rel;
 			a.place = PG.placeFor(rel, a.lossMs);
-			a.mapLabel = a.label + ' P' + a.place;
+			a.mapLabel = PG.compareItem(a);
 			if (a.id === 'laps') {
-				a.offsetMs = PG.projectedOffsetMs(rel0, proj.rel, a.lossMs, 1000);
-				a.source += '. ' + (proj.held ? proj.held + ' car' + (proj.held === 1 ? '' : 's') + ' with no pace seen held at today’s gap. ' : '') + 'On the map it sits just behind the car it would rejoin ahead of, where that car is now';
-			} else {
-				a.offsetMs = a.lossMs;
+				a.source += '. ' + (proj.held ? proj.held + ' car' + (proj.held === 1 ? '' : 's') + ' with no pace seen held at today’s gap. ' : '') + 'On the map it sits where “Now” does (our car is at the same place on the lap then); the strip’s place is against the field projected ' + pick.laps + ' laps';
 			}
 		});
 		var shown = all.filter(function (a) { return a.on && a.lossMs !== null; });
@@ -832,7 +829,7 @@
 			stripBox.appendChild(drawStrip(rows, cur, c.car));
 			var cmp = el('p', 'pg-compare');
 			set.shown.forEach(function (a, i) {
-				var chip = el('span', 'pg-c', a.label + ' P' + a.place);
+				var chip = el('span', 'pg-c', PG.compareItem(a));
 				chip.style.setProperty('--pgc', a.colour);
 				chip.title = a.name + ': ' + a.source;
 				if (i) { cmp.appendChild(document.createTextNode(' \u00b7 ')); }
@@ -1040,10 +1037,13 @@
 			root.setAttribute('viewBox', [minX - pad, minY - pad, maxX - minX + 2 * pad, maxY - minY + 2 * pad].map(function (v) { return v.toFixed(1); }).join(' '));
 		}
 		var r = size * 0.011;
+		var focusClassId = c.session.byNumber(c.car).classId;
+		var classSetting = D.classSetting();
+		if (classSetting !== 'all' && classSetting !== 'focus' && !m.classes.some(function (k) { return String(k.id) === classSetting; })) { classSetting = 'all'; }
 		m.cars.forEach(function (x, i) {
 			var mark = D.drawCar(root, {
 				xy: fieldAnim ? fieldAnim.place(x.car, { lat: x.lat, lon: x.lon, pit: !!x.pit, stale: x.stale, speedMph: x.speedMph === null ? undefined : x.speedMph }) : xy[i], size: x.role === 'us' ? 1.6 : x.role === 'set' ? 1.2 : 1, square: !!x.pit,
-				cls: 'fm-car fm-' + x.role + ' fm-c' + (x.classIndex % MAP_CLASSES) + (x.pit ? ' fm-pit' : '') + (x.stale ? ' fm-stale' : ''),
+				cls: 'fm-car fm-' + x.role + ' fm-c' + (x.classIndex % MAP_CLASSES) + (x.role !== 'us' && T.classTreatment(x.classId, focusClassId, classSetting).muted ? ' fm-dim' : '') + (x.pit ? ' fm-pit' : '') + (x.stale ? ' fm-stale' : ''),
 				title: '#' + x.car + ' (' + x.cls + ')' + (x.pit ? ' · pit lane: ' + x.pit : '') + (x.speedMph !== null ? ' · ' + Math.round(x.speedMph) + ' mph' : '') + (x.stale ? ' · no recent update' : ''),
 				label: x.role === 'other' ? null : '#' + x.car, below: x.role === 'us'
 			}, r);
@@ -1072,12 +1072,11 @@
 			if (!gt.why) { drawGhostLayers(root, gset, r, c.car, fieldAnim); }
 		}
 		var legend = el('div', 'fm-legend');
-		m.classes.forEach(function (k) {
-			var chip = el('span', 'fm-chip fm-c' + (k.index % MAP_CLASSES));
-			chip.appendChild(el('i', 'fm-swatch'));
-			chip.appendChild(document.createTextNode(k.name));
-			legend.appendChild(chip);
-		});
+		var classBox = el('span', 'fm-classes');
+		legend.appendChild(classBox);
+		D.drawClassChips(classBox, [{ value: 'all', label: 'All', index: null }].concat(m.classes.map(function (k) {
+			return { value: String(k.id) === String(focusClassId) ? 'focus' : String(k.id), label: k.name, index: k.index % MAP_CLASSES };
+		})), classSetting, function () { redraw('field-map'); });
 		var tog = el('label', 'fm-chip fm-ghost-toggle');
 		var box = el('input');
 		box.type = 'checkbox';

@@ -278,15 +278,18 @@ test('+N laps: the projected field gives a different place from now', () => {
 	assert.strictEqual(P.placeFor(proj, 60000), 3, 'B has stopped in the meantime: we rejoin ahead of it');
 });
 
-test('projectedOffsetMs: just behind the car we would rejoin ahead of, where it is now', () => {
-	const now = rel(['A', 50], ['B', 30], ['C', 10]);
-	const proj = rel(['A', 45], ['B', 70], ['C', 10]);
-	assert.strictEqual(P.projectedOffsetMs(now, proj, 60000, 1000), 51000, 'A is the last ahead of the ghost, 50 s back now, +1 s');
-	assert.strictEqual(P.projectedOffsetMs(now, rel(['A', 90]), 60000, 1000), 1000, 'no one to rejoin ahead of');
+test('actions: each ghost is drawn on the map at the loss its strip row uses', () => {
+	P.actions(Object.assign({}, plan, { laps: 5 })).forEach((a) => {
+		assert.strictEqual(a.offsetMs, a.lossMs, a.id);
+	});
+	const laps = byId(P.actions(plan)).laps, now = byId(P.actions(plan)).now;
+	assert.strictEqual(laps.offsetMs, now.offsetMs, 'a stop in 5 laps is the same stretch of track behind us as a stop now');
+	assert.strictEqual(byId(P.actions(Object.assign({}, plan, { secsToFull: null }))).full.offsetMs, null);
 });
 
-test('compareLine: the compact line under the strip', () => {
-	assert.strictEqual(P.compareLine([{ label: 'Now', place: 19 }, { label: 'Yellow', place: 14 }, { label: '+5 laps', place: 17 }]), 'Now P19 · Yellow P14 · +5 laps P17');
+test('compareItem: the place with the stop loss it was worked at', () => {
+	assert.strictEqual(P.compareItem({ label: 'Now', place: 19, lossMs: 52000 }), 'Now P19 (52 s)');
+	assert.strictEqual(P.compareItem({ label: 'Yellow', place: 14, lossMs: 31200 }), 'Yellow P14 (31 s)');
 });
 
 test('readPick: what a person saved, or the defaults', () => {

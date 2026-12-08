@@ -39,3 +39,13 @@
 /* The car pointer: a faint line from the outline's centre to the focused car. */
 .tm-pointer { stroke: var(--fm, var(--orange)); stroke-opacity: 0.45; stroke-linecap: round; pointer-events: none; fill: none; }
 .track-map .tm-pointer-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); margin: 0 0 4px; }
+
+/* Class colours, shared by the Track map and the control screen's Field map. */
+.fm-c0 { --fm: #3d8bfd; } .fm-c1 { --fm: #2fbf71; } .fm-c2 { --fm: #c77dff; }
+.fm-c3 { --fm: #f2c418; } .fm-c4 { --fm: #ff6b6b; } .fm-c5 { --fm: #4dd0e1; }
+.fm-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--fm, var(--text-3)); }
+.tm-car[class*='fm-c'] circle, .tm-car[class*='fm-c'] rect { fill: var(--fm); }
+.tm-car.tm-us circle, .tm-car.tm-us rect { fill: var(--orange); }
+.tm-car.tm-muted { opacity: 0.3; }
+.map-class-chip { display: inline-flex; align-items: center; gap: 5px; }
+.map-class-chip[aria-pressed="true"] { border-color: var(--orange); color: var(--text); }

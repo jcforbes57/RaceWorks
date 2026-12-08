@@ -221,4 +221,30 @@ test('centre: the bounding-box centre of the outline', () => {
 	near(c[0], 500, 1); near(c[1], 250, 1);
 });
 
+test('classTreatment: All shows every car unmuted', () => {
+	assert.deepStrictEqual(T.classTreatment('GTU', 'GTO', 'all'), { shown: true, muted: false });
+	assert.deepStrictEqual(T.classTreatment('GTU', 'GTO', undefined), { shown: true, muted: false });
+});
+
+test('classTreatment: the focused car\u2019s class mutes the other classes', () => {
+	assert.strictEqual(T.classTreatment('GTO', 'GTO', 'focus').muted, false);
+	assert.strictEqual(T.classTreatment('GTU', 'GTO', 'focus').muted, true);
+	assert.strictEqual(T.classTreatment('GTU', 'GTO', 'focus').shown, true, 'muted, not hidden');
+});
+
+test('classTreatment: a chosen class mutes all the others, whatever the focus', () => {
+	assert.strictEqual(T.classTreatment('GTU', 'GTO', 'GTU').muted, false);
+	assert.strictEqual(T.classTreatment('GTO', 'GTO', 'GTU').muted, true);
+	assert.strictEqual(T.classTreatment(2, 1, '2').muted, false, 'ids compare as text');
+});
+
+test('classTreatment: focus with no focused class is All', () => {
+	assert.deepStrictEqual(T.classTreatment('GTU', null, 'focus'), { shown: true, muted: false });
+});
+
+test('classOrder: the focused class first, the others as given', () => {
+	assert.deepStrictEqual(T.classOrder(['A', 'B', 'C'], 'B'), ['B', 'A', 'C']);
+	assert.deepStrictEqual(T.classOrder(['A', 'B'], 'Z'), ['A', 'B'], 'a focus class nobody is in is not invented');
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));
