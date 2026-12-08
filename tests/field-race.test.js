@@ -795,4 +795,37 @@ test('closing: each car closing carries the paceCall chip, from the same inputs,
 	});
 });
 
+test('afterEnd: the race over ends every window that looks ahead; our car out ends only those about our car', () => {
+	['cars-closing', 'pit-ghost', 'pit-cycle'].forEach((id) => assert.ok(/race is over/.test(FR.afterEnd(id, { state: 'finished' })), id));
+	['cars-closing', 'pit-ghost'].forEach((id) => assert.ok(/out of the race/.test(FR.afterEnd(id, { state: 'retired' })), id));
+	assert.strictEqual(FR.afterEnd('pit-cycle', { state: 'retired' }), '');
+	['cars-closing', 'pit-ghost', 'pit-cycle'].forEach((id) => { assert.strictEqual(FR.afterEnd(id, { state: 'running' }), ''); assert.strictEqual(FR.afterEnd(id, null), ''); });
+	['battle', 'gap-evolution', 'stints'].forEach((id) => assert.strictEqual(FR.afterEnd(id, { state: 'finished' }), '', id + ' looks back as well as ahead'));
+});
+
+test('classChoices: every other car in our class, nearest first, each with its class place and the gap from ours (+ behind us)', () => {
+	[1, 2].forEach((race) => {
+		const s = FX.session(race, at(race, 65), { redMist: true });
+		const us = s.byNumber('979');
+		const cls = s.order(us.classId);
+		const r = FR.classChoices(s, '979');
+		assert.strictEqual(r.length, cls.length - 1);
+		assert.deepStrictEqual(r.map((x) => x.car).sort(), cls.filter((c) => c !== us).map((c) => String(c.number)).sort());
+		r.forEach((x) => assert.strictEqual(x.pos, cls.indexOf(s.byNumber(x.car)) + 1));
+		const gaps = r.filter((x) => x.gapMs !== null).map((x) => Math.abs(x.gapMs));
+		assert.ok(gaps.length > 3, 'gaps known');
+		assert.deepStrictEqual(gaps, gaps.slice().sort((a, b) => a - b), 'nearest first');
+		const ourPos = cls.indexOf(us) + 1;
+		r.filter((x) => x.gapMs !== null && x.pos < ourPos - 1).forEach((x) => assert.ok(x.gapMs < 0, '#' + x.car + ' two or more places ahead has a negative gap'));
+		r.filter((x) => x.gapMs !== null && x.pos > ourPos + 1).forEach((x) => assert.ok(x.gapMs > 0, '#' + x.car + ' two or more places behind has a positive gap'));
+	});
+	assert.deepStrictEqual(FR.classChoices(FX.session(1, at(1, 65), { redMist: true }), 'nope'), []);
+});
+
+test('a keep-view list that must hold still keeps the order it has and adds the new values at the end', () => {
+	const K = require('../public/js/keep-view.js');
+	assert.deepStrictEqual(K.frozenOrder(['11', '22', '33'], ['33', '44', '11']), ['11', '33', '44']);
+	assert.deepStrictEqual(K.frozenOrder([], ['a', 'b']), ['a', 'b']);
+});
+
 console.log(passed + ' passed');

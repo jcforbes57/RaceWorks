@@ -1094,6 +1094,9 @@
 		var pace = document.createElement('div');
 		pace.className = 'pn pace';
 		var det = document.createElement('details');
+		// The readout is redrawn every second: the block stays open or shut as the person left it.
+		if (state.paceOpen) { det.open = true; }
+		det.addEventListener('toggle', function () { state.paceOpen = det.open; });
 		var sum = document.createElement('summary');
 		sum.appendChild(document.createTextNode('Pace '));
 		sum.appendChild(cell('b', 'last ' + (fmt(s.lastMs) || '—')));

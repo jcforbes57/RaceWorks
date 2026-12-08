@@ -41,9 +41,16 @@
 			found.setAttribute('data-slot', key);
 			bar.appendChild(found);
 		}
-		bar.hidden = false;
+		// Only a change is written: a bar toggled hidden and shown on every draw closes an open dropdown in it.
+		bar.__used = true;
+		if (bar.hidden) { bar.hidden = false; }
 		return found;
 	}
+
+	/** Call before a draw: the bar stays shown unless the draw leaves it unused (see settle). */
+	function begin(bar) { bar.__used = false; }
+	/** Call after a draw: hide the bar if the draw put nothing in it. A bar that stays as it is is not touched. */
+	function settle(bar) { if (!bar.__used && !bar.hidden) { bar.hidden = true; } }
 
 	/** Make sel's options items ([{ value, label }]) and select value, touching the options only where they differ. */
 	function options(sel, items, value) {
@@ -61,6 +68,12 @@
 			while (sel.options.length > items.length) { sel.remove(sel.options.length - 1); }
 		}
 		if (sel.value !== value) { sel.value = value; }
+	}
+
+	/** The order for a list that must not move under an open dropdown: the values it has, still wanted, then the new ones. */
+	function frozenOrder(have, want) {
+		var kept = have.filter(function (v) { return want.indexOf(v) >= 0; });
+		return kept.concat(want.filter(function (v) { return kept.indexOf(v) < 0; }));
 	}
 
 	function pos(e) { return e ? [e.scrollLeft, e.scrollTop] : null; }
@@ -90,5 +103,5 @@
 		cells.forEach(function (e) { e.classList.add(cls); });
 	}
 
-	return { parts: parts, slot: slot, options: options, run: run, fadeOut: fadeOut, flash: flash };
+	return { frozenOrder: frozenOrder, parts: parts, begin: begin, settle: settle, slot: slot, options: options, run: run, fadeOut: fadeOut, flash: flash };
 }));
