@@ -33,8 +33,9 @@
 			'<span class="k">BEST</span><b>' + O.fmtLap(l.best_ms) + '</b><span class="k">CLASS</span><b class="cb">' + O.fmtLap(l.class_best_ms) + '</b></div>' +
 			'<div class="gaps"><span class="up">' + (g.ahead ? '▲ #' + esc(g.ahead.car) + ' ' + O.fmtGap(g.ahead.ms) : '') + '</span>' +
 			'<span class="dn">' + (g.behind ? '▼ #' + esc(g.behind.car) + ' ' + O.fmtGap(g.behind.ms) : '') + '</span></div>' +
-			'<div class="map">' + O.trackSvg(d.map, 370, 190, { stroke: 'rgba(255,255,255,.9)', under: 'rgba(0,0,0,.55)', width: 4, dot: 8, dotColor: '#ff6b35', pad: 8 }) + '</div>' +
+			'<div class="map"></div>' +
 			'<div class="tele"><span><b>' + (t.speed_mph != null ? Math.round(t.speed_mph) : '—') + '</b> mph</span><span><b>' + num(t.rpm) + '</b> rpm</span></div>';
+		O.drawMap(hud.querySelector('.map'), d.map, 370, 190, { stroke: 'rgba(255,255,255,.9)', under: 'rgba(0,0,0,.55)', width: 4, dot: 8, dotColor: '#ff6b35', pad: 8 }, t.speed_mph);
 		O.place(hud, cfg.hud, CONFIG.safeTop);
 		if (f.loud) { O.place(tab, cfg.flagTab); }
 	});

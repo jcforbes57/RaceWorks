@@ -1,6 +1,6 @@
 /*
  * Shared by the stream overlay looks (overlay-b.js, overlay-c.js): poll the car's
- * JSON, format values, decide which flag is showing, draw the track, and place
+ * JSON, format values, decide which flag is showing, draw the track map, and place
  * blocks on the 1920x1080 frame.
  *
  * Every string from the JSON goes through esc() before it reaches innerHTML:
@@ -73,26 +73,13 @@
 		return { kind: kind, label: label, loud: !!LOUD[kind] };
 	}
 
-	// The track outline and car dot as SVG in a w x h box, north up, longitude scaled by cos(lat).
-	// Without an outline: an empty box of the same size.
-	function trackSvg(map, w, h, o) {
-		o = o || {};
-		if (!map || !map.outline || !map.outline.length) { return '<svg width="' + w + '" height="' + h + '"></svg>'; }
-		var pad = o.pad !== undefined ? o.pad : 10, k = Math.cos(map.outline[0][0] * Math.PI / 180);
-		var xy = function (p) { return [p[1] * k, -p[0]]; };
-		var P = map.outline.map(xy), xs = P.map(function (p) { return p[0]; }), ys = P.map(function (p) { return p[1]; });
-		var x0 = Math.min.apply(null, xs), y0 = Math.min.apply(null, ys), sx = Math.max.apply(null, xs) - x0, sy = Math.max.apply(null, ys) - y0;
-		var sc = Math.min((w - 2 * pad) / Math.max(sx, 1e-9), (h - 2 * pad) / Math.max(sy, 1e-9));
-		var ox = (w - sx * sc) / 2, oy = (h - sy * sc) / 2;
-		var tr = function (p) { return [ox + (p[0] - x0) * sc, oy + (p[1] - y0) * sc]; };
-		var d = P.map(function (p, i) { return (i ? 'L' : 'M') + tr(p).map(function (v) { return v.toFixed(1); }).join(','); }).join('') + 'Z';
-		var car = map.car ? tr(xy([map.car.lat, map.car.lon])) : null, sf = tr(P[0]), width = o.width || 5, dot = o.dot || 9;
-		return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
-			'<path d="' + d + '" fill="none" stroke="' + (o.under || 'rgba(0,0,0,.6)') + '" stroke-width="' + (width + 4) + '" stroke-linejoin="round"/>' +
-			'<path d="' + d + '" fill="none" stroke="' + (o.stroke || '#fff') + '" stroke-width="' + width + '" stroke-linejoin="round"/>' +
-			'<rect x="' + (sf[0] - 2) + '" y="' + (sf[1] - 9) + '" width="4" height="18" fill="' + (o.sf || '#fff') + '" transform="rotate(35 ' + sf[0] + ' ' + sf[1] + ')"/>' +
-			(car ? '<circle cx="' + car[0] + '" cy="' + car[1] + '" r="' + (dot + 3) + '" fill="#000"/><circle cx="' + car[0] + '" cy="' + car[1] + '" r="' + dot + '" fill="' + (o.dotColor || '#ff6b35') + '"/>' : '') +
-			'</svg>';
+	// The track outline and a gliding car dot in el (overlay-map.js, which the page loads first). Without
+	// the module or an outline: an empty box of the same size.
+	var mapView = null;
+	function drawMap(el, map, w, h, o, speedMph) {
+		if (!root.OverlayMap) { el.innerHTML = '<svg width="' + w + '" height="' + h + '"></svg>'; return; }
+		mapView = mapView || root.OverlayMap.create();
+		mapView.draw(el, map, w, h, o, speedMph);
 	}
 
 	// Put el at c.pos on the frame (plus x, y), scaled. Corner and side positions start below
@@ -146,5 +133,5 @@
 		setInterval(tick, boot.everyMs || 1000);
 	}
 
-	root.RWOverlay = { esc: esc, fmtLap: fmtLap, fmtGap: fmtGap, fmtClock: fmtClock, fmtDelta: fmtDelta, flagState: flagState, flagKind: flagKind, trackSvg: trackSvg, place: place, layout: layout, run: run };
+	root.RWOverlay = { esc: esc, fmtLap: fmtLap, fmtGap: fmtGap, fmtClock: fmtClock, fmtDelta: fmtDelta, flagState: flagState, flagKind: flagKind, drawMap: drawMap, place: place, layout: layout, run: run };
 })(window);
