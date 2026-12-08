@@ -38,12 +38,47 @@
 		a.className = 'goto-link';
 		a.textContent = text;
 		a.title = tip;
-		a.addEventListener('click', function () {
-			var dirty = document.getElementById('screen-dirty');
-			var typing = document.querySelector('.ie-active');
-			if ((dirty && !dirty.hidden) || typing) { a.target = '_blank'; a.rel = 'noopener'; } else { a.removeAttribute('target'); }
-		});
+		a.addEventListener('click', function () { newTabIfUnsaved(a); });
 		return a;
+	}
+
+	function newTabIfUnsaved(a) {
+		var dirty = document.getElementById('screen-dirty');
+		var typing = document.querySelector('.ie-active');
+		if ((dirty && !dirty.hidden) || typing) { a.target = '_blank'; a.rel = 'noopener'; } else { a.removeAttribute('target'); }
+	}
+
+	var hubs = [];
+
+	/** Publish a target on the hub attach() was given (for code that has no hub of its own). */
+	function go(target) { if (hubs.length) { hubs[0].publish('goto', target); } }
+
+	/**
+	 * Make an element already on a card a link to another window, in place: keyboard reachable (Tab, Enter or Space),
+	 * with the tip first in its tooltip. It looks as before until hovered or focused (css .card-link).
+	 */
+	function cardLink(el, target, tip) {
+		el.classList.add('card-link');
+		el.tabIndex = 0;
+		el.setAttribute('role', 'link');
+		el.title = el.title ? tip + '\n' + el.title : tip;
+		el.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); go(target); });
+		el.addEventListener('keydown', function (e) {
+			if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); go(target); }
+		});
+		return el;
+	}
+
+	/** The same for a link to another page: the element's content moves into an <a href>. */
+	function cardPage(el, href, tip) {
+		var a = document.createElement('a');
+		a.href = href;
+		a.className = 'card-link';
+		a.title = tip;
+		while (el.firstChild) { a.appendChild(el.firstChild); }
+		a.addEventListener('click', function (e) { e.stopPropagation(); newTabIfUnsaved(a); });
+		el.appendChild(a);
+		return el;
 	}
 
 	function showLap(lapId) {
@@ -63,6 +98,7 @@
 	function attach(hub) {
 		if (attached.indexOf(hub) >= 0) { return; }
 		attached.push(hub);
+		hubs.push(hub);
 		hub.on('goto', function (t) {
 			if (!t) { return; }
 			if (t.window === 'laps' && t.lap) { showLap(t.lap); return; }
@@ -71,5 +107,5 @@
 		});
 	}
 
-	root.RWGoto = { link: link, page: page, attach: attach };
+	root.RWGoto = { link: link, page: page, go: go, cardLink: cardLink, cardPage: cardPage, attach: attach };
 })(window);

@@ -4544,5 +4544,11 @@ foreach (['strategy/show.php', 'strategy/fuel.php', 'checklists/show.php', 'trac
 check($lsNo === [], 'no swipe lists on the run sheet, fuel, checklist run or track editor: ' . implode(', ', $lsNo));
 check(!is_file(RW_ROOT . '/public/js/job-sort.js') && !str_contains((string) file_get_contents(RW_ROOT . '/templates/jobs/show.php'), '<script'), 'job reordering is lists.js, with no script of its own');
 
+// The settings forms the sheet's windows and Summary cards link to (plan-inputs-core.js, card-links-core.js): every field is on the plan form.
+$planFormFields = array_keys(Resources::get('plans')['fields'](null, ['id' => 'no-such-event', 'fueling' => 'jugs']));
+foreach (['tank_capacity_l', 'reserve_l', 'fuel_per_lap_l', 'race_length_ms', 'target_lap_ms', 'track_length_km', 'full_fill_seconds', 'start_fuel_l', 'required_stops', 'jug_fill_l', 'max_drive_ms'] as $f) {
+	check(in_array($f, $planFormFields, true), 'plan form: has the ' . $f . ' field the sheet links to');
+}
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
