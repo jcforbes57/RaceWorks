@@ -14,6 +14,7 @@
 .track-map.tm-full .tm-svg { height: calc(100vh - 230px); max-height: none; min-height: 360px; }
 .track-map .tm-empty { margin: 24px 12px; }
 .track-map .tm-notes { margin: 6px 0 0; }
+.track-map .tm-notes:empty { display: none; }
 .track-map .tm-lane { margin: 4px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .tm-road-edge { fill: none; stroke: #2c2f36; stroke-linejoin: round; }
