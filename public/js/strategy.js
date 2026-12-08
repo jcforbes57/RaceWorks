@@ -23,6 +23,7 @@
 	var S = window.RWStrategy;
 	var IE = window.RWInlineEdit;
 	var RW = window.RW;
+	var RWSave = window.RWSave;
 	var boot = JSON.parse(document.getElementById('strategy-boot').textContent);
 	var planId = boot.planId;
 	var U = boot.units;
@@ -1405,28 +1406,31 @@
 			var st = setById[setSel.value];
 			if (st) { TI.positions.forEach(function (pos) { corners[pos].value = st.tires[pos] || ''; }); }
 		});
-		var save = cell('button', 'Save starting tires', 'btn btn-small');
+		var save = cell('button', 'Save starting tires', 'btn rw-save');
 		save.type = 'button';
-		save.addEventListener('click', function () {
-			var tires = {};
-			TI.positions.forEach(function (pos) { if (corners[pos].value) { tires[pos] = corners[pos].value; } });
-			save.disabled = true;
-			RWConflictUI.save(sheetPost, box, '/strategy/' + planId + '/tires', { set_id: setSel.value || null, tires: tires, base: { start_tires: CF.baseOf(state.plan).start_tires || null } }, {
-				format: function (path, v) { return v && v.set_id && setById[v.set_id] ? setById[v.set_id].name : (v ? 'Other tires' : 'None'); },
-				held: function () { save.disabled = false; },
-				theirs: function (c) { if (c.current) { state.plan = c.current; render(); } },
-				done: function (res) {
-					state.plan = res.plan;
-					adoptRevision(res.revision);
-					state.tiresOpen = false;
-					save.blur();
-					render();
-				},
-				fail: function () { save.disabled = false; window.alert('Could not save the tires. Check the connection.'); }
-			});
-		});
-		row.appendChild(save);
 		det.appendChild(row);
+		det.appendChild(RWSave.row(document, save));
+		// The starting tires as this form was drawn: the base its save is merged from.
+		var tiresBase = { start_tires: CF.baseOf(state.plan, ['start_tires']).start_tires };
+		var tiresSave = RWSave.wire(save, {
+			key: 'starting-tires', watch: row,
+			save: function () {
+				var tires = {};
+				TI.positions.forEach(function (pos) { if (corners[pos].value) { tires[pos] = corners[pos].value; } });
+				return RWConflictUI.saving(sheetPost, box, '/strategy/' + planId + '/tires', { set_id: setSel.value || null, tires: tires, base: tiresBase }, {
+					format: function (path, v) { return v && v.set_id && setById[v.set_id] ? setById[v.set_id].name : (v ? 'Other tires' : 'None'); },
+					theirs: function (c) { if (c.current) { state.plan = c.current; render(); } },
+					retry: function (send) { tiresSave.run(send); }
+				});
+			},
+			done: function (res) {
+				state.plan = res.plan;
+				adoptRevision(res.revision);
+				state.tiresOpen = false;
+				render();
+			},
+			error: function (err) { return CF.heldText(err) || 'Could not save the tires. Check the connection.'; }
+		});
 		box.appendChild(det);
 	}
 	function labelled(text, control) {
@@ -1661,10 +1665,18 @@
 	}
 	// inputs: elements with data-run (pit lap id, or '' for run 1) and data-path.
 	// Returns a promise; rejects with 'numbers' when a reading isn't a number,
-	// and 'conflict' when someone else changed one of the same readings (the
-	// window shows both). Inputs left as they showed keep the stored reading,
-	// so someone else's change to it since stays.
-	function saveRunInputs(inputs, withSummary, windowId) {
+	// and { conflict } when someone else changed one of the same readings (the
+	// window shows both; RWConflict.heldText words it). Inputs left as they
+	// showed keep the stored reading, so someone else's change to it since
+	// stays. opts: { windowId (where the conflict shows), retry (a save
+	// button's run, for "Use mine") }.
+	function runFormat(path, v) {
+		if (v === null || v === undefined || v === '') { return '(blank)'; }
+		if (/kpa$|\.(cold|target|baseline|bled)\.\w+$/.test(path)) { return pOut(v) + ' ' + U.pressure; }
+		if (/_c$/.test(path)) { return tOut(v) + ' °' + U.temp; }
+		return String(v);
+	}
+	function saveRunInputs(inputs, withSummary, opts) {
 		var byRun = {};
 		var bases = {};
 		var bad = false;
@@ -1679,7 +1691,11 @@
 				bases[key] = JSON.parse(JSON.stringify(existing || { start: {}, end: {} }));
 				byRun[key] = JSON.parse(JSON.stringify(existing || { start: {}, end: {} }));
 			}
-			if (el.value.trim() === shownText(el, pathValue(bases[key], el.dataset.path))) { return; }
+			// The base of a reading is what its input was drawn with (rwDrawn), so a change someone else saved since
+			// is a conflict, not overwritten; an input left as drawn sends nothing of its own.
+			var drawn = 'rwDrawn' in el ? el.rwDrawn : pathValue(bases[key], el.dataset.path);
+			if (el.value.trim() === shownText(el, drawn)) { return; }
+			setPath(bases[key], el.dataset.path, drawn === undefined ? null : drawn);
 			setPath(byRun[key], el.dataset.path, v);
 		});
 		if (bad) { return Promise.reject('numbers'); }
@@ -1690,27 +1706,15 @@
 				.concat([{ after_lap_id: k || null, data: byRun[k] }]);
 		});
 		var summary = withSummary ? pressureSnapshot() : null;
+		var took = function (res) { state.runs = res.runs; adoptRevision(res.revision); return res; };
+		var send = { format: runFormat, theirs: function () { poll(); } };
+		if (opts && opts.retry) { send.retry = function (again) { opts.retry(function () { return again().then(took); }); }; }
 		var chain = Promise.resolve(null);
 		keys.forEach(function (key, i) {
 			chain = chain.then(function () {
 				var payload = { after_lap_id: key || null, data: byRun[key], base: bases[key] };
 				if (summary && i === keys.length - 1) { payload.summary = summary; }
-				var took = function (res) { state.runs = res.runs; adoptRevision(res.revision); render(); };
-				return RWConflictUI.save(sheetPost, windowId || 'pressures', '/strategy/' + planId + '/runs', payload, {
-					format: function (path, v) {
-						if (v === null || v === undefined || v === '') { return '(blank)'; }
-						if (/kpa$|\.(cold|target|baseline|bled)\.\w+$/.test(path)) { return pOut(v) + ' ' + U.pressure; }
-						if (/_c$/.test(path)) { return tOut(v) + ' °' + U.temp; }
-						return String(v);
-					},
-					theirs: function (c) { poll(); },
-					done: function (res) { if (res.runs && !res.conflict) { took(res); } }
-				});
-			}).then(function (res) {
-				if (res && res.conflict) { throw 'conflict'; }
-				state.runs = res.runs;
-				adoptRevision(res.revision);
-				return res;
+				return RWConflictUI.saving(sheetPost, (opts && opts.windowId) || 'pressures', '/strategy/' + planId + '/runs', payload, send).then(took);
 			});
 		});
 		return chain;
@@ -1752,6 +1756,7 @@
 			el.dataset.path = path;
 			el.dataset.run = run.afterLapId || '';
 			el.dataset.kind = kind;
+			el.rwDrawn = value === undefined ? null : value;
 			if (label) { el.setAttribute('aria-label', label); }
 			inputs.push(el);
 			return el;
@@ -1767,6 +1772,7 @@
 			ta.dataset.path = path;
 			ta.dataset.run = run.afterLapId || '';
 			ta.dataset.kind = 'text';
+			ta.rwDrawn = value === undefined ? null : value;
 			inputs.push(ta);
 			wrap.appendChild(ta);
 			return wrap;
@@ -1847,24 +1853,16 @@
 		box.appendChild(cols);
 
 		if (!canEdit) { return; }
-		var actions = document.createElement('div');
-		actions.className = 'form-actions';
-		var save = cell('button', 'Save run ' + run.no, 'btn btn-primary');
+		var save = cell('button', 'Save run ' + run.no, 'btn rw-save');
 		save.type = 'button';
 		var msg = savedNote('run:' + runKey(run));
-		save.addEventListener('click', function () {
-			save.disabled = true;
-			msg.textContent = 'Saving…';
-			saveRunInputs(inputs, true, 'runs')
-				.then(function () { markSaved('run:' + runKey(run)); save.blur(); box.dataset.sig = ''; render(); })
-				.catch(function (err) {
-					save.disabled = false;
-					msg.textContent = err === 'numbers' ? 'Readings must be numbers.' : err === 'conflict' ? 'Not saved: see above.' : 'Could not save. Check the connection.';
-				});
+		box.appendChild(RWSave.row(document, save, [], msg));
+		var runSave = RWSave.wire(save, {
+			key: 'run:' + runKey(run), watch: cols, status: msg,
+			save: function () { return saveRunInputs(inputs, true, { windowId: 'runs', retry: function (send) { runSave.run(send); } }); },
+			done: function () { markSaved('run:' + runKey(run)); box.dataset.sig = ''; render(); },
+			error: function (err) { return err === 'numbers' ? 'Readings must be numbers.' : CF.heldText(err) || 'Could not save. Check the connection.'; }
 		});
-		actions.appendChild(save);
-		actions.appendChild(msg);
-		box.appendChild(actions);
 	}
 
 	// ── Fuel plan (no fuel stops: sprint, practice, qualifying) ─────────────
@@ -2053,50 +2051,44 @@
 		refresh();
 
 		if (!canEdit) { return; }
-		var actions = document.createElement('div');
-		actions.className = 'form-actions';
-		var save = cell('button', 'Save fuel plan', 'btn btn-primary');
+		var save = cell('button', 'Save fuel plan', 'btn rw-save');
 		save.type = 'button';
-		var msg = cell('span', '', 'muted');
-		save.addEventListener('click', function () {
-			// Each field as it opened (base) and as it is now; the server keeps anyone else's change to a field left alone.
-			var body = { base: {} };
-			var bad = false;
-			Object.keys(fields).forEach(function (k) {
-				var fd = fields[k];
-				var raw = numOrNull(fd.el.value);
-				if (Number.isNaN(raw)) { bad = true; return; }
-				var touched = fd.el.value !== fd.shown;
-				if (fd.kind === 'odo') {
-					if (touched) { body[k] = value(k); }
-					return;
-				}
-				body.base[k] = fd.stored === null || fd.stored === '' ? null : Number(fd.stored);
-				body[k] = touched ? value(k) : body.base[k];
-			});
-			if (bad) { msg.textContent = 'Numbers only.'; return; }
-			save.disabled = true;
-			msg.textContent = 'Saving…';
-			var fieldUnit = function (path, v) { return v === null || v === undefined ? '(blank)' : (path === 'intended_laps' ? String(v) : toUnit(Number(v)) + ' ' + U.fuel); };
-			RWConflictUI.save(sheetPost, box, '/strategy/' + planId + '/fuel-plan', body, {
-				format: fieldUnit,
-				held: function () { save.disabled = false; msg.textContent = 'Not saved: see above.'; },
-				theirs: function () { box.dataset.sig = ''; poll(); },
-				done: function (res) {
-					state.plan = res.plan;
-					state.fuelPlanNote = res.warning || null;
-					adoptRevision(res.revision);
-					save.blur();
-					box.dataset.sig = '';
-					render();
-				},
-				fail: function () { save.disabled = false; msg.textContent = 'Could not save. Check the connection.'; }
-			});
+		if (state.fuelPlanNote) { box.appendChild(cell('p', state.fuelPlanNote, 'warn-text')); }
+		box.appendChild(RWSave.row(document, save));
+		var fpSave = RWSave.wire(save, {
+			key: 'fuel-plan', watch: cols,
+			save: function () {
+				// Each field as it opened (base) and as it is now; the server keeps anyone else's change to a field left alone.
+				var body = { base: {} };
+				var bad = false;
+				Object.keys(fields).forEach(function (k) {
+					var fd = fields[k];
+					var raw = numOrNull(fd.el.value);
+					if (Number.isNaN(raw)) { bad = true; return; }
+					var touched = fd.el.value !== fd.shown;
+					if (fd.kind === 'odo') {
+						if (touched) { body[k] = value(k); }
+						return;
+					}
+					body.base[k] = fd.stored === null || fd.stored === '' ? null : Number(fd.stored);
+					body[k] = touched ? value(k) : body.base[k];
+				});
+				if (bad) { return Promise.reject('numbers'); }
+				return RWConflictUI.saving(sheetPost, box, '/strategy/' + planId + '/fuel-plan', body, {
+					format: function (path, v) { return v === null || v === undefined ? '(blank)' : (path === 'intended_laps' ? String(v) : toUnit(Number(v)) + ' ' + U.fuel); },
+					theirs: function () { box.dataset.sig = ''; poll(); },
+					retry: function (send) { fpSave.run(send); }
+				});
+			},
+			done: function (res) {
+				state.plan = res.plan;
+				state.fuelPlanNote = res.warning || null;
+				adoptRevision(res.revision);
+				box.dataset.sig = '';
+				render();
+			},
+			error: function (err) { return err === 'numbers' ? 'Numbers only.' : CF.heldText(err) || 'Could not save. Check the connection.'; }
 		});
-		actions.appendChild(save);
-		if (state.fuelPlanNote) { actions.appendChild(cell('span', state.fuelPlanNote, 'warn-text')); }
-		actions.appendChild(msg);
-		box.appendChild(actions);
 	}
 
 	// ── Tire pressures (the baseline method; formulas in the engine) ────────
@@ -2164,13 +2156,16 @@
 		return title;
 	}
 	// Saves the pressure inputs' current values (the one place the panel saves).
-	function savePressureValues(inputs) {
-		return saveRunInputs(inputs, true).then(function (res) {
+	// retry: the save button's run, for a conflict's "Use mine".
+	function savePressureValues(inputs, retry) {
+		var after = function (res) {
 			pressureDraft = {}; pressureLogging = {}; markSaved('pressures');
 			// A saved stop goes back to the default fold: the newest open, older ones folded.
 			if (window.RWLayout && RWLayout.clearTireFolds) { RWLayout.clearTireFolds(planId, 'stop:'); } else { pressureOpenLocal = {}; }
 			return res;
-		});
+		};
+		var again = retry ? function (send) { retry(function () { return send().then(after); }); } : null;
+		return saveRunInputs(inputs, true, { windowId: 'pressures', retry: again }).then(after);
 	}
 
 	// Each measurement area (Start, each logged stop, an open form) folds to one
@@ -2296,6 +2291,7 @@
 			el.dataset.run = run.afterLapId || '';
 			el.dataset.path = path;
 			el.dataset.kind = kind;
+			el.rwDrawn = value === undefined ? null : value;
 			if (label) { el.setAttribute('aria-label', label); }
 			var dk = el.dataset.run + '|' + path;
 			if (pressureDraft[dk] !== undefined) { el.value = pressureDraft[dk]; }
@@ -2572,24 +2568,16 @@
 			inputs.forEach(function (el) { el.disabled = true; });
 			return;
 		}
-		var actions = document.createElement('div');
-		actions.className = 'form-actions';
-		var save = cell('button', 'Save tire pressures', 'btn btn-primary');
+		var save = cell('button', 'Save tire pressures', 'btn rw-save');
 		save.type = 'button';
 		var msg = savedNote('pressures');
-		save.addEventListener('click', function () {
-			save.disabled = true;
-			msg.textContent = 'Saving…';
-			savePressureValues(inputs)
-				.then(function () { save.blur(); box.dataset.sig = ''; render(); })
-				.catch(function (err) {
-					save.disabled = false;
-					msg.textContent = err === 'numbers' ? 'Pressures and temperatures must be numbers.' : 'Could not save. Check the connection.';
-				});
+		box.appendChild(RWSave.row(document, save, [], msg));
+		var pSave = RWSave.wire(save, {
+			key: 'pressures', watch: cols, status: msg, dirty: Object.keys(pressureDraft).length > 0,
+			save: function () { return savePressureValues(inputs, function (send) { pSave.run(send); }); },
+			done: function () { box.dataset.sig = ''; render(); },
+			error: function (err) { return err === 'numbers' ? 'Pressures and temperatures must be numbers.' : CF.heldText(err) || 'Could not save. Check the connection.'; }
 		});
-		actions.appendChild(save);
-		actions.appendChild(msg);
-		box.appendChild(actions);
 	}
 
 	// Whether any of el is visible on screen and inside the scrolling box

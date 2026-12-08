@@ -71,6 +71,13 @@ test('"Use mine" on a fuel press sends it again having seen theirs', () => {
 	assert.deepStrictEqual(C.resolve(c, 'mine', { kind: 'refuel', client_id: 'x', seen: null }), { kind: 'refuel', client_id: 'x', seen: 'cmd-9' });
 });
 
+test('a save button says who changed it first and where to answer; other failures get the caller\'s words', () => {
+	assert.strictEqual(C.heldText({ conflict: [conflict()] }), 'Not saved: Cody changed it first. Choose above.');
+	assert.strictEqual(C.heldText({ conflict: [conflict(), conflict({ by: null }), conflict()] }), 'Not saved: Cody, Someone else changed it first. Choose above.');
+	assert.strictEqual(C.heldText(new Error('offline')), null);
+	assert.strictEqual(C.heldText('numbers'), null);
+});
+
 test('save: a 409 with conflicts is handed to onConflict and resolves; other failures still fail', async () => {
 	let got = null;
 	const clash = Object.assign(new Error('x'), { status: 409, data: { conflicts: [conflict()] } });

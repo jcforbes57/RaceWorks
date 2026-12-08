@@ -1,6 +1,7 @@
 // Browser test for the conflict panel (public/js/conflict-ui.js over conflict-core.js): a save that clashed shows who
 // changed what in its window; "Use mine" posts again with the base moved to theirs; "Keep theirs" hands back their
-// record; the panel survives the window redrawing itself; a page without that window gets it floating. Needs no
+// record; the panel survives the window redrawing itself; a page without that window gets it floating; a save button
+// (save-button.js) shows the clash as its error and "Use mine" runs through the button to Saved. Needs no
 // server: the real stylesheet and scripts over a fixture window. Needs playwright-core with a Chromium:
 //
 //   NODE_PATH=<dir with playwright-core> RW_CHROME=<path to chrome> node tests/browser/conflict-panel.browser.js
@@ -14,7 +15,8 @@ const { test, counts } = require('./_lib.js');
 const read = (p) => fs.readFileSync(path.join(__dirname, '../../public', p), 'utf8');
 const page0 = '<!doctype html><style>' + read('css/rw.css') + '</style><body>'
 	+ '<details open data-window="fuel-plan" id="fp"><summary>Fuel plan</summary><div id="fields">Start fuel 50</div></details>'
-	+ '<script>' + read('js/conflict-core.js') + '</script><script>' + read('js/conflict-ui.js') + '</script>'
+	+ '<div id="btnrow"></div>'
+	+ '<script>' + read('js/conflict-core.js') + '</script><script>' + read('js/conflict-ui.js') + '</script><script>' + read('js/save-button.js') + '</script>'
 	+ `<script>
 	window.posts = [];
 	window.answers = [];
@@ -29,6 +31,22 @@ const page0 = '<!doctype html><style>' + read('css/rw.css') + '</style><body>'
 		return RWConflictUI.save(post, 'fuel-plan', '/strategy/p1/fuel-plan', { start_fuel_l: 60, base: { start_fuel_l: null } }, {
 			format: function (p, v) { return v + ' L'; },
 			done: function () { answers.push('done'); }, held: function () { answers.push('held'); }, theirs: function (c) { answers.push('theirs ' + c.current.start_fuel_l); }
+		});
+	};
+	window.wireButton = function () {
+		var b = document.createElement('button');
+		b.id = 'sv';
+		b.textContent = 'Save fuel plan';
+		document.getElementById('btnrow').appendChild(RWSave.row(document, b));
+		var h = RWSave.wire(b, {
+			key: 'fp-test',
+			save: function () {
+				return RWConflictUI.saving(post, 'fuel-plan', '/strategy/p1/fuel-plan', { start_fuel_l: 60, base: { start_fuel_l: null } }, {
+					retry: function (send) { h.run(send); }
+				});
+			},
+			done: function () { answers.push('done'); },
+			error: function (err) { return RWConflict.heldText(err) || 'Could not save.'; }
 		});
 	};
 	</script></body>`;
@@ -79,6 +97,20 @@ const page0 = '<!doctype html><style>' + read('css/rw.css') + '</style><body>'
 		const box = page.locator('body > .rw-conflict.rw-conflict-float');
 		assert.strictEqual(await box.count(), 1);
 		assert.strictEqual(await box.evaluate((el) => getComputedStyle(el).position), 'fixed');
+	});
+
+	await test('a save button shows the clash as its error; "Use mine" goes through the button to Saved', async () => {
+		await fresh();
+		await page.evaluate(() => wireButton());
+		await page.click('#sv');
+		await page.waitForSelector('#fp .rw-conflict');
+		const look = () => page.evaluate(() => ({ state: document.getElementById('sv').getAttribute('data-state'), status: document.querySelector('#btnrow .rw-save-status').textContent }));
+		assert.deepStrictEqual(await look(), { state: 'error', status: 'Not saved: Cody changed it first. Choose above.' });
+		await page.click('#fp .rw-conflict button:has-text("Use mine")');
+		await page.waitForFunction(() => answers.indexOf('done') >= 0);
+		assert.deepStrictEqual(await look(), { state: 'saved', status: '' });
+		assert.deepStrictEqual(await page.evaluate(() => posts[1].base), { start_fuel_l: 50 });
+		assert.strictEqual(await page.locator('.rw-conflict').count(), 0);
 	});
 
 	await browser.close();

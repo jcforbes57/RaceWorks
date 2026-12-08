@@ -6,6 +6,7 @@
  *   RWConflict.save(RW.postJSON, url, body, { onConflict: fn(conflicts, body) })
  *   RWConflict.text(conflict, format)        // { who: 'Cody changed this 8 s ago', rows: [{ label, theirs, mine }] }
  *   RWConflict.resolve(conflict, 'mine', sent)   // the body to send again, or null for 'theirs'
+ *   RWConflict.heldText(err)                 // a save button's words for a save held by a conflict, else null
  *
  * The server merges field by field (src/Concurrency.php) and answers a clash
  * with conflict objects: { record: {type, id, label}, rev, by: {name} | null,
@@ -122,5 +123,20 @@
 		});
 	}
 
-	return { baseOf: baseOf, ago: ago, text: text, resolve: resolve, save: save, setPath: setPath };
+	/**
+	 * A save button's words for a save that failed: for one held by a conflict, who changed it and where to answer;
+	 * null for any other failure (the caller's own words).
+	 */
+	function heldText(err) {
+		var list = err && err.conflict;
+		if (!list || !list.length) { return null; }
+		var names = [];
+		list.forEach(function (c) {
+			var n = c.by && c.by.name ? c.by.name : 'Someone else';
+			if (names.indexOf(n) < 0) { names.push(n); }
+		});
+		return 'Not saved: ' + names.join(', ') + ' changed it first. Choose above.';
+	}
+
+	return { baseOf: baseOf, ago: ago, text: text, resolve: resolve, save: save, setPath: setPath, heldText: heldText };
 });

@@ -1,34 +1,24 @@
 // Browser test for the extra picks (public/js/extra-picks.js) on the control screen of a running RaceWorks whose race
 // sheet has live timing with driver names (the demo's sim does): a driver added to the Driver report and a car added to
 // Stints come back after a reload; a picked car already in the comparison set shows once; a picked car the timing no
-// longer has shows "no data". It puts the person's picks for the event back to none at the end. It fails, not skips,
-// without its environment:
+// longer has shows "no data". It puts the person's picks for the event back to none at the end. Setup and
+// environment: tests/browser/_live.js.
 //
-//   RW_BASE=http://localhost:8090 RW_EMAIL=... RW_PASSWORD=... RW_PLAN=<race sheet id>
 //   NODE_PATH=<dir with playwright-core> RW_CHROME=<path to chrome> node tests/browser/extra-picks.browser.js
 'use strict';
 const assert = require('assert');
-const { chromium } = require('playwright-core');
 const { test, counts } = require('./_lib.js');
+const { openScreen } = require('./_live.js');
 
-for (const k of ['RW_BASE', 'RW_EMAIL', 'RW_PASSWORD', 'RW_PLAN']) {
-	if (!process.env[k]) { console.error('FAIL ' + k + ' is not set: this test needs a running RaceWorks with a race sheet'); process.exit(1); }
-}
 // The screen saves its prefs 1.5 s after a change.
 const SAVED_MS = 3000;
 
 (async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage();
+	const { browser, page, open: reveal } = await openScreen();
 	const errors = [];
-	page.on('pageerror', (e) => { errors.push(e.message); console.error('page error: ' + e.message); });
-	await page.goto(process.env.RW_BASE + '/login');
-	await page.fill('[name=email]', process.env.RW_EMAIL);
-	await page.fill('[name=password]', process.env.RW_PASSWORD);
-	await Promise.all([page.waitForNavigation(), page.click('form [type=submit]')]);
-
+	page.on('pageerror', (e) => { errors.push(e.message); });
 	const load = async () => {
-		await page.goto(process.env.RW_BASE + '/strategy/' + process.env.RW_PLAN + '/screen');
+		await page.reload();
 		await page.waitForFunction(() => window.RWWindows && window.RWHub && document.querySelector('.dv-tab'));
 		await page.waitForTimeout(2500);
 	};
@@ -36,13 +26,10 @@ const SAVED_MS = 3000;
 		const hub = RWHub.forSheet(JSON.parse(document.getElementById('strategy-boot').textContent).planId);
 		return new Function('hub', 'a', f)(hub, a);
 	}, [fn, arg]);
-	// Open a window as a person does: the Windows palette (Ctrl-K), its title, Enter.
 	const open = async (id) => {
-		await page.keyboard.press('Control+k');
-		await page.fill('#palette-q', await page.evaluate((w) => RWWindows.get(w).title, id));
-		await page.keyboard.press('Enter');
-		await page.waitForFunction((w) => RWWindows.isMounted(w) && document.querySelector('#' + w + '-body .xp-bar'), id, { timeout: 8000 });
-		await page.waitForTimeout(1200);
+		await reveal(id);
+		await page.waitForFunction((w) => document.querySelector('#' + w + '-body .xp-bar'), id, { timeout: 8000 });
+		await page.waitForTimeout(800);
 	};
 	// The options of a window's Add picker, and what it shows: chips and its table's first cells.
 	const state = (id) => page.evaluate((w) => {
@@ -58,7 +45,6 @@ const SAVED_MS = 3000;
 		await page.waitForTimeout(SAVED_MS);
 	};
 
-	await load();
 	await hubDo('hub.publish("picks", { drivers: [], cars: [] });');
 	await page.waitForTimeout(SAVED_MS);
 

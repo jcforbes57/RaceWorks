@@ -92,30 +92,55 @@
 		if (old && old._rwClose) { old._rwClose(); }
 	}
 
-	function save(post, target, url, body, opts) {
+	/**
+	 * A save as a promise, for a save button (save-button.js): resolves with the reply; a clash shows its panel in
+	 * target and rejects with { conflict } (RWConflict.heldText words it). opts: { format, theirs(c), retry(send) }.
+	 * "Use mine" hands retry a function sending the resolved body (the same way, so a second clash shows again):
+	 * the button runs it through its own states (RWSave's run). Without retry it is sent directly.
+	 */
+	function saving(post, target, url, body, opts) {
 		opts = opts || {};
 		return window.RWConflict.save(post, url, body, {
 			onConflict: function (list, sent) {
 				list.forEach(function (c) {
 					show(target, c, {
 						format: opts.format,
-						onMine: function () { save(post, target, url, window.RWConflict.resolve(c, 'mine', sent), opts); },
+						onMine: function () {
+							var again = function () { return saving(post, target, url, window.RWConflict.resolve(c, 'mine', sent), opts); };
+							if (opts.retry) { opts.retry(again); } else { again().catch(function () { /* a second clash shows its own panel */ }); }
+						},
 						onTheirs: function () { if (opts.theirs) { opts.theirs(c); } }
 					});
 				});
 			}
 		}).then(function (res) {
-			if (res && res.conflict) {
-				if (opts.held) { opts.held(res.conflict); }
-				return res;
-			}
-			if (opts.done) { opts.done(res); }
+			if (res && res.conflict) { throw { conflict: res.conflict }; }
 			return res;
-		}, function (err) {
-			if (opts.fail) { opts.fail(err); return null; }
-			throw err;
 		});
 	}
 
-	window.RWConflictUI = { show: show, clear: clear, save: save };
+	/**
+	 * The same for a save with no button of its own: callbacks instead of a promise. opts: { format, done(res),
+	 * held(conflicts), theirs(c), fail(err) }.
+	 */
+	function save(post, target, url, body, opts) {
+		opts = opts || {};
+		var again = function (send) {
+			return send().then(function (res) {
+				if (opts.done) { opts.done(res); }
+				return res;
+			}, function (err) {
+				if (err && err.conflict) {
+					if (opts.held) { opts.held(err.conflict); }
+					return err;
+				}
+				if (opts.fail) { opts.fail(err); return null; }
+				throw err;
+			});
+		};
+		var o = { format: opts.format, theirs: opts.theirs, retry: function (send) { again(send); } };
+		return again(function () { return saving(post, target, url, body, o); });
+	}
+
+	window.RWConflictUI = { show: show, clear: clear, save: save, saving: saving };
 })();

@@ -394,6 +394,14 @@
 			});
 			if (Object.keys(cols).length) { out.columns = cols; }
 		}
+		// Each window's own comparison set: { window id: near | class | field | list | none } (absent: follows the header).
+		if (doc.vs && typeof doc.vs === 'object' && !Array.isArray(doc.vs)) {
+			var vs = {};
+			Object.keys(doc.vs).slice(0, 24).forEach(function (w) {
+				if (/^[a-z][a-z0-9-]{0,31}$/.test(w) && ['near', 'class', 'field', 'list', 'none'].indexOf(doc.vs[w]) >= 0) { vs[w] = doc.vs[w]; }
+			});
+			if (Object.keys(vs).length) { out.vs = vs; }
+		}
 		// Layouts whose Summary height was set by hand: it keeps that height, whatever its cards need.
 		if (Array.isArray(doc.sized)) {
 			var sized = doc.sized.filter(function (k, i) { return typeof k === 'string' && known(k) && doc.sized.indexOf(k) === i; });

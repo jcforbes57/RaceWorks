@@ -14,6 +14,8 @@
  *   fuel      laps to reserve at or under the sheet's warning thresholds
  *   feed      a lap-time source in trouble (the sheet's problem chips)
  *   penalty   race control's penalties and warnings for our cars
+ *   vs        the comparison set's events, each once (vsAlerts): a car pitting, a car closing on us
+ *             within the pace call's horizon, us closing on a car ahead
  *   telemetry, timing, stream   the feed lights, always on (green when fine), and
  *   weather   the forecast: these four are the sheet's own elements (slot: the
  *             element's id), which draw() moves into the strip's right end, so
@@ -35,7 +37,7 @@
 })(typeof self !== 'undefined' ? self : this, function (K) {
 	'use strict';
 
-	var ICONS = { flag: '⚑', conn: '⇅', pit: '↳', fuel: '⛽', feed: '◉', penalty: '⚠', telemetry: '●', timing: '●', stream: '●', weather: '☂' };
+	var ICONS = { flag: '⚑', conn: '⇅', pit: '↳', fuel: '⛽', feed: '◉', penalty: '⚠', telemetry: '●', timing: '●', stream: '●', weather: '☂', vs: '◎' };
 
 	/** A flag's word as an alert level: green ok, cautions warn, red and black bad, the rest info. */
 	function flagLevel(word) {
@@ -182,6 +184,53 @@
 		return out;
 	}
 
+	var VS_TTL_MS = 60000;                 // an event shows this long after it is first seen
+	var VS_KEEP_MS = 24 * 3600 * 1000;     // the seen events are remembered this long (a race and more)
+
+	/**
+	 * The comparison set's events as alerts, each raised once. input: { cars, nowMs, ttlMs? } where cars is
+	 * [{ car, pit (the pit-lane phase, or null), laps (completed), stops (its stop count), pace (field-race.js paceCall) }]
+	 * and state is what this returned last time ({ events: { key: firstSeenMs }, inPit: { car: lap it came in on } }), kept
+	 * by the caller across redraws and reloads. Returns { alerts, state }.
+	 *   pit        "#77 pitted · L118" when the car comes into the pit lane; the lap is the one it comes in on
+	 *   closing    "#77 closing · catch in ~N laps": behind us, quicker, and paceCall says Defend (the catch falls
+	 *              inside its horizon)
+	 *   catching   "catching #12 · ~N laps": ahead of us, slower, and paceCall says Push
+	 * An event is keyed by car and lap or stop count, so it is raised once and shown for ttlMs after it was first seen.
+	 */
+	function vsAlerts(input, state) {
+		var nowMs = typeof input.nowMs === 'number' ? input.nowMs : Date.now();
+		var ttl = input.ttlMs || VS_TTL_MS;
+		var events = {}, inPit = {};
+		Object.keys((state && state.events) || {}).forEach(function (k) { if (nowMs - state.events[k] < VS_KEEP_MS) { events[k] = state.events[k]; } });
+		var raised = [];
+		function raise(key, a) {
+			if (events[key] === undefined) { events[key] = nowMs; }
+			a.key = key;
+			raised.push(a);
+		}
+		(input.cars || []).forEach(function (c) {
+			var car = String(c.car);
+			if (c.pit) {
+				var was = state && state.inPit ? state.inPit[car] : undefined;
+				var lap = was !== undefined ? was : (c.laps === null || c.laps === undefined ? 0 : c.laps) + 1;
+				inPit[car] = lap;
+				raise(car + ':pit:' + lap, { kind: 'pit', level: 'info', text: '#' + car + ' pitted · L' + lap, title: 'A car in the comparison set came into the pit lane' });
+			}
+			var p = c.pace;
+			var n = p && p.catchLaps !== null && p.catchLaps !== undefined ? Math.max(1, Math.ceil(p.catchLaps - 1e-9)) : null;
+			if (p && n !== null && p.kind === 'closing' && p.call === 'defend') {
+				raise(car + ':closing:' + (c.stops || 0), { kind: 'closing', level: 'warn', text: '#' + car + ' closing · catch in ~' + n + (n === 1 ? ' lap' : ' laps'), title: 'Quicker than us and catches us before our next stop, theirs or the flag' });
+			} else if (p && n !== null && p.kind === 'closing-in' && p.call === 'push') {
+				raise(car + ':catching:' + (c.stops || 0), { kind: 'catching', level: 'info', text: 'catching #' + car + ' · ~' + n + (n === 1 ? ' lap' : ' laps'), title: 'We are quicker and catch them before our next stop, theirs or the flag' });
+			}
+		});
+		var alerts = raised.filter(function (a) { return nowMs - events[a.key] < ttl; }).map(function (a) {
+			return { id: 'vs-' + a.key, kind: 'vs', level: a.level, icon: ICONS.vs, text: a.text, title: a.title };
+		});
+		return { alerts: alerts, state: { events: events, inPit: inPit } };
+	}
+
 	var FLASH_MS = 2500;   // the green flash after a caution
 	var CAUTIONISH = ['caution', 'red', 'black'];
 
@@ -205,12 +254,12 @@
 	}
 
 	/**
-	 * input: { mode, raceOver, official, telemetry, nowMs, conn, layoutSave, readout, pit, chips, raceControl, car, ours }
+	 * input: { mode, raceOver, official, telemetry, nowMs, conn, layoutSave, readout, pit, chips, raceControl, car, ours, vs (vsAlerts' alerts) }
 	 * nowMs: the server's clock. The strip's alerts in its order: flags, connection, pit, fuel, feeds, penalties, then the always-on status.
 	 */
 	function alerts(input) {
 		input = input || {};
-		return flagAlerts(input).concat([connAlert(input), layoutAlert(input), pitAlert(input), fuelAlert(input)].filter(Boolean), feedAlerts(input), penaltyAlerts(input), statusAlerts(input));
+		return flagAlerts(input).concat([connAlert(input), layoutAlert(input), pitAlert(input), fuelAlert(input)].filter(Boolean), feedAlerts(input), penaltyAlerts(input), input.vs || [], statusAlerts(input));
 	}
 
 	/**
@@ -258,5 +307,5 @@
 		strip.appendChild(btn);
 	}
 
-	return { alerts: alerts, draw: draw, flagLevel: flagLevel, flagKind: flagKind, stripState: stripState, FLASH_MS: FLASH_MS, ICONS: ICONS };
+	return { alerts: alerts, draw: draw, vsAlerts: vsAlerts, VS_TTL_MS: VS_TTL_MS, flagLevel: flagLevel, flagKind: flagKind, stripState: stripState, FLASH_MS: FLASH_MS, ICONS: ICONS };
 });
