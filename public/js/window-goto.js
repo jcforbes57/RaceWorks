@@ -29,8 +29,8 @@
 	}
 
 	/**
-	 * A link to another page (the plan's settings form, anchored to a field), in the same tab. The control screen
-	 * with an unsaved layout change opens it in a new tab instead, so the change is not lost.
+	 * A link to another page (the plan's settings form, anchored to a field), in the same tab. With an unsaved layout change on the control screen, or a lap
+	 * cell open for editing, it opens in a new tab instead, so neither is lost.
 	 */
 	function page(url, text, tip) {
 		var a = document.createElement('a');
@@ -40,7 +40,8 @@
 		a.title = tip;
 		a.addEventListener('click', function () {
 			var dirty = document.getElementById('screen-dirty');
-			if (dirty && !dirty.hidden) { a.target = '_blank'; a.rel = 'noopener'; } else { a.removeAttribute('target'); }
+			var typing = document.querySelector('.ie-active');
+			if ((dirty && !dirty.hidden) || typing) { a.target = '_blank'; a.rel = 'noopener'; } else { a.removeAttribute('target'); }
 		});
 		return a;
 	}
