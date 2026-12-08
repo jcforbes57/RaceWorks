@@ -386,7 +386,6 @@
 		document.addEventListener('pointerup', done, true);
 	}, true);
 	var fitTimer = null;
-	var fitGrowOnly = false;   // a restored layout: a Summary taller than its window grows to its cards, but is never shrunk
 	var fitWatch = null;       // the observer that keeps the Summary at its cards' height while their lines come and go
 	function stopFit() { clearInterval(fitTimer); fitTimer = null; }
 	/** Set the Summary's group to its cards' height now. */
@@ -400,7 +399,6 @@
 		var cs = body ? window.getComputedStyle(body) : null;
 		var chrome = (head ? head.offsetHeight : 36) + (cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 22) + 2;
 		var want = L.fitHeight(root.offsetHeight, chrome, dockEl.clientHeight * 0.6);
-		if (fitGrowOnly && want <= p.group.api.height) { return true; }
 		if (L.needsFit(p.group.api.height, want)) { p.group.api.setSize({ height: want }); }
 		return true;
 	}
@@ -505,7 +503,6 @@
 		if (steps.length) { api.getPanel(steps[0].id).api.setActive(); }
 		// The Summary takes the height of its cards, not the preset's guess.
 		userSized = false;
-		fitGrowOnly = false;
 		if ((prefs.sized || []).indexOf(layoutId) >= 0) { setSized(layoutId, false); save(); }
 		if (steps.some(function (s) { return L.fitsContent(s.id); })) { watchFit(); }
 	}
@@ -519,13 +516,9 @@
 				api.panels.forEach(function (p) { var t = title(p.id); if (t && p.title !== t) { p.api.setTitle(t); } });
 				// A Summary still at the height the preset gave it has not been sized by hand: it takes its cards' height.
 				userSized = (prefs.sized || []).indexOf(presetId) >= 0;
-				var bp = api.getPanel('boxes'), want = L.size(baseId(presetId), 'boxes');
-				if (!userSized && bp && want && bp.group.api.location.type === 'grid') {
-					// Sized by hand (prefs.sized): kept, and it scrolls. Otherwise at the preset's height it follows its
-					// cards, and at another height (saved before the cards were measured) it only grows when cut off.
-					fitGrowOnly = L.needsFit(bp.group.api.height, want.height);
-					watchFit();
-				}
+				// Unless sized by hand (prefs.sized: kept, and it scrolls), the Summary follows its cards' height.
+				var bp = api.getPanel('boxes');
+				if (!userSized && bp && bp.group.api.location.type === 'grid') { watchFit(); }
 				return;
 			} catch (e) {
 				log('saved layout "' + presetId + '" could not be restored (' + e.message + '); using the preset');
