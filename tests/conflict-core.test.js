@@ -78,19 +78,82 @@ test('a save button says who changed it first and where to answer; other failure
 	assert.strictEqual(C.heldText('numbers'), null);
 });
 
+const LAPF = ['lap_ms', 'notes', 'fuel_added_l', 'stop_data'];
+
 test('a lap edited again while its save was out: rebased on the stored row, my changes kept, the rest from the row', () => {
-	const fields = ['lap_ms', 'notes', 'fuel_added_l', 'stop_data'];
 	const oldBase = { lap_ms: 95000, notes: null, fuel_added_l: null, stop_data: null };
-	// First edit (in flight): notes "pit". Second edit: notes "pit, fuel" and fuel 20.
+	const sent = { id: 'l', lap_ms: 95000, notes: 'pit', fuel_added_l: null, stop_data: null };
+	// The second edit: notes "pit, fuel" and fuel 20.
 	const lap = { id: 'l', seq: 4, lap_ms: 95000, notes: 'pit, fuel', fuel_added_l: 20, stop_data: null, base: oldBase };
-	// The first save landed; meanwhile someone else set a stop reading on the same lap.
-	const stored = { id: 'l', lap_ms: 95000, notes: 'pit', fuel_added_l: null, stop_data: { tires: { FL: 1 } }, edit_rev: 3 };
-	const r = C.rebase(lap, oldBase, stored, fields);
-	assert.deepStrictEqual(r.base, { lap_ms: 95000, notes: 'pit', fuel_added_l: null, stop_data: { tires: { FL: 1 } } });
+	// The first save landed; someone else had set a stop reading meanwhile.
+	const stored = { id: 'l', lap_ms: '95000', notes: 'pit', fuel_added_l: null, stop_data: { tires: { FL: 1 } } };
+	const r = C.rebase(lap, oldBase, sent, stored, LAPF);
+	assert.deepStrictEqual(r.base, { lap_ms: '95000', notes: 'pit', fuel_added_l: null, stop_data: { tires: { FL: 1 } } });
 	assert.strictEqual(r.lap.notes, 'pit, fuel');
 	assert.strictEqual(r.lap.fuel_added_l, 20);
 	assert.deepStrictEqual(r.lap.stop_data, { tires: { FL: 1 } }, 'a field this tab left alone takes the stored value');
+	assert.strictEqual(r.lap.seq, 4);
 	assert.strictEqual(lap.stop_data, null, 'the lap passed in is left alone');
+});
+
+test('rebase keeps a real clash: a field I changed that someone else changed before my save landed keeps its old base', () => {
+	const oldBase = { lap_ms: 95000, notes: null, fuel_added_l: null, stop_data: null };
+	const sent = { lap_ms: 95000, notes: 'pit', fuel_added_l: null, stop_data: null };
+	const lap = { lap_ms: 95000, notes: 'pit', fuel_added_l: 25, stop_data: null };
+	const stored = { lap_ms: 95000, notes: 'pit', fuel_added_l: '20.00', stop_data: null };
+	const r = C.rebase(lap, oldBase, sent, stored, LAPF);
+	assert.strictEqual(r.lap.fuel_added_l, 25);
+	assert.strictEqual(r.base.fuel_added_l, null, 'base stays what I started from, so the server sees their 20 against my 25');
+	assert.strictEqual(r.base.notes, 'pit', 'my own landed change is the new base');
+});
+
+test('rebase goes leaf by leaf through a stop: another person\'s reading stays beside mine', () => {
+	const oldBase = { lap_ms: 1, notes: null, fuel_added_l: null, stop_data: null };
+	const sent = { lap_ms: 1, notes: 'pit', fuel_added_l: null, stop_data: null };
+	const lap = { lap_ms: 1, notes: 'pit', fuel_added_l: null, stop_data: { readings: { FR: { kpa: 175 } } } };
+	const stored = { lap_ms: 1, notes: 'pit', fuel_added_l: null, stop_data: { readings: { FL: { kpa: 180 } } } };
+	const r = C.rebase(lap, oldBase, sent, stored, LAPF);
+	assert.deepStrictEqual(r.lap.stop_data, { readings: { FL: { kpa: 180 }, FR: { kpa: 175 } } });
+	assert.deepStrictEqual(r.base.stop_data, { readings: { FL: { kpa: 180 } } });
+});
+
+test('the base a lap is queued with: an earlier queued edit\'s, else as its editor opened, else this page\'s row, else {} for a new lap', () => {
+	const row = { id: 'l', lap_ms: 95000, notes: 'x', fuel_added_l: null, stop_data: null, edit_rev: 2 };
+	assert.deepStrictEqual(C.lapBase({ base: { notes: 'first' } }, { notes: 'opened' }, row, LAPF), { notes: 'first' });
+	assert.deepStrictEqual(C.lapBase(null, { notes: 'opened' }, row, LAPF), { notes: 'opened' });
+	assert.deepStrictEqual(C.lapBase(null, null, row, LAPF), { lap_ms: 95000, notes: 'x', fuel_added_l: null, stop_data: null });
+	assert.deepStrictEqual(C.lapBase(null, null, undefined, LAPF), {});
+});
+
+test('after a batch lands: a lap unchanged since it was sent leaves the outbox and its stored row becomes the copy', () => {
+	const box = { a: { id: 'a', notes: 'pit', _v: 1, base: {} }, d: { id: 'd', deleted: true, _v: 5, base: {} } };
+	const res = { saved: ['a', 'd'], laps: [{ id: 'a', notes: 'pit', lap_ms: 1 }] };
+	const r = C.settleLaps(box, res, { a: 1, d: 5 }, { a: { id: 'a', notes: 'pit' }, d: { id: 'd', deleted: true } }, LAPF);
+	assert.deepStrictEqual(r.outbox, {});
+	assert.deepStrictEqual(r.server, { a: { id: 'a', notes: 'pit', lap_ms: 1 }, d: null });
+	assert.ok(box.a, 'the outbox passed in is left alone');
+});
+
+test('after a batch lands: a lap edited again meanwhile stays queued, rebased on what landed', () => {
+	const oldBase = { lap_ms: 95000, notes: null, fuel_added_l: null, stop_data: null };
+	const box = { a: { id: 'a', lap_ms: 95000, notes: 'pit, fuel', fuel_added_l: null, stop_data: null, _v: 2, base: oldBase } };
+	const res = { saved: ['a'], laps: [{ id: 'a', lap_ms: 95000, notes: 'pit', fuel_added_l: null, stop_data: null }] };
+	const r = C.settleLaps(box, res, { a: 1 }, { a: { id: 'a', lap_ms: 95000, notes: 'pit', fuel_added_l: null, stop_data: null } }, LAPF);
+	assert.strictEqual(r.outbox.a.notes, 'pit, fuel');
+	assert.strictEqual(r.outbox.a.base.notes, 'pit', 'its base is my landed note, so the resend does not clash with it');
+	assert.strictEqual(r.outbox.a._v, 2);
+});
+
+test('after a batch lands: a new lap merged into someone\'s row and edited again moves to that row, rebased', () => {
+	const box = { mine: { id: 'mine', seq: 11, lap_ms: null, notes: 'pit, fuel', fuel_added_l: null, stop_data: null, _v: 2, base: {} } };
+	const res = { saved: ['theirs'], merged_into: { mine: 'theirs' }, laps: [{ id: 'theirs', seq: 11, lap_ms: 96000, notes: 'pit', fuel_added_l: null, stop_data: null }] };
+	const r = C.settleLaps(box, res, { mine: 1 }, { mine: { id: 'mine', seq: 11, lap_ms: null, notes: 'pit', fuel_added_l: null, stop_data: null } }, LAPF);
+	assert.deepStrictEqual(Object.keys(r.outbox), ['theirs']);
+	assert.strictEqual(r.outbox.theirs.id, 'theirs');
+	assert.strictEqual(r.outbox.theirs.notes, 'pit, fuel');
+	assert.strictEqual(r.outbox.theirs.lap_ms, 96000, 'their lap time, which I left blank');
+	assert.strictEqual(r.outbox.theirs.base.notes, 'pit');
+	assert.strictEqual(r.server.theirs.lap_ms, 96000);
 });
 
 test('save: a 409 with conflicts is handed to onConflict and resolves; other failures still fail', async () => {

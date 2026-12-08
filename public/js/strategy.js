@@ -3538,17 +3538,7 @@
 		var stored = state.server[lap.id];
 		var opened = lap.opened;
 		delete lap.opened;
-		if (prev && prev.base) {
-			lap.base = prev.base;
-		} else if (opened) {
-			lap.base = opened;
-		} else if (stored) {
-			lap.base = CF.baseOf(stored, LAP_BASE);
-		} else {
-			// A lap this tab creates starts from nothing: sent again after its first send landed (a lost reply),
-			// it merges with the row as it is then, so a change made to it meanwhile stays.
-			lap.base = {};
-		}
+		lap.base = CF.lapBase(prev, opened, stored, LAP_BASE);
 		delete state.conflicts[lap.id];
 		lap._v = Date.now() + Math.random();
 		state.outbox[lap.id] = lap;
@@ -4115,43 +4105,22 @@
 		}
 		state.syncing = true;
 		var sent = {};
-		ids.forEach(function (id) { sent[id] = state.outbox[id]._v; });
+		var bodies = {};
+		ids.forEach(function (id) { sent[id] = state.outbox[id]._v; bodies[id] = strip(state.outbox[id]); });
 		typing.saved();
 		RW.postJSON('/strategy/' + planId + '/laps', { laps: ids.map(function (id) { return strip(state.outbox[id]); }), summary: summary(), summary_rev: state.revision, client: clientId }, { timeoutMs: LAPS_TIMEOUT_MS })
 			.then(function (res) {
-				var stored = {};
-				(res.laps || []).forEach(function (l) { stored[l.id] = l; });
-				(res.saved || []).forEach(function (id) {
-					var lap = state.outbox[id];
-					// Edited again while the request was out: it stays queued, rebased on the row this save made, so
-					// its next send doesn't clash with this one.
-					if (lap && lap._v !== sent[id] && stored[id] && !lap.deleted) {
-						var moved = CF.rebase(lap, lap.base, stored[id], LAP_BASE);
-						moved.lap.base = moved.base;
-						moved.lap._v = lap._v;
-						state.outbox[id] = moved.lap;
-					}
-					// Only clear it if it wasn't edited again while the request was out.
-					if (lap && lap._v === sent[id]) {
-						if (lap.deleted) {
-							delete state.server[id];
-						} else {
-							// The row as the server has it, with anything telemetry filled.
-							state.server[id] = stored[id] || strip(lap);
-						}
-						delete state.outbox[id];
-					}
+				// Laps sent unchanged since leave the outbox; one edited again meanwhile is rebased on what landed
+				// (or moved to the row it merged into), so it doesn't clash with this tab's own save.
+				var settled = CF.settleLaps(state.outbox, res, sent, bodies, LAP_BASE);
+				state.outbox = settled.outbox;
+				Object.keys(settled.server).forEach(function (id) {
+					if (settled.server[id] === null) { delete state.server[id]; } else { state.server[id] = settled.server[id]; }
 				});
 				(res.rejected || []).forEach(function (id) { delete state.outbox[id]; });
 				// Rows telemetry had added for laps just sent: the sent laps replaced them.
 				(res.absorbed || []).forEach(function (id) { delete state.server[id]; });
-				// A lap someone else had already logged under this number: merged into their row.
 				var mergedInto = res.merged_into || {};
-				Object.keys(mergedInto).forEach(function (mine) {
-					var lap = state.outbox[mine];
-					if (lap && lap._v === sent[mine]) { delete state.outbox[mine]; }
-					if (stored[mergedInto[mine]]) { state.server[mergedInto[mine]] = stored[mergedInto[mine]]; }
-				});
 				(res.conflicts || []).forEach(holdLap);
 				adoptRevision(res.revision, (res.absorbed || []).length > 0 || Object.keys(mergedInto).length > 0 || (res.conflicts || []).length > 0);
 				state.problem = null;

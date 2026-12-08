@@ -6,7 +6,8 @@
  *   RWConflict.save(RW.postJSON, url, body, { onConflict: fn(conflicts, body) })
  *   RWConflict.text(conflict, format)        // { who: 'Cody changed this 8 s ago', rows: [{ label, theirs, mine }] }
  *   RWConflict.resolve(conflict, 'mine', sent)   // the body to send again, or null for 'theirs'
- *   RWConflict.rebase(lap, oldBase, stored, fields)   // a lap edited again while its save was out
+ *   RWConflict.rebase(lap, oldBase, sent, stored, fields)   // a lap edited again while its save was out
+ *   RWConflict.settleLaps(outbox, reply, sent, bodies, fields)   // the outbox after a lap batch lands
  *   RWConflict.heldText(err)                 // a save button's words for a save held by a conflict, else null
  *
  * The server merges field by field (src/Concurrency.php) and answers a clash
@@ -110,22 +111,118 @@
 		return out;
 	}
 
+	/** The same value, as the server judges it (src/Concurrency.php same()): numbers within 0.005, blank is null. */
+	function same(a, b) {
+		var blank = function (v) { return v === null || v === undefined || (typeof v === 'string' && v.trim() === ''); };
+		if (blank(a) || blank(b)) { return blank(a) && blank(b); }
+		var num = function (v) { return typeof v === 'number' || (typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v)); };
+		if (num(a) && num(b)) { return Math.abs(Number(a) - Number(b)) < 0.005; }
+		if (typeof a === 'object' || typeof b === 'object') { return JSON.stringify(a) === JSON.stringify(b); }
+		return String(a).trim() === String(b).trim();
+	}
+	/** A record's fields as leaves: objects flattened to dotted paths (stop_data.tires.FL), as the server merges them. */
+	function leaves(rec, fields) {
+		var out = {};
+		var walk = function (v, path) {
+			if (v && typeof v === 'object' && !Array.isArray(v)) {
+				Object.keys(v).forEach(function (k) { walk(v[k], path + '.' + k); });
+			} else if (v !== undefined) {
+				out[path] = v;
+			}
+		};
+		(fields || []).forEach(function (f) { walk(rec ? rec[f] : undefined, f); });
+		return out;
+	}
+	function rebuild(flat, fields) {
+		var out = {};
+		fields.forEach(function (f) { out[f] = null; });
+		Object.keys(flat).forEach(function (p) { if (flat[p] !== undefined) { setPath(out, p, clone(flat[p])); } });
+		return out;
+	}
+
 	/**
-	 * A lap edited again while its first save was out, once that save landed: the outbox copy rebased on the row
-	 * as stored. A field this tab hadn't changed (still equal to its old base) takes the stored value, which may be
-	 * someone else's change since; a field it changed keeps its value. The stored row is the new base.
+	 * A lap edited again while a save of it was out, once that save landed: the outbox copy rebased on the row as
+	 * stored, leaf by leaf. lap: the queued copy; oldBase: its base; sent: the body that landed; stored: the row now.
+	 * - A leaf this tab hasn't changed (still its old base) takes the stored value, maybe someone else's.
+	 * - A leaf it changed keeps its value. Its new base is the stored value when that is what was sent (this tab's
+	 *   own save), else the old base, so someone else's change to it still clashes.
 	 * Returns { lap, base }; the inputs are left alone.
 	 */
-	function rebase(lap, oldBase, stored, fields) {
-		var out = clone(lap);
-		var base = baseOf(stored, fields);
-		(fields || []).forEach(function (f) {
-			var was = oldBase ? oldBase[f] : undefined;
-			if (JSON.stringify(out[f] === undefined ? null : out[f]) === JSON.stringify(was === undefined ? null : was)) {
-				out[f] = clone(base[f]);
+	function rebase(lap, oldBase, sent, stored, fields) {
+		var mine = leaves(lap, fields), was = leaves(oldBase || {}, fields), went = leaves(sent || {}, fields), now = leaves(stored, fields);
+		var paths = {};
+		[mine, was, went, now].forEach(function (m) { Object.keys(m).forEach(function (p) { paths[p] = true; }); });
+		var lapOut = {}, baseOut = {};
+		Object.keys(paths).forEach(function (p) {
+			if (same(mine[p], was[p])) {
+				lapOut[p] = now[p];
+				baseOut[p] = now[p];
+			} else {
+				lapOut[p] = mine[p];
+				baseOut[p] = same(now[p], went[p]) ? now[p] : was[p];
 			}
 		});
-		return { lap: out, base: base };
+		var out = clone(lap);
+		var rebuilt = rebuild(lapOut, fields);
+		fields.forEach(function (f) { out[f] = rebuilt[f]; });
+		return { lap: out, base: rebuild(baseOut, fields) };
+	}
+
+	/**
+	 * The base a queued lap is sent with: kept from an earlier edit still queued (prev), else the row as its editor
+	 * opened (opened), else the row this page has (stored), else {} for a lap this page creates, so a resend after
+	 * its first send landed merges with the row as it is then.
+	 */
+	function lapBase(prev, opened, stored, fields) {
+		if (prev && prev.base) { return prev.base; }
+		if (opened) { return opened; }
+		if (stored) { return baseOf(stored, fields); }
+		return {};
+	}
+
+	/**
+	 * The outbox after a lap batch's reply. outbox: { id: queued lap (with _v, base) }; res: the reply ({ saved,
+	 * laps, merged_into }); sent: { id: _v when sent }; bodies: { id: the lap as sent }; fields: the base fields.
+	 * A lap unchanged since it was sent leaves the outbox and the stored row becomes this page's copy (null: it was
+	 * deleted). One edited again meanwhile stays, rebased on what landed; a new lap merged into someone else's row
+	 * moves to that row's id. Returns { outbox, server: { id: row | null } }; the inputs are left alone.
+	 */
+	function settleLaps(outbox, res, sent, bodies, fields) {
+		var out = Object.assign({}, outbox);
+		var server = {};
+		var stored = {};
+		(res.laps || []).forEach(function (l) { stored[l.id] = l; });
+		var moveOn = function (from, to) {
+			var lap = out[from];
+			var moved = rebase(Object.assign({}, lap, { id: to }), lap.base, bodies[from], stored[to], fields);
+			moved.lap.base = moved.base;
+			moved.lap._v = lap._v;
+			delete out[from];
+			out[to] = moved.lap;
+		};
+		(res.saved || []).forEach(function (id) {
+			var lap = out[id];
+			if (!lap) { return; }
+			if (lap._v === sent[id]) {
+				server[id] = lap.deleted ? null : (stored[id] || bodies[id]);
+				delete out[id];
+			} else if (stored[id] && !lap.deleted) {
+				moveOn(id, id);
+			}
+		});
+		var merged = res.merged_into || {};
+		Object.keys(merged).forEach(function (mine) {
+			var lap = out[mine];
+			var theirs = merged[mine];
+			if (stored[theirs]) { server[theirs] = stored[theirs]; }
+			if (!lap) { return; }
+			if (lap._v === sent[mine]) {
+				delete out[mine];
+			} else if (stored[theirs] && !lap.deleted) {
+				moveOn(mine, theirs);
+			}
+		});
+		return { outbox: out, server: server };
 	}
 
 	/**
@@ -156,5 +253,5 @@
 		return 'Not saved: ' + names.join(', ') + ' changed it first. Choose above.';
 	}
 
-	return { baseOf: baseOf, ago: ago, text: text, resolve: resolve, rebase: rebase, save: save, setPath: setPath, heldText: heldText };
+	return { baseOf: baseOf, ago: ago, text: text, resolve: resolve, rebase: rebase, settleLaps: settleLaps, lapBase: lapBase, save: save, setPath: setPath, heldText: heldText };
 });

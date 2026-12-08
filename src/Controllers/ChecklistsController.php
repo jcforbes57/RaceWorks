@@ -287,6 +287,15 @@ final class ChecklistsController {
 		return $out ?: null;
 	}
 
+	/** Set run sheet fields as a person's save does: under the plan row lock, stamped with who changed them. */
+	private function setPlanFields(string $planId, array $data): void {
+		scope()->transaction(function () use ($planId, $data) {
+			$row = \RaceWorks\Concurrency::lock(scope(), 'strategy_plans', $planId);
+			scope()->update('strategy_plans', $planId, $data);
+			scope()->update('strategy_plans', $planId, \RaceWorks\Concurrency::stamp($row ?? [], array_keys($data)), false);
+		});
+	}
+
 	/**
 	 * Write a linked value into the run sheet it belongs to. Returns a note
 	 * for the page ("Saved to FP1's fuel plan"), or null when there's no run
@@ -300,16 +309,14 @@ final class ChecklistsController {
 				if (!$prev || !isset($value['l'])) {
 					return null;
 				}
-				scope()->update('strategy_plans', $prev['id'], ['pumpout_l' => $value['l']]);
-				scope()->update('strategy_plans', $prev['id'], \RaceWorks\Concurrency::stamp($prev, ['pumpout_l']), false);
+				$this->setPlanFields($prev['id'], ['pumpout_l' => $value['l']]);
 				$this->bump($prev['id']);
 				return 'Saved to ' . $prev['name'] . "'s fuel plan (pumped out).";
 			case 'fuel_next':
 				if (!$plan || !isset($value['l'])) {
 					return null;
 				}
-				scope()->update('strategy_plans', $plan['id'], ['start_fuel_l' => $value['l']]);
-				scope()->update('strategy_plans', $plan['id'], \RaceWorks\Concurrency::stamp($plan, ['start_fuel_l']), false);
+				$this->setPlanFields($plan['id'], ['start_fuel_l' => $value['l']]);
 				$this->bump($plan['id']);
 				return 'Saved to ' . $plan['name'] . "'s fuel plan (installed).";
 			case 'tires_next':
@@ -320,8 +327,7 @@ final class ChecklistsController {
 				if (!$set) {
 					return null;
 				}
-				scope()->update('strategy_plans', $plan['id'], ['start_tires' => json_encode(['set_id' => $set['id'], 'tires' => $set['tires']])]);
-				scope()->update('strategy_plans', $plan['id'], \RaceWorks\Concurrency::stamp($plan, ['start_tires']), false);
+				$this->setPlanFields($plan['id'], ['start_tires' => json_encode(['set_id' => $set['id'], 'tires' => $set['tires']])]);
 				RunSheetTires::rebuild(scope(), $plan['id']);
 				RunSheetTires::syncInstalled(scope(), $plan['id']);
 				$this->bump($plan['id']);

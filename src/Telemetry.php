@@ -916,6 +916,12 @@ final class Telemetry {
 	/** Note on the lap that arrived after missed laps with a refuel among them. */
 	public const REFUEL_MISSED_NOTE = 'refuel during missed laps';
 
+	/** Whether one segment of a lap's notes is text telemetry writes (and takes out) itself, not a person's. */
+	public static function isAutoNote(string $segment): bool {
+		return in_array($segment, [self::REFUEL_NOTE, self::PRESTART_REFUEL_NOTE, self::REFUEL_MISSED_NOTE], true)
+			|| preg_match('/^' . str_replace('%s', '\\d\\d:\\d\\d:\\d\\d', preg_quote(self::STOP_WAITING_NOTE, '/')) . '$/', $segment) === 1;
+	}
+
 	/**
 	 * After a batch is stored, fill the car's run sheet with one of its laps
 	 * if a sheet has telemetry fill on. $fuelOk is false for a second

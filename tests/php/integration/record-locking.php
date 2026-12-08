@@ -127,6 +127,7 @@ $rlN = Uuid::v7();
 $rlSend($rlP, [['id' => $rlN, 'seq' => 12, 'flag' => 'G', 'lap_ms' => 95000, 'base' => []]]);
 $rlN0 = $rlLap($rlN);
 $rlPost($rlUrl . '/planned-note', $rlC, ['seq' => 12, 'note' => 'box next lap']);
+check((int) $rlRow($rlN)['edit_rev'] === (int) $rlN0['edit_rev'] + 1, 'record locking: a note added by lap number to an existing row counts as a save of that row');
 $rlSend($rlP, [$rlEdit($rlN0, ['fuel_save' => 1])]);
 check($rlRow($rlN)['notes'] === 'box next lap' && (int) $rlRow($rlN)['fuel_save'] === 1 && (int) $rlRow($rlN)['edit_rev'] >= 2,
 	'record locking: a note added by lap number to an existing row is kept when someone saves the lap from an older copy');
@@ -139,6 +140,28 @@ $rlSend($rlC, [$rlEdit($rlLap($rlR), ['fuel_added_l' => 18])]);
 $rlAgain = $rlSend($rlP, [$rlNew]);
 check(!$rlAgain['conflicts'] && in_array($rlR, $rlAgain['saved'], true) && (float) $rlRow($rlR)['fuel_added_l'] === 18.0 && (int) $rlRow($rlR)['lap_ms'] === 95000,
 	'record locking: a new lap resent after it landed keeps what someone changed on it meanwhile');
+
+// What telemetry writes in a lap's notes ("refuel detected") is not someone's change: a crew save over it merges.
+$rlF = Uuid::v7();
+$rlSend($rlP, [['id' => $rlF, 'seq' => 14, 'flag' => 'G', 'lap_ms' => 95000, 'base' => []]]);
+$rlF0 = $rlLap($rlF);
+$a->execute('UPDATE strategy_laps SET notes = :n WHERE team_id = :team_id AND id = :id', ['n' => \RaceWorks\Telemetry::REFUEL_NOTE, 'id' => $rlF]);
+$rlFill = $rlSend($rlP, [$rlEdit($rlF0, ['notes' => 'box, 4 tires', 'fuel_added_l' => 30])]);
+check(!$rlFill['conflicts'] && (float) $rlRow($rlF)['fuel_added_l'] === 30.0 && $rlRow($rlF)['notes'] === 'box, 4 tires · ' . \RaceWorks\Telemetry::REFUEL_NOTE,
+	'record locking: a crew note saved over telemetry\'s "refuel detected" since the copy lands, with telemetry\'s note kept after it');
+$rlF1 = $rlLap($rlF);
+$rlSend($rlC, [$rlEdit($rlF1, ['notes' => 'box, 4 tires, tight'])]);
+$rlFClash = $rlSend($rlP, [$rlEdit($rlF1, ['notes' => 'box, 2 tires'])]);
+check(count($rlFClash['conflicts']) === 1 && $rlRow($rlF)['notes'] === 'box, 4 tires, tight', 'record locking: a note a person changed since still clashes');
+
+// A checklist that sets the run sheet's start fuel is a person's change: it names them.
+$rlList = $a->insert('checklists', ['title' => 'RL pre-race', 'event_id' => $rlEvent, 'plan_id' => $rlPlan]);
+$rlItem = $a->insert('checklist_items', ['checklist_id' => $rlList, 'label' => 'Fuel loaded', 'spec' => json_encode(['link' => 'fuel_next'])]);
+$rlCk = $rlPost('/checklists/' . $rlList . '/items/' . $rlItem, $rlC, ['status' => 'ok', 'value' => ['l' => 44]]);
+$rlWho = json_decode((string) $a->value('SELECT edited_fields FROM strategy_plans WHERE team_id = :team_id AND id = :id', ['id' => $rlPlan]), true)['start_fuel_l'][0] ?? null;
+check($rlCk->status === 200 && (float) $a->value('SELECT start_fuel_l FROM strategy_plans WHERE team_id = :team_id AND id = :id', ['id' => $rlPlan]) === 44.0
+	&& $rlWho === (string) db()->value("SELECT id FROM users WHERE name = 'Cody' ORDER BY created_at DESC LIMIT 1"),
+	'record locking: a checklist setting the start fuel is recorded as that person\'s change to it');
 
 // ── The plan's fields (Fuel plan window) ──
 $rlFp = $rlState($rlP)['plan'];

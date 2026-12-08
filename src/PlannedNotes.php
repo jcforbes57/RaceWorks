@@ -159,6 +159,39 @@ final class PlannedNotes {
 	}
 
 	/** $notes with the segment $auto taken out of a joined note; null when nothing is left. A note without it comes back as it was. */
+	/**
+	 * A person's save of a lap's notes, rebased over what telemetry wrote since their copy: $base, $stored and
+	 * $mine split into segments, those $isAuto says are automatic set apart. When the people's text in $stored is
+	 * still $base's, the notes are not someone else's change: returns [base, mine] to merge with, mine carrying the
+	 * automatic segments telemetry added since (after its own text, which stays whole). Null when someone changed
+	 * the text.
+	 *
+	 * @param callable(string): bool $isAuto
+	 * @return array{0: ?string, 1: ?string}|null
+	 */
+	public static function overAuto(?string $base, ?string $stored, ?string $mine, callable $isAuto): ?array {
+		$parts = fn (?string $n) => array_values(array_filter(explode(self::JOIN, self::trim((string) $n)), fn ($p) => $p !== ''));
+		$people = fn (?string $n) => array_values(array_filter($parts($n), fn ($p) => !$isAuto($p)));
+		if ($people($base) !== $people($stored)) {
+			return null;
+		}
+		if (self::trim((string) $mine) === self::trim((string) $base)) {
+			return [$stored, $stored];
+		}
+		$autoBase = array_values(array_filter($parts($base), $isAuto));
+		$autoStored = array_values(array_filter($parts($stored), $isAuto));
+		// Automatic text telemetry took out since is taken out of mine too; text it added since is kept after mine.
+		// Automatic text this person's copy had and they took out stays out.
+		$out = array_values(array_filter($parts($mine), fn ($p) => !$isAuto($p) || !in_array($p, $autoBase, true) || in_array($p, $autoStored, true)));
+		$notes = $out ? implode(self::JOIN, $out) : null;
+		foreach ($autoStored as $a) {
+			if (!in_array($a, $out, true) && !in_array($a, $autoBase, true)) {
+				$notes = self::foldPlanned($notes, $a);
+			}
+		}
+		return [$stored, $notes === '' ? null : $notes];
+	}
+
 	public static function without(?string $notes, string $auto): ?string {
 		if ($notes === null) {
 			return null;

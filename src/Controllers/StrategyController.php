@@ -736,6 +736,13 @@ final class StrategyController {
 	private function mergeLap(array $row, array $existing, array $base, array $plan, array &$conflicts, string $kind = 'edit'): ?array {
 		$current = $this->lapView($existing);
 		$mine = $this->lapView($row);
+		// Notes telemetry changed since the copy (a refuel, a stop waiting) are not someone's change: mine is
+		// merged over them, keeping them.
+		$notes = PlannedNotes::overAuto($base['notes'] ?? null, $current['notes'], $mine['notes'], [Telemetry::class, 'isAutoNote']);
+		if ($notes !== null) {
+			[$base['notes'], $mine['notes']] = $notes;
+			$row['notes'] = $notes[1];
+		}
 		$keys = array_values(array_unique(array_merge(array_keys($base), array_keys($current), array_keys($mine))));
 		// A stop reading missing from the base was blank there.
 		$base += array_fill_keys($keys, null);
