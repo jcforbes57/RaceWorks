@@ -48,6 +48,7 @@ our car's telemetry if you have its pack. It needs PHP, MySQL and Node.
 ```bash
 RW_DEMO_DB_HOST=127.0.0.1 RW_DEMO_DB_USER=root bin/demo up   # both races as they finished: http://localhost:8090
 bin/demo sim --race 2 --at 45 --speed 4                       # Race 2 live from lap 45, 4x speed
+RW_DEMO_TELEMETRY=~/Code/raceworks-demo-data bin/demo sim      # the same, with our car's telemetry (team members only)
 bin/demo status                                               # the sign-in and each race's screen link
 bin/demo down
 ```

@@ -78,7 +78,8 @@ cmd=${1:-}; shift || true
 case "$cmd" in
 up)
 	write_config; fetch_pit_reports
-	if [ "$(cat "$RUN/mode" 2>/dev/null)" != finished ]; then seed | tee "$RUN/seed.out"; echo finished >"$RUN/mode"; fi
+	if [ "$(cat "$RUN/mode" 2>/dev/null)" != finished ]; then seed | tee "$RUN/seed.out"; echo finished >"$RUN/mode"
+	else $PHP bin/migrate.php; fi   # a kept demo database catches up with the app's migrations (a seed runs them itself)
 	start_app; start_replay; sleep 1; status ;;
 sim)
 	RACE=2; AT=; SPEED=4
