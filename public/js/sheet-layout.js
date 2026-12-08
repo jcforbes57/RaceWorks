@@ -22,11 +22,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory();
+		module.exports = factory(require('./rw-time.js'), require('./rw-dom.js'));
 	} else {
-		root.RWLayout = factory();
+		root.RWLayout = factory(root.RWTime, root.RWDom);
 	}
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (Time, Dom) {
 	'use strict';
 
 	// ── What can be shown or hidden ─────────────────────────────────────────
@@ -348,11 +348,9 @@
 	// ── The Gaps box: from the live session ─────────────────────────────────
 	var TREND_MIN_MS = 50;   // under this a gap is neither closing nor growing
 
-	function secs(ms) { return (Math.abs(ms) / 1000).toFixed(1); }
-
 	function sideParts(x, isAhead, measured) {
 		if (!x || !x.car) { return null; }
-		var gapText = x.lapsApart ? Math.abs(x.lapsApart) + (Math.abs(x.lapsApart) === 1 ? ' lap' : ' laps') : (x.gapMs === null || x.gapMs === undefined ? '—' : secs(x.gapMs) + ' s');
+		var gapText = Time.gapText(x.gapMs === null || x.gapMs === undefined ? null : Math.abs(x.gapMs), x.lapsApart, false);
 		var trend = null;
 		if (typeof x.closing === 'number' && !x.lapsApart) {
 			var change = -x.closing;   // the gap's change per lap: negative when it is shrinking
@@ -363,7 +361,7 @@
 				trend = {
 					dir: closing ? 'closing' : 'away',
 					perLapMs: Math.round(change),
-					text: (closing ? 'closing ' : 'away ') + (change > 0 ? '+' : '−') + secs(change) + ' s/lap',
+					text: (closing ? 'closing ' : 'away ') + Time.gap(change) + ' s/lap',
 					// Closing on the car ahead is good; the car behind closing on us is not.
 					tone: closing === isAhead ? 'good' : 'bad',
 					laps: measured
@@ -530,12 +528,7 @@
 	}
 
 	// The Gaps box.
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined) { e.textContent = text; }
-		return e;
-	}
+	var el = function (tag, cls, text) { return Dom.el(tag, cls, text); };
 	function sideLine(label, s) {
 		var ln = el('div', 'ln');
 		var lk = el('span', 'k', label === 'ahead' ? '▲' : label === 'behind' ? '▼' : label);
@@ -587,7 +580,9 @@
 		paintGaps(pn);
 		return pn;
 	}
-	document.addEventListener('rw:field', function () { paintGaps(); });
+	// rw:field arrives every half second while live.
+	var paintGapsSoon = Dom.throttle(function () { paintGaps(); }, 2000);
+	document.addEventListener('rw:field', paintGapsSoon);
 	setInterval(function () { paintGaps(); }, 5000);   // the age of the data moves on between lines
 
 	// Saving.

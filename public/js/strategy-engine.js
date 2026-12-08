@@ -19,11 +19,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./fuel-anchor.js'));
+		module.exports = factory(require('./fuel-anchor.js'), require('./rw-flags.js'), require('./rw-time.js'));
 	} else {
-		root.RWStrategy = factory(root.RWFuelAnchor);
+		root.RWStrategy = factory(root.RWFuelAnchor, root.RWFlags, root.RWTime);
 	}
-})(typeof self !== 'undefined' ? self : this, function (FuelAnchor) {
+})(typeof self !== 'undefined' ? self : this, function (FuelAnchor, Flags, Time) {
 	'use strict';
 
 	function num(v) {
@@ -1055,8 +1055,8 @@
 			return null;
 		}
 		var usedL = num(live.used_l);
-		var sampleMs = Date.parse(String(live.utc).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(live.utc)) ? '' : 'Z'));
-		if (usedL === null || !(Number(live.trusted) === 1) || !isFinite(sampleMs) || nowMs - sampleMs > LIVE_FUEL_MAX_AGE_MS) {
+		var sampleMs = Time.utcMs(live.utc);
+		if (usedL === null || !(Number(live.trusted) === 1) || sampleMs === null || nowMs - sampleMs > LIVE_FUEL_MAX_AGE_MS) {
 			return null;
 		}
 		var p = normalisePlan(plan);
@@ -1650,62 +1650,14 @@
 		return 'none';
 	}
 
-	/** 95500 → "1:35.500"; 7200000 → "2:00:00.000" with hours. */
+	/** Milliseconds as a lap time ("1:35.500", "0:01:35.500" with withHours): RWTime.lap. */
 	function fmtMs(ms, withHours, decimals) {
-		if (ms === null || ms === undefined || !isFinite(ms)) {
-			return '';
-		}
-		var d = decimals === undefined ? 3 : decimals;
-		var sign = ms < 0 ? '-' : '';
-		ms = Math.abs(Math.round(ms));
-		var h = Math.floor(ms / 3600000);
-		var m = Math.floor((ms % 3600000) / 60000);
-		var s = (ms % 60000) / 1000;
-		var sText = d > 0 ? s.toFixed(d) : String(Math.floor(s));
-		if (s < 10) {
-			sText = '0' + sText;
-		}
-		if (withHours || h > 0) {
-			return sign + h + ':' + (m < 10 ? '0' : '') + m + ':' + sText;
-		}
-		return sign + m + ':' + sText;
+		return Time.lap(ms, decimals, withHours);
 	}
 
-	/** "1:35.5", "95.5", "2:00:00" → milliseconds (null if it can't be read). */
-	/**
-	 * "1:35.500" → 95500 ms. Phone number pads have no colon, so dots and
-	 * commas work too: with two or more, all but the last are colons
-	 * ("1.35.500", "1,35,500"); a single one is the decimal point
-	 * ("95.5", "95,5" = 95.5 s). Server twin: Time::parseDuration.
-	 */
-	function normaliseTime(t) {
-		t = t.replace(/,/g, '.');
-		var parts = t.split('.');
-		if (t.indexOf(':') === -1 && parts.length >= 3) {
-			t = parts.slice(0, -1).join(':') + '.' + parts[parts.length - 1];
-		}
-		return t;
-	}
-
+	/** A typed time ("1:35.500", "95.5", phone-pad "1.35.500") as milliseconds, or null: RWTime.parse. Server twin: Time::parseDuration. */
 	function parseMs(text) {
-		var t = normaliseTime(String(text === undefined || text === null ? '' : text).trim());
-		if (t === '') {
-			return null;
-		}
-		var m = /^(-)?(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
-		if (!m) {
-			return null;
-		}
-		var hours = 0;
-		var minutes = 0;
-		if (m[3] !== undefined) {
-			hours = Number(m[2]);
-			minutes = Number(m[3]);
-		} else if (m[2] !== undefined) {
-			minutes = Number(m[2]);
-		}
-		var ms = Math.round((hours * 3600 + minutes * 60 + Number(m[4])) * 1000);
-		return m[1] ? -ms : ms;
+		return Time.parse(text);
 	}
 
 	/** Median of a list of numbers (null for an empty list). */
@@ -1726,9 +1678,9 @@
 	var CAUTION_LAPS_USED = 5;
 	var CAUTION_LAPS_MIN = 2;
 
-	/** True for a flag text that means a full-course caution (Race Monitor's or the FT200's wording). */
+	/** True for a flag text that means a full-course caution (Race Monitor's, Red Mist's or the FT200's wording): the flag table's call. */
 	function isCautionFlagText(text) {
-		return /yellow|fcy|caution|full[\s-]*course|code[\s-]*(35|60)/i.test(String(text || ''));
+		return Flags.isCaution(text);
 	}
 
 	// Red Mist's track flag codes that are a caution (docs/redmist.md, Flags): 2 Yellow, 7 Code 35, 8 Code 60, 12 Yellow.
@@ -1854,7 +1806,7 @@
 		var rmEnd = num(inp.endMs);
 		var flagAt = num(inp.checkeredAtMs);
 		// A feed that has gone quiet after the race sends no flag text, but the time it turned checkered is kept.
-		var checkered = flagAt !== null || /finish|checker/.test(String(inp.flag || '').toLowerCase());
+		var checkered = flagAt !== null || Flags.kind(inp.flag) === 'checkered';
 		var res = function (over, official, why, lastLap, end) { return { over: over, official: official, why: why, lastLap: lastLap, endMs: end }; };
 		if (crossing === null) {
 			return res(false, false, '', false, rmEnd);
@@ -2099,12 +2051,79 @@
 			.filter(Boolean);
 	}
 
-	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, caution), or null. */
-	function liveFlagBand(text) {
-		if (/\bred\b/i.test(String(text || ''))) {
-			return 'red';
+	/**
+	 * The flag the car is running under, as a sheet flag letter ('G', 'Y', 'R') or null: Race Monitor's live flag while it
+	 * is live and fresh, else the flag receiver's track flag while its telemetry is fresh, by the flag table's precedence.
+	 * o: { official: {live, stale, flag} | null, track: the receiver's track level, telemetryAgeS, staleS }.
+	 */
+	function liveFlagLetter(o) {
+		var off = o.official && o.official.live && !o.official.stale ? o.official.flag : null;
+		var fresh = o.telemetryAgeS !== null && o.telemetryAgeS !== undefined && o.telemetryAgeS <= o.staleS;
+		var track = fresh ? o.track || null : null;
+		return Flags.letter({ official: off, ft200: track, code35: Flags.kind(track) === 'code35' });
+	}
+
+	/**
+	 * What the flag banner shows, one entry per flag worth shouting about: a track flag other than green while it lasts,
+	 * green for greenShownMs after a caution ends, a flag for our car, the flag station's caution, the receiver's warnings.
+	 * t: the telemetry status ({flags: {track, car, local, device}, incidents, car}).
+	 */
+	function flagBannerItems(t, nowMs, greenShownMs) {
+		var f = t && t.flags;
+		if (!f) { return []; }
+		var items = [];
+		var tr = f.track;
+		var trKind = tr ? Flags.kind(tr.level) : null;
+		if (tr && trKind !== null && trKind !== 'green') {
+			items.push({ kind: 'track', level: tr.level, label: tr.label, since: tr.start_ms });
+		} else if (tr && trKind === 'green' && nowMs - tr.start_ms < greenShownMs &&
+			(t.incidents || []).some(function (i) { return i.scope === 'track' && i.end_ms === tr.start_ms; })) {
+			items.push({ kind: 'track', level: 'green', label: 'Green', since: tr.start_ms });
 		}
-		return isCautionFlagText(text) ? 'yellow' : null;
+		if (f.car && f.car.level !== 'none' && f.car.level !== 'info') {
+			items.push({ kind: 'car', level: f.car.level, label: f.car.label + (t.car ? ' · ' + t.car : ''), since: f.car.start_ms, state: f.car.state });
+		}
+		// The flag station the car is passing: shown while it's a caution, never counted as a caution lap.
+		if (f.local && Flags.prop(Flags.kind(f.local.level), 'lapCaution') === true) {
+			items.push({ kind: 'local', level: f.local.level, label: f.local.label + ' · flag station', since: f.local.start_ms });
+		}
+		if (f.device && f.device.level === 'warn') {
+			items.push({ kind: 'device', level: 'warn', label: f.device.label, since: f.device.start_ms });
+		}
+		return items;
+	}
+
+	/**
+	 * What Race Monitor has shown in this session: when its clock reaches 0 (the end it implies) and when its flag first
+	 * turned checkered. prev is the last answer (null for none); returns the new one, or null when Race Monitor isn't live.
+	 * o: {live, stale, flag}; key names the session; togoMs is its time to go (null when none); nowMs the server clock; checkeredAtMs when the flag is first seen checkered (default nowMs: the caller may date it by the leader's crossing).
+	 */
+	function raceEndSeen(prev, o, key, togoMs, nowMs, checkeredAtMs) {
+		if (!o || !o.live) { return null; }
+		var r = prev && prev.session === key ? prev : { session: key, endMs: null, checkeredAtMs: null };
+		if (o.stale) { return r; }
+		var next = { session: r.session, endMs: r.endMs, checkeredAtMs: r.checkeredAtMs };
+		if (togoMs !== null && togoMs > 0) { next.endMs = nowMs + togoMs; }
+		if (Flags.kind(o.flag) === 'checkered') {
+			if (next.checkeredAtMs === null) { next.checkeredAtMs = checkeredAtMs === undefined ? nowMs : checkeredAtMs; }
+		} else {
+			next.checkeredAtMs = null;
+		}
+		return next;
+	}
+
+	/** The clock (seconds) a rival projection counts down: Race Monitor's time to go, else (race not finished, sheet has time) the run sheet's. */
+	function raceClockSource(togoS, flag, sheetLeftS, sourceName) {
+		var feed = sourceName || 'Race Monitor';
+		if (togoS) { return { togo: togoS, clock: feed }; }
+		if (Flags.kind(flag) !== 'checkered' && sheetLeftS > 0) { return { togo: sheetLeftS, clock: 'run sheet' }; }
+		return { togo: togoS, clock: feed };
+	}
+
+	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, Code 60, purple, caution), or null. */
+	function liveFlagBand(text) {
+		var kind = Flags.kind(text);
+		return kind === 'red' ? 'red' : Flags.prop(kind, 'caution') === true ? 'yellow' : null;
 	}
 
 	/**
@@ -2481,6 +2500,10 @@
 		isCautionFlag: isCautionFlag,
 		GREEN_LAPS_RULE: GREEN_LAPS_RULE,
 		liveFlagBand: liveFlagBand,
+		liveFlagLetter: liveFlagLetter,
+		flagBannerItems: flagBannerItems,
+		raceEndSeen: raceEndSeen,
+		raceClockSource: raceClockSource,
 		flagSpans: flagSpans,
 		lapEndsMs: lapEndsMs,
 		msToLap: msToLap,

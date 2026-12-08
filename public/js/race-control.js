@@ -19,12 +19,7 @@
 	var data = null;
 	var seen = null;   // keys of rows already shown
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined && text !== null) { e.textContent = text; }
-		return e;
-	}
+	var el = window.RWDom.el;
 	function key(r) { return [r.time, r.cars.join('/'), r.note, r.penalty].join('|'); }
 	function cars(list) { return list.map(function (c) { return '#' + c; }).join(' / '); }
 	/** "T5" from the sheet's corner ("5", "T5", "Turn 5"; anything else as typed). */
@@ -127,7 +122,7 @@
 		link.href = d.link;
 		link.target = '_blank';
 		link.rel = 'noopener';
-		source.appendChild(document.createTextNode('WRL sheet, '));
+		source.appendChild(document.createTextNode('Series sheet, '));
 		source.appendChild(link);
 		source.appendChild(document.createTextNode((d.auto ? ' (picked for ' + d.day + ')' : '') + (d.fetched ? ' · read ' + d.fetched : '') + (d.stale ? ' · couldn’t refresh, showing the last copy' : '')));
 		drawStrip();

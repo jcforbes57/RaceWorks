@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 
 /**
@@ -255,7 +256,7 @@ final class FuelCommands {
 		Telemetry::write($s, 'strategy_laps', $stop['id'], [
 			'telemetry_pit' => 0, 'is_pit' => 0, 'telemetry_fuel_before_l' => null, 'telemetry_fuel_after_l' => null,
 		] + (PlannedNotes::without($stop['notes'], Telemetry::REFUEL_NOTE) !== $stop['notes'] ? ['notes' => PlannedNotes::without($stop['notes'], Telemetry::REFUEL_NOTE)] : []));
-		$same = fn (mixed $a, mixed $b) => $a !== null && $b !== null && abs((float) $a - (float) $b) < 0.005;
+		$same = fn (mixed $a, mixed $b) => $a !== null && $b !== null && abs((float) $a - (float) $b) < Units::SAME_LITRES;
 		foreach ($rows as $r) {
 			if ((int) $r['seq'] < (int) $stop['seq'] || (int) $r['seq'] >= $undoSeq) {
 				continue;

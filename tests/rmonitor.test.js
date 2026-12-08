@@ -179,4 +179,77 @@ test('changedCells: only a cell whose text differs is a change; a new row has no
 	assert.deepStrictEqual(R.changedCells(['2', '#979', '12'], ['1', '#979', '13']), [0, 2], 'every differing column, no others');
 });
 
+// ── Money rules (hand-worked) ───────────────────────────────────────────────
+const hms = (ms) => `${String(Math.floor(ms / 3600000)).padStart(2, '0')}:${String(Math.floor(ms % 3600000 / 60000)).padStart(2, '0')}:${String(Math.floor(ms % 60000 / 1000)).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+
+test('a $B with a new session id starts afresh; the same id keeps the field', () => {
+	const s = new R.Session();
+	s.feed(['$B,7,"Practice"', '$A,"1","44","1","Ann","A","USA",2', '$G,1,"1",5,"00:10:00.000"'].join('\n'));
+	s.feed('$B,7,"Practice"');
+	assert.strictEqual(Object.keys(s.cars).length, 1, 'the same session id keeps its cars');
+	s.feed('$B,8,"Race"');
+	assert.deepStrictEqual([Object.keys(s.cars).length, s.name, s.sessionId], [0, 'Race', '8']);
+});
+
+test('the race clock\'s start moves earlier by any amount, later only by a restart over 5 s', () => {
+	const s = new R.Session();
+	const f = (raceMs, now) => s.feed(`$F,9,"01:00:00","12:00:00","${hms(raceMs)}","Green"`, now);
+	f(600000, 1000000);
+	assert.strictEqual(s.startedAt, 400000);
+	f(603000, 1006000);   // late by 3 s: the same start, the report was late
+	assert.strictEqual(s.startedAt, 400000);
+	f(610000, 1009000);   // started 399,000: earlier, taken
+	assert.strictEqual(s.startedAt, 399000);
+	f(30000, 1200000);    // 1,170,000 is 771 s after: the clock restarted
+	assert.strictEqual(s.startedAt, 1170000);
+});
+
+test('laps down: a car whose lap n ended at the same race time as ours is a lap down', () => {
+	const leader = { laps: 11, totalMs: 1000000, history: [{ laps: 10, totalMs: 900000 }] };
+	const other = { laps: 10, totalMs: 1000000, history: [] };
+	assert.deepStrictEqual(R.gap(leader, other), { ms: 100000, laps: 1 });
+	other.totalMs = 1000001;
+	assert.deepStrictEqual(R.gap(leader, other), { ms: 100001, laps: 1 });
+	other.totalMs = 999999;
+	assert.deepStrictEqual(R.gap(leader, other), { ms: 99999, laps: 0 }, 'one ms ahead of the leader\'s lap 11: a time gap');
+});
+
+test('pit ghost: a car exactly at our time after the stop is ahead of us', () => {
+	const s = new R.Session();
+	s.feed(['$B,1,"Race"', '$A,"1","11","1","Us","A","USA",1', '$A,"2","22","2","Them","B","USA",1', '$A,"3","33","3","Far","C","USA",1',
+		`$G,1,"1",10,"${hms(1000000)}"`, `$G,2,"2",10,"${hms(1050000)}"`, `$G,3,"3",10,"${hms(1050001)}"`].join('\n'));
+	const g = R.pitGhost(s, '11', 50000);
+	assert.strictEqual(g.position, 2);
+	assert.deepStrictEqual([g.ahead.car.number, g.ahead.gapMs, g.behind.car.number, g.behind.gapMs], ['22', 0, '33', 1]);
+});
+
+test('around: a gap closing by 50 ms a lap or less gives no catch laps; faster does', () => {
+	const mk = (perLap) => {
+		const s = new R.Session();
+		const lines = ['$B,1,"Race"', '$A,"1","11","1","Us","A","USA",1', '$A,"2","22","2","Ahead","B","USA",1'];
+		// Us: 100 s laps. The car ahead is 10 s up on lap 1 and its lead shrinks by perLap ms each lap.
+		for (let lap = 1; lap <= 4; lap++) {
+			lines.push(`$G,1,"2",${lap},"${hms(lap * 100000 - 10000 + (lap - 1) * perLap)}"`, `$G,2,"1",${lap},"${hms(lap * 100000)}"`);
+		}
+		s.feed(lines.join('\n'));
+		return R.around(s, '11').ahead;
+	};
+	const slow = mk(50);
+	assert.strictEqual(slow.closing, 50);
+	assert.strictEqual(slow.catchLaps, null);
+	const fast = mk(100);
+	assert.strictEqual(fast.closing, 100);
+	assert.strictEqual(fast.catchLaps, 9700 / 100);
+});
+
+test('a repeated lap report adds no history point', () => {
+	const s = new R.Session();
+	s.feed('$A,"1","11","1","Us","A","USA",1');
+	s.feed(`$G,1,"1",5,"${hms(600000)}"`);
+	s.feed(`$G,1,"1",5,"${hms(600000)}"`);
+	assert.strictEqual(s.cars['1'].history.length, 1);
+	s.feed(`$G,1,"1",6,"${hms(700000)}"`);
+	assert.deepStrictEqual(s.cars['1'].history, [{ laps: 5, totalMs: 600000 }, { laps: 6, totalMs: 700000 }]);
+});
+
 console.log(`${passed} RMonitor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

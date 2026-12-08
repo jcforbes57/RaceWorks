@@ -23,8 +23,8 @@ use RaceWorks\Telemetry;
 use RaceWorks\Timing;
 
 /**
- * Run sheets (formerly "strategy"): the live lap log, in practice,
- * qualifying or race mode. URLs and code keep the strategy name.
+ * Run sheets: the live lap log, in practice, qualifying or race mode.
+ * URLs and code call them strategy plans.
  *
  * One person at a time is "in control" and types laps; everyone else views.
  * Control is a lock on the plan row (editor_user_id + editor_seen_at): the
@@ -86,8 +86,7 @@ final class StrategyController {
 				flash('Saved.');
 				return redirect('/strategy/' . $id);
 			} else {
-				$meta = json_decode($row['columns_json'], true);
-				$blocks = json_decode($row['rows_json'], true);
+				[$meta, $blocks] = self::loggerImport($row);
 				$meta['block'] = max(0, min(count($blocks) - 1, (int) $request->post('block', $meta['block'])));
 				$show = array_values(array_intersect((array) $request->post('show', []), $meta['columns']));
 				scope()->update('strategy_logger', $row['id'], ['columns_json' => json_encode($meta, JSON_UNESCAPED_UNICODE)]);
@@ -98,8 +97,7 @@ final class StrategyController {
 			}
 		}
 		$liveColumns = $row ? [] : Telemetry::liveColumns(scope(), $plan);
-		$meta = $row ? json_decode($row['columns_json'], true) : ($liveColumns ? ['columns' => $liveColumns, 'block' => 0] : null);
-		$blocks = $row ? json_decode($row['rows_json'], true) : [];
+		[$meta, $blocks] = $row ? self::loggerImport($row) : [$liveColumns ? ['columns' => $liveColumns, 'block' => 0] : null, []];
 		return view('strategy/logger', [
 			'title' => 'Logger data · ' . $plan['name'],
 			'nav' => 'strategy',
@@ -112,6 +110,19 @@ final class StrategyController {
 			'live' => (bool) $liveColumns,
 			'error' => $error,
 		]);
+	}
+
+	/**
+	 * A stored CSV import: [meta {columns, block, ...}, session blocks]. A row that is corrupt or empty reads as an
+	 * import with no columns and no blocks.
+	 */
+	private static function loggerImport(array $row): array {
+		$meta = json_decode((string) $row['columns_json'], true);
+		$blocks = json_decode((string) $row['rows_json'], true);
+		$meta = is_array($meta) ? $meta : [];
+		$meta['columns'] = is_array($meta['columns'] ?? null) ? array_values(array_filter($meta['columns'], 'is_string')) : [];
+		$meta['block'] = (int) ($meta['block'] ?? 0);
+		return [$meta, is_array($blocks) ? array_values(array_filter($blocks, 'is_array')) : []];
 	}
 
 	/** Remove a CSV import, so the sheet shows live telemetry channels instead. */
@@ -128,7 +139,7 @@ final class StrategyController {
 	}
 
 	private function bumpPlan(string $id): void {
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+		\RaceWorks\Plans::touch(scope(), $id);
 	}
 
 	/**
@@ -149,8 +160,7 @@ final class StrategyController {
 			$live = (new Telemetry(scope()))->liveLogger($plan, $shown, $afterMs);
 			return ['live' => true, 'columns' => $shown, 'byTelemetry' => (object) $live['laps'], 'since' => $afterMs, 'cursor' => $live['cursor']];
 		}
-		$meta = json_decode($row['columns_json'], true);
-		$blocks = json_decode($row['rows_json'], true);
+		[$meta, $blocks] = self::loggerImport($row);
 		$keep = array_flip(array_merge($shown, preg_grep('/fuel.?lap|fuellap|fuel.?per.?lap/i', $meta['columns']) ?: []));
 		$laps = [];
 		foreach ($blocks[$meta['block']] ?? [] as $r) {
@@ -370,24 +380,14 @@ final class StrategyController {
 			'nav' => 'strategy',
 			'wide' => true,
 			'bodyClass' => 'run-sheet',
+			'head' => partial('strategy/_scripts', ['part' => 'head']),
 			'plan' => $plan,
 			'event' => $event,
 			'entry' => $entry,
-			// The field from Race Monitor (public/js/field-timing.js): the race, our
-			// car, every car we have entered, and what a stop costs.
-			'fieldTiming' => $event['race_monitor_race'] ? [
-				'race' => $event['race_monitor_race'],
-				'car' => $entry['race_number'] ?? null,
-				'ours' => array_values(array_filter(array_map('strval', scope()->column(
-					'SELECT race_number FROM event_entries WHERE team_id = :team_id AND event_id = :event AND race_number IS NOT NULL', ['event' => $event['id']],
-				)))),
-				'pitLossMs' => (int) $plan['pit_lane_ms'] + max((int) $plan['min_stop_ms'], (int) round((float) $plan['full_fill_seconds'] * 1000)),
-				'host' => (string) ($_SERVER['HTTP_HOST'] ?? ''),
-				// Sends our car's laps to the server (kept for the car; fill the log when on).
-				'post' => can('strategy.edit') && !empty($entry['race_number']) ? '/strategy/' . $plan['id'] . '/timing' : null,
-				// Live timing on for this sheet: off, no screen reads Race Monitor.
-				'on' => (bool) $plan['timing_fill'],
-			] : null,
+			// The field from live timing (public/js/field-timing.js).
+			'fieldTiming' => self::fieldTimingBoot($event, $plan, $entry['race_number'] ?? null,
+				(int) $plan['pit_lane_ms'] + max((int) $plan['min_stop_ms'], (int) round((float) $plan['full_fill_seconds'] * 1000)),
+				can('strategy.edit') && !empty($entry['race_number']) ? '/strategy/' . $plan['id'] . '/timing' : null),
 			'zone' => Lookup::eventZone($event),
 			'telemetry' => $telemetry,
 			'stream' => Stream::forPlan(scope(), $plan),
@@ -528,7 +528,7 @@ final class StrategyController {
 		FuelJugs::ensureStops(scope(), $plan['id']);
 		self::syncTrackSession(scope(), $plan);
 		$this->saveSummary($plan['id'], $request->json()['summary'] ?? null);
-		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+		$revision = \RaceWorks\Plans::revision(scope(), $plan['id']);
 		return Response::json([
 			'ok' => true,
 			'revision' => $revision,
@@ -561,7 +561,7 @@ final class StrategyController {
 			'ok' => true,
 			// 'row': the lap's row appeared first and took the text as part of its notes.
 			'appended' => $where === 'row',
-			'revision' => (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]),
+			'revision' => \RaceWorks\Plans::revision(scope(), $plan['id']),
 			'planned_notes' => (object) PlannedNotes::forPlan(scope(), $plan['id']),
 		]);
 	}
@@ -645,10 +645,7 @@ final class StrategyController {
 			LapDriver::cascade($s, $plan['id'], $rid, $was);
 		}
 		Telemetry::reconcile($s, $plan['id']);
-		$s->execute(
-			'UPDATE strategy_plans SET revision = revision + 1, editor_seen_at = :now WHERE id = :id AND team_id = :team_id',
-			['id' => $plan['id'], 'now' => Time::nowUtc()],
-		);
+		\RaceWorks\Plans::touch($s, $plan['id'], ['editor_seen_at' => Time::nowUtc()]);
 	}
 
 	/**
@@ -715,14 +712,95 @@ final class StrategyController {
 	}
 
 	/**
-	 * Official laps for this sheet's car, sent by the page's Race Monitor
-	 * feed (field-timing.js): {session: {key, name}, car, sent_ms, laps:
+	 * What field-timing.js needs for a run sheet (or its track map): the
+	 * event's live timing (its Red Mist event, the primary, and its Race
+	 * Monitor race, the backup; either may be missing), our car, every car we
+	 * have entered, what a stop costs, and where to send our laps (null: this
+	 * page doesn't). Null when the event has neither source.
+	 */
+	public static function fieldTimingBoot(array $event, array $plan, mixed $car, int $pitLossMs, ?string $post): ?array {
+		$race = $event['race_monitor_race'] ?: null;
+		$redmist = $event['redmist_event'] ? (int) $event['redmist_event'] : null;
+		if ($race === null && $redmist === null) {
+			return null;
+		}
+		return [
+			'race' => $race,
+			'redmist' => $redmist,
+			'car' => $car === null || $car === '' ? null : (string) $car,
+			'ours' => array_values(array_filter(array_map('strval', scope()->column(
+				'SELECT race_number FROM event_entries WHERE team_id = :team_id AND event_id = :event AND race_number IS NOT NULL', ['event' => $event['id']],
+			)))),
+			'pitLossMs' => $pitLossMs,
+			'host' => (string) ($_SERVER['HTTP_HOST'] ?? ''),
+			// Sends our car's laps to the server (kept for the car; fill the log when on).
+			'post' => $post,
+			// Live timing on for this sheet: off, no screen reads Red Mist or Race Monitor.
+			'on' => (bool) $plan['timing_fill'],
+			// Where the page gets a Red Mist token; null reads Red Mist anonymously.
+			'redmistToken' => $redmist !== null && \RaceWorks\RedMistToken::configured() ? url('/strategy/' . $plan['id'] . '/redmist-token') : null,
+		];
+	}
+
+	/**
+	 * A Red Mist access token for this sheet's live timing:
+	 * {token, expires_utc}, or {token: null} when none can be had (no
+	 * credentials, or Red Mist refused), and the page reads anonymously.
+	 * Read-only and not cached by the browser; anyone who can see the sheet.
+	 */
+	public function redmistToken(Request $request, string $id): Response {
+		$this->plan($id);
+		return Response::json(\RaceWorks\RedMistToken::get() ?? ['token' => null, 'expires_utc' => null]);
+	}
+
+	/**
+	 * Our car's pit stops from Red Mist's pit report for the session the sheet was timed in:
+	 * {stops: [{lap, endLap, inMs, outMs, durationMs}], live, fetched_at}, or 404 when the sheet has no car
+	 * number, no Red Mist lap, or Red Mist has no report. The window reads it for each stop's total time.
+	 */
+	public function pitStops(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$car = $plan['entry_id'] ? scope()->one('SELECT asset_id, race_number FROM event_entries WHERE team_id = :team_id AND id = :e', ['e' => $plan['entry_id']]) : null;
+		// The session the sheet was set to, under the key its laps are kept (an alias maps to it); else the one most of its laps came from.
+		$key = (string) ($plan['timing_session'] ?? '');
+		if ($key !== '' && $car) {
+			$alias = scope()->one('SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :a AND alias_key = :k', ['a' => $car['asset_id'], 'k' => $key]);
+			$key = $alias ? (string) $alias['session_key'] : $key;
+		}
+		if (\RaceWorks\RedMistPitStops::idsOf($key) === null) {
+			$laps = scope()->one(
+				"SELECT tl.session_key FROM strategy_laps sl JOIN timing_laps tl ON tl.id = sl.timing_lap_id
+				 WHERE sl.team_id = :team_id AND sl.plan_id = :p AND sl.deleted_at IS NULL AND tl.source = 'redmist'
+				 GROUP BY tl.session_key ORDER BY COUNT(*) DESC LIMIT 1",
+				['p' => $plan['id']],
+			);
+			$key = $laps ? (string) $laps['session_key'] : '';
+		}
+		$ids = \RaceWorks\RedMistPitStops::idsOf($key);
+		$number = $car ? trim((string) $car['race_number']) : '';
+		$got = $ids !== null && $number !== '' ? \RaceWorks\RedMistPitStops::report($ids[0], $ids[1]) : null;
+		if ($got === null) {
+			return Response::json(['error' => 'No Red Mist pit report for this sheet'], 404);
+		}
+		return Response::json([
+			'stops' => \RaceWorks\RedMistPitStops::stopsOf($got['report'], $number),
+			'live' => ($got['report']['sessionStillLive'] ?? false) === true,
+			'fetched_at' => $got['fetched_at'] * 1000,
+		]);
+	}
+
+	/**
+	 * Official laps for this sheet's car, sent by the page's live timing
+	 * (field-timing.js, Red Mist or Race Monitor): {session: {key, name}, car, sent_ms, laps:
 	 * [{lap, lap_ms, total_ms, crossed_ms}]}. crossed_ms is on the browser's
 	 * clock; sent_ms (the browser's clock when sent) puts it on the server's.
 	 * Any browser with strategy.edit may send: a lap is kept once per car.
 	 */
 	public function timing(Request $request, string $id): Response {
 		$plan = $this->plan($id);
+		if (($refused = $this->notWriter($plan)) !== null) {
+			return $refused;
+		}
 		$body = $request->json();
 		$entry = $plan['entry_id'] ? scope()->one('SELECT asset_id, race_number FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
 		$car = trim((string) ($body['car'] ?? ''));
@@ -740,9 +818,10 @@ final class StrategyController {
 		$name = mb_substr(trim((string) ($body['session']['name'] ?? '')), 0, 120) ?: null;
 		$timing = new Timing(scope());
 		$result = $timing->record($plan, $entry['asset_id'], $car, $key, $name, $laps);
+		$key = $result['session'];
 		$timing->classBest($key, $name, $body['class_best'] ?? null);
 		Timing::noteSession(scope(), $plan, $key, is_array($body['class_best'] ?? null) ? (string) ($body['class_best']['class'] ?? '') : null);
-		return Response::json(['ok' => true] + $result + ['revision' => (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $id])]);
+		return Response::json(['ok' => true] + $result + ['revision' => \RaceWorks\Plans::revision(scope(), $id)]);
 	}
 
 	/**
@@ -803,9 +882,8 @@ final class StrategyController {
 	}
 
 	/**
-	 * The manual "Log as session" button from before laps synced the session
-	 * on their own; kept so an old bookmark or a sheet open from before still
-	 * works.
+	 * Sync the run sheet's track session now. Laps keep it in sync on their
+	 * own; no page links here, and a POST to it syncs and redirects.
 	 */
 	public function logSession(Request $request, string $id): Response {
 		$plan = $this->plan($id);
@@ -928,9 +1006,12 @@ final class StrategyController {
 		return $out;
 	}
 
-	/** The page sends its summary when the stored one is out of date (e.g. a sheet from before 017). */
+	/** The editor's page sends its summary when the stored one is out of date. */
 	public function summary(Request $request, string $id): Response {
 		$plan = $this->plan($id);
+		if (($refused = $this->notWriter($plan)) !== null) {
+			return $refused;
+		}
 		$this->saveSummary($plan['id'], $request->json()['summary'] ?? null);
 		return Response::json(['ok' => true]);
 	}
@@ -1193,7 +1274,7 @@ final class StrategyController {
 			}
 			scope()->update('event_assignments', $assignment['id'], $data);
 		}
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE team_id = :team_id AND event_id = :event', ['event' => $plan['event_id']]);
+		\RaceWorks\Plans::touchEvent(scope(), $plan['event_id']);
 		flash('Driver fuel rates saved. Every plan at this event uses them.');
 		return redirect('/strategy/' . $id . '#driver-rates');
 	}
@@ -1233,7 +1314,7 @@ final class StrategyController {
 		// Always one step, even with nothing changed: the sheet adopts a
 		// revision exactly one past its own, so any other change (a telemetry
 		// lap) still shows up as a gap it fetches.
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+		\RaceWorks\Plans::touch(scope(), $id);
 		$fresh = $this->plan($id);
 		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh), 'warning' => $warning]);
 	}
@@ -1446,8 +1527,8 @@ final class StrategyController {
 				scope()->update('strategy_plans', $plan['id'], ['tire_summary' => $summary], false);
 			}
 		}
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
-		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+		\RaceWorks\Plans::touch(scope(), $plan['id']);
+		$revision = \RaceWorks\Plans::revision(scope(), $plan['id']);
 		return Response::json(['ok' => true, 'revision' => $revision, 'runs' => $this->runs($plan['id'])]);
 	}
 
@@ -1580,14 +1661,23 @@ final class StrategyController {
 		$body = $request->json();
 		$tires = RunSheetTires::clean(scope(), $body['set_id'] ?? null, $body['tires'] ?? null);
 		scope()->update('strategy_plans', $id, ['start_tires' => $tires ? json_encode($tires) : null]);
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+		\RaceWorks\Plans::touch(scope(), $id);
 		RunSheetTires::rebuild(scope(), $id);
 		RunSheetTires::syncInstalled(scope(), $id);
-		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+		$revision = \RaceWorks\Plans::revision(scope(), $id);
 		return Response::json(['ok' => true, 'revision' => $revision, 'plan' => $this->planPayload($this->plan($id))]);
 	}
 
 	/** @return array{user_id: ?string, name: ?string, active: bool, is_me: bool, seen_at: ?string} */
+	/**
+	 * Official laps and the summary come from one screen: the one holding the editor lock. Every other screen's post
+	 * is refused (409), so N open screens are one writer, not N.
+	 */
+	private function notWriter(array $plan): ?Response {
+		$editor = $this->editorInfo($plan);
+		return $editor['is_me'] ? null : Response::json(['error' => 'not_editor', 'editor' => $editor], 409);
+	}
+
 	private function editorInfo(array $plan): array {
 		$active = $plan['editor_user_id'] !== null && $plan['editor_seen_at'] !== null
 			&& strtotime($plan['editor_seen_at']) >= time() - self::LOCK_SECONDS;

@@ -10,12 +10,7 @@
 	var box = document.getElementById('strat-weather');
 	if (!box) { return; }
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined && text !== null) { e.textContent = text; }
-		return e;
-	}
+	var el = window.RWDom.el;
 
 	function draw(w) {
 		box.textContent = '';

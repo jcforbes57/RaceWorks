@@ -10,7 +10,6 @@
 $full = !empty($full);
 $popLink = $popLink ?? true;
 ?>
-<link rel="stylesheet" href="<?= e(asset('css/track-map.css')) ?>">
 <?php if ($full): ?>
 <section class="track-map tm-full" id="track-map" data-url="<?= e('/strategy/' . $plan['id'] . '/map.json') ?>" data-car="<?= e((string) ($car ?? '')) ?>">
 	<?= nav_up([[$event['name'], '/events/' . $event['id'] . '/strategy'], [$plan['name'], '/strategy/' . $plan['id']]]) ?>
@@ -51,9 +50,3 @@ $popLink = $popLink ?? true;
 		<ul class="tm-notes"></ul>
 	<?php help_end('track-map-key'); ?>
 <?= $full ? '</section>' : '</details>' ?>
-<script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>
-<script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>
-<script src="<?= e(asset('js/track-map-draw.js')) ?>" defer></script>
-<script src="<?= e(asset('js/map-anim-core.js')) ?>" defer></script>
-<script src="<?= e(asset('js/map-anim.js')) ?>" defer></script>
-<script src="<?= e(asset('js/track-map.js')) ?>" defer></script>

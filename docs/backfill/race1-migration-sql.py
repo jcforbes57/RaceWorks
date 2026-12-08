@@ -1,5 +1,5 @@
 import json
-# Builds migrations/045_race1_dash_backfill.sql from the Race1 readings, with
+# Builds bin/one-off/race1-20261205-dash-backfill.sql from the Race1 readings, with
 # DashBackfill's rules written as SQL conditions. Run from the repository root:
 #     python3 docs/backfill/race1-migration-sql.py
 PLAN = '01a229e5-92f2-7227-934e-8a35ba6b3c5e'
@@ -18,7 +18,7 @@ target = f"""strategy_laps l
 		AND l.deleted_at IS NULL
 		AND l.is_pit = 0
 		AND l.dash_fuel_used_l IS NULL"""
-sql = f"""-- 045_race1_dash_backfill.sql — Race1 (WRL COTA, 2026-12-05): fill the run
+sql = f"""-- race1-20261205-dash-backfill.sql — Race1 (WRL COTA, 2026-12-05): fill the run
 -- sheet's blank Used dash cells from the bridge's readings that arrived too
 -- late for the live ingest (link holes). Same rules as bin/dash-backfill.php
 -- (src/DashBackfill.php): only rows that exist, aren't pit rows and have no
@@ -47,5 +47,5 @@ UPDATE {target.replace('WHERE', 'SET l.dash_fuel_used_l = r.used, l.telemetry_fu
 -- 3. Open run sheets reload.
 UPDATE strategy_plans SET revision = revision + 1 WHERE id = '{PLAN}';
 """
-open('migrations/045_race1_dash_backfill.sql', 'w').write(sql)
+open('bin/one-off/race1-20261205-dash-backfill.sql', 'w').write(sql)
 print(len(keep), 'readings')

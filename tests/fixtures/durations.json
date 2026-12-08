@@ -1,0 +1,179 @@
+{
+	"_about": "Durations both Core\\Time and RWTime must give: duration(ms, withHours, decimals) = text, and parse(text) = ms.",
+	"duration": [
+		{
+			"ms": 95500,
+			"decimals": 3,
+			"withHours": false,
+			"text": "1:35.500"
+		},
+		{
+			"ms": 95500,
+			"decimals": 1,
+			"withHours": false,
+			"text": "1:35.5"
+		},
+		{
+			"ms": 95500,
+			"decimals": 0,
+			"withHours": false,
+			"text": "1:36"
+		},
+		{
+			"ms": 119960,
+			"decimals": 1,
+			"withHours": false,
+			"text": "2:00.0"
+		},
+		{
+			"ms": 69970,
+			"decimals": 1,
+			"withHours": false,
+			"text": "1:10.0"
+		},
+		{
+			"ms": 59960,
+			"decimals": 1,
+			"withHours": false,
+			"text": "1:00.0"
+		},
+		{
+			"ms": 59960,
+			"decimals": 2,
+			"withHours": false,
+			"text": "0:59.96"
+		},
+		{
+			"ms": 59996,
+			"decimals": 2,
+			"withHours": false,
+			"text": "1:00.00"
+		},
+		{
+			"ms": 59500,
+			"decimals": 3,
+			"withHours": false,
+			"text": "0:59.500"
+		},
+		{
+			"ms": 0,
+			"decimals": 3,
+			"withHours": false,
+			"text": "0:00.000"
+		},
+		{
+			"ms": 5000,
+			"decimals": 3,
+			"withHours": false,
+			"text": "0:05.000"
+		},
+		{
+			"ms": 3723250,
+			"decimals": 3,
+			"withHours": false,
+			"text": "1:02:03.250"
+		},
+		{
+			"ms": 7200000,
+			"decimals": 3,
+			"withHours": true,
+			"text": "2:00:00.000"
+		},
+		{
+			"ms": 95500,
+			"decimals": 3,
+			"withHours": true,
+			"text": "0:01:35.500"
+		},
+		{
+			"ms": 3599960,
+			"decimals": 1,
+			"withHours": false,
+			"text": "1:00:00.0"
+		},
+		{
+			"ms": -1500,
+			"decimals": 1,
+			"withHours": false,
+			"text": "-0:01.5"
+		},
+		{
+			"ms": -95500,
+			"decimals": 3,
+			"withHours": false,
+			"text": "-1:35.500"
+		},
+		{
+			"ms": -20,
+			"decimals": 1,
+			"withHours": false,
+			"text": "0:00.0"
+		},
+		{
+			"ms": 119996,
+			"decimals": 0,
+			"withHours": false,
+			"text": "2:00"
+		},
+		{
+			"ms": 61499,
+			"decimals": 0,
+			"withHours": false,
+			"text": "1:01"
+		}
+	],
+	"parse": [
+		{
+			"text": "95.5",
+			"ms": 95500
+		},
+		{
+			"text": "1:35.5",
+			"ms": 95500
+		},
+		{
+			"text": "1:35.500",
+			"ms": 95500
+		},
+		{
+			"text": "2:00:00",
+			"ms": 7200000
+		},
+		{
+			"text": "0:40:00.000",
+			"ms": 2400000
+		},
+		{
+			"text": "-1:05.2",
+			"ms": -65200
+		},
+		{
+			"text": "1:02:03",
+			"ms": 3723000
+		},
+		{
+			"text": "1.35.5",
+			"ms": 95500
+		},
+		{
+			"text": "1,35,500",
+			"ms": 95500
+		},
+		{
+			"text": "95,5",
+			"ms": 95500
+		},
+		{
+			"text": "",
+			"ms": null
+		},
+		{
+			"text": "abc",
+			"ms": null
+		},
+		{
+			"text": "1:2:3:4",
+			"ms": null
+		}
+	]
+}

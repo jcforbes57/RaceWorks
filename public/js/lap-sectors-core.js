@@ -27,8 +27,8 @@
  * refuses leaves the time-based bar as it always was.
  */
 (function (root, factory) {
-	if (typeof module === 'object' && module.exports) { module.exports = factory(); } else { root.LapSectors = factory(); }
-}(typeof self !== 'undefined' ? self : this, function () {
+	if (typeof module === 'object' && module.exports) { module.exports = factory(require('./rw-time.js')); } else { root.LapSectors = factory(root.RWTime); }
+}(typeof self !== 'undefined' ? self : this, function (Time) {
 	'use strict';
 
 	/** A GPS fix older than this (at the time of drawing) is not where the car is: use the time-based bar. */
@@ -283,18 +283,13 @@
 		return x.predictedMs - x.expectedMs <= PACE_BAND_MS ? 'ahead' : 'slow';
 	}
 
-	function pad(n, w) { return ('000' + n).slice(-w); }
 	/** A sector time: 34.512, or 1:02.341 from a minute. */
 	function fmtSplit(ms) {
-		if (ms === null || ms === undefined || !isFinite(ms)) { return '–'; }
-		var t = Math.round(ms), m = Math.floor(t / 60000), s = Math.floor(t % 60000 / 1000);
-		return m > 0 ? m + ':' + pad(s, 2) + '.' + pad(t % 1000, 3) : s + '.' + pad(t % 1000, 3);
+		return ms === null || ms === undefined || !isFinite(ms) ? '–' : Time.split(ms, 3);
 	}
-	/** A difference: +0.123 or −0.123 (a real minus sign). */
+	/** A difference: +0.123 or −0.123 (a real minus sign); zero is 0.000. */
 	function fmtDelta(ms) {
-		if (ms === null || ms === undefined || !isFinite(ms)) { return ''; }
-		var t = Math.round(Math.abs(ms)), m = Math.floor(t / 60000), s = Math.floor(t % 60000 / 1000);
-		return (ms < 0 ? '−' : '+') + (m > 0 ? m + ':' + pad(s, 2) : s) + '.' + pad(t % 1000, 3);
+		return Time.gap(ms, { decimals: 3 });
 	}
 
 	return {

@@ -388,7 +388,21 @@
 		}
 	})();
 
-	window.RW = { uuid: uuid, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta, send: send, follow: follow,
+	/**
+	 * Whether every named global exists. When one is missing, logs one timestamped warning naming it, so a page
+	 * script that gives up for want of a dependency says which (the script list is templates/strategy/_scripts.php).
+	 */
+	var warned = {};
+	function needs(script, names) {
+		var missing = names.filter(function (n) { return !window[n]; });
+		if (missing.length && !warned[script]) {
+			warned[script] = true;
+			console.warn(new Date().toISOString() + ' ' + script + ' not started: missing ' + missing.join(', '));
+		}
+		return !missing.length;
+	}
+
+	window.RW = { uuid: uuid, needs: needs, url: url, postJSON: postJSON, getJSON: getJSON, meta: meta, send: send, follow: follow,
 		submit: submit, problem: problem, focusKey: focusKey, findFocus: findFocus, errorText: errorText,
 		anchorOf: anchorOf, keepAnchor: keepAnchor, TIMEOUT_MS: TIMEOUT_MS };
 

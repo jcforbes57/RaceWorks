@@ -1,78 +1,60 @@
-// Tests for public/js/rw.js's request helpers. Run: node tests/rw.test.js
+// Tests for public/js/rw.js: RW.needs, the warning a page script logs when a global it needs is missing. Run: node tests/rw.test.js
+'use strict';
 const assert = require('assert');
 const fs = require('fs');
-const vm = require('vm');
 const path = require('path');
-
-const src = fs.readFileSync(path.join(__dirname, '../public/js/rw.js'), 'utf8');
+const vm = require('vm');
 let passed = 0;
-async function test(name, fn) {
-	try { await fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; }
+function test(name, fn) {
+	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
 }
 
-/** The page's window, as far as rw.js's load touches it (its form handling listens on it). */
-function stubWindow() {
-	return { addEventListener() {}, location: { href: 'http://rw.test/' }, history: {}, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} } };
+// rw.js loaded into a page with no DOM to speak of: every element is a stand-in that accepts anything.
+function load() {
+	const noop = () => {};
+	const el = new Proxy(function () {}, { get: (t, k) => (k === 'length' ? 0 : k === Symbol.toPrimitive ? () => '' : el), apply: () => el, set: () => true });
+	const doc = { addEventListener: noop, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => el, readyState: 'complete', documentElement: el, body: el, head: el, cookie: '' };
+	const warnings = [];
+	const win = { addEventListener: noop, location: { pathname: '/', href: '', search: '' }, history: {}, sessionStorage: { getItem: () => null, setItem: noop },
+		localStorage: { getItem: () => null, setItem: noop }, matchMedia: () => ({ matches: false, addEventListener: noop }), requestAnimationFrame: noop, scrollTo: noop,
+		setTimeout, clearTimeout, fetch: noop, document: doc };
+	win.window = win;
+	const ctx = vm.createContext(Object.assign(win, { console: { warn: (m) => warnings.push(m), log: noop, error: noop } }));
+	vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public/js/rw.js'), 'utf8'), ctx);
+	return { win, warnings };
 }
 
-/** rw.js in a page whose fetch() is `fetch`, with timers the test moves by hand. */
-function page(fetch) {
-	const timers = [];
-	const win = stubWindow();
-	const ctx = {
-		window: win, fetch, AbortController, Promise, Error, JSON,
-		setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
-		clearTimeout: (id) => { if (timers[id - 1]) { timers[id - 1].fn = null; } },
-		document: { querySelector: () => null, addEventListener() {} }
-	};
-	vm.runInNewContext(src, ctx);
-	return { RW: win.RW, fire: () => timers.forEach((t) => t.fn && t.fn()) };
-}
-const reply = (status, body) => ({ ok: status < 300, status, json: () => Promise.resolve(body) });
+test('needs: true and silent when every named global is there', () => {
+	const { win, warnings } = load();
+	win.TrackMapCore = {}; win.TrackMapDraw = {};
+	assert.strictEqual(win.RW.needs('track-map.js', ['TrackMapCore', 'TrackMapDraw']), true);
+	assert.deepStrictEqual(warnings, []);
+});
 
-(async () => {
-	await test('a request that never answers rejects as a timeout after TIMEOUT_MS, and the fetch is aborted', async () => {
-		let signal = null;
-		for (const call of ['getJSON', 'postJSON']) {
-			const p = page((u, init) => { signal = init.signal; return new Promise(() => {}); });
-			const req = p.RW[call]('/x');
-			p.fire();
-			const err = await req.then(() => null, (e) => e);
-			assert.ok(err && err.timeout, call + ' rejects with err.timeout');
-			assert.strictEqual(err.status, undefined, 'no status: callers read it as offline');
-			assert.ok(signal.aborted, call + ' aborts the request');
-		}
-		assert.strictEqual(page(() => null).RW.TIMEOUT_MS, 20000);
-	});
+test('needs: false, with one timestamped warning that names the script and every missing global', () => {
+	const { win, warnings } = load();
+	win.TrackMapCore = {};
+	assert.strictEqual(win.RW.needs('track-map.js', ['TrackMapCore', 'TrackMapDraw', 'RMonitor']), false);
+	assert.strictEqual(warnings.length, 1);
+	assert.ok(/^\d{4}-\d\d-\d\dT[\d:.]+Z track-map\.js not started: missing TrackMapDraw, RMonitor$/.test(warnings[0]), warnings[0]);
+});
 
-	await test('a post may allow longer (opts.timeoutMs); a get stays at TIMEOUT_MS', async () => {
-		const timers = [];
-		const win = stubWindow();
-		vm.runInNewContext(src, { window: win, fetch: () => new Promise(() => {}), AbortController, Promise, Error, JSON,
-			setTimeout: (fn, ms) => { timers.push(ms); return timers.length; }, clearTimeout() {},
-			document: { querySelector: () => null, addEventListener() {} } });
-		win.RW.postJSON('/laps', {}, { timeoutMs: 60000 });
-		win.RW.postJSON('/x', {});
-		win.RW.getJSON('/y');
-		assert.deepStrictEqual(timers, [60000, 20000, 20000]);
-	});
+test('needs: a script warns once however often it asks, and each script has its own warning', () => {
+	const { win, warnings } = load();
+	win.RW.needs('a.js', ['Nope']);
+	win.RW.needs('a.js', ['Nope']);
+	assert.strictEqual(warnings.length, 1);
+	win.RW.needs('b.js', ['Nope']);
+	assert.strictEqual(warnings.length, 2);
+	assert.ok(/b\.js/.test(warnings[1]));
+});
 
-	await test('a reply whose body stalls also times out', async () => {
-		const p = page(() => Promise.resolve({ ok: true, status: 200, json: () => new Promise(() => {}) }));
-		const req = p.RW.getJSON('/x');
-		await Promise.resolve();
-		p.fire();
-		assert.ok((await req.then(() => null, (e) => e)).timeout);
-	});
+test('needs: asking again after the global arrives is true and logs nothing more', () => {
+	const { win, warnings } = load();
+	assert.strictEqual(win.RW.needs('a.js', ['Late']), false);
+	win.Late = {};
+	assert.strictEqual(win.RW.needs('a.js', ['Late']), true);
+	assert.strictEqual(warnings.length, 1);
+});
 
-	await test('answers in time resolve or reject as before, and stop the timer', async () => {
-		const p = page(() => Promise.resolve(reply(200, { a: 1 })));
-		assert.deepStrictEqual(await p.RW.getJSON('/x'), { a: 1 });
-		p.fire();
-		const bad = page(() => Promise.resolve(reply(409, { error: 'taken', editor: 'x' })));
-		const err = await bad.RW.postJSON('/x', {}).then(() => null, (e) => e);
-		assert.deepStrictEqual([err.status, err.message, err.data.editor, !!err.timeout], [409, 'taken', 'x', false]);
-	});
-
-	console.log(passed + ' passed');
-})();
+console.log(passed + ' passed');

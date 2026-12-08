@@ -44,8 +44,8 @@ final class PlannedNotes {
 	 * orphaned under a seq that already has one.
 	 */
 	public static function set(Scope $s, string $planId, int $seq, ?string $note, ?string $replaces = null): string {
-		$note = mb_substr(trim((string) $note), 0, self::TYPED_MAX);
-		$replaces = trim((string) $replaces);
+		$note = mb_substr(self::trim((string) $note), 0, self::TYPED_MAX);
+		$replaces = self::trim((string) $replaces);
 		return $s->transaction(function () use ($s, $planId, $seq, $note, $replaces) {
 			$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $planId]);
 			$lap = $s->one('SELECT id, notes FROM strategy_laps WHERE plan_id = :plan AND team_id = :team_id AND seq = :seq AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1', ['plan' => $planId, 'seq' => $seq]);
@@ -95,8 +95,8 @@ final class PlannedNotes {
 
 	/** "first · second" within MAX characters (code points); $keepSecond: which one stays whole. */
 	private static function fit(?string $first, string $second, bool $keepSecond): string {
-		$first = trim((string) $first);
-		$second = trim($second);
+		$first = self::trim((string) $first);
+		$second = self::trim($second);
 		if ($second === '' || $first === $second || str_ends_with($first, self::JOIN . $second)) {
 			return $first;
 		}
@@ -110,10 +110,10 @@ final class PlannedNotes {
 		$join = mb_strlen(self::JOIN);
 		if ($keepSecond) {
 			$second = mb_substr($second, 0, self::MAX);
-			$cut = rtrim(mb_substr($first, 0, max(self::MAX - $join - mb_strlen($second), 0)));
+			$cut = self::trim(mb_substr($first, 0, max(self::MAX - $join - mb_strlen($second), 0)));
 			return $cut === '' ? $second : $cut . self::JOIN . $second;
 		}
-		$cut = rtrim(mb_substr($second, 0, max(self::MAX - $join - mb_strlen($first), 0)));
+		$cut = self::trim(mb_substr($second, 0, max(self::MAX - $join - mb_strlen($first), 0)));
 		return $cut === '' ? mb_substr($first, 0, self::MAX) : $first . self::JOIN . $cut;
 	}
 
@@ -125,8 +125,8 @@ final class PlannedNotes {
 	 * cases in tests/fixtures/without-planned.json.
 	 */
 	public static function withoutPlanned(?string $notes, string $planned): string {
-		$notes = trim((string) $notes);
-		$planned = trim($planned);
+		$notes = self::trim((string) $notes);
+		$planned = self::trim($planned);
 		if ($planned === '') {
 			return $notes;
 		}
@@ -137,6 +137,11 @@ final class PlannedNotes {
 			return substr($notes, 0, strlen($notes) - strlen(self::JOIN . $planned));
 		}
 		return $notes;
+	}
+
+	/** Whitespace off both ends, as JavaScript's trim() takes it: Unicode spaces (no-break, ideographic) and line breaks too. */
+	public static function trim(string $text): string {
+		return (string) preg_replace('/^[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+$/u', '', $text);
 	}
 
 	/** $notes with the segment $auto taken out of a joined note; null when nothing is left. A note without it comes back as it was. */
