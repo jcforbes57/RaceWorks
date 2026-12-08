@@ -46,6 +46,7 @@
 	var track = null;
 	var trackKey = '';
 	var layer = null;         // the cars' <g>
+	var anim = window.MapAnim ? window.MapAnim.create() : null;   // moves the marks between fixes (map-anim.js)
 	var size = 1;             // the outline's larger extent, metres (dot sizes scale with it)
 	var classFilter = store(KEY_CLASS) || '';
 	// What the session flag was as each car completed each lap (only laps seen live;
@@ -81,7 +82,7 @@
 		data = d;
 		if (skew !== null) { skewMs = skew; }
 		var key = (d.outline || []).length ? d.outline_source + ':' + d.outline.length + ':' + d.outline[0].join(',') : '';
-		if (key !== trackKey) { trackKey = key; track = key ? T.build(d.outline) : null; drawTrack(); }
+		if (key !== trackKey) { trackKey = key; track = key ? T.build(d.outline) : null; if (anim) { anim.setTrack(track); } drawTrack(); }
 		draw();
 	}
 	function onError() { fetchFailed = true; draw(); }
@@ -210,15 +211,19 @@
 				var pit = T.pitOf(c);
 				if (pit) { lane.push('#' + c.number + ' ' + pit); }
 				if (c !== us) { fixed++; }
-				placed.push({ car: c, xy: T.toXY(track, c.lat, c.lon), est: false, pit: pit, redMist: true });
+				placed.push({ car: c, xy: T.toXY(track, c.lat, c.lon), est: false, pit: pit, redMist: true,
+					spec: { lat: c.lat, lon: c.lon, pit: !!pit, stale: false, speedMph: typeof c.speedMph === 'number' ? c.speedMph : undefined } });
 				return;
 			}
 			var e = estimateCar(session, c, now, underCaution);
 			if (!e) { noLap.push(c); return; }
 			if (e.state === 'overdue') { overdue.push(c); return; }
-			placed.push({ car: c, xy: T.pointAt(track, e.frac), est: true, held: e.state === 'held' });
+			placed.push({ car: c, xy: T.pointAt(track, e.frac), est: true, held: e.state === 'held', spec: { frac: e.frac } });
 		});
-		if (gps) { placed.push({ car: us || { id: '_us', number: usNumber || '', name: '', classId: ourClass }, xy: T.aheadOf(track, gps.lat, gps.lon, gps.speed_mps, (now + skewMs) - gps.utc), est: false }); }
+		if (gps) {
+			var ours = T.aheadOf(track, gps.lat, gps.lon, gps.speed_mps, (now + skewMs) - gps.utc);
+			placed.push({ car: us || { id: '_us', number: usNumber || '', name: '', classId: ourClass }, xy: ours, est: false, spec: { frac: T.fractionAt(track, ours[0], ours[1]), speedMps: gps.speed_mps, moving: !(gps.speed_mps < 1) } });
+		}
 
 		// Others under our class, our class under the cars beside us, our car on top.
 		var rank = function (p) { return p.car === us || p.car.id === '_us' ? 3 : near[p.car.id] ? 2 : p.car.classId === ourClass ? 1 : 0; };
@@ -229,15 +234,17 @@
 		placed.forEach(function (p) {
 			var c = p.car, isUs = c === us || c.id === '_us';
 			var cname = session && session.classes[c.classId] ? ' (' + session.classes[c.classId] + ')' : '';
-			D.drawCar(layer, {
-				xy: p.xy, size: isUs ? 1.5 : 1, square: !!p.pit, below: isUs, label: '#' + c.number,
+			var mark = D.drawCar(layer, {
+				xy: anim && p.spec ? anim.place(c.id, p.spec) : p.xy, size: isUs ? 1.5 : 1, square: !!p.pit, below: isUs, label: '#' + c.number,
 				cls: 'tm-car ' + (isUs ? 'tm-us' : c.classId === ourClass || ourClass === null ? 'tm-class' : 'tm-other') +
 					(p.est ? ' tm-est' : '') + (p.held ? ' tm-held' : '') + (p.pit ? ' tm-pit' : '') + (isUs || near[c.id] ? ' tm-label' : ''),
 				title: '#' + c.number + (c.name ? ' ' + c.name : '') + cname +
 					(p.est ? ' · estimated from its last crossing' + (p.held ? ', held short of the line until it crosses' : '') : p.redMist ? ' · Red Mist GPS' + (p.pit ? ', pit lane: ' + p.pit : '') : ' · GPS') +
 					(near[c.id] ? ' · ' + near[c.id] + ' of us in class' : '')
 			}, r);
+			if (anim) { anim.bind(c.id, mark); }
 		});
+		if (anim) { anim.sweep(); }
 
 		// Under the map: where our car comes from, and who isn't drawn.
 		var notes = [];
