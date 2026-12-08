@@ -48,11 +48,20 @@
 
 	function randomId(now) { return now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
+	/**
+	 * A stored entry, its laps each with a base. A lap kept by a page from before bases gets {}: sent as a new lap
+	 * is, its blanks never clear what someone saved, and a value of its own that differs from theirs asks first.
+	 */
 	function read(storage, k) {
 		var v = null;
 		try { v = JSON.parse(storage.getItem(k)); } catch (e) { v = null; }
 		if (!v || typeof v !== 'object') { return null; }
-		return v.laps && typeof v.at === 'number' ? v : { at: 0, laps: v };
+		var entry = v.laps && typeof v.at === 'number' ? v : { at: 0, laps: v };
+		Object.keys(entry.laps).forEach(function (id) {
+			var lap = entry.laps[id];
+			if (lap && typeof lap === 'object' && !lap.base) { lap.base = {}; }
+		});
+		return entry;
 	}
 
 	/**

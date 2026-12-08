@@ -36,11 +36,11 @@ test('a reload takes its own unsent laps back at once (the tab id lives in sessi
 	const ls = store(), ss = store();
 	const a = O.create(ls, P, () => T0, ss);
 	a.load();
-	a.write({ l1: { id: 'l1', lap_ms: 1 } });
+	a.write({ l1: { id: 'l1', lap_ms: 1, base: { lap_ms: null } } });
 	a.release();
 	const again = O.create(ls, P, () => T0 + 1000, ss);
 	assert.strictEqual(again.key, a.key);
-	assert.deepStrictEqual(again.load(), { l1: { id: 'l1', lap_ms: 1 } });
+	assert.deepStrictEqual(again.load(), { l1: { id: 'l1', lap_ms: 1, base: { lap_ms: null } } });
 	assert.ok(JSON.parse(ls.getItem(a.key)).at > 0, 'claimed again: live');
 });
 
@@ -121,6 +121,16 @@ test('adopting never overwrites this tab\'s own edit of the same lap; between tw
 	const z = O.create(ls, P, () => now, store()); z.load(); z.write({ l: { id: 'l', lap_ms: 9 } });
 	now += O.QUIET_MS + 1;
 	assert.strictEqual(me.adopt({ l: { id: 'l', lap_ms: 5 } }).l.lap_ms, 5);
+});
+
+test('a lap kept by a page from before bases comes back with base {}, from its own key and an adopted one', () => {
+	const ls = store({
+		['rw-strategy-outbox-' + P]: JSON.stringify({ old: { id: 'old', notes: 'x' } }),
+		['rw-strategy-outbox-' + P + '.gone']: JSON.stringify({ at: 0, laps: { kept: { id: 'kept', base: { notes: 'a' } } } })
+	});
+	const laps = O.create(ls, P, () => T0, store()).load();
+	assert.deepStrictEqual(laps.old.base, {});
+	assert.deepStrictEqual(laps.kept.base, { notes: 'a' }, 'a lap with its base keeps it');
 });
 
 test('other sheets and other keys are left alone; broken entries are dropped', () => {
