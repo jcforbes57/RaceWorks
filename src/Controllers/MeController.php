@@ -28,11 +28,6 @@ final class MeController {
 		return $this->pref($request, UserPrefs::SHEET_FOLDS);
 	}
 
-	/** The explanations this person has open (public/js/rw-help.js): GET it, or POST {layout}. */
-	public function sheetHelp(Request $request): Response {
-		return $this->pref($request, UserPrefs::SHEET_HELP);
-	}
-
 	private function pref(Request $request, string $key): Response {
 		$userId = Auth::userId();
 		if ($userId === null) {

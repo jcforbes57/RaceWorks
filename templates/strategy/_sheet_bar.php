@@ -108,7 +108,6 @@ Dash used goes back, and its stop is unticked.">Undo</button>
 				<hr>
 				<?php if (empty($screen)): ?><button type="button" class="mi" role="menuitem" id="menu-pin" data-phone-note="Pin header (not on a phone: no room left for the laps)">Pin header</button><?php endif; ?>
 
-				<button type="button" class="mi" role="menuitem" data-help-switch title="Open or close every ⓘ explanation on the page (the ? key)" aria-pressed="false">Show help</button>
 				<button type="button" class="mi" role="menuitem" id="menu-tires">Starting tires…</button>
 				<?php if (can('strategy.edit') && $mode === 'race'): ?><button type="button" class="mi" role="menuitem" id="menu-retire" title="The car is out of the race.
 The sheet shows Retired in place of the clock, the stop call and the forecast.">Mark car retired…</button><?php endif; ?>
