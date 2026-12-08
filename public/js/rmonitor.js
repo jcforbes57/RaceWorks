@@ -33,20 +33,14 @@
  * public/js/field-timing.js.
  */
 (function (root, factory) {
-	if (typeof module === 'object' && module.exports) { module.exports = factory(); } else { root.RMonitor = factory(); }
-}(typeof self !== 'undefined' ? self : this, function () {
+	if (typeof module === 'object' && module.exports) { module.exports = factory(require('./rw-time.js')); } else { root.RMonitor = factory(root.RWTime); }
+}(typeof self !== 'undefined' ? self : this, function (Time) {
 	'use strict';
 
 	/** "01:02:03.456" / "02:03.456" / "63.4" → ms; "" or junk → null. */
 	function toMs(t) {
-		if (t === undefined || t === null) { return null; }
-		t = String(t).trim();
-		if (t === '' || t === '00:59:59.999') { return null; }
-		var m = /^(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
-		if (!m) { return null; }
-		var h = 0, min = 0;
-		if (m[2] !== undefined) { h = Number(m[1]); min = Number(m[2]); } else if (m[1] !== undefined) { min = Number(m[1]); }
-		return Math.round((h * 3600 + min * 60 + Number(m[3])) * 1000);
+		t = t === undefined || t === null ? '' : String(t).trim();
+		return t === '00:59:59.999' ? null : Time.parse(t);
 	}
 
 	/** A line → [record, values…] with the quotes taken off the values. */

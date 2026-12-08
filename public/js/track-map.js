@@ -18,7 +18,8 @@
 	'use strict';
 	var box = document.getElementById('track-map');
 	var T = window.TrackMapCore, D = window.TrackMapDraw;
-	if (!box || !T || !D) { return; }
+	if (!box) { return; }
+	if (!window.RW.needs('track-map.js', ['TrackMapCore', 'TrackMapDraw', 'RWFlags'])) { return; }
 	var NS = 'http://www.w3.org/2000/svg';
 	var POLL_MS = 1000;
 	var DRAW_MS = 500;
@@ -61,12 +62,7 @@
 		} catch (e) { /* private mode */ }
 		return null;
 	}
-	function el(tag, attrs, text) {
-		var e = document.createElementNS(NS, tag);
-		for (var k in attrs) { if (Object.prototype.hasOwnProperty.call(attrs, k)) { e.setAttribute(k, attrs[k]); } }
-		if (text !== undefined) { e.textContent = text; }
-		return e;
-	}
+	var el = window.RWDom.svg;
 	function isOpen() { return box.tagName !== 'DETAILS' || box.open; }
 
 	// ── Server data ─────────────────────────────────────────────────────────
@@ -97,9 +93,7 @@
 	// ── The cars ────────────────────────────────────────────────────────────
 
 	function caution(session) {
-		var flag = session ? session.flag : '';
-		var S = window.RWStrategy;
-		return !!flag && ((S && S.isCautionFlagText ? S.isCautionFlagText(flag) : /yellow|caution|fcy|code/i.test(flag)) || /red/i.test(flag));
+		return !!session && window.RWFlags.isCaution(session.flag);
 	}
 
 	/** Note a caution coming out or ending. */

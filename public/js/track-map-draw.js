@@ -7,14 +7,8 @@
  */
 (function (root) {
 	'use strict';
-	var NS = 'http://www.w3.org/2000/svg';
 
-	function el(tag, attrs, text) {
-		var e = document.createElementNS(NS, tag);
-		for (var k in attrs) { if (Object.prototype.hasOwnProperty.call(attrs, k)) { e.setAttribute(k, attrs[k]); } }
-		if (text !== undefined) { e.textContent = text; }
-		return e;
-	}
+	var el = root.RWDom.svg;
 
 	/**
 	 * Empty the svg and draw the track into it. Returns { size } (the outline's

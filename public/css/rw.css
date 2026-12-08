@@ -40,6 +40,8 @@
 	--orange-hi: #e68200;    /* ShopWorks link hover */
 	--orange-tint: #221006;
 	--yellow: #f2c418;
+	--purple: #7c3aed;
+	--z-alert: 90;
 	--yellow-tint: #221d04;
 	--red: #ff5252;
 	--red-tint: #240909;
@@ -1009,6 +1011,8 @@ table.grid tr.warn td { color: var(--orange); }
 .rm-flag-white { background: #fff; color: #000; }
 .rm-flag-black { background: #000; color: #fff; border-color: var(--text); }
 .rm-flag-checkered { color: #000; background: repeating-conic-gradient(#fff 0 25%, #bbb 0 50%) 0 0 / 10px 10px; }
+.rm-flag-debris { background: var(--yellow); color: #000; border-style: dashed; }
+.rm-flag-meatball { background: #000; color: var(--yellow); border-color: var(--yellow); }
 .rm-flag-none { background: var(--bg-field); color: var(--text); border-color: var(--line-strong); }
 .rm-flag.stale { filter: grayscale(0.8) brightness(0.7); }
 
@@ -1044,7 +1048,7 @@ table.grid tr.warn td { color: var(--orange); }
 
 .fb-yellow { --fb-bg: var(--yellow); }
 .fb-yellow .fb-cloth::after { animation-duration: 0.45s; }   /* waved, not hung */
-.fb-purple { --fb-bg: #7c3aed; --fb-ink: #fff; }
+.fb-purple { --fb-bg: var(--purple); --fb-ink: #fff; }
 .fb-purple .fb-cloth::after { content: "35"; display: grid; place-items: center; font-size: 0.7rem; font-weight: 900; color: #fff; letter-spacing: 0; }
 .fb-red { --fb-bg: var(--red); --fb-ink: #000; animation: fb-in 0.35s, fb-pulse 1.1s ease-in-out infinite; }
 .fb-black { --fb-bg: #000; --fb-ink: #fff; --fb-flag: #000; --fb-glow: rgba(255, 255, 255, 0.6); box-shadow: inset 0 0 0 2px #fff; animation: fb-in 0.35s, fb-pulse 1.1s ease-in-out infinite; }
@@ -1195,7 +1199,7 @@ button.rc-car:focus-visible { outline: 2px solid var(--yellow); outline-offset: 
 }
 .fchip b { font-weight: 800; }
 .fchip-yellow { background: var(--yellow); color: #000; }
-.fchip-purple { background: #7c3aed; color: #fff; }
+.fchip-purple { background: var(--purple); color: #fff; }
 .fchip-red { background: var(--red); color: #000; }
 .fchip-black { background: #000; color: #fff; box-shadow: inset 0 0 0 1px #fff; }
 .fchip-warn { background: var(--orange-tint); color: var(--orange); box-shadow: inset 0 0 0 1px var(--orange); }
@@ -1727,11 +1731,14 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 .live-team { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); }
 .live-flag { padding: 6px 16px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; background: var(--bg-field); color: var(--text-2); }
 .live-flag.v-green { background: var(--green-deep); color: #fff; }
-.live-flag.v-yellow { background: var(--yellow); color: #000; }
+.live-flag.v-yellow, .live-flag.v-code60 { background: var(--yellow); color: #000; }
+.live-flag.v-code35 { background: var(--purple); color: #fff; }
 .live-flag.v-red { background: var(--red); color: #000; }
-.live-flag.v-white { background: #fff; color: #000; }
-.live-flag.v-finish, .live-flag.v-checkered { background: #fff; color: #000; }
+.live-flag.v-white, .live-flag.v-checkered { background: #fff; color: #000; }
+.live-flag.v-debris { background: var(--yellow); color: #000; }
+.live-flag.v-meatball { background: #000; color: var(--yellow); box-shadow: inset 0 0 0 1px var(--yellow); }
 .live-flag.v-black { background: #000; color: #fff; box-shadow: inset 0 0 0 1px #fff; }
+.rw-flags-missing { position: fixed; left: 0; right: 0; top: 0; z-index: var(--z-alert); padding: 6px 12px; background: var(--red); color: #000; font-weight: 700; }
 .live-video { position: relative; aspect-ratio: 16 / 9; background: var(--bg-raise); border: 1px solid var(--line); margin-bottom: 14px; }
 .live-video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .live-video .empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; }

@@ -14,7 +14,8 @@
 (function () {
 	'use strict';
 	var box = document.getElementById('strategy-panel');
-	if (!box || !window.RWStrategyModel || !window.RWStrategy) { return; }
+	if (!box) { return; }
+	if (!window.RW.needs('strategy-panel.js', ['RWStrategyModel', 'RWStrategy', 'RWFlags', 'RWTime', 'RWDom'])) { return; }
 	var M = window.RWStrategyModel;
 	var S = window.RWStrategy;
 	var $ = function (id) { return document.getElementById(id); };
@@ -26,28 +27,14 @@
 		try { return Object.assign({ tireChangeS: 30, saveCostS: 0.4 }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (e) { return { tireChangeS: 30, saveCostS: 0.4 }; }
 	}());
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined && text !== null) { e.textContent = text; }
-		return e;
-	}
-	function svgEl(tag, attrs) {
-		var e = document.createElementNS('http://www.w3.org/2000/svg', tag);
-		Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
-		return e;
-	}
+	var el = window.RWDom.el;
+	var svgEl = window.RWDom.svg;
+	var RWTime = window.RWTime;
+	/** A lap time given in seconds, to 0.01 s. */
+	function lapSecs(s) { return RWTime.lap(s * 1000, 2); }
 	function fmtS(s, d) { return s === null || s === undefined || !isFinite(s) ? '–' : s.toFixed(d === undefined ? 1 : d) + ' s'; }
-	function signed(s, d) { return (s > 0 ? '+' : s < 0 ? '−' : '±') + Math.abs(s).toFixed(d === undefined ? 1 : d); }
-	function lapText(s) {
-		var m = Math.floor(s / 60);
-		var r = s - m * 60;
-		return m + ':' + (r < 10 ? '0' : '') + r.toFixed(2);
-	}
-	function hms(t) {
-		var m = /^(\d+):(\d\d):(\d\d)/.exec(String(t || '').trim());
-		return m ? (+m[1] * 3600 + +m[2] * 60 + +m[3]) : null;
-	}
+	/** Race Monitor's h:mm:ss time to go, in seconds (null when unreadable). */
+	function hms(t) { var ms = RWTime.hms(String(t || '')); return ms === null ? null : ms / 1000; }
 	function empty(node, why) {
 		node.textContent = '';
 		node.appendChild(el('p', 'empty', why));
@@ -105,9 +92,9 @@
 		var us = F.car ? session.byNumber(F.car) : null;
 		if (!us) { return { why: 'no live timing: our car isn’t in the live timing session' }; }
 		// Race Monitor's time to go; a race that doesn't send one (00:00:00 while running) uses the sheet's.
-		var togo = hms(session.timeToGo);
-		var clock = F.sourceName || 'Race Monitor';
-		if (!togo && !/finish|checker/i.test(session.flag || '') && sheetLeftS > 0) { togo = sheetLeftS; clock = 'run sheet'; }
+		var source = S.raceClockSource(hms(session.timeToGo), session.flag, sheetLeftS, F.sourceName);
+		var togo = source.togo;
+		var clock = source.clock;
 		if (session.startedAt === null || togo === null || us.totalMs === null) { return { why: 'no live timing: waiting for the race clock' }; }
 		var now = Date.now();
 		var raceNowS = (now - session.startedAt) / 1000;
@@ -187,8 +174,8 @@
 				return;
 			}
 			tr.appendChild(el('td', 'num mono', live ? 'P' + r.position : '–'));
-			tr.appendChild(el('td', 'num mono' + (r.deltaPos > 0 ? ' sp-up' : r.deltaPos < 0 ? ' sp-down' : ''), live && r.deltaPos ? signed(r.deltaPos, 0) : ''));
-			tr.appendChild(el('td', 'num mono', r.paceS ? lapText(r.paceS) + (r.paceDeltaS > 0.05 ? ' (+' + r.paceDeltaS.toFixed(1) + ')' : '') : '–'));
+			tr.appendChild(el('td', 'num mono' + (r.deltaPos > 0 ? ' sp-up' : r.deltaPos < 0 ? ' sp-down' : ''), live && r.deltaPos ? RWTime.signed(r.deltaPos, 0) : ''));
+			tr.appendChild(el('td', 'num mono', r.paceS ? lapSecs(r.paceS) + (r.paceDeltaS > 0.05 ? ' (+' + r.paceDeltaS.toFixed(1) + ')' : '') : '–'));
 			tr.appendChild(el('td', 'num mono', r.laps.toFixed(1)));
 			tr.appendChild(el('td', 'num mono', r.ahead ? '#' + r.ahead.car + ' ' + fmtS(r.ahead.gapS) : ''));
 			tr.appendChild(el('td', 'num mono', r.behind ? '#' + r.behind.car + ' ' + fmtS(r.behind.gapS) : ''));
@@ -221,7 +208,7 @@
 		var w = f.wear;
 		if (!w) { return 'Tire wear: can’t be fitted from these laps (' + (f.note || 'too few laps') + ').'; }
 		var pm = w.se !== null ? ' ± ' + (2 * w.se).toFixed(3) : '';
-		return 'Tire wear (fitted): ' + signed(w.b, 3) + pm + ' s per lap of tire age. ' +
+		return 'Tire wear (fitted): ' + RWTime.signed(w.b, 3) + pm + ' s per lap of tire age. ' +
 			(w.zero ? 'That is indistinguishable from 0: no wear you can measure in these laps.' : (w.b > 0 ? 'Lap times measurably rise as the tires age.' : 'Lap times measurably fall as the tires age, which tires don’t do: something else (track, traffic, drivers) is in it.')) +
 			(f.b !== w.b ? ' The projections use ' + f.b.toFixed(3) + '.' : '');
 	}
@@ -259,7 +246,7 @@
 		var stepY = (yMax - yMin) > 8 ? 2 : 1;
 		for (var v = yMin; v <= yMax; v += stepY) {
 			svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'sp-grid' }));
-			var tl = svgEl('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'sp-tick' }); tl.textContent = lapText(v); svg.appendChild(tl);
+			var tl = svgEl('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'sp-tick' }); tl.textContent = lapSecs(v); svg.appendChild(tl);
 		}
 		var stepX = (xMax - xMin) > 60 ? 10 : 5;
 		for (var a = Math.ceil(xMin / stepX) * stepX; a <= xMax; a += stepX) {
@@ -286,7 +273,7 @@
 				hit.addEventListener('mouseenter', function (e) {
 					hovering = true;
 					tip.textContent = 'Lap ' + p.label + ' · ' + (nameOf[p.driverId] || 'Driver') + ' · stint ' + (n + 1) + ' (' + title + ') · ' + p.x + '-lap tires · ' +
-						lapText(p.rawS) + ' raw, ' + lapText(p.y) + ' fuel-corrected (' + p.fuelLaps + ' laps since the fill)';
+						lapSecs(p.rawS) + ' raw, ' + lapSecs(p.y) + ' fuel-corrected (' + p.fuelLaps + ' laps since the fill)';
 					tip.hidden = false;
 					var r = node.getBoundingClientRect();
 					tip.style.left = Math.max(Math.min(e.clientX - r.left + 10, r.width - 420), 0) + 'px';
@@ -374,9 +361,9 @@
 		var t = M.tiresNow(inp.fit, age + toStop, after, settings.tireChangeS);
 		if (!t || after < 1) { node.appendChild(el('p', 'empty', 'Needs laps on the tires and laps after the next stop.')); return; }
 		node.appendChild(el('p', 'sp-lead ' + (t.worth ? 'sp-up' : 'sp-down'),
-			(t.worth ? 'Worth it: ' + signed(t.netS) + ' s' : 'Not worth it: ' + signed(-t.netS) + ' s lost') +
+			(t.worth ? 'Worth it: ' + RWTime.signed(t.netS) + ' s' : 'Not worth it: ' + RWTime.signed(-t.netS) + ' s lost') +
 			' (tires ' + (age + toStop) + ' laps old at the next stop, ' + after.toFixed(0) + ' laps after it: gain ' + fmtS(t.gainS) + ' vs ' + fmtS(t.costS) + ' in the pits).'));
-		node.appendChild(el('p', 'hint', 'Uses wear ' + t.b.toFixed(3) + ' s per lap of tire age (' + (inp.fit.wear ? 'fitted ' + signed(inp.fit.wear.b, 3) + (inp.fit.wear.se !== null ? ' ± ' + (2 * inp.fit.wear.se).toFixed(3) : '') + ', never below 0' : t.source) + '). New tires pay at ' + t.breakEvenB.toFixed(3) + ' s/lap of wear or more.' + (inp.confound.ok ? '' : ' ' + inp.confound.note + '.')));
+		node.appendChild(el('p', 'hint', 'Uses wear ' + t.b.toFixed(3) + ' s per lap of tire age (' + (inp.fit.wear ? 'fitted ' + RWTime.signed(inp.fit.wear.b, 3) + (inp.fit.wear.se !== null ? ' ± ' + (2 * inp.fit.wear.se).toFixed(3) : '') + ', never below 0' : t.source) + '). New tires pay at ' + t.breakEvenB.toFixed(3) + ' s/lap of wear or more.' + (inp.confound.ok ? '' : ' ' + inp.confound.note + '.')));
 	}
 
 	function renderFuelSave(inp, lapsToGo) {
@@ -440,25 +427,11 @@
 		try { renderFuelSave(inp, lapsToGo); } catch (e) { empty(fuelOut, 'Couldn’t work this out (' + e.message + ').'); }
 	}
 
-	var pending = false;
-	function refresh() {
-		if (pending) { return; }
-		pending = true;
-		setTimeout(function () { pending = false; draw(); }, 300);
-	}
-	var lastLive = 0;
-	var liveQueued = false;
-	function refreshField() {
-		if (!box.open || !inp || liveQueued) { return; }
-		var wait = Math.max(2000 - (Date.now() - lastLive), 0);
-		liveQueued = true;
-		setTimeout(function () {
-			liveQueued = false;
-			if (!box.open || !inp) { return; }
-			lastLive = Date.now();
-			drawLive(readField());
-		}, wait);
-	}
+	var refresh = window.RWDom.throttle(draw, 300);
+	var refreshField = window.RWDom.throttle(function () {
+		if (!box.open || !inp) { return; }
+		drawLive(readField());
+	}, 2000);
 
 	document.addEventListener('rw:sheet', refresh);
 	document.addEventListener('rw:field', refreshField);

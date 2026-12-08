@@ -779,10 +779,9 @@ final class Timing {
 				PlannedNotes::insertLap($this->s, $values + ['plan_id' => $planId, 'seq' => $seq, 'flag' => $flag]
 					+ LapDriver::newRowValues($this->s, $planId, $seq, !empty($values['is_pit'])), false);
 			}
-			$this->s->execute(
-				'UPDATE strategy_plans SET revision = revision + 1, timing_session = COALESCE(timing_session, :session) WHERE id = :id AND team_id = :team_id',
-				['id' => $planId, 'session' => $t['session_key']],
-			);
+			$this->s->execute('UPDATE strategy_plans SET timing_session = COALESCE(timing_session, :session) WHERE id = :id AND team_id = :team_id',
+				['id' => $planId, 'session' => $t['session_key']]);
+			Plans::touch($this->s, $planId);
 			return true;
 		});
 	}

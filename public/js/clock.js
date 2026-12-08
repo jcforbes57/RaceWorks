@@ -32,7 +32,7 @@
 		return part ? part.value : boot.zone;
 	}
 	function serverNow() { return Date.now() + offset; }
-	function pad(n) { return n < 10 ? '0' + n : String(n); }
+	var pad = window.RWTime.pad;
 	// { days: "2 days" or "", hms: "03:04:05" }: days go on a small line of
 	// their own so the hours:minutes:seconds stay the same size everywhere.
 	function countdown(ms) {
@@ -45,12 +45,7 @@
 		};
 	}
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined) { e.textContent = text; }
-		return e;
-	}
+	var el = window.RWDom.el;
 
 	/*
 	 * Two sides, as on the old pit box clock: the series schedule, then the

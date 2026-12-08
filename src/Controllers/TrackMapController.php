@@ -27,6 +27,7 @@ final class TrackMapController {
 			'nav' => 'strategy',
 			'wide' => true,
 			'bodyClass' => 'track-map-page',
+			'head' => partial('strategy/_scripts', ['part' => 'head']),
 			'plan' => $plan,
 			'event' => $event,
 			'car' => $car,

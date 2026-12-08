@@ -10,8 +10,6 @@
 		map: { pos: 'br', x: 0, y: 0, scale: 1, margin: 40 }
 	};
 	var cfg = O.layout(CONFIG);
-	var COL = { yellow: '#f2c418', red: '#ff4b4b', code35: '#7c3aed' };
-	var SHORT = { green: 'GREEN', yellow: 'FCY', code35: 'CODE 35', red: 'RED', white: 'WHITE', checkered: 'FINISH' };
 	var $ = function (id) { return document.getElementById(id); };
 
 	O.run(function (d) {
@@ -20,10 +18,10 @@
 		var predicted = f.loud ? null : l.predicted_ms;
 		var cls = d.car.class ? esc(d.car.class) : '';
 		var num = function (v) { return v == null ? '—' : esc(v); };
-		document.body.className = f.loud ? 'loud ' + f.kind : '';
-		document.body.style.setProperty('--fc', COL[f.kind] || '#3ccf6e');
-		$('clock').innerHTML = '<div class="sess">' + esc(d.session.name) + '</div><div class="time">' + O.fmtClock(d.session.time_left_s) + '</div><div class="fl">' + esc(SHORT[f.kind] || '—') + '</div>';
-		$('band').innerHTML = f.loud ? '<span>' + esc(f.label) + '</span><span>' + esc(f.label) + '</span>' : '';
+		document.body.className = f.loud ? 'loud ' + f.kind : f.local ? 'local ' + f.kind : '';
+		document.body.style.setProperty('--fc', (f.loud || f.local) && f.color ? f.color : '#3ccf6e');
+		$('clock').innerHTML = '<div class="sess">' + esc(d.session.name) + '</div><div class="time">' + O.fmtClock(d.session.time_left_s) + '</div><div class="fl">' + esc(f.short || '—') + '</div>';
+		$('band').innerHTML = f.loud || f.local ? '<span>' + esc(f.label) + '</span><span>' + esc(f.label) + '</span>' : '';
 		var row = function (pos, number, gap, us) {
 			return '<div class="row' + (us ? ' us' : '') + '"><span class="p">' + pos + '</span><span class="n">' + esc(number) + '</span><span class="nm"></span><span class="g">' + gap + '</span></div>';
 		};

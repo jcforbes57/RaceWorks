@@ -14,10 +14,5 @@
 	<table id="ft-table" hidden><tbody id="ft-rows"></tbody></table>
 	<script type="application/json" id="field-timing-boot"><?= json_encode($fieldTiming, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
 </section>
-<script src="<?= e(asset('js/strategy-engine.js')) ?>" defer></script>
-<script src="<?= e(asset('js/rmonitor.js')) ?>" defer></script>
-<script src="<?= e(asset('js/msgpack.js')) ?>" defer></script>
-<script src="<?= e(asset('js/redmist.js')) ?>" defer></script>
-<script src="<?= e(asset('js/timing-source.js')) ?>" defer></script>
-<script src="<?= e(asset('js/field-timing.js')) ?>" defer></script>
 <?php endif; ?>
+<?= partial('strategy/_scripts', ['part' => 'body', 'page' => 'map', 'fieldTiming' => $fieldTiming ?? null]) ?>

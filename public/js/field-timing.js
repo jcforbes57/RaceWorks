@@ -36,16 +36,18 @@
  * and the class order.
  *
  * Official laps: each lap our car completes (lap, lap time, race time at the
- * line, and when it crossed) is sent to the server (boot.post, only for
- * people who can edit), from whichever source is in use. The server keeps it
- * for the car, pairs it with the telemetry lap for the same crossing, and
- * fills the lap log (src/Timing.php); a lap both sources send is kept once.
+ * line, and when it crossed) is sent to the server (boot.post) by the
+ * run sheet screen in control of the lap log only, from whichever source is in
+ * use. The server keeps it for the car, pairs it with the telemetry lap for the
+ * same crossing, and fills the lap log (src/Timing.php); a lap both sources
+ * send is kept once.
  */
 (function () {
 	'use strict';
 	var box = document.getElementById('field-timing');
 	var bootEl = document.getElementById('field-timing-boot');
-	if (!box || !bootEl || !window.RMonitor || !window.RedMist || !window.TimingSource) { return; }
+	if (!box || !bootEl) { return; }
+	if (!window.RW.needs('field-timing.js', ['RMonitor', 'RedMist', 'TimingSource', 'RWFlags'])) { return; }
 	var boot = JSON.parse(bootEl.textContent);
 	var R = window.RMonitor;
 	var RM = window.RedMist;
@@ -79,18 +81,8 @@
 	var renderQueued = false;
 	var timingStatus = document.getElementById('timing-status');
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined && text !== null) { e.textContent = text; }
-		return e;
-	}
-	function lapTime(ms) {
-		if (ms === null || ms === undefined) { return ''; }
-		var m = Math.floor(ms / 60000);
-		var s = (ms % 60000) / 1000;
-		return (m ? m + ':' + (s < 10 ? '0' : '') : '') + s.toFixed(3);
-	}
+	var el = window.RWDom.el;
+	var lapTime = function (ms) { return window.RWTime.lap(ms, 3); };
 	function secs(ms) { return ms === null || ms === undefined ? '' : (Math.abs(ms) / 1000).toFixed(1) + ' s'; }
 	function carLabel(c) { return '#' + c.number + (c.name ? ' ' + c.name : ''); }
 
@@ -353,14 +345,14 @@
 	// go in the read-out beside the sheet's own time left. Sent with each
 	// redraw, so about twice a second while lines arrive; {live: false} when
 	// there's nothing current to show.
-	var FLAG_CLASS = { green: 'green', yellow: 'yellow', red: 'red', finish: 'checkered', checkered: 'checkered', white: 'white', black: 'black' };
 	function announceTiming(live, stale) {
-		var flag = live ? String(session.flag || '').trim() : '';
+		var chip = live ? window.RWFlags.chip(session.flag, boot.car) : null;
+		var flag = chip ? chip.flag : '';
 		if (flagChip) {
-			flagChip.hidden = !flag;
-			flagChip.textContent = flag ? (flag.toLowerCase() === 'finish' ? 'Checkered' : flag) + (stale ? ' (no update)' : '') : '';
-			flagChip.className = 'rm-flag rm-flag-' + (FLAG_CLASS[flag.toLowerCase()] || 'none') + (stale ? ' stale' : '');
-			flagChip.title = flag ? sourceName() + ': ' + flag + ' flag' + (session.name ? ' · ' + session.name : '') : '';
+			flagChip.hidden = !chip;
+			flagChip.textContent = chip ? chip.text + (stale ? ' (no update)' : '') : '';
+			flagChip.className = 'rm-flag rm-flag-' + (chip ? chip.cls : 'none') + (stale ? ' stale' : '');
+			flagChip.title = chip ? sourceName() + ': ' + flag + ' flag' + (session.name ? ' · ' + session.name : '') : '';
 		}
 		document.dispatchEvent(new CustomEvent('rw:timing', { detail: live ? {
 			live: true, stale: !!stale, flag: flag, timeToGo: session.timeToGo || '', session: session.name || '', sourceName: sourceName()
@@ -411,7 +403,8 @@
 	var sentBest = {};        // session key → the class best last sent (as text)
 
 	function sendLaps() {
-		if (!boot.post || !boot.car || sending || !window.RW) { return; }
+		// Only the run sheet screen in control posts; the laps wait here until this screen takes control.
+		if (!boot.post || !boot.car || sending || !window.RW || !RW.sheetInControl || !RW.sheetInControl()) { return; }
 		var key = sessionKey();
 		if (!key) { return; }
 		var have = sent[key] || (sent[key] = {});
