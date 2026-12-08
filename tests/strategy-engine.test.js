@@ -1717,6 +1717,32 @@ test('sessionOver: checkered flag counts once OUR car crosses after it turned ch
 	assert.strictEqual(S.sessionOver({ flag: 'Finish', checkeredAtMs: null, lastCrossingMs: 1e6, timeLeftMs: 600000, nowMs: 1e6 + 1000, expectedLapMs: 150000 }).official, false);
 });
 
+test('sessionOver: the flag that turned checkered stays checkered when the feed goes quiet after the race', () => {
+	const flagAt = 5e6;
+	// The feed stops sending once the session is over: no flag text any more, but the time it turned is kept.
+	const done = S.sessionOver({ flag: '', checkeredAtMs: flagAt, lastCrossingMs: flagAt + 40000, timeLeftMs: 60000, nowMs: flagAt + 70000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([done.over, done.official, done.why], [true, true, 'checkered']);
+	const lastLap = S.sessionOver({ flag: '', checkeredAtMs: flagAt, lastCrossingMs: flagAt - 60000, timeLeftMs: 60000, nowMs: flagAt + 30000, expectedLapMs: 150000 });
+	assert.deepStrictEqual([lastLap.over, lastLap.lastLap], [false, true], 'still on the last lap');
+});
+
+test('checkeredDroppedAt: a page opened after the flag fell dates it by the leader\'s last crossing, within reason', () => {
+	const seen = 5e6, lap = 150000;
+	assert.strictEqual(S.checkeredDroppedAt(seen, seen - 60000, lap), seen - 60000);
+	assert.strictEqual(S.checkeredDroppedAt(seen, null, lap), seen, 'no leader crossing known');
+	assert.strictEqual(S.checkeredDroppedAt(seen, seen + 5000, lap), seen, 'a crossing after the sighting is not the flag');
+	assert.strictEqual(S.checkeredDroppedAt(seen, seen - 3 * lap - 1, lap), seen, 'a leader gone quiet for over 3 laps did not bring the flag out');
+	// Our car crossed 30 s ago, after the leader: opened now, the sheet knows it finished.
+	const crossing = seen - 30000;
+	const was = S.sessionState({ flag: 'Finish', checkeredAtMs: seen, lastCrossingMs: crossing, timeLeftMs: 60000, nowMs: seen, expectedLapMs: lap });
+	assert.strictEqual(was.over, false, 'dated by the sighting, the lap clock keeps counting');
+	const now = S.sessionState({ flag: 'Finish', checkeredAtMs: S.checkeredDroppedAt(seen, seen - 60000, lap), lastCrossingMs: crossing, timeLeftMs: 60000, nowMs: seen, expectedLapMs: lap });
+	assert.deepStrictEqual([now.state, now.why], ['finished', 'checkered']);
+	// A car that has not crossed since the leader still has its last lap to run.
+	const behind = S.sessionState({ flag: 'Finish', checkeredAtMs: S.checkeredDroppedAt(seen, seen - 60000, lap), lastCrossingMs: seen - 90000, timeLeftMs: 60000, nowMs: seen, expectedLapMs: lap });
+	assert.deepStrictEqual([behind.state, behind.lastLap], ['running', true]);
+});
+
 test('sessionOver: crossing at or after Race Monitor\'s clock end is the official finish', () => {
 	// Race1: the laps add up to 33 s left, but Race Monitor's clock ended 83 s before our crossing.
 	const r = S.sessionOver({ lastCrossingMs: 5e6, endMs: 5e6 - 83000, timeLeftMs: 33000, nowMs: 5e6 + 5000, expectedLapMs: 150000 });

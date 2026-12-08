@@ -2351,6 +2351,13 @@
 	 * dropped when Race Monitor isn't live, so an old session's end never
 	 * finishes this one.
 	 */
+	/** When the overall leader last crossed the line (the session's wall clock), or null. */
+	function leaderCrossingMs(F) {
+		var session = F && F.session;
+		var lead = session && typeof session.order === 'function' ? session.order()[0] : null;
+		var crossings = lead ? session.crossings(lead.number) : [];
+		return crossings.length ? crossings[crossings.length - 1].crossedMs : null;
+	}
 	function noteOfficialEnd(o) {
 		if (!o || !o.live) { state.rmEnd = null; return; }
 		// Keyed on Race Monitor's session id ($B), the name when that isn't to hand.
@@ -2361,7 +2368,7 @@
 		var togo = hmsToMs(o.timeToGo);
 		if (togo !== null && togo > 0) { state.rmEnd.endMs = serverNow() + togo; }
 		if (/finish|checker/i.test(String(o.flag || ''))) {
-			if (state.rmEnd.checkeredAtMs === null) { state.rmEnd.checkeredAtMs = serverNow(); }
+			if (state.rmEnd.checkeredAtMs === null) { state.rmEnd.checkeredAtMs = S.checkeredDroppedAt(serverNow(), leaderCrossingMs(F), expectedLapMs(clockRows, 'G')); }
 		} else {
 			state.rmEnd.checkeredAtMs = null;
 		}
