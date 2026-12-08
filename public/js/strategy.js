@@ -1442,7 +1442,7 @@
 		var o = state.official || {};
 		state.barLiveBand = mode() === 'race' && o.live && !o.stale ? S.liveFlagBand(o.flag) : null;
 		if (state.barLiveBand && s.lap < total) {
-			flagSpan(s.lap, s.lap + 1, state.barLiveBand + ' live', 'Now: ' + o.flag);
+			flagSpan(s.lap, s.lap + 1, state.barLiveBand + ' now', 'Now: ' + o.flag);
 		}
 
 		// Not an hour line in the last 2% of the bar, where it would sit on the finish.
