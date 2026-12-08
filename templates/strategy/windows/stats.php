@@ -12,5 +12,21 @@
 	</table>
 	</div>
 	<p class="empty" id="stats-empty">No laps yet.</p>
-	<?php help_begin(); ?><p class="hint">Drive time is the driver's race lap times added up (pace laps not counted). Longest stretch is the most time in the car without getting out, and In car now the current driver's: fuel stops where the driver stays in don't break a stretch, and pace laps count (the max drive time rule, as the Driver time card). A pit row is the driver getting in; when the stop's time is known the lap is split at it, the part before the stop going to the driver getting out. Avg green leaves out yellow, pace, in- and out-laps. <?= e($fuel) ?>/lap is measured, never the planned rate: from fuel put back in at a full-to-full stop, or the latest dash reading in a stint, shared across the laps driven in it (pace laps included, since they burn fuel). Laps measured is how many laps that covers. The suggested columns in the driver fuel rates table are measured from pairs of dash readings in a stint with the same flag on every lap between (at least 2 pairs and 8 laps in total; one more than 20% from the measured figure is marked "check"); they are suggestions only: Use puts one in the driver's rate box, and Save rates applies it.</p><?php help_end('stats-help'); ?>
+	<?php help_begin(); ?><p class="hint">Each driver's totals, from the laps actually run.</p><ul>
+		<li>Drive time: their race lap times added up. Pace laps are not counted.</li>
+		<li>Longest stretch: most time in the car without getting out. Pace laps count.</li>
+		<li>A fuel stop where the driver stays in does not break a stretch.</li>
+		<li>In car now: the current driver's stretch, under the max drive time rule (as the Driver time card).</li>
+		<li>A pit row is the driver getting in. A known stop time splits the lap there.</li>
+		<li>The part of a split lap before the stop goes to the driver getting out.</li>
+		<li>Avg green: leaves out yellow, pace, in- and out-laps.</li>
+		<li><?= e($fuel) ?>/lap: measured, never the planned rate.</li>
+		<li>It comes from fuel put back at a full-to-full stop, or the latest dash reading in a stint.</li>
+		<li>That rate is shared across the laps driven in the stint, pace laps too.</li>
+		<li>Laps measured: how many laps that covers.</li>
+		<li>Suggested columns (driver fuel rates): measured from pairs of dash readings in a stint under one flag.</li>
+		<li>A suggestion needs 2 pairs and 8 laps.</li>
+		<li>More than 20% from the measured figure: marked "check".</li>
+		<li>Suggestions only: Use puts one in the driver's rate box, and Save rates applies it.</li>
+	</ul><?php help_end('stats-help'); ?>
 </section>

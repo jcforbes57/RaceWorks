@@ -72,8 +72,10 @@ $stream = $stream ?? null;
 		<span class="sp"></span>
 		<?php if ($fuelCmds): ?>
 		<span class="acts">
-			<button type="button" class="btn btn-s fuel-cmd" id="fuel-refuel" data-kind="refuel" data-url="<?= e(url('/strategy/' . $plan['id'] . '/fuel-command')) ?>" title="Tell the bridge the car has just been refuelled: Dash used restarts at 0 and the stop is ticked on the next lap">Refuelled now</button>
-			<button type="button" class="btn btn-s fuel-cmd" id="fuel-undo" data-kind="undo" data-url="<?= e(url('/strategy/' . $plan['id'] . '/fuel-command')) ?>" title="Undo last refuel: take back the last refuel the bridge counted (the wheel button, the tank level or Refuelled now). Dash used goes back and its stop is unticked">Undo</button>
+			<button type="button" class="btn btn-s fuel-cmd" id="fuel-refuel" data-kind="refuel" data-url="<?= e(url('/strategy/' . $plan['id'] . '/fuel-command')) ?>" title="Tell the bridge the car has just been refuelled.
+Dash used restarts at 0, and the stop is ticked on the next lap.">Refuelled now</button>
+			<button type="button" class="btn btn-s fuel-cmd" id="fuel-undo" data-kind="undo" data-url="<?= e(url('/strategy/' . $plan['id'] . '/fuel-command')) ?>" title="Take back the last refuel the bridge counted (wheel button, tank level or Refuelled now).
+Dash used goes back, and its stop is unticked.">Undo</button>
 		</span>
 		<?php endif; ?>
 		<?php if (empty($screen)): ?><button type="button" class="btn pin-btn" id="pinbtn" aria-pressed="false" title="Pin the whole header to the top of the window while the laps scroll under it">
@@ -108,7 +110,8 @@ $stream = $stream ?? null;
 
 				<button type="button" class="mi" role="menuitem" data-help-switch title="Open or close every ⓘ explanation on the page (the ? key)" aria-pressed="false">Show help</button>
 				<button type="button" class="mi" role="menuitem" id="menu-tires">Starting tires…</button>
-				<?php if (can('strategy.edit') && $mode === 'race'): ?><button type="button" class="mi" role="menuitem" id="menu-retire" title="The car is out of the race: the sheet shows Retired in place of the clock, the stop call and the forecast">Mark car retired…</button><?php endif; ?>
+				<?php if (can('strategy.edit') && $mode === 'race'): ?><button type="button" class="mi" role="menuitem" id="menu-retire" title="The car is out of the race.
+The sheet shows Retired in place of the clock, the stop call and the forecast.">Mark car retired…</button><?php endif; ?>
 				<button type="button" class="mi" role="menuitem" id="download-csv">Download CSV</button>
 				<a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'] . '/export')) ?>" title="Each lap's time from official timing, telemetry and typing, and how official and telemetry compare">Timing CSV</a>
 			</div>

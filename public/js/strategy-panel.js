@@ -193,7 +193,7 @@
 			tr.appendChild(el('td', 'num mono', r.ahead ? '#' + r.ahead.car + ' ' + fmtS(r.ahead.gapS) : ''));
 			tr.appendChild(el('td', 'num mono', r.behind ? '#' + r.behind.car + ' ' + fmtS(r.behind.gapS) : ''));
 			tr.appendChild(el('td', 'num', r.confidence + (r.note ? ' *' : '')));
-			tr.title = (r.note ? r.note + '. ' : '') + (r.sigmaS ? 'Pace uncertainty over the run: ±' + r.sigmaS.toFixed(0) + ' s. ' : '') + r.stops + ' stop(s)' + (r.extraStop ? ' (one extra for the driver change)' : '');
+			tr.title = [r.note ? r.note + '.' : '', r.sigmaS ? 'Pace uncertainty over the run: ±' + r.sigmaS.toFixed(0) + ' s.' : '', r.stops + ' stop(s)' + (r.extraStop ? ' (one extra for the driver change)' : '')].filter(Boolean).join('\n');
 			tb.appendChild(tr);
 		});
 		t.appendChild(tb);
@@ -201,10 +201,15 @@
 		wrap.appendChild(t);
 		node.appendChild(wrap);
 		var f = inp.fit;
-		node.appendChild(window.RWHelp.text('driver-choice-help', 'From now to the flag at green pace: the driver in the car stays until the next fuel stop, then the chosen driver drives to the flag (paired with the quickest driver with time left if the max drive time runs out). Pace = driver offset ' +
-			'+ fuel ' + f.a.toFixed(4) + ' s/lap since the fill (' + f.source.fuel + ') + tires ' + f.b.toFixed(4) + ' s/lap of tire age (' + f.source.tire + '), from ' + f.n + ' green laps' + (f.rmse ? ', ±' + f.rmse.toFixed(2) + ' s per lap' : '') + '. ' +
-			(live ? 'Time to the flag from the ' + field.clock + ' clock. Class cars from Race Monitor' + (field.source === 'rivals' ? ' with the rivals module’s stop estimates' : ': recent pace, assuming they stop as often as we do') + '. Gaps are at the flag. ' : '') +
-			'Confidence: likely = margin over twice the pace uncertainty, lean = over once, toss-up = less.' + (f.note ? ' Note: ' + f.note + '.' : '')));
+		node.appendChild(window.RWHelp.rich('driver-choice-help', 'Who should drive to the flag, from now at green pace.', [
+			'The driver in the car stays until the next fuel stop, then the chosen driver takes over.',
+			'If max drive time runs out, they are paired with the quickest driver with time left.',
+			'Pace = driver offset + fuel ' + f.a.toFixed(4) + ' s/lap since the fill (' + f.source.fuel + ') + tires ' + f.b.toFixed(4) + ' s/lap of tire age (' + f.source.tire + ').',
+			'Fitted from ' + f.n + ' green laps' + (f.rmse ? ', ±' + f.rmse.toFixed(2) + ' s per lap' : '') + '.',
+			live ? 'Time to the flag uses the ' + field.clock + ' clock. Gaps are at the flag.' : '',
+			live ? 'Class cars come from Race Monitor' + (field.source === 'rivals' ? ', with the rivals module’s stop estimates.' : ': recent pace, assuming they stop as often as we do.') : '',
+			'Likely: margin over twice the pace uncertainty. Lean: over once. Toss-up: less.',
+			f.note ? 'Note: ' + f.note + '.' : '']));
 		if (!inp.confound.ok) { node.appendChild(el('p', 'sp-warn', '† ' + inp.confound.note + ', so part of a driver’s pace here may be their tires’ age.')); }
 	}
 
@@ -338,7 +343,11 @@
 		node.appendChild(legend);
 		node.appendChild(svg);
 		node.appendChild(tip);
-		node.appendChild(window.RWHelp.text('tire-wear-help', 'Each line is one stint, drawn against the age of the tires on the car (a stint on tires kept from the last stint starts further right). Lap times have the fuel effect taken out (' + f.a.toFixed(4) + ' s per lap since the fill, ' + f.source.fuel + '), so a line that rises means the car got slower as the tires aged. Green laps only: no in-, out-, yellow or excluded laps, nor laps over 5 s off the driver’s average.'));
+		node.appendChild(window.RWHelp.rich('tire-wear-help', 'Lap time against the age of the tires, one line per stint.', [
+			'A line that rises means the car got slower as the tires aged.',
+			'A stint on tires kept from the last stint starts further right.',
+			'Lap times have the fuel effect taken out: ' + f.a.toFixed(4) + ' s per lap since the fill (' + f.source.fuel + ').',
+			'Green laps only: no in-, out-, yellow or excluded laps, none over 5 s off the driver’s average.']));
 	}
 
 	// ── Tires now? / Fuel save? ─────────────────────────────────────────────
@@ -376,7 +385,10 @@
 		node.appendChild(el('p', 'sp-lead ' + (t.worth ? 'sp-up' : 'sp-down'),
 			(t.worth ? 'Worth it: ' + signed(t.netS) + ' s' : 'Not worth it: ' + signed(-t.netS) + ' s lost') +
 			' (tires ' + (age + toStop) + ' laps old at the next stop, ' + after.toFixed(0) + ' laps after it: gain ' + fmtS(t.gainS) + ' vs ' + fmtS(t.costS) + ' in the pits).'));
-		node.appendChild(window.RWHelp.text('tires-now-help', 'Uses wear ' + t.b.toFixed(3) + ' s per lap of tire age (' + (inp.fit.wear ? 'fitted ' + signed(inp.fit.wear.b, 3) + (inp.fit.wear.se !== null ? ' ± ' + (2 * inp.fit.wear.se).toFixed(3) : '') + ', never below 0' : t.source) + '). New tires pay at ' + t.breakEvenB.toFixed(3) + ' s/lap of wear or more.' + (inp.confound.ok ? '' : ' ' + inp.confound.note + '.')));
+		node.appendChild(window.RWHelp.rich('tires-now-help', 'Uses wear ' + t.b.toFixed(3) + ' s per lap of tire age.', [
+			'Source: ' + (inp.fit.wear ? 'fitted ' + signed(inp.fit.wear.b, 3) + (inp.fit.wear.se !== null ? ' ± ' + (2 * inp.fit.wear.se).toFixed(3) : '') + ', never below 0.' : t.source + '.'),
+			'New tires pay at ' + t.breakEvenB.toFixed(3) + ' s/lap of wear or more.',
+			inp.confound.ok ? '' : inp.confound.note + '.']));
 	}
 
 	function renderFuelSave(inp, lapsToGo) {
@@ -390,7 +402,10 @@
 		node.appendChild(el('p', 'sp-lead ' + (r.worth ? 'sp-up' : 'sp-down'),
 			'Save ' + r.saveL.toFixed(2) + ' L/lap (' + r.pct.toFixed(0) + '%, ' + rate.toFixed(2) + ' → ' + r.newRateL.toFixed(2) + ') for ' + lapsToGo.toFixed(0) + ' laps to make ' + (inp.s.stopsLeft - 1) + ' stop' + (inp.s.stopsLeft - 1 === 1 ? '' : 's') + ' instead of ' + inp.s.stopsLeft +
 			': costs ' + fmtS(r.costS, 0) + ' on track, saves ' + fmtS(r.gainS, 0) + ' in the pits → ' + (r.worth ? 'gain ' + fmtS(r.netS, 0) : 'lose ' + fmtS(-r.netS, 0)) + '.' + (r.pct > 15 ? ' A save that big is probably not drivable.' : '')));
-		node.appendChild(window.RWHelp.text('fuel-save-help', 'From the fuel forecast: fuel left ' + inp.s.fuelLeft.toFixed(1) + ' L, ' + inp.np.reserve + ' L reserve, ' + (inp.np.capacity - inp.np.reserve).toFixed(0) + ' L per fill, stop cost (pit loss) ' + fmtS((inp.np.stopCostMs || 0) / 1000, 0) + '. The lap-time cost per 0.1 L/lap is the setting above, not measured.'));
+		node.appendChild(window.RWHelp.rich('fuel-save-help', 'Worked out from the fuel forecast.', [
+			'Fuel left ' + inp.s.fuelLeft.toFixed(1) + ' L, ' + inp.np.reserve + ' L reserve, ' + (inp.np.capacity - inp.np.reserve).toFixed(0) + ' L per fill.',
+			'Stop cost (pit loss) ' + fmtS((inp.np.stopCostMs || 0) / 1000, 0) + '.',
+			'The lap-time cost per 0.1 L/lap is the setting above, not measured.']));
 	}
 
 	// ── Refresh ─────────────────────────────────────────────────────────────

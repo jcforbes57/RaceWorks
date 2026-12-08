@@ -12,7 +12,7 @@
 		<div class="field"><label for="csv"><?= $row ? 'Replace with a new export' : 'Logger CSV' ?></label><input type="file" id="csv" name="csv" accept=".csv,.txt,text/csv" required></div>
 		<div class="field tiny"><button type="submit" class="btn btn-primary">Import</button></div>
 	</form>
-	<?php help_begin(); ?><p class="hint">Export lap statistics (WinDarab, MoTeC i2, AiM …) as CSV: a lap number column such as "1 (Out Lap)" or "7", then one column per channel. Lap numbers match the run sheet's laps. A file with several sessions is split where the lap numbers start again.</p><?php help_end('logger-export-help'); ?>
+	<?php help_begin(); ?><p class="hint">Import lap statistics from a logger export (WinDarab, MoTeC i2, AiM …) as CSV.</p><ul><li>First column: the lap number, such as "1 (Out Lap)" or "7".</li><li>Then one column per channel.</li><li>Lap numbers match the run sheet's laps.</li><li>A file with several sessions is split where the lap numbers start again.</li></ul><?php help_end('logger-export-help'); ?>
 <?php endif; ?>
 
 <?php if ($row || $live): ?>

@@ -6,6 +6,7 @@
  *
  *   RWHelp.create(nodes, id)   a new <details class="help"> holding the nodes (id: the block's name in the preferences)
  *   RWHelp.text(id, text)      the same holding one paragraph
+ *   RWHelp.rich(id, lead, items)  the same holding a one-line lead and a bullet list; empty items are left out
  *   RWHelp.bind(details)       makes a <details class="help" data-help="id"> from the server follow the saved state
  *   RWHelp.use(saved)          the saved state ({all, open}) from the page's boot; call before the first block is made
  *   RWHelp.toggleAll()         the switch; RWHelp.isAll() says which way it is
@@ -44,7 +45,12 @@
 	function setAll(state, on) { return { all: !!on, open: {} }; }
 	function toSaved(state) { return { v: 1, all: state.all, open: Object.keys(state.open).slice(0, MAX_OPEN) }; }
 
-	var api = { clean: clean, isOpen: isOpen, openOne: openOne, setAll: setAll, toSaved: toSaved };
+	/** A help block's text as {lead, items}: the lead one short sentence, the items the bullets that apply (empty ones dropped). */
+	function parts(lead, items) {
+		return { lead: String(lead || ''), items: (items || []).filter(function (x) { return typeof x === 'string' && x.trim() !== ''; }) };
+	}
+
+	var api = { parts: parts, clean: clean, isOpen: isOpen, openOne: openOne, setAll: setAll, toSaved: toSaved };
 
 	// ── The page ───────────────────────────────────────────────────────────
 
@@ -114,6 +120,23 @@
 			p.className = 'hint';
 			p.textContent = text;
 			return api.create([p], id);
+		};
+
+		/** A help block: what it shows in a line, then the bullets that apply, how to read it first and the exceptions last. */
+		api.rich = function (id, lead, items) {
+			var t = parts(lead, items);
+			var nodes = [];
+			var p = document.createElement('p');
+			p.className = 'hint';
+			p.textContent = t.lead;
+			nodes.push(p);
+			if (t.items.length) {
+				var ul = document.createElement('ul');
+				ul.className = 'help-list';
+				t.items.forEach(function (x) { var li = document.createElement('li'); li.textContent = x; ul.appendChild(li); });
+				nodes.push(ul);
+			}
+			return api.create(nodes, id);
 		};
 
 		var init = function () {
