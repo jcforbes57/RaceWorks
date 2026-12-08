@@ -162,8 +162,10 @@
 			feed = new RM.Feed({ eventId: boot.redmist, token: redmistToken, onChange: onRedMist, onStatus: function () { if (on) { decide(); } } });
 			feed.start();
 		} else if (!choice.wantRedMist && feed) {
-			feed.stop();
+			// Cleared first: stopping reports its status, which decides again.
+			var stopping = feed;
 			feed = null;
+			stopping.stop();
 		}
 		if (feed) { feed.setProbe(choice.probe); }
 		// Race Monitor: its socket only while it is the source or about to be.
