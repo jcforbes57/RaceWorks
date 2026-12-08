@@ -35,7 +35,7 @@
 			</table>
 			</div>
 			<p class="hint">Sugg. is <?= e(fuel_unit()) ?>/lap from dash readings: suggestions only, nothing changes until you save the rates.</p>
-			<?php if (can('strategy.edit')): ?><div class="form-actions"><button type="submit" class="btn">Save rates</button></div><?php endif; ?>
+			<?php if (can('strategy.edit')): ?><div class="form-actions rw-save-row"><span class="rw-save-status" role="status"></span><button type="submit" class="btn rw-save" data-save-key="driver-rates">Save rates</button></div><?php endif; ?>
 		</form>
 	<?php endif; ?>
 </details>

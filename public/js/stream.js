@@ -226,7 +226,7 @@
 		var check = el('button', 'btn btn-small sn-check', 'Check now');
 		check.type = 'button';
 		check.addEventListener('click', function () { sendSentinel('check', false); });
-		var apply = el('button', 'btn btn-small sn-apply', 'Apply');
+		var apply = el('button', 'btn btn-small rw-save sn-apply', 'Apply');
 		apply.type = 'button';
 		apply.addEventListener('click', openConfirm);
 		acts.appendChild(check);

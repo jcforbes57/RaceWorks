@@ -21,6 +21,7 @@
 	var S = window.RWStrategy;
 	var IE = window.RWInlineEdit;
 	var RW = window.RW;
+	var RWSave = window.RWSave;
 	var boot = JSON.parse(document.getElementById('strategy-boot').textContent);
 	var planId = boot.planId;
 	var U = boot.units;
@@ -1364,24 +1365,25 @@
 			var st = setById[setSel.value];
 			if (st) { TI.positions.forEach(function (pos) { corners[pos].value = st.tires[pos] || ''; }); }
 		});
-		var save = cell('button', 'Save starting tires', 'btn btn-small');
+		var save = cell('button', 'Save starting tires', 'btn rw-save');
 		save.type = 'button';
-		save.addEventListener('click', function () {
-			var tires = {};
-			TI.positions.forEach(function (pos) { if (corners[pos].value) { tires[pos] = corners[pos].value; } });
-			save.disabled = true;
-			RW.postJSON('/strategy/' + planId + '/tires', { set_id: setSel.value || null, tires: tires })
-				.then(function (res) {
-					state.plan = res.plan;
-					adoptRevision(res.revision);
-					state.tiresOpen = false;
-					save.blur();
-					render();
-				})
-				.catch(function () { save.disabled = false; window.alert('Could not save the tires. Check the connection.'); });
-		});
-		row.appendChild(save);
 		det.appendChild(row);
+		det.appendChild(RWSave.row(document, save));
+		RWSave.wire(save, {
+			key: 'starting-tires', watch: row,
+			save: function () {
+				var tires = {};
+				TI.positions.forEach(function (pos) { if (corners[pos].value) { tires[pos] = corners[pos].value; } });
+				return RW.postJSON('/strategy/' + planId + '/tires', { set_id: setSel.value || null, tires: tires });
+			},
+			done: function (res) {
+				state.plan = res.plan;
+				adoptRevision(res.revision);
+				state.tiresOpen = false;
+				render();
+			},
+			error: function () { return 'Could not save the tires. Check the connection.'; }
+		});
 		box.appendChild(det);
 	}
 	function labelled(text, control) {
@@ -1777,24 +1779,16 @@
 		box.appendChild(cols);
 
 		if (!canEdit) { return; }
-		var actions = document.createElement('div');
-		actions.className = 'form-actions';
-		var save = cell('button', 'Save run ' + run.no, 'btn btn-primary');
+		var save = cell('button', 'Save run ' + run.no, 'btn rw-save');
 		save.type = 'button';
 		var msg = savedNote('run:' + runKey(run));
-		save.addEventListener('click', function () {
-			save.disabled = true;
-			msg.textContent = 'Saving…';
-			saveRunInputs(inputs, true)
-				.then(function () { markSaved('run:' + runKey(run)); save.blur(); box.dataset.sig = ''; render(); })
-				.catch(function (err) {
-					save.disabled = false;
-					msg.textContent = err === 'numbers' ? 'Readings must be numbers.' : 'Could not save. Check the connection.';
-				});
+		box.appendChild(RWSave.row(document, save, [], msg));
+		RWSave.wire(save, {
+			key: 'run:' + runKey(run), watch: cols, status: msg,
+			save: function () { return saveRunInputs(inputs, true); },
+			done: function () { markSaved('run:' + runKey(run)); box.dataset.sig = ''; render(); },
+			error: function (err) { return err === 'numbers' ? 'Readings must be numbers.' : 'Could not save. Check the connection.'; }
 		});
-		actions.appendChild(save);
-		actions.appendChild(msg);
-		box.appendChild(actions);
 	}
 
 	// ── Fuel plan (no fuel stops: sprint, practice, qualifying) ─────────────
@@ -1981,37 +1975,31 @@
 		refresh();
 
 		if (!canEdit) { return; }
-		var actions = document.createElement('div');
-		actions.className = 'form-actions';
-		var save = cell('button', 'Save fuel plan', 'btn btn-primary');
+		var save = cell('button', 'Save fuel plan', 'btn rw-save');
 		save.type = 'button';
-		var msg = cell('span', '', 'muted');
-		save.addEventListener('click', function () {
-			var body = {};
-			var bad = false;
-			Object.keys(fields).forEach(function (k) {
-				var raw = numOrNull(fields[k].el.value);
-				if (Number.isNaN(raw)) { bad = true; return; }
-				body[k] = value(k);
-			});
-			if (bad) { msg.textContent = 'Numbers only.'; return; }
-			save.disabled = true;
-			msg.textContent = 'Saving…';
-			RW.postJSON('/strategy/' + planId + '/fuel-plan', body)
-				.then(function (res) {
-					state.plan = res.plan;
-					state.fuelPlanNote = res.warning || null;
-					adoptRevision(res.revision);
-					save.blur();
-					box.dataset.sig = '';
-					render();
-				})
-				.catch(function () { save.disabled = false; msg.textContent = 'Could not save. Check the connection.'; });
+		if (state.fuelPlanNote) { box.appendChild(cell('p', state.fuelPlanNote, 'warn-text')); }
+		box.appendChild(RWSave.row(document, save));
+		RWSave.wire(save, {
+			key: 'fuel-plan', watch: cols,
+			save: function () {
+				var body = {};
+				var bad = false;
+				Object.keys(fields).forEach(function (k) {
+					var raw = numOrNull(fields[k].el.value);
+					if (Number.isNaN(raw)) { bad = true; return; }
+					body[k] = value(k);
+				});
+				return bad ? Promise.reject('numbers') : RW.postJSON('/strategy/' + planId + '/fuel-plan', body);
+			},
+			done: function (res) {
+				state.plan = res.plan;
+				state.fuelPlanNote = res.warning || null;
+				adoptRevision(res.revision);
+				box.dataset.sig = '';
+				render();
+			},
+			error: function (err) { return err === 'numbers' ? 'Numbers only.' : 'Could not save. Check the connection.'; }
 		});
-		actions.appendChild(save);
-		if (state.fuelPlanNote) { actions.appendChild(cell('span', state.fuelPlanNote, 'warn-text')); }
-		actions.appendChild(msg);
-		box.appendChild(actions);
 	}
 
 	// ── Tire pressures (the baseline method; formulas in the engine) ────────
@@ -2487,24 +2475,16 @@
 			inputs.forEach(function (el) { el.disabled = true; });
 			return;
 		}
-		var actions = document.createElement('div');
-		actions.className = 'form-actions';
-		var save = cell('button', 'Save tire pressures', 'btn btn-primary');
+		var save = cell('button', 'Save tire pressures', 'btn rw-save');
 		save.type = 'button';
 		var msg = savedNote('pressures');
-		save.addEventListener('click', function () {
-			save.disabled = true;
-			msg.textContent = 'Saving…';
-			savePressureValues(inputs)
-				.then(function () { save.blur(); box.dataset.sig = ''; render(); })
-				.catch(function (err) {
-					save.disabled = false;
-					msg.textContent = err === 'numbers' ? 'Pressures and temperatures must be numbers.' : 'Could not save. Check the connection.';
-				});
+		box.appendChild(RWSave.row(document, save, [], msg));
+		RWSave.wire(save, {
+			key: 'pressures', watch: cols, status: msg, dirty: Object.keys(pressureDraft).length > 0,
+			save: function () { return savePressureValues(inputs); },
+			done: function () { box.dataset.sig = ''; render(); },
+			error: function (err) { return err === 'numbers' ? 'Pressures and temperatures must be numbers.' : 'Could not save. Check the connection.'; }
 		});
-		actions.appendChild(save);
-		actions.appendChild(msg);
-		box.appendChild(actions);
 	}
 
 	// Whether any of el is visible on screen and inside the scrolling box

@@ -472,6 +472,7 @@
 			use.title = 'Put this in the driver’s ' + cond + ' rate box (Save rates applies it)';
 			use.addEventListener('click', function () {
 				input.value = (s.rate / U.litresPerUnit).toFixed(3);
+				input.dispatchEvent(new Event('input', { bubbles: true }));
 				el.open = true;
 				input.focus();
 			});
