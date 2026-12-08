@@ -115,6 +115,33 @@ const FILL = `window.fill = (host, rows) => { host.textContent = ''; for (let i 
 		assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'one');
 	});
 
+	// A box a window rebuilds while a person is in one of its fields (RWScrollKeep.hold).
+	const BOX = `window.build = (vals) => { const w = document.querySelector('[data-window=b]'); RWScrollKeep.hold(w); w.textContent = ''; ['a', 'b', 'c'].forEach((k) => { const i = document.createElement('input'); i.dataset.path = k; i.value = vals[k]; w.appendChild(i); }); };`;
+	const val = (k) => page.evaluate((p) => document.querySelector('[data-path=' + p + ']').value, k);
+	const focusedPath = () => page.evaluate(() => document.activeElement.dataset ? document.activeElement.dataset.path : document.activeElement.tagName);
+	await test('a redraw while a field has the focus shows what changed elsewhere and keeps the focused field, caret and typing', async () => {
+		await page.addScriptTag({ content: BOX });
+		await page.evaluate(() => build({ a: '1', b: '2', c: '3' }));
+		await page.click('[data-path=a]');
+		await page.keyboard.type('xyz');
+		await page.keyboard.press('ArrowLeft');
+		await page.evaluate(() => build({ a: '1', b: 'FROM-COLLEAGUE', c: '3' }));
+		await page.waitForTimeout(30);
+		assert.strictEqual(await val('b'), 'FROM-COLLEAGUE');
+		assert.strictEqual(await val('a'), '1xyz');
+		assert.strictEqual(await focusedPath(), 'a');
+		assert.strictEqual(await page.evaluate(() => document.querySelector('[data-path=a]').selectionStart), 3);
+	});
+	await test('once typing is committed (the field is left) a redraw shows the saved value again', async () => {
+		await page.click('[data-path=c]');
+		await page.keyboard.type('!');
+		await page.click('[data-path=b]');   // leaving c commits it
+		await page.evaluate(() => build({ a: '1', b: 'x', c: 'SERVER' }));
+		await page.waitForTimeout(30);
+		assert.strictEqual(await val('c'), 'SERVER');
+		assert.strictEqual(await focusedPath(), 'b');
+	});
+
 	await browser.close();
 	console.log(counts.passed + ' scroll keep browser tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -340,6 +340,17 @@
 		var d = node && node.ownerDocument;
 		return !!d && !!d.activeElement && node.contains(d.activeElement);
 	}
+	/**
+	 * Whether a redraw of node must wait: a dropdown in it has the focus (its open list closes when it is rebuilt). A field
+	 * with the focus does not hold a redraw back: holdFields() keeps it, and any typing not yet committed, through it.
+	 */
+	function redrawBlocked(node) {
+		if (!window.RWScrollKeep) { return focusIn(node); }
+		var d = node && node.ownerDocument;
+		var a = d && d.activeElement;
+		return !!a && node.contains(a) && a.tagName === 'SELECT';
+	}
+	function holdFields(node) { if (window.RWScrollKeep) { window.RWScrollKeep.hold(node); } }
 	function publishView(result) {
 		var stats = null;
 		safely('stats', function () { stats = S.stats(state.plan, merged()); });
@@ -1289,7 +1300,8 @@
 	// Tires panel: what's on the car now; starting tires can be set here.
 	function renderTires(s) {
 		var box = $('tires-panel');
-		if (!box || focusIn(box)) { return; }   // don't redraw under someone choosing
+		if (!box || redrawBlocked(box)) { return; }   // don't redraw under someone choosing
+		holdFields(box);
 		box.textContent = '';
 		var head = document.createElement('div');
 		head.className = 'tires-now';
@@ -1633,8 +1645,9 @@
 		var rec = runRecord(run) || legacyRun(run, rows);
 		// Don't redraw under someone typing, or when nothing it shows has changed.
 		var sig = JSON.stringify([runKey(run), run.lastLabel, run.open, rec, run.tires]);
-		if (focusIn(box) || box.dataset.sig === sig) { return; }
+		if (redrawBlocked(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
+		holdFields(box);
 		box.textContent = '';
 		var canEdit = !!boot.canRuns;
 		var start = rec.start || {};
@@ -1782,8 +1795,9 @@
 		var p = state.plan;
 		var sig = JSON.stringify([p.logger ? Object.keys(p.logger.laps || p.logger.byTelemetry || {}).length : 0, p.race_length_ms, p.target_lap_ms, p.fuel_per_lap_l, p.reserve_l, p.transit_fuel_l, p.intended_laps, p.tank_capacity_l,
 			p.start_fuel_l, p.pumpout_l, p.dash_start_l, p.dash_end_l, p.density, s.lap, s.dashRate, p.previous_fuel, p.odometer, state.fuelPlanNote]);
-		if (focusIn(box) || box.dataset.sig === sig) { return; }
+		if (redrawBlocked(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
+		holdFields(box);
 		box.textContent = '';
 		var canEdit = !!boot.canEdit;
 		var density = pnum(p.density) || 0.725;
@@ -2044,8 +2058,9 @@
 		var runs = pressureRuns();
 		var sig = JSON.stringify([runs.map(function (r) { return [runKey(r), r.endLapId, r.lastLabel]; }), state.runs, state.plan.tire_base_tire_c,
 			state.plan.tire_base_track_c, state.plan.cold_min_front_kpa, state.plan.cold_min_rear_kpa, state.plan.hot_min_kpa]);
-		if (focusIn(box) || box.dataset.sig === sig) { return; }
+		if (redrawBlocked(box) || box.dataset.sig === sig) { return; }
 		box.dataset.sig = sig;
+		holdFields(box);
 		box.textContent = '';
 		var canEdit = !!boot.canRuns;
 		var inputs = [];
