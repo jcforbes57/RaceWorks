@@ -239,8 +239,15 @@
 			var width = g.element.clientWidth;
 			if (!width) { return; }
 			if (!chips.isCompact()) { fullWidth = chips.offsetWidth || fullWidth; }
-			var buttons = 150;   // the collapse, float, pop out and maximise buttons and the tab bar's padding
-			var tabs = g.panels.length * 112;
+			// The tabs and the buttons as they are drawn (the guesses are for a tab bar not laid out yet): a pop-out with
+			// many tabs is not judged by a fixed width per tab.
+			var tabEls = g.element.querySelectorAll('.dv-tab');
+			var drawn = 0;
+			Array.prototype.forEach.call(tabEls, function (t) { drawn += t.offsetWidth; });
+			var tabs = drawn || g.panels.length * 112;
+			var buttons = 24;   // the tab bar's padding
+			Array.prototype.forEach.call(el.children, function (c) { if (c !== chips) { buttons += c.offsetWidth || 0; } });
+			if (buttons < 60) { buttons = 150; }
 			chips.setCompact(width < tabs + buttons + fullWidth);
 		}
 		return {
@@ -250,6 +257,18 @@
 				subs.push(p.group.api.onDidActivePanelChange(showCards), p.containerApi.onDidLayoutChange(showCards));
 				if (window.ResizeObserver) { var ro = new ResizeObserver(function () { fitChips(); }); ro.observe(p.group.element); subs.push({ dispose: function () { ro.disconnect(); } }); }
 				// A pop-out's size changes are not seen by this window's observer: look again now and then.
+				var seenWin = null;
+				var onResize = function () { fitChips(); };
+				function watchWindow() {
+					var w = p.group.element.ownerDocument.defaultView;
+					if (!w || w === seenWin) { return; }
+					if (seenWin) { try { seenWin.removeEventListener('resize', onResize); } catch (e) { /* window closed */ } }
+					seenWin = w;
+					w.addEventListener('resize', onResize);
+				}
+				subs.push({ dispose: function () { if (seenWin) { try { seenWin.removeEventListener('resize', onResize); } catch (e) { /* window closed */ } } } });
+				watchWindow();
+				subs.push(p.containerApi.onDidLayoutChange(watchWindow));
 				var tick = setInterval(fitChips, 700); subs.push({ dispose: function () { clearInterval(tick); } });
 				showCards();
 			},
