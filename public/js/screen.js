@@ -680,10 +680,11 @@
 		var id = prefs.active;
 		var up = L.preset(id) ? L.updatedPreset(prefs, id, !!(prefs.docks[id] || (prefs.mine || {})[id])) : null;
 		noteEl.hidden = !up;
-		if (up) { $('screen-note-text').textContent = up.label + ' was updated'; }
+		var rb = $('screen-reset');
+		if (rb) { rb.classList.toggle('reset-due', !!up); }
+		if (up) { $('screen-note-text').textContent = up.label + ' was updated \u00b7 press Reset to see it'; }
 	}
 	if (noteEl) {
-		$('screen-note-reset').addEventListener('click', function () { resetLayout(); });
 		$('screen-note-x').addEventListener('click', function () {
 			if (L.preset(prefs.active)) { prefs.built = L.stamped(prefs.built, prefs.active); save(); }
 			paintPresetNote();
