@@ -404,6 +404,7 @@ final class StrategyController {
 				// The Fuel card's Jugs / Rig switch changes the event, so it needs the right to edit events.
 				'canFueling' => can('core.edit') && can('strategy.edit'),
 				'eventName' => $event['name'],
+				'eventId' => $event['id'],
 				// This person's saved run-sheet layout (null: the default), for public/js/sheet-layout.js.
 				'layout' => Auth::userId() !== null ? \RaceWorks\UserPrefs::get(db(), Auth::userId(), \RaceWorks\UserPrefs::SHEET_LAYOUT) : null,
 				// Which Tire pressures sections this person has opened or folded (public/js/sheet-layout.js).

@@ -715,6 +715,31 @@ test('driverReport: without a session no class reference; a driver with few gree
 	assert.ok(b.falloffMsPerLap !== null && a.falloffMsPerLap === null, 'fall-off needs 5 green laps in a stint');
 });
 
+test('driverReport: another car\'s driver is worked out as ours are (Race 1, #282\'s Driver 282-3)', () => {
+	const s = FX.session(1, at(1, 167), { redMist: true });
+	const d = FR.otherDriver(s, '282', 'Driver 282-3');
+	// 66 laps, 46 green; the middle two green laps 144478 and 144630.
+	assert.deepStrictEqual([d.driver, d.car, d.laps, d.greenLaps, d.greenMs], ['Driver 282-3', '282', 66, 46, 144554]);
+	// #282's stops end on 72, 105, 106, 125, 137 and 141. Only 106 (G) with out-lap 107 (G) runs green; it is Driver 282-3's.
+	// In: 264209 − 144554. Out: 150455 − 144554.
+	assert.deepStrictEqual([d.inLaps, d.inLapMs, d.inLossMs, d.outLaps, d.outLapMs, d.outLossMs], [1, 264209, 119655, 1, 150455, 5901]);
+	assert.strictEqual(FR.otherDriver(s, '282', 'Driver 979-1'), null, 'a driver of another car');
+	assert.strictEqual(FR.otherDriver(s, '999', 'Driver 282-3'), null, 'a car not in the session: no data, no error');
+	assert.strictEqual(FR.otherDriver(null, '282', 'Driver 282-3'), null, 'no live timing');
+});
+
+test('driverChoices: other cars\' drivers where the timing names them, in running order; never our car', () => {
+	const s = FX.session(1, at(1, 167), { redMist: true });
+	const ch = FR.driverChoices(s, '979');
+	assert.deepStrictEqual(ch.find((c) => c.car === '282'), { car: '282', cls: 'GTO', drivers: ['Driver 282-1', 'Driver 282-2', 'Driver 282-3'] });
+	assert.ok(!ch.some((c) => c.car === '979'), 'our car is the report\'s own rows');
+	assert.ok(!ch.some((c) => c.car === '2'), '#2 has no laps');
+	assert.deepStrictEqual(ch.map((c) => c.car), s.order().map((c) => String(c.number)).filter((n) => n !== '979' && n !== '2'));
+	// Race Monitor alone names no drivers: nothing to pick.
+	assert.deepStrictEqual(FR.driverChoices(FX.session(1, at(1, 167)), '979'), []);
+	assert.deepStrictEqual(FR.driverChoices(null, '979'), []);
+});
+
 test('sheetLaps: the run sheet\'s rows as lap records: pace rows out, the lap after a stop is an out-lap, the shared green rule, the driver who drove it', () => {
 	const rows = [
 		{ isPace: true, raceLap: 0, flag: 'P', lap_ms: 180000, driver_person_id: 'p1', isPit: false },

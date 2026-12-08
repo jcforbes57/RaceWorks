@@ -954,6 +954,22 @@
 		});
 	})();
 
+	// ── Extra picks: the Driver report's and Stints' added drivers and cars, this person's per event ──
+	(function () {
+		var XP = window.RWExtraPicks;
+		if (!XP || !boot.eventId) { return; }
+		var now = XP.read(prefs.picks, boot.eventId);
+		hub.on('picks', function (p) {
+			var next = XP.read({ e: p }, 'e');
+			if (JSON.stringify(next) === JSON.stringify(now)) { return; }
+			now = next;
+			prefs.picks = XP.write(prefs.picks, boot.eventId, next);
+			if (!Object.keys(prefs.picks).length) { delete prefs.picks; }
+			save();
+		});
+		hub.publish('picks', now);
+	})();
+
 	// ── Focus car and comparison set ────────────────────────────────────────
 	var carSel = $('focus-car'), setSel = $('focus-set'), listIn = $('focus-list');
 	var focusKey = 'rw-screen-focus-' + boot.planId;
