@@ -87,6 +87,11 @@ async function open(browser, saved) {
 		await page.waitForSelector('#battle-body .cw-vs-select', { state: 'attached', timeout: 10000 });
 	};
 	await go();
+	// The save is sent 1.5 s after the last change: wait for it to arrive, not a fixed time.
+	const until = async (fn, ms = 15000) => {
+		const end = Date.now() + ms;
+		while (Date.now() < end) { if (fn()) { return; } await page.waitForTimeout(100); }
+	};
 	const sel = (id) => page.locator('#' + id + '-body .cw-vs-select');
 	// Windows sharing a tab group are not all on show: pick through the select's own change event.
 	const pick = (id, v) => page.evaluate(([i, val]) => { const s = document.querySelector('#' + i + '-body .cw-vs-select'); s.value = val; s.dispatchEvent(new Event('change', { bubbles: true })); }, [id, v]);
@@ -130,16 +135,24 @@ async function open(browser, saved) {
 		assert.doesNotMatch(t, /Battle/);
 	});
 	await test('the choice is saved with the layout and is there after a reload', async () => {
-		await page.waitForTimeout(2000);
-		assert.deepStrictEqual(saved.layout && saved.layout.vs, { battle: 'none' });
+		await until(() => saved.layout && saved.layout.vs && saved.layout.vs.battle === 'none');
+		assert.deepStrictEqual(saved.layout.vs, { battle: 'none' });
 		await go();
 		assert.strictEqual(await sel('battle').inputValue(), 'none');
 		assert.strictEqual(await sel('stints').inputValue(), 'screen');
 	});
+	const battleNone = page.locator('#battle-body .cw-view').textContent();
 	await test('choosing Screen again forgets the window\'s own choice', async () => {
 		await pick('battle', 'screen');
-		await page.waitForTimeout(2000);
+		assert.strictEqual(await sel('battle').inputValue(), 'screen');
+		await until(() => saved.layout && saved.layout.vs === undefined);
 		assert.strictEqual(saved.layout.vs, undefined);
+		// It follows the header again: Battle changes with it.
+		await page.selectOption('#focus-set', 'field');
+		await page.waitForTimeout(1500);
+		assert.match(await sel('battle').locator('option').first().textContent(), /The whole field/);
+		assert.notStrictEqual(await page.locator('#battle-body .cw-view').textContent(), await battleNone, 'Battle follows the header again');
+		await page.selectOption('#focus-set', 'near');
 	});
 	await browser.close();
 })();
