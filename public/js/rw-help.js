@@ -152,8 +152,15 @@
 			doc.body.appendChild(pop);
 			var win = doc.defaultView;
 			var onKey = function (e) { if (e.key === 'Escape') { api.close(); } };
-			// A press on any "?" is left to its click, so the button that opened the popover closes it again.
-			var onDown = function (e) { if (!pop.contains(e.target) && !(e.target.closest && e.target.closest('[data-help-btn]'))) { api.close(); } };
+			// A press on any "?" is left to its click, so the button that opened the popover closes it again. A press on a tab
+			// of the same bar is a tab switch: the help follows it.
+			var onDown = function (e) {
+				var t = e.target;
+				if (pop.contains(t) || !t.closest || t.closest('[data-help-btn]')) { return; }
+				var bar = btn.closest('.dv-tabs-and-actions-container');
+				if (bar && t.closest('.dv-tab') && bar.contains(t)) { return; }
+				api.close();
+			};
 			var onMove = function (e) { if (!pop.contains(e.target)) { position(); } };
 			doc.addEventListener('keydown', onKey, true);
 			doc.addEventListener('pointerdown', onDown, true);
