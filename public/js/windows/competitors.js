@@ -1238,7 +1238,7 @@
 		try {
 			var c = context();
 			c.top = p.top;
-			p.top.hidden = true;
+			K.begin(p.top);
 			K.run(host, function () {
 				if (c.why && !NO_FIELD[id]) { note(p.view, c.why); return; }
 				var ended = FR.afterEnd(id, (hub.get('sheet') || {}).session);
@@ -1249,6 +1249,7 @@
 			if (window.console) { console.warn(new Date().toISOString() + ' ' + TITLES[id] + ' window: ' + e.message); }
 			note(p.view, TITLES[id] + ' couldn’t be worked out from this timing (' + e.message + ').');
 		}
+		K.settle(p.top);
 	}
 	function soon() {
 		Object.keys(open).forEach(function (id) {
