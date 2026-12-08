@@ -27,7 +27,7 @@ $full = !empty($full);
 <?php endif; ?>
 	<div class="tm-bar">
 		<div class="tm-classes" role="group" aria-label="Show class" hidden></div>
-		<label class="tm-pointer-toggle small"><input type="checkbox" checked> Car pointer</label>
+		<label class="tm-pointer-toggle small" title="A line from the track's centre to our car"><input type="checkbox" checked> Car pointer</label>
 	</div>
 	<div class="tm-stage">
 		<svg class="tm-svg" role="img" aria-label="Track map with cars" hidden></svg>
@@ -36,7 +36,13 @@ $full = !empty($full);
 	<p class="tm-lane muted small" hidden></p>
 	<?php help_begin(); ?>
 		<p class="tm-notes muted small"></p>
-		<p class="hint">Our car is orange, our class solid, other classes faded. A solid dot is GPS (ours from our logger, the field's from Red Mist); a dashed dot is estimated from the car's last line crossing and its recent green laps, and stops just short of the line until it crosses; a square is in the pit lane. Car numbers show on hover, and always for us and the cars just ahead and behind in class.</p>
+		<p class="hint">Our car is orange. Other cars are class-coloured; the chips above show one class or all.</p>
+		<ul class="hint">
+			<li>Solid dot: GPS. Dashed dot: estimated from the last line crossing.</li>
+			<li>Square: in the pit lane.</li>
+			<li>Car pointer: a line from the track's centre to our car.</li>
+			<li>Numbers show on hover, and always for us and the cars just ahead and behind in class.</li>
+		</ul>
 	<?php help_end('track-map-key'); ?>
 <?= $full ? '</section>' : '</details>' ?>
 <script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>

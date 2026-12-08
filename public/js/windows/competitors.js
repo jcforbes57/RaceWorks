@@ -65,14 +65,23 @@
 	}
 
 	/** A window's explanation of its figures: behind a ⓘ (public/js/rw-help.js), closed until opened. */
+	/** A help block: a string is one paragraph; { lead, items } is a one-line lead and a bullet list. */
 	function foot(body, id, text) {
-		var p = el('p', 'muted small cw-foot', text);
-		body.appendChild(window.RWHelp ? window.RWHelp.create([p], id) : p);
+		var nodes = [];
+		if (typeof text === 'string') {
+			nodes.push(el('p', 'muted small cw-foot', text));
+		} else {
+			nodes.push(el('p', 'muted small cw-foot', text.lead));
+			var ul = el('ul', 'muted small cw-foot cw-list');
+			text.items.forEach(function (t) { ul.appendChild(el('li', '', t)); });
+			nodes.push(ul);
+		}
+		body.appendChild(window.RWHelp ? window.RWHelp.create(nodes, id) : nodes[0]);
 	}
 
 	// ── Pace chips ──────────────────────────────────────────────────────────
 
-	var TREND_WORDS = ' The arrow: their edge over the last few laps is above the longer fit (\u2197) or below it (\u2198).';
+	var TREND_WORDS = '\n\u2197 edge above the longer trend, \u2198 below it';
 
 	/**
 	 * A rival's pace as a chip (field-race.js paceChip classifies, paceChipText words it); the detailed numbers
@@ -81,7 +90,7 @@
 	function paceChipEl(chip, detail) {
 		if (!chip) { return null; }
 		var e = el('span', 'pace-chip pace-' + chip.level, FR.paceChipText(chip));
-		e.title = detail + (chip.trend ? TREND_WORDS : '');
+		e.title = detail.join('\n') + (chip.trend ? TREND_WORDS : '');
 		return e;
 	}
 
@@ -108,9 +117,9 @@
 			tr.appendChild(el('td', 'num mono', r.us ? '' : window.RMonitor.fmtGap(r.gapS, r.gapLaps)));
 			var trend = el('td', 'pace-cell');
 			if (!r.us && r.chip) {
-				trend.appendChild(paceChipEl(r.chip, 'Our gain per lap over the last ' + FR.DEFAULTS.trendLaps + ' green racing laps for both: ' + signed(r.trendS, 2) + ' s (+: we gain)' +
-					(r.trendLongS === null ? '' : '; over the last ' + FR.DEFAULTS.projectionLaps + ': ' + signed(r.trendLongS, 2) + ' s') +
-					'. Gap ' + window.RMonitor.fmtGap(r.gapS, r.gapLaps) + (r.chip.catchLap !== null ? '; the gap closes at that rate on lap ' + r.chip.catchLap : '') + '.'));
+				trend.appendChild(paceChipEl(r.chip, ['Our gain per lap, last ' + FR.DEFAULTS.trendLaps + ' green laps: ' + signed(r.trendS, 2) + ' s (+ = we gain)']
+					.concat(r.trendLongS === null ? [] : ['Last ' + FR.DEFAULTS.projectionLaps + ' laps: ' + signed(r.trendLongS, 2) + ' s'])
+					.concat(['Gap ' + window.RMonitor.fmtGap(r.gapS, r.gapLaps) + (r.chip.catchLap !== null ? ', closes on lap ' + r.chip.catchLap : '')])));
 			}
 			tr.appendChild(trend);
 			tr.appendChild(el('td', 'num mono', lapText(r.lastS)));
@@ -485,7 +494,7 @@
 				li.appendChild(el('span', 'muted', x.cls));
 				li.appendChild(el('span', 'mono', Math.max(Math.round(x.contactS), 0) + ' s'));
 				var chipBox = el('span', 'closing-chip');
-				chipBox.appendChild(paceChipEl(x.chip, x.roadS.toFixed(1) + ' s back on the road, ' + x.closingS.toFixed(1) + ' s/lap quicker (median green pace of its last 10 laps against ours); contact in ' + Math.max(Math.round(x.contactS), 0) + ' s at our pace.'));
+				chipBox.appendChild(paceChipEl(x.chip, [x.roadS.toFixed(1) + ' s back on the road', x.closingS.toFixed(1) + ' s/lap quicker (median of its last 10 green laps)', 'Contact in ' + Math.max(Math.round(x.contactS), 0) + ' s at our pace']));
 				li.appendChild(chipBox);
 				list.appendChild(li);
 			});
@@ -627,8 +636,9 @@
 		var gg = svg('g', { 'class': 'pg-ghost' + (a.best ? ' pg-best' : '') + (a.dim ? ' pg-dim' : ''), transform: 'translate(' + gt.at[0].toFixed(1) + ' ' + (-gt.at[1]).toFixed(1) + ')' });
 		if (a.colour) { gg.style.setProperty('--pgc', a.colour); }
 		var title = svg('title');
-		title.textContent = (a.name ? a.name + ': ' : '') + 'where #' + car + ' would be now had it stopped: ' + (gt.g.method === 'trail' ? 'where it was that long ago, from its GPS' : 'its lap fraction less the loss at its green pace') +
-			(gt.between.length ? '. On the way: ' + gt.between.map(function (n) { return '#' + n; }).join(', ') : '') + (a.source ? '. ' + a.source : '');
+		title.textContent = (a.name ? a.name + '\n' : '') + 'Where #' + car + ' would be now had it stopped.\n' +
+			(gt.g.method === 'trail' ? 'Read back from its GPS trail.' : 'Lap fraction less the loss, at its green pace.') +
+			(gt.between.length ? '\nOn the way: ' + gt.between.map(function (n) { return '#' + n; }).join(', ') : '') + (a.source ? '\n' + a.source : '');
 		gg.appendChild(title);
 		gg.appendChild(svg('circle', { r: (r * 1.7).toFixed(1), 'stroke-width': (r * 0.55).toFixed(1) }));
 		var label = svg('text', { y: (r * (4.3 + 2.4 * (a.stack || 0))).toFixed(1), 'font-size': (r * 2.2).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) });
@@ -698,7 +708,7 @@
 			a.place = PG.placeFor(rel, a.lossMs);
 			a.mapLabel = PG.compareItem(a);
 			if (a.id === 'laps') {
-				a.source += '. ' + (proj.held ? proj.held + ' car' + (proj.held === 1 ? '' : 's') + ' with no pace seen held at today’s gap. ' : '') + 'On the map it sits where “Now” does (our car is at the same place on the lap then); the strip’s place is against the field projected ' + pick.laps + ' laps';
+				a.source += (proj.held ? '\n' + proj.held + ' car' + (proj.held === 1 ? '' : 's') + ' with no pace seen held at today’s gap.' : '') + '\nPlace is from the projected field; the dot sits on today’s gaps, as Box now.';
 			}
 		});
 		var shown = all.filter(function (a) { return a.on && a.lossMs !== null; });
@@ -750,11 +760,10 @@
 		return wrap;
 	}
 
+	/** The Field map help's bullet for the ghost. */
 	function ghostMapNote(gt, car, loss) {
-		return 'Hollow dot: where #' + car + ' would be on track now had it stopped ' + Math.round(loss.ms / 1000) + ' s ago (' + loss.note + '), ' +
-			(gt.g.method === 'trail' ? 'read back from its own GPS trail' : 'the lap fraction less that loss at its green pace, so a little off through the slow and fast parts of the lap') +
-			(gt.g.dirKnown ? '' : ' (which way round it drives isn’t seen yet: taken as the outline’s order until it has moved a little)') +
-			'. The arc runs from there to the car; ringed cars on it, running behind us in the race, would pass us' + (gt.between.length ? ': ' + gt.between.map(function (n) { return '#' + n; }).join(', ') + '.' : ' (none right now).');
+		return 'Hollow dot: where #' + car + ' would be had it stopped ' + Math.round(loss.ms / 1000) + ' s ago, ' + (gt.g.method === 'trail' ? 'from its GPS trail' : 'from its green pace') +
+			(gt.g.dirKnown ? '' : ' (direction of travel not seen yet)') + '. Ringed cars on the arc would pass us' + (gt.between.length ? ': ' + gt.between.map(function (n) { return '#' + n; }).join(', ') : ' (none now)') + '.';
 	}
 
 	/**
@@ -787,7 +796,7 @@
 				g.appendChild(lab);
 			} else if (it.kind === 'car') {
 				ttl.textContent = '#' + it.car + (it.t < 0 ? ', ' + (-it.t).toFixed(1) + ' s ahead' : ', ' + it.t.toFixed(1) + ' s behind') +
-					(it.due !== null ? ' · due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps: a stop of ' + Math.round(it.due) + ' s drops it back to the dotted ring' : '');
+					(it.due !== null ? '\nDue to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps.\nA ' + Math.round(it.due) + ' s stop drops it to the dotted ring.' : '');
 				g.appendChild(ttl);
 				if (it.due !== null) {
 					g.appendChild(svg('circle', { 'class': 'pg-hit', r: 12 }));
@@ -817,7 +826,7 @@
 				var k = set.shown.indexOf(a), lx = Math.min(Math.max(x, 56), W_ - 56) - x;
 				g.setAttribute('style', '--pgc: ' + a.colour);
 				g.setAttribute('class', 'pg-item pg-ghost' + (a.best ? ' pg-best' : '') + (a.dim ? ' pg-dim' : ''));
-				ttl.textContent = a.name + ': rejoin P' + a.place + '. ' + a.source;
+				ttl.textContent = a.name + ': rejoin P' + a.place + '\n' + a.source;
 				g.appendChild(ttl);
 				g.appendChild(svg('circle', { 'class': 'pg-dot', r: 8 }));
 				g.appendChild(svg('line', { 'class': 'pg-leader', x1: 0, x2: lx.toFixed(1), y1: 8, y2: 14 + k * ROW }));
@@ -919,14 +928,18 @@
 		body.appendChild(pics);
 
 		if (set) { body.appendChild(drawPicker(set, function () { redraw('pit-ghost'); })); }
-		foot(body, 'pit-ghost-help', 'The ghost is where our car would come out if we stopped now: our place in the class after losing the time a stop costs (' + loss.note + '). ' +
-			'Each row is one way to stop; tick the ones to compare below. “Rejoin” is the class place we come out in, “vs now” how many places that is from where we are, and “Loses to” the cars that get ahead of us while we are in the pits. ' +
-			'The best row is the one that rejoins highest up; if they all rejoin in the same place it says there is no difference. ' +
-			'The strip puts the class on a time line, left to right. The filled orange dot is us now; each hollow dot is where one stop would put us. ' +
-			'A ringed P is a car that is due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps (judged from its usual stint): hover it to see where its own stop would drop it back to. ' +
-			'“Box in N laps” moves every rival on by its recent pace against ours and counts the stops it is due to make in those laps; on the strip it sits at the same stop time as the others, but its place is worked out from the projected field. ' +
-			'“Under yellow” divides the green loss by the plan’s caution lap factor. “Fuel only” and “Full fill” are the pit lane plus the longer of the minimum stop and the time to fuel. A stop the plan has no figure for is left out, with what to set.' +
-			(FR.laps(c.session, c.car) ? ' ' + FR.sourceNote(FR.laps(c.session, c.car).source) : ''));
+		foot(body, 'pit-ghost-help', { lead: 'Where we would rejoin the class if we pitted now, for each way of stopping.', items: [
+			'Rejoin: our class place after the stop. vs now: places lost.',
+			'Loses to: the cars that get ahead while we are in the pits.',
+			'Best: the highest rejoin place. If all match, it says no difference.',
+			'Strip: time runs left to right. Filled dot is us, hollow dots are the stops.',
+			'Ringed P: due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps. Hover it to see where its stop drops it.',
+			'Stop time: ' + loss.note + '.',
+			'Box in N laps: place is from the projected field, the dot sits on today’s gaps.',
+			'Under yellow: the green loss over the plan’s caution lap factor.',
+			'Fuel only, Full fill: pit lane plus the longer of minimum stop and fuel time.',
+			'An action the plan has no figure for is left out, and says what to set.'
+		].concat(FR.laps(c.session, c.car) ? [FR.sourceNote(FR.laps(c.session, c.car).source)] : []) });
 	}
 
 	// ── Crossing order ──────────────────────────────────────────────────────
@@ -1168,7 +1181,12 @@
 		if (gt) { notes.push(gt.why ? 'Pit ghost: ' + gt.why : ghostMapNote(gt, c.car, loss)); }
 		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
 		// The explanation sits behind a ⓘ like every window's, closed until opened.
-		foot(body, 'field-map-key', 'Every car at its Red Mist GPS fix, on the track’s outline (the point nearest its fix). #' + c.car + ' large, the comparison set labelled, the rest faded; colour is class, a square is in the pit lane (Red Mist’s pit phase, drawn on the outline beside it), a dashed outline a car Red Mist marks stale. ' + notes.join(' '));
+		foot(body, 'field-map-key', { lead: 'Every car at its Red Mist GPS fix, on the track outline.', items: [
+			'#' + c.car + ' is large, the comparison set is labelled, the rest faded.',
+			'Colour is class. The chips above show one class or all.',
+			'Square: in the pit lane. Dashed outline: Red Mist marks the fix stale.',
+			'Car pointer: a line from the track’s centre to our car.'
+		].concat(notes) });
 	}
 
 	// ── Windows ─────────────────────────────────────────────────────────────

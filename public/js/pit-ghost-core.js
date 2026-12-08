@@ -268,26 +268,26 @@
 		out.forEach(function (a) { by[a.id] = a; });
 		by.now.lossMs = green;
 		if (green === null) { by.now.why = 'Box now: set the pit loss in the plan.'; }
-		else { by.now.source = 'pit loss ' + secs(green) + ': ' + (i.greenNote || 'the plan'); }
+		else { by.now.source = 'Stop costs ' + secs(green) + '.\nFrom ' + (i.greenNote || 'the plan') + '.'; }
 		if (green === null) {
 			by.yellow.why = by.yellow.name + ': set the pit loss in the plan.'; by.laps.why = by.laps.name + ': set the pit loss in the plan.';
 		} else {
 			if (posNum(i.cautionFactor) && i.cautionFactor > 1) {
 				by.yellow.lossMs = green / i.cautionFactor;
-				by.yellow.source = 'pit loss ' + secs(by.yellow.lossMs) + ': the green loss (' + secs(green) + ') over the ' + (i.cautionFromPlan ? 'plan\u2019s' : 'default (the plan sets none)') + ' caution lap factor ' + i.cautionFactor + ', the field running at the caution pace';
+				by.yellow.source = 'Stop costs ' + secs(by.yellow.lossMs) + '.\nGreen loss ' + secs(green) + ' over the ' + (i.cautionFromPlan ? 'plan\u2019s' : 'default (the plan sets none)') + ' caution lap factor ' + i.cautionFactor + '.';
 			} else {
 				by.yellow.why = by.yellow.name + ': set the caution lap factor in the plan.';
 			}
 			by.laps.lossMs = green;
 			by.laps.laps = n;
-			by.laps.source = 'pit loss ' + secs(green) + ': ' + (i.greenNote || 'the plan') + '; the field projected ' + n + ' laps by recent pace and due stops';
+			by.laps.source = 'Stop costs ' + secs(green) + ', as Box now.\nRivals moved on ' + n + ' laps by recent pace and due stops.';
 		}
 		function stop(a, name, s) {
 			if (!posNum(i.pitLaneMs)) { a.why = name + ': set the pit-lane time in the plan.'; return; }
 			if (!posNum(s)) { a.why = name + ': set the stop time in the plan (full-fill seconds).'; return; }
 			var ms = Math.max(s * 1000, posNum(i.minStopMs) ? i.minStopMs : 0);
 			a.lossMs = i.pitLaneMs + ms;
-			a.source = 'pit loss ' + secs(a.lossMs) + ': pit lane ' + secs(i.pitLaneMs) + ' + stop ' + secs(ms) + (ms > s * 1000 ? ' (the plan\u2019s minimum stop)' : ' (' + (a.id === 'fuel' ? 'fuel for the finish' : 'a fill from what is in the tank now') + ' at the plan\u2019s fill rate)') + '; tyres and driver change not in the plan, so not counted';
+			a.source = 'Stop costs ' + secs(a.lossMs) + '.\nPit lane ' + secs(i.pitLaneMs) + ' + stop ' + secs(ms) + (ms > s * 1000 ? ' (the plan\u2019s minimum stop)' : ' (' + (a.id === 'fuel' ? 'fuel for the finish' : 'a fill from the tank now') + ')') + '.\nNot counted: tyres, driver change.';
 		}
 		// A stop is drawn on the map where the car would be had it stopped that long ago, whichever lap it is made on:
 		// the same loss gives the same place on the lap as on the strip.

@@ -151,6 +151,7 @@
 			b.className = 'btn btn-small map-class-chip' + (it.index === null ? '' : ' fm-c' + (it.index % 6));
 			if (it.index !== null) { var dot = document.createElement('i'); dot.className = 'fm-swatch'; b.appendChild(dot); }
 			b.appendChild(document.createTextNode(it.label));
+			b.title = it.index === null && it.value === 'all' ? 'Show every class' : 'Show only this class';
 			b.setAttribute('aria-pressed', String(setting === it.value));
 			b.addEventListener('click', function () { setClassSetting(it.value); onPick(); });
 			box.appendChild(b);
