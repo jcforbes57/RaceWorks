@@ -627,4 +627,70 @@ test('sheetLaps: a stop logged on two pit rows in a row is one stop, its in-lap 
 	assert.deepStrictEqual([r.car.inLaps, r.car.inLapMs, r.car.outLaps, r.car.outLapMs], [1, 260000, 1, 170000]);
 });
 
+
+// ── Pace chips ──
+
+test('paceChip: behind us and quicker is closing, red, with the lap it catches us', () => {
+	const c = FR.paceChip({ ahead: false, edgeS: 0.8, catchLap: 74 });
+	assert.deepStrictEqual([c.kind, c.level, c.faster, c.catchLap], ['closing', 'bad', true, 74]);
+	assert.strictEqual(FR.paceChipText(c), '\u25b2 0.8 s/lap faster \u00b7 catches us L74');
+});
+
+test('paceChip: behind us and slower is dropping back, green, no catch lap', () => {
+	const c = FR.paceChip({ ahead: false, edgeS: -0.5, catchLap: 90 });
+	assert.deepStrictEqual([c.kind, c.level, c.faster, c.catchLap], ['dropping-back', 'good', false, null]);
+	assert.strictEqual(FR.paceChipText(c), '\u25bc 0.5 s/lap slower');
+});
+
+test('paceChip: the car ahead, slower, is one we catch (green); quicker, it pulls away (amber)', () => {
+	const slow = FR.paceChip({ ahead: true, edgeS: -0.4, catchLap: 80 });
+	assert.deepStrictEqual([slow.kind, slow.level], ['closing-in', 'good']);
+	assert.strictEqual(FR.paceChipText(slow), '\u25bc 0.4 s/lap slower \u00b7 we catch them L80');
+	const fast = FR.paceChip({ ahead: true, edgeS: 0.6, catchLap: 80 });
+	assert.deepStrictEqual([fast.kind, fast.level, fast.catchLap], ['pulling-away', 'warn', null]);
+	assert.strictEqual(FR.paceChipText(fast), '\u25b2 0.6 s/lap faster');
+});
+
+test('paceChip: within closingS either way is even pace; no rate is no chip', () => {
+	assert.strictEqual(FR.paceChip({ ahead: false, edgeS: 0.05 }).kind, 'even');
+	assert.strictEqual(FR.paceChip({ ahead: false, edgeS: -0.09 }).level, 'calm');
+	assert.strictEqual(FR.paceChipText(FR.paceChip({ ahead: true, edgeS: 0 })), '\u2248 same pace');
+	assert.strictEqual(FR.paceChip({ ahead: false, edgeS: null }), null);
+	assert.strictEqual(FR.paceChip(null), null);
+});
+
+test('paceChip: the trend arrow is the last few laps against the longer fit', () => {
+	assert.strictEqual(FR.paceChip({ ahead: false, edgeS: 0.8, recentEdgeS: 0.8, longEdgeS: 0.5 }).trend, 'rising');
+	assert.strictEqual(FR.paceChip({ ahead: false, edgeS: 0.8, recentEdgeS: 0.8, longEdgeS: 1.2 }).trend, 'easing');
+	assert.strictEqual(FR.paceChip({ ahead: false, edgeS: 0.8, recentEdgeS: 0.8, longEdgeS: 0.75 }).trend, null);
+	assert.strictEqual(FR.paceChip({ ahead: false, edgeS: 0.8 }).trend, null, 'no long fit, no arrow');
+	assert.strictEqual(FR.paceChipText(FR.paceChip({ ahead: false, edgeS: 0.8, recentEdgeS: 0.8, longEdgeS: 0.5, catchLap: 74 })), '\u25b2 0.8 s/lap faster \u2197 \u00b7 catches us L74');
+});
+
+test('battle: each rival row carries its chip, from the same trend as the Trend column', () => {
+	const s = FX.session(1, at(1, 72), { redMist: true });
+	const b = FR.battle(s, '979', s.order().map((c) => c.number).filter((n) => n !== '979').slice(0, 6), { lapsLeft: 40, rivals: [] });
+	const withTrend = b.rows.filter((r) => !r.us && r.trendS !== null);
+	assert.ok(withTrend.length, 'the fixture has rivals with a trend');
+	withTrend.forEach((r) => {
+		assert.ok(r.chip, '#' + r.car);
+		assert.strictEqual(r.chip.faster === null ? null : r.chip.faster, r.chip.kind === 'even' ? null : r.trendS < 0, 'quicker exactly when we are losing ground');
+		near(r.chip.edgeS, Math.abs(r.trendS), 1e-9);
+	});
+	assert.strictEqual(b.rows.filter((r) => r.us)[0].chip, null);
+});
+
+test('closing: each car closing carries a chip, always quicker, catching us on the next lap or two', () => {
+	const s = FX.session(1, at(1, 65), { redMist: true });
+	const r = FR.closing(s, '979', at(1, 65));
+	assert.ok(r.cars.length >= 1, 'a car closes on us at lap 65');
+	r.cars.forEach((x) => {
+		assert.strictEqual(x.chip.kind, 'closing', '#' + x.car);
+		near(x.chip.edgeS, x.closingS, 1e-9);
+		const lap = s.byNumber('979').laps;
+		assert.ok(x.chip.catchLap >= lap + 1 && x.chip.catchLap <= lap + 2, 'catches on L' + x.chip.catchLap + ' from lap ' + lap);
+		assert.ok(/^\u25b2 [\d.]+ s\/lap faster.* \u00b7 catches us L\d+$/.test(FR.paceChipText(x.chip)));
+	});
+});
+
 console.log(passed + ' passed');

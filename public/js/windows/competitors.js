@@ -70,6 +70,21 @@
 		body.appendChild(window.RWHelp ? window.RWHelp.create([p], id) : p);
 	}
 
+	// ── Pace chips ──────────────────────────────────────────────────────────
+
+	var TREND_WORDS = ' The arrow: their edge over the last few laps is above the longer fit (\u2197) or below it (\u2198).';
+
+	/**
+	 * A rival's pace as a chip (field-race.js paceChip classifies, paceChipText words it); the detailed numbers
+	 * are the tooltip. The chip never clips its text: it wraps instead.
+	 */
+	function paceChipEl(chip, detail) {
+		if (!chip) { return null; }
+		var e = el('span', 'pace-chip pace-' + chip.level, FR.paceChipText(chip));
+		e.title = detail + (chip.trend ? TREND_WORDS : '');
+		return e;
+	}
+
 	// ── Battle ──────────────────────────────────────────────────────────────
 
 	function drawBattle(body, c) {
@@ -79,7 +94,7 @@
 		var wrap = el('div', 'table-scroll');
 		var t = el('table', 'grid battle-table');
 		var head = el('tr');
-		[['Car', ''], ['Gap', 'num'], ['Trend', 'num'], ['Last', 'num'], ['Driver', ''], ['Stops', 'num'], ['Since', 'num'], ['Call', '']]
+		[['Car', ''], ['Gap', 'num'], ['Pace', ''], ['Last', 'num'], ['Driver', ''], ['Stops', 'num'], ['Since', 'num'], ['Call', '']]
 			.forEach(function (h) { head.appendChild(el('th', h[1], h[0])); });
 		var thead = el('thead');
 		thead.appendChild(head);
@@ -91,8 +106,12 @@
 			name.title = r.name || '';
 			tr.appendChild(name);
 			tr.appendChild(el('td', 'num mono', r.us ? '' : window.RMonitor.fmtGap(r.gapS, r.gapLaps)));
-			var trend = el('td', 'num mono' + (r.trendS === null ? '' : r.trendS > 0.05 ? ' good' : r.trendS < -0.05 ? ' bad' : ''), r.us || r.trendS === null ? '' : signed(r.trendS, 2));
-			trend.title = 'Our gain per lap over the last 5 green racing laps for both (+: we gain)';
+			var trend = el('td', 'pace-cell');
+			if (!r.us && r.chip) {
+				trend.appendChild(paceChipEl(r.chip, 'Our gain per lap over the last ' + FR.DEFAULTS.trendLaps + ' green racing laps for both: ' + signed(r.trendS, 2) + ' s (+: we gain)' +
+					(r.trendLongS === null ? '' : '; over the last ' + FR.DEFAULTS.projectionLaps + ': ' + signed(r.trendLongS, 2) + ' s') +
+					'. Gap ' + window.RMonitor.fmtGap(r.gapS, r.gapLaps) + (r.chip.catchLap !== null ? '; the gap closes at that rate on lap ' + r.chip.catchLap : '') + '.'));
+			}
 			tr.appendChild(trend);
 			tr.appendChild(el('td', 'num mono', lapText(r.lastS)));
 			tr.appendChild(el('td', '', r.driver || ''));
@@ -465,7 +484,9 @@
 				li.appendChild(el('strong', 'mono', '#' + x.car));
 				li.appendChild(el('span', 'muted', x.cls));
 				li.appendChild(el('span', 'mono', Math.max(Math.round(x.contactS), 0) + ' s'));
-				li.appendChild(el('span', 'muted small', x.roadS.toFixed(1) + ' s back on the road, ' + x.closingS.toFixed(1) + ' s/lap quicker'));
+				var chipBox = el('span', 'closing-chip');
+				chipBox.appendChild(paceChipEl(x.chip, x.roadS.toFixed(1) + ' s back on the road, ' + x.closingS.toFixed(1) + ' s/lap quicker (median green pace of its last 10 laps against ours); contact in ' + Math.max(Math.round(x.contactS), 0) + ' s at our pace.'));
+				li.appendChild(chipBox);
 				list.appendChild(li);
 			});
 			body.appendChild(list);

@@ -110,6 +110,31 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 			assert.deepStrictEqual(clipped, []);
 		});
 	}
+
+	// The pace chips in Battle and Cars closing at their longest text: whole in any window width (wrapping, or scrolling in the Battle table), never cut.
+	const chip = (level, text) => '<span class="pace-chip pace-' + level + '" title="detail">' + text + '</span>';
+	const longest = '\u25b2 12.8 s/lap faster \u2197 \u00b7 catches us L174';
+	const chips = '<div class="dock-body" id="chips" style="height:400px"><div class="competitor-window" data-window="battle"><div class="cw-body">'
+		+ '<div class="table-scroll"><table class="grid battle-table"><tbody><tr><td class="mono">#314 GTO</td><td class="num mono">+105.3</td><td class="pace-cell">' + chip('bad', longest) + '</td><td class="num">2:26.6</td></tr></tbody></table></div>'
+		+ '<ul class="closing-list"><li class="closing-row closing-red"><strong class="mono">#282</strong><span class="muted">GTO</span><span class="mono">132 s</span><span class="closing-chip">' + chip('bad', longest) + '</span></li></ul>'
+		+ '</div></div></div>';
+	await page.setContent('<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark">' + chips + '</div></body>');
+	for (const w of [1100, 600, 380]) {
+		await test('no pace chip is clipped in a ' + w + ' px window', async () => {
+			const clipped = await page.evaluate((width) => {
+				document.getElementById('chips').style.width = width + 'px';
+				const bad = [];
+				document.querySelectorAll('.pace-chip').forEach((e) => {
+					if (e.scrollWidth > e.clientWidth + 1) { bad.push('overflows itself: ' + e.textContent); }
+					// A chip in the Battle table scrolls with it; one in the closing list must sit inside the list.
+					const list = e.closest('.closing-list');
+					if (list && e.getBoundingClientRect().right > list.getBoundingClientRect().right + 1) { bad.push('outside the list: ' + e.textContent); }
+				});
+				return bad;
+			}, w);
+			assert.deepStrictEqual(clipped, []);
+		});
+	}
 	await browser.close();
 	console.log(counts.passed + ' passed');
 })();

@@ -342,3 +342,12 @@ body.drag-float .screen-dock { box-shadow: inset 0 0 0 3px rgba(255, 107, 53, 0.
 .pg-compare { margin: 2px 0; font: 600 0.9rem var(--mono, monospace); }
 .pg-compare .pg-c { white-space: nowrap; }
 .pg-compare .pg-c::before { content: '\25CB\00a0'; color: var(--pgc); }
+
+/* Pace chips (Battle, Cars closing): colour says whose way the pace runs; the text wraps rather than clips. */
+.pace-chip { display: inline-block; padding: 1px 7px; border-radius: var(--radius, 3px); font: 600 0.78rem/1.5 var(--mono, monospace); border: 1px solid var(--line-strong, #383838); }
+.pace-bad { border-color: var(--red, #ff5252); color: var(--red, #ff5252); }
+.pace-warn { border-color: var(--yellow, #f2c418); color: var(--yellow, #f2c418); }
+.pace-good { border-color: var(--green-deep, #2e7d32); color: var(--green-hi, #6fcf73); }
+.pace-calm { color: var(--text-3, #7a7a7a); }
+.closing-row.closing-red .pace-chip { border-color: #fff; color: #fff; }
+.battle-table .pace-chip { white-space: nowrap; }

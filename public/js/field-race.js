@@ -380,6 +380,43 @@
 	}
 
 	/**
+	 * How a rival's pace reads against ours: a classification each window draws its own way (paceChipText for the words).
+	 * c: { ahead (the rival is ahead of us), edgeS (the rival's gain on us per lap: + they are quicker; Battle's trend negated),
+	 *      recentEdgeS and longEdgeS (the same rate over the last few laps and over a longer fit, or null: their difference is the trend arrow),
+	 *      catchLap (the lap the gap closes at this rate, or null) }.
+	 * Returns null with no rate, else { kind, level, faster, edgeS (size, per lap), catchLap, trend }:
+	 *   kind: 'closing' (behind and quicker: they catch us), 'pulling-away' (ahead and quicker), 'dropping-back' (behind and slower),
+	 *         'closing-in' (ahead and slower: we catch them), 'even' (under closingS either way);
+	 *   level: 'bad', 'warn', 'good' or 'calm'; trend: 'rising' or 'easing' when the short rate is 0.1 s/lap off the long one, else null.
+	 *   catchLap only for 'closing' and 'closing-in'.
+	 */
+	function paceChip(c, o) {
+		if (!c || typeof c.edgeS !== 'number' || !isFinite(c.edgeS)) { return null; }
+		var e = c.edgeS, size = Math.abs(e);
+		var trend = null;
+		if (typeof c.longEdgeS === 'number' && isFinite(c.longEdgeS) && typeof c.recentEdgeS === 'number' && isFinite(c.recentEdgeS)) {
+			var d = c.recentEdgeS - c.longEdgeS;
+			trend = d > 0.1 ? 'rising' : d < -0.1 ? 'easing' : null;
+		}
+		if (size < opt(o, 'closingS')) { return { kind: 'even', level: 'calm', faster: null, edgeS: size, catchLap: null, trend: null }; }
+		var faster = e > 0, kind, level;
+		if (c.ahead) { kind = faster ? 'pulling-away' : 'closing-in'; level = faster ? 'warn' : 'good'; }
+		else { kind = faster ? 'closing' : 'dropping-back'; level = faster ? 'bad' : 'good'; }
+		var catches = kind === 'closing' || kind === 'closing-in';
+		return { kind: kind, level: level, faster: faster, edgeS: size, catchLap: catches && typeof c.catchLap === 'number' ? c.catchLap : null, trend: trend };
+	}
+
+	/** The chip's words: "\u25b2 0.8 s/lap faster \u2197 \u00b7 catches us L74", "\u25bc 0.5 s/lap slower". */
+	function paceChipText(chip) {
+		if (!chip) { return ''; }
+		if (chip.kind === 'even') { return '\u2248 same pace'; }
+		var t = (chip.faster ? '\u25b2 ' : '\u25bc ') + chip.edgeS.toFixed(1) + ' s/lap ' + (chip.faster ? 'faster' : 'slower');
+		if (chip.trend) { t += chip.trend === 'rising' ? ' \u2197' : ' \u2198'; }
+		if (chip.catchLap !== null) { t += ' \u00b7 ' + (chip.kind === 'closing' ? 'catches us L' : 'we catch them L') + chip.catchLap; }
+		return t;
+	}
+
+	/**
 	 * The Battle window: the focus car and its comparison set as rows
 	 * { car, us, name, cls, gapS, gapLaps, trendS, lastS, driver, stops, sinceStop, sinceKnown, paceS, callout }.
 	 * ctx: { lapsLeft, rivals (RWRivals.analyse rows, for stops left and the finish after everyone's stops) }.
@@ -403,16 +440,23 @@
 				car: String(car.number), us: isUs, name: car.name || '', cls: session.classes ? session.classes[car.classId] || '' : '',
 				gapS: isUs ? 0 : g && g.ms !== null ? g.ms / 1000 : null, gapLaps: isUs ? 0 : g ? g.laps : 0,
 				trendS: series && series.trendMsPerLap !== null ? series.trendMsPerLap / 1000 : null,
+				trendLongS: series && series.projection ? series.projection.msPerLap / 1000 : null,
 				lastS: car.lastMs ? car.lastMs / 1000 : null,
 				driver: car.driver || lastDriver || null,
 				stops: L ? L.stopCount : null, sinceStop: L ? L.sinceStop : null, sinceKnown: L ? L.sinceKnown : false,
-				paceS: L && L.greenMs ? L.greenMs / 1000 : null, callout: null
+				paceS: L && L.greenMs ? L.greenMs / 1000 : null, callout: null, chip: null
 			};
 			if (!isUs && r.gapS !== null) {
 				var rv = byCar[r.car];
 				r.callout = callout({ lap: us.laps, lapsLeft: ctx.lapsLeft, gapS: r.gapS, gapLaps: r.gapLaps, trendS: r.trendS,
 					ourPaceS: Lus && Lus.greenMs ? Lus.greenMs / 1000 : null, theirPaceS: r.paceS,
 					projDeltaS: rv && typeof rv.projDeltaS === 'number' ? rv.projDeltaS : null }, o);
+				// Pace chip: from the same trend and its longer fit; the catch lap is the callout's own when it is one of catching or being caught.
+				if (r.trendS !== null) {
+					var co = r.callout;
+					r.chip = paceChip({ ahead: r.gapS < 0 || r.gapLaps < 0, edgeS: -r.trendS, recentEdgeS: -r.trendS, longEdgeS: r.trendLongS === null ? null : -r.trendLongS,
+						catchLap: co && (co.kind === 'push' || co.kind === 'defend') ? co.tailLap : null }, o);
+				}
 			}
 			return r;
 		};
@@ -471,8 +515,11 @@
 			var lapsTo = now / closingMs;
 			if (lapsTo > 1) { return; }
 			var contactS = now / closingMs * ourPace / 1000;
+			var series = gapSeries(session, usNo, c.number, o);
+			var chip = paceChip({ ahead: false, edgeS: closingMs / 1000, recentEdgeS: series.trendMsPerLap === null ? null : -series.trendMsPerLap / 1000, longEdgeS: closingMs / 1000,
+				catchLap: us.laps === null ? null : us.laps + Math.max(Math.ceil(lapsTo - 1e-9), 1) }, o);
 			cars.push({ car: String(c.number), cls: session.classes ? session.classes[c.classId] || '' : '', roadS: now / 1000, closingS: closingMs / 1000,
-				lapsToContact: lapsTo, contactS: contactS, level: contactS < opt(o, 'contactRedS') ? 'red' : contactS < opt(o, 'contactAmberS') ? 'amber' : null });
+				chip: chip, lapsToContact: lapsTo, contactS: contactS, level: contactS < opt(o, 'contactRedS') ? 'red' : contactS < opt(o, 'contactAmberS') ? 'amber' : null });
 		});
 		cars.sort(function (a, b) { return a.contactS - b.contactS; });
 		return { hidden: false, why: '', cars: cars, ourPaceMs: ourPace, footnote: 'Paces: median of each car’s last 10 green racing laps. ' + S.GREEN_LAPS_RULE + ' ' + FLAG_NOTE };
@@ -748,7 +795,7 @@
 
 	return {
 		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
-		gapSeries: gapSeries, projectGap: projectGap, callout: callout, battle: battle,
+		gapSeries: gapSeries, projectGap: projectGap, callout: callout, paceChip: paceChip, paceChipText: paceChipText, battle: battle,
 		roadBehindMs: roadBehindMs, closing: closing, catchPoints: catchPoints, ghost: ghost, crossingOrder: crossingOrder, fieldMap: fieldMap,
 		sheetLaps: sheetLaps, driverReport: driverReport
 	};
