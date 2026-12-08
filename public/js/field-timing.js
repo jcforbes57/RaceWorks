@@ -339,6 +339,10 @@
 		}
 	}
 
+	// A changed number's tint (rw.css ft-chg) fades out on its own: the next render leaves it running, and a number that changes again starts it over.
+	var K = window.RWKeepView;
+	if (rows && K) { K.fadeOut(rows, 'ft-chg'); }
+
 	var rowByCar = {};        // car number → { tr, cells: [text per column] }, so a row is updated, not rebuilt
 
 	function drawTable(us, quali) {
@@ -346,6 +350,7 @@
 		table.hidden = list.length === 0;
 		var lead = list[0];
 		var seen = {};
+		var flash = [];
 		list.forEach(function (c, i) {
 			var ours = boot.ours.indexOf(String(c.number)) >= 0;
 			var gapText = '';
@@ -372,7 +377,7 @@
 			cells.forEach(function (text, k) {
 				var td = row.tr.children[k];
 				if (!row.cells || row.cells[k] !== text) { td.textContent = text; }
-				td.classList.toggle('ft-chg', changed.indexOf(k) >= 0 && k >= 3);
+				if (changed.indexOf(k) >= 0 && k >= 3) { flash.push(td); }
 			});
 			row.cells = cells;
 			row.tr.classList.toggle('ft-us-row', c === us);
@@ -380,6 +385,7 @@
 			if (rows.children[i] !== row.tr) { rows.insertBefore(row.tr, rows.children[i] || null); }
 		});
 		while (rows.children.length > list.length) { rows.removeChild(rows.lastChild); }
+		if (K) { K.flash(rows, flash, 'ft-chg'); }
 		Object.keys(rowByCar).forEach(function (k) { if (!seen[k]) { delete rowByCar[k]; } });
 	}
 

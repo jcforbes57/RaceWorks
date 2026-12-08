@@ -159,6 +159,11 @@ tr.fc-other > td { opacity: 0.45; }
 /* Competitor windows (public/js/windows/competitors.js). */
 .competitor-window > h2 { display: none; }
 .cw-foot { margin-top: 10px; max-width: 72ch; }
+/* A window body is its controls (.cw-top, built once) over its view (.cw-view, rebuilt every draw); the view adds no box of its own. */
+.cw-view { display: contents; }
+/* Redrawing the view must not re-anchor the window's scroll position. */
+.dock-body:has(> .competitor-window), .cw-body { overflow-anchor: none; }
+.cw-top[hidden] { display: none; }
 .cw-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 0.8rem; }
 .cw-bar select { width: auto; max-width: 240px; background: var(--bg-field, #111); color: var(--text, #f0f0f0); border: 1px solid var(--line-strong, #383838); border-radius: var(--radius, 3px); font: inherit; padding: 3px 6px; }
 .cw-summary { margin: 4px 0 8px; font-size: 0.85rem; color: var(--text-2, #b3b3b3); }

@@ -17,6 +17,7 @@
 	var boot = JSON.parse(bootEl.textContent);
 	var hub = window.RWHub.forSheet(boot.planId);
 	var FR = window.RWFieldRace, RV = window.RWRivals, FO = window.RWScreenFocus;
+	var K = window.RWKeepView;
 	var NS = 'http://www.w3.org/2000/svg';
 
 	function el(tag, cls, text) {
@@ -161,15 +162,17 @@
 			rivalOf[id] = ahead.length ? ahead[ahead.length - 1] : choices[0];
 		}
 		body.textContent = '';
-		var bar = el('div', 'cw-bar');
-		var sel = el('select');
-		sel.setAttribute('aria-label', 'The car to follow');
-		choices.forEach(function (n) { var o = el('option', '', '#' + n); o.value = n; sel.appendChild(o); });
-		sel.value = rivalOf[id];
-		sel.addEventListener('change', function () { rivalOf[id] = sel.value; redraw(id); });
-		bar.appendChild(el('span', 'muted', '#' + c.car + ' vs '));
-		bar.appendChild(sel);
-		body.appendChild(bar);
+		var bar = K.slot(c.top, 'rival', function () {
+			var b = el('div', 'cw-bar');
+			var sel = el('select');
+			sel.setAttribute('aria-label', 'The car to follow');
+			sel.addEventListener('change', function () { rivalOf[id] = sel.value; redraw(id); });
+			b.appendChild(el('span', 'muted'));
+			b.appendChild(sel);
+			return b;
+		});
+		bar.firstChild.textContent = '#' + c.car + ' vs ';
+		K.options(bar.lastChild, choices.map(function (n) { return { value: n, label: '#' + n }; }), rivalOf[id]);
 		return rivalOf[id];
 	}
 
@@ -717,48 +720,59 @@
 		return { pick: pick, all: all, shown: shown, held: proj.held, verdict: verdict };
 	}
 
-	/** The picker: which actions the ghost shows, N for "box in N laps", and why one is missing. */
-	function drawPicker(set, again) {
-		var wrap = el('div', 'pg-pick');
-		// Actions missing the same figure share one line: "Fuel only, Full fill: set the stop time in the plan."
-		var missing = [];
-		set.all.forEach(function (a) {
-			if (a.lossMs !== null) { return; }
-			var at = a.why.indexOf(': '), reason = at < 0 ? a.why : a.why.slice(at + 2);
-			var hit = missing.filter(function (m) { return m.reason === reason; })[0];
-			if (hit) { hit.names.push(at < 0 ? a.name : a.why.slice(0, at)); } else { missing.push({ reason: reason, names: [at < 0 ? a.name : a.why.slice(0, at)] }); }
-		});
-		set.all.forEach(function (a) {
-			if (a.lossMs === null) { return; }
-			var lab = el('label');
-			lab.style.setProperty('--pgc', a.colour);
-			lab.title = a.source;
-			var box = el('input');
-			box.type = 'checkbox';
-			box.checked = a.on;
-			box.addEventListener('change', function () {
-				var on = set.pick.on.filter(function (id) { return id !== a.id; });
-				if (box.checked) { on.push(a.id); }
-				saveGhostPick({ on: on, laps: set.pick.laps });
-				again();
+	/**
+	 * The picker: which actions the ghost shows, N for "box in N laps", and why one is missing. It sits in the window's
+	 * top bar and is built again only when the actions on offer change; otherwise the ticks and the list are set in place.
+	 */
+	function drawPicker(c, set) {
+		var laps = PICK_LAPS.concat(PICK_LAPS.indexOf(set.pick.laps) < 0 ? [set.pick.laps] : []).sort(function (x, y) { return x - y; });
+		var sig = JSON.stringify([set.all.map(function (a) { return [a.id, a.name, a.colour, a.source, a.lossMs === null ? a.why : null]; }), laps]);
+		var wrap = K.slot(c.top, 'pick', function () { return el('div', 'pg-pick'); });
+		wrap.__set = set;
+		if (wrap.__sig !== sig) {
+			wrap.__sig = sig;
+			wrap.textContent = '';
+			// Actions missing the same figure share one line: "Fuel only, Full fill: set the stop time in the plan."
+			var missing = [];
+			set.all.forEach(function (a) {
+				if (a.lossMs !== null) { return; }
+				var at = a.why.indexOf(': '), reason = at < 0 ? a.why : a.why.slice(at + 2);
+				var hit = missing.filter(function (m) { return m.reason === reason; })[0];
+				if (hit) { hit.names.push(at < 0 ? a.name : a.why.slice(0, at)); } else { missing.push({ reason: reason, names: [at < 0 ? a.name : a.why.slice(0, at)] }); }
 			});
-			lab.appendChild(box);
-			lab.appendChild(document.createTextNode(a.name));
-			wrap.appendChild(lab);
-			if (a.id === 'laps') {
-				var sel = el('select');
-				sel.setAttribute('aria-label', 'Laps until the stop');
-				PICK_LAPS.concat(PICK_LAPS.indexOf(set.pick.laps) < 0 ? [set.pick.laps] : []).sort(function (x, y) { return x - y; }).forEach(function (n) {
-					var o = el('option', '', String(n));
-					o.value = String(n);
-					o.selected = n === set.pick.laps;
-					sel.appendChild(o);
+			set.all.forEach(function (a) {
+				if (a.lossMs === null) { return; }
+				var lab = el('label');
+				lab.style.setProperty('--pgc', a.colour);
+				lab.title = a.source;
+				var box = el('input');
+				box.type = 'checkbox';
+				box.setAttribute('data-action', a.id);
+				box.addEventListener('change', function () {
+					var now = wrap.__set.pick;
+					var on = now.on.filter(function (id) { return id !== a.id; });
+					if (box.checked) { on.push(a.id); }
+					saveGhostPick({ on: on, laps: now.laps });
+					redraw('pit-ghost');
 				});
-				sel.addEventListener('change', function () { saveGhostPick({ on: set.pick.on, laps: Number(sel.value) }); again(); });
-				wrap.appendChild(sel);
-			}
+				lab.appendChild(box);
+				lab.appendChild(document.createTextNode(a.name));
+				wrap.appendChild(lab);
+				if (a.id === 'laps') {
+					var sel = el('select');
+					sel.setAttribute('aria-label', 'Laps until the stop');
+					sel.addEventListener('change', function () { saveGhostPick({ on: wrap.__set.pick.on, laps: Number(sel.value) }); redraw('pit-ghost'); });
+					wrap.appendChild(sel);
+				}
+			});
+			missing.forEach(function (m) { wrap.appendChild(el('span', 'pg-off', m.names.join(', ') + ': ' + m.reason)); });
+		}
+		set.all.forEach(function (a) {
+			var box = wrap.querySelector('input[data-action="' + a.id + '"]');
+			if (box && box.checked !== a.on) { box.checked = a.on; }
 		});
-		missing.forEach(function (m) { wrap.appendChild(el('span', 'pg-off', m.names.join(', ') + ': ' + m.reason)); });
+		var lapsSel = wrap.querySelector('select');
+		if (lapsSel) { K.options(lapsSel, laps.map(function (n) { return { value: String(n), label: String(n) }; }), String(set.pick.laps)); }
 		return wrap;
 	}
 
@@ -929,7 +943,7 @@
 		pics.appendChild(mapBox);
 		body.appendChild(pics);
 
-		if (set) { body.appendChild(drawPicker(set, function () { redraw('pit-ghost'); })); }
+		if (set) { drawPicker(c, set); }
 		foot(body, 'pit-ghost-help', { lead: 'Where we would rejoin the class if we pitted now, for each way of stopping.', items: [
 			'Rejoin: our class place after the stop.',
 			'vs now: places lost against our place now.',
@@ -967,19 +981,21 @@
 		var n = crossingsN();
 		var o = FR.crossingOrder(c.session, c.car, c.set, n);
 		body.textContent = '';
-		var bar = el('div', 'cw-bar');
-		bar.appendChild(el('span', 'muted', 'Last'));
-		var sel = el('select');
-		sel.setAttribute('aria-label', 'How many crossings');
-		CROSSINGS_N.forEach(function (k) { var op = el('option', '', String(k)); op.value = String(k); sel.appendChild(op); });
-		sel.value = String(n);
-		sel.addEventListener('change', function () {
-			try { window.localStorage.setItem(CROSSINGS_KEY, sel.value); } catch (e) { /* private mode */ }
-			redraw('crossing-order');
+		var bar = K.slot(c.top, 'count', function () {
+			var b = el('div', 'cw-bar');
+			b.appendChild(el('span', 'muted', 'Last'));
+			var sel = el('select');
+			sel.setAttribute('aria-label', 'How many crossings');
+			CROSSINGS_N.forEach(function (k) { var op = el('option', '', String(k)); op.value = String(k); sel.appendChild(op); });
+			sel.addEventListener('change', function () {
+				try { window.localStorage.setItem(CROSSINGS_KEY, sel.value); } catch (e) { /* private mode */ }
+				redraw('crossing-order');
+			});
+			b.appendChild(sel);
+			b.appendChild(el('span', 'muted', 'line crossings'));
+			return b;
 		});
-		bar.appendChild(sel);
-		bar.appendChild(el('span', 'muted', 'line crossings'));
-		body.appendChild(bar);
+		K.options(bar.querySelector('select'), CROSSINGS_N.map(function (k) { return { value: String(k), label: String(k) }; }), String(n));
 		if (!o.rows.length) { body.appendChild(el('p', 'muted small', 'No line crossings yet.')); return; }
 		var wrap = el('div', 'table-scroll');
 		var t = el('table', 'grid crossings-table');
@@ -1146,30 +1162,38 @@
 			gt = gset.shown.length ? gset.shown[0].gt : ghostTrack(c, loss.ms);
 			if (!gt.why) { drawGhostLayers(root, gset, r, c.car, fieldAnim); }
 		}
-		var legend = el('div', 'fm-legend');
-		var classBox = el('span', 'fm-classes');
-		legend.appendChild(classBox);
-		D.drawClassChips(classBox, m.classes, focusClassId, function () { redraw('field-map'); });
-		var tog = el('label', 'fm-chip fm-ghost-toggle');
-		var box = el('input');
-		box.type = 'checkbox';
-		box.checked = ghostOn;
-		box.addEventListener('change', function () {
-			try { window.localStorage.setItem(GHOST_PREF, box.checked ? '1' : '0'); } catch (e) { /* private mode */ }
-			redraw('field-map');
+		// The legend (class chips and the two ticks) is in the top bar: the chips are built again only when the classes or
+		// the focus change, and the ticks are set in place.
+		var legend = K.slot(c.top, 'legend', function () {
+			var l = el('div', 'fm-legend');
+			l.appendChild(el('span', 'fm-classes'));
+			var tog = el('label', 'fm-chip fm-ghost-toggle');
+			var box = el('input');
+			box.type = 'checkbox';
+			box.addEventListener('change', function () {
+				try { window.localStorage.setItem(GHOST_PREF, box.checked ? '1' : '0'); } catch (e) { /* private mode */ }
+				redraw('field-map');
+			});
+			tog.appendChild(box);
+			tog.appendChild(document.createTextNode('Show pit ghost'));
+			l.appendChild(tog);
+			var ptog = el('label', 'fm-chip fm-pointer-toggle');
+			var pbox = el('input');
+			pbox.type = 'checkbox';
+			pbox.addEventListener('change', function () { D.setPointerPref(pbox.checked); redraw('field-map'); });
+			ptog.appendChild(pbox);
+			ptog.appendChild(document.createTextNode('Car pointer'));
+			l.appendChild(ptog);
+			return l;
 		});
-		tog.appendChild(box);
-		tog.appendChild(document.createTextNode('Show pit ghost'));
-		legend.appendChild(tog);
-		var ptog = el('label', 'fm-chip fm-pointer-toggle');
-		var pbox = el('input');
-		pbox.type = 'checkbox';
-		pbox.checked = pointerOn;
-		pbox.addEventListener('change', function () { D.setPointerPref(pbox.checked); redraw('field-map'); });
-		ptog.appendChild(pbox);
-		ptog.appendChild(document.createTextNode('Car pointer'));
-		legend.appendChild(ptog);
-		body.appendChild(legend);
+		var classBox = legend.querySelector('.fm-classes');
+		var chipsSig = JSON.stringify([m.classes.map(function (k) { return [k.id, k.name, k.count]; }), focusClassId, classSetting]);
+		if (classBox.__sig !== chipsSig) {
+			classBox.__sig = chipsSig;
+			D.drawClassChips(classBox, m.classes, focusClassId, function () { redraw('field-map'); });
+		}
+		legend.querySelector('.fm-ghost-toggle input').checked = ghostOn;
+		legend.querySelector('.fm-pointer-toggle input').checked = pointerOn;
 		var stage = el('div', 'fm-stage');
 		var pitCol = el('div', 'pit-col fm-pitcol');
 		stage.appendChild(root);
@@ -1201,18 +1225,26 @@
 	var lastAt = {};
 	var timers = {};
 
+	/**
+	 * Draw a window. Its controls live in a bar above the view (c.top), built once and updated in
+	 * place; only the view between them is rebuilt, and the scroll positions are put back.
+	 */
 	function redraw(id) {
-		var body = W.byId(id + '-body');
-		if (!body || !open[id]) { return; }
+		var host = W.byId(id + '-body');
+		if (!host || !open[id]) { return; }
 		lastAt[id] = Date.now();
-		var c;
+		var p = K.parts(host);
 		try {
-			c = context();
-			if (c.why && !NO_FIELD[id]) { note(body, c.why); return; }
-			DRAW[id](body, c);
+			var c = context();
+			c.top = p.top;
+			p.top.hidden = true;
+			K.run(host, function () {
+				if (c.why && !NO_FIELD[id]) { note(p.view, c.why); return; }
+				DRAW[id](p.view, c);
+			});
 		} catch (e) {
 			if (window.console) { console.warn(new Date().toISOString() + ' ' + TITLES[id] + ' window: ' + e.message); }
-			note(body, TITLES[id] + ' couldn’t be worked out from this timing (' + e.message + ').');
+			note(p.view, TITLES[id] + ' couldn’t be worked out from this timing (' + e.message + ').');
 		}
 	}
 	function soon() {
