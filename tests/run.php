@@ -3218,6 +3218,8 @@ $lyMany = fn (int $n) => \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 
 check($lyMany(20) !== null && count($lyMany(20)['layouts']) === 20 && $lyMany(21) === null, 'saved layouts: at most 20');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'docks' => [], 'mine' => ['engineer' => ['dock' => $lyDock, 'cards' => ['race']]]])['mine']['engineer']['cards'] === ['race']
 	&& \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'docks' => [], 'mine' => ['engineer' => ['dock' => 'x']]]) === null, 'saved layouts: a person\'s own version of a built-in keeps its dock and cards, and must have a dock');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'docks' => [], 'built' => ['engineer' => 'a1b2c3d4']])['built'] === ['engineer' => 'a1b2c3d4'], 'screen prefs: the preset fingerprints are kept');
+check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'docks' => [], 'built' => ['engineer' => 'not-a-hash']]) === null && \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'docks' => [], 'built' => ['Bad Id' => 'a1b2c3d4']]) === null && \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'docks' => [], 'built' => ['a1b2c3d4']]) === null, 'screen prefs: a bad fingerprint, name or list is refused');
 ob_start();
 help_begin();
 echo '<p>inside</p>';

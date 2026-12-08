@@ -300,4 +300,40 @@ test('sameLayout: same windows and nesting, shares within a few percent; a moved
 	assert.strictEqual(L.sameLayout(a, null), false);
 });
 
+test('a built-in preset has a stable fingerprint that changes with its steps', () => {
+	const h = L.presetHash('engineer');
+	assert.ok(/^[0-9a-f]{8}$/.test(h));
+	assert.strictEqual(L.presetHash('engineer'), h);
+	assert.notStrictEqual(L.presetHash('timing'), h);
+	assert.strictEqual(L.presetHash('nope'), '');
+	const p = L.preset('engineer'), steps = p.steps;
+	p.steps = steps.concat([['x', 'within', 'laps']]);
+	try { assert.notStrictEqual(L.presetHash('engineer'), h, 'a new step changes it'); } finally { p.steps = steps; }
+});
+
+test('a preset updated since the arrangement was kept is reported, once the person has an arrangement', () => {
+	const h = L.presetHash('engineer');
+	const kept = (built) => ({ built });
+	assert.strictEqual(L.updatedPreset(kept({ engineer: h }), 'engineer', true), null, 'in step');
+	assert.deepStrictEqual(L.updatedPreset(kept({ engineer: '00000000' }), 'engineer', true), { id: 'engineer', label: 'Race engineer' });
+	assert.strictEqual(L.updatedPreset(kept({ engineer: '00000000' }), 'engineer', false), null, 'nothing saved: the preset builds fresh');
+	assert.strictEqual(L.updatedPreset({}, 'engineer', true), null, 'saved before fingerprints were kept: no baseline to compare');
+	assert.strictEqual(L.updatedPreset(kept({ engineer: '00000000' }), 'u1', true), null, 'only built-in presets');
+});
+
+test('marking a preset as seen stores its current fingerprint and leaves the rest', () => {
+	const before = { timing: 'abcdef01' };
+	const after = L.stamped(before, 'engineer');
+	assert.deepStrictEqual(after, { timing: 'abcdef01', engineer: L.presetHash('engineer') });
+	assert.deepStrictEqual(before, { timing: 'abcdef01' }, 'the original is not changed');
+	assert.deepStrictEqual(L.stamped(before, 'nope'), before);
+	assert.strictEqual(L.updatedPreset({ built: after }, 'engineer', true), null, 'dismissed');
+});
+
+test('the saved fingerprints survive reading, and bad ones are dropped', () => {
+	const doc = { v: 1, active: 'engineer', docks: {}, built: { engineer: 'a1b2c3d4', timing: 'XYZ', nope: 'a1b2c3d4', strategy: 5 } };
+	assert.deepStrictEqual(L.read(doc).built, { engineer: 'a1b2c3d4' });
+	assert.strictEqual(L.read({ v: 1, active: 'engineer', docks: {}, built: [] }).built, undefined);
+});
+
 console.log(passed + ' passed');
