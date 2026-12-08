@@ -101,5 +101,8 @@
 		};
 	}
 
-	return { FILES: FILES, create: create, markup: markup, fit: fit };
+	// The bridge (podium-tap) runs this file from whichever RaceWorks serves it, and draws its map only when
+	// API is 1 (and its fetch keeps the previous copy of a file without "API: 1"). Change the arguments or
+	// meaning of create()/draw() only with a new API number.
+	return { API: 1, FILES: FILES, create: create, markup: markup, fit: fit };
 }));

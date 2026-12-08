@@ -36,6 +36,11 @@ test('the files are the four the bridge serves, in load order, and exist', () =>
 	OM.FILES.forEach((f) => assert.ok(fs.existsSync(path.join(__dirname, '../public/js', f)), f));
 });
 
+test('the interface number is 1, spelled "API: 1" in the source (the bridge checks the text)', () => {
+	assert.strictEqual(OM.API, 1);
+	assert.ok(/\bAPI:\s*1\b/.test(fs.readFileSync(path.join(__dirname, '../public/js/overlay-map.js'), 'utf8')));
+});
+
 test('the outline fits the box with its padding, centred', () => {
 	const f = OM.fit(track, 400, 240, 16);
 	const px = track.pts.map(f.px);
