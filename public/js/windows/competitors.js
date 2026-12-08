@@ -489,7 +489,7 @@
 		table.appendChild(tb);
 		wrap.appendChild(table);
 		body.appendChild(wrap);
-		foot(body, 'driver-report-help', ['Our car’s drivers from this run sheet, one row each, with the class reference below.'].concat(r.footnote, ref ? [] : ['No class row: ' + (c.why || 'no class timing.')]));
+		foot(body, 'driver-report-help', ['Our car’s drivers from this run sheet, one row each, with the class reference below.'].concat(r.footnote, ['Add driver: another car’s driver, from live timing. “no data”: not in the timing now.'], ref ? [] : ['No class row: ' + (c.why || 'no class timing.')]));
 	}
 
 	// ── Pit cycle ───────────────────────────────────────────────────────────
