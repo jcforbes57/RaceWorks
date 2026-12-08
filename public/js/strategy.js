@@ -3130,6 +3130,10 @@
 		var items = flagBannerItems(t, serverNow());
 		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
 		var stale = seen !== null && seen > FLAG_STALE_S;
+		// The same flags keep their elements, so an arrival animation plays once, not on every poll (tickFlags updates the times).
+		var sig = JSON.stringify([stale, stale ? Math.round(seen / 60) : 0, items.map(function (it) { return [it.level, it.kind, it.state, it.label, it.since]; })]);
+		if (box.getAttribute('data-sig') === sig) { return; }
+		box.setAttribute('data-sig', sig);
 		box.textContent = '';
 		items.forEach(function (it) {
 			var el = cell('div', null, 'fb fb-' + it.level + ' fb-' + it.kind + (it.state ? ' fb-' + it.state : ''));

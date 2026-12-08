@@ -12,7 +12,7 @@ $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', '
 
 <?php
 // Each panel is a window partial (templates/strategy/windows/), shared with the control screen.
-$window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' => $plan, 'mode' => $mode, 'fuel' => $fuel, 'event' => $event, 'entry' => $entry, 'fieldTiming' => $fieldTiming, 'rateRows' => $rateRows]);
+$window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' => $plan, 'mode' => $mode, 'fuel' => $fuel, 'event' => $event, 'entry' => $entry, 'fieldTiming' => $fieldTiming, 'rateRows' => $rateRows, 'screen' => false]);
 ?>
 
 <!-- The slim line that stays at the top of the screen once the header has scrolled away (strategy.js fills it) -->
@@ -87,6 +87,8 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 <?php endif; ?>
 <script src="<?= e(asset('js/tire-car-outline.js')) ?>" defer></script>
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
+<script src="<?= e(asset('js/stop-records-core.js')) ?>" defer></script>
+<script src="<?= e(asset('js/window-goto.js')) ?>" defer></script>
 <script src="<?= e(asset('js/windows/sheet-panels.js')) ?>" defer></script>
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
 <script src="<?= e(asset('js/race-control.js')) ?>" defer></script>

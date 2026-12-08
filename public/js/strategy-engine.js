@@ -517,6 +517,8 @@
 						measuredRate = row.measuredRate;
 					}
 				}
+				// True when the litres added were typed or weighed, not worked out from the tank.
+				row.fuelMeasured = measured !== null;
 				stintStartFuel = fuel;
 				usedThisStint = 0;
 				sinceStop = 0;

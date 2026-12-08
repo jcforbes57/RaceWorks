@@ -18,8 +18,9 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 	+ WINDOWS.map((w) => '<div class="dock-body" style="width:420px;height:200px;overflow:auto"><section class="competitor-window" data-window="' + w + '"><div class="cw-body" id="' + w + '-body"></div></section></div>').join('')
 	+ '<script type="application/json" id="strategy-boot">{"planId":"p1","drivers":[]}</script></div></body>';
 
-// The run sheet's rows for the Driver report: two drivers, a handful of green laps each.
-const rows = Array.from({ length: 8 }, (_, i) => ({ raceLap: i + 1, lap_ms: 100000 + i * 100, flag: 'G', driver_person_id: i < 4 ? 'd1' : 'd2', isPit: false }));
+// The run sheet's rows for the Driver report: two drivers, a handful of green laps each, and a green-flag stop on lap 4
+// where d1 hands over to d2. d1's green laps 2 and 3 (100100, 100200), d2's 6 to 8 (100500 to 100700).
+const rows = Array.from({ length: 8 }, (_, i) => ({ raceLap: i + 1, lap_ms: i === 3 ? 160000 : i === 4 ? 130000 : 100000 + i * 100, flag: 'G', driver_person_id: i < 4 ? 'd1' : 'd2', isPit: i === 3 }));
 
 (async () => {
 	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
@@ -46,6 +47,19 @@ const rows = Array.from({ length: 8 }, (_, i) => ({ raceLap: i + 1, lap_ms: 1000
 	await test('the Driver report draws from the sheet alone', async () => {
 		const n = await page.evaluate(() => document.querySelectorAll('#driver-report-body table.driver-report tbody tr').length);
 		assert(n >= 2, 'driver rows: ' + n);
+	});
+	await test('the Driver report\'s Pit in and Pit out: seconds lost against the driver\'s own pace, or a dash saying why', async () => {
+		const t = await page.evaluate(() => {
+			const tab = document.querySelector('#driver-report-body table.driver-report');
+			const head = [...tab.querySelectorAll('thead th')].map((x) => x.textContent);
+			const at = (i) => head.indexOf(i);
+			return { head: head, rows: [...tab.querySelectorAll('tbody tr')].map((tr) => [tr.cells[at('Pit in')], tr.cells[at('Pit out')]].map((td) => [td.textContent, td.title])) };
+		});
+		// d1's in-lap 160000 − 100150; d2's out-lap 130000 − 100600.
+		assert.deepStrictEqual(t.rows, [
+			[['+59.9', '1 green-flag stop; median in-lap 2:40.00'], ['—', 'No green-flag stops']],
+			[['—', 'No green-flag stops'], ['+29.4', '1 green-flag stop; median out-lap 2:10.00']],
+			[['+59.9', '1 green-flag stop; median in-lap 2:40.00'], ['+29.4', '1 green-flag stop; median out-lap 2:10.00']]]);
 	});
 	await test('no script error', async () => { assert.deepStrictEqual(errors, []); });
 	await browser.close();

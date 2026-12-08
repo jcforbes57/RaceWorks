@@ -780,23 +780,56 @@
 	 * stints they drove and the car's stops: { laps, driveMs, stints, greenLaps,
 	 * greenMs (median green lap), best5Ms, iqrMs (spread of the green laps, 4 at
 	 * least), falloffMsPerLap (median over the stints of each one's fall-off),
-	 * inLaps, inLapMs (median of the laps holding a stop: each stop's lastLap),
-	 * outLaps, outLapMs (median of the laps after) }.
+	 * inLaps, inLapMs, inLossMs (the laps holding a green-flag stop, each
+	 * stop's lastLap: how many, their median, and the median of each less its
+	 * driver's green pace), outLaps, outLapMs, outLossMs (the same for the
+	 * laps after) }. stops: greenStops(); paceOf(lap): driverPaces().
 	 */
-	function paceFigures(ls, sts, stops) {
+	function paceFigures(ls, sts, stops, paceOf) {
 		var green = ls.filter(function (x) { return x.green; }).map(function (x) { return x.lapMs; });
-		var stopLap = {};
-		(stops || []).forEach(function (st) { stopLap[st.lastLap] = true; });
-		var ins = ls.filter(function (x) { return stopLap[x.lap]; }).map(function (x) { return x.lapMs; });
-		var outs = ls.filter(function (x) { return x.afterPit && !x.pit; }).map(function (x) { return x.lapMs; });
+		var inLap = {};
+		var outLap = {};
+		stops.forEach(function (st) { inLap[st.lastLap] = true; outLap[st.lastLap + 1] = true; });
+		function lost(which) {
+			var xs = ls.filter(function (x) { return which[x.lap] && paceOf(x) !== null; });
+			return { n: xs.length, ms: xs.length ? median(xs.map(function (x) { return x.lapMs; })) : null,
+				lossMs: xs.length ? median(xs.map(function (x) { return x.lapMs - paceOf(x); })) : null };
+		}
+		var ins = lost(inLap);
+		var outs = lost(outLap);
 		var fo = sts.filter(function (x) { return x.falloffMsPerLap !== null; }).map(function (x) { return x.falloffMsPerLap; });
 		return {
 			laps: ls.length, driveMs: ls.reduce(function (a, x) { return a + (x.lapMs || 0); }, 0), stints: sts.length,
 			greenLaps: green.length, greenMs: green.length ? median(green) : null, best5Ms: bestRunMs(ls),
 			iqrMs: green.length >= 4 ? quantile(green, 0.75) - quantile(green, 0.25) : null,
 			falloffMsPerLap: fo.length ? median(fo) : null,
-			inLaps: ins.length, inLapMs: ins.length ? median(ins) : null, outLaps: outs.length, outLapMs: outs.length ? median(outs) : null
+			inLaps: ins.n, inLapMs: ins.ms, inLossMs: ins.lossMs, outLaps: outs.n, outLapMs: outs.ms, outLossMs: outs.lossMs
 		};
+	}
+
+	/** A car's stops run green: every lap of the stop and its out-lap green by the flag (S.flagKind), all of them run. */
+	function greenStops(ls, stops) {
+		var flag = {};
+		ls.forEach(function (x) { flag[x.lap] = x.flag; });
+		return (stops || []).filter(function (st) {
+			for (var n = st.lap; n <= st.lastLap + 1; n++) {
+				if (!(n in flag) || S.flagKind(flag[n]) !== 'green') { return false; }
+			}
+			return true;
+		});
+	}
+
+	/** A car's laps' green pace by who drove them: lap → its driver's median green lap (the car's, for a lap with no driver), or null. */
+	function driverPaces(ls) {
+		var by = { '': [] };
+		ls.forEach(function (x) {
+			if (!x.green) { return; }
+			by[''].push(x.lapMs);
+			if (x.driver) { (by[x.driver] = by[x.driver] || []).push(x.lapMs); }
+		});
+		var pace = {};
+		Object.keys(by).forEach(function (d) { pace[d] = by[d].length ? median(by[d]) : null; });
+		return function (x) { return pace[x.driver || ''] === undefined ? null : pace[x.driver || '']; };
 	}
 
 	/**
@@ -838,12 +871,15 @@
 		var sts = stints(L);
 		var order = [];
 		ls.forEach(function (x) { if (x.driver && order.indexOf(x.driver) < 0) { order.push(x.driver); } });
+		var stops = greenStops(ls, L && L.stops);
+		var paceOf = driverPaces(ls);
 		var drivers = order.map(function (d) {
-			return Object.assign({ driver: d }, paceFigures(ls.filter(function (x) { return x.driver === d; }), sts.filter(function (x) { return x.driver === d; }), L.stops));
+			return Object.assign({ driver: d }, paceFigures(ls.filter(function (x) { return x.driver === d; }), sts.filter(function (x) { return x.driver === d; }), stops, paceOf));
 		});
-		return { drivers: drivers, car: paceFigures(ls, sts, L ? L.stops : []), classRef: classRef(session, usNo),
+		return { drivers: drivers, car: paceFigures(ls, sts, stops, paceOf), classRef: classRef(session, usNo),
 			footnote: ['Green pace: the median green racing lap.', 'Best 5: the quickest 5 green laps in a row.', 'IQR: the middle half of the green laps spans this much. Smaller is steadier.',
-				'Fall-off: how much slower each lap got over a stint (median over the stints).', 'In: the lap the stop is in. Out: the lap after. All flags.',
+				'Fall-off: how much slower each lap got over a stint (median over the stints).',
+				'Pit in: the stop\u2019s lap against that driver\u2019s green pace. Pit out: the lap after.', 'Green-flag stops only. A caution on the stop or its out-lap leaves it out.',
 				S.GREEN_LAPS_RULE, 'Class: the median of the ' + CLASS_TOP + ' cars in our class with the quickest green pace.'] };
 	}
 
@@ -853,11 +889,11 @@
 		var cars = session.order(us.classId).map(function (c) {
 			var L = laps(session, c.number);
 			if (!L || L.laps.filter(function (x) { return x.green; }).length < CLASS_MIN_GREEN) { return null; }
-			return Object.assign({ car: String(c.number) }, paceFigures(L.laps, stints(L), L.stops));
+			return Object.assign({ car: String(c.number) }, paceFigures(L.laps, stints(L), greenStops(L.laps, L.stops), driverPaces(L.laps)));
 		}).filter(Boolean).sort(function (a, b) { return a.greenMs - b.greenMs; }).slice(0, CLASS_TOP);
 		if (!cars.length) { return null; }
 		var ref = { cls: session.classes ? session.classes[us.classId] || '' : '', cars: cars.map(function (c) { return c.car; }) };
-		['laps', 'driveMs', 'stints', 'greenLaps', 'greenMs', 'best5Ms', 'iqrMs', 'falloffMsPerLap', 'inLaps', 'inLapMs', 'outLaps', 'outLapMs'].forEach(function (k) {
+		['laps', 'driveMs', 'stints', 'greenLaps', 'greenMs', 'best5Ms', 'iqrMs', 'falloffMsPerLap', 'inLaps', 'inLapMs', 'inLossMs', 'outLaps', 'outLapMs', 'outLossMs'].forEach(function (k) {
 			var v = cars.map(function (c) { return c[k]; }).filter(function (x) { return x !== null; });
 			ref[k] = v.length ? median(v) : null;
 		});

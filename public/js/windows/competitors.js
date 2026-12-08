@@ -366,7 +366,7 @@
 		if (!r.drivers.length) { note(body, 'No laps with a driver on the sheet yet.'); return; }
 		var wrap = el('div', 'table-scroll');
 		var table = el('table', 'grid driver-report');
-		var cols = [['Driver', ''], ['Stints', 'num'], ['Laps', 'num'], ['Drive', 'num'], ['Green', 'num'], ['Best 5', 'num'], ['IQR', 'num'], ['Fall-off', 'num'], ['In', 'num'], ['Out', 'num']];
+		var cols = [['Driver', ''], ['Stints', 'num'], ['Laps', 'num'], ['Drive', 'num'], ['Green', 'num'], ['Best 5', 'num'], ['IQR', 'num'], ['Fall-off', 'num'], ['Pit in', 'num'], ['Pit out', 'num']];
 		var head = el('tr');
 		cols.forEach(function (x) { head.appendChild(el('th', x[1], x[0])); });
 		var thead = el('thead');
@@ -393,9 +393,11 @@
 			tr.appendChild(el('td', 'num mono', f.iqrMs === null ? '' : (f.iqrMs / 1000).toFixed(2)));
 			var fo = f.falloffMsPerLap;
 			tr.appendChild(el('td', 'num mono' + (fo === null ? '' : fo > 100 ? ' bad' : fo < -100 ? ' good' : ''), fo === null ? '' : signed(fo / 1000, 2)));
-			[['inLapMs', 'inLaps'], ['outLapMs', 'outLaps']].forEach(function (k) {
-				var td = el('td', 'num mono', paceText(f[k[0]]));
-				if (f[k[1]]) { td.title = Math.round(f[k[1]]) + ' laps'; }
+			[['inLossMs', 'inLaps', 'inLapMs', 'in-lap'], ['outLossMs', 'outLaps', 'outLapMs', 'out-lap']].forEach(function (k) {
+				var none = f[k[0]] === null;
+				var td = el('td', 'num mono', none ? '—' : signed(f[k[0]] / 1000, 1));
+				var n = Math.round(f[k[1]]);
+				td.title = none ? 'No green-flag stops' : n + (n === 1 ? ' green-flag stop' : ' green-flag stops') + '; median ' + k[3] + ' ' + paceText(f[k[2]]);
 				tr.appendChild(td);
 			});
 			tb.appendChild(tr);
