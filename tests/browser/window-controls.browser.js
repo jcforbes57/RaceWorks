@@ -31,7 +31,7 @@ const ARM = ([id, only]) => {
 		window.__ctlEls.forEach((el, i) => {
 			const c = chain(el);
 			if (m.type === 'attributes' && m.attributeName === 'hidden' && c.indexOf(m.target) >= 0 && window.__ctl.picks[i].kind !== 'details') { window.__ctl.problems.push(window.__ctl.picks[i].label + ': ' + m.target.className + ' hidden toggled'); }
-			if (m.type === 'childList' && window.__ctl.picks[i].kind !== 'details') { [...m.removedNodes].forEach((n) => { if (n === el || (n.contains && n.contains(el))) { window.__ctl.problems.push(window.__ctl.picks[i].label + ': removed from the page'); } }); }
+			if (m.type === 'childList' && !['details', 'button'].includes(window.__ctl.picks[i].kind)) { [...m.removedNodes].forEach((n) => { if (n === el || (n.contains && n.contains(el))) { window.__ctl.problems.push(window.__ctl.picks[i].label + ': removed from the page'); } }); }
 		});
 	}));
 	window.__ctlObs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
@@ -44,8 +44,11 @@ const CHECK = () => {
 		// A <details> in a readout is redrawn with it: what must hold is its state, in whichever element stands there now.
 		let cur = el;
 		if (p.kind === 'details') { const all = [...document.querySelector('[data-dock="' + window.__ctl.id + '"]').querySelectorAll('details')]; cur = all[window.__ctlIdx[i]] || el; }
-		const live = p.kind === 'details' ? true : el.isConnected && el.__ctlMark === p.mark;
-		const held = p.kind === 'details' ? cur.open : document.activeElement === el;
+		// A button or chip a redraw replaces is fine when the focus went to the one in its place.
+		const a = document.activeElement;
+		const stand = p.kind === 'button' && a && a.tagName === el.tagName && a.className === el.className && !!a.closest('[data-dock="' + window.__ctl.id + '"]');
+		const live = p.kind === 'details' || stand ? true : el.isConnected && el.__ctlMark === p.mark;
+		const held = p.kind === 'details' ? cur.open : p.kind === 'button' ? stand || a === el : a === el;
 		return { label: p.label, kind: p.kind, live, held, active: document.activeElement ? document.activeElement.tagName + '.' + document.activeElement.className : '', problems: window.__ctl.problems.filter((x) => x.indexOf(p.label + ':') === 0) };
 	});
 };

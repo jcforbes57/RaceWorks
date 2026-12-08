@@ -70,6 +70,8 @@ const OFFSETS = ([id, d]) => {
 				// A redraw that leaves less to scroll ends at the new end, not past it.
 				if (!now || Math.abs(now[0] - Math.min(wx, now[2])) > 3 || Math.abs(now[1] - Math.min(wy, now[3])) > 3) { lost.push((found[i].sel || 'window box') + ' wanted ' + wx + ',' + wy + ' now ' + (now ? now[0] + ',' + now[1] : 'gone')); }
 			}
+			// The squeeze was only for this window's scrollers: leave the window as it was.
+			await page.evaluate((w) => { const b = document.querySelector('[data-dock="' + w + '"]'); b.style.maxHeight = ''; b.style.overflow = ''; }, id);
 			if (lost.length) { reset.push(id); }
 			assert.deepStrictEqual(lost, []);
 		});
