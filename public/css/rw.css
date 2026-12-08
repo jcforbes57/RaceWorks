@@ -49,6 +49,7 @@
 	--mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 	--radius: 3px;
 	--wrap: 1180px;
+	--z-pop: 1000;           /* popovers over the page and its docked windows */
 }
 
 /* 2. Base -------------------------------------------------------------- */
@@ -2058,13 +2059,13 @@ table.sheet th .col-gap:hover, table.sheet th .col-gap:focus-visible { opacity: 
 table.sheet th.has-gap { z-index: 2; }
 .col-chips[hidden] { display: none; }
 
-/* ⓘ help (public/js/rw-help.js): the explanation folds behind a small mark and opens just below it. */
-details.help { margin: 4px 0; }
-details.help > summary { display: inline-block; cursor: pointer; font-size: 0.85rem; line-height: 1; color: var(--text-3); list-style: none; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 9px; }
-details.help > summary::-webkit-details-marker { display: none; }
-details.help > summary:hover, details.help[open] > summary { color: var(--text); border-color: var(--text-3); }
-details.help > .help-body { margin-top: 4px; }
-details.help > .help-body > p { margin: 4px 0; }
-details.help > .help-body > ul { margin: 2px 0 6px; padding-left: 1.25em; color: var(--text-3); font-size: 0.82rem; line-height: 1.4; }
-details.help > .help-body > ul > li { margin: 3px 0; padding-left: 2px; }
-details.help > .help-body > ul > li::marker { color: var(--text-3); }
+/* "?" help (public/js/rw-help.js): a window's explanation opens in a popover over the page from its "?". */
+.rw-help-btn { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: 6px; padding: 0; vertical-align: middle; font: 700 0.75rem/1 var(--font); color: var(--text-3); background: none; border: 1px solid var(--line-strong); border-radius: 50%; cursor: pointer; }
+.rw-help-btn:hover, .rw-help-btn:focus-visible, .rw-help-btn-on { color: var(--text); border-color: var(--text-3); background: var(--bg-hover); }
+.rw-help-pop { position: fixed; z-index: var(--z-pop); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; padding: 10px 14px 12px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7); font: 400 0.85rem/1.4 var(--font); color: var(--text); }
+.rw-help-pop p { margin: 4px 0; }
+.rw-help-pop ul { margin: 2px 0 6px; padding-left: 1.25em; color: var(--text-3); font-size: 0.82rem; line-height: 1.4; }
+.rw-help-pop li { margin: 3px 0; padding-left: 2px; }
+.rw-help-pop li::marker { color: var(--text-3); }
+.rw-help-pop-block + .rw-help-pop-block { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.rw-help-pop-title { margin: 0 0 2px; font: 700 0.7rem var(--font); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }

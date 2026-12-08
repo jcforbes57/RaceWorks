@@ -42,3 +42,4 @@
 		<?php if (can('strategy.edit')): ?><div class="form-actions"><button type="submit" class="btn btn-primary">Save</button></div><?php endif; ?>
 	</form>
 <?php endif; ?>
+<script src="<?= e(asset('js/rw-help.js')) ?>" defer></script>

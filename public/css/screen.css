@@ -159,11 +159,13 @@ tr.fc-other > td { opacity: 0.45; }
 /* The Summary window's "Cards…" control and its panel. */
 .dock-act.dock-act-text { width: auto; padding: 0 8px; font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; }
 .dock-act[hidden] { display: none; }
+.dock-act.dock-act-help { font-weight: 700; }
 .cards-pop { overflow-y: auto; overscroll-behavior: contain; position: fixed; z-index: 1000; width: min(300px, 92vw); background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 10px 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7); }
 .cards-pop-head { font: 700 0.7rem var(--font); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }
 .cards-pop p { margin: 4px 0 8px; }
 .cards-pop-foot { display: flex; justify-content: space-between; gap: 8px; }
 .phone-cards { margin: 0 0 8px; }
+.phone-help { float: right; margin: 0 0 4px 8px; }
 
 /* The lap list scrolls in ONE box, both ways, as tall as the window (the legend below it is a scroll away): its horizontal scrollbar sits at the window's foot, the header row sticks, and
    a trackpad's sideways swipe finds the scroller that can take it (a tall table inside a scrolling window gave it nothing to latch to). */

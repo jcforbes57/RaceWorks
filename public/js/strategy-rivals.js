@@ -386,7 +386,7 @@
 		if (text !== undefined && text !== null) { e.textContent = text; }
 		return e;
 	}
-	/** A paragraph of explanation behind a ⓘ (public/js/rw-help.js); plain text where that script is not loaded. */
+	/** A help block for the window (public/js/rw-help.js); plain text where that script is not loaded. */
 	function helpRich(id, lead, items) {
 		if (typeof window !== 'undefined' && window.RWHelp) { return window.RWHelp.rich(id, lead, items); }
 		return el('p', 'hint', lead + ' ' + items.join(' '));

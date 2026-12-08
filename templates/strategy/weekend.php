@@ -47,4 +47,5 @@
 		<a class="btn" href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>">Cancel</a>
 	</div>
 </form>
+<script src="<?= e(asset('js/rw-help.js')) ?>" defer></script>
 <script src="<?= e(asset('js/weekend.js')) ?>" defer></script>
