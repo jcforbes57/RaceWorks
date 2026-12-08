@@ -7,8 +7,10 @@
  * Like ShopWorks' tests, it creates a scratch database, runs every migration
  * into it, exercises the code, then drops it. It never touches the app's own
  * database. Connection details come from RW_TEST_DB_HOST / RW_TEST_DB_USER /
- * RW_TEST_DB_PASS (defaults: 127.0.0.1, root, no password). Without a
- * database it prints SKIP and exits 0.
+ * RW_TEST_DB_PASS (defaults: 127.0.0.1, root, no password). The scratch
+ * database has a random name, so runs at the same time don't collide. With no
+ * server reachable it prints SKIP and exits 0; a server that is reachable but
+ * won't create the scratch database is a failure (exit 1).
  *
  * What it guards, most important first:
  *   - one team can never read or attach another team's records
@@ -50,14 +52,20 @@ use RaceWorks\Timing;
 $host = getenv('RW_TEST_DB_HOST') ?: '127.0.0.1';
 $user = getenv('RW_TEST_DB_USER') ?: 'root';
 $pass = getenv('RW_TEST_DB_PASS') ?: '';
-$name = 'rw_test_' . getmypid();
+// Not the pid: in Docker every run is pid 1, so two runs at once would share one database.
+$name = 'rw_test_' . bin2hex(random_bytes(4));
 
 try {
 	$server = new PDO("mysql:host={$host}", $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-	$server->exec("CREATE DATABASE `{$name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
 } catch (PDOException $e) {
 	echo "SKIP: no test database reachable ({$host} as {$user}): {$e->getMessage()}\n";
 	exit(0);
+}
+try {
+	$server->exec("CREATE DATABASE `{$name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+} catch (PDOException $e) {
+	echo "FAIL: the server at {$host} is reachable but won't create the scratch database {$name}: {$e->getMessage()}\n";
+	exit(1);
 }
 register_shutdown_function(fn () => $server->exec("DROP DATABASE IF EXISTS `{$name}`"));
 
