@@ -30,21 +30,24 @@
 	var DEFAULTS = {
 		trendLaps: 5,          // trend: mean gain over this many laps green for both cars
 		projectionLaps: 10,    // projection: least squares over this many
-		closingS: 0.5,         // gaining or losing less than this per lap is holding station
-		outOfReachS: 1.5,      // needing more than this per lap to catch is out of reach
+		paceWindowFrac: 0.1,   // pace: each car's mean is over this share of the race's laps...
+		paceWindowMin: 3,      // ...but not under this many green laps (also what settling waits for)
+		paceWindowMax: 10,     // ...nor over this many
+		paceSigma: 2,          // pace: an edge under this many standard errors is noise
 		contactRedS: 10,       // cars closing: red under this many seconds to contact
 		contactAmberS: 30,     // amber under this
-		dueWithinLaps: 10,     // pit ghost: rivals due to stop within this many laps
-		soonLaps: 10           // battle: catching (or being caught) within this many laps beats the picture after the stops
+		dueWithinLaps: 10      // pit ghost: rivals due to stop within this many laps
 	};
 
-	/** The callouts the Battle window gives a rival, in words. */
+	/**
+	 * Pace-chip and call kinds, in words and colours. A call is what to do about the pace: Push (catch them),
+	 * Defend (they catch us), Out of reach, Safe; Gains in the pits and Net rival are the second pass after everyone's stops.
+	 */
 	var CALLOUTS = {
-		push: { label: 'Push', level: 'good', why: 'Catching them before the flag at this rate' },
-		'push-harder': { label: 'Push harder', level: 'warn', why: 'Not catching them in time at this rate; the target lap does it' },
-		'out-of-reach': { label: 'Out of reach', level: 'muted', why: 'It would take lapping over 1.5 s quicker than we run now, or they are a lap or more ahead' },
-		defend: { label: 'Defend', level: 'bad', why: 'Catching us before the flag at this rate' },
-		safe: { label: 'Safe', level: 'good', why: 'Not catching us before the flag at this rate' },
+		push: { label: 'Push', level: 'good', why: 'Catching them before the horizon at this pace' },
+		'out-of-reach': { label: 'Out of reach', level: 'muted', why: 'Not catching them before the horizon at this pace' },
+		defend: { label: 'Defend', level: 'bad', why: 'Catching us before the horizon at this pace' },
+		safe: { label: 'Safe', level: 'good', why: 'Not catching us before the horizon at this pace' },
 		'pit-gain': { label: 'Gains in the pits', level: 'good', why: 'Ahead now, behind us at the flag once everyone has made their stops' },
 		'net-rival': { label: 'Net rival', level: 'warn', why: 'Behind now, ahead of us at the flag once everyone has made their stops' }
 	};
@@ -337,90 +340,140 @@
 		return p ? p.meanGapMs + p.msPerLap * (lap - p.meanLap) : null;
 	}
 
-	/**
-	 * What to do about one rival: { kind, label, level, why, targetS, tailLap }.
-	 * c: { lap (ours), lapsLeft, gapS (+ behind), gapLaps (+ laps behind), trendS (our gain per lap, or null),
-	 *      ourPaceS, theirPaceS, projDeltaS (+ behind us at the flag after everyone's stops, or null) }.
-	 * targetS: the lap time to run (Push: our pace; Push harder: theirs less the gap over the laps left;
-	 * Defend: theirs). tailLap: the lap the gap closes, at the trend (Push, Defend) or the target (Push harder).
-	 */
-	function callout(c, o) {
-		var ahead = c.gapS < 0 || (c.gapLaps || 0) < 0;
-		var d = Math.abs(c.gapS);
-		var t = typeof c.trendS === 'number' && isFinite(c.trendS) ? c.trendS : null;
-		var left = c.lapsLeft > 0 ? c.lapsLeft : null;
-		var out = function (kind, targetS, tailLap) {
-			var k = CALLOUTS[kind];
-			return { kind: kind, label: k.label, level: k.level, why: k.why, targetS: targetS === undefined ? null : targetS, tailLap: tailLap === undefined ? null : tailLap };
-		};
-		var tail = t === null || Math.abs(t) < opt(o, 'closingS') ? null : d / Math.abs(t);
-		var soon = tail !== null && tail <= opt(o, 'soonLaps') && (left === null || tail <= left) && (c.gapLaps || 0) === 0;
-		if (soon && ahead && t > 0) { return out('push', c.ourPaceS, c.lap + Math.ceil(tail - 1e-9)); }
-		if (soon && !ahead && t < 0) { return out('defend', c.theirPaceS, c.lap + Math.ceil(tail - 1e-9)); }
-		if (typeof c.projDeltaS === 'number') {
-			if (ahead && c.projDeltaS > 0) { return out('pit-gain'); }
-			if (!ahead && c.projDeltaS < 0) { return out('net-rival'); }
-		}
-		if (ahead) {
-			if ((c.gapLaps || 0) < 0) { return out('out-of-reach'); }
-			if (t !== null && t >= opt(o, 'closingS') && (left === null || d / t <= left)) {
-				return out('push', c.ourPaceS, c.lap + Math.ceil(d / t - 1e-9));
-			}
-			if (left === null) { return out('out-of-reach'); }
-			var need = d / left;
-			var target = c.theirPaceS !== null && c.theirPaceS !== undefined ? c.theirPaceS - need : null;
-			// How much quicker than we run now that is: against our own pace when known, else the gap per lap.
-			var harder = target !== null && c.ourPaceS ? c.ourPaceS - target : need;
-			if (harder > opt(o, 'outOfReachS')) { return out('out-of-reach'); }
-			return out('push-harder', target, c.lap + left);
-		}
-		if (t !== null && t <= -opt(o, 'closingS') && (left === null || d / -t <= left)) {
-			return out('defend', c.theirPaceS, c.lap + Math.ceil(d / -t - 1e-9));
-		}
-		return out('safe');
+	function finite(x) { return typeof x === 'number' && isFinite(x); }
+	function meanOf(xs) { var s = 0; xs.forEach(function (x) { s += x; }); return s / xs.length; }
+	/** The sample variance of xs (0 for fewer than 2). */
+	function varianceOf(xs) {
+		if (xs.length < 2) { return 0; }
+		var m = meanOf(xs), s = 0;
+		xs.forEach(function (x) { s += (x - m) * (x - m); });
+		return s / (xs.length - 1);
+	}
+
+	/** A car's green laps in its current stint (after its last stop), oldest first, in seconds. */
+	function stintGreenS(L) {
+		if (!L) { return []; }
+		var from = L.stops.length ? L.stops[L.stops.length - 1].lastLap : 0;
+		return L.laps.filter(function (x) { return x.green && x.lapMs && x.lap > from; }).map(function (x) { return x.lapMs / 1000; });
 	}
 
 	/**
-	 * How a rival's pace reads against ours: a classification each window draws its own way (paceChipText for the words).
-	 * c: { ahead (the rival is ahead of us), edgeS (the rival's gain on us per lap: + they are quicker; Battle's trend negated),
-	 *      recentEdgeS and longEdgeS (the same rate over the last few laps and over a longer fit, or null: their difference is the trend arrow),
-	 *      catchLap (the lap the gap closes at this rate, or null) }.
-	 * Returns null with no rate, else { kind, level, faster, edgeS (size, per lap), catchLap, trend }:
-	 *   kind: 'closing' (behind and quicker: they catch us), 'pulling-away' (ahead and quicker), 'dropping-back' (behind and slower),
-	 *         'closing-in' (ahead and slower: we catch them), 'even' (under closingS either way);
-	 *   level: 'bad', 'warn', 'good' or 'calm'; trend: 'rising' or 'easing' when the short rate is 0.1 s/lap off the long one, else null.
-	 *   catchLap only for 'closing' and 'closing-in'.
+	 * How many green laps each car's mean is taken over: a tenth of the race, from 3 to 10 laps.
+	 * raceLaps: the laps the race is expected to run (null: not known, the longest window).
 	 */
-	function paceChip(c, o) {
-		if (!c || typeof c.edgeS !== 'number' || !isFinite(c.edgeS)) { return null; }
-		var e = c.edgeS, size = Math.abs(e);
-		var trend = null;
-		if (typeof c.longEdgeS === 'number' && isFinite(c.longEdgeS) && typeof c.recentEdgeS === 'number' && isFinite(c.recentEdgeS)) {
-			var d = c.recentEdgeS - c.longEdgeS;
-			trend = d > 0.1 ? 'rising' : d < -0.1 ? 'easing' : null;
-		}
-		if (size < opt(o, 'closingS')) { return { kind: 'even', level: 'calm', faster: null, edgeS: size, catchLap: null, trend: null }; }
-		var faster = e > 0, kind, level;
-		if (c.ahead) { kind = faster ? 'pulling-away' : 'closing-in'; level = faster ? 'warn' : 'good'; }
-		else { kind = faster ? 'closing' : 'dropping-back'; level = faster ? 'bad' : 'good'; }
-		var catches = kind === 'closing' || kind === 'closing-in';
-		return { kind: kind, level: level, faster: faster, edgeS: size, catchLap: catches && typeof c.catchLap === 'number' ? c.catchLap : null, trend: trend };
+	function paceWindow(raceLaps, o) {
+		if (!(raceLaps > 0)) { return opt(o, 'paceWindowMax'); }
+		return Math.min(Math.max(Math.round(raceLaps * opt(o, 'paceWindowFrac')), opt(o, 'paceWindowMin')), opt(o, 'paceWindowMax'));
 	}
 
-	/** The chip's words: "\u25b2 0.8 s/lap faster \u2197 \u00b7 catches us L74", "\u25bc 0.5 s/lap slower". */
-	function paceChipText(chip) {
-		if (!chip) { return ''; }
-		if (chip.kind === 'even') { return '\u2248 same pace'; }
-		var t = (chip.faster ? '\u25b2 ' : '\u25bc ') + chip.edgeS.toFixed(1) + ' s/lap ' + (chip.faster ? 'faster' : 'slower');
-		if (chip.trend) { t += chip.trend === 'rising' ? ' \u2197' : ' \u2198'; }
-		if (chip.catchLap !== null) { t += ' \u00b7 ' + (chip.kind === 'closing' ? 'catches us L' : 'we catch them L') + chip.catchLap; }
+	/**
+	 * The one decision about a rival's pace: what it is doing against ours, and what to do about it. Battle and the
+	 * pace chips (Cars closing too) draw from this and decide nothing themselves.
+	 * c: { gapS (+ they are behind us), gapLaps (laps apart, 0 on the lead lap; negative: they are laps ahead),
+	 *      ourLaps (laps we have completed), ourGreenS and theirGreenS (each car's green laps this stint, oldest first, in seconds),
+	 *      raceLaps (expected laps the whole race runs, or null), lapsLeft (laps to the flag, or null),
+	 *      ourStopIn and theirStopIn (laps until the next stop window opens, or null if not known) }.
+	 * Returns { kind, call, level, rateS (size of the edge per lap), seS (its standard error), z, nOurs, nTheirs, window,
+	 *   catchLaps, catchLap, horizon: { laps, source } or null, reasons: [text] }.
+	 *   kind: 'unknown' (no gap), 'settling' (under 3 green laps this stint for either car), 'holding' (edge under 2 standard errors),
+	 *         'closing' (behind, quicker), 'dropping-back' (behind, slower), 'pulling-away' (ahead, quicker), 'closing-in' (ahead, slower),
+	 *         'lapped' (a lap or more apart).
+	 *   call: null, 'push', 'defend', 'out-of-reach' or 'safe'. Push or Defend when the catch comes before the horizon (inclusive).
+	 * The edge is our mean lap less theirs, + when they are quicker; its error is sqrt(sa^2/na + sb^2/nb) over the two cars' own laps.
+	 * The horizon is the soonest of our next stop, theirs and the finish (ties: finish, ours, theirs); with none known the catch alone decides.
+	 */
+	function paceCall(c, o) {
+		var out = { kind: 'unknown', call: null, level: 'calm', rateS: null, seS: null, z: null, nOurs: 0, nTheirs: 0, window: null,
+			catchLaps: null, catchLap: null, horizon: null, reasons: [] };
+		if (!c || !finite(c.gapS)) { out.reasons.push('No gap to them yet.'); return out; }
+		if ((c.gapLaps || 0) !== 0) {
+			out.kind = 'lapped';
+			out.reasons.push((c.gapLaps < 0 ? 'They are ' : 'We are ') + Math.abs(c.gapLaps) + ' lap' + (Math.abs(c.gapLaps) === 1 ? '' : 's') + ' ahead: no call.');
+			return out;
+		}
+		var ahead = c.gapS < 0;
+		var win = paceWindow(c.raceLaps, o);
+		var ours = (c.ourGreenS || []).filter(finite).slice(-win), theirs = (c.theirGreenS || []).filter(finite).slice(-win);
+		out.window = win;
+		out.nOurs = ours.length; out.nTheirs = theirs.length;
+		var winText = 'last ' + win + ' green laps of this stint' + (finite(c.raceLaps) && c.raceLaps > 0 ? ' (' + (win < opt(o, 'paceWindowMax') ? 'short race, ' : '') + 'about ' + Math.round(c.raceLaps) + ' laps)' : ' (race length not known)');
+		var need = opt(o, 'paceWindowMin');
+		if (ours.length < need || theirs.length < need) {
+			out.kind = 'settling';
+			out.reasons.push('Settling: ' + (ours.length < need ? 'we have ' + ours.length : 'they have ' + theirs.length) + ' green lap' + ((ours.length < need ? ours.length : theirs.length) === 1 ? '' : 's') + ' this stint, ' + need + ' needed.');
+			out.reasons.push('Pace is the mean of the ' + winText + '.');
+			return out;
+		}
+		var edge = meanOf(ours) - meanOf(theirs);
+		var se = Math.sqrt(varianceOf(ours) / ours.length + varianceOf(theirs) / theirs.length);
+		var sigma = opt(o, 'paceSigma');
+		out.rateS = Math.abs(edge); out.seS = se; out.z = se > 0 ? edge / se : (edge === 0 ? 0 : Infinity * Math.sign(edge));
+		var real = edge !== 0 && Math.abs(edge) >= sigma * se;
+		out.reasons.push('Mean of the ' + winText + '.');
+		if (!real) {
+			out.kind = 'holding';
+			out.call = ahead ? null : 'safe';
+			out.reasons.unshift('Same pace: ' + Math.abs(edge).toFixed(1) + ' s/lap ± ' + se.toFixed(1) + ' is inside the noise (under ' + sigma + ' × ±).');
+			return out;
+		}
+		var faster = edge > 0;
+		out.kind = ahead ? (faster ? 'pulling-away' : 'closing-in') : (faster ? 'closing' : 'dropping-back');
+		out.level = out.kind === 'closing' ? 'bad' : out.kind === 'pulling-away' ? 'warn' : 'good';
+		var gains = (ahead && !faster) || (!ahead && faster);   // the gap is shrinking
+		var rate = Math.abs(edge).toFixed(1) + ' s/lap ± ' + se.toFixed(1);
+		out.reasons.unshift((faster ? 'They are ' + rate + ' quicker' : 'They are ' + rate + ' slower') + '.');
+		if (!gains) {
+			out.call = ahead ? 'out-of-reach' : 'safe';
+			out.reasons.push(ahead ? 'The gap is growing: out of reach at this pace.' : 'The gap is growing: safe at this pace.');
+			return out;
+		}
+		out.catchLaps = Math.abs(c.gapS) / Math.abs(edge);
+		if (finite(c.ourLaps)) { out.catchLap = c.ourLaps + Math.ceil(out.catchLaps - 1e-9); }
+		// The horizon: finish, then our stop, then theirs win ties.
+		var hs = [['finish', c.lapsLeft], ['our stop', c.ourStopIn], ['their stop', c.theirStopIn]];
+		hs.forEach(function (h) {
+			if (finite(h[1]) && (out.horizon === null || h[1] < out.horizon.laps)) { out.horizon = { laps: Math.max(h[1], 0), source: h[0] }; }
+		});
+		var catchText = 'Gap ' + Math.abs(c.gapS).toFixed(1) + ' s: ' + (ahead ? 'we catch them' : 'they catch us') + ' in ' + (out.catchLaps < 10 ? out.catchLaps.toFixed(1) : Math.round(out.catchLaps)) + ' laps';
+		if (out.horizon === null) {
+			out.call = ahead ? 'push' : 'defend';
+			out.reasons.push(catchText + '.');
+			out.reasons.push('No stop or finish known, so the catch alone decides.');
+			return out;
+		}
+		var inTime = out.catchLaps <= out.horizon.laps;
+		out.call = ahead ? (inTime ? 'push' : 'out-of-reach') : (inTime ? 'defend' : 'safe');
+		out.reasons.push(catchText + (inTime ? ', before ' : ', after ') + (out.horizon.source === 'finish' ? 'the flag' : out.horizon.source) + ' in ' + out.horizon.laps + '.');
+		return out;
+	}
+
+	/** The chip's words: "▲ 0.8 s/lap faster · catches us L74", "▼ 0.5 s/lap slower", "≈ same pace". */
+	function paceCallText(pc) {
+		if (!pc || pc.kind === 'unknown' || pc.kind === 'lapped') { return ''; }
+		if (pc.kind === 'settling') { return 'settling'; }
+		if (pc.kind === 'holding') { return '≈ same pace'; }
+		var faster = pc.kind === 'closing' || pc.kind === 'pulling-away';
+		var t = (faster ? '▲ ' : '▼ ') + pc.rateS.toFixed(1) + ' s/lap ' + (faster ? 'faster' : 'slower');
+		if (pc.catchLap !== null && (pc.kind === 'closing' || pc.kind === 'closing-in')) { t += ' · ' + (pc.kind === 'closing' ? 'catches us L' : 'we catch them L') + pc.catchLap; }
 		return t;
+	}
+
+	/** What the Call column says: the pace call, else the second pass after everyone's stops (projDeltaS: + behind us at the flag). */
+	function callOf(pc, projDeltaS, ahead) {
+		var kind = pc && (pc.call === 'push' || pc.call === 'defend') ? pc.call : null;
+		if (!kind && finite(projDeltaS) && pc && pc.kind !== 'lapped') {
+			if (ahead && projDeltaS > 0) { kind = 'pit-gain'; } else if (!ahead && projDeltaS < 0) { kind = 'net-rival'; }
+		}
+		if (!kind && pc) { kind = pc.call; }
+		if (!kind) { return null; }
+		var k = CALLOUTS[kind];
+		return { kind: kind, label: k.label, level: k.level, why: k.why };
 	}
 
 	/**
 	 * The Battle window: the focus car and its comparison set as rows
-	 * { car, us, name, cls, gapS, gapLaps, trendS, lastS, driver, stops, sinceStop, sinceKnown, paceS, callout }.
-	 * ctx: { lapsLeft, rivals (RWRivals.analyse rows, for stops left and the finish after everyone's stops) }.
+	 * { car, us, name, cls, gapS, gapLaps, trendS, lastS, driver, stops, sinceStop, sinceKnown, paceS, pace (paceCall), callout (callOf) }.
+	 * ctx: { lapsLeft, raceLaps, ourWindow ({earliest, latest} of our next stop), rivals (RWRivals.analyse rows, for stops left and the finish after everyone's stops) }.
 	 */
 	function battle(session, usNo, set, ctx, o) {
 		ctx = ctx || {};
@@ -429,6 +482,9 @@
 		var Lus = laps(session, usNo);
 		var byCar = {};
 		(ctx.rivals || []).forEach(function (r) { byCar[String(r.car)] = r; });
+		var stopIn = {};   // car -> laps until its next stop window opens
+		pitCycle(session, usNo, set, ctx.ourWindow || null).forEach(function (p) { if (p.open !== null) { stopIn[p.car] = Math.max(p.open - p.laps, 0); } });
+		var raceLaps = finite(ctx.raceLaps) ? ctx.raceLaps : finite(ctx.lapsLeft) && us.laps !== null ? us.laps + ctx.lapsLeft : null;
 		var row = function (car) {
 			var L = laps(session, car.number);
 			var isUs = car === us;
@@ -445,19 +501,14 @@
 				lastS: car.lastMs ? car.lastMs / 1000 : null,
 				driver: car.driver || lastDriver || null,
 				stops: L ? L.stopCount : null, sinceStop: L ? L.sinceStop : null, sinceKnown: L ? L.sinceKnown : false,
-				paceS: L && L.greenMs ? L.greenMs / 1000 : null, callout: null, chip: null
+				paceS: L && L.greenMs ? L.greenMs / 1000 : null, pace: null, callout: null
 			};
 			if (!isUs && r.gapS !== null) {
 				var rv = byCar[r.car];
-				r.callout = callout({ lap: us.laps, lapsLeft: ctx.lapsLeft, gapS: r.gapS, gapLaps: r.gapLaps, trendS: r.trendS,
-					ourPaceS: Lus && Lus.greenMs ? Lus.greenMs / 1000 : null, theirPaceS: r.paceS,
-					projDeltaS: rv && typeof rv.projDeltaS === 'number' ? rv.projDeltaS : null }, o);
-				// Pace chip: from the same trend and its longer fit; the catch lap is the callout's own when it is one of catching or being caught.
-				if (r.trendS !== null) {
-					var co = r.callout;
-					r.chip = paceChip({ ahead: r.gapS < 0 || r.gapLaps < 0, edgeS: -r.trendS, recentEdgeS: -r.trendS, longEdgeS: r.trendLongS === null ? null : -r.trendLongS,
-						catchLap: co && (co.kind === 'push' || co.kind === 'defend') ? co.tailLap : null }, o);
-				}
+				r.pace = paceCall({ gapS: r.gapS, gapLaps: r.gapLaps, ourLaps: us.laps, ourGreenS: stintGreenS(Lus), theirGreenS: stintGreenS(L),
+					raceLaps: raceLaps, lapsLeft: finite(ctx.lapsLeft) ? ctx.lapsLeft : null,
+					ourStopIn: stopIn[String(usNo)] === undefined ? null : stopIn[String(usNo)], theirStopIn: stopIn[r.car] === undefined ? null : stopIn[r.car] }, o);
+				r.callout = callOf(r.pace, rv && typeof rv.projDeltaS === 'number' ? rv.projDeltaS : null, r.gapS < 0);
 			}
 			return r;
 		};
@@ -474,8 +525,10 @@
 		return ['Each car in the comparison set against ours.',
 			'Gap: their race time minus ours at the same lap count. + means they are behind.',
 			'Trend: our gain per lap over the last 5 laps that were green racing laps for both cars.',
-			'Push and Defend need a trend of ' + DEFAULTS.closingS + ' s a lap or more; under that the gap is holding.',
-			'Out of reach: over ' + DEFAULTS.outOfReachS + ' s a lap quicker than we run now.',
+			'Pace: each car\u2019s mean over its last few green laps of this stint, about a tenth of the race (3 to 10 laps).',
+			'Closing or dropping back needs the difference to be over 2 \u00b1 (its error); under that it is the same pace.',
+			'Push or Defend: the catch comes before our next stop, theirs or the flag, whichever is first.',
+			'Out of reach or Safe: it does not.',
 			S.GREEN_LAPS_RULE].concat(FLAG_ITEMS, source ? sourceItems(source) : []);
 	}
 
@@ -490,7 +543,8 @@
 
 	/**
 	 * Cars closing: who catches us on the road within a lap, any class.
-	 * { hidden, why, cars: [{car, cls, roadS, closingS (per lap), lapsToContact, contactS, level}] }, soonest first.
+	 * { hidden, why, cars: [{car, cls, roadS, closingS (per lap), chip (paceCall), lapsToContact, contactS, level}] }, soonest first.
+	 * o.raceLaps and o.lapsLeft give each chip its window and horizon.
 	 * nowRaceMs: race time now. Hidden under a caution (the session's flag,
 	 * or our last lap run slow), when passing isn't racing.
 	 */
@@ -521,9 +575,8 @@
 			var lapsTo = now / closingMs;
 			if (lapsTo > 1) { return; }
 			var contactS = now / closingMs * ourPace / 1000;
-			var series = gapSeries(session, usNo, c.number, o);
-			var chip = paceChip({ ahead: false, edgeS: closingMs / 1000, recentEdgeS: series.trendMsPerLap === null ? null : -series.trendMsPerLap / 1000, longEdgeS: closingMs / 1000,
-				catchLap: us.laps === null ? null : us.laps + Math.max(Math.ceil(lapsTo - 1e-9), 1) }, o);
+			var chip = paceCall({ gapS: now / 1000, gapLaps: 0, ourLaps: us.laps, ourGreenS: stintGreenS(Lus), theirGreenS: stintGreenS(laps(session, c.number)),
+				raceLaps: o && finite(o.raceLaps) ? o.raceLaps : null, lapsLeft: o && finite(o.lapsLeft) ? o.lapsLeft : null }, o);
 			cars.push({ car: String(c.number), cls: session.classes ? session.classes[c.classId] || '' : '', roadS: now / 1000, closingS: closingMs / 1000,
 				chip: chip, lapsToContact: lapsTo, contactS: contactS, level: contactS < opt(o, 'contactRedS') ? 'red' : contactS < opt(o, 'contactAmberS') ? 'amber' : null });
 		});
@@ -804,7 +857,7 @@
 
 	return {
 		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, sourceItems: sourceItems, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
-		gapSeries: gapSeries, projectGap: projectGap, callout: callout, paceChip: paceChip, paceChipText: paceChipText, battle: battle,
+		gapSeries: gapSeries, projectGap: projectGap, paceCall: paceCall, paceCallText: paceCallText, paceWindow: paceWindow, callOf: callOf, battle: battle,
 		roadBehindMs: roadBehindMs, closing: closing, catchPoints: catchPoints, ghost: ghost, crossingOrder: crossingOrder, fieldMap: fieldMap,
 		sheetLaps: sheetLaps, driverReport: driverReport
 	};

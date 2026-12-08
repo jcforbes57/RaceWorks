@@ -75,23 +75,28 @@
 
 	// ── Pace chips ──────────────────────────────────────────────────────────
 
-	var TREND_WORDS = '\n\u2197 edge above the longer trend, \u2198 below it';
 
-	/**
-	 * A rival's pace as a chip (field-race.js paceChip classifies, paceChipText words it); the detailed numbers
-	 * are the tooltip. The chip never clips its text: it wraps instead.
-	 */
-	function paceChipEl(chip, detail) {
-		if (!chip) { return null; }
-		var e = el('span', 'pace-chip pace-' + chip.level, FR.paceChipText(chip));
-		e.title = detail.join('\n') + (chip.trend ? TREND_WORDS : '');
+	/** A rival's pace as a chip (field-race.js paceCall decides, paceCallText words it); its reasons are the tooltip. */
+	function paceChipEl(pc, extra) {
+		var text = pc ? FR.paceCallText(pc) : '';
+		if (!text) { return null; }
+		var e = el('span', 'pace-chip pace-' + pc.level, text);
+		e.title = pc.reasons.concat(extra || []).join('\n');
 		return e;
 	}
 
 	// ── Battle ──────────────────────────────────────────────────────────────
 
+	/** Our next stop window from the run sheet ({ earliest, latest } in laps), or null. */
+	function ourWindow() {
+		var sum = (hub.get('sheet') || {}).summary || {};
+		var w = sum.windows && sum.windows.length ? sum.windows[0] : null;
+		if (!w) { return null; }
+		return { earliest: w.earliest, latest: sum.pitByLap !== null && sum.pitByLap !== undefined ? Math.min(w.latest, sum.pitByLap) : w.latest };
+	}
+
 	function drawBattle(body, c) {
-		var b = FR.battle(c.session, c.car, c.set, { lapsLeft: c.lapsLeft, rivals: c.rivals });
+		var b = FR.battle(c.session, c.car, c.set, { lapsLeft: c.lapsLeft, raceLaps: c.plan.finishLap || null, ourWindow: ourWindow(), rivals: c.rivals });
 		body.textContent = '';
 		if (b.rows.length < 2) { note(body, 'No cars to compare with: pick a comparison set in the top bar.'); return; }
 		var wrap = el('div', 'table-scroll');
@@ -110,10 +115,9 @@
 			tr.appendChild(name);
 			tr.appendChild(el('td', 'num mono', r.us ? '' : window.RMonitor.fmtGap(r.gapS, r.gapLaps)));
 			var trend = el('td', 'pace-cell');
-			if (!r.us && r.chip) {
-				trend.appendChild(paceChipEl(r.chip, ['Our gain per lap, last ' + FR.DEFAULTS.trendLaps + ' green laps: ' + signed(r.trendS, 2) + ' s (+ = we gain)']
-					.concat(r.trendLongS === null ? [] : ['Last ' + FR.DEFAULTS.projectionLaps + ' laps: ' + signed(r.trendLongS, 2) + ' s'])
-					.concat(['Gap ' + window.RMonitor.fmtGap(r.gapS, r.gapLaps) + (r.chip.catchLap !== null ? ', closes on lap ' + r.chip.catchLap : '')])));
+			if (!r.us && r.pace) {
+				var chipEl = paceChipEl(r.pace, ['Our gain per lap, last ' + FR.DEFAULTS.trendLaps + ' green laps: ' + signed(r.trendS, 2) + ' s (+ = we gain)']);
+				if (chipEl) { trend.appendChild(chipEl); }
 			}
 			tr.appendChild(trend);
 			tr.appendChild(el('td', 'num mono', lapText(r.lastS)));
@@ -123,11 +127,10 @@
 			var call = el('td', 'battle-call');
 			if (r.callout) {
 				call.appendChild(el('span', 'call-chip call-' + r.callout.level, r.callout.label));
-				var bits = [];
-				if (r.callout.targetS) { bits.push('target ' + lapText(r.callout.targetS)); }
-				if (r.callout.tailLap) { bits.push((r.gapS < 0 ? 'on their tail by lap ' : 'on our tail by lap ') + r.callout.tailLap); }
-				if (bits.length) { call.appendChild(el('span', 'muted small', ' ' + bits.join(' · '))); }
-				call.title = r.callout.why;
+				if (r.pace && r.pace.catchLap !== null && (r.callout.kind === 'push' || r.callout.kind === 'defend')) {
+					call.appendChild(el('span', 'muted small', (r.gapS < 0 ? ' on their tail by lap ' : ' on our tail by lap ') + r.pace.catchLap));
+				}
+				call.title = (r.pace && r.pace.call === r.callout.kind ? r.pace.reasons : [r.callout.why]).join('\n');
 			}
 			tr.appendChild(call);
 			tb.appendChild(tr);
@@ -135,7 +138,7 @@
 		t.appendChild(tb);
 		wrap.appendChild(t);
 		body.appendChild(wrap);
-		foot(body, 'battle-help', b.footnote.concat(c.lapsLeft === null ? 'No finish lap on the sheet yet, so Push harder has no laps to the flag.' : 'Laps to the flag: ' + c.lapsLeft + ', from the sheet.'));
+		foot(body, 'battle-help', b.footnote.concat(c.lapsLeft === null ? 'No finish lap on the sheet yet: the window is 10 laps and the flag is no horizon.' : 'Laps to the flag: ' + c.lapsLeft + ', from the sheet.'));
 	}
 
 	// ── Gap evolution ───────────────────────────────────────────────────────
@@ -406,11 +409,7 @@
 	// ── Pit cycle ───────────────────────────────────────────────────────────
 
 	function drawPitCycle(body, c) {
-		var v = hub.get('sheet') || {};
-		var sum = v.summary || {};
-		var w = sum.windows && sum.windows.length ? sum.windows[0] : null;
-		var latest = w ? (sum.pitByLap !== null && sum.pitByLap !== undefined ? Math.min(w.latest, sum.pitByLap) : w.latest) : null;
-		var rows = FR.pitCycle(c.session, c.car, c.set, w ? { earliest: w.earliest, latest: latest } : null);
+		var rows = FR.pitCycle(c.session, c.car, c.set, ourWindow());
 		body.textContent = '';
 		if (!rows.length) { note(body, 'No cars to show.'); return; }
 		var us = rows[0].us ? rows[0] : null;
@@ -476,7 +475,7 @@
 	// ── Cars closing ────────────────────────────────────────────────────────
 
 	function drawClosing(body, c) {
-		var r = FR.closing(c.session, c.car, c.nowRace);
+		var r = FR.closing(c.session, c.car, c.nowRace, { lapsLeft: c.lapsLeft, raceLaps: c.plan.finishLap || null });
 		body.textContent = '';
 		if (r.hidden) { body.appendChild(el('p', 'muted small', r.why)); return; }
 		if (r.why) { body.appendChild(el('p', 'muted small', r.why)); return; }
@@ -490,7 +489,7 @@
 				li.appendChild(el('span', 'muted', x.cls));
 				li.appendChild(el('span', 'mono', Math.max(Math.round(x.contactS), 0) + ' s'));
 				var chipBox = el('span', 'closing-chip');
-				chipBox.appendChild(paceChipEl(x.chip, [x.roadS.toFixed(1) + ' s back on the road', x.closingS.toFixed(1) + ' s/lap quicker (median of its last 10 green laps)', 'Contact in ' + Math.max(Math.round(x.contactS), 0) + ' s at our pace']));
+				chipBox.appendChild(paceChipEl(x.chip, [x.roadS.toFixed(1) + ' s back on the road', 'Contact in ' + Math.max(Math.round(x.contactS), 0) + ' s at our pace']));
 				li.appendChild(chipBox);
 				list.appendChild(li);
 			});
