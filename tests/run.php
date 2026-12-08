@@ -3273,21 +3273,13 @@ help_begin();
 echo '<p>inside</p>';
 help_end('lint-probe');
 $helpOut = (string) ob_get_clean();
-check(preg_match('#^<details class="help" data-help="lint-probe"><summary[^>]*>[^<]*</summary><div class="help-body"><p>inside</p></div></details>$#', $helpOut) === 1, 'help blocks: help_begin()...help_end() wraps exactly what was echoed between them');
-// Every template's help block, as rendered: a block's id is followed by its summary, then its text.
+check($helpOut === '<div class="rw-help-src" hidden data-help="lint-probe"><div class="rw-help-body"><p>inside</p></div></div>', 'help blocks: help_begin()...help_end() keeps exactly what was echoed, hidden in the window until its "?" opens it');
 ob_start();
 help_begin();
 echo '<p>x</p>';
 help_end('part-probe', 'laps');
-check(strpos((string) ob_get_clean(), '<details class="help" data-help="part-probe" data-window-part="laps"><summary') === 0, 'help blocks: a block can belong to a window, so it moves with it whole');
-check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => ['driver-choice-help', 'track-map-key']]) === ['v' => 1, 'all' => false, 'open' => ['driver-choice-help', 'track-map-key']], 'help prefs: the switch and the blocks opened one at a time are kept');
-check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => true]) === ['v' => 1, 'all' => true, 'open' => []], 'help prefs: open may be left out');
-check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => 'yes', 'open' => []]) === null
-	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 2, 'all' => true, 'open' => []]) === null
-	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => ['a', 'a']]) === null
-	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => ['Bad Id']]) === null
-	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => 'a']) === null
-	&& \RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => array_map(fn ($n) => 'b' . $n, range(1, 65))]) === null, 'help prefs: a wrong shape, a repeat, a bad id or more than 64 are refused');
+check(strpos((string) ob_get_clean(), '<div class="rw-help-src" hidden data-help="part-probe" data-window-part="laps">') === 0, 'help blocks: a block can belong to a window, so it moves with it whole');
+check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => []]) === null, 'help prefs: help keeps no saved state any more');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cardsSeen' => ['race', 'race']]) === null, 'screen prefs: cardsSeen with a repeat is refused');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cardsSeen' => 'race']) === null, 'screen prefs: cardsSeen that is not a list is refused');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'columns' => ['laps' => ['tires', 'notes'], 'other' => []]])['columns'] === ['laps' => ['tires', 'notes']], 'screen prefs: the hidden lap table columns are kept per window, empty lists dropped');

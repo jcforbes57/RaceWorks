@@ -408,8 +408,6 @@ final class StrategyController {
 				'layout' => Auth::userId() !== null ? \RaceWorks\UserPrefs::get(db(), Auth::userId(), \RaceWorks\UserPrefs::SHEET_LAYOUT) : null,
 				// Which Tire pressures sections this person has opened or folded (public/js/sheet-layout.js).
 				'folds' => Auth::userId() !== null ? \RaceWorks\UserPrefs::get(db(), Auth::userId(), \RaceWorks\UserPrefs::SHEET_FOLDS) : null,
-				// Which ⓘ explanations this person has open (public/js/rw-help.js).
-				'help' => Auth::userId() !== null ? \RaceWorks\UserPrefs::get(db(), Auth::userId(), \RaceWorks\UserPrefs::SHEET_HELP) : null,
 				'revision' => (int) $plan['revision'],
 				'plan' => $this->planPayload($plan),
 				'laps' => $this->laps($plan['id']),

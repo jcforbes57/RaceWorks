@@ -157,13 +157,20 @@
 			if (i === 0) { showPhone(id); }
 		});
 	}
+	/** The "?" at the top of an open phone window, when the window has an explanation. */
+	function phoneHelp(id, body) {
+		if (!window.RWHelp || body.querySelector(':scope > .rw-help-btn') || !window.RWHelp.has(id)) { return; }
+		var b = window.RWHelp.button(id);
+		b.classList.add('phone-help');
+		body.insertBefore(b, body.firstChild);
+	}
 	function showPhone(id) {
 		Array.prototype.forEach.call(phoneEl.querySelectorAll('.phone-win'), function (sec) {
 			var win = sec.getAttribute('data-win');
 			var body = sec.querySelector('.dock-body');
 			var on = win === id && body.hidden;
 			if (!on && !body.hidden) { close(win); body.hidden = true; }
-			if (on) { body.hidden = false; open(win, body); }
+			if (on) { body.hidden = false; open(win, body); phoneHelp(win, body); }
 			sec.querySelector('.phone-head').setAttribute('aria-expanded', on ? 'true' : 'false');
 			sec.classList.toggle('open', on);
 		});
@@ -198,6 +205,10 @@
 		var cardsBtn = btn('Cards…', 'Choose which summary cards show, and their order', function (b) { openCards(b); });
 		cardsBtn.classList.add('dock-act-text');
 		cardsBtn.hidden = true;
+		// "?" opens the explanation of the window whose tab is showing (public/js/rw-help.js); hidden when that window has none.
+		var helpBtn = btn('?', 'What this window shows', function () { /* RWHelp.attach opens it */ });
+		helpBtn.classList.add('dock-act-help');
+		helpBtn.hidden = true;
 		btn('▁', 'Collapse to its tabs / open again', function (b) {
 			var g = params.group;
 			var collapsed = g.element.classList.toggle('dock-collapsed');
@@ -223,7 +234,17 @@
 		var subs = [];
 		// The lap list's column chips sit in its tab bar, before the buttons.
 		var chips = null;
+		function showHelp() {
+			var H = window.RWHelp;
+			var a = params && params.group.activePanel;
+			if (!H || !a) { return; }
+			var had = helpBtn.getAttribute('data-help-btn');
+			if (had !== a.id) { H.attach(helpBtn, a.id); }
+			helpBtn.hidden = !H.has(a.id, params.group.element.ownerDocument);
+			if (had !== a.id || helpBtn.hidden) { H.refresh(helpBtn); }
+		}
 		function showCards() {
+			showHelp();
 			var a = params && params.group.activePanel;
 			cardsBtn.hidden = !(a && a.id === 'boxes' && cardsAvailable());
 			var want = !!(a && a.id === LAPS && columnsAvailable());
@@ -269,7 +290,7 @@
 				subs.push({ dispose: function () { if (seenWin) { try { seenWin.removeEventListener('resize', onResize); } catch (e) { /* window closed */ } } } });
 				watchWindow();
 				subs.push(p.containerApi.onDidLayoutChange(watchWindow));
-				var tick = setInterval(fitChips, 700); subs.push({ dispose: function () { clearInterval(tick); } });
+				var tick = setInterval(function () { fitChips(); showHelp(); }, 700); subs.push({ dispose: function () { clearInterval(tick); } });
 				showCards();
 			},
 			dispose: function () { subs.forEach(function (d) { d.dispose(); }); }
