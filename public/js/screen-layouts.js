@@ -51,6 +51,7 @@
 				['field', 'right', 'laps', { width: 560 }],
 				['rivals', 'within', 'field'],
 				['strategy', 'within', 'field'],
+				['track-map', 'within', 'field'],
 				['race-control', 'below', 'field', { height: 300 }],
 				['flags', 'within', 'race-control'],
 				['stops', 'within', 'race-control'],
