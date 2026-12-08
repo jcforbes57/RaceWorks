@@ -1239,6 +1239,8 @@
 			p.top.hidden = true;
 			K.run(host, function () {
 				if (c.why && !NO_FIELD[id]) { note(p.view, c.why); return; }
+				var ended = FR.afterEnd(id, (hub.get('sheet') || {}).session);
+				if (ended) { note(p.view, ended); return; }
 				DRAW[id](p.view, c);
 			});
 		} catch (e) {

@@ -864,8 +864,22 @@
 		return ref;
 	}
 
+	/**
+	 * What a window that looks ahead says once the session has ended, or '' while it is running. session: the sheet's
+	 * { state: 'running' | 'finished' | 'retired' } (RWStrategy.sessionState). The race over ends every forward-looking
+	 * window; our car out ends those about our car (Cars closing, Pit ghost) but not the rivals' own stop windows.
+	 */
+	var LOOKS_AT_US = { 'cars-closing': true, 'pit-ghost': true };
+	var LOOKS_AHEAD = { 'cars-closing': true, 'pit-ghost': true, 'pit-cycle': true };
+	function afterEnd(windowId, session) {
+		var st = session && session.state;
+		if (st === 'finished' && LOOKS_AHEAD[windowId]) { return 'The race is over: no pit windows to show.'; }
+		if (st === 'retired' && LOOKS_AT_US[windowId]) { return 'Our car is out of the race: nothing ahead to show.'; }
+		return '';
+	}
+
 	return {
-		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, sourceItems: sourceItems, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
+		afterEnd: afterEnd, DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, sourceItems: sourceItems, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
 		gapSeries: gapSeries, projectGap: projectGap, paceCall: paceCall, paceCallText: paceCallText, paceWindow: paceWindow, callOf: callOf, battle: battle,
 		roadBehindMs: roadBehindMs, closing: closing, catchPoints: catchPoints, ghost: ghost, crossingOrder: crossingOrder, fieldMap: fieldMap,
 		sheetLaps: sheetLaps, driverReport: driverReport

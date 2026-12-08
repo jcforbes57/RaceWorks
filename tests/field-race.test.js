@@ -770,4 +770,12 @@ test('closing: each car closing carries the paceCall chip, from the same inputs,
 	});
 });
 
+test('afterEnd: the race over ends every window that looks ahead; our car out ends only those about our car', () => {
+	['cars-closing', 'pit-ghost', 'pit-cycle'].forEach((id) => assert.ok(/race is over/.test(FR.afterEnd(id, { state: 'finished' })), id));
+	['cars-closing', 'pit-ghost'].forEach((id) => assert.ok(/out of the race/.test(FR.afterEnd(id, { state: 'retired' })), id));
+	assert.strictEqual(FR.afterEnd('pit-cycle', { state: 'retired' }), '');
+	['cars-closing', 'pit-ghost', 'pit-cycle'].forEach((id) => { assert.strictEqual(FR.afterEnd(id, { state: 'running' }), ''); assert.strictEqual(FR.afterEnd(id, null), ''); });
+	['battle', 'gap-evolution', 'stints'].forEach((id) => assert.strictEqual(FR.afterEnd(id, { state: 'finished' }), '', id + ' looks back as well as ahead'));
+});
+
 console.log(passed + ' passed');
