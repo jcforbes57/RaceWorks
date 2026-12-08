@@ -67,10 +67,10 @@ The Used dash column counts from the line after the fill, so the two differ.">
 		<label for="f-notes">Notes</label>
 		<input id="f-notes" name="notes" maxlength="255">
 	</div>
-	<div class="field">
-		<button type="submit" class="btn btn-primary" id="f-submit">Add lap</button>
+	<div class="field rw-save-row">
 		<button type="button" class="btn btn-danger" id="f-delete" hidden>Delete</button>
 		<button type="button" class="btn" id="f-cancel" hidden>Cancel</button>
+		<button type="submit" class="btn rw-save" id="f-submit">Add lap</button>
 	</div>
 	<p class="field-error" id="f-error" hidden></p>
 </form>
