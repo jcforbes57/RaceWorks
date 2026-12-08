@@ -14,11 +14,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory();
+		module.exports = factory(require('./strategy-engine.js'));
 	} else {
-		root.RWSheetKit = factory();
+		root.RWSheetKit = factory(root.RWStrategy);
 	}
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (Engine) {
 	'use strict';
 
 	// Pressures to the gauge's resolution: psi 0.01 (the baseline method works in hundredths), bar 0.001, kPa 0.1.
@@ -30,6 +30,14 @@
 
 	// After a caution, the flag banner shows green this long.
 	var GREEN_SHOWN_MS = 30000;
+
+	/**
+	 * The flags worth shouting about (the run sheet's flag banner and the control screen's alert strip): the engine's one rule,
+	 * shown for a short while after a caution as green.
+	 */
+	function flagItems(t, nowMs) {
+		return Engine.flagBannerItems(t, nowMs, GREEN_SHOWN_MS);
+	}
 
 	function seenMs(telemetry) {
 		var seen = telemetry && telemetry.last_seen_at ? Date.parse(String(telemetry.last_seen_at).replace(' ', 'T') + 'Z') : NaN;
@@ -142,10 +150,6 @@
 		 * Until when an ongoing flag counts: now, or from a minute after
 		 * telemetry was last seen, when it was last seen (the data is stale).
 		 */
-		/** The flags worth shouting about (the run sheet's flag banner and the control screen's alert strip): one rule, the engine's. */
-		function flagItems(t, nowMs) {
-			return S.flagBannerItems(t, nowMs, GREEN_SHOWN_MS);
-		}
 		function flagsUntil(telemetry, nowMs) {
 			return S.liveUntil(nowMs, seenMs(telemetry), FLAG_STALE_S);
 		}
@@ -168,5 +172,5 @@
 		};
 	}
 
-	return { create: create, band: band, clockLen: clockLen, numOrNull: numOrNull, flagsStale: flagsStale, FLAG_STALE_S: FLAG_STALE_S };
+	return { create: create, band: band, clockLen: clockLen, numOrNull: numOrNull, flagItems: flagItems, flagsStale: flagsStale, FLAG_STALE_S: FLAG_STALE_S };
 });

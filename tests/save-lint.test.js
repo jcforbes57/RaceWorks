@@ -37,6 +37,8 @@ function templates() {
 function scripts() {
 	const out = new Set();
 	PAGES.forEach((p) => { for (const m of read(p).matchAll(/asset\('(js\/[^']+\.js)'\)/g)) { out.add('public/' + m[1]); } });
+	// The pages' scripts are listed in templates/strategy/_scripts.php: [file, pages, condition].
+	for (const m of read('templates/strategy/_scripts.php').matchAll(/^\t\['([a-z0-9\/-]+)', /gm)) { out.add('public/js/' + m[1] + '.js'); }
 	return [...out].filter((f) => fs.existsSync(path.join(ROOT, f)) && !f.includes('/vendor/'));
 }
 
