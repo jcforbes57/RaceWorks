@@ -37,7 +37,7 @@ function page(wanted) {
 		RMonitor: { Session: function () { this.cars = {}; this.byNumber = () => null; } },
 		RedMist: { Feed, loadEvents: () => new Promise(() => {}), findEvent: () => null },
 		TimingSource: { step: () => ({ source: wanted() ? 'redmist' : null, wantRedMist: wanted(), wantRaceMonitor: false, probe: false, reason: '' }) },
-		addEventListener: () => {}, CustomEvent: function () {}, fetch: () => new Promise(() => {}), RW: {},
+		addEventListener: () => {}, CustomEvent: function () {}, fetch: () => new Promise(() => {}), RW: { needs: () => true }, RWDom: { el: () => stubEl() }, RWTime: {}, RWFlags: {},
 	};
 	window.fetch.bind = () => window.fetch;
 	new Function('window', 'document', 'setInterval', 'fetch', 'CustomEvent', src)(window, document, (fn) => { timers.push(fn); return timers.length; }, window.fetch, window.CustomEvent);
