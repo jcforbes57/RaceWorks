@@ -109,10 +109,12 @@ test('rebase keeps a real clash: a field I changed that someone else changed bef
 
 test('rebase sends an undo: a change cleared while its save was out goes back, with the landed value as base', () => {
 	const oldBase = { lap_ms: 1, notes: null, fuel_added_l: 15, stop_data: null };
-	const sent = { lap_ms: 1, notes: 'pit', fuel_added_l: 20, stop_data: null };
+	const sent = { lap_ms: 1, notes: 'pit', fuel_added_l: 20, stop_data: { readings: { FL: { kpa: 180 } } } };
 	const lap = { lap_ms: 1, notes: null, fuel_added_l: 15, stop_data: null };
-	const stored = { lap_ms: 1, notes: 'pit', fuel_added_l: '20.00', stop_data: null };
+	const stored = { lap_ms: 1, notes: 'pit', fuel_added_l: '20.00', stop_data: { readings: { FL: { kpa: 180 } } } };
 	const r = C.rebase(lap, oldBase, sent, stored, LAPF);
+	assert.ok(!(r.lap.stop_data && r.lap.stop_data.readings && r.lap.stop_data.readings.FL), 'the reading removed stays removed');
+	assert.strictEqual(r.base.stop_data.readings.FL.kpa, 180);
 	assert.strictEqual(r.lap.notes, null);
 	assert.strictEqual(r.base.notes, 'pit');
 	assert.strictEqual(r.lap.fuel_added_l, 15);
