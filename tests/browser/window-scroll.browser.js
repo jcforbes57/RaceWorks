@@ -1,19 +1,13 @@
 // Browser test for the control screen against a running RaceWorks with a race sheet that has data (the demo does): every
 // registered window keeps the scroll of its scrollers through redraws, and a "goto" on the sheet's hub opens a closed or
-// collapsed window. A window with nothing overflowing is squeezed until it does, as a small window would be.
-// Needs playwright-core with a Chromium, and the server and sign-in named in the environment (it fails, not skips, without):
+// collapsed window. A window with nothing overflowing is squeezed until it does, as a small window would be. Setup and
+// environment: tests/browser/_live.js.
 //
-//   [RW_BLOCK=scroll-keep.js]  to see which windows reset without the shared scroll layer
-//   RW_BASE=http://localhost:8090 RW_EMAIL=... RW_PASSWORD=... RW_PLAN=<race sheet id> \
 //   NODE_PATH=<dir with playwright-core> RW_CHROME=<path to chrome> node tests/browser/window-scroll.browser.js
 'use strict';
 const assert = require('assert');
-const { chromium } = require('playwright-core');
 const { test, counts } = require('./_lib.js');
-
-for (const k of ['RW_BASE', 'RW_EMAIL', 'RW_PASSWORD', 'RW_PLAN']) {
-	if (!process.env[k]) { console.error('FAIL ' + k + ' is not set: this test needs a running RaceWorks with a race sheet'); process.exit(1); }
-}
+const { openScreen } = require('./_live.js');
 
 // In the page: the scrollers of a window (its dock box, or anything inside it, that overflows), described so they can be found again.
 const SCROLLERS = (id) => {
@@ -40,41 +34,14 @@ const OFFSETS = ([id, d]) => {
 };
 
 (async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage();
-	// RW_BLOCK=<pattern>: abort matching requests, to see the screen without a script (RW_BLOCK=scroll-keep.js shows what resets today).
-	if (process.env.RW_BLOCK) { await page.route(new RegExp(process.env.RW_BLOCK), (r) => r.abort()); }
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
-	await page.goto(process.env.RW_BASE + '/login');
-	await page.fill('[name=email]', process.env.RW_EMAIL);
-	await page.fill('[name=password]', process.env.RW_PASSWORD);
-	await Promise.all([page.waitForNavigation(), page.click('form [type=submit]')]);
-	await page.goto(process.env.RW_BASE + '/strategy/' + process.env.RW_PLAN + '/screen');
-	await page.waitForFunction(() => window.RWWindows && window.RWHub && document.querySelector('.dv-tab'));
-	await page.waitForTimeout(3000);
-
-	const ids = await page.evaluate(() => RWWindows.list().map((d) => d.id).filter((id) => RWWindows.rootOf(id)));
+	const { browser, page, ids, goto, redraw, open } = await openScreen();
 	console.log('windows: ' + ids.join(', '));
-	const goto = (id) => page.evaluate((w) => {
-		const hub = RWHub.forSheet(JSON.parse(document.getElementById('strategy-boot').textContent).planId);
-		hub.publish('goto', { window: w });
-	}, id);
-	// What the screen does on new data, and what opening a window does: the sheet and focus topics, and the window's own render.
-	const redraw = (id) => page.evaluate((w) => {
-		const hub = RWHub.forSheet(JSON.parse(document.getElementById('strategy-boot').textContent).planId);
-		hub.publish('sheet', hub.get('sheet'));
-		hub.publish('focus', hub.get('focus'));
-		window.dispatchEvent(new Event('resize'));
-		RWWindows.get(w).render(RWWindows.rootOf(w), hub);
-	}, id);
 
 	const reset = [];
 	const notTested = [];
 	for (const id of ids) {
 		await test('goto opens ' + id + ', and its scrollers keep their place through 3 redraws', async () => {
-			await goto(id);
-			await page.waitForFunction((w) => RWWindows.isMounted(w) && document.querySelector('[data-dock="' + w + '"]'), id, { timeout: 5000 });
-			await page.waitForTimeout(700);
+			await open(id);
 			let found = await page.evaluate(SCROLLERS, id);
 			if (!found.length) {
 				await page.evaluate((w) => { const b = document.querySelector('[data-dock="' + w + '"]'); b.style.maxHeight = '90px'; b.style.overflow = 'auto'; }, id);

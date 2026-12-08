@@ -152,9 +152,23 @@
 	 * the car picked there, else the one directly ahead in the set, else the
 	 * first. Returns the car, or null (with a note) when the set is empty.
 	 */
-	function rivalBar(body, c, id) {
+	/** An option for a car in our class: "#11 · P12 · +3.4 s", the gap from ours (+ behind us). */
+	function classLabel(x) { return '#' + x.car + ' · P' + x.pos + (x.gapMs === null ? '' : ' · ' + signed(x.gapMs / 1000) + ' s'); }
+
+	/**
+	 * The bar's car picker. wide: any car in our class, nearest first, each with its place and gap; otherwise the
+	 * comparison set. The picker is made once and its options are changed in place; while it has the focus the order
+	 * is kept, so a position change cannot move the car under an open list.
+	 */
+	function rivalBar(body, c, id, wide) {
 		var choices = c.set.length ? c.set : [];
-		if (!choices.length) { note(body, 'No car to follow: pick a comparison set in the top bar.'); return null; }
+		var labels = {};
+		if (wide) {
+			var cc = FR.classChoices(c.session, c.car);
+			choices = cc.map(function (x) { return x.car; });
+			cc.forEach(function (x) { labels[x.car] = classLabel(x); });
+		}
+		if (!choices.length) { note(body, wide ? 'No other car in our class yet.' : 'No car to follow: pick a comparison set in the top bar.'); return null; }
 		if (choices.indexOf(rivalOf[id]) < 0) {
 			var us = c.session.byNumber(c.car);
 			var ahead = choices.filter(function (n) { var x = c.session.byNumber(n); return x && x.classId === us.classId && (x.position || 999) < (us.position || 999); });
@@ -171,7 +185,11 @@
 			return b;
 		});
 		bar.firstChild.textContent = '#' + c.car + ' vs ';
-		K.options(bar.lastChild, choices.map(function (n) { return { value: n, label: '#' + n }; }), rivalOf[id]);
+		var sel = bar.lastChild;
+		if (wide && sel.ownerDocument.activeElement === sel) {
+			choices = K.frozenOrder(Array.prototype.map.call(sel.options, function (o) { return o.value; }), choices);
+		}
+		K.options(sel, choices.map(function (n) { return { value: n, label: labels[n] || '#' + n }; }), rivalOf[id]);
 		return rivalOf[id];
 	}
 
@@ -257,7 +275,7 @@
 	function whoCell(x) { return el('td', 'muted small', 'S' + x.stint + (x.driver ? ' · ' + x.driver : '')); }
 
 	function drawHeadToHead(body, c) {
-		var rival = rivalBar(body, c, 'head-to-head');
+		var rival = rivalBar(body, c, 'head-to-head', true);
 		if (!rival) { return; }
 		var h = FR.headToHead(c.session, c.car, rival);
 		if (!h.rows.length) { body.appendChild(el('p', 'muted small', 'No laps in common yet.')); return; }

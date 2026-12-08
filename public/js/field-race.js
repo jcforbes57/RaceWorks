@@ -100,6 +100,29 @@
 	/** Green pace: the median of the last 10 green racing laps (strategy-rivals.js works it out with the stops). */
 	function greenPaceMs(L) { return L ? L.greenMs : null; }
 
+	/**
+	 * Every other car in our class, nearest first: [{ car, pos, gapMs }]. pos is its place in the class; gapMs its race
+	 * time minus ours when we last completed a lap (positive: it is behind us), null when its history does not reach
+	 * that lap. Nearest is the smaller gap, and the closer place for a car with none.
+	 */
+	function classChoices(session, usNo) {
+		var us = session && session.byNumber ? session.byNumber(usNo) : null;
+		if (!us) { return []; }
+		var cls = session.order(us.classId);
+		var at = cls.indexOf(us);
+		var out = [];
+		cls.forEach(function (car, i) {
+			if (car === us) { return; }
+			var t = us.laps > 0 && us.totalMs !== null ? totalAt(car, us.laps) : null;
+			out.push({ car: String(car.number), pos: i + 1, gapMs: t === null ? null : t - us.totalMs, apart: Math.abs(i - at) });
+		});
+		out.sort(function (a, b) {
+			if ((a.gapMs === null) !== (b.gapMs === null)) { return a.gapMs === null ? 1 : -1; }
+			return a.gapMs !== null ? Math.abs(a.gapMs) - Math.abs(b.gapMs) : a.apart - b.apart;
+		});
+		return out.map(function (x) { return { car: x.car, pos: x.pos, gapMs: x.gapMs }; });
+	}
+
 	/** A car's race time when it completed n laps, from its gap history. */
 	function totalAt(car, n) {
 		if (car.laps === n && car.totalMs !== null) { return car.totalMs; }
@@ -915,7 +938,7 @@
 	}
 
 	return {
-		afterEnd: afterEnd, DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, sourceItems: sourceItems, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
+		afterEnd: afterEnd, classChoices: classChoices, DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, sourceItems: sourceItems, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
 		gapSeries: gapSeries, projectGap: projectGap, paceCall: paceCall, paceCallText: paceCallText, paceWindow: paceWindow, callOf: callOf, battle: battle,
 		roadBehindMs: roadBehindMs, closing: closing, catchPoints: catchPoints, ghost: ghost, crossingOrder: crossingOrder, fieldMap: fieldMap,
 		sheetLaps: sheetLaps, driverReport: driverReport

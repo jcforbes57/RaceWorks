@@ -70,6 +70,12 @@
 		if (sel.value !== value) { sel.value = value; }
 	}
 
+	/** The order for a list that must not move under an open dropdown: the values it has, still wanted, then the new ones. */
+	function frozenOrder(have, want) {
+		var kept = have.filter(function (v) { return want.indexOf(v) >= 0; });
+		return kept.concat(want.filter(function (v) { return kept.indexOf(v) < 0; }));
+	}
+
 	function pos(e) { return e ? [e.scrollLeft, e.scrollTop] : null; }
 	function put(e, p) { if (e && p) { e.scrollLeft = p[0]; e.scrollTop = p[1]; } }
 
@@ -97,5 +103,5 @@
 		cells.forEach(function (e) { e.classList.add(cls); });
 	}
 
-	return { parts: parts, begin: begin, settle: settle, slot: slot, options: options, run: run, fadeOut: fadeOut, flash: flash };
+	return { frozenOrder: frozenOrder, parts: parts, begin: begin, settle: settle, slot: slot, options: options, run: run, fadeOut: fadeOut, flash: flash };
 }));
