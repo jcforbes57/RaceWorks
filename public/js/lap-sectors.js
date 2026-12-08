@@ -73,12 +73,7 @@
 		}
 	}
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined) { e.textContent = text; }
-		return e;
-	}
+	var el = window.RWDom.el;
 
 	function setCls(e, c) { if (e.className !== c) { e.className = c; } }
 	function setText(e, t) { if (e.textContent !== t) { e.textContent = t; } }

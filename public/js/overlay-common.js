@@ -23,22 +23,14 @@
 			return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
 		});
 	}
-	function fmtLap(ms) {
-		if (ms == null) { return '–:––.–––'; }
-		var m = Math.floor(ms / 60000), s = (ms % 60000) / 1000;
-		return m + ':' + s.toFixed(3).padStart(6, '0');
-	}
-	function fmtGap(ms) { return ms == null ? '—' : (ms / 1000).toFixed(3); }
-	function fmtClock(s) {
-		if (s == null) { return '–:––:––'; }
-		var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = Math.floor(s % 60);
-		return h + ':' + String(m).padStart(2, '0') + ':' + String(x).padStart(2, '0');
-	}
+	function fmtLap(ms) { return ms == null ? '–:––.–––' : root.RWTime.lap(ms, 3); }
+	function fmtGap(ms) { return ms == null ? '—' : root.RWTime.gap(ms, { decimals: 3, signed: false }); }
+	function fmtClock(s) { return s == null ? '–:––:––' : root.RWTime.clock(s * 1000); }
 	// Live delta to the best lap: {text, cls}; cls is faster (green), slower (red) or even.
 	function fmtDelta(ms) {
 		if (ms == null) { return { text: '—', cls: 'even' }; }
-		var s = (Math.abs(ms) / 1000).toFixed(2);
-		return ms < 0 ? { text: '−' + s, cls: 'faster' } : ms > 0 ? { text: '+' + s, cls: 'slower' } : { text: '±0.00', cls: 'even' };
+		var text = root.RWTime.signed(ms / 1000, 2);
+		return { text: text, cls: Number(text) === 0 ? 'even' : ms < 0 ? 'faster' : 'slower' };
 	}
 
 	// One decision for every look: which flag is showing and whether it is loud (a caution). The flag table

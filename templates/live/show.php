@@ -82,6 +82,7 @@ $boot = ['dataUrl' => url('/api/live/' . $key . '.json'), 'everyMs' => 3000];
 	</footer>
 </main>
 <script type="application/json" id="live-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES) ?></script>
+<script src="<?= e(asset('js/rw-time.js')) ?>"></script>
 <script src="<?= e(asset('js/live-data.js')) ?>"></script>
 <script src="<?= e(asset('js/live.js')) ?>"></script>
 </body>

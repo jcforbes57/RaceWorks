@@ -36,12 +36,12 @@
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
 		var rmonitor = require('./rmonitor.js');
-		module.exports = factory(function () { return rmonitor; }, require('./strategy-engine.js'));
+		module.exports = factory(function () { return rmonitor; }, require('./strategy-engine.js'), require('./rw-time.js'), require('./rw-dom.js'));
 	} else {
 		// Loaded before strategy.js (to hear its first forecast), and so before rmonitor.js: look that up when used.
-		root.RWRivals = factory(function () { return root.RMonitor; }, root.RWStrategy);
+		root.RWRivals = factory(function () { return root.RMonitor; }, root.RWStrategy, root.RWTime, root.RWDom);
 	}
-}(typeof self !== 'undefined' ? self : this, function (rm, S) {
+}(typeof self !== 'undefined' ? self : this, function (rm, S, Time, Dom) {
 	'use strict';
 
 	var DEFAULTS = {
@@ -380,22 +380,10 @@
 
 	// ── Drawing ──────────────────────────────────────────────────────────
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined && text !== null) { e.textContent = text; }
-		return e;
-	}
-	function lapText(s) {
-		if (s === null || s === undefined) { return ''; }
-		var m = Math.floor(s / 60);
-		var r = s - m * 60;
-		return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1);
-	}
-	function signed(s, digits) {
-		if (s === null || s === undefined) { return ''; }
-		return (s > 0 ? '+' : s < 0 ? '−' : '') + Math.abs(s).toFixed(digits === undefined ? 1 : digits);
-	}
+	var el = Dom.el;
+	/** A lap time given in seconds, to 0.1 s. */
+	function lapText(s) { return Time.lap(s === null || s === undefined ? null : s * 1000, 1); }
+	function signed(s, digits) { return Time.signed(s, digits); }
 
 	var seen = { session: null, car: null, forecast: null, plan: null };
 
@@ -497,7 +485,7 @@
 			if (!after || !after.parentNode) { return null; }
 			var d = el('details', 'rivals-panel');
 			d.id = 'rivals-panel';
-			d.addEventListener('toggle', function () { if (d.open) { lastDraw = 0; queue(); } });
+			d.addEventListener('toggle', function () { if (d.open) { paint(); } });
 			d.appendChild(el('summary', '', 'Rivals: stops and yellow pits'));
 			box = el('div', 'rivals-body');
 			box.id = 'rivals-body';
@@ -505,22 +493,15 @@
 			after.parentNode.insertBefore(d, after.nextSibling);
 			return box;
 		};
-		var queued = false;
-		var lastDraw = 0;
 		// At most one redraw every 3 s: timing updates come several a second.
-		var queue = function () {
-			if (queued) { return; }
-			queued = true;
-			setTimeout(function () {
-				queued = false;
-				lastDraw = Date.now();
-				var box = ownPanel();
-				if (!box) { return; }
-				var f = field();
-				box.parentNode.hidden = !isRace(f.session, planFromForecast(seen.forecast, seen.plan));
-				if (box.parentNode.open && !box.parentNode.hidden) { render(box, {}); }
-			}, Math.max(300, lastDraw + 3000 - Date.now()));
+		var paint = function () {
+			var box = ownPanel();
+			if (!box) { return; }
+			var f = field();
+			box.parentNode.hidden = !isRace(f.session, planFromForecast(seen.forecast, seen.plan));
+			if (box.parentNode.open && !box.parentNode.hidden) { render(box, {}); }
 		};
+		var queue = Dom.throttle(paint, 3000);
 		document.addEventListener('rw:field', function (e) {
 			if (!e.detail) { return; }
 			seen.session = e.detail.session || null;

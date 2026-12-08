@@ -62,12 +62,7 @@
 		} catch (e) { /* private mode */ }
 		return null;
 	}
-	function el(tag, attrs, text) {
-		var e = document.createElementNS(NS, tag);
-		for (var k in attrs) { if (Object.prototype.hasOwnProperty.call(attrs, k)) { e.setAttribute(k, attrs[k]); } }
-		if (text !== undefined) { e.textContent = text; }
-		return e;
-	}
+	var el = window.RWDom.svg;
 	function isOpen() { return box.tagName !== 'DETAILS' || box.open; }
 
 	// ── Server data ─────────────────────────────────────────────────────────

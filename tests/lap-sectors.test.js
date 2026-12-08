@@ -285,7 +285,7 @@ test('formatting', () => {
 	assert.strictEqual(LS.fmtSplit(null), '\u2013');
 	assert.strictEqual(LS.fmtDelta(123), '+0.123');
 	assert.strictEqual(LS.fmtDelta(-1500), '\u22121.500');
-	assert.strictEqual(LS.fmtDelta(0), '+0.000');
+	assert.strictEqual(LS.fmtDelta(0), '0.000');
 	assert.strictEqual(LS.fmtDelta(null), '');
 });
 

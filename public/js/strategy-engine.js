@@ -19,11 +19,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./fuel-anchor.js'), require('./rw-flags.js'));
+		module.exports = factory(require('./fuel-anchor.js'), require('./rw-flags.js'), require('./rw-time.js'));
 	} else {
-		root.RWStrategy = factory(root.RWFuelAnchor, root.RWFlags);
+		root.RWStrategy = factory(root.RWFuelAnchor, root.RWFlags, root.RWTime);
 	}
-})(typeof self !== 'undefined' ? self : this, function (FuelAnchor, Flags) {
+})(typeof self !== 'undefined' ? self : this, function (FuelAnchor, Flags, Time) {
 	'use strict';
 
 	function num(v) {
@@ -964,8 +964,8 @@
 			return null;
 		}
 		var usedL = num(live.used_l);
-		var sampleMs = Date.parse(String(live.utc).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(live.utc)) ? '' : 'Z'));
-		if (usedL === null || !(Number(live.trusted) === 1) || !isFinite(sampleMs) || nowMs - sampleMs > LIVE_FUEL_MAX_AGE_MS) {
+		var sampleMs = Time.utcMs(live.utc);
+		if (usedL === null || !(Number(live.trusted) === 1) || sampleMs === null || nowMs - sampleMs > LIVE_FUEL_MAX_AGE_MS) {
 			return null;
 		}
 		var p = normalisePlan(plan);
@@ -1519,62 +1519,14 @@
 		return 'none';
 	}
 
-	/** 95500 → "1:35.500"; 7200000 → "2:00:00.000" with hours. */
+	/** Milliseconds as a lap time ("1:35.500", "0:01:35.500" with withHours): RWTime.lap. */
 	function fmtMs(ms, withHours, decimals) {
-		if (ms === null || ms === undefined || !isFinite(ms)) {
-			return '';
-		}
-		var d = decimals === undefined ? 3 : decimals;
-		var sign = ms < 0 ? '-' : '';
-		ms = Math.abs(Math.round(ms));
-		var h = Math.floor(ms / 3600000);
-		var m = Math.floor((ms % 3600000) / 60000);
-		var s = (ms % 60000) / 1000;
-		var sText = d > 0 ? s.toFixed(d) : String(Math.floor(s));
-		if (s < 10) {
-			sText = '0' + sText;
-		}
-		if (withHours || h > 0) {
-			return sign + h + ':' + (m < 10 ? '0' : '') + m + ':' + sText;
-		}
-		return sign + m + ':' + sText;
+		return Time.lap(ms, decimals, withHours);
 	}
 
-	/** "1:35.5", "95.5", "2:00:00" → milliseconds (null if it can't be read). */
-	/**
-	 * "1:35.500" → 95500 ms. Phone number pads have no colon, so dots and
-	 * commas work too: with two or more, all but the last are colons
-	 * ("1.35.500", "1,35,500"); a single one is the decimal point
-	 * ("95.5", "95,5" = 95.5 s). Server twin: Time::parseDuration.
-	 */
-	function normaliseTime(t) {
-		t = t.replace(/,/g, '.');
-		var parts = t.split('.');
-		if (t.indexOf(':') === -1 && parts.length >= 3) {
-			t = parts.slice(0, -1).join(':') + '.' + parts[parts.length - 1];
-		}
-		return t;
-	}
-
+	/** A typed time ("1:35.500", "95.5", phone-pad "1.35.500") as milliseconds, or null: RWTime.parse. Server twin: Time::parseDuration. */
 	function parseMs(text) {
-		var t = normaliseTime(String(text === undefined || text === null ? '' : text).trim());
-		if (t === '') {
-			return null;
-		}
-		var m = /^(-)?(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
-		if (!m) {
-			return null;
-		}
-		var hours = 0;
-		var minutes = 0;
-		if (m[3] !== undefined) {
-			hours = Number(m[2]);
-			minutes = Number(m[3]);
-		} else if (m[2] !== undefined) {
-			minutes = Number(m[2]);
-		}
-		var ms = Math.round((hours * 3600 + minutes * 60 + Number(m[4])) * 1000);
-		return m[1] ? -ms : ms;
+		return Time.parse(text);
 	}
 
 	/** Median of a list of numbers (null for an empty list). */
