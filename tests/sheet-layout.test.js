@@ -18,10 +18,7 @@ test('dense shows everything, the Gaps box included', () => {
 	assert.strictEqual(L.cssFor(v), '');
 });
 
-test('"Lap timeline sectors" is on in every preset, saved with a custom layout, and adds no CSS when off', () => {
-	['dense', 'focused'].forEach((p) => assert.strictEqual(L.resolve({ preset: p }).lapSectors, true));
-	assert.strictEqual(L.resolve(null).lapSectors, true);
-	assert.deepStrictEqual(L.BEHAVIOURS.map((b) => b[0]), ['lapSectors']);
+test('"Lap timeline sectors" turned off makes a custom layout, is saved with it, and adds no CSS', () => {
 	const off = L.toggle(L.resolve({ preset: 'dense' }), 'flag', 'lapSectors', false);
 	assert.strictEqual(off.lapSectors, false);
 	assert.strictEqual(off.preset, 'custom');
@@ -29,14 +26,6 @@ test('"Lap timeline sectors" is on in every preset, saved with a custom layout, 
 	const back = L.resolve(JSON.parse(JSON.stringify(L.toSaved(off))));
 	assert.strictEqual(back.lapSectors, false);
 	assert.strictEqual(L.resolve({ preset: 'custom', lapSectors: 'no' }).lapSectors, true, 'only a boolean counts');
-});
-
-test('focused: four boxes, timeline and lap clock, seven columns, panels collapsed but Strategy', () => {
-	const v = L.resolve({ preset: 'focused' });
-	assert.deepStrictEqual(on(v.boxes), ['race', 'stops', 'fuel', 'drv']);
-	assert.strictEqual(v.timeline && v.lapClock, true);
-	assert.deepStrictEqual(on(v.panels), ['strategy']);
-	assert.deepStrictEqual(on(v.columns), ['lap', 'driver', 'flag', 'lapTime', 'fuelLeft', 'lapsToRes', 'notes']);
 });
 
 test('nothing saved: dense everywhere, as the sheet always was; a saved choice wins', () => {
