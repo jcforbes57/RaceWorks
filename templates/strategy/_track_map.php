@@ -4,9 +4,11 @@
  * collapsible section, and on its own page (/strategy/{id}/map) full size.
  * $plan, $full (the pop-out page), $car (our race number, when there's no
  * live timing to say it), $window (the run sheet's window id, on the sheet),
- * $event (the pop-out page's up-link).
+ * $event (the pop-out page's up-link), $popLink (false: no link to the
+ * pop-out page, where the window has its own pop-out).
  */
 $full = !empty($full);
+$popLink = $popLink ?? true;
 ?>
 <link rel="stylesheet" href="<?= e(asset('css/track-map.css')) ?>">
 <?php if ($full): ?>
@@ -22,7 +24,7 @@ $full = !empty($full);
 	<summary class="tm-head">
 		<h2>Track map</h2>
 		<span class="tm-status muted small"></span>
-		<a class="btn btn-small tm-pop" href="<?= e(url('/strategy/' . $plan['id'] . '/map')) ?>" target="_blank" rel="noopener">Pop out</a>
+		<?php if ($popLink): ?><a class="btn btn-small tm-pop" href="<?= e(url('/strategy/' . $plan['id'] . '/map')) ?>" target="_blank" rel="noopener">Pop out</a><?php endif; ?>
 	</summary>
 <?php endif; ?>
 	<div class="tm-bar">

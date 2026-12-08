@@ -9,7 +9,7 @@
 $fuel = fuel_unit();
 $mode = $plan['mode'] ?? 'race';
 $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', 'race' => 'Race'][$mode];
-$window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' => $plan, 'mode' => $mode, 'fuel' => $fuel, 'event' => $event, 'entry' => $entry, 'fieldTiming' => $fieldTiming, 'rateRows' => $rateRows]);
+$window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' => $plan, 'mode' => $mode, 'fuel' => $fuel, 'event' => $event, 'entry' => $entry, 'fieldTiming' => $fieldTiming, 'rateRows' => $rateRows, 'screen' => true]);
 ?>
 <link rel="stylesheet" href="<?= e(asset('vendor/dockview/dockview.css')) ?>">
 <link rel="stylesheet" href="<?= e(asset('css/screen.css')) ?>">
