@@ -12,7 +12,8 @@
 	'use strict';
 	var C = window.StreamCore;
 	var panels = Array.prototype.slice.call(document.querySelectorAll('.stream-panel'));
-	if (!C || !panels.length) { return; }
+	if (!panels.length) { return; }
+	if (!window.RW.needs('stream.js', ['StreamCore'])) { return; }
 
 	var cur = null;
 	var receivedAt = Date.now();

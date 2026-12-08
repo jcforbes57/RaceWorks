@@ -34,7 +34,8 @@
 	'use strict';
 	var box = document.getElementById('field-timing');
 	var bootEl = document.getElementById('field-timing-boot');
-	if (!box || !bootEl || !window.RMonitor) { return; }
+	if (!box || !bootEl) { return; }
+	if (!window.RW.needs('field-timing.js', ['RMonitor'])) { return; }
 	var boot = JSON.parse(bootEl.textContent);
 	var R = window.RMonitor;
 	var API = 'https://api.race-monitor.com';

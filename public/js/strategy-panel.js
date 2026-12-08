@@ -14,7 +14,8 @@
 (function () {
 	'use strict';
 	var box = document.getElementById('strategy-panel');
-	if (!box || !window.RWStrategyModel || !window.RWStrategy) { return; }
+	if (!box) { return; }
+	if (!window.RW.needs('strategy-panel.js', ['RWStrategyModel', 'RWStrategy'])) { return; }
 	var M = window.RWStrategyModel;
 	var S = window.RWStrategy;
 	var $ = function (id) { return document.getElementById(id); };

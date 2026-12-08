@@ -337,6 +337,7 @@ final class StrategyController {
 			'nav' => 'strategy',
 			'wide' => true,
 			'bodyClass' => 'run-sheet',
+			'head' => partial('strategy/_scripts', ['part' => 'head']),
 			'plan' => $plan,
 			'event' => $event,
 			'entry' => $entry,

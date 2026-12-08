@@ -28,6 +28,10 @@
 	var POLL_VIEW_MS = 4000;
 	var POLL_EDIT_MS = 10000;
 	var HEARTBEAT_MS = 20000;
+	/** A flag reading older than this many seconds is stale. */
+	var FLAG_STALE_S = 60;
+	/** After a caution, the banner shows green this long. */
+	var GREEN_SHOWN_MS = 30000;
 
 	var state = {
 		plan: boot.plan,
@@ -2941,9 +2945,6 @@
 
 	// ── Race-control flags (Flagtronics via telemetry) ──────────────────────
 
-	var FLAG_STALE_S = 60;
-	// After a caution, the banner shows green this long.
-	var GREEN_SHOWN_MS = 30000;
 	var flagTimeFmt = (function () {
 		var opts = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
 		try {

@@ -2215,7 +2215,7 @@ $tmPlan3 = $a->insert('strategy_plans', ['event_id' => $tmEvent3, 'entry_id' => 
 check(str_contains((string) TrackMap::forPlan($a, $a->find('strategy_plans', $tmPlan3), $lvNow)['empty'], 'event\'s track'), 'track map: an event with no track says to set one');
 check(TrackMap::forPlan($b, $tmPlan, $lvNow)['car'] === null, 'track map: another team sees none of our car\'s GPS');
 $tmPanel = partial('strategy/_track_map', ['plan' => $tmPlan, 'car' => '979']);
-check(str_contains($tmPanel, 'data-url="/strategy/' . $lvPlan . '/map.json"') && str_contains($tmPanel, '<details class="track-map"') && str_contains($tmPanel, '/strategy/' . $lvPlan . '/map"') && str_contains($tmPanel, 'track-map-core.js'), 'track map: the run sheet\'s panel, collapsible, with its data URL and pop-out link');
+check(str_contains($tmPanel, 'data-url="/strategy/' . $lvPlan . '/map.json"') && str_contains($tmPanel, '<details class="track-map"') && str_contains($tmPanel, '/strategy/' . $lvPlan . '/map"') && !str_contains($tmPanel, '<script') && !str_contains($tmPanel, '<link'), 'track map: the run sheet\'s panel, collapsible, with its data URL and pop-out link, and no script or stylesheet tags of its own');
 
 // Revoking, replacing, and the pages.
 $lvManage = fn (string $action) => (new LiveController())->manage(new Request('POST', '/assets/x/live', [], ['action' => $action]), $lvCar);
@@ -3612,6 +3612,20 @@ $stPlanNo = $a->insert('strategy_plans', ['event_id' => $stEvent, 'entry_id' => 
 $stSheet = $stCall('GET', '/strategy/' . $stPlan, $stEng)->body;
 check(str_contains($stSheet, 'id="light-stream"') && str_contains($stSheet, 'id="pop-light-stream"') && str_contains($stSheet, 'js/stream-core.js') && str_contains($stSheet, 'data-can-edit="1"') && str_contains($stSheet, '/assets/' . $stCar . '/stream'), 'run sheet: a car with a stream gets the Stream light, its popover and the scripts');
 check(!str_contains($stCall('GET', '/strategy/' . $stPlanNo, $stEng)->body, 'light-stream'), 'run sheet: a car with no stream has no Stream light');
+// The run sheet and the track map page get their scripts and stylesheet from one list (templates/strategy/_scripts.php).
+$scSrcs = fn (string $html) => preg_match_all('#<script src="[^"]*/js/([a-z0-9-]+)\.js[^"]*"#', $html, $m) ? $m[1] : [];
+$scHead = fn (string $html) => substr($html, 0, (int) strpos($html, '</head>'));
+foreach (['run sheet' => '/strategy/' . $stPlan, 'track map page' => '/strategy/' . $stPlan . '/map'] as $scName => $scPath) {
+	$scHtml = $stCall('GET', $scPath, $stEng)->body;
+	$scList = array_filter($scSrcs($scHtml), fn ($f) => !in_array($f, ['nav-core', 'rw', 'list-core', 'lists'], true));
+	$scDup = array_keys(array_filter(array_count_values($scList), fn ($n) => $n > 1));
+	check($scDup === [] && count($scList) > 3, "{$scName}: no script is loaded twice: " . implode(', ', $scDup));
+	check(substr_count($scHead($scHtml), 'css/track-map.css') === 1 && substr_count($scHtml, 'css/track-map.css') === 1, "{$scName}: the track map stylesheet is linked once, in the head");
+	check(!array_diff($scList, array_map(fn ($f) => basename($f, '.js'), glob(RW_ROOT . '/public/js/*.js'))), "{$scName}: every script it names exists in public/js");
+}
+$scSheet = $scSrcs($stCall('GET', '/strategy/' . $stPlan, $stEng)->body);
+check(in_array('stream', $scSheet, true) && in_array('strategy-panel', $scSheet, true) && !in_array('rmonitor', $scSheet, true), 'run sheet: the stream and race panels load for this plan, Race Monitor\'s reader does not without live timing');
+
 check(!str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer)->body, 'data-can-edit="1"') && str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer)->body, 'id="light-stream"'), 'run sheet: a viewer sees the light and status, without the mode buttons');
 $stState = $stJ($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng));
 check($stState['stream']['mode'] === 'arm' && $stState['stream']['status']['broadcast']['state'] === 'standby' && $stState['stream']['page'] === '/assets/' . $stCar . '/stream', 'run sheet: the state poll carries the stream (no second poll)');

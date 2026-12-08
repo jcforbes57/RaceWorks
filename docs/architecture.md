@@ -98,6 +98,46 @@ The browser creates each lap's id (UUIDv7), so sending the same lap twice update
 
 **One editor, many viewers:** the plan row holds `editor_user_id` + `editor_seen_at`. The editor's page renews the lock every 20 s, and a lock not renewed for 60 s is free. Anyone with `strategy.edit` can deliberately take over. Viewers poll `/state?rev=N` every 4 s; each save bumps `revision`, so an unchanged poll costs almost nothing. Polling instead of websockets is intentional, because shared hosting can't hold open connections.
 
+## Front-end modules
+
+Every file in `public/js/` is one of two kinds.
+
+- **Core:** a UMD factory with no DOM, so `node tests/<name>.test.js` can load it. It holds the numbers and the rules.
+- **Page or window:** an IIFE that wires the DOM to a core. It reads other modules from `window` and is not loaded by Node.
+
+A core opens with this header, and a page module is the same without the `module.exports` branch:
+
+```js
+(function (root, factory) {
+	if (typeof module === 'object' && module.exports) {
+		module.exports = factory(require('./other-core.js'));
+	} else {
+		root.RWName = factory(root.RWOther);
+	}
+}(typeof self !== 'undefined' ? self : this, function (O) {
+	'use strict';
+	// constants first, then helpers, then the public functions
+	return { /* the public names */ };
+}));
+```
+
+A module reads an optional dependency when it uses it, never when it loads, because script order is not part of its contract. A page script that gives up for want of a global calls `RW.needs(script, names)` (`rw.js`), which logs one timestamped warning naming what is missing.
+
+**Short names for modules**
+
+| Name | Module |
+|---|---|
+| `S` | `RWStrategy` (`strategy-engine.js`) |
+| `M` | `RWStrategyModel` |
+| `T` | `TrackMapCore` |
+| `D` | `TrackMapDraw` |
+| `R` | `RMonitor` |
+| `C` | `StreamCore` |
+
+A name that is in this table means that module in every file. A summary object is `sum`, never `S`.
+
+**Which scripts a page loads.** `templates/strategy/_scripts.php` is the one list, for the run sheet and the track map page. A file is one line there: its name, the pages it is on and its condition. The order of the list is the load order. Its stylesheets go in `<head>` through the controller's `head` value. A page template or partial never carries its own script tags for these modules.
+
 ## Security notes
 
 - All output goes through `e()` (HTML escaping). The strategy page builds its table with `textContent`, never `innerHTML`.

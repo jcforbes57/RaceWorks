@@ -7,7 +7,6 @@
  */
 $full = !empty($full);
 ?>
-<link rel="stylesheet" href="<?= e(asset('css/track-map.css')) ?>">
 <?php if ($full): ?>
 <section class="track-map tm-full" id="track-map" data-url="<?= e('/strategy/' . $plan['id'] . '/map.json') ?>" data-car="<?= e((string) ($car ?? '')) ?>">
 	<?= nav_up([[$event['name'], '/events/' . $event['id'] . '/strategy'], [$plan['name'], '/strategy/' . $plan['id']]]) ?>
@@ -32,7 +31,3 @@ $full = !empty($full);
 	<p class="tm-notes muted small"></p>
 	<p class="hint">Our car is orange, our class solid, other classes faded. A solid dot is GPS; a dashed dot is estimated from the car's last line crossing (Race Monitor) and its recent green laps, and stops just short of the line until it crosses. Car numbers show on hover, and always for us and the cars just ahead and behind in class.</p>
 <?= $full ? '</section>' : '</details>' ?>
-<script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>
-<script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>
-<script src="<?= e(asset('js/track-map-draw.js')) ?>" defer></script>
-<script src="<?= e(asset('js/track-map.js')) ?>" defer></script>

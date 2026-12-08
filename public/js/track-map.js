@@ -18,7 +18,8 @@
 	'use strict';
 	var box = document.getElementById('track-map');
 	var T = window.TrackMapCore, D = window.TrackMapDraw;
-	if (!box || !T || !D) { return; }
+	if (!box) { return; }
+	if (!window.RW.needs('track-map.js', ['TrackMapCore', 'TrackMapDraw'])) { return; }
 	var NS = 'http://www.w3.org/2000/svg';
 	var POLL_MS = 1000;
 	var DRAW_MS = 500;

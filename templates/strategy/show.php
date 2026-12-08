@@ -358,27 +358,4 @@ $fuelCmds = $telemetryReady && can('strategy.edit');
 </div>
 
 <script type="application/json" id="strategy-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
-<script src="<?= e(asset('js/fuel-anchor.js')) ?>" defer></script>
-<script src="<?= e(asset('js/strategy-engine.js')) ?>" defer></script>
-<script src="<?= e(asset('js/strategy-rivals.js')) ?>" defer></script>
-<script src="<?= e(asset('js/inline-edit.js')) ?>" defer></script>
-<script src="<?= e(asset('js/sheet-layout.js')) ?>" defer></script>
-<script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>
-<script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>
-<script src="<?= e(asset('js/lap-sectors-core.js')) ?>" defer></script>
-<script src="<?= e(asset('js/lap-sectors.js')) ?>" defer></script>
-<?php if ($stream): ?>
-<script src="<?= e(asset('js/stream-core.js')) ?>" defer></script>
-<script src="<?= e(asset('js/stream.js')) ?>" defer></script>
-<?php endif; ?>
-<script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
-<script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
-<script src="<?= e(asset('js/race-control.js')) ?>" defer></script>
-<?php if (!empty($fieldTiming)): ?>
-<script src="<?= e(asset('js/rmonitor.js')) ?>" defer></script>
-<script src="<?= e(asset('js/field-timing.js')) ?>" defer></script>
-<?php endif; ?>
-<?php if ($mode === 'race'): ?>
-<script src="<?= e(asset('js/strategy-model.js')) ?>" defer></script>
-<script src="<?= e(asset('js/strategy-panel.js')) ?>" defer></script>
-<?php endif; ?>
+<?= partial('strategy/_scripts', ['part' => 'body', 'page' => 'sheet', 'mode' => $mode, 'stream' => $stream, 'fieldTiming' => $fieldTiming]) ?>
