@@ -675,4 +675,92 @@ test('events: find ours and whether it is live; suggest by date, track and serie
 	assert.strictEqual(RM.eventIdFrom('cota'), null);
 });
 
+test('the feed: joining mid-race reads the stored laps once, anonymously, and the cars\' histories reach back to lap 1', async () => {
+	const clock = fakeClock();
+	const { FakeWS } = fakeSockets(hubServer());
+	const at = P.toMs(row('979', 9).ttm);
+	let lapsStatus = 200;
+	const fetchFn = fakeFetch((url) => (/LoadSessionLaps/.test(url) ? { status: lapsStatus, json: { rows } } : { status: 200, body: P.snapshotAt(rows, at) }));
+	let changes = 0;
+	const feed = new RM.Feed({ eventId: 540, api: 'https://api.test', fetch: fetchFn, WebSocket: FakeWS, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, onChange: () => { changes++; } });
+	feed.start();
+	await clock.advance(10);
+	for (let i = 0; i < 8; i++) { await flush(); }
+	const laps = fetchFn.calls.filter((u) => /LoadSessionLaps/.test(u));
+	assert.deepStrictEqual(laps, ['https://api.test/Events/LoadSessionLaps?eventId=540&sessionId=35']);
+	const lapsInit = fetchFn.inits[fetchFn.calls.indexOf(laps[0])];
+	assert.ok(!lapsInit.headers.Authorization, 'the public read sends no token');
+	assert.deepStrictEqual(feed.session.byNumber('246').history.map((h) => h.laps), Array.from({ length: 14 }, (_, k) => k + 1).filter((l) => rows.some((r) => r.n === '246' && r.llp === l)));
+	assert.ok(feed.session.crossings('246').length > 1);
+	await clock.advance(16000);
+	for (let i = 0; i < 8; i++) { await flush(); }
+	assert.strictEqual(fetchFn.calls.filter((u) => /LoadSessionLaps/.test(u)).length, 1, 'not read again on the next snapshot');
+	assert.ok(changes >= 1);
+	feed.stop();
+});
+
+test('the feed: a failed read of the stored laps is tried again on a later snapshot, three times at most, and never stops the live feed', async () => {
+	const clock = fakeClock();
+	const { FakeWS } = fakeSockets(hubServer());
+	const at = P.toMs(row('979', 9).ttm);
+	const fetchFn = fakeFetch((url) => (/LoadSessionLaps/.test(url) ? { status: 503 } : { status: 200, body: P.snapshotAt(rows, at) }));
+	const feed = new RM.Feed({ eventId: 540, api: 'https://api.test', fetch: fetchFn, WebSocket: FakeWS, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+	feed.start();
+	await clock.advance(10);
+	for (let i = 0; i < 6; i++) { await flush(); }
+	for (let k = 0; k < 5; k++) { await clock.advance(16000); for (let i = 0; i < 6; i++) { await flush(); } }
+	assert.strictEqual(fetchFn.calls.filter((u) => /LoadSessionLaps/.test(u)).length, 3);
+	assert.strictEqual(feed.status.state, 'live');
+	assert.strictEqual(feed.session.byNumber('246').history.length, 1, 'only the snapshot\'s lap');
+	feed.stop();
+});
+
+// ── A reload: the stored laps fill in what the page missed ────────────────
+
+const allMs = rows.map((r) => P.toMs(r.ttm));
+const firstMs = Math.min(...allMs);
+const lastMs = Math.max(...allMs);
+const strip = (s, n) => ({ history: s.byNumber(n).history, crossings: s.byNumber(n).crossings });
+
+test('a page that joined mid-race and was given the stored laps has the same history and crossings as one open since the start', () => {
+	const open = sessionAt(firstMs, lastMs);
+	const joined = sessionAt(P.toMs(row('979', 9).ttm), lastMs);
+	assert.ok(joined.byNumber('246').history.length < open.byNumber('246').history.length, 'the joined page starts short');
+	assert.strictEqual(joined.seedLaps(rows), true);
+	['117', '246', '979', '316', '314'].forEach((n) => assert.deepStrictEqual(strip(joined, n), strip(open, n), 'car ' + n));
+	assert.strictEqual(joined.seedLaps(rows), false, 'seeding twice adds nothing');
+});
+
+test('seeding leaves what the live feed set: the current lap count, times and position', () => {
+	const at = P.toMs(row('979', 9).ttm);
+	const joined = sessionAt(at, at);
+	const before = JSON.stringify([joined.byNumber('979').laps, joined.byNumber('979').totalMs, joined.byNumber('979').lastMs, joined.byNumber('979').position]);
+	joined.seedLaps(rows);
+	assert.strictEqual(JSON.stringify([joined.byNumber('979').laps, joined.byNumber('979').totalMs, joined.byNumber('979').lastMs, joined.byNumber('979').position]), before);
+});
+
+test('cars the live session does not know are skipped, and rows with no race time are ignored', () => {
+	const at = P.toMs(row('979', 9).ttm);
+	const joined = sessionAt(at, at);
+	const n = Object.keys(joined.cars).length;
+	joined.seedLaps(rows.concat([{ n: '999', ttm: '00:10:00.000', llp: 3 }, { n: '979', ttm: null, llp: 99 }, null]));
+	assert.strictEqual(Object.keys(joined.cars).length, n);
+	assert.ok(!joined.byNumber('979').history.some((h) => h.laps === 99));
+});
+
+test('Rivals reads the same from a joined page once seeded, and no longer marks stints as seen only since connecting', () => {
+	const Rv = require('../public/js/strategy-rivals.js');
+	const now = START + lastMs;
+	// Rivals keeps a 5 s cache per session: each read is a few seconds on, as the page's are.
+	const view = (s, at) => Rv.analyse(s, '979', at).map((r) => Object.assign({}, r, { name: '' }));
+	const open = view(sessionAt(firstMs, lastMs), now);
+	const joined = sessionAt(P.toMs(row('979', 9).ttm), lastMs);
+	const before = view(joined, now + 10_000);
+	joined.seedLaps(rows);
+	const after = view(joined, now + 20_000);
+	assert.deepStrictEqual(after, open);
+	assert.ok(before.some((r) => !r.sinceKnown), 'unseeded, a rival\'s stint is only a lower bound');
+	assert.ok(after.every((r) => r.sinceKnown), 'seeded, every stint is known');
+});
+
 Promise.all(pending).then(() => console.log('redmist: ' + passed + ' passed'));
