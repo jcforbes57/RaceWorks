@@ -74,6 +74,14 @@ test('plan skips windows this sheet lacks; a step whose reference was skipped go
 	assert.deepStrictEqual(steps.find((s) => s.id === 'strategy'), { id: 'strategy', where: 'within', ref: 'rivals' });
 });
 
+test('Race engineer: the Track map is the last tab of the Field group, after Rivals and Strategy', () => {
+	const steps = L.plan('engineer', RACE);
+	assert.deepStrictEqual(steps.find((s) => s.id === 'track-map'), { id: 'track-map', where: 'within', ref: 'field' });
+	const order = steps.map((s) => s.id);
+	assert.ok(order.indexOf('track-map') > order.indexOf('strategy') && order.indexOf('strategy') > order.indexOf('rivals'));
+	assert.deepStrictEqual(L.plan('engineer', RACE.filter((id) => id !== 'field')).find((s) => s.id === 'track-map').where, 'within', 'with no Field it still joins the last group');
+});
+
 test('plan for an unknown preset is the default\'s; practice gets Practice runs', () => {
 	assert.deepStrictEqual(L.plan('nope', RACE), L.plan('engineer', RACE));
 	const prac = ALL.filter((id) => !['strategy', 'rivals', 'plan-numbers'].includes(id));
