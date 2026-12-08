@@ -8,8 +8,8 @@
 		flagTab: { pos: 'top-center', x: 0, y: 0, scale: 1, margin: 14 }
 	};
 	var cfg = O.layout(CONFIG, 'hud');
-	var COL = { yellow: '#f2c418', red: '#ff5252', code35: '#7c3aed', green: '#4caf50', white: '#fff', checkered: '#fff' };
-	var SHORT = { yellow: 'FCY', code35: 'CODE 35', red: 'RED' };
+	var COL = { yellow: '#f2c418', code60: '#f2c418', red: '#ff5252', code35: '#7c3aed', green: '#4caf50', white: '#fff', checkered: '#fff' };
+	var SHORT = { yellow: 'FCY', code60: 'CODE 60', code35: 'CODE 35', red: 'RED' };
 	var hud = document.getElementById('hud'), tab = document.getElementById('tab');
 
 	O.run(function (d) {

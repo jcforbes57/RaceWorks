@@ -2130,6 +2130,11 @@ check(!str_contains($lvJson, $lvToken) && !str_contains($lvJson, $teamA), 'live 
 
 check(Live::underCaution('Green', null, false) === false && Live::underCaution('Yellow', null, false) && Live::underCaution('Full Course Yellow', null, false) && Live::underCaution('CAUTION', null, false)
 	&& Live::underCaution('Red', null, false) && Live::underCaution('Purple', null, false) && Live::underCaution('Green', null, true) && Live::underCaution('Green', 'Yellow', false) && !Live::underCaution(null, null, false) && !Live::underCaution('Finish', null, false), 'predicted lap: cautions are found by name, case-insensitively, and by Code 35');
+// "Checkered" holds "red": the finish (official or the FT200's local checkered) is no caution; Code 60 is one.
+check(!Live::underCaution('Checkered', null, false) && !Live::underCaution('Green', 'Checkered', false) && !Live::underCaution('Local Checkered', null, false) && !Live::underCaution('Finish', null, false)
+	&& Live::underCaution('Code 60', null, false) && Live::underCaution('code-60', null, false) && Live::underCaution('Red Flag', null, false), 'predicted lap: Checkered and Finish are the finish, not a red flag; Code 60 is a caution');
+check(array_map([Live::class, 'flagKind'], ['Checkered', 'Finish', 'Red', 'Code 60', 'Code 35', 'Purple', 'Yellow', 'Green', 'White', '']) === ['checkered', 'checkered', 'red', 'code60', 'code35', 'code35', 'yellow', 'green', 'white', null], 'Live::flagKind reads flag words as the overlay does');
+check(Live::flagKind('Cleared') === null && Live::flagKind('Tired') === null && !Live::underCaution('Cleared', null, false) && Live::flagKind('RED') === 'red' && Live::flagKind('Red-flag') === 'red', 'Live::flagKind: red is a whole word (Cleared and Tired are no red flag)');
 // The previous lap: official first, else the logger's latest whole lap; predicted lap and delta are null when 0 or absent.
 $a->execute('DELETE FROM telemetry_flags WHERE team_id = :team_id');
 $lvClear = Live::payload($a, $lvCarRow, $lvNow);

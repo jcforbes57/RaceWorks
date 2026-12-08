@@ -2344,8 +2344,9 @@
 		var o = state.official;
 		var name = o && o.live && !o.stale ? String(o.flag || '').toLowerCase() : '';
 		if (name) {
-			if (/red/.test(name)) { return 'R'; }
-			if (/yellow|fcy|caution|full course|code ?-?35|purple/.test(name)) { return 'Y'; }
+			var band = S.liveFlagBand(name);
+			if (band === 'red') { return 'R'; }
+			if (band === 'yellow') { return 'Y'; }
 			if (/green/.test(name)) { return 'G'; }
 		}
 		var t = state.telemetry;

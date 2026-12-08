@@ -100,7 +100,7 @@
 	function caution(session) {
 		var flag = session ? session.flag : '';
 		var S = window.RWStrategy;
-		return !!flag && ((S && S.isCautionFlagText ? S.isCautionFlagText(flag) : /yellow|caution|fcy|code/i.test(flag)) || /red/i.test(flag));
+		return !!flag && ((S && S.isCautionFlagText ? S.isCautionFlagText(flag) : /yellow|caution|fcy|code/i.test(flag)) || /\bred\b/i.test(flag));
 	}
 
 	/** Note a caution coming out or ending. */

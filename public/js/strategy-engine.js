@@ -1597,7 +1597,7 @@
 
 	/** True for a flag text that means a full-course caution (Race Monitor's or the FT200's wording). */
 	function isCautionFlagText(text) {
-		return /yellow|fcy|caution|full[\s-]*course|code[\s-]*35/i.test(String(text || ''));
+		return /yellow|fcy|caution|full[\s-]*course|code[\s-]*(35|60)|purple/i.test(String(text || ''));
 	}
 
 	/**
@@ -1910,7 +1910,7 @@
 			.filter(Boolean);
 	}
 
-	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, caution), or null. */
+	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, Code 60, purple, caution), or null. */
 	function liveFlagBand(text) {
 		if (/\bred\b/i.test(String(text || ''))) {
 			return 'red';
