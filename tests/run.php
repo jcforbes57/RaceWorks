@@ -4200,7 +4200,7 @@ Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' =>
 // The flash's Undo is a form for one of our own pages, never anywhere else.
 $lsFlash = function (array $cookie) {
 	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
-	$_COOKIE['rw_flash'] = json_encode($cookie);
+	$_COOKIE['rw_flash'] = \RaceWorks\Core\Flash::encode($cookie);
 	$got = \RaceWorks\Core\Flash::take();
 	unset($_COOKIE['rw_flash']);
 	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
@@ -4282,6 +4282,42 @@ $igData = json_decode($igRow, true);
 check($igBad['samples'] === 1 && is_array($igData) && ($igData['oil'] ?? null) === 91 && ($igData["na\u{FFFD}me"] ?? null) === "bad\u{FFFD}text",
 	'ingest: a sample with text that isn\'t UTF-8 is stored with U+FFFD in its place, and its other channels read back');
 db()->run('DELETE FROM telemetry_samples WHERE session_id = :s', ['s' => $igSid]);
+
+// ── Migrations: one run at a time ────────────────────────────────────────────
+$mgDir = sys_get_temp_dir() . '/rw-mig-' . bin2hex(random_bytes(4));
+mkdir($mgDir);
+file_put_contents($mgDir . '/999_lock_test.sql', "CREATE TABLE lock_test (x INT);\n");
+$mgOther = new PDO("mysql:host={$host};dbname=" . Config::get('db.name'), $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$mgOther->query("SELECT GET_LOCK(CONCAT('rw_migrate:', DATABASE()), 5)")->fetchColumn();
+$mgRan = null;
+try {
+	$mgRan = (new Migrator(db(), $mgDir))->migrate(0);
+} catch (RuntimeException $e) {
+	$mgRan = 'refused';
+}
+$mgTable = (int) db()->value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'lock_test'");
+check($mgRan === 'refused' && $mgTable === 0 && !in_array('999_lock_test', db()->column('SELECT version FROM schema_migrations'), true),
+	'migrations: a run while another holds the lock applies nothing and says so');
+$mgOther->query("SELECT RELEASE_LOCK(CONCAT('rw_migrate:', DATABASE()))");
+check((new Migrator(db(), $mgDir))->migrate(0) === ['999_lock_test'], 'migrations: once the lock is free the run goes ahead');
+db()->run('DROP TABLE lock_test');
+db()->run("DELETE FROM schema_migrations WHERE version = '999_lock_test'");
+unlink($mgDir . '/999_lock_test.sql');
+rmdir($mgDir);
+
+// ── Flash cookie: only one this app signed is read ───────────────────────────
+$flRead = function (string $cookie) {
+	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
+	$_COOKIE['rw_flash'] = $cookie;
+	$got = \RaceWorks\Core\Flash::take();
+	unset($_COOKIE['rw_flash']);
+	(new ReflectionProperty(\RaceWorks\Core\Flash::class, 'pending'))->setValue(null, null);
+	return $got;
+};
+$flPlanted = json_encode(['t' => 'ok', 'm' => 'Planted', 'u' => ['action' => '/jobs/bulk', 'fields' => ['action' => 'delete', 'ids' => ['j1']]]]);
+check($flRead($flPlanted) === null, 'flash: a cookie without a signature (another app on the host) is ignored');
+check($flRead(str_repeat('0', 64) . '|' . $flPlanted) === null, 'flash: a cookie with a wrong signature is ignored');
+check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Saved.']))['message'] ?? null) === 'Saved.', 'flash: a cookie this app signed is read');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
