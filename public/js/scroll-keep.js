@@ -11,6 +11,8 @@
  * "self". Offsets are kept per page document, so a pop-out keeps its own.
  *
  *   RWScrollKeep.attach(doc)   start keeping the scrollers of a document (the page's own is attached on load)
+ *   RWScrollKeep.hold(box)     before a window rebuilds a box a person may be typing in: the focused field and uncommitted
+ *                              typing come back after the rebuild, so a redraw never has to be skipped for them
  */
 (function (root) {
 	'use strict';
@@ -40,10 +42,59 @@
 		return all[m.d.idx] || null;
 	}
 
+	// Text a person has typed and not yet committed (no change event since): hold() keeps it through a redraw.
+	var typed = typeof WeakSet === 'function' ? new WeakSet() : null;
+	function track(doc) {
+		doc.addEventListener('input', function (e) { if (e.isTrusted && typed) { typed.add(e.target); } }, true);
+		doc.addEventListener('change', function (e) { if (e.isTrusted && typed) { typed.delete(e.target); } }, true);
+	}
+	/** A control told apart from its look-alikes: what it is and what it is for, never where it is. */
+	function keyOf(el) {
+		var data = {};
+		Array.prototype.forEach.call(el.attributes, function (a) { if (/^data-/.test(a.name)) { data[a.name] = a.value; } });
+		return [el.tagName, el.type || '', el.id || '', el.name || '', el.getAttribute('aria-label') || '', JSON.stringify(data)].join('|');
+	}
+	function sameKind(box, key) {
+		return Array.prototype.filter.call(box.querySelectorAll('input, textarea'), function (e) { return keyOf(e) === key; });
+	}
+	/**
+	 * Call just before a window rebuilds a box that may hold a field the person is in (a redraw while one has the focus must
+	 * still show what changed elsewhere). The rebuilt box gets back, once the rebuild is done: the focused field with its
+	 * caret, and the text of every field with typing not yet committed. Every other field shows its new value.
+	 */
+	function hold(box) {
+		var doc = box.ownerDocument;
+		var active = doc.activeElement;
+		var seen = {};
+		var keep = [];
+		Array.prototype.forEach.call(box.querySelectorAll('input, textarea'), function (el) {
+			var key = keyOf(el);
+			var nth = seen[key] = (seen[key] === undefined ? 0 : seen[key] + 1);
+			var isFocus = el === active;
+			var dirty = !!typed && typed.has(el);
+			if (!isFocus && !dirty) { return; }
+			keep.push({ key: key, nth: nth, focus: isFocus, dirty: dirty, value: el.value, start: el.selectionStart, end: el.selectionEnd });
+		});
+		if (!keep.length) { return; }
+		Promise.resolve().then(function () {
+			keep.forEach(function (k) {
+				var el = sameKind(box, k.key)[k.nth];
+				if (!el) { return; }
+				if (k.dirty && el.value !== k.value) { el.value = k.value; }
+				if (k.dirty && typed) { typed.add(el); }
+				if (k.focus) {
+					el.focus({ preventScroll: true });
+					if (el.value === k.value) { try { el.setSelectionRange(k.start, k.end); } catch (e) { /* no caret in this kind of field */ } }
+				}
+			});
+		});
+	}
+
 	var canScroll = function (el) { return el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth; };
 
 	function keep(doc) {
 		var mem = {};
+		track(doc);
 		doc.addEventListener('scroll', function (e) {
 			var el = e.target;
 			if (!el || el.nodeType !== 1 || !el.closest) { return; }
@@ -96,7 +147,7 @@
 		keep(doc);
 	}
 
-	root.RWScrollKeep = { attach: attach };
+	root.RWScrollKeep = { attach: attach, hold: hold };
 	if (typeof document !== 'undefined') {
 		if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { attach(document); }); } else { attach(document); }
 	}
