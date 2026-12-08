@@ -66,7 +66,11 @@
 	var WINDOW_SETS = ['screen'].concat(SETS);
 
 	/** A window's saved choice as stored: a known set name other than 'screen' (that is the default and is not kept), else ''. */
-	function cleanOverride(v) { return SETS.indexOf(v) >= 0 ? v : ''; }
+	function cleanOverride(v) { return SETS.indexOf(v) >= 0 || CAR_SET.test(v) ? v : ''; }
+
+	/** A window may also compare with one car alone: the choice 'car:<number>'. */
+	var CAR_SET = /^car:[A-Za-z0-9]{1,6}$/;
+	function carChoice(n) { var c = String(n || '').replace(/^#/, '').trim(); return CAR_SET.test('car:' + c) ? 'car:' + c : ''; }
 
 	/** The set a window compares with: its own choice, else the header's. */
 	function effectiveSet(f, override) { return cleanOverride(override) || clean(f).set; }
@@ -77,6 +81,8 @@
 	 */
 	function resolveSet(f, override, session, car) {
 		var c = clean(f);
+		var only = CAR_SET.test(override) ? override.slice(4) : '';
+		if (only) { return only === String(car || '') ? [] : [only]; }
 		c.set = effectiveSet(c, override);
 		c.car = String(car || '');
 		return compare(session, c, c.car);
@@ -123,5 +129,5 @@
 		return { cars: out, set: f.set, list: f.list };
 	}
 
-	return { SETS: SETS, WINDOW_SETS: WINDOW_SETS, cleanOverride: cleanOverride, effectiveSet: effectiveSet, resolveSet: resolveSet, DEFAULT: DEFAULT, clean: clean, carOf: carOf, compare: compare, fromPref: fromPref, toPref: toPref };
+	return { SETS: SETS, WINDOW_SETS: WINDOW_SETS, carChoice: carChoice, cleanOverride: cleanOverride, effectiveSet: effectiveSet, resolveSet: resolveSet, DEFAULT: DEFAULT, clean: clean, carOf: carOf, compare: compare, fromPref: fromPref, toPref: toPref };
 });

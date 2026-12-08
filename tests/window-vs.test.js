@@ -55,4 +55,26 @@ test('first: the set\'s cars ahead of the rest, each group in its own order', ()
 	assert.deepStrictEqual(WV.first(rows, [], (x) => x.car).map((x) => x.car), ['9', '4', '7', '2']);
 });
 
+test('a window set to one car compares with that car alone, never with itself, and the others keep the header', () => {
+	const hub = hubOf({ focus: { set: 'class' }, vs: { battle: 'car:5' } });
+	assert.deepStrictEqual(WV.resolve(hub, 'battle', session(), '3'), ['5']);
+	assert.deepStrictEqual(WV.resolve(hub, 'battle', session(), '5'), []);
+	assert.deepStrictEqual(WV.resolve(hub, 'stints', session(), '3'), ['1', '2', '4', '5', '6']);
+});
+
+test('pickCar publishes a vs-pick for that car and refuses a number that is not one', () => {
+	const sent = [];
+	const hub = { publish: (t, p) => sent.push([t, p]) };
+	assert.strictEqual(WV.pickCar(hub, 'battle', '#44'), 'car:44');
+	assert.strictEqual(WV.pickCar(hub, 'battle', '<b>'), '');
+	assert.strictEqual(WV.pickCar(hub, 'battle', ''), '');
+	assert.strictEqual(sent.length, 1);
+	assert.deepStrictEqual([sent[0][0], sent[0][1].id, sent[0][1].set], ['vs-pick', 'battle', 'car:44']);
+});
+
+test('a window set to a car lists it among its choices, selected', () => {
+	assert.deepStrictEqual(WV.items({ set: 'near' }, 'car:7').pop(), { value: 'car:7', label: 'Car #7' });
+	assert.strictEqual(WV.items({ set: 'near' }, '').length, 6);
+});
+
 console.log(passed + ' passed');
