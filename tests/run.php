@@ -4271,31 +4271,78 @@ $r1 = $mbReset($mbAdm2, $mbOwner);
 $r2 = $mbReset($mbCrew, $mbAdmin);
 check($r1->status === 200 && $mbHash($mbAdm2) !== 'old-hash' && $r2->status === 200 && $mbHash($mbCrew) !== 'old-hash', 'members: an owner can reset an admin\'s password, and an admin a crew member\'s');
 
-// Update, reset and remove refuse exactly the same (caller, target) pairs. Expected, by role:
-// an admin manages everyone but owners; an owner manages everyone; an engineer manages no one.
-$mbAllowed = ['admin' => ['owner' => false, 'admin' => true, 'manager' => true, 'engineer' => true, 'crew' => true, 'viewer' => true],
-	'owner' => ['owner' => true, 'admin' => true, 'manager' => true, 'engineer' => true, 'crew' => true, 'viewer' => true],
-	'engineer' => ['owner' => false, 'admin' => false, 'manager' => false, 'engineer' => false, 'crew' => false, 'viewer' => false]];
+// Role change, reset and removal over each (caller, target) pair, [change, reset, remove]: a manager manages only lower ranks;
+// an owner also changes and removes a co-owner, but nobody resets an owner; an engineer manages no one.
+$mbRoles = ['owner', 'admin', 'manager', 'engineer', 'crew', 'viewer'];
+$mbAllowed = ['admin' => ['owner' => [0, 0, 0], 'admin' => [0, 0, 0]], 'owner' => ['owner' => [1, 0, 1], 'admin' => [1, 1, 1]], 'engineer' => []];
+foreach (['manager', 'engineer', 'crew', 'viewer'] as $low) {
+	$mbAllowed['admin'][$low] = [1, 1, 1];
+	$mbAllowed['owner'][$low] = [1, 1, 1];
+}
+foreach ($mbRoles as $t) {
+	$mbAllowed['engineer'][$t] = [0, 0, 0];
+}
 $mbSessions = ['admin' => $mbAdmin, 'owner' => $mbOwner, 'engineer' => $mbEng];
 $mbWrong = [];
 foreach ($mbAllowed as $caller => $targets) {
-	foreach ($targets as $target => $allowed) {
-		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-u@example.com");
+	foreach ($targets as $target => $want) {
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-u-" . getmypid() . '@example.com');
 		$did = $mbPost('/settings/members/' . $mid, ['role' => $target === 'crew' ? 'viewer' : 'crew'], $mbSessions[$caller]);
 		$changed = $did->status === 303 && $mbRole($mid) !== $target;
-		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-r@example.com");
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-r-" . getmypid() . '@example.com');
 		$reset = $mbReset($mid, $mbSessions[$caller]);
 		$resetDone = $reset->status === 200 && $mbHash($mid) !== 'old-hash';
-		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-d@example.com");
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-d-" . getmypid() . '@example.com');
 		$gone = $mbPost('/settings/members/' . $mid . '/remove', [], $mbSessions[$caller]);
 		$removed = $gone->status === 303 && $mbRole($mid) === null;
-		if ($changed !== $allowed || $resetDone !== $allowed || $removed !== $allowed) {
-			$mbWrong[] = "{$caller} on {$target}: update " . var_export($changed, true) . ', reset ' . var_export($resetDone, true) . ', remove ' . var_export($removed, true);
+		if ([(int) $changed, (int) $resetDone, (int) $removed] !== $want) {
+			$mbWrong[] = "{$caller} on {$target}: change " . (int) $changed . ', reset ' . (int) $resetDone . ', remove ' . (int) $removed;
 		}
 	}
 }
-check($mbWrong === [], 'members: role change, reset and removal refuse the same caller/target pairs: ' . implode('; ', $mbWrong));
-check(Members::canManage('admin', 'owner') === false && Members::canManage('owner', 'owner') === true && Members::canManage('admin', 'crew', true) === false && Members::canManage('crew', 'viewer') === false && Members::canManage(null, 'viewer') === false, 'Members::canManage: the rule itself');
+check($mbWrong === [], 'members: role change, reset and removal follow the rank rule for every caller and target: ' . implode('; ', $mbWrong));
+
+// Nobody resets their own password here, whatever their role.
+$mbSelf = function (string $role, string $email) use ($tsUser, $mbReset, $mbHash) {
+	$session = $tsUser($role, $email);
+	$mid = db()->value('SELECT m.id FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e', ['e' => $email]);
+	return [$mbReset($mid, $session)->status, $mbHash($mid)];
+};
+check($mbSelf('admin', 'mb-self-admin@example.com') === [403, 'x'] && $mbSelf('owner', 'mb-self-owner@example.com') === [403, 'x'], 'members: a member cannot reset their own password, an owner included');
+
+// Only an owner makes owners, for anyone and for themselves.
+$mbSelfAdmin = db()->value('SELECT m.id FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e', ['e' => 'mb-self-admin@example.com']);
+$mbLow = $mbMake('viewer', 'mb-promote@example.com');
+$r1 = $mbPost('/settings/members/' . $mbLow, ['role' => 'owner'], $mbAdmin);
+$r2 = $mbPost('/settings/members/' . $mbSelfAdmin, ['role' => 'owner'], $mbSessions['admin']);
+check($r1->status === 403 && $mbRole($mbLow) === 'viewer' && $r2->status === 403 && $mbRole($mbSelfAdmin) === 'admin', 'members: an admin cannot make anyone an owner, themselves included');
+
+// An account on another team is not attached by an email; a new email still makes a new account.
+$mbElsewhere = $mbMake('crew', 'mb-elsewhere@example.com', true);
+$mbUid = db()->value('SELECT user_id FROM team_members WHERE id = :id', ['id' => $mbElsewhere]);
+db()->delete('team_members', ['id' => $mbElsewhere]);
+$mbCount = fn (string $email) => (int) db()->value('SELECT COUNT(*) FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e AND m.team_id = :t', ['e' => $email, 't' => $teamA]);
+$r = $mbPost('/settings/members', ['email' => 'mb-elsewhere@example.com', 'role' => 'viewer'], $mbAdmin);
+check($r->status === 303 && $mbCount('mb-elsewhere@example.com') === 0 && (int) db()->value('SELECT COUNT(*) FROM team_members WHERE user_id = :u', ['u' => $mbUid]) === 1, 'members: adding an email whose account is on another team attaches nothing');
+$r = $mbPost('/settings/members', ['email' => 'mb-brand-new@example.com', 'name' => 'Brand New', 'role' => 'viewer'], $mbAdmin);
+check($r->status === 200 && $mbCount('mb-brand-new@example.com') === 1, 'members: adding a new email still creates the account and the membership');
+
+// A member on several teams can still be re-roled and removed here: only a reset is refused for them.
+$mbMulti = $mbMake('crew', 'mb-multi@example.com', true);
+$r1 = $mbPost('/settings/members/' . $mbMulti, ['role' => 'viewer'], $mbAdmin);
+$r2 = $mbPost('/settings/members/' . $mbMulti . '/remove', [], $mbAdmin);
+check($r1->status === 303 && $r2->status === 303 && $mbRole($mbMulti) === null, 'members: a member on several teams can be given another role and removed here');
+
+// The screen offers what the server allows.
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $mbAdmin;
+$mbPage = \RaceWorks\Core\App::handle(new Request('GET', '/settings/members'))->body;
+$mbOwnerMid = db()->value('SELECT m.id FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e', ['e' => 'mb-owner@example.com']);
+$mbCrewMid = $mbMake('crew', 'mb-shown@example.com');
+$mbPage2 = \RaceWorks\Core\App::handle(new Request('GET', '/settings/members'))->body;
+check(!str_contains($mbPage, '/settings/members/' . $mbOwnerMid) && str_contains($mbPage2, '/settings/members/' . $mbCrewMid . '/reset') && str_contains($mbPage2, '/settings/members/' . $mbCrewMid . '/remove'), 'members: an admin\'s screen offers nothing on an owner and Save, Reset and Remove on a crew member');
+check(!str_contains($mbPage2, '/settings/members/' . $mbSelfAdmin . '/reset'), 'members: no one is offered a reset of their own password');
+check(Members::canManage('admin', 'owner') === false && Members::canManage('admin', 'admin') === false && Members::canManage('admin', 'manager') === true && Members::canManage('owner', 'owner') === true && Members::canManage('owner', 'owner', false, true) === false && Members::canManage('admin', 'crew', true, true) === false && Members::canManage('admin', 'crew', true) === true && Members::canManage('crew', 'viewer') === false && Members::canManage(null, 'viewer') === false, 'Members::canManage: the rule itself');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

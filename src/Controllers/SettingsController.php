@@ -97,6 +97,11 @@ final class SettingsController {
 			 WHERE m.team_id = :team ORDER BY FIELD(m.role, 'owner', 'admin', 'manager', 'engineer', 'crew', 'viewer'), u.name",
 			['team' => Auth::teamId()],
 		);
+		foreach ($members as &$m) {
+			$m['can_change'] = Members::canManage(Auth::role(), $m['role']);
+			$m['can_reset'] = Members::canManage(Auth::role(), $m['role'], $this->otherTeams($m['user_id']) > 0, true);
+		}
+		unset($m);
 		return view('settings/members', [
 			'title' => 'Members',
 			'members' => $members,
@@ -143,6 +148,11 @@ final class SettingsController {
 			$already = db()->value('SELECT id FROM team_members WHERE team_id = :team AND user_id = :user', ['team' => Auth::teamId(), 'user' => $userId]);
 			if ($already) {
 				flash($email . ' is already a member.', 'warn');
+				return redirect('/settings/members');
+			}
+			// An account on another team is theirs to bring across, not ours to attach.
+			if ($this->otherTeams($userId) > 0) {
+				flash('That person already has an account. Ask them to join.', 'error');
 				return redirect('/settings/members');
 			}
 		}
@@ -238,14 +248,22 @@ final class SettingsController {
 		return $member;
 	}
 
-	/** A member of this team the caller may change, reset or remove (Members::canManage), else a 403. */
+	/**
+	 * A member of this team the caller may change, remove or (reset) reset the password of (Members::canManage), else a 403.
+	 * Strict rank means nobody resets their own password here: that is the account page, which asks for the current one.
+	 */
 	private function manageable(string $id, bool $reset = false): array {
 		$member = $this->member($id);
-		$elsewhere = $reset && (int) db()->value('SELECT COUNT(*) FROM team_members WHERE user_id = :user AND team_id <> :team', ['user' => $member['user_id'], 'team' => Auth::teamId()]) > 0;
-		if (!Members::canManage(Auth::role(), $member['role'], $elsewhere)) {
-			throw new HttpException(403, $elsewhere ? 'That account is on another team too, so its password can\'t be reset here.' : 'You cannot manage that member.');
+		$elsewhere = $reset && $this->otherTeams($member['user_id']) > 0;
+		if (!Members::canManage(Auth::role(), $member['role'], $elsewhere, $reset)) {
+			throw new HttpException(403, 'You can\'t manage this member.');
 		}
 		return $member;
+	}
+
+	/** How many other teams an account belongs to. */
+	private function otherTeams(string $userId): int {
+		return (int) db()->value('SELECT COUNT(*) FROM team_members WHERE user_id = :user AND team_id <> :team', ['user' => $userId, 'team' => Auth::teamId()]);
 	}
 
 	private function ownerCount(): int {

@@ -11,15 +11,19 @@ final class Members {
 	private const RANK = ['viewer' => 0, 'crew' => 1, 'engineer' => 2, 'manager' => 3, 'admin' => 4, 'owner' => 5];
 
 	/**
-	 * Whether a member in callerRole may change the role of, reset the password of, or remove a member in targetRole.
-	 * Only team managers do any of it, and only to a member of their own rank or below, so only an owner manages
-	 * an owner. A password belongs to the whole account, so a reset is refused when the account is also on
-	 * another team (targetOtherTeams).
+	 * Whether a member in callerRole may change the role of, remove, or (reset) reset the password of a member in
+	 * targetRole. Only team managers do any of it, and only to a member of a lower rank, so an admin manages
+	 * managers and below and only an owner manages an admin or an owner. An owner may also change the role of,
+	 * or remove, another owner; nobody resets an owner's password. A password belongs to the whole account, so a
+	 * reset is refused when the account is also on another team (targetOtherTeams).
 	 */
-	public static function canManage(?string $callerRole, string $targetRole, bool $targetOtherTeams = false): bool {
+	public static function canManage(?string $callerRole, string $targetRole, bool $targetOtherTeams = false, bool $reset = false): bool {
 		if ($callerRole === null || !Perm::roleCan($callerRole, 'team.manage') || !isset(self::RANK[$callerRole], self::RANK[$targetRole])) {
 			return false;
 		}
-		return !$targetOtherTeams && self::RANK[$callerRole] >= self::RANK[$targetRole];
+		if (self::RANK[$callerRole] > self::RANK[$targetRole]) {
+			return !$reset || !$targetOtherTeams;
+		}
+		return !$reset && $callerRole === 'owner' && $targetRole === 'owner';
 	}
 }
