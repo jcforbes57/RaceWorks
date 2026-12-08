@@ -212,8 +212,8 @@ test('every window says where its data comes from when empty, never just "nothin
 
 test('landing: a split of short strips is their natural height, anything that fills keeps its half, side by side is a third', () => {
 	const dock = { width: 1500, height: 900 };
-	assert.deepStrictEqual(L.landing(['timeline'], 'above', dock), { height: 84, min: 60 });
-	assert.deepStrictEqual(L.landing(['timeline', 'lap-clock'], 'below', dock), { height: 84, min: 60 }, 'tabs: the tallest natural height');
+	assert.deepStrictEqual(L.landing(['timeline'], 'above', dock), { height: 90, min: 60 });
+	assert.deepStrictEqual(L.landing(['timeline', 'lap-clock'], 'below', dock), { height: 90, min: 60 }, 'tabs: the tallest natural height');
 	assert.strictEqual(L.landing(['timeline', 'laps'], 'above', dock), null, 'a tab that fills makes the group fill');
 	assert.strictEqual(L.landing(['laps'], 'below', dock), null);
 	assert.deepStrictEqual(L.landing(['laps'], 'right', dock), { width: 500 });

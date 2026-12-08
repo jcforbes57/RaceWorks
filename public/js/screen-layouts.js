@@ -412,7 +412,7 @@
 
 	// How tall a window wants to be when it gets a row of its own. Short strips have a natural height (px) and a floor;
 	// everything not listed (tables, maps, long lists) fills what it is given. The Summary measures itself (FITS_CONTENT).
-	var NATURAL = { timeline: { height: 84, min: 60 }, 'lap-clock': { height: 84, min: 60 } };
+	var NATURAL = { timeline: { height: 90, min: 60 }, 'lap-clock': { height: 90, min: 60 } };
 	var MAX_SHARE = 0.6;   // a new row or column never takes more of the dock than this
 	var SIDE_SHARE = 1 / 3;
 	var MIN_SIDE = 240;
