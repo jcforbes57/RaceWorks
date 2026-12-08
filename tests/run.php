@@ -3665,6 +3665,52 @@ check(\RaceWorks\RedMistToken::get()['token'] === 'tok-2' && count($rmPosts) ===
 \RaceWorks\RedMistToken::$post = null;
 Config::set($rmCfgSaved);
 
+// Our car's pit stops from Red Mist's pit report (Exports/GetPitStops): the session comes from the sheet's own Red Mist laps.
+$rmPitReport = file_get_contents(__DIR__ . '/fixtures/redmist-pitstops-35.json');
+$rmPitCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'pit979', 'base_km' => 0]);
+$rmPitEvent = $a->insert('events', ['name' => 'Pit report', 'start_date' => '2026-12-05', 'end_date' => '2026-12-07', 'redmist_event' => 540]);
+$rmPitEntry = $a->insert('event_entries', ['event_id' => $rmPitEvent, 'asset_id' => $rmPitCar, 'race_number' => '979']);
+$rmPitPlan = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'entry_id' => $rmPitEntry, 'name' => 'Race 2', 'race_length_ms' => 25200000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000]);
+$rmPitStopsCall = fn () => $tsCall('GET', '/strategy/' . $rmPitPlan . '/pit-stops.json', $tsViewer);
+check($rmPitStopsCall()->status === 404, 'pit stops: a sheet with no Red Mist laps has none');
+$rmPitTl = $a->insert('timing_laps', ['asset_id' => $rmPitCar, 'session_key' => 'redmist:540:35', 'source' => 'redmist', 'car_number' => '979', 'lap_no' => 1, 'lap_ms' => 150000, 'crossed_at' => Telemetry::dt(1796000000000)], false);
+$a->insert('strategy_laps', ['plan_id' => $rmPitPlan, 'seq' => 1, 'flag' => 'G', 'lap_ms' => 150000, 'timing_lap_id' => $rmPitTl]);
+$rmPitFetches = [];
+\RaceWorks\Http::$fetch = function (string $url) use (&$rmPitFetches, &$rmPitReport) { $rmPitFetches[] = $url; return $rmPitReport; };
+$rmPitRes = $rmPitStopsCall();
+$rmPitJ = $tsJ($rmPitRes);
+check($rmPitRes->status === 200 && $rmPitFetches === ['https://api.redmist.racing/status/Exports/GetPitStops?eventId=540&sessionId=35&format=json'],
+	'pit stops: fetched for the Red Mist event and session the sheet\'s laps were timed in, with no credentials');
+$rmPitByLap = array_column($rmPitJ['stops'], null, 'lap');
+check(array_keys($rmPitByLap) === [12, 40, 41, 64, 65, 91, 92, 102, 119], 'pit stops: our car\'s stops only, in lap order (cars 3 and 10 are in the report)');
+check($rmPitByLap[41]['durationMs'] === 137000 && $rmPitByLap[41]['inMs'] === null && $rmPitByLap[41]['outMs'] === null && $rmPitByLap[41]['endLap'] === 41,
+	'pit stops: a stop without entry times has its duration and no in or out');
+check($rmPitByLap[102]['endLap'] === 103 && $rmPitByLap[102]['durationMs'] === 94000 && $rmPitByLap[102]['inMs'] === 1796583602000 && $rmPitByLap[102]['outMs'] === 1796583696000,
+	'pit stops: a stop over two laps keeps both, with entry and exit as UTC ms (13:00:02 and 13:01:36 at UTC-6)');
+check($rmPitJ['live'] === false, 'pit stops: a finished session says so');
+db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE cache_key = 'rm-pits:540:35'");
+$rmPitStopsCall();
+check(count($rmPitFetches) === 1, 'pit stops: a finished session\'s report is kept for good, not fetched again');
+$rmPitLive = json_decode($rmPitReport, true);
+$rmPitLive['sessionStillLive'] = true;
+$rmPitReport = json_encode($rmPitLive);
+\RaceWorks\Http::$fetch = function (string $url) use (&$rmPitFetches, &$rmPitReport) { $rmPitFetches[] = $url; return $rmPitReport; };
+db()->run("DELETE FROM feed_cache WHERE cache_key = 'rm-pits:540:35'");
+$rmPitStopsCall();
+$rmPitStopsCall();
+check(count($rmPitFetches) === 2 && $tsJ($rmPitStopsCall())['live'] === true, 'pit stops: a live session\'s report is shared between requests inside its short cache time');
+db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 60 SECOND) WHERE cache_key = 'rm-pits:540:35'");
+$rmPitStopsCall();
+check(count($rmPitFetches) === 3, 'pit stops: and read again once that time has passed');
+\RaceWorks\Http::$fetch = fn (string $url) => null;
+db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 60 SECOND) WHERE cache_key = 'rm-pits:540:35'");
+check($rmPitStopsCall()->status === 200, 'pit stops: Red Mist unreachable, the last copy is used');
+db()->run("DELETE FROM feed_cache WHERE cache_key = 'rm-pits:540:35'");
+check($rmPitStopsCall()->status === 404, 'pit stops: Red Mist unreachable and nothing kept, 404');
+\RaceWorks\Http::$fetch = null;
+$rmPitNoCar = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'name' => 'No car', 'race_length_ms' => 3600000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000]);
+check($tsCall('GET', '/strategy/' . $rmPitNoCar . '/pit-stops.json', $tsViewer)->status === 404, 'pit stops: a sheet with no car number has none');
+
 // The bridge's Red Mist items for an event timed only by Red Mist: filed by the event's Red Mist id.
 $rmBrNow = (int) floor(microtime(true) * 1000);
 $rmBrEvent = $a->insert('events', ['name' => 'Red Mist only today', 'start_date' => gmdate('Y-m-d', time() - 86400), 'end_date' => gmdate('Y-m-d', time() + 86400), 'redmist_event' => 777]);

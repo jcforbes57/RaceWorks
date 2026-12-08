@@ -696,6 +696,33 @@ final class StrategyController {
 	}
 
 	/**
+	 * Our car's pit stops from Red Mist's pit report for the session this sheet's laps were timed in:
+	 * {stops: [{lap, endLap, inMs, outMs, durationMs}], live, fetched_at}, or 404 when the sheet has no car
+	 * number, no Red Mist lap, or Red Mist has no report. The window reads it for each stop's total time.
+	 */
+	public function pitStops(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$car = $plan['entry_id'] ? scope()->one('SELECT race_number FROM event_entries WHERE team_id = :team_id AND id = :e', ['e' => $plan['entry_id']]) : null;
+		$key = scope()->one(
+			"SELECT tl.session_key FROM strategy_laps sl JOIN timing_laps tl ON tl.id = sl.timing_lap_id
+			 WHERE sl.team_id = :team_id AND sl.plan_id = :p AND sl.deleted_at IS NULL AND tl.source = 'redmist'
+			 GROUP BY tl.session_key ORDER BY COUNT(*) DESC LIMIT 1",
+			['p' => $plan['id']],
+		);
+		$ids = $key ? \RaceWorks\RedMistPitStops::idsOf((string) $key['session_key']) : null;
+		$number = $car ? trim((string) $car['race_number']) : '';
+		$got = $ids !== null && $number !== '' ? \RaceWorks\RedMistPitStops::report($ids[0], $ids[1]) : null;
+		if ($got === null) {
+			return Response::json(['error' => 'No Red Mist pit report for this sheet'], 404);
+		}
+		return Response::json([
+			'stops' => \RaceWorks\RedMistPitStops::stopsOf($got['report'], $number),
+			'live' => ($got['report']['sessionStillLive'] ?? false) === true,
+			'fetched_at' => $got['fetched_at'] * 1000,
+		]);
+	}
+
+	/**
 	 * Official laps for this sheet's car, sent by the page's live timing
 	 * (field-timing.js, Red Mist or Race Monitor): {session: {key, name}, car, sent_ms, laps:
 	 * [{lap, lap_ms, total_ms, crossed_ms}]}. crossed_ms is on the browser's
