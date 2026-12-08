@@ -1187,7 +1187,7 @@
 		if (gt) { notes.push(gt.why ? 'Pit ghost: ' + gt.why : ghostMapNote(gt, c.car, loss)); }
 		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
 		// The explanation sits behind a ⓘ like every window's, closed until opened.
-		foot(body, 'field-map-key', ['Every car at its Red Mist GPS fix, on the track outline.', '#' + c.car + ' is large. The comparison set is labelled. The rest are faded.', 'Colour is class. The chips above show one class or all.',
+		foot(body, 'field-map-key', ['Every car at its live timing GPS fix, on the track outline.', '#' + c.car + ' is large. The comparison set is labelled. The rest are faded.', 'Colour is class. The chips above show one class or all.',
 			'Dashed outline: Red Mist marks the fix stale.', 'Cars in the pit lane are listed beside the map, with state and time in the pit.', 'Car pointer: a line from the track’s centre to our car.'].concat(notes));
 	}
 

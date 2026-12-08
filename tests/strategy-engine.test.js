@@ -2063,6 +2063,7 @@ test('stint averages and the stop time\'s green median use the one green-lap rul
 	const st = S.stopTime({ rows: r.rows, windows: [{ stop: 1, earliest: 30, latest: 34 }], lap: 4, fuelLeft: 60, reserve: 2, burnRate: 2, paceMs: 99000,
 		timeLeftMs: 1e7, nowMs: 1e6, lastCrossingMs: 1e6, liveFlag: null, cautionRateKnown: true });
 	assert.strictEqual(st.lapMs, 97000, 'median of the 3 green racing laps (with the start lap it would be 97.5 s)');
+});
 
 test('pressure readings: any hot, bled, average or weather value counts; empty does not', () => {
 	const P = ['FL', 'FR', 'RL', 'RR'];

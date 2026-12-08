@@ -263,7 +263,7 @@
 				cls: 'tm-car ' + (isUs ? 'tm-us' : 'fm-c' + (Math.max(classIds.indexOf(String(c.classId)), 0) % 6)) + (!isUs && T.classTreatment(c.classId, fClass, setting).muted ? ' tm-muted' : '') +
 					(p.est ? ' tm-est' : '') + (p.held ? ' tm-held' : '') + (p.pit ? ' tm-pit' : '') + (isUs || near[c.id] ? ' tm-label' : ''),
 				title: '#' + c.number + (c.name ? ' ' + c.name : '') + cname +
-					(p.est ? ' · estimated from its last crossing' + (p.held ? ', held short of the line until it crosses' : '') : p.redMist ? ' · Red Mist GPS' + (p.pit ? ', pit lane: ' + p.pit : '') : ' · GPS') +
+					(p.est ? ' · estimated from its last crossing' + (p.held ? ', held short of the line until it crosses' : '') : p.redMist ? ' · live timing GPS' + (p.pit ? ', pit lane: ' + p.pit : '') : ' · GPS') +
 					(near[c.id] ? ' · ' + near[c.id] + ' of us in class' : '')
 			}, r);
 			if (anim) { anim.bind(c.id, mark); }
@@ -282,7 +282,7 @@
 		if (gps) {
 			notes.push(who + ': GPS, ' + Math.max(0, Math.round(((now + skewMs) - gps.utc) / 1000)) + ' s old' + (gps.speed_mps > 0 ? ', moved on by its speed.' : '.'));
 		} else if (usFix) {
-			notes.push(who + ': Red Mist GPS (no fresh fix from our logger).');
+			notes.push(who + ': live timing GPS (no fresh fix from our logger).');
 		} else if (us) {
 			notes.push(who + ': no GPS fix, so estimated from timing like the others (dashed).');
 		} else if (usNumber) {
@@ -293,7 +293,7 @@
 		} else if (!cars.length) {
 			notes.push('No live timing session: other cars show once Race Monitor sends one (Live timing light).');
 		} else if (fixed) {
-			notes.push('Other cars: Red Mist GPS (solid), on the outline nearest the fix.');
+			notes.push('Other cars: live timing GPS (solid), on the outline nearest the fix.');
 			notes.push('Any without a fix are estimated from their last line crossing (dashed).');
 		} else {
 			notes.push('Other cars are estimated from their last line crossing and recent green laps (dashed).');
