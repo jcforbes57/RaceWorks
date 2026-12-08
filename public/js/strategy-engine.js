@@ -1761,7 +1761,7 @@
 	}
 
 	/** The green racing laps rule in words, for the footnote under every rate worked out from them. */
-	var GREEN_LAPS_RULE = 'Green racing laps: green all the way round. Not lap 1, a pit lap, the lap after one, a pace lap or an excluded lap.';
+	var GREEN_LAPS_RULE = 'Green racing laps: all green, not lap 1, pit, out, pace or excluded laps.';
 
 	/**
 	 * The one rule for a green racing lap, used by every pace and rate on the

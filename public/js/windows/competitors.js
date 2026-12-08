@@ -142,7 +142,7 @@
 		t.appendChild(tb);
 		wrap.appendChild(t);
 		body.appendChild(wrap);
-		foot(body, 'battle-help', b.footnote.concat(c.lapsLeft === null ? 'No finish lap for this car: the window is 10 laps and the flag is no horizon.' : 'Laps to the flag: ' + c.lapsLeft + ', from the sheet.'));
+		foot(body, 'battle-help', b.footnote.concat(c.lapsLeft === null ? 'No finish lap for this car: the window is 10 laps.' : 'Laps to the flag: ' + c.lapsLeft + ', from the sheet.'));
 	}
 
 	// ── Gap evolution ───────────────────────────────────────────────────────
@@ -155,9 +155,23 @@
 	 * the car picked there, else the one directly ahead in the set, else the
 	 * first. Returns the car, or null (with a note) when the set is empty.
 	 */
-	function rivalBar(body, c, id) {
+	/** An option for a car in our class: "#11 · P12 · +3.4 s", the gap from ours (+ behind us). */
+	function classLabel(x) { return '#' + x.car + ' · P' + x.pos + (x.gapMs === null ? '' : ' · ' + signed(x.gapMs / 1000) + ' s'); }
+
+	/**
+	 * The bar's car picker. wide: any car in our class, nearest first, each with its place and gap; otherwise the
+	 * comparison set. The picker is made once and its options are changed in place; while it has the focus the order
+	 * is kept, so a position change cannot move the car under an open list.
+	 */
+	function rivalBar(body, c, id, wide) {
 		var choices = id === 'gap-evolution' ? c.setFor(id) : c.set;
-		if (!choices.length) { note(body, 'No car to follow: pick a comparison set in the top bar.'); return null; }
+		var labels = {};
+		if (wide) {
+			var cc = FR.classChoices(c.session, c.car);
+			choices = cc.map(function (x) { return x.car; });
+			cc.forEach(function (x) { labels[x.car] = classLabel(x); });
+		}
+		if (!choices.length) { note(body, wide ? 'No other car in our class yet.' : 'No car to follow: pick a comparison set in the top bar.'); return null; }
 		if (choices.indexOf(rivalOf[id]) < 0) {
 			var us = c.session.byNumber(c.car);
 			var ahead = choices.filter(function (n) { var x = c.session.byNumber(n); return x && x.classId === us.classId && (x.position || 999) < (us.position || 999); });
@@ -174,7 +188,11 @@
 			return b;
 		});
 		bar.firstChild.textContent = '#' + c.car + ' vs ';
-		K.options(bar.lastChild, choices.map(function (n) { return { value: n, label: '#' + n }; }), rivalOf[id]);
+		var sel = bar.lastChild;
+		if (wide && sel.ownerDocument.activeElement === sel) {
+			choices = K.frozenOrder(Array.prototype.map.call(sel.options, function (o) { return o.value; }), choices);
+		}
+		K.options(sel, choices.map(function (n) { return { value: n, label: labels[n] || '#' + n }; }), rivalOf[id]);
 		return rivalOf[id];
 	}
 
@@ -195,7 +213,7 @@
 		body.appendChild(sum);
 		body.appendChild(chart(g, last.lap + 10));
 		foot(body, 'gap-evolution-help', ['Gap to #' + gapRival + ' over the last 30 laps and the next 10.', 'Gap: #' + gapRival + '’s race time minus ours at each lap count. + means they are behind.', 'Bars: our gain that lap.',
-			'Filled dots: laps green for both.', 'Dashed line: the projection, a least squares fit over the last 10 filled dots.', window.RWStrategy.GREEN_LAPS_RULE]);
+			'Filled dots: laps green for both.', 'Dashed line: the projection, fitted to the last 10 filled dots.', window.RWStrategy.GREEN_LAPS_RULE]);
 	}
 
 	function chart(g, toLap) {
@@ -260,7 +278,7 @@
 	function whoCell(x) { return el('td', 'muted small', 'S' + x.stint + (x.driver ? ' · ' + x.driver : '')); }
 
 	function drawHeadToHead(body, c) {
-		var rival = rivalBar(body, c, 'head-to-head');
+		var rival = rivalBar(body, c, 'head-to-head', true);
 		if (!rival) { return; }
 		var h = FR.headToHead(c.session, c.car, rival);
 		if (!h.rows.length) { body.appendChild(el('p', 'muted small', 'No laps in common yet.')); return; }
@@ -369,7 +387,7 @@
 		if (!r.drivers.length) { note(body, 'No laps with a driver on the sheet yet.'); return; }
 		var wrap = el('div', 'table-scroll');
 		var table = el('table', 'grid driver-report');
-		var cols = [['Driver', ''], ['Stints', 'num'], ['Laps', 'num'], ['Drive', 'num'], ['Green', 'num'], ['Best 5', 'num'], ['IQR', 'num'], ['Fall-off', 'num'], ['In', 'num'], ['Out', 'num']];
+		var cols = [['Driver', ''], ['Stints', 'num'], ['Laps', 'num'], ['Drive', 'num'], ['Green', 'num'], ['Best 5', 'num'], ['IQR', 'num'], ['Fall-off', 'num'], ['Pit in', 'num'], ['Pit out', 'num']];
 		var head = el('tr');
 		cols.forEach(function (x) { head.appendChild(el('th', x[1], x[0])); });
 		var thead = el('thead');
@@ -396,9 +414,11 @@
 			tr.appendChild(el('td', 'num mono', f.iqrMs === null ? '' : (f.iqrMs / 1000).toFixed(2)));
 			var fo = f.falloffMsPerLap;
 			tr.appendChild(el('td', 'num mono' + (fo === null ? '' : fo > 100 ? ' bad' : fo < -100 ? ' good' : ''), fo === null ? '' : signed(fo / 1000, 2)));
-			[['inLapMs', 'inLaps'], ['outLapMs', 'outLaps']].forEach(function (k) {
-				var td = el('td', 'num mono', paceText(f[k[0]]));
-				if (f[k[1]]) { td.title = Math.round(f[k[1]]) + ' laps'; }
+			[['inLossMs', 'inLaps', 'inLapMs', 'in-lap'], ['outLossMs', 'outLaps', 'outLapMs', 'out-lap']].forEach(function (k) {
+				var none = f[k[0]] === null;
+				var td = el('td', 'num mono', none ? '—' : signed(f[k[0]] / 1000, 1));
+				var n = Math.round(f[k[1]]);
+				td.title = none ? 'No green-flag stops' : n + (n === 1 ? ' green-flag stop' : ' green-flag stops') + '; median ' + k[3] + ' ' + paceText(f[k[2]]);
 				tr.appendChild(td);
 			});
 			tb.appendChild(tr);
@@ -443,7 +463,7 @@
 		var ourPace = FR.laps(c.session, c.car) ? FR.laps(c.session, c.car).greenMs : null;
 		if (ourCar && ourCar.totalMs !== null && ourPace) { body.appendChild(cycleChart(rows, ourCar, ourPace)); }
 		foot(body, 'pit-cycle-help', ['When each car’s next stop should fall, if it stays green.', 'Window: the laps, in each car’s own count, its next stop should fall in.', 'Ours: the run sheet’s next stop window. With none yet, worked out as theirs.',
-			'Theirs: from their shortest to their longest full tank so far, in laps run on it.', 'A tank cut short by a caution stop understates it, so the class’s usual longest tank is the latest.',
+			'Theirs: from their shortest to their longest full tank so far, in laps.', 'A caution can cut a tank short.', 'So a window never closes before the class’s usual longest tank.',
 			'Timeline: every window at each car’s green pace, in our laps from now.', 'Shaded: where a rival’s window overlaps ours.'].concat(FR.sourceItems(FR.laps(c.session, c.car) ? FR.laps(c.session, c.car).source : 'inferred')));
 	}
 
@@ -957,13 +977,13 @@
 			'Loses to: the cars that get ahead while we are in the pits.',
 			'Best: the highest rejoin place. If all match, it says no difference.',
 			'Strip: time runs left to right. Filled dot is us, hollow dots are the stops.',
-			'Ringed P: due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps. Hover it to see where its stop drops it.',
+			'Ringed P: due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps.', 'Hover it to see where its stop drops it.',
 			'Stop time: ' + loss.note + '.',
-			'Box in N laps: place is from the projected field, the dot sits on today’s gaps.',
+			'Box in N laps: place is from the projected field.', 'Its dot sits on today’s gaps.',
 			'Under yellow: the stop costs less, since the field is slow.',
 			'Fuel only, Full fill: pit lane plus the longer of minimum stop and fuel time.',
 			'An action the plan has no figure for is left out, and says what to set.'
-		].concat(FR.laps(c.session, c.car) ? [FR.sourceNote(FR.laps(c.session, c.car).source)] : []) });
+		].concat(FR.laps(c.session, c.car) ? FR.sourceItems(FR.laps(c.session, c.car).source) : []) });
 	}
 
 	// ── Crossing order ──────────────────────────────────────────────────────
@@ -1030,7 +1050,7 @@
 		t.appendChild(tb);
 		wrap.appendChild(t);
 		body.appendChild(wrap);
-		foot(body, 'crossings-help', ['Each car’s line crossings, newest first.', 'Pos: the car’s place as it crossed, overall and in class.', 'Place = 1 + the cars that had finished that lap before it.', 'Arrow: the places it gained or lost on that lap.',
+		foot(body, 'crossings-help', ['Each car’s line crossings, newest first.', 'Pos: the car’s place as it crossed, overall and in class.', 'Place: one more than the cars that finished that lap first.', 'Arrow: the places it gained or lost on that lap.',
 			'#' + c.car + ' is orange. The comparison set is bold.'].concat(o.source ? FR.sourceItems(o.source) : []));
 	}
 
@@ -1085,7 +1105,7 @@
 			g.appendChild(label);
 			root.appendChild(g);
 		});
-		return p.points.length ? 'Rings: where each car closing on us reaches #' + c.car + ' at current rates (Cars closing), from ' + (p.from === 'gps' ? 'our GPS fix' : 'our last line crossing') + ' at our green pace.' : '';
+		return p.points.length ? 'Rings: where each closing car reaches #' + c.car + ', from ' + (p.from === 'gps' ? 'our GPS fix' : 'our last line crossing') + ' at green pace.' : '';
 	}
 
 	var GHOST_PREF = 'rw.screen.fieldmap.ghost';
@@ -1219,7 +1239,7 @@
 		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
 		// The explanation opens from the window's "?", like every window's.
 		foot(body, 'field-map-key', ['Every car at its live timing GPS fix, on the track outline.', '#' + c.car + ' is large. The comparison set is labelled. The rest are faded.', 'Colour is class. The chips above show one class or all.',
-			'Dashed outline: Red Mist marks the fix stale.', 'Cars in the pit lane are listed beside the map, with state and time in the pit.', 'Car pointer: a line from the track’s centre to our car.'].concat(notes));
+			'Dashed outline: Red Mist marks the fix stale.', 'Pit-lane cars are listed beside the map, with state and time in the pit.', 'Car pointer: a line from the track’s centre to our car.'].concat(notes));
 	}
 
 	// ── Windows ─────────────────────────────────────────────────────────────
@@ -1246,16 +1266,19 @@
 		try {
 			var c = context();
 			c.top = p.top;
-			p.top.hidden = true;
+			K.begin(p.top);
 			if (WV && VS_WINDOWS.indexOf(id) >= 0) { WV.bar(p.top, hub, id, K); }
 			K.run(host, function () {
 				if (c.why && !NO_FIELD[id]) { note(p.view, c.why); return; }
+				var ended = FR.afterEnd(id, (hub.get('sheet') || {}).session);
+				if (ended) { note(p.view, ended); return; }
 				DRAW[id](p.view, c);
 			});
 		} catch (e) {
 			if (window.console) { console.warn(new Date().toISOString() + ' ' + TITLES[id] + ' window: ' + e.message); }
 			note(p.view, TITLES[id] + ' couldn’t be worked out from this timing (' + e.message + ').');
 		}
+		K.settle(p.top);
 	}
 	function soon() {
 		Object.keys(open).forEach(function (id) {

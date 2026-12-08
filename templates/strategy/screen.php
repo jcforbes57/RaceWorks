@@ -9,7 +9,7 @@
 $fuel = fuel_unit();
 $mode = $plan['mode'] ?? 'race';
 $modeName = ['practice' => 'Practice / testing', 'qualifying' => 'Qualifying', 'race' => 'Race'][$mode];
-$window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' => $plan, 'mode' => $mode, 'fuel' => $fuel, 'event' => $event, 'entry' => $entry, 'fieldTiming' => $fieldTiming, 'rateRows' => $rateRows]);
+$window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' => $plan, 'mode' => $mode, 'fuel' => $fuel, 'event' => $event, 'entry' => $entry, 'fieldTiming' => $fieldTiming, 'rateRows' => $rateRows, 'screen' => true]);
 ?>
 <link rel="stylesheet" href="<?= e(asset('vendor/dockview/dockview.css')) ?>">
 <link rel="stylesheet" href="<?= e(asset('css/screen.css')) ?>">
@@ -94,6 +94,7 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 <script src="<?= e(asset('js/inline-edit.js')) ?>" defer></script>
 <script src="<?= e(asset('js/rw-menu.js')) ?>" defer></script>
 <script src="<?= e(asset('js/rw-help.js')) ?>" defer></script>
+<script src="<?= e(asset('js/scroll-keep.js')) ?>" defer></script>
 <script src="<?= e(asset('js/sheet-layout.js')) ?>" defer></script>
 <script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>
 <script src="<?= e(asset('js/track-map-core.js')) ?>" defer></script>
@@ -112,6 +113,7 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 <script src="<?= e(asset('js/strategy.js')) ?>" defer></script>
 <script src="<?= e(asset('js/stop-records-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/window-goto.js')) ?>" defer></script>
+<script src="<?= e(asset('js/plan-inputs-core.js')) ?>" defer></script>
 <script src="<?= e(asset('js/windows/sheet-panels.js')) ?>" defer></script>
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
 <script src="<?= e(asset('js/race-control.js')) ?>" defer></script>

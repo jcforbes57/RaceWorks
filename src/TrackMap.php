@@ -24,6 +24,9 @@ final class TrackMap {
 	private const MPS_PER_MPH = 0.44704;
 	/** How many of the newest samples are searched for a GPS fix. */
 	private const FIX_TRIES = 5;
+	/** How far back (ms) and how many fixes fixHistory returns: enough laps for the lap clock's usual and best. */
+	public const HISTORY_MS = 3 * 3600 * 1000;
+	public const HISTORY_MAX = 12000;
 
 	/** Where the bundled outlines are (tests point it elsewhere). */
 	public static ?string $bundledDir = null;
@@ -115,6 +118,40 @@ final class TrackMap {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Our car's stored GPS fixes, oldest first, as [utc ms, lat, lon]: what the lap clock replays after a reload to
+	 * rebuild its usual and best sector times. The newest HISTORY_MAX within HISTORY_MS of now; [] without a car or channels.
+	 *
+	 * @return list<array{0: int, 1: float, 2: float}>
+	 */
+	public static function fixHistory(Scope $s, array $plan, int $nowMs): array {
+		$assetId = $plan['entry_id'] ? $s->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $plan['entry_id']]) : null;
+		if (!$assetId) {
+			return [];
+		}
+		$session = $s->one('SELECT id, channels_json FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :a ORDER BY last_seen_at DESC LIMIT 1', ['a' => $assetId]);
+		if ($session === null) {
+			return [];
+		}
+		$ch = Live::channels(json_decode((string) $session['channels_json'], true) ?: []);
+		if ($ch['lat'] === null || $ch['lon'] === null) {
+			return [];
+		}
+		$rows = $s->all(
+			'SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at >= :since ORDER BY at DESC LIMIT ' . self::HISTORY_MAX,
+			['s' => $session['id'], 'since' => Telemetry::dt($nowMs - self::HISTORY_MS)],
+		);
+		$out = [];
+		foreach (array_reverse($rows) as $r) {
+			$d = json_decode((string) $r['data_json'], true) ?: [];
+			$fix = Live::fix($d[$ch['lat']] ?? null, $d[$ch['lon']] ?? null);
+			if ($fix !== null) {
+				$out[] = [Live::dtMs((string) $r['at']), $fix[0], $fix[1]];
+			}
+		}
+		return $out;
 	}
 
 	/** Our car's newest GPS fix and its speed in m/s (null without a speed channel), while it is fresh (Live::SAMPLE_FRESH_MS). */

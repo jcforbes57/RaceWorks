@@ -2262,6 +2262,9 @@ $a->execute("UPDATE telemetry_samples SET data_json = REPLACE(data_json, '\"Pred
 $tmQ = TrackMap::forPlan($a, $tmPlan, $lvNow);
 check($tmQ['car']['predicted_ms'] === 147750 && $tmQ['car']['predicted_utc'] < $tmQ['car']['utc'], 'track map: a newest sample without PredTime still reports the prediction of the sample before it, with that sample\'s time');
 check(TrackMap::forPlan($a, $tmPlan, $lvNow + Live::SAMPLE_FRESH_MS + 5000)['car'] === null, 'track map: a fix older than the freshness window is not shown as where the car is');
+$tmH = TrackMap::fixHistory($a, $tmPlan, $lvNow);
+check(count($tmH) > 3 && $tmH === array_values($tmH) && $tmH[0][0] < $tmH[count($tmH) - 1][0] && $tmH[count($tmH) - 1][0] === $tm['car']['utc'] && count($tmH[0]) === 3, 'track map: the stored fixes come oldest first as [utc, lat, lon], ending at the car\'s newest');
+check(TrackMap::fixHistory($a, $tmPlan, $lvNow + TrackMap::HISTORY_MS + 3600_000) === [], 'track map: fixes older than the history window are not returned');
 check(TrackMap::slug(' Circuit of the Americas ') === 'circuit-of-the-americas' && TrackMap::bundledByName(['', 'COTA']) !== null && TrackMap::bundledByName(['Circuit of the Americas']) !== null && TrackMap::bundledByName(['Road Atlanta', '']) === null, 'track map: bundled outlines are found by the track\'s name or short name');
 $tmCota = TrackMap::bundledByName(['COTA']);
 check(count($tmCota) >= TrackOutline::MIN_POINTS && count($tmCota) <= TrackOutline::MAX_POINTS && abs($tmCota[0][0] - 30.1319) < 0.0005 && abs($tmCota[0][1] + 97.6399) < 0.0005, 'track map: the bundled COTA outline starts on the start/finish line');
@@ -3652,6 +3655,9 @@ $a->update('events', $tsEvent, ['race_monitor_race' => null], false);
 check(preg_match('/<script[^>]+field-timing\.js/', $csLive) === 1 && preg_match('/<script[^>]+field-timing\.js/', $csLongLive) === 1, 'control screen: with live timing, every tab loads field-timing.js and opens its own timing connection, as the long page does');
 // The flag, the forecast and the feed lights are the alert strip's on the control screen, drawn once; the long page keeps them in its top bar.
 check(str_contains($csPage, 'id="alert-slots" hidden') && str_contains($csPage, 'id="strat-weather"') && str_contains($csPage, 'id="light-telemetry"') && !str_contains($csPage, 'id="rm-flag"'), 'control screen: the forecast and the feed lights wait to be moved into the alert strip, and there is no flag pill in the top bar');
+// The control screen's window header pops a window out; the long page's Track map has its own link to its page.
+$csMapPop = fn (string $page) => preg_match('#<details class="track-map"[^>]*>.*?</summary>#s', $page, $m) ? str_contains($m[0], '/strategy/' . $tsPlan . '/map"') : null;
+check($csMapPop($csPage) === false && $csMapPop($tsSheet) === true, 'track map: the long page has a Pop out link to the map page; the control screen\'s window has none (its header pops out)');
 check(!str_contains($tsSheet, 'id="alert-slots"') && str_contains($tsSheet, 'id="strat-weather"') && str_contains($tsSheet, 'id="light-telemetry"'), 'long page: the top bar still has the forecast and the feed lights');
 // Race sheets open on the control screen; each page has a visible link to the other.
 $sc = \RaceWorks\Controllers\StrategyController::class;

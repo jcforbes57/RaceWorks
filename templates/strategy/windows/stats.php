@@ -13,20 +13,17 @@
 	</div>
 	<p class="empty" id="stats-empty">No laps yet.</p>
 	<?php help_begin(); ?><p class="hint">Each driver's totals, from the laps actually run.</p><ul>
-		<li>Drive time: their race lap times added up. Pace laps are not counted.</li>
+		<li>Drive time: their lap times added up. Pace laps are not counted.</li>
 		<li>Longest stretch: most time in the car without getting out. Pace laps count.</li>
-		<li>A fuel stop where the driver stays in does not break a stretch.</li>
-		<li>In car now: the current driver's stretch, under the max drive time rule (as the Driver time card).</li>
-		<li>A pit row is the driver getting in. A known stop time splits the lap there.</li>
-		<li>The part of a split lap before the stop goes to the driver getting out.</li>
-		<li>Avg green: leaves out yellow, pace, in- and out-laps.</li>
-		<li><?= e($fuel) ?>/lap: measured, never the planned rate.</li>
-		<li>It comes from fuel put back at a full-to-full stop, or the latest dash reading in a stint.</li>
-		<li>That rate is shared across the laps driven in the stint, pace laps too.</li>
-		<li>Laps measured: how many laps that covers.</li>
-		<li>Suggested columns (driver fuel rates): measured from pairs of dash readings in a stint under one flag.</li>
-		<li>A suggestion needs 2 pairs and 8 laps.</li>
-		<li>More than 20% from the measured figure: marked "check".</li>
-		<li>Suggestions only: Use puts one in the driver's rate box, and Save rates applies it.</li>
+		<li>In car now: the current driver's stretch, against the max drive time.</li>
+		<li>A stop where the driver stays in does not break a stretch.</li>
+		<li>A known stop time splits the pit lap.</li>
+		<li>The part before the stop goes to the driver getting out.</li>
+		<li>Avg green: leaves out yellow, pace, in and out laps.</li>
+		<li><?= e($fuel) ?>/lap: measured from a full-to-full stop or the dash, never the plan.</li>
+		<li>Laps measured: how many laps that rate covers.</li>
+		<li>Suggested columns need 2 dash pairs and 8 laps under one flag.</li>
+		<li>"check": more than 20% from the measured figure.</li>
+		<li>Suggestions only: Use fills the box, Save rates applies it.</li>
 	</ul><?php help_end('stats-help'); ?>
 </section>

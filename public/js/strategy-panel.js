@@ -202,14 +202,15 @@
 		node.appendChild(wrap);
 		var f = inp.fit;
 		node.appendChild(window.RWHelp.rich('driver-choice-help', 'Who should drive to the flag, from now at green pace.', [
-			'The driver in the car stays until the next fuel stop, then the chosen driver takes over.',
-			'If max drive time runs out, they are paired with the quickest driver with time left.',
-			'Pace = driver offset + fuel ' + f.a.toFixed(4) + ' s/lap since the fill (' + f.source.fuel + ') + tires ' + f.b.toFixed(4) + ' s/lap of tire age (' + f.source.tire + ').',
+			'The driver in the car stays until the next fuel stop.',
+			'Then the chosen driver takes over.',
+			'If max drive time runs out, they pair with the quickest driver with time left.',
+			'Pace: the driver\u2019s own, plus fuel ' + f.a.toFixed(4) + ' and tire ' + f.b.toFixed(4) + ' s per lap.',
 			'Fitted from ' + f.n + ' green laps' + (f.rmse ? ', ±' + f.rmse.toFixed(2) + ' s per lap' : '') + '.',
 			live ? 'Time to the flag uses the ' + field.clock + ' clock. Gaps are at the flag.' : '',
 			live ? 'Class cars come from Race Monitor' + (field.source === 'rivals' ? ', with the rivals module’s stop estimates.' : ': recent pace, assuming they stop as often as we do.') : '',
 			'Likely: margin over twice the pace uncertainty. Lean: over once. Toss-up: less.',
-			f.note ? 'Note: ' + f.note + '.' : '',
+			f.note ? f.note + '.' : '',
 			S.GREEN_LAPS_RULE]));
 		if (!inp.confound.ok) { node.appendChild(el('p', 'sp-warn', '† ' + inp.confound.note + ', so part of a driver’s pace here may be their tires’ age.')); }
 	}
@@ -347,7 +348,7 @@
 		node.appendChild(window.RWHelp.rich('tire-wear-help', 'Lap time against the age of the tires, one line per stint.', [
 			'A line that rises means the car got slower as the tires aged.',
 			'A stint on tires kept from the last stint starts further right.',
-			'Lap times have the fuel effect taken out: ' + f.a.toFixed(4) + ' s per lap since the fill (' + f.source.fuel + ').',
+			'Lap times have the fuel effect taken out: ' + f.a.toFixed(4) + ' s per lap since the fill.',
 			'Green laps only: no in-, out-, yellow or excluded laps, none over 5 s off the driver’s average.']));
 	}
 
@@ -388,7 +389,7 @@
 			' (tires ' + (age + toStop) + ' laps old at the next stop, ' + after.toFixed(0) + ' laps after it: gain ' + fmtS(t.gainS) + ' vs ' + fmtS(t.costS) + ' in the pits).'));
 		node.appendChild(window.RWHelp.rich('tires-now-help', 'Uses wear ' + t.b.toFixed(3) + ' s per lap of tire age.', [
 			'Source: ' + (inp.fit.wear ? 'fitted ' + signed(inp.fit.wear.b, 3) + (inp.fit.wear.se !== null ? ' ± ' + (2 * inp.fit.wear.se).toFixed(3) : '') + ', never below 0.' : t.source + '.'),
-			'New tires pay at ' + t.breakEvenB.toFixed(3) + ' s/lap of wear or more.',
+			'New tires are worth it at ' + t.breakEvenB.toFixed(3) + ' s/lap of wear or more.',
 			inp.confound.ok ? '' : inp.confound.note + '.']));
 	}
 
