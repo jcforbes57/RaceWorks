@@ -9,7 +9,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright-core');
-const { test, counts } = require('./_lib.js');
+const { test, counts, sharedScripts } = require('./_lib.js');
 
 const css = ['rw.css', 'screen.css'].map((f) => fs.readFileSync(path.join(__dirname, '../../public/css', f), 'utf8')).join('\n');
 const row = (n) => '<tr><td>' + n + '</td>' + Array.from({ length: 24 }, (_, i) => '<td style="min-width:90px">c' + i + '</td>').join('') + '</tr>';
@@ -180,6 +180,7 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 				+ '<div class="tm-bar"><div class="tm-classes"><button class="btn btn-small">ALL</button><button class="btn btn-small">GTO</button></div></div>'
 				+ '<div class="tm-stage"><svg class="tm-svg"></svg></div><p class="tm-lane muted small">Pit lane: #10 exiting.</p>'
 				+ '<div class="rw-help-src" hidden data-help="k"><div class="rw-help-body"><p>' + 'Long help text. '.repeat(80) + '</p></div></div></details></div></div></body>');
+			await sharedScripts(page, path.join(__dirname, '../..'));
 			await page.addScriptTag({ content: draw });
 			await page.evaluate(() => {
 				const d = document.querySelector('details.track-map'), svg = d.querySelector('.tm-svg');
