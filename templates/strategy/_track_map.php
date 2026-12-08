@@ -32,8 +32,16 @@ $full = !empty($full);
 	</div>
 	<p class="tm-lane muted small" hidden></p>
 	<?php help_begin(); ?>
+		<p class="hint">Every car at its place on the track outline.</p>
+		<ul>
+			<li>Orange: our car. Solid: our class. Faded: other classes.</li>
+			<li>Solid dot: GPS. Ours comes from our logger, the field's from Red Mist.</li>
+			<li>Dashed dot: estimated from the car's last line crossing and its recent green laps.</li>
+			<li>A dashed dot stops just short of the line until the car crosses.</li>
+			<li>Square: in the pit lane.</li>
+			<li>Car numbers show on hover, and always for us and the cars just ahead and behind in class.</li>
+		</ul>
 		<p class="tm-notes muted small"></p>
-		<p class="hint">Our car is orange, our class solid, other classes faded. A solid dot is GPS (ours from our logger, the field's from Red Mist); a dashed dot is estimated from the car's last line crossing and its recent green laps, and stops just short of the line until it crosses; a square is in the pit lane. Car numbers show on hover, and always for us and the cars just ahead and behind in class.</p>
 	<?php help_end('track-map-key'); ?>
 <?= $full ? '</section>' : '</details>' ?>
 <script src="<?= e(asset('js/map-feed.js')) ?>" defer></script>

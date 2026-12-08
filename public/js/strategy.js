@@ -125,9 +125,9 @@
 			var line = 'From the line after the fill: ' + fuel(r.dashOffset) + ' ' + U.fuel + ' were used before it ('
 				+ fuel(window.RWFuelAnchor.sinceFill(r.usedDash, r.dashOffset)) + ' since the fill'
 				+ (r.dashReading !== null && r.dashReading !== undefined ? ', ' + fuel(r.dashReading) + ' on the dash' : '') + ')';
-			who = who ? who + '. ' + line : line;
+			who = who ? who + '\n' + line : line;
 		}
-		return who && tip ? who + '. ' + tip : (who || tip);
+		return who && tip ? who + '\n' + tip : (who || tip);
 	}
 
 	// ── Columns of the lap table ────────────────────────────────────────────
@@ -204,7 +204,7 @@
 					return rate(r.dashRecent.rate) + ' ' + U.fuel + '/lap since lap ' + r.dashRecent.fromLabel + ' (' + r.dashRecent.laps + ' laps) \u00b7 stint ' + rate(r.dashRate) + ' over ' + r.dashLaps + ' laps' + (r.dashRecent.noisy ? ' (' + (r.dashRecent.cautionLaps ? 'recent includes caution laps' : 'recent differs from stint by ' + (r.dashRecent.diffPct === null ? 'a lot' : r.dashRecent.diffPct + '%') + (r.dashRecent.wholeLitres ? ': whole-litre dash' : '')) + ')' : '');
 				};
 				var anchorTip = r.dashAnchor && !(r.dashAnchor.check && r.dashAfterFill) ? window.RWFuelAnchor.describe(r.dashAnchor, rate) : '';
-				if (anchorTip) { return anchorTip + (r.dashRestart || r.dashAfterFill || !r.dashRate ? '' : '. ' + rates()); }
+				if (anchorTip) { return anchorTip + (r.dashRestart || r.dashAfterFill || !r.dashRate ? '' : '\n' + rates()); }
 				if (r.dashRestart) {
 					return 'Dash went down from ' + fuel(r.dashRestart.litres) + ' ' + U.fuel + ' (lap ' + r.dashRestart.label + '): stop not ticked? Assuming no fuel added: tick the stop and enter the fill.';
 				}
@@ -531,8 +531,8 @@
 		return {
 			text: fmtClock(ms),
 			cls: 'official-clock' + (o.stale ? ' stale' : '') + (off ? ' warn' : ''),
-			title: 'Race Monitor\'s time to go' + (o.session ? ' (' + o.session + ')' : '') + (o.stale ? ', not updated lately' : '')
-				+ (off ? '. The sheet\'s time left is ' + fmtClock(Math.abs(diff)) + (diff > 0 ? ' more' : ' less') + ': check the green time and session length in Settings.' : '')
+			title: 'Race Monitor\'s time to go' + (o.session ? ' (' + o.session + ')' : '') + (o.stale ? '\nNot updated lately.' : '')
+				+ (off ? '\nThe sheet\'s time left is ' + fmtClock(Math.abs(diff)) + (diff > 0 ? ' more' : ' less') + '.\nCheck the green time and session length in Settings.' : '')
 		};
 	}
 	function officialCell(box, s, extra) {
@@ -610,7 +610,7 @@
 			cls: est.caution ? 'warn' : '', closes: '', label: 'Pit by time' + tag,
 			title: 'Expecting ' + fmt(est.lapMs) + ' laps' + (est.caution ? ' under caution' : ' at green pace') + ', pit by lap ' + est.latestLap
 				+ (est.earliestLap !== est.latestLap ? ' (window from lap ' + est.earliestLap + ')' : '')
-				+ (est.caution ? '. Assumes ' + est.cautionLeft + ' more caution lap' + (est.cautionLeft === 1 ? '' : 's') + ', then green' : '')
+				+ (est.caution ? '\nAssumes ' + est.cautionLeft + ' more caution lap' + (est.cautionLeft === 1 ? '' : 's') + ', then green.' : '')
 		};
 		if (est.status === 'finish') {
 			return Object.assign(parts, { text: 'No stop needed', sub: 'fuel lasts to the flag', cls: 'good' });
@@ -650,7 +650,7 @@
 	// change), the driver time only when another driver gets in.
 	function stintCell(box, s, cls) {
 		readoutCell(box, 'Fuel stint', fmtClock(s.stintMs), cls);
-		box.lastChild.title = 'Time since the last pit stop or driver change. Restarts at every stop, even when the same driver stays in. Driver time counts from when the driver got in.';
+		box.lastChild.title = 'Time since the last pit stop or driver change.\nRestarts at every stop, even when the same driver stays in.\nDriver time counts from when the driver got in.';
 	}
 	function hoursMinutes(ms) {
 		var m = Math.round(ms / 60000);
@@ -699,8 +699,8 @@
 				text: 'driver change?',
 				name: 'Driver?', time: 'change?', max: '', stayed: worst,
 				cls: { over: 'bad' }[d.stayedState] || 'warn', sub: 'pit L' + d.changeAtPit + (stayed ? ' · ' + stayed + ' stayed? ' + hoursMinutes(d.stayedMs) : ''), note: 'set driver', noteRow: d.changeAtPit,
-				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver. A pit row holds the driver getting in; enter them there and the drive time picks up from that stop.'
-					+ (stayed ? ' Until then the time shown is ' + stayed + '’s if they stayed in.' : '')
+				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver.\nEnter the driver getting in on its pit row: the drive time picks up from that stop.'
+					+ (stayed ? '\nUntil then the time shown is ' + stayed + '’s, if they stayed in.' : '')
 			};
 		}
 		var name = d.driverId ? (driverNames[d.driverId] || 'Driver') : 'Driver?';
@@ -719,7 +719,7 @@
 			max: d.maxMs ? hoursMinutes(d.maxMs) : '',
 			sub: '',
 			note: notes.join('; '),
-			title: 'Time since ' + name + ' got in (from lap ' + d.firstLabel + '). Fuel stops with the same driver don’t restart it; pace laps and time in the pits count.'
+			title: 'Time since ' + name + ' got in (from lap ' + d.firstLabel + ').\nFuel stops with the same driver don’t restart it.\nPace laps and time in the pits count.'
 		};
 		if (!d.maxMs) { return parts; }
 		if (d.state === 'over') {
@@ -733,8 +733,8 @@
 			var crossing = lastCrossingMs(sheetRows) || serverNow();
 			var lap = d.changeLap !== null ? ' (~lap ' + d.changeLap + (underCaution() ? ' if green' : '') + ')' : '';
 			parts.sub = 'change by ~' + clockOfDay(crossing + d.leftMs) + lap;
-			parts.title += ' Max is reached at about ' + clockOfDay(crossing + d.leftMs) + ' by the clock.'
-				+ (d.changeLap !== null ? ' Lap ' + d.changeLap + ' is the last lap inside it at the average green lap, with the forecast’s fuel stops; under a caution the laps are slower, so it comes after the clock time.' : '');
+			parts.title += '\nMax is reached at about ' + clockOfDay(crossing + d.leftMs) + ' by the clock.'
+				+ (d.changeLap !== null ? '\nLap ' + d.changeLap + ' is the last lap inside it, at the average green lap and with the forecast’s fuel stops.\nUnder a caution the laps are slower, so it comes after the clock time.' : '');
 		}
 		return parts;
 	}
@@ -892,7 +892,7 @@
 			text: x.text,
 			note: 'official · ' + (!o.stale && S.isCautionFlagText(o.flag) ? 'under caution' : 'Race Monitor') + (o.stale ? ' (no update)' : ''),
 			cls: x.cls.replace('official-clock', '').trim(),
-			title: x.title + '. Our own clock: ' + own
+			title: x.title + '\nOur own clock: ' + own
 		};
 	}
 	function paintRaceClock(s) {
@@ -1167,7 +1167,7 @@
 			a.href = '/plans/' + planId + '/edit';
 			a.className = 'set-fill';
 			a.textContent = 'Set the fill time';
-			a.title = 'The fuel rig needs the time to fill an empty tank (Plan settings); until then the seconds figures are blank';
+			a.title = 'The fuel rig needs the time to fill an empty tank (Plan settings).\nUntil then the seconds figures are blank.';
 			figs.push(a);
 			return;
 		}
@@ -2649,7 +2649,7 @@
 	function feedLightTitle(light) {
 		var on = light.getAttribute('data-on') === '1';
 		var detail = light.getAttribute('data-detail') || '';
-		light.title = light.getAttribute('data-label') + ' ' + (on ? 'on' : 'off') + (detail ? ': ' + detail : '') + ' (click for detail' + (boot.canEdit ? ' and the switch' : '') + ')';
+		light.title = light.getAttribute('data-label') + ' ' + (on ? 'on' : 'off') + (detail ? ': ' + detail : '') + '\nClick for detail' + (boot.canEdit ? ' and the switch' : '') + '.';
 	}
 	window.RW = window.RW || {};
 	RW.feedLightTitle = feedLightTitle;

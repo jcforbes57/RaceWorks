@@ -7,6 +7,11 @@ function test(name, fn) {
 	try { fn(); passed += 1; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
 }
 
+test('a block\'s parts keep the lead and the bullets that apply', () => {
+	assert.deepStrictEqual(H.parts('Shows X.', ['a', '', null, ' ', 'b']), { lead: 'Shows X.', items: ['a', 'b'] });
+	assert.deepStrictEqual(H.parts('Only a lead.'), { lead: 'Only a lead.', items: [] });
+});
+
 test('a saved state is read as it is, and nothing saved is every block closed', () => {
 	assert.deepStrictEqual(H.clean(null), { all: false, open: {} });
 	assert.deepStrictEqual(H.clean({ v: 1, all: false, open: ['a', 'b'] }), { all: false, open: { a: true, b: true } });

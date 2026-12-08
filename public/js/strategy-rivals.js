@@ -470,8 +470,9 @@
 		return e;
 	}
 	/** A paragraph of explanation behind a ⓘ (public/js/rw-help.js); plain text where that script is not loaded. */
-	function helpText(id, text) {
-		return typeof window !== 'undefined' && window.RWHelp ? window.RWHelp.text(id, text) : el('p', 'hint', text);
+	function helpRich(id, lead, items) {
+		if (typeof window !== 'undefined' && window.RWHelp) { return window.RWHelp.rich(id, lead, items); }
+		return el('p', 'hint', lead + ' ' + items.join(' '));
 	}
 	function lapText(s) {
 		if (s === null || s === undefined) { return ''; }
@@ -563,7 +564,12 @@
 		t.appendChild(body);
 		wrap.appendChild(t);
 		mountEl.appendChild(wrap);
-		mountEl.appendChild(helpText('rivals-help', 'Stops from lap times (a lap well over the field’s pace). Stint: median of completed stints; ? until a full stint is seen (\u2265: laps seen since this page connected, before a first stop). Finish Δ: at our finish lap, after everyone’s remaining stops.'));
+		mountEl.appendChild(helpRich('rivals-help', 'Each rival’s stops and stints, worked out from lap times.', [
+			'Stops: a lap well over the field’s pace.',
+			'Stint: median of completed stints.',
+			'?: no full stint seen yet.',
+			'≥: laps seen since this page connected, before a first stop.',
+			'Finish Δ: the gap at our finish lap, after everyone’s remaining stops.']));
 	}
 
 	/** A race, not practice or qualifying (Race Monitor's sort mode, the sheet's mode). */

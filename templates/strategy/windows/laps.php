@@ -30,13 +30,15 @@
 	</div>
 	<div class="field f-time">
 		<label for="f-lap">Lap time</label>
-		<input id="f-lap" name="lap" inputmode="decimal" placeholder="1:35.500" title="1:35.500, or on a phone 1.35.500 (dots stand in for the colon). Type g, y or p here to switch the flag">
+		<input id="f-lap" name="lap" inputmode="decimal" placeholder="1:35.500" title="Format 1:35.500. On a phone, 1.35.500 (dots stand in for the colon).
+Type g, y or p here to switch the flag.">
 	</div>
 	<div class="field">
 		<label class="check"><input type="checkbox" id="f-pit" name="pit"> Pit stop</label>
 	</div>
 	<div class="field pit-only" hidden>
-		<label class="check" title="The car left with a full tank: fuel added is kept for information and the sheet runs from the plan's usable capacity"><input type="checkbox" id="f-full" name="full" checked> Full tank</label>
+		<label class="check" title="The car left with a full tank.
+Fuel added is kept for information. The sheet runs from the plan's usable capacity."><input type="checkbox" id="f-full" name="full" checked> Full tank</label>
 	</div>
 	<div class="field f-num pit-only" hidden>
 		<label for="f-incar">In car after (<?= e($fuel) ?>)</label>
@@ -57,7 +59,8 @@
 	<div class="field pit-only f-corners" id="f-corners" hidden></div>
 	<div class="field f-num">
 		<label for="f-dash" title="The number on the car's dash: as the dash shows, since the driver's reset">Dash used (<?= e($fuel) ?>)</label>
-		<input id="f-dash" name="dash" inputmode="decimal" placeholder="dash" aria-describedby="f-dash-hint" title="The number on the car's dash: as the dash shows, since the driver's reset. The sheet's Used dash column shows it from the line after the fill, so the two differ.">
+		<input id="f-dash" name="dash" inputmode="decimal" placeholder="dash" aria-describedby="f-dash-hint" title="The number on the car's dash, since the driver's reset.
+The Used dash column counts from the line after the fill, so the two differ.">
 		<span id="f-dash-hint" hidden>As the dash shows, since the driver's reset.</span>
 	</div>
 	<div class="field f-notes">
