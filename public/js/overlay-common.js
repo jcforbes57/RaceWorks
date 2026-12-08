@@ -41,14 +41,14 @@
 		return ms < 0 ? { text: '−' + s, cls: 'faster' } : ms > 0 ? { text: '+' + s, cls: 'slower' } : { text: '±0.00', cls: 'even' };
 	}
 
-	// Race Monitor's and the FT200's flag names, lowercase fragments, per treatment. Checked in
-	// this order: "code 35" is never read as a yellow, and "checkered" (which holds "red") never as
-	// a red flag. The same words and order are in Live::FLAG_WORDS (src/Live.php), which blanks the
+	// Race Monitor's and the FT200's flag names, lowercase fragments (a RegExp: a whole word), per
+	// treatment. Checked in this order, so "code 35" is never read as a yellow. Red is the whole word,
+	// so "checkered" or "cleared" (which hold "red") is never a red flag. The same words and order are in Live::FLAG_WORDS (src/Live.php), which blanks the
 	// predicted lap under a caution, and in podium-tap's overlay.py.
 	var FLAG_WORDS = {
 		code35: ['code 35', 'code35', 'code-35', 'purple'],
 		checkered: ['finish', 'checker'],
-		red: ['red'],
+		red: [/\bred\b/],
 		code60: ['code 60', 'code60', 'code-60'],
 		yellow: ['yellow', 'fcy', 'caution', 'full course'],
 		white: ['white'],
@@ -60,7 +60,7 @@
 	function flagKind(name) {
 		var raw = String(name || '').toLowerCase();
 		for (var kind in FLAG_WORDS) {
-			if (FLAG_WORDS[kind].some(function (w) { return raw.indexOf(w) >= 0; })) { return kind; }
+			if (FLAG_WORDS[kind].some(function (w) { return w instanceof RegExp ? w.test(raw) : raw.indexOf(w) >= 0; })) { return kind; }
 		}
 		return null;
 	}

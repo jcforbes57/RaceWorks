@@ -27,14 +27,15 @@ final class Live {
 	public const DRIVER_FRESH_S = 10_800;
 
 	/**
-	 * Flag names as lowercase fragments, per kind, checked in this order: "code 35" is never read
-	 * as a yellow, and "checkered" (which holds "red") never as a red flag. The same words and
+	 * Flag names as lowercase fragments (one starting with "/" is a regex: a whole word), per kind,
+	 * checked in this order, so "code 35" is never read as a yellow. Red is the whole word, so
+	 * "checkered" or "cleared" (which hold "red") is never a red flag. The same words and
 	 * order as FLAG_WORDS in public/js/overlay-common.js and podium-tap's overlay.py.
 	 */
 	public const FLAG_WORDS = [
 		'code35' => ['code 35', 'code35', 'code-35', 'purple'],
 		'checkered' => ['finish', 'checker'],
-		'red' => ['red'],
+		'red' => ['/\bred\b/'],
 		'code60' => ['code 60', 'code60', 'code-60'],
 		'yellow' => ['yellow', 'fcy', 'caution', 'full course'],
 		'white' => ['white'],
@@ -49,7 +50,7 @@ final class Live {
 		$raw = strtolower((string) $name);
 		foreach (self::FLAG_WORDS as $kind => $words) {
 			foreach ($words as $w) {
-				if (str_contains($raw, $w)) {
+				if ($w[0] === '/' ? preg_match($w, $raw) === 1 : str_contains($raw, $w)) {
 					return $kind;
 				}
 			}

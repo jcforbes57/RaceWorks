@@ -2123,6 +2123,7 @@ check(Live::underCaution('Green', null, false) === false && Live::underCaution('
 check(!Live::underCaution('Checkered', null, false) && !Live::underCaution('Green', 'Checkered', false) && !Live::underCaution('Local Checkered', null, false) && !Live::underCaution('Finish', null, false)
 	&& Live::underCaution('Code 60', null, false) && Live::underCaution('code-60', null, false) && Live::underCaution('Red Flag', null, false), 'predicted lap: Checkered and Finish are the finish, not a red flag; Code 60 is a caution');
 check(array_map([Live::class, 'flagKind'], ['Checkered', 'Finish', 'Red', 'Code 60', 'Code 35', 'Purple', 'Yellow', 'Green', 'White', '']) === ['checkered', 'checkered', 'red', 'code60', 'code35', 'code35', 'yellow', 'green', 'white', null], 'Live::flagKind reads flag words as the overlay does');
+check(Live::flagKind('Cleared') === null && Live::flagKind('Tired') === null && !Live::underCaution('Cleared', null, false) && Live::flagKind('RED') === 'red' && Live::flagKind('Red-flag') === 'red', 'Live::flagKind: red is a whole word (Cleared and Tired are no red flag)');
 // The previous lap: official first, else the logger's latest whole lap; predicted lap and delta are null when 0 or absent.
 $a->execute('DELETE FROM telemetry_flags WHERE team_id = :team_id');
 $lvClear = Live::payload($a, $lvCarRow, $lvNow);

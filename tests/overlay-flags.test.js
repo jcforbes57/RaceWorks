@@ -71,6 +71,11 @@ test('every flag word that holds "red" without being a red flag reads as what it
 	['Checkered', 'Local Checkered', 'Checkered Flag'].forEach((w) => assert.strictEqual(state(w).kind, 'checkered', w));
 });
 
+test('red is a whole word: Cleared or Tired is no red flag, Red-flag and "RED" are', () => {
+	['Cleared', 'Tired'].forEach((w) => assert.deepStrictEqual([state(w).kind, state(w).loud], ['none', false], w));
+	['RED', 'Red-flag', 'Session red'].forEach((w) => assert.strictEqual(state(w).kind, 'red', w));
+});
+
 test('Code 60 is its own loud caution, labelled CODE 60', () => {
 	['Code 60', 'code60', 'CODE-60'].forEach((w) => {
 		const s = state(w);
