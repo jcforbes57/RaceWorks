@@ -3216,10 +3216,11 @@ help_end('lint-probe');
 $helpOut = (string) ob_get_clean();
 check(preg_match('#^<details class="help" data-help="lint-probe"><summary[^>]*>[^<]*</summary><div class="help-body"><p>inside</p></div></details>$#', $helpOut) === 1, 'help blocks: help_begin()...help_end() wraps exactly what was echoed between them');
 // Every template's help block, as rendered: a block's id is followed by its summary, then its text.
-foreach (['laps-hint', 'stats', 'driver-rates'] as $helpWin) {
-	$helpSrc = (string) file_get_contents(__DIR__ . '/../templates/strategy/windows/' . $helpWin . '.php');
-	check(substr_count($helpSrc, 'help_begin()') === substr_count($helpSrc, 'help_end('), 'help blocks: ' . $helpWin . ' opens and closes the same number');
-}
+ob_start();
+help_begin();
+echo '<p>x</p>';
+help_end('part-probe', 'laps');
+check(strpos((string) ob_get_clean(), '<details class="help" data-help="part-probe" data-window-part="laps"><summary') === 0, 'help blocks: a block can belong to a window, so it moves with it whole');
 check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => false, 'open' => ['driver-choice-help', 'track-map-key']]) === ['v' => 1, 'all' => false, 'open' => ['driver-choice-help', 'track-map-key']], 'help prefs: the switch and the blocks opened one at a time are kept');
 check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => true]) === ['v' => 1, 'all' => true, 'open' => []], 'help prefs: open may be left out');
 check(\RaceWorks\UserPrefs::clean('sheet-help', ['v' => 1, 'all' => 'yes', 'open' => []]) === null

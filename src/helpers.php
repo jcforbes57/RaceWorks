@@ -185,10 +185,11 @@ function help_begin(): void {
 	ob_start();
 }
 
-function help_end(string $id): void {
+/** $part: the window this block belongs to when a window's parts move with its root (data-window-part). */
+function help_end(string $id, string $part = ''): void {
 	// Take the buffer first: echoing the opening tag before ob_get_clean() would put it inside the buffer, and the text would come out ahead of its block.
 	$body = (string) ob_get_clean();
-	echo '<details class="help" data-help="', e($id), '"><summary title="What this means" aria-label="Help">ⓘ</summary><div class="help-body">', $body, '</div></details>';
+	echo '<details class="help" data-help="', e($id), '"', $part !== '' ? ' data-window-part="' . e($part) . '"' : '', '><summary title="What this means" aria-label="Help">ⓘ</summary><div class="help-body">', $body, '</div></details>';
 }
 
 /** A message for the next page; $undo: a form it offers as Undo (Flash::set). */
