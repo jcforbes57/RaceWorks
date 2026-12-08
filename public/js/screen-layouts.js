@@ -47,7 +47,7 @@
 				['laps'],
 				['boxes', 'above', 'laps', { height: 184 }],
 				['timeline', 'below', 'boxes', { height: 84 }],
-				['lap-clock', 'within', 'timeline'],
+				['lap-clock', 'right', 'timeline'],
 				['field', 'right', 'laps', { width: 560 }],
 				['rivals', 'within', 'field'],
 				['strategy', 'within', 'field'],

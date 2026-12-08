@@ -57,6 +57,11 @@ test('plan skips windows this sheet lacks; a step whose reference was skipped go
 	assert.deepStrictEqual(steps.find((s) => s.id === 'strategy'), { id: 'strategy', where: 'within', ref: 'rivals' });
 });
 
+test('Race engineer: the Lap clock sits beside the Timeline, not tabbed with it', () => {
+	assert.deepStrictEqual(L.plan('engineer', RACE).find((s) => s.id === 'lap-clock'), { id: 'lap-clock', where: 'right', ref: 'timeline' });
+	assert.strictEqual(L.PRESETS.filter((p) => p.steps.some((s) => s[0] === 'lap-clock' && s[1] === 'within')).length, 0);
+});
+
 test('Race engineer: the Track map is the last tab of the Field group, after Rivals and Strategy', () => {
 	const steps = L.plan('engineer', RACE);
 	assert.deepStrictEqual(steps.find((s) => s.id === 'track-map'), { id: 'track-map', where: 'within', ref: 'field' });
