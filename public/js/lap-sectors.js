@@ -18,7 +18,6 @@
 	var T = window.TrackMapCore, LS = window.LapSectors;
 	if (!box || !T || !LS) { window.RWLapSectors = { pred: function () { return null; }, apply: function () { return false; }, release: function () {} }; return; }
 	var url = box.getAttribute('data-map-url');
-	var IDLE_POLL_MS = 30000;
 	/** A segment narrower than this share of the lap shows only its number. */
 	var LABEL_MIN_SHARE = 0.09;
 
@@ -43,18 +42,10 @@
 	/** The lap clock line is on screen (the layout can hide it) and the tab is visible. */
 	function shown() { return !document.hidden && box.offsetParent !== null; }
 
-	// Wanted while the choice is on and the lap clock shows; a track with no boundaries is only looked at now and then.
-	var asked = 0;
-	function want() {
-		if (!shown()) { return false; }
-		if (!layoutOn()) { return true; }   // the pace fill reads the car's predicted lap from the same answer
-		if (fracs.length) { return true; }
-		if (Date.now() - asked < IDLE_POLL_MS) { return false; }
-		return true;
-	}
+	// Wanted whenever the lap clock shows: the sector bar and the pace fill (the car's predicted lap) both read the answer.
+	function want() { return shown(); }
 
 	function onData(d, skew) {
-		asked = Date.now();
 		if (skew !== null) { skewMs = skew; }
 		var key = (d.outline || []).length ? d.outline.length + ':' + d.outline[0].join(',') : '';
 		if (key !== trackKey) { trackKey = key; track = key ? T.build(d.outline) : null; fracsKey = ''; }
@@ -217,5 +208,5 @@
 
 	window.RWLapSectors = { pred: pred, apply: function (ctx) { return apply(ctx); }, release: function () { var l = box.querySelector('.lap-clock-line'); if (l) { release(l); } } };
 	document.addEventListener('rw:layout', function () { if (window.RWMapFeed) { window.RWMapFeed.poll(); } });
-	if (window.RWMapFeed) { window.RWMapFeed.subscribe(url, { want: want, onData: onData, onError: function () { asked = Date.now(); } }); }
+	if (window.RWMapFeed) { window.RWMapFeed.subscribe(url, { want: want, onData: onData, onError: function () {} }); }
 }());
