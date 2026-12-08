@@ -15,27 +15,35 @@ const js = fs.readFileSync(path.join(__dirname, '../../public/js/keep-view.js'),
 const html = '<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark">'
 	+ '<div class="dock-body" id="dock" style="width:500px;height:300px;overflow:auto"><div id="body"></div></div></div></body>';
 
-// What a competitor window does on every event: clear the body, build a picker and a wide table.
+// What a competitor window does on every event: the picker lives in the top bar (built once, its options brought
+// up to date), and the view under it is cleared and rebuilt with a wide table.
 const setup = () => {
 	window.draws = 0;
-	window.redraws = 0;
-	window.rebuild = function () {
-		const body = document.getElementById('body');
-		body.textContent = '';
-		const sel = document.createElement('select');
-		['a', 'b', 'c'].forEach((v) => { const o = document.createElement('option'); o.value = v; o.textContent = '#' + v; sel.appendChild(o); });
-		sel.value = window.picked || 'a';
-		sel.addEventListener('change', () => { window.picked = sel.value; });
-		body.appendChild(sel);
-		const wrap = document.createElement('div');
-		wrap.className = 'table-scroll';
-		wrap.style.cssText = 'width:300px;overflow:auto';
-		wrap.innerHTML = '<table><tr>' + Array.from({ length: 30 }, (_, i) => '<td style="min-width:80px">c' + i + '</td>').join('') + '</tr></table>';
-		body.appendChild(wrap);
-		window.draws++;
+	window.cars = ['a', 'b', 'c'];
+	window.picked = 'a';
+	window.redraw = function () {
+		const K = window.RWKeepView, host = document.getElementById('body'), p = K.parts(host);
+		p.top.hidden = true;
+		K.run(host, () => {
+			const bar = K.slot(p.top, 'rival', () => {
+				const b = document.createElement('div');
+				b.className = 'cw-bar';
+				const sel = document.createElement('select');
+				sel.addEventListener('change', () => { window.picked = sel.value; window.redraw(); });
+				b.appendChild(sel);
+				return b;
+			});
+			K.options(bar.querySelector('select'), window.cars.map((v) => ({ value: v, label: '#' + v })), window.picked);
+			p.view.textContent = '';
+			const wrap = document.createElement('div');
+			wrap.className = 'table-scroll';
+			wrap.style.cssText = 'width:300px;overflow:auto';
+			wrap.innerHTML = '<table><tr>' + Array.from({ length: 30 }, (_, i) => '<td style="min-width:80px">c' + i + '</td>').join('') + '</tr></table>';
+			p.view.appendChild(wrap);
+			window.draws++;
+		});
 	};
-	window.tick = (force) => window.RWKeepView.run(document.getElementById('body'), window.rebuild, () => { window.redraws++; window.tick(); }, force);
-	window.tick();
+	window.redraw();
 };
 
 (async () => {
@@ -45,37 +53,47 @@ const setup = () => {
 	await page.setContent(html);
 	await page.addScriptTag({ content: js });
 	await page.evaluate(setup);
-	const state = () => page.evaluate(() => ({ same: window.__sel === document.querySelector('select'), value: document.querySelector('select').value, focused: document.activeElement === document.querySelector('select'), x: document.querySelector('.table-scroll').scrollLeft, draws: window.draws, redraws: window.redraws }));
+	const state = () => page.evaluate(() => {
+		const sel = document.querySelector('select');
+		return { same: window.__sel === sel, value: sel.value, options: Array.from(sel.options).map((o) => o.value).join(','), focused: document.activeElement === sel, x: document.querySelector('.table-scroll').scrollLeft, draws: window.draws };
+	});
 	const mark = () => page.evaluate(() => { window.__sel = document.querySelector('select'); });
 
 	await test('a table scrolled sideways keeps its place through a rebuild', async () => {
 		await page.evaluate(() => { document.querySelector('.table-scroll').scrollLeft = 400; });
-		await page.evaluate(() => window.tick());
+		await page.evaluate(() => window.redraw());
 		assert.strictEqual((await state()).x, 400);
 	});
-	await test('a picker in use is left alone: same element, value, focus, scroll, and no rebuild', async () => {
-		await page.selectOption('select', 'c');
+	await test('a select that has focus, with nothing changed, does not stop the window drawing', async () => {
 		await page.focus('select');
 		await mark();
 		const before = (await state()).draws;
-		const drew = await page.evaluate(() => window.tick());
+		for (let i = 0; i < 3; i++) { await page.evaluate(() => window.redraw()); }
 		const s = await state();
-		assert.strictEqual(drew, false);
-		assert.deepStrictEqual([s.same, s.value, s.focused, s.x, s.draws], [true, 'c', true, 400, before]);
+		assert.strictEqual(s.draws, before + 3);
+		assert.deepStrictEqual([s.same, s.focused, s.x], [true, true, 400]);
 	});
-	await test('the rebuild waits for the picker to lose focus, then happens once', async () => {
-		await page.evaluate(() => window.tick());
-		await page.evaluate(() => document.querySelector('select').blur());
-		await page.waitForFunction(() => window.redraws === 1);
+	await test('a picked value survives a redraw: same element, value, focus', async () => {
+		await page.selectOption('select', 'c');
+		await mark();
+		await page.evaluate(() => window.redraw());
 		const s = await state();
-		assert.deepStrictEqual([s.same, s.value, s.x], [false, 'c', 400], 'drawn fresh with the chosen value, scroll kept');
+		assert.deepStrictEqual([s.same, s.value, s.focused], [true, 'c', true]);
 	});
-	await test('a change the person just made draws even while the picker has focus', async () => {
-		await page.focus('select');
-		const before = (await state()).draws;
-		assert.strictEqual(await page.evaluate(() => window.tick(true)), true);
-		assert.strictEqual((await state()).draws, before + 1);
+	await test('the option list follows the field: a car that joins appears, one that leaves goes, the pick and focus stay', async () => {
+		await mark();
+		await page.evaluate(() => { window.cars = ['a', 'b', 'c', 'd']; window.redraw(); });
+		let s = await state();
+		assert.deepStrictEqual([s.options, s.value, s.same, s.focused], ['a,b,c,d', 'c', true, true]);
+		await page.evaluate(() => { window.cars = ['a', 'c', 'd']; window.redraw(); });
+		s = await state();
+		assert.deepStrictEqual([s.options, s.value, s.same], ['a,c,d', 'c', true]);
 	});
+	await test('a bar with nothing in it is hidden', async () => {
+		const hidden = await page.evaluate(() => { const h = document.createElement('div'); document.body.appendChild(h); const p = window.RWKeepView.parts(h); return p.top.hidden && getComputedStyle(p.top).display === 'none'; });
+		assert.strictEqual(hidden, true);
+	});
+
 	// The Field table's changed-figure tint: it keeps fading when the next render changes nothing, and starts over when the figure changes again.
 	await page.setContent('<!doctype html><style>' + css + '</style><table class="ft-table"><tbody id="r"><tr><td id="a">1.0</td><td id="b">2.0</td></tr></tbody></table>');
 	await page.addScriptTag({ content: js });
