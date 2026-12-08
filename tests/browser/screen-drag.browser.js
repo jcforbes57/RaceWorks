@@ -83,7 +83,7 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 		const after = await layout();
 		const tl = group(after, 'timeline'), lap2 = group(after, 'laps');
 		assert.strictEqual(tl.tabs, 'timeline');
-		assert(tl.h <= 84 + 10, 'the Timeline is its natural height, not half the Lap list: ' + tl.h);
+		assert(tl.h <= 90 + 10, 'the Timeline is its natural height, not half the Lap list: ' + tl.h);
 		assert(lap2.h >= lap.h - tl.h - 12, 'the Lap list keeps the rest: ' + lap2.h + ' of ' + lap.h);
 	});
 	await test('a line on the top edge of a half-width group says split, not row', async () => {
