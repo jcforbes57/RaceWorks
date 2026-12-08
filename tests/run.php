@@ -2262,6 +2262,9 @@ $a->execute("UPDATE telemetry_samples SET data_json = REPLACE(data_json, '\"Pred
 $tmQ = TrackMap::forPlan($a, $tmPlan, $lvNow);
 check($tmQ['car']['predicted_ms'] === 147750 && $tmQ['car']['predicted_utc'] < $tmQ['car']['utc'], 'track map: a newest sample without PredTime still reports the prediction of the sample before it, with that sample\'s time');
 check(TrackMap::forPlan($a, $tmPlan, $lvNow + Live::SAMPLE_FRESH_MS + 5000)['car'] === null, 'track map: a fix older than the freshness window is not shown as where the car is');
+$tmH = TrackMap::fixHistory($a, $tmPlan, $lvNow);
+check(count($tmH) > 3 && $tmH === array_values($tmH) && $tmH[0][0] < $tmH[count($tmH) - 1][0] && $tmH[count($tmH) - 1][0] === $tm['car']['utc'] && count($tmH[0]) === 3, 'track map: the stored fixes come oldest first as [utc, lat, lon], ending at the car\'s newest');
+check(TrackMap::fixHistory($a, $tmPlan, $lvNow + TrackMap::HISTORY_MS + 3600_000) === [], 'track map: fixes older than the history window are not returned');
 check(TrackMap::slug(' Circuit of the Americas ') === 'circuit-of-the-americas' && TrackMap::bundledByName(['', 'COTA']) !== null && TrackMap::bundledByName(['Circuit of the Americas']) !== null && TrackMap::bundledByName(['Road Atlanta', '']) === null, 'track map: bundled outlines are found by the track\'s name or short name');
 $tmCota = TrackMap::bundledByName(['COTA']);
 check(count($tmCota) >= TrackOutline::MIN_POINTS && count($tmCota) <= TrackOutline::MAX_POINTS && abs($tmCota[0][0] - 30.1319) < 0.0005 && abs($tmCota[0][1] + 97.6399) < 0.0005, 'track map: the bundled COTA outline starts on the start/finish line');

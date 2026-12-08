@@ -214,6 +214,32 @@
 	}
 
 	/**
+	 * What the lap a time falls in was run under: { group, pit }. spec.laps are the sheet's completed laps, oldest first:
+	 * { endMs, group (the flag it ran under: green|yellow|red|black|pace), pit (it was an out-lap) }; spec.current is the
+	 * lap in progress. A time after the last lap's end is in the current lap.
+	 */
+	function markAt(spec, utc) {
+		var laps = (spec && spec.laps) || [];
+		for (var i = 0; i < laps.length; i++) {
+			if (utc <= laps[i].endMs) { return laps[i]; }
+		}
+		return (spec && spec.current) || { group: 'green', pit: false };
+	}
+
+	/**
+	 * Feed a stored run of fixes ({ frac, utc }, oldest first) to a tracker as if it had watched them live: each fix is
+	 * fed, then the lap in progress is told what it is running under, as the lap clock does on every tick. This is how a
+	 * reloaded page rebuilds the green laps, usual and best sector times it would have kept had it stayed open.
+	 */
+	function replay(tracker, fixes, spec) {
+		(fixes || []).forEach(function (f) {
+			tracker.feed(f.frac, f.utc);
+			var m = markAt(spec, f.utc);
+			tracker.mark(m.group, m.pit);
+		});
+	}
+
+	/**
 	 * The corners to tick on the lap bar, in lap order: [{ number, name, frac, confirmed, predicted, label, title }].
 	 * `label` says whether the number is written beside the tick: walking round the lap, a
 	 * label is dropped when it would sit within minGap (a fraction of the lap, the width a
@@ -273,6 +299,6 @@
 
 	return {
 		FIX_FRESH_MS: FIX_FRESH_MS, MAX_FIX_GAP_MS: MAX_FIX_GAP_MS, OFF_TRACK_M: OFF_TRACK_M, MAX_LAPS: MAX_LAPS, USUAL_BAND: USUAL_BAND, MIN_LAPS: MIN_LAPS, SLOW_LAP: SLOW_LAP,
-		cleanFracs: cleanFracs, sectorEdges: sectorEdges, cornerTicks: cornerTicks, mode: mode, progress: progress, createTracker: createTracker, fmtSplit: fmtSplit, fmtDelta: fmtDelta, paceTone: paceTone, PACE_BAND_MS: PACE_BAND_MS, PRED_FRESH_MS: PRED_FRESH_MS
+		cleanFracs: cleanFracs, markAt: markAt, replay: replay, sectorEdges: sectorEdges, cornerTicks: cornerTicks, mode: mode, progress: progress, createTracker: createTracker, fmtSplit: fmtSplit, fmtDelta: fmtDelta, paceTone: paceTone, PACE_BAND_MS: PACE_BAND_MS, PRED_FRESH_MS: PRED_FRESH_MS
 	};
 }));
