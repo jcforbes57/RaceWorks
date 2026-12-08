@@ -901,7 +901,7 @@
 			var T = window.TrackMapCore, D = window.TrackMapDraw;
 			var root = svg('svg', { 'class': 'pg-map', role: 'img', 'aria-label': 'Where we would be on track had we stopped' });
 			var size = D.drawRoad(root, mapTrack).size, r = size * 0.011;
-			if (!ghostAnim && window.MapAnim) { ghostAnim = window.MapAnim.create(); }
+			if (!ghostAnim && window.MapAnim) { ghostAnim = window.MapAnim.create(); ghostAnim.setProfile(speedProfile); }
 			if (ghostAnim) { ghostAnim.setTrack(mapTrack); }
 			cls.forEach(function (o) {
 				if (!T.hasFix(o)) { return; }
@@ -1001,6 +1001,7 @@
 	var mapTrack = null, mapTrackKey = '';
 	var ghostAnim = null;   // the same, for the Pit ghost window's map
 	var fieldAnim = null;   // moves the field map's marks between fixes (map-anim.js)
+	var speedProfile = null;   // our logged speeds round the lap, for both maps' dots (RWMapFeed.speedProfile)
 	var MAP_CLASSES = 6;   // class colours fm-c0 … fm-c5 (screen.css); more classes reuse them
 
 	function onMapData(d) {
@@ -1066,7 +1067,7 @@
 		if (!window.TrackMapDraw) { body.appendChild(el('p', 'muted small', 'The map drawing didn\u2019t load.')); return; }
 		var T = window.TrackMapCore, D = window.TrackMapDraw;
 		var plane = mapTrack || carPlane(m.cars);
-		if (!fieldAnim && window.MapAnim) { fieldAnim = window.MapAnim.create(); }
+		if (!fieldAnim && window.MapAnim) { fieldAnim = window.MapAnim.create(); fieldAnim.setProfile(speedProfile); }
 		if (fieldAnim) { fieldAnim.setTrack(mapTrack); fieldAnim.setPlane(plane); }
 		var xy = m.cars.map(function (x) { return T.toXY(plane, x.lat, x.lon); });
 		var root = svg('svg', { 'class': 'field-map', role: 'img', 'aria-label': 'The field on track from GPS' });
@@ -1211,6 +1212,11 @@
 	});
 	if (window.RWMapFeed) {
 		window.RWMapFeed.subscribe('/strategy/' + boot.planId + '/map.json', { want: function () { return (!!open['field-map'] || !!open['pit-ghost']) && !mapTrack; }, onData: onMapData });
+		window.RWMapFeed.speedProfile('/strategy/' + boot.planId + '/map.json', function (speeds) {
+			speedProfile = speeds;
+			if (fieldAnim) { fieldAnim.setProfile(speeds); }
+			if (ghostAnim) { ghostAnim.setProfile(speeds); }
+		});
 	}
 	hub.on('focus', soon);
 	hub.on('sheet', soon);

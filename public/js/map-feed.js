@@ -6,6 +6,7 @@
  *
  *   RWMapFeed.subscribe(url, { want: () => bool, onData: (data, skewMs) => {}, onError: () => {} })
  *   RWMapFeed.poll()   // ask now (a consumer's want() just became true)
+ *   RWMapFeed.speedProfile(url, (speeds) => {})   // our logged speeds round the lap (url: the map.json), now and every PROFILE_MS
  */
 (function () {
 	'use strict';
@@ -29,7 +30,28 @@
 
 	function poll() { Object.keys(feeds).forEach(function (u) { fetchOne(u, feeds[u]); }); }
 
+	var PROFILE_MS = 600000;
+	var profiles = {};   // speed-profile url -> { speeds, subs }
+	function fetchProfile(u) {
+		RW.getJSON(u).then(function (d) {
+			var p = profiles[u];
+			p.speeds = d && d.speeds && d.speeds.length ? d.speeds : null;
+			p.subs.forEach(function (fn) { fn(p.speeds); });
+		}).catch(function () {});
+	}
+
 	window.RWMapFeed = {
+		speedProfile: function (url, fn) {
+			if (!url) { return; }
+			var u = url.replace(/map\.json(\?.*)?$/, 'speed-profile.json');
+			var p = profiles[u];
+			if (!p) {
+				p = profiles[u] = { speeds: null, subs: [] };
+				fetchProfile(u);
+				setInterval(function () { if (!document.hidden) { fetchProfile(u); } }, PROFILE_MS);
+			} else if (p.speeds) { fn(p.speeds); }
+			p.subs.push(fn);
+		},
 		subscribe: function (url, sub) {
 			if (!url) { return; }
 			(feeds[url] = feeds[url] || { subs: [], busy: false }).subs.push(sub);

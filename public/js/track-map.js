@@ -88,6 +88,8 @@
 	function onError() { fetchFailed = true; draw(); }
 	function poll() { if (window.RWMapFeed) { window.RWMapFeed.poll(); } }
 	if (window.RWMapFeed) { window.RWMapFeed.subscribe(url, { want: isOpen, onData: onData, onError: onError }); }
+	// Our car's logged speeds round the lap: every dot runs on them between fixes (else on the outline's corners).
+	if (window.RWMapFeed && anim) { window.RWMapFeed.speedProfile(url, anim.setProfile); }
 
 	var stageEl = box.querySelector('.tm-stage');
 	if (stageEl && D.fitStage) {

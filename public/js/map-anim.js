@@ -44,8 +44,7 @@
 			setTrack: function (track) {
 				if (track === inst.track) { return; }
 				inst.track = track;
-				inst.speeds = null;
-				var mo = track ? T.motion(T.cornerSpeeds(track)) : null;
+				var mo = track ? T.motion(inst.speeds || T.cornerSpeeds(track)) : null;
 				inst.wrap = track ? {
 					phase: mo && mo.phase, frac: mo && mo.frac, rate: mo && mo.rate,
 					length: track.length,
@@ -62,10 +61,11 @@
 			 * every car's dot on in place of the outline's own corner model; null goes back to the corner model.
 			 */
 			setProfile: function (speeds) {
-				var key = speeds && speeds.length ? speeds.join(',') : null;
-				if (!inst.wrap || key === inst.speeds) { return; }
-				inst.speeds = key;
-				var mo = T.motion(key ? speeds : T.cornerSpeeds(inst.track));
+				var use = speeds && T.motion(speeds) ? speeds : null;
+				if ((use ? use.join(',') : '') === (inst.speeds ? inst.speeds.join(',') : '')) { return; }
+				inst.speeds = use;
+				if (!inst.wrap) { return; }
+				var mo = T.motion(use || T.cornerSpeeds(inst.track));
 				if (!mo) { return; }
 				inst.wrap.phase = mo.phase; inst.wrap.frac = mo.frac; inst.wrap.rate = mo.rate;
 				Object.keys(inst.cars).forEach(function (k) { C.rephase(inst.cars[k], inst.wrap); });
