@@ -314,7 +314,7 @@
 		t.appendChild(tb);
 		wrap.appendChild(t);
 		body.appendChild(wrap);
-		foot(body, 'head-to-head-help', ['Each lap, us against them.', 'Δ lap: their lap time minus ours. + means we were quicker that lap.', 'Gap: their race time minus ours after that lap. + means they are behind.',
+		foot(body, 'head-to-head-help', ['Each lap, us against one rival.', 'Pick any car in our class, nearest first.', 'Δ lap: their lap time minus ours. + means we were quicker that lap.', 'Gap: their race time minus ours after that lap. + means they are behind.',
 			'S: the stint, then the driver. A stint ends on the lap its stop is in.', 'Grey: not a green racing lap for that car.', 'P: a pit lap.', window.RWStrategy.GREEN_LAPS_RULE].concat(FR.sourceItems(h.source)));
 	}
 
@@ -426,7 +426,7 @@
 		table.appendChild(tb);
 		wrap.appendChild(table);
 		body.appendChild(wrap);
-		foot(body, 'driver-report-help', ['Our car’s laps from this run sheet, by driver.'].concat(r.footnote, ref ? [] : ['No class row: ' + (c.why || 'no class timing.')]));
+		foot(body, 'driver-report-help', ['Our car’s drivers from this run sheet, one row each, with the class reference below.'].concat(r.footnote, ref ? [] : ['No class row: ' + (c.why || 'no class timing.')]));
 	}
 
 	// ── Pit cycle ───────────────────────────────────────────────────────────

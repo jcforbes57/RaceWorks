@@ -901,10 +901,10 @@
 			return Object.assign({ driver: d }, paceFigures(ls.filter(function (x) { return x.driver === d; }), sts.filter(function (x) { return x.driver === d; }), stops, paceOf));
 		});
 		return { drivers: drivers, car: paceFigures(ls, sts, stops, paceOf), classRef: classRef(session, usNo),
-			footnote: ['Green pace: the median green racing lap.', 'Best 5: the quickest 5 green laps in a row.', 'IQR: the middle half of the green laps spans this much. Smaller is steadier.',
-				'Fall-off: how much slower each lap got over a stint (median over the stints).',
-				'Pit in: the stop\u2019s lap against that driver\u2019s green pace. Pit out: the lap after.', 'Green-flag stops only. A caution on the stop or its out-lap leaves it out.',
-				S.GREEN_LAPS_RULE, 'Class: the median of the ' + CLASS_TOP + ' cars in our class with the quickest green pace.'] };
+			footnote: ['Green: the median green racing lap.', 'Best 5: the quickest 5 green laps in a row.', 'IQR: the middle half of the green laps spans this much. Smaller is steadier.',
+				'Fall-off: seconds slower per lap over a stint, median of stints. Red is slowing, green is improving.',
+				'Pit in and Pit out: seconds lost against that driver\u2019s green pace. Green-flag stops only.',
+				S.GREEN_LAPS_RULE, 'Class: the median of the ' + CLASS_TOP + ' cars with the quickest green pace.'] };
 	}
 
 	function classRef(session, usNo) {
