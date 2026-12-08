@@ -8,7 +8,6 @@
 		flagTab: { pos: 'top-center', x: 0, y: 0, scale: 1, margin: 14 }
 	};
 	var cfg = O.layout(CONFIG, 'hud');
-	var COL = { yellow: '#f2c418', code60: '#f2c418', red: '#ff5252', code35: '#7c3aed', green: '#4caf50', white: '#fff', checkered: '#fff' };
 	var hud = document.getElementById('hud'), tab = document.getElementById('tab');
 
 	O.run(function (d) {
@@ -18,7 +17,7 @@
 		var cls = d.car.class ? esc(d.car.class) : '';
 		var num = function (v) { return v == null ? '—' : esc(v); };
 		document.body.className = f.loud ? 'loud ' + f.kind : '';
-		document.body.style.setProperty('--fc', COL[f.kind] || '#888');
+		document.body.style.setProperty('--fc', f.color || '#888');
 		tab.textContent = f.label;
 		hud.innerHTML =
 			'<div class="top"><span class="n">' + esc(d.car.number) + '</span><span class="c">' + cls + '</span><span class="d">' + esc(d.driver || d.car.name) + '</span></div>' +
@@ -26,7 +25,7 @@
 			'<span class="meta">' + (p.class != null ? 'in <b>' + (cls || 'class') + '</b> of ' + num(p.class_of) + '<br>' : '') +
 			'<b>P' + num(p.overall) + '</b> overall of ' + num(p.overall_of) + '</span></div>' +
 			'<div class="clk"><span class="t">' + O.fmtClock(d.session.time_left_s) + '<small>TO GO</small></span>' +
-			'<span class="flag" style="color:' + (COL[f.kind] || '#ccc') + '"><i style="background:' + (COL[f.kind] || '#888') + '"></i>' + esc(f.short || f.label) + '</span></div>' +
+			'<span class="flag" style="color:' + (f.color || '#ccc') + '"><i style="background:' + (f.color || '#888') + '"></i>' + esc(f.short || f.label) + '</span></div>' +
 			'<div class="pred"><span class="k">PRED</span><b>' + O.fmtLap(predicted) + '</b><span class="dl ' + dl.cls + '">' + dl.text + '</span></div>' +
 			'<div class="rows"><span class="k">LAP</span><b>' + num(l.number) + '</b><span class="k">PREV</span><b>' + O.fmtLap(l.last_ms) + '</b>' +
 			'<span class="k">BEST</span><b>' + O.fmtLap(l.best_ms) + '</b><span class="k">CLASS</span><b class="cb">' + O.fmtLap(l.class_best_ms) + '</b></div>' +

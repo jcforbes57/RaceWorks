@@ -1075,8 +1075,9 @@ test('stop time under caution with no caution laps uses the factors (1.4 lap tim
 	assert.strictEqual(r.latestLap, 35);
 	assert.strictEqual(r.earliestMs, 120000 + 2 * 140000 + 7 * 100000);
 	assert.strictEqual(r.latestMs, 120000 + 2 * 140000 + 12 * 100000);
-	['Code 60', 'Red', 'Purple'].forEach((f) => assert.strictEqual(S.stopTime(stopIn({ liveFlag: { live: true, stale: false, flag: f } })).caution, true, f + ' is a caution for the stop window'));
-	['Green', 'Checkered', 'Finish'].forEach((f) => assert.strictEqual(S.stopTime(stopIn({ liveFlag: { live: true, stale: false, flag: f } })).caution, false, f + ' is not'));
+	['Code 60', 'Purple'].forEach((f) => assert.strictEqual(S.stopTime(stopIn({ liveFlag: { live: true, stale: false, flag: f } })).caution, true, f + ' is a caution for the stop window'));
+	assert.strictEqual(S.stopTime(stopIn({ liveFlag: { live: true, stale: false, flag: 'Red' } })).caution, false, 'under red the cars are stopped: the caution lap and fuel factors are a guess, so none apply');
+	['Green', 'Checkered', 'Finish', 'Black'].forEach((f) => assert.strictEqual(S.stopTime(stopIn({ liveFlag: { live: true, stale: false, flag: f } })).caution, false, f + ' is not'));
 	const custom = S.stopTime(stopIn({ liveFlag: { live: true, flag: 'Code 35' }, lapFactor: 2, fuelFactor: 0.8 }));
 	assert.strictEqual(custom.lapMs, 200000);
 	assert.strictEqual(custom.latestLap, 34, '3 laps at 1.6 L, then 23.2 L at 2.0 L is 11 green laps');
@@ -1137,8 +1138,8 @@ test('stop time: nothing to say without a window', () => {
 });
 
 test('caution flag wording', () => {
-	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution', 'Code 60', 'code60', 'Purple', 'Red'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
-	['Green', 'Checkered', 'Black', '', null].forEach((t) => assert.ok(!S.isCautionFlagText(t), String(t)));
+	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution', 'Code 60', 'code60', 'Purple'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
+	['Green', 'Checkered', 'Black', 'Red', 'Red Flag', 'Debris', '', null].forEach((t) => assert.ok(!S.isCautionFlagText(t), String(t)));
 });
 
 // ── Live fuel between lap crossings ─────────────────────────────────────

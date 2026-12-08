@@ -3,16 +3,27 @@
  * <script type="application/json" id="rw-flags-table"> (templates/strategy/_scripts.php, the overlay pages); Node reads
  * the file. src/Flags.php answers the same questions in PHP, and tests/fixtures/flag-vectors.json holds the answers
  * both must give. Callers decide from a kind ('green', 'yellow', 'code35', 'code60', 'red', 'black', 'white',
- * 'checkered') and never match a flag name themselves.
+ * 'checkered') and never match a flag name themselves. A page without the table gets no RWFlags, a console error and (where
+ * rw.css is loaded) a banner, so a script that needs it says so through RW.needs instead of reading every flag as unknown.
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
 		module.exports = factory(require('../../config/flags.json'));
 	} else {
 		var tag = typeof document !== 'undefined' ? document.getElementById('rw-flags-table') : null;
-		var table = tag ? JSON.parse(tag.textContent) : null;
-		if (!table && typeof console !== 'undefined') { console.warn(new Date().toISOString() + ' rw-flags.js: no #rw-flags-table on this page, so no flag is recognised'); }
-		root.RWFlags = factory(table || { order: [], kinds: {} });
+		if (!tag) {
+			var msg = 'rw-flags.js: no #rw-flags-table on this page, so flags cannot be read';
+			if (typeof console !== 'undefined') { console.error(new Date().toISOString() + ' ' + msg); }
+			if (typeof document !== 'undefined' && document.body) {
+				var bar = document.createElement('div');
+				bar.className = 'rw-flags-missing';
+				bar.setAttribute('role', 'alert');
+				bar.textContent = 'Flag table missing: flags are not shown on this page. Reload, or tell the team admin.';
+				document.body.appendChild(bar);
+			}
+			return;
+		}
+		root.RWFlags = factory(JSON.parse(tag.textContent));
 	}
 }(typeof self !== 'undefined' ? self : this, function (table) {
 	'use strict';
@@ -36,25 +47,47 @@
 		return d && d[key] !== undefined ? d[key] : null;
 	}
 
-	/** Whether a flag name is a full-course caution: Yellow, Code 35 or 60, Red. */
+	/** Whether a flag name is a yellow-family caution (Yellow, FCY, Code 35, Code 60): a stop under it is cheap. Red is not: the pits are closed. */
 	function isCaution(name) { return prop(kind(name), 'caution') === true; }
 
 	/**
-	 * The one precedence: the official flag when there is one and it is fresh, else the FT200's. The exception is Code 35,
-	 * which the FT200 sees and Race Monitor does not: it overrides an official flag that says all clear (green or white).
-	 * o: { official, ft200, code35, officialFresh (default true) }. Returns { kind, source }, source 'official', 'ft200' or 'code35'.
+	 * The one precedence: the official flag when there is one and it is fresh, else the FT200's. An official flag gives way
+	 * to what its 'yieldsTo' names: Code 35, which the FT200 sees and Race Monitor does not, over green, white and yellow
+	 * (the more specific caution); red over black.
+	 * o: { official, ft200 (the FT200's track flag), code35, officialFresh (default true) }.
+	 * Returns { kind, source }, source 'official', 'ft200' or 'code35'.
 	 */
 	function decide(o) {
 		var fresh = o.officialFresh === undefined ? true : !!o.officialFresh;
 		var off = fresh ? kind(o.official) : null;
-		if (o.code35 && (off === null || prop(off, 'yields') === true)) { return { kind: 'code35', source: 'code35' }; }
-		if (off !== null) { return { kind: off, source: 'official' }; }
 		var ft = kind(o.ft200);
+		if (off !== null) {
+			var gives = table.kinds[off].yieldsTo || [];
+			if (o.code35 && gives.indexOf('code35') >= 0) { return { kind: 'code35', source: 'code35' }; }
+			if (ft !== null && gives.indexOf(ft) >= 0) { return { kind: ft, source: 'ft200' }; }
+			return { kind: off, source: 'official' };
+		}
+		if (o.code35) { return { kind: 'code35', source: 'code35' }; }
 		return { kind: ft, source: ft === null ? null : 'ft200' };
 	}
 
-	/** The run sheet's lap flag letter ('G', 'Y', 'R') for the flag in force, by the same precedence; null for none or one the sheet has no letter for. */
-	function letter(o) { return prop(decide(o).kind, 'letter'); }
+	/**
+	 * The run sheet's lap flag letter ('G', 'Y', 'R') for the flag in force, by the same precedence. An official flag
+	 * with no letter (white, black, checkered) says nothing about the lap, so the FT200's flag decides then; null when
+	 * neither has a letter.
+	 */
+	function letter(o) {
+		var d = decide(o);
+		var l = prop(d.kind, 'letter');
+		if (l === null && d.source === 'official') { l = prop(decide({ official: null, ft200: o.ft200, code35: o.code35 }).kind, 'letter'); }
+		return l;
+	}
 
-	return { kind: kind, prop: prop, isCaution: isCaution, decide: decide, letter: letter, table: table };
+	/** The colour class of a flag chip (Race Monitor's flag on the sheet): the kind, with Code 35 and 60 as yellow; 'none' for no known kind. */
+	function chipClass(name) {
+		var k = kind(name);
+		return k === 'code35' || k === 'code60' ? 'yellow' : k || 'none';
+	}
+
+	return { kind: kind, prop: prop, isCaution: isCaution, decide: decide, letter: letter, chipClass: chipClass, table: table };
 }));

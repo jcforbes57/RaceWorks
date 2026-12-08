@@ -6,7 +6,8 @@
  *     php bin/rejudge-flags.php <plan-id> [--since=<ISO time>]           dry run: lists the laps it would change
  *     php bin/rejudge-flags.php <plan-id> [--since=<ISO time>] --apply   writes them
  *
- * Without --since every lap is judged. A pace lap and a flag the crew typed are never touched.
+ * Without --since every lap is judged. A pace lap is never touched. A lap the crew set back to G is judged like one no flag
+ * was ever found for, so read the dry run before --apply.
  */
 
 declare(strict_types=1);
@@ -52,7 +53,7 @@ if ($teamId === null || $teamId === false) {
 	exit(1);
 }
 
-$changes = (new LapFlags(new Scope(db(), (string) $teamId, null)))->rejudgeLaps($planId, $since, $apply);
+$changes = (new LapFlags(new Scope(db(), (string) $teamId, null)))->rejudgeLaps($planId, $since, $apply, true);
 foreach ($changes as $c) {
 	printf("%s  row %3d  %-2s -> %-2s  %s\n", gmdate('Y-m-d\TH:i:s\Z'), $c['seq'], $c['from'], $c['to'], $apply ? 'written' : 'would change');
 }

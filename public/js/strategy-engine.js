@@ -1910,6 +1910,74 @@
 			.filter(Boolean);
 	}
 
+	/**
+	 * The flag the car is running under, as a sheet flag letter ('G', 'Y', 'R') or null: Race Monitor's live flag while it
+	 * is live and fresh, else the flag receiver's track flag while its telemetry is fresh, by the flag table's precedence.
+	 * o: { official: {live, stale, flag} | null, track: the receiver's track level, telemetryAgeS, staleS }.
+	 */
+	function liveFlagLetter(o) {
+		var off = o.official && o.official.live && !o.official.stale ? o.official.flag : null;
+		var fresh = o.telemetryAgeS !== null && o.telemetryAgeS !== undefined && o.telemetryAgeS <= o.staleS;
+		var track = fresh ? o.track || null : null;
+		return Flags.letter({ official: off, ft200: track, code35: Flags.kind(track) === 'code35' });
+	}
+
+	/**
+	 * What the flag banner shows, one entry per flag worth shouting about: a track flag other than green while it lasts,
+	 * green for greenShownMs after a caution ends, a flag for our car, the flag station's caution, the receiver's warnings.
+	 * t: the telemetry status ({flags: {track, car, local, device}, incidents, car}).
+	 */
+	function flagBannerItems(t, nowMs, greenShownMs) {
+		var f = t && t.flags;
+		if (!f) { return []; }
+		var items = [];
+		var tr = f.track;
+		var trKind = tr ? Flags.kind(tr.level) : null;
+		if (tr && trKind !== null && trKind !== 'green') {
+			items.push({ kind: 'track', level: tr.level, label: tr.label, since: tr.start_ms });
+		} else if (tr && trKind === 'green' && nowMs - tr.start_ms < greenShownMs &&
+			(t.incidents || []).some(function (i) { return i.scope === 'track' && i.end_ms === tr.start_ms; })) {
+			items.push({ kind: 'track', level: 'green', label: 'Green', since: tr.start_ms });
+		}
+		if (f.car && f.car.level !== 'none' && f.car.level !== 'info') {
+			items.push({ kind: 'car', level: f.car.level, label: f.car.label + (t.car ? ' · ' + t.car : ''), since: f.car.start_ms, state: f.car.state });
+		}
+		// The flag station the car is passing: shown while it's a caution, never counted as a caution lap.
+		if (f.local && Flags.prop(Flags.kind(f.local.level), 'lapCaution') === true) {
+			items.push({ kind: 'local', level: f.local.level, label: f.local.label + ' · flag station', since: f.local.start_ms });
+		}
+		if (f.device && f.device.level === 'warn') {
+			items.push({ kind: 'device', level: 'warn', label: f.device.label, since: f.device.start_ms });
+		}
+		return items;
+	}
+
+	/**
+	 * What Race Monitor has shown in this session: when its clock reaches 0 (the end it implies) and when its flag first
+	 * turned checkered. prev is the last answer (null for none); returns the new one, or null when Race Monitor isn't live.
+	 * o: {live, stale, flag}; key names the session; togoMs is its time to go (null when none); nowMs the server clock.
+	 */
+	function raceEndSeen(prev, o, key, togoMs, nowMs) {
+		if (!o || !o.live) { return null; }
+		var r = prev && prev.session === key ? prev : { session: key, endMs: null, checkeredAtMs: null };
+		if (o.stale) { return r; }
+		var next = { session: r.session, endMs: r.endMs, checkeredAtMs: r.checkeredAtMs };
+		if (togoMs !== null && togoMs > 0) { next.endMs = nowMs + togoMs; }
+		if (Flags.kind(o.flag) === 'checkered') {
+			if (next.checkeredAtMs === null) { next.checkeredAtMs = nowMs; }
+		} else {
+			next.checkeredAtMs = null;
+		}
+		return next;
+	}
+
+	/** The clock (seconds) a rival projection counts down: Race Monitor's time to go, else (race not finished, sheet has time) the run sheet's. */
+	function raceClockSource(togoS, flag, sheetLeftS) {
+		if (togoS) { return { togo: togoS, clock: 'Race Monitor' }; }
+		if (Flags.kind(flag) !== 'checkered' && sheetLeftS > 0) { return { togo: sheetLeftS, clock: 'run sheet' }; }
+		return { togo: togoS, clock: 'Race Monitor' };
+	}
+
 	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, Code 60, purple, caution), or null. */
 	function liveFlagBand(text) {
 		var kind = Flags.kind(text);
@@ -2276,6 +2344,10 @@
 		median: median,
 		flagBand: flagBand,
 		liveFlagBand: liveFlagBand,
+		liveFlagLetter: liveFlagLetter,
+		flagBannerItems: flagBannerItems,
+		raceEndSeen: raceEndSeen,
+		raceClockSource: raceClockSource,
 		flagSpans: flagSpans,
 		lapEndsMs: lapEndsMs,
 		msToLap: msToLap,

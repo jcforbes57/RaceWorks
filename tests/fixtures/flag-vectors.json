@@ -5,187 +5,260 @@
 			"name": "Green",
 			"kind": "green",
 			"caution": false,
-			"level": "green"
+			"level": "green",
+			"neutral": false
 		},
 		{
 			"name": "GREEN FLAG",
 			"kind": "green",
 			"caution": false,
-			"level": "green"
+			"level": "green",
+			"neutral": false
 		},
 		{
 			"name": "Yellow",
 			"kind": "yellow",
 			"caution": true,
-			"level": "yellow"
+			"level": "yellow",
+			"neutral": true
 		},
 		{
 			"name": "Full Course Yellow",
 			"kind": "yellow",
 			"caution": true,
-			"level": "yellow"
+			"level": "yellow",
+			"neutral": true
 		},
 		{
 			"name": "FCY",
 			"kind": "yellow",
 			"caution": true,
-			"level": "yellow"
+			"level": "yellow",
+			"neutral": true
 		},
 		{
 			"name": "CAUTION",
 			"kind": "yellow",
 			"caution": true,
-			"level": "yellow"
+			"level": "yellow",
+			"neutral": true
 		},
 		{
 			"name": "Debris",
-			"kind": "yellow",
-			"caution": true,
-			"level": "yellow"
+			"kind": null,
+			"caution": false,
+			"level": null,
+			"neutral": false
 		},
 		{
 			"name": "Code 35",
 			"kind": "code35",
 			"caution": true,
-			"level": "purple"
+			"level": "purple",
+			"neutral": true
 		},
 		{
 			"name": "code35",
 			"kind": "code35",
 			"caution": true,
-			"level": "purple"
+			"level": "purple",
+			"neutral": true
 		},
 		{
 			"name": "Code-35",
 			"kind": "code35",
 			"caution": true,
-			"level": "purple"
+			"level": "purple",
+			"neutral": true
 		},
 		{
 			"name": "Purple",
 			"kind": "code35",
 			"caution": true,
-			"level": "purple"
+			"level": "purple",
+			"neutral": true
 		},
 		{
 			"name": "Code 60",
 			"kind": "code60",
 			"caution": true,
-			"level": "yellow"
+			"level": "yellow",
+			"neutral": true
 		},
 		{
 			"name": "code60",
 			"kind": "code60",
 			"caution": true,
-			"level": "yellow"
+			"level": "yellow",
+			"neutral": true
 		},
 		{
 			"name": "CODE-60",
 			"kind": "code60",
 			"caution": true,
-			"level": "yellow"
+			"level": "yellow",
+			"neutral": true
 		},
 		{
 			"name": "Red",
 			"kind": "red",
-			"caution": true,
-			"level": "red"
+			"caution": false,
+			"level": "red",
+			"neutral": true
 		},
 		{
 			"name": "Red Flag",
 			"kind": "red",
-			"caution": true,
-			"level": "red"
+			"caution": false,
+			"level": "red",
+			"neutral": true
 		},
 		{
 			"name": "RED",
 			"kind": "red",
-			"caution": true,
-			"level": "red"
+			"caution": false,
+			"level": "red",
+			"neutral": true
 		},
 		{
 			"name": "Red-flag",
 			"kind": "red",
-			"caution": true,
-			"level": "red"
+			"caution": false,
+			"level": "red",
+			"neutral": true
 		},
 		{
 			"name": "Session red",
 			"kind": "red",
-			"caution": true,
-			"level": "red"
+			"caution": false,
+			"level": "red",
+			"neutral": true
 		},
 		{
 			"name": "Black",
 			"kind": "black",
 			"caution": false,
-			"level": "black"
+			"level": "black",
+			"neutral": false
 		},
 		{
 			"name": "Meatball",
-			"kind": "black",
+			"kind": null,
 			"caution": false,
-			"level": "black"
+			"level": null,
+			"neutral": false
 		},
 		{
 			"name": "White",
 			"kind": "white",
 			"caution": false,
-			"level": "white"
+			"level": "white",
+			"neutral": false
 		},
 		{
 			"name": "Checkered",
 			"kind": "checkered",
 			"caution": false,
-			"level": "checkered"
+			"level": "checkered",
+			"neutral": false
 		},
 		{
 			"name": "CHECKERED FLAG",
 			"kind": "checkered",
 			"caution": false,
-			"level": "checkered"
+			"level": "checkered",
+			"neutral": false
 		},
 		{
 			"name": "Local Checkered",
 			"kind": "checkered",
 			"caution": false,
-			"level": "checkered"
+			"level": "checkered",
+			"neutral": false
 		},
 		{
 			"name": "Finish",
 			"kind": "checkered",
 			"caution": false,
-			"level": "checkered"
+			"level": "checkered",
+			"neutral": false
 		},
 		{
 			"name": "Cleared",
 			"kind": null,
 			"caution": false,
-			"level": null
+			"level": null,
+			"neutral": false
 		},
 		{
 			"name": "Tired",
 			"kind": null,
 			"caution": false,
-			"level": null
+			"level": null,
+			"neutral": false
 		},
 		{
 			"name": "Unflagged",
 			"kind": null,
 			"caution": false,
-			"level": null
+			"level": null,
+			"neutral": false
 		},
 		{
 			"name": "",
 			"kind": null,
 			"caution": false,
-			"level": null
+			"level": null,
+			"neutral": false
 		},
 		{
 			"name": null,
 			"kind": null,
 			"caution": false,
-			"level": null
+			"level": null,
+			"neutral": false
+		},
+		{
+			"name": "Chequered",
+			"kind": "checkered",
+			"caution": false,
+			"level": "checkered",
+			"neutral": false
+		},
+		{
+			"name": "Chequered Flag",
+			"kind": "checkered",
+			"caution": false,
+			"level": "checkered",
+			"neutral": false
+		},
+		{
+			"name": "Blue",
+			"kind": null,
+			"caution": false,
+			"level": null,
+			"neutral": false
+		},
+		{
+			"name": "Black flag, all cars",
+			"kind": "black",
+			"caution": false,
+			"level": "black",
+			"neutral": false
+		},
+		{
+			"name": "Redflag",
+			"kind": null,
+			"caution": false,
+			"level": null,
+			"neutral": false
+		},
+		{
+			"name": "Code  35",
+			"kind": null,
+			"caution": false,
+			"level": null,
+			"neutral": false
 		}
 	],
 	"decide": [
@@ -196,7 +269,7 @@
 			"officialFresh": true,
 			"kind": "green",
 			"source": "official",
-			"why": "a fresh official flag outranks the FT200's flag station"
+			"why": "a fresh official flag outranks the FT200's track flag"
 		},
 		{
 			"official": null,
@@ -239,9 +312,9 @@
 			"ft200": null,
 			"code35": true,
 			"officialFresh": true,
-			"kind": "yellow",
-			"source": "official",
-			"why": "an official caution stays itself under Code 35"
+			"kind": "code35",
+			"source": "code35",
+			"why": "Code 35 is the more specific caution: it shows over an official yellow"
 		},
 		{
 			"official": "Red",
@@ -322,7 +395,7 @@
 			"officialFresh": true,
 			"kind": "checkered",
 			"source": "ft200",
-			"why": "the FT200's local checkered is the finish, not a red flag"
+			"why": "the FT200's checkered is the finish, not a red flag"
 		},
 		{
 			"official": "Green",
@@ -331,7 +404,97 @@
 			"officialFresh": true,
 			"kind": "green",
 			"source": "official",
-			"why": "a fresh official green outranks the FT200's local checkered"
+			"why": "a fresh official green outranks the FT200's checkered"
+		},
+		{
+			"official": "Red",
+			"ft200": "Black",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "red",
+			"source": "official",
+			"why": "official red stays red under an FT200 black"
+		},
+		{
+			"official": "Black",
+			"ft200": "Red",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "red",
+			"source": "ft200",
+			"why": "red outranks black: an official black gives way to an FT200 red"
+		},
+		{
+			"official": "Black",
+			"ft200": "Yellow",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "black",
+			"source": "official",
+			"why": "an official black does not give way to a yellow"
+		},
+		{
+			"official": "Red",
+			"ft200": null,
+			"code35": true,
+			"officialFresh": true,
+			"kind": "red",
+			"source": "official",
+			"why": "a red flag stays red under Code 35"
+		},
+		{
+			"official": "Code 60",
+			"ft200": null,
+			"code35": true,
+			"officialFresh": true,
+			"kind": "code60",
+			"source": "official",
+			"why": "Code 60 stays itself under Code 35"
+		},
+		{
+			"official": "White",
+			"ft200": "Yellow",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "white",
+			"source": "official",
+			"why": "an official white stays white under an FT200 yellow"
+		},
+		{
+			"official": "Green",
+			"ft200": "Purple",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "code35",
+			"source": "ft200",
+			"why": "the FT200 reports Code 35 as its purple level: it shows over an official green"
+		},
+		{
+			"official": "Green",
+			"ft200": "Yellow",
+			"code35": false,
+			"officialFresh": false,
+			"kind": "yellow",
+			"source": "ft200",
+			"why": "an official green gone quiet (stale) gives way to the FT200's yellow"
+		},
+		{
+			"official": "Debris",
+			"ft200": null,
+			"code35": false,
+			"officialFresh": true,
+			"kind": null,
+			"source": null,
+			"why": "Debris is not a flag word"
+		},
+		{
+			"official": "Meatball",
+			"ft200": "Yellow",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "yellow",
+			"source": "ft200",
+			"why": "a meatball is one car's flag, not the track's"
 		}
 	]
 }

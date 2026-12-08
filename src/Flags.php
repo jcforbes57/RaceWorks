@@ -42,9 +42,14 @@ final class Flags {
 		return $kind === null ? null : (self::table()['kinds'][$kind][$key] ?? null);
 	}
 
-	/** Whether a flag name is a full-course caution: Yellow, Code 35 or 60, Red. */
+	/** Whether a flag name is a yellow-family caution (Yellow, FCY, Code 35, Code 60): a stop under it is cheap. Red is not: the pits are closed. */
 	public static function isCaution(?string $name): bool {
 		return self::prop(self::kind($name), 'caution') === true;
+	}
+
+	/** Whether a kind means the field is not racing at speed: a caution, or red. */
+	public static function isNeutral(?string $kind): bool {
+		return self::prop($kind, 'neutral') === true;
 	}
 
 	/** The flag period level (the FT200's vocabulary, migration 021) a flag name stands for; null for a name we don't know. */
@@ -63,32 +68,57 @@ final class Flags {
 		return $out;
 	}
 
-	/** Whether a period level is one of the table's. */
-	public static function isLevel(?string $level): bool {
-		foreach (self::table()['kinds'] as $k) {
-			if ($k['level'] === $level) {
-				return true;
+	/**
+	 * The letter ('R', 'B') a lap under a period of this level is, whatever else it saw, and the kind's place in 'order'
+	 * (the lower wins: red outranks black); null for a level that does not stop a lap.
+	 *
+	 * @return array{letter: string, rank: int}|null
+	 */
+	public static function lapStop(?string $level): ?array {
+		$t = self::table();
+		foreach ($t['order'] as $rank => $kind) {
+			$k = $t['kinds'][$kind];
+			if (isset($k['lapStop']) && $k['level'] === $level) {
+				return ['letter' => $k['lapStop'], 'rank' => $rank];
 			}
 		}
-		return false;
+		return null;
+	}
+
+	/** The distinct period levels of the kinds that give way to $other (a kind) when they are the official flag. */
+	public static function levelsYieldingTo(string $other): array {
+		$out = [];
+		foreach (self::table()['kinds'] as $k) {
+			if (in_array($other, $k['yieldsTo'] ?? [], true) && !in_array($k['level'], $out, true)) {
+				$out[] = $k['level'];
+			}
+		}
+		return $out;
 	}
 
 	/**
-	 * The one precedence: the official flag when there is one and it is fresh, else the FT200's. The exception is
-	 * Code 35, which the FT200 sees and Race Monitor does not: it overrides an official flag that says all clear
-	 * (green or white).
+	 * The one precedence: the official flag when there is one and it is fresh, else the FT200's. An official flag
+	 * gives way to what its 'yieldsTo' names: Code 35, which the FT200 sees and Race Monitor does not, over green,
+	 * white and yellow (it is the more specific caution); red over black. $ft200 is the FT200's track (full-course) flag.
 	 *
 	 * @return array{kind: ?string, source: ?string} source: 'official', 'ft200' or 'code35'
 	 */
 	public static function decide(?string $official, ?string $ft200, bool $code35 = false, bool $officialFresh = true): array {
 		$off = $officialFresh ? self::kind($official) : null;
-		if ($code35 && ($off === null || self::prop($off, 'yields') === true)) {
-			return ['kind' => 'code35', 'source' => 'code35'];
-		}
+		$ft = self::kind($ft200);
 		if ($off !== null) {
+			$gives = self::table()['kinds'][$off]['yieldsTo'] ?? [];
+			if ($code35 && in_array('code35', $gives, true)) {
+				return ['kind' => 'code35', 'source' => 'code35'];
+			}
+			if ($ft !== null && in_array($ft, $gives, true)) {
+				return ['kind' => $ft, 'source' => 'ft200'];
+			}
 			return ['kind' => $off, 'source' => 'official'];
 		}
-		$ft = self::kind($ft200);
+		if ($code35) {
+			return ['kind' => 'code35', 'source' => 'code35'];
+		}
 		return ['kind' => $ft, 'source' => $ft === null ? null : 'ft200'];
 	}
 }

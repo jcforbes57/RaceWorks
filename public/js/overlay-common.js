@@ -42,14 +42,14 @@
 	}
 
 	// One decision for every look: which flag is showing and whether it is loud (a caution). The flag table
-	// (config/flags.json, public/js/rw-flags.js) says which flag wins: the official one, else the FT200's, with
-	// Code 35 over an official all-clear.
+	// (config/flags.json, public/js/rw-flags.js) says which flag wins: the official one while it is fresh, else the
+	// FT200's track flag, with Code 35 over an official all-clear or yellow.
 	function flagState(d) {
 		var F = root.RWFlags, f = d.flag || {};
-		var dec = F.decide({ official: f.official, ft200: f.local, code35: f.code35 });
-		if (!dec.kind) { return { kind: 'none', label: '', short: '', loud: false }; }
-		var label = dec.kind === 'yellow' && dec.source === 'ft200' ? 'LOCAL YELLOW' : F.prop(dec.kind, 'label');
-		return { kind: dec.kind, label: label, short: F.prop(dec.kind, 'short'), loud: F.prop(dec.kind, 'loud') === true };
+		if (!F) { throw new Error('overlay-common.js: rw-flags.js did not load (no flag table on the page)'); }
+		var dec = F.decide({ official: f.official, ft200: f.track, code35: f.code35, officialFresh: f.official_fresh !== false });
+		if (!dec.kind) { return { kind: 'none', label: '', short: '', loud: false, color: null }; }
+		return { kind: dec.kind, label: F.prop(dec.kind, 'label'), short: F.prop(dec.kind, 'short'), loud: F.prop(dec.kind, 'loud') === true, color: F.prop(dec.kind, 'color') };
 	}
 
 	// The track outline and car dot as SVG in a w x h box, north up, longitude scaled by cos(lat).

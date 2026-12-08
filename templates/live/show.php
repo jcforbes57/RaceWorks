@@ -28,7 +28,7 @@ $boot = ['dataUrl' => url('/api/live/' . $key . '.json'), 'everyMs' => 3000];
 			<div class="live-team"><?= e($car['team_name']) ?></div>
 			<h1>#<span data-bind="car.number"><?= e($car['default_number'] ?: '') ?></span> <small data-bind="car.class" data-hide-null="car.class" data-empty=""></small></h1>
 		</div>
-		<div class="live-flag" data-class-from="flag.official"><span data-bind="flag.official" data-empty="No flag"></span></div>
+		<div class="live-flag" data-class-from="flag.official_kind"><span data-bind="flag.official" data-empty="No flag"></span></div>
 	</header>
 
 	<section class="live-video">

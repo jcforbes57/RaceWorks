@@ -8,7 +8,7 @@
  *   data-fmt="lap|gap|clock|mph|int|text"   how to show it (default text)
  *   data-show="flag.code35"        element is hidden unless the value is truthy
  *   data-hide-null="lap.best_ms"   element is hidden while the value is null
- *   data-class-from="flag.official"   value (lowercased) added as class "v-<value>"
+ *   data-class-from="flag.official_kind"   value (lowercased) added as class "v-<value>"
  *   data-map                       an <svg> that gets the track outline and the car
  * Missing values show as the element's data-empty text, else an en dash.
  */

@@ -106,9 +106,9 @@
 		var us = F.car ? session.byNumber(F.car) : null;
 		if (!us) { return { why: 'no live timing: our car isn’t in the Race Monitor session' }; }
 		// Race Monitor's time to go; a race that doesn't send one (00:00:00 while running) uses the sheet's.
-		var togo = hms(session.timeToGo);
-		var clock = 'Race Monitor';
-		if (!togo && window.RWFlags.kind(session.flag) !== 'checkered' && sheetLeftS > 0) { togo = sheetLeftS; clock = 'run sheet'; }
+		var source = S.raceClockSource(hms(session.timeToGo), session.flag, sheetLeftS);
+		var togo = source.togo;
+		var clock = source.clock;
 		if (session.startedAt === null || togo === null || us.totalMs === null) { return { why: 'no live timing: waiting for the race clock' }; }
 		var now = Date.now();
 		var raceNowS = (now - session.startedAt) / 1000;

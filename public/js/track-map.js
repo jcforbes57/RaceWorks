@@ -98,8 +98,7 @@
 	// ── The cars ────────────────────────────────────────────────────────────
 
 	function caution(session) {
-		var flag = session ? session.flag : '';
-		return !!flag && window.RWFlags.isCaution(flag);
+		return !!session && window.RWFlags.isCaution(session.flag);
 	}
 
 	/** Note a caution coming out or ending. */

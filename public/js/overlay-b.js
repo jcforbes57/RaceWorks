@@ -10,7 +10,6 @@
 		map: { pos: 'br', x: 0, y: 0, scale: 1, margin: 40 }
 	};
 	var cfg = O.layout(CONFIG);
-	var COL = { yellow: '#f2c418', code60: '#f2c418', red: '#ff4b4b', code35: '#7c3aed' };
 	var $ = function (id) { return document.getElementById(id); };
 
 	O.run(function (d) {
@@ -20,7 +19,7 @@
 		var cls = d.car.class ? esc(d.car.class) : '';
 		var num = function (v) { return v == null ? '—' : esc(v); };
 		document.body.className = f.loud ? 'loud ' + f.kind : '';
-		document.body.style.setProperty('--fc', COL[f.kind] || '#3ccf6e');
+		document.body.style.setProperty('--fc', f.loud && f.color ? f.color : '#3ccf6e');
 		$('clock').innerHTML = '<div class="sess">' + esc(d.session.name) + '</div><div class="time">' + O.fmtClock(d.session.time_left_s) + '</div><div class="fl">' + esc(f.short || '—') + '</div>';
 		$('band').innerHTML = f.loud ? '<span>' + esc(f.label) + '</span><span>' + esc(f.label) + '</span>' : '';
 		var row = function (pos, number, gap, us) {

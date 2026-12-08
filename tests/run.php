@@ -1522,7 +1522,9 @@ check(LapFlags::level('Unflagged') === null && LapFlags::level('') === null && L
 // Official Code 60 and Purple are cautions like Code 35: a lap green until 50 s, then Code 60, is GY with no FT200 data.
 check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Green'), 0, 50), $per('track', (string) LapFlags::level('Code 60'), 50, 300)], 0, 100000) === 'GY', 'a lap green until 50 s, then Code 60, is GY');
 check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Purple'), 0, 300)], 0, 100000) === 'Y', 'official Purple is a caution lap');
-check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Meatball'), 0, 300)], 0, 100000) === 'B', 'an official black flag stops the lap as B');
+check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Black'), 0, 300)], 0, 100000) === 'B', 'an official black flag stops the lap as B');
+check(LapFlags::level('Meatball') === null && LapFlags::level('Debris') === null, 'a meatball is one car\'s flag and debris a surface flag: neither is a track flag word');
+check(Telemetry::lapFlag([$per('track', 'black', 0, 300), $per('track', 'red', 20, 60)], 0, 100000) === 'R' && Telemetry::lapFlag([$per('track', 'red', 0, 300), $per('track', 'black', 20, 60)], 0, 100000) === 'R', 'red outranks black on a lap, whichever came first');
 
 $off = fn (string $level, int $s, ?int $e) => $per('track', $level, $s, $e);
 $mergeCases = [
@@ -1592,6 +1594,22 @@ $dry = $lf->rejudgeLaps($ofPlan, $t0, false);
 check(count($dry) === 1 && $dry[0]['from'] === 'Y' && $dry[0]['to'] === 'GY' && array_column($ofRows(), 'flag')[1] === 'Y', 'a dry run lists the laps a re-judge would change and writes nothing');
 $lf->rejudge($ofPlan, $t0);
 check(array_column($ofRows(), 'flag')[1] === 'GY', 'a row race control set is re-judged when official flags arrive');
+
+// A table change reaches laps no flag was ever found for: Code 60 over a lap stored G. The operator's tool lists it; the
+// automatic re-judge (every flag the bridge sends) leaves such a row alone, since a crew-set G looks the same.
+$rjEvent = $a->insert('events', ['name' => 'Rejudge', 'start_date' => '2026-11-29', 'end_date' => '2026-12-01', 'race_monitor_race' => '7171']);
+$rjPlan = $a->insert('strategy_plans', ['event_id' => $rjEvent, 'name' => 'RJ', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$a->insert('timing_flags', ['race' => '7171', 'session_key' => 'rm:7171:1', 'flag' => 'Green', 'started_at' => Telemetry::dt($t0 - 1000)], false);
+$a->insert('timing_flags', ['race' => '7171', 'session_key' => 'rm:7171:1', 'flag' => 'Code 60', 'started_at' => Telemetry::dt($t0 + 50000)], false);
+$rjTiming = $a->insert('timing_laps', ['asset_id' => $ofCar, 'session_key' => 'rm:7171:1', 'car_number' => '51', 'lap_no' => 1, 'lap_ms' => 100000, 'crossed_at' => Telemetry::dt($t0 + 100000)], false);
+$rjLap = $a->insert('strategy_laps', ['plan_id' => $rjPlan, 'seq' => 1, 'flag' => 'G', 'lap_ms' => 100000, 'timing_lap_id' => $rjTiming]);
+$rjState = fn () => $a->one('SELECT sl.flag, sl.telemetry_flag, p.revision FROM strategy_laps sl JOIN strategy_plans p ON p.id = sl.plan_id WHERE sl.team_id = :team_id AND sl.id = :id', ['id' => $rjLap]);
+$rjRev = (int) $rjState()['revision'];
+check((new LapFlags($a))->rejudgeLaps($rjPlan, 0, false) === [] && (new LapFlags($a))->rejudge($rjPlan, 0) === 0 && $rjState()['flag'] === 'G', 'an automatic re-judge leaves a lap race control never flagged');
+$rjDry = (new LapFlags($a))->rejudgeLaps($rjPlan, 0, false, true);
+check(count($rjDry) === 1 && $rjDry[0]['from'] === 'G' && $rjDry[0]['to'] === 'GY' && $rjState()['flag'] === 'G' && (int) $rjState()['revision'] === $rjRev, 'the operator\'s dry run lists an official Code 60 lap stored G and writes nothing');
+check(count((new LapFlags($a))->rejudgeLaps($rjPlan, 0, true, true)) === 1 && $rjState()['flag'] === 'GY' && (int) $rjState()['telemetry_flag'] === 1 && (int) $rjState()['revision'] === $rjRev + 1, 'applying it writes the flag, marks the row race control\'s and bumps the plan\'s revision once');
+check((new LapFlags($a))->rejudgeLaps($rjPlan, 0, true, true) === [] && (int) $rjState()['revision'] === $rjRev + 1, 'applying again changes nothing and bumps nothing');
 
 // Official laps fill the flag too.
 $ofCar2 = $a->insert('assets', ['kind' => 'car', 'nickname' => 'OF2', 'base_km' => 0]);
@@ -2117,7 +2135,8 @@ check($lv['session'] === ['name' => 'Saturday - 8 hour Race', 'kind' => 'race', 
 check($lv['position'] === ['overall' => 11, 'overall_of' => 78, 'class' => 3, 'class_of' => 14], 'live JSON: positions and counts, overall and in class');
 check($lv['lap'] === ['number' => 13, 'last_ms' => 150100, 'best_ms' => 141003, 'class_best_ms' => 139800, 'class_best_car' => '12', 'predicted_ms' => null, 'delta_ms' => null, 'pred_utc' => null], 'live JSON: laps, official last and best and the class best; no predicted lap while Code 35 and a yellow are out');
 check($lv['gap'] === ['ahead' => ['car' => '91', 'ms' => 2300], 'behind' => ['car' => '77', 'ms' => 1500]], 'live JSON: gaps in class');
-check($lv['flag'] === ['official' => 'Green', 'local' => 'Yellow', 'code35' => true], 'live JSON: the latest official flag, and the FT200\'s local flag and Code 35');
+check($lv['flag'] === ['official' => 'Green', 'official_kind' => 'green', 'official_fresh' => true, 'local' => 'Yellow', 'code35' => true, 'track' => 'Purple'],
+	'live JSON: the latest official flag with its kind and whether it is fresh, the FT200\'s flag-station flag, its track flag and Code 35');
 check($lv['telemetry']['speed_mph'] === 112.4 && $lv['telemetry']['rpm'] === 7450 && $lv['telemetry']['utc'] === $lvNow - 3000, 'live JSON: speed, RPM and when');
 check(abs($lv['map']['car']['lat'] - $lvPoint(7, 120)[0]) < 1e-5 && $lv['map']['car']['utc'] === $lvNow - 3000 && $lv['map']['track'] === 'cott', 'live JSON: the car\'s latest GPS fix and the track');
 check(is_array($lv['map']['outline']) && count($lv['map']['outline']) >= 40 && count($lv['map']['outline']) <= 400, 'live JSON: the track outline from a clean lap, at most 400 points');
@@ -2144,22 +2163,29 @@ check(!str_contains($lvJson, $lvToken) && !str_contains($lvJson, $teamA), 'live 
 // The flag table's golden vectors, through the PHP readers (tests/flags.test.js runs the same file through the JS ones).
 $flV = json_decode((string) file_get_contents(__DIR__ . '/fixtures/flag-vectors.json'), true);
 foreach ($flV['names'] as $v) {
-	check(Flags::kind($v['name']) === $v['kind'] && Flags::isCaution($v['name']) === $v['caution'] && Flags::level($v['name']) === $v['level'] && LapFlags::level($v['name']) === $v['level'],
+	check(Flags::kind($v['name']) === $v['kind'] && Flags::isCaution($v['name']) === $v['caution'] && Flags::isNeutral(Flags::kind($v['name'])) === $v['neutral'] && Flags::level($v['name']) === $v['level'] && LapFlags::level($v['name']) === $v['level'],
 		'flag vectors: ' . json_encode($v['name']) . ' is ' . json_encode($v['kind']));
 }
 foreach ($flV['decide'] as $v) {
 	$d = Flags::decide($v['official'], $v['ft200'], $v['code35'], $v['officialFresh']);
 	check([$d['kind'], $d['source']] === [$v['kind'], $v['source']], 'flag precedence: ' . $v['why']);
-	if ($v['officialFresh']) {
-		check(Live::underCaution($v['official'], $v['ft200'], $v['code35']) === (Flags::prop($v['kind'], 'caution') === true), 'predicted lap follows the decided flag: ' . $v['why']);
-	}
+	check(Live::underCaution($v['official'], $v['ft200'], $v['code35'], $v['officialFresh']) === Flags::isNeutral($v['kind']), 'predicted lap follows the decided flag: ' . $v['why']);
 }
 check(Flags::json() === json_encode(json_decode((string) file_get_contents(RW_ROOT . '/config/flags.json'), true), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES), 'the page\'s inlined flag table is config/flags.json');
 check(!str_contains(Flags::json(), '</'), 'the inlined flag table cannot close its script tag');
 // The previous lap: official first, else the logger's latest whole lap; predicted lap and delta are null when 0 or absent.
 $a->execute('DELETE FROM telemetry_flags WHERE team_id = :team_id');
 $lvClear = Live::payload($a, $lvCarRow, $lvNow);
-check($lvClear['flag'] === ['official' => 'Green', 'local' => null, 'code35' => false] && $lvClear['lap']['predicted_ms'] === 147750 && $lvClear['lap']['delta_ms'] === -70 && $lvClear['lap']['pred_utc'] === $lvNow - 3000, 'live JSON: under green the logger\'s predicted lap and delta are given');
+check($lvClear['flag'] === ['official' => 'Green', 'official_kind' => 'green', 'official_fresh' => true, 'local' => null, 'code35' => false, 'track' => null] && $lvClear['lap']['predicted_ms'] === 147750 && $lvClear['lap']['delta_ms'] === -70 && $lvClear['lap']['pred_utc'] === $lvNow - 3000, 'live JSON: under green the logger\'s predicted lap and delta are given');
+// An official flag is trusted for LapFlags::GRACE_MS after the bridge's last word, then the FT200's track flag speaks.
+$lvPeriod = fn (string $level, int $at) => ['kind' => 'flag', 'scope' => 'track', 'state' => $level, 'label' => ucfirst($level), 'level' => $level, 'code' => 1, 'start_utc' => $at];
+(new Telemetry($a))->ingest(['event_device_id' => 'lv-ed', 'items' => [$lvPeriod('yellow', $lvNow - 20000)]]);
+$lvQuietAt = $lvNow - 50000 + LapFlags::GRACE_MS;   // the official green was last heard of at lvNow - 50 s
+check(Live::payload($a, $lvCarRow, $lvQuietAt)['flag']['official_fresh'] === true && Live::payload($a, $lvCarRow, $lvQuietAt + 1)['flag']['official_fresh'] === false, 'live JSON: the official flag is fresh for the grace after the bridge\'s last flag or lap, not longer');
+check(Live::payload($a, $lvCarRow, $lvNow)['flag']['track'] === 'Yellow', 'live JSON: the FT200\'s track flag is what the page falls back to');
+check(Live::underCaution('Green', 'Yellow', false, false) === true && Live::underCaution('Green', 'Yellow', false, true) === false, 'a green three minutes old no longer hides a yellow track flag');
+check(Live::underCaution('Red', null, false) === true && Live::underCaution('Yellow', null, false) === true && Live::underCaution(null, 'Checkered', false) === false, 'the predicted lap is blanked under red as under a caution, not under the finish');
+$a->execute('DELETE FROM telemetry_flags WHERE team_id = :team_id');
 $a->execute('UPDATE timing_laps SET lap_ms = lap_ms + 1 WHERE team_id = :team_id AND asset_id = :a', ['a' => $lvCar]);
 check(Live::payload($a, $lvCarRow, $lvNow)['lap']['last_ms'] === 150101, 'live JSON: the previous lap is official timing\'s when it has one');
 $a->execute('DELETE FROM timing_laps WHERE team_id = :team_id AND asset_id = :a', ['a' => $lvCar]);

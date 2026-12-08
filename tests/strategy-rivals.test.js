@@ -176,6 +176,19 @@ test('yellow now: the gain is measured green loss minus yellow loss, and whether
 	assert.match(none.note, /no fuel stop needed/);
 });
 
+test('a red flag is not a yellow: no "stop now", the pits are closed', () => {
+	const { s } = race({ flag: 'Red' });
+	const lap = s.byNumber('979').laps;
+	const v = RV.yellowPitValue(s, '979', { window: { earliest: lap - 2, latest: lap + 5 } }, NOW, END);
+	assert.strictEqual(v.yellow, false);
+	assert.doesNotMatch(v.note, /^Yellow: |Pit: fuel-legal now/);
+	assert.match(v.note, /^If a yellow comes: /);
+	['Code 60', 'Code 35', 'FCY'].forEach((f) => {
+		const y = RV.yellowPitValue(race({ flag: f }).s, '979', { window: { earliest: lap - 2, latest: lap + 5 } }, NOW, END);
+		assert.strictEqual(y.yellow, true, f);
+	});
+});
+
 test('green flag: "if a yellow comes", with the defaults until stops are seen', () => {
 	const { s } = race({ until: 1200000, yFrom: 1e12, yTo: 1e12 });
 	const v = RV.yellowPitValue(s, '979', {}, NOW, END);

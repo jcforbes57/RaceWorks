@@ -22,16 +22,26 @@ use RaceWorks\Core\Scope;
  * enough that a bridge that has died doesn't hide the FT200 for the rest of
  * the day.
  *
- * The FT200's Code 35 overrides an official green (Race Monitor doesn't show it).
+ * The FT200's Code 35 overrides an official green, white or yellow (Race Monitor doesn't show it).
  * The FT200's local (flag station) flags are never used here: they'd make
  * nearly every lap a caution lap.
  */
 final class LapFlags {
 	public const GRACE_MS = 120_000;
+	/** The kind Code 35 is in the flag table: the FT200's purple. */
+	private const CODE35 = 'code35';
 	/** Official flags are looked for this far before a lap: the flag a lap started under. */
 	private const LOOKBACK_MS = 86_400_000;
 
 	public function __construct(private Scope $s) {
+	}
+
+	/**
+	 * When official silence stops covering a session: GRACE_MS after the later of its last flag and its last lap. The one
+	 * freshness rule for official flags, here and in Live.
+	 */
+	public static function seenUntil(int $lastFlagMs, ?int $lastLapMs): int {
+		return max($lastFlagMs, $lastLapMs ?? 0) + self::GRACE_MS;
 	}
 
 	/** A Race Monitor flag name as a flag level (the flag table's); null for one we don't know (it says nothing). */
@@ -43,17 +53,17 @@ final class LapFlags {
 	 * Official track periods with the FT200's: the FT200's track periods are
 	 * clipped to the time official periods don't cover. Other scopes pass through.
 	 * One exception: Code 35 (the FT200's purple level) is a caution Race
-	 * Monitor doesn't show, so it overrides an official green.
+	 * Monitor doesn't show, so it overrides an official green, white or yellow.
 	 *
 	 * @param list<array> $official periods with an end
 	 * @param list<array> $ft200
 	 * @return list<array> by start
 	 */
 	public static function merge(array $official, array $ft200): array {
-		$code35 = array_values(array_filter($ft200, fn ($p) => $p['scope'] === 'track' && $p['level'] === 'purple'));
+		$code35 = array_values(array_filter($ft200, fn ($p) => $p['scope'] === 'track' && $p['level'] === Flags::prop(self::CODE35, 'level')));
 		$kept = [];
 		foreach ($official as $p) {
-			array_push($kept, ...(in_array($p['level'], Flags::levels('yields'), true) ? self::clip($p, $code35) : [$p]));
+			array_push($kept, ...(in_array($p['level'], Flags::levelsYieldingTo(self::CODE35), true) ? self::clip($p, $code35) : [$p]));
 		}
 		$out = $kept;
 		foreach ($ft200 as $p) {
@@ -114,7 +124,7 @@ final class LapFlags {
 		$out = [];
 		foreach ($sessions as $key => $flags) {
 			$lap = $this->s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND session_key = :k', ['k' => $key]);
-			$seenUntil = max(end($flags)[1], $lap === null ? 0 : Telemetry::dtToMs((string) $lap)) + self::GRACE_MS;
+			$seenUntil = self::seenUntil(end($flags)[1], $lap === null ? null : Telemetry::dtToMs((string) $lap));
 			$prev = null;   // [state, start, level] of the period being built
 			$periods = [];
 			foreach ($flags as [$flag, $start]) {
@@ -164,10 +174,14 @@ final class LapFlags {
 	 * The laps whose flag the race control data now says is another one, from $sinceMs on; written when
 	 * $apply, else only listed (bin/rejudge-flags.php).
 	 *
+	 * Normally only the laps race control flagged (telemetry_flag = 1). $unjudged adds the laps no flag was ever found
+	 * for, which keep the sheet's default G: that is the laps a table change reaches (a Code 60 the old words ignored).
+	 * It cannot tell such a lap from one the crew set back to G, so only the operator's tool passes it.
+	 *
 	 * @return list<array{id: string, seq: int, from: string, to: string}>
 	 */
-	public function rejudgeLaps(string $planId, int $sinceMs, bool $apply): array {
-		return Telemetry::ingestTransaction($this->s, function () use ($planId, $sinceMs, $apply) {
+	public function rejudgeLaps(string $planId, int $sinceMs, bool $apply, bool $unjudged = false): array {
+		return Telemetry::ingestTransaction($this->s, function () use ($planId, $sinceMs, $apply, $unjudged) {
 			$plan = $this->s->one('SELECT * FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $planId]);
 			if ($plan === null) {
 				return [];
@@ -178,7 +192,7 @@ final class LapFlags {
 				 FROM strategy_laps sl
 				 LEFT JOIN telemetry_laps tl ON tl.id = sl.telemetry_lap_id AND tl.team_id = sl.team_id
 				 LEFT JOIN timing_laps tm ON tm.id = sl.timing_lap_id AND tm.team_id = sl.team_id
-				 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND sl.telemetry_flag = 1 AND sl.flag <> 'P'
+				 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND sl.flag <> 'P' AND (sl.telemetry_flag = 1" . ($unjudged ? " OR sl.flag = 'G'" : '') . ")
 					AND COALESCE(tl.end_at, tm.crossed_at) >= :since
 				 ORDER BY sl.seq",
 				['plan' => $planId, 'since' => Telemetry::dt($sinceMs)],
@@ -192,7 +206,7 @@ final class LapFlags {
 				if ($flag !== null && $flag !== $r['flag']) {
 					$changes[] = ['id' => $r['id'], 'seq' => (int) $r['seq'], 'from' => $r['flag'], 'to' => $flag];
 					if ($apply) {
-						Telemetry::write($this->s, 'strategy_laps', $r['id'], ['flag' => $flag]);
+						Telemetry::write($this->s, 'strategy_laps', $r['id'], ['flag' => $flag, 'telemetry_flag' => 1]);
 					}
 				}
 			}

@@ -411,6 +411,8 @@ final class Telemetry {
 	/** The FT200's own levels that are not a flag name in config/flags.json: they never make a lap a caution, and 'info' makes it green. */
 	private const GREEN_EXTRA_LEVELS = ['info'];
 	private const INCIDENT_EXTRA_LEVELS = ['warn'];
+	/** A flag station's levels shown to the overlay's readers although no flag name in the table says them. */
+	public const LOCAL_EXTRA_LEVELS = ['blue'];
 
 	/** Full-track levels that make a lap a caution lap (Y; red and black make it R and B): the flag table's lapCaution kinds. */
 	private static function cautionLevels(): array {
@@ -495,15 +497,14 @@ final class Telemetry {
 	 */
 	public static function lapFlag(array $periods, int $startMs, int $endMs): ?string {
 		$seen = [];
-		$stopped = null;   // 'R' or 'B': the lap is that whatever else it saw
+		$stopped = null;   // the Flags::lapStop of the stopping period seen (R or B): the lap is that whatever else it saw
 		foreach ($periods as $p) {
 			if ($p['scope'] !== 'track' || !self::overlaps($p, $startMs, $endMs)) {
 				continue;
 			}
-			if ($p['level'] === 'red') {
-				$stopped = 'R';
-			} elseif ($p['level'] === 'black' && $stopped === null) {
-				$stopped = 'B';
+			$stop = Flags::lapStop($p['level']);
+			if ($stop !== null && ($stopped === null || $stop['rank'] < $stopped['rank'])) {
+				$stopped = $stop;
 			}
 			if (in_array($p['level'], self::cautionLevels(), true)) {
 				$seen[] = 'Y';
@@ -512,7 +513,7 @@ final class Telemetry {
 			}
 		}
 		if ($stopped !== null) {
-			return $stopped;
+			return $stopped['letter'];
 		}
 		if (!$seen) {
 			return null;

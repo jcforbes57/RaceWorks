@@ -19,7 +19,6 @@
 	'use strict';
 
 	var S = window.RWStrategy;
-	var Flags = window.RWFlags;
 	var IE = window.RWInlineEdit;
 	var RW = window.RW;
 	var boot = JSON.parse(document.getElementById('strategy-boot').textContent);
@@ -2342,12 +2341,9 @@
 	// Race Monitor's live flag first, else the flag receiver's track flag.
 	// Null when neither is known, so the sheet's own flag decides.
 	function liveFlagLetter() {
-		var o = state.official;
 		var t = state.telemetry;
-		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
 		var tr = t && t.flags && t.flags.track;
-		var track = tr && seen !== null && seen <= FLAG_STALE_S ? tr.level : null;
-		return Flags.letter({ official: o && o.live && !o.stale ? o.flag : null, ft200: track, code35: track === 'purple' });
+		return S.liveFlagLetter({ official: state.official, track: tr ? tr.level : null, telemetryAgeS: t && t.last_seen_at ? ago(t.last_seen_at) : null, staleS: FLAG_STALE_S });
 	}
 	var clockRows = [];
 	/**
@@ -2358,19 +2354,10 @@
 	 * finishes this one.
 	 */
 	function noteOfficialEnd(o) {
-		if (!o || !o.live) { state.rmEnd = null; return; }
 		// Keyed on Race Monitor's session id ($B), the name when that isn't to hand.
 		var F = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
-		var key = F && F.session && F.session.sessionId ? 'id:' + F.session.sessionId : 'name:' + String(o.session || '');
-		if (!state.rmEnd || state.rmEnd.session !== key) { state.rmEnd = { session: key, endMs: null, checkeredAtMs: null }; }
-		if (o.stale) { return; }
-		var togo = hmsToMs(o.timeToGo);
-		if (togo !== null && togo > 0) { state.rmEnd.endMs = serverNow() + togo; }
-		if (Flags.kind(o.flag) === 'checkered') {
-			if (state.rmEnd.checkeredAtMs === null) { state.rmEnd.checkeredAtMs = serverNow(); }
-		} else {
-			state.rmEnd.checkeredAtMs = null;
-		}
+		var key = F && F.session && F.session.sessionId ? 'id:' + F.session.sessionId : 'name:' + String(o && o.session || '');
+		state.rmEnd = S.raceEndSeen(state.rmEnd, o, key, o ? hmsToMs(o.timeToGo) : null, serverNow());
 	}
 	var OVER_WHY = { checkered: 'checkered flag', checker: 'crossed after the clock ran out', parked: 'the clock ran out and no lap since',
 		scheduled: 'the scheduled end has passed', retired: 'marked retired' };
@@ -2956,29 +2943,7 @@
 	// What the banner shows: one entry per flag worth shouting about. A
 	// caution or a flag for our car while it lasts; green for a short while
 	// after a caution ends; the receiver's own warnings (no signal, speeding).
-	function flagBannerItems(t, nowMs) {
-		var f = t && t.flags;
-		if (!f) { return []; }
-		var items = [];
-		var tr = f.track;
-		if (tr && Flags.kind(tr.level) !== null && Flags.kind(tr.level) !== 'green') {
-			items.push({ kind: 'track', level: tr.level, label: tr.label, since: tr.start_ms });
-		} else if (tr && tr.level === 'green' && nowMs - tr.start_ms < GREEN_SHOWN_MS &&
-			(t.incidents || []).some(function (i) { return i.scope === 'track' && i.end_ms === tr.start_ms; })) {
-			items.push({ kind: 'track', level: 'green', label: 'Green', since: tr.start_ms });
-		}
-		if (f.car && f.car.level !== 'none' && f.car.level !== 'info') {
-			items.push({ kind: 'car', level: f.car.level, label: f.car.label + (t.car ? ' · ' + t.car : ''), since: f.car.start_ms, state: f.car.state });
-		}
-		// The flag station the car is passing: shown while it's a caution, never counted as a caution lap.
-		if (f.local && Flags.prop(Flags.kind(f.local.level), 'lapCaution') === true) {
-			items.push({ kind: 'local', level: f.local.level, label: f.local.label + ' · flag station', since: f.local.start_ms });
-		}
-		if (f.device && f.device.level === 'warn') {
-			items.push({ kind: 'device', level: 'warn', label: f.device.label, since: f.device.start_ms });
-		}
-		return items;
-	}
+	function flagBannerItems(t, nowMs) { return S.flagBannerItems(t, nowMs, GREEN_SHOWN_MS); }
 
 	function renderFlags() {
 		renderFlagBanner();
