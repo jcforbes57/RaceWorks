@@ -10,8 +10,8 @@
 		map: { pos: 'br', x: 0, y: 0, scale: 1, margin: 40 }
 	};
 	var cfg = O.layout(CONFIG);
-	var COL = { yellow: '#f2c418', red: '#ff4b4b', code35: '#7c3aed' };
-	var SHORT = { green: 'GREEN', yellow: 'FCY', code35: 'CODE 35', red: 'RED', white: 'WHITE', checkered: 'FINISH' };
+	var COL = { yellow: '#f2c418', code60: '#f2c418', red: '#ff4b4b', code35: '#7c3aed' };
+	var SHORT = { green: 'GREEN', yellow: 'FCY', code60: 'CODE 60', code35: 'CODE 35', red: 'RED', white: 'WHITE', checkered: 'FINISH' };
 	var $ = function (id) { return document.getElementById(id); };
 
 	O.run(function (d) {

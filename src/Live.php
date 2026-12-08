@@ -26,22 +26,40 @@ final class Live {
 	/** The driver on the run sheet's latest lap is the current driver for this long after that lap was entered. */
 	public const DRIVER_FRESH_S = 10_800;
 
-	/** Flag names (lowercase fragments) that are a caution; same words as FLAG_WORDS in public/js/overlay-common.js. */
-	public const CAUTION_WORDS = ['code 35', 'code35', 'code-35', 'purple', 'red', 'yellow', 'fcy', 'caution', 'full course'];
+	/**
+	 * Flag names as lowercase fragments, per kind, checked in this order: "code 35" is never read
+	 * as a yellow, and "checkered" (which holds "red") never as a red flag. The same words and
+	 * order as FLAG_WORDS in public/js/overlay-common.js and podium-tap's overlay.py.
+	 */
+	public const FLAG_WORDS = [
+		'code35' => ['code 35', 'code35', 'code-35', 'purple'],
+		'checkered' => ['finish', 'checker'],
+		'red' => ['red'],
+		'code60' => ['code 60', 'code60', 'code-60'],
+		'yellow' => ['yellow', 'fcy', 'caution', 'full course'],
+		'white' => ['white'],
+		'green' => ['green'],
+	];
 
-	/** Whether the flag the page shows is a caution: Code 35, or the local or official flag named one. */
-	public static function underCaution(?string $official, ?string $local, bool $code35): bool {
-		if ($code35) {
-			return true;
-		}
-		foreach ([$local, $official] as $name) {
-			foreach (self::CAUTION_WORDS as $w) {
-				if ($name !== null && str_contains(strtolower($name), $w)) {
-					return true;
+	/** The kinds of flag that are a caution (the predicted lap means nothing under them). */
+	public const CAUTION_KINDS = ['code35', 'red', 'code60', 'yellow'];
+
+	/** A flag name's kind (a FLAG_WORDS key), or null when it names none. */
+	public static function flagKind(?string $name): ?string {
+		$raw = strtolower((string) $name);
+		foreach (self::FLAG_WORDS as $kind => $words) {
+			foreach ($words as $w) {
+				if (str_contains($raw, $w)) {
+					return $kind;
 				}
 			}
 		}
-		return false;
+		return null;
+	}
+
+	/** Whether the flag the page shows is a caution: Code 35, or the local or official flag is one. */
+	public static function underCaution(?string $official, ?string $local, bool $code35): bool {
+		return $code35 || in_array(self::flagKind($local), self::CAUTION_KINDS, true) || in_array(self::flagKind($official), self::CAUTION_KINDS, true);
 	}
 
 	/** Where cached JSON lives (tests point it elsewhere). */

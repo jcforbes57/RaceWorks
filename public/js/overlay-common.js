@@ -42,18 +42,20 @@
 	}
 
 	// Race Monitor's and the FT200's flag names, lowercase fragments, per treatment. Checked in
-	// this order, so "code 35" is never read as a yellow. The same words are in Live::FLAG_WORDS
-	// (src/Live.php), which blanks the predicted lap under them.
+	// this order: "code 35" is never read as a yellow, and "checkered" (which holds "red") never as
+	// a red flag. The same words and order are in Live::FLAG_WORDS (src/Live.php), which blanks the
+	// predicted lap under a caution, and in podium-tap's overlay.py.
 	var FLAG_WORDS = {
 		code35: ['code 35', 'code35', 'code-35', 'purple'],
-		red: ['red'],
-		yellow: ['yellow', 'fcy', 'caution', 'full course'],
 		checkered: ['finish', 'checker'],
+		red: ['red'],
+		code60: ['code 60', 'code60', 'code-60'],
+		yellow: ['yellow', 'fcy', 'caution', 'full course'],
 		white: ['white'],
 		green: ['green']
 	};
-	var FLAG_LABELS = { code35: 'CODE 35', red: 'RED FLAG', yellow: 'FULL COURSE YELLOW', checkered: 'CHECKERED', white: 'WHITE FLAG', green: 'GREEN' };
-	var LOUD = { code35: true, red: true, yellow: true };
+	var FLAG_LABELS = { code35: 'CODE 35', code60: 'CODE 60', red: 'RED FLAG', yellow: 'FULL COURSE YELLOW', checkered: 'CHECKERED', white: 'WHITE FLAG', green: 'GREEN' };
+	var LOUD = { code35: true, red: true, code60: true, yellow: true };
 
 	function flagKind(name) {
 		var raw = String(name || '').toLowerCase();

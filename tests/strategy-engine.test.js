@@ -431,6 +431,8 @@ test('a predicted stop is a planned stop, not a pit lap; fuel still resets there
 test('flag bands: one classifier for the table rows and the timeline', () => {
 	assert.deepStrictEqual(['G', 'Y', 'GY', 'YG', 'R', 'B', 'P', null].map(S.flagBand), [null, 'yellow', 'yellow-part', 'yellow-part', 'red', null, null, null]);
 	assert.deepStrictEqual(['Green', 'Yellow', 'FCY', 'Code 35', 'Red', 'Checkered', '', null].map(S.liveFlagBand), [null, 'yellow', 'yellow', 'yellow', 'red', null, null, null]);
+	// Code 60 is a caution; "Checkered" and "Finish" hold no red flag; Purple is the FT200's Code 35.
+	assert.deepStrictEqual(['Code 60', 'code-60', 'Purple', 'Finish', 'Local Checkered', 'Red Flag'].map(S.liveFlagBand), ['yellow', 'yellow', 'yellow', null, null, 'red']);
 });
 
 test('flag spans over race laps: pace and predicted rows left out, GY/YG split at mid-lap, neighbours merged', () => {
@@ -1136,7 +1138,7 @@ test('stop time: nothing to say without a window', () => {
 });
 
 test('caution flag wording', () => {
-	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
+	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution', 'Code 60', 'code60', 'Purple'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
 	['Green', 'Red', 'Checkered', '', null].forEach((t) => assert.ok(!S.isCautionFlagText(t), String(t)));
 });
 
