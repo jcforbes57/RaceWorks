@@ -375,8 +375,8 @@
 		table.appendChild(tb);
 		wrap.appendChild(table);
 		body.appendChild(wrap);
-		foot(body, 'stints-help', ['Our car, then the comparison set, then cars added with Add car, one row per stint.', 'A stint ends on the lap its stop is in. • means still running.', 'Driver: who drove most of it.', 'Green pace: the median green racing lap.',
-			'Fall-off: how much slower each lap got, the median slope between its green racing laps.', 'Fall-off: + means slowing. Blank under 5 green laps.', window.RWStrategy.GREEN_LAPS_RULE].concat(FR.sourceItems(source)));
+		foot(body, 'stints-help', ['Our car, then the comparison set, one row per stint.', 'A stint ends on the lap its stop is in. • means still running.', 'Driver: who drove most of it.', 'Green pace: the median green racing lap.',
+			'Fall-off: seconds slower per lap, the median slope. + means slowing.', 'Fall-off is blank under 5 green laps.', 'Add car: any other car in the timing. “no data” means it is not in the timing now.', window.RWStrategy.GREEN_LAPS_RULE].concat(FR.sourceItems(source)));
 	}
 
 	// ── Extra picks: the Driver report's drivers from other cars, Stints' cars ──
