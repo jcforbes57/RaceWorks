@@ -863,7 +863,8 @@
 	 * order of first lap driven, plus the whole car, and a class reference from
 	 * the live session: { drivers: [{driver, ...paceFigures}], car, classRef:
 	 * {cls, cars, ...each figure's median over the CLASS_TOP cars with the
-	 * quickest median green lap (CLASS_MIN_GREEN green laps at least)} | null,
+	 * quickest median green lap (CLASS_MIN_GREEN green laps at least), inLaps
+	 * and outLaps their sum} | null,
 	 * footnote }. A driver's stints are those they drove most of.
 	 */
 	function driverReport(L, session, usNo) {
@@ -893,10 +894,12 @@
 		}).filter(Boolean).sort(function (a, b) { return a.greenMs - b.greenMs; }).slice(0, CLASS_TOP);
 		if (!cars.length) { return null; }
 		var ref = { cls: session.classes ? session.classes[us.classId] || '' : '', cars: cars.map(function (c) { return c.car; }) };
-		['laps', 'driveMs', 'stints', 'greenLaps', 'greenMs', 'best5Ms', 'iqrMs', 'falloffMsPerLap', 'inLaps', 'inLapMs', 'inLossMs', 'outLaps', 'outLapMs', 'outLossMs'].forEach(function (k) {
+		['laps', 'driveMs', 'stints', 'greenLaps', 'greenMs', 'best5Ms', 'iqrMs', 'falloffMsPerLap', 'inLapMs', 'inLossMs', 'outLapMs', 'outLossMs'].forEach(function (k) {
 			var v = cars.map(function (c) { return c[k]; }).filter(function (x) { return x !== null; });
 			ref[k] = v.length ? median(v) : null;
 		});
+		// The stops the Pit in and Pit out medians stand on: every one of those cars'.
+		['inLaps', 'outLaps'].forEach(function (k) { ref[k] = cars.reduce(function (a, c) { return a + c[k]; }, 0); });
 		return ref;
 	}
 

@@ -683,8 +683,11 @@ test('driverReport: the class reference is the median of the class\'s 5 quickest
 		assert.strictEqual(r.classRef.greenMs, S.median(paces.map((x) => x.ms)));
 		const one = FR.driverReport(FR.laps(s, paces[0].car), s, paces[0].car).car;
 		assert.strictEqual(one.greenMs, paces[0].ms, 'a car\'s row is the same sums as a driver\'s');
-		const losses = paces.map((p) => FR.driverReport(FR.laps(s, p.car), s, p.car).car.inLossMs).filter((x) => x !== null);
+		const cars = paces.map((p) => FR.driverReport(FR.laps(s, p.car), s, p.car).car);
+		const losses = cars.map((c) => c.inLossMs).filter((x) => x !== null);
 		assert.strictEqual(r.classRef.inLossMs, losses.length ? S.median(losses) : null, 'race ' + race + ': Pit in over the cars that have one');
+		assert.strictEqual(r.classRef.inLaps, cars.reduce((a, c) => a + c.inLaps, 0), 'race ' + race + ': the stops behind it, every car\'s');
+		if (race === 2) { assert.ok(losses.length > 0 && r.classRef.inLaps > 0, 'race 2: some class car made a green-flag stop'); }
 		assert.ok(r.classRef.best5Ms < r.classRef.greenMs && r.classRef.iqrMs > 0);
 		assert.ok(r.car.greenMs > r.classRef.greenMs, 'race ' + race + ': 979 is slower than the class\'s quickest');
 	});
