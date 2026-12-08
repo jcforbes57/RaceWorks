@@ -25,8 +25,10 @@ $full = !empty($full);
 		<a class="btn btn-small tm-pop" href="<?= e(url('/strategy/' . $plan['id'] . '/map')) ?>" target="_blank" rel="noopener">Pop out</a>
 	</summary>
 <?php endif; ?>
-	<div class="tm-classes" role="group" aria-label="Show class" hidden></div>
-	<label class="tm-pointer-toggle small"><input type="checkbox" checked> Car pointer</label>
+	<div class="tm-bar">
+		<div class="tm-classes" role="group" aria-label="Show class" hidden></div>
+		<label class="tm-pointer-toggle small"><input type="checkbox" checked> Car pointer</label>
+	</div>
 	<div class="tm-stage">
 		<svg class="tm-svg" role="img" aria-label="Track map with cars" hidden></svg>
 		<p class="tm-empty empty">Loading the track…</p>

@@ -7,7 +7,8 @@
 .track-map[open] summary.tm-head h2::before { content: "\25BE"; }
 .track-map .tm-head h2, .track-map .tm-head h1 { margin: 0; }
 .track-map .tm-pop { margin-left: auto; }
-.track-map .tm-classes { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.track-map .tm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 6px 0; }
+.track-map .tm-classes { display: flex; gap: 6px; flex-wrap: wrap; margin: 0; }
 .track-map .tm-classes .btn[aria-pressed="true"] { border-color: var(--orange); color: var(--text); }
 .track-map .tm-stage { background: var(--bg-raise); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; }
 .track-map .tm-svg { display: block; width: 100%; height: auto; max-height: 70vh; }
@@ -38,7 +39,7 @@
 .tm-car:hover circle, .tm-car:hover rect { stroke: var(--yellow); }
 /* The car pointer: a faint line from the outline's centre to the focused car. */
 .tm-pointer { stroke: var(--fm, var(--orange)); stroke-opacity: 0.45; stroke-linecap: round; pointer-events: none; fill: none; }
-.track-map .tm-pointer-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); margin: 0 0 4px; }
+.track-map .tm-pointer-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); margin: 0 0 0 auto; }
 
 /* Class colours, shared by the Track map and the control screen's Field map. */
 .fm-c0 { --fm: #3d8bfd; } .fm-c1 { --fm: #2fbf71; } .fm-c2 { --fm: #c77dff; }

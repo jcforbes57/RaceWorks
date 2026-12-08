@@ -111,7 +111,7 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 		});
 	}
 
-	// The pace chips in Battle and Cars closing at their longest text: whole in any window width (wrapping, or scrolling in the Battle table), never cut.
+	// The pace chips in Battle and Cars closing at their longest text: on one line and whole in any window width (the Battle table and the closing list scroll sideways), never cut.
 	const chip = (level, text) => '<span class="pace-chip pace-' + level + '" title="detail">' + text + '</span>';
 	const longest = '\u25b2 12.8 s/lap faster \u2197 \u00b7 catches us L174';
 	const chips = '<div class="dock-body" id="chips" style="height:400px"><div class="competitor-window" data-window="battle"><div class="cw-body">'
@@ -126,9 +126,12 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 				const bad = [];
 				document.querySelectorAll('.pace-chip').forEach((e) => {
 					if (e.scrollWidth > e.clientWidth + 1) { bad.push('overflows itself: ' + e.textContent); }
-					// A chip in the Battle table scrolls with it; one in the closing list must sit inside the list.
+					// One line, trend arrow and all: a chip taller than a line has wrapped.
+					const line = parseFloat(getComputedStyle(e).lineHeight);
+					if (e.getBoundingClientRect().height > line * 1.5) { bad.push('wrapped: ' + e.textContent); }
+					// In the closing list a chip wider than the window scrolls with the list, which must reach it.
 					const list = e.closest('.closing-list');
-					if (list && e.getBoundingClientRect().right > list.getBoundingClientRect().right + 1) { bad.push('outside the list: ' + e.textContent); }
+					if (list && list.scrollWidth + 1 < e.getBoundingClientRect().right - list.getBoundingClientRect().left) { bad.push('out of reach: ' + e.textContent); }
 				});
 				return bad;
 			}, w);

@@ -87,7 +87,7 @@ body.screen-page > main.wrap { flex: 1 1 auto; min-height: 0; max-width: none; p
 .dock-body > details.track-map[data-window][open] { display: flex; flex-direction: column; height: 100%; margin: 0; }
 .dock-body > details.track-map[data-window][open]::details-content { display: contents; }
 .dock-body > details.track-map[data-window][open] > :not(.tm-stage) { flex: 0 0 auto; }
-.dock-body > details.track-map[data-window][open] .tm-stage { flex: 1 1 0; min-height: 150px; display: flex; }
+.dock-body > details.track-map[data-window][open] .tm-stage { flex: 1 0 max(80px, calc(100% - 72px)); min-height: 80px; display: flex; padding: 2px; }  /* the map takes the window; an open help block scrolls below it */
 .dock-body > details.track-map[data-window][open] .tm-svg { flex: 1 1 0; min-width: 0; min-height: 0; width: 100%; height: 100%; max-height: none; }
 .dock-body.hdr { display: block; padding-top: 14px; }
 /* A card's headline scales with the card (its width, not the page's), and its unit drops under it rather than past the edge.
@@ -175,7 +175,7 @@ tr.fc-other > td { opacity: 0.45; }
 .gap-chart .gc-gain { fill: var(--green, #4caf50); }
 .gap-chart .gc-loss { fill: var(--red, #ff5252); }
 .gap-chart .gc-bar.gc-off { opacity: 0.35; }
-.closing-list { list-style: none; margin: 0; padding: 0; }
+.closing-list { list-style: none; margin: 0; padding: 0; overflow-x: auto; }
 .closing-row { display: grid; grid-template-columns: 70px 60px 60px 1fr; gap: 10px; align-items: baseline; padding: 6px 8px; border-bottom: 1px solid var(--line, #232323); }
 .closing-row.closing-amber { background: var(--yellow-tint, rgba(242, 196, 24, 0.12)); }
 .closing-row.closing-amber strong { color: var(--yellow, #f2c418); }
@@ -227,7 +227,7 @@ tr.fc-other > td { opacity: 0.45; }
    (its viewBox keeps the aspect ratio) and refits when the window is resized. */
 .dock-body > details.track-map[data-window][open] { display: flex; flex-direction: column; height: 100%; margin: 0; }
 .dock-body > details.track-map[data-window][open]::details-content { display: contents; }
-.dock-body > details.track-map[data-window][open] .tm-stage { flex: 1 1 0; min-height: 150px; display: flex; }
+.dock-body > details.track-map[data-window][open] .tm-stage { flex: 1 0 max(80px, calc(100% - 72px)); min-height: 80px; display: flex; padding: 2px; }  /* the map takes the window; an open help block scrolls below it */
 .dock-body > details.track-map[data-window][open] .tm-svg { flex: 1 1 0; min-width: 0; min-height: 0; width: 100%; height: 100%; max-height: none; }
 .dock-body > .competitor-window[data-window="field-map"] { display: flex; flex-direction: column; height: 100%; }
 .dock-body > .competitor-window[data-window="field-map"] > .cw-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
@@ -342,11 +342,10 @@ body.drag-float .screen-dock { box-shadow: inset 0 0 0 3px rgba(255, 107, 53, 0.
 .pg-compare .pg-c::before { content: '\25CB\00a0'; color: var(--pgc); }
 
 /* Pace chips (Battle, Cars closing): colour says whose way the pace runs; the text wraps rather than clips. */
-.pace-chip { display: inline-block; padding: 1px 7px; border-radius: var(--radius, 3px); font: 600 0.78rem/1.5 var(--mono, monospace); border: 1px solid var(--line-strong, #383838); }
+.pace-chip { white-space: nowrap; display: inline-block; padding: 1px 7px; border-radius: var(--radius, 3px); font: 600 0.78rem/1.5 var(--mono, monospace); border: 1px solid var(--line-strong, #383838); }
 .pace-bad { border-color: var(--red, #ff5252); color: var(--red, #ff5252); }
 .pace-warn { border-color: var(--yellow, #f2c418); color: var(--yellow, #f2c418); }
 .pace-good { border-color: var(--green-deep, #2e7d32); color: var(--green-hi, #6fcf73); }
 .pace-calm { color: var(--text-3, #7a7a7a); }
 .closing-row.closing-red .pace-chip { border-color: #fff; color: #fff; }
-.battle-table .pace-chip { white-space: nowrap; }
 .fm-classes { display: inline-flex; flex-wrap: wrap; gap: 4px; }
