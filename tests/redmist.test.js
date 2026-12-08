@@ -703,7 +703,7 @@ test('a repeated lap count is no new lap: one crossing and one history entry eac
 	s.applyCarPatches([six], START + 1000);
 	s.applyCarPatches([six], START + 2000);
 	s.applyCarPatches([carPatch('979', { 15: 6 })], START + 3000);
-	s.applyCarPatches([carPatch('979', { 15: 6, 13: '00:18:20.846' })], START + 4000);
+	s.applyCarPatches([carPatch('979', { 15: 6, 13: '00:18:20.846', 14: '00:03:08.760' })], START + 4000);
 	assert.strictEqual(s.byNumber('979').totalMs, P.toMs('00:18:20.846'), 'a later race time for the same lap is taken, as the same lap');
 	assert.deepStrictEqual(s.crossings('979').map((x) => x.lap), [5, 6]);
 	assert.deepStrictEqual(s.byNumber('979').history.map((h) => h.laps), [5, 6]);
