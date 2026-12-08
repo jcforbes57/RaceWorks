@@ -16,7 +16,7 @@
 	'use strict';
 	var box = document.getElementById('lap-clock');
 	var T = window.TrackMapCore, LS = window.LapSectors;
-	if (!box || !T || !LS) { window.RWLapSectors = { apply: function () { return false; }, release: function () {} }; return; }
+	if (!box || !T || !LS) { window.RWLapSectors = { pred: function () { return null; }, apply: function () { return false; }, release: function () {} }; return; }
 	var url = box.getAttribute('data-map-url');
 	var IDLE_POLL_MS = 30000;
 	/** A segment narrower than this share of the lap shows only its number. */
@@ -46,7 +46,8 @@
 	// Wanted while the choice is on and the lap clock shows; a track with no boundaries is only looked at now and then.
 	var asked = 0;
 	function want() {
-		if (!layoutOn() || !shown()) { return false; }
+		if (!shown()) { return false; }
+		if (!layoutOn()) { return true; }   // the pace fill reads the car's predicted lap from the same answer
 		if (fracs.length) { return true; }
 		if (Date.now() - asked < IDLE_POLL_MS) { return false; }
 		return true;
@@ -211,7 +212,10 @@
 		return true;
 	}
 
-	window.RWLapSectors = { apply: function (ctx) { return apply(ctx); }, release: function () { var l = box.querySelector('.lap-clock-line'); if (l) { release(l); } } };
+	/** The car's predicted lap from the newest answer: { predictedMs, utc } or null. */
+	function pred() { return fix && fix.predicted_ms > 0 ? { predictedMs: fix.predicted_ms, utc: fix.utc } : null; }
+
+	window.RWLapSectors = { pred: pred, apply: function (ctx) { return apply(ctx); }, release: function () { var l = box.querySelector('.lap-clock-line'); if (l) { release(l); } } };
 	document.addEventListener('rw:layout', function () { if (window.RWMapFeed) { window.RWMapFeed.poll(); } });
 	if (window.RWMapFeed) { window.RWMapFeed.subscribe(url, { want: want, onData: onData, onError: function () { asked = Date.now(); } }); }
 }());

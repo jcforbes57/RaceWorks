@@ -351,4 +351,37 @@ test('corner ticks: confirmed and suggested are told apart, the title carries th
 	assert.deepStrictEqual(LS.cornerTicks(null, 0.1), []);
 });
 
+
+// The lap clock's pace fill: one decision, with a dead band so a lap on the line does not flicker.
+{
+	const base = { predictedMs: 147000, predictedUtc: 100000, nowMs: 101000, expectedMs: 147000, bestMs: 145000, group: 'green' };
+	const tone = (o) => LS.paceTone(Object.assign({}, base, o));
+	test('paceTone: on the expected lap is ahead (green), inside the band either side', () => {
+		assert.strictEqual(tone({}), 'ahead');
+		assert.strictEqual(tone({ predictedMs: 147300 }), 'ahead', 'the band edge is still on pace');
+		assert.strictEqual(tone({ predictedMs: 146500 }), 'ahead');
+	});
+	test('paceTone: more than the band slower than expected is slow (amber)', () => {
+		assert.strictEqual(tone({ predictedMs: 147301 }), 'slow');
+		assert.strictEqual(tone({ predictedMs: 150000 }), 'slow');
+	});
+	test('paceTone: a predicted lap that beats our best this race is best (purple), only under green', () => {
+		assert.strictEqual(tone({ predictedMs: 144900 }), 'best');
+		assert.strictEqual(tone({ predictedMs: 145000 }), 'ahead', 'equal to the best does not beat it');
+		assert.strictEqual(tone({ predictedMs: 144900, group: 'yellow', expectedMs: 190000 }), 'ahead', 'under a caution the comparison is with the caution lap');
+		assert.strictEqual(tone({ predictedMs: 144900, bestMs: null }), 'ahead', 'no best yet');
+	});
+	test('paceTone: nothing to judge by is none: no prediction, a stale one, no expected lap, red or black', () => {
+		assert.strictEqual(tone({ predictedMs: null }), 'none');
+		assert.strictEqual(tone({ predictedMs: 0 }), 'none');
+		assert.strictEqual(tone({ nowMs: 100000 + LS.PRED_FRESH_MS + 1 }), 'none');
+		assert.strictEqual(tone({ nowMs: 100000 + LS.PRED_FRESH_MS }), 'ahead');
+		assert.strictEqual(tone({ expectedMs: null }), 'none');
+		assert.strictEqual(tone({ predictedUtc: null }), 'none');
+		assert.strictEqual(tone({ group: 'red' }), 'none');
+		assert.strictEqual(tone({ group: 'black' }), 'none');
+		assert.strictEqual(LS.paceTone(null), 'none');
+	});
+}
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

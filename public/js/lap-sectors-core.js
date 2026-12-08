@@ -222,6 +222,25 @@
 		});
 	}
 
+	/** A prediction older than this says nothing about the lap now. */
+	var PRED_FRESH_MS = 5000;
+	/** The predicted lap within this of the expected one counts as on pace (no flicker round the line). */
+	var PACE_BAND_MS = 300;
+	/**
+	 * How the lap so far is going, for the lap clock's fill: 'best' (the predicted lap would beat our best lap this race),
+	 * 'ahead' (on or ahead of the expected lap), 'slow' (more than the band behind it) or 'none' (nothing to judge by:
+	 * no prediction, a stale one, no expected lap, a red or black flag). The expected lap is the clock's own figure for
+	 * the flag showing, so under a caution the comparison is with the caution lap. A best lap only counts under green.
+	 * in: { predictedMs, predictedUtc, nowMs, expectedMs, bestMs, group: 'green'|'yellow'|'red'|'black'|'pace' }
+	 */
+	function paceTone(x) {
+		if (!x || !(x.predictedMs > 0) || !(x.expectedMs > 0) || !(x.predictedUtc > 0)) { return 'none'; }
+		if (!(x.nowMs - x.predictedUtc <= PRED_FRESH_MS) || x.nowMs < x.predictedUtc - PRED_FRESH_MS) { return 'none'; }
+		if (x.group === 'red' || x.group === 'black' || x.group === 'pace') { return 'none'; }
+		if (x.group === 'green' && x.bestMs > 0 && x.predictedMs < x.bestMs) { return 'best'; }
+		return x.predictedMs - x.expectedMs <= PACE_BAND_MS ? 'ahead' : 'slow';
+	}
+
 	function pad(n, w) { return ('000' + n).slice(-w); }
 	/** A sector time: 34.512, or 1:02.341 from a minute. */
 	function fmtSplit(ms) {
@@ -238,6 +257,6 @@
 
 	return {
 		FIX_FRESH_MS: FIX_FRESH_MS, MAX_FIX_GAP_MS: MAX_FIX_GAP_MS, OFF_TRACK_M: OFF_TRACK_M, MAX_LAPS: MAX_LAPS,
-		cleanFracs: cleanFracs, sectorEdges: sectorEdges, cornerTicks: cornerTicks, mode: mode, progress: progress, createTracker: createTracker, fmtSplit: fmtSplit, fmtDelta: fmtDelta
+		cleanFracs: cleanFracs, sectorEdges: sectorEdges, cornerTicks: cornerTicks, mode: mode, progress: progress, createTracker: createTracker, fmtSplit: fmtSplit, fmtDelta: fmtDelta, paceTone: paceTone, PACE_BAND_MS: PACE_BAND_MS, PRED_FRESH_MS: PRED_FRESH_MS
 	};
 }));

@@ -134,7 +134,10 @@ final class TrackMap {
 			$fix = Live::fix($d[$ch['lat']] ?? null, $d[$ch['lon']] ?? null);
 			if ($fix !== null) {
 				$speed = $ch['speed'] !== null && is_numeric($d[$ch['speed']] ?? null) ? round((float) $d[$ch['speed']] * $ch['speed_to_mph'] * self::MPS_PER_MPH, 1) : null;
-				return ['lat' => $fix[0], 'lon' => $fix[1], 'utc' => Live::dtMs((string) $r['at']), 'speed_mps' => $speed];
+				// RaceCapture's predicted lap (PredTime, minutes) and its delta to its best lap (LapDelta, seconds), as the lap clock's colour reads them.
+				$pred = $ch['pred'] !== null && is_numeric($d[$ch['pred']] ?? null) && (float) $d[$ch['pred']] > 0 ? (int) round((float) $d[$ch['pred']] * 60000) : null;
+				$delta = $pred !== null && $ch['delta'] !== null && is_numeric($d[$ch['delta']] ?? null) && (float) $d[$ch['delta']] != 0.0 ? (int) round((float) $d[$ch['delta']] * 1000) : null;
+				return ['lat' => $fix[0], 'lon' => $fix[1], 'utc' => Live::dtMs((string) $r['at']), 'speed_mps' => $speed, 'predicted_ms' => $pred, 'delta_ms' => $delta];
 			}
 		}
 		return null;
