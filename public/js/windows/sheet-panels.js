@@ -23,7 +23,7 @@
 			if (offs[def.id]) { offs[def.id](); if (def.stop) { def.stop(el); } }
 			offs[def.id] = hub.on('sheet', function (view) {
 				// Through the page's safely(): a panel that fails says so in the sheet's error line.
-				if (view.safely) { view.safely(def.title.toLowerCase(), function () { draw(el, view); }); } else { draw(el, view); }
+				if (view.safely) { view.safely(def.title.toLowerCase(), function () { draw(el, view, hub); }); } else { draw(el, view, hub); }
 			});
 			if (def.start) { def.start(el, hub); }
 		};
@@ -35,82 +35,185 @@
 	}
 
 	// ── Stops ───────────────────────────────────────────────────────────────
-	// Every stop with something recorded, and the end of the session once it
-	// has readings. A stop shows what was done on the pit lap (tires fitted,
-	// setup changes, and readings from before runs had their own records) and
-	// the end-of-run readings of the run that stop ended: hot pressure, bled
-	// to, tire and brake temperatures, as typed in the Tire pressures panel or
-	// the run panel. Those live on the run's record (view.runs), not on the
-	// lap, so they're looked up by the run.
+	// One row per completed stop, newest first (StopRecords.stopRecords), and
+	// the end of the session when it has readings. A row opens to its readings,
+	// setup changes and notes. Readings live on the run's record (view.runs),
+	// as typed in the Tire pressures panel or the run panel.
 
-	function runRecord(runs, run) {
-		var key = run.afterLapId || null;
-		for (var i = 0; i < runs.length; i++) {
-			if ((runs[i].after_lap_id || null) === key) { return runs[i].data || {}; }
-		}
-		return null;
+	var openStops = {};   // lap id -> true for the rows left open across redraws
+
+	/** Seconds as s.d under a minute, else m:ss.d. */
+	function stopClock(s) {
+		if (s < 60) { return s.toFixed(1); }
+		var m = Math.floor(s / 60);
+		var rest = s - m * 60;
+		return m + ':' + (rest < 10 ? '0' : '') + rest.toFixed(1);
 	}
 
-	function drawStops(el, v) {
+	var NUM_HEADS = ['Total', 'Stationary', 'Fuel'];
+	var FUEL_TIPS = { typed: 'Typed or weighed', reading: 'From the fuel in the car', plugged: 'Estimated from seconds plugged in', assumed: 'Full tank assumed' };
+
+	function drawStops(el, v, hub) {
 		var box = el.querySelector('#stops-list');
 		if (!box) { return; }
 		var K = v.kit;
+		var recs = window.StopRecords.stopRecords(v.rows, (v.summary && v.summary.runs) || [], { records: v.runs || [], positions: K.TI.positions });
 		box.textContent = '';
-		var runs = (v.summary && v.summary.runs) || [];
-		var runEndingAt = {};
-		var openRun = null;
-		runs.forEach(function (run) { if (run.endLapId) { runEndingAt[run.endLapId] = run; } else { openRun = run; } });
-		v.rows.forEach(function (r) {
-			if (!r.isPit || r.predicted) { return; }
-			var run = runEndingAt[r.id];
-			var end = run ? ((runRecord(v.runs, run) || {}).end || {}) : {};
-			var item = stopItem(K, 'Stop ' + r.stopNo + ' · lap ' + r.label + (K.driverNames[r.driver_person_id] ? ' · ' + K.driverNames[r.driver_person_id] : ''), r.stop_data, end, r.tires);
-			if (item) { box.appendChild(item); }
+		el.hidden = !recs.length;
+		if (!recs.length) { return; }
+		var table = document.createElement('table');
+		table.className = 'grid stops-table';
+		var head = document.createElement('tr');
+		[['#', ''], ['Lap', ''], ['Driver', 'Driver in → out'], ['Flag', 'Flag on the pit lap'], ['Total', 'Pit lane in to out (m:ss.d)'],
+			['Stationary', 'Time stood still (m:ss.d)'], ['Fuel', 'Fuel added (' + K.U.fuel + ')'], ['Tires', 'Tires fitted']].forEach(function (c) {
+			var th = K.cell('th', c[0], NUM_HEADS.indexOf(c[0]) >= 0 ? 'num' : '');
+			if (c[1]) { th.title = c[1]; }
+			head.appendChild(th);
 		});
-		if (openRun) {
-			var end = (runRecord(v.runs, openRun) || {}).end || {};
-			var item = stopItem(K, 'End of session' + (openRun.lastLabel ? ' · lap ' + openRun.lastLabel + ' so far' : ''), null, end, null);
-			if (item) { box.appendChild(item); }
-		}
-		el.hidden = !box.childElementCount;
+		table.appendChild(head);
+		recs.forEach(function (rec) { stopRows(K, rec, hub).forEach(function (tr) { table.appendChild(tr); }); });
+		var wrap = document.createElement('div');
+		wrap.className = 'table-scroll';
+		wrap.appendChild(table);
+		box.appendChild(wrap);
 	}
 
-	/** One entry of the stops log, or null when nothing was recorded. */
-	function stopItem(K, title, st, end, tiresBefore) {
-		var cell = K.cell, U = K.U;
-		st = st || {};
-		var hasEnd = ['hot', 'bled', 'brakes'].some(function (k) { return end[k] && Object.keys(end[k]).length; });
-		if (!st.tires && !st.readings && !st.setup && !hasEnd) { return null; }
-		var item = document.createElement('div');
-		item.className = 'stop-item';
-		item.appendChild(cell('h3', title));
-		if (st.tires) {
-			item.appendChild(cell('p', 'Fitted ' + K.setLabel(st.tire_set_id, Object.assign({}, tiresBefore, st.tires)) + ': ' + K.tiresTitle(Object.assign({}, tiresBefore, st.tires))));
+	/** The rows of one record: the summary row, then its detail row when it has any. */
+	function stopRows(K, rec, hub) {
+		var cell = K.cell;
+		var tr = document.createElement('tr');
+		tr.className = 'stops-row';
+		if (rec.kind === 'end') {
+			var t = cell('td', 'End of session' + (rec.lap ? ' · lap ' + rec.lap + ' so far' : ''));
+			t.colSpan = 8;
+			tr.appendChild(t);
+			tr.className += ' stops-end';
+			var d0 = detailRow(K, rec, hub, 'end');
+			d0.hidden = false;
+			return [tr, d0];
 		}
-		if (hasEnd) { item.appendChild(endReadingsTable(K, end)); }
-		if (st.readings) {
-			// Readings kept on the pit lap by older sheets.
-			var t = document.createElement('table');
-			t.className = 'grid readings-view';
-			var h = document.createElement('tr');
-			['', U.pressure, 'In °' + U.temp, 'Mid °' + U.temp, 'Out °' + U.temp].forEach(function (x) { h.appendChild(cell('th', x)); });
-			t.appendChild(h);
-			K.TI.positions.forEach(function (pos) {
-				var x = st.readings[pos];
-				if (!x) { return; }
-				var tr = document.createElement('tr');
-				[pos, K.pOut(x.kpa), K.tOut(x.in_c), K.tOut(x.mid_c), K.tOut(x.out_c)].forEach(function (val, i) { tr.appendChild(cell('td', val, i ? 'num' : '')); });
-				t.appendChild(tr);
-			});
-			item.appendChild(t);
+		var detail = detailRow(K, rec, hub, rec.lapId);
+		var no = cell('td', '');
+		if (detail) {
+			var b = cell('button', openStops[rec.lapId] ? '▾' : '▸');
+			b.type = 'button';
+			b.className = 'stops-toggle';
+			b.setAttribute('aria-expanded', openStops[rec.lapId] ? 'true' : 'false');
+			b.title = 'Show readings and notes';
+			b.addEventListener('click', function () { toggle(tr, detail, b, rec.lapId); });
+			no.appendChild(b);
+			tr.addEventListener('click', function (e) { if (!e.target.closest('a, button')) { toggle(tr, detail, b, rec.lapId); } });
+			tr.classList.add('stops-openable');
 		}
-		if (st.setup) {
+		no.appendChild(document.createTextNode(String(rec.no)));
+		tr.appendChild(no);
+
+		var lapTd = cell('td', '');
+		lapTd.appendChild(window.RWGoto.link(hub, rec.lap, 'Show lap ' + rec.lap + ' in the Lap list', { window: 'laps', lap: rec.lapId }));
+		tr.appendChild(lapTd);
+
+		var dTd = cell('td', '');
+		var inN = K.driverNames[rec.driverIn] || '';
+		var outN = K.driverNames[rec.driverOut] || '';
+		var driverLink = function (name) { return window.RWGoto.link(hub, name, 'Open ' + name + ' in the Driver report', { window: 'driver-report' }); };
+		if (inN) { dTd.appendChild(driverLink(inN)); }
+		if (outN && outN !== inN) { dTd.appendChild(document.createTextNode(inN ? ' → ' : '')); dTd.appendChild(driverLink(outN)); }
+		if (!inN && !outN) { dTd.textContent = '—'; }
+		tr.appendChild(dTd);
+
+		var flag = cell('td', rec.flag.caution ? 'Caution' : 'Green', rec.flag.caution ? 'stops-caution' : '');
+		flag.title = 'Flag code ' + rec.flag.raw;
+		tr.appendChild(flag);
+
+		tr.appendChild(timeCell(K, rec.totalS, rec.totalWhy));
+		tr.appendChild(timeCell(K, rec.stationaryS, rec.stationaryWhy));
+
+		var fuel = cell('td', '—', 'num');
+		if (rec.fuel) {
+			var approx = rec.fuel.basis === 'assumed' || rec.fuel.basis === 'plugged';
+			fuel.textContent = (approx ? '~' : '') + K.fuel(rec.fuel.litres) + ' ' + K.U.fuel;
+			fuel.title = FUEL_TIPS[rec.fuel.basis];
+		} else {
+			fuel.title = 'No fuel figure for this stop';
+		}
+		tr.appendChild(fuel);
+
+		var tires = cell('td', '');
+		if (rec.tires) {
+			var set = K.setLabel(rec.tires.setId, Object.assign({}, rec.tires.before, rec.tires.fitted));
+			tires.appendChild(document.createTextNode(rec.tires.all ? '4 new' : rec.tires.corners.join(' ') + ' new'));
+			if (set) {
+				tires.appendChild(document.createTextNode(' · '));
+				tires.appendChild(window.RWGoto.link(hub, set, 'Show ' + set + ' in Tire pressures', { window: 'pressures', set: rec.tires.setId }));
+			}
+		} else {
+			tires.textContent = '—';
+			tires.title = 'No tires changed at this stop';
+		}
+		tr.appendChild(tires);
+		return detail ? [tr, detail] : [tr];
+	}
+
+	function timeCell(K, s, why) {
+		var td = K.cell('td', s === null ? '—' : stopClock(s), 'num');
+		if (s === null) { td.title = why; }
+		return td;
+	}
+
+	function toggle(tr, detail, b, key) {
+		var on = detail.hidden;
+		detail.hidden = !on;
+		openStops[key] = on;
+		b.textContent = on ? '▾' : '▸';
+		b.setAttribute('aria-expanded', on ? 'true' : 'false');
+	}
+
+	/** The expanded part of a stop: end-of-run readings, the fitted set's cold readings, setup changes, notes. Null when none. */
+	function detailRow(K, rec, hub, key) {
+		var parts = [];
+		if (rec.end) {
+			var h = document.createElement('div');
+			h.className = 'stops-readings';
+			h.appendChild(endReadingsTable(K, rec.end));
+			h.appendChild(window.RWGoto.link(hub, 'Tire pressures', 'Open the Tire pressures window', { window: 'pressures' }));
+			parts.push(h);
+		}
+		if (rec.cold) { parts.push(coldReadingsTable(K, rec.cold)); }
+		var lines = (rec.setup ? String(rec.setup).split('\n') : []).map(function (x) { return x.trim(); }).filter(Boolean);
+		if (lines.length) {
 			var ul = document.createElement('ul');
-			ul.className = 'setup-changes';
-			st.setup.split('\n').forEach(function (line) { if (line.trim()) { ul.appendChild(cell('li', line.trim())); } });
-			item.appendChild(ul);
+			ul.className = 'stops-setup';
+			lines.forEach(function (line) { ul.appendChild(K.cell('li', line)); });
+			parts.push(ul);
 		}
-		return item;
+		(rec.notes || []).forEach(function (n) { parts.push(K.cell('p', n, 'stops-note')); });
+		if (!parts.length) { return null; }
+		var tr = document.createElement('tr');
+		tr.className = 'stops-detail';
+		tr.hidden = !openStops[key];
+		var td = K.cell('td', '');
+		td.colSpan = 8;
+		parts.forEach(function (p) { td.appendChild(p); });
+		tr.appendChild(td);
+		return tr;
+	}
+
+	/** Cold readings of the fitted set (kept on the pit lap by older sheets and the stop form). */
+	function coldReadingsTable(K, readings) {
+		var cell = K.cell, U = K.U;
+		var t = document.createElement('table');
+		t.className = 'grid readings-view';
+		var h = document.createElement('tr');
+		['', U.pressure, 'In °' + U.temp, 'Mid °' + U.temp, 'Out °' + U.temp].forEach(function (x) { h.appendChild(cell('th', x)); });
+		t.appendChild(h);
+		K.TI.positions.forEach(function (pos) {
+			var x = readings[pos];
+			if (!x) { return; }
+			var tr = document.createElement('tr');
+			[pos, K.pOut(x.kpa), K.tOut(x.in_c), K.tOut(x.mid_c), K.tOut(x.out_c)].forEach(function (val, i) { tr.appendChild(cell('td', val, i ? 'num' : '')); });
+			t.appendChild(tr);
+		});
+		return t;
 	}
 
 	/** End-of-run readings per corner: only the columns something was typed in. */
@@ -149,7 +252,7 @@
 		return wrap;
 	}
 
-	sheetWindow({ id: 'stops', title: 'Stops' }, drawStops);
+	sheetWindow({ id: 'stops', title: 'Stops', start: function (el, hub) { window.RWGoto.attach(hub); } }, drawStops);
 
 	// ── Flags & incidents (race control's flags, via telemetry) ─────────────
 
