@@ -417,4 +417,74 @@ test('corner ticks: confirmed and suggested are told apart, the title carries th
 	});
 }
 
+
+// ── A reload rebuilds what the open page had learned ───────────────────────
+
+/** Fixes of a car round the rect, one a second, each lap at its own steady speed; with each lap's start and end time. */
+function runLaps(speeds, t0 = 1_000_000) {
+	const fixes = [], laps = [];
+	let t = t0, d = 0, lap = 0, start = t0;
+	while (lap < speeds.length) {
+		fixes.push({ frac: (d / track.length) % 1, utc: t });
+		const next = d + speeds[lap];
+		if (next >= (lap + 1) * track.length) {
+			const end = t + ((lap + 1) * track.length - d) / speeds[lap] * 1000;
+			laps.push({ start, end });
+			start = end;
+			lap += 1;
+		}
+		d = next;
+		t += 1000;
+	}
+	return { fixes, laps };
+}
+
+/** What the page knows about the flag at time t, and the sheet's rows built from the same events afterwards. */
+function scenario() {
+	const { fixes, laps } = runLaps([30, 31, 30, 32, 30, 33, 30, 31, 30, 32, 31]);
+	const yellow = [laps[3].start + 40_000, laps[3].start + 70_000];   // a caution inside lap 4
+	const pitLap = 6;                                                   // lap 7 (index 6) ends in the pits
+	const inYellow = (t) => t >= yellow[0] && t <= yellow[1];
+	const rows = laps.map((l, i) => ({ endMs: l.end, flag: laps[i] && (inYellow(l.start) || inYellow(l.end) || (l.start < yellow[0] && l.end > yellow[1])) ? 'Y' : 'G', isPit: i === pitLap }));
+	const spec = {
+		laps: rows.map((r, i) => ({ endMs: r.endMs, group: r.flag === 'G' ? 'green' : 'yellow', pit: i > 0 && rows[i - 1].isPit })),
+		current: { group: 'green', pit: rows[rows.length - 1].isPit }
+	};
+	return { fixes, laps, rows, spec, inYellow };
+}
+
+test('reload: a tracker rebuilt from the stored fixes has the usual, bests and laps of one that watched them live', () => {
+	const sc = scenario();
+	const live = LS.createTracker(FR);
+	sc.fixes.forEach((f) => {
+		live.feed(f.frac, f.utc);
+		const done = sc.rows.filter((r) => r.endMs < f.utc);
+		live.mark(sc.inYellow(f.utc) ? 'yellow' : 'green', done.length > 0 && done[done.length - 1].isPit);
+	});
+	const reloaded = LS.createTracker(FR);
+	LS.replay(reloaded, sc.fixes, sc.spec);
+	const now = sc.fixes[sc.fixes.length - 1].utc;
+	assert.deepStrictEqual(reloaded.laps(), live.laps());
+	assert.deepStrictEqual(reloaded.view(now), live.view(now));
+	// The scenario is not trivial: the caution lap and the out-lap were left out, the rest kept.
+	assert.strictEqual(live.laps().length, 7, 'of the 9 laps the tracker saw whole: all but the caution lap and the out-lap');
+	assert.ok(live.view(now).usual && live.view(now).usual.laps === 7);
+});
+
+test('reload: without the sheet\'s flags a caution lap would count as green (the marks are what make the replay match)', () => {
+	const sc = scenario();
+	const blind = LS.createTracker(FR);
+	LS.replay(blind, sc.fixes, { laps: [], current: { group: 'green', pit: false } });
+	assert.ok(blind.laps().length > 7);
+});
+
+test('reload: the lap a time falls in decides its flag; after the last lap it is the current one', () => {
+	const spec = { laps: [{ endMs: 100, group: 'green', pit: false }, { endMs: 200, group: 'yellow', pit: false }], current: { group: 'red', pit: true } };
+	assert.strictEqual(LS.markAt(spec, 50).group, 'green');
+	assert.strictEqual(LS.markAt(spec, 100).group, 'green');
+	assert.strictEqual(LS.markAt(spec, 101).group, 'yellow');
+	assert.strictEqual(LS.markAt(spec, 201).group, 'red');
+	assert.deepStrictEqual(LS.markAt(null, 5), { group: 'green', pit: false });
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

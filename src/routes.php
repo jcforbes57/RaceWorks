@@ -214,6 +214,7 @@ return function (Router $r): void {
 	$r->get('/strategy/{id}/race-control', [StrategyController::class, 'raceControl']);
 	$r->get('/strategy/{id}/map', [TrackMapController::class, 'page']);
 	$r->get('/strategy/{id}/map.json', [TrackMapController::class, 'json']);
+	$r->get('/strategy/{id}/fixes.json', [TrackMapController::class, 'fixes']);
 	$r->get('/strategy/{id}/speed-profile.json', [TrackMapController::class, 'speedProfile']);
 	$r->post('/strategy/{id}/control', [StrategyController::class, 'control'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/export', [StrategyController::class, 'export']);

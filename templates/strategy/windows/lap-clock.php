@@ -12,5 +12,5 @@
 	<li>Sector times come from the logger's GPS crossing the turn marks on the track.</li>
 	<li>No colours without a track outline, sector marks and a fresh GPS fix.</li>
 	<li>No colour or best on a caution, an out-lap or a lap over 10% slow.</li>
-	<li>Colours start after two green laps seen since this page opened.</li>
+	<li>Colours start after two green laps.</li>
 </ul><?php help_end('lap-clock-help', 'lap-clock'); ?>

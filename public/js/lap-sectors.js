@@ -27,6 +27,10 @@
 	var tracker = null;
 	var lastFixUtc = 0;
 	var fix = null;
+	// Our stored fixes, fetched once and replayed into the tracker, so a reload has the green laps (usual and best
+	// sector times) an open page would have learned. Live fixes wait for that: they must follow the stored ones in time.
+	var HISTORY_WAIT_MS = 5000;   // how long to wait for the sheet's laps (their flags) before replaying without them
+	var history = null, historyState = '', historyAt = 0;
 	var drawn = '';       // the structure on screen: sector fractions
 	var segs = [];        // the segment elements
 	var corners = [];     // the track's corners from map.json: { number, name, frac, confirmed, predicted }
@@ -45,6 +49,28 @@
 	// Wanted whenever the lap clock shows: the sector bar and the pace fill (the car's predicted lap) both read the answer.
 	function want() { return shown(); }
 
+	function fetchHistory() {
+		historyState = 'loading';
+		fetch(url.replace(/map\.json(\?.*)?$/, 'fixes.json'), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+			.then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.json(); })
+			.then(function (d) { history = d.fixes || []; historyState = 'ready'; historyAt = Date.now(); replayHistory(); })
+			.catch(function () { historyState = 'done'; });
+	}
+
+	/** Once the fixes are in and the sheet has drawn (its laps say which were green), feed them to the tracker. */
+	function replayHistory() {
+		if (historyState !== 'ready' || !track || !fracs.length || !tracker) { return; }
+		var spec = window.RWLapClockMarks ? window.RWLapClockMarks() : null;
+		if (!spec && Date.now() - historyAt < HISTORY_WAIT_MS) { return; }
+		historyState = 'done';
+		var frames = history.map(function (f) {
+			var xy = T.toXY(track, f[1], f[2]);
+			return { frac: T.project(track, xy[0], xy[1]).frac, utc: f[0] };
+		});
+		LS.replay(tracker, frames, spec);
+		if (frames.length) { lastFixUtc = Math.max(lastFixUtc, frames[frames.length - 1].utc); }
+	}
+
 	function onData(d, skew) {
 		if (skew !== null) { skewMs = skew; }
 		var key = (d.outline || []).length ? d.outline.length + ':' + d.outline[0].join(',') : '';
@@ -55,10 +81,13 @@
 			fracs = f;
 			tracker = LS.createTracker(f);
 			lastFixUtc = 0;
+			if (history) { historyState = 'ready'; historyAt = Date.now(); }
 		}
 		corners = d.corners || [];
 		fix = d.car || null;
-		if (track && fracs.length && fix && fix.utc > lastFixUtc) {
+		if (track && fracs.length && !historyState) { fetchHistory(); }
+		replayHistory();
+		if (track && fracs.length && historyState === 'done' && fix && fix.utc > lastFixUtc) {
 			lastFixUtc = fix.utc;
 			var xy = T.toXY(track, fix.lat, fix.lon);
 			tracker.feed(T.project(track, xy[0], xy[1]).frac, fix.utc);

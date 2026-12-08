@@ -19,6 +19,12 @@ final class TrackMapController {
 		return Response::json(TrackMap::forPlan(scope(), $plan, (int) round(microtime(true) * 1000)));
 	}
 
+	/** Our car's stored GPS fixes (src/TrackMap.php fixHistory), for the lap clock to rebuild its usual sector times on a reload. */
+	public function fixes(Request $request, string $id): Response {
+		$plan = scope()->findOrFail('strategy_plans', $id);
+		return Response::json(['fixes' => TrackMap::fixHistory(scope(), $plan, (int) round(microtime(true) * 1000))]);
+	}
+
 	/** Our car's speed round the lap from its logged laps (src/SpeedProfile.php), for the maps' moving dots; speeds null without one. */
 	public function speedProfile(Request $request, string $id): Response {
 		$plan = scope()->findOrFail('strategy_plans', $id);
