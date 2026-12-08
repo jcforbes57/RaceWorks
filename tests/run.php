@@ -2224,7 +2224,7 @@ check(str_contains((string) TrackMap::forPlan($a, $a->find('strategy_plans', $tm
 check(TrackMap::forPlan($b, $tmPlan, $lvNow)['car'] === null, 'track map: another team sees none of our car\'s GPS');
 $tmPanel = partial('strategy/_track_map', ['plan' => $tmPlan, 'car' => '979']);
 check(str_contains($tmPanel, 'data-url="/strategy/' . $lvPlan . '/map.json"') && str_contains($tmPanel, '<details class="track-map"') && str_contains($tmPanel, '/strategy/' . $lvPlan . '/map"') && str_contains($tmPanel, 'track-map-core.js'), 'track map: the run sheet\'s panel, collapsible, with its data URL and pop-out link');
-check(preg_match('#<details class="help" data-help="track-map-key"><summary[^>]*>[^<]*</summary><div class="help-body">\s*<(?:p|ul) class="tm-notes#', $tmPanel) === 1, 'track map: its explanation sits inside its help block, not above it');
+check(preg_match('#<details class="help" data-help="track-map-key"><summary[^>]*>[^<]*</summary><div class="help-body">(?:(?!</details>).)*<(?:p|ul) class="tm-notes#s', $tmPanel) === 1, 'track map: its explanation sits inside its help block, not above it');
 ob_start();
 help_begin();
 echo '<p>inside</p>';
