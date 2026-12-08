@@ -347,7 +347,7 @@
 		safely('lap clock', function () { renderLapClock(result.rows); });
 		// The Strategy panel (strategy-panel.js) reads the sheet from here: laps() is only called while it is open.
 		safely('strategy panel', function () {
-			window.RWSheet = { plan: state.plan, laps: merged, drivers: boot.drivers, tireSets: (boot.tires && boot.tires.sets) || [] };
+			window.RWSheet = { plan: state.plan, laps: merged, drivers: boot.drivers, tireSets: (boot.tires && boot.tires.sets) || [], paceHistory: boot.paceHistory || null };
 			document.dispatchEvent(new CustomEvent('rw:sheet'));
 		});
 		safely('presence', paintPresence);

@@ -16,6 +16,7 @@ use RaceWorks\ConflictException;
 use RaceWorks\FuelCommands;
 use RaceWorks\FuelJugs;
 use RaceWorks\LapDriver;
+use RaceWorks\PaceHistory;
 use RaceWorks\PlannedNotes;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
@@ -432,6 +433,8 @@ final class StrategyController {
 				'drivers' => $this->drivers($event['id']),
 				'fueling' => $event['fueling'],
 				'tires' => RunSheetTires::inventory(scope()),
+				// Earlier sheets of this car and track, for drivers short of green laps here (strategy-model.js historyPace).
+				'paceHistory' => PaceHistory::forPlan(scope(), $plan),
 				// The previous session's suggested baseline for this car.
 				'baselineFrom' => RunSheetTires::previousBaseline(scope(), $plan),
 				'units' => [
@@ -1394,6 +1397,15 @@ final class StrategyController {
 
 	// ── Helpers ───────────────────────────────────────────────────────────────
 
+	/** The plan's own columns the browser's engine reads (planPayload, PaceHistory). */
+	public const PLAN_KEYS = ['id', 'name', 'mode', 'race_start_at', 'race_length_ms', 'track_length_km', 'tank_capacity_l', 'reserve_l', 'start_fuel_l',
+		'fuel_per_lap_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l', 'target_lap_ms', 'full_fill_seconds',
+		'jug_fill_l', 'required_stops', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'max_drive_ms', 'drive_warn_ms', 'stint_rule_text', 'session_id',
+		'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'caution_lap_factor', 'caution_fuel_factor', 'caution_laps',
+		'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa',
+		'transit_fuel_l', 'intended_laps', 'pumpout_l', 'dash_start_l', 'dash_end_l',
+		'summary_best_ms', 'summary_avg_green_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill', 'retired_lap', 'retired_at'];
+
 	private function plan(string $id): array {
 		return scope()->findOrFail('strategy_plans', $id);
 	}
@@ -1404,14 +1416,7 @@ final class StrategyController {
 	 * measured by jug weighing at each stop.
 	 */
 	private function planPayload(array $plan, int $loggerAfterMs = 0): array {
-		$keys = ['id', 'name', 'mode', 'race_start_at', 'race_length_ms', 'track_length_km', 'tank_capacity_l', 'reserve_l', 'start_fuel_l',
-			'fuel_per_lap_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l', 'target_lap_ms', 'full_fill_seconds',
-			'jug_fill_l', 'required_stops', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'max_drive_ms', 'drive_warn_ms', 'stint_rule_text', 'session_id',
-			'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'caution_lap_factor', 'caution_fuel_factor', 'caution_laps',
-			'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa',
-			'transit_fuel_l', 'intended_laps', 'pumpout_l', 'dash_start_l', 'dash_end_l',
-			'summary_best_ms', 'summary_avg_green_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill', 'retired_lap', 'retired_at'];
-		$payload = array_intersect_key($plan, array_flip($keys));
+		$payload = array_intersect_key($plan, array_flip(self::PLAN_KEYS));
 		$payload['start_tires'] = $plan['start_tires'] ? json_decode($plan['start_tires'], true) : null;
 		$event = scope()->find('events', $plan['event_id']);
 		$payload['fueling'] = $event['fueling'] ?? 'rig';
