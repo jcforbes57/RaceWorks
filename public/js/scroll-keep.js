@@ -4,7 +4,7 @@
  * own markup, which drops a scroller to the top (its content shrinks to nothing, or the scroller itself is replaced). This
  * remembers each scroller's offsets as the person scrolls it, and puts them back when the redraw has left it at the top.
  * One rule for every window, so no window carries its own. A control that had the focus and was replaced by the redraw
- * (a chip, a button, a field) gives it to the one that stands in its place; a control still in the page is left alone.
+ * (a chip, a button, a field) gives it to the one that stands in its place; a control that is still in the page and still has the focus is left alone.
  *
  * A scroller is known by its window (the nearest data-dock or data-window element) and its place inside it: its id, or its
  * tag and classes with its position among the window's elements of that kind. A scroller that is a window's own box is
@@ -60,7 +60,7 @@
 		doc.addEventListener('focusin', function (e) {
 			var el = e.target;
 			var owner = el && el.closest ? el.closest(OWNER) : null;
-			focused = owner && owner !== el ? { el: el, attr: ownerAttr(owner), val: owner.getAttribute(ownerAttr(owner)), d: describe(el, owner) } : null;
+			if (owner && owner !== el) { focused = { el: el, attr: ownerAttr(owner), val: owner.getAttribute(ownerAttr(owner)), d: describe(el, owner) }; }
 		}, true);
 		// Focus leaving a control that is still in the page is the person's choice; one leaving because the control was removed is not.
 		// (Removing a focused control fires this too, before it leaves the page: so the question is asked a moment later.)
@@ -68,10 +68,11 @@
 			setTimeout(function () { if (focused && focused.el === e.target && e.target.isConnected) { focused = null; } }, 0);
 		}, true);
 		var refocus = function () {
-			if (!focused || focused.el.isConnected) { return; }
+			if (!focused) { return; }
 			var a = doc.activeElement;
-			if (a && a !== doc.body) { focused = null; return; }
-			var el = find(doc, focused);
+			if (a && a !== doc.body) { if (a !== focused.el && !(a.closest && a.closest(OWNER))) { focused = null; } return; }
+			// The control itself, taken out and put back; or the one that now stands in its place.
+			var el = focused.el.isConnected ? focused.el : find(doc, focused);
 			if (el && typeof el.focus === 'function') { el.focus({ preventScroll: true }); focused.el = el; }
 		};
 		var restore = function () {
