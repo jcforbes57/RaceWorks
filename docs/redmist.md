@@ -359,3 +359,7 @@ no class. Live fields for ChampCar are unverified (no event was live).
   how often GPS moves.
 - Red Mist has no published terms of use for third parties; the team should
   ask (redmist.racing/contact) before depending on it.
+
+## Laps before this page connected
+
+The hub sends no history, so a page opened or reloaded mid-race would know each car only from its next lap. On the first snapshot that names a session, `Feed.backfill` reads `Events/LoadSessionLaps?eventId=&sessionId=` (anonymous, no token) once. `Session.seedLaps` plays those rows through a scratch session, the same code as live patches, and adds the history points and crossings the page lacks (lap time, flag, driver, pit mark). What the live feed set stays. A failed read is tried again on a later snapshot, three times at most; the live feed carries on either way. Rivals then counts stints from lap 1, so its "?" and "≥" marks go. A Race Monitor-only page has no such read and shows them as before.

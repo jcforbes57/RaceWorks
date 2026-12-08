@@ -55,6 +55,17 @@
 	}
 	function has(a, i) { return a.length > i && a[i] !== null && a[i] !== undefined; }
 
+	// The stored laps (LoadSessionLaps) are CarPosition models under their JSON names, in this order (docs/redmist.md, "Shapes").
+	var CAR_KEYS = ['eid', 'sid', 'n', 'tp', 'class', 'bt', 'bl', 'ibt', 'btc', 'cg', 'cd', 'og', 'od', 'ttm', 'ltm', 'llp', 'psc',
+		'lastLapPitted', 'llo', 'llic', 'ovp', 'clp', 'osp', 'opg', 'icsp', 'cpg', 'ompg', 'cmpg', 'pl', 'pw', 'bf', 'enp', 'psf', 'exp',
+		'ip', 'lip', 'ln', 'st', 'flg', 'lflg', 'lhlf', 'csec', 'plt', 'lstt', 'dn', 'did', 'vid', 'lat', 'lon', 'mcs', 'iw', 'faic', 'temp',
+		'precip', 'spd', 'pet', 'pdm', 'sv', 'pse', 'fz', 'ds', 'hg', 'cgft', 'cdft', 'ogft', 'odft', 'lapposp', 'sb', 'gh', 'pph', 'pst',
+		'lpsd', 'sec'];
+	/** A stored lap row as the CarPosition array the hub sends. */
+	function carFromJson(row) {
+		return CAR_KEYS.map(function (k) { return row[k] === undefined ? null : row[k]; });
+	}
+
 	// ── Session ─────────────────────────────────────────────────────────────
 
 	function Session() {
@@ -332,6 +343,36 @@
 		}
 	};
 
+	/**
+	 * Laps from before this page connected: stored rows (LoadSessionLaps, any order) are played through a session of their
+	 * own, the same code as live patches, and what that makes of each car (a history point and a crossing per lap, with its
+	 * lap time, flag, driver and pit mark) fills in the laps this car doesn't have. What the live feed already set stays.
+	 * Cars this session doesn't know are skipped. Returns whether anything was added.
+	 */
+	Session.prototype.seedLaps = function (rows) {
+		var scratch = new Session();
+		var list = (rows || []).filter(function (r) { return r && r.n !== undefined && r.n !== null && RMonitor.toMs(r.ttm) !== null; })
+			.sort(function (a, b) { return RMonitor.toMs(a.ttm) - RMonitor.toMs(b.ttm); }).map(carFromJson);
+		scratch.applyCars(list, 0);
+		var added = false;
+		for (var id in scratch.cars) {
+			var from = scratch.cars[id];
+			var c = this.byNumber(String(from.number));
+			if (!c) { continue; }
+			var haveLap = {}, haveAt = {};
+			c.history.forEach(function (h) { haveLap[h.laps] = true; });
+			c.crossings.forEach(function (x) { haveAt[x.totalMs] = true; });
+			from.history.forEach(function (h) { if (!haveLap[h.laps]) { c.history.push(h); added = true; } });
+			from.crossings.forEach(function (x) { if (!haveAt[x.totalMs]) { c.crossings.push(x); added = true; } });
+			c.history.sort(function (a, b) { return a.laps - b.laps; });
+			c.crossings.sort(function (a, b) { return a.totalMs - b.totalMs; });
+			// The same keep-the-latest limit as live (rmonitor.js).
+			while (c.history.length > 400) { c.history.shift(); }
+			while (c.crossings.length > 400) { c.crossings.shift(); }
+		}
+		return added;
+	};
+
 	/** Best-lap positions (Race Monitor sends them as $H; Red Mist doesn't): the order in practice and qualifying. */
 	Session.prototype.rankBest = function () {
 		var list = [];
@@ -551,6 +592,7 @@
 	var PROBE_EVERY_MS = 120000;
 	var PROBE_QUIET_MS = 15000;
 	var SNAPSHOT_FIRST_MS = 5000;   // re-read the snapshot this often until it names the session
+	var BACKFILL_TRIES = 3;          // reads of the stored laps for one session before giving up on them
 	var SNAPSHOT_EVERY_MS = 15000;  // then this often (Red Mist's web app: 5 s; every tab here polls on its own)
 	var SNAPSHOT_MAX_MS = 60000;    // a 429 doubles the wait, up to this
 	var PENDING_TRIES = 3;          // snapshots that don't confirm a patch-named session id before it is given up
@@ -589,6 +631,9 @@
 		this.lastSnap = '';
 		this.status = { state: 'stopped', text: '', attempt: 0 };
 		this.probe = false;
+		this.backfilled = '';        // the session id whose stored laps are in
+		this.backfilling = false;
+		this.backfillTries = {};
 	}
 
 	Feed.prototype.setStatus = function (state, text) {
@@ -640,6 +685,29 @@
 			if (!r.ok) { var err = new Error('Red Mist answered ' + r.status); err.status = r.status; throw err; }
 			return r.arrayBuffer().then(function (b) { return MsgPack.decode(new Uint8Array(b)); });
 		});
+	};
+
+	/**
+	 * The laps run before this page connected, for the session just named: Red Mist's stored laps (anonymous, one big
+	 * JSON), played into the session's histories by Session.seedLaps so a car's stints and stops are known from lap 1,
+	 * not only from now. Once per session; a failed read is tried again on a later snapshot, up to BACKFILL_TRIES times.
+	 * The live feed carries on regardless.
+	 */
+	Feed.prototype.backfill = function () {
+		var self = this;
+		var id = this.session.sessionId;
+		if (!id || this.backfilled === id || this.backfilling || (this.backfillTries[id] || 0) >= BACKFILL_TRIES) { return; }
+		this.backfilling = true;
+		this.backfillTries[id] = (this.backfillTries[id] || 0) + 1;
+		var url = this.api + '/Events/LoadSessionLaps?eventId=' + encodeURIComponent(this.eventId) + '&sessionId=' + encodeURIComponent(id);
+		this.fetch(url, { headers: { Accept: 'application/json' } }).then(function (r) {
+			if (!r.ok) { throw new Error('Red Mist answered ' + r.status); }
+			return r.json();
+		}).then(function (j) {
+			if (self.session.sessionId !== id) { return; }
+			self.backfilled = id;
+			if (self.session.seedLaps(Array.isArray(j) ? j : (j && j.rows) || []) && self.opts.onChange) { self.opts.onChange(self.session); }
+		}).catch(function () { /* the live feed stands; the next snapshot tries again */ }).then(function () { self.backfilling = false; });
 	};
 
 	Feed.prototype.connect = function () {
@@ -714,6 +782,7 @@
 					queue.splice(0).forEach(function (q) { self.apply(q[0], q[1]); });
 				}
 				if (news) { self.changed(); }
+				if (self.session.named()) { self.backfill(); }
 				if (self.status.state !== 'live' && self.session.named()) {
 					self.connectedAt = self.now();
 					self.setStatus('live', 'Red Mist');
@@ -998,6 +1067,6 @@
 		API: API, HUB: HUB, FLAGS: FLAGS, Session: Session, Hub: Hub, Feed: Feed,
 		frame: frame, unframe: unframe, handshakeReply: handshakeReply, HANDSHAKE: HANDSHAKE,
 		loadEvents: loadEvents, findEvent: findEvent, suggest: suggest, orgs: orgs, browse: browse, twins: twins, featuresOf: featuresOf, probe: probe, capability: capability, latest: latest, eventIdFrom: eventIdFrom,
-		CAR_INDEX: C, SESSION_INDEX: S
+		CAR_INDEX: C, SESSION_INDEX: S, CAR_KEYS: CAR_KEYS, carFromJson: carFromJson
 	};
 }));
