@@ -17,6 +17,16 @@
 			<tbody id="ft-rows"></tbody>
 		</table>
 	</div>
+	<?php help_begin(); ?><p class="hint">The live field from Red Mist, or Race Monitor as the backup.</p><ul>
+	<li>Top line: the source, flag, time to go and the age of the data.</li>
+	<li>Orange status line: no update for 30 s.</li>
+	<li>Our row: class place, lap, last and best, then the cars ahead and behind.</li>
+	<li>Gap trend: green is good for us, red is bad.</li>
+	<li>No trend shows under 0.05 s a lap.</li>
+	<li>Pit now: where a stop would put us back in class.</li>
+	<li>Table: our class, or the top 30 overall with no car set. Changed numbers flash.</li>
+	<li>Needs live timing on for the sheet. Qualifying sorts by best lap.</li>
+</ul><?php help_end('field-help'); ?>
 	<script type="application/json" id="field-timing-boot"><?= json_encode($fieldTiming, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
 </section>
 <?php endif; ?>

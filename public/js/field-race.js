@@ -52,7 +52,7 @@
 		'net-rival': { label: 'Net rival', level: 'warn', why: 'Behind now, ahead of us at the flag once everyone has made their stops' }
 	};
 
-	var FLAG_ITEMS = ['Lap flags: Red Mist\u2019s track flag at the line, when it sends one.', 'Without it, a lap the whole field ran slow is a caution lap, and the laps either side are part-caution.'];
+	var FLAG_ITEMS = ['Lap flags: Red Mist\u2019s track flag at the line, when it sends one.', 'Without a flag, a field-wide slow lap is caution and its neighbours part-caution.'];
 
 	function opt(o, k) { return o && typeof o[k] === 'number' && isFinite(o[k]) ? o[k] : DEFAULTS[k]; }
 	function median(xs) { return S.median(xs); }
@@ -61,7 +61,7 @@
 	function sourceItems(source) {
 		return source === 'redmist'
 			? ['Stops and drivers come from Red Mist.']
-			: ['Race Monitor sends no pit or driver data.', 'Stops are inferred from laps well over the field’s pace. Stops under a caution can be missed.'];
+			: ['Race Monitor sends no pit or driver data.', 'Stops are inferred from laps well over the field’s pace.', 'Stops under a caution can be missed.'];
 	}
 	function sourceNote(source) { return sourceItems(source).join(' '); }
 
@@ -533,10 +533,10 @@
 	/** The Battle window's explanation as lines: the lead, then the bullets. */
 	function footnote(source) {
 		return ['Each car in the comparison set against ours.',
-			'Gap: their race time minus ours at the same lap count. + means they are behind.',
-			'Pace: each car\u2019s mean over its last few green laps of this stint, about a tenth of the race (3 to 10 laps).',
-			'Closing or dropping back needs the difference to be over 2 \u00b1 (its error); under that it is the same pace.',
-			'Push or Defend: the catch comes before our next stop, theirs or the flag, whichever is first.',
+			'Gap: their race time minus ours at that lap count. + means they are behind.',
+			'Pace: each car\u2019s mean over its last 3 to 10 green laps of this stint.',
+			'Closing or dropping back: the pace difference is over twice its error. Otherwise: same pace.',
+			'Push or Defend: the catch comes before our next stop, theirs or the flag.',
 			'Out of reach or Safe: it does not.',
 			S.GREEN_LAPS_RULE].concat(FLAG_ITEMS, source ? sourceItems(source) : []);
 	}
