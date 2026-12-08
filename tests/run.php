@@ -3721,6 +3721,17 @@ $rmPitFetches = [];
 $tsCall('GET', '/strategy/' . $rmPitSet . '/pit-stops.json', $tsViewer);
 check(count($rmPitFetches) === 1 && str_contains($rmPitFetches[0], 'sessionId=37'), 'pit stops: a Race Monitor-style key that is an alias of a Red Mist session reads that session');
 \RaceWorks\Http::$fetch = null;
+// ChampCar's feed has no Flagtronics pit data: Red Mist answers 404 with a problem-details body (real, tests/fixtures/redmist-vir-575-meta.json).
+$rmChampMeta = json_decode((string) file_get_contents(__DIR__ . '/fixtures/redmist-vir-575-meta.json'), true);
+$rmChampPlan = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'entry_id' => $rmPitEntry, 'name' => 'ChampCar', 'race_length_ms' => 28800000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000, 'timing_session' => 'redmist:575:46']);
+$rmChampFetches = [];
+\RaceWorks\Http::$fetch = function (string $url) use (&$rmChampFetches) { $rmChampFetches[] = $url; return null; };
+$rmChampRes = $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
+check($rmChampRes->status === 404 && count($rmChampFetches) === 1 && str_contains($rmChampFetches[0], 'eventId=575&sessionId=46'), 'pit stops: a series with no pit report (Red Mist 404) has none, so the window shows its total as a dash');
+\RaceWorks\Http::$fetch = fn (string $url) => json_encode($rmChampMeta['pitStops404']);
+db()->run("DELETE FROM feed_cache WHERE cache_key = 'rm-pits:575:46'");
+check($tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer)->status === 404, 'pit stops: Red Mist\'s own "No pit stop data" body is no report either');
+\RaceWorks\Http::$fetch = null;
 
 // The bridge's Red Mist items for an event timed only by Red Mist: filed by the event's Red Mist id.
 $rmBrNow = (int) floor(microtime(true) * 1000);
