@@ -26,41 +26,9 @@ final class Live {
 	/** The driver on the run sheet's latest lap is the current driver for this long after that lap was entered. */
 	public const DRIVER_FRESH_S = 10_800;
 
-	/**
-	 * Flag names as lowercase fragments (one starting with "/" is a regex: a whole word), per kind,
-	 * checked in this order, so "code 35" is never read as a yellow. Red is the whole word, so
-	 * "checkered" or "cleared" (which hold "red") is never a red flag. The same words and
-	 * order as FLAG_WORDS in public/js/overlay-common.js and podium-tap's overlay.py.
-	 */
-	public const FLAG_WORDS = [
-		'code35' => ['code 35', 'code35', 'code-35', 'purple'],
-		'checkered' => ['finish', 'checker'],
-		'red' => ['/\bred\b/'],
-		'code60' => ['code 60', 'code60', 'code-60'],
-		'yellow' => ['yellow', 'fcy', 'caution', 'full course'],
-		'white' => ['white'],
-		'green' => ['green'],
-	];
-
-	/** The kinds of flag that are a caution (the predicted lap means nothing under them). */
-	public const CAUTION_KINDS = ['code35', 'red', 'code60', 'yellow'];
-
-	/** A flag name's kind (a FLAG_WORDS key), or null when it names none. */
-	public static function flagKind(?string $name): ?string {
-		$raw = strtolower((string) $name);
-		foreach (self::FLAG_WORDS as $kind => $words) {
-			foreach ($words as $w) {
-				if ($w[0] === '/' ? preg_match($w, $raw) === 1 : str_contains($raw, $w)) {
-					return $kind;
-				}
-			}
-		}
-		return null;
-	}
-
-	/** Whether the flag the page shows is a caution: Code 35, or the local or official flag is one. */
+	/** Whether the flag the page shows is a caution (the predicted lap means nothing under it): the flag table's decision, official first. */
 	public static function underCaution(?string $official, ?string $local, bool $code35): bool {
-		return $code35 || in_array(self::flagKind($local), self::CAUTION_KINDS, true) || in_array(self::flagKind($official), self::CAUTION_KINDS, true);
+		return Flags::prop(Flags::decide($official, $local, $code35)['kind'], 'caution') === true;
 	}
 
 	/** Where cached JSON lives (tests point it elsewhere). */
@@ -345,7 +313,7 @@ final class Live {
 		}
 		$out['flags']['code35'] = ($seen['track'] ?? null) === 'purple';
 		$local = $seen['local'] ?? null;
-		$out['flags']['local'] = in_array($local, ['green', 'yellow', 'red', 'black', 'white', 'checkered', 'blue', 'purple'], true) ? ucfirst($local) : null;
+		$out['flags']['local'] = Flags::kind($local) !== null || $local === 'blue' ? ucfirst($local) : null;
 
 		$sample = $s->one('SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s ORDER BY at DESC LIMIT 1', ['s' => $session['id']]);
 		$atMs = $sample === null ? null : self::dtMs((string) $sample['at']);

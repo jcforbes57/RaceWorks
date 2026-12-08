@@ -15,7 +15,7 @@
 	'use strict';
 	var box = document.getElementById('strategy-panel');
 	if (!box) { return; }
-	if (!window.RW.needs('strategy-panel.js', ['RWStrategyModel', 'RWStrategy'])) { return; }
+	if (!window.RW.needs('strategy-panel.js', ['RWStrategyModel', 'RWStrategy', 'RWFlags'])) { return; }
 	var M = window.RWStrategyModel;
 	var S = window.RWStrategy;
 	var $ = function (id) { return document.getElementById(id); };
@@ -108,7 +108,7 @@
 		// Race Monitor's time to go; a race that doesn't send one (00:00:00 while running) uses the sheet's.
 		var togo = hms(session.timeToGo);
 		var clock = 'Race Monitor';
-		if (!togo && !/finish|checker/i.test(session.flag || '') && sheetLeftS > 0) { togo = sheetLeftS; clock = 'run sheet'; }
+		if (!togo && window.RWFlags.kind(session.flag) !== 'checkered' && sheetLeftS > 0) { togo = sheetLeftS; clock = 'run sheet'; }
 		if (session.startedAt === null || togo === null || us.totalMs === null) { return { why: 'no live timing: waiting for the race clock' }; }
 		var now = Date.now();
 		var raceNowS = (now - session.startedAt) / 1000;

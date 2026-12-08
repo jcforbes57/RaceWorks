@@ -31,15 +31,12 @@ final class LapFlags {
 	/** Official flags are looked for this far before a lap: the flag a lap started under. */
 	private const LOOKBACK_MS = 86_400_000;
 
-	/** Race Monitor's flag names as field-timing.js's FLAG_CLASS knows them, as flag levels. */
-	private const LEVELS = ['green' => 'green', 'yellow' => 'yellow', 'red' => 'red', 'white' => 'white', 'black' => 'black', 'finish' => 'checkered', 'checkered' => 'checkered'];
-
 	public function __construct(private Scope $s) {
 	}
 
-	/** A Race Monitor flag name as a flag level; null for one we don't know (it says nothing). */
+	/** A Race Monitor flag name as a flag level (the flag table's); null for one we don't know (it says nothing). */
 	public static function level(?string $raw): ?string {
-		return self::LEVELS[strtolower(trim((string) $raw))] ?? null;
+		return Flags::level($raw);
 	}
 
 	/**
@@ -56,7 +53,7 @@ final class LapFlags {
 		$code35 = array_values(array_filter($ft200, fn ($p) => $p['scope'] === 'track' && $p['level'] === 'purple'));
 		$kept = [];
 		foreach ($official as $p) {
-			array_push($kept, ...($p['level'] === 'green' ? self::clip($p, $code35) : [$p]));
+			array_push($kept, ...(in_array($p['level'], Flags::levels('yields'), true) ? self::clip($p, $code35) : [$p]));
 		}
 		$out = $kept;
 		foreach ($ft200 as $p) {
@@ -160,36 +157,49 @@ final class LapFlags {
 	 * @return int rows changed
 	 */
 	public function rejudge(string $planId, int $sinceMs): int {
-		return (int) Telemetry::ingestTransaction($this->s, function () use ($planId, $sinceMs) {
+		return count($this->rejudgeLaps($planId, $sinceMs, true));
+	}
+
+	/**
+	 * The laps whose flag the race control data now says is another one, from $sinceMs on; written when
+	 * $apply, else only listed (bin/rejudge-flags.php).
+	 *
+	 * @return list<array{id: string, seq: int, from: string, to: string}>
+	 */
+	public function rejudgeLaps(string $planId, int $sinceMs, bool $apply): array {
+		return Telemetry::ingestTransaction($this->s, function () use ($planId, $sinceMs, $apply) {
 			$plan = $this->s->one('SELECT * FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $planId]);
 			if ($plan === null) {
-				return 0;
+				return [];
 			}
 			$rows = $this->s->all(
-				"SELECT sl.id, sl.flag, tl.session_id, COALESCE(tl.start_at, DATE_SUB(tm.crossed_at, INTERVAL tm.lap_ms * 1000 MICROSECOND)) AS start_at,
+				"SELECT sl.id, sl.seq, sl.flag, tl.session_id, COALESCE(tl.start_at, DATE_SUB(tm.crossed_at, INTERVAL tm.lap_ms * 1000 MICROSECOND)) AS start_at,
 					COALESCE(tl.end_at, tm.crossed_at) AS end_at
 				 FROM strategy_laps sl
 				 LEFT JOIN telemetry_laps tl ON tl.id = sl.telemetry_lap_id AND tl.team_id = sl.team_id
 				 LEFT JOIN timing_laps tm ON tm.id = sl.timing_lap_id AND tm.team_id = sl.team_id
 				 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND sl.telemetry_flag = 1 AND sl.flag <> 'P'
-					AND COALESCE(tl.end_at, tm.crossed_at) >= :since",
+					AND COALESCE(tl.end_at, tm.crossed_at) >= :since
+				 ORDER BY sl.seq",
 				['plan' => $planId, 'since' => Telemetry::dt($sinceMs)],
 			);
-			$changed = 0;
+			$changes = [];
 			foreach ($rows as $r) {
 				if ($r['start_at'] === null || $r['end_at'] === null) {
 					continue;
 				}
 				$flag = $this->forLap($plan, $r['session_id'], Telemetry::dtToMs((string) $r['start_at']), Telemetry::dtToMs((string) $r['end_at']));
 				if ($flag !== null && $flag !== $r['flag']) {
-					Telemetry::write($this->s, 'strategy_laps', $r['id'], ['flag' => $flag]);
-					$changed++;
+					$changes[] = ['id' => $r['id'], 'seq' => (int) $r['seq'], 'from' => $r['flag'], 'to' => $flag];
+					if ($apply) {
+						Telemetry::write($this->s, 'strategy_laps', $r['id'], ['flag' => $flag]);
+					}
 				}
 			}
-			if ($changed > 0) {
+			if ($apply && $changes) {
 				$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
 			}
-			return $changed;
+			return $changes;
 		});
 	}
 }

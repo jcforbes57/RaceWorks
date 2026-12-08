@@ -56,7 +56,7 @@ Data older than it can be trusted for is left out: a telemetry sample over 30 s 
  "video": {"youtube_url": "https://www.youtube.com/live/8aOSqT4Tcws", "embed_url": "https://www.youtube.com/embed/8aOSqT4Tcws?autoplay=1&mute=1"}}
 ```
 
-Differences from the draft contract: `video.embed_url` is added (what the page embeds); `car.name` is the team's name; `lap.predicted_ms`, `lap.delta_ms` and `lap.pred_utc` are added (all null under a caution: Code 35, or a flag named red, Code 60, yellow, FCY, caution, full course or purple, case-insensitive; Checkered and Finish are the finish, not a red flag; the same words, checked in the same order, are in `Live::FLAG_WORDS` and `FLAG_WORDS` in overlay-common.js).
+Differences from the draft contract: `video.embed_url` is added (what the page embeds); `car.name` is the team's name; `lap.predicted_ms`, `lap.delta_ms` and `lap.pred_utc` are added (all null under a caution: Code 35, or a flag named red, Code 60, yellow, FCY, caution, full course or purple, case-insensitive; Checkered and Finish are the finish, not a red flag; the words are `config/flags.json`'s, read by `Flags` (PHP) and `rw-flags.js`; the official flag wins over the FT200's, and Code 35 over an official green or white).
 
 Where each value comes from:
 

@@ -32,9 +32,15 @@ $order = $scList(['page' => 'sheet', 'mode' => 'race', 'stream' => true, 'fieldT
 $before = fn (string $a, string $b) => array_search($a, $order, true) < array_search($b, $order, true);
 check($before('track-map-core', 'track-map') && $before('track-map-draw', 'track-map') && $before('rmonitor', 'field-timing') && $before('stream-core', 'stream') && $before('strategy-model', 'strategy-panel') && $before('strategy-engine', 'strategy'), 'scripts: each file loads after the files it reads');
 
+// The flag table loads before every reader of it, on both pages, with its data block ahead of the scripts.
+$flOrder = $scList(['page' => 'sheet', 'mode' => 'race', 'fieldTiming' => ['race' => 'x']]);
+check(array_reduce(['strategy-engine', 'track-map', 'field-timing', 'strategy', 'strategy-panel'], fn ($ok, $f) => $ok && array_search('rw-flags', $flOrder, true) < array_search($f, $flOrder, true), true), 'scripts: rw-flags loads before every reader of the flag table');
+$flBody = partial('strategy/_scripts', ['part' => 'body', 'page' => 'map']);
+check(strpos($flBody, 'id="rw-flags-table"') !== false && strpos($flBody, 'id="rw-flags-table"') < strpos($flBody, 'rw-flags.js'), 'scripts: the flag table\'s data block comes before the script that reads it');
+
 // The map page: the map and, with live timing, the field reader; none of the sheet's.
 $map = $scList(['page' => 'map']);
-check($map === ['map-feed', 'track-map-core', 'track-map-draw', 'track-map'], 'scripts: the map page without live timing loads just the map: ' . implode(', ', $map));
+check($map === ['rw-flags', 'map-feed', 'track-map-core', 'track-map-draw', 'track-map'], 'scripts: the map page without live timing loads just the map: ' . implode(', ', $map));
 $mapT = $scList(['page' => 'map', 'fieldTiming' => ['race' => 'x']]);
 check(array_diff(['strategy-engine', 'rmonitor', 'field-timing'], $mapT) === [] && !in_array('strategy', $mapT, true), 'scripts: the map page with live timing adds the field reader');
 

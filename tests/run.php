@@ -44,6 +44,7 @@ use RaceWorks\FuelCommands;
 use RaceWorks\DashBackfill;
 use RaceWorks\Debrief;
 use RaceWorks\Garage;
+use RaceWorks\Flags;
 use RaceWorks\LapFlags;
 use RaceWorks\PartNaming;
 use RaceWorks\RaceMonitorFinder;
@@ -1518,6 +1519,10 @@ check($r['flags'] === 0 && $r['ignored'] === 1, 'timing: an impossible flag time
 check(LapFlags::level('Green') === 'green' && LapFlags::level(' yellow ') === 'yellow' && LapFlags::level('Red') === 'red' && LapFlags::level('White') === 'white'
 	&& LapFlags::level('Black') === 'black' && LapFlags::level('Finish') === 'checkered' && LapFlags::level('Checkered') === 'checkered', 'official flag names map to flag levels');
 check(LapFlags::level('Unflagged') === null && LapFlags::level('') === null && LapFlags::level(null) === null, 'an official flag we don\'t know says nothing');
+// Official Code 60 and Purple are cautions like Code 35: a lap green until 50 s, then Code 60, is GY with no FT200 data.
+check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Green'), 0, 50), $per('track', (string) LapFlags::level('Code 60'), 50, 300)], 0, 100000) === 'GY', 'a lap green until 50 s, then Code 60, is GY');
+check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Purple'), 0, 300)], 0, 100000) === 'Y', 'official Purple is a caution lap');
+check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Meatball'), 0, 300)], 0, 100000) === 'B', 'an official black flag stops the lap as B');
 
 $off = fn (string $level, int $s, ?int $e) => $per('track', $level, $s, $e);
 $mergeCases = [
@@ -1527,6 +1532,7 @@ $mergeCases = [
 	'official covers the start, the FT200 the rest' => [[$off('green', 0, 120)], [$per('track', 'yellow', 0, null)], 'GY'],
 	'Code 35 inside an official green is a caution' => [[$off('green', 0, 300)], [$per('track', 'purple', 120, 160)], 'GY'],
 	'a plain FT200 yellow inside an official green is not' => [[$off('green', 0, 300)], [$per('track', 'yellow', 120, 160)], 'G'],
+	'Code 35 inside an official white is a caution' => [[$off('white', 0, 300)], [$per('track', 'purple', 120, 160)], 'GY'],
 	'Code 35 does not change an official yellow' => [[$off('yellow', 0, 300)], [$per('track', 'purple', 120, 160)], 'Y'],
 	'official only' => [[$off('red', 150, null)], [], 'R'],
 	'the FT200 for this car is not track data either way' => [[], [$per('car', 'black', 0, null)], null],
@@ -1554,6 +1560,11 @@ check(array_column($p, 'level') === ['green', 'yellow'] && $p[0]['end_ms'] === $
 $a->insert('timing_laps', ['asset_id' => $ofCar, 'session_key' => 'rm:5151:1', 'car_number' => '51', 'lap_no' => 1, 'lap_ms' => 100000, 'crossed_at' => Telemetry::dt($t0 + 190000)], false);
 $p = $lf->officialPeriods('5151', $t0, $t0 + 400000);
 check($p[1]['end_ms'] === $t0 + 190000 + LapFlags::GRACE_MS, 'a later official lap extends the last flag\'s period');
+$ofFlag('Green', $t0, 'rm:6161:1', '6161');
+$ofFlag('Unflagged', $t0 + 100000, 'rm:6161:1', '6161');
+$ofFlag('Code 60', $t0 + 200000, 'rm:6161:1', '6161');
+$p6 = $lf->officialPeriods('6161', $t0, $t0 + 400000);
+check(array_column($p6, 'level') === ['green', 'yellow'] && $p6[0]['end_ms'] === $t0 + 100000 && $p6[1]['start_ms'] === $t0 + 200000, 'an official flag we don\'t know ends the period before it and covers nothing; Code 60 is a yellow period');
 check($lf->officialPeriods('9999', $t0, $t0 + 400000) === [] && (new LapFlags($b))->officialPeriods('5151', $t0, $t0 + 400000) === [], 'no official flags for another race or another team');
 
 // The FT200 says yellow all along; Race Monitor says green for the first part. Official wins where it has data.
@@ -1577,6 +1588,8 @@ check($n === 0, 'a re-judge changes nothing when the official flags agree with t
 check(array_column($ofRows(), 'flag')[2] === 'P' && array_column($ofRows(), 'flag')[3] === 'Y', 'a re-judge leaves a pace lap and a crew-set flag alone');
 $a->update('strategy_laps', $ofRowsFull[1]['id'], ['flag' => 'Y', 'telemetry_flag' => 1], false);   // as if filled from the FT200 alone
 $ofFlag('Green', $t0 + 120000, 'rm:5151:1');                                                         // ...and an official green arrives for the start of lap 2
+$dry = $lf->rejudgeLaps($ofPlan, $t0, false);
+check(count($dry) === 1 && $dry[0]['from'] === 'Y' && $dry[0]['to'] === 'GY' && array_column($ofRows(), 'flag')[1] === 'Y', 'a dry run lists the laps a re-judge would change and writes nothing');
 $lf->rejudge($ofPlan, $t0);
 check(array_column($ofRows(), 'flag')[1] === 'GY', 'a row race control set is re-judged when official flags arrive');
 
@@ -2128,13 +2141,21 @@ check($lvLeaky === [], 'live JSON: no field is named for fuel, pit, strategy, ti
 check(!preg_match('/dash_fuel|61\.5|OilTemp|SECRETNOTE|LIVEKEY|rwt_|podium/i', $lvJson), 'live JSON: no fuel level, other channel value, note or Podium device appears');
 check(!str_contains($lvJson, $lvToken) && !str_contains($lvJson, $teamA), 'live JSON: neither the token nor the team\'s id is in it');
 
-check(Live::underCaution('Green', null, false) === false && Live::underCaution('Yellow', null, false) && Live::underCaution('Full Course Yellow', null, false) && Live::underCaution('CAUTION', null, false)
-	&& Live::underCaution('Red', null, false) && Live::underCaution('Purple', null, false) && Live::underCaution('Green', null, true) && Live::underCaution('Green', 'Yellow', false) && !Live::underCaution(null, null, false) && !Live::underCaution('Finish', null, false), 'predicted lap: cautions are found by name, case-insensitively, and by Code 35');
-// "Checkered" holds "red": the finish (official or the FT200's local checkered) is no caution; Code 60 is one.
-check(!Live::underCaution('Checkered', null, false) && !Live::underCaution('Green', 'Checkered', false) && !Live::underCaution('Local Checkered', null, false) && !Live::underCaution('Finish', null, false)
-	&& Live::underCaution('Code 60', null, false) && Live::underCaution('code-60', null, false) && Live::underCaution('Red Flag', null, false), 'predicted lap: Checkered and Finish are the finish, not a red flag; Code 60 is a caution');
-check(array_map([Live::class, 'flagKind'], ['Checkered', 'Finish', 'Red', 'Code 60', 'Code 35', 'Purple', 'Yellow', 'Green', 'White', '']) === ['checkered', 'checkered', 'red', 'code60', 'code35', 'code35', 'yellow', 'green', 'white', null], 'Live::flagKind reads flag words as the overlay does');
-check(Live::flagKind('Cleared') === null && Live::flagKind('Tired') === null && !Live::underCaution('Cleared', null, false) && Live::flagKind('RED') === 'red' && Live::flagKind('Red-flag') === 'red', 'Live::flagKind: red is a whole word (Cleared and Tired are no red flag)');
+// The flag table's golden vectors, through the PHP readers (tests/flags.test.js runs the same file through the JS ones).
+$flV = json_decode((string) file_get_contents(__DIR__ . '/fixtures/flag-vectors.json'), true);
+foreach ($flV['names'] as $v) {
+	check(Flags::kind($v['name']) === $v['kind'] && Flags::isCaution($v['name']) === $v['caution'] && Flags::level($v['name']) === $v['level'] && LapFlags::level($v['name']) === $v['level'],
+		'flag vectors: ' . json_encode($v['name']) . ' is ' . json_encode($v['kind']));
+}
+foreach ($flV['decide'] as $v) {
+	$d = Flags::decide($v['official'], $v['ft200'], $v['code35'], $v['officialFresh']);
+	check([$d['kind'], $d['source']] === [$v['kind'], $v['source']], 'flag precedence: ' . $v['why']);
+	if ($v['officialFresh']) {
+		check(Live::underCaution($v['official'], $v['ft200'], $v['code35']) === (Flags::prop($v['kind'], 'caution') === true), 'predicted lap follows the decided flag: ' . $v['why']);
+	}
+}
+check(Flags::json() === json_encode(json_decode((string) file_get_contents(RW_ROOT . '/config/flags.json'), true), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES), 'the page\'s inlined flag table is config/flags.json');
+check(!str_contains(Flags::json(), '</'), 'the inlined flag table cannot close its script tag');
 // The previous lap: official first, else the logger's latest whole lap; predicted lap and delta are null when 0 or absent.
 $a->execute('DELETE FROM telemetry_flags WHERE team_id = :team_id');
 $lvClear = Live::payload($a, $lvCarRow, $lvNow);

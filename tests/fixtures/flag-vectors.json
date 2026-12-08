@@ -1,0 +1,337 @@
+{
+	"_about": "Answers every flag reader must give: PHP (src/Flags.php, Live, LapFlags) and JS (public/js/rw-flags.js and what reads it). Run by tests/flags.test.js and tests/run.php.",
+	"names": [
+		{
+			"name": "Green",
+			"kind": "green",
+			"caution": false,
+			"level": "green"
+		},
+		{
+			"name": "GREEN FLAG",
+			"kind": "green",
+			"caution": false,
+			"level": "green"
+		},
+		{
+			"name": "Yellow",
+			"kind": "yellow",
+			"caution": true,
+			"level": "yellow"
+		},
+		{
+			"name": "Full Course Yellow",
+			"kind": "yellow",
+			"caution": true,
+			"level": "yellow"
+		},
+		{
+			"name": "FCY",
+			"kind": "yellow",
+			"caution": true,
+			"level": "yellow"
+		},
+		{
+			"name": "CAUTION",
+			"kind": "yellow",
+			"caution": true,
+			"level": "yellow"
+		},
+		{
+			"name": "Debris",
+			"kind": "yellow",
+			"caution": true,
+			"level": "yellow"
+		},
+		{
+			"name": "Code 35",
+			"kind": "code35",
+			"caution": true,
+			"level": "purple"
+		},
+		{
+			"name": "code35",
+			"kind": "code35",
+			"caution": true,
+			"level": "purple"
+		},
+		{
+			"name": "Code-35",
+			"kind": "code35",
+			"caution": true,
+			"level": "purple"
+		},
+		{
+			"name": "Purple",
+			"kind": "code35",
+			"caution": true,
+			"level": "purple"
+		},
+		{
+			"name": "Code 60",
+			"kind": "code60",
+			"caution": true,
+			"level": "yellow"
+		},
+		{
+			"name": "code60",
+			"kind": "code60",
+			"caution": true,
+			"level": "yellow"
+		},
+		{
+			"name": "CODE-60",
+			"kind": "code60",
+			"caution": true,
+			"level": "yellow"
+		},
+		{
+			"name": "Red",
+			"kind": "red",
+			"caution": true,
+			"level": "red"
+		},
+		{
+			"name": "Red Flag",
+			"kind": "red",
+			"caution": true,
+			"level": "red"
+		},
+		{
+			"name": "RED",
+			"kind": "red",
+			"caution": true,
+			"level": "red"
+		},
+		{
+			"name": "Red-flag",
+			"kind": "red",
+			"caution": true,
+			"level": "red"
+		},
+		{
+			"name": "Session red",
+			"kind": "red",
+			"caution": true,
+			"level": "red"
+		},
+		{
+			"name": "Black",
+			"kind": "black",
+			"caution": false,
+			"level": "black"
+		},
+		{
+			"name": "Meatball",
+			"kind": "black",
+			"caution": false,
+			"level": "black"
+		},
+		{
+			"name": "White",
+			"kind": "white",
+			"caution": false,
+			"level": "white"
+		},
+		{
+			"name": "Checkered",
+			"kind": "checkered",
+			"caution": false,
+			"level": "checkered"
+		},
+		{
+			"name": "CHECKERED FLAG",
+			"kind": "checkered",
+			"caution": false,
+			"level": "checkered"
+		},
+		{
+			"name": "Local Checkered",
+			"kind": "checkered",
+			"caution": false,
+			"level": "checkered"
+		},
+		{
+			"name": "Finish",
+			"kind": "checkered",
+			"caution": false,
+			"level": "checkered"
+		},
+		{
+			"name": "Cleared",
+			"kind": null,
+			"caution": false,
+			"level": null
+		},
+		{
+			"name": "Tired",
+			"kind": null,
+			"caution": false,
+			"level": null
+		},
+		{
+			"name": "Unflagged",
+			"kind": null,
+			"caution": false,
+			"level": null
+		},
+		{
+			"name": "",
+			"kind": null,
+			"caution": false,
+			"level": null
+		},
+		{
+			"name": null,
+			"kind": null,
+			"caution": false,
+			"level": null
+		}
+	],
+	"decide": [
+		{
+			"official": "Green",
+			"ft200": "Yellow",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "green",
+			"source": "official",
+			"why": "a fresh official flag outranks the FT200's flag station"
+		},
+		{
+			"official": null,
+			"ft200": "Yellow",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "yellow",
+			"source": "ft200",
+			"why": "no official flag: the FT200's"
+		},
+		{
+			"official": "Yellow",
+			"ft200": "Green",
+			"code35": false,
+			"officialFresh": false,
+			"kind": "green",
+			"source": "ft200",
+			"why": "a stale official flag is not used"
+		},
+		{
+			"official": "Green",
+			"ft200": null,
+			"code35": true,
+			"officialFresh": true,
+			"kind": "code35",
+			"source": "code35",
+			"why": "Code 35 overrides an official green"
+		},
+		{
+			"official": "White",
+			"ft200": null,
+			"code35": true,
+			"officialFresh": true,
+			"kind": "code35",
+			"source": "code35",
+			"why": "Code 35 overrides an official white"
+		},
+		{
+			"official": "Yellow",
+			"ft200": null,
+			"code35": true,
+			"officialFresh": true,
+			"kind": "yellow",
+			"source": "official",
+			"why": "an official caution stays itself under Code 35"
+		},
+		{
+			"official": "Red",
+			"ft200": null,
+			"code35": true,
+			"officialFresh": true,
+			"kind": "red",
+			"source": "official",
+			"why": "a red flag stays red under Code 35"
+		},
+		{
+			"official": "Green",
+			"ft200": null,
+			"code35": true,
+			"officialFresh": false,
+			"kind": "code35",
+			"source": "code35",
+			"why": "Code 35 with a stale official flag"
+		},
+		{
+			"official": null,
+			"ft200": null,
+			"code35": true,
+			"officialFresh": true,
+			"kind": "code35",
+			"source": "code35",
+			"why": "Code 35 alone"
+		},
+		{
+			"official": "Unflagged",
+			"ft200": "Yellow",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "yellow",
+			"source": "ft200",
+			"why": "an official flag we don't know says nothing"
+		},
+		{
+			"official": "Checkered",
+			"ft200": "Yellow",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "checkered",
+			"source": "official",
+			"why": "the finish is the finish"
+		},
+		{
+			"official": "Red",
+			"ft200": "Black",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "red",
+			"source": "official",
+			"why": "red outranks black"
+		},
+		{
+			"official": "Black",
+			"ft200": null,
+			"code35": false,
+			"officialFresh": true,
+			"kind": "black",
+			"source": "official",
+			"why": "black alone"
+		},
+		{
+			"official": null,
+			"ft200": null,
+			"code35": false,
+			"officialFresh": true,
+			"kind": null,
+			"source": null,
+			"why": "nothing known"
+		},
+		{
+			"official": null,
+			"ft200": "Checkered",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "checkered",
+			"source": "ft200",
+			"why": "the FT200's local checkered is the finish, not a red flag"
+		},
+		{
+			"official": "Green",
+			"ft200": "Checkered",
+			"code35": false,
+			"officialFresh": true,
+			"kind": "green",
+			"source": "official",
+			"why": "a fresh official green outranks the FT200's local checkered"
+		}
+	]
+}

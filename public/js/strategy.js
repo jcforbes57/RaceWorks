@@ -19,6 +19,7 @@
 	'use strict';
 
 	var S = window.RWStrategy;
+	var Flags = window.RWFlags;
 	var IE = window.RWInlineEdit;
 	var RW = window.RW;
 	var boot = JSON.parse(document.getElementById('strategy-boot').textContent);
@@ -2342,22 +2343,11 @@
 	// Null when neither is known, so the sheet's own flag decides.
 	function liveFlagLetter() {
 		var o = state.official;
-		var name = o && o.live && !o.stale ? String(o.flag || '').toLowerCase() : '';
-		if (name) {
-			var band = S.liveFlagBand(name);
-			if (band === 'red') { return 'R'; }
-			if (band === 'yellow') { return 'Y'; }
-			if (/green/.test(name)) { return 'G'; }
-		}
 		var t = state.telemetry;
 		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
 		var tr = t && t.flags && t.flags.track;
-		if (tr && seen !== null && seen <= FLAG_STALE_S) {
-			if (tr.level === 'red') { return 'R'; }
-			if (tr.level === 'yellow' || tr.level === 'purple') { return 'Y'; }
-			if (tr.level === 'green') { return 'G'; }
-		}
-		return null;
+		var track = tr && seen !== null && seen <= FLAG_STALE_S ? tr.level : null;
+		return Flags.letter({ official: o && o.live && !o.stale ? o.flag : null, ft200: track, code35: track === 'purple' });
 	}
 	var clockRows = [];
 	/**
@@ -2376,7 +2366,7 @@
 		if (o.stale) { return; }
 		var togo = hmsToMs(o.timeToGo);
 		if (togo !== null && togo > 0) { state.rmEnd.endMs = serverNow() + togo; }
-		if (/finish|checker/i.test(String(o.flag || ''))) {
+		if (Flags.kind(o.flag) === 'checkered') {
 			if (state.rmEnd.checkeredAtMs === null) { state.rmEnd.checkeredAtMs = serverNow(); }
 		} else {
 			state.rmEnd.checkeredAtMs = null;
@@ -2971,7 +2961,7 @@
 		if (!f) { return []; }
 		var items = [];
 		var tr = f.track;
-		if (tr && ['yellow', 'purple', 'red', 'black', 'checkered', 'white'].indexOf(tr.level) >= 0) {
+		if (tr && Flags.kind(tr.level) !== null && Flags.kind(tr.level) !== 'green') {
 			items.push({ kind: 'track', level: tr.level, label: tr.label, since: tr.start_ms });
 		} else if (tr && tr.level === 'green' && nowMs - tr.start_ms < GREEN_SHOWN_MS &&
 			(t.incidents || []).some(function (i) { return i.scope === 'track' && i.end_ms === tr.start_ms; })) {
@@ -2981,7 +2971,7 @@
 			items.push({ kind: 'car', level: f.car.level, label: f.car.label + (t.car ? ' · ' + t.car : ''), since: f.car.start_ms, state: f.car.state });
 		}
 		// The flag station the car is passing: shown while it's a caution, never counted as a caution lap.
-		if (f.local && ['yellow', 'purple', 'red', 'black'].indexOf(f.local.level) >= 0) {
+		if (f.local && Flags.prop(Flags.kind(f.local.level), 'lapCaution') === true) {
 			items.push({ kind: 'local', level: f.local.level, label: f.local.label + ' · flag station', since: f.local.start_ms });
 		}
 		if (f.device && f.device.level === 'warn') {

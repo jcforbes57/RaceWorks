@@ -19,7 +19,7 @@
 	var box = document.getElementById('track-map');
 	var T = window.TrackMapCore, D = window.TrackMapDraw;
 	if (!box) { return; }
-	if (!window.RW.needs('track-map.js', ['TrackMapCore', 'TrackMapDraw'])) { return; }
+	if (!window.RW.needs('track-map.js', ['TrackMapCore', 'TrackMapDraw', 'RWFlags'])) { return; }
 	var NS = 'http://www.w3.org/2000/svg';
 	var POLL_MS = 1000;
 	var DRAW_MS = 500;
@@ -99,8 +99,7 @@
 
 	function caution(session) {
 		var flag = session ? session.flag : '';
-		var S = window.RWStrategy;
-		return !!flag && ((S && S.isCautionFlagText ? S.isCautionFlagText(flag) : /yellow|caution|fcy|code/i.test(flag)) || /\bred\b/i.test(flag));
+		return !!flag && window.RWFlags.isCaution(flag);
 	}
 
 	/** Note a caution coming out or ending. */

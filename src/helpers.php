@@ -173,6 +173,11 @@ function view(string $template, array $data = []): string {
 	return View::render($template, $data);
 }
 
+/** The flag table as the JSON block public/js/rw-flags.js reads, for a page that loads it. */
+function flags_table_tag(): string {
+	return '<script type="application/json" id="rw-flags-table">' . \RaceWorks\Flags::json() . '</script>' . "\n";
+}
+
 function partial(string $template, array $data = []): string {
 	return View::partial($template, $data);
 }

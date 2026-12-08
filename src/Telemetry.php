@@ -408,9 +408,19 @@ final class Telemetry {
 	/** How a flag period is shown; see migration 021. */
 	public const FLAG_LEVELS = ['green', 'yellow', 'purple', 'red', 'black', 'white', 'checkered', 'blue', 'warn', 'info', 'none'];
 
-	/** Full-track levels that make a lap a caution lap (Y; red and black make it R and B); the others that make it green. Anything else says nothing. */
-	private const CAUTION_LEVELS = ['yellow', 'purple', 'red', 'black'];
-	private const GREEN_LEVELS = ['green', 'white', 'checkered', 'info'];
+	/** The FT200's own levels that are not a flag name in config/flags.json: they never make a lap a caution, and 'info' makes it green. */
+	private const GREEN_EXTRA_LEVELS = ['info'];
+	private const INCIDENT_EXTRA_LEVELS = ['warn'];
+
+	/** Full-track levels that make a lap a caution lap (Y; red and black make it R and B): the flag table's lapCaution kinds. */
+	private static function cautionLevels(): array {
+		return Flags::levels('lapCaution');
+	}
+
+	/** The levels that make a lap green: the flag table's lapGreen kinds, and 'info'. Anything else says nothing. */
+	private static function greenLevels(): array {
+		return [...Flags::levels('lapGreen'), ...self::GREEN_EXTRA_LEVELS];
+	}
 
 	/** Store the start of a flag period; false if the item is unusable. Re-sent starts are ignored. */
 	private function flag(array $session, array $item): bool {
@@ -495,9 +505,9 @@ final class Telemetry {
 			} elseif ($p['level'] === 'black' && $stopped === null) {
 				$stopped = 'B';
 			}
-			if (in_array($p['level'], self::CAUTION_LEVELS, true)) {
+			if (in_array($p['level'], self::cautionLevels(), true)) {
 				$seen[] = 'Y';
-			} elseif (in_array($p['level'], self::GREEN_LEVELS, true)) {
+			} elseif (in_array($p['level'], self::greenLevels(), true)) {
 				$seen[] = 'G';
 			}
 		}
@@ -1885,7 +1895,9 @@ final class Telemetry {
 	}
 
 	/** Levels that count as an incident in the sheet's flag log. */
-	private const INCIDENT_LEVELS = ['yellow', 'purple', 'red', 'black', 'warn'];
+	private static function incidentLevels(): array {
+		return [...Flags::levels('lapCaution'), ...self::INCIDENT_EXTRA_LEVELS];
+	}
 
 	/**
 	 * What the run sheet shows of race control's flags: the current period of
@@ -1926,7 +1938,7 @@ final class Telemetry {
 		unset($l);
 		$incidents = [];
 		foreach (array_reverse($periods) as $p) {
-			if (!in_array($p['level'], self::INCIDENT_LEVELS, true) || ($window !== null && $p['start_ms'] < $window[0])) {
+			if (!in_array($p['level'], self::incidentLevels(), true) || ($window !== null && $p['start_ms'] < $window[0])) {
 				continue;
 			}
 			$from = $to = null;

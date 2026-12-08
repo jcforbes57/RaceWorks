@@ -35,7 +35,7 @@
 	var box = document.getElementById('field-timing');
 	var bootEl = document.getElementById('field-timing-boot');
 	if (!box || !bootEl) { return; }
-	if (!window.RW.needs('field-timing.js', ['RMonitor'])) { return; }
+	if (!window.RW.needs('field-timing.js', ['RMonitor', 'RWFlags'])) { return; }
 	var boot = JSON.parse(bootEl.textContent);
 	var R = window.RMonitor;
 	var API = 'https://api.race-monitor.com';
@@ -189,13 +189,17 @@
 	// go in the read-out beside the sheet's own time left. Sent with each
 	// redraw, so about twice a second while lines arrive; {live: false} when
 	// there's nothing current to show.
-	var FLAG_CLASS = { green: 'green', yellow: 'yellow', red: 'red', finish: 'checkered', checkered: 'checkered', white: 'white', black: 'black' };
+	/** The chip's colour class for a flag name: a caution other than red is yellow, no known kind is none. */
+	function flagClass(name) {
+		var kind = window.RWFlags.kind(name);
+		return kind === 'code35' || kind === 'code60' ? 'yellow' : kind || 'none';
+	}
 	function announceTiming(live, stale) {
 		var flag = live ? String(session.flag || '').trim() : '';
 		if (flagChip) {
 			flagChip.hidden = !flag;
 			flagChip.textContent = flag ? (flag.toLowerCase() === 'finish' ? 'Checkered' : flag) + (stale ? ' (no update)' : '') : '';
-			flagChip.className = 'rm-flag rm-flag-' + (FLAG_CLASS[flag.toLowerCase()] || 'none') + (stale ? ' stale' : '');
+			flagChip.className = 'rm-flag rm-flag-' + flagClass(flag) + (stale ? ' stale' : '');
 			flagChip.title = flag ? 'Race Monitor: ' + flag + ' flag' + (session.name ? ' · ' + session.name : '') : '';
 		}
 		document.dispatchEvent(new CustomEvent('rw:timing', { detail: live ? {

@@ -138,6 +138,8 @@ A name that is in this table means that module in every file. A summary object i
 
 **Which scripts a page loads.** `templates/strategy/_scripts.php` is the one list, for the run sheet and the track map page. A file is one line there: its name, the pages it is on and its condition. The order of the list is the load order. Its stylesheets go in `<head>` through the controller's `head` value. A page template or partial never carries its own script tags for these modules.
 
+**Flag words.** `config/flags.json` is the one table: each kind (green, yellow, code35, code60, red, black, white, checkered) with its words, labels, FT200 level and the properties callers decide from. PHP reads it through `src/Flags.php`, pages through `public/js/rw-flags.js` (the table is inlined as `#rw-flags-table` by `_scripts.php` and the overlay pages). A caller never matches a flag name itself: it asks for the kind (`Flags::kind`, `RWFlags.kind`) or the one precedence (`decide`: the official flag when fresh, else the FT200's, with Code 35 over an official green or white). `tests/fixtures/flag-vectors.json` holds the answers every reader must give.
+
 ## Security notes
 
 - All output goes through `e()` (HTML escaping). The strategy page builds its table with `textContent`, never `innerHTML`.

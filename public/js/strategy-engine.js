@@ -19,11 +19,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./fuel-anchor.js'));
+		module.exports = factory(require('./fuel-anchor.js'), require('./rw-flags.js'));
 	} else {
-		root.RWStrategy = factory(root.RWFuelAnchor);
+		root.RWStrategy = factory(root.RWFuelAnchor, root.RWFlags);
 	}
-})(typeof self !== 'undefined' ? self : this, function (FuelAnchor) {
+})(typeof self !== 'undefined' ? self : this, function (FuelAnchor, Flags) {
 	'use strict';
 
 	function num(v) {
@@ -1595,9 +1595,9 @@
 	var CAUTION_LAPS_USED = 5;
 	var CAUTION_LAPS_MIN = 2;
 
-	/** True for a flag text that means a full-course caution (Race Monitor's or the FT200's wording). */
+	/** True for a flag text that means a full-course caution (Race Monitor's or the FT200's wording): the flag table's call. */
 	function isCautionFlagText(text) {
-		return /yellow|fcy|caution|full[\s-]*course|code[\s-]*(35|60)|purple/i.test(String(text || ''));
+		return Flags.isCaution(text);
 	}
 
 	/**
@@ -1677,7 +1677,7 @@
 	function sessionOver(inp) {
 		var crossing = num(inp.lastCrossingMs);
 		var rmEnd = num(inp.endMs);
-		var checkered = /finish|checker/.test(String(inp.flag || '').toLowerCase());
+		var checkered = Flags.kind(inp.flag) === 'checkered';
 		var flagAt = num(inp.checkeredAtMs);
 		var res = function (over, official, why, lastLap, end) { return { over: over, official: official, why: why, lastLap: lastLap, endMs: end }; };
 		if (crossing === null) {
@@ -1912,10 +1912,8 @@
 
 	/** Live timing's flag text as a band: 'red', 'yellow' (yellow, FCY, Code 35, Code 60, purple, caution), or null. */
 	function liveFlagBand(text) {
-		if (/\bred\b/i.test(String(text || ''))) {
-			return 'red';
-		}
-		return isCautionFlagText(text) ? 'yellow' : null;
+		var kind = Flags.kind(text);
+		return kind === 'red' ? 'red' : Flags.prop(kind, 'caution') === true ? 'yellow' : null;
 	}
 
 	/**

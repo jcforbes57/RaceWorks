@@ -16,6 +16,7 @@ $page = $page ?? 'sheet';
 $flags = ['always' => true, 'stream' => !empty($stream), 'timing' => !empty($fieldTiming), 'race' => ($mode ?? 'race') === 'race'];
 // [file, pages, condition]. The map page needs the engine only for the field table.
 $scripts = [
+	['rw-flags', ['sheet', 'map'], 'always'],
 	['fuel-anchor', ['sheet'], 'always'],
 	['strategy-engine', ['sheet', 'map'], $page === 'sheet' ? 'always' : 'timing'],
 	['strategy-rivals', ['sheet'], 'always'],
@@ -44,6 +45,7 @@ if ($part === 'head') {
 	}
 	return;
 }
+echo flags_table_tag();
 foreach ($scripts as [$file, $pages, $when]) {
 	if (in_array($page, $pages, true) && $flags[$when]) {
 		echo '<script src="' . e(asset('js/' . $file . '.js')) . '" defer></script>' . "\n";
