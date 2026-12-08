@@ -30,11 +30,14 @@ final class RedMistPitStops {
 		$final = is_array($kept) && ($kept['sessionStillLive'] ?? true) === false;
 		$r = Http::cached($key, self::url($event, $session), $final ? self::FOREVER : self::LIVE_SECONDS);
 		if ($r['body'] === null) {
-			// No report (a series without pit data answers 404) and none kept: remembered for LIVE_SECONDS, so polling doesn't ask Red Mist each time.
+			// No report (a series without pit data answers 404) and none kept: remembered, so polling doesn't ask Red Mist each time.
+			// For good once the session is over (Red Mist's availability says so), else for LIVE_SECONDS like a live report.
+			$avail = Http::get('https://api.redmist.racing/status/Exports/GetAvailability?eventId=' . $event . '&sessionId=' . $session);
+			$over = ($avail !== null ? (json_decode($avail, true)['sessionCompleted'] ?? false) : false) === true;
 			db()->run(
-				'INSERT INTO feed_cache (cache_key, fetched_at, body) VALUES (:k, UTC_TIMESTAMP(), \'\')
+				'INSERT INTO feed_cache (cache_key, fetched_at, body) VALUES (:k, UTC_TIMESTAMP(), :b)
 				 ON DUPLICATE KEY UPDATE fetched_at = VALUES(fetched_at), body = VALUES(body)',
-				['k' => $key],
+				['k' => $key, 'b' => json_encode(['noReport' => true, 'sessionStillLive' => !$over])],
 			);
 			return null;
 		}

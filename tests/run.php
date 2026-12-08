@@ -1350,9 +1350,11 @@ $timing->classBest('redmist:575:46', 'VIR', ['class' => '0', 'ms' => 150000, 'ca
 $timing->classBest('redmist:575:46', 'VIR', ['class' => '', 'ms' => 149000, 'car' => '407', 'name' => 'x']);
 check((int) $a->value("SELECT COUNT(*) FROM timing_class_bests WHERE team_id = :team_id AND session_key = 'redmist:575:46'") === 1
 	&& $a->value("SELECT class_name FROM timing_class_bests WHERE team_id = :team_id AND session_key = 'redmist:575:46'") === '', 'class best: "0" and a blank class are one row');
-$a->update('strategy_plans', $tmPlan, ['timing_class' => 'GTO']);
-Timing::noteSession($a, $tmPlanRow(), 'redmist:575:46', '0');
-check($a->value('SELECT timing_class FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $tmPlan]) === 'GTO', 'timing: a class of "0" does not replace the sheet\'s class');
+// A fresh sheet that has seen no session, so the call lands: its session is noted, and a class of "0" leaves the class alone.
+$zeroPlan = $a->insert('strategy_plans', ['event_id' => $tmEvent, 'name' => 'Class zero', 'race_length_ms' => 3600000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000, 'timing_class' => 'GTO']);
+Timing::noteSession($a, $a->find('strategy_plans', $zeroPlan), 'redmist:575:46', '0');
+$zeroRow = $a->find('strategy_plans', $zeroPlan);
+check($zeroRow['timing_seen_session'] === 'redmist:575:46' && $zeroRow['timing_class'] === 'GTO', 'timing: a class of "0" is noted with its session but does not replace the sheet\'s class');
 
 // Run sheet basics from the car (tank) and the event (target lap).
 $rsd = new \RaceWorks\RunSheetDefaults($a);
@@ -3739,18 +3741,24 @@ check(count($rmPitFetches) === 1 && str_contains($rmPitFetches[0], 'sessionId=37
 $rmChampMeta = json_decode((string) file_get_contents(__DIR__ . '/fixtures/redmist-vir-575-meta.json'), true);
 $rmChampPlan = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'entry_id' => $rmPitEntry, 'name' => 'ChampCar', 'race_length_ms' => 28800000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000, 'timing_session' => 'redmist:575:46']);
 $rmChampFetches = [];
-\RaceWorks\Http::$fetch = function (string $url) use (&$rmChampFetches) { $rmChampFetches[] = $url; return null; };
+$rmChampDone = false;
+\RaceWorks\Http::$fetch = function (string $url) use (&$rmChampFetches, &$rmChampDone) {
+	$rmChampFetches[] = $url;
+	return str_contains($url, 'GetAvailability') ? json_encode(['sessionCompleted' => $rmChampDone, 'carNumbers' => []]) : null;
+};
+$rmChampPits = fn () => count(array_filter($rmChampFetches, fn ($u) => str_contains($u, 'GetPitStops')));
 $rmChampRes = $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
-check($rmChampRes->status === 404 && count($rmChampFetches) === 1 && str_contains($rmChampFetches[0], 'eventId=575&sessionId=46'), 'pit stops: a series with no pit report (Red Mist 404) has none, so the window shows its total as a dash');
+check($rmChampRes->status === 404 && $rmChampPits() === 1 && str_contains($rmChampFetches[0], 'eventId=575&sessionId=46'), 'pit stops: a series with no pit report (Red Mist 404) has none, so the window shows its total as a dash');
 $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
 $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
-check(count($rmChampFetches) === 1, 'pit stops: "no pit data" is remembered, so polling doesn\'t ask Red Mist again');
+check($rmChampPits() === 1 && count($rmChampFetches) === 2, 'pit stops: "no pit data" while the session is live is remembered: a second request inside the window makes no fetch');
 db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 60 SECOND) WHERE cache_key = 'rm-pits:575:46'");
+$rmChampDone = true;
 $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
-check(count($rmChampFetches) === 2, 'pit stops: and asked again after a short while');
-\RaceWorks\Http::$fetch = fn (string $url) => json_encode($rmChampMeta['pitStops404']);
-db()->run("DELETE FROM feed_cache WHERE cache_key = 'rm-pits:575:46'");
-check($tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer)->status === 404, 'pit stops: Red Mist\'s own "No pit stop data" body is no report either');
+check($rmChampPits() === 2, 'pit stops: and asked again after the window');
+db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE cache_key = 'rm-pits:575:46'");
+$tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
+check($rmChampPits() === 2 && $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer)->status === 404, 'pit stops: once the session is over, "no pit data" is kept for good');
 \RaceWorks\Http::$fetch = null;
 
 // The bridge's Red Mist items for an event timed only by Red Mist: filed by the event's Red Mist id.
