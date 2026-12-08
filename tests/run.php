@@ -3900,7 +3900,7 @@ $ppGot = $ppPrior();
 check($ppGot['avg_green_ms'] === 150900 && $ppGot['plan'] === 'Sheet 2026-05-27 15:00:00' && $ppGot['best_ms'] === 148500,
 	'prior pace: the car\'s latest earlier race sheet at the same track and layout (none named is the default) with an average green; not another track, another car, another layout, a later sheet, a qualifying or practice sheet, or another team\'s sheet');
 // Only the screen in control saves a summary: the engineer holds the sheet.
-$a->update('strategy_plans', $ppNoAvg, ['editor_user_id' => $a->value('SELECT id FROM users WHERE email = :e', ['e' => 'ts-eng@example.com']), 'editor_seen_at' => gmdate('Y-m-d H:i:s')], false);
+$a->update('strategy_plans', $ppNoAvg, ['editor_user_id' => db()->value('SELECT id FROM users WHERE email = :e', ['e' => 'ts-eng@example.com']), 'editor_seen_at' => gmdate('Y-m-d H:i:s')], false);
 check($tsCall('POST', '/strategy/' . $ppNoAvg . '/summary', $tsEngineer, null, json_encode(['summary' => ['best_ms' => 149000, 'avg_green_ms' => 151234.4]]))->status === 200
 	&& (int) $a->value('SELECT summary_avg_green_ms FROM strategy_plans WHERE team_id = :team_id AND id = :id', ['id' => $ppNoAvg]) === 151234
 	&& $ppPrior()['avg_green_ms'] === 151234, 'prior pace: a sheet\'s summary stores its average green, and the next sheet at the track takes it from there');
