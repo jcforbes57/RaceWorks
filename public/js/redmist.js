@@ -235,7 +235,14 @@
 		return true;
 	};
 
+	/** Red Mist's stand-in for a car with no class ("0", or empty): not a class to group by. */
+	function isClassName(name) {
+		var t = String(name === null || name === undefined ? '' : name).trim();
+		return t !== '' && t !== '0';
+	}
+
 	Session.prototype.setClass = function (c, name) {
+		if (!isClassName(name)) { return; }
 		c.classId = String(name);
 		this.classes[c.classId] = c.classId;
 	};
@@ -852,6 +859,26 @@
 		return out;
 	}
 
+	/** The organizations with events in the list, the one with the newest event first: [{ name, count }]. */
+	function orgs(list) {
+		var seen = {};
+		var out = [];
+		(list || []).slice().sort(function (a, b) { return Date.parse(b.ed) - Date.parse(a.ed) || b.eid - a.eid; }).forEach(function (e) {
+			var name = String(e.on || '');
+			if (name === '') { return; }
+			if (!seen[name]) { seen[name] = { name: name, count: 0 }; out.push(seen[name]); }
+			seen[name].count++;
+		});
+		return out;
+	}
+
+	/** The listed events, newest first, of one organization by name (empty: every organization): summaries. */
+	function browse(list, org) {
+		return (list || []).filter(function (e) { return !org || String(e.on || '') === org; })
+			.map(summary)
+			.sort(function (a, b) { return Date.parse(b.date) - Date.parse(a.date) || b.id - a.id; });
+	}
+
 	/** A pasted Red Mist link (redmist.racing/event/540) or a bare number → the event id; null if neither. */
 	function eventIdFrom(text) {
 		var t = String(text || '').trim();
@@ -862,7 +889,7 @@
 	return {
 		API: API, HUB: HUB, FLAGS: FLAGS, Session: Session, Hub: Hub, Feed: Feed,
 		frame: frame, unframe: unframe, handshakeReply: handshakeReply, HANDSHAKE: HANDSHAKE,
-		loadEvents: loadEvents, findEvent: findEvent, suggest: suggest, eventIdFrom: eventIdFrom,
+		loadEvents: loadEvents, findEvent: findEvent, suggest: suggest, orgs: orgs, browse: browse, eventIdFrom: eventIdFrom,
 		CAR_INDEX: C, SESSION_INDEX: S
 	};
 }));
