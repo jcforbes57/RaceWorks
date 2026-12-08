@@ -29,7 +29,8 @@ const FILL = `window.fill = (host, rows) => { host.textContent = ''; for (let i 
 	};
 	const scrollTo = async (sel, x, y) => {
 		await page.evaluate(([s, a, b]) => { const e = document.querySelector(s); e.scrollLeft = a; e.scrollTop = b; }, [sel, x, y]);
-		await page.waitForTimeout(80);   // the scroll event
+		// The scroll event goes out with the next frame.
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 	};
 	const at = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return [e.scrollLeft, e.scrollTop]; }, sel);
 
@@ -81,6 +82,27 @@ const FILL = `window.fill = (host, rows) => { host.textContent = ''; for (let i 
 		await page.waitForTimeout(30);
 		const [, y] = await at('[data-window=a] .table-scroll:nth-of-type(1)');
 		assert(y > 0 && y <= 12 * 20, 'y=' + y);
+	});
+
+	await test('a button that had the focus and was replaced by a redraw hands it to the one in its place', async () => {
+		await page.evaluate(() => {
+			const w = document.querySelector('[data-window=b]');
+			w.innerHTML = '<button class="chip">one</button><button class="chip">two</button>';
+			w.querySelectorAll('button')[1].focus();
+		});
+		await page.evaluate(() => { document.querySelector('[data-window=b]').innerHTML = '<button class="chip">one</button><button class="chip">two</button>'; });
+		await page.waitForTimeout(30);
+		assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'two');
+	});
+	await test('a control that was clicked away from is not pulled back, and one still in the page is left alone', async () => {
+		await page.evaluate(() => { document.activeElement.blur(); });
+		await page.waitForTimeout(30);
+		await page.evaluate(() => { document.querySelector('[data-window=b]').innerHTML = '<button class="chip">one</button><button class="chip">two</button>'; });
+		await page.waitForTimeout(30);
+		assert.strictEqual(await page.evaluate(() => document.activeElement.tagName), 'BODY');
+		await page.evaluate(() => { const w = document.querySelector('[data-window=b]'); w.querySelectorAll('button')[0].focus(); w.appendChild(document.createElement('p')); });
+		await page.waitForTimeout(30);
+		assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'one');
 	});
 
 	await browser.close();
