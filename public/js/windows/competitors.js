@@ -116,7 +116,7 @@
 			tr.appendChild(el('td', 'num mono', r.us ? '' : window.RMonitor.fmtGap(r.gapS, r.gapLaps)));
 			var trend = el('td', 'pace-cell');
 			if (!r.us && r.pace) {
-				var chipEl = paceChipEl(r.pace, ['Our gain per lap, last ' + FR.DEFAULTS.trendLaps + ' green laps: ' + signed(r.trendS, 2) + ' s (+ = we gain)']);
+				var chipEl = paceChipEl(r.pace, r.pace.kind === 'settling' || r.trendS === null ? [] : ['Our gain per lap, last ' + FR.DEFAULTS.trendLaps + ' green laps: ' + signed(r.trendS, 2) + ' s (+ = we gain)']);
 				if (chipEl) { trend.appendChild(chipEl); }
 			}
 			tr.appendChild(trend);
