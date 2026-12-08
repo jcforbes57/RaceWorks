@@ -4,6 +4,7 @@
 //
 //   RW_BASE=http://localhost:8090 RW_EMAIL=... RW_PASSWORD=... RW_PLAN=<race sheet id>
 //   [RW_BLOCK=<pattern>]  abort matching requests, to see the screen without a script (RW_BLOCK=scroll-keep.js)
+//   [RW_NO_PREF_WRITES=1] answer preference saves with an empty 200 (the run writes nothing)
 //   [RW_LIVE_MS=3000]     wait this long after the forced redraws, for new data on a live sheet
 'use strict';
 const { chromium } = require('playwright-core');
@@ -15,6 +16,8 @@ async function openScreen() {
 	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
 	const page = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage();
 	if (process.env.RW_BLOCK) { await page.route(new RegExp(process.env.RW_BLOCK), (r) => r.abort()); }
+	// RW_NO_PREF_WRITES=1: answer every preference save with an empty 200, so a run writes nothing to the person's saved screen.
+	if (process.env.RW_NO_PREF_WRITES) { await page.route('**/me/prefs/**', (r) => (r.request().method() === 'GET' ? r.continue() : r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }))); }
 	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
 	await page.goto(process.env.RW_BASE + '/login');
 	await page.fill('[name=email]', process.env.RW_EMAIL);

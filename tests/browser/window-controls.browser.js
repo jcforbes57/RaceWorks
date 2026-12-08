@@ -1,6 +1,6 @@
 // Browser test for the control screen against a running RaceWorks with a race sheet that has data (the demo does): a
 // control a person has open or is using in any registered window survives redraws. For each window, the first select,
-// text field and open <details> in it is focused (details opened), the window is redrawn three times, and it must be the
+// text field, button (chips) and open <details> in it is focused (details opened), the window is redrawn three times, and it must be the
 // same element, still in the page, still focused (still open), and nothing around it hidden or removed on the way:
 // a native dropdown closes when its select or any ancestor is re-inserted or hidden. Setup and environment:
 // tests/browser/_live.js.
@@ -13,14 +13,15 @@ const { test, counts } = require('./_lib.js');
 const { openScreen } = require('./_live.js');
 
 // In the page: pick the window's controls, mark them, and start recording what happens to them and their ancestors.
-const ARM = (id) => {
+const ARM = ([id, only]) => {
 	const box = document.querySelector('[data-dock="' + id + '"]');
 	const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 	const picks = [];
 	const first = (sel, kind) => { const el = [...box.querySelectorAll(sel)].find((x) => visible(x) && !x.disabled && !x.closest('[hidden]')); if (el) { picks.push([kind, el]); } };
-	first('select', 'select');
-	first('input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=button]):not([type=submit]), textarea', 'field');
-	const det = [...box.querySelectorAll('details')].find((x) => visible(x) && x.querySelector('summary'));
+	if (only === 'select') { first('select', 'select'); }
+	if (only === 'button') { first('button, [role=button]', 'button'); }
+	if (only === 'field') { first('input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=button]):not([type=submit]), textarea', 'field'); }
+	const det = only === 'details' ? [...box.querySelectorAll('details')].find((x) => visible(x) && x.querySelector('summary')) : null;
 	if (det) { det.open = true; picks.push(['details', det]); }
 	window.__ctl = { id, picks: picks.map(([k, el], i) => { el.__ctlMark = id + ':' + i; if (k !== 'details') { el.focus(); } return { kind: k, mark: id + ':' + i, label: el.tagName.toLowerCase() + (el.className ? '.' + String(el.className).split(' ')[0] : '') + (el.id ? '#' + el.id : '') }; }), problems: [] };
 	window.__ctlEls = picks.map((p) => p[1]);
@@ -45,7 +46,7 @@ const CHECK = () => {
 		if (p.kind === 'details') { const all = [...document.querySelector('[data-dock="' + window.__ctl.id + '"]').querySelectorAll('details')]; cur = all[window.__ctlIdx[i]] || el; }
 		const live = p.kind === 'details' ? true : el.isConnected && el.__ctlMark === p.mark;
 		const held = p.kind === 'details' ? cur.open : document.activeElement === el;
-		return { label: p.label, kind: p.kind, live, held, problems: window.__ctl.problems.filter((x) => x.indexOf(p.label + ':') === 0) };
+		return { label: p.label, kind: p.kind, live, held, active: document.activeElement ? document.activeElement.tagName + '.' + document.activeElement.className : '', problems: window.__ctl.problems.filter((x) => x.indexOf(p.label + ':') === 0) };
 	});
 };
 
@@ -56,12 +57,18 @@ const CHECK = () => {
 	for (const id of ids.filter((w) => !process.env.RW_ONLY || process.env.RW_ONLY.split(',').includes(w))) {
 		await test(id + ': its controls stay as they were through 3 redraws', async () => {
 			await open(id);
-			const picks = await page.evaluate(ARM, id);
-			if (!picks.length) { none.push(id); return; }
-			for (let i = 0; i < 3; i++) { await redraw(id); await page.waitForTimeout(400); }
-			await page.waitForTimeout(Number(process.env.RW_LIVE_MS || 0));
-			const r = await page.evaluate(CHECK);
-			const lost = r.filter((x) => !x.live || !x.held || x.problems.length).map((x) => x.label + ' (' + x.kind + '): ' + [!x.live ? 'replaced' : '', !x.held ? (x.kind === 'details' ? 'closed' : 'lost focus') : '', ...new Set(x.problems.map((p) => p.split(': ')[1]))].filter(Boolean).join(', '));
+			const lost = [];
+			let tried = 0;
+			for (const kind of ['select', 'field', 'button', 'details']) {
+				const picks = await page.evaluate(ARM, [id, kind]);
+				if (!picks.length) { continue; }
+				tried += 1;
+				for (let i = 0; i < 3; i++) { await redraw(id); await page.waitForTimeout(400); }
+				await page.waitForTimeout(Number(process.env.RW_LIVE_MS || 0));
+				const r = await page.evaluate(CHECK);
+				r.filter((x) => !x.live || !x.held || x.problems.length).forEach((x) => lost.push(x.label + ' (' + x.kind + '): ' + [!x.live ? 'replaced' : '', !x.held ? (x.kind === 'details' ? 'closed' : 'lost focus (now ' + x.active + ')') : '', ...new Set(x.problems.map((p) => p.split(': ')[1]))].filter(Boolean).join(', ')));
+			}
+			if (!tried) { none.push(id); }
 			if (lost.length) { bad.push(id); }
 			assert.deepStrictEqual(lost, []);
 		});
