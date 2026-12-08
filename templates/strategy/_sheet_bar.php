@@ -17,7 +17,7 @@ $light = function (string $id, string $label, bool $on, string $detail, bool $re
 	// Not set up: hollow and grey, whatever the switch says (data-unset: strategy.js leaves it alone).
 	$on = $on && $ready;
 	return '<button type="button" class="feed-light" id="' . e($id) . '" data-state="idle" data-on="' . ($on ? '1' : '0') . '" data-label="' . e($label) . '" data-detail="' . e($detail) . '" data-pop="pop-' . e($id) . '"' . ($ready ? '' : ' data-unset="1"') . ' aria-haspopup="true" aria-expanded="false">'
-		. '<span class="feed-dot" aria-hidden="true"></span>' . e($label) . ' <small class="feed-word">' . ($ready ? ($on ? 'on' : 'off') : 'not set up') . '</small></button>';
+		. '<span class="feed-dot" aria-hidden="true"></span><span class="feed-label">' . e($label) . '</span> <small class="feed-word">' . ($ready ? ($on ? 'on' : 'off') : 'not set up') . '</small></button>';
 };
 // The popover's ON/OFF row (people who can edit, source set up).
 $feedSwitch = function (string $lightId, ?string $url, bool $on, bool $ready) use ($plan): string {
@@ -40,6 +40,7 @@ $stream = $stream ?? null;
 			<h1><?= e($plan['name']) ?></h1><span class="mode-tag mode-<?= e($mode) ?>"><?= e($modeName) ?></span>
 			<?php if ($entry): ?><span class="car"><?= e(($entry['race_number'] ? '#' . $entry['race_number'] . ' · ' : '') . $entry['nickname']) ?></span><?php endif; ?>
 		</span>
+		<?php if (empty($screen)): ?>
 		<?php if ($timingReady): ?><span class="rm-flag" id="rm-flag" role="status" aria-live="polite" hidden></span><?php endif; ?>
 		<span class="vsep"></span>
 		<!-- Forecast, filled by public/js/run-weather.js -->
@@ -53,6 +54,20 @@ $stream = $stream ?? null;
 			<?php endif; ?>
 		</span>
 		<span class="vsep"></span>
+		<?php else: ?>
+		<?php /* The control screen's alert strip owns the flag, the forecast and the feed lights: they wait here and public/js/screen-alerts.js moves them into it. */ ?>
+		<span class="alert-slots" id="alert-slots" hidden>
+			<!-- Forecast, filled by public/js/run-weather.js -->
+			<span class="strat-weather" id="strat-weather" data-url="<?= e(url('/strategy/' . $plan['id'] . '/weather')) ?>" aria-live="polite" hidden></span>
+			<span class="dots2" id="feed-lights">
+				<?= $light('light-telemetry', 'Telemetry', (bool) $plan['telemetry_fill'], $telemetryReady ? 'Telemetry' : 'not set up for this car', $telemetryReady) ?>
+				<?= $light('light-timing', 'Live timing', (bool) $plan['timing_fill'], $timingReady ? 'Race Monitor' : 'no Race Monitor race on the event', $timingReady) ?>
+				<?php if ($stream): ?>
+				<button type="button" class="feed-light" id="light-stream" data-state="stale" data-on="0" data-pop="pop-light-stream" aria-haspopup="true" aria-expanded="false"><span class="feed-dot" aria-hidden="true"></span>Stream <small class="feed-word">…</small></button>
+				<?php endif; ?>
+			</span>
+		</span>
+		<?php endif; ?>
 		<span class="control-state" id="control" aria-live="polite"></span>
 		<span class="sp"></span>
 		<?php if ($fuelCmds): ?>

@@ -983,6 +983,26 @@
 	var rcSummary = [];
 	var alertSig = null;
 	document.addEventListener('rw:race-control', function (e) { rcSummary = (e.detail && e.detail.summary) || []; paintAlerts(); });
+	/** The feed lights the sheet draws (strategy.js colours them): { telemetry: { state, on, ready }, … }. */
+	function feedLights() {
+		var out = {};
+		['telemetry', 'timing', 'stream'].forEach(function (k) {
+			var el = $('light-' + k);
+			if (el) { out[k] = { state: el.getAttribute('data-state'), on: el.getAttribute('data-on') === '1', ready: !el.hasAttribute('data-unset') }; }
+		});
+		return out;
+	}
+	/** The whole strip's tint and pulse follow the flag (A.stripState); the green flash after a caution lasts A.FLASH_MS. */
+	var stripPrev = null, stripClass = '';
+	function paintStripState(list) {
+		stripPrev = A.stripState(list, stripPrev, Date.now());
+		var cls = 'strip-' + stripPrev.state;
+		if (cls !== stripClass) {
+			if (stripClass) { strip.classList.remove(stripClass); }
+			strip.classList.add(cls);
+			stripClass = cls;
+		}
+	}
 	function paintAlerts() {
 		if (!A || !strip) { return; }
 		var v = hub.get('sheet') || {};
@@ -990,8 +1010,10 @@
 			mode: mode, raceOver: v.raceOver, official: v.official, telemetry: v.telemetry, nowMs: Date.now() + (v.clockOffset || 0),
 			conn: hub.get('conn'), layoutSave: layoutSave, readout: v.readout,
 			pit: v.readout && S ? S.pitIn(v.readout) : null, chips: hub.get('chips') || v.chips, raceControl: rcSummary,
-			car: ourCar, ours: ftBoot ? ftBoot.ours : []
+			car: ourCar, ours: ftBoot ? ftBoot.ours : [],
+			lights: feedLights(), weather: !!$('strat-weather')
 		});
+		paintStripState(list);
 		var sig = JSON.stringify(list) + prefs.compact;
 		if (sig === alertSig) { return; }
 		alertSig = sig;

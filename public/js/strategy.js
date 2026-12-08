@@ -656,6 +656,27 @@
 		}
 		return flag === 'Y' || flag === 'R' || flag === 'YG';
 	}
+	/** "set driver": takes the Lap list to the pit row nobody has named a driver on. */
+	function setDriverLink(label) {
+		var a = document.createElement('a');
+		a.href = '#';
+		a.className = 'set-fill';
+		a.textContent = 'set driver';
+		a.title = 'Name who got in on the pit row (lap ' + label + ')';
+		a.addEventListener('click', function (e) {
+			e.preventDefault();
+			var rows = $('sheet-body') ? $('sheet-body').querySelectorAll('tr[data-lap-id]') : [];
+			for (var i = 0; i < rows.length; i++) {
+				var first = rows[i].querySelector('td');
+				if (first && first.textContent.trim() === String(label)) {
+					var td = rows[i].querySelector('td[data-col="driver"]');
+					if (td) { td.scrollIntoView({ block: 'center' }); td.click(); }
+					return;
+				}
+			}
+		});
+		return a;
+	}
 	function driveParts(s) {
 		var d = s.drive;
 		if (!d || !d.laps) { return null; }
@@ -668,7 +689,7 @@
 			return {
 				text: 'driver change?',
 				name: 'Driver?', time: 'change?', max: '', stayed: worst,
-				cls: { over: 'bad' }[d.stayedState] || 'warn', sub: '(pit at lap ' + d.changeAtPit + ')' + (worst ? ' · ' + worst : ''), note: 'name who got in on that row',
+				cls: { over: 'bad' }[d.stayedState] || 'warn', sub: 'pit L' + d.changeAtPit + (stayed ? ' · ' + stayed + ' stayed? ' + hoursMinutes(d.stayedMs) : ''), note: 'set driver', noteRow: d.changeAtPit,
 				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver. A pit row holds the driver getting in; enter them there and the drive time picks up from that stop.'
 					+ (stayed ? ' Until then the time shown is ' + stayed + '’s if they stayed in.' : '')
 			};
@@ -1044,8 +1065,9 @@
 				bar.appendChild(fill);
 				drv.appendChild(bar);
 			}
-			var dlines = [[seg([dp.name, 'who'], dp.sub ? ' · ' + dp.sub : '')]];
-			if (dp.note) { dlines.push([seg([dp.note])]); }
+			// A change nobody has named is "change?" up top, so its first line is the pit and the guess.
+			var dlines = [dp.noteRow ? [seg(dp.sub)] : [seg([dp.name, 'who'], dp.sub ? ' · ' + dp.sub : '')]];
+			if (dp.note) { dlines.push([dp.noteRow ? setDriverLink(dp.noteRow) : seg([dp.note])]); }
 			subLines(drv, dlines);
 			box.appendChild(drv);
 		}

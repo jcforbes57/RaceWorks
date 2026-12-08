@@ -3586,6 +3586,9 @@ $csLongLive = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer)->body;
 $a->update('events', $tsEvent, ['race_monitor_race' => null], false);
 check(preg_match('/<script[^>]+field-timing\.js/', $csLive) === 1 && preg_match('/<script[^>]+field-timing\.js/', $csLongLive) === 1, 'control screen: with live timing, every tab loads field-timing.js and opens its own timing connection, as the long page does');
 check(str_contains($tsSheet, '/strategy/' . $tsPlan . '/screen') && str_contains($csPage, 'href="/strategy/' . $tsPlan . '"'), 'control screen: the sheet menu links to it, and it links back to the long page');
+// The flag, the forecast and the feed lights are the alert strip's on the control screen, drawn once; the long page keeps them in its top bar.
+check(str_contains($csPage, 'id="alert-slots" hidden') && str_contains($csPage, 'id="strat-weather"') && str_contains($csPage, 'id="light-telemetry"') && !str_contains($csPage, 'id="rm-flag"'), 'control screen: the forecast and the feed lights wait to be moved into the alert strip, and there is no flag pill in the top bar');
+check(!str_contains($tsSheet, 'id="alert-slots"') && str_contains($tsSheet, 'id="strat-weather"') && str_contains($tsSheet, 'id="light-telemetry"'), 'long page: the top bar still has the forecast and the feed lights');
 check(str_contains($tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsViewer)->body, 'id="screen-dock"'), 'control screen: a viewer gets it too');
 // ── Mark car retired (the run sheet's menu) ──────────────────────────────────
 // Refuelled now through the page: the button's client id makes a resent press one command.
