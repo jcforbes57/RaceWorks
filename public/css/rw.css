@@ -1874,6 +1874,10 @@ body.hdr-pinned.run-sheet .lap-entry { max-height: 45dvh; overflow-y: auto; posi
 /* The lap clock: a line under the timeline with a dot for where the car should be on this lap, the lap's due time on the right. */
 .lap-clock { display: flex; align-items: center; gap: 12px; margin: 10px 0 0; }
 .lap-clock-line { position: relative; flex: 1; height: 10px; background: var(--bg-raise); border: 1px solid var(--line-strong); border-radius: 5px; }
+.lap-clock-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px 0 0 4px; background: rgba(160, 160, 160, 0.35); transition: width 0.25s linear; pointer-events: none; }
+.lap-clock-fill.pace-ahead { background: rgba(70, 200, 110, 0.6); }
+.lap-clock-fill.pace-slow { background: rgba(240, 170, 40, 0.65); }
+.lap-clock-fill.pace-best { background: rgba(176, 108, 255, 0.75); }
 .lap-clock-dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--green-hi); box-shadow: 0 0 0 2px var(--bg); transition: left 0.25s linear; }
 .lap-clock-text { flex: 0 0 auto; min-width: 21rem; font: 0.75rem var(--mono); color: var(--text-2); text-align: right; }
 .lap-clock.flag-yellow .lap-clock-dot { background: var(--yellow); }

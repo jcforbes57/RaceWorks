@@ -2385,6 +2385,24 @@
 			retired: retired
 		});
 	}
+	/** How the lap so far is going (lap-sectors-core.js paceTone): the car's predicted lap against the clock's expected one. */
+	function paceToneNow(expected, group) {
+		var LS = window.LapSectors, p = window.RWLapSectors && window.RWLapSectors.pred ? window.RWLapSectors.pred() : null;
+		if (!LS || !LS.paceTone || !p) { return 'none'; }
+		return LS.paceTone({ predictedMs: p.predictedMs, predictedUtc: p.utc, nowMs: serverNow(), expectedMs: expected, bestMs: lastSummary ? lastSummary.bestMs : null, group: group });
+	}
+	/** The lap clock bar's fill, from the lap's start to the dot, coloured by pace; its outline keeps the flag. */
+	function paintPaceFill(line, width, tone) {
+		var bar = line && line.querySelector('.lap-clock-line');
+		if (!bar) { return; }
+		var fill = bar.querySelector('.lap-clock-fill');
+		if (!fill) { fill = document.createElement('div'); fill.className = 'lap-clock-fill'; bar.insertBefore(fill, bar.firstChild); }
+		fill.style.width = width || '0%';
+		var cls = 'lap-clock-fill pace-' + tone;
+		if (fill.className !== cls) { fill.className = cls; }
+		var words = { best: 'on a lap that would beat our best', ahead: 'on or ahead of the expected lap', slow: 'slower than the expected lap', none: 'no live predicted lap to judge by' };
+		if (fill.title !== words[tone]) { fill.title = words[tone]; }
+	}
 	function renderLapClock(rows) { clockRows = rows; tickLapClock(); }
 	function tickLapClock() {
 		// Two views of the same clock: the line under the timeline with the
@@ -2421,6 +2439,7 @@
 			if (window.RWLapSectors) { window.RWLapSectors.release(); }
 			if (dot) { dot.style.left = '0%'; }
 			if (line) { line.classList.remove('due'); }
+			paintPaceFill(line, null, 'none');
 			if (text) { text.textContent = over ? overText : 'Lap clock starts when the next lap is entered'; }
 			if (bar) { bar.classList.remove('due'); }
 			if (lbl) {
@@ -2446,6 +2465,7 @@
 				text.textContent = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + ' ' + due + ' · expecting ' + fmt(expected) + ' (' + group + ')';
 			}
 		}
+		if (line) { paintPaceFill(line, dot.style.left, paceToneNow(expected, group)); }
 		if (bar) { bar.classList.toggle('due', since >= expected); }
 		if (lbl) {
 			lbl.textContent = (flag === 'P' ? 'P' : 'L' + lapNo) + ' ' + (left >= 0 ? Math.ceil(left / 1000) + 's' : '+' + Math.floor(-left / 1000) + 's');
