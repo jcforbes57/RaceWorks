@@ -88,6 +88,24 @@
 	}
 
 	/**
+	 * The outline from fraction a forward (in the outline's order) to fraction
+	 * b, as [x, y] points: a's point, every outline point in between, b's
+	 * point, so a line through them lies on the drawn outline. whole: a == b
+	 * means the whole lap rather than none of it.
+	 */
+	function stretch(track, a, b, whole) {
+		var L = track.length, d0 = (a - Math.floor(a)) * L, span = (b - a) - Math.floor(b - a);
+		if (span === 0 && whole) { span = 1; }
+		var d1 = d0 + span * L, mid = [];
+		for (var i = 0; i < track.pts.length; i++) {
+			var c = track.cum[i] < d0 ? track.cum[i] + L : track.cum[i];
+			if (c > d0 && c < d1) { mid.push([c, track.pts[i]]); }
+		}
+		mid.sort(function (x, y) { return x[0] - y[0]; });
+		return [pointAt(track, a)].concat(mid.map(function (m) { return m[1]; }), [pointAt(track, b)]);
+	}
+
+	/**
 	 * The outline point nearest [x, y] (projected onto its segment):
 	 * { frac: the fraction of the lap there, offset: metres from [x, y] to it, point: [x, y] of it }.
 	 */
@@ -216,7 +234,7 @@
 
 	return {
 		CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
-		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
+		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, stretch: stretch, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
 		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution, hasFix: hasFix, pitOf: pitOf
 	};
 }));

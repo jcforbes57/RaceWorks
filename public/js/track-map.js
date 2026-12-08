@@ -5,7 +5,8 @@
  * src/TrackMap.php), polled every POLL_MS. Every other car comes from the live
  * session field-timing.js already keeps (RWField.read()): no second socket.
  * With Red Mist, a car carries its GPS fix (car.lat/lon, TrackMapCore.hasFix)
- * and is drawn solid there, as a square in the pit lane (TrackMapCore.pitOf);
+ * and is drawn solid on the outline nearest it, as a square in the pit lane
+ * (TrackMapCore.pitOf; the map has no pit-lane line, so beside it);
  * a car without one, every car with Race Monitor, and every car while the
  * feed or the car is stale, is placed by the time since its last line
  * crossing over its expected lap (track-map-core.js) and drawn dashed. Our
@@ -263,7 +264,7 @@
 		} else if (!cars.length) {
 			notes.push('No live timing session: other cars show once Race Monitor sends one (Live timing light).');
 		} else if (fixed) {
-			notes.push('Other cars: Red Mist GPS (solid; a square is in the pit lane). Any without a fix are estimated from their last line crossing (dashed).');
+			notes.push('Other cars: Red Mist GPS (solid, on the outline nearest the fix; a square is in the pit lane, drawn beside it). Any without a fix are estimated from their last line crossing (dashed).');
 		} else {
 			notes.push('Other cars are estimated from their last line crossing and recent green laps (dashed).' + (underCaution ? ' Under caution: cars due at the line are held just short of it.' : '') +
 				(cautions.length ? ' A lap that ran into a caution is reckoned at twice the usual lap until the car crosses the line.' : ''));

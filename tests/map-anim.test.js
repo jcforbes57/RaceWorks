@@ -11,7 +11,15 @@ function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + 
 // 1000 m × 500 m rectangle: 3000 m round, east first, as in track-map.test.js.
 const deg = 1 / 111320;
 const built = T.build([[0, 0], [0, 1000 * deg], [500 * deg, 1000 * deg], [500 * deg, 0]]);
-const track = { pointAt: (f) => T.pointAt(built, f) };
+/** The outline as map-anim.js hands it to the core. */
+function geo(b) { return { length: b.length, pointAt: (f) => T.pointAt(b, f), project: (x, y) => T.project(b, x, y), toXY: (la, lo) => T.toXY(b, la, lo) }; }
+const track = geo(built);
+/** A GPS fix at [x, y] metres on the rectangle (on the equator: x east = lon, y north = lat). */
+function gps(x, y, extra) { return Object.assign({ lat: y * deg, lon: x * deg }, extra || {}); }
+/** Distance from [x, y] to the drawn outline, metres. */
+function offOutline(b, xy) { return T.project(b, xy[0], xy[1]).offset; }
+/** Place a page spec the way map-anim.js does. */
+function place(car, spec, t, tr) { A.observe(car, A.fixFrom(spec, tr || track, null), t, tr || track); }
 const FRAME = 16;
 
 /** Run the clock from a to b ms in frames; returns the fraction at each frame. */
@@ -113,26 +121,83 @@ test('a jump of a fifth of a lap or more snaps (a new session, a GPS fault)', ()
 	near(c.d, A.target(c, 2016), 0.01);
 });
 
-test('the pit lane: the dot eases to the fix and does not run on', () => {
+test('the pit lane: the dot goes along the outline to beside its fix, and does not run on', () => {
 	const c = A.newCar();
-	fix(c, 0.10, 0, { pace: 0.01 }); run(c, 0, 1000);
-	A.observe(c, { pit: true, xy: [-30, 20], sig: 'p1' }, 1000, track);
-	run(c, 1000, 4000);
-	near(c.xy[0], -30, 0.5); near(c.xy[1], 20, 0.5);
+	place(c, gps(400, 0, { speedMph: 100 }), 0); run(c, 0, 1000);
+	place(c, gps(450, -30, { pit: true }), 1000);           // the pit lane, 30 m south of the straight
+	for (let t = 1000; t < 4000; t += FRAME) { near(offOutline(built, A.advance(c, t, track).xy), 0, 0.01, 'on the outline:'); }
+	near(c.xy[0], 450, 0.5); near(c.xy[1], 0, 0.5);
 	const at = c.xy.slice();
 	run(c, 4000, 8000);
-	assert.deepStrictEqual(c.xy.map((v) => Math.round(v)), at.map((v) => Math.round(v)), 'still');
+	assert.deepStrictEqual(c.xy.map((v) => Math.round(v)), at.map((v) => Math.round(v)), 'still: no run-on');
 });
 
-test('leaving the pit lane: back on the outline, gliding from where the dot was', () => {
+test('leaving the pit lane: on along the outline from where the dot was, no jump', () => {
 	const c = A.newCar();
-	A.observe(c, { pit: true, xy: [-30, 20], sig: 'p1' }, 0, track);
-	run(c, 0, 1000);
-	fix(c, 0.01, 1000, { pace: 0.01 });
-	const first = A.advance(c, 1016, track).xy;
-	assert.ok(Math.hypot(first[0] + 30, first[1] - 20) < 40, 'starts near the pit dot, not teleported: ' + first);
-	run(c, 1016, 3000);
-	assert.ok(c.d > 0.01 && Math.abs(c.off[0]) < 1);
+	place(c, gps(450, -30, { pit: true, speedMph: 40 }), 0); run(c, 0, 1000);
+	place(c, gps(480, -20, { speedMph: 60 }), 1000);
+	let prev = c.xy.slice();
+	for (let t = 1000; t < 3000; t += FRAME) {
+		const xy = A.advance(c, t, track).xy;
+		near(offOutline(built, xy), 0, 0.01, 'on the outline:');
+		assert.ok(Math.hypot(xy[0] - prev[0], xy[1] - prev[1]) < 5, 'no jump: ' + prev + ' → ' + xy);
+		prev = xy.slice();
+	}
+	assert.ok(c.xy[0] > 480, 'ran on out of the pit lane: ' + c.xy);
+});
+
+test('a GPS fix far off the outline (a run-off, a GPS fault) is drawn at the outline point nearest it', () => {
+	const c = A.newCar();
+	place(c, gps(500, -200), 0);                            // 200 m south of the straight
+	assert.strictEqual(c.mode, 'track');
+	const xy = A.advance(c, 0, track).xy;
+	near(xy[0], 500, 0.01); near(xy[1], 0, 0.01);
+	// Moving on through more far-off fixes: on the outline every frame.
+	place(c, gps(560, -150, { speedMph: 100 }), 1000);
+	place(c, gps(1150, 100, { speedMph: 100 }), 2000);      // 150 m east of the far corner
+	for (let t = 0; t < 5000; t += FRAME) { near(offOutline(built, A.advance(c, t, track).xy), 0, 0.01, 'on the outline at ' + t + ':'); }
+});
+
+test('estimate ↔ GPS: the switch eases along the outline, and the disagreement is not read as speed', () => {
+	const c = A.newCar();
+	for (let t = 0; t <= 2000; t += 500) { place(c, { frac: 0.10 + 0.01 * t / 1000 }, t); A.advance(c, t, track); }
+	const v = c.v;
+	place(c, gps(400, 0), 2500);                            // GPS: 0.1333, ahead of the estimate's 0.125
+	assert.ok(Math.abs(c.v - v) < 1e-9, 'speed kept: ' + v + ' → ' + c.v);
+	const path = run(c, 2500, 4500);
+	monotone(path);
+	near(c.d, A.target(c, 4500), 0.002, 'caught up');
+	for (let t = 4500; t < 6000; t += FRAME) { near(offOutline(built, A.advance(c, t, track).xy), 0, 0.01); }
+	// Back to an estimate behind the dot: it holds, on the outline, never back across the infield.
+	const before = c.d;
+	place(c, { frac: 0.14 }, 6000);
+	const back = run(c, 6000, 8000);
+	monotone([before].concat(back));
+	near(offOutline(built, c.xy), 0, 0.01);
+});
+
+test('estimate → GPS over the line: forward across it along the outline', () => {
+	const c = A.newCar();
+	place(c, { frac: 0.985, paceLapsPerS: 0.01 }, 0); A.advance(c, 0, track);
+	place(c, gps(15, 0), 1000);                             // 0.005: just past the line, on the GPS
+	const path = run(c, 1000, 2500);
+	monotone(path);
+	assert.ok(c.d > 1.0 && c.d < 1.03, 'crossed forward: ' + c.d);
+	for (let t = 2500; t < 3500; t += FRAME) { near(offOutline(built, A.advance(c, t, track).xy), 0, 0.01); }
+});
+
+test('a coarse outline at a hairpin: the dot runs round the drawn corner, never across it', () => {
+	// A 1 km straight, a 40 m hairpin drawn as two points, and back: 4 points in all.
+	const hp = T.build([[0, 0], [0, 1000 * deg], [40 * deg, 1000 * deg], [40 * deg, 0]]);
+	const tr = geo(hp);
+	const c = A.newCar();
+	place(c, { frac: 0.47, paceLapsPerS: 0.02 }, 0, tr); A.advance(c, 0, tr);
+	place(c, { frac: 0.52 }, 2000, tr);                      // the far side of the hairpin
+	for (let t = 0; t < 5000; t += FRAME) {
+		const xy = A.advance(c, t, tr).xy;
+		near(offOutline(hp, xy), 0, 0.01, 'off the drawn outline at ' + xy + ':');
+	}
+	assert.ok(c.xy[1] > 39, 'round the hairpin onto the far side: ' + c.xy);
 });
 
 test('no outline: dots ease straight to their fixes', () => {

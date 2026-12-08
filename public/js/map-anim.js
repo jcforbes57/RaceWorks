@@ -19,7 +19,8 @@
  *   anim.xy(key)                                // where the car is drawn now
  *
  * An estimated car (placed from its line crossings, no GPS) is placed with
- * { frac } instead of lat/lon. The loop runs only while a bound mark is on
+ * { frac } instead of lat/lon. On a map with an outline every car, pit lane
+ * included, is drawn on the outline (map-anim-core.js fixFrom). The loop runs only while a bound mark is on
  * screen and the page is visible; with prefers-reduced-motion the marks sit
  * at their fixes.
  */
@@ -41,7 +42,12 @@
 			setTrack: function (track) {
 				if (track === inst.track) { return; }
 				inst.track = track;
-				inst.wrap = track ? { pointAt: function (f) { return T.pointAt(track, f); } } : null;
+				inst.wrap = track ? {
+					length: track.length,
+					pointAt: function (f) { return T.pointAt(track, f); },
+					project: function (x, y) { return T.project(track, x, y); },
+					toXY: function (lat, lon) { return T.toXY(track, lat, lon); }
+				} : null;
 				inst.cars = {};   // fractions are meaningless on another outline
 			},
 			/** The flat plane to place fixes on when there is no outline (TrackMapCore.build's lat0, lon0, k). */
@@ -53,22 +59,8 @@
 			place: function (key, spec) {
 				var car = inst.cars[key] || (inst.cars[key] = C.newCar());
 				inst.seen[key] = true;
-				var track = inst.track, f = { pit: !!spec.pit, stale: !!spec.stale, moving: spec.moving };
-				var mps = spec.speedMps > 0 ? spec.speedMps : spec.speedMph > 0 ? spec.speedMph * 0.44704 : 0;
-				if (track && mps > 0) { f.speed = mps / track.length; }
-				if (spec.paceLapsPerS > 0) { f.pace = spec.paceLapsPerS; }
-				if (f.moving === undefined && typeof spec.speedMph === 'number') { f.moving = spec.speedMph > 2; }
-				if (typeof spec.lat === 'number') {
-					f.sig = spec.lat + ',' + spec.lon;
-					f.xy = T.toXY(track || inst.plane, spec.lat, spec.lon);
-					if (track && !f.pit) {
-						var p = T.project(track, f.xy[0], f.xy[1]);
-						if (p.offset <= C.MAX_OFFSET_M) { f.frac = p.frac; }
-					}
-				} else if (typeof spec.frac === 'number') {
-					f.frac = spec.frac;
-					if (track) { f.xy = T.pointAt(track, spec.frac); }
-				}
+				var plane = inst.plane;
+				var f = C.fixFrom(spec, inst.wrap, plane ? function (lat, lon) { return T.toXY(plane, lat, lon); } : null);
 				C.observe(car, f, now(), inst.wrap);
 				if (!car.xy || reduced && reduced.matches) { C.advance(car, now(), inst.wrap, { snap: true }); }
 				return car.xy || f.xy;

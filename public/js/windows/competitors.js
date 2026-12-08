@@ -536,8 +536,17 @@
 			others.push({ car: String(o.number), frac: T.fractionAt(mapTrack, xy[0], xy[1]) });
 		});
 		return { ourFrac: ourFrac, g: g, between: PG.carsBetween(ourFrac, g.frac, others, g.dir),
-			pts: PG.arcFracs(g.frac, ourFrac, Math.max(8, Math.round(g.laps * 60)), g.dir).map(function (f) { return T.pointAt(mapTrack, f); }),
+			pts: ghostArc(g.frac, ourFrac, g),
 			at: T.pointAt(mapTrack, g.frac) };
+	}
+
+	/**
+	 * The arc a stop would cost, from the ghost at ghostFrac to our car at ourFrac, along the
+	 * outline (every outline point in between, so it never cuts a corner). g: the ghost (its dir and laps).
+	 */
+	function ghostArc(ghostFrac, ourFrac, g) {
+		var e = PG.arcEnds(ghostFrac, ourFrac, g.dir, g.laps);
+		return window.TrackMapCore.stretch(mapTrack, e.from, e.to, e.whole);
 	}
 
 	/**
@@ -545,12 +554,12 @@
 	 * behind it that the ghost was worked out at (map-anim.js calls this each frame).
 	 */
 	function followGhost(anim, car, gt, arc, dot) {
-		var T = window.TrackMapCore, back = gt.g.frac - gt.ourFrac, n = Math.max(8, Math.round(gt.g.laps * 60)), last = '';
+		var T = window.TrackMapCore, back = gt.g.frac - gt.ourFrac, last = '';
 		anim.follow('ghost', function () {
 			var us = anim.frac(car);
 			if (us === null || !arc.isConnected) { return; }
 			var gf = us + back;
-			var pts = PG.arcFracs(gf, us, n, gt.g.dir).map(function (f) { return T.pointAt(mapTrack, f); });
+			var pts = ghostArc(gf, us, gt.g);
 			var d = 'M' + pts.map(function (p) { return p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1); }).join('L');
 			if (d === last) { return; }
 			last = d;
@@ -916,7 +925,7 @@
 		if (gt) { notes.push(gt.why ? 'Pit ghost: ' + gt.why : ghostMapNote(gt, c.car, loss)); }
 		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
 		// The explanation sits behind a ⓘ like every window's, closed until opened.
-		foot(body, 'field-map-key', 'Every car at its Red Mist GPS fix. #' + c.car + ' large, the comparison set labelled, the rest faded; colour is class, a square is in the pit lane (Red Mist’s pit phase), a dashed outline a car Red Mist marks stale. ' + notes.join(' '));
+		foot(body, 'field-map-key', 'Every car at its Red Mist GPS fix, on the track’s outline (the point nearest its fix). #' + c.car + ' large, the comparison set labelled, the rest faded; colour is class, a square is in the pit lane (Red Mist’s pit phase, drawn on the outline beside it), a dashed outline a car Red Mist marks stale. ' + notes.join(' '));
 	}
 
 	// ── Windows ─────────────────────────────────────────────────────────────

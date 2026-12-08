@@ -185,4 +185,27 @@ test('a GPS fix (Red Mist\'s car.lat/lon): numbers, not 0,0; the pit lane by pit
 	assert.strictEqual(T.pitOf(null), null);
 });
 
+test('stretch: the outline between two fractions, every corner in between, so a line through it never cuts across', () => {
+	const t = T.build(rect);
+	const onOutline = (pts) => {
+		for (let i = 1; i < pts.length; i++) {
+			for (let k = 0; k <= 10; k++) {
+				const x = pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * k / 10, y = pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * k / 10;
+				near(T.project(t, x, y).offset, 0, 0.01, 'off the outline at ' + [x, y] + ':');
+			}
+		}
+	};
+	// 0.9 (west side) forward over the line to 0.4 (east side): through the SW and SE corners.
+	const s = T.stretch(t, 0.9, 0.4);
+	onOutline(s);
+	assert.deepStrictEqual(s.map((p) => p.map(Math.round)), [[0, 300], [0, 0], [1000, 0], [1000, 200]]);
+	// Plain, no corner: just the two ends.
+	assert.strictEqual(T.stretch(t, 0.05, 0.1).length, 2);
+	// The same fraction twice: nothing, or the whole lap round every corner.
+	assert.strictEqual(T.stretch(t, 0.5, 0.5).length, 2);
+	const all = T.stretch(t, 0.6, 0.6, true);
+	assert.strictEqual(all.length, 6);
+	onOutline(all);
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

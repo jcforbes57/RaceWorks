@@ -180,14 +180,14 @@
 	/** Mirrors a fraction when the outline runs against the driving direction, so "behind" is always "lower". */
 	function mirror(f, dir) { return dir < 0 ? wrap(-f) : f; }
 
-	/** Fractions along the arc the car would have run, from the ghost to the car, n+1 of them (in the outline's own order of travel). */
-	function arcFracs(from, to, n, dir) {
-		var d = dir || 1, a = mirror(from, d), b = mirror(to, d);
-		var span = wrap(b - a);
-		if (b !== a && span === 0) { span = 1; }
-		var out = [];
-		for (var i = 0; i <= n; i++) { out.push(mirror(wrap(a + span * i / n), d)); }
-		return out;
+	/**
+	 * The arc a stop costs, from the ghost to the car, as a stretch of the outline in its own
+	 * order: { from, to } fractions (TrackMapCore.stretch draws it), whole: the ghost a full
+	 * lap back (from == to is then the whole lap, not none of it). dir: the driving direction.
+	 */
+	function arcEnds(ghost, ourFrac, dir, laps) {
+		var fwd = (dir || 1) > 0;
+		return { from: fwd ? ghost : ourFrac, to: fwd ? ourFrac : ghost, whole: laps >= 1 };
 	}
 
 	/**
@@ -204,5 +204,5 @@
 			.map(function (c) { return c.car; });
 	}
 
-	return { DEFAULTS: DEFAULTS, direction: direction, stripRow: stripRow, strip: strip, lanes: lanes, pushTrail: pushTrail, ghostFrac: ghostFrac, arcFracs: arcFracs, carsBetween: carsBetween, wrap: wrap };
+	return { DEFAULTS: DEFAULTS, direction: direction, stripRow: stripRow, strip: strip, lanes: lanes, pushTrail: pushTrail, ghostFrac: ghostFrac, arcEnds: arcEnds, carsBetween: carsBetween, wrap: wrap };
 }));
