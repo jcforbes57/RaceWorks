@@ -94,6 +94,16 @@ const FILL = `window.fill = (host, rows) => { host.textContent = ''; for (let i 
 		await page.waitForTimeout(30);
 		assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'two');
 	});
+	await test('a control taken out of the page and put back keeps the focus', async () => {
+		await page.evaluate(() => {
+			const w = document.querySelector('[data-window=b]');
+			w.innerHTML = '<button class="chip">one</button>';
+			w.querySelector('button').focus();
+		});
+		await page.evaluate(() => { const w = document.querySelector('[data-window=b]'); const b = w.querySelector('button'); b.remove(); w.appendChild(b); });
+		await page.waitForTimeout(30);
+		assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'one');
+	});
 	await test('a control that was clicked away from is not pulled back, and one still in the page is left alone', async () => {
 		await page.evaluate(() => { document.activeElement.blur(); });
 		await page.waitForTimeout(30);

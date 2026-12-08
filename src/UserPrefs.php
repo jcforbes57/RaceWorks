@@ -25,7 +25,8 @@ use RaceWorks\Core\Db;
  * dockview the layout's inside; the server checks the shape, the depth and
  * the size). An optional "cards" is the Summary window's cards, the ones shown
  * in their order (ids of public/js/sheet-layout.js's BOXES; the server checks
- * only the form of each id and that none repeats).
+ * only the form of each id and that none repeats). An optional "picks" is the
+ * Driver report's and Stints' extra drivers and cars per event (cleanPicks).
  */
 final class UserPrefs {
 	public const SHEET_LAYOUT = 'sheet-layout';
@@ -54,6 +55,9 @@ final class UserPrefs {
 	private const MAX_COLUMNS = 40;
 	private const SCREEN_MAX_COLUMN_WINDOWS = 8;
 	private const CARD_ID = '/^[A-Za-z][A-Za-z0-9_]{0,31}$/';
+	private const PICKS_MAX_EVENTS = 20;
+	private const PICKS_MAX = 12;
+	private const PICK_KINDS = ['drivers' => '/^[A-Za-z0-9]{1,6}\|[^|]{1,60}$/u', 'cars' => '/^[A-Za-z0-9]{1,6}$/'];
 
 	/** The stored value for a user, or null when none was saved (or it no longer validates). */
 	public static function get(Db $db, string $userId, string $key): ?array {
@@ -193,6 +197,15 @@ final class UserPrefs {
 					return null;
 				}
 				$out['built'][$name] = $hash;
+			}
+		}
+		if (array_key_exists('picks', $doc)) {
+			$picks = self::cleanPicks($doc['picks']);
+			if ($picks === null) {
+				return null;
+			}
+			if ($picks) {
+				$out['picks'] = $picks;
 			}
 		}
 		$docks = $doc['docks'] ?? [];
@@ -358,6 +371,37 @@ final class UserPrefs {
 	 * sheets; a car means nothing on another sheet), the set, and the watch
 	 * list. A focus saved as one { plan, car } reads as that sheet's car.
 	 */
+	/**
+	 * The windows' extra picks (public/js/extra-picks.js): {event id: {drivers: ["car|name"], cars: ["number"]}},
+	 * at most PICKS_MAX_EVENTS events and PICKS_MAX of each kind, none repeated.
+	 */
+	private static function cleanPicks(mixed $picks): ?array {
+		if (!is_array($picks) || ($picks && array_is_list($picks)) || count($picks) > self::PICKS_MAX_EVENTS) {
+			return null;
+		}
+		$out = [];
+		foreach ($picks as $event => $kinds) {
+			if (!is_string($event) || !preg_match('/^' . self::UUID . '$/', $event) || !is_array($kinds) || ($kinds && array_is_list($kinds))) {
+				return null;
+			}
+			foreach ($kinds as $kind => $list) {
+				$valid = self::PICK_KINDS[$kind] ?? null;
+				if ($valid === null || !is_array($list) || !array_is_list($list) || count($list) > self::PICKS_MAX || count(array_unique($list)) !== count($list)) {
+					return null;
+				}
+				foreach ($list as $value) {
+					if (!is_string($value) || !preg_match($valid, $value)) {
+						return null;
+					}
+				}
+				if ($list) {
+					$out[$event][$kind] = $list;
+				}
+			}
+		}
+		return $out;
+	}
+
 	private static function cleanFocus(mixed $focus): ?array {
 		if (!is_array($focus) || !in_array($focus['set'] ?? null, self::FOCUS_SETS, true)) {
 			return null;

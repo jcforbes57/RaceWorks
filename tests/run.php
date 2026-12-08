@@ -3255,6 +3255,13 @@ check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engine
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'focus' => ['set' => 'near', 'plan' => '01a251ab-dea7-71ac-99df-e668c9daf452', 'car' => '44']])['focus']['cars'] === ['01a251ab-dea7-71ac-99df-e668c9daf452' => '44'], 'screen prefs: a focus saved as one sheet and car reads as that sheet\'s car');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => ['fuel', 'race', 'gaps']]) === ['v' => 1, 'active' => 'engineer', 'compact' => false, 'docks' => [], 'cards' => ['fuel', 'race', 'gaps']], 'screen prefs: the Summary cards keep their order');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'cards' => []])['cards'] === [], 'screen prefs: an empty card list (every card hidden) is kept');
+// The Driver report's and Stints' extra picks (public/js/extra-picks.js), per event.
+$scEv = '01a229e5-92f3-795d-a429-787bf4bc880d';
+$scPick = fn ($picks) => \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer', 'picks' => $picks]);
+check(($scPick([$scEv => ['drivers' => ['77|J. Smith', '12|Ana Núñez'], 'cars' => ['77']]])['picks'] ?? null) === [$scEv => ['drivers' => ['77|J. Smith', '12|Ana Núñez'], 'cars' => ['77']]], 'screen prefs: extra drivers (car|name) and cars are kept per event');
+check(!array_key_exists('picks', $scPick([$scEv => ['cars' => []]])), 'screen prefs: an event with no picks is not kept');
+check($scPick(['not-an-event' => ['cars' => ['77']]]) === null && $scPick([$scEv => ['cars' => ['77', '77']]]) === null && $scPick([$scEv => ['drivers' => ['J. Smith']]]) === null
+	&& $scPick([$scEv => ['tires' => ['1']]]) === null && $scPick([$scEv => ['cars' => array_map('strval', range(1, 13))]]) === null, 'screen prefs: picks refused: a bad event id, a repeat, a driver without its car, an unknown kind, over 12');
 check(!array_key_exists('cards', \RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'engineer'])), 'screen prefs: no cards saved means the default set');
 check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cards' => ['race', 'tires'], 'cardsSeen' => ['race', 'pace', 'tires']])['cardsSeen'] === ['race', 'pace', 'tires'], 'screen prefs: the cards a saved list has been brought up to date with are kept');
 $lyDock = ['grid' => ['root' => ['type' => 'leaf', 'data' => ['views' => ['laps']], 'size' => 100], 'width' => 100, 'height' => 100, 'orientation' => 'HORIZONTAL'], 'panels' => ['laps' => ['id' => 'laps', 'contentComponent' => 'laps']]];

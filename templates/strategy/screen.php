@@ -118,6 +118,7 @@ $window = fn (string $id): string => partial('strategy/windows/' . $id, ['plan' 
 <script src="<?= e(asset('js/run-weather.js')) ?>" defer></script>
 <script src="<?= e(asset('js/race-control.js')) ?>" defer></script>
 <script src="<?= e(asset('js/keep-view.js')) ?>" defer></script>
+<script src="<?= e(asset('js/extra-picks.js')) ?>" defer></script>
 <?php if (!empty($fieldTiming)): ?>
 <script src="<?= e(asset('js/rmonitor.js')) ?>" defer></script>
 <script src="<?= e(asset('js/field-timing.js')) ?>" defer></script>
