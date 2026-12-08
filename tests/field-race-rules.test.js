@@ -132,4 +132,277 @@ test('road gap behind us: a car that crossed after us is that far behind; one th
 	assert.strictEqual(FR.roadBehindMs(1000000, 1000000, 100000), 0);
 });
 
+// ── Driver report ───────────────────────────────────────────────────────────
+
+// Driver A runs laps 1-10 (green at 100 s; the stop on lap 10 takes 130 s), B laps 11-20 (the out-lap 120 s, then
+// 99 s rising 100 ms a lap). Green flag throughout, one stop with its in-lap 10.
+function twoDrivers(flagOf) {
+	const ls = laps(20, (n) => {
+		const a = n <= 10;
+		const ms = n === 10 ? 130000 : n === 11 ? 120000 : a ? 100000 : 99000 + (n - 12) * 100;
+		return { lap: n, lapMs: ms, green: n !== 10 && n !== 11, pit: n === 10, flag: flagOf ? flagOf(n) : 'G', driver: a ? 'A' : 'B' };
+	});
+	return { laps: ls, stops: [{ lap: 10, lastLap: 10 }] };
+}
+
+test('driver report: each driver\'s green pace, best 5, spread and fall-off over the stints they drove, in order of first lap', () => {
+	const r = FR.driverReport(twoDrivers(), null, '');
+	assert.deepStrictEqual(r.drivers.map((d) => d.driver), ['A', 'B']);
+	const [a, b] = r.drivers;
+	assert.deepStrictEqual([a.laps, a.driveMs, a.stints, a.greenLaps, a.greenMs, a.best5Ms, a.iqrMs, a.falloffMsPerLap], [10, 1030000, 1, 9, 100000, 100000, 0, 0]);
+	assert.deepStrictEqual([b.laps, b.stints, b.greenLaps, b.greenMs, b.best5Ms, b.iqrMs, b.falloffMsPerLap], [10, 1, 9, 99400, 99200, 400, 100]);
+	assert.strictEqual(b.driveMs, 120000 + 99000 * 9 + 100 * 36);
+});
+
+test('driver report: Pit in and Pit out are the stop\'s laps less the driver\'s own green pace', () => {
+	const [a, b] = FR.driverReport(twoDrivers(), null, '').drivers;
+	assert.deepStrictEqual([a.inLaps, a.inLapMs, a.inLossMs, a.outLaps, a.outLapMs, a.outLossMs], [1, 130000, 30000, 0, null, null]);
+	assert.deepStrictEqual([b.inLaps, b.inLapMs, b.inLossMs, b.outLaps, b.outLapMs, b.outLossMs], [0, null, null, 1, 120000, 20600]);
+});
+
+test('driver report: the whole car\'s figures, the fall-off the median of its stints\'', () => {
+	const c = FR.driverReport(twoDrivers(), null, '').car;
+	assert.deepStrictEqual([c.laps, c.stints, c.greenLaps, c.greenMs, c.best5Ms, c.iqrMs, c.falloffMsPerLap], [20, 2, 18, 99900, 99200, 575, 50]);
+	assert.deepStrictEqual([c.inLaps, c.inLapMs, c.inLossMs, c.outLaps, c.outLapMs, c.outLossMs], [1, 130000, 30000, 1, 120000, 20600]);
+});
+
+test('driver report: a stop with a caution flag on its in-lap or out-lap, or a lap missing, is not a green-flag stop', () => {
+	const yellowOut = FR.driverReport(twoDrivers((n) => (n === 11 ? 'Y' : 'G')), null, '').car;
+	assert.deepStrictEqual([yellowOut.inLaps, yellowOut.outLaps], [0, 0]);
+	const yellowIn = FR.driverReport(twoDrivers((n) => (n === 10 ? 'Y' : 'G')), null, '').car;
+	assert.strictEqual(yellowIn.inLaps, 0);
+	const L = twoDrivers();
+	L.laps = L.laps.filter((x) => x.lap !== 11);
+	assert.strictEqual(FR.driverReport(L, null, '').car.inLaps, 0, 'no out-lap, no stop');
+	// The stop's first lap counts too: a two-lap stop with the first under yellow.
+	const two = twoDrivers((n) => (n === 9 ? 'Y' : 'G'));
+	two.stops = [{ lap: 9, lastLap: 10 }];
+	assert.strictEqual(FR.driverReport(two, null, '').car.inLaps, 0);
+});
+
+test('driver report: best 5 needs 5 green laps in a row by lap number; the spread needs 4 green laps', () => {
+	const L = { laps: [1, 2, 3, 4, 6].map((n) => ({ lap: n, lapMs: n === 6 ? 50000 : 100000, green: true, pit: false, flag: 'G', driver: 'A' })), stops: [] };
+	const r = FR.driverReport(L, null, '').drivers[0];
+	assert.strictEqual(r.best5Ms, null, 'laps 1-4 and 6 are not 5 in a row');
+	assert.strictEqual(r.iqrMs, FR.driverReport(L, null, '').car.iqrMs);
+	assert.strictEqual(r.iqrMs, 0, 'five green laps: both quartiles are 100000');
+	const four = { laps: laps(4, (n) => ({ lap: n, lapMs: 100000 + n * 1000, green: true, pit: false, flag: 'G', driver: 'A' })), stops: [] };
+	assert.strictEqual(FR.driverReport(four, null, '').car.iqrMs, 1500, 'four green laps are enough');
+	const three = { laps: four.laps.slice(0, 3), stops: [] };
+	assert.strictEqual(FR.driverReport(three, null, '').car.iqrMs, null);
+	const gapGreen = { laps: laps(6, (n) => ({ lap: n, lapMs: 100000, green: n !== 3, pit: false, flag: 'G', driver: 'A' })), stops: [] };
+	assert.strictEqual(FR.driverReport(gapGreen, null, '').car.best5Ms, null, 'a lap that is not green breaks the run');
+});
+
+test('driver report: a lap with no driver is worked against the car\'s green pace', () => {
+	const L = { laps: laps(12, (n) => ({ lap: n, lapMs: n === 6 ? 130000 : 100000, green: n !== 6, pit: n === 6, flag: 'G', driver: n >= 11 ? 'B' : null })), stops: [{ lap: 6, lastLap: 6 }] };
+	const c = FR.driverReport(L, null, '').car;
+	assert.deepStrictEqual([c.inLaps, c.inLossMs], [1, 30000]);
+});
+
+test('sheetLaps: only a run lap counts: not a pace row, a predicted one, lap 0, or one with no time; a time sent as text is read', () => {
+	const row = (extra) => Object.assign({ raceLap: 5, flag: 'G', lap_ms: 100000, driver_person_id: 'a', isPit: false }, extra);
+	const lapsOf1 = (extra) => FR.sheetLaps([row(extra)]).laps.map((x) => [x.lap, x.lapMs]);
+	assert.deepStrictEqual(lapsOf1({}), [[5, 100000]]);
+	assert.deepStrictEqual(lapsOf1({ lap_ms: '95000' }), [[5, 95000]]);
+	[{ isPace: true }, { predicted: true }, { raceLap: 0 }, { raceLap: -1 }, { lap_ms: 0 }, { lap_ms: -5 }, { lap_ms: '' }, { lap_ms: null }, { lap_ms: undefined }].forEach((e) => {
+		assert.deepStrictEqual(lapsOf1(e), [], JSON.stringify(e));
+	});
+	assert.strictEqual(FR.sheetLaps([row({ driver_person_id: undefined })]).laps[0].driver, null);
+	// A pit row that is not run still makes the next lap an out-lap.
+	const L = FR.sheetLaps([row({ raceLap: 4, isPit: true, predicted: true }), row({ raceLap: 5 })]);
+	assert.strictEqual(L.laps[0].afterPit, true);
+	assert.deepStrictEqual(L.stops, [], 'but it is no stop');
+	assert.deepStrictEqual(FR.sheetLaps(null), { laps: [], stops: [] });
+});
+
+test('class reference: the median of the quickest cars with 10 green laps or more; no such car, none', () => {
+	const ref = (n) => FR.driverReport({ laps: [], stops: [] }, closingPair(n, 120200), '979').classRef;
+	assert.strictEqual(ref(10), null, '9 green laps each');
+	const r = ref(11);
+	assert.deepStrictEqual([r.cls, r.cars, r.greenLaps, r.greenMs, r.laps, r.inLaps, r.inLapMs], ['GT4', ['14', '979'], 10, 99500, 11, 0, null]);
+	assert.strictEqual(FR.driverReport({ laps: [], stops: [] }, closingPair(11, 120200), 'nobody').classRef, null);
+});
+
+test('another car\'s driver: the first driver named counts; an unknown driver or car is nothing', () => {
+	const s = closingPair(12, 120200);
+	mark(s, '14', { 2: { driver: 'D1' }, 3: { driver: 'D1' }, 4: { driver: 'D2' } });
+	const d = FR.otherDriver(s, '14', 'D1');
+	assert.deepStrictEqual([d.driver, d.car, d.laps], ['D1', '14', 2]);
+	assert.strictEqual(FR.otherDriver(s, '14', 'D2').laps, 1);
+	assert.strictEqual(FR.otherDriver(s, '14', 'D9'), null);
+	assert.strictEqual(FR.otherDriver(s, '99', 'D1'), null);
+});
+
+// ── Cars closing ────────────────────────────────────────────────────────────
+
+// We run 100 s laps and finish 10 of them at 1,000,000 ms; car X runs 98 s laps and crossed the line at us + xAt ms.
+const U = 1000000;
+const behind = (xAt, pace) => mini([{ no: '979', laps: laps(10, () => 100000) }, { no: 'X', laps: laps(10, (k) => (k === 1 ? U + xAt - (pace || 98000) * 9 : pace || 98000)) }]);
+const closeRows = (xAt, now, pace) => FR.closing(behind(xAt, pace), '979', now).cars.map((c) => [c.roadS, c.closingS, c.lapsToContact, c.contactS, c.level]);
+
+test('cars closing: seconds to contact at our pace, red under 10 s, amber under 30 s, nothing beyond a lap', () => {
+	assert.deepStrictEqual(closeRows(1500), [[1.5, 2, 0.75, 75, null]]);
+	assert.deepStrictEqual(closeRows(150), [[0.15, 2, 0.075, 7.5, 'red']]);
+	assert.deepStrictEqual(closeRows(200)[0].slice(3), [10, 'amber'], 'exactly 10 s is amber');
+	assert.deepStrictEqual(closeRows(500)[0].slice(3), [25, 'amber']);
+	assert.deepStrictEqual(closeRows(600)[0].slice(3), [30, null], 'exactly 30 s is not amber');
+	assert.deepStrictEqual(closeRows(2000), [[2, 2, 1, 100, null]], 'a lap away is still in');
+	assert.deepStrictEqual(closeRows(2001), []);
+});
+
+test('cars closing: a car that crossed before us is a lap less behind, and runs on the clock since its crossing', () => {
+	assert.deepStrictEqual(closeRows(-97000), [[1, 2, 0.5, 50, null]]);
+	// 10 s on from a crossing 0.2 s after ours the gap has closed up by 10 s x 2 s a lap / 100 s: 0.2 - 0.196.
+	assert.deepStrictEqual(closeRows(200, U + 200 + 9800).map((r) => Math.round(r[0] * 1e6) / 1e6), [0.004]);
+	assert.deepStrictEqual(closeRows(200, U + 200 + 10000), [[0, 2, 0, 0, 'red']], 'right on us');
+});
+
+test('cars closing: a car not seen at the line for over a lap and a half is not on the road; one at exactly that is', () => {
+	assert.strictEqual(closeRows(-96000, U + 51000).length, 1);
+	assert.strictEqual(closeRows(-96000, U + 51001).length, 0);
+});
+
+test('cars closing: only cars quicker than us; the same pace, or none, is not closing', () => {
+	assert.deepStrictEqual(closeRows(0, null, 100000), []);
+	assert.deepStrictEqual(closeRows(1500, null, 101000), []);
+});
+
+test('cars closing: hidden with nothing to say when our car is not in the timing; the strip lists the nearest first', () => {
+	assert.strictEqual(FR.closing(null, '979', 0).hidden, true);
+	assert.strictEqual(FR.closing(behind(1500), 'nobody', 0).hidden, true);
+	const two = mini([{ no: '979', laps: laps(10, () => 100000) }, { no: 'A', laps: laps(10, (k) => (k === 1 ? U + 800 - 98000 * 9 : 98000)) }, { no: 'B', laps: laps(10, (k) => (k === 1 ? U + 300 - 97000 * 9 : 97000)) }]);
+	assert.deepStrictEqual(FR.closing(two, '979', null).cars.map((c) => c.car), ['B', 'A']);
+});
+
+// ── Pace call and Battle ────────────────────────────────────────────────────
+
+const rep = (n, x) => Array.from({ length: n }, () => x);
+// Us at 100 s a lap on 5 green laps; them at 98 s: 2 s a lap quicker, no spread. gapS > 0: they are behind us.
+const pc = (extra) => FR.paceCall(Object.assign({ gapS: 10, gapLaps: 0, ourLaps: 50, ourGreenS: rep(5, 100), theirGreenS: rep(5, 98), raceLaps: 200, lapsLeft: null }, extra));
+
+test('paceCall: laps apart are said in words, singular or plural, whichever way', () => {
+	assert.deepStrictEqual(pc({ gapLaps: -1 }).reasons, ['They are 1 lap ahead: no call.']);
+	assert.deepStrictEqual(pc({ gapLaps: 1 }).reasons, ['We are 1 lap ahead: no call.']);
+	assert.deepStrictEqual(pc({ gapLaps: 2 }).reasons, ['We are 2 laps ahead: no call.']);
+	assert.strictEqual(pc({ gapLaps: -2 }).reasons[0], 'They are 2 laps ahead: no call.');
+});
+
+test('paceCall: a gap of 0 is behind us (holding is Safe); a gap just ahead of us has no call', () => {
+	const same = rep(5, 100);
+	assert.deepStrictEqual([pc({ gapS: 0, theirGreenS: same }).kind, pc({ gapS: 0, theirGreenS: same }).call], ['holding', 'safe']);
+	assert.deepStrictEqual([pc({ gapS: -0.0001, theirGreenS: same }).kind, pc({ gapS: -0.0001, theirGreenS: same }).call], ['holding', null]);
+});
+
+test('paceCall: the window of laps is told with the race length: short race, a full 10, or not known', () => {
+	const why = (extra) => pc(extra).reasons.filter((t) => /^Mean of the/.test(t))[0];
+	assert.strictEqual(why({ raceLaps: 100 }), 'Mean of the last 10 green laps of this stint (about 100 laps).');
+	assert.strictEqual(why({ raceLaps: 50 }), 'Mean of the last 5 green laps of this stint (short race, about 50 laps).');
+	assert.strictEqual(why({ raceLaps: 49.4 }), 'Mean of the last 5 green laps of this stint (short race, about 49 laps).');
+	assert.strictEqual(why({ raceLaps: 49.6 }), 'Mean of the last 5 green laps of this stint (short race, about 50 laps).');
+	assert.strictEqual(why({ raceLaps: null }), 'Mean of the last 10 green laps of this stint (race length not known).');
+	assert.strictEqual(why({ raceLaps: 0 }), 'Mean of the last 10 green laps of this stint (race length not known).');
+});
+
+test('paceCall: settling says whose laps are short, in the singular for one; 3 each is enough', () => {
+	const t = (ours, theirs) => pc({ ourGreenS: rep(ours, 100), theirGreenS: rep(theirs, 98) });
+	assert.strictEqual(t(2, 5).reasons[0], 'Settling: we have 2 green laps this stint, 3 needed.');
+	assert.strictEqual(t(1, 5).reasons[0], 'Settling: we have 1 green lap this stint, 3 needed.');
+	assert.strictEqual(t(3, 2).reasons[0], 'Settling: they have 2 green laps this stint, 3 needed.');
+	assert.strictEqual(t(5, 1).reasons[0], 'Settling: they have 1 green lap this stint, 3 needed.');
+	assert.strictEqual(t(3, 3).kind, 'closing');
+});
+
+test('paceCall: with no spread the edge is 0 sigma for none and infinite either way for any', () => {
+	assert.strictEqual(pc({ theirGreenS: rep(5, 100) }).z, 0);
+	assert.strictEqual(pc({}).z, Infinity);
+	assert.strictEqual(pc({ theirGreenS: rep(5, 102) }).z, -Infinity);
+});
+
+test('paceCall: the lap we catch them on is the next whole one, a hair of float noise forgiven', () => {
+	const lap = (gapS) => pc({ gapS }).catchLap;
+	assert.strictEqual(lap(8.6), 55, '4.3 laps on from lap 50');
+	assert.strictEqual(lap(10.000000001), 55, '5 laps and a billionth');
+	assert.strictEqual(lap(8.0001), 55, '4.00005 laps is lap 55');
+	assert.strictEqual(lap(10), 55);
+	assert.strictEqual(pc({ ourLaps: null }).catchLap, null);
+});
+
+test('paceCall: the catch is said to a tenth of a lap under 10, whole laps from 10', () => {
+	const said = (gapS) => pc({ gapS }).reasons.filter((t) => /^Gap/.test(t))[0];
+	assert.strictEqual(said(9), 'Gap 9.0 s: they catch us in 4.5 laps.');
+	assert.strictEqual(said(19.8), 'Gap 19.8 s: they catch us in 9.9 laps.');
+	assert.strictEqual(said(20), 'Gap 20.0 s: they catch us in 10 laps.');
+	assert.strictEqual(said(30), 'Gap 30.0 s: they catch us in 15 laps.');
+	assert.strictEqual(said(24.8), 'Gap 24.8 s: they catch us in 12 laps.');
+	assert.strictEqual(said(25.2), 'Gap 25.2 s: they catch us in 13 laps.');
+});
+
+test('callOf: a stop-adjusted picture speaks only when the pace call does not, and only for a gap over 0', () => {
+	const hold = { kind: 'holding', call: null };
+	assert.strictEqual(FR.callOf(hold, 0, true), null);
+	assert.strictEqual(FR.callOf(hold, 5, true).kind, 'pit-gain');
+	assert.strictEqual(FR.callOf({ kind: 'holding', call: 'safe' }, 0, false).kind, 'safe');
+	assert.strictEqual(FR.callOf({ kind: 'holding', call: 'safe' }, -5, false).kind, 'net-rival');
+	assert.strictEqual(FR.callOf({ kind: 'closing', call: 'defend' }, -5, false).kind, 'defend');
+	assert.strictEqual(FR.callOf({ kind: 'lapped', call: null }, 5, true), null);
+});
+
+test('paceCallText: the catch lap is told only for a car closing, either way', () => {
+	assert.strictEqual(FR.paceCallText({ kind: 'closing', rateS: 1.5, catchLap: 55 }), '▲ 1.5 s/lap faster · catches us L55');
+	assert.strictEqual(FR.paceCallText({ kind: 'closing-in', rateS: 2, catchLap: 55 }), '▼ 2.0 s/lap slower · we catch them L55');
+	assert.strictEqual(FR.paceCallText({ kind: 'pulling-away', rateS: 1.5, catchLap: 55 }), '▲ 1.5 s/lap faster');
+	assert.strictEqual(FR.paceCallText({ kind: 'dropping-back', rateS: 1.5, catchLap: 55 }), '▼ 1.5 s/lap slower');
+});
+
+// Us (979) at 100 s a lap; B 15 s behind us at 98 s a lap; A 12 s ahead at 101 s a lap; D level with us at our pace.
+const carAt = (no, xAt, pace) => ({ no, laps: laps(10, (k) => (k === 1 ? U + xAt - pace * 9 : pace)) });
+const field3 = () => mini([{ no: '979', laps: laps(10, () => 100000) }, carAt('B', 15000, 98000), carAt('A', -12000, 101000), carAt('D', 0, 100000)]);
+
+test('battle: our car first, then the set in its order, each with its gap, last lap, stops and pace; cars not there, and our own again, left out', () => {
+	const b = FR.battle(field3(), '979', ['B', 'A', 'nobody', '979', 'D'], { lapsLeft: 100, raceLaps: 110 });
+	assert.deepStrictEqual(b.rows.map((r) => r.car), ['979', 'B', 'A', 'D']);
+	const [us, B, A] = b.rows;
+	assert.deepStrictEqual([us.us, us.gapS, us.gapLaps, us.pace, us.callout], [true, 0, 0, null, null]);
+	assert.deepStrictEqual([B.gapS, B.lastS, B.paceS, B.stops, B.sinceStop, B.sinceKnown, B.name, B.cls], [15, 98, 98, 0, 10, true, 'Car B', 'GT4']);
+	assert.deepStrictEqual([A.gapS, A.lastS, A.paceS, A.pace.kind, A.callout.kind], [-12, 101, 101, 'closing-in', 'push']);
+	assert.deepStrictEqual([B.pace.kind, B.callout.kind], ['closing', 'defend']);
+	assert.deepStrictEqual(b.rows.map((r) => r.driver), [null, null, null, null]);
+	assert.deepStrictEqual(FR.battle(null, '979', []).rows, []);
+	assert.deepStrictEqual(FR.battle(field3(), 'nobody', []).rows, []);
+});
+
+test('battle: the driver is the one Red Mist names on the car\'s last lap', () => {
+	const s = field3();
+	mark(s, 'B', { 9: { driver: 'D0' }, 10: { driver: 'D1' } });
+	assert.strictEqual(FR.battle(s, '979', ['B']).rows[1].driver, 'D1');
+});
+
+test('battle: the race length is the laps left on top of our laps when it is not given; a car level with us is behind us', () => {
+	const b = FR.battle(field3(), '979', ['B', 'D'], { lapsLeft: 20 });
+	assert.strictEqual(b.rows[1].pace.window, 3, '30 laps is a window of 3');
+	const D = b.rows[2];
+	assert.deepStrictEqual([D.gapS, D.pace.kind, D.pace.call], [0, 'holding', 'safe']);
+	assert.strictEqual(FR.battle(field3(), '979', ['B'], { lapsLeft: 20, raceLaps: 400 }).rows[1].pace.window, 10, 'the race length given wins');
+});
+
+test('battle: after everyone\'s stops, a holding car ahead that ends behind us gains in the pits, and one behind that ends ahead is a net rival', () => {
+	const s = mini([{ no: '979', laps: laps(10, () => 100000) }, carAt('B', 15000, 100000), carAt('A', -12000, 100000)]);
+	const call = (rivals) => FR.battle(s, '979', ['B', 'A'], { lapsLeft: 100, raceLaps: 110, rivals }).rows.slice(1).map((r) => r.callout && r.callout.kind);
+	assert.deepStrictEqual(call([]), ['safe', null]);
+	assert.deepStrictEqual(call([{ car: 'A', projDeltaS: 5 }, { car: 'B', projDeltaS: -5 }]), ['net-rival', 'pit-gain']);
+	assert.deepStrictEqual(call([{ car: 'A', projDeltaS: 0 }, { car: 'B', projDeltaS: 0 }]), ['safe', null], 'level at the flag is no call');
+	assert.deepStrictEqual(call([{ car: 'A', projDeltaS: 'x' }]), ['safe', null]);
+	const level = mini([{ no: '979', laps: laps(10, () => 100000) }, carAt('D', 0, 100000)]);
+	assert.strictEqual(FR.battle(level, '979', ['D'], { lapsLeft: 100, rivals: [{ car: 'D', projDeltaS: -5 }] }).rows[1].callout.kind, 'net-rival', 'a car level with us is behind us');
+});
+
+test('battle: the horizon is our next stop when the window is ahead, the close of an open window, and none when it is overdue', () => {
+	const call = (ourWindow) => { const r = FR.battle(field3(), '979', ['B'], { lapsLeft: 100, raceLaps: 110, ourWindow }).rows[1]; return [r.pace.horizon && r.pace.horizon.source, r.pace.horizon && r.pace.horizon.laps, r.callout.kind]; };
+	assert.deepStrictEqual(call({ earliest: 15, latest: 20 }), ['our stop', 5, 'safe'], 'B catches us in 7.5 laps, after our stop in 5');
+	assert.deepStrictEqual(call({ earliest: 8, latest: 12 }), ['our stop', 2, 'safe'], 'open: to its close');
+	assert.deepStrictEqual(call({ earliest: 5, latest: 9 }), ['finish', 100, 'defend'], 'overdue: no horizon from it');
+	assert.deepStrictEqual(call(null), ['finish', 100, 'defend']);
+});
+
 console.log(passed + ' passed');
