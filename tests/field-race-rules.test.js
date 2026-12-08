@@ -405,4 +405,64 @@ test('battle: the horizon is our next stop when the window is ahead, the close o
 	assert.deepStrictEqual(call(null), ['finish', 100, 'defend']);
 });
 
+// ── Pit ghost ───────────────────────────────────────────────────────────────
+
+test('pit ghost: a stop of 45 s drops us to 4th of 5; once the rivals due to stop have, to the place they leave us', () => {
+	// Gaps to us: A -30 s, B +20 s, C +70 s, D -60 s.
+	const s = mini([{ no: '979', laps: laps(10, () => 100000) }, carAt('A', -30000, 100000), carAt('B', 20000, 100000), carAt('C', 70000, 100000), carAt('D', -60000, 100000)]);
+	const due = (car, extra) => Object.assign({ car, us: false, stopsLeftEst: 1, stintLapsTypical: 30, lapsSinceStop: 22, stopLossS: 40 }, extra);
+	const g = (rivals) => FR.ghost(s, '979', 45000, rivals);
+	assert.strictEqual(g([]).now.position, 4);
+	assert.strictEqual(g([]).afterDue, null);
+	assert.deepStrictEqual(g([due('B')]).afterDue, { position: 3, due: ['B'], lossMs: { B: 40000 } }, 'B stops for 40 s and is then 60 s behind us');
+	assert.strictEqual(g([due('B', { lapsSinceStop: 20 })]).afterDue.position, 3, 'due in exactly 10 laps');
+	assert.strictEqual(g([due('B', { lapsSinceStop: 19 })]).afterDue, null, 'due in 11');
+	[{ us: true }, { stopsLeftEst: 0 }, { stintLapsTypical: 0 }, { stopLossS: 0 }, { stopsLeftEst: -1 }, { stintLapsTypical: -5 }, { stopLossS: -40 }].forEach((e) => {
+		assert.strictEqual(g([due('B', e)]).afterDue, null, JSON.stringify(e));
+	});
+	assert.strictEqual(g([due('Z')]).afterDue, null, 'a car not in the session');
+	assert.deepStrictEqual(FR.ghost(s, 'nobody', 45000, []), { now: null, afterDue: null });
+});
+
+// ── Crossing order ──────────────────────────────────────────────────────────
+
+test('crossing order: newest first, each car\'s place as it crossed and the places gained on the lap, null on lap 1', () => {
+	// us 100, 100, 100 s laps: crosses at 100, 200, 300. A: 90, 115, 100: 90, 205, 305. B: 105, 90, 90: 105, 195, 285.
+	const s = mini([{ no: '979', laps: [100000, 100000, 100000] }, { no: 'A', laps: [90000, 115000, 100000] }, { no: 'B', laps: [105000, 90000, 90000] }]);
+	const o = FR.crossingOrder(s, '979', ['A']);
+	assert.deepStrictEqual(o.rows.map((r) => [r.car, r.role, r.lap, r.totalMs, r.position, r.change]), [
+		['A', 'set', 3, 305000, 3, 0], ['979', 'us', 3, 300000, 2, 0], ['B', 'other', 3, 285000, 1, 0],
+		['A', 'set', 2, 205000, 3, -2], ['979', 'us', 2, 200000, 2, 0], ['B', 'other', 2, 195000, 1, 2],
+		['B', 'other', 1, 105000, 3, null], ['979', 'us', 1, 100000, 2, null], ['A', 'set', 1, 90000, 1, null]]);
+	assert.deepStrictEqual(o.rows.map((r) => r.classPosition), o.rows.map((r) => r.position), 'one class');
+	assert.strictEqual(o.rows[0].classChange, 0);
+	assert.strictEqual(FR.crossingOrder(s, '979', [], 4).rows.length, 4);
+});
+
+test('crossing order: cars crossing together share a place; the last 20 crossings by default; a pit lap is marked', () => {
+	const tie = mini([{ no: '979', laps: [100000, 100000] }, { no: 'A', laps: [100000, 100000] }]);
+	assert.deepStrictEqual(FR.crossingOrder(tie, '979', []).rows.map((r) => r.position), [1, 1, 1, 1]);
+	const big = mini([{ no: '979', laps: laps(9, () => 100000) }, { no: 'A', laps: laps(9, () => 101000) }, { no: 'B', laps: laps(9, () => 102000) }]);
+	mark(big, 'A', { 5: { pit: true } });
+	assert.strictEqual(FR.crossingOrder(big, '979', []).rows.length, 20);
+	assert.deepStrictEqual(FR.crossingOrder(big, '979', [], 30).rows.filter((r) => r.pit).map((r) => [r.car, r.lap]), [['A', 5]]);
+});
+
+// ── Field map ───────────────────────────────────────────────────────────────
+
+test('field map: cars with a fix, the rest first and ours last; classes, ours first, with every car counted; those without a fix listed', () => {
+	const s = mini([{ no: '979', laps: [100000] }, { no: 'A', laps: [100000] }, { no: 'B', laps: [100000] }, { no: 'C', laps: [100000] }]);
+	s.classes = { 1: 'GT4', 2: 'GTO' };
+	s.byNumber('A').classId = '2';
+	const put = (n, lat, lon, extra) => Object.assign(s.byNumber(n), { lat, lon }, extra || {});
+	put('979', 30.1, -97.6, { speedMph: 80 }); put('A', 30.2, -97.7); put('B', 30.3, -97.5, { stale: true, speedMph: 0 });
+	const m = FR.fieldMap(s, '979', ['A']);
+	assert.deepStrictEqual(m.cars.map((c) => [c.car, c.role, c.classIndex, c.cls, c.speedMph, c.stale]), [
+		['B', 'other', 0, 'GT4', 0, true], ['A', 'set', 1, 'GTO', null, false], ['979', 'us', 0, 'GT4', 80, false]]);
+	assert.deepStrictEqual(m.classes, [{ id: '1', name: 'GT4', index: 0, count: 3 }, { id: '2', name: 'GTO', index: 1, count: 1 }]);
+	assert.deepStrictEqual(m.noGps, ['C']);
+	s.classes = {};
+	assert.deepStrictEqual(FR.fieldMap(s, '979', []).classes.map((c) => c.name), ['1', '2'], 'a class with no name is its id');
+});
+
 console.log(passed + ' passed');
