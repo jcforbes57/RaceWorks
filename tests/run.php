@@ -4266,5 +4266,22 @@ foreach (['not json' => ['{', '[['], 'empty' => ['', ''], 'null' => ['null', 'nu
 	check(is_string($lgPage) && !str_contains($lgPage, 'Error:') && str_contains($lgPage, 'Logger'), "logger: the import page opens when the stored import is {$lgWhat}" . (is_string($lgPage) && strlen($lgPage) < 300 ? " ({$lgPage})" : ''));
 }
 
+// ── Ingest: counts what was stored; text that isn't UTF-8 is stored with substitutes ──
+$igT = 1796500000000;
+$igSession = ['kind' => 'session', 'event_device_id' => 'ed-ig', 'device' => ['id' => 'dev-ig', 'name' => 'IG', 'streamingKey' => 'NOCAR'], 'event' => ['id' => 'ev-ig', 'name' => 'IG'],
+	'start_time' => '2026-12-08T10:00:00+00:00', 'channels' => [['name' => 'oil', 'units' => '']]];
+$tA->ingest(['event_device_id' => 'ed-ig', 'items' => [$igSession]]);
+$igSid = (string) $a->value("SELECT id FROM telemetry_sessions WHERE team_id = :team_id AND podium_event_device_id = 'ed-ig'");
+// A row already under (session, at) that this team's reads don't see: the insert finds the key taken.
+db()->run('INSERT INTO telemetry_samples (session_id, at, team_id, data_json) VALUES (:s, :at, :t, :d)', ['s' => $igSid, 'at' => Telemetry::dt($igT), 't' => $teamB, 'd' => '{}']);
+$igDup = $tA->ingest(['event_device_id' => 'ed-ig', 'items' => [['kind' => 'sample', 'utc' => $igT, 'data' => ['oil' => 90]]]]);
+check($igDup['samples'] === 0, 'ingest: a sample whose key is already stored counts 0 samples, not 1');
+$igBad = $tA->ingest(['event_device_id' => 'ed-ig', 'items' => [['kind' => 'sample', 'utc' => $igT + 5000, 'data' => ['oil' => 91, "na\xC3me" => "bad\xFFtext"]]]]);
+$igRow = (string) $a->value('SELECT data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at = :at', ['s' => $igSid, 'at' => Telemetry::dt($igT + 5000)]);
+$igData = json_decode($igRow, true);
+check($igBad['samples'] === 1 && is_array($igData) && ($igData['oil'] ?? null) === 91 && ($igData["na\u{FFFD}me"] ?? null) === "bad\u{FFFD}text",
+	'ingest: a sample with text that isn\'t UTF-8 is stored with U+FFFD in its place, and its other channels read back');
+db()->run('DELETE FROM telemetry_samples WHERE session_id = :s', ['s' => $igSid]);
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

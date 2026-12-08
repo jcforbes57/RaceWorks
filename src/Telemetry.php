@@ -142,12 +142,13 @@ final class Telemetry {
 						$counts['samples_dropped']++;
 						continue;
 					}
-					$this->s->execute(
+					// Text that isn't UTF-8 is stored with U+FFFD in its place, never as an empty row.
+					$counts['samples'] += $this->s->execute(
 						'INSERT IGNORE INTO telemetry_samples (session_id, at, team_id, data_json) VALUES (:session, :at, :team_id, :data)',
-						['session' => $session['id'], 'at' => self::dt($utc), 'data' => json_encode($data, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION)],
+						['session' => $session['id'], 'at' => self::dt($utc),
+							'data' => json_encode($data, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)],
 					);
 					$lastSampleMs = $utc;
-					$counts['samples']++;
 				} elseif ($kind === 'flag') {
 					if (!$this->flag($session, $item)) {
 						$counts['ignored']++;
