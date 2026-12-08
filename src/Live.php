@@ -26,22 +26,12 @@ final class Live {
 	/** The driver on the run sheet's latest lap is the current driver for this long after that lap was entered. */
 	public const DRIVER_FRESH_S = 10_800;
 
-	/** Flag names (lowercase fragments) that are a caution; same words as FLAG_WORDS in public/js/overlay-common.js. */
-	public const CAUTION_WORDS = ['code 35', 'code35', 'code-35', 'purple', 'red', 'yellow', 'fcy', 'caution', 'full course'];
-
-	/** Whether the flag the page shows is a caution: Code 35, or the local or official flag named one. */
-	public static function underCaution(?string $official, ?string $local, bool $code35): bool {
-		if ($code35) {
-			return true;
-		}
-		foreach ([$local, $official] as $name) {
-			foreach (self::CAUTION_WORDS as $w) {
-				if ($name !== null && str_contains(strtolower($name), $w)) {
-					return true;
-				}
-			}
-		}
-		return false;
+	/**
+	 * Whether the flag the page shows means the field is not racing at speed (the predicted lap means nothing under it):
+	 * the flag table's decision, official first when fresh, else the FT200's track flag.
+	 */
+	public static function underCaution(?string $official, ?string $track, bool $code35, bool $officialFresh = true): bool {
+		return Flags::isNeutral(Flags::decide($official, $track, $code35, $officialFresh)['kind']);
 	}
 
 	/** Where cached JSON lives (tests point it elsewhere). */
@@ -223,22 +213,40 @@ final class Live {
 			'SELECT * FROM timing_standings WHERE team_id = :team_id AND asset_id = :a AND at_ms >= :since ORDER BY at_ms DESC LIMIT 1',
 			['a' => $car['id'], 'since' => $nowMs - self::STANDING_FRESH_MS],
 		);
+		// One session may be known by two keys (Timing aliases): the standings, laps, flags and class bests may each come under either.
 		$session = $st['session_key'] ?? null;
 
 		$lap = ['number' => $st['laps'] ?? null, 'last_ms' => null, 'best_ms' => null, 'class_best_ms' => null, 'class_best_car' => null];
 		$official = null;
+		$officialFresh = false;
+		$officialHolds = false;
 		if ($session !== null) {
-			$lap['last_ms'] = self::int($s->value('SELECT lap_ms FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND session_key = :k ORDER BY lap_no DESC LIMIT 1', ['a' => $car['id'], 'k' => $session]));
-			$lap['best_ms'] = self::int($s->value('SELECT MIN(lap_ms) FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND session_key = :k', ['a' => $car['id'], 'k' => $session]));
-			$cb = $s->one('SELECT best_ms, best_car FROM timing_class_bests WHERE team_id = :team_id AND session_key = :k AND class_name = :c', ['k' => $session, 'c' => (string) $st['class_name']]);
+			$keys = [];
+			foreach ((new Timing($s))->sessionKeys((string) $car['id'], $session) as $i => $k) {
+				$keys['k' . $i] = $k;
+			}
+			$in = 'session_key IN (:' . implode(', :', array_keys($keys)) . ')';
+			$lap['last_ms'] = self::int($s->value('SELECT lap_ms FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND ' . $in . ' ORDER BY lap_no DESC LIMIT 1', ['a' => $car['id']] + $keys));
+			$lap['best_ms'] = self::int($s->value('SELECT MIN(lap_ms) FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND ' . $in, ['a' => $car['id']] + $keys));
+			$cb = $s->one('SELECT best_ms, best_car FROM timing_class_bests WHERE team_id = :team_id AND ' . $in . ' AND class_name = :c ORDER BY best_ms LIMIT 1', ['c' => (string) $st['class_name']] + $keys);
 			$lap['class_best_ms'] = self::int($cb['best_ms'] ?? null);
 			$lap['class_best_car'] = $cb['best_car'] ?? null;
-			$official = $s->value('SELECT flag FROM timing_flags WHERE team_id = :team_id AND session_key = :k AND started_at <= :now ORDER BY started_at DESC LIMIT 1', ['k' => $session, 'now' => Telemetry::dt($nowMs)]);
+			$flagRow = $s->one('SELECT flag, started_at FROM timing_flags WHERE team_id = :team_id AND ' . $in . ' AND started_at <= :now ORDER BY started_at DESC LIMIT 1', ['now' => Telemetry::dt($nowMs)] + $keys);
+			// A meatball that does not name this car says nothing here (and ends the flag before it, as any flag we ignore does).
+			$official = Flags::forCar($flagRow['flag'] ?? null, $number);
+			if ($flagRow !== null) {
+				$lastLap = $s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND ' . $in, $keys);
+				$officialFresh = $nowMs <= LapFlags::seenUntil(Telemetry::dtToMs((string) $flagRow['started_at']), $lastLap === null ? null : Telemetry::dtToMs((string) $lastLap));
+				$officialHolds = Flags::prop(Flags::kind($official), 'holds') === true;
+			}
 		}
 
 		$tel = self::telemetry($s, $car['id'], $nowMs);
+		// A red, a caution or the finish is not re-sent while the field is stopped, so it stands until the next flag, unless
+		// the FT200 says the track is green (the bridge may have died under it).
+		$officialFresh = $officialFresh || ($officialHolds && Flags::kind($tel['flags']['track']) !== 'green');
 		// RaceCapture's prediction means nothing under a caution.
-		$lap += self::underCaution($official, $tel['flags']['local'], $tel['flags']['code35'])
+		$lap += self::underCaution($official, $tel['flags']['track'], $tel['flags']['code35'], $officialFresh)
 			? ['predicted_ms' => null, 'delta_ms' => null, 'pred_utc' => null] : $tel['pred'];
 		// The previous lap: official timing's, else the logger's latest whole lap of the last half hour.
 		$lap['last_ms'] ??= self::int($s->value(
@@ -261,7 +269,7 @@ final class Live {
 				'time_left_s' => self::int($st['time_left_s'] ?? null),
 				'laps_to_go' => self::int($st['laps_to_go'] ?? null),
 			],
-			'flag' => ['official' => $official] + $tel['flags'],
+			'flag' => ['official' => $official, 'official_kind' => Flags::kind($official), 'official_fresh' => $officialFresh] + $tel['flags'],
 			'position' => [
 				'overall' => self::int($st['position_overall'] ?? null), 'overall_of' => self::int($st['cars_overall'] ?? null),
 				'class' => self::int($st['position_class'] ?? null), 'class_of' => self::int($st['cars_class'] ?? null),
@@ -315,7 +323,7 @@ final class Live {
 	 * @return array{flags: array, fix: ?array, values: ?array, pred: array}
 	 */
 	private static function telemetry(Scope $s, string $assetId, int $nowMs): array {
-		$out = ['flags' => ['local' => null, 'code35' => false], 'fix' => null, 'values' => null, 'pred' => ['predicted_ms' => null, 'delta_ms' => null, 'pred_utc' => null]];
+		$out = ['flags' => ['local' => null, 'code35' => false, 'track' => null], 'fix' => null, 'values' => null, 'pred' => ['predicted_ms' => null, 'delta_ms' => null, 'pred_utc' => null]];
 		$session = $s->one('SELECT id, channels_json FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :a ORDER BY last_seen_at DESC LIMIT 1', ['a' => $assetId]);
 		if ($session === null) {
 			return $out;
@@ -324,9 +332,12 @@ final class Live {
 		foreach ($s->all('SELECT scope, level FROM telemetry_flags WHERE team_id = :team_id AND session_id = :s AND scope IN (\'track\', \'local\') ORDER BY started_at DESC LIMIT 10', ['s' => $session['id']]) as $f) {
 			$seen[$f['scope']] ??= $f['level'];
 		}
-		$out['flags']['code35'] = ($seen['track'] ?? null) === 'purple';
+		$track = $seen['track'] ?? null;
+		$out['flags']['code35'] = Flags::kind($track) === 'code35';
+		$out['flags']['track'] = Flags::kind($track) !== null ? ucfirst($track) : null;
+		// The flag station's flag is for the contract's readers; the page decides from the track flag.
 		$local = $seen['local'] ?? null;
-		$out['flags']['local'] = in_array($local, ['green', 'yellow', 'red', 'black', 'white', 'checkered', 'blue', 'purple'], true) ? ucfirst($local) : null;
+		$out['flags']['local'] = Flags::kind($local) !== null || in_array($local, Telemetry::LOCAL_EXTRA_LEVELS, true) ? ucfirst($local) : null;
 
 		$sample = $s->one('SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s ORDER BY at DESC LIMIT 1', ['s' => $session['id']]);
 		$atMs = $sample === null ? null : self::dtMs((string) $sample['at']);

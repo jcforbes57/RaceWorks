@@ -104,6 +104,50 @@ The browser creates each lap's id (UUIDv7), so sending the same lap twice update
 
 Each save bumps `revision`, so an unchanged poll costs almost nothing. Polling instead of websockets is intentional, because shared hosting can't hold open connections.
 
+## Front-end modules
+
+Every file in `public/js/` is one of two kinds.
+
+- **Core:** a UMD factory with no DOM, so `node tests/<name>.test.js` can load it. It holds the numbers and the rules.
+- **Page or window:** an IIFE that wires the DOM to a core. It reads other modules from `window` and is not loaded by Node.
+
+A core opens with this header, and a page module is the same without the `module.exports` branch:
+
+```js
+(function (root, factory) {
+	if (typeof module === 'object' && module.exports) {
+		module.exports = factory(require('./other-core.js'));
+	} else {
+		root.RWName = factory(root.RWOther);
+	}
+}(typeof self !== 'undefined' ? self : this, function (O) {
+	'use strict';
+	// constants first, then helpers, then the public functions
+	return { /* the public names */ };
+}));
+```
+
+A module reads an optional dependency when it uses it, never when it loads, because script order is not part of its contract. A page script that gives up for want of a global calls `RW.needs(script, names)` (`rw.js`), which logs one timestamped warning naming what is missing.
+
+**Short names for modules**
+
+| Name | Module |
+|---|---|
+| `S` | `RWStrategy` (`strategy-engine.js`) |
+| `M` | `RWStrategyModel` |
+| `T` | `TrackMapCore` |
+| `D` | `TrackMapDraw` |
+| `R` | `RMonitor` |
+| `C` | `StreamCore` |
+
+A name that is in this table means that module in every file. A summary object is `sum`, never `S`.
+
+**Which scripts a page loads.** `templates/strategy/_scripts.php` is the one list, for the run sheet and the track map page. A file is one line there: its name, the pages it is on and its condition. The order of the list is the load order. Its stylesheets go in `<head>` through the controller's `head` value. A page template or partial never carries its own script tags for these modules.
+
+**Flag words.** `config/flags.json` is the one table: each kind (green, yellow, code35, code60, red, black, white, checkered) with its words, labels, FT200 level and the properties callers decide from. PHP reads it through `src/Flags.php`, pages through `public/js/rw-flags.js` (the table is inlined as `#rw-flags-table` by `_scripts.php` and the overlay pages). A caller never matches a flag name itself: it asks for the kind (`Flags::kind`, `RWFlags.kind`) or the one precedence (`decide`: the official flag when fresh (`LapFlags::GRACE_MS` after the bridge's last word), else the FT200's track flag; an official flag gives way to what its `yieldsTo` names: Code 35 over green, white and yellow, red over black). `caution` means a yellow-family flag a stop under is cheap, `neutral` also includes red (the pits are closed, so no caller treats red as a cheap stop). Debris and meatball are not flag words. `bin/rejudge-flags.php` reaches laps stored G that the table now calls another flag. `tests/fixtures/flag-vectors.json` holds the answers every reader must give.
+
+**Times and DOM helpers.** `public/js/rw-time.js` (`RWTime`) writes and reads every time: laps (`lap`, always m:ss.d, rounded before it is split), countdowns (`clock`), `hm`, signed seconds and gaps (`signed`, `gap`, `gapText`: bare signed seconds under a minute, zero is `0.0`), sector `split`, `parse`, `hms` and `utcMs` for server datetimes. `public/js/rw-dom.js` (`RWDom`) has `el`, `svg`, `clear` and `throttle`. Both are standalone and load from the layouts (the clock page and the live and overlay pages carry their own tags). A new `m:ss`, `toFixed` time, `padStart` clock, `replace(' ', 'T')` parse or `createElement` helper elsewhere is a copy. The server twin is `Core\Time`, and `tests/fixtures/durations.json` holds the answers both give.
+
 ## Security notes
 
 - All output goes through `e()` (HTML escaping). The strategy page builds its table with `textContent`, never `innerHTML`.

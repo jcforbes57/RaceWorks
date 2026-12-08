@@ -21,6 +21,7 @@
 	'use strict';
 
 	var S = window.RWStrategy;
+	var RWTime = window.RWTime;
 	var IE = window.RWInlineEdit;
 	var RW = window.RW;
 	var RWSave = window.RWSave;
@@ -41,6 +42,8 @@
 		typing.saved();
 		return RW.postJSON(url, body);
 	}
+	/** A flag reading older than this many seconds is stale. */
+	var FLAG_STALE_S = 60;
 
 	var state = {
 		plan: boot.plan,
@@ -567,20 +570,16 @@
 	// sheet's green time or session length is off (or a red flag stopped the
 	// official clock), so the box turns amber and says by how much.
 	state.official = { live: false };
-	function hmsToMs(text) {
-		var m = /^\s*(\d+):(\d{1,2}):(\d{1,2})(?:\.\d+)?\s*$/.exec(text || '');
-		return m ? ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000 : null;
-	}
 	function officialParts(s) {
 		var o = state.official;
-		var ms = o.live ? hmsToMs(o.timeToGo) : null;
+		var ms = o.live ? RWTime.hms(o.timeToGo) : null;
 		if (ms === null) { return null; }
 		var diff = s && s.timeLeftMs !== null && s.timeLeftMs !== undefined ? s.timeLeftMs - ms : null;
 		var off = diff !== null && Math.abs(diff) > 60000;
 		return {
 			text: fmtClock(ms),
 			cls: 'official-clock' + (o.stale ? ' stale' : '') + (off ? ' warn' : ''),
-			title: 'Race Monitor\'s time to go' + (o.session ? ' (' + o.session + ')' : '') + (o.stale ? '\nNot updated lately.' : '')
+			title: (o.sourceName || 'Race Monitor') + '\'s time to go' + (o.session ? ' (' + o.session + ')' : '') + (o.stale ? '\nNot updated lately.' : '')
 				+ (off ? '\nThe sheet\'s time left is ' + fmtClock(Math.abs(diff)) + (diff > 0 ? ' more' : ' less') + '.\nCheck the green time and session length in Settings.' : '')
 		};
 	}
@@ -593,7 +592,7 @@
 		div.title = x.title;
 	}
 	document.addEventListener('rw:timing', function (e) {
-		var was = state.official.live && hmsToMs(state.official.timeToGo) !== null;
+		var was = state.official.live && RWTime.hms(state.official.timeToGo) !== null;
 		state.official = e.detail || { live: false };
 		noteOfficialEnd(state.official);
 		safely('stop time', tickStopTime);
@@ -602,7 +601,7 @@
 		if (lastSummary && liveBand !== (state.barLiveBand || null)) {
 			safely('progress bar', function () { renderBar(lastSummary, sheetRows); });
 		}
-		var now = state.official.live && hmsToMs(state.official.timeToGo) !== null;
+		var now = state.official.live && RWTime.hms(state.official.timeToGo) !== null;
 		if (mode() === 'race') {
 			// The Race panel's clock is in place whichever source it shows: just repaint it.
 			if (lastSummary) { safely('race clock', function () { paintRaceClock(readoutSummary || lastSummary); paintPinned(); }); }
@@ -638,7 +637,7 @@
 	function stopEstimate(s) {
 		if (!s || mode() !== 'race' || state.raceOver || !s.windows || !s.windows.length) { return null; }
 		var o = state.official || { live: false };
-		var official = o.live ? hmsToMs(o.timeToGo) : null;
+		var official = o.live ? RWTime.hms(o.timeToGo) : null;
 		var p = S.normalisePlan(state.plan);
 		var driverCaution = Object.keys(p.driverRates).some(function (k) { return pnum(p.driverRates[k].caution_l) !== null; });
 		var now = serverNow();
@@ -653,7 +652,8 @@
 	}
 	function stopTimeParts(est) {
 		if (!est || est.status === 'none') { return null; }
-		var count = function (ms) { return S.fmtMs(ms, false, 0); };
+		// A countdown shows whole seconds left, never rounded up.
+		var count = function (ms) { return S.fmtMs(Math.floor(ms / 1000) * 1000, false, 0); };
 		var tag = est.caution ? ' (under caution)' : '';
 		var parts = {
 			cls: est.caution ? 'warn' : '', closes: '', label: 'Pit by time' + tag,
@@ -701,10 +701,6 @@
 		readoutCell(box, 'Fuel stint', fmtClock(s.stintMs), cls);
 		box.lastChild.title = 'Time since the last pit stop or driver change.\nRestarts at every stop, even when the same driver stays in.\nDriver time counts from when the driver got in.';
 	}
-	function hoursMinutes(ms) {
-		var m = Math.round(ms / 60000);
-		return Math.floor(m / 60) + ':' + (m % 60 < 10 ? '0' : '') + (m % 60);
-	}
 	// Under a caution the lap estimate (at green pace) comes too early in the race but too late on the clock: say so.
 	function underCaution() {
 		var flag = liveFlagLetter();
@@ -743,7 +739,7 @@
 			// name/time/max feed the header's Driver panel and pinned line, as in the normal case below;
 			// stayed is the worst case, the driver before having stayed in, and the colour is by it.
 			var stayed = d.stayedDriverId ? driverNames[d.stayedDriverId] || 'Driver' : null;
-			var worst = stayed ? 'if ' + stayed + ' stayed in: ' + hoursMinutes(d.stayedMs) + (d.maxMs ? ' / ' + hoursMinutes(d.maxMs) : '') : '';
+			var worst = stayed ? 'if ' + stayed + ' stayed in: ' + RWTime.hm(d.stayedMs) + (d.maxMs ? ' / ' + RWTime.hm(d.maxMs) : '') : '';
 			return {
 				text: 'driver change?',
 				name: 'Driver?', time: 'change?', max: '', stayed: worst,
@@ -761,11 +757,11 @@
 			notes.push(d.estimatedLaps + ' lap' + (d.estimatedLaps === 1 ? '' : 's') + ' with no time counted at the average lap');
 		}
 		var parts = {
-			text: name + ' ' + (d.estimatedLaps ? '~' : '') + fmtClock(d.ms) + (d.maxMs ? ' / ' + hoursMinutes(d.maxMs) : ''),
+			text: name + ' ' + (d.estimatedLaps ? '~' : '') + fmtClock(d.ms) + (d.maxMs ? ' / ' + RWTime.hm(d.maxMs) : ''),
 			cls: { near: 'warn', over: 'bad' }[d.state] || '',
 			name: name,
 			time: (d.estimatedLaps ? '~' : '') + fmtClock(d.ms),
-			max: d.maxMs ? hoursMinutes(d.maxMs) : '',
+			max: d.maxMs ? RWTime.hm(d.maxMs) : '',
 			sub: '',
 			note: notes.join('; '),
 			title: 'Time since ' + name + ' got in (from lap ' + d.firstLabel + ').\nFuel stops with the same driver don’t restart it.\nPace laps and time in the pits count.'
@@ -824,7 +820,7 @@
 		if (note) {
 			note.hidden = !(live && live.refuelSeen);
 			if (live && live.refuelSeen) {
-				var at = new Date(Date.parse(String(live.refuelUtc).replace(' ', 'T') + 'Z'));
+				var at = new Date(RWTime.utcMs(live.refuelUtc));
 				note.textContent = 'Refuel seen ' + at.toLocaleTimeString([], { hour12: false }) + ', waiting for the lap';
 			}
 		}
@@ -959,7 +955,7 @@
 		var o = state.official;
 		return {
 			text: x.text,
-			note: 'official · ' + (!o.stale && S.isCautionFlagText(o.flag) ? 'under caution' : 'Race Monitor') + (o.stale ? ' (no update)' : ''),
+			note: 'official · ' + (!o.stale && S.isCautionFlagText(o.flag) ? 'under caution' : (o.sourceName || 'Race Monitor')) + (o.stale ? ' (no update)' : ''),
 			cls: x.cls.replace('official-clock', '').trim(),
 			title: x.title + '\nOur own clock: ' + own
 		};
@@ -2675,7 +2671,7 @@
 	}
 	// The green flag by the clock (the sheet's green time), or null when not set.
 	function greenFlagMs() {
-		return state.plan.race_start_at ? Date.parse(String(state.plan.race_start_at).replace(' ', 'T') + 'Z') : null;
+		return state.plan.race_start_at ? RWTime.utcMs(state.plan.race_start_at) : null;
 	}
 	// When the last lap ended. If the green flag time is set and the lap times
 	// add up to within a minute of when the last lap was typed, that's exact;
@@ -2698,22 +2694,9 @@
 	// Race Monitor's live flag first, else the flag receiver's track flag.
 	// Null when neither is known, so the sheet's own flag decides.
 	function liveFlagLetter() {
-		var o = state.official;
-		var name = o && o.live && !o.stale ? String(o.flag || '').toLowerCase() : '';
-		if (name) {
-			if (/red/.test(name)) { return 'R'; }
-			if (/yellow|fcy|caution|full course|code ?-?35|purple/.test(name)) { return 'Y'; }
-			if (/green/.test(name)) { return 'G'; }
-		}
 		var t = state.telemetry;
-		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
 		var tr = t && t.flags && t.flags.track;
-		if (tr && seen !== null && seen <= FLAG_STALE_S) {
-			if (tr.level === 'red') { return 'R'; }
-			if (tr.level === 'yellow' || tr.level === 'purple') { return 'Y'; }
-			if (tr.level === 'green') { return 'G'; }
-		}
-		return null;
+		return S.liveFlagLetter({ official: state.official, track: tr ? tr.level : null, telemetryAgeS: t && t.last_seen_at ? ago(t.last_seen_at) : null, staleS: FLAG_STALE_S });
 	}
 	var clockRows = [];
 	/**
@@ -2731,19 +2714,10 @@
 		return crossings.length ? crossings[crossings.length - 1].crossedMs : null;
 	}
 	function noteOfficialEnd(o) {
-		if (!o || !o.live) { state.rmEnd = null; return; }
 		// Keyed on Race Monitor's session id ($B), the name when that isn't to hand.
 		var F = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
-		var key = F && F.session && F.session.sessionId ? 'id:' + F.session.sessionId : 'name:' + String(o.session || '');
-		if (!state.rmEnd || state.rmEnd.session !== key) { state.rmEnd = { session: key, endMs: null, checkeredAtMs: null }; }
-		if (o.stale) { return; }
-		var togo = hmsToMs(o.timeToGo);
-		if (togo !== null && togo > 0) { state.rmEnd.endMs = serverNow() + togo; }
-		if (/finish|checker/i.test(String(o.flag || ''))) {
-			if (state.rmEnd.checkeredAtMs === null) { state.rmEnd.checkeredAtMs = S.checkeredDroppedAt(serverNow(), leaderCrossingMs(F), expectedLapMs(clockRows, 'G')); }
-		} else {
-			state.rmEnd.checkeredAtMs = null;
-		}
+		var key = F && F.session && F.session.sessionId ? 'id:' + F.session.sessionId : 'name:' + String(o && o.session || '');
+		state.rmEnd = S.raceEndSeen(state.rmEnd, o, key, o ? RWTime.hms(o.timeToGo) : null, serverNow(), S.checkeredDroppedAt(serverNow(), leaderCrossingMs(F), expectedLapMs(clockRows, 'G')));
 	}
 	var OVER_WHY = { checkered: 'checkered flag', checker: 'crossed after the clock ran out', parked: 'the clock ran out and no lap since',
 		scheduled: 'the scheduled end has passed', retired: 'marked retired' };
@@ -2751,7 +2725,7 @@
 	function retiredMark() {
 		var p = state.plan;
 		if (!p || p.retired_lap === null || p.retired_lap === undefined) { return null; }
-		return { lap: Number(p.retired_lap), atMs: p.retired_at ? Date.parse(String(p.retired_at).replace(' ', 'T') + 'Z') : null };
+		return { lap: Number(p.retired_lap), atMs: p.retired_at ? RWTime.utcMs(p.retired_at) : null };
 	}
 	/**
 	 * Where the session stands: RWStrategy.sessionState decides (running,
@@ -2895,8 +2869,8 @@
 	}
 
 	function ago(utc) {
-		var t = Date.parse(String(utc).replace(' ', 'T') + 'Z');
-		if (!isFinite(t)) { return null; }
+		var t = RWTime.utcMs(utc);
+		if (t === null) { return null; }
 		return Math.max(0, Math.round((serverNow() - t) / 1000));
 	}
 
@@ -3206,7 +3180,7 @@
 
 	// A live session is expected while this sheet's race is on (from half an hour before the green flag to half an hour after the flag).
 	function sessionExpected() {
-		var start = state.plan.race_start_at ? Date.parse(String(state.plan.race_start_at).replace(' ', 'T') + 'Z') : null;
+		var start = state.plan.race_start_at ? RWTime.utcMs(state.plan.race_start_at) : null;
 		if (!start) { return false; }
 		var now = serverNow();
 		return now >= start - 1800000 && now <= start + Number(state.plan.race_length_ms || 0) + 1800000;
@@ -3269,7 +3243,6 @@
 
 	// ── Race-control flags (Flagtronics via telemetry) ──────────────────────
 
-	var FLAG_STALE_S = K.FLAG_STALE_S;
 	var flagTimeFmt = (function () {
 		var opts = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
 		try {

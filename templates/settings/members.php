@@ -20,6 +20,9 @@ use RaceWorks\Core\Perm;
 		<tr>
 			<td><?= e($m['name']) ?><span class="sub"><?= e($m['email']) ?></span></td>
 			<td colspan="2">
+				<?php if (!$m['can_change']): ?>
+					<?= e(Perm::ROLES[$m['role']] ?? $m['role']) ?>
+				<?php else: ?>
 				<form method="post" action="<?= e(url('/settings/members/' . $m['id'])) ?>" class="inline-fields member-form">
 					<?= csrf_field() ?>
 					<select name="role" aria-label="Role">
@@ -36,14 +39,15 @@ use RaceWorks\Core\Perm;
 					</select>
 					<button type="submit" class="btn btn-small">Save</button>
 				</form>
+				<?php endif; ?>
 			</td>
 			<td class="hide-sm nowrap small muted"><?= e($m['last_login_at'] ? fmt_dt($m['last_login_at'], null, 'M j, g:i A') : 'Never') ?></td>
 			<td class="act">
-				<?php if ($m['user_id'] !== Auth::userId()): ?>
-					<?= post_button('/settings/members/' . $m['id'] . '/reset', 'Reset password', 'linkish', 'Set a new temporary password and sign them out everywhere?') ?>
-					<?= post_button('/settings/members/' . $m['id'] . '/remove', 'Remove', 'linkish danger', 'Remove ' . $m['name'] . ' from the team?') ?>
-				<?php else: ?>
+				<?php if ($m['user_id'] === Auth::userId()): ?>
 					<span class="muted small">You</span>
+				<?php else: ?>
+					<?php if ($m['can_reset']): ?><?= post_button('/settings/members/' . $m['id'] . '/reset', 'Reset password', 'linkish', 'Set a new temporary password and sign them out everywhere?') ?><?php endif; ?>
+					<?php if ($m['can_change']): ?><?= post_button('/settings/members/' . $m['id'] . '/remove', 'Remove', 'linkish danger', 'Remove ' . $m['name'] . ' from the team?') ?><?php endif; ?>
 				<?php endif; ?>
 			</td>
 		</tr>

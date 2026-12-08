@@ -24,7 +24,8 @@
 	'use strict';
 	var box = document.getElementById('track-map');
 	var T = window.TrackMapCore, D = window.TrackMapDraw;
-	if (!box || !T || !D) { return; }
+	if (!box) { return; }
+	if (!window.RW.needs('track-map.js', ['TrackMapCore', 'TrackMapDraw', 'RWFlags'])) { return; }
 	var NS = 'http://www.w3.org/2000/svg';
 	var POLL_MS = 1000;
 	var DRAW_MS = 500;
@@ -69,12 +70,7 @@
 		} catch (e) { /* private mode */ }
 		return null;
 	}
-	function el(tag, attrs, text) {
-		var e = document.createElementNS(NS, tag);
-		for (var k in attrs) { if (Object.prototype.hasOwnProperty.call(attrs, k)) { e.setAttribute(k, attrs[k]); } }
-		if (text !== undefined) { e.textContent = text; }
-		return e;
-	}
+	var el = window.RWDom.svg;
 	function isOpen() { return box.tagName !== 'DETAILS' || box.open; }
 
 	// ── Server data ─────────────────────────────────────────────────────────
@@ -113,9 +109,7 @@
 	// ── The cars ────────────────────────────────────────────────────────────
 
 	function caution(session) {
-		var flag = session ? session.flag : '';
-		var S = window.RWStrategy;
-		return !!flag && ((S && S.isCautionFlagText ? S.isCautionFlagText(flag) : /yellow|caution|fcy|code/i.test(flag)) || /red/i.test(flag));
+		return !!session && window.RWFlags.isCaution(session.flag);
 	}
 
 	/** Note a caution coming out or ending. */
@@ -310,9 +304,9 @@
 			notes.push('#' + usNumber + ': no GPS fix' + (session ? ' and it isn’t in the timing session.' : '.'));
 		}
 		if (!field) {
-			notes.push('Race Monitor isn’t set up for this event, so only our car shows.');
+			notes.push('Live timing (Red Mist or Race Monitor) isn’t set up for this event, so only our car shows.');
 		} else if (!cars.length) {
-			notes.push('No live timing session: other cars show once Race Monitor sends one (Live timing light).');
+			notes.push('No live timing session: other cars show once live timing sends one (Live timing light).');
 		} else if (fixed) {
 			notes.push('Other cars: live timing GPS (solid), on the outline nearest the fix.');
 			notes.push('Any without a fix are estimated from their last line crossing (dashed).');
@@ -327,7 +321,7 @@
 		};
 		if (overdue.length) { notes.push('Overdue (in the pits or stopped): ' + nums(overdue) + '.'); }
 		if (noLap.length) { notes.push('No lap yet: ' + nums(noLap) + '.'); }
-		if (field && field.stale && cars.length) { notes.push('Race Monitor has gone quiet: the estimates run on from the last crossings it sent.'); }
+		if (field && field.stale && cars.length) { notes.push((field.sourceName || 'Live timing') + ' has gone quiet: the estimates run on from the last crossings it sent.'); }
 		if (fetchFailed) { notes.push('Couldn’t reach the server for our GPS (trying again).'); }
 		notesEl.textContent = '';
 		notes.forEach(function (n) { var li = document.createElement('li'); li.textContent = n; notesEl.appendChild(li); });

@@ -271,4 +271,91 @@ test('vs: seen events older than the keep time are forgotten', () => {
 	assert.deepStrictEqual(Object.keys(r.state.events), ['2:pit:3']);
 });
 
+// ── Edges ───────────────────────────────────────────────────────────────────
+
+test('fuel alarm: exactly at the danger lap count is bad, a hair over is a warning; exactly at the warn count shows, a hair over does not', () => {
+	const f = (laps) => one(A.alerts({ readout: { lapsToReserve: laps, thresholds: TH } }), 'fuel');
+	assert.strictEqual(f(5).level, 'bad');
+	assert.strictEqual(f(5.01).level, 'warn');
+	assert.strictEqual(f(10).level, 'warn');
+	assert.strictEqual(f(10.01), undefined);
+	assert.strictEqual(one(A.alerts({ readout: { lapsToReserve: 6, thresholds: { lapsWarn: 20, lapsDanger: 6 } } }), 'fuel').level, 'bad', 'the sheet\'s own thresholds');
+	[NaN, Infinity, undefined].forEach((v) => assert.strictEqual(f(v), undefined, String(v)));
+	assert.strictEqual(one(A.alerts({ readout: null }), 'fuel'), undefined);
+});
+
+test('the strip: our car\'s black flag outranks a red track, red a caution, a caution the checkered', () => {
+	const t = tel({ track: { level: 'red', label: 'Red flag', start_ms: NOW - 5000 }, car: { level: 'black', label: 'Black flag', start_ms: NOW - 3000 } });
+	assert.strictEqual(state(A.alerts({ telemetry: t, nowMs: NOW }), null, NOW).state, 'black');
+	const list = (...kinds) => kinds.map((k) => ({ kind: 'flag', flag: k }));
+	assert.strictEqual(state(list('caution', 'checkered'), null, 0).state, 'caution');
+	assert.strictEqual(state(list('checkered', 'caution', 'red'), null, 0).state, 'red');
+	assert.strictEqual(state(list('green', 'caution'), null, 0).state, 'caution', 'a caution with green listed is still a caution');
+});
+
+test('the strip keeps its since while the state holds, and takes the new time when it changes', () => {
+	const y = state(at('Yellow'), null, 1000);
+	assert.deepStrictEqual(state(at('Yellow'), y, 5000), { state: 'caution', since: 1000 });
+	assert.deepStrictEqual(state(at('Red'), y, 5000), { state: 'red', since: 5000 });
+});
+
+test('a flag alert\'s kind falls back: a stop with an unknown word is red, the receiver\'s level before its label', () => {
+	const stop = one(A.alerts({ telemetry: tel({ track: { level: 'red', label: 'Stop', start_ms: NOW - 5000 } }), nowMs: NOW }), 'flag');
+	assert.deepStrictEqual([stop.flag, stop.level], ['red', 'bad']);
+	const white = one(A.alerts({ telemetry: tel({ track: { level: 'white', label: 'Slow vehicle', start_ms: NOW - 5000 } }), nowMs: NOW }), 'flag');
+	assert.strictEqual(white.flag, 'white', 'the level, not the label\'s word');
+});
+
+test('flags beside the track\'s: our car\'s by its level then its label, the station\'s and the device\'s by level; none repeats the track flag', () => {
+	const t = tel({
+		track: { level: 'yellow', label: 'Yellow', start_ms: NOW - 9000 },
+		car: { level: 'warn', label: 'Meatball', start_ms: NOW - 3000 },
+		local: { level: 'yellow', label: 'Local yellow', start_ms: NOW - 2000 }
+	});
+	const list = A.alerts({ telemetry: t, nowMs: NOW });
+	assert.deepStrictEqual(ids(list), ['flag', 'flag-car', 'flag-local']);
+	assert.deepStrictEqual([one(list, 'flag-car').flag, one(list, 'flag-car').level, one(list, 'flag-car').title], ['caution', 'warn', 'Flag for our car, from its flag receiver']);
+	assert.deepStrictEqual([one(list, 'flag-local').flag, one(list, 'flag-local').level, one(list, 'flag-local').title], ['caution', 'warn', 'The car’s flag receiver']);
+	const label = tel({ car: { level: 'x', label: 'Meatball flag', start_ms: NOW - 3000 } });
+	assert.strictEqual(one(A.alerts({ telemetry: label, nowMs: NOW }), 'flag-car').flag, 'black', 'a level that says nothing: the label');
+});
+
+test('layout not saved: what to do about it, by the server\'s status', () => {
+	const t = (status) => one(A.alerts({ layoutSave: { status } }), 'layout').title;
+	assert.strictEqual(t(413), 'Close some windows or reset a layout you no longer use');
+	assert.strictEqual(t(500), 'The server did not keep the layout (500)');
+	assert.strictEqual(t(0), 'The server did not keep the layout');
+});
+
+test('vs: an event is shown for exactly its time, and remembered for 24 hours', () => {
+	const cars = [{ car: '14', pit: 'in box', laps: 44, stops: 1, pace: null }];
+	const first = A.vsAlerts({ cars, nowMs: 1000 }, null);
+	assert.strictEqual(A.vsAlerts({ cars, nowMs: 1000 + 59999 }, first.state).alerts.length, 1);
+	assert.strictEqual(A.vsAlerts({ cars, nowMs: 1000 + 60000 }, first.state).alerts.length, 0);
+	assert.strictEqual(A.vsAlerts({ cars, nowMs: 1000 + 10000, ttlMs: 5000 }, first.state).alerts.length, 0, 'the caller\'s time');
+	const H = 3600 * 1000;
+	const kept = A.vsAlerts({ cars: [], nowMs: 30 * H }, { events: { was25h: 5 * H, was23h: 7 * H }, inPit: {} });
+	assert.deepStrictEqual(Object.keys(kept.state.events), ['was23h']);
+});
+
+test('vs: a car in the lane with no lap count came in on lap 1; one with 0 laps likewise', () => {
+	const t = (laps) => A.vsAlerts({ cars: [{ car: '7', pit: 'in box', laps, stops: 0, pace: null }], nowMs: 0 }, null).alerts[0].text;
+	assert.strictEqual(t(null), '#7 pitted · L1');
+	assert.strictEqual(t(undefined), '#7 pitted · L1');
+	assert.strictEqual(t(0), '#7 pitted · L1');
+	assert.strictEqual(t(30), '#7 pitted · L31');
+});
+
+test('vs: the catch is in whole laps rounded up, never under 1; a hair over a lap is the next lap', () => {
+	const t = (catchLaps, kind, call) => A.vsAlerts({ cars: [{ car: '7', pit: null, laps: 5, stops: 0, pace: { kind, call, catchLaps } }], nowMs: 0 }, null).alerts.map((a) => a.text);
+	assert.deepStrictEqual(t(2.3, 'closing', 'defend'), ['#7 closing · catch in ~3 laps']);
+	assert.deepStrictEqual(t(0.2, 'closing', 'defend'), ['#7 closing · catch in ~1 lap']);
+	assert.deepStrictEqual(t(3 + 5e-10, 'closing', 'defend'), ['#7 closing · catch in ~3 laps']);
+	assert.deepStrictEqual(t(2.00005, 'closing', 'defend'), ['#7 closing · catch in ~3 laps']);
+	assert.deepStrictEqual(t(0.5, 'closing-in', 'push'), ['catching #7 · ~1 lap']);
+	assert.deepStrictEqual(t(2.5, 'closing-in', 'push'), ['catching #7 · ~3 laps']);
+	assert.deepStrictEqual(t(null, 'closing', 'defend'), []);
+	assert.deepStrictEqual(t(undefined, 'closing-in', 'push'), []);
+});
+
 console.log(passed + ' passed');

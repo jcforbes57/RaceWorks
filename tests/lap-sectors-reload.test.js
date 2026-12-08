@@ -30,7 +30,9 @@ function load(fixesBody, marks, fail) {
 		TrackMapCore: T,
 		LapSectors: Object.assign({}, LS, { createTracker: (f) => { calls.tracker = LS.createTracker(f); return calls.tracker; } }),
 		RWMapFeed: { subscribe: (url, o) => { feed = o; }, poll() {} },
-		RWLapClockMarks: marks
+		RWLapClockMarks: marks,
+		RWDom: require('../public/js/rw-dom.js'),
+		RWTime: require('../public/js/rw-time.js')
 	};
 	const doc = { getElementById: (id) => (id === 'lap-clock' ? box : null), addEventListener() {}, hidden: false };
 	const fetchStub = (url) => { calls.fetched.push(url); return fail ? Promise.reject(new Error('down')) : Promise.resolve({ ok: true, json: () => Promise.resolve(fixesBody) }); };

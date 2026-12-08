@@ -29,6 +29,8 @@ $feedSwitch = function (string $lightId, ?string $url, bool $on, bool $ready) us
 };
 $telemetryReady = empty($telemetry['hidden']);
 $timingReady = !empty($fieldTiming);
+// Red Mist first, Race Monitor as the backup (public/js/timing-source.js); the light names the one in use once it's live.
+$timingName = !$timingReady ? '' : (!empty($fieldTiming['redmist']) ? (!empty($fieldTiming['race']) ? 'Red Mist (Race Monitor as backup)' : 'Red Mist') : 'Race Monitor');
 $editEvent = can('core.edit') ? ' <a href="' . e(url('/events/' . $event['id'] . '/edit')) . '">Edit event</a>' : '';
 $carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry['asset_id'] . '/edit')) . '">Edit car</a>' : '';
 $fuelCmds = $telemetryReady && can('strategy.edit');
@@ -50,7 +52,7 @@ $stream = $stream ?? null;
 		<span class="vsep"></span>
 		<span class="dots2" id="feed-lights">
 			<?= $light('light-telemetry', 'Telemetry', (bool) $plan['telemetry_fill'], $telemetryReady ? 'Telemetry' : 'not set up for this car', $telemetryReady) ?>
-			<?= $light('light-timing', 'Live timing', (bool) $plan['timing_fill'], $timingReady ? 'Race Monitor' : 'no Race Monitor race on the event', $timingReady) ?>
+			<?= $light('light-timing', 'Live timing', (bool) $plan['timing_fill'], $timingReady ? $timingName : 'no Red Mist event or Race Monitor race on the event', $timingReady) ?>
 			<?php if ($stream): ?>
 			<button type="button" class="feed-light" id="light-stream" data-state="stale" data-on="0" data-pop="pop-light-stream" aria-haspopup="true" aria-expanded="false"><span class="feed-dot" aria-hidden="true"></span>Stream <small class="feed-word">…</small></button>
 			<?php endif; ?>
@@ -126,7 +128,7 @@ The sheet shows Retired in place of the clock, the stop call and the forecast.">
 	</div>
 	<div class="feed-pop" id="pop-light-timing" role="dialog" aria-label="Live timing" hidden>
 		<h4>Live timing</h4>
-		<p id="timing-status"><?php if (!$timingReady): ?>Live timing: paste the event's Race Monitor link on the event to use it.<?= $editEvent ?><?php elseif (empty($fieldTiming['car'])): ?>Race Monitor: give this car its race number on the event roster to fill laps from it.<?php else: ?><?= $plan['timing_fill'] ? 'Race Monitor fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Race Monitor: off for this run sheet.' ?><?php endif; ?></p>
+		<p id="timing-status"><?php if (!$timingReady): ?>Live timing: paste the event's Red Mist or Race Monitor link on the event to use it.<?= $editEvent ?><?php elseif (empty($fieldTiming['car'])): ?>Live timing: give this car its race number on the event roster to fill laps from it.<?php else: ?><?= $plan['timing_fill'] ? 'Live timing fills the lap log first; telemetry, then typed times, only where it has no lap.' : 'Live timing: off for this run sheet.' ?><?php endif; ?></p>
 		<?= $feedSwitch('light-timing', 'timing-fill', (bool) $plan['timing_fill'], $timingReady) ?>
 	</div>
 	<?php if ($stream): ?>

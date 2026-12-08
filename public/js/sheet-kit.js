@@ -14,11 +14,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory();
+		module.exports = factory(require('./strategy-engine.js'));
 	} else {
-		root.RWSheetKit = factory();
+		root.RWSheetKit = factory(root.RWStrategy);
 	}
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (Engine) {
 	'use strict';
 
 	// Pressures to the gauge's resolution: psi 0.01 (the baseline method works in hundredths), bar 0.001, kPa 0.1.
@@ -31,6 +31,14 @@
 	// After a caution, the flag banner shows green this long.
 	var GREEN_SHOWN_MS = 30000;
 
+	/**
+	 * The flags worth shouting about (the run sheet's flag banner and the control screen's alert strip): the engine's one rule,
+	 * shown for a short while after a caution as green.
+	 */
+	function flagItems(t, nowMs) {
+		return Engine.flagBannerItems(t, nowMs, GREEN_SHOWN_MS);
+	}
+
 	function seenMs(telemetry) {
 		var seen = telemetry && telemetry.last_seen_at ? Date.parse(String(telemetry.last_seen_at).replace(' ', 'T') + 'Z') : NaN;
 		return isFinite(seen) ? seen : null;
@@ -40,37 +48,6 @@
 	function flagsStale(telemetry, nowMs) {
 		var seen = seenMs(telemetry);
 		return seen !== null && nowMs - seen > FLAG_STALE_S * 1000;
-	}
-
-	/**
-	 * The flags worth shouting about, from the car's flag receiver: a caution
-	 * or a flag for our car while it lasts; green for a short while after a
-	 * caution ends; the receiver's own warnings (no signal, speeding).
-	 * Each: { kind: track | car | local | device, level, label, since, state? }.
-	 * The run sheet's flag banner and the control screen's alert strip both draw these.
-	 */
-	function flagItems(t, nowMs) {
-		var f = t && t.flags;
-		if (!f) { return []; }
-		var items = [];
-		var tr = f.track;
-		if (tr && ['yellow', 'purple', 'red', 'black', 'checkered', 'white'].indexOf(tr.level) >= 0) {
-			items.push({ kind: 'track', level: tr.level, label: tr.label, since: tr.start_ms });
-		} else if (tr && tr.level === 'green' && nowMs - tr.start_ms < GREEN_SHOWN_MS &&
-			(t.incidents || []).some(function (i) { return i.scope === 'track' && i.end_ms === tr.start_ms; })) {
-			items.push({ kind: 'track', level: 'green', label: 'Green', since: tr.start_ms });
-		}
-		if (f.car && f.car.level !== 'none' && f.car.level !== 'info') {
-			items.push({ kind: 'car', level: f.car.level, label: f.car.label + (t.car ? ' · ' + t.car : ''), since: f.car.start_ms, state: f.car.state });
-		}
-		// The flag station the car is passing: shown while it's a caution, never counted as a caution lap.
-		if (f.local && ['yellow', 'purple', 'red', 'black'].indexOf(f.local.level) >= 0) {
-			items.push({ kind: 'local', level: f.local.level, label: f.local.label + ' · flag station', since: f.local.start_ms });
-		}
-		if (f.device && f.device.level === 'warn') {
-			items.push({ kind: 'device', level: 'warn', label: f.device.label, since: f.device.start_ms });
-		}
-		return items;
 	}
 
 	/**

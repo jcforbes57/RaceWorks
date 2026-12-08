@@ -386,24 +386,14 @@ final class StrategyController {
 			'nav' => 'strategy',
 			'wide' => true,
 			'bodyClass' => 'run-sheet',
+			'head' => partial('strategy/_scripts', ['part' => 'head']),
 			'plan' => $plan,
 			'event' => $event,
 			'entry' => $entry,
-			// The field from Race Monitor (public/js/field-timing.js): the race, our
-			// car, every car we have entered, and what a stop costs.
-			'fieldTiming' => $event['race_monitor_race'] ? [
-				'race' => $event['race_monitor_race'],
-				'car' => $entry['race_number'] ?? null,
-				'ours' => array_values(array_filter(array_map('strval', scope()->column(
-					'SELECT race_number FROM event_entries WHERE team_id = :team_id AND event_id = :event AND race_number IS NOT NULL', ['event' => $event['id']],
-				)))),
-				'pitLossMs' => (int) $plan['pit_lane_ms'] + max((int) $plan['min_stop_ms'], (int) round((float) $plan['full_fill_seconds'] * 1000)),
-				'host' => (string) ($_SERVER['HTTP_HOST'] ?? ''),
-				// Sends our car's laps to the server (kept for the car; fill the log when on).
-				'post' => can('strategy.edit') && !empty($entry['race_number']) ? '/strategy/' . $plan['id'] . '/timing' : null,
-				// Live timing on for this sheet: off, no screen reads Race Monitor.
-				'on' => (bool) $plan['timing_fill'],
-			] : null,
+			// The field from live timing (public/js/field-timing.js).
+			'fieldTiming' => self::fieldTimingBoot($event, $plan, $entry['race_number'] ?? null,
+				(int) $plan['pit_lane_ms'] + max((int) $plan['min_stop_ms'], (int) round((float) $plan['full_fill_seconds'] * 1000)),
+				can('strategy.edit') && !empty($entry['race_number']) ? '/strategy/' . $plan['id'] . '/timing' : null),
 			'zone' => Lookup::eventZone($event),
 			'telemetry' => $telemetry,
 			'stream' => Stream::forPlan(scope(), $plan),
@@ -921,8 +911,86 @@ final class StrategyController {
 	}
 
 	/**
-	 * Official laps for this sheet's car, sent by the page's Race Monitor
-	 * feed (field-timing.js): {session: {key, name}, car, sent_ms, laps:
+	 * What field-timing.js needs for a run sheet (or its track map): the
+	 * event's live timing (its Red Mist event, the primary, and its Race
+	 * Monitor race, the backup; either may be missing), our car, every car we
+	 * have entered, what a stop costs, and where to send our laps (null: this
+	 * page doesn't). Null when the event has neither source.
+	 */
+	public static function fieldTimingBoot(array $event, array $plan, mixed $car, int $pitLossMs, ?string $post): ?array {
+		$race = $event['race_monitor_race'] ?: null;
+		$redmist = $event['redmist_event'] ? (int) $event['redmist_event'] : null;
+		if ($race === null && $redmist === null) {
+			return null;
+		}
+		return [
+			'race' => $race,
+			'redmist' => $redmist,
+			'car' => $car === null || $car === '' ? null : (string) $car,
+			'ours' => array_values(array_filter(array_map('strval', scope()->column(
+				'SELECT race_number FROM event_entries WHERE team_id = :team_id AND event_id = :event AND race_number IS NOT NULL', ['event' => $event['id']],
+			)))),
+			'pitLossMs' => $pitLossMs,
+			'host' => (string) ($_SERVER['HTTP_HOST'] ?? ''),
+			// Sends our car's laps to the server (kept for the car; fill the log when on).
+			'post' => $post,
+			// Live timing on for this sheet: off, no screen reads Red Mist or Race Monitor.
+			'on' => (bool) $plan['timing_fill'],
+			// Where the page gets a Red Mist token; null reads Red Mist anonymously.
+			'redmistToken' => $redmist !== null && \RaceWorks\RedMistToken::configured() ? url('/strategy/' . $plan['id'] . '/redmist-token') : null,
+		];
+	}
+
+	/**
+	 * A Red Mist access token for this sheet's live timing:
+	 * {token, expires_utc}, or {token: null} when none can be had (no
+	 * credentials, or Red Mist refused), and the page reads anonymously.
+	 * Read-only and not cached by the browser; anyone who can see the sheet.
+	 */
+	public function redmistToken(Request $request, string $id): Response {
+		$this->plan($id);
+		return Response::json(\RaceWorks\RedMistToken::get() ?? ['token' => null, 'expires_utc' => null]);
+	}
+
+	/**
+	 * Our car's pit stops from Red Mist's pit report for the session the sheet was timed in:
+	 * {stops: [{lap, endLap, inMs, outMs, durationMs}], live, fetched_at}, or 404 when the sheet has no car
+	 * number, no Red Mist lap, or Red Mist has no report. The window reads it for each stop's total time.
+	 */
+	public function pitStops(Request $request, string $id): Response {
+		$plan = $this->plan($id);
+		$car = $plan['entry_id'] ? scope()->one('SELECT asset_id, race_number FROM event_entries WHERE team_id = :team_id AND id = :e', ['e' => $plan['entry_id']]) : null;
+		// The session the sheet was set to, under the key its laps are kept (an alias maps to it); else the one most of its laps came from.
+		$key = (string) ($plan['timing_session'] ?? '');
+		if ($key !== '' && $car) {
+			$alias = scope()->one('SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :a AND alias_key = :k', ['a' => $car['asset_id'], 'k' => $key]);
+			$key = $alias ? (string) $alias['session_key'] : $key;
+		}
+		if (\RaceWorks\RedMistPitStops::idsOf($key) === null) {
+			$laps = scope()->one(
+				"SELECT tl.session_key FROM strategy_laps sl JOIN timing_laps tl ON tl.id = sl.timing_lap_id
+				 WHERE sl.team_id = :team_id AND sl.plan_id = :p AND sl.deleted_at IS NULL AND tl.source = 'redmist'
+				 GROUP BY tl.session_key ORDER BY COUNT(*) DESC LIMIT 1",
+				['p' => $plan['id']],
+			);
+			$key = $laps ? (string) $laps['session_key'] : '';
+		}
+		$ids = \RaceWorks\RedMistPitStops::idsOf($key);
+		$number = $car ? trim((string) $car['race_number']) : '';
+		$got = $ids !== null && $number !== '' ? \RaceWorks\RedMistPitStops::report($ids[0], $ids[1]) : null;
+		if ($got === null) {
+			return Response::json(['error' => 'No Red Mist pit report for this sheet'], 404);
+		}
+		return Response::json([
+			'stops' => \RaceWorks\RedMistPitStops::stopsOf($got['report'], $number),
+			'live' => ($got['report']['sessionStillLive'] ?? false) === true,
+			'fetched_at' => $got['fetched_at'] * 1000,
+		]);
+	}
+
+	/**
+	 * Official laps for this sheet's car, sent by the page's live timing
+	 * (field-timing.js, Red Mist or Race Monitor): {session: {key, name}, car, sent_ms, laps:
 	 * [{lap, lap_ms, total_ms, crossed_ms}]}. crossed_ms is on the browser's
 	 * clock; sent_ms (the browser's clock when sent) puts it on the server's.
 	 * Only the elected writer's posts are taken (TimingWriter); client is the
@@ -951,6 +1019,7 @@ final class StrategyController {
 		$name = mb_substr(trim((string) ($body['session']['name'] ?? '')), 0, 120) ?: null;
 		$timing = new Timing(scope());
 		$result = $timing->record($plan, $entry['asset_id'], $car, $key, $name, $laps);
+		$key = $result['session'];
 		$timing->classBest($key, $name, $body['class_best'] ?? null);
 		Timing::noteSession(scope(), $plan, $key, is_array($body['class_best'] ?? null) ? (string) ($body['class_best']['class'] ?? '') : null);
 		return Response::json(['ok' => true] + $result + ['revision' => \RaceWorks\Plans::revision(scope(), $id)]);

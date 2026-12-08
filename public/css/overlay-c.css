@@ -38,6 +38,6 @@ svg{filter:drop-shadow(0 2px 3px rgba(0,0,0,.8))}
 /* Caution: the frame's edge lights up in the flag's colour and a tab names it; the road stays clear */
 #edge{position:absolute;inset:0;pointer-events:none;display:none;box-shadow:inset 0 0 0 14px var(--fc),inset 0 0 60px 20px color-mix(in srgb,var(--fc) 55%,transparent)}
 #tab{display:none;padding:6px 40px 10px;border-radius:0 0 14px 14px;background:var(--fc);color:#111;font-weight:700;font-size:44px;letter-spacing:.16em;text-shadow:none;white-space:nowrap}
-body.loud #edge,body.loud #tab{display:block}
-body.loud #hud{border-right-color:var(--fc)}
+body.loud #edge,body.loud #tab,body.local #tab{display:block}
+body.loud #hud,body.local #hud{border-right-color:var(--fc)}
 body.code35 #tab{color:#fff}

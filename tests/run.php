@@ -44,7 +44,9 @@ use RaceWorks\FuelCommands;
 use RaceWorks\DashBackfill;
 use RaceWorks\Debrief;
 use RaceWorks\Garage;
+use RaceWorks\Flags;
 use RaceWorks\LapFlags;
+use RaceWorks\Members;
 use RaceWorks\PartNaming;
 use RaceWorks\RaceMonitorFinder;
 use RaceWorks\StartGate;
@@ -1375,6 +1377,17 @@ check($d->classBest($tmPlanRow()) === null, 'class best: with several classes an
 $a->update('strategy_plans', $tmPlan, ['class_best_ms' => 97000, 'class_best_by' => '#1 Typed']);
 check($d->classBest($tmPlanRow())['source'] === 'typed', 'class best: a typed one wins (a correction, or a session without official timing)');
 
+// Red Mist's no-class "0" (the bridge sends it as read) is no class, as in the browser: one row per session, no class set on the sheet.
+$timing->classBest('redmist:575:46', 'VIR', ['class' => '0', 'ms' => 150000, 'car' => '407', 'name' => 'x']);
+$timing->classBest('redmist:575:46', 'VIR', ['class' => '', 'ms' => 149000, 'car' => '407', 'name' => 'x']);
+check((int) $a->value("SELECT COUNT(*) FROM timing_class_bests WHERE team_id = :team_id AND session_key = 'redmist:575:46'") === 1
+	&& $a->value("SELECT class_name FROM timing_class_bests WHERE team_id = :team_id AND session_key = 'redmist:575:46'") === '', 'class best: "0" and a blank class are one row');
+// A fresh sheet that has seen no session, so the call lands: its session is noted, and a class of "0" leaves the class alone.
+$zeroPlan = $a->insert('strategy_plans', ['event_id' => $tmEvent, 'name' => 'Class zero', 'race_length_ms' => 3600000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000, 'timing_class' => 'GTO']);
+Timing::noteSession($a, $a->find('strategy_plans', $zeroPlan), 'redmist:575:46', '0');
+$zeroRow = $a->find('strategy_plans', $zeroPlan);
+check($zeroRow['timing_seen_session'] === 'redmist:575:46' && $zeroRow['timing_class'] === 'GTO', 'timing: a class of "0" is noted with its session but does not replace the sheet\'s class');
+
 // Run sheet basics from the car (tank) and the event (target lap).
 $rsd = new \RaceWorks\RunSheetDefaults($a);
 $rsCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Tank car', 'base_km' => 0, 'tank_capacity_l' => 95]);
@@ -1424,6 +1437,7 @@ check(isset($bgCars[$bgCar]) && !isset($bgCars[$bgNoDevice]) && $bgCars[$bgCar][
 $bgEv = array_column($bg['events'], null, 'id');
 check(isset($bgEv[$bgEvent]) && count(array_filter($bgEv, fn ($e) => $e['name'] === 'Last month')) === 0 && $bgEv[$bgEvent]['race_monitor_race'] === '4242' && $bgEv[$bgEvent]['starts_on'] === $bgToday, 'bridge: only events around today, with their Race Monitor race');
 check(array_column($bgEv[$bgEvent]['entries'], 'number', 'asset_id') === [$bgCar => '88', $bgNoDevice => ''], 'bridge: entries carry the event\'s race number');
+check(array_key_exists('redmist_event', $bgEv[$bgEvent]) && $bgEv[$bgEvent]['redmist_event'] === null, 'bridge: events carry their Red Mist event id (none here)');
 $bgB = (new Bridge($b))->follow();
 check(array_column($bgB['cars'], 'asset_id') === [$bgOther] && !str_contains(json_encode($bgB), $bgCar) && !str_contains(json_encode($bgB), 'Bridge race'), 'bridge: another team sees none of our cars or events');
 check($bg['podium_cookie'] === null, 'bridge: no cookie pasted yet');
@@ -1537,6 +1551,12 @@ check($r['flags'] === 0 && $r['ignored'] === 1, 'timing: an impossible flag time
 check(LapFlags::level('Green') === 'green' && LapFlags::level(' yellow ') === 'yellow' && LapFlags::level('Red') === 'red' && LapFlags::level('White') === 'white'
 	&& LapFlags::level('Black') === 'black' && LapFlags::level('Finish') === 'checkered' && LapFlags::level('Checkered') === 'checkered', 'official flag names map to flag levels');
 check(LapFlags::level('Unflagged') === null && LapFlags::level('') === null && LapFlags::level(null) === null, 'an official flag we don\'t know says nothing');
+// Official Code 60 and Purple are cautions like Code 35: a lap green until 50 s, then Code 60, is GY with no FT200 data.
+check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Green'), 0, 50), $per('track', (string) LapFlags::level('Code 60'), 50, 300)], 0, 100000) === 'GY', 'a lap green until 50 s, then Code 60, is GY');
+check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Purple'), 0, 300)], 0, 100000) === 'Y', 'official Purple is a caution lap');
+check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Black'), 0, 300)], 0, 100000) === 'B', 'an official black flag stops the lap as B');
+check(LapFlags::level('Meatball') === null && LapFlags::level('Debris') === null, 'a meatball is one car\'s flag and debris a surface flag: neither is a track period');
+check(Telemetry::lapFlag([$per('track', 'black', 0, 300), $per('track', 'red', 20, 60)], 0, 100000) === 'R' && Telemetry::lapFlag([$per('track', 'red', 0, 300), $per('track', 'black', 20, 60)], 0, 100000) === 'R', 'red outranks black on a lap, whichever came first');
 
 $off = fn (string $level, int $s, ?int $e) => $per('track', $level, $s, $e);
 $mergeCases = [
@@ -1546,6 +1566,7 @@ $mergeCases = [
 	'official covers the start, the FT200 the rest' => [[$off('green', 0, 120)], [$per('track', 'yellow', 0, null)], 'GY'],
 	'Code 35 inside an official green is a caution' => [[$off('green', 0, 300)], [$per('track', 'purple', 120, 160)], 'GY'],
 	'a plain FT200 yellow inside an official green is not' => [[$off('green', 0, 300)], [$per('track', 'yellow', 120, 160)], 'G'],
+	'Code 35 inside an official white is a caution' => [[$off('white', 0, 300)], [$per('track', 'purple', 120, 160)], 'GY'],
 	'Code 35 does not change an official yellow' => [[$off('yellow', 0, 300)], [$per('track', 'purple', 120, 160)], 'Y'],
 	'official only' => [[$off('red', 150, null)], [], 'R'],
 	'the FT200 for this car is not track data either way' => [[], [$per('car', 'black', 0, null)], null],
@@ -1573,7 +1594,30 @@ check(array_column($p, 'level') === ['green', 'yellow'] && $p[0]['end_ms'] === $
 $a->insert('timing_laps', ['asset_id' => $ofCar, 'session_key' => 'rm:5151:1', 'car_number' => '51', 'lap_no' => 1, 'lap_ms' => 100000, 'crossed_at' => Telemetry::dt($t0 + 190000)], false);
 $p = $lf->officialPeriods('5151', $t0, $t0 + 400000);
 check($p[1]['end_ms'] === $t0 + 190000 + LapFlags::GRACE_MS, 'a later official lap extends the last flag\'s period');
+$ofFlag('Green', $t0, 'rm:6161:1', '6161');
+$ofFlag('Unflagged', $t0 + 100000, 'rm:6161:1', '6161');
+$ofFlag('Code 60', $t0 + 200000, 'rm:6161:1', '6161');
+$p6 = $lf->officialPeriods('6161', $t0, $t0 + 400000);
+check(array_column($p6, 'level') === ['green', 'yellow'] && $p6[0]['end_ms'] === $t0 + 100000 && $p6[1]['start_ms'] === $t0 + 200000, 'an official flag we don\'t know ends the period before it and covers nothing; Code 60 is a yellow period');
 check($lf->officialPeriods('9999', $t0, $t0 + 400000) === [] && (new LapFlags($b))->officialPeriods('5151', $t0, $t0 + 400000) === [], 'no official flags for another race or another team');
+// One session through both sources: Red Mist's flags, then Race Monitor's after it takes over (its key an alias of Red Mist's,
+// its laps kept under Red Mist's). Red Mist's last flag ends at Race Monitor's next one, not at the session's last lap.
+$ofFlag('Green', $t0, 'redmist:600:20', '5152');
+$ofFlag('Yellow', $t0 + 100000, 'redmist:600:20', '5152');
+$ofFlag('Green', $t0 + 150000, 'rm:5152:20', '5152');
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'rm:5152:20', 'redmist:600:20', UTC_TIMESTAMP())", ['c' => $ofCar]);
+$a->insert('timing_laps', ['asset_id' => $ofCar, 'session_key' => 'redmist:600:20', 'car_number' => '51', 'lap_no' => 3, 'lap_ms' => 100000, 'crossed_at' => Telemetry::dt($t0 + 300000)], false);
+$p = $lf->officialPeriods('5152', $t0, $t0 + 400000);
+check(array_column($p, 'level') === ['green', 'yellow', 'green'] && $p[1]['end_ms'] === $t0 + 150000 && $p[2]['end_ms'] === $t0 + 300000 + LapFlags::GRACE_MS,
+	'official periods: a session seen through both sources is one run of flags, the last lasting to the session\'s last lap');
+
+// Debris is a local warning: no lap under it is marked, and it ends no more than the flag before it.
+$ofFlag('Green', $t0, 'rm:6363:1', '6363');
+$ofFlag('Debris', $t0 + 100000, 'rm:6363:1', '6363');
+$ofFlag('Meatball #12', $t0 + 200000, 'rm:6363:1', '6363');
+$p63 = $lf->officialPeriods('6363', $t0, $t0 + 400000);
+check(array_column($p63, 'level') === ['green'] && $p63[0]['end_ms'] === $t0 + 100000, 'official Debris and a Meatball cover nothing: only the green before them is a period');
+check(Telemetry::lapFlag($p63, $t0, $t0 + 150000) === 'G' && Telemetry::lapFlag($p63, $t0 + 110000, $t0 + 190000) === null, 'a lap that began green stays G through a Debris, and a lap wholly under it says nothing (the sheet keeps G)');
 
 // The FT200 says yellow all along; Race Monitor says green for the first part. Official wins where it has data.
 $tA->ingest(['event_device_id' => 'ed-of', 'items' => [['kind' => 'session', 'device' => ['id' => 'of-dev', 'streamingKey' => 'OFKEY']],
@@ -1596,8 +1640,26 @@ check($n === 0, 'a re-judge changes nothing when the official flags agree with t
 check(array_column($ofRows(), 'flag')[2] === 'P' && array_column($ofRows(), 'flag')[3] === 'Y', 'a re-judge leaves a pace lap and a crew-set flag alone');
 $a->update('strategy_laps', $ofRowsFull[1]['id'], ['flag' => 'Y', 'telemetry_flag' => 1], false);   // as if filled from the FT200 alone
 $ofFlag('Green', $t0 + 120000, 'rm:5151:1');                                                         // ...and an official green arrives for the start of lap 2
+$dry = $lf->rejudgeLaps($ofPlan, $t0, false);
+check(count($dry) === 1 && $dry[0]['from'] === 'Y' && $dry[0]['to'] === 'GY' && array_column($ofRows(), 'flag')[1] === 'Y', 'a dry run lists the laps a re-judge would change and writes nothing');
 $lf->rejudge($ofPlan, $t0);
 check(array_column($ofRows(), 'flag')[1] === 'GY', 'a row race control set is re-judged when official flags arrive');
+
+// A table change reaches laps no flag was ever found for: Code 60 over a lap stored G. The operator's tool lists it; the
+// automatic re-judge (every flag the bridge sends) leaves such a row alone, since a crew-set G looks the same.
+$rjEvent = $a->insert('events', ['name' => 'Rejudge', 'start_date' => '2026-11-29', 'end_date' => '2026-12-01', 'race_monitor_race' => '7171']);
+$rjPlan = $a->insert('strategy_plans', ['event_id' => $rjEvent, 'name' => 'RJ', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$a->insert('timing_flags', ['race' => '7171', 'session_key' => 'rm:7171:1', 'flag' => 'Green', 'started_at' => Telemetry::dt($t0 - 1000)], false);
+$a->insert('timing_flags', ['race' => '7171', 'session_key' => 'rm:7171:1', 'flag' => 'Code 60', 'started_at' => Telemetry::dt($t0 + 50000)], false);
+$rjTiming = $a->insert('timing_laps', ['asset_id' => $ofCar, 'session_key' => 'rm:7171:1', 'car_number' => '51', 'lap_no' => 1, 'lap_ms' => 100000, 'crossed_at' => Telemetry::dt($t0 + 100000)], false);
+$rjLap = $a->insert('strategy_laps', ['plan_id' => $rjPlan, 'seq' => 1, 'flag' => 'G', 'lap_ms' => 100000, 'timing_lap_id' => $rjTiming]);
+$rjState = fn () => $a->one('SELECT sl.flag, sl.telemetry_flag, p.revision FROM strategy_laps sl JOIN strategy_plans p ON p.id = sl.plan_id WHERE sl.team_id = :team_id AND sl.id = :id', ['id' => $rjLap]);
+$rjRev = (int) $rjState()['revision'];
+check((new LapFlags($a))->rejudgeLaps($rjPlan, 0, false) === [] && (new LapFlags($a))->rejudge($rjPlan, 0) === 0 && $rjState()['flag'] === 'G', 'an automatic re-judge leaves a lap race control never flagged');
+$rjDry = (new LapFlags($a))->rejudgeLaps($rjPlan, 0, false, true);
+check(count($rjDry) === 1 && $rjDry[0]['from'] === 'G' && $rjDry[0]['to'] === 'GY' && $rjState()['flag'] === 'G' && (int) $rjState()['revision'] === $rjRev, 'the operator\'s dry run lists an official Code 60 lap stored G and writes nothing');
+check(count((new LapFlags($a))->rejudgeLaps($rjPlan, 0, true, true)) === 1 && $rjState()['flag'] === 'GY' && (int) $rjState()['telemetry_flag'] === 1 && (int) $rjState()['revision'] === $rjRev + 1, 'applying it writes the flag, marks the row race control\'s and bumps the plan\'s revision once');
+check((new LapFlags($a))->rejudgeLaps($rjPlan, 0, true, true) === [] && (int) $rjState()['revision'] === $rjRev + 1, 'applying again changes nothing and bumps nothing');
 
 // Official laps fill the flag too.
 $ofCar2 = $a->insert('assets', ['kind' => 'car', 'nickname' => 'OF2', 'base_km' => 0]);
@@ -1798,6 +1860,50 @@ check($gFlags($h1) === 'P,P,P,R,R' && $h1Rows[3]['lap_source'] === 'official' &&
 check(($tA->statusForPlan($a->find('strategy_plans', $h1))['held'] ?? null) === 0, 'start gate: nothing held once lap 1 is in');
 $tA->ingest(['event_device_id' => 'ed-HH1KEY', 'items' => [$gLap(6, $hSched + 492900, $hSched + 600000)]]);
 check($gFlags($h1) === 'P,P,P,R,R,R', 'start gate: laps after lap 1 fill as they arrive');
+
+// Red Mist primary on an event that also has a Race Monitor race: official lap 1 arrives under the Red Mist key and is the start all the same.
+$hRedmist = function (string $planId, ?int $redmist, bool $keepRace = true) use ($a) {
+	$a->execute('UPDATE events SET redmist_event = :rm' . ($keepRace ? '' : ', race_monitor_race = NULL') . ' WHERE team_id = :team_id AND id = (SELECT event_id FROM strategy_plans WHERE id = :p AND team_id = :team_id)', ['rm' => $redmist, 'p' => $planId]);
+};
+$hPace = fn (string $key) => $tA->ingest(['event_device_id' => 'ed-' . $key, 'items' => [$gLap(1, $hSched - 2000000, $hSched - 399000), $gLap(2, $hSched - 399000, $hSched - 143000), $gLap(3, $hSched - 143000, $hSched + 131400),
+	$gLap(4, $hSched + 131400, $hSched + 335200), $gLap(5, $hSched + 335200, $hSched + 492900)]]);
+$hRedmistLap1 = fn (string $planId, string $carId, string $key) => (new Timing($a))->record($a->find('strategy_plans', $planId), $carId, '77', $key, 'Race', [['lap' => 1, 'lap_ms' => 210865, 'total_ms' => 210865, 'crossed_ms' => $hSched + 326800]]);
+$hHeld = fn (string $planId) => $tA->statusForPlan($a->find('strategy_plans', $planId))['held'] ?? null;
+[$rvCar, $rv] = $hSetup('RVRKEY', '8877', $hSched);
+$hRedmist($rv, 540);
+$hPace('RVRKEY');
+check($gRows($rv) === [] && $hHeld($rv) === 5, 'start gate, Red Mist primary: before lap 1 the laps are held');
+$hRedmistLap1($rv, $rvCar, 'redmist:540:35');
+check($gFlags($rv) === 'P,P,P,R,R' && $hHeld($rv) === 0, 'start gate, Red Mist primary: official lap 1 under the Red Mist key is the start (three pace rows, then lap 1 and 2)');
+
+// An event with only a Red Mist event is followed too: laps wait for lap 1, and its arrival releases them.
+[$roCar, $ro] = $hSetup('ROOKEY', '8878', $hSched);
+$hRedmist($ro, 541, false);
+$hPace('ROOKEY');
+check($gRows($ro) === [] && $hHeld($ro) === 5, 'start gate, Red Mist only: before lap 1 the laps are held');
+$hRedmistLap1($ro, $roCar, 'redmist:541:7');
+check($gFlags($ro) === 'P,P,P,R,R' && $hHeld($ro) === 0, 'start gate, Red Mist only: official lap 1 releases the held laps and is the start');
+
+// The sheet follows Race Monitor's key, which became an alias of Red Mist's: lap 1 under Red Mist's key is the sheet's.
+[$raCar, $ra] = $hSetup('RAAKEY', '8879', $hSched);
+$hRedmist($ra, 542);
+$a->update('strategy_plans', $ra, ['timing_session' => 'rm:8879:1']);
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'rm:8879:1', 'redmist:542:9', UTC_TIMESTAMP())", ['c' => $raCar]);
+$hPace('RAAKEY');
+$hRedmistLap1($ra, $raCar, 'redmist:542:9');
+check($gFlags($ra) === 'P,P,P,R,R' && $hHeld($ra) === 0, 'start gate: the sheet\'s session named by an alias still finds lap 1 under the kept key');
+
+// Red Mist only, and its feed is alive but never scores our car: once its leader has 2 laps the held laps fill by the schedule.
+[$rlCar, $rl] = $hSetup('RLLKEY', '8880', $hNow - 7200000);
+$hRedmist($rl, 543, false);
+$a->update('strategy_plans', $rl, ['race_length_ms' => 8 * 3600000]);
+$a->insert('timing_flags', ['race' => 'redmist:543', 'session_key' => 'redmist:543:1', 'flag' => 'Green', 'started_at' => Telemetry::dt($hNow - 60000)], false);
+(new Bridge($a))->report(['bridge_id' => 'bg-rl', 'cars' => [], 'race_monitor' => [], 'redmist' => [['event' => 543, 'session' => 1, 'state' => 'live', 'last_data_utc' => $hNow - 5000, 'leader_laps' => 1]]]);
+$tA->ingest(['event_device_id' => 'ed-RLLKEY', 'items' => [$gLap(60, $hNow - 300000, $hNow - 200000)]]);
+check($gRows($rl) === [], 'start gate, Red Mist only: with its leader on lap 1, fresh data and no lap of ours, laps are held');
+(new Bridge($a))->report(['bridge_id' => 'bg-rl', 'cars' => [], 'race_monitor' => [], 'redmist' => [['event' => 543, 'session' => 1, 'state' => 'live', 'last_data_utc' => $hNow - 5000, 'leader_laps' => 60]]]);
+$tA->ingest(['event_device_id' => 'ed-RLLKEY', 'items' => [$gLap(61, $hNow - 200000, $hNow - 100000)]]);
+check(count($gRows($rl)) === 2, 'start gate, Red Mist only: once its leader has 2 laps the held laps fill by the schedule');
 
 // The race as it ran today, with fuel: a 37-minute grid lap and the formation lap are pace rows ahead of lap 1. They count for
 // fuel (Dash used) and for the car's mileage (the run sheet's track session counts every row), not as race laps.
@@ -2062,6 +2168,11 @@ check((int) $a->value('SELECT position_overall FROM timing_standings WHERE team_
 (new Bridge($a))->timing(['items' => [$lvStanding(['session_key' => 'rm:7777:4'], $lvNow - 1500), $lvStanding(['position' => 'x', 'ahead' => null, 'laps_to_go' => 9999999], $lvNow - 500)]]);
 check((int) $a->value('SELECT COUNT(*) FROM timing_standings WHERE team_id = :team_id') === 2 && $a->value("SELECT ahead_car FROM timing_standings WHERE team_id = :team_id AND session_key = 'rm:7777:3'") === null, 'standing: one row per timing session; junk fields and a missing neighbour are stored as null');
 check((int) $b->value('SELECT COUNT(*) FROM timing_standings WHERE team_id = :team_id') === 0, 'standing: another team has none');
+// The browser sends no class for a car Red Mist gave "0"; the bridge sends "0": the stored class is the same, none.
+(new Bridge($a))->timing(['items' => [$lvStanding(['session_key' => 'rm:7777:5', 'class' => ''], $lvNow - 900)]]);
+(new Bridge($a))->timing(['items' => [$lvStanding(['session_key' => 'rm:7777:5', 'class' => '0'], $lvNow - 400)]]);
+check((int) $a->value("SELECT COUNT(*) FROM timing_standings WHERE team_id = :team_id AND session_key = 'rm:7777:5' AND class_name IS NULL") === 1, 'standing: a class of "0" after none is still none');
+$a->execute("DELETE FROM timing_standings WHERE team_id = :team_id AND session_key = 'rm:7777:5'");
 (new Bridge($a))->timing(['items' => [$lvStanding(['position' => 11, 'laps' => 13, 'ahead' => ['car' => '91', 'ms' => 2300], 'laps_to_go' => null], $lvNow - 400)]]);
 
 // Official laps, class best, flags and the driver, as RaceWorks already stores them.
@@ -2125,7 +2236,8 @@ check($lv['session'] === ['name' => 'Saturday - 8 hour Race', 'kind' => 'race', 
 check($lv['position'] === ['overall' => 11, 'overall_of' => 78, 'class' => 3, 'class_of' => 14], 'live JSON: positions and counts, overall and in class');
 check($lv['lap'] === ['number' => 13, 'last_ms' => 150100, 'best_ms' => 141003, 'class_best_ms' => 139800, 'class_best_car' => '12', 'predicted_ms' => null, 'delta_ms' => null, 'pred_utc' => null], 'live JSON: laps, official last and best and the class best; no predicted lap while Code 35 and a yellow are out');
 check($lv['gap'] === ['ahead' => ['car' => '91', 'ms' => 2300], 'behind' => ['car' => '77', 'ms' => 1500]], 'live JSON: gaps in class');
-check($lv['flag'] === ['official' => 'Green', 'local' => 'Yellow', 'code35' => true], 'live JSON: the latest official flag, and the FT200\'s local flag and Code 35');
+check($lv['flag'] === ['official' => 'Green', 'official_kind' => 'green', 'official_fresh' => true, 'local' => 'Yellow', 'code35' => true, 'track' => 'Purple'],
+	'live JSON: the latest official flag with its kind and whether it is fresh, the FT200\'s flag-station flag, its track flag and Code 35');
 check($lv['telemetry']['speed_mph'] === 112.4 && $lv['telemetry']['rpm'] === 7450 && $lv['telemetry']['utc'] === $lvNow - 3000, 'live JSON: speed, RPM and when');
 check(abs($lv['map']['car']['lat'] - $lvPoint(7, 120)[0]) < 1e-5 && $lv['map']['car']['utc'] === $lvNow - 3000 && $lv['map']['track'] === 'cott', 'live JSON: the car\'s latest GPS fix and the track');
 check(is_array($lv['map']['outline']) && count($lv['map']['outline']) >= 40 && count($lv['map']['outline']) <= 400, 'live JSON: the track outline from a clean lap, at most 400 points');
@@ -2149,14 +2261,64 @@ check($lvLeaky === [], 'live JSON: no field is named for fuel, pit, strategy, ti
 check(!preg_match('/dash_fuel|61\.5|OilTemp|SECRETNOTE|LIVEKEY|rwt_|podium/i', $lvJson), 'live JSON: no fuel level, other channel value, note or Podium device appears');
 check(!str_contains($lvJson, $lvToken) && !str_contains($lvJson, $teamA), 'live JSON: neither the token nor the team\'s id is in it');
 
-check(Live::underCaution('Green', null, false) === false && Live::underCaution('Yellow', null, false) && Live::underCaution('Full Course Yellow', null, false) && Live::underCaution('CAUTION', null, false)
-	&& Live::underCaution('Red', null, false) && Live::underCaution('Purple', null, false) && Live::underCaution('Green', null, true) && Live::underCaution('Green', 'Yellow', false) && !Live::underCaution(null, null, false) && !Live::underCaution('Finish', null, false), 'predicted lap: cautions are found by name, case-insensitively, and by Code 35');
+// The flag table's golden vectors, through the PHP readers (tests/flags.test.js runs the same file through the JS ones).
+$flV = json_decode((string) file_get_contents(__DIR__ . '/fixtures/flag-vectors.json'), true);
+foreach ($flV['names'] as $v) {
+	check(Flags::kind($v['name']) === $v['kind'] && Flags::isCaution($v['name']) === $v['caution'] && Flags::isNeutral(Flags::kind($v['name'])) === $v['neutral'] && Flags::level($v['name']) === $v['level'] && LapFlags::level($v['name']) === $v['level'],
+		'flag vectors: ' . json_encode($v['name']) . ' is ' . json_encode($v['kind']));
+}
+foreach ($flV['decide'] as $v) {
+	$d = Flags::decide($v['official'], $v['ft200'], $v['code35'], $v['officialFresh'], $v['carNo']);
+	check([$d['kind'], $d['source']] === [$v['kind'], $v['source']], 'flag precedence: ' . $v['why']);
+	check(Live::underCaution($v['official'], $v['ft200'], $v['code35'], $v['officialFresh']) === Flags::isNeutral($v['kind']), 'predicted lap follows the decided flag: ' . $v['why']);
+}
+$flYield = Flags::levelsYieldingTo('code35');
+sort($flYield);
+check($flYield === ['green', 'white', 'yellow'], 'the levels an official flag gives up to Code 35 (a local flag with no level is not one)');
+foreach ($flV['forCar'] as $v) {
+	check(Flags::forCar($v['name'], $v['carNo']) === $v['shown'], 'flag vectors: ' . json_encode($v['name']) . ' for car ' . json_encode($v['carNo']));
+}
+check(Flags::json() === json_encode(json_decode((string) file_get_contents(RW_ROOT . '/config/flags.json'), true), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES), 'the page\'s inlined flag table is config/flags.json');
+check(!str_contains(Flags::json(), '</'), 'the inlined flag table cannot close its script tag');
 // The previous lap: official first, else the logger's latest whole lap; predicted lap and delta are null when 0 or absent.
 $a->execute('DELETE FROM telemetry_flags WHERE team_id = :team_id');
 $lvClear = Live::payload($a, $lvCarRow, $lvNow);
-check($lvClear['flag'] === ['official' => 'Green', 'local' => null, 'code35' => false] && $lvClear['lap']['predicted_ms'] === 147750 && $lvClear['lap']['delta_ms'] === -70 && $lvClear['lap']['pred_utc'] === $lvNow - 3000, 'live JSON: under green the logger\'s predicted lap and delta are given');
+check($lvClear['flag'] === ['official' => 'Green', 'official_kind' => 'green', 'official_fresh' => true, 'local' => null, 'code35' => false, 'track' => null] && $lvClear['lap']['predicted_ms'] === 147750 && $lvClear['lap']['delta_ms'] === -70 && $lvClear['lap']['pred_utc'] === $lvNow - 3000, 'live JSON: under green the logger\'s predicted lap and delta are given');
+// An official flag is trusted for LapFlags::GRACE_MS after the bridge's last word, then the FT200's track flag speaks.
+$lvPeriod = fn (string $level, int $at) => ['kind' => 'flag', 'scope' => 'track', 'state' => $level, 'label' => ucfirst($level), 'level' => $level, 'code' => 1, 'start_utc' => $at];
+(new Telemetry($a))->ingest(['event_device_id' => 'lv-ed', 'items' => [$lvPeriod('yellow', $lvNow - 20000)]]);
+$lvQuietAt = $lvNow - 50000 + LapFlags::GRACE_MS;   // the official green was last heard of at lvNow - 50 s (its laps are older)
+check(Live::payload($a, $lvCarRow, $lvQuietAt)['flag']['official_fresh'] === true && Live::payload($a, $lvCarRow, $lvQuietAt + 1)['flag']['official_fresh'] === false, 'live JSON: the official flag is fresh for the grace after the bridge\'s last flag or lap, not longer');
+$a->insert('timing_flags', ['race' => '7777', 'session_key' => $lvKey, 'flag' => 'Red', 'started_at' => Telemetry::dt($lvNow - 30000)], false);
+$lvRed = Live::payload($a, $lvCarRow, $lvNow + 600000)['flag'];
+check($lvRed['official'] === 'Red' && $lvRed['official_fresh'] === true, 'live JSON: a red flag stands until the next flag: no lap or flag arrives while the field is stopped');
+(new Telemetry($a))->ingest(['event_device_id' => 'lv-ed', 'items' => [$lvPeriod('green', $lvNow - 10000)]]);
+$lvGreenTrack = Live::payload($a, $lvCarRow, $lvNow + 600000)['flag'];
+check($lvGreenTrack['official'] === 'Red' && $lvGreenTrack['official_fresh'] === false, 'live JSON: a held red does not outlast the FT200 saying the track is green (the bridge may have died under it)');
+$a->execute("DELETE FROM telemetry_flags WHERE team_id = :team_id AND level = 'green'");
+$a->execute("UPDATE timing_flags SET flag = 'Green' WHERE team_id = :team_id AND flag = 'Red'");
+check(Live::payload($a, $lvCarRow, $lvNow + 600000)['flag']['official_fresh'] === false, 'live JSON: the same silence after a green is not trusted');
+$a->execute("DELETE FROM timing_flags WHERE team_id = :team_id AND started_at = :at", ['at' => Telemetry::dt($lvNow - 30000)]);
+check(Live::payload($a, $lvCarRow, $lvNow)['flag']['track'] === 'Yellow', 'live JSON: the FT200\'s track flag is what the page falls back to');
+$a->insert('timing_flags', ['race' => '7777', 'session_key' => $lvKey, 'flag' => 'Meatball #12', 'started_at' => Telemetry::dt($lvNow - 10000)], false);
+$lvMb = Live::payload($a, $lvCarRow, $lvNow)['flag'];
+check($lvMb['official'] === null && $lvMb['official_kind'] === null, 'live JSON: a meatball naming another car says nothing');
+$a->execute("UPDATE timing_flags SET flag = 'Meatball #979' WHERE team_id = :team_id AND flag = 'Meatball #12'");
+$lvMb = Live::payload($a, $lvCarRow, $lvNow)['flag'];
+check($lvMb['official'] === 'Meatball #979' && $lvMb['official_kind'] === 'meatball', 'live JSON: a meatball naming our car shows');
+$a->execute("DELETE FROM timing_flags WHERE team_id = :team_id AND flag LIKE 'Meatball%'");
+check(Live::underCaution('Green', 'Yellow', false, false) === true && Live::underCaution('Green', 'Yellow', false, true) === false, 'a green three minutes old no longer hides a yellow track flag');
+check(Live::underCaution('Red', null, false) === true && Live::underCaution('Yellow', null, false) === true && Live::underCaution(null, 'Checkered', false) === false, 'the predicted lap is blanked under red as under a caution, not under the finish');
+$a->execute('DELETE FROM telemetry_flags WHERE team_id = :team_id');
 $a->execute('UPDATE timing_laps SET lap_ms = lap_ms + 1 WHERE team_id = :team_id AND asset_id = :a', ['a' => $lvCar]);
 check(Live::payload($a, $lvCarRow, $lvNow)['lap']['last_ms'] === 150101, 'live JSON: the previous lap is official timing\'s when it has one');
+// The standings come under a key that is an alias of the session's: the laps are under the session's key; the flags and the bridge's class best under the alias.
+$lvSess = (string) $a->value('SELECT session_key FROM timing_standings WHERE team_id = :team_id AND asset_id = :a ORDER BY at_ms DESC LIMIT 1', ['a' => $lvCar]);
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, :k, 'redmist:600:1', UTC_TIMESTAMP())", ['c' => $lvCar, 'k' => $lvSess]);
+$a->execute("UPDATE timing_laps SET session_key = 'redmist:600:1' WHERE team_id = :team_id AND asset_id = :a AND session_key = :k", ['a' => $lvCar, 'k' => $lvSess]);
+$lvAlias = Live::payload($a, $lvCarRow, $lvNow);
+check($lvAlias['lap']['last_ms'] === 150101 && $lvAlias['lap']['best_ms'] === 141004 && $lvAlias['lap']['class_best_ms'] === 139800 && $lvAlias['flag']['official'] === 'Green',
+	'live JSON: standings under an alias still find the session\'s laps, class best and flags');
 $a->execute('DELETE FROM timing_laps WHERE team_id = :team_id AND asset_id = :a', ['a' => $lvCar]);
 check(Live::payload($a, $lvCarRow, $lvNow)['lap']['last_ms'] === 120000, 'live JSON: without an official lap the previous lap is the logger\'s latest whole one');
 $a->execute("UPDATE telemetry_samples SET data_json = REPLACE(REPLACE(data_json, '\"PredTime\":2.4625', '\"PredTime\":0'), '\"LapDelta\":-0.07', '\"LapDelta\":0') WHERE team_id = :team_id");
@@ -2293,7 +2455,7 @@ $tmPlan3 = $a->insert('strategy_plans', ['event_id' => $tmEvent3, 'entry_id' => 
 check(str_contains((string) TrackMap::forPlan($a, $a->find('strategy_plans', $tmPlan3), $lvNow)['empty'], 'event\'s track'), 'track map: an event with no track says to set one');
 check(TrackMap::forPlan($b, $tmPlan, $lvNow)['car'] === null, 'track map: another team sees none of our car\'s GPS');
 $tmPanel = partial('strategy/_track_map', ['plan' => $tmPlan, 'car' => '979']);
-check(str_contains($tmPanel, 'data-url="/strategy/' . $lvPlan . '/map.json"') && str_contains($tmPanel, '<details class="track-map"') && str_contains($tmPanel, '/strategy/' . $lvPlan . '/map"') && str_contains($tmPanel, 'track-map-core.js'), 'track map: the run sheet\'s panel, collapsible, with its data URL and pop-out link');
+check(str_contains($tmPanel, 'data-url="/strategy/' . $lvPlan . '/map.json"') && str_contains($tmPanel, '<details class="track-map"') && str_contains($tmPanel, '/strategy/' . $lvPlan . '/map"') && !str_contains($tmPanel, '<script') && !str_contains($tmPanel, '<link'), 'track map: the run sheet\'s panel, collapsible, with its data URL and pop-out link, and no script or stylesheet tags of its own');
 check(preg_match('#<div class="rw-help-src" hidden data-help="track-map-key"><div class="rw-help-body">(?:(?!</div></div>).)*<(?:p|ul) class="tm-notes#s', $tmPanel) === 1, 'track map: its explanation sits inside its help block, not above it');
 
 // Revoking, replacing, and the pages.
@@ -3760,6 +3922,31 @@ $rtNow = $rtRow();
 check($rtRes->status === 200 && (int) $rtNow['retired_lap'] === 2 && $rtNow['retired_at'] !== null && abs(strtotime($rtNow['retired_at'] . ' UTC') - time()) < 60 && (int) $rtNow['revision'] === $rtRev + 1
 	&& (int) $tsJ($rtRes)['plan']['retired_lap'] === 2 && (int) $tsJ($rtRes)['revision'] === $rtRev + 1, 'retired: an editor marks the lap and the time, the revision steps and the plan comes back');
 check($rtPost($tsEngineer, '{"lap":119}')->status === 200 && (int) $rtRow()['retired_lap'] === 3, 'retired: a lap past the last one run is the last race lap (the pace row not counted)');
+// The "last race used X L/lap" a new sheet starts from: the latest earlier sheet of the same entry with laps, the pump-out first.
+$pfCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'PF', 'base_km' => 0]);
+$pfEvent = $a->insert('events', ['name' => 'Previous fuel', 'start_date' => '2026-06-01', 'end_date' => '2026-06-02']);
+$pfEntry = $a->insert('event_entries', ['event_id' => $pfEvent, 'asset_id' => $pfCar]);
+$pfPlan = fn (string $name, string $start, array $more = []) => $a->insert('strategy_plans', ['event_id' => $pfEvent, 'entry_id' => $pfEntry, 'name' => $name, 'race_start_at' => $start . ' 12:00:00',
+	'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000] + $more);
+$pfLaps = function (string $plan, int $green, int $pace = 0) use ($a) {
+	for ($n = 1; $n <= $pace + $green; $n++) {
+		$a->insert('strategy_laps', ['plan_id' => $plan, 'seq' => $n, 'flag' => $n <= $pace ? 'P' : 'G', 'lap_ms' => 95000]);
+	}
+};
+$pfNoLaps = $pfPlan('No laps', '2026-05-01', ['start_fuel_l' => 80, 'pumpout_l' => 40]);
+$pfOld = $pfPlan('Old race', '2026-04-01', ['start_fuel_l' => 80, 'pumpout_l' => 10, 'dash_start_l' => 70, 'dash_end_l' => 20]);
+$pfLaps($pfOld, 35, 3);
+$pfLater = $pfPlan('Later race', '2026-07-01', ['start_fuel_l' => 99, 'pumpout_l' => 0]);
+$pfLaps($pfLater, 1);
+$pfCur = $pfPlan('Current', '2026-06-01');
+$pfPrev = fn () => $tsJ($tsCall('GET', '/strategy/' . $pfCur . '/state', $tsEngineer, null, null, ['rev' => '-1']))['plan']['previous_fuel'];
+// (80 - 10) L over the 35 racing laps (the 3 pace laps don't count) is 2.0 L a lap; the dash's (70 - 20) / 35 is not preferred over the pump.
+check($pfPrev() == ['plan' => 'Old race', 'rate' => 2.0, 'how' => 'pump'], 'previous fuel: the pump-out over the racing laps of the latest earlier sheet that has laps (a later sheet and one with no laps are skipped): ' . json_encode($pfPrev()));
+$a->update('strategy_plans', $pfOld, ['pumpout_l' => null]);
+check($pfPrev() == ['plan' => 'Old race', 'rate' => 1.429, 'how' => 'dash'], 'previous fuel: with no pump-out the dash start less end over the racing laps: ' . json_encode($pfPrev()));
+$a->update('strategy_plans', $pfOld, ['dash_end_l' => null]);
+check($pfPrev() === null, 'previous fuel: no measurement, no figure');
+
 $rtState = $tsJ($tsCall('GET', '/strategy/' . $tsPlan . '/state', $tsViewer, null, null, ['rev' => '-1']));
 check((int) $rtState['plan']['retired_lap'] === 3 && $rtState['plan']['retired_at'] !== null, 'retired: a viewer\'s sheet gets the mark with the plan');
 $rtAudit = $a->all("SELECT changes FROM audit_log WHERE team_id = :team_id AND entity_type = 'strategy_plans' AND entity_id = :id AND changes LIKE '%retired_lap%' ORDER BY created_at, id", ['id' => $tsPlan]);
@@ -3772,6 +3959,290 @@ check($tsCall('POST', '/strategy/' . $rtPractice . '/retired', $tsEngineer, null
 // Deleting a track takes its sectors and corners with it.
 $a->delete('tracks', $tsTrackNoMap);
 check((int) $a->value('SELECT COUNT(*) FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $tsTrackNoMap]) === 0, 'sectors: deleting a track deletes its marks');
+// ── Red Mist as the primary live timing (migration 053, docs/redmist.md) ─────
+
+$rmName = db()->value('SELECT DATABASE()');
+check((int) db()->value("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = :d AND table_name = 'events' AND column_name = 'redmist_event' AND is_nullable = 'YES'", ['d' => $rmName]) === 1
+	&& (int) db()->value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = :d AND table_name = 'timing_session_aliases'", ['d' => $rmName]) === 1,
+	'red mist: migration 053 adds the event\'s Red Mist event (nullable) and the session aliases');
+check(RaceWorks\Resources::redmistEventId('https://redmist.racing/event/540') === 540 && RaceWorks\Resources::redmistEventId(' 485 ') === 485
+	&& RaceWorks\Resources::redmistEventId('https://api.redmist.racing/status/v2/Events/LoadEvent?eventId=12') === 12
+	&& RaceWorks\Resources::redmistEventId('cota') === null && RaceWorks\Resources::redmistEventId('0') === null, 'red mist: an event id from a link or a number');
+$rmPrep = function (array $in) {
+	$err = [];
+	$out = RaceWorks\Resources::get('events')['prepare']($in + ['name' => 'X', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06'], null, null, $err);
+	return [$out, $err];
+};
+[$rmOut, $rmErr] = $rmPrep(['redmist_event' => 'https://redmist.racing/event/540']);
+check($rmErr === [] && $rmOut['redmist_event'] === 540, 'event form: a pasted Red Mist link keeps its number');
+[$rmOut, $rmErr] = $rmPrep(['redmist_event' => 'somewhere']);
+check(isset($rmErr['redmist_event']), 'event form: anything else is refused, saying what to paste');
+[$rmOut, $rmErr] = $rmPrep(['redmist_event' => '']);
+check($rmErr === [] && $rmOut['redmist_event'] === null, 'event form: blank clears it');
+$rmFields = RaceWorks\Resources::get('events')['fields'](null);
+check(isset($rmFields['redmist_event']) && str_contains($rmFields['redmist_event']['after'], 'js/redmist-finder.js') && str_contains($rmFields['redmist_event']['after'], 'id="redmist-find"'),
+	'event form: the Red Mist field comes with its suggestions (redmist-finder.js)');
+
+// One session through two sources: laps a source switch sends twice are kept once, under the first key.
+$rmNow = (int) floor(microtime(true) * 1000) - 3600000;
+$rmCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '979', 'base_km' => 0]);
+$rmEvent = $a->insert('events', ['name' => 'Red Mist race', 'start_date' => gmdate('Y-m-d', intdiv($rmNow, 1000)), 'end_date' => gmdate('Y-m-d', intdiv($rmNow, 1000)),
+	'race_monitor_race' => '9900', 'redmist_event' => 540]);
+$rmEntry = $a->insert('event_entries', ['event_id' => $rmEvent, 'asset_id' => $rmCar, 'race_number' => '979']);
+$rmPlan = $a->insert('strategy_plans', ['event_id' => $rmEvent, 'entry_id' => $rmEntry, 'name' => 'Race', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($rmNow), 'timing_seq_base' => 0]);
+// Lap n crossed at start + n × 150 s. Red Mist's race time and crossing run 0.3 s and 0.4 s off Race Monitor's.
+$rmLap = fn (int $n, int $skew = 0) => ['lap' => $n, 'lap_ms' => 150000, 'total_ms' => $n * 150000 + $skew, 'crossed_ms' => $rmNow + $n * 150000 + $skew];
+$rmRows = fn () => $a->all('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $rmPlan]);
+$rmT = new Timing($a);
+$r = $rmT->record($a->find('strategy_plans', $rmPlan), $rmCar, '979', 'redmist:540:35', 'Sunday - 7 hour', [$rmLap(1), $rmLap(2), $rmLap(3)]);
+check($r['recorded'] === 3 && $r['filled'] === 3 && $r['session'] === 'redmist:540:35'
+	&& $a->column('SELECT DISTINCT source FROM timing_laps WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar]) === ['redmist'],
+	'red mist: its laps are kept (marked as Red Mist\'s) and fill the lap log');
+// Red Mist goes quiet; Race Monitor takes over and sends what it holds: laps 3 and 4.
+$r = $rmT->record($a->find('strategy_plans', $rmPlan), $rmCar, '979', 'rm:9900:2', 'Race', [$rmLap(3, -300), $rmLap(4, -300)]);
+check($r['session'] === 'redmist:540:35' && $r['recorded'] === 1 && $r['filled'] === 1 && $r['note'] === null,
+	'source switch: Race Monitor\'s lap 3 is Red Mist\'s lap 3 (same lap, race time within 2 s): kept once, and lap 4 fills on');
+check((int) $a->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar]) === 4 && count($rmRows()) === 4
+	&& $a->value("SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :c AND alias_key = 'rm:9900:2'", ['c' => $rmCar]) === 'redmist:540:35',
+	'source switch: four laps, four rows; Race Monitor\'s key is noted as an alias of Red Mist\'s');
+// Later Race Monitor laps carry no overlap, and still go on under Red Mist's key; Red Mist back with laps 4–6: only 6 is new.
+$r = $rmT->record($a->find('strategy_plans', $rmPlan), $rmCar, '979', 'rm:9900:2', 'Race', [$rmLap(5, -300)]);
+check($r['session'] === 'redmist:540:35' && $r['recorded'] === 1 && count($rmRows()) === 5, 'an alias\'s later laps go on under the session\'s key');
+$r = $rmT->record($a->find('strategy_plans', $rmPlan), $rmCar, '979', 'redmist:540:35', 'Sunday - 7 hour', [$rmLap(4), $rmLap(5), $rmLap(6)]);
+check($r['recorded'] === 1 && $r['filled'] === 1 && array_map('intval', array_column($rmRows(), 'seq')) === [1, 2, 3, 4, 5, 6],
+	'switching back: laps Race Monitor already sent aren\'t counted again');
+check((int) $a->value('SELECT COUNT(DISTINCT lap_no) FROM timing_laps WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar]) === 6
+	&& (int) $a->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar]) === 6, 'every lap once');
+// The backup joins late: no lap in common, but the same start of session (crossed less race time): still one session.
+$rmCar2 = $a->insert('assets', ['kind' => 'car', 'nickname' => '979b', 'base_km' => 0]);
+$rmEntry2 = $a->insert('event_entries', ['event_id' => $rmEvent, 'asset_id' => $rmCar2, 'race_number' => '980']);
+$rmPlan2 = $a->insert('strategy_plans', ['event_id' => $rmEvent, 'entry_id' => $rmEntry2, 'name' => 'Race B', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($rmNow), 'timing_seq_base' => 0]);
+$rmT->record($a->find('strategy_plans', $rmPlan2), $rmCar2, '980', 'redmist:540:35', 'Sunday - 7 hour', [$rmLap(1), $rmLap(2), $rmLap(3)]);
+$r = $rmT->record($a->find('strategy_plans', $rmPlan2), $rmCar2, '980', 'rm:9900:2', 'Race', [$rmLap(6, 1200), $rmLap(7, 1200)]);
+$rm2Rows = $a->all('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $rmPlan2]);
+check($r['session'] === 'redmist:540:35' && $r['recorded'] === 2 && $r['filled'] === 2 && $r['note'] === null && count($rm2Rows) === 7 && $rm2Rows[3]['lap_ms'] === null && (int) $rm2Rows[5]['lap_ms'] === 150000,
+	'source switch with no lap in common: the backup\'s laps 6 and 7 go on the same session (blank rows for the 4 and 5 neither sent)');
+// Not the same session: same lap number and race time, but crossed an hour apart (another session's lap 1).
+$r = $rmT->record(null, $rmCar, '979', 'rm:9900:3', 'Other', [['lap' => 1, 'lap_ms' => 150000, 'total_ms' => 150000, 'crossed_ms' => $rmNow + 150000 + 3000000]]);
+check($r['session'] === 'rm:9900:3' && $r['recorded'] === 1, 'a lap that only looks like a kept one (crossed far apart) isn\'t taken for it');
+// Same source, another session: never an alias (Race Monitor's next session is a new session).
+$r = $rmT->record(null, $rmCar, '979', 'redmist:540:36', 'Next', [$rmLap(2)]);
+check($r['session'] === 'redmist:540:36', 'the same source\'s other session is never an alias');
+check((int) $b->value('SELECT COUNT(*) FROM timing_session_aliases WHERE team_id = :team_id') === 0, 'another team sees no aliases');
+// Two first posts raced: Race Monitor's laps were stored under its own key, then Red Mist's key was noted as its alias.
+// Race Monitor's next laps match Red Mist's kept ones, but never alias back: no cycle, its key is the session's.
+$rmCar3 = $a->insert('assets', ['kind' => 'car', 'nickname' => '979c', 'base_km' => 0]);
+$rmT->record(null, $rmCar3, '981', 'redmist:540:50', 'R', [$rmLap(1)]);
+$rmT->record(null, $rmCar3, '981', 'rm:9900:50', 'R', [['lap' => 2] + $rmLap(2, -300)]);
+$a->execute('DELETE FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmCar3]);
+$a->execute("UPDATE timing_laps SET session_key = 'rm:9900:50' WHERE team_id = :team_id AND asset_id = :c AND lap_no = 2", ['c' => $rmCar3]);
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'redmist:540:50', 'rm:9900:50', UTC_TIMESTAMP())", ['c' => $rmCar3]);
+$r = $rmT->record(null, $rmCar3, '981', 'rm:9900:50', 'R', [$rmLap(3, -300)]);
+check($r['session'] === 'rm:9900:50' && $a->value("SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :c AND alias_key = 'rm:9900:50'", ['c' => $rmCar3]) === null,
+	'aliases: a key whose kept twin is already its alias is never aliased back (no cycle)');
+$r = $rmT->record(null, $rmCar3, '981', 'redmist:540:50', 'R', [$rmLap(4)]);
+check($r['session'] === 'rm:9900:50', 'aliases: the twin\'s later laps go on under the session\'s key');
+// A sheet that took its session from a key which later became an alias still fills from that session, under either key.
+$rmCar4 = $a->insert('assets', ['kind' => 'car', 'nickname' => '979d', 'base_km' => 0]);
+$rmEntry4 = $a->insert('event_entries', ['event_id' => $rmEvent, 'asset_id' => $rmCar4, 'race_number' => '982']);
+$rmPlan4 = $a->insert('strategy_plans', ['event_id' => $rmEvent, 'entry_id' => $rmEntry4, 'name' => 'Race D', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($rmNow), 'timing_seq_base' => 0,
+	'timing_session' => 'rm:9900:77']);
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'rm:9900:77', 'redmist:540:77', UTC_TIMESTAMP())", ['c' => $rmCar4]);
+$r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'redmist:540:77', 'R', [$rmLap(1), $rmLap(2)]);
+check($r['filled'] === 2 && $r['note'] === null, 'aliases: a sheet set from a key that became an alias fills from the session\'s key');
+$r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'rm:9900:77', 'R', [$rmLap(3, -300)]);
+check($r['filled'] === 1 && $r['note'] === null, 'aliases: and from the alias itself');
+$r = $rmT->record($a->find('strategy_plans', $rmPlan4), $rmCar4, '982', 'redmist:540:78', 'Next', [['crossed_ms' => $rmNow + 1800000 + 150000] + $rmLap(1)]);
+check($r['filled'] === 0 && is_string($r['note']) && str_contains($r['note'], 'earlier timing session'), 'aliases: another session is still refused');
+// The debrief's official class best is kept under the session's key; a sheet naming the alias finds it.
+$rmT->classBest('redmist:540:77', 'R', ['class' => 'GTO', 'ms' => 149000, 'car' => '1', 'name' => 'Quick']);
+$a->update('strategy_plans', $rmPlan4, ['timing_class' => 'GTO']);
+$rmCb = (new Debrief($a))->classBest($a->find('strategy_plans', $rmPlan4));
+check($rmCb !== null && $rmCb['ms'] === 149000 && $rmCb['source'] === 'official', 'aliases: the debrief finds the class best of a sheet whose session is an alias');
+// Laps filled under a key before it became an alias still place the next lap by number: lap 4 after lap 2 is row 4, not row 3.
+$rmCar5 = $a->insert('assets', ['kind' => 'car', 'nickname' => '979e', 'base_km' => 0]);
+$rmEntry5 = $a->insert('event_entries', ['event_id' => $rmEvent, 'asset_id' => $rmCar5, 'race_number' => '983']);
+$rmPlan5 = $a->insert('strategy_plans', ['event_id' => $rmEvent, 'entry_id' => $rmEntry5, 'name' => 'Race E', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000, 'timing_fill' => 1, 'timing_from_at' => Telemetry::dt($rmNow), 'timing_seq_base' => 0]);
+$rmT->record($a->find('strategy_plans', $rmPlan5), $rmCar5, '983', 'rm:9900:88', 'R', [$rmLap(1), $rmLap(2)]);
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'rm:9900:88', 'redmist:540:88', UTC_TIMESTAMP())", ['c' => $rmCar5]);
+$rmT->record($a->find('strategy_plans', $rmPlan5), $rmCar5, '983', 'redmist:540:88', 'R', [$rmLap(4)]);
+$rm5Rows = $a->all('SELECT seq, lap_ms FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL ORDER BY seq', ['p' => $rmPlan5]);
+check(count($rm5Rows) === 4 && (int) $rm5Rows[3]['seq'] === 4 && (int) $rm5Rows[3]['lap_ms'] === 150000 && $rm5Rows[2]['lap_ms'] === null,
+	'aliases: a lap after laps filled under the alias goes by lap number (lap 4 on row 4)');
+
+// The run sheet: Red Mist first, Race Monitor as backup, and the scripts that do it.
+$rmSheet = $tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer, null, null, ['view' => 'sheet'])->body;
+check(str_contains($rmSheet, '&quot;redmist&quot;:540') || str_contains($rmSheet, '"redmist":540'), 'run sheet: the field timing boot carries the Red Mist event');
+check(str_contains($rmSheet, 'js/msgpack.js') && str_contains($rmSheet, 'js/redmist.js') && str_contains($rmSheet, 'js/timing-source.js') && str_contains($rmSheet, 'Red Mist (Race Monitor as backup)'),
+	'run sheet: loads the Red Mist client and the source choice, and names both sources');
+$rmEventOnly = $a->insert('events', ['name' => 'Red Mist only', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06', 'redmist_event' => 485]);
+$rmPlanOnly = $a->insert('strategy_plans', ['event_id' => $rmEventOnly, 'name' => 'R', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000]);
+$rmBoot = \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
+check($rmBoot !== null && $rmBoot['redmist'] === 485 && $rmBoot['race'] === null, 'run sheet: an event with only a Red Mist event has live timing');
+$rmNone = $a->insert('events', ['name' => 'Nothing', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06']);
+check(\RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmNone), $a->find('strategy_plans', $rmPlanOnly), null, 0, null) === null, 'run sheet: neither source, no live timing');
+
+// A Red Mist token for the browser, minted from the team's developer credentials; the secret never leaves the server.
+$rmCfg = new ReflectionProperty(Config::class, 'values');
+$rmCfgSaved = $rmCfg->getValue();
+check($rmBoot['redmistToken'] === null && $tsJ($tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', $tsViewer)) === ['token' => null, 'expires_utc' => null],
+	'red mist token: without credentials, none (the page reads anonymously)');
+Config::set($rmCfgSaved + ['redmist' => ['client_id' => 'rw-test-client', 'client_secret' => 's3cret-value', 'token_url' => 'https://auth.test/token']]);
+$rmPosts = [];
+$rmAnswer = ['status' => 200, 'body' => json_encode(['access_token' => 'tok-1', 'expires_in' => 300, 'token_type' => 'Bearer'])];
+\RaceWorks\RedMistToken::$post = function (string $url, array $form) use (&$rmPosts, &$rmAnswer) { $rmPosts[] = [$url, $form]; return $rmAnswer; };
+$rmTok = $tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', $tsViewer);
+$rmTokJ = $tsJ($rmTok);
+check($rmTok->status === 200 && $rmTokJ['token'] === 'tok-1' && array_keys($rmTokJ) === ['token', 'expires_utc'] && abs(strtotime($rmTokJ['expires_utc']) - (time() + 300)) <= 5
+	&& ($rmTok->headers['Cache-Control'] ?? '') === 'no-store' && !str_contains($rmTok->body, 's3cret'),
+	'red mist token: a viewer gets only {token, expires_utc}, not cached by the browser, never the secret');
+check(count($rmPosts) === 1 && $rmPosts[0][0] === 'https://auth.test/token' && $rmPosts[0][1] === ['grant_type' => 'client_credentials', 'client_id' => 'rw-test-client', 'client_secret' => 's3cret-value'],
+	'red mist token: minted with the client-credentials grant');
+$tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', $tsEngineer);
+check(count($rmPosts) === 1, 'red mist token: kept and shared until near its expiry');
+check(\RaceWorks\RedMistToken::get(time() + 271) !== null && count($rmPosts) === 2 && \RaceWorks\RedMistToken::get(time() + 200)['token'] === 'tok-1',
+	'red mist token: minted again 30 s before it expires');
+$rmAnswer = ['status' => 401, 'body' => '{"error":"unauthorized_client"}'];
+check(\RaceWorks\RedMistToken::get(time() + 1000) === null && $tsJ($tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', $tsViewer))['token'] === 'tok-1',
+	'red mist token: refused, none (a still-good kept one is used meanwhile)');
+check($tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', null)->status !== 200, 'red mist token: not for anyone signed out');
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = '';
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+$rmBootTok = \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
+check($rmBootTok['redmistToken'] === '/strategy/' . $rmPlanOnly . '/redmist-token'
+	&& \RaceWorks\Controllers\StrategyController::fieldTimingBoot(['redmist_event' => null] + $a->find('events', $rmEvent), $a->find('strategy_plans', $rmPlan), null, 0, null)['redmistToken'] === null,
+	'run sheet: the boot names the token route when there are credentials and a Red Mist event');
+Config::set($rmCfgSaved + ['redmist' => ['client_id' => 'rw-other-client', 'client_secret' => 'other', 'token_url' => 'https://auth.test/token']]);
+$rmAnswer = ['status' => 200, 'body' => json_encode(['access_token' => 'tok-2', 'expires_in' => 300])];
+$rmPostsBefore = count($rmPosts);
+check(\RaceWorks\RedMistToken::get()['token'] === 'tok-2' && count($rmPosts) === $rmPostsBefore + 1 && $rmPosts[count($rmPosts) - 1][1]['client_id'] === 'rw-other-client',
+	'red mist token: new credentials never get the old ones\' token');
+\RaceWorks\RedMistToken::$post = null;
+Config::set($rmCfgSaved);
+
+// Our car's pit stops from Red Mist's pit report (Exports/GetPitStops): the session comes from the sheet's own Red Mist laps.
+$rmPitReport = file_get_contents(__DIR__ . '/fixtures/redmist-pitstops-35.json');
+$rmPitCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'pit979', 'base_km' => 0]);
+$rmPitEvent = $a->insert('events', ['name' => 'Pit report', 'start_date' => '2026-12-05', 'end_date' => '2026-12-07', 'redmist_event' => 540]);
+$rmPitEntry = $a->insert('event_entries', ['event_id' => $rmPitEvent, 'asset_id' => $rmPitCar, 'race_number' => '979']);
+$rmPitPlan = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'entry_id' => $rmPitEntry, 'name' => 'Race 2', 'race_length_ms' => 25200000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000]);
+$rmPitStopsCall = fn () => $tsCall('GET', '/strategy/' . $rmPitPlan . '/pit-stops.json', $tsViewer);
+check($rmPitStopsCall()->status === 404, 'pit stops: a sheet with no Red Mist laps has none');
+$rmPitTl = $a->insert('timing_laps', ['asset_id' => $rmPitCar, 'session_key' => 'redmist:540:35', 'source' => 'redmist', 'car_number' => '979', 'lap_no' => 1, 'lap_ms' => 150000, 'crossed_at' => Telemetry::dt(1796000000000)], false);
+$a->insert('strategy_laps', ['plan_id' => $rmPitPlan, 'seq' => 1, 'flag' => 'G', 'lap_ms' => 150000, 'timing_lap_id' => $rmPitTl]);
+$rmPitFetches = [];
+\RaceWorks\Http::$fetch = function (string $url) use (&$rmPitFetches, &$rmPitReport) { $rmPitFetches[] = $url; return $rmPitReport; };
+$rmPitRes = $rmPitStopsCall();
+$rmPitJ = $tsJ($rmPitRes);
+check($rmPitRes->status === 200 && $rmPitFetches === ['https://api.redmist.racing/status/Exports/GetPitStops?eventId=540&sessionId=35&format=json'],
+	'pit stops: fetched for the Red Mist event and session the sheet\'s laps were timed in, with no credentials');
+$rmPitByLap = array_column($rmPitJ['stops'], null, 'lap');
+check(array_keys($rmPitByLap) === [12, 40, 41, 64, 65, 91, 92, 102, 119], 'pit stops: our car\'s stops only, in lap order (cars 3 and 10 are in the report)');
+check($rmPitByLap[41]['durationMs'] === 137000 && $rmPitByLap[41]['inMs'] === null && $rmPitByLap[41]['outMs'] === null && $rmPitByLap[41]['endLap'] === 41,
+	'pit stops: a stop without entry times has its duration and no in or out');
+check($rmPitByLap[102]['endLap'] === 103 && $rmPitByLap[102]['durationMs'] === 94000 && $rmPitByLap[102]['inMs'] === 1796583602000 && $rmPitByLap[102]['outMs'] === 1796583696000,
+	'pit stops: a stop over two laps keeps both, with entry and exit as UTC ms (13:00:02 and 13:01:36 at UTC-6)');
+check($rmPitJ['live'] === false, 'pit stops: a finished session says so');
+db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE cache_key = 'rm-pits:540:35'");
+$rmPitStopsCall();
+check(count($rmPitFetches) === 1, 'pit stops: a finished session\'s report is kept for good, not fetched again');
+$rmPitLive = json_decode($rmPitReport, true);
+$rmPitLive['sessionStillLive'] = true;
+$rmPitReport = json_encode($rmPitLive);
+\RaceWorks\Http::$fetch = function (string $url) use (&$rmPitFetches, &$rmPitReport) { $rmPitFetches[] = $url; return $rmPitReport; };
+db()->run("DELETE FROM feed_cache WHERE cache_key = 'rm-pits:540:35'");
+$rmPitStopsCall();
+$rmPitStopsCall();
+check(count($rmPitFetches) === 2 && $tsJ($rmPitStopsCall())['live'] === true, 'pit stops: a live session\'s report is shared between requests inside its short cache time');
+db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 60 SECOND) WHERE cache_key = 'rm-pits:540:35'");
+$rmPitStopsCall();
+check(count($rmPitFetches) === 3, 'pit stops: and read again once that time has passed');
+\RaceWorks\Http::$fetch = fn (string $url) => null;
+db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 60 SECOND) WHERE cache_key = 'rm-pits:540:35'");
+check($rmPitStopsCall()->status === 200, 'pit stops: Red Mist unreachable, the last copy is used');
+db()->run("DELETE FROM feed_cache WHERE cache_key = 'rm-pits:540:35'");
+check($rmPitStopsCall()->status === 404, 'pit stops: Red Mist unreachable and nothing kept, 404');
+\RaceWorks\Http::$fetch = null;
+$rmPitNoCar = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'name' => 'No car', 'race_length_ms' => 3600000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000]);
+check($tsCall('GET', '/strategy/' . $rmPitNoCar . '/pit-stops.json', $tsViewer)->status === 404, 'pit stops: a sheet with no car number has none');
+\RaceWorks\Http::$fetch = function (string $url) use (&$rmPitFetches, &$rmPitReport) { $rmPitFetches[] = $url; return $rmPitReport; };
+$rmPitSet = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'entry_id' => $rmPitEntry, 'name' => 'Set session', 'race_length_ms' => 3600000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000, 'timing_session' => 'redmist:540:36']);
+$rmPitFetches = [];
+$tsCall('GET', '/strategy/' . $rmPitSet . '/pit-stops.json', $tsViewer);
+check(count($rmPitFetches) === 1 && str_contains($rmPitFetches[0], 'sessionId=36'), 'pit stops: a sheet set to a Red Mist session uses it, with or without laps');
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'rm:540:7', 'redmist:540:37', UTC_TIMESTAMP())", ['c' => $rmPitCar]);
+$a->execute('UPDATE strategy_plans SET timing_session = :k WHERE id = :id AND team_id = :team_id', ['k' => 'rm:540:7', 'id' => $rmPitSet]);
+$rmPitFetches = [];
+$tsCall('GET', '/strategy/' . $rmPitSet . '/pit-stops.json', $tsViewer);
+check(count($rmPitFetches) === 1 && str_contains($rmPitFetches[0], 'sessionId=37'), 'pit stops: a Race Monitor-style key that is an alias of a Red Mist session reads that session');
+\RaceWorks\Http::$fetch = null;
+// ChampCar's feed has no Flagtronics pit data: Red Mist answers 404 with a problem-details body (real, tests/fixtures/redmist-vir-575-meta.json).
+$rmChampMeta = json_decode((string) file_get_contents(__DIR__ . '/fixtures/redmist-vir-575-meta.json'), true);
+$rmChampPlan = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'entry_id' => $rmPitEntry, 'name' => 'ChampCar', 'race_length_ms' => 28800000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000, 'timing_session' => 'redmist:575:46']);
+$rmChampFetches = [];
+$rmChampDone = false;
+\RaceWorks\Http::$fetch = function (string $url) use (&$rmChampFetches, &$rmChampDone) {
+	$rmChampFetches[] = $url;
+	return str_contains($url, 'GetAvailability') ? json_encode(['sessionCompleted' => $rmChampDone, 'pitReportAvailable' => false, 'carNumbers' => []]) : null;
+};
+$rmChampPits = function () use (&$rmChampFetches) { return count(array_filter($rmChampFetches, fn ($u) => str_contains($u, 'GetPitStops'))); };
+$rmChampRes = $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
+check($rmChampRes->status === 404 && $rmChampPits() === 1 && str_contains($rmChampFetches[0], 'eventId=575&sessionId=46'), 'pit stops: a series with no pit report (Red Mist 404) has none, so the window shows its total as a dash');
+$tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
+$tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
+check($rmChampPits() === 1 && count($rmChampFetches) === 2, 'pit stops: "no pit data" while the session is live is remembered: a second request inside the window makes no fetch');
+db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 60 SECOND) WHERE cache_key = 'rm-pits:575:46'");
+$rmChampDone = true;
+$tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
+check($rmChampPits() === 2, 'pit stops: and asked again after the window');
+db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE cache_key = 'rm-pits:575:46'");
+$tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
+check($rmChampPits() === 2 && $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer)->status === 404, 'pit stops: once the session is over, "no pit data" is kept for good');
+// A miss that isn't Red Mist saying "no report" (a timeout after the session ended, or availability unreachable) is asked again after 30 s.
+$rmTimeoutPlan = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'entry_id' => $rmPitEntry, 'name' => 'Timeout', 'race_length_ms' => 28800000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000, 'timing_session' => 'redmist:575:47']);
+$rmTimeoutFetches = [];
+foreach ([['sessionCompleted' => true, 'pitReportAvailable' => true], null] as $rmAvail) {
+	db()->run("DELETE FROM feed_cache WHERE cache_key = 'rm-pits:575:47'");
+	$rmTimeoutFetches = [];
+	\RaceWorks\Http::$fetch = function (string $url) use (&$rmTimeoutFetches, $rmAvail) { $rmTimeoutFetches[] = $url; return str_contains($url, 'GetAvailability') && $rmAvail !== null ? json_encode($rmAvail) : null; };
+	$tsCall('GET', '/strategy/' . $rmTimeoutPlan . '/pit-stops.json', $tsViewer);
+	$tsCall('GET', '/strategy/' . $rmTimeoutPlan . '/pit-stops.json', $tsViewer);
+	$first = count(array_filter($rmTimeoutFetches, fn ($u) => str_contains($u, 'GetPitStops')));
+	db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE cache_key = 'rm-pits:575:47'");
+	$tsCall('GET', '/strategy/' . $rmTimeoutPlan . '/pit-stops.json', $tsViewer);
+	check($first === 1 && count(array_filter($rmTimeoutFetches, fn ($u) => str_contains($u, 'GetPitStops'))) === 2, 'pit stops: a fetch that failed after the session ended' . ($rmAvail === null ? ' (availability unreachable too)' : ' (Red Mist says the report exists)') . ' is asked again once the 30 s are up');
+}
+\RaceWorks\Http::$fetch = null;
+\RaceWorks\Http::$fetch = null;
+
+// The bridge's Red Mist items for an event timed only by Red Mist: filed by the event's Red Mist id.
+$rmBrNow = (int) floor(microtime(true) * 1000);
+$rmBrEvent = $a->insert('events', ['name' => 'Red Mist only today', 'start_date' => gmdate('Y-m-d', time() - 86400), 'end_date' => gmdate('Y-m-d', time() + 86400), 'redmist_event' => 777]);
+$rmBrCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'rm-only', 'base_km' => 0]);
+$a->insert('event_entries', ['event_id' => $rmBrEvent, 'asset_id' => $rmBrCar, 'race_number' => '61']);
+$rmBrLap = fn (int $n) => ['kind' => 'official_lap', 'race' => '', 'redmist_event' => 777, 'session_key' => 'redmist:777:4', 'session_name' => 'Race', 'car' => '61',
+	'lap' => $n, 'lap_ms' => 120000, 'total_ms' => $n * 120000, 'crossed_utc' => $rmBrNow - 600000 + $n * 120000];
+$r = (new Bridge($a))->timing(['items' => [$rmBrLap(1), $rmBrLap(2),
+	['kind' => 'official_flag', 'redmist_event' => 777, 'session_key' => 'redmist:777:4', 'flag' => 'Yellow', 'start_utc' => $rmBrNow - 5000],
+	['kind' => 'standing', 'redmist_event' => '777', 'session_key' => 'redmist:777:4', 'session_name' => 'Race', 'car' => '61', 'position' => 3, 'at_utc' => $rmBrNow],
+	['kind' => 'official_lap', 'redmist_event' => 778] + $rmBrLap(3), ['kind' => 'official_lap', 'redmist_event' => 'x7'] + $rmBrLap(3)]]);
+check($r['laps'] === 2 && $r['flags'] === 1 && $r['ignored'] === 2
+	&& $a->value('SELECT race FROM timing_flags WHERE team_id = :team_id AND session_key = :k', ['k' => 'redmist:777:4']) === 'redmist:777'
+	&& $a->value('SELECT race FROM timing_standings WHERE team_id = :team_id AND asset_id = :c', ['c' => $rmBrCar]) === 'redmist:777',
+	'bridge: an item with no race is filed by its Red Mist event (laps, flag and standing; flags under "redmist:<id>"); an unknown or malformed id is ignored');
+check((int) $b->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id AND session_key = :k', ['k' => 'redmist:777:4']) === 0
+	&& (new Bridge($b))->timing(['items' => [$rmBrLap(4)]])['ignored'] === 1, 'bridge: another team\'s Red Mist event id finds none of ours');
+$r = (new Bridge($a))->timing(['items' => [['race' => '9900', 'redmist_event' => 777, 'kind' => 'official_flag', 'session_key' => 'rm:9900:2', 'flag' => 'Green', 'start_utc' => $rmBrNow - 4000]]]);
+check($r['flags'] === 1 && $a->value('SELECT race FROM timing_flags WHERE team_id = :team_id AND session_key = :k', ['k' => 'rm:9900:2']) === '9900',
+	'bridge: a race that names an event wins over the Red Mist id');
+check(Timing::raceKey(['race_monitor_race' => '9900', 'redmist_event' => 540]) === '9900' && Timing::raceKey(['race_monitor_race' => '', 'redmist_event' => 540]) === 'redmist:540'
+	&& Timing::raceKey(['race_monitor_race' => null, 'redmist_event' => null]) === null, 'race key: Race Monitor\'s race, else the Red Mist event');
+
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
@@ -3936,6 +4407,20 @@ $stPlanNo = $a->insert('strategy_plans', ['event_id' => $stEvent, 'entry_id' => 
 $stSheet = $stCall('GET', '/strategy/' . $stPlan, $stEng, null, null, 'auto', ['view' => 'sheet'])->body;
 check(str_contains($stSheet, 'id="light-stream"') && str_contains($stSheet, 'id="pop-light-stream"') && str_contains($stSheet, 'js/stream-core.js') && str_contains($stSheet, 'data-can-edit="1"') && str_contains($stSheet, '/assets/' . $stCar . '/stream'), 'run sheet: a car with a stream gets the Stream light, its popover and the scripts');
 check(!str_contains($stCall('GET', '/strategy/' . $stPlanNo, $stEng, null, null, 'auto', ['view' => 'sheet'])->body, 'light-stream'), 'run sheet: a car with no stream has no Stream light');
+// The run sheet and the track map page get their scripts and stylesheet from one list (templates/strategy/_scripts.php).
+$scSrcs = fn (string $html) => preg_match_all('#<script src="[^"]*/js/([a-z0-9-]+)\.js[^"]*"#', $html, $m) ? $m[1] : [];
+$scHead = fn (string $html) => substr($html, 0, (int) strpos($html, '</head>'));
+foreach (['run sheet' => '/strategy/' . $stPlan, 'track map page' => '/strategy/' . $stPlan . '/map'] as $scName => $scPath) {
+	$scHtml = $stCall('GET', $scPath, $stEng, null, null, 'auto', ['view' => 'sheet'])->body;
+	$scList = array_filter($scSrcs($scHtml), fn ($f) => !in_array($f, ['nav-core', 'rw', 'list-core', 'lists'], true));
+	$scDup = array_keys(array_filter(array_count_values($scList), fn ($n) => $n > 1));
+	check($scDup === [] && count($scList) > 3, "{$scName}: no script is loaded twice: " . implode(', ', $scDup));
+	check(substr_count($scHead($scHtml), 'css/track-map.css') === 1 && substr_count($scHtml, 'css/track-map.css') === 1, "{$scName}: the track map stylesheet is linked once, in the head");
+	check(!array_diff($scList, array_map(fn ($f) => basename($f, '.js'), glob(RW_ROOT . '/public/js/*.js'))), "{$scName}: every script it names exists in public/js");
+}
+$scSheet = $scSrcs($stCall('GET', '/strategy/' . $stPlan, $stEng, null, null, 'auto', ['view' => 'sheet'])->body);
+check(in_array('stream', $scSheet, true) && in_array('strategy-panel', $scSheet, true) && !in_array('rmonitor', $scSheet, true), 'run sheet: the stream and race panels load for this plan, Race Monitor\'s reader does not without live timing');
+
 check(!str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer, null, null, 'auto', ['view' => 'sheet'])->body, 'data-can-edit="1"') && str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer, null, null, 'auto', ['view' => 'sheet'])->body, 'id="light-stream"'), 'run sheet: a viewer sees the light and status, without the mode buttons');
 $stState = $stJ($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng));
 check($stState['stream']['mode'] === 'arm' && $stState['stream']['status']['broadcast']['state'] === 'standby' && $stState['stream']['page'] === '/assets/' . $stCar . '/stream', 'run sheet: the state poll carries the stream (no second poll)');
@@ -4534,6 +5019,12 @@ $lsU = $lsFlash(['t' => 'ok', 'm' => '2 jobs marked done.', 'u' => ['action' => 
 check($lsU['undo'] === ['action' => '/jobs/bulk', 'fields' => ['action' => 'undone', 'ids' => ['a', 'b']]], 'flash: carries its Undo form');
 check($lsFlash(['t' => 'ok', 'm' => 'x', 'u' => ['action' => '//evil.example/x', 'fields' => []]])['undo'] === null && $lsFlash(['t' => 'ok', 'm' => 'x'])['undo'] === null, 'flash: an Undo for another site is dropped');
 
+// The settings forms the sheet's windows and Summary cards link to (plan-inputs-core.js, card-links-core.js): every field is on the plan form.
+$planFormFields = array_keys(Resources::get('plans')['fields'](null, ['id' => 'no-such-event', 'fueling' => 'jugs']));
+foreach (['tank_capacity_l', 'reserve_l', 'fuel_per_lap_l', 'race_length_ms', 'target_lap_ms', 'track_length_km', 'full_fill_seconds', 'start_fuel_l', 'required_stops', 'jug_fill_l', 'max_drive_ms'] as $f) {
+	check(in_array($f, $planFormFields, true), 'plan form: has the ' . $f . ' field the sheet links to');
+}
+
 // ── Plan revisions: a save that changes what a sheet reads reaches the open sheets ──
 $pvSeries = $a->insert('series', ['name' => 'PV series']);
 $pvEvent = $a->insert('events', ['name' => 'PV', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02', 'series_id' => $pvSeries]);
@@ -4647,11 +5138,159 @@ check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Fuel | tires 
 // ── Several editors on one run sheet: merges, conflicts, presence, the timing writer ──
 require __DIR__ . '/php/integration/record-locking.php';
 
-// The settings forms the sheet's windows and Summary cards link to (plan-inputs-core.js, card-links-core.js): every field is on the plan form.
-$planFormFields = array_keys(Resources::get('plans')['fields'](null, ['id' => 'no-such-event', 'fueling' => 'jugs']));
-foreach (['tank_capacity_l', 'reserve_l', 'fuel_per_lap_l', 'race_length_ms', 'target_lap_ms', 'track_length_km', 'full_fill_seconds', 'start_fuel_l', 'required_stops', 'jug_fill_l', 'max_drive_ms'] as $f) {
-	check(in_array($f, $planFormFields, true), 'plan form: has the ' . $f . ' field the sheet links to');
+// ── Members: who may change, reset or remove whom ──
+
+$mbMake = function (string $role, string $email, bool $alsoTeamB = false) use ($teamA, $teamB) {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'old-hash', 'created_at' => $now, 'updated_at' => $now]);
+	$mid = Uuid::v7();
+	db()->insert('team_members', ['id' => $mid, 'team_id' => $teamA, 'user_id' => $uid, 'role' => $role, 'created_at' => $now, 'updated_at' => $now]);
+	if ($alsoTeamB) {
+		db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamB, 'user_id' => $uid, 'role' => 'owner', 'created_at' => $now, 'updated_at' => $now]);
+	}
+	return $mid;
+};
+$mbPost = function (string $path, array $post, string $session) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $session;
+	$req = new Request('POST', $path, [], $post + ['_csrf' => hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key())], []);
+	try {
+		return \RaceWorks\Core\App::handle($req);
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return new Response('', $e->status);
+	}
+};
+$mbHash = fn (string $mid) => db()->value('SELECT u.password_hash FROM team_members m JOIN users u ON u.id = m.user_id WHERE m.id = :id', ['id' => $mid]);
+$mbRole = fn (string $mid) => db()->value('SELECT role FROM team_members WHERE id = :id', ['id' => $mid]);
+$mbAdmin = $tsUser('admin', 'mb-admin@example.com');
+$mbOwner = $tsUser('owner', 'mb-owner@example.com');
+$mbEng = $tsUser('engineer', 'mb-eng@example.com');
+$mbReset = fn (string $mid, string $session) => $mbPost('/settings/members/' . $mid . '/reset', [], $session);
+
+$mbOwn = $mbMake('owner', 'mb-owner2@example.com');
+$r = $mbReset($mbOwn, $mbAdmin);
+check($r->status === 403 && $mbHash($mbOwn) === 'old-hash', 'members: an admin cannot reset an owner\'s password');
+
+$mbShared = $mbMake('crew', 'mb-shared@example.com', true);
+$r = $mbReset($mbShared, $mbOwner);
+check($r->status === 403 && $mbHash($mbShared) === 'old-hash', 'members: a reset is refused when the account is also on another team, even for an owner');
+
+$mbOwn2 = $mbMake('owner', 'mb-owner3@example.com');
+$r1 = $mbPost('/settings/members/' . $mbOwn2, ['role' => 'viewer'], $mbAdmin);
+$r2 = $mbPost('/settings/members/' . $mbOwn2 . '/remove', [], $mbAdmin);
+check($r1->status === 403 && $r2->status === 403 && $mbRole($mbOwn2) === 'owner', 'members: an admin cannot demote or remove an owner who is not the last one');
+
+$mbAdm2 = $mbMake('admin', 'mb-admin2@example.com');
+$mbCrew = $mbMake('crew', 'mb-crew@example.com');
+$r1 = $mbReset($mbAdm2, $mbOwner);
+$r2 = $mbReset($mbCrew, $mbAdmin);
+check($r1->status === 200 && $mbHash($mbAdm2) !== 'old-hash' && $r2->status === 200 && $mbHash($mbCrew) !== 'old-hash', 'members: an owner can reset an admin\'s password, and an admin a crew member\'s');
+
+// Role change, reset and removal over each (caller, target) pair, [change, reset, remove]: a manager manages only lower ranks;
+// an owner also changes and removes a co-owner but can't reset one directly; an engineer manages no one.
+$mbRoles = ['owner', 'admin', 'manager', 'engineer', 'crew', 'viewer'];
+$mbAllowed = ['admin' => ['owner' => [0, 0, 0], 'admin' => [0, 0, 0]], 'owner' => ['owner' => [1, 0, 1], 'admin' => [1, 1, 1]], 'engineer' => []];
+foreach (['manager', 'engineer', 'crew', 'viewer'] as $low) {
+	$mbAllowed['admin'][$low] = [1, 1, 1];
+	$mbAllowed['owner'][$low] = [1, 1, 1];
 }
+foreach ($mbRoles as $t) {
+	$mbAllowed['engineer'][$t] = [0, 0, 0];
+}
+$mbSessions = ['admin' => $mbAdmin, 'owner' => $mbOwner, 'engineer' => $mbEng];
+$mbWrong = [];
+foreach ($mbAllowed as $caller => $targets) {
+	foreach ($targets as $target => $want) {
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-u-" . getmypid() . '@example.com');
+		$did = $mbPost('/settings/members/' . $mid, ['role' => $target === 'crew' ? 'viewer' : 'crew'], $mbSessions[$caller]);
+		$changed = $did->status === 303 && $mbRole($mid) !== $target;
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-r-" . getmypid() . '@example.com');
+		$reset = $mbReset($mid, $mbSessions[$caller]);
+		$resetDone = $reset->status === 200 && $mbHash($mid) !== 'old-hash';
+		$mid = $mbMake($target, "mb-t-{$caller}-{$target}-d-" . getmypid() . '@example.com');
+		$gone = $mbPost('/settings/members/' . $mid . '/remove', [], $mbSessions[$caller]);
+		$removed = $gone->status === 303 && $mbRole($mid) === null;
+		if ([(int) $changed, (int) $resetDone, (int) $removed] !== $want) {
+			$mbWrong[] = "{$caller} on {$target}: change " . (int) $changed . ', reset ' . (int) $resetDone . ', remove ' . (int) $removed;
+		}
+	}
+}
+check($mbWrong === [], 'members: role change, reset and removal follow the rank rule for every caller and target: ' . implode('; ', $mbWrong));
+
+// Nobody resets their own password here, whatever their role.
+$mbSelf = function (string $role, string $email) use ($tsUser, $mbReset, $mbHash) {
+	$session = $tsUser($role, $email);
+	$mid = db()->value('SELECT m.id FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e', ['e' => $email]);
+	return [$mbReset($mid, $session)->status, $mbHash($mid)];
+};
+check($mbSelf('admin', 'mb-self-admin@example.com') === [403, 'x'] && $mbSelf('owner', 'mb-self-owner@example.com') === [403, 'x'], 'members: a member cannot reset their own password, an owner included');
+
+// Only an owner makes owners, for anyone and for themselves.
+$mbSelfAdmin = db()->value('SELECT m.id FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e', ['e' => 'mb-self-admin@example.com']);
+$mbSelfSession = $tsUser('admin', 'mb-self-acts@example.com');
+$mbSelfMid = db()->value('SELECT m.id FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e', ['e' => 'mb-self-acts@example.com']);
+$mbLow = $mbMake('viewer', 'mb-promote@example.com');
+$r1 = $mbPost('/settings/members/' . $mbLow, ['role' => 'owner'], $mbAdmin);
+$r2 = $mbPost('/settings/members/' . $mbSelfMid, ['role' => 'owner'], $mbSelfSession);
+check($r1->status === 403 && $mbRole($mbLow) === 'viewer' && $r2->status === 403 && $mbRole($mbSelfMid) === 'admin', 'members: an admin cannot make anyone an owner, themselves included');
+// Strict rank: an admin acts on no admin, so not on their own row either (a role change, a demotion, removal).
+$r1 = $mbPost('/settings/members/' . $mbSelfMid, ['role' => 'crew'], $mbSelfSession);
+$r2 = $mbPost('/settings/members/' . $mbSelfMid . '/remove', [], $mbSelfSession);
+check($r1->status === 403 && $r2->status === 403 && $mbRole($mbSelfMid) === 'admin', 'members: an admin can neither re-role nor remove themselves here');
+
+// An account on another team is not attached by an email; a new email still makes a new account.
+$mbElsewhere = $mbMake('crew', 'mb-elsewhere@example.com', true);
+$mbUid = db()->value('SELECT user_id FROM team_members WHERE id = :id', ['id' => $mbElsewhere]);
+db()->delete('team_members', ['id' => $mbElsewhere]);
+$mbCount = fn (string $email) => (int) db()->value('SELECT COUNT(*) FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e AND m.team_id = :t', ['e' => $email, 't' => $teamA]);
+$r = $mbPost('/settings/members', ['email' => 'mb-elsewhere@example.com', 'role' => 'viewer'], $mbAdmin);
+check($r->status === 303 && $mbCount('mb-elsewhere@example.com') === 0 && (int) db()->value('SELECT COUNT(*) FROM team_members WHERE user_id = :u', ['u' => $mbUid]) === 1, 'members: adding an email whose account is on another team attaches nothing');
+$r = $mbPost('/settings/members', ['email' => 'mb-brand-new@example.com', 'name' => 'Brand New', 'role' => 'viewer'], $mbAdmin);
+check($r->status === 200 && $mbCount('mb-brand-new@example.com') === 1, 'members: adding a new email still creates the account and the membership');
+
+// An account left on no team is not handed to the next team with its old password: attaching it resets the password and signs its devices out.
+$mbOldPw = 'known-to-team-a';
+$mbAlice = $mbMake('crew', 'mb-alice-' . getmypid() . '@example.com');
+$mbAliceUid = db()->value('SELECT user_id FROM team_members WHERE id = :id', ['id' => $mbAlice]);
+db()->update('users', ['password_hash' => password_hash($mbOldPw, PASSWORD_DEFAULT), 'force_password_change' => 0], ['id' => $mbAliceUid]);
+$mbAliceSession = bin2hex(random_bytes(32));
+db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $mbAliceUid, 'team_id' => $teamA, 'token_hash' => hash('sha256', $mbAliceSession), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+	'created_at' => gmdate('Y-m-d H:i:s'), 'last_seen_at' => gmdate('Y-m-d H:i:s'), 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+$mbPost('/settings/members/' . $mbAlice . '/remove', [], $mbAdmin);
+$mbBOwner = bin2hex(random_bytes(32));
+$mbBUid = Uuid::v7();
+db()->insert('users', ['id' => $mbBUid, 'email' => 'mb-b-owner-' . getmypid() . '@example.com', 'name' => 'B', 'password_hash' => 'x', 'created_at' => gmdate('Y-m-d H:i:s'), 'updated_at' => gmdate('Y-m-d H:i:s')]);
+db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamB, 'user_id' => $mbBUid, 'role' => 'owner', 'created_at' => gmdate('Y-m-d H:i:s'), 'updated_at' => gmdate('Y-m-d H:i:s')]);
+db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $mbBUid, 'team_id' => $teamB, 'token_hash' => hash('sha256', $mbBOwner), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+	'created_at' => gmdate('Y-m-d H:i:s'), 'last_seen_at' => gmdate('Y-m-d H:i:s'), 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+$r = $mbPost('/settings/members', ['email' => 'mb-alice-' . getmypid() . '@example.com', 'role' => 'admin'], $mbBOwner);
+$mbAliceRow = db()->one('SELECT password_hash, force_password_change FROM users WHERE id = :id', ['id' => $mbAliceUid]);
+check($r->status === 200 && (int) db()->value('SELECT COUNT(*) FROM team_members WHERE user_id = :u AND team_id = :t', ['u' => $mbAliceUid, 't' => $teamB]) === 1
+	&& !password_verify($mbOldPw, $mbAliceRow['password_hash']) && (int) $mbAliceRow['force_password_change'] === 1
+	&& db()->value('SELECT revoked_at FROM user_sessions WHERE token_hash = :h', ['h' => hash('sha256', $mbAliceSession)]) !== null
+	&& str_contains($r->body, 'temporary password')
+	&& str_contains((string) db()->value("SELECT changes FROM audit_log WHERE entity_type = 'team_members' AND action = 'create' AND changes LIKE :e ORDER BY created_at DESC LIMIT 1", ['e' => '%mb-alice-' . getmypid() . '%']), '"password":"reset"'), 'members: attaching an account left on no team gives it a new password, signs its devices out and shows the password');
+
+// A member on several teams can still be re-roled and removed here: only a reset is refused for them.
+$mbMulti = $mbMake('crew', 'mb-multi@example.com', true);
+$r1 = $mbPost('/settings/members/' . $mbMulti, ['role' => 'viewer'], $mbAdmin);
+$r2 = $mbPost('/settings/members/' . $mbMulti . '/remove', [], $mbAdmin);
+check($r1->status === 303 && $r2->status === 303 && $mbRole($mbMulti) === null, 'members: a member on several teams can be given another role and removed here');
+
+// The screen offers what the server allows.
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $mbAdmin;
+$mbPage = \RaceWorks\Core\App::handle(new Request('GET', '/settings/members'))->body;
+$mbOwnerMid = db()->value('SELECT m.id FROM team_members m JOIN users u ON u.id = m.user_id WHERE u.email = :e', ['e' => 'mb-owner@example.com']);
+$mbCrewMid = $mbMake('crew', 'mb-shown@example.com');
+$mbPage2 = \RaceWorks\Core\App::handle(new Request('GET', '/settings/members'))->body;
+Auth::reset();
+$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $mbSelfSession;
+$mbPageSelf = \RaceWorks\Core\App::handle(new Request('GET', '/settings/members'))->body;
+check(!str_contains($mbPage, '/settings/members/' . $mbOwnerMid) && str_contains($mbPage2, '/settings/members/' . $mbCrewMid . '/reset') && str_contains($mbPage2, '/settings/members/' . $mbCrewMid . '/remove'), 'members: an admin\'s screen offers nothing on an owner and Save, Reset and Remove on a crew member');
+check(str_contains($mbPageSelf, '/settings/members/' . $mbCrewMid . '/reset') && !str_contains($mbPageSelf, '/settings/members/' . $mbSelfMid), 'members: an admin\'s own row offers no Reset, Save or Remove, while a crew member\'s offers Reset');
+check(Members::canManage('admin', 'owner') === false && Members::canManage('admin', 'admin') === false && Members::canManage('admin', 'manager') === true && Members::canManage('owner', 'owner') === true && Members::canManage('owner', 'owner', false, true) === false && Members::canManage('admin', 'crew', true, true) === false && Members::canManage('admin', 'crew', true) === true && Members::canManage('crew', 'viewer') === false && Members::canManage(null, 'viewer') === false, 'Members::canManage: the rule itself');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

@@ -320,4 +320,130 @@ test('readPick: what a person saved, or the defaults', () => {
 	assert.strictEqual(P.readPick({ on: [], laps: 99 }).laps, 5);
 });
 
+// ── Edges of the strip, the trail and the plan's numbers ────────────────────
+
+test('layout: a car level with us is behind us; one level with the farthest ghost still counts as within it', () => {
+	assert.deepStrictEqual(ids(P.layout(rel(['A', 0]), [G('now', 60)], null)), ['us', 'A', 'ghost:now']);
+	// Cars at 10, 20 and 60 s are within the 60 s ghost, so 2 more are kept: 80 and 100; 120 is counted out.
+	const r = P.layout(rel(['a', 10], ['b', 20], ['c', 60], ['d', 80], ['e', 100], ['f', 120]), [G('now', 60)], null);
+	assert.deepStrictEqual([r.hiddenBehind, r.hiddenAhead], [1, 0]);
+});
+
+test('layout: at most 16 cars behind us are shown, by default', () => {
+	const many = [];
+	for (let i = 1; i <= 20; i++) { many.push([`b${i}`, i]); }
+	const r = P.layout(rel(...many), [G('now', 30)], null);
+	assert.strictEqual(r.hiddenBehind, 4);
+});
+
+test('layout: cars under 5 % of the strip apart are pushed to 5 %; us alone sits in the middle', () => {
+	const r = P.layout(rel(['C', 1], ['D', 100]), [], null);
+	// Gaps 1 and 99 add to 100, so the minimum is 5: C sits 5 on a strip of 104.
+	near(r.items.find((i) => i.car === 'C').x, 5 / 104, 1e-9);
+	assert.strictEqual(P.layout([], [], null).items[0].x, 0.5);
+});
+
+test('dropsBehind: the cars from level with us to exactly the stop loss behind, nearest first, 3 shown by default', () => {
+	const d = P.dropsBehind(rel(['A', 0], ['B', 60], ['C', 61], ['D', -5], ['E', 30], ['F', 40], ['G', 50]), 60000);
+	assert.deepStrictEqual(d, { cars: ['A', 'E', 'F'], more: 2 });
+	assert.deepStrictEqual(P.dropsBehind(rel(['B', 60]), 60000).cars, ['B']);
+});
+
+test('carsBetween: from the ghost up to us, the car on the ghost counted and the one on us not; nearest first', () => {
+	const cars = [{ car: 'us', frac: 0.5 }, { car: 'on', frac: 0.3 }, { car: 'mid', frac: 0.4 }, { car: 'out', frac: 0.2 }];
+	assert.deepStrictEqual(P.carsBetween(0.5, 0.3, cars, 1), ['mid', 'on']);
+});
+
+test('trail: a sample exactly 5 minutes old stays; one older goes', () => {
+	let tr = P.pushTrail(null, 0, 0.1);
+	assert.strictEqual(P.pushTrail(tr, 300000, 0.2).length, 2);
+	assert.strictEqual(P.pushTrail(tr, 300001, 0.2).length, 1);
+});
+
+test('direction: 0.03 of a lap of movement settles it, less does not; one fix never does', () => {
+	const t = (net) => [{ t: 0, frac: 0, prog: 0 }, { t: 1, frac: net, prog: net }];
+	assert.strictEqual(P.direction(t(0.03)), 1);
+	assert.strictEqual(P.direction(t(0.02)), null);
+	assert.strictEqual(P.direction(t(-0.04)), -1);
+	assert.strictEqual(P.direction(t(0.25), { minLaps: 0.25 }), 1);
+	assert.strictEqual(P.direction([{ t: 0, frac: 0, prog: 0 }], { minLaps: 0 }), null);
+});
+
+test('ghostFrac: the trail stands for the car when it reaches back to the stop and was updated in the last 8 s', () => {
+	const tr = [{ t: 0, frac: 0, prog: 0 }, { t: 60000, frac: 0.5, prog: 0.5 }];
+	const g = P.ghostFrac({ ourFrac: 0.5, nowMs: 60000, lossMs: 60000, paceMs: null, trail: tr });
+	assert.deepStrictEqual([g.method, g.frac, g.laps, g.dir, g.dirKnown], ['trail', 0, 0.5, 1, true], 'the trail starts exactly at the stop');
+	assert.strictEqual(P.ghostFrac({ ourFrac: 0.5, nowMs: 68000, lossMs: 68000, paceMs: null, trail: tr }).method, 'trail', 'newest sample exactly 8 s old');
+	assert.strictEqual(P.ghostFrac({ ourFrac: 0.5, nowMs: 68001, lossMs: 68001, paceMs: null, trail: tr }), null, 'older than 8 s, and no pace');
+	assert.strictEqual(P.ghostFrac({ ourFrac: 0.5, nowMs: 60000, lossMs: 60001, paceMs: null, trail: tr }), null, 'the trail does not reach back far enough');
+});
+
+test('ghostFrac: a trail never puts the ghost a whole lap back; one fix is not a trail', () => {
+	const far = [{ t: 0, frac: 0, prog: 0 }, { t: 100000, frac: 0.5, prog: 1.5 }];
+	assert.strictEqual(P.ghostFrac({ ourFrac: 0.5, nowMs: 100000, lossMs: 100000, paceMs: null, trail: far }).laps, 0.999);
+	const g = P.ghostFrac({ ourFrac: 0.5, nowMs: 4000, lossMs: 4000, paceMs: 100000, trail: [{ t: 0, frac: 0.4, prog: 0 }] });
+	assert.strictEqual(g.method, 'pace');
+	assert.strictEqual(g.dirKnown, false);
+	near(g.frac, 0.46, 1e-9);
+});
+
+test('actions: costs are rounded to a tenth of a second; a loss that is 0, not finite or not a number is no figure', () => {
+	assert.strictEqual(P.actions({ greenLossMs: 75340, greenNote: 'the plan' })[0].source, 'Stop costs 75.3 s.\nFrom the plan.');
+	assert.strictEqual(P.actions({ greenLossMs: 75360, greenNote: 'the plan' })[0].source, 'Stop costs 75.4 s.\nFrom the plan.');
+	[0, -5, Infinity, NaN, '75000', null].forEach((v) => {
+		const a = P.actions({ greenLossMs: v, cautionFactor: 2 });
+		assert.strictEqual(a[0].lossMs, null, String(v));
+		assert.strictEqual(a[0].why, 'Box now: set the pit loss in the plan.');
+	});
+});
+
+test('actions: the laps option is rounded; 0 or none is 5', () => {
+	const l = (n) => P.actions({ greenLossMs: 70000, laps: n })[2];
+	assert.deepStrictEqual([l(2.6).label, l(2.6).name, l(2.6).laps], ['+3 laps', 'Box in 3 laps', 3]);
+	assert.strictEqual(l(0).label, '+5 laps');
+	assert.strictEqual(l(2.4).label, '+2 laps');
+});
+
+test('actions: under yellow needs a caution factor over 1, as a number', () => {
+	const y = (f) => P.actions({ greenLossMs: 90000, cautionFactor: f })[1];
+	assert.strictEqual(y(2).lossMs, 45000);
+	[1, '3', 0.5].forEach((f) => {
+		assert.strictEqual(y(f).lossMs, null, String(f));
+		assert.strictEqual(y(f).why, 'Box now under yellow: set the caution lap factor in the plan.');
+	});
+});
+
+test('actions: a fuel or fill stop is the pit lane and the stop; the plan\'s minimum stop only when it is longer', () => {
+	const inp = { greenLossMs: 75000, pitLaneMs: 20000, secsToAdd: 20, secsToFull: 40 };
+	const by = (o) => { const a = P.actions(Object.assign({}, inp, o)); return { fuel: a[3], full: a[4] }; };
+	assert.strictEqual(by({}).fuel.lossMs, 40000);
+	assert.strictEqual(by({}).fuel.source, 'Stop costs 40 s.\nPit lane 20 s + stop 20 s (fuel for the finish).\nNot counted: tyres, driver change.');
+	assert.strictEqual(by({}).full.source, 'Stop costs 60 s.\nPit lane 20 s + stop 40 s (a fill from the tank now).\nNot counted: tyres, driver change.');
+	assert.strictEqual(by({ minStopMs: 30000 }).fuel.lossMs, 50000);
+	assert.strictEqual(by({ minStopMs: 30000 }).fuel.source, 'Stop costs 50 s.\nPit lane 20 s + stop 30 s (the plan’s minimum stop).\nNot counted: tyres, driver change.');
+	assert.strictEqual(by({ minStopMs: 20000 }).fuel.source.indexOf('minimum'), -1, 'equal is not longer');
+	assert.strictEqual(by({ secsToFull: null }).fuel.lossMs, 40000, 'with no time to fill, the fuel for the finish stands alone');
+	assert.strictEqual(by({ secsToAdd: 50 }).fuel.lossMs, 60000, 'the tank fills before the finish needs are met: the shorter');
+});
+
+test('project: a rival due to stop in exactly the laps moved on loses its stop; one due a lap later does not', () => {
+	const o = (inLaps) => ({ laps: 3, ourPaceMs: 100000, paceMs: { A: 100000 }, due: { A: { inLaps, lossMs: 20000 } } });
+	assert.strictEqual(P.project([{ car: 'A', gapMs: 10000 }], o(3)).rel[0].gapMs, 30000);
+	assert.strictEqual(P.project([{ car: 'A', gapMs: 10000 }], o(4)).rel[0].gapMs, 10000);
+});
+
+test('compareItem: the loss is rounded to the second', () => {
+	assert.strictEqual(P.compareItem({ label: 'Now', place: 19, lossMs: 59600 }), 'Now P19 (60 s)');
+	assert.strictEqual(P.compareItem({ label: 'Now', place: 19, lossMs: 60400 }), 'Now P19 (60 s)');
+});
+
+test('readPick: laps from 1 to 50, rounded; anything else is 5; nothing saved is the default three', () => {
+	const l = (n) => P.readPick({ on: [], laps: n }).laps;
+	assert.deepStrictEqual([l(1), l(50), l(2.5), l(0.9), l(51), l(0)], [1, 50, 3, 5, 5, 5]);
+	assert.strictEqual(l(2.4), 2);
+	assert.deepStrictEqual(P.readPick({ on: ['now', 'bogus', 'full'] }).on, ['now', 'full']);
+	assert.deepStrictEqual(P.readPick(null), { on: ['now', 'yellow', 'laps'], laps: 5 });
+	assert.deepStrictEqual(P.readPick({ on: 'now' }), { on: ['now', 'yellow', 'laps'], laps: 5 });
+});
+
 console.log(passed + ' passed');

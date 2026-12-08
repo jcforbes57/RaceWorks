@@ -311,4 +311,127 @@ test('the lateral move is eased: no sideways step between frames', () => {
 	}
 });
 
+// ── Rules worked to numbers ─────────────────────────────────────────────────
+
+test('wrapDelta: halfway round is +0.5 either way, never -0.5; a step of 0.3 back stays 0.3 back', () => {
+	near(A.wrapDelta(0, 0.5), 0.5, 1e-12);
+	near(A.wrapDelta(0.5, 0), 0.5, 1e-12);
+	near(A.wrapDelta(0.5, 0.2), -0.3, 1e-12);
+	near(A.wrapDelta(0.9, 0.2), 0.3, 1e-12);
+});
+
+test('a fix a little behind the last is GPS jitter, not a negative speed: the speed and the dot hold', () => {
+	const c = A.newCar();
+	fix(c, 0.50, 0, { speed: 0.01 });
+	A.advance(c, 0, track);
+	fix(c, 0.49, 2000, { speed: 0.01 });
+	assert.strictEqual(c.v, 0.01);
+	const d = run(c, 2000, 4000);
+	assert.ok(d[d.length - 1] >= 0.49 + 0.01 * 1.5, 'it keeps running on at 0.01 laps/s');
+});
+
+test('speed measured from fixes: half the new speed is blended in, the first moving speed is taken whole', () => {
+	const c = A.newCar();
+	fix(c, 0.00, 0);
+	fix(c, 0.02, 2000);
+	near(c.v, 0.01, 1e-12, 'the first moving speed whole');
+	fix(c, 0.06, 4000);   // 0.02 laps/s
+	near(c.v, 0.015, 1e-12, 'half of 0.01 and half of 0.02');
+});
+
+test('stopped: under 2.5 m/s over 2 s (3000 m lap) is 0 and a car creeping 5.4 m is moving', () => {
+	const c = A.newCar();
+	fix(c, 0.10, 0, { speed: 0.01 });
+	fix(c, 0.10 + 4.5 / 3000, 2000);
+	assert.strictEqual(c.v, 0);
+	const m = A.newCar();
+	fix(m, 0.10, 0);
+	fix(m, 0.10 + 5.4 / 3000, 2000);
+	near(m.v, 0.0009, 1e-12);
+});
+
+test('two fixes are a speed only if 0.3 to 6 s apart', () => {
+	const seeded = (dt, f2) => { const c = A.newCar(); fix(c, 0, 0, { speed: 0.01 }); fix(c, f2, dt * 1000, { speed: 0.01 }); return c.v; };
+	near(seeded(0.2, 0.003), 0.01, 1e-12, '0.2 s apart say nothing of speed');
+	near(seeded(0.4, 0.006), 0.015, 1e-12, '0.4 s apart do');
+	near(seeded(6, 0.09), 0.015, 1e-12, '6 s apart do');
+	near(seeded(7, 0.075), 0.01, 1e-12, '7 s apart say too little');
+});
+
+test('the dot is capped at 1.8 times its target\'s speed catching up and 0.4 times it slowing', () => {
+	const vt = 0.01;
+	const setup = (offset) => {
+		const c = A.newCar();
+		fix(c, 0.5, 0, { speed: vt });
+		A.advance(c, 0, track);
+		c.p -= offset;
+		return c;
+	};
+	const stepsOf = (c, from, to) => {
+		const out = []; let prev = c.p;
+		for (let t = from; t <= to; t += FRAME) { A.advance(c, t, track); out.push(c.p - prev); prev = c.p; }
+		return out;
+	};
+	// 0.15 of a lap behind (less than the 0.2 that snaps): runs at up to 1.8 × 0.01.
+	const behind = stepsOf(setup(0.15), 16, 3000);
+	assert.ok(Math.max.apply(null, behind) <= vt * 1.8 * FRAME / 1000 + 1e-12, 'no faster than 1.8 × the target');
+	near(behind[behind.length - 1], vt * 1.8 * FRAME / 1000, 2e-6, 'and it gets there');
+	// 0.1 ahead: runs at 0.4 × 0.01, settled after 4 s.
+	const ahead = stepsOf(setup(-0.1), 16, 4000);
+	near(ahead[ahead.length - 1], vt * 0.4 * FRAME / 1000, 1e-7, 'the slowest it will run');
+});
+
+test('reduced motion: the dot is at the fix and does not go back to a fix behind it', () => {
+	const c = A.newCar();
+	fix(c, 0.50, 0);
+	A.advance(c, 0, track, { snap: true });
+	fix(c, 0.49, 2000);
+	A.advance(c, 2000, track, { snap: true });
+	assert.ok(c.d >= 0.5, 'held at ' + c.d);
+	fix(c, 0.52, 4000);
+	A.advance(c, 4000, track, { snap: true });
+	near(c.d, 0.52, 1e-12);
+});
+
+test('a dot more than 0.2 of a lap from its target snaps to it; less than that runs', () => {
+	const c = A.newCar();
+	fix(c, 0.5, 0, { speed: 0.01 });
+	A.advance(c, 0, track);
+	c.p = 0.2;
+	A.advance(c, 16, track);
+	near(c.p, 0.5, 1e-3);
+	c.p = 0.31;
+	A.advance(c, 32, track);
+	assert.ok(c.p < 0.33, 'a gap of 0.19 is run, not jumped: ' + c.p);
+});
+
+test('a stopped car\'s dot ahead of it comes back, closing 1 - e^(-dt/0.8 s) of the way', () => {
+	const c = A.newCar();
+	fix(c, 0.10, 0);
+	fix(c, 0.10, 2000);
+	A.advance(c, 2000, track);
+	near(c.p, 0.10, 1e-12);
+	c.p = 0.15;
+	A.advance(c, 2250, track);
+	near(c.p, 0.15 - 0.05 * (1 - Math.exp(-250 / 800)), 1e-9);
+});
+
+test('no outline: the dot eases 1 - e^(-dt/250 ms) of the way to its fix each frame, a frame counted as at most 250 ms', () => {
+	const c = A.newCar();
+	const f = (x, t) => A.observe(c, { xy: [x, 0], sig: 's' + t }, t, null);
+	f(0, 0);
+	A.advance(c, 0, null);
+	f(100, 100);
+	A.advance(c, 10000, null);
+	near(c.xy[0], 100 * (1 - Math.exp(-1)), 1e-9);
+});
+
+test('a fix\'s own place across the road fades onto the racing line over 1.2 s', () => {
+	const c = A.newCar();
+	fix(c, 0.1, 0, { lat: 5 });
+	const resid = 5 - track.lineOffset(0.1);
+	A.advance(c, 1200, track, { snap: true });
+	near(c.lat, track.lineOffset(c.d) + resid * Math.exp(-1), 1e-9);
+});
+
 console.log(passed + ' passed');

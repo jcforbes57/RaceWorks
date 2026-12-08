@@ -126,9 +126,9 @@ test('gaps: class position, the cars ahead and behind with their gaps', () => {
 	assert.strictEqual(g.position, 2);
 	assert.strictEqual(g.size, 3);
 	assert.strictEqual(g.ahead.number, '44');
-	assert.strictEqual(g.ahead.gapText, '5.0 s');
+	assert.strictEqual(g.ahead.gapText, '5.0');
 	assert.strictEqual(g.behind.number, '61');
-	assert.strictEqual(g.behind.gapText, '8.0 s');
+	assert.strictEqual(g.behind.gapText, '8.0');
 	assert.strictEqual(g.ahead.trend.dir, 'steady');
 	assert.strictEqual(g.ahead.trend.laps, 3, 'laps actually measured');
 });

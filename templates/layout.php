@@ -36,6 +36,8 @@ $menu = [
 	<link rel="stylesheet" href="<?= e(asset('css/rw.css')) ?>">
 	<script src="<?= e(asset('js/nav-core.js')) ?>" defer></script>
 	<script src="<?= e(asset('js/rw.js')) ?>" defer></script>
+	<script src="<?= e(asset('js/rw-time.js')) ?>" defer></script>
+	<script src="<?= e(asset('js/rw-dom.js')) ?>" defer></script>
 	<script src="<?= e(asset('js/list-core.js')) ?>" defer></script>
 	<script src="<?= e(asset('js/lists.js')) ?>" defer></script>
 	<?= $head ?? '' ?>

@@ -4,11 +4,11 @@
  */
 ?>
 <?php if (!empty($fieldTiming)): ?>
-<!-- The field, live from Race Monitor (public/js/rmonitor.js + field-timing.js) -->
+<!-- The field, live from Red Mist or Race Monitor (public/js/field-timing.js) -->
 <section class="field-timing" id="field-timing" aria-live="polite" data-window="field">
 	<div class="ft-head">
 		<h2>Field</h2>
-		<span class="ft-status muted small" id="ft-status">Looking for a live session on Race Monitor…</span>
+		<span class="ft-status muted small" id="ft-status">Looking for a live session…</span>
 	</div>
 	<div class="ft-us" id="ft-us"></div>
 	<div class="table-scroll">
