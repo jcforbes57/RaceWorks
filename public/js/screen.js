@@ -419,7 +419,14 @@
 		var head = p.group.element.querySelector('.dv-tabs-and-actions-container');
 		var cs = body ? window.getComputedStyle(body) : null;
 		var chrome = (head ? head.offsetHeight : 36) + (cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 22) + 2;
-		var want = L.fitHeight(root.offsetHeight, chrome, dockEl.clientHeight * 0.6);
+		// The window's other visible parts (the live-fuel note under the cards) are part of what has to fit.
+		var parts = 0;
+		Array.prototype.forEach.call(body ? body.querySelectorAll('[data-window-part="boxes"]') : [], function (n) {
+			if (n.hidden) { return; }
+			var ps = window.getComputedStyle(n);
+			parts += n.offsetHeight + (parseFloat(ps.marginTop) || 0) + (parseFloat(ps.marginBottom) || 0);
+		});
+		var want = L.fitHeight(root.offsetHeight + parts, chrome, dockEl.clientHeight * 0.6);
 		if (L.needsFit(p.group.api.height, want)) { p.group.api.setSize({ height: want }); }
 		return true;
 	}
@@ -438,6 +445,8 @@
 		if (root && !fitWatch && window.ResizeObserver) {
 			fitWatch = new ResizeObserver(function () { fitSummary(); });
 			fitWatch.observe(root);
+			var note = $('live-fuel-note');
+			if (note) { fitWatch.observe(note); }
 		}
 	}
 
