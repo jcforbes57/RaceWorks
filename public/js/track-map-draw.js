@@ -65,10 +65,9 @@
 
 	/**
 	 * Give a map's stage exactly the room its window has left: the window's height less
-	 * everything else in it (the header, the class chips, the lane line, a help block's
-	 * summary). The map is centred in that box, so it sits in the middle of the free
-	 * space and not of a box that runs past the window's edge; an open help block's text
-	 * scrolls below it. Redone whenever the window or anything beside the stage resizes.
+	 * everything else in it (the header, the class chips, the lane line). The map is centred
+	 * in that box, so it sits in the middle of the free space and not of a box that runs
+	 * past the window's edge. Redone whenever the window or anything beside the stage resizes.
 	 * when(): whether the window fills a dock panel now (else the stage keeps its CSS size).
 	 * Returns the function that does it (call it after a layout change you know of).
 	 */
@@ -80,8 +79,7 @@
 				if (c === stage) { return; }
 				var cs = c.ownerDocument.defaultView.getComputedStyle(c);
 				if (cs.display === 'none' || cs.position === 'absolute' || cs.position === 'fixed') { return; }
-				var h = c.classList.contains('help') && c.firstElementChild ? c.firstElementChild.offsetHeight : c.offsetHeight;
-				used += h + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+				used += c.offsetHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
 			});
 			var px = Math.max(minPx || 80, host.clientHeight - used);
 			stage.style.flex = '0 0 ' + Math.floor(px) + 'px';

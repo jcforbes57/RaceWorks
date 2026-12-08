@@ -160,7 +160,7 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 	}
 
 	// A map sits in the middle of the room its window has left, tall and narrow or short and wide: the stage ends where
-	// the lane line and help begin, and the drawn outline is centred in it.
+	// the lane line begins, and the drawn outline is centred in it.
 	const draw = fs.readFileSync(path.join(__dirname, '../../public/js/track-map-draw.js'), 'utf8');
 	for (const [w, h] of [[360, 800], [1000, 300]]) {
 		await test('the track map is centred in the free room of a ' + w + ' x ' + h + ' window', async () => {
@@ -168,7 +168,7 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 				+ '<details class="track-map" open data-window="track-map"><summary class="tm-head"><h2>Track map</h2></summary>'
 				+ '<div class="tm-bar"><div class="tm-classes"><button class="btn btn-small">ALL</button><button class="btn btn-small">GTO</button></div></div>'
 				+ '<div class="tm-stage"><svg class="tm-svg"></svg></div><p class="tm-lane muted small">Pit lane: #10 exiting.</p>'
-				+ '<details class="help"><summary>i</summary><div class="help-body"><p>' + 'Long help text. '.repeat(80) + '</p></div></details></details></div></div></body>');
+				+ '<div class="rw-help-src" hidden data-help="k"><div class="rw-help-body"><p>' + 'Long help text. '.repeat(80) + '</p></div></div></details></div></div></body>');
 			await page.addScriptTag({ content: draw });
 			await page.evaluate(() => {
 				const d = document.querySelector('details.track-map'), svg = d.querySelector('.tm-svg');
@@ -178,12 +178,12 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 			await page.waitForTimeout(200);
 			const m = await page.evaluate(() => {
 				const stage = document.querySelector('.tm-stage').getBoundingClientRect(), svg = document.querySelector('.tm-svg').getBoundingClientRect();
-				const lane = document.querySelector('.tm-lane').getBoundingClientRect(), helpEnd = document.querySelector('details.help > summary').getBoundingClientRect().bottom, host = document.querySelector('.dock-body').getBoundingClientRect();
+				const lane = document.querySelector('.tm-lane').getBoundingClientRect(), laneEnd = lane.bottom, host = document.querySelector('.dock-body').getBoundingClientRect();
 				const vb = document.querySelector('.tm-svg').viewBox.baseVal, sc = Math.min(svg.width / vb.width, svg.height / vb.height);
 				const drawnTop = svg.top + (svg.height - vb.height * sc) / 2, drawnBottom = drawnTop + vb.height * sc;
-				return { helpEnd, stageBottom: stage.bottom, laneTop: lane.top, hostBottom: host.bottom, above: drawnTop - stage.top, below: stage.bottom - drawnBottom };
+				return { laneEnd, stageBottom: stage.bottom, laneTop: lane.top, hostBottom: host.bottom, above: drawnTop - stage.top, below: stage.bottom - drawnBottom };
 			});
-			assert(m.helpEnd <= m.hostBottom + 1, 'the lane line and help summary are inside the window, so the stage did not take more than its room: ' + JSON.stringify(m));
+			assert(m.laneEnd <= m.hostBottom + 1, 'the lane line is inside the window, so the stage did not take more than its room: ' + JSON.stringify(m));
 			assert(Math.abs(m.above - m.below) < 3, 'equal room above and below the outline: ' + JSON.stringify(m));
 		});
 	}

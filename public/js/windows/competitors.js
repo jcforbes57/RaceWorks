@@ -66,8 +66,7 @@
 			set: FO ? FO.compare(session, focus, ours) : [] };
 	}
 
-	/** A window's explanation of its figures: behind a ⓘ (public/js/rw-help.js), closed until opened. */
-	/** A help block: a lead line, then bullets. Lines are an array (lead first), a { lead, items } object, or one string. */
+	/** A window's explanation of its figures, opened from the window's "?" (public/js/rw-help.js): a lead line, then bullets. Lines are an array (lead first), a { lead, items } object, or one string. */
 	function foot(body, id, text) {
 		var all = Array.isArray(text) ? text : text && typeof text === 'object' ? [text.lead].concat(text.items || []) : [text];
 		all = all.filter(function (x) { return typeof x === 'string' && x !== ''; });
@@ -1210,7 +1209,7 @@
 		if (caught) { notes.push(caught); }
 		if (gt) { notes.push(gt.why ? 'Pit ghost: ' + gt.why : ghostMapNote(gt, c.car, loss)); }
 		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
-		// The explanation sits behind a ⓘ like every window's, closed until opened.
+		// The explanation opens from the window's "?", like every window's.
 		foot(body, 'field-map-key', ['Every car at its live timing GPS fix, on the track outline.', '#' + c.car + ' is large. The comparison set is labelled. The rest are faded.', 'Colour is class. The chips above show one class or all.',
 			'Dashed outline: Red Mist marks the fix stale.', 'Cars in the pit lane are listed beside the map, with state and time in the pit.', 'Car pointer: a line from the track’s centre to our car.'].concat(notes));
 	}

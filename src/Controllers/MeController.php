@@ -28,9 +28,6 @@ final class MeController {
 		return $this->pref($request, UserPrefs::SHEET_FOLDS);
 	}
 
-		return $this->pref($request, UserPrefs::SHEET_HELP);
-	}
-
 	private function pref(Request $request, string $key): Response {
 		$userId = Auth::userId();
 		if ($userId === null) {
