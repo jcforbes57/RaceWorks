@@ -284,7 +284,7 @@
 		}
 		function stop(a, name, s) {
 			if (!posNum(i.pitLaneMs)) { a.why = name + ': set the pit-lane time in the plan.'; return; }
-			if (!posNum(s)) { a.why = name + ': set the stop time in the plan (full-fill seconds).'; return; }
+			if (!posNum(s)) { a.why = name + ': set the stop time in the plan.'; return; }
 			var ms = Math.max(s * 1000, posNum(i.minStopMs) ? i.minStopMs : 0);
 			a.lossMs = i.pitLaneMs + ms;
 			a.source = 'Stop costs ' + secs(a.lossMs) + '.\nPit lane ' + secs(i.pitLaneMs) + ' + stop ' + secs(ms) + (ms > s * 1000 ? ' (the plan\u2019s minimum stop)' : ' (' + (a.id === 'fuel' ? 'fuel for the finish' : 'a fill from the tank now') + ')') + '.\nNot counted: tyres, driver change.';

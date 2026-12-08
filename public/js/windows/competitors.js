@@ -724,11 +724,16 @@
 	/** The picker: which actions the ghost shows, N for "box in N laps", and why one is missing. */
 	function drawPicker(set, again) {
 		var wrap = el('div', 'pg-pick');
+		// Actions missing the same figure share one line: "Fuel only, Full fill: set the stop time in the plan."
+		var missing = [];
 		set.all.forEach(function (a) {
-			if (a.lossMs === null) {
-				wrap.appendChild(el('span', 'pg-off', a.why));
-				return;
-			}
+			if (a.lossMs !== null) { return; }
+			var at = a.why.indexOf(': '), reason = at < 0 ? a.why : a.why.slice(at + 2);
+			var hit = missing.filter(function (m) { return m.reason === reason; })[0];
+			if (hit) { hit.names.push(at < 0 ? a.name : a.why.slice(0, at)); } else { missing.push({ reason: reason, names: [at < 0 ? a.name : a.why.slice(0, at)] }); }
+		});
+		set.all.forEach(function (a) {
+			if (a.lossMs === null) { return; }
 			var lab = el('label');
 			lab.style.setProperty('--pgc', a.colour);
 			lab.title = a.source;
@@ -757,6 +762,7 @@
 				wrap.appendChild(sel);
 			}
 		});
+		missing.forEach(function (m) { wrap.appendChild(el('span', 'pg-off', m.names.join(', ') + ': ' + m.reason)); });
 		return wrap;
 	}
 
@@ -929,14 +935,15 @@
 
 		if (set) { body.appendChild(drawPicker(set, function () { redraw('pit-ghost'); })); }
 		foot(body, 'pit-ghost-help', { lead: 'Where we would rejoin the class if we pitted now, for each way of stopping.', items: [
-			'Rejoin: our class place after the stop. vs now: places lost.',
+			'Rejoin: our class place after the stop.',
+			'vs now: places lost against our place now.',
 			'Loses to: the cars that get ahead while we are in the pits.',
 			'Best: the highest rejoin place. If all match, it says no difference.',
 			'Strip: time runs left to right. Filled dot is us, hollow dots are the stops.',
 			'Ringed P: due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps. Hover it to see where its stop drops it.',
 			'Stop time: ' + loss.note + '.',
 			'Box in N laps: place is from the projected field, the dot sits on today’s gaps.',
-			'Under yellow: the green loss over the plan’s caution lap factor.',
+			'Under yellow: the stop costs less, since the field is slow.',
 			'Fuel only, Full fill: pit lane plus the longer of minimum stop and fuel time.',
 			'An action the plan has no figure for is left out, and says what to set.'
 		].concat(FR.laps(c.session, c.car) ? [FR.sourceNote(FR.laps(c.session, c.car).source)] : []) });
