@@ -9,7 +9,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright-core');
-const { test, counts } = require('./_lib.js');
+const { test, counts, sharedScripts } = require('./_lib.js');
 
 const pub = (f) => fs.readFileSync(path.join(__dirname, '../../public', f), 'utf8');
 const css = ['css/rw.css', 'css/screen.css'].map(pub).join('\n');
@@ -33,6 +33,7 @@ const rows = Array.from({ length: 8 }, (_, i) => ({ raceLap: i + 1, lap_ms: i ==
 		window.RWWindows = { byId: (id) => document.getElementById(id), register: (d) => { window.regs[d.id] = d; } };
 		window.RWHub = { forSheet: () => ({ get: (k) => (k === 'sheet' ? { rows: rows, summary: null, plan: {} } : null), on: () => {} }) };
 	}, rows);
+	await sharedScripts(page, path.join(__dirname, '../..'));
 	for (const f of ['js/strategy-engine.js', 'js/strategy-rivals.js', 'js/track-map-core.js', 'js/field-race.js', 'js/keep-view.js', 'js/extra-picks.js', 'js/windows/competitors.js']) {
 		await page.addScriptTag({ content: pub(f) });
 	}
