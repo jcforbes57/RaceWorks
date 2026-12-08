@@ -2098,6 +2098,7 @@ check((int) $b->value('SELECT COUNT(*) FROM timing_standings WHERE team_id = :te
 (new Bridge($a))->timing(['items' => [$lvStanding(['session_key' => 'rm:7777:5', 'class' => ''], $lvNow - 900)]]);
 (new Bridge($a))->timing(['items' => [$lvStanding(['session_key' => 'rm:7777:5', 'class' => '0'], $lvNow - 400)]]);
 check((int) $a->value("SELECT COUNT(*) FROM timing_standings WHERE team_id = :team_id AND session_key = 'rm:7777:5' AND class_name IS NULL") === 1, 'standing: a class of "0" after none is still none');
+$a->execute("DELETE FROM timing_standings WHERE team_id = :team_id AND session_key = 'rm:7777:5'");
 (new Bridge($a))->timing(['items' => [$lvStanding(['position' => 11, 'laps' => 13, 'ahead' => ['car' => '91', 'ms' => 2300], 'laps_to_go' => null], $lvNow - 400)]]);
 
 // Official laps, class best, flags and the driver, as RaceWorks already stores them.
