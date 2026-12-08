@@ -154,6 +154,39 @@ $rlSend($rlC, [$rlEdit($rlF1, ['notes' => 'box, 4 tires, tight'])]);
 $rlFClash = $rlSend($rlP, [$rlEdit($rlF1, ['notes' => 'box, 2 tires'])]);
 check(count($rlFClash['conflicts']) === 1 && $rlRow($rlF)['notes'] === 'box, 4 tires, tight', 'record locking: a note a person changed since still clashes');
 
+// What a tab sends after its first save landed while it edited the lap again: the body RWConflict.rebase and
+// settleLaps build (tests/conflict-core.test.js has the same cases), so the server's half of each case is here.
+// A field I changed that someone changed before my first save landed keeps its old base: it still clashes.
+$rlK = Uuid::v7();
+$rlSend($rlP, [['id' => $rlK, 'seq' => 30, 'flag' => 'G', 'lap_ms' => 95000, 'base' => []]]);
+$rlK0 = $rlLap($rlK);
+$rlSend($rlC, [$rlEdit($rlK0, ['fuel_added_l' => 20])]);
+$rlSend($rlP, [$rlEdit($rlK0, ['notes' => 'pit'])]);
+$rlK1 = $rlLap($rlK);
+$rlKRes = $rlSend($rlP, [array_merge($rlK1, ['fuel_added_l' => 25, 'base' => array_merge($rlK1, ['fuel_added_l' => null])])]);
+check(count($rlKRes['conflicts']) === 1 && ($rlKRes['conflicts'][0]['fields'][0]['path'] ?? null) === 'fuel_added_l' && (float) $rlRow($rlK)['fuel_added_l'] === 20.0,
+	'record locking: an edit made while my save was out still clashes with someone\'s change to the same field');
+// A stop reading I added while my save was out sits beside one someone else added: theirs survives.
+$rlS = Uuid::v7();
+$rlSend($rlP, [['id' => $rlS, 'seq' => 31, 'flag' => 'G', 'lap_ms' => 95000, 'is_pit' => 1, 'base' => []]]);
+$rlS0 = $rlLap($rlS);
+$rlSend($rlC, [$rlEdit($rlS0, ['stop_data' => ['readings' => ['FL' => ['kpa' => 180]]]])]);
+$rlSend($rlP, [$rlEdit($rlS0, ['notes' => 'pit'])]);
+$rlS1 = $rlLap($rlS);
+$rlSRes = $rlSend($rlP, [array_merge($rlS1, ['stop_data' => ['readings' => ['FL' => ['kpa' => 180], 'FR' => ['kpa' => 175]]], 'base' => $rlS1])]);
+$rlSData = json_decode((string) $rlRow($rlS)['stop_data'], true);
+check(!$rlSRes['conflicts'] && ($rlSData['readings']['FL']['kpa'] ?? null) == 180 && ($rlSData['readings']['FR']['kpa'] ?? null) == 175,
+	'record locking: a stop reading added while my save was out lands beside the one someone else added');
+// A new lap merged into someone's row and edited again is resent as that row: no clash with my own first save.
+$rlM = Uuid::v7();
+$rlSend($rlC, [['id' => $rlM, 'seq' => 32, 'flag' => 'G', 'lap_ms' => 96000, 'base' => []]]);
+$rlMine2 = Uuid::v7();
+$rlMRes = $rlSend($rlP, [['id' => $rlMine2, 'seq' => 32, 'flag' => 'G', 'lap_ms' => 96000, 'notes' => 'pit', 'base' => []]]);
+$rlM1 = $rlLap($rlM);
+$rlMAgain = $rlSend($rlP, [array_merge($rlM1, ['notes' => 'pit, fuel', 'base' => $rlM1])]);
+check(($rlMRes['merged_into'][$rlMine2] ?? null) === $rlM && !$rlMAgain['conflicts'] && $rlRow($rlM)['notes'] === 'pit, fuel',
+	'record locking: a lap merged into someone\'s row and edited again lands on that row without clashing with itself');
+
 // A checklist that sets the run sheet's start fuel is a person's change: it names them.
 $rlList = $a->insert('checklists', ['title' => 'RL pre-race', 'event_id' => $rlEvent, 'plan_id' => $rlPlan]);
 $rlItem = $a->insert('checklist_items', ['checklist_id' => $rlList, 'label' => 'Fuel loaded', 'spec' => json_encode(['link' => 'fuel_next'])]);
@@ -162,6 +195,13 @@ $rlWho = json_decode((string) $a->value('SELECT edited_fields FROM strategy_plan
 check($rlCk->status === 200 && (float) $a->value('SELECT start_fuel_l FROM strategy_plans WHERE team_id = :team_id AND id = :id', ['id' => $rlPlan]) === 44.0
 	&& $rlWho === (string) db()->value("SELECT id FROM users WHERE name = 'Cody' ORDER BY created_at DESC LIMIT 1"),
 	'record locking: a checklist setting the start fuel is recorded as that person\'s change to it');
+$rlPrev = $a->insert('strategy_plans', ['event_id' => $rlEvent, 'entry_id' => $rlEntry, 'name' => 'RL before', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000, 'mode' => 'practice', 'race_start_at' => '2026-11-01 12:00:00']);
+$rlPumpItem = $a->insert('checklist_items', ['checklist_id' => $rlList, 'label' => 'Pumped out', 'spec' => json_encode(['link' => 'pumpout'])]);
+$rlPump = $rlPost('/checklists/' . $rlList . '/items/' . $rlPumpItem, $rlP, ['status' => 'ok', 'value' => ['l' => 6]]);
+$rlPrevRow = $a->one('SELECT pumpout_l, edited_fields FROM strategy_plans WHERE team_id = :team_id AND id = :id', ['id' => $rlPrev]);
+check($rlPump->status === 200 && (float) $rlPrevRow['pumpout_l'] === 6.0 && (json_decode((string) $rlPrevRow['edited_fields'], true)['pumpout_l'][0] ?? null) === $rlPid,
+	'record locking: a checklist recording the pump-out names the person who posted it as the last to change it');
 
 // ── The plan's fields (Fuel plan window) ──
 $rlFp = $rlState($rlP)['plan'];
