@@ -167,4 +167,23 @@ test('a car that stops: the dot comes back to it and stays, though its GPS jitte
 	}
 });
 
+test('a car pulling away after a stop: the dot takes up its new speed from the first moving fix, not blended with the stop', () => {
+	const car = lapping(130, 30000);
+	const stopM = truthM(130, 30000);
+	let t = 30000, n = 200;
+	for (; t <= 40000; t += FRAME) {   // stopped 10 s
+		if (t % 2000 < FRAME) { A.observe(car, { frac: (stopM + (n % 2 ? 1 : -1)) / L, sig: 's' + n++, fixMs: t }, t, track); }
+		A.advance(car, t, track);
+	}
+	// Away again at the old pace from t = 40 s, along the profile from where it stopped.
+	const startPhase = mo.phase(stopM / L), at = (ms) => mo.frac(startPhase + (ms - 40000) / 1000 / 130) * L;
+	let worst = 0;
+	for (; t <= 50000; t += FRAME) {
+		if (t % 2000 < FRAME) { A.observe(car, { frac: at(t) / L, sig: 'g' + n++, fixMs: t }, t, track); }
+		A.advance(car, t, track);
+		if (t >= 44000) { worst = Math.max(worst, Math.abs(car.d * L - at(t))); }
+	}
+	assert.ok(worst < 30, 'from 4 s after pulling away the dot is within 30 m of the car: worst ' + worst.toFixed(0) + ' m');
+});
+
 console.log(passed + ' passed');

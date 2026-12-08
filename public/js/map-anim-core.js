@@ -193,7 +193,8 @@
 			car.v = 0;
 			car.haveV = true;
 		} else if (measured !== null) {
-			car.v = car.haveV ? car.v * (1 - SPEED_BLEND) + measured * SPEED_BLEND : measured;
+			// Pulling away from a stop: the first moving speed is taken whole, not blended with the stop's 0.
+			car.v = car.haveV && car.v > 0 ? car.v * (1 - SPEED_BLEND) + measured * SPEED_BLEND : measured;
 			car.haveV = true;
 		} else if (!car.haveV && fix.speed > 0) {
 			car.v = seed;
