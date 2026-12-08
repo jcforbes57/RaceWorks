@@ -36,7 +36,15 @@ $rlLap = function (string $id) use ($rlState, $rlP): ?array {
 };
 $rlRow = fn (string $id) => $a->one('SELECT * FROM strategy_laps WHERE team_id = :team_id AND id = :id', ['id' => $id]);
 // A lap as the page sends it: the stored copy with changes, and the copy it started from as the base.
-$rlEdit = fn (array $copy, array $changes) => array_merge($copy, $changes, ['base' => $copy, 'base_rev' => $copy['edit_rev']]);
+$rlEdit = fn (array $copy, array $changes) => array_merge($copy, $changes, ['base' => $copy]);
+// "Use mine" as the page sends it (conflict-core.js resolve): the same lap, its base moved to theirs where it clashed.
+$rlMine = function (array $sent, array $conflict): array {
+	$base = $conflict['kind'] === 'insert' ? [] : $sent['base'];
+	foreach ($conflict['fields'] as $f) {
+		$base[$f['path']] = $f['theirs'];
+	}
+	return ['id' => $conflict['record']['id'], 'base' => $base] + $sent;
+};
 $rlSend = fn (string $who, array $laps) => $tsJ($rlPost($rlUrl . '/laps', $who, ['laps' => $laps]));
 
 // ── Laps ──
@@ -94,6 +102,43 @@ $rlX1 = $rlLap($rlX);
 $rlSend($rlC, [$rlEdit($rlX1, ['deleted' => true])]);
 $rlEditGone = $rlSend($rlP, [$rlEdit($rlX1, ['fuel_save' => 1])]);
 check(($rlEditGone['conflicts'][0]['kind'] ?? null) === 'deleted_theirs' && $rlRow($rlX)['deleted_at'] !== null, 'record locking: editing a lap someone deleted asks first');
+
+// "Use mine" writes only what clashed, over theirs: everything else they changed stays.
+$rlU = Uuid::v7();
+$rlSend($rlP, [['id' => $rlU, 'seq' => 10, 'flag' => 'G', 'lap_ms' => 95000, 'base' => []]]);
+$rlU0 = $rlLap($rlU);
+$rlSend($rlC, [$rlEdit($rlU0, ['notes' => 'pit', 'fuel_added_l' => 20])]);
+$rlUSent = $rlEdit($rlU0, ['fuel_added_l' => 25]);
+$rlUClash = $rlSend($rlP, [$rlUSent]);
+$rlUMine = $rlSend($rlP, [$rlMine($rlUSent, $rlUClash['conflicts'][0])]);
+check(count($rlUClash['conflicts']) === 1 && !$rlUMine['conflicts'] && (float) $rlRow($rlU)['fuel_added_l'] === 25.0 && $rlRow($rlU)['notes'] === 'pit',
+	'record locking: "Use mine" on a lap writes the clashing field and keeps the other person\'s other changes');
+[$rlT1, $rlT2] = [Uuid::v7(), Uuid::v7()];
+$rlSend($rlC, [['id' => $rlT1, 'seq' => 11, 'flag' => 'G', 'lap_ms' => 96000, 'fuel_added_l' => 20, 'notes' => 'cody', 'base' => []]]);
+$rlTSent = ['id' => $rlT2, 'seq' => 11, 'flag' => 'G', 'lap_ms' => 97000, 'base' => []];
+$rlTClash = $rlSend($rlP, [$rlTSent]);
+$rlTMine = $rlSend($rlP, [$rlMine($rlTSent, $rlTClash['conflicts'][0])]);
+check(($rlTClash['conflicts'][0]['kind'] ?? null) === 'insert' && !$rlTMine['conflicts'] && (int) $rlRow($rlT1)['lap_ms'] === 97000
+	&& (float) $rlRow($rlT1)['fuel_added_l'] === 20.0 && $rlRow($rlT1)['notes'] === 'cody',
+	'record locking: "Use mine" on a lap logged twice writes my lap time into their row and keeps their fuel and note');
+
+// A note typed on a lap whose row is there counts as a change: a save from an older copy keeps it.
+$rlN = Uuid::v7();
+$rlSend($rlP, [['id' => $rlN, 'seq' => 12, 'flag' => 'G', 'lap_ms' => 95000, 'base' => []]]);
+$rlN0 = $rlLap($rlN);
+$rlPost($rlUrl . '/planned-note', $rlC, ['seq' => 12, 'note' => 'box next lap']);
+$rlSend($rlP, [$rlEdit($rlN0, ['fuel_save' => 1])]);
+check($rlRow($rlN)['notes'] === 'box next lap' && (int) $rlRow($rlN)['fuel_save'] === 1 && (int) $rlRow($rlN)['edit_rev'] >= 2,
+	'record locking: a note added by lap number to an existing row is kept when someone saves the lap from an older copy');
+
+// A new lap sent again after its first send landed (the reply was lost) keeps changes made to it in between.
+$rlR = Uuid::v7();
+$rlNew = ['id' => $rlR, 'seq' => 13, 'flag' => 'G', 'lap_ms' => 95000, 'base' => []];
+$rlSend($rlP, [$rlNew]);
+$rlSend($rlC, [$rlEdit($rlLap($rlR), ['fuel_added_l' => 18])]);
+$rlAgain = $rlSend($rlP, [$rlNew]);
+check(!$rlAgain['conflicts'] && in_array($rlR, $rlAgain['saved'], true) && (float) $rlRow($rlR)['fuel_added_l'] === 18.0 && (int) $rlRow($rlR)['lap_ms'] === 95000,
+	'record locking: a new lap resent after it landed keeps what someone changed on it meanwhile');
 
 // ── The plan's fields (Fuel plan window) ──
 $rlFp = $rlState($rlP)['plan'];

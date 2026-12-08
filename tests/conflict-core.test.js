@@ -41,9 +41,9 @@ test('the panel names who changed it and when, with theirs and mine per field', 
 });
 
 test('"Use mine" sends the same values with the base moved to theirs for the clashing field only', () => {
-	const sent = { id: 'lap-1', lap_ms: 95500, notes: 'mine', base: { lap_ms: 95000, notes: 'old' }, base_rev: 2 };
+	const sent = { id: 'lap-1', lap_ms: 95500, notes: 'mine', base: { lap_ms: 95000, notes: 'old' } };
 	const again = C.resolve(conflict(), 'mine', sent);
-	assert.deepStrictEqual(again, { id: 'lap-1', lap_ms: 95500, notes: 'mine', base: { lap_ms: 95300, notes: 'old' }, base_rev: 4 });
+	assert.deepStrictEqual(again, { id: 'lap-1', lap_ms: 95500, notes: 'mine', base: { lap_ms: 95300, notes: 'old' } });
 	assert.strictEqual(sent.base.lap_ms, 95000, 'the sent body is left alone');
 	assert.strictEqual(C.resolve(conflict(), 'theirs', sent), null);
 });
@@ -57,7 +57,7 @@ test('"Use mine" on a nested reading sets that reading in the base', () => {
 test('"Use mine" on a lap logged twice edits their row, from a blank base with their clashing values', () => {
 	const c = conflict({ kind: 'insert', record: { type: 'lap', id: 'theirs', label: 'Lap 23' }, rev: 1 });
 	const again = C.resolve(c, 'mine', { id: 'mine', seq: 23, lap_ms: 95500 });
-	assert.deepStrictEqual(again, { id: 'theirs', seq: 23, lap_ms: 95500, base: { lap_ms: 95300 }, base_rev: 1 });
+	assert.deepStrictEqual(again, { id: 'theirs', seq: 23, lap_ms: 95500, base: { lap_ms: 95300 } });
 });
 
 test('"Use mine" on their driver makes the base driver a typed one', () => {
@@ -76,6 +76,21 @@ test('a save button says who changed it first and where to answer; other failure
 	assert.strictEqual(C.heldText({ conflict: [conflict(), conflict({ by: null }), conflict()] }), 'Not saved: Cody, Someone else changed it first. Choose above.');
 	assert.strictEqual(C.heldText(new Error('offline')), null);
 	assert.strictEqual(C.heldText('numbers'), null);
+});
+
+test('a lap edited again while its save was out: rebased on the stored row, my changes kept, the rest from the row', () => {
+	const fields = ['lap_ms', 'notes', 'fuel_added_l', 'stop_data'];
+	const oldBase = { lap_ms: 95000, notes: null, fuel_added_l: null, stop_data: null };
+	// First edit (in flight): notes "pit". Second edit: notes "pit, fuel" and fuel 20.
+	const lap = { id: 'l', seq: 4, lap_ms: 95000, notes: 'pit, fuel', fuel_added_l: 20, stop_data: null, base: oldBase };
+	// The first save landed; meanwhile someone else set a stop reading on the same lap.
+	const stored = { id: 'l', lap_ms: 95000, notes: 'pit', fuel_added_l: null, stop_data: { tires: { FL: 1 } }, edit_rev: 3 };
+	const r = C.rebase(lap, oldBase, stored, fields);
+	assert.deepStrictEqual(r.base, { lap_ms: 95000, notes: 'pit', fuel_added_l: null, stop_data: { tires: { FL: 1 } } });
+	assert.strictEqual(r.lap.notes, 'pit, fuel');
+	assert.strictEqual(r.lap.fuel_added_l, 20);
+	assert.deepStrictEqual(r.lap.stop_data, { tires: { FL: 1 } }, 'a field this tab left alone takes the stored value');
+	assert.strictEqual(lap.stop_data, null, 'the lap passed in is left alone');
 });
 
 test('save: a 409 with conflicts is handed to onConflict and resolves; other failures still fail', async () => {

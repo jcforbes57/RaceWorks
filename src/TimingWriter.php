@@ -60,7 +60,7 @@ final class TimingWriter {
 		if (self::liveBridge($s, $plan) !== null) {
 			return ['source' => 'bridge', 'me' => false, 'name' => null];
 		}
-		if ($wants && $clientId !== null && $userId !== null) {
+		if ($wants && $clientId !== null && $userId !== null && self::claimable($s, $plan['id'], $clientId)) {
 			$s->execute(
 				'UPDATE strategy_plans SET writer_client_id = :client, writer_user_id = :user, writer_seen_at = UTC_TIMESTAMP(3)
 				 WHERE id = :id AND team_id = :team_id
@@ -70,6 +70,24 @@ final class TimingWriter {
 			);
 		}
 		return self::current($s, $plan['id'], $clientId);
+	}
+
+	/**
+	 * Whether this tab's poll would take or renew the lease: a plain read first, so most polls (someone else's
+	 * live lease, or mine renewed under RENEW_S ago) never queue for the plan row's write lock behind a lap save.
+	 * The UPDATE that follows re-checks the same conditions, so two tabs claiming at once still serialise.
+	 */
+	private static function claimable(Scope $s, string $planId, string $clientId): bool {
+		$row = $s->one(
+			'SELECT writer_client_id, writer_seen_at IS NULL OR writer_seen_at < UTC_TIMESTAMP(3) - INTERVAL ' . self::LEASE_S . ' SECOND AS lapsed,
+				writer_seen_at < UTC_TIMESTAMP(3) - INTERVAL ' . self::RENEW_S . ' SECOND AS renew
+			 FROM strategy_plans WHERE id = :id AND team_id = :team_id',
+			['id' => $planId],
+		);
+		if ($row === null) {
+			return false;
+		}
+		return $row['writer_client_id'] === null || (int) $row['lapsed'] === 1 || ($row['writer_client_id'] === $clientId && (int) $row['renew'] === 1);
 	}
 
 	/** @return array{source: ?string, me: bool, name: ?string} */

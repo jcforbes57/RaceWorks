@@ -6,6 +6,7 @@
  *   RWConflict.save(RW.postJSON, url, body, { onConflict: fn(conflicts, body) })
  *   RWConflict.text(conflict, format)        // { who: 'Cody changed this 8 s ago', rows: [{ label, theirs, mine }] }
  *   RWConflict.resolve(conflict, 'mine', sent)   // the body to send again, or null for 'theirs'
+ *   RWConflict.rebase(lap, oldBase, stored, fields)   // a lap edited again while its save was out
  *   RWConflict.heldText(err)                 // a save button's words for a save held by a conflict, else null
  *
  * The server merges field by field (src/Concurrency.php) and answers a clash
@@ -106,8 +107,25 @@
 			if (f.path === 'driver_person_id') { delete base.driver_carried; delete base.driver_prefilled; }
 		});
 		out.base = base;
-		out.base_rev = c.rev;
 		return out;
+	}
+
+	/**
+	 * A lap edited again while its first save was out, once that save landed: the outbox copy rebased on the row
+	 * as stored. A field this tab hadn't changed (still equal to its old base) takes the stored value, which may be
+	 * someone else's change since; a field it changed keeps its value. The stored row is the new base.
+	 * Returns { lap, base }; the inputs are left alone.
+	 */
+	function rebase(lap, oldBase, stored, fields) {
+		var out = clone(lap);
+		var base = baseOf(stored, fields);
+		(fields || []).forEach(function (f) {
+			var was = oldBase ? oldBase[f] : undefined;
+			if (JSON.stringify(out[f] === undefined ? null : out[f]) === JSON.stringify(was === undefined ? null : was)) {
+				out[f] = clone(base[f]);
+			}
+		});
+		return { lap: out, base: base };
 	}
 
 	/**
@@ -138,5 +156,5 @@
 		return 'Not saved: ' + names.join(', ') + ' changed it first. Choose above.';
 	}
 
-	return { baseOf: baseOf, ago: ago, text: text, resolve: resolve, save: save, setPath: setPath, heldText: heldText };
+	return { baseOf: baseOf, ago: ago, text: text, resolve: resolve, rebase: rebase, save: save, setPath: setPath, heldText: heldText };
 });

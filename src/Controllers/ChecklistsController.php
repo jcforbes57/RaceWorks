@@ -301,6 +301,7 @@ final class ChecklistsController {
 					return null;
 				}
 				scope()->update('strategy_plans', $prev['id'], ['pumpout_l' => $value['l']]);
+				scope()->update('strategy_plans', $prev['id'], \RaceWorks\Concurrency::stamp($prev, ['pumpout_l']), false);
 				$this->bump($prev['id']);
 				return 'Saved to ' . $prev['name'] . "'s fuel plan (pumped out).";
 			case 'fuel_next':
@@ -308,6 +309,7 @@ final class ChecklistsController {
 					return null;
 				}
 				scope()->update('strategy_plans', $plan['id'], ['start_fuel_l' => $value['l']]);
+				scope()->update('strategy_plans', $plan['id'], \RaceWorks\Concurrency::stamp($plan, ['start_fuel_l']), false);
 				$this->bump($plan['id']);
 				return 'Saved to ' . $plan['name'] . "'s fuel plan (installed).";
 			case 'tires_next':
@@ -319,6 +321,7 @@ final class ChecklistsController {
 					return null;
 				}
 				scope()->update('strategy_plans', $plan['id'], ['start_tires' => json_encode(['set_id' => $set['id'], 'tires' => $set['tires']])]);
+				scope()->update('strategy_plans', $plan['id'], \RaceWorks\Concurrency::stamp($plan, ['start_tires']), false);
 				RunSheetTires::rebuild(scope(), $plan['id']);
 				RunSheetTires::syncInstalled(scope(), $plan['id']);
 				$this->bump($plan['id']);
@@ -327,17 +330,24 @@ final class ChecklistsController {
 				if (!$plan || empty($value['kpa'])) {
 					return null;
 				}
-				$run = scope()->one('SELECT id, data FROM strategy_runs WHERE team_id = :team_id AND plan_id = :plan AND after_lap_id IS NULL', ['plan' => $plan['id']]);
-				$data = $run ? (json_decode($run['data'], true) ?: []) : [];
-				foreach ($value['kpa'] as $pos => $kpa) {
-					$data['start']['cold'][$pos] = $kpa;
-				}
-				$json = json_encode($data, JSON_UNESCAPED_UNICODE);
-				if ($run) {
-					scope()->update('strategy_runs', $run['id'], ['data' => $json]);
-				} else {
-					scope()->insert('strategy_runs', ['plan_id' => $plan['id'], 'after_lap_id' => null, 'data' => $json]);
-				}
+				// Under the plan row lock the run sheet's own run saves take, and stamped as theirs are.
+				scope()->transaction(function () use ($plan, $value) {
+					\RaceWorks\Concurrency::lock(scope(), 'strategy_plans', $plan['id']);
+					$run = scope()->one('SELECT * FROM strategy_runs WHERE team_id = :team_id AND plan_id = :plan AND after_lap_id IS NULL FOR UPDATE', ['plan' => $plan['id']]);
+					$data = $run ? (json_decode($run['data'], true) ?: []) : [];
+					$paths = [];
+					foreach ($value['kpa'] as $pos => $kpa) {
+						$data['start']['cold'][$pos] = $kpa;
+						$paths[] = 'start.cold.' . $pos;
+					}
+					$json = json_encode($data, JSON_UNESCAPED_UNICODE);
+					if ($run) {
+						scope()->update('strategy_runs', $run['id'], ['data' => $json]);
+						scope()->update('strategy_runs', $run['id'], \RaceWorks\Concurrency::stamp($run, $paths), false);
+					} else {
+						scope()->insert('strategy_runs', ['plan_id' => $plan['id'], 'after_lap_id' => null, 'data' => $json] + \RaceWorks\Concurrency::stamp([], $paths));
+					}
+				});
 				$this->bump($plan['id']);
 				return 'Saved as ' . $plan['name'] . "'s actual start pressures.";
 			case 'pads':

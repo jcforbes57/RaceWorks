@@ -71,7 +71,7 @@ const page0 = '<!doctype html><style>' + read('css/rw.css') + '</style><body>'
 		await page.click('#fp .rw-conflict button:has-text("Use mine")');
 		await page.waitForFunction(() => answers.indexOf('done') >= 0);
 		const again = await page.evaluate(() => posts[1]);
-		assert.deepStrictEqual(again, { start_fuel_l: 60, base: { start_fuel_l: 50 }, base_rev: 7 });
+		assert.deepStrictEqual(again, { start_fuel_l: 60, base: { start_fuel_l: 50 } });
 		assert.strictEqual(await page.locator('#fp .rw-conflict').count(), 0);
 	});
 

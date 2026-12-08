@@ -50,14 +50,16 @@ final class PlannedNotes {
 		$replaces = self::trim((string) $replaces);
 		return $s->transaction(function () use ($s, $planId, $seq, $note, $replaces, $hasBase, $base) {
 			$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $planId]);
-			$lap = $s->one('SELECT id, notes FROM strategy_laps WHERE plan_id = :plan AND team_id = :team_id AND seq = :seq AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1', ['plan' => $planId, 'seq' => $seq]);
+			$lap = $s->one('SELECT id, notes, edit_rev, edited_fields FROM strategy_laps WHERE plan_id = :plan AND team_id = :team_id AND seq = :seq AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1', ['plan' => $planId, 'seq' => $seq]);
 			if ($lap !== null) {
 				$notes = $replaces !== '' ? self::withoutPlanned($lap['notes'], $replaces) : $lap['notes'];
 				if ($note !== '') {
 					$notes = self::appendTyped($notes, $note);
 				}
 				if ($notes !== $lap['notes']) {
+					// A person's change to the row: stamped, so it counts in the next merge of this lap.
 					$s->update('strategy_laps', $lap['id'], ['notes' => $notes === '' ? null : $notes]);
+					$s->update('strategy_laps', $lap['id'], Concurrency::stamp($lap, ['notes']), false);
 				}
 				return 'row';
 			}

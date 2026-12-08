@@ -241,10 +241,6 @@ final class Concurrency {
 		return is_array($body['base'] ?? null) ? $body['base'] : null;
 	}
 
-	public static function baseRev(mixed $body): ?int {
-		return is_int($body['base_rev'] ?? null) ? $body['base_rev'] : null;
-	}
-
 	/** Lock and read one of the team's rows for a merge. */
 	public static function lock(Scope $s, string $table, string $id): ?array {
 		\RaceWorks\Core\Db::assertIdentifier($table);

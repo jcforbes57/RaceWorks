@@ -583,10 +583,9 @@ final class StrategyController {
 	 * Store one saveLaps batch inside the plan's transaction: lock the plan,
 	 * write each lap, then settle drivers (LapDriver) and reconcile.
 	 *
-	 * A lap sent with base (the row as that browser last had it) and a
-	 * base_rev older than the row's edit_rev met another person's save: the
-	 * two are merged field by field, and a clash leaves the lap unwritten
-	 * with a conflict in $conflicts. A new lap on a lap number another
+	 * A lap sent with base (the row as that browser last had it; {} for a
+	 * lap it created) is merged field by field with the stored row, and a
+	 * clash leaves the lap unwritten with a conflict in $conflicts. A new lap on a lap number another
 	 * person's row already has is the same lap: merged into that row against
 	 * an empty base ($mergedInto: mine => theirs).
 	 *
@@ -610,8 +609,11 @@ final class StrategyController {
 				continue;
 			}
 			if ($existing !== null) {
+				// A lap sent with the copy it started from is always merged: with nothing changed since, the merge
+				// is "apply what I changed", and a field this person left alone never overwrites a newer one. A lap
+				// with no base (a page from before this protocol) is written whole.
 				$base = Concurrency::base($lap);
-				if ($base !== null && Concurrency::baseRev($lap) !== (int) $existing['edit_rev']) {
+				if ($base !== null) {
 					$merged = $this->mergeLap($row, $existing, $this->lapView($base, true), $plan, $conflicts);
 					if ($merged === null) {
 						$conflicts[array_key_last($conflicts)]['sent_id'] = $row['id'];
@@ -853,13 +855,21 @@ final class StrategyController {
 		if ($assetId === null) {
 			return Response::json(['error' => 'Choose the car for this run sheet first.'], 422);
 		}
-		// seen: the newest command the page showed (a page that sends none presses as before).
-		$clash = array_key_exists('seen', $request->json()) ? $this->pressClash($assetId, $kind, is_string($clientId) ? $clientId : null, $request->json()['seen']) : null;
-		if ($clash !== null) {
-			return self::conflictReply(new ConflictException([$clash]));
-		}
+		// seen: the newest command the page showed (a page that sends none presses as before). The car's row is
+		// locked across the check and the press (as FuelCommands::press locks it), so two presses at once serialise
+		// and the second sees the first.
+		$json = $request->json();
 		try {
-			$press = FuelCommands::press(scope(), $assetId, $kind, Auth::userId(), is_string($clientId) ? $clientId : null);
+			$press = scope()->transaction(function () use ($assetId, $kind, $clientId, $json) {
+				scope()->one('SELECT id FROM assets WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $assetId]);
+				$clash = array_key_exists('seen', $json) ? $this->pressClash($assetId, $kind, is_string($clientId) ? $clientId : null, $json['seen']) : null;
+				if ($clash !== null) {
+					throw new ConflictException([$clash]);
+				}
+				return FuelCommands::press(scope(), $assetId, $kind, Auth::userId(), is_string($clientId) ? $clientId : null);
+			});
+		} catch (ConflictException $e) {
+			return self::conflictReply($e);
 		} catch (\InvalidArgumentException $e) {
 			return Response::json(['error' => $e->getMessage()], 422);
 		}
@@ -1380,14 +1390,20 @@ final class StrategyController {
 			return Response::json(['error' => 'fueling must be rig or jugs'], 422);
 		}
 		$base = Concurrency::base($request->json());
-		$event = scope()->findOrFail('events', $plan['event_id']);
-		$m = $base !== null && array_key_exists('fueling', $base) ? Concurrency::merge($event, $base, ['fueling' => $mode], ['fueling']) : null;
-		if ($m !== null && $m['conflicts']) {
-			return self::conflictReply(new ConflictException([Concurrency::conflict(['type' => 'event', 'id' => $event['id'], 'label' => 'Fueling'], 'edit',
-				$m['conflicts'], ['fueling' => 'Jugs or rig'], null, ['fueling' => $event['fueling']])]));
+		try {
+			scope()->transaction(function () use ($plan, $base, $mode) {
+				$event = Concurrency::lock(scope(), 'events', $plan['event_id']) ?? throw new \RaceWorks\Core\HttpException(404, 'Not found');
+				$m = $base !== null && array_key_exists('fueling', $base) ? Concurrency::merge($event, $base, ['fueling' => $mode], ['fueling']) : null;
+				if ($m !== null && $m['conflicts']) {
+					throw new ConflictException([Concurrency::conflict(['type' => 'event', 'id' => $event['id'], 'label' => 'Fueling'], 'edit',
+						$m['conflicts'], ['fueling' => 'Jugs or rig'], null, ['fueling' => $event['fueling']])]);
+				}
+				scope()->update('events', $plan['event_id'], ['fueling' => $mode]);   // audited with the before and after
+				scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE team_id = :team_id AND event_id = :event', ['event' => $plan['event_id']]);
+			});
+		} catch (ConflictException $e) {
+			return self::conflictReply($e);
 		}
-		scope()->update('events', $plan['event_id'], ['fueling' => $mode]);   // audited with the before and after
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE team_id = :team_id AND event_id = :event', ['event' => $plan['event_id']]);
 		$fresh = $this->plan($id);
 		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh)]);
 	}

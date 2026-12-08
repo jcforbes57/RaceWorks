@@ -3513,7 +3513,7 @@
 			entered_ms: editing && editing.entered_ms ? editing.entered_ms : serverNow(),
 			notes: f.notes.value.trim() || (waiting ? waiting.notes : null) || null
 		}, values), seen);
-		if (state.editingId && seen && seen.base) { built.opened = { base: seen.base, rev: seen.base_rev }; }
+		if (state.editingId && seen && seen.base) { built.opened = seen.base; }
 		return built;
 	}
 
@@ -3527,10 +3527,7 @@
 	function openedSeen(lap) {
 		var seen = IE.seenOf(lap);
 		var stored = state.server[lap.id];
-		if (stored) {
-			seen.base = CF.baseOf(stored, LAP_BASE);
-			seen.base_rev = stored.edit_rev;
-		}
+		if (stored) { seen.base = CF.baseOf(stored, LAP_BASE); }
 		return seen;
 	}
 
@@ -3543,16 +3540,14 @@
 		delete lap.opened;
 		if (prev && prev.base) {
 			lap.base = prev.base;
-			lap.base_rev = prev.base_rev;
 		} else if (opened) {
-			lap.base = opened.base;
-			lap.base_rev = opened.rev;
+			lap.base = opened;
 		} else if (stored) {
 			lap.base = CF.baseOf(stored, LAP_BASE);
-			lap.base_rev = stored.edit_rev;
 		} else {
-			delete lap.base;
-			delete lap.base_rev;
+			// A lap this tab creates starts from nothing: sent again after its first send landed (a lost reply),
+			// it merges with the row as it is then, so a change made to it meanwhile stays.
+			lap.base = {};
 		}
 		delete state.conflicts[lap.id];
 		lap._v = Date.now() + Math.random();
@@ -3713,7 +3708,7 @@
 		if (before) { before(); }
 		inline.flash = { id: id, key: key };
 		var sent = IE.withSeen(res.lap, seen || IE.seenOf(lap));
-		if (seen && seen.base) { sent.opened = { base: seen.base, rev: seen.base_rev }; }
+		if (seen && seen.base) { sent.opened = seen.base; }
 		queue(sent);
 		return { saved: true };
 	}
@@ -4128,6 +4123,14 @@
 				(res.laps || []).forEach(function (l) { stored[l.id] = l; });
 				(res.saved || []).forEach(function (id) {
 					var lap = state.outbox[id];
+					// Edited again while the request was out: it stays queued, rebased on the row this save made, so
+					// its next send doesn't clash with this one.
+					if (lap && lap._v !== sent[id] && stored[id] && !lap.deleted) {
+						var moved = CF.rebase(lap, lap.base, stored[id], LAP_BASE);
+						moved.lap.base = moved.base;
+						moved.lap._v = lap._v;
+						state.outbox[id] = moved.lap;
+					}
 					// Only clear it if it wasn't edited again while the request was out.
 					if (lap && lap._v === sent[id]) {
 						if (lap.deleted) {
