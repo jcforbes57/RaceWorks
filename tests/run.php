@@ -1,16 +1,20 @@
 <?php
 /**
- * tests/run.php — integration tests against a real MySQL/MariaDB database.
+ * tests/run.php — the PHP tests: pure rules first, then integration tests against a real MySQL/MariaDB database.
  *
- *     php tests/run.php
+ *     RW_TEST_STRICT=1 php tests/run.php
  *
- * Like ShopWorks' tests, it creates a scratch database, runs every migration
- * into it, exercises the code, then drops it. It never touches the app's own
- * database. Connection details come from RW_TEST_DB_HOST / RW_TEST_DB_USER /
- * RW_TEST_DB_PASS (defaults: 127.0.0.1, root, no password). The scratch
- * database has a random name, so runs at the same time don't collide. With no
- * server reachable it prints SKIP and exits 0; a server that is reachable but
- * won't create the scratch database is a failure (exit 1).
+ * tests/php/unit/*.php run first and need no database. Then, like ShopWorks' tests, it creates a scratch
+ * database, runs every migration into it, exercises the code, and drops it. It never touches the app's own
+ * database. Connection details come from RW_TEST_DB_HOST / RW_TEST_DB_USER / RW_TEST_DB_PASS (defaults:
+ * 127.0.0.1, root, no password). The scratch database has a random name, so runs at the same time don't
+ * collide.
+ *
+ * - No server reachable: SKIP and exit 0, or FAIL and exit 1 under RW_TEST_STRICT=1 (gate runs set it).
+ * - A server that is reachable but won't create the scratch database: FAIL.
+ * - Past RW_TEST_TIMEOUT_S (default 480) the run is killed and fails; the scratch database is dropped
+ *   whichever way the run ends.
+ * - The last line is "N passed, M failed".
  *
  * What it guards, most important first:
  *   - one team can never read or attach another team's records
@@ -49,17 +53,64 @@ use RaceWorks\LapDriver;
 use RaceWorks\PlannedNotes;
 use RaceWorks\Timing;
 
+require __DIR__ . '/php/_check.php';
+
 $host = getenv('RW_TEST_DB_HOST') ?: '127.0.0.1';
 $user = getenv('RW_TEST_DB_USER') ?: 'root';
 $pass = getenv('RW_TEST_DB_PASS') ?: '';
-// Not the pid: in Docker every run is pid 1, so two runs at once would share one database.
-$name = 'rw_test_' . bin2hex(random_bytes(4));
+$strict = getenv('RW_TEST_STRICT') === '1';
+
+// The watchdog: this process names the scratch database, runs the tests in a child, kills the child
+// past RW_TEST_TIMEOUT_S, and drops the database however the child ended.
+if (getenv('RW_TEST_CHILD') !== '1') {
+	// Not the pid: in Docker every run is pid 1, so two runs at once would share one database.
+	$name = 'rw_test_' . bin2hex(random_bytes(4));
+	$limit = (int) (getenv('RW_TEST_TIMEOUT_S') ?: 480);
+	$env = getenv();
+	$env['RW_TEST_CHILD'] = '1';
+	$env['RW_TEST_DB_NAME'] = $name;
+	$proc = proc_open([PHP_BINARY, __FILE__], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, null, $env);
+	$deadline = microtime(true) + $limit;
+	$code = 1;
+	while (true) {
+		$st = proc_get_status($proc);
+		if (!$st['running']) {
+			$code = $st['exitcode'];
+			break;
+		}
+		if (microtime(true) > $deadline) {
+			proc_terminate($proc, 9);
+			echo "FAIL: tests/run.php timed out after {$limit} s (RW_TEST_TIMEOUT_S)\n";
+			break;
+		}
+		usleep(100000);
+	}
+	try {
+		(new PDO("mysql:host={$host}", $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]))->exec("DROP DATABASE IF EXISTS `{$name}`");
+	} catch (PDOException) {
+		// No server reachable: nothing was created.
+	}
+	exit($code);
+}
+$name = (string) getenv('RW_TEST_DB_NAME');
+
+Config::set([
+	'db' => ['host' => $host, 'port' => 3306, 'name' => $name, 'user' => $user, 'pass' => $pass],
+	'app_key' => str_repeat('ab', 32),
+	'base_path' => '',
+]);
+
+// ── Pure rules: tests/php/unit, no database ──────────────────────────────────
+foreach (glob(__DIR__ . '/php/unit/*.php') as $unitFile) {
+	require $unitFile;
+}
 
 try {
 	$server = new PDO("mysql:host={$host}", $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 } catch (PDOException $e) {
-	echo "SKIP: no test database reachable ({$host} as {$user}): {$e->getMessage()}\n";
-	exit(0);
+	echo ($strict ? 'FAIL' : 'SKIP') . ": no test database reachable ({$host} as {$user}): {$e->getMessage()}\n";
+	echo "{$passed} passed, " . ($failed + ($strict ? 1 : 0)) . " failed (database tests not run)\n";
+	exit($strict || $failed > 0 ? 1 : 0);
 }
 try {
 	$server->exec("CREATE DATABASE `{$name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
@@ -68,32 +119,6 @@ try {
 	exit(1);
 }
 register_shutdown_function(fn () => $server->exec("DROP DATABASE IF EXISTS `{$name}`"));
-
-Config::set([
-	'db' => ['host' => $host, 'port' => 3306, 'name' => $name, 'user' => $user, 'pass' => $pass],
-	'app_key' => str_repeat('ab', 32),
-	'base_path' => '',
-]);
-
-$passed = 0;
-$failed = 0;
-function check(bool $ok, string $label): void {
-	global $passed, $failed;
-	if ($ok) {
-		$passed++;
-	} else {
-		$failed++;
-		echo "FAIL: {$label}\n";
-	}
-}
-function throws(callable $fn): bool {
-	try {
-		$fn();
-	} catch (Throwable) {
-		return true;
-	}
-	return false;
-}
 
 // ── Schema ───────────────────────────────────────────────────────────────────
 $migrator = new Migrator(db(), RW_ROOT . '/migrations');
@@ -367,10 +392,6 @@ check(\RaceWorks\Garage::setPositions($pad, 'front') === ['FL', 'FR'] && \RaceWo
 check(\RaceWorks\Garage::setPositions(['category' => 'tire', 'positions' => 'FL,FR,RL,RR'], 'front') === ['FL', 'FR', 'RL', 'RR'], 'tire sets cover every corner, whatever axle says');
 check(\RaceWorks\Garage::setPositions($pad, null) === ['FL', 'FR', 'RL', 'RR'], 'a pad set with no axle yet still lists every corner (flagged on the Sets page)');
 
-// ── Typing times on a phone number pad ───────────────────────────────────────
-check(\RaceWorks\Core\Time::parseDuration('1.35.500') === 95500 && \RaceWorks\Core\Time::parseDuration('1,35,5') === 95500
-	&& \RaceWorks\Core\Time::parseDuration('95,5') === 95500 && \RaceWorks\Core\Time::parseDuration('0.30.00') === 30000 && \RaceWorks\Core\Time::parseDuration('0.30.00.0') === 1800000, 'times: dots and commas stand in for colons (two or more), the last is always the decimal point');
-
 // ── Weather ──────────────────────────────────────────────────────────────────
 check(\RaceWorks\Weather::compass(200) === 'SSW' && \RaceWorks\Weather::compass(359) === 'N' && \RaceWorks\Weather::compass(90) === 'E', 'weather: wind direction as a compass point');
 $fc = ['hourly' => ['time' => [0, 3600, 7200, 10800, 14400], 'precipitation_probability' => [10, 60, 80, 20, 50], 'precipitation' => [0, 0, 1.2, 0, 0],
@@ -424,24 +445,6 @@ $lg = \RaceWorks\LoggerImport::parse("Lap number;Laps;Oil (°C);Lap time;Lap num
 check($lg['lapColumn'] === 'Laps' && $lg['columns'] === ['Oil (°C)', 'Lap time'], 'logger: lap column found, repeated lap columns skipped, semicolons');
 check(count($lg['blocks']) === 2 && $lg['blocks'][0][0]['lap'] === 1 && $lg['blocks'][1][0]['lap'] === 0, 'logger: a restart in lap numbers starts a new session');
 check($lg['blocks'][0][0]['values']['Oil (°C)'] === 88.5 && abs($lg['blocks'][0][1]['values']['Lap time'] - 132.821) < 1e-9, 'logger: decimal commas and mm:ss lap times');
-
-// ── Encryption ───────────────────────────────────────────────────────────────
-$secret = Crypto::encrypt('TT1274B76');
-check(str_starts_with((string) $secret, 'v1:') && !str_contains((string) $secret, 'TT1274'), 'encrypted value hides the plain text');
-check(Crypto::decrypt($secret) === 'TT1274B76', 'decrypts back to the original');
-$tampered = substr((string) $secret, 0, -2) . (substr((string) $secret, -2) === 'AA' ? 'BB' : 'AA');
-check(Crypto::decrypt($tampered) === null, 'a tampered value fails to decrypt instead of returning garbage');
-check(Crypto::mask('TT1274B76') === '••••B76', 'masking shows only the tail');
-
-// ── Time, units, durations ───────────────────────────────────────────────────
-check(Time::toUtc('2026-12-05T10:00', 'America/Chicago') === '2026-12-05 16:00:00', 'track local time → UTC (CST)');
-check(Time::toUtc('2026-07-05T10:00', 'America/Chicago') === '2026-07-05 15:00:00', 'track local time → UTC (CDT)');
-check(Time::inputValue('2026-12-05 16:00:00', 'America/Chicago') === '2026-12-05T10:00', 'UTC → form value in track time');
-check(Time::parseDuration('1:35.5') === 95500 && Time::parseDuration('2:00:00') === 7200000, 'durations parse');
-check(Time::duration(95500) === '1:35.500' && Time::duration(7200000, true, 0) === '2:00:00', 'durations format');
-check(abs(Units::toKm(2.279, 'mi') - 3.66766) < 0.0001, 'miles → km');
-check(abs(Units::mmTo(Units::toMm(10.0, '32nds'), '32nds') - 10.0) < 1e-9, 'tread 32nds round-trip');
-check(Uuid::valid(Uuid::v7()) && Uuid::v7() !== Uuid::v7(), 'UUIDv7 ids are valid and unique');
 
 // ── Setup sheets ─────────────────────────────────────────────────────────────
 $sheet = \RaceWorks\SetupSheet::parse("# comment\n## Alignment\nCamber | deg | corners\nCaster | deg | axle\n## Aero\nRear wing | deg\nRear wing | deg");
@@ -2444,8 +2447,6 @@ $tg2 = FuelCommands::create($a, $tgCar, 'refuel', $editor);
 $tg3 = FuelCommands::create($a, $tgCar, 'undo', $editor);
 check($tgTarget() === [$tg1 => 4, $tg3 => null] && $a->find('fuel_commands', $tg2)['kind'] === 'refuel', 'commands: with commands still pending the count it will target is unknown, so no target');
 
-// refuels going up with a matching undo is no refuel; one without an undone channel behaves as before.
-check(Telemetry::DEFAULT_UNDONE_CHANNEL === 'calc_fuel_undone', 'undo: the channel is calc_fuel_undone');
 // ── Pit stops from the bridge's pit_stop items ──────────────────────────────
 $xCar = $a->insert('assets', ['kind' => 'car', 'nickname' => '979', 'base_km' => 0, 'podium_device' => 'x-dev', 'podium_fuel_used_channel' => 'calc_fuel_used_l']);
 $xEntry = $a->insert('event_entries', ['event_id' => $event, 'asset_id' => $xCar]);
@@ -2917,7 +2918,9 @@ check(count($pnCases) >= 10 && $pnBad === [], 'planned notes: withoutPlanned run
 // Text a person typed is never cut or dropped: each typed piece is capped at 255 where it is typed, a lap's notes hold 1000
 // (migration 050), so the pieces of one lap fit side by side. Past 1000, automatic and planned text give way.
 $pnT250 = str_repeat('T', 250);
-check(PlannedNotes::MAX === 1000 && PlannedNotes::TYPED_MAX === 255, 'notes: a lap holds 1000 characters, each typed piece 255');
+$sl($pnPlan, [$slLap(Uuid::v7(), 40)]);
+PlannedNotes::set($a, $pnPlan, 40, str_repeat('T', 256), '');
+check($pnRow(40) === str_repeat('T', 255), 'notes: 256 typed characters store 255');
 $sl($pnPlan, [$slLap(Uuid::v7(), 6)]);
 $a->execute("UPDATE strategy_laps SET notes = 'refuel detected' WHERE team_id = :team_id AND plan_id = :p AND seq = 6", ['p' => $pnPlan]);
 PlannedNotes::set($a, $pnPlan, 6, $pnT250, '');
@@ -4035,16 +4038,6 @@ check(array_column($guestTrail, 0) === ['Events', 'Nav test', 'Logistics'], 'a r
 $jobTrail = (Resources::get('jobs')['trail'])(['id' => 'j1', 'list_id' => 'l1'], ['id' => 'l1', 'title' => 'Prep']);
 check($jobTrail === [['Jobs', '/jobs'], ['Prep', '/job-lists/l1']], 'a job\'s edit page goes up to its list');
 
-// Every page with a parent says so through page_head/nav_up: no template
-// writes its own header or crumbs.
-$handMade = [];
-foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(RW_ROOT . '/templates')) as $f) {
-	if ($f->isFile() && preg_match('/class="(page-head|crumbs)"/', (string) file_get_contents($f->getPathname()))) {
-		$handMade[] = substr($f->getPathname(), strlen(RW_ROOT) + 1);
-	}
-}
-check($handMade === [], 'no template builds its own page header: ' . implode(', ', $handMade));
-
 // ── Lists: row and list markup, bulk actions, Undo ──────────────────────────
 
 // A list says what it is and what select mode offers; a row, its id, its
@@ -4216,18 +4209,6 @@ $lsFlash = function (array $cookie) {
 $lsU = $lsFlash(['t' => 'ok', 'm' => '2 jobs marked done.', 'u' => ['action' => '/jobs/bulk', 'fields' => ['action' => 'undone', 'ids' => ['a', 'b']]]]);
 check($lsU['undo'] === ['action' => '/jobs/bulk', 'fields' => ['action' => 'undone', 'ids' => ['a', 'b']]], 'flash: carries its Undo form');
 check($lsFlash(['t' => 'ok', 'm' => 'x', 'u' => ['action' => '//evil.example/x', 'fields' => []]])['undo'] === null && $lsFlash(['t' => 'ok', 'm' => 'x'])['undo'] === null, 'flash: an Undo for another site is dropped');
-
-// Lists that are not for swiping: the run sheet, fuel grids, a checklist
-// being run, the track editor. And one script reorders: no page has its own.
-$lsNo = [];
-foreach (['strategy/show.php', 'strategy/fuel.php', 'checklists/show.php', 'tracks/sectors.php'] as $f) {
-	$src = is_file(RW_ROOT . '/templates/' . $f) ? (string) file_get_contents(RW_ROOT . '/templates/' . $f) : '';
-	if (str_contains($src, 'data-list') || str_contains($src, 'list_attrs(')) {
-		$lsNo[] = $f;
-	}
-}
-check($lsNo === [], 'no swipe lists on the run sheet, fuel, checklist run or track editor: ' . implode(', ', $lsNo));
-check(!is_file(RW_ROOT . '/public/js/job-sort.js') && !str_contains((string) file_get_contents(RW_ROOT . '/templates/jobs/show.php'), '<script'), 'job reordering is lists.js, with no script of its own');
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
