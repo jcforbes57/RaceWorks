@@ -143,4 +143,50 @@ test('pit alert: no pace yet says so; an estimated window is marked', () => {
 	assert.strictEqual(pit({ kind: 'in', laps: 3, soon: true, open: true, estimated: false }).text, 'Pit in 3 laps · window open');
 });
 
+test('flagKind: what a flag word is (checkered is not red; Code 60 and Code 35 are cautions; meatball is black)', () => {
+	const k = A.flagKind;
+	assert.deepStrictEqual(['Green', 'Yellow', 'Full course yellow', 'FCY', 'Code 60', 'Code 35', 'Purple', 'Red', 'Red flag', 'Black', 'Meatball', 'Checkered', 'Finish', 'White', 'Warm up', '', null].map(k),
+		['green', 'caution', 'caution', 'caution', 'caution', 'caution', 'caution', 'red', 'red', 'black', 'black', 'checkered', 'checkered', 'white', null, null, null]);
+});
+
+test('alerts carry their flag kind, and the always-on status (feed lights, forecast) comes last, as the sheet\'s own elements', () => {
+	const list = A.alerts({ official: { live: true, flag: 'Yellow' }, lights: { telemetry: { state: 'ok', on: true, ready: true }, timing: { state: 'bad', on: true, ready: true }, stream: { state: 'stale', on: false, ready: true } }, weather: true });
+	assert.strictEqual(one(list, 'flag').flag, 'caution');
+	assert.deepStrictEqual(list.slice(-4).map((a) => [a.id, a.slot, a.level]), [['light-telemetry', 'light-telemetry', 'ok'], ['light-timing', 'light-timing', 'bad'], ['light-stream', 'light-stream', 'info'], ['weather', 'strat-weather', 'info']]);
+	assert.deepStrictEqual(A.alerts({}).map((a) => a.id), ['flag'], 'nothing on the page: nothing listed');
+	const wait = A.alerts({ lights: { telemetry: { state: 'wait', on: true, ready: true }, timing: { state: 'ok', on: false, ready: true } } });
+	assert.deepStrictEqual([one(wait, 'light-telemetry').level, one(wait, 'light-timing').level], ['warn', 'info'], 'waiting is amber; off is plain, whatever its state');
+	assert.strictEqual(one(A.alerts({ lights: { telemetry: { state: 'ok', on: true, ready: false } } }), 'light-telemetry').level, 'info', 'not set up is plain');
+});
+
+// stripState: the flags the strip lists, as how the strip looks.
+const at = (flag, extra) => A.alerts(Object.assign({ official: { live: true, flag: flag } }, extra || {}));
+const state = (list, prev, now) => A.stripState(list, prev, now);
+test('stripState: a caution, red, black or checkered tints the strip; the worst flag wins', () => {
+	assert.strictEqual(state(at('Yellow'), null, 0).state, 'caution');
+	assert.strictEqual(state(at('Full Course Yellow'), null, 0).state, 'caution');
+	assert.strictEqual(state(at('Code 60'), null, 0).state, 'caution');
+	assert.strictEqual(state(at('Red'), null, 0).state, 'red');
+	assert.strictEqual(state(at('Finish'), null, 0).state, 'checkered');
+	assert.strictEqual(state(at('Green'), null, 0).state, 'calm');
+	assert.strictEqual(state(A.alerts({}), null, 0).state, 'calm');
+	const car = { telemetry: { last_seen_at: seen(0), flags: { track: { level: 'yellow', label: 'Yellow' }, car: { level: 'black', label: 'Black flag', start_ms: NOW - 3000 } }, incidents: [] }, nowMs: NOW };
+	assert.strictEqual(state(A.alerts(car), null, NOW).state, 'black', 'our car\'s black flag outranks the track\'s yellow');
+	const both = A.alerts({ official: { live: true, flag: 'Yellow' }, telemetry: tel({ track: { level: 'red', label: 'Red flag', start_ms: NOW - 5000 } }), nowMs: NOW });
+	assert.strictEqual(state(both, null, NOW).state, 'red', 'red outranks a caution');
+});
+
+test('stripState: green after a caution or red flashes once for FLASH_MS, then goes calm; green on its own never flashes', () => {
+	const yellow = state(at('Yellow'), null, 1000);
+	const g1 = state(at('Green'), yellow, 5000);
+	assert.deepStrictEqual([g1.state, g1.since], ['flash', 5000]);
+	const g2 = state(at('Green'), g1, 5000 + A.FLASH_MS - 1);
+	assert.deepStrictEqual([g2.state, g2.since], ['flash', 5000], 'still flashing, from the same moment');
+	assert.strictEqual(state(at('Green'), g2, 5000 + A.FLASH_MS).state, 'calm');
+	assert.strictEqual(state(at('Green'), state(at('Green'), null, 0), 9000).state, 'calm', 'no caution before it');
+	assert.strictEqual(state(at('Green'), state(at('Red'), null, 0), 100).state, 'flash', 'after a red too');
+	assert.strictEqual(state(at('Yellow'), g2, 5100).state, 'caution', 'a new caution ends the flash');
+	assert.strictEqual(state(at('Green'), state(at('Finish'), null, 0), 100).state, 'calm', 'after the checkered it is just green');
+});
+
 console.log(passed + ' passed');

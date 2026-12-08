@@ -14,7 +14,13 @@
  *   fuel      laps to reserve at or under the sheet's warning thresholds
  *   feed      a lap-time source in trouble (the sheet's problem chips)
  *   penalty   race control's penalties and warnings for our cars
- * Each alert: { id, kind, level: ok | info | warn | bad, icon, text, title }.
+ *   telemetry, timing, stream   the feed lights, always on (green when fine), and
+ *   weather   the forecast: these four are the sheet's own elements (slot: the
+ *             element's id), which draw() moves into the strip's right end, so
+ *             each keeps its renderer and its popover
+ * Each alert: { id, kind, level: ok | info | warn | bad, icon, text, title, flag?, slot? }.
+ * flag: the kind of flag an alert shows (flagKind()); stripState() turns the
+ * flags into how the whole strip looks (tint and pulse).
  * The strip can shrink to icons (the choice is saved with the layout) but
  * never closes.
  *
@@ -29,7 +35,7 @@
 })(typeof self !== 'undefined' ? self : this, function (K) {
 	'use strict';
 
-	var ICONS = { flag: '⚑', conn: '⇅', pit: '↳', fuel: '⛽', feed: '◉', penalty: '⚠' };
+	var ICONS = { flag: '⚑', conn: '⇅', pit: '↳', fuel: '⛽', feed: '◉', penalty: '⚠', telemetry: '●', timing: '●', stream: '●', weather: '☂' };
 
 	/** A flag's word as an alert level: green ok, cautions warn, red and black bad, the rest info. */
 	function flagLevel(word) {
@@ -39,6 +45,22 @@
 		if (/red|black/.test(w)) { return 'bad'; }
 		if (/yellow|caution|purple|fcy|code|slow|warn/.test(w)) { return 'warn'; }
 		return 'info';
+	}
+
+	/**
+	 * What a flag word is, for how the strip looks: 'black' (black and meatball), 'red', 'checkered', 'caution' (yellow,
+	 * full course yellow, Code 60, Code 35, purple, slow), 'green', 'white', or null.
+	 */
+	function flagKind(word) {
+		var w = String(word || '').toLowerCase();
+		if (!w) { return null; }
+		if (/black|meatball/.test(w)) { return 'black'; }
+		if (/check|finish/.test(w)) { return 'checkered'; }
+		if (/red/.test(w)) { return 'red'; }
+		if (/yellow|caution|purple|fcy|code|slow|full course|warn/.test(w)) { return 'caution'; }
+		if (/green/.test(w)) { return 'green'; }
+		if (/white/.test(w)) { return 'white'; }
+		return null;
 	}
 
 	// The receiver's flags that stop the session or the car: never overridden by Race Monitor.
@@ -56,21 +78,21 @@
 		var stop = !stale && items.filter(function (it) { return it.kind === 'track' && STOP_LEVELS.indexOf(it.level) >= 0; })[0];
 		var track;
 		if (stop) {
-			track = { id: 'flag', kind: 'flag', level: 'bad', icon: ICONS.flag, text: stop.label, title: RECEIVER + ': ' + stop.label };
+			track = { id: 'flag', kind: 'flag', flag: flagKind(stop.label) || 'red', level: 'bad', icon: ICONS.flag, text: stop.label, title: RECEIVER + ': ' + stop.label };
 		} else if (o.live && o.flag) {
 			var word = String(o.flag).toLowerCase() === 'finish' ? 'Checkered' : o.flag;
-			track = { id: 'flag', kind: 'flag', level: flagLevel(o.flag), icon: ICONS.flag, text: word + (o.stale ? ' (no update)' : ''), title: 'Race Monitor: ' + word + ' flag' };
+			track = { id: 'flag', kind: 'flag', flag: flagKind(word), level: flagLevel(o.flag), icon: ICONS.flag, text: word + (o.stale ? ' (no update)' : ''), title: 'Race Monitor: ' + word + ' flag' };
 		} else if (tr && tr.level && tr.level !== 'none') {
-			track = { id: 'flag', kind: 'flag', level: flagLevel(tr.level), icon: ICONS.flag, text: (tr.label || tr.level) + mark, title: RECEIVER };
+			track = { id: 'flag', kind: 'flag', flag: flagKind(tr.level) || flagKind(tr.label), level: flagLevel(tr.level), icon: ICONS.flag, text: (tr.label || tr.level) + mark, title: RECEIVER };
 		} else {
-			track = { id: 'flag', kind: 'flag', level: 'info', icon: ICONS.flag, text: 'No flag', title: 'No live timing or flag receiver reporting a flag' };
+			track = { id: 'flag', kind: 'flag', flag: null, level: 'info', icon: ICONS.flag, text: 'No flag', title: 'No live timing or flag receiver reporting a flag' };
 		}
 		var out = [track];
 		items.forEach(function (it) {
 			if (it.kind === 'track') { return; }
 			var level = it.kind === 'car' && it.level === 'black' ? 'bad' : flagLevel(it.level);
 			var title = it.kind === 'car' ? 'Flag for our car, from its flag receiver' : RECEIVER;
-			out.push({ id: 'flag-' + it.kind, kind: 'flag', level: level, icon: ICONS.flag, text: it.label + mark, title: title });
+			out.push({ id: 'flag-' + it.kind, kind: 'flag', flag: it.kind === 'car' ? (flagKind(it.level) || flagKind(it.label)) : flagKind(it.level), level: level, icon: ICONS.flag, text: it.label + mark, title: title });
 		});
 		return out;
 	}
@@ -142,20 +164,66 @@
 		return out;
 	}
 
+	/** A feed light's state as an alert level: lit and fine is green, waiting amber, broken red, off or not set up plain. */
+	function lightLevel(l) {
+		if (!l || !l.on || !l.ready) { return 'info'; }
+		return { ok: 'ok', wait: 'warn', bad: 'bad' }[l.state] || 'info';
+	}
+
+	/** The always-on status: the feed lights and the forecast. input.lights: { telemetry, timing, stream } each { state, on, ready }; input.weather: the forecast is on the page. */
+	function statusAlerts(input) {
+		var out = [];
+		var lights = input.lights || {};
+		[['telemetry', 'Telemetry'], ['timing', 'Live timing'], ['stream', 'Stream']].forEach(function (k) {
+			if (!lights[k[0]]) { return; }
+			out.push({ id: 'light-' + k[0], kind: k[0], slot: 'light-' + k[0], level: lightLevel(lights[k[0]]), icon: ICONS[k[0]], text: k[1], title: k[1] + ' feed' });
+		});
+		if (input.weather) { out.push({ id: 'weather', kind: 'weather', slot: 'strat-weather', level: 'info', icon: ICONS.weather, text: 'Forecast', title: 'The forecast for the track' }); }
+		return out;
+	}
+
+	var FLASH_MS = 2500;   // the green flash after a caution
+	var CAUTIONISH = ['caution', 'red', 'black'];
+
+	/**
+	 * How the whole strip looks, from the flags it lists: 'black' (a black or meatball flag for our car), 'red', 'caution',
+	 * 'checkered', 'flash' (green after a caution or a red: once, for FLASH_MS), or 'calm' (no tint). The worst flag wins.
+	 * prev: what this returned last time ({ state, since }); returns { state, since, flag }, flag the kind that decided it.
+	 */
+	function stripState(list, prev, nowMs) {
+		var kinds = (list || []).filter(function (a) { return a.kind === 'flag' && a.flag; }).map(function (a) { return a.flag; });
+		var has = function (k) { return kinds.indexOf(k) >= 0; };
+		var raw = has('black') ? 'black' : has('red') ? 'red' : has('caution') ? 'caution' : has('checkered') ? 'checkered' : 'calm';
+		var was = prev && prev.state;
+		var since = prev && prev.state === raw ? prev.since : nowMs;
+		if (raw === 'calm' && has('green')) {
+			var flashing = was === 'flash' && nowMs - prev.since < FLASH_MS;
+			if (flashing) { return { state: 'flash', since: prev.since }; }
+			if (CAUTIONISH.indexOf(was) >= 0) { return { state: 'flash', since: nowMs }; }
+		}
+		return { state: raw, since: since };
+	}
+
 	/**
 	 * input: { mode, raceOver, official, telemetry, nowMs, conn, layoutSave, readout, pit, chips, raceControl, car, ours }
-	 * nowMs: the server's clock. The strip's alerts in its order: flags, connection, pit, fuel, feeds, penalties.
+	 * nowMs: the server's clock. The strip's alerts in its order: flags, connection, pit, fuel, feeds, penalties, then the always-on status.
 	 */
 	function alerts(input) {
 		input = input || {};
-		return flagAlerts(input).concat([connAlert(input), layoutAlert(input), pitAlert(input), fuelAlert(input)].filter(Boolean), feedAlerts(input), penaltyAlerts(input));
+		return flagAlerts(input).concat([connAlert(input), layoutAlert(input), pitAlert(input), fuelAlert(input)].filter(Boolean), feedAlerts(input), penaltyAlerts(input), statusAlerts(input));
 	}
 
-	/** Draw the strip: an item per alert (icons only when compact) and the shrink toggle, which never closes it. */
+	/**
+	 * Draw the strip: an item per alert (icons only when compact), then the sheet's own status elements (the feed lights
+	 * and the forecast, moved in by their ids) at the right end, and the shrink toggle, which never closes it.
+	 */
 	function draw(strip, list, compact, onToggle) {
+		// Give the status elements back to their parking place before the strip is cleared.
+		var park = document.getElementById('alert-slots');
+		Array.prototype.slice.call(strip.querySelectorAll('[data-slot]')).forEach(function (n) { n.removeAttribute('data-slot'); if (park) { park.appendChild(n); } });
 		strip.textContent = '';
 		strip.classList.toggle('compact', !!compact);
-		list.forEach(function (a) {
+		list.filter(function (a) { return !a.slot; }).forEach(function (a) {
 			var it = document.createElement('span');
 			it.className = 'al al-' + a.kind + ' al-' + a.level;
 			it.title = a.text + (a.title ? ' · ' + a.title : '');
@@ -173,6 +241,13 @@
 		var sp = document.createElement('span');
 		sp.className = 'al-sp';
 		strip.appendChild(sp);
+		list.filter(function (a) { return a.slot; }).forEach(function (a) {
+			var node = document.getElementById(a.slot);
+			if (!node) { return; }
+			node.setAttribute('data-slot', a.kind);
+			node.classList.add('al-slot');
+			strip.appendChild(node);
+		});
 		var btn = document.createElement('button');
 		btn.type = 'button';
 		btn.className = 'al-toggle';
@@ -183,5 +258,5 @@
 		strip.appendChild(btn);
 	}
 
-	return { alerts: alerts, draw: draw, flagLevel: flagLevel, ICONS: ICONS };
+	return { alerts: alerts, draw: draw, flagLevel: flagLevel, flagKind: flagKind, stripState: stripState, FLASH_MS: FLASH_MS, ICONS: ICONS };
 });
