@@ -4353,7 +4353,8 @@ $mbAliceRow = db()->one('SELECT password_hash, force_password_change FROM users 
 check($r->status === 200 && (int) db()->value('SELECT COUNT(*) FROM team_members WHERE user_id = :u AND team_id = :t', ['u' => $mbAliceUid, 't' => $teamB]) === 1
 	&& !password_verify($mbOldPw, $mbAliceRow['password_hash']) && (int) $mbAliceRow['force_password_change'] === 1
 	&& db()->value('SELECT revoked_at FROM user_sessions WHERE token_hash = :h', ['h' => hash('sha256', $mbAliceSession)]) !== null
-	&& str_contains($r->body, 'temporary password'), 'members: attaching an account left on no team gives it a new password, signs its devices out and shows the password');
+	&& str_contains($r->body, 'temporary password')
+	&& str_contains((string) db()->value("SELECT changes FROM audit_log WHERE entity_type = 'team_members' AND action = 'create' AND changes LIKE :e ORDER BY created_at DESC LIMIT 1", ['e' => '%mb-alice-' . getmypid() . '%']), '"password":"reset"'), 'members: attaching an account left on no team gives it a new password, signs its devices out and shows the password');
 
 // A member on several teams can still be re-roled and removed here: only a reset is refused for them.
 $mbMulti = $mbMake('crew', 'mb-multi@example.com', true);
