@@ -139,7 +139,7 @@
 		t.appendChild(tb);
 		wrap.appendChild(t);
 		body.appendChild(wrap);
-		foot(body, 'battle-help', b.footnote.concat(c.lapsLeft === null ? 'No finish lap for this car: the window is 10 laps and the flag is no horizon.' : 'Laps to the flag: ' + c.lapsLeft + ', from the sheet.'));
+		foot(body, 'battle-help', b.footnote.concat(c.lapsLeft === null ? 'No finish lap for this car: the window is 10 laps.' : 'Laps to the flag: ' + c.lapsLeft + ', from the sheet.'));
 	}
 
 	// ── Gap evolution ───────────────────────────────────────────────────────
@@ -210,7 +210,7 @@
 		body.appendChild(sum);
 		body.appendChild(chart(g, last.lap + 10));
 		foot(body, 'gap-evolution-help', ['Gap to #' + gapRival + ' over the last 30 laps and the next 10.', 'Gap: #' + gapRival + '’s race time minus ours at each lap count. + means they are behind.', 'Bars: our gain that lap.',
-			'Filled dots: laps green for both.', 'Dashed line: the projection, a least squares fit over the last 10 filled dots.', window.RWStrategy.GREEN_LAPS_RULE]);
+			'Filled dots: laps green for both.', 'Dashed line: the projection, fitted to the last 10 filled dots.', window.RWStrategy.GREEN_LAPS_RULE]);
 	}
 
 	function chart(g, toLap) {
@@ -460,7 +460,7 @@
 		var ourPace = FR.laps(c.session, c.car) ? FR.laps(c.session, c.car).greenMs : null;
 		if (ourCar && ourCar.totalMs !== null && ourPace) { body.appendChild(cycleChart(rows, ourCar, ourPace)); }
 		foot(body, 'pit-cycle-help', ['When each car’s next stop should fall, if it stays green.', 'Window: the laps, in each car’s own count, its next stop should fall in.', 'Ours: the run sheet’s next stop window. With none yet, worked out as theirs.',
-			'Theirs: from their shortest to their longest full tank so far, in laps run on it.', 'A tank cut short by a caution stop understates it, so the class’s usual longest tank is the latest.',
+			'Theirs: from their shortest to their longest full tank so far, in laps.', 'A caution can cut a tank short.', 'So a window never closes before the class’s usual longest tank.',
 			'Timeline: every window at each car’s green pace, in our laps from now.', 'Shaded: where a rival’s window overlaps ours.'].concat(FR.sourceItems(FR.laps(c.session, c.car) ? FR.laps(c.session, c.car).source : 'inferred')));
 	}
 
@@ -969,13 +969,13 @@
 			'Loses to: the cars that get ahead while we are in the pits.',
 			'Best: the highest rejoin place. If all match, it says no difference.',
 			'Strip: time runs left to right. Filled dot is us, hollow dots are the stops.',
-			'Ringed P: due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps. Hover it to see where its stop drops it.',
+			'Ringed P: due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps.', 'Hover it to see where its stop drops it.',
 			'Stop time: ' + loss.note + '.',
-			'Box in N laps: place is from the projected field, the dot sits on today’s gaps.',
+			'Box in N laps: place is from the projected field.', 'Its dot sits on today’s gaps.',
 			'Under yellow: the stop costs less, since the field is slow.',
 			'Fuel only, Full fill: pit lane plus the longer of minimum stop and fuel time.',
 			'An action the plan has no figure for is left out, and says what to set.'
-		].concat(FR.laps(c.session, c.car) ? [FR.sourceNote(FR.laps(c.session, c.car).source)] : []) });
+		].concat(FR.laps(c.session, c.car) ? FR.sourceItems(FR.laps(c.session, c.car).source) : []) });
 	}
 
 	// ── Crossing order ──────────────────────────────────────────────────────
@@ -1042,7 +1042,7 @@
 		t.appendChild(tb);
 		wrap.appendChild(t);
 		body.appendChild(wrap);
-		foot(body, 'crossings-help', ['Each car’s line crossings, newest first.', 'Pos: the car’s place as it crossed, overall and in class.', 'Place = 1 + the cars that had finished that lap before it.', 'Arrow: the places it gained or lost on that lap.',
+		foot(body, 'crossings-help', ['Each car’s line crossings, newest first.', 'Pos: the car’s place as it crossed, overall and in class.', 'Place: one more than the cars that finished that lap first.', 'Arrow: the places it gained or lost on that lap.',
 			'#' + c.car + ' is orange. The comparison set is bold.'].concat(o.source ? FR.sourceItems(o.source) : []));
 	}
 
@@ -1097,7 +1097,7 @@
 			g.appendChild(label);
 			root.appendChild(g);
 		});
-		return p.points.length ? 'Rings: where each car closing on us reaches #' + c.car + ' at current rates (Cars closing), from ' + (p.from === 'gps' ? 'our GPS fix' : 'our last line crossing') + ' at our green pace.' : '';
+		return p.points.length ? 'Rings: where each closing car reaches #' + c.car + ', from ' + (p.from === 'gps' ? 'our GPS fix' : 'our last line crossing') + ' at green pace.' : '';
 	}
 
 	var GHOST_PREF = 'rw.screen.fieldmap.ghost';
@@ -1231,7 +1231,7 @@
 		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
 		// The explanation opens from the window's "?", like every window's.
 		foot(body, 'field-map-key', ['Every car at its live timing GPS fix, on the track outline.', '#' + c.car + ' is large. The comparison set is labelled. The rest are faded.', 'Colour is class. The chips above show one class or all.',
-			'Dashed outline: Red Mist marks the fix stale.', 'Cars in the pit lane are listed beside the map, with state and time in the pit.', 'Car pointer: a line from the track’s centre to our car.'].concat(notes));
+			'Dashed outline: Red Mist marks the fix stale.', 'Pit-lane cars are listed beside the map, with state and time in the pit.', 'Car pointer: a line from the track’s centre to our car.'].concat(notes));
 	}
 
 	// ── Windows ─────────────────────────────────────────────────────────────

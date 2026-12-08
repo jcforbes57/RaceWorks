@@ -40,14 +40,13 @@ $popLink = $popLink ?? true;
 		<p class="hint">Every car at its place on the track outline.</p>
 		<ul>
 			<li>Orange: our car. Other cars are class-coloured.</li>
-			<li>The class chips above show one class or all.</li>
-			<li>Solid dot: GPS. Ours comes from our logger, the field's from Red Mist.</li>
-			<li>Dashed dot: estimated from the last line crossing and recent green laps.</li>
+			<li>The class chips show one class or all.</li>
+			<li>Solid dot: GPS. Dashed dot: estimated from the last line crossing and recent green laps.</li>
 			<li>A dashed dot stops just short of the line until the car crosses.</li>
-			<li>Cars in the pit lane are listed beside the map, not drawn on it.</li>
-			<li>Pit list: state and time in the pit, counted from when this page first saw the car there.</li>
+			<li>Pit-lane cars are listed beside the map, with state and time in the pit.</li>
+			<li>Pit time counts from when this page first saw the car there.</li>
 			<li>Car pointer: a line from the track's centre to our car.</li>
-			<li>Numbers show on hover, and always for us and the cars just ahead and behind in class.</li>
+			<li>Numbers show on hover, and always for us and our class neighbours.</li>
 		</ul>
 		<ul class="tm-notes"></ul>
 	<?php help_end('track-map-key'); ?>

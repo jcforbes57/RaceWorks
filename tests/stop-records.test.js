@@ -52,13 +52,35 @@ test('flag follows the pit lap: G is green, GY, YG are caution', () => {
 	assert.strictEqual(byLap(cleared, 12).flag.caution, false);
 });
 
-test('total is official pit in to out, else missing with a reason', () => {
-	assert.strictEqual(byLap(records(), 65).totalS, null);
-	assert.ok(byLap(records(), 65).totalWhy);
-	const list = records(null, { official: [{ lap: 65, inMs: 1000000, outMs: 1041500 }, { lap: 92, inMs: 5, outMs: 1 }] });
+// Red Mist's pit report for car 979, Race 2 (tests/fixtures: Exports/GetPitStops): the in-lap's own entry is the
+// pit lane line crossing (a few seconds); the stop's entry has the pit lane time.
+const official = [
+	{ lap: 12, endLap: 12, inMs: null, outMs: null, durationMs: 73000 },
+	{ lap: 40, endLap: 40, inMs: 1796572937000, outMs: 1796572939726, durationMs: 2726 },
+	{ lap: 41, endLap: 41, inMs: null, outMs: null, durationMs: 137000 },
+	{ lap: 64, endLap: 64, inMs: 1796577112000, outMs: 1796577117261, durationMs: 5261 },
+	{ lap: 65, endLap: 65, inMs: null, outMs: null, durationMs: 219000 },
+	{ lap: 91, endLap: 91, inMs: 1796581555000, outMs: 1796581557956, durationMs: 2956 },
+	{ lap: 92, endLap: 92, inMs: null, outMs: null, durationMs: 107000 },
+	{ lap: 102, endLap: 103, inMs: 1796583602000, outMs: 1796583696000, durationMs: 94000 },
+];
+
+test('total is the pit lane time of the report entry on the stop\'s lap, never the in-lap\'s crossing', () => {
+	const list = records(null, { official });
+	assert.deepStrictEqual(list.map((x) => x.totalS).reverse(), [73, 137, 219, 107, 94]);
+});
+
+test('every total is longer than the time stationary', () => {
+	records(null, { official }).forEach((x) => assert.ok(x.totalS > x.stationaryS, x.lap + ': ' + x.totalS + ' vs ' + x.stationaryS));
+});
+
+test('total from in and out times when there is no duration; none when neither, with a reason', () => {
+	const list = records(null, { official: [{ lap: 65, endLap: 65, inMs: 1000000, outMs: 1041500, durationMs: null }, { lap: 92, endLap: 92, inMs: 5, outMs: 1, durationMs: null }] });
 	assert.strictEqual(byLap(list, 65).totalS, 41.5);
 	assert.strictEqual(byLap(list, 92).totalS, null);
 	assert.strictEqual(byLap(list, 41).totalS, null);
+	assert.ok(byLap(list, 41).totalWhy);
+	assert.strictEqual(byLap(records(), 65).totalS, null);
 });
 
 test('fuel typed on a stop is that stop\'s and plain; untouched stops are assumed', () => {

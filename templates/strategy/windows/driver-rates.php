@@ -5,7 +5,7 @@
 ?>
 <details class="plan-details" id="driver-rates" data-window="driver-rates"<?= $rateRows && array_filter($rateRows, fn ($r) => $r['fuel_green_l'] !== null) ? '' : ' open' ?>>
 	<summary>Driver fuel rates (<?= e(fuel_unit()) ?>/lap)</summary>
-	<?php help_begin(); ?><p class="hint">Each driver's own lap-time and fuel rates, like the driver table at the bottom of the spreadsheet (Lance / LanceY / LanceFS).</p><ul><li>Blank uses the plan's rate.</li><li>Pace laps use the yellow rate.</li><li>Drivers come from the event roster, marked as driving.</li></ul><?php help_end('driver-rates-help'); ?>
+	<?php help_begin(); ?><p class="hint">Each driver's own lap-time and fuel rates.</p><ul><li>Blank uses the plan's rate.</li><li>Pace laps use the yellow rate.</li><li>Drivers come from the event roster, marked as driving.</li><li>Suggestions come from dash readings. Use puts one in the box.</li><li>Save rates applies it.</li></ul><?php help_end('driver-rates-help'); ?>
 	<?php if (!$rateRows): ?>
 		<p class="empty">No drivers on this event's roster yet. Add them on the Roster tab with "Driving at this event" ticked.</p>
 	<?php else: ?>

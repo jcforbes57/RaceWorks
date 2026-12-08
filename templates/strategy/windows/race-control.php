@@ -20,4 +20,13 @@
 		</table>
 	</div>
 	<p class="empty" id="rc-empty" hidden></p>
+<?php help_begin(); ?><p class="hint">The series' race control messages for today, newest first.</p><ul>
+	<li>Filter: All, Our cars, or Warnings and penalties only.</li>
+	<li>A banner per car of ours lists its penalties, warnings and latest call.</li>
+	<li>Click a banner to jump to that message.</li>
+	<li>Red banner: the car has a penalty. Yellow: warnings only.</li>
+	<li>New messages are highlighted for a moment. It reads the series' sheet every 20 s.</li>
+	<li>Needs the event set up with the series' sheet. Otherwise it says why.</li>
+	<li>If a read fails, the last copy stays on screen.</li>
+</ul><?php help_end('race-control-help'); ?>
 </section>

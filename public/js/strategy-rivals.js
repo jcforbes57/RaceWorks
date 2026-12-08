@@ -575,7 +575,7 @@
 			'Stops: a lap well over the field’s pace.',
 			'Stint: median of completed stints.',
 			'?: no full stint seen yet.',
-			'≥: laps seen since this page connected, before a first stop.',
+			'≥: at least this many laps, counted from when this page connected.',
 			'Finish Δ: the gap at our finish lap, after everyone’s remaining stops.']));
 	}
 
