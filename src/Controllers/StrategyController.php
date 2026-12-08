@@ -128,7 +128,7 @@ final class StrategyController {
 	}
 
 	private function bumpPlan(string $id): void {
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+		\RaceWorks\Plans::touch(scope(), $id);
 	}
 
 	/**
@@ -484,7 +484,7 @@ final class StrategyController {
 		FuelJugs::ensureStops(scope(), $plan['id']);
 		self::syncTrackSession(scope(), $plan);
 		$this->saveSummary($plan['id'], $request->json()['summary'] ?? null);
-		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+		$revision = \RaceWorks\Plans::revision(scope(), $plan['id']);
 		return Response::json([
 			'ok' => true,
 			'revision' => $revision,
@@ -517,7 +517,7 @@ final class StrategyController {
 			'ok' => true,
 			// 'row': the lap's row appeared first and took the text as part of its notes.
 			'appended' => $where === 'row',
-			'revision' => (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]),
+			'revision' => \RaceWorks\Plans::revision(scope(), $plan['id']),
 			'planned_notes' => (object) PlannedNotes::forPlan(scope(), $plan['id']),
 		]);
 	}
@@ -601,10 +601,7 @@ final class StrategyController {
 			LapDriver::cascade($s, $plan['id'], $rid, $was);
 		}
 		Telemetry::reconcile($s, $plan['id']);
-		$s->execute(
-			'UPDATE strategy_plans SET revision = revision + 1, editor_seen_at = :now WHERE id = :id AND team_id = :team_id',
-			['id' => $plan['id'], 'now' => Time::nowUtc()],
-		);
+		\RaceWorks\Plans::touch($s, $plan['id'], ['editor_seen_at' => Time::nowUtc()]);
 	}
 
 	/**
@@ -692,7 +689,7 @@ final class StrategyController {
 		$result = $timing->record($plan, $entry['asset_id'], $car, $key, $name, $laps);
 		$timing->classBest($key, $name, $body['class_best'] ?? null);
 		Timing::noteSession(scope(), $plan, $key, is_array($body['class_best'] ?? null) ? (string) ($body['class_best']['class'] ?? '') : null);
-		return Response::json(['ok' => true] + $result + ['revision' => (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $id])]);
+		return Response::json(['ok' => true] + $result + ['revision' => \RaceWorks\Plans::revision(scope(), $id)]);
 	}
 
 	/**
@@ -1125,7 +1122,7 @@ final class StrategyController {
 			}
 			scope()->update('event_assignments', $assignment['id'], $data);
 		}
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE team_id = :team_id AND event_id = :event', ['event' => $plan['event_id']]);
+		\RaceWorks\Plans::touchEvent(scope(), $plan['event_id']);
 		flash('Driver fuel rates saved. Every plan at this event uses them.');
 		return redirect('/strategy/' . $id . '#driver-rates');
 	}
@@ -1165,7 +1162,7 @@ final class StrategyController {
 		// Always one step, even with nothing changed: the sheet adopts a
 		// revision exactly one past its own, so any other change (a telemetry
 		// lap) still shows up as a gap it fetches.
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+		\RaceWorks\Plans::touch(scope(), $id);
 		$fresh = $this->plan($id);
 		return Response::json(['ok' => true, 'revision' => (int) $fresh['revision'], 'plan' => $this->planPayload($fresh), 'warning' => $warning]);
 	}
@@ -1331,8 +1328,8 @@ final class StrategyController {
 				scope()->update('strategy_plans', $plan['id'], ['tire_summary' => $summary], false);
 			}
 		}
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
-		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+		\RaceWorks\Plans::touch(scope(), $plan['id']);
+		$revision = \RaceWorks\Plans::revision(scope(), $plan['id']);
 		return Response::json(['ok' => true, 'revision' => $revision, 'runs' => $this->runs($plan['id'])]);
 	}
 
@@ -1465,10 +1462,10 @@ final class StrategyController {
 		$body = $request->json();
 		$tires = RunSheetTires::clean(scope(), $body['set_id'] ?? null, $body['tires'] ?? null);
 		scope()->update('strategy_plans', $id, ['start_tires' => $tires ? json_encode($tires) : null]);
-		scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+		\RaceWorks\Plans::touch(scope(), $id);
 		RunSheetTires::rebuild(scope(), $id);
 		RunSheetTires::syncInstalled(scope(), $id);
-		$revision = (int) scope()->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+		$revision = \RaceWorks\Plans::revision(scope(), $id);
 		return Response::json(['ok' => true, 'revision' => $revision, 'plan' => $this->planPayload($this->plan($id))]);
 	}
 

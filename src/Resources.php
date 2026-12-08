@@ -301,6 +301,10 @@ final class Resources {
 					'tire_rules' => ['label' => 'Rules: tire allocation and notes', 'type' => 'textarea', 'wide' => true, 'rows' => 5,
 						'placeholder' => "Dry practice: 12 registered sets + joker\nDry Q+R: 3 sets + joker; R1 tire must be the Q tire"],
 				],
+				// Run sheets show the series' tire minimums.
+				'after_save' => function (string $id): void {
+					\RaceWorks\Plans::touchSeries(scope(), $id);
+				},
 				'trail' => fn () => [['Events', '/events'], ['Series', '/series']],
 			],
 
@@ -482,6 +486,8 @@ final class Resources {
 				},
 				'after_save' => function (string $id, array $data, ?array $row, ?array $parent, array $extra): void {
 					\RaceWorks\Controllers\EventsController::ensureDays($id);
+					// Run sheets read the event's fueling, fuel density and target lap.
+					\RaceWorks\Plans::touchEvent(scope(), $id);
 					if ($row !== null && array_key_exists('target_lap_ms', $data)) {
 						(new \RaceWorks\RunSheetDefaults(scope()))->eventLapChanged($id,
 							$row['target_lap_ms'] === null ? null : (int) $row['target_lap_ms'],
@@ -565,6 +571,10 @@ final class Resources {
 					}
 					$data['sort_order'] ??= 10;
 					return $data;
+				},
+				// Run sheets read the event's drivers and their fuel rates.
+				'after_save' => function (string $id, array $data, ?array $row, ?array $parent): void {
+					\RaceWorks\Plans::touchEvent(scope(), (string) $parent['id']);
 				},
 				'trail' => $eventTrail('roster', 'Roster'),
 			],
@@ -750,6 +760,10 @@ final class Resources {
 					}
 					$data['sort_order'] ??= 0;
 					return $data;
+				},
+				// Every run sheet in jug mode reads the jugs.
+				'after_save' => function (): void {
+					\RaceWorks\Plans::touchTeam(scope());
 				},
 				'trail' => fn () => [['Garage', '/garage'], ['Fuel jugs', '/garage/jugs']],
 				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM fuel_stop_jugs WHERE team_id = :team_id AND jug_id = :id', ['id' => $row['id']]) > 0
@@ -1202,7 +1216,7 @@ final class Resources {
 				},
 				'after_save' => function (string $id, array $data, ?array $row): void {
 					if ($row !== null) {
-						scope()->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+						\RaceWorks\Plans::touch(scope(), $id);
 						// Name, mode, start or car changed: its session follows.
 						\RaceWorks\Controllers\StrategyController::syncTrackSession(scope(), scope()->find('strategy_plans', $id));
 					}

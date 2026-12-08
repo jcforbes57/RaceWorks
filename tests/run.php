@@ -4210,5 +4210,39 @@ $lsU = $lsFlash(['t' => 'ok', 'm' => '2 jobs marked done.', 'u' => ['action' => 
 check($lsU['undo'] === ['action' => '/jobs/bulk', 'fields' => ['action' => 'undone', 'ids' => ['a', 'b']]], 'flash: carries its Undo form');
 check($lsFlash(['t' => 'ok', 'm' => 'x', 'u' => ['action' => '//evil.example/x', 'fields' => []]])['undo'] === null && $lsFlash(['t' => 'ok', 'm' => 'x'])['undo'] === null, 'flash: an Undo for another site is dropped');
 
+// ── Plan revisions: a save that changes what a sheet reads reaches the open sheets ──
+$pvSeries = $a->insert('series', ['name' => 'PV series']);
+$pvEvent = $a->insert('events', ['name' => 'PV', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02', 'series_id' => $pvSeries]);
+$pvOther = $a->insert('events', ['name' => 'PV other', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02']);
+$pvPlan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'PV', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pvElse = $a->insert('strategy_plans', ['event_id' => $pvOther, 'name' => 'PV else', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pvDriver = $a->insert('people', ['first_name' => 'Pat', 'is_crew' => 1]);
+$pvAssign = $a->insert('event_assignments', ['event_id' => $pvEvent, 'person_id' => $pvDriver, 'is_driver' => 1]);
+$pvJug = $a->insert('fuel_jugs', ['label' => 'PV1', 'capacity_l' => 20, 'empty_kg' => 2.5]);
+// The resource form's save: the row updated, then its after_save hook, as ResourceController::edit runs them.
+$pvSave = function (string $resource, string $id, array $data) use ($a): void {
+	$def = Resources::get($resource);
+	$row = $a->find($def['table'], $id);
+	$parent = isset($def['parent']) ? $a->find($def['parent']['table'], (string) $row[$def['parent']['key']]) : null;
+	$a->update($def['table'], $id, $data);
+	if (isset($def['after_save'])) {
+		($def['after_save'])($id, $data, $row, $parent, []);
+	}
+};
+$pvRev = fn (string $plan) => (int) $a->value('SELECT revision FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $plan]);
+foreach ([
+	['events', $pvEvent, ['fueling' => 'jugs'], 'Fueling on the event form', [$pvPlan], [$pvElse]],
+	['events', $pvEvent, ['fuel_density_kg_l' => 0.74], 'Fuel density on the event form', [$pvPlan], [$pvElse]],
+	['series', $pvSeries, ['cold_min_front_kpa' => 180], 'a series\' tire minimums', [$pvPlan], [$pvElse]],
+	['fuel-jugs', $pvJug, ['empty_kg' => 2.6], 'a fuel jug\'s dry weight', [$pvPlan, $pvElse], []],
+	['assignments', $pvAssign, ['fuel_green_l' => 3.1], 'a driver\'s fuel rates at the event', [$pvPlan], [$pvElse]],
+] as [$res, $id, $data, $what, $bumped, $kept]) {
+	$before = array_map($pvRev, array_merge($bumped, $kept));
+	$pvSave($res, $id, $data);
+	$after = array_map($pvRev, array_merge($bumped, $kept));
+	$want = array_merge(array_map(fn ($r) => $r + 1, array_slice($before, 0, count($bumped))), array_slice($before, count($bumped)));
+	check($after === $want, "plan revision: saving {$what} bumps the plans that read it, and only those");
+}
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

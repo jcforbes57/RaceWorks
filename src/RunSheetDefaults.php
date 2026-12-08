@@ -111,7 +111,7 @@ final class RunSheetDefaults {
 		$ids = $this->s->column($sql, $params);
 		foreach ($ids as $id) {
 			$this->s->update('strategy_plans', (string) $id, $set);
-			$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $id]);
+			Plans::touch($this->s, $id);
 		}
 		return count($ids);
 	}

@@ -54,7 +54,7 @@ final class DashBackfill {
 				}
 			}
 			if ($filled > 0) {
-				$s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+				Plans::touch($s, $planId);
 			}
 			return $out;
 		});
