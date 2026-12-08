@@ -641,12 +641,12 @@ test('paceChip: behind us and slower is dropping back, green, no catch lap', () 
 });
 
 test('paceChip: the car ahead, slower, is one we catch (green); quicker, it pulls away (amber)', () => {
-	const slow = FR.paceChip({ ahead: true, edgeS: -0.4, catchLap: 80 });
+	const slow = FR.paceChip({ ahead: true, edgeS: -0.6, catchLap: 80 });
 	assert.deepStrictEqual([slow.kind, slow.level], ['closing-in', 'good']);
-	assert.strictEqual(FR.paceChipText(slow), '\u25bc 0.4 s/lap slower \u00b7 we catch them L80');
-	const fast = FR.paceChip({ ahead: true, edgeS: 0.6, catchLap: 80 });
+	assert.strictEqual(FR.paceChipText(slow), '\u25bc 0.6 s/lap slower \u00b7 we catch them L80');
+	const fast = FR.paceChip({ ahead: true, edgeS: 0.7, catchLap: 80 });
 	assert.deepStrictEqual([fast.kind, fast.level, fast.catchLap], ['pulling-away', 'warn', null]);
-	assert.strictEqual(FR.paceChipText(fast), '\u25b2 0.6 s/lap faster');
+	assert.strictEqual(FR.paceChipText(fast), '\u25b2 0.7 s/lap faster');
 });
 
 test('paceChip: within closingS either way is even pace; no rate is no chip', () => {
