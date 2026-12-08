@@ -826,7 +826,7 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .readout.panels .pn .subs { margin-top: 3px; font: 0.73rem/1.55 var(--mono); color: var(--text-2); }
 .readout.panels .pn .subs span { white-space: nowrap; }
 /* Each line of figures wraps on its own; a single figure only shortens (…) when it is wider than the whole panel. */
-.readout.panels .pn .subs .ln { display: flex; flex-wrap: wrap; column-gap: 10px; }
+.readout.panels .pn .subs .ln { display: flex; flex-wrap: nowrap; column-gap: 6px; }
 .readout.panels .pn .subs .ln > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .readout.panels .pn .subs .opens:empty, .readout.panels .pn .subs .stop-closes:empty { display: none; }
 @media (min-width: 761px) { .readout.panels > .pn { min-height: 118px; } }
@@ -847,7 +847,7 @@ table.rates-grid td input { width: 4.5rem; text-align: right; font-family: var(-
 .readout.panels .pn.stops.now .big { color: var(--red); }
 .readout.panels .band { display: inline-block; padding: 0 7px; border-radius: 3px; font-weight: 700; }
 .readout.panels .pn.fuel .big { display: flex; align-items: baseline; gap: 8px; }
-.readout.panels .pn button.fuel-mode { font: inherit; white-space: nowrap; margin-top: 3px; letter-spacing: 0; text-transform: none; color: var(--text-3); background: none; border: 1px solid var(--line-strong); border-radius: 9px; padding: 0 6px; cursor: pointer; }
+.readout.panels .pn button.fuel-mode { font: inherit; white-space: nowrap; margin: 0; letter-spacing: 0; text-transform: none; color: var(--text-3); background: none; border: 1px solid var(--line-strong); border-radius: 9px; padding: 0 6px; cursor: pointer; }
 .readout.panels .pn button.fuel-mode .on { color: var(--text); font-weight: 700; }
 .readout.panels .pn button.fuel-mode:hover { border-color: var(--cyan); }
 .readout.panels .pn .subs a.set-fill { color: var(--yellow); font-weight: 700; }

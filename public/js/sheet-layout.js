@@ -510,7 +510,8 @@
 		if (s.name) { who.title = s.name; }
 		ln.appendChild(who);
 		ln.appendChild(el('span', 'v', s.gapText));
-		if (s.trend && s.trend.dir !== 'steady') { ln.appendChild(el('span', s.trend.tone, s.trend.text)); }
+		// The trend without its "away"/"closing" (the colour says which; the box's tooltip has the words).
+		if (s.trend && s.trend.dir !== 'steady') { ln.appendChild(el('span', s.trend.tone, s.trend.text.replace(/^[a-z]+ (?=[+−-]?[0-9])/i, ''))); }
 		return ln;
 	}
 	function paintGaps(target) {
