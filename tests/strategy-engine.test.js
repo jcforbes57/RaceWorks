@@ -2065,6 +2065,40 @@ test('stint averages and the stop time\'s green median use the one green-lap rul
 	assert.strictEqual(st.lapMs, 97000, 'median of the 3 green racing laps (with the start lap it would be 97.5 s)');
 });
 
+test('pressure readings: any hot, bled, average or weather value counts; empty does not', () => {
+	const P = ['FL', 'FR', 'RL', 'RR'];
+	assert.strictEqual(S.hasPressureReading(null, P), false);
+	assert.strictEqual(S.hasPressureReading({ hot: { FL: {} }, bled: {}, weather: {} }, P), false);
+	assert.strictEqual(S.hasPressureReading({ hot: { FL: { in_c: 90 } } }, P), false, 'tire temps from the run panel alone are not a pressure reading');
+	assert.strictEqual(S.hasPressureReading({ hot: { RR: { kpa: 240 } } }, P), true);
+	assert.strictEqual(S.hasPressureReading({ hot: { FR: { avg_c: 80 } } }, P), true);
+	assert.strictEqual(S.hasPressureReading({ bled: { RL: 230 } }, P), true);
+	assert.strictEqual(S.hasPressureReading({ weather: { track_c: 40 } }, P), true);
+	assert.strictEqual(S.hasPressureReading({ hot: { FL: { kpa: 0 } } }, P), true, 'zero is a reading');
+});
+
+test('Log pressures: lists stops with readings, offers the latest stop without one', () => {
+	const runs = [{ afterLapId: null, endLapId: 'a' }, { afterLapId: 'a', endLapId: 'b' }, { afterLapId: 'b', endLapId: 'c' }, { afterLapId: 'c', endLapId: null }];
+	const done = { first: true, b: true };
+	const has = (r) => !!done[r.afterLapId || 'first'];
+	let r = S.pressureLogChoices(runs, has, {});
+	assert.deepStrictEqual(r.saved.map((x) => x.afterLapId), [null, 'b']);
+	assert.deepStrictEqual(r.forms, []);
+	assert.deepStrictEqual(r.choices.map((x) => x.afterLapId), ['a', 'c']);
+	assert.strictEqual(r.defaultKey, 'a', 'the latest stop without a measurement (not the run still out)');
+	r = S.pressureLogChoices(runs, has, { c: true });
+	assert.deepStrictEqual(r.forms.map((x) => x.afterLapId), ['c']);
+	assert.deepStrictEqual(r.choices.map((x) => x.afterLapId), ['a'], 'a run with its form open is not offered again');
+	r = S.pressureLogChoices(runs, has, { a: true, c: true, b: true });
+	assert.deepStrictEqual(r.forms.map((x) => x.afterLapId), ['a', 'b', 'c'], 'saved ones open for editing are forms too');
+	assert.deepStrictEqual(r.choices, []);
+	assert.strictEqual(r.defaultKey, null);
+	r = S.pressureLogChoices([{ afterLapId: null, endLapId: null }], () => false, {});
+	assert.strictEqual(r.defaultKey, 'first', 'only the run still out: now');
+	assert.strictEqual(S.pressureLogChoices([{ afterLapId: null, endLapId: 'a' }, { afterLapId: 'a', endLapId: null }], () => false, {}).defaultKey, 'first', 'a stop is preferred to now');
+	assert.strictEqual(S.pressureLogChoices(runs, () => true, {}).defaultKey, null, 'everything logged: nothing to offer');
+});
+
 test('fueling mode decides the lap table columns: jug counts with jugs, seconds with the rig, the rest in both', () => {
 	const all = ['lap', 'jugsToFull', 'secsToFull', 'avgGreen', 'jugsToEnd', 'notes'];
 	assert.deepStrictEqual(S.inFueling(all, 'jugs'), ['lap', 'jugsToFull', 'avgGreen', 'jugsToEnd', 'notes']);

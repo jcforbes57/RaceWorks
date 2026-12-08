@@ -23,6 +23,11 @@ final class MeController {
 		return $this->pref($request, UserPrefs::SHEET_SCREEN);
 	}
 
+	/** Which Tire pressures sections are open (public/js/sheet-layout.js): GET it, or POST {layout}. */
+	public function sheetFolds(Request $request): Response {
+		return $this->pref($request, UserPrefs::SHEET_FOLDS);
+	}
+
 	/** The explanations this person has open (public/js/rw-help.js): GET it, or POST {layout}. */
 	public function sheetHelp(Request $request): Response {
 		return $this->pref($request, UserPrefs::SHEET_HELP);

@@ -3304,6 +3304,27 @@ foreach ([
 	check(\RaceWorks\UserPrefs::clean('sheet-screen', ['v' => 1, 'active' => 'timing', 'cards' => $bad]) === null, 'screen prefs: refused, ' . $why);
 	check(\RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'custom', 'boxOrder' => $bad]) === null, 'long page prefs: box order refused, ' . $why);
 }
+// Tire pressures fold state ("sheet-folds" prefs).
+$tfPlan = '01a251ab-dea7-71ac-99df-e668c9daf452';
+$tfLap = '01a251ab-dea7-71ac-99df-000000000001';
+$tfSections = ['start' => false, 'stop:first' => true, 'stop:' . $tfLap => false];
+$tfClean = \RaceWorks\UserPrefs::clean('sheet-folds', [$tfPlan => $tfSections]);
+check($tfClean !== null && $tfClean === [$tfPlan => $tfSections], 'tire folds: a sheet\'s sections are kept');
+check(\RaceWorks\UserPrefs::clean('sheet-folds', []) === [], 'tire folds: none chosen is an empty document');
+check(\RaceWorks\UserPrefs::clean('sheet-layout', ['preset' => 'dense', 'tireFolds' => [$tfPlan => $tfSections]]) === ['preset' => 'dense'], 'tire folds: not part of the layout document');
+foreach ([
+	'a sheet id that is not an id' => ['not-a-sheet' => ['start' => true]],
+	'an unknown section' => [$tfPlan => ['stop:nope' => true]],
+	'a section that is not a bool' => [$tfPlan => ['start' => 'yes']],
+	'sections that are not a map' => [$tfPlan => 'start'],
+	'over 8 sheets' => array_combine(array_map(fn ($i) => sprintf('01a251ab-dea7-71ac-99df-%012d', $i), range(1, 9)), array_fill(0, 9, ['start' => true])),
+	'over 16 sections' => [$tfPlan => array_combine(array_map(fn ($i) => sprintf('stop:01a251ab-dea7-71ac-99df-%012d', $i), range(1, 17)), array_fill(0, 17, true))],
+] as $why => $bad) {
+	check(\RaceWorks\UserPrefs::clean('sheet-folds', $bad) === null, 'tire folds: refused, ' . $why);
+}
+$tfFull = array_combine(array_map(fn ($i) => sprintf('01a251ab-dea7-71ac-99df-%012d', $i), range(1, 8)), array_fill(0, 8, array_combine(array_map(fn ($i) => sprintf('stop:01a251ab-dea7-71ac-99df-%012d', $i), range(1, 16)), array_fill(0, 16, true))));
+$tfFullDoc = \RaceWorks\UserPrefs::clean('sheet-folds', $tfFull);
+check($tfFullDoc !== null && strlen((string) json_encode($tfFullDoc)) <= \RaceWorks\UserPrefs::maxBytes('sheet-folds'), 'tire folds: the most that is accepted fits the prefs size limit');
 check($scCall('POST', $upRaw1, json_encode(['layout' => ['v' => 1, 'active' => 'timing', 'cards' => ['race', 'race']]]))->status === 422, 'screen prefs endpoint: a repeated card is refused (422)');
 $scMany = array_combine(array_map(fn ($i) => sprintf('01a251ab-dea7-71ac-99df-%012d', $i), range(1, 21)), array_map('strval', range(1, 21)));
 foreach ([
