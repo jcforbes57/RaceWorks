@@ -7,6 +7,7 @@
  *   the live field: window.RWField (field-timing.js) and its "rw:field" events
  *   "focus"  the focus car and comparison set (public/js/screen-focus.js)
  *   "sheet"  the run sheet's view: our finish lap and the sheet's pit loss
+ *   "picks"  this person's extra drivers and cars for the Driver report and Stints (public/js/extra-picks.js)
  * A window redraws at most once a second while it is open.
  */
 (function () {
@@ -18,6 +19,8 @@
 	var hub = window.RWHub.forSheet(boot.planId);
 	var FR = window.RWFieldRace, RV = window.RWRivals, FO = window.RWScreenFocus;
 	var K = window.RWKeepView;
+	var WV = window.RWWindowVs;
+	var XP = window.RWExtraPicks;
 	var NS = 'http://www.w3.org/2000/svg';
 
 	function el(tag, cls, text) {
@@ -63,7 +66,9 @@
 		var nowRace = session.startedAt ? Date.now() - session.startedAt : null;
 		var rivals = RV ? RV.analyse(session, car, Date.now(), undefined, plan) : [];
 		return { session: session, ours: ours, car: car, focus: focus, plan: plan, lapsLeft: lapsLeft, nowRace: nowRace, rivals: rivals,
-			set: FO ? FO.compare(session, focus, ours) : [] };
+			set: FO ? FO.compare(session, focus, ours) : [],
+			// A window's own comparison set: its vs choice, else the header's (window-vs.js).
+			setFor: function (id) { return WV ? WV.resolve(hub, id, session, car) : this.set; } };
 	}
 
 	/** A window's explanation of its figures, opened from the window's "?" (public/js/rw-help.js): a lead line, then bullets. Lines are an array (lead first), a { lead, items } object, or one string. */
@@ -97,7 +102,7 @@
 	}
 
 	function drawBattle(body, c) {
-		var b = FR.battle(c.session, c.car, c.set, { lapsLeft: c.lapsLeft, raceLaps: c.plan.finishLap || null, ourWindow: c.car === c.ours ? ourWindow() : null, rivals: c.rivals });
+		var b = FR.battle(c.session, c.car, c.setFor('battle'), { lapsLeft: c.lapsLeft, raceLaps: c.plan.finishLap || null, ourWindow: c.car === c.ours ? ourWindow() : null, rivals: c.rivals });
 		body.textContent = '';
 		if (b.rows.length < 2) { note(body, 'No cars to compare with: pick a comparison set in the top bar.'); return; }
 		var wrap = el('div', 'table-scroll');
@@ -161,7 +166,7 @@
 	 * is kept, so a position change cannot move the car under an open list.
 	 */
 	function rivalBar(body, c, id, wide) {
-		var choices = c.set.length ? c.set : [];
+		var choices = id === 'gap-evolution' ? c.setFor(id) : c.set;
 		var labels = {};
 		if (wide) {
 			var cc = FR.classChoices(c.session, c.car);
@@ -314,14 +319,30 @@
 		t.appendChild(tb);
 		wrap.appendChild(t);
 		body.appendChild(wrap);
-		foot(body, 'head-to-head-help', ['Each lap, us against them.', 'Δ lap: their lap time minus ours. + means we were quicker that lap.', 'Gap: their race time minus ours after that lap. + means they are behind.',
+		foot(body, 'head-to-head-help', ['Each lap, us against one rival.', 'Pick any car in our class, nearest first.', 'Δ lap: their lap time minus ours. + means we were quicker that lap.', 'Gap: their race time minus ours after that lap. + means they are behind.',
 			'S: the stint, then the driver. A stint ends on the lap its stop is in.', 'Grey: not a green racing lap for that car.', 'P: a pit lap.', window.RWStrategy.GREEN_LAPS_RULE].concat(FR.sourceItems(h.source)));
 	}
 
 	// ── Stints ──────────────────────────────────────────────────────────────
 
 	function drawStints(body, c) {
-		var t = FR.stintTable(c.session, c.car, c.set);
+		var extra = picks().cars;
+		var set = c.setFor('stints');
+		var shown = [String(c.car)].concat(set.map(String));
+		var byClass = {};
+		var classOrder = [];
+		c.session.order().forEach(function (k) {
+			var n = String(k.number);
+			if (shown.indexOf(n) >= 0) { return; }
+			var cls = c.session.classes[k.classId] || '';
+			if (!byClass[cls]) { byClass[cls] = []; classOrder.push(cls); }
+			byClass[cls].push({ value: n, label: '#' + n + (cls ? ' ' + cls : '') });
+		});
+		pickBar(c.top, 'cars', { label: 'Add car', empty: 'No other cars in the timing.',
+			groups: classOrder.map(function (cls) { return { label: cls || 'No class', items: byClass[cls] }; }),
+			picked: extra.map(function (n) { return { value: n, label: '#' + n }; }) });
+		var t = FR.stintTable(c.session, c.car, set.concat(extra.filter(function (n) { return shown.indexOf(n) < 0; })));
+		var missing = extra.filter(function (n) { return !t.some(function (row) { return row.car === n; }); });
 		body.textContent = '';
 		if (!t.length) { note(body, 'No stints yet.'); return; }
 		var wrap = el('div', 'table-scroll');
@@ -350,11 +371,46 @@
 				tb.appendChild(tr);
 			});
 		});
+		missing.forEach(function (n) { tb.appendChild(noDataRow('#' + n, 7)); });
 		table.appendChild(tb);
 		wrap.appendChild(table);
 		body.appendChild(wrap);
-		foot(body, 'stints-help', ['Our car, then the comparison set, one row per stint.', 'A stint ends on the lap its stop is in. • means still running.', 'Driver: who drove most of it.', 'Green pace: the median green racing lap.',
+		foot(body, 'stints-help', ['Our car, then the comparison set, then cars added with Add car, one row per stint.', 'A stint ends on the lap its stop is in. • means still running.', 'Driver: who drove most of it.', 'Green pace: the median green racing lap.',
 			'Fall-off: how much slower each lap got, the median slope between its green racing laps.', 'Fall-off: + means slowing. Blank under 5 green laps.', window.RWStrategy.GREEN_LAPS_RULE].concat(FR.sourceItems(source)));
+	}
+
+	// ── Extra picks: the Driver report's drivers from other cars, Stints' cars ──
+
+	/** This person's extra picks for this event: { drivers: ["car|name"], cars: ["number"] } (screen.js saves them). */
+	function picks() {
+		var p = hub.get('picks');
+		return { drivers: p && Array.isArray(p.drivers) ? p.drivers : [], cars: p && Array.isArray(p.cars) ? p.cars : [] };
+	}
+	function setPicks(kind, list) {
+		var p = picks();
+		p[kind] = list;
+		hub.publish('picks', p);
+	}
+	/** A window's Add picker for one kind of pick (extra-picks.js), adding and removing through the hub. */
+	function pickBar(top, kind, o) {
+		if (!XP) { return; }
+		XP.bar(K, top, kind + '-picks', Object.assign(o, {
+			onAdd: function (v) { var l = picks()[kind]; if (l.indexOf(v) < 0 && l.length < XP.MAX_PICKS) { setPicks(kind, l.concat([v])); } },
+			onRemove: function (v) { setPicks(kind, picks()[kind].filter(function (x) { return x !== v; })); }
+		}));
+	}
+	function pickedDriverLabel(v) {
+		var cut = v.indexOf('|');
+		return v.slice(cut + 1) + ' (#' + v.slice(0, cut) + ')';
+	}
+	/** A picked car or driver the timing has nothing for now (gone from the session, or before its laps). */
+	function noDataRow(label, cols) {
+		var tr = el('tr', 'xp-nodata');
+		tr.appendChild(el('td', '', label));
+		var td = el('td', 'muted small', 'no data');
+		td.colSpan = cols - 1;
+		tr.appendChild(td);
+		return tr;
 	}
 
 	// ── Driver report ───────────────────────────────────────────────────────
@@ -380,8 +436,14 @@
 		var L = FR.sheetLaps(v.rows || []);
 		var field = c.why ? null : c.session;
 		var r = FR.driverReport(L, field, c.why ? '' : c.ours);
+		var extra = picks().drivers;
+		pickBar(c.top, 'drivers', { label: 'Add driver', empty: 'No other car’s drivers in the timing.',
+			groups: FR.driverChoices(field, c.ours).map(function (k) {
+				return { label: '#' + k.car + (k.cls ? ' ' + k.cls : ''), items: k.drivers.map(function (d) { return { value: k.car + '|' + d, label: d }; }) };
+			}),
+			picked: extra.map(function (v) { return { value: v, label: pickedDriverLabel(v) }; }) });
 		body.textContent = '';
-		if (!r.drivers.length) { note(body, 'No laps with a driver on the sheet yet.'); return; }
+		if (!r.drivers.length && !extra.length) { note(body, 'No laps with a driver on the sheet yet.'); return; }
 		var wrap = el('div', 'table-scroll');
 		var table = el('table', 'grid driver-report');
 		var cols = [['Driver', ''], ['Stints', 'num'], ['Laps', 'num'], ['Drive', 'num'], ['Green', 'num'], ['Best 5', 'num'], ['IQR', 'num'], ['Fall-off', 'num'], ['Pit in', 'num'], ['Pit out', 'num']];
@@ -423,16 +485,21 @@
 		r.drivers.forEach(function (d) { row(DRIVER_NAMES[d.driver] || 'Unknown driver', d, ''); });
 		row('Car', r.car, 'dr-car');
 		if (ref) { row(ref.cls + ' top ' + ref.cars.length, ref, 'dr-class muted', 'Median of #' + ref.cars.join(', #')); }
+		extra.forEach(function (v, i) {
+			var cut = v.indexOf('|');
+			var f = FR.otherDriver(field, v.slice(0, cut), v.slice(cut + 1));
+			if (f) { row(pickedDriverLabel(v), f, 'dr-pick' + (i === 0 ? ' dr-pick-first' : '')); } else { tb.appendChild(noDataRow(pickedDriverLabel(v), cols.length)); }
+		});
 		table.appendChild(tb);
 		wrap.appendChild(table);
 		body.appendChild(wrap);
-		foot(body, 'driver-report-help', ['Our car’s laps from this run sheet, by driver.'].concat(r.footnote, ref ? [] : ['No class row: ' + (c.why || 'no class timing.')]));
+		foot(body, 'driver-report-help', ['Our car’s drivers from this run sheet, one row each, with the class reference below.'].concat(r.footnote, ['Add driver: another car’s driver, from live timing. “no data”: not in the timing now.'], ref ? [] : ['No class row: ' + (c.why || 'no class timing.')]));
 	}
 
 	// ── Pit cycle ───────────────────────────────────────────────────────────
 
 	function drawPitCycle(body, c) {
-		var rows = FR.pitCycle(c.session, c.car, c.set, c.car === c.ours ? ourWindow() : null);
+		var rows = FR.pitCycle(c.session, c.car, c.setFor('pit-cycle'), c.car === c.ours ? ourWindow() : null);
 		body.textContent = '';
 		if (!rows.length) { note(body, 'No cars to show.'); return; }
 		var us = rows[0].us ? rows[0] : null;
@@ -506,9 +573,14 @@
 			body.appendChild(el('p', 'cw-calm', 'No one catches #' + c.car + ' within a lap.'));
 		} else {
 			var list = el('ul', 'closing-list');
-			r.cars.forEach(function (x) {
-				var li = el('li', 'closing-row' + (x.level ? ' closing-' + x.level : ''));
-				li.appendChild(el('strong', 'mono', '#' + x.car));
+			var vsSet = c.setFor('cars-closing');
+			// The comparison set's cars first, each group still soonest first.
+			(WV ? WV.first(r.cars, vsSet, function (x) { return x.car; }) : r.cars).forEach(function (x) {
+				var inVs = vsSet.indexOf(x.car) >= 0;
+				var li = el('li', 'closing-row' + (x.level ? ' closing-' + x.level : '') + (inVs ? ' closing-vs' : ''));
+				var num = el('strong', 'mono', '#' + x.car);
+				if (inVs) { num.title = 'In this window’s vs set'; }
+				li.appendChild(num);
 				li.appendChild(el('span', 'muted', x.cls));
 				li.appendChild(el('span', 'mono', Math.max(Math.round(x.contactS), 0) + ' s'));
 				var chipBox = el('span', 'closing-chip');
@@ -518,7 +590,7 @@
 			});
 			body.appendChild(list);
 		}
-		foot(body, 'cars-closing-help', ['Cars about to catch us, and the seconds to contact on the road.', 'Worked out from the latest line crossings and each car’s green pace.', 'Red: under 10 s. Amber: under 30 s.', 'Hidden under a caution.'].concat(r.footnote || []));
+		foot(body, 'cars-closing-help', ['Cars about to catch us, and the seconds to contact on the road.', 'Worked out from the latest line crossings and each car’s green pace.', 'Red: under 10 s. Amber: under 30 s.', 'Cars in this window’s vs set are listed first.', 'Hidden under a caution.'].concat(r.footnote || []));
 	}
 
 	// ── Pit ghost ───────────────────────────────────────────────────────────
@@ -998,7 +1070,7 @@
 
 	function drawCrossings(body, c) {
 		var n = crossingsN();
-		var o = FR.crossingOrder(c.session, c.car, c.set, n);
+		var o = FR.crossingOrder(c.session, c.car, c.setFor('crossing-order'), n);
 		body.textContent = '';
 		var bar = K.slot(c.top, 'count', function () {
 			var b = el('div', 'cw-bar');
@@ -1113,7 +1185,7 @@
 	}
 
 	function drawFieldMap(body, c) {
-		var m = FR.fieldMap(c.session, c.car, c.set);
+		var m = FR.fieldMap(c.session, c.car, c.setFor('field-map'));
 		body.textContent = '';
 		if (m.hidden) { body.appendChild(el('p', 'muted small', m.why)); return; }
 		if (!window.TrackMapDraw) { body.appendChild(el('p', 'muted small', 'The map drawing didn\u2019t load.')); return; }
@@ -1242,6 +1314,8 @@
 	var NO_FIELD = { 'driver-report': true };
 	var open = {};
 	var lastAt = {};
+	// The windows that compare with the vs set: each has a vs select in its top bar.
+	var VS_WINDOWS = ['battle', 'gap-evolution', 'stints', 'pit-cycle', 'crossing-order', 'field-map', 'cars-closing'];
 	var timers = {};
 
 	/**
@@ -1257,6 +1331,7 @@
 			var c = context();
 			c.top = p.top;
 			K.begin(p.top);
+			if (WV && VS_WINDOWS.indexOf(id) >= 0) { WV.bar(p.top, hub, id, K); }
 			K.run(host, function () {
 				if (c.why && !NO_FIELD[id]) { note(p.view, c.why); return; }
 				var ended = FR.afterEnd(id, (hub.get('sheet') || {}).session);
@@ -1291,8 +1366,25 @@
 			if (ghostAnim) { ghostAnim.setProfile(speeds); }
 		});
 	}
+	/**
+	 * The comparison set's cars as the alert strip needs them (screen-alerts.js vsAlerts): pit lane phase (track-map-core.js
+	 * pitOf), laps, stops and the pace call (field-race.js paceCall, through battle). The set is the header's choice.
+	 */
+	window.RWVsWatch = function () {
+		var c = context();
+		var T = window.TrackMapCore;
+		if (c.why || !c.set.length) { return []; }
+		var b = FR.battle(c.session, c.car, c.set, { lapsLeft: c.lapsLeft, raceLaps: c.plan.finishLap || null, ourWindow: c.car === c.ours ? ourWindow() : null, rivals: c.rivals });
+		return b.rows.filter(function (r) { return !r.us; }).map(function (r) {
+			var car = c.session.byNumber(r.car);
+			return { car: r.car, pit: car && T ? T.pitOf(car) : null, laps: car ? car.laps : null, stops: r.stops, pace: r.pace };
+		});
+	};
+
 	hub.on('focus', soon);
+	hub.on('vs', soon);
 	hub.on('sheet', soon);
+	hub.on('picks', function () { ['driver-report', 'stints'].forEach(function (id) { if (open[id]) { redraw(id); } }); });
 	document.addEventListener('rw:field', function () { noteTrail(); soon(); });
 	// Seconds to contact count down between crossings.
 	setInterval(function () { if (open['cars-closing']) { redraw('cars-closing'); } }, 2000);

@@ -162,14 +162,33 @@
 		pointerBox.addEventListener('change', function () { D.setPointerPref(pointerBox.checked); draw(); });
 	}
 
+	/** The sheet's hub, or null (the pop-out page has none). */
+	function sheetHub() {
+		var hub = window.RWHub, bootEl = document.getElementById('strategy-boot');
+		if (!hub || !bootEl) { return null; }
+		try { return hub.forSheet(JSON.parse(bootEl.textContent).planId); } catch (e) { return null; }
+	}
+
 	/** The car the map is about: the control screen's Focus dropdown's car, else ours. */
 	function focusCar(ourNumber) {
-		var hub = window.RWHub, FO = window.RWScreenFocus, bootEl = document.getElementById('strategy-boot');
-		if (!hub || !FO || !bootEl) { return ourNumber; }
-		try {
-			var h = hub.forSheet(JSON.parse(bootEl.textContent).planId);
-			return FO.carOf(FO.clean(h.get('focus')), ourNumber || '') || ourNumber;
-		} catch (e) { return ourNumber; }
+		var FO = window.RWScreenFocus, h = sheetHub();
+		if (!h || !FO) { return ourNumber; }
+		return FO.carOf(FO.clean(h.get('focus')), ourNumber || '') || ourNumber;
+	}
+
+	// The control screen's per-window vs choice: a select in the bar, and a ring on the set's cars.
+	// The hub script may load after this one, so it is looked for on the first draw.
+	var vsHub = null, vsTried = false;
+	var VS_LABELLED = 8;   // a set this small is labelled with its car numbers; a bigger one only rings
+	function vsSetup() {
+		if (vsTried) { return; }
+		vsTried = true;
+		var bar = box.querySelector('.tm-bar'), WV = window.RWWindowVs, keep = window.RWKeepView;
+		vsHub = sheetHub();
+		if (!vsHub || !WV || !keep || !bar) { vsHub = null; return; }
+		var put = function () { if (vsHub.get('vs') !== undefined) { WV.bar(bar, vsHub, 'track-map', keep); } };
+		vsHub.on('vs', function () { put(); setTimeout(draw, 0); });
+		vsHub.on('focus', put);
 	}
 
 	function drawChips(session, counts, focusClassId) {
@@ -183,6 +202,7 @@
 
 	function draw() {
 		if (!isOpen()) { return; }
+		vsSetup();
 		var field = window.RWField ? window.RWField.read() : null;
 		var session = field ? field.session : null;
 		var ourNumber = field && field.car ? String(field.car) : fixedCar;
@@ -213,6 +233,7 @@
 			if (a && a.ahead) { near[a.ahead.car.id] = 'ahead'; }
 			if (a && a.behind) { near[a.behind.car.id] = 'behind'; }
 		}
+		var vsSet = us && vsHub && window.RWWindowVs && vsHub.get('vs') !== undefined ? window.RWWindowVs.resolve(vsHub, 'track-map', session, usNumber) : [];
 		var counts = {};
 		cars.forEach(function (c) { counts[c.classId] = (counts[c.classId] || 0) + 1; });
 		var fClass = ourClass;   // ourClass is the focus car's class: us is the focus car
@@ -261,10 +282,10 @@
 			var mark = D.drawCar(layer, {
 				xy: anim && p.spec ? anim.place(c.id, p.spec) : p.xy, size: isUs ? 1.5 : 1, square: !!p.pit, below: isUs, label: '#' + c.number,
 				cls: 'tm-car ' + (isUs ? 'tm-us' : 'fm-c' + (Math.max(classIds.indexOf(String(c.classId)), 0) % 6)) + (!isUs && T.classTreatment(c.classId, fClass, setting).muted ? ' tm-muted' : '') +
-					(p.est ? ' tm-est' : '') + (p.held ? ' tm-held' : '') + (p.pit ? ' tm-pit' : '') + (isUs || near[c.id] ? ' tm-label' : ''),
+					(p.est ? ' tm-est' : '') + (p.held ? ' tm-held' : '') + (p.pit ? ' tm-pit' : '') + (isUs || near[c.id] ? ' tm-label' : '') + (!isUs && vsSet.indexOf(String(c.number)) >= 0 ? ' tm-vs' + (vsSet.length <= VS_LABELLED ? ' tm-label' : '') : ''),
 				title: '#' + c.number + (c.name ? ' ' + c.name : '') + cname +
 					(p.est ? ' · estimated from its last crossing' + (p.held ? ', held short of the line until it crosses' : '') : p.redMist ? ' · live timing GPS' + (p.pit ? ', pit lane: ' + p.pit : '') : ' · GPS') +
-					(near[c.id] ? ' · ' + near[c.id] + ' of us in class' : '')
+					(near[c.id] ? ' · ' + near[c.id] + ' of us in class' : '') + (!isUs && vsSet.indexOf(String(c.number)) >= 0 ? ' · in the vs set' : '')
 			}, r);
 			if (anim) { anim.bind(c.id, mark); }
 		});

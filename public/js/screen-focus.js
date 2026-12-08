@@ -62,6 +62,26 @@
 		return nums.slice(Math.max(0, at - 2), at).concat(nums.slice(at + 1, at + 3));
 	}
 
+	/** The set names a window may pick for itself; 'screen' follows the header's choice. */
+	var WINDOW_SETS = ['screen'].concat(SETS);
+
+	/** A window's saved choice as stored: a known set name other than 'screen' (that is the default and is not kept), else ''. */
+	function cleanOverride(v) { return SETS.indexOf(v) >= 0 ? v : ''; }
+
+	/** The set a window compares with: its own choice, else the header's. */
+	function effectiveSet(f, override) { return cleanOverride(override) || clean(f).set; }
+
+	/**
+	 * The comparison set for one window: its own choice (override) beats the header's; 'screen', empty or unknown
+	 * follows the header. car is the focus car, never in the result. The watch list is the header's.
+	 */
+	function resolveSet(f, override, session, car) {
+		var c = clean(f);
+		c.set = effectiveSet(c, override);
+		c.car = String(car || '');
+		return compare(session, c, c.car);
+	}
+
 	var PLAN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 	var CAR = /^[A-Za-z0-9]{1,6}$/;
 	// Sheets whose focus car is kept.
@@ -103,5 +123,5 @@
 		return { cars: out, set: f.set, list: f.list };
 	}
 
-	return { SETS: SETS, DEFAULT: DEFAULT, clean: clean, carOf: carOf, compare: compare, fromPref: fromPref, toPref: toPref };
+	return { SETS: SETS, WINDOW_SETS: WINDOW_SETS, cleanOverride: cleanOverride, effectiveSet: effectiveSet, resolveSet: resolveSet, DEFAULT: DEFAULT, clean: clean, carOf: carOf, compare: compare, fromPref: fromPref, toPref: toPref };
 });

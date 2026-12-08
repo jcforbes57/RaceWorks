@@ -954,6 +954,22 @@
 		});
 	})();
 
+	// ── Extra picks: the Driver report's and Stints' added drivers and cars, this person's per event ──
+	(function () {
+		var XP = window.RWExtraPicks;
+		if (!XP || !boot.eventId) { return; }
+		var now = XP.read(prefs.picks, boot.eventId);
+		hub.on('picks', function (p) {
+			var next = XP.read({ e: p }, 'e');
+			if (JSON.stringify(next) === JSON.stringify(now)) { return; }
+			now = next;
+			prefs.picks = XP.write(prefs.picks, boot.eventId, next);
+			if (!Object.keys(prefs.picks).length) { delete prefs.picks; }
+			save();
+		});
+		hub.publish('picks', now);
+	})();
+
 	// ── Focus car and comparison set ────────────────────────────────────────
 	var carSel = $('focus-car'), setSel = $('focus-set'), listIn = $('focus-list');
 	var focusKey = 'rw-screen-focus-' + boot.planId;
@@ -962,6 +978,31 @@
 	var focus = tabFocus ? F.clean(tabFocus) : F.fromPref(prefs.focus, boot.planId);
 
 	function session() { var f = window.RWField && window.RWField.read ? window.RWField.read() : null; return f ? f.session : null; }
+
+	// ── Each window's own vs ──
+	var WV = window.RWWindowVs;
+	/** The windows following the header's vs, in the select's tooltip. */
+	function paintVsTitle() {
+		var base = 'Which cars the focus car is compared with';
+		if (!WV) { setSel.title = base; return; }
+		var open = Object.keys(WV.USERS).filter(function (id) { return W.isMounted(id); });
+		var names = WV.followers(hub, open);
+		setSel.title = base + '.\n' + (names.length ? 'Following this: ' + names.join(', ') + '.' : 'No open window follows it.') + '\nEach window has its own vs choice too.';
+	}
+	if (WV) {
+		hub.publish('vs', prefs.vs || {});
+		hub.on('vs-pick', function (p) {
+			if (!p || !p.id || !p.n) { return; }
+			var next = Object.assign({}, prefs.vs);
+			var set = F.cleanOverride(p.set);
+			if (set) { next[p.id] = set; } else { delete next[p.id]; }
+			if (Object.keys(next).length) { prefs.vs = next; } else { delete prefs.vs; }
+			save();
+			hub.publish('vs', prefs.vs || {});
+			paintVsTitle();
+		});
+		hub.on('vs', function () { setTimeout(function () { paintVsTitle(); decorate(); }, 0); });
+	}
 
 	function paintFocus() {
 		setSel.value = focus.set;
@@ -1006,10 +1047,12 @@
 	function decorate() {
 		var s = session();
 		var car = F.carOf(focus, ourCar);
-		var set = F.compare(s, focus, ourCar);
-		[['ft-rows', 1], ['strategy-rivals', 1]].forEach(function (t) {
+		[['ft-rows', 1, ''], ['strategy-rivals', 1, 'rivals']].forEach(function (t) {
 			var host = W.byId(t[0]);
 			if (!host) { return; }
+			// Rivals has its own vs choice; Field follows the header's.
+			var set = t[2] && WV ? WV.resolve(hub, t[2], s, car) : F.compare(s, focus, ourCar);
+			var setName = t[2] ? F.effectiveSet(focus, WV && WV.override(hub, t[2])) : focus.set;
 			Array.prototype.forEach.call(host.querySelectorAll('tr'), function (tr) {
 				var td = tr.children[t[1]];
 				if (!td || td.tagName !== 'TD') { return; }
@@ -1017,9 +1060,35 @@
 				var n = m ? m[1] : null;
 				tr.classList.toggle('fc-focus', !!n && n === car);
 				tr.classList.toggle('fc-compare', !!n && set.indexOf(n) >= 0);
-				tr.classList.toggle('fc-other', !!n && n !== car && set.indexOf(n) < 0 && focus.set !== 'field');
+				tr.classList.toggle('fc-other', !!n && n !== car && set.indexOf(n) < 0 && setName !== 'field');
 			});
+			if (t[2]) { vsFirst(host); }
 		});
+		if (WV) { rivalsVsBar(); }
+	}
+
+	/** Rivals: the focus car's row, then the vs set's cars, then the rest, each group in the table's own order. */
+	function vsFirst(host) {
+		var body = host.querySelector('tbody');
+		if (!body) { return; }
+		var rows = Array.prototype.slice.call(body.children);
+		var rank = function (tr) { return tr.classList.contains('fc-focus') || tr.classList.contains('ft-us-row') ? 0 : tr.classList.contains('fc-compare') ? 1 : 2; };
+		var want = rows.map(function (tr, i) { return { tr: tr, i: i }; }).sort(function (a, b) { return rank(a.tr) - rank(b.tr) || a.i - b.i; }).map(function (x) { return x.tr; });
+		if (want.every(function (tr, i) { return tr === rows[i]; })) { return; }
+		want.forEach(function (tr) { body.appendChild(tr); });
+	}
+
+	/** The Rivals window's vs select, in a bar above the table (the table's own draw leaves it alone). */
+	function rivalsVsBar() {
+		var host = W.byId('strategy-rivals');
+		if (!host || !host.parentNode) { return; }
+		var top = host.previousElementSibling;
+		if (!top || !top.classList.contains('cw-rivals-vs')) {
+			top = host.ownerDocument.createElement('div');
+			top.className = 'cw-top cw-rivals-vs';
+			host.parentNode.insertBefore(top, host);
+		}
+		WV.bar(top, hub, 'rivals', window.RWKeepView);
 	}
 	var decorQueued = false;
 	function decorateSoon() {
@@ -1034,7 +1103,7 @@
 		var host = W.byId(id);
 		if (host && window.MutationObserver) { new MutationObserver(decorate).observe(host, { childList: true, subtree: true }); }
 	});
-	setInterval(decorate, 2000);
+	setInterval(function () { decorate(); if (WV) { paintVsTitle(); } }, 2000);
 
 	// ── The alert strip ─────────────────────────────────────────────────────
 	var strip = $('alert-strip');
@@ -1061,6 +1130,19 @@
 			stripClass = cls;
 		}
 	}
+	// The comparison set's events (A.vsAlerts): what was already raised is kept in this browser per sheet, so a reload raises nothing twice.
+	var vsStateKey = 'rw-vs-alerts-' + boot.planId;
+	var vsState = (function () { try { return JSON.parse(localStorage.getItem(vsStateKey) || 'null'); } catch (e) { return null; } })();
+	function vsEvents(nowMs) {
+		if (!window.RWVsWatch || mode !== 'race') { return []; }
+		var cars;
+		try { cars = window.RWVsWatch(); } catch (e) { return []; }
+		var r = A.vsAlerts({ cars: cars, nowMs: nowMs }, vsState);
+		var changed = JSON.stringify(r.state) !== JSON.stringify(vsState);
+		vsState = r.state;
+		if (changed) { try { localStorage.setItem(vsStateKey, JSON.stringify(vsState)); } catch (e) { /* private mode: kept for this page only */ } }
+		return r.alerts;
+	}
 	function paintAlerts() {
 		if (!A || !strip) { return; }
 		var v = hub.get('sheet') || {};
@@ -1069,6 +1151,7 @@
 			conn: hub.get('conn'), layoutSave: layoutSave, readout: v.readout,
 			pit: v.readout && S ? S.pitIn(v.readout) : null, chips: hub.get('chips') || v.chips, raceControl: rcSummary,
 			car: ourCar, ours: ftBoot ? ftBoot.ours : [],
+			vs: v.raceOver ? [] : vsEvents(Date.now()),
 			lights: feedLights(), weather: !!$('strat-weather')
 		});
 		paintStripState(list);

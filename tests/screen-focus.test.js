@@ -89,4 +89,33 @@ test('the saved shape before per-sheet cars still reads; bad entries are dropped
 	assert.deepStrictEqual(F.fromPref({ cars: [], set: 'near' }, PLAN).car, '', 'an empty map that came back as a list');
 });
 
+test('resolveSet: a window\'s own choice beats the header; screen follows the header', () => {
+	const head = { set: 'class', list: ['44', '7'] };
+	assert.deepStrictEqual(F.resolveSet(head, 'near', session(), '3'), ['1', '2', '4', '5']);
+	assert.deepStrictEqual(F.resolveSet(head, 'screen', session(), '3'), ['1', '2', '4', '5', '6']);
+	assert.deepStrictEqual(F.resolveSet(head, undefined, session(), '3'), ['1', '2', '4', '5', '6']);
+	assert.deepStrictEqual(F.resolveSet(head, 'bogus', session(), '3'), ['1', '2', '4', '5', '6']);
+	assert.deepStrictEqual(F.resolveSet({ set: 'near' }, 'field', session(), '50'), ['1', '2', '3', '4', '51', '5', '6']);
+});
+
+test('resolveSet: list and none, and the focus car is never in the set', () => {
+	const head = { set: 'near', list: ['44', '3', '7'] };
+	assert.deepStrictEqual(F.resolveSet(head, 'list', session(), '3'), ['44', '7']);
+	assert.deepStrictEqual(F.resolveSet(head, 'none', session(), '3'), []);
+	['near', 'class', 'field', 'list'].forEach(o => assert.ok(F.resolveSet(head, o, session(), '3').indexOf('3') < 0, o));
+	assert.deepStrictEqual(F.resolveSet({ set: 'none' }, 'screen', session(), '3'), []);
+});
+
+test('resolveSet: the car argument is the focus car, whatever the stored focus says', () => {
+	assert.deepStrictEqual(F.resolveSet({ car: '1', set: 'near' }, 'screen', session(), '6'), ['4', '5']);
+});
+
+test('cleanOverride and effectiveSet', () => {
+	assert.strictEqual(F.cleanOverride('class'), 'class');
+	assert.strictEqual(F.cleanOverride('screen'), '');
+	assert.strictEqual(F.cleanOverride('x'), '');
+	assert.strictEqual(F.effectiveSet({ set: 'field' }, ''), 'field');
+	assert.strictEqual(F.effectiveSet({ set: 'field' }, 'none'), 'none');
+});
+
 console.log(passed + ' passed');

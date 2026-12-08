@@ -175,6 +175,12 @@ test('read keeps the cards the saved list has been brought up to date with', () 
 	assert.strictEqual('cardsSeen' in L.read({ v: 1, active: 'engineer', cards: ['race'] }), false);
 });
 
+test('read keeps each window\'s own vs set, drops unknown windows and sets', () => {
+	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', vs: { battle: 'none', stints: 'class', 'bad id': 'near', rivals: 'everyone', 'track-map': 'screen' } }).vs, { battle: 'none', stints: 'class' });
+	assert.strictEqual('vs' in L.read({ v: 1, active: 'engineer', vs: ['near'] }), false);
+	assert.strictEqual('vs' in L.read({ v: 1, active: 'engineer', vs: { battle: 'x' } }), false);
+});
+
 test('read keeps the hidden lap table columns per window, drops what is not a list of column keys', () => {
 	assert.deepStrictEqual(L.read({ v: 1, active: 'engineer', columns: { laps: ['tires', 'tires', 'x y', 'notes'], 'bad id': ['a'], other: [] } }).columns, { laps: ['tires', 'notes'] });
 	assert.strictEqual('columns' in L.read({ v: 1, active: 'engineer', columns: ['tires'] }), false);

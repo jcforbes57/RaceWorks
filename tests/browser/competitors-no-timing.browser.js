@@ -33,7 +33,7 @@ const rows = Array.from({ length: 8 }, (_, i) => ({ raceLap: i + 1, lap_ms: i ==
 		window.RWWindows = { byId: (id) => document.getElementById(id), register: (d) => { window.regs[d.id] = d; } };
 		window.RWHub = { forSheet: () => ({ get: (k) => (k === 'sheet' ? { rows: rows, summary: null, plan: {} } : null), on: () => {} }) };
 	}, rows);
-	for (const f of ['js/strategy-engine.js', 'js/strategy-rivals.js', 'js/track-map-core.js', 'js/field-race.js', 'js/keep-view.js', 'js/windows/competitors.js']) {
+	for (const f of ['js/strategy-engine.js', 'js/strategy-rivals.js', 'js/track-map-core.js', 'js/field-race.js', 'js/keep-view.js', 'js/extra-picks.js', 'js/windows/competitors.js']) {
 		await page.addScriptTag({ content: pub(f) });
 	}
 	await page.evaluate(() => { Object.keys(window.regs).forEach((id) => window.regs[id].render()); });
@@ -60,6 +60,10 @@ const rows = Array.from({ length: 8 }, (_, i) => ({ raceLap: i + 1, lap_ms: i ==
 			[['+59.9', '1 green-flag stop; median in-lap 2:40.00'], ['—', 'No green-flag stops']],
 			[['—', 'No green-flag stops'], ['+29.4', '1 green-flag stop; median out-lap 2:10.00']],
 			[['+59.9', '1 green-flag stop; median in-lap 2:40.00'], ['+29.4', '1 green-flag stop; median out-lap 2:10.00']]]);
+	});
+	await test('the Driver report\'s Add driver says there is no one to add, without live timing', async () => {
+		const bar = await page.evaluate(() => { const b = document.querySelector('#driver-report-body .xp-bar'); return b ? [b.querySelector('.xp-add').hidden, b.querySelector('.xp-empty').textContent] : null; });
+		assert.deepStrictEqual(bar, [true, 'No other car’s drivers in the timing.']);
 	});
 	await test('no script error', async () => { assert.deepStrictEqual(errors, []); });
 	await browser.close();
