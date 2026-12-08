@@ -45,6 +45,8 @@
 				inst.wrap = track ? {
 					length: track.length,
 					pointAt: function (f) { return T.pointAt(track, f); },
+					at: function (f, lat) { return T.lineAt(track, f, lat); },
+					lineOffset: function (f) { return T.lineOffset(track, f); },
 					project: function (x, y) { return T.project(track, x, y); },
 					toXY: function (lat, lon) { return T.toXY(track, lat, lon); }
 				} : null;

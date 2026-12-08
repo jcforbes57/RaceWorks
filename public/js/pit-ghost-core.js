@@ -183,11 +183,12 @@
 	/**
 	 * The arc a stop costs, from the ghost to the car, as a stretch of the outline in its own
 	 * order: { from, to } fractions (TrackMapCore.stretch draws it), whole: the ghost a full
-	 * lap back (from == to is then the whole lap, not none of it). dir: the driving direction.
+	 * lap back (from == to is then the whole lap, not none of it), usLast: the car is at the `to`
+	 * end (else the `from` end). dir: the driving direction.
 	 */
 	function arcEnds(ghost, ourFrac, dir, laps) {
 		var fwd = (dir || 1) > 0;
-		return { from: fwd ? ghost : ourFrac, to: fwd ? ourFrac : ghost, whole: laps >= 1 };
+		return { from: fwd ? ghost : ourFrac, to: fwd ? ourFrac : ghost, whole: laps >= 1, usLast: fwd };
 	}
 
 	/**

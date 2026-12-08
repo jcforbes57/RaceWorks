@@ -198,8 +198,8 @@ test('arc and cars between follow the driving direction in both outlines', () =>
 	// Across the line in the reversed outline: car 0.9, ghost 0.2 (it came down through 0.0); 0.05 and 0.95 are on the way, 0.5 is not.
 	assert.deepStrictEqual(P.carsBetween(0.9, 0.2, [{ car: 'A', frac: 0.05 }, { car: 'B', frac: 0.95 }, { car: 'C', frac: 0.5 }], -1).sort(), ['A', 'B']);
 	// The arc runs over the outline from the ghost to the car in driving order: in the outline's order, 0.3 → 0.7 either way.
-	assert.deepStrictEqual(P.arcEnds(0.7, 0.3, -1, 0.4), { from: 0.3, to: 0.7, whole: false });
-	assert.deepStrictEqual(P.arcEnds(0.3, 0.7, 1, 0.4), { from: 0.3, to: 0.7, whole: false });
+	assert.deepStrictEqual(P.arcEnds(0.7, 0.3, -1, 0.4), { from: 0.3, to: 0.7, whole: false, usLast: false });
+	assert.deepStrictEqual(P.arcEnds(0.3, 0.7, 1, 0.4), { from: 0.3, to: 0.7, whole: false, usLast: true });
 	assert.strictEqual(P.arcEnds(0.5, 0.5, 1, 1).whole, true, 'a full lap back is the whole lap');
 });
 

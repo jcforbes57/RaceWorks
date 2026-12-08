@@ -536,17 +536,20 @@
 			others.push({ car: String(o.number), frac: T.fractionAt(mapTrack, xy[0], xy[1]) });
 		});
 		return { ourFrac: ourFrac, g: g, between: PG.carsBetween(ourFrac, g.frac, others, g.dir),
-			pts: ghostArc(g.frac, ourFrac, g),
-			at: T.pointAt(mapTrack, g.frac) };
+			pts: ghostArc(g.frac, ourFrac, g, null),
+			at: T.lineAt(mapTrack, g.frac) };
 	}
 
 	/**
 	 * The arc a stop would cost, from the ghost at ghostFrac to our car at ourFrac, along the
-	 * outline (every outline point in between, so it never cuts a corner). g: the ghost (its dir and laps).
+	 * racing line (TrackMapCore.lineStretch: on the road, the inside of each corner). g: the ghost
+	 * (its dir and laps). head: where our car's dot is drawn now, so the arc meets it, or null.
 	 */
-	function ghostArc(ghostFrac, ourFrac, g) {
+	function ghostArc(ghostFrac, ourFrac, g, head) {
 		var e = PG.arcEnds(ghostFrac, ourFrac, g.dir, g.laps);
-		return window.TrackMapCore.stretch(mapTrack, e.from, e.to, e.whole);
+		var pts = window.TrackMapCore.lineStretch(mapTrack, e.from, e.to, e.whole);
+		if (head) { pts[e.usLast ? pts.length - 1 : 0] = head; }
+		return pts;
 	}
 
 	/**
@@ -559,12 +562,12 @@
 			var us = anim.frac(car);
 			if (us === null || !arc.isConnected) { return; }
 			var gf = us + back;
-			var pts = ghostArc(gf, us, gt.g);
+			var pts = ghostArc(gf, us, gt.g, anim.xy(car));
 			var d = 'M' + pts.map(function (p) { return p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1); }).join('L');
 			if (d === last) { return; }
 			last = d;
 			arc.setAttribute('d', d);
-			var at = T.pointAt(mapTrack, gf);
+			var at = T.lineAt(mapTrack, gf);
 			dot.setAttribute('transform', 'translate(' + at[0].toFixed(1) + ' ' + (-at[1]).toFixed(1) + ')');
 		});
 	}

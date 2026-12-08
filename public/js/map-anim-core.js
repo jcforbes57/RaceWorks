@@ -14,12 +14,15 @@
  * fix over about a second (TAU_MS is the time constant) and never moves
  * backwards: a fix behind the dot holds it until the target catches up.
  *
- * With an outline, every car is drawn ON it, moving and at rest: a GPS fix
- * off the outline (a wide line, a GPS fault) is placed at the outline point
- * nearest it, and a switch between an estimate and GPS eases along the
- * outline like any other fix. The maps have no pit-lane line, so a car in
- * the pit lane is also placed at the outline point nearest its fix (beside
- * the pit lane): it eases there along the outline and does not run on.
+ * With an outline, every car is drawn ON the road, moving and at rest. Along
+ * the lap it is placed by fraction (a GPS fix far off the outline: the
+ * nearest outline point; an estimate/GPS switch eases like any other fix).
+ * Across the road it follows the racing line (TrackMapCore.lineAt: the
+ * inside of each corner), drawn at a fix's own place across the road when
+ * the fix arrives and fading back onto the line (LAT_FADE_MS), never past
+ * the line's max, inside the drawn road. The maps have no pit-lane line, so
+ * a car in the pit lane sits at the road's edge beside its fix and does
+ * not run on.
  * Only a map with no outline eases dots straight to their fixes. A car with
  * no new fix for STALE_MS stops being extrapolated and is reported stale
  * (the page fades it).
@@ -40,6 +43,8 @@
 	/** Two fixes closer than this in time say nothing of speed (the same moment), further than this say too little. */
 	var MIN_SPEED_DT_S = 0.3;
 	var MAX_SPEED_DT_S = 6;
+	/** How long a fix's own place across the road (its offset from the racing line) takes to fade back onto the racing line. */
+	var LAT_FADE_MS = 1200;
 	/** A step of the clock over this is a pause (hidden tab): the car doesn't lurch through it. */
 	var MAX_STEP_MS = 250;
 	/** How much of a newly measured speed replaces the last (the rest smooths out GPS jitter). */
@@ -53,7 +58,7 @@
 	}
 
 	function newCar() {
-		return { mode: null, d: 0, anchor: 0, anchorMs: 0, v: 0, xy: null, fixXY: null, sig: null, est: false, pit: false, changeMs: 0, moving: true, stale: false, lastMs: null };
+		return { mode: null, d: 0, anchor: 0, anchorMs: 0, v: 0, xy: null, fixXY: null, sig: null, est: false, pit: false, lat: null, resid: 0, fixLat: null, changeMs: 0, moving: true, stale: false, lastMs: null };
 	}
 
 	/**
@@ -74,7 +79,11 @@
 		if (typeof spec.lat === 'number') {
 			f.sig = spec.lat + ',' + spec.lon;
 			f.xy = track ? track.toXY(spec.lat, spec.lon) : toXY ? toXY(spec.lat, spec.lon) : null;
-			if (track) { f.frac = track.project(f.xy[0], f.xy[1]).frac; }
+			if (track) {
+				var p = track.project(f.xy[0], f.xy[1]);
+				f.frac = p.frac;
+				f.lat = p.side * p.offset;   // metres left of the outline
+			}
 		} else if (typeof spec.frac === 'number') {
 			f.frac = spec.frac;
 			if (track) { f.xy = track.pointAt(spec.frac); }
@@ -112,6 +121,10 @@
 			return car;
 		}
 		var f = fix.frac;
+		// Where across the road the fix is, against the racing line there (track.lineOffset): drawn at the fix, fading back onto the line.
+		car.fixLat = typeof fix.lat === 'number' ? fix.lat : null;
+		car.resid = car.fixLat !== null && track.lineOffset ? car.fixLat - track.lineOffset(f) : 0;
+		car.residMs = nowMs;
 		if (car.mode !== 'track') {
 			car.d = car.anchor = f;
 			car.v = car.pit ? 0 : fix.speed > 0 ? fix.speed : fix.pace > 0 ? fix.pace : 0;
@@ -151,6 +164,19 @@
 	}
 
 	/**
+	 * The car's drawn offset across the road (metres left of the outline): the
+	 * racing line, plus the last fix's own offset from it fading over
+	 * LAT_FADE_MS (a pit-lane car: its fix's side of the road), eased by k so
+	 * the dot never steps sideways.
+	 */
+	function lateral(car, nowMs, track, k) {
+		var want = car.pit ? (car.fixLat !== null ? car.fixLat : 0)
+			: track.lineOffset(car.d) + car.resid * Math.exp(-Math.max(0, nowMs - car.residMs) / LAT_FADE_MS);
+		car.lat = car.lat === null ? want : car.lat + (want - car.lat) * k;
+		return car.lat;
+	}
+
+	/**
 	 * Move the car's displayed position on to nowMs. opts.snap: no
 	 * animation (reduced motion): the dot is at the fix. Returns
 	 * { xy: [x, y] or null, stale }. The car's xy is also kept on it.
@@ -172,7 +198,7 @@
 				next += k * (tgt - next);
 				if (next > car.d) { car.d = next; }
 			}
-			car.xy = track.pointAt(car.d);
+			car.xy = track.at ? track.at(car.d, lateral(car, nowMs, track, snap ? 1 : k)) : track.pointAt(car.d);
 		} else if (car.fixXY) {
 			if (!car.xy || snap) { car.xy = car.fixXY.slice(); }
 			else { car.xy = [car.xy[0] + (car.fixXY[0] - car.xy[0]) * k, car.xy[1] + (car.fixXY[1] - car.xy[1]) * k]; }
