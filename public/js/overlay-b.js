@@ -21,7 +21,7 @@
 		document.body.className = f.loud ? 'loud ' + f.kind : '';
 		document.body.style.setProperty('--fc', f.loud && f.color ? f.color : '#3ccf6e');
 		$('clock').innerHTML = '<div class="sess">' + esc(d.session.name) + '</div><div class="time">' + O.fmtClock(d.session.time_left_s) + '</div><div class="fl">' + esc(f.short || '—') + '</div>';
-		$('band').innerHTML = f.loud ? '<span>' + esc(f.label) + '</span><span>' + esc(f.label) + '</span>' : '';
+		$('band').innerHTML = f.loud || f.local ? '<span>' + esc(f.label) + '</span><span>' + esc(f.label) + '</span>' : '';
 		var row = function (pos, number, gap, us) {
 			return '<div class="row' + (us ? ' us' : '') + '"><span class="p">' + pos + '</span><span class="n">' + esc(number) + '</span><span class="nm"></span><span class="g">' + gap + '</span></div>';
 		};

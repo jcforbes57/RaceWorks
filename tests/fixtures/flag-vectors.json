@@ -45,7 +45,7 @@
 		},
 		{
 			"name": "Debris",
-			"kind": null,
+			"kind": "debris",
 			"caution": false,
 			"level": null,
 			"neutral": false
@@ -143,7 +143,7 @@
 		},
 		{
 			"name": "Meatball",
-			"kind": null,
+			"kind": "meatball",
 			"caution": false,
 			"level": null,
 			"neutral": false
@@ -259,6 +259,13 @@
 			"caution": false,
 			"level": null,
 			"neutral": false
+		},
+		{
+			"name": "Meatball #979",
+			"kind": "meatball",
+			"caution": false,
+			"level": null,
+			"neutral": false
 		}
 	],
 	"decide": [
@@ -269,7 +276,8 @@
 			"officialFresh": true,
 			"kind": "green",
 			"source": "official",
-			"why": "a fresh official flag outranks the FT200's track flag"
+			"why": "a fresh official flag outranks the FT200's track flag",
+			"carNo": null
 		},
 		{
 			"official": null,
@@ -278,7 +286,8 @@
 			"officialFresh": true,
 			"kind": "yellow",
 			"source": "ft200",
-			"why": "no official flag: the FT200's"
+			"why": "no official flag: the FT200's",
+			"carNo": null
 		},
 		{
 			"official": "Yellow",
@@ -287,7 +296,8 @@
 			"officialFresh": false,
 			"kind": "green",
 			"source": "ft200",
-			"why": "a stale official flag is not used"
+			"why": "a stale official flag is not used",
+			"carNo": null
 		},
 		{
 			"official": "Green",
@@ -296,7 +306,8 @@
 			"officialFresh": true,
 			"kind": "code35",
 			"source": "code35",
-			"why": "Code 35 overrides an official green"
+			"why": "Code 35 overrides an official green",
+			"carNo": null
 		},
 		{
 			"official": "White",
@@ -305,7 +316,8 @@
 			"officialFresh": true,
 			"kind": "code35",
 			"source": "code35",
-			"why": "Code 35 overrides an official white"
+			"why": "Code 35 overrides an official white",
+			"carNo": null
 		},
 		{
 			"official": "Yellow",
@@ -314,7 +326,8 @@
 			"officialFresh": true,
 			"kind": "code35",
 			"source": "code35",
-			"why": "Code 35 is the more specific caution: it shows over an official yellow"
+			"why": "Code 35 is the more specific caution: it shows over an official yellow",
+			"carNo": null
 		},
 		{
 			"official": "Red",
@@ -323,7 +336,8 @@
 			"officialFresh": true,
 			"kind": "red",
 			"source": "official",
-			"why": "a red flag stays red under Code 35"
+			"why": "a red flag stays red under Code 35",
+			"carNo": null
 		},
 		{
 			"official": "Green",
@@ -332,7 +346,8 @@
 			"officialFresh": false,
 			"kind": "code35",
 			"source": "code35",
-			"why": "Code 35 with a stale official flag"
+			"why": "Code 35 with a stale official flag",
+			"carNo": null
 		},
 		{
 			"official": null,
@@ -341,7 +356,8 @@
 			"officialFresh": true,
 			"kind": "code35",
 			"source": "code35",
-			"why": "Code 35 alone"
+			"why": "Code 35 alone",
+			"carNo": null
 		},
 		{
 			"official": "Unflagged",
@@ -350,7 +366,8 @@
 			"officialFresh": true,
 			"kind": "yellow",
 			"source": "ft200",
-			"why": "an official flag we don't know says nothing"
+			"why": "an official flag we don't know says nothing",
+			"carNo": null
 		},
 		{
 			"official": "Checkered",
@@ -359,7 +376,8 @@
 			"officialFresh": true,
 			"kind": "checkered",
 			"source": "official",
-			"why": "the finish is the finish"
+			"why": "the finish is the finish",
+			"carNo": null
 		},
 		{
 			"official": "Red",
@@ -368,7 +386,8 @@
 			"officialFresh": true,
 			"kind": "red",
 			"source": "official",
-			"why": "red outranks black"
+			"why": "red outranks black",
+			"carNo": null
 		},
 		{
 			"official": "Black",
@@ -377,7 +396,8 @@
 			"officialFresh": true,
 			"kind": "black",
 			"source": "official",
-			"why": "black alone"
+			"why": "black alone",
+			"carNo": null
 		},
 		{
 			"official": null,
@@ -386,7 +406,8 @@
 			"officialFresh": true,
 			"kind": null,
 			"source": null,
-			"why": "nothing known"
+			"why": "nothing known",
+			"carNo": null
 		},
 		{
 			"official": null,
@@ -395,7 +416,8 @@
 			"officialFresh": true,
 			"kind": "checkered",
 			"source": "ft200",
-			"why": "the FT200's checkered is the finish, not a red flag"
+			"why": "the FT200's checkered is the finish, not a red flag",
+			"carNo": null
 		},
 		{
 			"official": "Green",
@@ -404,7 +426,8 @@
 			"officialFresh": true,
 			"kind": "green",
 			"source": "official",
-			"why": "a fresh official green outranks the FT200's checkered"
+			"why": "a fresh official green outranks the FT200's checkered",
+			"carNo": null
 		},
 		{
 			"official": "Red",
@@ -413,7 +436,8 @@
 			"officialFresh": true,
 			"kind": "red",
 			"source": "official",
-			"why": "official red stays red under an FT200 black"
+			"why": "official red stays red under an FT200 black",
+			"carNo": null
 		},
 		{
 			"official": "Black",
@@ -422,7 +446,8 @@
 			"officialFresh": true,
 			"kind": "red",
 			"source": "ft200",
-			"why": "red outranks black: an official black gives way to an FT200 red"
+			"why": "red outranks black: an official black gives way to an FT200 red",
+			"carNo": null
 		},
 		{
 			"official": "Black",
@@ -431,7 +456,8 @@
 			"officialFresh": true,
 			"kind": "black",
 			"source": "official",
-			"why": "an official black does not give way to a yellow"
+			"why": "an official black does not give way to a yellow",
+			"carNo": null
 		},
 		{
 			"official": "Red",
@@ -440,7 +466,8 @@
 			"officialFresh": true,
 			"kind": "red",
 			"source": "official",
-			"why": "a red flag stays red under Code 35"
+			"why": "a red flag stays red under Code 35",
+			"carNo": null
 		},
 		{
 			"official": "Code 60",
@@ -449,7 +476,8 @@
 			"officialFresh": true,
 			"kind": "code60",
 			"source": "official",
-			"why": "Code 60 stays itself under Code 35"
+			"why": "Code 60 stays itself under Code 35",
+			"carNo": null
 		},
 		{
 			"official": "White",
@@ -458,7 +486,8 @@
 			"officialFresh": true,
 			"kind": "white",
 			"source": "official",
-			"why": "an official white stays white under an FT200 yellow"
+			"why": "an official white stays white under an FT200 yellow",
+			"carNo": null
 		},
 		{
 			"official": "Green",
@@ -467,7 +496,8 @@
 			"officialFresh": true,
 			"kind": "code35",
 			"source": "ft200",
-			"why": "the FT200 reports Code 35 as its purple level: it shows over an official green"
+			"why": "the FT200 reports Code 35 as its purple level: it shows over an official green",
+			"carNo": null
 		},
 		{
 			"official": "Green",
@@ -476,25 +506,150 @@
 			"officialFresh": false,
 			"kind": "yellow",
 			"source": "ft200",
-			"why": "an official green gone quiet (stale) gives way to the FT200's yellow"
+			"why": "an official green gone quiet (stale) gives way to the FT200's yellow",
+			"carNo": null
 		},
 		{
 			"official": "Debris",
 			"ft200": null,
 			"code35": false,
 			"officialFresh": true,
-			"kind": null,
-			"source": null,
-			"why": "Debris is not a flag word"
+			"carNo": null,
+			"kind": "debris",
+			"source": "official",
+			"why": "an official Debris shows as itself: a local warning"
 		},
 		{
-			"official": "Meatball",
+			"official": "Debris",
 			"ft200": "Yellow",
 			"code35": false,
 			"officialFresh": true,
+			"carNo": null,
 			"kind": "yellow",
 			"source": "ft200",
-			"why": "a meatball is one car's flag, not the track's"
+			"why": "a full-course yellow from the FT200 outranks a local debris"
+		},
+		{
+			"official": "Debris",
+			"ft200": null,
+			"code35": true,
+			"officialFresh": true,
+			"carNo": null,
+			"kind": "code35",
+			"source": "code35",
+			"why": "Code 35 outranks a local debris"
+		},
+		{
+			"official": "Debris",
+			"ft200": "Green",
+			"code35": false,
+			"officialFresh": true,
+			"carNo": null,
+			"kind": "debris",
+			"source": "official",
+			"why": "debris stays over an FT200 green"
+		},
+		{
+			"official": "Meatball",
+			"ft200": null,
+			"code35": false,
+			"officialFresh": true,
+			"carNo": "979",
+			"kind": null,
+			"source": null,
+			"why": "a meatball that names no car shows nothing"
+		},
+		{
+			"official": "Meatball #12",
+			"ft200": "Yellow",
+			"code35": false,
+			"officialFresh": true,
+			"carNo": "979",
+			"kind": "yellow",
+			"source": "ft200",
+			"why": "a meatball for another car shows nothing: the FT200 speaks"
+		},
+		{
+			"official": "Meatball #979",
+			"ft200": null,
+			"code35": false,
+			"officialFresh": true,
+			"carNo": "979",
+			"kind": "meatball",
+			"source": "official",
+			"why": "a meatball naming our car shows"
+		},
+		{
+			"official": "Meatball #9790",
+			"ft200": null,
+			"code35": false,
+			"officialFresh": true,
+			"carNo": "979",
+			"kind": null,
+			"source": null,
+			"why": "car number 979 is not 9790"
+		},
+		{
+			"official": "Meatball #979",
+			"ft200": null,
+			"code35": false,
+			"officialFresh": true,
+			"carNo": null,
+			"kind": null,
+			"source": null,
+			"why": "with no car number a meatball shows nothing"
+		}
+	],
+	"forCar": [
+		{
+			"name": "Meatball #979",
+			"carNo": "979",
+			"shown": "Meatball #979"
+		},
+		{
+			"name": "meatball 979 pit",
+			"carNo": "979",
+			"shown": "meatball 979 pit"
+		},
+		{
+			"name": "Meatball #12",
+			"carNo": "979",
+			"shown": null
+		},
+		{
+			"name": "Meatball",
+			"carNo": "979",
+			"shown": null
+		},
+		{
+			"name": "Meatball #979",
+			"carNo": null,
+			"shown": null
+		},
+		{
+			"name": "Meatball #9790",
+			"carNo": "979",
+			"shown": null
+		},
+		{
+			"name": "Meatball #A979",
+			"carNo": "979",
+			"shown": null
+		},
+		{
+			"name": "Debris",
+			"carNo": "979",
+			"shown": "Debris"
+		},
+		{
+			"name": "Green",
+			"carNo": null,
+			"shown": "Green"
+		},
+		{
+			"name": null,
+			"carNo": "979",
+			"shown": null
 		}
 	]
 }

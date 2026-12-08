@@ -34,6 +34,6 @@
 			'<div class="map">' + O.trackSvg(d.map, 370, 190, { stroke: 'rgba(255,255,255,.9)', under: 'rgba(0,0,0,.55)', width: 4, dot: 8, dotColor: '#ff6b35', pad: 8 }) + '</div>' +
 			'<div class="tele"><span><b>' + (t.speed_mph != null ? Math.round(t.speed_mph) : '—') + '</b> mph</span><span><b>' + num(t.rpm) + '</b> rpm</span></div>';
 		O.place(hud, cfg.hud, CONFIG.safeTop);
-		if (f.loud) { O.place(tab, cfg.flagTab); }
+		if (f.loud || f.local) { O.place(tab, cfg.flagTab); }
 	});
 })();

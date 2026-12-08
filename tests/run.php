@@ -1523,7 +1523,7 @@ check(LapFlags::level('Unflagged') === null && LapFlags::level('') === null && L
 check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Green'), 0, 50), $per('track', (string) LapFlags::level('Code 60'), 50, 300)], 0, 100000) === 'GY', 'a lap green until 50 s, then Code 60, is GY');
 check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Purple'), 0, 300)], 0, 100000) === 'Y', 'official Purple is a caution lap');
 check(Telemetry::lapFlag([$per('track', (string) LapFlags::level('Black'), 0, 300)], 0, 100000) === 'B', 'an official black flag stops the lap as B');
-check(LapFlags::level('Meatball') === null && LapFlags::level('Debris') === null, 'a meatball is one car\'s flag and debris a surface flag: neither is a track flag word');
+check(LapFlags::level('Meatball') === null && LapFlags::level('Debris') === null, 'a meatball is one car\'s flag and debris a surface flag: neither is a track period');
 check(Telemetry::lapFlag([$per('track', 'black', 0, 300), $per('track', 'red', 20, 60)], 0, 100000) === 'R' && Telemetry::lapFlag([$per('track', 'red', 0, 300), $per('track', 'black', 20, 60)], 0, 100000) === 'R', 'red outranks black on a lap, whichever came first');
 
 $off = fn (string $level, int $s, ?int $e) => $per('track', $level, $s, $e);
@@ -1568,6 +1568,14 @@ $ofFlag('Code 60', $t0 + 200000, 'rm:6161:1', '6161');
 $p6 = $lf->officialPeriods('6161', $t0, $t0 + 400000);
 check(array_column($p6, 'level') === ['green', 'yellow'] && $p6[0]['end_ms'] === $t0 + 100000 && $p6[1]['start_ms'] === $t0 + 200000, 'an official flag we don\'t know ends the period before it and covers nothing; Code 60 is a yellow period');
 check($lf->officialPeriods('9999', $t0, $t0 + 400000) === [] && (new LapFlags($b))->officialPeriods('5151', $t0, $t0 + 400000) === [], 'no official flags for another race or another team');
+
+// Debris is a local warning: no lap under it is marked, and it ends no more than the flag before it.
+$ofFlag('Green', $t0, 'rm:6363:1', '6363');
+$ofFlag('Debris', $t0 + 100000, 'rm:6363:1', '6363');
+$ofFlag('Meatball #12', $t0 + 200000, 'rm:6363:1', '6363');
+$p63 = $lf->officialPeriods('6363', $t0, $t0 + 400000);
+check(array_column($p63, 'level') === ['green'] && $p63[0]['end_ms'] === $t0 + 100000, 'official Debris and a Meatball cover nothing: only the green before them is a period');
+check(Telemetry::lapFlag($p63, $t0, $t0 + 150000) === 'G' && Telemetry::lapFlag($p63, $t0 + 110000, $t0 + 190000) === null, 'a lap that began green stays G through a Debris, and a lap wholly under it says nothing (the sheet keeps G)');
 
 // The FT200 says yellow all along; Race Monitor says green for the first part. Official wins where it has data.
 $tA->ingest(['event_device_id' => 'ed-of', 'items' => [['kind' => 'session', 'device' => ['id' => 'of-dev', 'streamingKey' => 'OFKEY']],
@@ -2167,9 +2175,15 @@ foreach ($flV['names'] as $v) {
 		'flag vectors: ' . json_encode($v['name']) . ' is ' . json_encode($v['kind']));
 }
 foreach ($flV['decide'] as $v) {
-	$d = Flags::decide($v['official'], $v['ft200'], $v['code35'], $v['officialFresh']);
+	$d = Flags::decide($v['official'], $v['ft200'], $v['code35'], $v['officialFresh'], $v['carNo']);
 	check([$d['kind'], $d['source']] === [$v['kind'], $v['source']], 'flag precedence: ' . $v['why']);
 	check(Live::underCaution($v['official'], $v['ft200'], $v['code35'], $v['officialFresh']) === Flags::isNeutral($v['kind']), 'predicted lap follows the decided flag: ' . $v['why']);
+}
+$flYield = Flags::levelsYieldingTo('code35');
+sort($flYield);
+check($flYield === ['green', 'white', 'yellow'], 'the levels an official flag gives up to Code 35 (a local flag with no level is not one)');
+foreach ($flV['forCar'] as $v) {
+	check(Flags::forCar($v['name'], $v['carNo']) === $v['shown'], 'flag vectors: ' . json_encode($v['name']) . ' for car ' . json_encode($v['carNo']));
 }
 check(Flags::json() === json_encode(json_decode((string) file_get_contents(RW_ROOT . '/config/flags.json'), true), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES), 'the page\'s inlined flag table is config/flags.json');
 check(!str_contains(Flags::json(), '</'), 'the inlined flag table cannot close its script tag');
@@ -2183,6 +2197,13 @@ $lvPeriod = fn (string $level, int $at) => ['kind' => 'flag', 'scope' => 'track'
 $lvQuietAt = $lvNow - 50000 + LapFlags::GRACE_MS;   // the official green was last heard of at lvNow - 50 s
 check(Live::payload($a, $lvCarRow, $lvQuietAt)['flag']['official_fresh'] === true && Live::payload($a, $lvCarRow, $lvQuietAt + 1)['flag']['official_fresh'] === false, 'live JSON: the official flag is fresh for the grace after the bridge\'s last flag or lap, not longer');
 check(Live::payload($a, $lvCarRow, $lvNow)['flag']['track'] === 'Yellow', 'live JSON: the FT200\'s track flag is what the page falls back to');
+$a->insert('timing_flags', ['race' => '7777', 'session_key' => $lvKey, 'flag' => 'Meatball #12', 'started_at' => Telemetry::dt($lvNow - 10000)], false);
+$lvMb = Live::payload($a, $lvCarRow, $lvNow)['flag'];
+check($lvMb['official'] === null && $lvMb['official_kind'] === null, 'live JSON: a meatball naming another car says nothing');
+$a->execute("UPDATE timing_flags SET flag = 'Meatball #979' WHERE team_id = :team_id AND flag = 'Meatball #12'");
+$lvMb = Live::payload($a, $lvCarRow, $lvNow)['flag'];
+check($lvMb['official'] === 'Meatball #979' && $lvMb['official_kind'] === 'meatball', 'live JSON: a meatball naming our car shows');
+$a->execute("DELETE FROM timing_flags WHERE team_id = :team_id AND flag LIKE 'Meatball%'");
 check(Live::underCaution('Green', 'Yellow', false, false) === true && Live::underCaution('Green', 'Yellow', false, true) === false, 'a green three minutes old no longer hides a yellow track flag');
 check(Live::underCaution('Red', null, false) === true && Live::underCaution('Yellow', null, false) === true && Live::underCaution(null, 'Checkered', false) === false, 'the predicted lap is blanked under red as under a caution, not under the finish');
 $a->execute('DELETE FROM telemetry_flags WHERE team_id = :team_id');

@@ -225,7 +225,8 @@ final class Live {
 			$lap['class_best_ms'] = self::int($cb['best_ms'] ?? null);
 			$lap['class_best_car'] = $cb['best_car'] ?? null;
 			$flagRow = $s->one('SELECT flag, started_at FROM timing_flags WHERE team_id = :team_id AND session_key = :k AND started_at <= :now ORDER BY started_at DESC LIMIT 1', ['k' => $session, 'now' => Telemetry::dt($nowMs)]);
-			$official = $flagRow['flag'] ?? null;
+			// A meatball that does not name this car says nothing here (and ends the flag before it, as any flag we ignore does).
+			$official = Flags::forCar($flagRow['flag'] ?? null, $number);
 			if ($flagRow !== null) {
 				$lastLap = $s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND session_key = :k', ['k' => $session]);
 				$officialFresh = $nowMs <= LapFlags::seenUntil(Telemetry::dtToMs((string) $flagRow['started_at']), $lastLap === null ? null : Telemetry::dtToMs((string) $lastLap));

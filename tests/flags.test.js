@@ -56,14 +56,14 @@ test('the engine reads caution and band from the table', () => {
 
 test('precedence: every decide vector', () => {
 	V.decide.forEach((v) => {
-		const d = F.decide({ official: v.official, ft200: v.ft200, code35: v.code35, officialFresh: v.officialFresh });
+		const d = F.decide({ official: v.official, ft200: v.ft200, code35: v.code35, officialFresh: v.officialFresh, carNo: v.carNo });
 		assert.deepStrictEqual([d.kind, d.source], [v.kind, v.source], v.why);
 	});
 });
 
 test('the overlay shows what the table decides: label, short and loud from the kind', () => {
 	V.decide.forEach((v) => {
-		const s = O.flagState({ flag: { official: v.official, track: v.ft200, code35: v.code35, official_fresh: v.officialFresh } });
+		const s = O.flagState({ flag: { official: v.official, track: v.ft200, code35: v.code35, official_fresh: v.officialFresh }, car: { number: v.carNo } });
 		assert.strictEqual(s.kind, v.kind === null ? 'none' : v.kind, v.why);
 		assert.strictEqual(s.loud, v.kind !== null && F.prop(v.kind, 'loud') === true, v.why);
 	});
@@ -100,12 +100,13 @@ test('the run sheet\'s live flag letter: Code 60 and Purple are Y, red is R, the
 	assert.strictEqual(L('Yellow', 'purple'), 'Y', 'Code 35 over an official yellow is still a yellow lap');
 });
 
-test('red is a stopped field, not a cheap-stop caution; debris and meatball are no flag words', () => {
+test('red is a stopped field, not a cheap-stop caution; debris and meatball are local, never a caution', () => {
+	['Debris', 'Meatball #979'].forEach((w) => assert.deepStrictEqual([F.isCaution(w), F.prop(F.kind(w), 'neutral'), F.prop(F.kind(w), 'lapCaution'), F.prop(F.kind(w), 'lapGreen'), F.prop(F.kind(w), 'local')], [false, null, null, null, true], w));
 	assert.strictEqual(F.isCaution('Red'), false);
 	assert.strictEqual(F.prop('red', 'neutral'), true);
 	assert.strictEqual(S.isCautionFlagText('Red Flag'), false);
 	assert.strictEqual(S.liveFlagBand('Red'), 'red', 'the band still says red');
-	assert.deepStrictEqual(['Debris', 'Meatball'].map(F.kind), [null, null]);
+	assert.deepStrictEqual(['Debris', 'Meatball'].map(F.kind), ['debris', 'meatball']);
 });
 
 test('the chip class: the kind, Code 35 and 60 as yellow, no kind as none', () => {
@@ -216,11 +217,26 @@ test('the rival clock: Race Monitor\'s time to go, else the sheet\'s unless the 
 	assert.deepStrictEqual(S.raceClockSource(0, 'Green', 0), { togo: 0, clock: 'Race Monitor' });
 });
 
+test('whether a flag concerns our car: a meatball only when it names our number', () => {
+	V.forCar.forEach((v) => assert.strictEqual(F.forCar(v.name, v.carNo), v.shown, JSON.stringify(v)));
+	assert.deepStrictEqual([F.forCar('Meatball #979'), F.forCar('Meatball #979', ''), F.forCar('Meatball #979', 979)], [null, null, 'Meatball #979'], 'no number, an empty one, a numeric one');
+	assert.strictEqual(F.forCar('Meatball #1.5', '1.5'), 'Meatball #1.5', 'a number is matched literally');
+	assert.strictEqual(F.forCar('Meatball #125', '1.5'), null);
+});
+
+test('the overlay shows a local flag without blanking the predicted lap, and a meatball only for our car', () => {
+	const deb = O.flagState({ flag: { official: 'Debris' } });
+	assert.deepStrictEqual([deb.kind, deb.label, deb.loud, deb.local], ['debris', 'DEBRIS', false, true]);
+	assert.strictEqual(O.flagState({ flag: { official: 'Meatball #12' }, car: { number: '979' } }).kind, 'none');
+	assert.strictEqual(O.flagState({ flag: { official: 'Meatball #979' }, car: { number: '979' } }).kind, 'meatball');
+	assert.strictEqual(O.flagState({ flag: { official: 'Meatball #979' } }).kind, 'none', 'no car number in the payload: nothing');
+});
+
 test('the table is complete: every kind has a label, a short, a level and words', () => {
 	assert.deepStrictEqual(Object.keys(F.table.kinds).sort(), F.table.order.slice().sort());
 	F.table.order.forEach((k) => {
 		const d = F.table.kinds[k];
-		assert.ok(d.label && d.short && d.level && d.words.length, k);
+		assert.ok(d.label && d.short && d.words.length && (d.level || d.local), k);
 	});
 });
 

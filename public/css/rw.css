@@ -1011,6 +1011,8 @@ table.grid tr.warn td { color: var(--orange); }
 .rm-flag-white { background: #fff; color: #000; }
 .rm-flag-black { background: #000; color: #fff; border-color: var(--text); }
 .rm-flag-checkered { color: #000; background: repeating-conic-gradient(#fff 0 25%, #bbb 0 50%) 0 0 / 10px 10px; }
+.rm-flag-debris { background: var(--yellow); color: #000; border-style: dashed; }
+.rm-flag-meatball { background: #000; color: var(--yellow); border-color: var(--yellow); }
 .rm-flag-none { background: var(--bg-field); color: var(--text); border-color: var(--line-strong); }
 .rm-flag.stale { filter: grayscale(0.8) brightness(0.7); }
 
@@ -1733,6 +1735,8 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 .live-flag.v-code35 { background: var(--purple); color: #fff; }
 .live-flag.v-red { background: var(--red); color: #000; }
 .live-flag.v-white, .live-flag.v-checkered { background: #fff; color: #000; }
+.live-flag.v-debris { background: var(--yellow); color: #000; }
+.live-flag.v-meatball { background: #000; color: var(--yellow); box-shadow: inset 0 0 0 1px var(--yellow); }
 .live-flag.v-black { background: #000; color: #fff; box-shadow: inset 0 0 0 1px #fff; }
 .rw-flags-missing { position: fixed; left: 0; right: 0; top: 0; z-index: var(--z-alert); padding: 6px 12px; background: var(--red); color: #000; font-weight: 700; }
 .live-video { position: relative; aspect-ratio: 16 / 9; background: var(--bg-raise); border: 1px solid var(--line); margin-bottom: 14px; }

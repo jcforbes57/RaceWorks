@@ -190,7 +190,7 @@
 	// redraw, so about twice a second while lines arrive; {live: false} when
 	// there's nothing current to show.
 	function announceTiming(live, stale) {
-		var flag = live ? String(session.flag || '').trim() : '';
+		var flag = live ? String(window.RWFlags.forCar(String(session.flag || '').trim(), boot.car) || '') : '';
 		if (flagChip) {
 			flagChip.hidden = !flag;
 			flagChip.textContent = flag ? (window.RWFlags.kind(flag) === 'checkered' ? 'Checkered' : flag) + (stale ? ' (no update)' : '') : '';

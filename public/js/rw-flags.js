@@ -41,6 +41,18 @@
 		return null;
 	}
 
+	/**
+	 * The flag name as it concerns this car: a car-specific flag (a meatball) is kept only when its text names the car's
+	 * number, else null; every other name passes through.
+	 */
+	function forCar(name, carNo) {
+		var k = kind(name);
+		if (k === null || prop(k, 'carSpecific') !== true) { return name; }
+		if (carNo === null || carNo === undefined || String(carNo) === '') { return null; }
+		var esc = String(carNo).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		return new RegExp('(^|[^0-9a-z])' + esc + '($|[^0-9a-z])', 'i').test(String(name)) ? name : null;
+	}
+
 	/** One property of a kind (null for a null or unknown kind). */
 	function prop(k, key) {
 		var d = k && table.kinds[k];
@@ -53,13 +65,13 @@
 	/**
 	 * The one precedence: the official flag when there is one and it is fresh, else the FT200's. An official flag gives way
 	 * to what its 'yieldsTo' names: Code 35, which the FT200 sees and Race Monitor does not, over green, white and yellow
-	 * (the more specific caution); red over black.
-	 * o: { official, ft200 (the FT200's track flag), code35, officialFresh (default true) }.
+	 * (the more specific caution); red over black; a full-course flag over a local one (debris).
+	 * o: { official, ft200 (the FT200's track flag), code35, officialFresh (default true), carNo (our number: a meatball must name it) }.
 	 * Returns { kind, source }, source 'official', 'ft200' or 'code35'.
 	 */
 	function decide(o) {
 		var fresh = o.officialFresh === undefined ? true : !!o.officialFresh;
-		var off = fresh ? kind(o.official) : null;
+		var off = fresh ? kind(forCar(o.official, o.carNo)) : null;
 		var ft = kind(o.ft200);
 		if (off !== null) {
 			var gives = table.kinds[off].yieldsTo || [];
@@ -89,5 +101,5 @@
 		return k === 'code35' || k === 'code60' ? 'yellow' : k || 'none';
 	}
 
-	return { kind: kind, prop: prop, isCaution: isCaution, decide: decide, letter: letter, chipClass: chipClass, table: table };
+	return { kind: kind, forCar: forCar, prop: prop, isCaution: isCaution, decide: decide, letter: letter, chipClass: chipClass, table: table };
 }));
