@@ -11,7 +11,8 @@ use RaceWorks\Core\Scope;
  * dot brakes into the corners where our car brakes. Without it they use a
  * model from the outline's corners (TrackMapCore.cornerSpeeds).
  *
- * The laps are our car's fastest clean ones at the track (whole, none skipped,
+ * The laps are our car's fastest clean ones at the track and layout (an event
+ * naming no layout runs the track's default; whole, none skipped,
  * within GREEN of the fastest: green laps, not caution or pit laps). Each fix
  * is placed on the map's outline (TrackMap::outlineFor), so the profile lines
  * up with the fractions the maps use, and the speeds are spread over BUCKETS
@@ -41,19 +42,26 @@ final class SpeedProfile {
 	 * clean lap logged there. @return list<float>|null
 	 */
 	public static function forPlan(Scope $s, array $plan, int $nowMs): ?array {
-		$trackId = $s->value('SELECT track_id FROM events WHERE team_id = :team_id AND id = :id', ['id' => $plan['event_id']]);
+		$here = $s->one(
+			'SELECT COALESCE(e.track_id, tl.track_id) AS track_id, ' . TrackMap::EVENT_LAYOUT_SQL . ' AS layout_id
+			 FROM events e LEFT JOIN track_layouts tl ON tl.id = e.layout_id WHERE e.team_id = :team_id AND e.id = :id',
+			['id' => $plan['event_id']],
+		);
+		$trackId = $here['track_id'] ?? null;
+		$layoutId = $here['layout_id'] ?? null;
 		$assetId = $plan['entry_id'] ? $s->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $plan['entry_id']]) : null;
 		if (!$trackId || !$assetId) {
 			return null;
 		}
-		$file = (self::$cacheDir ?? RW_ROOT . '/storage/cache') . '/speed-profile-' . preg_replace('/[^a-f0-9-]/', '', (string) $trackId) . '-' . preg_replace('/[^a-f0-9-]/', '', (string) $assetId) . '.json';
+		$key = fn ($id) => preg_replace('/[^a-f0-9-]/', '', (string) $id);
+		$file = (self::$cacheDir ?? RW_ROOT . '/storage/cache') . '/speed-profile-' . $key($trackId) . '-' . $key($layoutId) . '-' . $key($assetId) . '.json';
 		$kept = is_file($file) ? json_decode((string) @file_get_contents($file), true) : null;
 		if (is_array($kept) && ($kept['at'] ?? 0) > intdiv($nowMs, 1000) - self::KEEP_S) {
 			return $kept['speeds'];
 		}
 		$track = $s->one('SELECT id, name, short_name FROM tracks WHERE team_id = :team_id AND id = :t', ['t' => $trackId]);
 		[$outline] = TrackMap::outlineFor($s, $track, null, $nowMs);
-		$speeds = $outline === null ? null : self::fromLaps(self::laps($s, (string) $trackId, (string) $assetId), $outline);
+		$speeds = $outline === null ? null : self::fromLaps(self::laps($s, (string) $trackId, $layoutId === null ? null : (string) $layoutId, (string) $assetId), $outline);
 		if (is_dir(dirname($file)) || @mkdir(dirname($file), 0775, true)) {
 			$tmp = $file . '.' . getmypid();
 			if (@file_put_contents($tmp, json_encode(['at' => intdiv($nowMs, 1000), 'speeds' => $speeds])) !== false) {
@@ -68,14 +76,16 @@ final class SpeedProfile {
 	 *
 	 * @return list<list<array{0: float, 1: float, 2: int, 3: ?float}>>
 	 */
-	private static function laps(Scope $s, string $trackId, string $assetId): array {
+	private static function laps(Scope $s, string $trackId, ?string $layoutId, string $assetId): array {
 		$laps = $s->all(
 			'SELECT DISTINCT tl.id, tl.session_id, tl.lap_ms, tl.start_at, tl.end_at FROM telemetry_laps tl
-			 JOIN events e ON e.team_id = tl.team_id AND e.track_id = :t
+			 JOIN events e ON e.team_id = tl.team_id
 			   AND tl.end_at >= DATE_SUB(e.start_date, INTERVAL 1 DAY) AND tl.end_at < DATE_ADD(e.end_date, INTERVAL 2 DAY)
+			 LEFT JOIN track_layouts lay ON lay.id = e.layout_id
 			 WHERE tl.team_id = :team_id AND tl.asset_id = :a AND tl.partial = 0 AND tl.laps_skipped = 0 AND tl.lap_ms >= ' . self::MIN_LAP_MS . '
+			   AND COALESCE(e.track_id, lay.track_id) = :t AND ' . TrackMap::EVENT_LAYOUT_SQL . ' <=> :layout
 			 ORDER BY tl.lap_ms ASC LIMIT ' . self::LAPS,
-			['t' => $trackId, 'a' => $assetId],
+			['t' => $trackId, 'layout' => $layoutId, 'a' => $assetId],
 		);
 		$out = [];
 		$channels = [];

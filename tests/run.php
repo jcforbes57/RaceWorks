@@ -2193,7 +2193,15 @@ check(json_decode($lvCache->body, true)['v'] === 1 && json_decode((new LiveContr
 $spPlan = $a->find('strategy_plans', $lvPlan);
 $sp = SpeedProfile::forPlan($a, $spPlan, $lvNow);
 check(is_array($sp) && count($sp) === SpeedProfile::BUCKETS && min($sp) === 50.3 && max($sp) === 50.3, 'speed profile: the two clean laps at 112.44 mph give 50.3 m/s all round (the partial lap is left out)');
-check(is_file(SpeedProfile::$cacheDir . '/speed-profile-' . $lvTrack . '-' . $lvCar . '.json'), 'speed profile: kept per track and car');
+check(is_file(SpeedProfile::$cacheDir . '/speed-profile-' . $lvTrack . '--' . $lvCar . '.json'), 'speed profile: kept per track, layout (none here) and car');
+// Another layout at the same track (a shorter course, a year on): our laps there aren't the full course's.
+$spShort = $a->insert('track_layouts', ['track_id' => $lvTrack, 'name' => 'Short', 'length_km' => 2.0, 'is_default' => 0]);
+$spDay = gmdate('Y-m-d', intdiv($lvNow, 1000) + 365 * 86400);
+$spEvent2 = $a->insert('events', ['name' => 'Short course', 'start_date' => $spDay, 'end_date' => $spDay, 'track_id' => $lvTrack, 'layout_id' => $spShort]);
+$spEntry2 = $a->insert('event_entries', ['event_id' => $spEvent2, 'asset_id' => $lvCar, 'race_number' => '979']);
+$spPlan2 = $a->find('strategy_plans', $a->insert('strategy_plans', ['event_id' => $spEvent2, 'entry_id' => $spEntry2, 'name' => 'Short sheet', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]));
+check(SpeedProfile::forPlan($a, $spPlan2, $lvNow) === null && SpeedProfile::forPlan($a, $spPlan, $lvNow + 1000) === $sp, 'speed profile: laps on another layout of the track are not used (the layout\'s own key, so the full course\'s is kept)');
 $spRes = (new RaceWorks\Controllers\TrackMapController())->speedProfile(new Request('GET', '/x'), $lvPlan);
 check($spRes->status === 200 && json_decode($spRes->body, true)['speeds'] === $sp, 'speed profile: served as speed-profile.json');
 // A lap out along a 2700 m straight and back 30 m north of it, slow (20 m/s) from 900 to 1800 m out, else 50 m/s;

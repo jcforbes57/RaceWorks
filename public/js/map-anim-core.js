@@ -27,7 +27,9 @@
  * surging. Its speed changes smoothly (SPEED_TAU_MS) and stays between
  * MIN_RATE and MAX_RATE of the car's: a moving dot never stalls and never
  * moves backwards, and a dot ahead of its fix slows until the fix catches
- * up.
+ * up. A car whose fixes say it has stopped (under STILL_MPS) is the
+ * exception: its dot eases back onto it. The first frame after the map is
+ * seen again (a hidden tab, a reopened window) is drawn at the target.
  *
  * With an outline, every car is drawn ON the road, moving and at rest. Along
  * the lap it is placed by fraction (a GPS fix far off the outline: the
@@ -57,6 +59,8 @@
 	var CONVERGE_S = 2;
 	/** A dot whose target is still (a pit-lane car, a fix that has stopped) closes on it faster, in about this. */
 	var STILL_CONVERGE_S = 0.8;
+	/** A car whose fixes move it slower than this (m/s) has stopped: its speed is 0 and its dot comes back to it. */
+	var STILL_MPS = 2.5;
 	/** The dot's speed eases to the speed it wants with this time constant, so a new fix never steps its speed. */
 	var SPEED_TAU_MS = 500;
 	/** While the car runs on, the dot runs at no less than MIN_RATE and no more than MAX_RATE of the car's speed. */
@@ -167,18 +171,27 @@
 			car.u = null;
 			return car;
 		}
-		var fuF = car.anchorF + wrapDelta(car.anchorF, f), fu = phaseOf(track, fuF);
-		var dt = (fixMs - car.anchorMs) / 1000, step = fu - car.anchor;
+		var dt = (fixMs - car.anchorMs) / 1000;
+		// After a long gap (the map closed, no fixes) the car may have run most of a lap: the fix is read against
+		// where it would have run on to, not against the old fix, or a lap less a little would read as a step back.
+		var ref = dt > MAX_SPEED_DT_S && car.v > 0 ? fracOf(track, car.anchor + car.v * dt) : car.anchorF;
+		var fuF = ref + wrapDelta(ref, f), fu = phaseOf(track, fuF), step = fu - car.anchor;
 		// The step from an estimate to a GPS fix (or back) is the two sources disagreeing, not the car's speed;
 		// a jump (a placeholder fix, a GPS fault) says nothing of it either, and the speed is learnt afresh.
-		var jump = Math.abs(fuF - car.anchorF) > SNAP_FRAC;
-		var measured = !switched && !jump && dt >= MIN_SPEED_DT_S && dt <= MAX_SPEED_DT_S && step >= 0 ? step / dt : null;
+		var jump = Math.abs(fuF - ref) > SNAP_FRAC;
+		var timed = !switched && !jump && dt >= MIN_SPEED_DT_S && dt <= MAX_SPEED_DT_S;
+		var measured = timed && step >= 0 ? step / dt : null;
+		var still = timed && !!track.length && Math.abs(fuF - car.anchorF) * track.length < STILL_MPS * dt;
 		if (jump) {
 			car.v = seed;
 			car.haveV = false;
 		} else if (car.pit) {
 			car.v = 0;
 			car.haveV = false;
+		} else if (still) {
+			// Stopped (GPS jitter either way): blending would leave it creeping on.
+			car.v = 0;
+			car.haveV = true;
 		} else if (measured !== null) {
 			car.v = car.haveV ? car.v * (1 - SPEED_BLEND) + measured * SPEED_BLEND : measured;
 			car.haveV = true;
@@ -260,7 +273,9 @@
 	 */
 	function advance(car, nowMs, track, opts) {
 		var snap = !!(opts && opts.snap);
-		var dt = car.lastMs === null ? 0 : Math.min(Math.max(0, nowMs - car.lastMs), MAX_STEP_MS);
+		// The first frame after a resync (the map seen again after a hidden tab or a closed window) goes straight to the target.
+		var resync = car.lastMs === null;
+		var dt = resync ? 0 : Math.min(Math.max(0, nowMs - car.lastMs), MAX_STEP_MS);
 		car.lastMs = nowMs;
 		var k = snap ? 1 : 1 - Math.exp(-dt / TAU_MS);
 		var stale = car.stale || isStale(car, nowMs);
@@ -269,11 +284,15 @@
 			var tgt = snap ? car.anchor : targetPhase(car, nowMs);
 			var running = !stale && nowMs - car.anchorMs < EXTRAP_MAX_MS;
 			var vt = running ? car.v : 0;   // how fast the target moves now
-			if (Math.abs(tgt - car.p) > SNAP_FRAC) {
+			if (resync || Math.abs(tgt - car.p) > SNAP_FRAC) {
 				car.p = tgt;
 				car.u = vt;
 			} else if (snap) {
 				if (tgt > car.p) { car.p = tgt; }
+				car.u = 0;
+			} else if (car.v === 0 && car.haveV && !stale && tgt < car.p) {
+				// A car measured as stopped behind its dot: the dot comes back to it (a stale or capped car holds instead).
+				car.p += (tgt - car.p) * (1 - Math.exp(-dt / (STILL_CONVERGE_S * 1000)));
 				car.u = 0;
 			} else {
 				car.p += follow(car, tgt - car.p, vt, dt);

@@ -17,6 +17,8 @@ use RaceWorks\Core\Scope;
  * our car. Both kinds start where a telemetry lap starts: the line.
  */
 final class TrackMap {
+	/** An event's layout in SQL (events aliased e): the one it names, else its track's default. */
+	public const EVENT_LAYOUT_SQL = '(CASE WHEN e.layout_id IS NOT NULL THEN e.layout_id ELSE (SELECT d.id FROM track_layouts d WHERE d.track_id = e.track_id AND d.is_default = 1 ORDER BY d.id LIMIT 1) END)';
 	/** A bundled outline is this close to our car's fix to be the track it's on. */
 	public const BUNDLED_NEAR_M = 3000;
 	private const MPS_PER_MPH = 0.44704;
