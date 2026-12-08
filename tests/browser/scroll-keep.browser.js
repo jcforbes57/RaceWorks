@@ -104,6 +104,18 @@ const FILL = `window.fill = (host, rows) => { host.textContent = ''; for (let i 
 		await page.waitForTimeout(30);
 		assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'one');
 	});
+	await test('the same control taken out and put back again and again (a card redrawn every second) keeps the focus each time', async () => {
+		await page.evaluate(() => {
+			const w = document.querySelector('[data-window=b]');
+			w.innerHTML = '<button class="chip">one</button>';
+			w.querySelector('button').focus();
+		});
+		for (let i = 0; i < 3; i++) {
+			await page.evaluate(() => { const w = document.querySelector('[data-window=b]'); const b = w.querySelector('button'); b.remove(); w.appendChild(b); });
+			await page.waitForTimeout(60);
+			assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'one', 'round ' + i);
+		}
+	});
 	await test('a control that was clicked away from is not pulled back, and one still in the page is left alone', async () => {
 		await page.evaluate(() => { document.activeElement.blur(); });
 		await page.waitForTimeout(30);

@@ -116,7 +116,7 @@
 		// Focus leaving a control that is still in the page is the person's choice; one leaving because the control was removed is not.
 		// (Removing a focused control fires this too, before it leaves the page: so the question is asked a moment later.)
 		doc.addEventListener('focusout', function (e) {
-			setTimeout(function () { if (focused && focused.el === e.target && e.target.isConnected) { focused = null; } }, 0);
+			setTimeout(function () { if (focused && focused.el === e.target && e.target.isConnected && doc.activeElement !== e.target) { focused = null; } }, 0);
 		}, true);
 		var refocus = function () {
 			if (!focused) { return; }
