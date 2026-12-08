@@ -136,14 +136,14 @@ const meta = require('./fixtures/redmist-vir-575-meta.json');
 const wrl = require('./fixtures/redmist-cota-35.json').rows;
 
 /** A fetch answering what Red Mist stored for event 575: sessions, availability, and one fixture car's laps for any car asked. */
-function fakeFetch(calls) {
+function fakeFetch(calls, lapsOf) {
 	return (url) => {
 		calls.push(url);
 		const u = new URL(url);
 		let body = null;
 		if (u.pathname.endsWith('/Events/LoadSessions')) { body = meta.sessions; }
 		if (u.pathname.endsWith('/Exports/GetAvailability')) { body = meta.availability[u.searchParams.get('sessionId')]; }
-		if (u.pathname.endsWith('/Events/LoadCarLaps')) { body = rows.filter((r) => r.n === '14'); }
+		if (u.pathname.endsWith('/Events/LoadCarLaps')) { body = lapsOf ? lapsOf(u.searchParams.get('carNumber')) : rows.filter((r) => r.n === '14'); }
 		return Promise.resolve({ ok: body !== null, status: body === null ? 404 : 200, json: () => Promise.resolve(body) });
 	};
 }
@@ -155,15 +155,17 @@ test('features: ChampCar laps carry no drivers, GPS or pit durations; WRL laps c
 });
 
 test('capability: one lead line, then what the feed lacks; a full feed lacks nothing', () => {
-	const champ = RM.capability({ sessions: 3, cars: 77, lapData: true, pitReport: false, features: RM.featuresOf(rows) });
+	const champ = RM.capability({ sessions: 3, cars: 77, lapData: true, lapRows: 90, pitReport: false, features: RM.featuresOf(rows) });
 	assert.strictEqual(champ.lead, 'This feed: laps, gaps, classes and flags.');
 	assert.deepStrictEqual(champ.lacks.map((t) => t.split(':')[0]), ['No driver names', 'No GPS', 'No pit durations', 'No pit report']);
 	assert.ok(champ.lacks.every((t) => t.split(/\s+/).length <= 15));
-	const full = RM.capability({ sessions: 2, cars: 88, lapData: true, pitReport: true, features: RM.featuresOf(wrl) });
+	const full = RM.capability({ sessions: 2, cars: 88, lapData: true, lapRows: 90, pitReport: true, features: RM.featuresOf(wrl) });
 	assert.strictEqual(full.lead, 'This feed: laps, gaps, classes and flags, driver names, GPS, pit durations.');
 	assert.deepStrictEqual(full.lacks, []);
 	assert.deepStrictEqual(RM.capability(null).lacks, []);
-	assert.ok(RM.capability({ sessions: 1, cars: 0, lapData: false, pitReport: false, features: RM.featuresOf([]) }).lacks[0].startsWith('No stored laps'));
+	assert.ok(RM.capability({ sessions: 1, cars: 0, lapData: false, lapRows: 0, pitReport: false, features: RM.featuresOf([]) }).lead.startsWith('No stored laps'));
+	const unread = RM.capability({ sessions: 1, cars: 5, lapData: true, lapRows: 0, pitReport: true, features: RM.featuresOf([]) });
+	assert.deepStrictEqual(unread.lacks, [], 'no laps read: nothing is said to be missing');
 });
 
 test('probe: the session with the most cars, its car count and one car\'s laps; never a session\'s laps', async () => {
@@ -175,7 +177,37 @@ test('probe: the session with the most cars, its car count and one car\'s laps; 
 	assert.strictEqual(info.pitReport, false);
 	assert.deepStrictEqual(info.features, { drivers: false, gps: false, pitStats: false });
 	assert.ok(!calls.some((u) => /LoadSessionLaps/.test(u)));
-	assert.strictEqual(calls.length, 5, 'sessions, availability of each of 3, one car');
+	assert.strictEqual(calls.length, 7, 'sessions, availability of each of 3, three cars');
+	const ran = meta.availability['46'].carNumbers;
+	assert.deepStrictEqual(calls.filter((u) => /LoadCarLaps/.test(u)).map((u) => new URL(u).searchParams.get('carNumber')), [ran[0], ran[Math.floor(ran.length / 2)], ran[ran.length - 1]]);
+	assert.ok(info.lapRows > 0);
+	// A car that never ran says nothing: the features are those of any of the three.
+	const mixed = await RM.probe(fakeFetch([], (n) => (n === ran[ran.length - 1] ? wrl : [])), 575);
+	assert.deepStrictEqual(mixed.features, { drivers: true, gps: true, pitStats: true });
+	const none = await RM.probe(fakeFetch([], () => []), 575);
+	assert.strictEqual(none.lapRows, 0);
+});
+
+test('browse and orgs order by date, not by list order', () => {
+	const shuffled = [LIST[5], LIST[3], LIST[0], LIST[4], LIST[2], LIST[1]];
+	assert.deepStrictEqual(RM.browse(shuffled, '').map((e) => e.id), [576, 575, 574, 540, 530, 525]);
+	assert.deepStrictEqual(RM.orgs(shuffled).map((o) => o.name), ['ChampCar', 'World Racing League', 'Lucky Dog']);
+});
+
+test('twins: same day but another track is not a twin', () => {
+	const t = RM.twins([{ eid: 1, oid: 5, ed: '2026-12-05', t: 'VIR' }, { eid: 2, oid: 25, ed: '2026-12-05', t: 'Road America' }]);
+	assert.deepStrictEqual(t, {});
+});
+
+test('probe reads the most recent sessions only, whatever order Red Mist lists them in', async () => {
+	const calls = [];
+	const many = meta.sessions.concat([1, 2, 3].map((i) => ({ sid: 900 + i, eid: 575, n: 'old ' + i, st: '2026-11-0' + i + 'T10:00:00', et: '2026-11-0' + i + 'T12:00:00' })));
+	const f = (url) => { calls.push(url); const u = new URL(url); const body = u.pathname.endsWith('LoadSessions') ? many.slice().reverse() : (u.pathname.endsWith('GetAvailability') ? (meta.availability[u.searchParams.get('sessionId')] || { carNumbers: ['1'] }) : []); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) }); };
+	await RM.probe(f, 575);
+	const asked = calls.filter((u) => /GetAvailability/.test(u)).map((u) => Number(new URL(u).searchParams.get('sessionId'))).sort((a, b) => a - b);
+	assert.strictEqual(asked.length, 4, 'four sessions at most');
+	assert.deepStrictEqual(asked.filter((x) => x < 900), [46, 47, 95], 'the weekend\'s three are among them');
+	assert.deepStrictEqual(asked.filter((x) => x > 900), [903], 'and the newest of the older ones');
 });
 
 test('twins: events of two organizations on one day at one track; a lone event is not one', () => {

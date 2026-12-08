@@ -241,6 +241,7 @@
 		return t !== '' && t !== '0';
 	}
 
+	// A car sent as "0" after it had a class keeps the class: "0" is no information, not a move to no class.
 	Session.prototype.setClass = function (c, name) {
 		if (!isClassName(name)) { return; }
 		c.classId = String(name);
@@ -933,9 +934,15 @@
 				var best = got[0];
 				got.forEach(function (g) { if ((g.a.carNumbers || []).length > (best.a.carNumbers || []).length) { best = g; } });
 				var cars = best.a.carNumbers || [];
-				var out = { sessions: list.length, session: { id: best.x.sid, name: String(best.x.n || '') }, cars: cars.length, lapData: !!best.a.lapDataAvailable, pitReport: !!best.a.pitReportAvailable, features: featuresOf([]) };
+				var out = { sessions: list.length, session: { id: best.x.sid, name: String(best.x.n || '') }, cars: cars.length, lapRows: 0, lapData: !!best.a.lapDataAvailable, pitReport: !!best.a.pitReportAvailable, features: featuresOf([]) };
 				if (!cars.length) { return out; }
-				return json('/Events/LoadCarLaps?eventId=' + ev + '&sessionId=' + best.x.sid + '&carNumber=' + encodeURIComponent(cars[0])).then(function (rows) {
+				// A car that never ran, or never pitted, says little: three cars spread over the field, their laps together.
+				var pick = [cars[0], cars[Math.floor(cars.length / 2)], cars[cars.length - 1]].filter(function (n, i, all) { return all.indexOf(n) === i; });
+				return Promise.all(pick.map(function (n) {
+					return json('/Events/LoadCarLaps?eventId=' + ev + '&sessionId=' + best.x.sid + '&carNumber=' + encodeURIComponent(n));
+				})).then(function (lists) {
+					var rows = [].concat.apply([], lists.map(function (l) { return Array.isArray(l) ? l : []; }));
+					out.lapRows = rows.length;
 					out.features = featuresOf(rows);
 					return out;
 				});
@@ -947,12 +954,13 @@
 	function capability(info) {
 		if (!info) { return { lead: 'Red Mist has no session for this event yet.', lacks: [] }; }
 		var f = info.features || {};
+		// No laps read: what the feed carries is unknown, so nothing is said to be missing.
+		if (!info.lapRows) { return { lead: info.lapData ? 'Couldn’t read this feed’s laps.' : 'No stored laps yet; the sheet fills when the race runs.', lacks: [] }; }
 		var lacks = [];
-		if (!info.lapData) { lacks.push('No stored laps yet; the sheet fills when the race runs.'); }
 		if (!f.drivers) { lacks.push('No driver names: laps show the team only.'); }
 		if (!f.gps) { lacks.push('No GPS: the track map can’t place rivals.'); }
 		if (!f.pitStats) { lacks.push('No pit durations: stops show their lap only.'); }
-		if (!info.pitReport) { lacks.push('No pit report: the Stops window’s Total shows —.'); }
+		if (!info.pitReport) { lacks.push('No pit report: stop totals show —.'); }
 		var has = [];
 		if (f.drivers) { has.push('driver names'); }
 		if (f.gps) { has.push('GPS'); }

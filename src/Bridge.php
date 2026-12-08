@@ -260,7 +260,7 @@ final class Bridge {
 				$nowUtc = Telemetry::dt($now);
 				$ours = is_scalar($item['for_car'] ?? null) ? $this->entryFor($events, trim((string) $item['for_car']), $nowUtc) : null;
 				$sheet = $ours === null ? null : $telemetry->fillPlanId($ours['asset_id'], $nowUtc, 'timing', $ours['event_id']);
-				if ($sheet !== null && trim((string) ($item['class'] ?? '')) !== '') {
+				if ($sheet !== null && Timing::className($item['class'] ?? null) !== '') {
 					Timing::noteSession($this->s, $this->s->find('strategy_plans', $sheet), $session, (string) $item['class']);
 				}
 			} elseif ($kind === 'standing') {
@@ -345,7 +345,7 @@ final class Bridge {
 				at_ms = GREATEST(at_ms, VALUES(at_ms)), updated_at = UTC_TIMESTAMP()',
 			[
 				'id' => \RaceWorks\Core\Uuid::v7(), 'asset' => $assetId, 'race' => mb_substr((string) $item['race'], 0, 20), 'session' => $session, 'sname' => $name,
-				'car' => mb_substr(trim((string) $item['car']), 0, 10), 'class' => mb_substr(trim((string) ($item['class'] ?? '')), 0, 80) ?: null,
+				'car' => mb_substr(trim((string) $item['car']), 0, 10), 'class' => Timing::className($item['class'] ?? null) ?: null,
 				'pos' => $int($item['position'] ?? null), 'of' => $int($item['position_of'] ?? null),
 				'cpos' => $int($item['class_position'] ?? null), 'cof' => $int($item['class_of'] ?? null),
 				'laps' => $int($item['laps'] ?? null), 'ac' => $aheadCar, 'am' => $aheadMs, 'bc' => $behindCar, 'bm' => $behindMs,

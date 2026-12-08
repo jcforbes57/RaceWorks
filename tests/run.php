@@ -1345,6 +1345,15 @@ check($d->classBest($tmPlanRow()) === null, 'class best: with several classes an
 $a->update('strategy_plans', $tmPlan, ['class_best_ms' => 97000, 'class_best_by' => '#1 Typed']);
 check($d->classBest($tmPlanRow())['source'] === 'typed', 'class best: a typed one wins (a correction, or a session without official timing)');
 
+// Red Mist's no-class "0" (the bridge sends it as read) is no class, as in the browser: one row per session, no class set on the sheet.
+$timing->classBest('redmist:575:46', 'VIR', ['class' => '0', 'ms' => 150000, 'car' => '407', 'name' => 'x']);
+$timing->classBest('redmist:575:46', 'VIR', ['class' => '', 'ms' => 149000, 'car' => '407', 'name' => 'x']);
+check((int) $a->value("SELECT COUNT(*) FROM timing_class_bests WHERE team_id = :team_id AND session_key = 'redmist:575:46'") === 1
+	&& $a->value("SELECT class_name FROM timing_class_bests WHERE team_id = :team_id AND session_key = 'redmist:575:46'") === '', 'class best: "0" and a blank class are one row');
+$a->update('strategy_plans', $tmPlan, ['timing_class' => 'GTO']);
+Timing::noteSession($a, $tmPlanRow(), 'redmist:575:46', '0');
+check($a->value('SELECT timing_class FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $tmPlan]) === 'GTO', 'timing: a class of "0" does not replace the sheet\'s class');
+
 // Run sheet basics from the car (tank) and the event (target lap).
 $rsd = new \RaceWorks\RunSheetDefaults($a);
 $rsCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Tank car', 'base_km' => 0, 'tank_capacity_l' => 95]);

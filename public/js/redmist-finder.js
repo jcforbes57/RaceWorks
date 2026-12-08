@@ -15,6 +15,28 @@
 	if (!button || !field || !window.RedMist) { return; }
 	var RM = window.RedMist;
 
+	// One read of Red Mist's list per minute and one probe per event, however often the form asks.
+	var listCache = null;
+	var probed = {};
+	function events() {
+		if (!listCache || Date.now() - listCache.at > 60000) {
+			var p = RM.loadEvents(window.fetch.bind(window));
+			listCache = { at: Date.now(), p: p };
+			p.catch(function () { listCache = null; });
+		}
+		return listCache.p;
+	}
+	function probe(id) {
+		if (!probed[id]) {
+			probed[id] = RM.probe(window.fetch.bind(window), id);
+			probed[id].catch(function () { delete probed[id]; });
+		}
+		return probed[id];
+	}
+	// Each look or browse bumps this; an answer from an older one is dropped.
+	var turn = 0;
+	var noteTurn = 0;
+
 	function val(name) { var el = document.getElementById('f_' + name); return el ? el.value : ''; }
 	/** A select's chosen option's words ('' for the blank one). */
 	function chosen(name) {
@@ -38,14 +60,20 @@
 			var row = document.createElement('div');
 			row.appendChild(b);
 			list.appendChild(row);
-			// Two organizations' feeds of one weekend differ: say how big each is, so the user can choose.
+			// Two organizations' feeds of one weekend differ: a click says how big this one is, so the user can choose.
 			if (twin[ev.id]) {
-				var size = document.createElement('span');
-				size.className = 'small muted';
+				var size = document.createElement('button');
+				size.type = 'button';
+				size.className = 'linkish small';
+				size.textContent = ' size?';
+				size.addEventListener('click', function () {
+					size.disabled = true;
+					size.textContent = ' …';
+					probe(ev.id).then(function (info) {
+						size.textContent = info ? ' (' + info.cars + ' cars, ' + info.sessions + ' session' + (info.sessions === 1 ? '' : 's') + ')' : ' (no session yet)';
+					}).catch(function () { size.disabled = false; size.textContent = ' size?'; });
+				});
 				row.appendChild(size);
-				RM.probe(window.fetch.bind(window), ev.id).then(function (info) {
-					size.textContent = info ? ' (' + info.cars + ' cars, ' + info.sessions + ' session' + (info.sessions === 1 ? '' : 's') + ')' : ' (no session yet)';
-				}).catch(function () { size.textContent = ''; });
 			}
 		});
 	}
@@ -54,7 +82,9 @@
 	function describe(ev) {
 		if (!note) { return; }
 		note.textContent = '';
-		RM.probe(window.fetch.bind(window), ev.id).then(function (info) {
+		var mine = ++noteTurn;
+		probe(ev.id).then(function (info) {
+			if (mine !== noteTurn) { return; }
 			var c = RM.capability(info);
 			var lead = document.createElement('div');
 			lead.textContent = c.lead;
@@ -68,10 +98,12 @@
 	}
 
 	function look(quiet) {
+		var mine = ++turn;
 		list.textContent = '';
 		if (!val('start_date')) { if (!quiet) { say('Set the event’s days first.'); } return; }
 		say('Asking Red Mist…');
-		RM.loadEvents(window.fetch.bind(window)).then(function (events) {
+		events().then(function (events) {
+			if (mine !== turn) { return; }
 			var found = RM.suggest(events, { start: val('start_date'), end: val('end_date'), track: chosen('track_id'), series: chosen('series_id') });
 			if (!found.length) {
 				say(quiet ? '' : 'No Red Mist event near these dates (Red Mist lists its live and most recent events only); browse by organization, or paste the link or number.');
@@ -84,9 +116,11 @@
 
 	/** Every recent event of the chosen organization (all of them when none is chosen), newest first. */
 	function browse() {
+		var mine = ++turn;
 		list.textContent = '';
 		say('Asking Red Mist…');
-		RM.loadEvents(window.fetch.bind(window)).then(function (events) {
+		events().then(function (events) {
+			if (mine !== turn) { return; }
 			if (orgSelect && orgSelect.options.length <= 1) {
 				RM.orgs(events).forEach(function (o) {
 					var opt = document.createElement('option');
@@ -111,5 +145,6 @@
 	button.addEventListener('click', function () { look(false); });
 	if (browseButton) { browseButton.addEventListener('click', browse); }
 	if (orgSelect) { orgSelect.addEventListener('change', browse); }
+	field.addEventListener('input', function () { noteTurn++; if (note) { note.textContent = ''; } });
 	if (!String(field.value).trim()) { look(true); }
 }());
