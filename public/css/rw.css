@@ -1895,9 +1895,9 @@ body.hdr-pinned.run-sheet .lap-entry { max-height: 45dvh; overflow-y: auto; posi
 .lc-seg .lc-n { color: var(--text-2); }
 .lc-seg.lc-current { background: rgba(255, 255, 255, 0.05); }
 .lc-seg.lc-done { background: rgba(255, 255, 255, 0.10); color: var(--text); }
-.lc-seg.lc-done.lc-green { background: rgba(70, 200, 110, 0.28); }
-.lc-seg.lc-done.lc-yellow { background: rgba(240, 200, 60, 0.28); }
-.lc-seg.lc-done.lc-purple { background: rgba(176, 108, 255, 0.40); }
+.lc-seg.lc-done.lc-green { background: rgba(70, 200, 110, 0.45); }
+.lc-seg.lc-done.lc-amber { background: rgba(240, 170, 40, 0.50); }
+.lc-seg.lc-done.lc-purple { background: rgba(176, 108, 255, 0.60); }
 .lc-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text-2); }
 .lap-clock.lc-sectors .lap-clock-dot { z-index: 2; }
 /* Corner ticks hang under the bar with their number; a person's confirmed corners are solid, ones suggested from the outline are dim and dashed. */
@@ -1914,7 +1914,7 @@ body.hdr-pinned.run-sheet .lap-entry { max-height: 45dvh; overflow-y: auto; posi
 .lc-chip.lc-current { color: var(--text); }
 .lc-chip.lc-ahead { color: var(--text-3); }
 .lc-chip.lc-done.lc-green, .lc-chip.lc-done.lc-green i { color: var(--green-hi); }
-.lc-chip.lc-done.lc-yellow, .lc-chip.lc-done.lc-yellow i { color: var(--yellow); }
+.lc-chip.lc-done.lc-amber, .lc-chip.lc-done.lc-amber i { color: var(--yellow); }
 .lc-chip.lc-done.lc-purple, .lc-chip.lc-done.lc-purple i { color: #c79bff; }
 .lc-chip.lc-tail { margin-left: auto; color: var(--text-3); }
 @media (max-width: 700px) {

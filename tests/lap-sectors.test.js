@@ -111,33 +111,66 @@ test('whole-second laps give exact splits, and the lap total is their sum', () =
 	assert.deepStrictEqual(l.rated.map((r) => r.cls), ['', '', ''], 'the first lap has nothing to compare with');
 });
 
-test('colours: purple beats every earlier lap\'s sector, green beats the best lap\'s, yellow is slower, level is plain', () => {
+test('colours: purple is our best sector, green is within our usual, amber is slower; two green laps first', () => {
 	const tr = started();
-	let t = runLap(tr, T0, [30, 32, 28]);          // A: 90 s
-	t = runLap(tr, t, [31, 31, 29]);               // B: 91 s: S1 slower than A, S2 faster
-	assert.deepStrictEqual(tr.laps()[1].rated.map((r) => r.cls), ['yellow', 'purple', 'yellow'], 'against A (the best lap): S1 +1 s, S2 -1 s (purple: faster than any lap so far), S3 +1 s');
-	assert.deepStrictEqual(tr.laps()[1].rated.map((r) => r.deltaMs), [1000, -1000, 1000]);
-	// C is running: its S1 is compared with the best lap (A: 30 s), purple only if under every earlier S1 (30 s, 31 s).
-	runLap(tr, t, [29, 32, 28]);
-	const c = tr.laps()[2].rated;
-	assert.deepStrictEqual(c.map((r) => r.cls), ['purple', '', ''], 'S1 beats both laps; S2 and S3 equal the best lap\'s: plain (S2 is not purple: B ran 31)');
-	assert.deepStrictEqual(c[1].deltaMs, 0);
+	let t = runLap(tr, T0, [30, 32, 28]);          // A
+	t = runLap(tr, t, [31, 31, 29]);               // B
+	assert.deepStrictEqual(tr.laps()[1].rated.map((r) => r.cls), ['', '', ''], 'one earlier lap is too few to go by');
+	// A and B: our usual (median) is 30.5 / 31.5 / 28.5 s, our best 30 / 31 / 28 s.
+	runLap(tr, t, [29, 32, 28]);                   // C: S1 beats our best, S2 is over 1.5% above the usual, S3 is on it
+	const c = tr.lastLap().rated;
+	assert.deepStrictEqual(c.map((r) => r.cls), ['purple', 'amber', 'green']);
+	assert.deepStrictEqual(c.map((r) => r.deltaMs), [-1500, 500, -500], 'the delta is to the median');
 });
 
-test('green: faster than the best lap\'s sector but not the fastest ever in it', () => {
+test('green holds up to 1.5% above the usual and amber begins beyond it', () => {
 	const tr = started();
-	let t = runLap(tr, T0, [30, 33, 28]);          // A: 91 s, the best lap so far
-	t = runLap(tr, t, [28, 30, 40]);               // B: 98 s, fast S1 and S2, slow S3 (not the best lap)
-	// Now A (91 s) is still the best lap. C: S1 29 (slower than B's 28 so not purple, faster than A's 30), S2 31.
-	runLap(tr, t, [29, 31, 28]);
-	assert.deepStrictEqual(tr.laps()[2].rated.map((r) => r.cls), ['green', 'green', ''], 'S1/S2 beat the best lap but B holds the best sectors; S3 matches A');
-	// B's S3 was 40: slower than A's 28 -> yellow when it was rated.
-	assert.strictEqual(tr.laps()[1].rated[2].cls, 'yellow');
+	let t = runLap(tr, T0, [100, 100, 100]);
+	t = runLap(tr, t, [100, 100, 100]);            // our usual is 100 s a sector, best 100 s
+	runLap(tr, t, [101, 102, 99]);
+	assert.deepStrictEqual(tr.lastLap().rated.map((r) => r.cls), ['green', 'amber', 'purple'], '101 s is +1% (green), 102 s +2% (amber), 99 s beats our best');
 });
 
-test('view in the middle of a lap rates the sectors done so far against the stint\'s best lap', () => {
+test('a lap run under a caution, or an out-lap, sets no best, enters no median and is not coloured', () => {
 	const tr = started();
 	let t = runLap(tr, T0, [30, 32, 28]);
+	t = runLap(tr, t, [30, 32, 28]);
+	tr.mark('yellow');
+	t = runLap(tr, t, [20, 20, 20]);               // fast, but under yellow
+	assert.strictEqual(tr.lastLap().green, false);
+	assert.deepStrictEqual(tr.lastLap().rated.map((r) => r.cls), ['', '', ''], 'its own sectors are not coloured');
+	assert.strictEqual(tr.laps().length, 2, 'it is not one of our green laps');
+	tr.mark('green', true);                        // out-lap
+	t = runLap(tr, t, [25, 25, 25]);
+	assert.strictEqual(tr.lastLap().green, false);
+	runLap(tr, t, [29, 32, 28]);                   // the best is still 30 / 32 / 28, not 20 or 25
+	assert.deepStrictEqual(tr.lastLap().rated.map((r) => r.cls), ['purple', 'green', 'green']);
+});
+
+test('a lap far slower than our usual (an in-lap) is not a green racing lap even under a green flag', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 32, 28]);
+	t = runLap(tr, t, [30, 32, 28]);
+	t = runLap(tr, t, [30, 52, 28]);               // 110 s against a 90 s median: over 10% slower
+	assert.strictEqual(tr.lastLap().green, false);
+	assert.strictEqual(tr.laps().length, 2);
+	runLap(tr, t, [30, 32, 28]);
+	assert.deepStrictEqual(tr.lastLap().rated.map((r) => r.cls), ['green', 'green', 'green'], 'the slow sector did not drag the usual up');
+});
+
+test('a caution seen at any time in the lap spoils it; later green does not undo that', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 32, 28]);
+	t = runLap(tr, t, [30, 32, 28]);
+	tr.mark('green'); tr.mark('yellow'); tr.mark('green');
+	runLap(tr, t, [30, 32, 28]);
+	assert.strictEqual(tr.lastLap().green, false);
+});
+
+test('view in the middle of a lap rates the sectors done so far against our usual', () => {
+	const tr = started();
+	let t = runLap(tr, T0, [30, 32, 28]);
+	t = runLap(tr, t, [30, 32, 28]);
 	// Next lap: S1 in 29 s (done), now 5 s into S2.
 	for (let s = 0; s <= 34; s++) {
 		const f = s <= 29 ? s / 29 / 3 : 1 / 3 + (s - 29) / 32 / 3;
@@ -148,18 +181,18 @@ test('view in the middle of a lap rates the sectors done so far against the stin
 	assert.strictEqual(v.sectors[0].splitMs, 29000);
 	assert.strictEqual(v.sectors[0].deltaMs, -1000);
 	assert.strictEqual(v.sectors[0].cls, 'purple');
+	assert.deepStrictEqual(v.usual.medians, [30000, 32000, 28000]);
 	near(v.sectors[1].elapsedMs, 5000, 1);
 	near(v.lapMs, 34_000, 1);
+	tr.mark('yellow');
+	assert.strictEqual(tr.view(t + 34_000).sectors[0].cls, '', 'a caution seen now un-colours the sectors of this lap');
 });
 
-test('a new stint clears the reference; the same key changes nothing', () => {
+test('our usual carries across stints: there is nothing to reset', () => {
 	const tr = started();
-	tr.setStint('a');
+	assert.strictEqual(tr.setStint, undefined);
 	runLap(tr, T0, [30, 32, 28]);
-	tr.setStint('a');
 	assert.strictEqual(tr.laps().length, 1);
-	tr.setStint('b');
-	assert.strictEqual(tr.laps().length, 0);
 });
 
 test('a fix that jumps (off, pit, GPS glitch) spoils the lap in progress but not the next', () => {

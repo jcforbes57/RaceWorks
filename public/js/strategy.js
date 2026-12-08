@@ -2483,7 +2483,7 @@
 			dot.style.left = Math.max(0, Math.min(1, frac)) * 100 + '%';
 			line.classList.toggle('due', frac >= 1);
 			// By distance when the track has sectors and the car's GPS is fresh: the dot and the text are the sector bar's then.
-			if (!(window.RWLapSectors && window.RWLapSectors.apply({ nowMs: serverNow(), stintKey: lastSummary ? lastSummary.stops : 0 }))) {
+			if (!(window.RWLapSectors && window.RWLapSectors.apply({ nowMs: serverNow(), group: group, pit: real.length > 0 && !!real[real.length - 1].isPit }))) {
 				text.textContent = (flag === 'P' ? 'Pace lap' : 'Lap ' + lapNo) + ' ' + due + ' · expecting ' + fmt(expected) + ' (' + group + ')';
 			}
 		}
