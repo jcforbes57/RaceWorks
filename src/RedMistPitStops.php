@@ -29,7 +29,8 @@ final class RedMistPitStops {
 		$kept = $row ? json_decode((string) $row['body'], true) : null;
 		$final = is_array($kept) && ($kept['sessionStillLive'] ?? true) === false;
 		$r = Http::cached($key, self::url($event, $session), $final ? self::FOREVER : self::LIVE_SECONDS);
-		if ($r['body'] === null) {
+		$none = $r['body'] !== null && (json_decode($r['body'], true)['noReport'] ?? false) === true;
+		if ($r['body'] === null || ($none && $r['stale'])) {
 			// No report (a series without pit data answers 404) and none kept: remembered, so polling doesn't ask Red Mist each time.
 			// For good once the session is over (Red Mist's availability says so), else for LIVE_SECONDS like a live report.
 			$avail = Http::get('https://api.redmist.racing/status/Exports/GetAvailability?eventId=' . $event . '&sessionId=' . $session);
