@@ -94,7 +94,7 @@ async function open(browser, saved) {
 	const battleCars = () => page.$$eval('#battle-body tbody tr strong, #battle-body tbody tr td.mono:first-child', (els) => els.map((e) => e.textContent.trim()).filter((t) => /^#?\d/.test(t)));
 
 	await test('every window that follows the screen starts on "Screen" and names the header\'s choice', async () => {
-		for (const id of ['battle', 'cars-closing', 'pit-cycle']) {
+		for (const id of ['battle', 'cars-closing', 'stints']) {
 			if (!(await sel(id).count())) { continue; }
 			assert.strictEqual(await sel(id).inputValue(), 'screen', id);
 			assert.match(await sel(id).locator('option').first().textContent(), /2 ahead \+ 2 behind/);
@@ -109,24 +109,24 @@ async function open(browser, saved) {
 		await page.waitForTimeout(1500);
 	});
 	await test('changing one window\'s vs changes that window only', async () => {
-		const cmp = await page.locator('#pit-cycle-body .cw-view').textContent();
+		const cmp = await page.locator('#stints-body .cw-view').textContent();
 		await pick('battle', 'none');
 		await page.waitForTimeout(1500);
 		const after = await page.locator('#battle-body .cw-view').textContent();
 		assert.notStrictEqual(after, before, 'Battle follows its own choice');
-		assert.strictEqual(await page.locator('#pit-cycle-body .cw-view').textContent(), cmp, 'Pit cycle still follows the screen');
+		assert.strictEqual(await page.locator('#stints-body .cw-view').textContent(), cmp, 'Stints still follows the screen');
 		assert.strictEqual(await sel('battle').inputValue(), 'none');
-		assert.strictEqual(await sel('pit-cycle').inputValue(), 'screen');
+		assert.strictEqual(await sel('stints').inputValue(), 'screen');
 		await page.selectOption('#focus-set', 'field');
 		await page.waitForTimeout(1500);
 		assert.strictEqual(await page.locator('#battle-body .cw-view').textContent(), after, 'Battle ignores the header now');
-		assert.notStrictEqual(await page.locator('#pit-cycle-body .cw-view').textContent(), cmp, 'Pit cycle follows the header');
+		assert.notStrictEqual(await page.locator('#stints-body .cw-view').textContent(), cmp, 'Stints follows the header');
 		await page.selectOption('#focus-set', 'near');
 		await page.waitForTimeout(1500);
 	});
 	await test('the header\'s tooltip lists the windows following the screen, not the one that chose', async () => {
 		const t = await page.getAttribute('#focus-set', 'title');
-		assert.match(t, /Pit cycle/);
+		assert.match(t, /Stints/);
 		assert.doesNotMatch(t, /Battle/);
 	});
 	await test('the choice is saved with the layout and is there after a reload', async () => {
@@ -134,7 +134,7 @@ async function open(browser, saved) {
 		assert.deepStrictEqual(saved.layout && saved.layout.vs, { battle: 'none' });
 		await go();
 		assert.strictEqual(await sel('battle').inputValue(), 'none');
-		assert.strictEqual(await sel('pit-cycle').inputValue(), 'screen');
+		assert.strictEqual(await sel('stints').inputValue(), 'screen');
 	});
 	await test('choosing Screen again forgets the window\'s own choice', async () => {
 		await pick('battle', 'screen');
