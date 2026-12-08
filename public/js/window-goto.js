@@ -42,10 +42,21 @@
 		return a;
 	}
 
+	/** The lap form holds something unsaved: a lap being edited, or anything typed or ticked for a new one. */
+	function lapDraft() {
+		var form = document.getElementById('lap-entry');
+		if (!form || form.hidden) { return false; }
+		var cancel = document.getElementById('f-cancel');
+		if (cancel && !cancel.hidden) { return true; }
+		var pit = document.getElementById('f-pit');
+		if (pit && pit.checked) { return true; }
+		return Array.prototype.some.call(form.querySelectorAll('input:not([type=checkbox]):not([type=hidden]), textarea'), function (f) { return f.value.trim() !== ''; });
+	}
+
 	function newTabIfUnsaved(a) {
 		var dirty = document.getElementById('screen-dirty');
 		var typing = document.querySelector('.ie-active');
-		if ((dirty && !dirty.hidden) || typing) { a.target = '_blank'; a.rel = 'noopener'; } else { a.removeAttribute('target'); }
+		if ((dirty && !dirty.hidden) || typing || lapDraft()) { a.target = '_blank'; a.rel = 'noopener'; } else { a.removeAttribute('target'); }
 	}
 
 	var hubs = [];
@@ -102,10 +113,12 @@
 		hub.on('goto', function (t) {
 			if (!t) { return; }
 			if (t.window === 'laps' && t.lap) { showLap(t.lap); return; }
+			// A car for a window that compares cars: that window compares with it alone.
+			if (t.car && root.RWWindowVs) { root.RWWindowVs.pickCar(hub, t.window, t.car); }
 			var win = root.RWWindows ? root.RWWindows.rootOf(t.window) : null;
 			if (win) { win.scrollIntoView({ block: 'nearest' }); }
 		});
 	}
 
-	root.RWGoto = { link: link, page: page, go: go, cardLink: cardLink, cardPage: cardPage, attach: attach };
+	root.RWGoto = { lapDraft: lapDraft, link: link, page: page, go: go, cardLink: cardLink, cardPage: cardPage, attach: attach };
 })(window);

@@ -58,20 +58,37 @@
 		return { litres: litres, basis: basis };
 	}
 
+	// Red Mist also files the line crossing of the pit lane as an entry of a few seconds; no stop is shorter than this.
+	var MIN_TOTAL_S = 15;
+
+	/** The entry's pit lane time in ms: its duration, else out minus in; null when it has neither. */
+	function entryMs(o) {
+		var ms = num(o.durationMs);
+		if (ms === null && num(o.inMs) !== null && num(o.outMs) !== null && o.outMs >= o.inMs) { ms = o.outMs - o.inMs; }
+		return ms !== null && ms > 0 ? ms : null;
+	}
+
 	/**
-	 * Pit lane time in seconds for the stop on race lap `lap` from Red Mist's pit report (opts.official:
-	 * [{lap, endLap, inMs, outMs, durationMs}]): the longest of the entries spanning the lap, since the
-	 * in-lap's own entry can be a crossing of the pit lane line of a second or two. Its duration, else out minus in.
+	 * The report entry for each pit row, by race lap (opts.official: [{lap, endLap, inMs, outMs, durationMs}], our
+	 * lap numbers and Red Mist's can differ by a lap). A stop is an entry of at least MIN_TOTAL_S; the row takes the
+	 * one nearest its lap within one lap (the entry's own span counts as distance 0), the longer on a tie, and no
+	 * entry serves two rows. Returns { lap: seconds } for the laps that found one.
 	 */
-	function officialTotalS(official, lap) {
-		var best = null;
-		(official || []).forEach(function (o) {
-			if (!(o.lap <= lap && lap <= (o.endLap === undefined || o.endLap === null ? o.lap : o.endLap))) { return; }
-			var ms = num(o.durationMs);
-			if (ms === null && num(o.inMs) !== null && num(o.outMs) !== null && o.outMs >= o.inMs) { ms = o.outMs - o.inMs; }
-			if (ms !== null && ms > 0 && (best === null || ms > best)) { best = ms; }
+	function officialTotals(official, laps) {
+		var stops = (official || []).map(function (o) { return { lo: o.lap, hi: o.endLap === undefined || o.endLap === null ? o.lap : o.endLap, ms: entryMs(o), used: false }; })
+			.filter(function (o) { return o.ms !== null && o.ms >= MIN_TOTAL_S * 1000 && o.lo === o.lo; });
+		var out = {};
+		laps.slice().sort(function (a, b) { return a - b; }).forEach(function (lap) {
+			var best = null;
+			stops.forEach(function (o) {
+				if (o.used) { return; }
+				var d = lap < o.lo ? o.lo - lap : lap > o.hi ? lap - o.hi : 0;
+				if (d > 1) { return; }
+				if (best === null || d < best.d || (d === best.d && o.ms > best.o.ms)) { best = { d: d, o: o }; }
+			});
+			if (best) { best.o.used = true; out[lap] = best.o.ms / 1000; }
 		});
-		return best === null ? null : best / 1000;
+		return out;
 	}
 
 	function stopRecords(rows, runs, opts) {
@@ -82,6 +99,7 @@
 		var open = null;
 		(runs || []).forEach(function (run) { if (run.endLapId) { endingAt[run.endLapId] = run; } else { open = run; } });
 		var out = [];
+		var totals = officialTotals(opts.official, real.filter(function (r) { return r.isPit; }).map(function (r) { return num(r.raceLap); }).filter(function (n) { return n !== null; }));
 		real.forEach(function (r, i) {
 			if (!r.isPit) { return; }
 			var run = endingAt[r.id];
@@ -92,13 +110,16 @@
 			var before = null;
 			for (var k = i - 1; k >= 0 && !before; k--) { if (!real[k].isPace) { before = real[k]; } }
 			var stopMs = num(r.stop_ms);
-			var totalS = officialTotalS(opts.official, r.raceLap);
+			var totalS = totals[r.raceLap] === undefined ? null : totals[r.raceLap];
+			var totalWhy = totalS === null ? 'no official pit in/out times' : null;
+			// A pit lane time shorter than the time stood still is the wrong entry, not a stop.
+			if (totalS !== null && stopMs !== null && stopMs > 0 && totalS * 1000 < stopMs) { totalS = null; totalWhy = 'official pit lane time is shorter than the time stationary'; }
 			var notes = String(r.notes || '').split('\n').map(function (x) { return x.trim(); }).filter(function (x) { return x && !MACHINE_NOTES.test(x); });
 			out.push({
 				kind: 'stop', no: r.stopNo, lap: r.label, lapId: r.id,
 				driverIn: before ? before.driver_person_id || null : null, driverOut: r.driver_person_id || null,
 				flag: { caution: S.flagBand(r.flag) !== null, raw: r.flag || 'G' },
-				totalS: totalS, totalWhy: totalS === null ? 'no official pit in/out times' : null,
+				totalS: totalS, totalWhy: totalWhy,
 				stationaryS: stopMs !== null && stopMs > 0 ? stopMs / 1000 : null,
 				stationaryWhy: stopMs !== null && stopMs > 0 ? null : 'no telemetry',
 				fuel: fuelOf(r), tires: tiresFitted(st, positions, r.tires),
