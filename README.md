@@ -61,7 +61,7 @@ bin/demo down
 - Telemetry: our own data, kept out of the repository. Set `RW_DEMO_TELEMETRY` to the directory holding
   `telemetry-race1.json.gz` and `telemetry-race2.json.gz` (made by `demo/pack-telemetry.js` from the bridge's CSVs).
   Without it the demo runs on the run sheets and Red Mist only, and says so at start.
-- PHP in Docker: `RW_DEMO_PHP="docker run --rm -i --network host -v $PWD:$PWD -w $PWD -e RW_CONFIG <php image> php"`.
+- PHP in Docker: `RW_DEMO_PHP="docker run --rm -i --init --network host -v $PWD:$PWD -w $PWD -e RW_CONFIG <php image> php"`.
 - Other ports: `RW_DEMO_PORT` and `RW_DEMO_HUB_PORT`; each port keeps its own config and logs.
 
 ## Tests

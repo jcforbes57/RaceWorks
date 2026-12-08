@@ -8,7 +8,7 @@
 #   RW_DEMO_PORT (8090)  RW_DEMO_HUB_PORT (8091)  RW_DEMO_DB (rw_demo)
 #   RW_DEMO_DB_HOST (127.0.0.1)  RW_DEMO_DB_PORT (3306)  RW_DEMO_DB_USER (root)  RW_DEMO_DB_PASS ('')
 #   RW_DEMO_TELEMETRY  directory holding telemetry-race1.json.gz and telemetry-race2.json.gz (demo/pack-telemetry.js)
-#   RW_DEMO_PHP        the php command (default php), e.g. "docker run --rm -i --network host -v $PWD:$PWD -w $PWD -e RW_CONFIG rw-php php"
+#   RW_DEMO_PHP        the php command (default php), e.g. "docker run --rm -i --init --network host -v $PWD:$PWD -w $PWD -e RW_CONFIG rw-php php"
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -91,7 +91,11 @@ sim)
 	start_app; start_replay --sim --race "$RACE" --at "$AT" --speed "$SPEED" --epoch-ms "$START"
 	log "race $RACE: our car crosses lap $AT in 20 s (open the screen now); replay ${SPEED}x to the real finish"; sleep 1; status ;;
 seed) write_config; seed | tee "$RUN/seed.out"; echo finished >"$RUN/mode" ;;
-down) stop replay; stop app; echo stopped ;;
+down)
+	stop replay; stop app
+	for _ in $(seq 1 20); do curl -s -o /dev/null "http://127.0.0.1:$PORT/login" || break; sleep 0.25; done
+	if curl -s -o /dev/null "http://127.0.0.1:$PORT/login"; then log "stopped the replay, but something still answers on :$PORT (a php in Docker needs --init)"; exit 1; fi
+	echo stopped ;;
 status) status ;;
 *) echo "usage: bin/demo up | sim [--race 1|2] [--at LAP] [--speed N] | down | status | seed"; exit 1 ;;
 esac
