@@ -168,6 +168,8 @@ test('battle: the comparison set as rows (gap, trend, last lap, driver, stops, l
 	assert.deepStrictEqual([r14.stops, r14.sinceStop], [2, 66 - 45], '14 stopped at 25-26 and 44-45');
 	b.rows.filter((r) => !r.us).forEach((r) => assert.ok(FR.CALLOUTS[r.callout.kind], r.car + ' ' + r.callout.kind));
 	assert.ok(/green racing laps/i.test(b.footnote) && b.footnote.includes(S.GREEN_LAPS_RULE));
+	assert.ok(b.footnote.slice(1).every((x) => x.length <= 120) && b.footnote[0].length <= 200, 'the footnote is a short lead and bullets: ' + b.footnote.map((x) => x.length));
+	assert.ok(FR.sourceItems('redmist').concat(FR.sourceItems('inferred')).every((x) => x.length <= 120));
 });
 
 // ── Cars closing ────────────────────────────────────────────────────────────

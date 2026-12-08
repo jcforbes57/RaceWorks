@@ -49,17 +49,18 @@
 		'net-rival': { label: 'Net rival', level: 'warn', why: 'Behind now, ahead of us at the flag once everyone has made their stops' }
 	};
 
-	var FLAG_NOTE = 'Lap flags: Red Mist\u2019s track flag at the line when it sends one, else a lap the whole field ran slow is a caution lap, and the laps either side are part-caution.';
+	var FLAG_ITEMS = ['Lap flags: Red Mist\u2019s track flag at the line, when it sends one.', 'Without it, a lap the whole field ran slow is a caution lap, and the laps either side are part-caution.'];
 
 	function opt(o, k) { return o && typeof o[k] === 'number' && isFinite(o[k]) ? o[k] : DEFAULTS[k]; }
 	function median(xs) { return S.median(xs); }
 
 	/** Where the pit stops came from, for the window's note. */
-	function sourceNote(source) {
+	function sourceItems(source) {
 		return source === 'redmist'
-			? 'Stops and drivers from Red Mist.'
-			: 'Race Monitor sends no pit or driver data: stops are inferred from lap times (a lap well over the field’s pace), and stops under a caution can be missed.';
+			? ['Stops and drivers come from Red Mist.']
+			: ['Race Monitor sends no pit or driver data.', 'Stops are inferred from laps well over the field’s pace. Stops under a caution can be missed.'];
 	}
+	function sourceNote(source) { return sourceItems(source).join(' '); }
 
 	var emptyHist = { laps: [], greenMs: null, stops: [], firstLap: null };
 	function histOf(session, car) {
@@ -424,9 +425,12 @@
 		return { rows: rows, source: Lus ? Lus.source : null, footnote: footnote(Lus ? Lus.source : null) };
 	}
 
+	/** The Battle window's explanation as lines: the lead, then the bullets. */
 	function footnote(source) {
-		return 'Gap: their race time minus ours at the same lap count (+ behind). Trend: our gain per lap over the last 5 laps that were green racing laps for both cars. ' +
-			S.GREEN_LAPS_RULE + ' ' + FLAG_NOTE + (source ? ' ' + sourceNote(source) : '');
+		return ['Each car in the comparison set against ours.',
+			'Gap: their race time minus ours at the same lap count. + means they are behind.',
+			'Trend: our gain per lap over the last 5 laps that were green racing laps for both cars.',
+			S.GREEN_LAPS_RULE].concat(FLAG_ITEMS, source ? sourceItems(source) : []);
 	}
 
 	/**
@@ -475,7 +479,7 @@
 				lapsToContact: lapsTo, contactS: contactS, level: contactS < opt(o, 'contactRedS') ? 'red' : contactS < opt(o, 'contactAmberS') ? 'amber' : null });
 		});
 		cars.sort(function (a, b) { return a.contactS - b.contactS; });
-		return { hidden: false, why: '', cars: cars, ourPaceMs: ourPace, footnote: 'Paces: median of each car’s last 10 green racing laps. ' + S.GREEN_LAPS_RULE + ' ' + FLAG_NOTE };
+		return { hidden: false, why: '', cars: cars, ourPaceMs: ourPace, footnote: ['Paces: median of each car’s last 10 green racing laps.', S.GREEN_LAPS_RULE].concat(FLAG_ITEMS) };
 	}
 
 	/**
@@ -725,8 +729,9 @@
 			return Object.assign({ driver: d }, paceFigures(ls.filter(function (x) { return x.driver === d; }), sts.filter(function (x) { return x.driver === d; }), L.stops));
 		});
 		return { drivers: drivers, car: paceFigures(ls, sts, L ? L.stops : []), classRef: classRef(session, usNo),
-			footnote: 'Green pace: the median green racing lap. Best 5: the quickest 5 green laps in a row. IQR: the middle half of the green laps spans this much (smaller is steadier). Fall-off: how much slower each lap got over a stint (median over the stints). In: the lap the stop is in; out: the lap after; all flags. '
-				+ S.GREEN_LAPS_RULE + ' Class: the median of the ' + CLASS_TOP + ' cars in our class with the quickest green pace.' };
+			footnote: ['Green pace: the median green racing lap.', 'Best 5: the quickest 5 green laps in a row.', 'IQR: the middle half of the green laps spans this much. Smaller is steadier.',
+				'Fall-off: how much slower each lap got over a stint (median over the stints).', 'In: the lap the stop is in. Out: the lap after. All flags.',
+				S.GREEN_LAPS_RULE, 'Class: the median of the ' + CLASS_TOP + ' cars in our class with the quickest green pace.'] };
 	}
 
 	function classRef(session, usNo) {
@@ -747,7 +752,7 @@
 	}
 
 	return {
-		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
+		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, sourceItems: sourceItems, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
 		gapSeries: gapSeries, projectGap: projectGap, callout: callout, battle: battle,
 		roadBehindMs: roadBehindMs, closing: closing, catchPoints: catchPoints, ghost: ghost, crossingOrder: crossingOrder, fieldMap: fieldMap,
 		sheetLaps: sheetLaps, driverReport: driverReport
