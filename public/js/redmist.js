@@ -918,6 +918,8 @@
 	 * small requests; a session's laps are never read.
 	 */
 	var PROBE_SESSIONS = 4;
+	var PROBE_CARS = 3;
+	var PROBE_TRIES = 9;
 	function probe(fetchFn, eventId, api) {
 		var base = api || API;
 		var ev = encodeURIComponent(eventId);
@@ -936,12 +938,20 @@
 				var cars = best.a.carNumbers || [];
 				var out = { sessions: list.length, session: { id: best.x.sid, name: String(best.x.n || '') }, cars: cars.length, lapRows: 0, lapData: !!best.a.lapDataAvailable, pitReport: !!best.a.pitReportAvailable, features: featuresOf([]) };
 				if (!cars.length) { return out; }
-				// A car that never ran, or never pitted, says little: three cars spread over the field, their laps together.
-				var pick = [cars[0], cars[Math.floor(cars.length / 2)], cars[cars.length - 1]].filter(function (n, i, all) { return all.indexOf(n) === i; });
-				return Promise.all(pick.map(function (n) {
-					return json('/Events/LoadCarLaps?eventId=' + ev + '&sessionId=' + best.x.sid + '&carNumber=' + encodeURIComponent(n));
-				})).then(function (lists) {
-					var rows = [].concat.apply([], lists.map(function (l) { return Array.isArray(l) ? l : []; }));
+				// A car that never ran, or never pitted, says little: the laps of the first cars that have any (PROBE_CARS of them, asked PROBE_CARS at a time, at most PROBE_TRIES cars), together.
+				var withLaps = 0;
+				var rows = [];
+				function next(from) {
+					if (withLaps >= PROBE_CARS || from >= Math.min(cars.length, PROBE_TRIES)) { return Promise.resolve(); }
+					var batch = cars.slice(from, Math.min(from + PROBE_CARS - withLaps, PROBE_TRIES));
+					return Promise.all(batch.map(function (n) {
+						return json('/Events/LoadCarLaps?eventId=' + ev + '&sessionId=' + best.x.sid + '&carNumber=' + encodeURIComponent(n));
+					})).then(function (lists) {
+						lists.forEach(function (l) { if (Array.isArray(l) && l.length) { withLaps++; rows = rows.concat(l); } });
+						return next(from + batch.length);
+					});
+				}
+				return next(0).then(function () {
 					out.lapRows = rows.length;
 					out.features = featuresOf(rows);
 					return out;
@@ -968,6 +978,15 @@
 		return { lead: 'This feed: laps, gaps, classes and flags' + (has.length ? ', ' + has.join(', ') : '') + '.', lacks: lacks };
 	}
 
+	/**
+	 * Answers that arrive late must not overwrite newer ones: take() makes a ticket for each request, current(ticket)
+	 * is true only for the newest, and drop() (the field was edited) makes every ticket out stale.
+	 */
+	function latest() {
+		var n = 0;
+		return { take: function () { return ++n; }, current: function (t) { return t === n; }, drop: function () { n++; } };
+	}
+
 	/** A pasted Red Mist link (redmist.racing/event/540) or a bare number → the event id; null if neither. */
 	function eventIdFrom(text) {
 		var t = String(text || '').trim();
@@ -978,7 +997,7 @@
 	return {
 		API: API, HUB: HUB, FLAGS: FLAGS, Session: Session, Hub: Hub, Feed: Feed,
 		frame: frame, unframe: unframe, handshakeReply: handshakeReply, HANDSHAKE: HANDSHAKE,
-		loadEvents: loadEvents, findEvent: findEvent, suggest: suggest, orgs: orgs, browse: browse, twins: twins, featuresOf: featuresOf, probe: probe, capability: capability, eventIdFrom: eventIdFrom,
+		loadEvents: loadEvents, findEvent: findEvent, suggest: suggest, orgs: orgs, browse: browse, twins: twins, featuresOf: featuresOf, probe: probe, capability: capability, latest: latest, eventIdFrom: eventIdFrom,
 		CAR_INDEX: C, SESSION_INDEX: S
 	};
 }));

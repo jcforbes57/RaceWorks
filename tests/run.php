@@ -2094,6 +2094,10 @@ check((int) $a->value('SELECT position_overall FROM timing_standings WHERE team_
 (new Bridge($a))->timing(['items' => [$lvStanding(['session_key' => 'rm:7777:4'], $lvNow - 1500), $lvStanding(['position' => 'x', 'ahead' => null, 'laps_to_go' => 9999999], $lvNow - 500)]]);
 check((int) $a->value('SELECT COUNT(*) FROM timing_standings WHERE team_id = :team_id') === 2 && $a->value("SELECT ahead_car FROM timing_standings WHERE team_id = :team_id AND session_key = 'rm:7777:3'") === null, 'standing: one row per timing session; junk fields and a missing neighbour are stored as null');
 check((int) $b->value('SELECT COUNT(*) FROM timing_standings WHERE team_id = :team_id') === 0, 'standing: another team has none');
+// The browser sends no class for a car Red Mist gave "0"; the bridge sends "0": the stored class is the same, none.
+(new Bridge($a))->timing(['items' => [$lvStanding(['session_key' => 'rm:7777:5', 'class' => ''], $lvNow - 900)]]);
+(new Bridge($a))->timing(['items' => [$lvStanding(['session_key' => 'rm:7777:5', 'class' => '0'], $lvNow - 400)]]);
+check((int) $a->value("SELECT COUNT(*) FROM timing_standings WHERE team_id = :team_id AND session_key = 'rm:7777:5' AND class_name IS NULL") === 1, 'standing: a class of "0" after none is still none');
 (new Bridge($a))->timing(['items' => [$lvStanding(['position' => 11, 'laps' => 13, 'ahead' => ['car' => '91', 'ms' => 2300], 'laps_to_go' => null], $lvNow - 400)]]);
 
 // Official laps, class best, flags and the driver, as RaceWorks already stores them.
@@ -3737,6 +3741,12 @@ $rmChampFetches = [];
 \RaceWorks\Http::$fetch = function (string $url) use (&$rmChampFetches) { $rmChampFetches[] = $url; return null; };
 $rmChampRes = $tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
 check($rmChampRes->status === 404 && count($rmChampFetches) === 1 && str_contains($rmChampFetches[0], 'eventId=575&sessionId=46'), 'pit stops: a series with no pit report (Red Mist 404) has none, so the window shows its total as a dash');
+$tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
+$tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
+check(count($rmChampFetches) === 1, 'pit stops: "no pit data" is remembered, so polling doesn\'t ask Red Mist again');
+db()->run("UPDATE feed_cache SET fetched_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 60 SECOND) WHERE cache_key = 'rm-pits:575:46'");
+$tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer);
+check(count($rmChampFetches) === 2, 'pit stops: and asked again after a short while');
 \RaceWorks\Http::$fetch = fn (string $url) => json_encode($rmChampMeta['pitStops404']);
 db()->run("DELETE FROM feed_cache WHERE cache_key = 'rm-pits:575:46'");
 check($tsCall('GET', '/strategy/' . $rmChampPlan . '/pit-stops.json', $tsViewer)->status === 404, 'pit stops: Red Mist\'s own "No pit stop data" body is no report either');

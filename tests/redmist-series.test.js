@@ -177,13 +177,17 @@ test('probe: the session with the most cars, its car count and one car\'s laps; 
 	assert.strictEqual(info.pitReport, false);
 	assert.deepStrictEqual(info.features, { drivers: false, gps: false, pitStats: false });
 	assert.ok(!calls.some((u) => /LoadSessionLaps/.test(u)));
-	assert.strictEqual(calls.length, 7, 'sessions, availability of each of 3, three cars');
+	assert.strictEqual(calls.length, 7, 'sessions, availability of each of 3, the first three cars');
 	const ran = meta.availability['46'].carNumbers;
-	assert.deepStrictEqual(calls.filter((u) => /LoadCarLaps/.test(u)).map((u) => new URL(u).searchParams.get('carNumber')), [ran[0], ran[Math.floor(ran.length / 2)], ran[ran.length - 1]]);
+	assert.deepStrictEqual(calls.filter((u) => /LoadCarLaps/.test(u)).map((u) => new URL(u).searchParams.get('carNumber')), ran.slice(0, 3));
 	assert.ok(info.lapRows > 0);
 	// A car that never ran says nothing: the features are those of any of the three.
-	const mixed = await RM.probe(fakeFetch([], (n) => (n === ran[ran.length - 1] ? wrl : [])), 575);
-	assert.deepStrictEqual(mixed.features, { drivers: true, gps: true, pitStats: true });
+	const mixed = await RM.probe(fakeFetch([], (n) => (n === ran[1] ? wrl : [])), 575);
+	assert.deepStrictEqual(mixed.features, { drivers: true, gps: true, pitStats: true }, 'car 0 empty, car 1 has drivers');
+	const askedFor = [];
+	const sparse = await RM.probe(fakeFetch(askedFor, (n) => (n === ran[5] ? wrl : [])), 575);
+	assert.strictEqual(sparse.features.drivers, true, 'it goes on to the next cars until some have laps');
+	assert.ok(askedFor.filter((u) => /LoadCarLaps/.test(u)).length <= 9, 'but only so far');
 	const none = await RM.probe(fakeFetch([], () => []), 575);
 	assert.strictEqual(none.lapRows, 0);
 });
@@ -208,6 +212,17 @@ test('probe reads the most recent sessions only, whatever order Red Mist lists t
 	assert.strictEqual(asked.length, 4, 'four sessions at most');
 	assert.deepStrictEqual(asked.filter((x) => x < 900), [46, 47, 95], 'the weekend\'s three are among them');
 	assert.deepStrictEqual(asked.filter((x) => x > 900), [903], 'and the newest of the older ones');
+});
+
+test('late answers: only the newest request\'s answer is current; editing the field drops them all', () => {
+	const g = RM.latest();
+	const a = g.take();
+	const b = g.take();
+	assert.strictEqual(g.current(a), false, 'an older request\'s answer is dropped');
+	assert.strictEqual(g.current(b), true);
+	g.drop();
+	assert.strictEqual(g.current(b), false, 'an edit makes every answer stale');
+	assert.strictEqual(g.current(g.take()), true);
 });
 
 test('twins: events of two organizations on one day at one track; a lone event is not one', () => {

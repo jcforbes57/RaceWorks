@@ -29,6 +29,15 @@ final class RedMistPitStops {
 		$kept = $row ? json_decode((string) $row['body'], true) : null;
 		$final = is_array($kept) && ($kept['sessionStillLive'] ?? true) === false;
 		$r = Http::cached($key, self::url($event, $session), $final ? self::FOREVER : self::LIVE_SECONDS);
+		if ($r['body'] === null) {
+			// No report (a series without pit data answers 404) and none kept: remembered for LIVE_SECONDS, so polling doesn't ask Red Mist each time.
+			db()->run(
+				'INSERT INTO feed_cache (cache_key, fetched_at, body) VALUES (:k, UTC_TIMESTAMP(), \'\')
+				 ON DUPLICATE KEY UPDATE fetched_at = VALUES(fetched_at), body = VALUES(body)',
+				['k' => $key],
+			);
+			return null;
+		}
 		$report = $r['body'] === null ? null : json_decode($r['body'], true);
 		return is_array($report) && isset($report['pitStops']) && is_array($report['pitStops']) ? ['report' => $report, 'fetched_at' => (int) $r['fetched_at']] : null;
 	}

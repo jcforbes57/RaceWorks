@@ -34,8 +34,8 @@
 		return probed[id];
 	}
 	// Each look or browse bumps this; an answer from an older one is dropped.
-	var turn = 0;
-	var noteTurn = 0;
+	var turn = RM.latest();
+	var noteTurn = RM.latest();
 
 	function val(name) { var el = document.getElementById('f_' + name); return el ? el.value : ''; }
 	/** A select's chosen option's words ('' for the blank one). */
@@ -82,9 +82,9 @@
 	function describe(ev) {
 		if (!note) { return; }
 		note.textContent = '';
-		var mine = ++noteTurn;
+		var mine = noteTurn.take();
 		probe(ev.id).then(function (info) {
-			if (mine !== noteTurn) { return; }
+			if (!noteTurn.current(mine)) { return; }
 			var c = RM.capability(info);
 			var lead = document.createElement('div');
 			lead.textContent = c.lead;
@@ -98,12 +98,12 @@
 	}
 
 	function look(quiet) {
-		var mine = ++turn;
+		var mine = turn.take();
 		list.textContent = '';
 		if (!val('start_date')) { if (!quiet) { say('Set the event’s days first.'); } return; }
 		say('Asking Red Mist…');
 		events().then(function (events) {
-			if (mine !== turn) { return; }
+			if (!turn.current(mine)) { return; }
 			var found = RM.suggest(events, { start: val('start_date'), end: val('end_date'), track: chosen('track_id'), series: chosen('series_id') });
 			if (!found.length) {
 				say(quiet ? '' : 'No Red Mist event near these dates (Red Mist lists its live and most recent events only); browse by organization, or paste the link or number.');
@@ -116,11 +116,11 @@
 
 	/** Every recent event of the chosen organization (all of them when none is chosen), newest first. */
 	function browse() {
-		var mine = ++turn;
+		var mine = turn.take();
 		list.textContent = '';
 		say('Asking Red Mist…');
 		events().then(function (events) {
-			if (mine !== turn) { return; }
+			if (!turn.current(mine)) { return; }
 			if (orgSelect && orgSelect.options.length <= 1) {
 				RM.orgs(events).forEach(function (o) {
 					var opt = document.createElement('option');
@@ -145,6 +145,6 @@
 	button.addEventListener('click', function () { look(false); });
 	if (browseButton) { browseButton.addEventListener('click', browse); }
 	if (orgSelect) { orgSelect.addEventListener('change', browse); }
-	field.addEventListener('input', function () { noteTurn++; if (note) { note.textContent = ''; } });
+	field.addEventListener('input', function () { noteTurn.drop(); if (note) { note.textContent = ''; } });
 	if (!String(field.value).trim()) { look(true); }
 }());
