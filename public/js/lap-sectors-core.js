@@ -222,8 +222,8 @@
 		});
 	}
 
-	/** A prediction older than this says nothing about the lap now. */
-	var PRED_FRESH_MS = 5000;
+	/** A prediction older than this says nothing (the logger leaves PredTime out of some samples, so it can be several seconds behind) about the lap now. */
+	var PRED_FRESH_MS = 8000;
 	/** The predicted lap within this of the expected one counts as on pace (no flicker round the line). */
 	var PACE_BAND_MS = 300;
 	/**
