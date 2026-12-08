@@ -14,7 +14,7 @@ final class Members {
 	 * Whether a member in callerRole may change the role of, remove, or (reset) reset the password of a member in
 	 * targetRole. Only team managers do any of it, and only to a member of a lower rank, so an admin manages
 	 * managers and below and only an owner manages an admin or an owner. An owner may also change the role of,
-	 * or remove, another owner; nobody resets an owner's password. A password belongs to the whole account, so a
+	 * or remove, another owner; an owner can't reset a co-owner's password directly (an owner can demote one first: owners are fully trusted). A password belongs to the whole account, so a
 	 * reset is refused when the account is also on another team (targetOtherTeams).
 	 */
 	public static function canManage(?string $callerRole, string $targetRole, bool $targetOtherTeams = false, bool $reset = false): bool {

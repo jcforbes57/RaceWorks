@@ -97,9 +97,13 @@ final class SettingsController {
 			 WHERE m.team_id = :team ORDER BY FIELD(m.role, 'owner', 'admin', 'manager', 'engineer', 'crew', 'viewer'), u.name",
 			['team' => Auth::teamId()],
 		);
+		$elsewhere = array_column(db()->all(
+			'SELECT user_id, COUNT(*) AS n FROM team_members WHERE team_id <> :team AND user_id IN (SELECT user_id FROM team_members WHERE team_id = :team2) GROUP BY user_id',
+			['team' => Auth::teamId(), 'team2' => Auth::teamId()],
+		), 'n', 'user_id');
 		foreach ($members as &$m) {
 			$m['can_change'] = Members::canManage(Auth::role(), $m['role']);
-			$m['can_reset'] = Members::canManage(Auth::role(), $m['role'], $this->otherTeams($m['user_id']) > 0, true);
+			$m['can_reset'] = Members::canManage(Auth::role(), $m['role'], ($elsewhere[$m['user_id']] ?? 0) > 0, true);
 		}
 		unset($m);
 		return view('settings/members', [
@@ -155,6 +159,15 @@ final class SettingsController {
 				flash('That person already has an account. Ask them to join.', 'error');
 				return redirect('/settings/members');
 			}
+			// An account on no team may still be known to the admin who last held it: it comes over with a new
+			// password, as if it were created now, and its devices are signed out.
+			$tempPassword = self::tempPassword();
+			db()->update('users', [
+				'password_hash' => password_hash($tempPassword, PASSWORD_DEFAULT),
+				'force_password_change' => 1,
+				'updated_at' => $now,
+			], ['id' => $userId]);
+			db()->run('UPDATE user_sessions SET revoked_at = :now WHERE user_id = :user AND revoked_at IS NULL', ['now' => $now, 'user' => $userId]);
 		}
 		$memberId = Uuid::v7();
 		db()->insert('team_members', [
@@ -173,7 +186,7 @@ final class SettingsController {
 			return $this->members($request, [
 				'email' => $email,
 				'password' => $tempPassword,
-				'text' => 'Account created. Give them this temporary password; they must change it when they first sign in.',
+				'text' => ($user === null ? 'Account created.' : 'Account added with a new password; its old one no longer works.') . ' Give them this temporary password; they must change it when they first sign in.',
 			]);
 		}
 		flash($email . ' already had an account and has been added to the team.');
