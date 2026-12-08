@@ -1445,7 +1445,7 @@ final class Telemetry {
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
 		);
-		$same = fn ($a, $b) => $a === null ? $b === null : ($b !== null && abs((float) $a - (float) $b) < 0.005);
+		$same = fn ($a, $b) => $a === null ? $b === null : ($b !== null && abs((float) $a - (float) $b) < Units::SAME_LITRES);
 		foreach ($rows as $i => $r) {
 			if ((int) $r['telemetry_pit'] !== 1 || (int) $r['telemetry_pit_crew'] === 1) {
 				continue;
@@ -1494,7 +1494,7 @@ final class Telemetry {
 		$old = $existing['dash_fuel_used_l'] ?? null;
 		if ($new === null) {
 			$values['dash_fuel_source'] = null;
-		} elseif ($old === null || abs((float) $new - (float) $old) >= 0.005) {
+		} elseif ($old === null || abs((float) $new - (float) $old) >= Units::SAME_LITRES) {
 			$values['dash_fuel_source'] = $by;
 		}
 		return $values;
@@ -1590,7 +1590,7 @@ final class Telemetry {
 		// the fill on a pit lap), or blank when telemetry has nothing. The
 		// caller stamps it as telemetry's (_dash_restored).
 		if ($existing['telemetry_lap_id'] !== null && array_key_exists('dash_fuel_used_l', $row) && $row['dash_fuel_used_l'] === null
-			&& $dashSeen !== null && $existing['dash_fuel_used_l'] !== null && abs((float) $existing['dash_fuel_used_l'] - $dashSeen) < 0.005) {
+			&& $dashSeen !== null && $existing['dash_fuel_used_l'] !== null && abs((float) $existing['dash_fuel_used_l'] - $dashSeen) < Units::SAME_LITRES) {
 			$pit = (int) ($row['is_pit'] ?? $existing['is_pit']) === 1;
 			$tele = $pit ? ($existing['telemetry_fuel_before_l'] ?? $existing['telemetry_fuel_used_l'] ?? null) : ($existing['telemetry_fuel_used_l'] ?? null);
 			$row['dash_fuel_used_l'] = $tele;

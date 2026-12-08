@@ -1797,7 +1797,8 @@
 		box.dataset.sig = sig;
 		box.textContent = '';
 		var canEdit = !!boot.canEdit;
-		var density = pnum(p.density) || 0.725;
+		// The server always sends the density: the event's, else the team's.
+		var density = pnum(p.density);
 		function toUnit(l) { return l === null || l === undefined || !isFinite(l) ? '' : (l / U.litresPerUnit).toFixed(2); }
 		function toWeight(l) { return l === null || l === undefined || !isFinite(l) ? '' : (l * density / U.kgPerUnit).toFixed(2); }
 		var fields = {};
