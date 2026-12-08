@@ -3508,7 +3508,7 @@
 		// ticked for a refuel, its note.
 		var pit = f.pit.checked || !!(waiting && Number(waiting.is_pit));
 		if (waiting && values.dash_fuel_used_l === null) { values.dash_fuel_used_l = waiting.dash_fuel_used_l; }
-		return IE.withSeen(Object.assign({
+		var built = IE.withSeen(Object.assign({
 			id: editing ? editing.id : RW.uuid(),
 			seq: editing ? editing.seq : nextSeq(),
 			// Completing a waiting row keeps the flag race control showed over
@@ -3525,19 +3525,40 @@
 			entered_ms: editing && editing.entered_ms ? editing.entered_ms : serverNow(),
 			notes: f.notes.value.trim() || (waiting ? waiting.notes : null) || null
 		}, values), seen);
+		if (state.editingId && seen && seen.base) { built.opened = { base: seen.base, rev: seen.base_rev }; }
+		return built;
 	}
 
 	// The lap fields a save sends its base for: the row as this page last had it from the server.
 	var LAP_BASE = ['flag', 'driver_person_id', 'driver_carried', 'lap_ms', 'is_pit', 'full_tank', 'fuel_save', 'excluded',
 		'fuel_in_car_l', 'fuel_added_l', 'seconds_plugged', 'dash_fuel_used_l', 'notes', 'stop_data', 'deleted'];
 
+	// What an editor (a cell, or the lap form on a row) opened with: the flags the server checks, and the row as
+	// the server had it then, the base its save is merged from. A change someone else saves while it is open is
+	// then a conflict, not overwritten.
+	function openedSeen(lap) {
+		var seen = IE.seenOf(lap);
+		var stored = state.server[lap.id];
+		if (stored) {
+			seen.base = CF.baseOf(stored, LAP_BASE);
+			seen.base_rev = stored.edit_rev;
+		}
+		return seen;
+	}
+
 	function queue(lap) {
-		// The base is taken at the first edit and kept through later edits until the server confirms the lap.
+		// The base is taken at the first edit (when its editor opened) and kept through later edits until the
+		// server confirms the lap.
 		var prev = state.outbox[lap.id];
 		var stored = state.server[lap.id];
+		var opened = lap.opened;
+		delete lap.opened;
 		if (prev && prev.base) {
 			lap.base = prev.base;
 			lap.base_rev = prev.base_rev;
+		} else if (opened) {
+			lap.base = opened.base;
+			lap.base_rev = opened.rev;
 		} else if (stored) {
 			lap.base = CF.baseOf(stored, LAP_BASE);
 			lap.base_rev = stored.edit_rev;
@@ -3575,7 +3596,7 @@
 		var lap = find(id);
 		if (!lap) { return; }
 		state.editingId = id;
-		state.editSeen = IE.seenOf(lap);
+		state.editSeen = openedSeen(lap);
 		setFlag(lap.flag || 'G');
 		f.driver.value = lap.driver_person_id || '';
 		driverPrefilled = null;
@@ -3703,7 +3724,9 @@
 		if (!res.changed) { return { saved: false }; }
 		if (before) { before(); }
 		inline.flash = { id: id, key: key };
-		queue(IE.withSeen(res.lap, seen || IE.seenOf(lap)));
+		var sent = IE.withSeen(res.lap, seen || IE.seenOf(lap));
+		if (seen && seen.base) { sent.opened = { base: seen.base, rev: seen.base_rev }; }
+		queue(sent);
 		return { saved: true };
 	}
 
@@ -3794,7 +3817,7 @@
 		if (!closeInline(true)) { return; }
 		var lap = find(id) || sheetRow(id);
 		if (!lap) { return; }
-		inline.open = { id: id, key: key, kind: kind, seen: IE.seenOf(lap), el: null, pop: null, error: '' };
+		inline.open = { id: id, key: key, kind: kind, seen: openedSeen(lap), el: null, pop: null, error: '' };
 		render();
 		focusInline(true);
 	}
