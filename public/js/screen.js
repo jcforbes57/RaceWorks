@@ -181,7 +181,7 @@
 	function popoutOptions() {
 		return {
 			popoutUrl: dockEl.getAttribute('data-popout') || undefined,
-			onDidOpen: function (e) { W.addDocument(e.window.document); },
+			onDidOpen: function (e) { W.addDocument(e.window.document); if (window.RWScrollKeep) { window.RWScrollKeep.attach(e.window.document); } },
 			onWillClose: function (e) { W.removeDocument(e.window.document); }
 		};
 	}
@@ -419,7 +419,14 @@
 		var head = p.group.element.querySelector('.dv-tabs-and-actions-container');
 		var cs = body ? window.getComputedStyle(body) : null;
 		var chrome = (head ? head.offsetHeight : 36) + (cs ? parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) : 22) + 2;
-		var want = L.fitHeight(root.offsetHeight, chrome, dockEl.clientHeight * 0.6);
+		// The window's other visible parts (the live-fuel note under the cards) are part of what has to fit.
+		var parts = 0;
+		Array.prototype.forEach.call(body ? body.querySelectorAll('[data-window-part="boxes"]') : [], function (n) {
+			if (n.hidden) { return; }
+			var ps = window.getComputedStyle(n);
+			parts += n.offsetHeight + (parseFloat(ps.marginTop) || 0) + (parseFloat(ps.marginBottom) || 0);
+		});
+		var want = L.fitHeight(root.offsetHeight + parts, chrome, dockEl.clientHeight * 0.6);
 		if (L.needsFit(p.group.api.height, want)) { p.group.api.setSize({ height: want }); }
 		return true;
 	}
@@ -438,6 +445,8 @@
 		if (root && !fitWatch && window.ResizeObserver) {
 			fitWatch = new ResizeObserver(function () { fitSummary(); });
 			fitWatch.observe(root);
+			var note = $('live-fuel-note');
+			if (note) { fitWatch.observe(note); }
 		}
 	}
 
@@ -945,6 +954,22 @@
 		});
 	})();
 
+	// ── Extra picks: the Driver report's and Stints' added drivers and cars, this person's per event ──
+	(function () {
+		var XP = window.RWExtraPicks;
+		if (!XP || !boot.eventId) { return; }
+		var now = XP.read(prefs.picks, boot.eventId);
+		hub.on('picks', function (p) {
+			var next = XP.read({ e: p }, 'e');
+			if (JSON.stringify(next) === JSON.stringify(now)) { return; }
+			now = next;
+			prefs.picks = XP.write(prefs.picks, boot.eventId, next);
+			if (!Object.keys(prefs.picks).length) { delete prefs.picks; }
+			save();
+		});
+		hub.publish('picks', now);
+	})();
+
 	// ── Focus car and comparison set ────────────────────────────────────────
 	var carSel = $('focus-car'), setSel = $('focus-set'), listIn = $('focus-list');
 	var focusKey = 'rw-screen-focus-' + boot.planId;
@@ -985,6 +1010,8 @@
 	carSel.addEventListener('change', function () { setFocus(Object.assign({}, focus, { car: carSel.value })); });
 	setSel.addEventListener('change', function () { setFocus(Object.assign({}, focus, { set: setSel.value })); if (setSel.value === 'list') { listIn.focus(); } });
 	listIn.addEventListener('change', function () { setFocus(Object.assign({}, focus, { list: listIn.value })); });
+	// A link in a window ({window: id}) opens that window, or brings it up if it is closed or collapsed.
+	hub.on('goto', function (t) { if (t && typeof t.window === 'string' && have.indexOf(t.window) >= 0) { reveal(t.window); } });
 	hub.on('focus', function (f) { focus = F.clean(f); paintFocus(); decorate(); });
 	if (!hub.get('focus')) { hub.publish('focus', focus); }
 

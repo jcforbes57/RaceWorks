@@ -114,6 +114,8 @@ body.screen-page > main.wrap { flex: 1 1 auto; min-height: 0; width: 100%; max-w
 .dock-body > details.track-map[data-window][open] .tm-stage { flex: 1 0 max(80px, calc(100% - 72px)); min-height: 80px; display: flex; padding: 2px; }  /* the map takes the window */
 .dock-body > details.track-map[data-window][open] .tm-svg { flex: 1 1 0; min-width: 0; min-height: 0; width: 100%; height: 100%; max-height: none; }
 .dock-body.hdr { display: block; padding: 4px 10px 10px; }
+/* The live-fuel note is one line under the cards, clipped at the window's edge, and counted when the Summary fits its cards. */
+.dock-body .live-fuel-note { margin: 0 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A card's headline scales with the card (its width, not the page's), and its unit drops under it rather than past the edge.
    Below ~180 px a card wraps to the next row instead of squeezing. */
 .dock-body .readout.panels { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
@@ -168,6 +170,14 @@ tr.fc-other > td { opacity: 0.45; }
 .cw-top[hidden] { display: none; }
 .cw-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 0.8rem; }
 .cw-bar select { width: auto; max-width: 240px; background: var(--bg-field, #111); color: var(--text, #f0f0f0); border: 1px solid var(--line-strong, #383838); border-radius: var(--radius, 3px); font: inherit; padding: 3px 6px; }
+/* Extra picks (extra-picks.js): the Add select, then a chip with a remove × per pick. */
+.xp-bar { flex-wrap: wrap; }
+.xp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.xp-chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg-raise); color: var(--text-2); }
+.xp-x { background: none; border: 0; padding: 0 5px; color: var(--text-3); font: inherit; line-height: 1.2; cursor: pointer; }
+.xp-x:hover, .xp-x:focus-visible { color: var(--red); }
+.xp-nodata td:first-child { color: var(--text-2); }
+.driver-report tr.dr-pick-first td { border-top: 1px solid var(--line-strong); }
 .cw-summary { margin: 4px 0 8px; font-size: 0.85rem; color: var(--text-2, #b3b3b3); }
 .cw-summary strong { font-size: 1.2rem; color: var(--text, #f0f0f0); }
 .cw-calm { color: var(--green-hi, #6fcf73); margin: 6px 0; }

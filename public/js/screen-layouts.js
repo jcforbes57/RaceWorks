@@ -401,6 +401,8 @@
 		}
 		// The focus car and comparison set ride along; screen-focus.js reads them.
 		if (doc.focus && typeof doc.focus === 'object') { out.focus = doc.focus; }
+		// So do the windows' extra picks per event; extra-picks.js reads them.
+		if (doc.picks && typeof doc.picks === 'object') { out.picks = doc.picks; }
 		if (doc.docks && typeof doc.docks === 'object') {
 			Object.keys(doc.docks).forEach(function (k) {
 				var d = doc.docks[k];

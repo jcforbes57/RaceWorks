@@ -1131,6 +1131,9 @@
 		var pace = document.createElement('div');
 		pace.className = 'pn pace';
 		var det = document.createElement('details');
+		// The readout is redrawn every second: the block stays open or shut as the person left it.
+		if (state.paceOpen) { det.open = true; }
+		det.addEventListener('toggle', function () { state.paceOpen = det.open; });
 		var sum = document.createElement('summary');
 		sum.appendChild(document.createTextNode('Pace '));
 		sum.appendChild(cell('b', 'last ' + (fmt(s.lastMs) || '—')));
@@ -2760,6 +2763,25 @@
 		if (fill.title !== words[tone]) { fill.title = words[tone]; }
 	}
 	function renderLapClock(rows) { clockRows = rows; tickLapClock(); }
+	/** The flag the lap in progress is running under, as a sheet flag letter: the live one, else the one set on this sheet, else the last lap's. */
+	function clockFlag(real) {
+		return liveFlagLetter() || (boot.canEdit ? state.flag : (real.length ? real[real.length - 1].flag : 'G'));
+	}
+	/**
+	 * What each completed lap ran under, for the lap clock to rebuild its green laps from stored GPS after a reload
+	 * (public/js/lap-sectors.js): { laps: [{ endMs, group, pit }], current: { group, pit } }, null before the sheet has drawn.
+	 * A lap's pit is whether it was an out-lap, as the tick's is for the lap in progress.
+	 */
+	window.RWLapClockMarks = function () {
+		if (!lastSummary) { return null; }
+		var real = clockRows.filter(function (r) { return !r.predicted; });
+		var laps = [];
+		real.forEach(function (r, i) {
+			var endMs = crossingMsOf(r);
+			if (endMs !== null && endMs !== undefined) { laps.push({ endMs: endMs, group: FLAG_GROUP[r.flag] || 'green', pit: i > 0 && !!real[i - 1].isPit }); }
+		});
+		return { laps: laps, current: { group: FLAG_GROUP[clockFlag(real)] || 'green', pit: real.length > 0 && !!real[real.length - 1].isPit } };
+	};
 	function tickLapClock() {
 		// Two views of the same clock: the line under the timeline with the
 		// dot (where the car should be on this lap) and the label on the
@@ -2775,7 +2797,7 @@
 		var dot = line && line.querySelector('.lap-clock-dot');
 		var text = line && line.querySelector('.lap-clock-text');
 		var real = clockRows.filter(function (r) { return !r.predicted; });
-		var flag = liveFlagLetter() || (boot.canEdit ? state.flag : (real.length ? real[real.length - 1].flag : 'G'));
+		var flag = clockFlag(real);
 		var expected = expectedLapMs(clockRows, flag);
 		var from = lastCrossingMs(clockRows);
 		var end = raceOverNow(clockRows);

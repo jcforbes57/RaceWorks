@@ -100,6 +100,29 @@
 	/** Green pace: the median of the last 10 green racing laps (strategy-rivals.js works it out with the stops). */
 	function greenPaceMs(L) { return L ? L.greenMs : null; }
 
+	/**
+	 * Every other car in our class, nearest first: [{ car, pos, gapMs }]. pos is its place in the class; gapMs its race
+	 * time minus ours when we last completed a lap (positive: it is behind us), null when its history does not reach
+	 * that lap. Nearest is the smaller gap, and the closer place for a car with none.
+	 */
+	function classChoices(session, usNo) {
+		var us = session && session.byNumber ? session.byNumber(usNo) : null;
+		if (!us) { return []; }
+		var cls = session.order(us.classId);
+		var at = cls.indexOf(us);
+		var out = [];
+		cls.forEach(function (car, i) {
+			if (car === us) { return; }
+			var t = us.laps > 0 && us.totalMs !== null ? totalAt(car, us.laps) : null;
+			out.push({ car: String(car.number), pos: i + 1, gapMs: t === null ? null : t - us.totalMs, apart: Math.abs(i - at) });
+		});
+		out.sort(function (a, b) {
+			if ((a.gapMs === null) !== (b.gapMs === null)) { return a.gapMs === null ? 1 : -1; }
+			return a.gapMs !== null ? Math.abs(a.gapMs) - Math.abs(b.gapMs) : a.apart - b.apart;
+		});
+		return out.map(function (x) { return { car: x.car, pos: x.pos, gapMs: x.gapMs }; });
+	}
+
 	/** A car's race time when it completed n laps, from its gap history. */
 	function totalAt(car, n) {
 		if (car.laps === n && car.totalMs !== null) { return car.totalMs; }
@@ -868,20 +891,53 @@
 	 * footnote }. A driver's stints are those they drove most of.
 	 */
 	function driverReport(L, session, usNo) {
+		var cf = carFigures(L);
+		var drivers = driversOf(cf.ls).map(function (d) { return Object.assign({ driver: d }, driverFigures(cf, d)); });
+		return { drivers: drivers, car: paceFigures(cf.ls, cf.sts, cf.stops, cf.paceOf), classRef: classRef(session, usNo),
+			footnote: ['Green: the median green racing lap.', 'Best 5: the quickest 5 green laps in a row.', 'IQR: the middle half of the green laps spans this much. Smaller is steadier.',
+				'Fall-off: seconds slower per lap over a stint, median of stints. Red is slowing, green is improving.',
+				'Pit in and Pit out: seconds lost against that driver\u2019s green pace. Green-flag stops only.',
+				S.GREEN_LAPS_RULE, 'Class: the median of the ' + CLASS_TOP + ' cars with the quickest green pace.'] };
+	}
+
+	/** What every row of a car's report is worked out from: its laps, stints, green-flag stops and each driver's pace. */
+	function carFigures(L) {
 		var ls = (L && L.laps) || [];
-		var sts = stints(L);
+		return { ls: ls, sts: stints(L), stops: greenStops(ls, L && L.stops), paceOf: driverPaces(ls) };
+	}
+
+	/** One driver's row: their laps and the stints they drove most of, against the car's stops. */
+	function driverFigures(cf, d) {
+		return paceFigures(cf.ls.filter(function (x) { return x.driver === d; }), cf.sts.filter(function (x) { return x.driver === d; }), cf.stops, cf.paceOf);
+	}
+
+	/** The drivers of a run of laps, in order of first lap driven. */
+	function driversOf(ls) {
 		var order = [];
 		ls.forEach(function (x) { if (x.driver && order.indexOf(x.driver) < 0) { order.push(x.driver); } });
-		var stops = greenStops(ls, L && L.stops);
-		var paceOf = driverPaces(ls);
-		var drivers = order.map(function (d) {
-			return Object.assign({ driver: d }, paceFigures(ls.filter(function (x) { return x.driver === d; }), sts.filter(function (x) { return x.driver === d; }), stops, paceOf));
-		});
-		return { drivers: drivers, car: paceFigures(ls, sts, stops, paceOf), classRef: classRef(session, usNo),
-			footnote: ['Green pace: the median green racing lap.', 'Best 5: the quickest 5 green laps in a row.', 'IQR: the middle half of the green laps spans this much. Smaller is steadier.',
-				'Fall-off: how much slower each lap got over a stint (median over the stints).',
-				'Pit in: the stop\u2019s lap against that driver\u2019s green pace. Pit out: the lap after.', 'Green-flag stops only. A caution on the stop or its out-lap leaves it out.',
-				S.GREEN_LAPS_RULE, 'Class: the median of the ' + CLASS_TOP + ' cars in our class with the quickest green pace.'] };
+		return order;
+	}
+
+	/**
+	 * The drivers of other cars the Driver report can add: [{car, cls, drivers}] for every car but ours whose laps
+	 * name a driver (Red Mist's per lap), in running order. Cars without driver names are left out.
+	 */
+	function driverChoices(session, usNo) {
+		if (!session || typeof session.order !== 'function') { return []; }
+		return session.order().map(function (c) {
+			var n = String(c.number);
+			if (n === String(usNo)) { return null; }
+			var L = laps(session, n);
+			var ds = L ? driversOf(L.laps) : [];
+			return ds.length ? { car: n, cls: session.classes ? session.classes[c.classId] || '' : '', drivers: ds } : null;
+		}).filter(Boolean);
+	}
+
+	/** Another car's driver as a Driver report row ({driver, car, ...paceFigures}), or null when that car or driver has no laps now. */
+	function otherDriver(session, car, name) {
+		var L = session && session.byNumber && session.byNumber(car) ? laps(session, car) : null;
+		if (!L || driversOf(L.laps).indexOf(name) < 0) { return null; }
+		return Object.assign({ driver: name, car: String(car) }, driverFigures(carFigures(L), name));
 	}
 
 	function classRef(session, usNo) {
@@ -890,7 +946,8 @@
 		var cars = session.order(us.classId).map(function (c) {
 			var L = laps(session, c.number);
 			if (!L || L.laps.filter(function (x) { return x.green; }).length < CLASS_MIN_GREEN) { return null; }
-			return Object.assign({ car: String(c.number) }, paceFigures(L.laps, stints(L), greenStops(L.laps, L.stops), driverPaces(L.laps)));
+			var cf = carFigures(L);
+			return Object.assign({ car: String(c.number) }, paceFigures(cf.ls, cf.sts, cf.stops, cf.paceOf));
 		}).filter(Boolean).sort(function (a, b) { return a.greenMs - b.greenMs; }).slice(0, CLASS_TOP);
 		if (!cars.length) { return null; }
 		var ref = { cls: session.classes ? session.classes[us.classId] || '' : '', cars: cars.map(function (c) { return c.car; }) };
@@ -903,10 +960,24 @@
 		return ref;
 	}
 
+	/**
+	 * What a window that looks ahead says once the session has ended, or '' while it is running. session: the sheet's
+	 * { state: 'running' | 'finished' | 'retired' } (RWStrategy.sessionState). The race over ends every forward-looking
+	 * window; our car out ends those about our car (Cars closing, Pit ghost) but not the rivals' own stop windows.
+	 */
+	var LOOKS_AT_US = { 'cars-closing': true, 'pit-ghost': true };
+	var LOOKS_AHEAD = { 'cars-closing': true, 'pit-ghost': true, 'pit-cycle': true };
+	function afterEnd(windowId, session) {
+		var st = session && session.state;
+		if (st === 'finished' && LOOKS_AHEAD[windowId]) { return 'The race is over: no pit windows to show.'; }
+		if (st === 'retired' && LOOKS_AT_US[windowId]) { return 'Our car is out of the race: nothing ahead to show.'; }
+		return '';
+	}
+
 	return {
-		DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, sourceItems: sourceItems, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
+		afterEnd: afterEnd, classChoices: classChoices, DEFAULTS: DEFAULTS, CALLOUTS: CALLOUTS, sourceNote: sourceNote, sourceItems: sourceItems, laps: laps, greenPaceMs: greenPaceMs, stints: stints, stintTable: stintTable, pitCycle: pitCycle, headToHead: headToHead,
 		gapSeries: gapSeries, projectGap: projectGap, paceCall: paceCall, paceCallText: paceCallText, paceWindow: paceWindow, callOf: callOf, battle: battle,
 		roadBehindMs: roadBehindMs, closing: closing, catchPoints: catchPoints, ghost: ghost, crossingOrder: crossingOrder, fieldMap: fieldMap,
-		sheetLaps: sheetLaps, driverReport: driverReport
+		sheetLaps: sheetLaps, driverReport: driverReport, driverChoices: driverChoices, otherDriver: otherDriver
 	};
 });

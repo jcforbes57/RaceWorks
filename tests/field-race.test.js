@@ -715,6 +715,31 @@ test('driverReport: without a session no class reference; a driver with few gree
 	assert.ok(b.falloffMsPerLap !== null && a.falloffMsPerLap === null, 'fall-off needs 5 green laps in a stint');
 });
 
+test('driverReport: another car\'s driver is worked out as ours are (Race 1, #282\'s Driver 282-3)', () => {
+	const s = FX.session(1, at(1, 167), { redMist: true });
+	const d = FR.otherDriver(s, '282', 'Driver 282-3');
+	// 66 laps, 46 green; the middle two green laps 144478 and 144630.
+	assert.deepStrictEqual([d.driver, d.car, d.laps, d.greenLaps, d.greenMs], ['Driver 282-3', '282', 66, 46, 144554]);
+	// #282's stops end on 72, 105, 106, 125, 137 and 141. Only 106 (G) with out-lap 107 (G) runs green; it is Driver 282-3's.
+	// In: 264209 − 144554. Out: 150455 − 144554.
+	assert.deepStrictEqual([d.inLaps, d.inLapMs, d.inLossMs, d.outLaps, d.outLapMs, d.outLossMs], [1, 264209, 119655, 1, 150455, 5901]);
+	assert.strictEqual(FR.otherDriver(s, '282', 'Driver 979-1'), null, 'a driver of another car');
+	assert.strictEqual(FR.otherDriver(s, '999', 'Driver 282-3'), null, 'a car not in the session: no data, no error');
+	assert.strictEqual(FR.otherDriver(null, '282', 'Driver 282-3'), null, 'no live timing');
+});
+
+test('driverChoices: other cars\' drivers where the timing names them, in running order; never our car', () => {
+	const s = FX.session(1, at(1, 167), { redMist: true });
+	const ch = FR.driverChoices(s, '979');
+	assert.deepStrictEqual(ch.find((c) => c.car === '282'), { car: '282', cls: 'GTO', drivers: ['Driver 282-1', 'Driver 282-2', 'Driver 282-3'] });
+	assert.ok(!ch.some((c) => c.car === '979'), 'our car is the report\'s own rows');
+	assert.ok(!ch.some((c) => c.car === '2'), '#2 has no laps');
+	assert.deepStrictEqual(ch.map((c) => c.car), s.order().map((c) => String(c.number)).filter((n) => n !== '979' && n !== '2'));
+	// Race Monitor alone names no drivers: nothing to pick.
+	assert.deepStrictEqual(FR.driverChoices(FX.session(1, at(1, 167)), '979'), []);
+	assert.deepStrictEqual(FR.driverChoices(null, '979'), []);
+});
+
 test('sheetLaps: the run sheet\'s rows as lap records: pace rows out, the lap after a stop is an out-lap, the shared green rule, the driver who drove it', () => {
 	const rows = [
 		{ isPace: true, raceLap: 0, flag: 'P', lap_ms: 180000, driver_person_id: 'p1', isPit: false },
@@ -793,6 +818,39 @@ test('closing: each car closing carries the paceCall chip, from the same inputs,
 		assert.deepStrictEqual(x.chip, pc, '#' + x.car);
 		assert.strictEqual(FR.paceCallText(x.chip), FR.paceCallText(pc));
 	});
+});
+
+test('afterEnd: the race over ends every window that looks ahead; our car out ends only those about our car', () => {
+	['cars-closing', 'pit-ghost', 'pit-cycle'].forEach((id) => assert.ok(/race is over/.test(FR.afterEnd(id, { state: 'finished' })), id));
+	['cars-closing', 'pit-ghost'].forEach((id) => assert.ok(/out of the race/.test(FR.afterEnd(id, { state: 'retired' })), id));
+	assert.strictEqual(FR.afterEnd('pit-cycle', { state: 'retired' }), '');
+	['cars-closing', 'pit-ghost', 'pit-cycle'].forEach((id) => { assert.strictEqual(FR.afterEnd(id, { state: 'running' }), ''); assert.strictEqual(FR.afterEnd(id, null), ''); });
+	['battle', 'gap-evolution', 'stints'].forEach((id) => assert.strictEqual(FR.afterEnd(id, { state: 'finished' }), '', id + ' looks back as well as ahead'));
+});
+
+test('classChoices: every other car in our class, nearest first, each with its class place and the gap from ours (+ behind us)', () => {
+	[1, 2].forEach((race) => {
+		const s = FX.session(race, at(race, 65), { redMist: true });
+		const us = s.byNumber('979');
+		const cls = s.order(us.classId);
+		const r = FR.classChoices(s, '979');
+		assert.strictEqual(r.length, cls.length - 1);
+		assert.deepStrictEqual(r.map((x) => x.car).sort(), cls.filter((c) => c !== us).map((c) => String(c.number)).sort());
+		r.forEach((x) => assert.strictEqual(x.pos, cls.indexOf(s.byNumber(x.car)) + 1));
+		const gaps = r.filter((x) => x.gapMs !== null).map((x) => Math.abs(x.gapMs));
+		assert.ok(gaps.length > 3, 'gaps known');
+		assert.deepStrictEqual(gaps, gaps.slice().sort((a, b) => a - b), 'nearest first');
+		const ourPos = cls.indexOf(us) + 1;
+		r.filter((x) => x.gapMs !== null && x.pos < ourPos - 1).forEach((x) => assert.ok(x.gapMs < 0, '#' + x.car + ' two or more places ahead has a negative gap'));
+		r.filter((x) => x.gapMs !== null && x.pos > ourPos + 1).forEach((x) => assert.ok(x.gapMs > 0, '#' + x.car + ' two or more places behind has a positive gap'));
+	});
+	assert.deepStrictEqual(FR.classChoices(FX.session(1, at(1, 65), { redMist: true }), 'nope'), []);
+});
+
+test('a keep-view list that must hold still keeps the order it has and adds the new values at the end', () => {
+	const K = require('../public/js/keep-view.js');
+	assert.deepStrictEqual(K.frozenOrder(['11', '22', '33'], ['33', '44', '11']), ['11', '33', '44']);
+	assert.deepStrictEqual(K.frozenOrder([], ['a', 'b']), ['a', 'b']);
 });
 
 console.log(passed + ' passed');
