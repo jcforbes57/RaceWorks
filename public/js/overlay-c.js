@@ -25,7 +25,7 @@
 			'<span class="meta">' + (p.class != null ? 'in <b>' + (cls || 'class') + '</b> of ' + num(p.class_of) + '<br>' : '') +
 			'<b>P' + num(p.overall) + '</b> overall of ' + num(p.overall_of) + '</span></div>' +
 			'<div class="clk"><span class="t">' + O.fmtClock(d.session.time_left_s) + '<small>TO GO</small></span>' +
-			'<span class="flag" style="color:' + (f.color || '#ccc') + '"><i style="background:' + (f.color || '#888') + '"></i>' + esc(f.short || f.label) + '</span></div>' +
+			'<span class="flag" style="color:' + (f.color || '#ccc') + '"><i style="background:' + (f.color || '#888') + '"></i>' + esc(f.loud ? f.short : f.label) + '</span></div>' +
 			'<div class="pred"><span class="k">PRED</span><b>' + O.fmtLap(predicted) + '</b><span class="dl ' + dl.cls + '">' + dl.text + '</span></div>' +
 			'<div class="rows"><span class="k">LAP</span><b>' + num(l.number) + '</b><span class="k">PREV</span><b>' + O.fmtLap(l.last_ms) + '</b>' +
 			'<span class="k">BEST</span><b>' + O.fmtLap(l.best_ms) + '</b><span class="k">CLASS</span><b class="cb">' + O.fmtLap(l.class_best_ms) + '</b></div>' +
