@@ -949,10 +949,9 @@
 		rb.insertBefore(document.createTextNode(''), rb.firstChild);
 		var lapKv = kv('lap', s.lap + ' / ~' + (ofLaps || '?'));
 		if (s.paceEstimated) { lapKv.classList.add('est'); lapKv.title = paceEstTip(s); }
-		var raceLines = [[lapKv, kv('laps left', n1(s.lapsLeftAvg), true)]];
-		if (s.minDriveLeftMs !== null) {
-			raceLines.push([kv('min drive left', s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met')]);
-		}
+		// Headline and two lines at most: what is left of the minimum drive time is on hover.
+		var raceLines = [[lapKv], [kv('laps left', n1(s.lapsLeftAvg), true)]];
+		if (s.minDriveLeftMs !== null) { race.title = 'Minimum drive time left: ' + (s.minDriveLeftMs > 0 ? fmtClock(s.minDriveLeftMs) : 'met'); }
 		subLines(race, raceLines);
 		if (!fin) { box.appendChild(race); paintRaceClock(s); }
 
@@ -975,17 +974,18 @@
 		} else {
 			bigLine(stops, pi.kind === 'now' ? 'PIT NOW' : 'PIT IN ' + pi.laps, pi.kind === 'now' ? '' : (pi.laps === 1 ? 'lap' : 'laps'));
 			var w = s.windows[0];
-			var lines = [[kv('window ' + (w.earliest === w.latest ? 'lap' : 'laps'), w.earliest === w.latest ? String(w.latest) : w.earliest + '–' + w.latest)]];
+			var winSp = kv('', (w.earliest === w.latest ? 'L' + w.latest : 'L' + w.earliest + '–' + w.latest));
+			winSp.title = 'Pit window, laps ' + (w.earliest === w.latest ? w.latest : w.earliest + '–' + w.latest);
+			var line1 = [winSp];
 			if (sx) {
 				var clockSp = cell('span', sx.text, 'stop-time ' + sx.cls);
 				clockSp.id = 'ro-stop';
 				clockSp.title = sx.title;
-				lines.push([clockSp]);
+				line1.push(clockSp);
 			}
 			var closesSp = cell('span', sx ? sx.closes : '', 'stop-closes');
 			closesSp.id = 'ro-stop-closes';
-			lines.push([closesSp, kv('stops left', stopsLeft, true)]);
-			subLines(stops, lines);
+			subLines(stops, [line1, [closesSp, kv('left', stopsLeft, true)]]);
 		}
 		liveTag(stops);
 		if (!fin) { box.appendChild(stops); }
@@ -1001,32 +1001,46 @@
 		if (lbg) { lapsChip.style.background = lbg.bg; lapsChip.style.color = lbg.fg; }
 		fb.appendChild(fuelChip);
 		fb.appendChild(lapsChip);
-		// Short labels, each before its value, keep the card as short as the
-		// others; units stay on the card and each figure's tooltip has the full wording.
+		// Headline and two lines at most. Labels are short, each before its value; every figure is also in the card's tooltip.
 		var rate = function (v) { return (v / U.litresPerUnit).toFixed(2); };
 		var titled = function (sp, title) { sp.title = title; return sp; };
-		var figs = [];
-		// The rates' unit leads the first of them: "L/lap meas 3.18  dash 2.67".
+		var dot = function () { return seg(' · '); };
 		var perLap = U.fuel + '/lap ';
-		if (s.measuredRate !== null) { figs.push(titled(kv(perLap + 'meas', rate(s.measuredRate)), U.fuel + '/lap measured')); }
-		if (s.dashRate !== null) { figs.push(titled(kv((s.measuredRate !== null ? '' : perLap) + 'dash', rate(s.dashRate)), U.fuel + '/lap from the dash readings')); }
+		var rates = [];
+		var tip = [];
+		if (s.measuredRate !== null) { rates.push(titled(kv(perLap + 'meas', rate(s.measuredRate)), U.fuel + '/lap measured')); tip.push(perLap + 'measured ' + rate(s.measuredRate)); }
+		if (s.dashRate !== null) { rates.push(titled(kv((s.measuredRate !== null ? '' : perLap) + 'dash', rate(s.dashRate)), U.fuel + '/lap from the dash readings')); tip.push(perLap + 'from the dash ' + rate(s.dashRate)); }
 		var dashCal = window.RWFuelAnchor.headerText(s.dashCal);
 		// The calibration scales the headline figure, so it sits in the box's label line, after "Fuel".
+		var lblEl = fuelPn.querySelector('.lbl');
 		if (dashCal) {
-			var lblEl = fuelPn.querySelector('.lbl');
 			lblEl.insertBefore(titled(kv('cal', dashCal.text.replace(/^dash cal /, '')), 'Dash ' + dashCal.text.replace(/^dash /, '') + ': ' + dashCal.title), lblEl.querySelector('i'));
+			tip.push(dashCal.text + ': ' + dashCal.title);
 		}
 		var jugMode = s.fueling === 'jugs';
-		if (!jugMode) { rigFigures(figs, s, titled); }
-		if (jugMode) { figs.push(titled(kv('jugs full', jugs(s.jugsToFull)), 'Jugs to full'), titled(kv('jugs end', n1(s.jugsToEnd)), 'Jugs to the end of the race')); }
-		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null) {
-			figs.push(titled(kv('add', '+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel), 'Add now to finish'));
-			if (jugMode && s.jugsToFinish !== null) { figs.push(titled(kv('add jugs', jugs(s.jugsToFinish)), 'Jugs to add now to finish')); }
-			else if (s.secondsToAddToFinish !== null) { figs.push(titled(kv('fill', n1(s.secondsToAddToFinish) + ' s'), 'Fill time to finish')); }
+		// The mode's own figures, one line.
+		var modeFigs = [];
+		if (jugMode) {
+			modeFigs.push(titled(kv('jugs full', jugs(s.jugsToFull)), 'Jugs to full'), titled(kv('end', n1(s.jugsToEnd)), 'Jugs to the end of the race'));
+			tip.push('jugs to full ' + jugs(s.jugsToFull), 'jugs to the end ' + n1(s.jugsToEnd));
+		} else {
+			rigFigures(modeFigs, s, titled, tip);
 		}
-		// One line that wraps where it must packs the figures into the fewest lines.
-		var fuelLines = [figs];
-		if (boot.canFueling) { fuelLines.push([fuelSwitch(jugMode)]); }
+		// What to add to finish, only when there is something to add: it takes the mode line's place.
+		var addFigs = [];
+		if (s.stopsLeft !== null && s.stopsLeft <= 1 && s.fuelToAddToFinish !== null && s.fuelToAddToFinish > 0.05) {
+			addFigs.push(titled(kv('add', '+' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel), 'Add now to finish'));
+			tip.push('add now to finish +' + fuel(s.fuelToAddToFinish) + ' ' + U.fuel);
+			if (jugMode && s.jugsToFinish !== null && s.jugsToFinish > 0.05) { addFigs.push(titled(kv('jugs', jugs(s.jugsToFinish)), 'Jugs to add now to finish')); }
+			else if (!jugMode && s.secondsToAddToFinish !== null && s.secondsToAddToFinish > 0.05) { addFigs.push(titled(kv('fill', n1(s.secondsToAddToFinish) + ' s'), 'Fill time to finish')); }
+		}
+		var joined = function (list) { var out = []; list.forEach(function (x, i) { if (i) { out.push(dot()); } out.push(x); }); return out; };
+		var fuelLines = [joined(rates), joined(addFigs.length ? addFigs : modeFigs)];
+		fuelPn.title = tip.join('\n');
+		// The Jugs / Rig switch takes the label line's right end (the badge says what the laps figure is).
+		var lblNote = lblEl.querySelector('i');
+		if (boot.canFueling) { lblNote.textContent = ''; lblNote.appendChild(fuelSwitch(jugMode)); }
+		lapsChip.title = 'Laps to the fuel reserve';
 		subLines(fuelPn, fuelLines.filter(function (l) { return l.length; }));
 		liveTag(fuelPn);
 		if (!fin) { box.appendChild(fuelPn); }
@@ -1069,9 +1083,10 @@
 		inner.appendChild(cell('div', fmt(s.lastMs) || '—', 'big'));
 		var stintCls = { ok: 'good', near: 'warn', over: 'bad' }[s.stintState] || '';
 		var paceLines = [
-			[kv('avg green', fmt(s.avgGreenMs)), kv('best', fmt(s.bestMs))],
+			[kv('avg', fmt(s.avgGreenMs)), kv('best', fmt(s.bestMs))],
 			[kv('stint', fmtClock(s.stintMs), false, stintCls)]
 		];
+		pace.title = 'avg = average green-flag lap';
 		paceLines[0][1].classList.add('best');
 		subLines(inner, paceLines);
 		det.appendChild(inner);
@@ -1124,7 +1139,7 @@
 	 * The fuel rig's figures for the Fuel card: seconds to fill the tank, and how the latest stop went. A rig with no fill
 	 * time cannot work any of them out, so the card says what to set rather than showing blanks.
 	 */
-	function rigFigures(figs, s, titled) {
+	function rigFigures(figs, s, titled, tip) {
 		if (!s.plan.refuelRate) {
 			var a = document.createElement('a');
 			a.href = '/plans/' + planId + '/edit';
@@ -1134,10 +1149,11 @@
 			figs.push(a);
 			return;
 		}
-		if (s.secsToFull !== null) { figs.push(titled(kv('secs full', n1(s.secsToFull)), 'Seconds on the rig to fill the tank now')); }
+		if (s.secsToFull !== null) { figs.push(titled(kv('fill', n1(s.secsToFull) + ' s'), 'Seconds on the rig to fill the tank now')); tip.push('seconds to fill the tank ' + n1(s.secsToFull)); }
 		var ls = s.lastStop;
-		if (ls && ls.pluggedS !== null) { figs.push(titled(kv('plugged', n1(ls.pluggedS) + ' s'), 'Seconds plugged in at the latest stop')); }
-		if (ls && ls.stopMs !== null) { figs.push(titled(kv('stop', fmtClock(ls.stopMs)), 'Length of the latest stop')); }
+		// The latest stop's plugged time is on hover; its length is the line's second figure.
+		if (ls && ls.pluggedS !== null) { tip.push('plugged ' + n1(ls.pluggedS) + ' s at the latest stop'); }
+		if (ls && ls.stopMs !== null) { figs.push(titled(kv('stop', fmtClock(ls.stopMs)), 'Length of the latest stop' + (ls.pluggedS !== null ? ' (plugged ' + n1(ls.pluggedS) + ' s)' : ''))); tip.push('latest stop ' + fmtClock(ls.stopMs)); }
 	}
 	/** Laps on the set: the age most of its corners share (the oldest when they all differ). */
 	function setAge(s) {
@@ -1169,22 +1185,25 @@
 		var big = cell('div', String(age0), 'big');
 		big.appendChild(cell('small', age0 === 1 ? 'lap' : 'laps'));
 		pn.appendChild(big);
-		pn.title = tiresTitle(s.tires);
 		var st = s.tireSetId ? setById[s.tireSetId] : null;
 		var name = setLabel(s.tireSetId, s.tires);
 		var brand = st && st.brand ? st.brand : '';
 		var lines = [[seg([name, 'v'], brand ? ' · ' + brand : '')]];
-		if (s.lap) { lines.push([kv('this race', String(s.lap), false, '', ''), seg(' laps')]); }
+		var race = s.lap ? 'this race ' + s.lap + ' laps' : '';
 		// A corner shows only when it differs: another tire than the set's, or a different age than the set's.
 		var odd = TI.positions.filter(function (pos) {
 			var age = s.cornerLaps ? s.cornerLaps[pos] : undefined;
 			var other = st && st.tires[pos] && st.tires[pos] !== s.tires[pos];
 			return s.tires[pos] && (other || (age !== undefined && age !== age0));
 		});
-		odd.forEach(function (pos) {
+		// Headline and two lines at most: a corner that is not like the rest is the second line (the first, and how many
+		// more); otherwise the second line is the laps this race.
+		var oddText = odd.map(function (pos) {
 			var age = s.cornerLaps && s.cornerLaps[pos] !== undefined ? s.cornerLaps[pos] : age0;
-			lines.push([seg([pos + ' ' + serialOf(s.tires[pos]), 'k'], ' · ', kv('', age + ' ' + (age === 1 ? 'lap' : 'laps')))]);
+			return pos + ' ' + serialOf(s.tires[pos]) + ' · ' + age + ' ' + (age === 1 ? 'lap' : 'laps');
 		});
+		if (oddText.length) { lines.push([seg([oddText[0], 'k'], oddText.length > 1 ? ' +' + (oddText.length - 1) + ' more' : '')]); } else if (race) { lines.push([seg(race)]); }
+		pn.title = [tiresTitle(s.tires), race].concat(oddText).filter(Boolean).join('\n');
 		subLines(pn, lines);
 		return pn;
 	}
