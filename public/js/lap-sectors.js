@@ -146,7 +146,7 @@
 
 	/**
 	 * Draw the sectors on the lap clock's line and put the dot where the car is,
-	 * or take them away. ctx: { nowMs, stintKey }. Returns true when the sector
+	 * or take them away. ctx: { nowMs, group (the flag now: green|yellow|red|black|pace), pit (an out-lap) }. Returns true when the sector
 	 * bar is showing (strategy.js then leaves the dot and the text alone).
 	 */
 	function apply(ctx) {
@@ -154,12 +154,13 @@
 		var text = box.querySelector('.lap-clock-text');
 		var dot = box.querySelector('.lap-clock-dot');
 		if (!line || !dot) { return false; }
+		// Whatever bar shows, the lap in progress is told what it is running under, so a caution never sets a best.
+		if (tracker) { tracker.mark(ctx.group, ctx.pit); }
 		var prog = track && fix ? LS.progress(T, track, fix, ctx.nowMs) : null;
 		var m = LS.mode({ on: layoutOn(), boundaries: fracs.length, hasOutline: !!track, fix: fix, nowMs: ctx.nowMs, offsetM: prog ? prog.offsetM : 0 });
 		// The corner ticks are drawn under the bar whichever bar shows, while the layout choice is on.
 		if (layoutOn() && corners.length) { drawCorners(line); } else { removeCorners(line); }
 		if (m.mode !== 'sectors' || !tracker) { releaseSectors(line); return false; }
-		tracker.setStint(ctx.stintKey);
 		var v = tracker.view(ctx.nowMs);
 		var edges = LS.sectorEdges(fracs);
 		if (drawn !== edges.map(function (e) { return e.start; }).join(',')) { build(line, edges); }
@@ -181,7 +182,7 @@
 			if (s.state === 'done') {
 				tail = ' ' + LS.fmtSplit(s.splitMs);
 				if (s.deltaMs !== null) { delta = ' ' + LS.fmtDelta(s.deltaMs); }
-				title = 'Sector ' + s.n + (s.deltaMs !== null && v.best ? ': ' + LS.fmtDelta(s.deltaMs) + ' to the best lap of the stint (' + LS.fmtSplit(v.best.splits[i]) + ')' : ': no earlier lap this stint to compare with');
+				title = 'Sector ' + s.n + (s.deltaMs !== null && v.usual ? ': ' + LS.fmtDelta(s.deltaMs) + ' to our usual (' + LS.fmtSplit(v.usual.medians[i]) + '), our best ' + LS.fmtSplit(v.usual.bests[i]) : !v.green ? ': not coloured, this lap is not green' : ': too few green laps this race to compare with');
 			} else if (s.state === 'current') {
 				tail = ' ' + (s.elapsedMs === null ? '–' : LS.fmtSplit(s.elapsedMs));
 				title = 'Sector ' + s.n + ' so far';
