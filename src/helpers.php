@@ -186,7 +186,9 @@ function help_begin(): void {
 }
 
 function help_end(string $id): void {
-	echo '<details class="help" data-help="', e($id), '"><summary title="What this means" aria-label="Help">ⓘ</summary><div class="help-body">', ob_get_clean(), '</div></details>';
+	// Take the buffer first: echoing the opening tag before ob_get_clean() would put it inside the buffer, and the text would come out ahead of its block.
+	$body = (string) ob_get_clean();
+	echo '<details class="help" data-help="', e($id), '"><summary title="What this means" aria-label="Help">ⓘ</summary><div class="help-body">', $body, '</div></details>';
 }
 
 /** A message for the next page; $undo: a form it offers as Undo (Flash::set). */

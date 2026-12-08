@@ -104,22 +104,24 @@
 	}
 
 	/**
-	 * The class control both maps share, filled into box: "All", the focused car's class, then the other
-	 * classes. items: [{ value ('all', 'focus' or a class id), label, index (colour index or null) }].
-	 * A click saves the setting and calls onPick.
+	 * The class control both maps share (TrackMapCore.classChips), filled into box. classes: [{ id, name, count }]
+	 * and the focused car's class. A click saves the setting and calls onPick. Returns the setting in force.
 	 */
-	function drawClassChips(box, items, setting, onPick) {
+	function drawClassChips(box, classes, focusClassId, onPick) {
+		var T = root.TrackMapCore;
+		var setting = T.classSettingFor(classSetting(), classes.map(function (k) { return k.id; }));
 		box.textContent = '';
-		items.forEach(function (it) {
+		T.classChips(classes, focusClassId).forEach(function (it) {
 			var b = document.createElement('button');
 			b.type = 'button';
-			b.className = 'btn btn-small map-class-chip' + (it.index === null || it.index === undefined ? '' : ' fm-c' + it.index);
-			if (it.index !== null && it.index !== undefined) { var dot = document.createElement('i'); dot.className = 'fm-swatch'; b.appendChild(dot); }
+			b.className = 'btn btn-small map-class-chip' + (it.index === null ? '' : ' fm-c' + (it.index % 6));
+			if (it.index !== null) { var dot = document.createElement('i'); dot.className = 'fm-swatch'; b.appendChild(dot); }
 			b.appendChild(document.createTextNode(it.label));
 			b.setAttribute('aria-pressed', String(setting === it.value));
 			b.addEventListener('click', function () { setClassSetting(it.value); onPick(); });
 			box.appendChild(b);
 		});
+		return setting;
 	}
 
 	root.TrackMapDraw = { classSetting: classSetting, setClassSetting: setClassSetting, drawClassChips: drawClassChips, drawRoad: drawRoad, drawCar: drawCar, el: el, drawPointer: drawPointer, pointerPref: pointerPref, setPointerPref: setPointerPref };

@@ -345,8 +345,43 @@
 		return ids.some(function (id) { return String(id) === String(focusClassId); }) ? [focusClassId].concat(rest) : rest;
 	}
 
+	/**
+	 * The class control both maps show: "All", then each class with its car count, the focused car's class first
+	 * (value 'focus', which follows the Focus dropdown) and the rest as given. classes: [{ id, name, count }] in any order.
+	 * Each carries index, the colour the class is drawn in (its place in classOrder).
+	 */
+	function classChips(classes, focusClassId) {
+		var order = classOrder(classes.map(function (k) { return k.id; }), focusClassId);
+		var total = classes.reduce(function (n, k) { return n + k.count; }, 0);
+		var items = [{ value: 'all', label: 'All ' + total, index: null }];
+		order.forEach(function (id, i) {
+			var k = classes.filter(function (x) { return x.id === id; })[0];
+			items.push({ value: String(id) === String(focusClassId) ? 'focus' : String(id), label: k.name + ' ' + k.count, index: i });
+		});
+		return items;
+	}
+
+	/** A saved setting that names a class nobody is in is All. ids: the classes on the map now. */
+	function classSettingFor(setting, ids) {
+		if (!setting || setting === 'all' || setting === 'focus') { return setting || 'all'; }
+		return ids.some(function (id) { return String(id) === String(setting); }) ? setting : 'all';
+	}
+
+	/**
+	 * Which labels to draw when cars are close: items [{ key, x, y }] in the order of importance (ours first);
+	 * one is kept unless a kept one is within minDist, so of two overlapping labels the less important goes.
+	 * Returns the kept keys.
+	 */
+	function labelsKept(items, minDist) {
+		var kept = [];
+		items.forEach(function (it) {
+			if (!kept.some(function (k) { return Math.hypot(k.x - it.x, k.y - it.y) < minDist; })) { kept.push(it); }
+		});
+		return kept.map(function (k) { return k.key; });
+	}
+
 	return {
-		classTreatment: classTreatment, classOrder: classOrder, centre: centre, CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
+		labelsKept: labelsKept, classChips: classChips, classSettingFor: classSettingFor, classTreatment: classTreatment, classOrder: classOrder, centre: centre, CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
 		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, ROAD_W: ROAD_W, roadHalf: roadHalf, racingLine: racingLine, lineOffset: lineOffset, lineAt: lineAt, lineStretch: lineStretch, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
 		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution, hasFix: hasFix, pitOf: pitOf
 	};

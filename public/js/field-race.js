@@ -657,8 +657,10 @@
 		var ourClass = us ? us.classId : null;
 		var ids = [];
 		all.forEach(function (c) { if (ids.indexOf(c.classId) < 0) { ids.push(c.classId); } });
-		ids.sort(function (a, b) { return (a === ourClass ? -1 : 0) - (b === ourClass ? -1 : 0); });
-		var classes = ids.map(function (id, i) { return { id: id, name: session.classes && session.classes[id] || String(id), index: i }; });
+		ids = T.classOrder(ids, ourClass);
+		var classes = ids.map(function (id, i) {
+			return { id: id, name: session.classes && session.classes[id] || String(id), index: i, count: all.filter(function (c) { return c.classId === id; }).length };
+		});
 		var inSet = {};
 		(set || []).forEach(function (n) { inSet[String(n)] = true; });
 		var RANK = { other: 0, set: 1, us: 2 };

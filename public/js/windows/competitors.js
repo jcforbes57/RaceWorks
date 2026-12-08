@@ -1038,11 +1038,13 @@
 		}
 		var r = size * 0.011;
 		var focusClassId = c.session.byNumber(c.car).classId;
-		var classSetting = D.classSetting();
-		if (classSetting !== 'all' && classSetting !== 'focus' && !m.classes.some(function (k) { return String(k.id) === classSetting; })) { classSetting = 'all'; }
+		var classSetting = T.classSettingFor(D.classSetting(), m.classes.map(function (k) { return k.id; }));
+		var labelled = [];   // the cars wearing a number, for keeping close ones readable
 		m.cars.forEach(function (x, i) {
+			var at = fieldAnim ? fieldAnim.place(x.car, { lat: x.lat, lon: x.lon, pit: !!x.pit, stale: x.stale, speedMph: x.speedMph === null ? undefined : x.speedMph }) : xy[i];
+			if (x.role !== 'other') { labelled.push({ key: x.car, x: at[0], y: at[1], us: x.role === 'us' }); }
 			var mark = D.drawCar(root, {
-				xy: fieldAnim ? fieldAnim.place(x.car, { lat: x.lat, lon: x.lon, pit: !!x.pit, stale: x.stale, speedMph: x.speedMph === null ? undefined : x.speedMph }) : xy[i], size: x.role === 'us' ? 1.6 : x.role === 'set' ? 1.2 : 1, square: !!x.pit,
+				xy: at, size: x.role === 'us' ? 1.6 : x.role === 'set' ? 1.2 : 1, square: !!x.pit,
 				cls: 'fm-car fm-' + x.role + ' fm-c' + (x.classIndex % MAP_CLASSES) + (x.role !== 'us' && T.classTreatment(x.classId, focusClassId, classSetting).muted ? ' fm-dim' : '') + (x.pit ? ' fm-pit' : '') + (x.stale ? ' fm-stale' : ''),
 				title: '#' + x.car + ' (' + x.cls + ')' + (x.pit ? ' · pit lane: ' + x.pit : '') + (x.speedMph !== null ? ' · ' + Math.round(x.speedMph) + ' mph' : '') + (x.stale ? ' · no recent update' : ''),
 				label: x.role === 'other' ? null : '#' + x.car, below: x.role === 'us'
@@ -1051,6 +1053,16 @@
 			if (fieldAnim) { fieldAnim.bind(x.car, mark); }
 		});
 		if (fieldAnim) { fieldAnim.sweep(); }
+		// Of two labels that would overlap, the car nearer ours keeps its number.
+		var ours = labelled.filter(function (l) { return l.us; })[0];
+		if (ours) {
+			var order = [ours].concat(labelled.filter(function (l) { return !l.us; }).sort(function (a, b) { return Math.hypot(a.x - ours.x, a.y - ours.y) - Math.hypot(b.x - ours.x, b.y - ours.y); }));
+			var keep = T.labelsKept(order, r * 6);
+			labelled.forEach(function (l) {
+				var t = keep.indexOf(l.key) < 0 ? root.querySelector('[data-car="' + l.key + '"] text') : null;
+				if (t) { t.remove(); }
+			});
+		}
 		var pointerOn = D.pointerPref();
 		if (fieldAnim) { fieldAnim.follow('pointer', null); }
 		if (pointerOn && mapTrack) {
@@ -1074,9 +1086,7 @@
 		var legend = el('div', 'fm-legend');
 		var classBox = el('span', 'fm-classes');
 		legend.appendChild(classBox);
-		D.drawClassChips(classBox, [{ value: 'all', label: 'All', index: null }].concat(m.classes.map(function (k) {
-			return { value: String(k.id) === String(focusClassId) ? 'focus' : String(k.id), label: k.name, index: k.index % MAP_CLASSES };
-		})), classSetting, function () { redraw('field-map'); });
+		D.drawClassChips(classBox, m.classes, focusClassId, function () { redraw('field-map'); });
 		var tog = el('label', 'fm-chip fm-ghost-toggle');
 		var box = el('input');
 		box.type = 'checkbox';

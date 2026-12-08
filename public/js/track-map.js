@@ -152,40 +152,31 @@
 		pointerBox.addEventListener('change', function () { D.setPointerPref(pointerBox.checked); draw(); });
 	}
 
-	/** The class a focused car (the control screen's Focus dropdown) is in, else our car's; null when unknown. */
-	function focusClass(session, usNumber, ourClass) {
+	/** The car the map is about: the control screen's Focus dropdown's car, else ours. */
+	function focusCar(ourNumber) {
 		var hub = window.RWHub, FO = window.RWScreenFocus, bootEl = document.getElementById('strategy-boot');
-		if (!hub || !FO || !bootEl || !session) { return ourClass; }
+		if (!hub || !FO || !bootEl) { return ourNumber; }
 		try {
 			var h = hub.forSheet(JSON.parse(bootEl.textContent).planId);
-			var car = FO.carOf(FO.clean(h.get('focus')), usNumber || '');
-			var c = car ? session.byNumber(car) : null;
-			return c ? c.classId : ourClass;
-		} catch (e) { return ourClass; }
+			return FO.carOf(FO.clean(h.get('focus')), ourNumber || '') || ourNumber;
+		} catch (e) { return ourNumber; }
 	}
 
-	function drawChips(classes, counts, focusClassId, ids) {
-		var setting = D.classSetting();
-		if (setting !== 'all' && setting !== 'focus' && !counts[setting]) { setting = 'all'; }
-		if (setting !== 'all' && setting !== 'focus' && !counts[setting]) { setting = 'all'; }
-		var sig = ids.map(function (id) { return id + ':' + counts[id]; }).join('|') + '|' + setting + '|' + focusClassId;
+	function drawChips(session, counts, focusClassId) {
+		var classes = Object.keys(counts).map(function (id) { return { id: id, name: session && session.classes && session.classes[id] || 'Class ' + id, count: counts[id] }; });
+		var sig = classes.map(function (k) { return k.id + ':' + k.count; }).join('|') + '|' + D.classSetting() + '|' + focusClassId;
 		if (chipsEl.getAttribute('data-sig') === sig) { return; }
 		chipsEl.setAttribute('data-sig', sig);
-		var total = ids.reduce(function (n, id) { return n + counts[id]; }, 0);
-		var items = [{ value: 'all', label: 'All ' + total, index: null }];
-		ids.forEach(function (id, i) {
-			var name = (classes[id] || 'Class ' + id) + ' ' + counts[id];
-			items.push({ value: String(id) === String(focusClassId) ? 'focus' : id, label: name, index: i % 6 });
-		});
-		D.drawClassChips(chipsEl, items, setting, function () { chipsEl.removeAttribute('data-sig'); draw(); });
-		chipsEl.hidden = ids.length < 2;
+		D.drawClassChips(chipsEl, classes, focusClassId, function () { chipsEl.removeAttribute('data-sig'); draw(); });
+		chipsEl.hidden = classes.length < 2;
 	}
 
 	function draw() {
 		if (!isOpen()) { return; }
 		var field = window.RWField ? window.RWField.read() : null;
 		var session = field ? field.session : null;
-		var usNumber = field && field.car ? String(field.car) : fixedCar;
+		var ourNumber = field && field.car ? String(field.car) : fixedCar;
+		var usNumber = focusCar(ourNumber);   // the car the highlight and the pointer follow
 		var now = Date.now();
 
 		if (!track) {
@@ -214,12 +205,13 @@
 		}
 		var counts = {};
 		cars.forEach(function (c) { counts[c.classId] = (counts[c.classId] || 0) + 1; });
-		var fClass = focusClass(session, usNumber, ourClass);
+		var fClass = ourClass;   // ourClass is the focus car's class: us is the focus car
 		var classIds = T.classOrder(Object.keys(counts), fClass);
-		drawChips(session ? session.classes : {}, counts, fClass, classIds);
-		var setting = D.classSetting();
+		drawChips(session, counts, fClass);
+		var setting = T.classSettingFor(D.classSetting(), Object.keys(counts));
 
-		var gps = data && data.car && (now + skewMs) - data.car.utc <= GPS_FRESH_MS ? data.car : null;
+		// Our logger's fix is our car's: another focus car is placed like the rest.
+		var gps = usNumber === ourNumber && data && data.car && (now + skewMs) - data.car.utc <= GPS_FRESH_MS ? data.car : null;
 		var fieldStale = !!(field && field.stale);
 		var placed = [], overdue = [], noLap = [], fixed = 0, lane = [];
 		cars.forEach(function (c) {
@@ -270,15 +262,16 @@
 
 		// Under the map: where our car comes from, and who isn't drawn.
 		var notes = [];
+		var who = usNumber === ourNumber ? 'Our car' : '#' + usNumber;
 		var usFix = placed.some(function (p) { return p.car === us && p.redMist; });
 		if (gps) {
-			notes.push('Our car: GPS, ' + Math.max(0, Math.round(((now + skewMs) - gps.utc) / 1000)) + ' s old' + (gps.speed_mps > 0 ? ', moved on by its speed.' : '.'));
+			notes.push(who + ': GPS, ' + Math.max(0, Math.round(((now + skewMs) - gps.utc) / 1000)) + ' s old' + (gps.speed_mps > 0 ? ', moved on by its speed.' : '.'));
 		} else if (usFix) {
-			notes.push('Our car: Red Mist GPS (no fresh fix from our logger).');
+			notes.push(who + ': Red Mist GPS (no fresh fix from our logger).');
 		} else if (us) {
-			notes.push('Our car: no GPS fix, so estimated from timing like the others (dashed).');
+			notes.push(who + ': no GPS fix, so estimated from timing like the others (dashed).');
 		} else if (usNumber) {
-			notes.push('Our car: no GPS fix' + (session ? ' and #' + usNumber + ' isn’t in the timing session.' : '.'));
+			notes.push('#' + usNumber + ': no GPS fix' + (session ? ' and it isn’t in the timing session.' : '.'));
 		}
 		if (!field) {
 			notes.push('Race Monitor isn’t set up for this event, so only our car shows.');

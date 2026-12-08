@@ -247,4 +247,34 @@ test('classOrder: the focused class first, the others as given', () => {
 	assert.deepStrictEqual(T.classOrder(['A', 'B'], 'Z'), ['A', 'B'], 'a focus class nobody is in is not invented');
 });
 
+test('classChips: All with the total, the focused class first with its count, then the others', () => {
+	const k = [{ id: 'GTU', name: 'GTU', count: 3 }, { id: 'GTO', name: 'GTO', count: 29 }, { id: 'GP1', name: 'GP1', count: 27 }];
+	assert.deepStrictEqual(T.classChips(k, 'GTO'), [
+		{ value: 'all', label: 'All 59', index: null },
+		{ value: 'focus', label: 'GTO 29', index: 0 },
+		{ value: 'GTU', label: 'GTU 3', index: 1 },
+		{ value: 'GP1', label: 'GP1 27', index: 2 }]);
+});
+
+test('classChips: colours follow classOrder, so a map that colours by classOrder agrees with its chips', () => {
+	const k = [{ id: 'A', name: 'A', count: 1 }, { id: 'B', name: 'B', count: 2 }];
+	const order = T.classOrder(['A', 'B'], 'B');
+	T.classChips(k, 'B').slice(1).forEach((it, i) => assert.strictEqual(it.index, i));
+	assert.deepStrictEqual(order, ['B', 'A']);
+});
+
+test('classSettingFor: a saved class nobody is in is All', () => {
+	assert.strictEqual(T.classSettingFor('GTU', ['GTO']), 'all');
+	assert.strictEqual(T.classSettingFor('GTU', ['GTO', 'GTU']), 'GTU');
+	assert.strictEqual(T.classSettingFor('focus', []), 'focus');
+	assert.strictEqual(T.classSettingFor(null, []), 'all');
+});
+
+test('labelsKept: of two labels too close the less important goes; far ones stay', () => {
+	const items = [{ key: 'us', x: 0, y: 0 }, { key: 'a', x: 5, y: 0 }, { key: 'b', x: 100, y: 0 }, { key: 'c', x: 103, y: 0 }];
+	assert.deepStrictEqual(T.labelsKept(items, 20), ['us', 'b']);
+	assert.deepStrictEqual(T.labelsKept(items, 2), ['us', 'a', 'b', 'c']);
+	assert.deepStrictEqual(T.labelsKept([], 10), []);
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));
