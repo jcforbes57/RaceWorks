@@ -3710,6 +3710,17 @@ check($rmPitStopsCall()->status === 404, 'pit stops: Red Mist unreachable and no
 \RaceWorks\Http::$fetch = null;
 $rmPitNoCar = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'name' => 'No car', 'race_length_ms' => 3600000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000]);
 check($tsCall('GET', '/strategy/' . $rmPitNoCar . '/pit-stops.json', $tsViewer)->status === 404, 'pit stops: a sheet with no car number has none');
+\RaceWorks\Http::$fetch = function (string $url) use (&$rmPitFetches, &$rmPitReport) { $rmPitFetches[] = $url; return $rmPitReport; };
+$rmPitSet = $a->insert('strategy_plans', ['event_id' => $rmPitEvent, 'entry_id' => $rmPitEntry, 'name' => 'Set session', 'race_length_ms' => 3600000, 'tank_capacity_l' => 86, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 150000, 'timing_session' => 'redmist:540:36']);
+$rmPitFetches = [];
+$tsCall('GET', '/strategy/' . $rmPitSet . '/pit-stops.json', $tsViewer);
+check(count($rmPitFetches) === 1 && str_contains($rmPitFetches[0], 'sessionId=36'), 'pit stops: a sheet set to a Red Mist session uses it, with or without laps');
+$a->execute("INSERT INTO timing_session_aliases (team_id, asset_id, alias_key, session_key, created_at) VALUES (:team_id, :c, 'rm:540:7', 'redmist:540:37', UTC_TIMESTAMP())", ['c' => $rmPitCar]);
+$a->execute('UPDATE strategy_plans SET timing_session = :k WHERE id = :id AND team_id = :team_id', ['k' => 'rm:540:7', 'id' => $rmPitSet]);
+$rmPitFetches = [];
+$tsCall('GET', '/strategy/' . $rmPitSet . '/pit-stops.json', $tsViewer);
+check(count($rmPitFetches) === 1 && str_contains($rmPitFetches[0], 'sessionId=37'), 'pit stops: a Race Monitor-style key that is an alias of a Red Mist session reads that session');
+\RaceWorks\Http::$fetch = null;
 
 // The bridge's Red Mist items for an event timed only by Red Mist: filed by the event's Red Mist id.
 $rmBrNow = (int) floor(microtime(true) * 1000);

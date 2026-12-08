@@ -696,20 +696,29 @@ final class StrategyController {
 	}
 
 	/**
-	 * Our car's pit stops from Red Mist's pit report for the session this sheet's laps were timed in:
+	 * Our car's pit stops from Red Mist's pit report for the session the sheet was timed in:
 	 * {stops: [{lap, endLap, inMs, outMs, durationMs}], live, fetched_at}, or 404 when the sheet has no car
 	 * number, no Red Mist lap, or Red Mist has no report. The window reads it for each stop's total time.
 	 */
 	public function pitStops(Request $request, string $id): Response {
 		$plan = $this->plan($id);
-		$car = $plan['entry_id'] ? scope()->one('SELECT race_number FROM event_entries WHERE team_id = :team_id AND id = :e', ['e' => $plan['entry_id']]) : null;
-		$key = scope()->one(
-			"SELECT tl.session_key FROM strategy_laps sl JOIN timing_laps tl ON tl.id = sl.timing_lap_id
-			 WHERE sl.team_id = :team_id AND sl.plan_id = :p AND sl.deleted_at IS NULL AND tl.source = 'redmist'
-			 GROUP BY tl.session_key ORDER BY COUNT(*) DESC LIMIT 1",
-			['p' => $plan['id']],
-		);
-		$ids = $key ? \RaceWorks\RedMistPitStops::idsOf((string) $key['session_key']) : null;
+		$car = $plan['entry_id'] ? scope()->one('SELECT asset_id, race_number FROM event_entries WHERE team_id = :team_id AND id = :e', ['e' => $plan['entry_id']]) : null;
+		// The session the sheet was set to, under the key its laps are kept (an alias maps to it); else the one most of its laps came from.
+		$key = (string) ($plan['timing_session'] ?? '');
+		if ($key !== '' && $car) {
+			$alias = scope()->one('SELECT session_key FROM timing_session_aliases WHERE team_id = :team_id AND asset_id = :a AND alias_key = :k', ['a' => $car['asset_id'], 'k' => $key]);
+			$key = $alias ? (string) $alias['session_key'] : $key;
+		}
+		if (\RaceWorks\RedMistPitStops::idsOf($key) === null) {
+			$laps = scope()->one(
+				"SELECT tl.session_key FROM strategy_laps sl JOIN timing_laps tl ON tl.id = sl.timing_lap_id
+				 WHERE sl.team_id = :team_id AND sl.plan_id = :p AND sl.deleted_at IS NULL AND tl.source = 'redmist'
+				 GROUP BY tl.session_key ORDER BY COUNT(*) DESC LIMIT 1",
+				['p' => $plan['id']],
+			);
+			$key = $laps ? (string) $laps['session_key'] : '';
+		}
+		$ids = \RaceWorks\RedMistPitStops::idsOf($key);
 		$number = $car ? trim((string) $car['race_number']) : '';
 		$got = $ids !== null && $number !== '' ? \RaceWorks\RedMistPitStops::report($ids[0], $ids[1]) : null;
 		if ($got === null) {
