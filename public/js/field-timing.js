@@ -339,18 +339,15 @@
 		}
 	}
 
+	var rowByCar = {};        // car number → { tr, cells: [text per column] }, so a row is updated, not rebuilt
+
 	function drawTable(us, quali) {
 		var list = us ? session.order(us.classId) : session.order().slice(0, 30);
-		rows.textContent = '';
 		table.hidden = list.length === 0;
 		var lead = list[0];
+		var seen = {};
 		list.forEach(function (c, i) {
 			var ours = boot.ours.indexOf(String(c.number)) >= 0;
-			var tr = el('tr', (c === us ? 'ft-us-row' : '') + (ours && c !== us ? ' ft-ours' : ''));
-			tr.appendChild(el('td', 'num', String(i + 1)));
-			tr.appendChild(el('td', 'mono', '#' + c.number + (us ? '' : (session.classes[c.classId] ? ' ' + session.classes[c.classId] : ''))));
-			tr.appendChild(el('td', 'hide-sm', c.name));
-			tr.appendChild(el('td', 'num', c.laps === null ? '' : String(c.laps)));
 			var gapText = '';
 			if (i > 0) {
 				if (quali) {
@@ -359,11 +356,31 @@
 					gapText = R.gapColumn(lead, c);
 				}
 			}
-			tr.appendChild(el('td', 'num mono', gapText));
-			tr.appendChild(el('td', 'num mono', lapTime(c.lastMs)));
-			tr.appendChild(el('td', 'num mono', lapTime(c.bestMs)));
-			rows.appendChild(tr);
+			var cells = [String(i + 1), '#' + c.number + (us ? '' : (session.classes[c.classId] ? ' ' + session.classes[c.classId] : '')), c.name,
+				c.laps === null ? '' : String(c.laps), gapText, lapTime(c.lastMs), lapTime(c.bestMs)];
+			var key = String(c.number);
+			seen[key] = true;
+			var row = rowByCar[key];
+			if (!row) {
+				var tr = el('tr', '');
+				['num', 'mono', 'hide-sm', 'num', 'num mono', 'num mono', 'num mono'].forEach(function (cls) { tr.appendChild(el('td', cls, '')); });
+				row = rowByCar[key] = { tr: tr, cells: null };
+			}
+			// Only the numbers that moved are touched and flagged; the marks other
+			// scripts put on a row (focus, dimming) stay on it.
+			var changed = R.changedCells(row.cells, cells);
+			cells.forEach(function (text, k) {
+				var td = row.tr.children[k];
+				if (!row.cells || row.cells[k] !== text) { td.textContent = text; }
+				td.classList.toggle('ft-chg', changed.indexOf(k) >= 0 && k >= 3);
+			});
+			row.cells = cells;
+			row.tr.classList.toggle('ft-us-row', c === us);
+			row.tr.classList.toggle('ft-ours', ours && c !== us);
+			if (rows.children[i] !== row.tr) { rows.insertBefore(row.tr, rows.children[i] || null); }
 		});
+		while (rows.children.length > list.length) { rows.removeChild(rows.lastChild); }
+		Object.keys(rowByCar).forEach(function (k) { if (!seen[k]) { delete rowByCar[k]; } });
 	}
 
 	if (on) {

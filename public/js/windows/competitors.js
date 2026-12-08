@@ -65,10 +65,27 @@
 	}
 
 	/** A window's explanation of its figures: behind a ⓘ (public/js/rw-help.js), closed until opened. */
-	function foot(body, id, lines) {
-		var all = (Array.isArray(lines) ? lines : [lines]).filter(function (x) { return typeof x === 'string' && x !== ''; });
+	/** A help block: a lead line, then bullets. Lines are an array (lead first), a { lead, items } object, or one string. */
+	function foot(body, id, text) {
+		var all = Array.isArray(text) ? text : text && typeof text === 'object' ? [text.lead].concat(text.items || []) : [text];
+		all = all.filter(function (x) { return typeof x === 'string' && x !== ''; });
 		if (window.RWHelp) { body.appendChild(window.RWHelp.rich(id, all[0], all.slice(1))); return; }
 		body.appendChild(el('p', 'muted small cw-foot', all.join(' ')));
+	}
+
+	// ── Pace chips ──────────────────────────────────────────────────────────
+
+	var TREND_WORDS = '\n\u2197 edge above the longer trend, \u2198 below it';
+
+	/**
+	 * A rival's pace as a chip (field-race.js paceChip classifies, paceChipText words it); the detailed numbers
+	 * are the tooltip. The chip never clips its text: it wraps instead.
+	 */
+	function paceChipEl(chip, detail) {
+		if (!chip) { return null; }
+		var e = el('span', 'pace-chip pace-' + chip.level, FR.paceChipText(chip));
+		e.title = detail.join('\n') + (chip.trend ? TREND_WORDS : '');
+		return e;
 	}
 
 	// ── Battle ──────────────────────────────────────────────────────────────
@@ -80,7 +97,7 @@
 		var wrap = el('div', 'table-scroll');
 		var t = el('table', 'grid battle-table');
 		var head = el('tr');
-		[['Car', ''], ['Gap', 'num'], ['Trend', 'num'], ['Last', 'num'], ['Driver', ''], ['Stops', 'num'], ['Since', 'num'], ['Call', '']]
+		[['Car', ''], ['Gap', 'num'], ['Pace', ''], ['Last', 'num'], ['Driver', ''], ['Stops', 'num'], ['Since', 'num'], ['Call', '']]
 			.forEach(function (h) { head.appendChild(el('th', h[1], h[0])); });
 		var thead = el('thead');
 		thead.appendChild(head);
@@ -92,8 +109,12 @@
 			name.title = r.name || '';
 			tr.appendChild(name);
 			tr.appendChild(el('td', 'num mono', r.us ? '' : window.RMonitor.fmtGap(r.gapS, r.gapLaps)));
-			var trend = el('td', 'num mono' + (r.trendS === null ? '' : r.trendS > 0.05 ? ' good' : r.trendS < -0.05 ? ' bad' : ''), r.us || r.trendS === null ? '' : signed(r.trendS, 2));
-			trend.title = 'Our gain per lap over the last 5 green racing laps for both (+: we gain)';
+			var trend = el('td', 'pace-cell');
+			if (!r.us && r.chip) {
+				trend.appendChild(paceChipEl(r.chip, ['Our gain per lap, last ' + FR.DEFAULTS.trendLaps + ' green laps: ' + signed(r.trendS, 2) + ' s (+ = we gain)']
+					.concat(r.trendLongS === null ? [] : ['Last ' + FR.DEFAULTS.projectionLaps + ' laps: ' + signed(r.trendLongS, 2) + ' s'])
+					.concat(['Gap ' + window.RMonitor.fmtGap(r.gapS, r.gapLaps) + (r.chip.catchLap !== null ? ', closes on lap ' + r.chip.catchLap : '')])));
+			}
 			tr.appendChild(trend);
 			tr.appendChild(el('td', 'num mono', lapText(r.lastS)));
 			tr.appendChild(el('td', '', r.driver || ''));
@@ -468,7 +489,9 @@
 				li.appendChild(el('strong', 'mono', '#' + x.car));
 				li.appendChild(el('span', 'muted', x.cls));
 				li.appendChild(el('span', 'mono', Math.max(Math.round(x.contactS), 0) + ' s'));
-				li.appendChild(el('span', 'muted small', x.roadS.toFixed(1) + ' s back on the road, ' + x.closingS.toFixed(1) + ' s/lap quicker'));
+				var chipBox = el('span', 'closing-chip');
+				chipBox.appendChild(paceChipEl(x.chip, [x.roadS.toFixed(1) + ' s back on the road', x.closingS.toFixed(1) + ' s/lap quicker (median of its last 10 green laps)', 'Contact in ' + Math.max(Math.round(x.contactS), 0) + ' s at our pace']));
+				li.appendChild(chipBox);
 				list.appendChild(li);
 			});
 			body.appendChild(list);
@@ -539,93 +562,319 @@
 			others.push({ car: String(o.number), frac: T.fractionAt(mapTrack, xy[0], xy[1]) });
 		});
 		return { ourFrac: ourFrac, g: g, between: PG.carsBetween(ourFrac, g.frac, others, g.dir),
-			pts: PG.arcFracs(g.frac, ourFrac, Math.max(8, Math.round(g.laps * 60)), g.dir).map(function (f) { return T.pointAt(mapTrack, f); }),
-			at: T.pointAt(mapTrack, g.frac) };
+			pts: ghostArc(g.frac, ourFrac, g, null),
+			at: T.lineAt(mapTrack, g.frac) };
+	}
+
+	/**
+	 * The arc a stop would cost, from the ghost at ghostFrac to our car at ourFrac, along the
+	 * racing line (TrackMapCore.lineStretch: on the road, the inside of each corner). g: the ghost
+	 * (its dir and laps). head: where our car's dot is drawn now, so the arc meets it, or null.
+	 */
+	function ghostArc(ghostFrac, ourFrac, g, head) {
+		var e = PG.arcEnds(ghostFrac, ourFrac, g.dir, g.laps);
+		var pts = window.TrackMapCore.lineStretch(mapTrack, e.from, e.to, e.whole);
+		if (head) { pts[e.usLast ? pts.length - 1 : 0] = head; }
+		return pts;
+	}
+
+	/**
+	 * Keep the ghost's arc and dot on our car as it glides: the ghost stays the lap distance
+	 * behind it that the ghost was worked out at (map-anim.js calls this each frame).
+	 */
+	function followGhost(anim, car, gt, arc, dot, name) {
+		var T = window.TrackMapCore, back = gt.g.frac - gt.ourFrac, last = '';
+		anim.follow(name || 'ghost', function () {
+			var us = anim.frac(car);
+			if (us === null || !dot.isConnected) { return; }
+			var gf = us + back;
+			var d = '';
+			if (arc) {
+				var pts = ghostArc(gf, us, gt.g, anim.xy(car));
+				d = 'M' + pts.map(function (p) { return p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1); }).join('L');
+			} else {
+				d = String(Math.round(gf * 4000));
+			}
+			if (d === last) { return; }
+			last = d;
+			if (arc) { arc.setAttribute('d', d); }
+			var at = T.lineAt(mapTrack, gf);
+			dot.setAttribute('transform', 'translate(' + at[0].toFixed(1) + ' ' + (-at[1]).toFixed(1) + ')');
+		});
 	}
 
 	/**
 	 * The ghost on a map svg: a faint arc back from our car to where it would be, the
 	 * hollow ghost dot there, and a ring and number on each car in between. r: the map's dot radius.
+	 * a: the action it stands for (actionGhosts): its label, colour and tooltip; with a.dotOnly it is
+	 * the dot and its label alone (the arc and rings are drawn once, for the first action).
 	 */
-	function drawGhostLayer(root, gt, r, car) {
-		var path = 'M' + gt.pts.map(function (p) { return p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1); }).join('L');
-		root.appendChild(svg('path', { 'class': 'pg-arc', d: path, 'stroke-width': (r * 0.9).toFixed(1) }));
-		gt.between.forEach(function (n) {
-			var g = root.querySelector('[data-car="' + n + '"]');
-			if (!g) { return; }
-			g.classList.add('pg-between');
-			g.insertBefore(svg('circle', { 'class': 'pg-ring', r: (r * 1.9).toFixed(1), 'stroke-width': (r * 0.4).toFixed(1) }), g.firstChild);
-			if (!g.querySelector('text')) {
-				var t = svg('text', { y: (-r * 3).toFixed(1), 'font-size': (r * 2.1).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) });
-				t.textContent = '#' + n;
-				g.appendChild(t);
-			}
-		});
-		var gg = svg('g', { 'class': 'pg-ghost', transform: 'translate(' + gt.at[0].toFixed(1) + ' ' + (-gt.at[1]).toFixed(1) + ')' });
+	function drawGhostLayer(root, gt, r, car, anim, a) {
+		a = a || {};
+		var arc = null;
+		if (!a.dotOnly) {
+			var path = 'M' + gt.pts.map(function (p) { return p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1); }).join('L');
+			arc = svg('path', { 'class': 'pg-arc' + (a.best ? ' pg-best' : '') + (a.dim ? ' pg-dim' : ''), d: path, 'stroke-width': (r * 0.9).toFixed(1) });
+			if (a.colour) { arc.style.setProperty('--pgc', a.colour); }
+			root.appendChild(arc);
+			gt.between.forEach(function (n) {
+				var g = root.querySelector('[data-car="' + n + '"]');
+				if (!g) { return; }
+				g.classList.add('pg-between');
+				g.insertBefore(svg('circle', { 'class': 'pg-ring', r: (r * 1.9).toFixed(1), 'stroke-width': (r * 0.4).toFixed(1) }), g.firstChild);
+				if (!g.querySelector('text')) {
+					var t = svg('text', { y: (-r * 3).toFixed(1), 'font-size': (r * 2.1).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) });
+					t.textContent = '#' + n;
+					g.appendChild(t);
+				}
+			});
+		}
+		var gg = svg('g', { 'class': 'pg-ghost' + (a.best ? ' pg-best' : '') + (a.dim ? ' pg-dim' : ''), transform: 'translate(' + gt.at[0].toFixed(1) + ' ' + (-gt.at[1]).toFixed(1) + ')' });
+		if (a.colour) { gg.style.setProperty('--pgc', a.colour); }
 		var title = svg('title');
-		title.textContent = 'Where #' + car + ' would be now had it stopped: ' + (gt.g.method === 'trail' ? 'where it was that long ago, from its GPS' : 'its lap fraction less the loss at its green pace') +
-			(gt.between.length ? '. On the way: ' + gt.between.map(function (n) { return '#' + n; }).join(', ') : '');
+		title.textContent = (a.name ? a.name + '\n' : '') + 'Where #' + car + ' would be now had it stopped.\n' +
+			(gt.g.method === 'trail' ? 'Read back from its GPS trail.' : 'Lap fraction less the loss, at its green pace.') +
+			(gt.between.length ? '\nOn the way: ' + gt.between.map(function (n) { return '#' + n; }).join(', ') : '') + (a.source ? '\n' + a.source : '');
 		gg.appendChild(title);
 		gg.appendChild(svg('circle', { r: (r * 1.7).toFixed(1), 'stroke-width': (r * 0.55).toFixed(1) }));
-		var label = svg('text', { y: (r * 4.3).toFixed(1), 'font-size': (r * 2.2).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) });
-		label.textContent = '#' + car + ' ghost';
+		var label = svg('text', { y: (r * (4.3 + 2.4 * (a.stack || 0))).toFixed(1), 'font-size': (r * 2.2).toFixed(1), 'stroke-width': (r * 0.5).toFixed(1) });
+		label.textContent = a.mapLabel || '#' + car + ' ghost';
 		gg.appendChild(label);
 		root.appendChild(gg);
+		if (anim) { followGhost(anim, car, gt, arc, gg, a.id ? 'ghost:' + a.id : 'ghost'); }
 	}
 
-	function ghostMapNote(gt, car, loss) {
-		return 'Hollow orange dot: where #' + car + ' would be on track now had it stopped ' + Math.round(loss.ms / 1000) + ' s ago (' + loss.note + '), ' +
-			(gt.g.method === 'trail' ? 'read back from its own GPS trail' : 'the lap fraction less that loss at its green pace, so a little off through the slow and fast parts of the lap') +
-			(gt.g.dirKnown ? '' : ' (which way round it drives isn’t seen yet: taken as the outline’s order until it has moved a little)') +
-			'. The orange arc runs from there to the car; ringed cars on it, running behind us in the race, would pass us' + (gt.between.length ? ': ' + gt.between.map(function (n) { return '#' + n; }).join(', ') + '.' : ' (none right now).');
+	/** Stop moving the ghosts a map had (a redraw is about to replace them). */
+	function dropGhostFollowers(anim) {
+		if (!anim) { return; }
+		anim.follow('ghost', null);
+		PG.ACTIONS.forEach(function (x) { anim.follow('ghost:' + x.id, null); });
 	}
 
-	/** A strip's svg: two rows (now, after their stops) of the class in time order. */
-	function drawStrip(s, g, c, cur) {
-		var W_ = 400, ROW = 78, H_ = ROW * (s.after ? 2 : 1) + 2, PAD = 22;
-		var root = svg('svg', { 'class': 'pg-strip', viewBox: '0 0 ' + W_ + ' ' + H_, role: 'img', preserveAspectRatio: 'xMidYMid meet',
-			'aria-label': 'The class in time order with where we would rejoin' });
-		var rows = [{ r: s.now, label: 'Stop now: P' + s.now.place }];
-		if (s.after) { rows.push({ r: s.after, label: 'After their stops: P' + s.after.place }); }
-		rows.forEach(function (row, i) {
-			var y0 = i * ROW, ly = y0 + 52, r = row.r;
-			var gx = function (x) { return PAD + x * (W_ - 2 * PAD); };
-			var t = svg('text', { x: PAD - 8, y: y0 + 12, 'class': 'pg-rowlabel' });
-			t.textContent = row.label + (i === 0 && cur ? ' (now P' + cur + ')' : '');
-			root.appendChild(t);
-			root.appendChild(svg('line', { 'class': 'pg-axis', x1: PAD - 10, x2: W_ - PAD + 10, y1: ly, y2: ly }));
-			var us = r.items.filter(function (it) { return it.kind === 'us'; })[0], gh = r.items.filter(function (it) { return it.kind === 'ghost'; })[0];
-			// The stretch we'd lose: from our car to the ghost.
-			root.appendChild(svg('line', { 'class': 'pg-span', x1: gx(us.x).toFixed(1), x2: gx(gh.x).toFixed(1), y1: ly, y2: ly }));
-			var lane = PG.lanes(r.items.map(function (it) { return it.x; }), 26 / (W_ - 2 * PAD), 3);
-			r.items.forEach(function (it, k) {
-				var x = gx(it.x), cls = 'pg-' + it.kind + (it.due ? ' pg-due' : '');
-				var gEl = svg('g', { 'class': 'pg-item ' + cls, transform: 'translate(' + x.toFixed(1) + ' ' + ly + ')' });
-				var ttl = svg('title');
-				ttl.textContent = it.kind === 'us' ? '#' + c.car + ' now' : it.kind === 'ghost' ? '#' + c.car + ' after a stop, P' + r.place :
-					'#' + it.car + (it.t < 0 ? ', ' + (-it.t).toFixed(1) + ' s ahead' : ', ' + it.t.toFixed(1) + ' s behind') + (it.due ? ' · due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps' : '');
-				gEl.appendChild(ttl);
-				if (it.due) { gEl.appendChild(svg('circle', { 'class': 'pg-duering', r: 11 })); }
-				gEl.appendChild(svg('circle', { 'class': 'pg-dot', r: it.kind === 'car' ? 6 : 8 }));
-				if (it.due) {
-					var badge = svg('text', { 'class': 'pg-pit', y: 24 });
-					badge.textContent = 'P';
-					gEl.appendChild(badge);
-				}
-				var label = svg('text', { 'class': 'pg-num', y: it.kind === 'ghost' ? 24 : -12 - lane[k] * 10 });
-				label.textContent = it.kind === 'us' ? '#' + c.car : it.kind === 'ghost' ? 'ghost' : it.car;
-				if (it.kind === 'ghost' && gh.x - us.x < 0.0001) { label.setAttribute('y', 36); }
-				gEl.appendChild(label);
-				if (it.broken) { gEl.appendChild(svg('path', { 'class': 'pg-break', d: 'M-16 -5 l5 10 M-11 -5 l5 10' })); }
-				root.appendChild(gEl);
-			});
-			if (r.hiddenAhead || r.hiddenBehind) {
-				var more = svg('text', { x: W_ - 2, y: y0 + 10, 'class': 'pg-more pg-more-end' });
-				more.textContent = [r.hiddenAhead ? r.hiddenAhead + ' more ahead' : '', r.hiddenBehind ? r.hiddenBehind + ' more behind' : ''].filter(Boolean).join(', ');
-				root.appendChild(more);
+	/** Draw every shown action's ghost on a map: the first with its arc and rings, the rest as dots. */
+	function drawGhostLayers(root, set, r, car, anim) {
+		dropGhostFollowers(anim);
+		set.shown.forEach(function (a, i) {
+			if (a.gt && !a.gt.why) { drawGhostLayer(root, a.gt, r, car, anim, Object.assign({}, a, { dotOnly: i > 0, stack: i })); }
+		});
+	}
+
+	var PICK_KEY = 'rw.screen.pitghost';
+	var PICK_LAPS = [2, 3, 5, 8, 10, 15, 20];
+	var ACTION_COLOUR = { now: '#2fbf71', yellow: '#f2c418', laps: '#4dd0e1', fuel: '#c77dff', full: '#ff6b6b' };
+
+	/** Which actions the Pit ghost shows, and N for "box in N laps" (remembered in this browser, as the other windows' settings are). */
+	function ghostPick() {
+		var saved = null;
+		try { saved = JSON.parse(window.localStorage.getItem(PICK_KEY)); } catch (e) { /* private mode, or not saved yet */ }
+		return PG.readPick(saved);
+	}
+	function saveGhostPick(pick) {
+		try { window.localStorage.setItem(PICK_KEY, JSON.stringify(pick)); } catch (e) { /* private mode */ }
+	}
+
+	/**
+	 * Every Pit ghost action for the focus car, from the plan and the live timing (pit-ghost-core.js does the sums):
+	 * { pick, all: [action], shown: [action to draw, with place, rel, gt (its map ghost), colour, mapLabel], held }.
+	 * An action carries lossMs (null with `why` when the plan gives it no figure) and its `source`.
+	 */
+	function actionGhosts(c, loss) {
+		var pick = ghostPick(), pl = c.plan || {};
+		var all = PG.actions({
+			greenLossMs: loss.ms, greenNote: pl.stopCostS ? 'the plan’s stop cost (pit lane + stop)' : 'a default green pit loss (the plan sets none)',
+			cautionFactor: pl.cautionLapFactor, cautionFromPlan: pl.cautionFromPlan, pitLaneMs: pl.pitLaneMs, minStopMs: pl.minStopMs,
+			secsToFull: pl.secsToFull, secsToAdd: pl.secsToAdd, laps: pick.laps
+		});
+		var base = window.RMonitor.pitGhost(c.session, c.car, loss.ms);
+		var rel0 = base ? base.rel : [];
+		var ourPaceMs = null, paceMs = {}, due = {};
+		(c.rivals || []).forEach(function (r) {
+			if (r.us) { ourPaceMs = r.paceS ? r.paceS * 1000 : null; return; }
+			if (r.paceS > 0) { paceMs[String(r.car)] = r.paceS * 1000; }
+			if (r.stopsLeftEst > 0 && r.stintLapsTypical > 0 && r.stopLossS > 0) { due[String(r.car)] = { inLaps: r.stintLapsTypical - r.lapsSinceStop, lossMs: r.stopLossS * 1000 }; }
+		});
+		if (ourPaceMs === null && pl.ourPaceS > 0) { ourPaceMs = pl.ourPaceS * 1000; }
+		var proj = PG.project(rel0, { laps: pick.laps, ourPaceMs: ourPaceMs, paceMs: paceMs, due: due });
+		all.forEach(function (a) {
+			a.colour = ACTION_COLOUR[a.id];
+			a.on = pick.on.indexOf(a.id) >= 0;
+			if (a.lossMs === null) { return; }
+			var rel = a.id === 'laps' ? proj.rel : rel0;
+			a.rel = rel;
+			a.place = PG.placeFor(rel, a.lossMs);
+			a.mapLabel = PG.compareItem(a);
+			if (a.id === 'laps') {
+				a.source += (proj.held ? '\n' + proj.held + ' car' + (proj.held === 1 ? '' : 's') + ' with no pace seen held at today’s gap.' : '') + '\nPlace is from the projected field; the dot sits on today’s gaps, as Box now.';
 			}
 		});
+		var shown = all.filter(function (a) { return a.on && a.lossMs !== null; });
+		shown.forEach(function (a) { a.gt = ghostTrack(c, a.offsetMs); });
+		var verdict = PG.verdict(shown);
+		shown.forEach(function (a) {
+			a.best = verdict.kind === 'best' && verdict.best.indexOf(a.id) >= 0;
+			a.dim = verdict.kind === 'best' && !a.best;
+		});
+		return { pick: pick, all: all, shown: shown, held: proj.held, verdict: verdict };
+	}
+
+	/** The picker: which actions the ghost shows, N for "box in N laps", and why one is missing. */
+	function drawPicker(set, again) {
+		var wrap = el('div', 'pg-pick');
+		// Actions missing the same figure share one line: "Fuel only, Full fill: set the stop time in the plan."
+		var missing = [];
+		set.all.forEach(function (a) {
+			if (a.lossMs !== null) { return; }
+			var at = a.why.indexOf(': '), reason = at < 0 ? a.why : a.why.slice(at + 2);
+			var hit = missing.filter(function (m) { return m.reason === reason; })[0];
+			if (hit) { hit.names.push(at < 0 ? a.name : a.why.slice(0, at)); } else { missing.push({ reason: reason, names: [at < 0 ? a.name : a.why.slice(0, at)] }); }
+		});
+		set.all.forEach(function (a) {
+			if (a.lossMs === null) { return; }
+			var lab = el('label');
+			lab.style.setProperty('--pgc', a.colour);
+			lab.title = a.source;
+			var box = el('input');
+			box.type = 'checkbox';
+			box.checked = a.on;
+			box.addEventListener('change', function () {
+				var on = set.pick.on.filter(function (id) { return id !== a.id; });
+				if (box.checked) { on.push(a.id); }
+				saveGhostPick({ on: on, laps: set.pick.laps });
+				again();
+			});
+			lab.appendChild(box);
+			lab.appendChild(document.createTextNode(a.name));
+			wrap.appendChild(lab);
+			if (a.id === 'laps') {
+				var sel = el('select');
+				sel.setAttribute('aria-label', 'Laps until the stop');
+				PICK_LAPS.concat(PICK_LAPS.indexOf(set.pick.laps) < 0 ? [set.pick.laps] : []).sort(function (x, y) { return x - y; }).forEach(function (n) {
+					var o = el('option', '', String(n));
+					o.value = String(n);
+					o.selected = n === set.pick.laps;
+					sel.appendChild(o);
+				});
+				sel.addEventListener('change', function () { saveGhostPick({ on: set.pick.on, laps: Number(sel.value) }); again(); });
+				wrap.appendChild(sel);
+			}
+		});
+		missing.forEach(function (m) { wrap.appendChild(el('span', 'pg-off', m.names.join(', ') + ': ' + m.reason)); });
+		return wrap;
+	}
+
+	/** The Field map help's bullet for the ghost. */
+	function ghostMapNote(gt, car, loss) {
+		return 'Hollow dot: where #' + car + ' would be had it stopped ' + Math.round(loss.ms / 1000) + ' s ago, ' + (gt.g.method === 'trail' ? 'from its GPS trail' : 'from its green pace') +
+			(gt.g.dirKnown ? '' : ' (direction of travel not seen yet)') + '. Ringed cars on the arc would pass us' + (gt.between.length ? ': ' + gt.between.map(function (n) { return '#' + n; }).join(', ') : ' (none now)') + '.';
+	}
+
+	/**
+	 * The strip: the class on one time axis (PG.layout), our filled dot, a hollow ghost for each action shown
+	 * with its place under the axis, and a ringed P on each car due to stop soon (hover it for where its stop
+	 * drops it back to). Only the cars that matter wear a number: those ahead, those a stop drops us behind,
+	 * and the ones due to stop. set: actionGhosts(); lay: PG.layout(); cur: our place now.
+	 */
+	function drawStrip(set, lay, cur, car) {
+		var W_ = 400, PAD = 26, LY = 46, ROW = 12, H_ = LY + 22 + ROW * set.shown.length;
+		var gx = function (x) { return PAD + x * (W_ - 2 * PAD); };
+		var root = svg('svg', { 'class': 'pg-strip', viewBox: '0 0 ' + W_ + ' ' + H_, role: 'img', preserveAspectRatio: 'xMidYMid meet',
+			'aria-label': 'The class in time order with where we would rejoin' });
+		root.appendChild(svg('line', { 'class': 'pg-axis', x1: PAD - 12, x2: W_ - PAD + 12, y1: LY, y2: LY }));
+		var named = {};
+		set.shown.forEach(function (a) { PG.dropsBehind(a.rel, a.lossMs, 99).cars.forEach(function (n) { named[n] = true; }); });
+		var us = lay.items.filter(function (it) { return it.kind === 'us'; })[0];
+		var far = lay.items.filter(function (it) { return it.kind === 'ghost'; }).pop();
+		if (far) { root.appendChild(svg('line', { 'class': 'pg-span', x1: gx(us.x).toFixed(1), x2: gx(far.x).toFixed(1), y1: LY, y2: LY })); }
+		var row = 0;
+		lay.items.forEach(function (it) {
+			var x = gx(it.x), g = svg('g', { 'class': 'pg-item pg-' + it.kind + (it.due !== null && it.kind === 'car' ? ' pg-due' : ''), transform: 'translate(' + x.toFixed(1) + ' ' + LY + ')' });
+			var ttl = svg('title');
+			if (it.kind === 'us') {
+				ttl.textContent = '#' + car + ' now' + (cur ? ', P' + cur : '');
+				g.appendChild(ttl);
+				g.appendChild(svg('circle', { 'class': 'pg-dot', r: 8 }));
+				var lab = svg('text', { 'class': 'pg-num', y: -32 });
+				lab.textContent = '#' + car;
+				g.appendChild(lab);
+			} else if (it.kind === 'car') {
+				ttl.textContent = '#' + it.car + (it.t < 0 ? ', ' + (-it.t).toFixed(1) + ' s ahead' : ', ' + it.t.toFixed(1) + ' s behind') +
+					(it.due !== null ? '\nDue to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps.\nA ' + Math.round(it.due) + ' s stop drops it to the dotted ring.' : '');
+				g.appendChild(ttl);
+				if (it.due !== null) {
+					g.appendChild(svg('circle', { 'class': 'pg-hit', r: 12 }));
+					g.appendChild(svg('circle', { 'class': 'pg-duering', r: 9 }));
+					g.appendChild(svg('circle', { 'class': 'pg-dot pg-dot-due', r: 6 }));
+					var badge = svg('text', { 'class': 'pg-pit', y: 3 });
+					badge.textContent = 'P';
+					g.appendChild(badge);
+					var after = svg('g', { 'class': 'pg-after' });
+					var dx = (it.afterX - it.x) * (W_ - 2 * PAD);
+					after.appendChild(svg('line', { 'class': 'pg-afterline', x1: 0, x2: dx.toFixed(1), y1: 0, y2: 0 }));
+					after.appendChild(svg('circle', { 'class': 'pg-afterdot', cx: dx.toFixed(1), cy: 0, r: 6 }));
+					var at = svg('text', { 'class': 'pg-num pg-afterlabel', x: dx.toFixed(1), y: 20 });
+					at.textContent = '#' + it.car + ' after its stop';
+					after.appendChild(at);
+					g.appendChild(after);
+				} else {
+					g.appendChild(svg('circle', { 'class': 'pg-dot', r: 5 }));
+				}
+				if (it.t < 0 || named[it.car] || it.due !== null) {
+					var l2 = svg('text', { 'class': 'pg-num', y: -12 - (row++ % 2) * 10 });
+					l2.textContent = it.car;
+					g.appendChild(l2);
+				}
+			} else {
+				var a = set.shown.filter(function (q) { return q.id === it.id; })[0];
+				var k = set.shown.indexOf(a), lx = Math.min(Math.max(x, 56), W_ - 56) - x;
+				g.setAttribute('style', '--pgc: ' + a.colour);
+				g.setAttribute('class', 'pg-item pg-ghost' + (a.best ? ' pg-best' : '') + (a.dim ? ' pg-dim' : ''));
+				ttl.textContent = a.name + ': rejoin P' + a.place + '\n' + a.source;
+				g.appendChild(ttl);
+				g.appendChild(svg('circle', { 'class': 'pg-dot', r: 8 }));
+				g.appendChild(svg('line', { 'class': 'pg-leader', x1: 0, x2: lx.toFixed(1), y1: 8, y2: 14 + k * ROW }));
+				var gl = svg('text', { 'class': 'pg-num pg-glabel', x: lx.toFixed(1), y: 22 + k * ROW });
+				gl.textContent = a.label + ' P' + a.place;
+				g.appendChild(gl);
+			}
+			root.appendChild(g);
+		});
+		if (lay.hiddenAhead || lay.hiddenBehind) {
+			var more = svg('text', { x: W_ - 2, y: 10, 'class': 'pg-more pg-more-end' });
+			more.textContent = [lay.hiddenAhead ? lay.hiddenAhead + ' more ahead' : '', lay.hiddenBehind ? lay.hiddenBehind + ' more behind' : ''].filter(Boolean).join(', ');
+			root.appendChild(more);
+		}
 		return root;
+	}
+
+	/** The table: a row for each action shown, best ones marked, and the figures that are the same all down hushed. */
+	function drawGhostTable(set, cur) {
+		var v = set.verdict, wash = v.kind === 'wash';
+		var t = el('table', 'grid pg-table');
+		var head = el('tr');
+		[['Action', ''], ['Rejoin', 'num'], ['vs now', 'num'], ['Loses to', '']].forEach(function (h) { head.appendChild(el('th', h[1], h[0])); });
+		var th = el('thead');
+		th.appendChild(head);
+		t.appendChild(th);
+		var tb = el('tbody');
+		set.shown.forEach(function (a) {
+			var tr = el('tr', 'pg-row' + (a.best ? ' pg-best' : '') + (a.dim ? ' pg-dim' : ''));
+			tr.style.setProperty('--pgc', a.colour);
+			var name = el('td', 'pg-name');
+			name.title = a.source;
+			name.appendChild(el('span', 'pg-swatch'));
+			name.appendChild(document.createTextNode(a.name));
+			if (a.best) { name.appendChild(el('span', 'pg-tag', 'BEST')); }
+			name.appendChild(el('span', 'muted small pg-loss', ' ' + Math.round(a.lossMs / 1000) + ' s'));
+			tr.appendChild(name);
+			tr.appendChild(el('td', 'num pg-place' + (wash ? ' pg-same' : ''), 'P' + a.place));
+			var d = a.place - cur;
+			tr.appendChild(el('td', 'num mono ' + (wash ? 'pg-same' : a.best ? 'good' : ''), d === 0 ? 'no change' : d > 0 ? '▼' + d : '▲' + (-d)));
+			var lose = PG.dropsBehind(a.rel, a.lossMs, 3);
+			tr.appendChild(el('td', 'mono pg-loses' + (lose.cars.length ? '' : ' muted'), lose.cars.length ? lose.cars.map(function (n) { return '#' + n; }).join(', ') + (lose.more ? ' +' + lose.more : '') : 'nobody'));
+			tb.appendChild(tr);
+		});
+		t.appendChild(tb);
+		return t;
 	}
 
 	function drawGhost(body, c) {
@@ -636,53 +885,64 @@
 		var us = c.session.byNumber(c.car);
 		var cls = c.session.order(us.classId);
 		var cur = cls.indexOf(us) + 1;
-		var s = PG ? PG.strip(g, loss.ms) : null;
+		var set = PG ? actionGhosts(c, loss) : null;
+		var due = g.afterDue && g.afterDue.lossMs ? g.afterDue.lossMs : null;
+
+		if (set && set.shown.length) {
+			var vtext = el('p', 'pg-verdict pg-v-' + set.verdict.kind, PG.verdictText(set.verdict));
+			vtext.appendChild(el('span', 'muted pg-now', ' · now P' + cur + ' of ' + cls.length));
+			body.appendChild(vtext);
+			body.appendChild(el('div', 'table-scroll')).appendChild(drawGhostTable(set, cur));
+		} else if (set) {
+			body.appendChild(el('p', 'muted small', 'Tick an action below to see where it would put #' + c.car + '.'));
+		}
 
 		var pics = el('div', 'pg-pics');
-		if (s) {
+		if (set && set.shown.length) {
+			var lay = PG.layout(g.now.rel, set.shown.map(function (a) { return { id: a.id, lossMs: a.lossMs }; }), due);
 			var stripBox = el('div', 'pg-stripbox');
-			stripBox.appendChild(drawStrip(s, g, c, cur));
+			stripBox.appendChild(drawStrip(set, lay, cur, c.car));
 			pics.appendChild(stripBox);
 		}
 		var mapBox = el('div', 'pg-mapbox');
-		var gt = ghostTrack(c, loss.ms);
+		var gt = set && set.shown.length ? set.shown[0].gt : ghostTrack(c, loss.ms);
 		if (gt.why) {
 			mapBox.appendChild(el('p', 'muted small', gt.why));
 		} else {
 			var T = window.TrackMapCore, D = window.TrackMapDraw;
 			var root = svg('svg', { 'class': 'pg-map', role: 'img', 'aria-label': 'Where we would be on track had we stopped' });
 			var size = D.drawRoad(root, mapTrack).size, r = size * 0.011;
+			if (!ghostAnim && window.MapAnim) { ghostAnim = window.MapAnim.create(); ghostAnim.setProfile(speedProfile); }
+			if (ghostAnim) { ghostAnim.setTrack(mapTrack); }
 			cls.forEach(function (o) {
 				if (!T.hasFix(o)) { return; }
 				var isUs = o === us;
-				var gEl = D.drawCar(root, { xy: T.toXY(mapTrack, o.lat, o.lon), size: isUs ? 1.6 : 1, square: !!T.pitOf(o), label: isUs ? '#' + o.number : null, below: true,
+				var gEl = D.drawCar(root, { xy: ghostAnim ? ghostAnim.place(String(o.number), mapSpec(o)) : T.toXY(mapTrack, o.lat, o.lon), size: isUs ? 1.6 : 1, square: !!T.pitOf(o), label: isUs ? '#' + o.number : null, below: true,
 					cls: 'fm-car ' + (isUs ? 'fm-us' : 'fm-set'), title: '#' + o.number }, r);
 				gEl.setAttribute('data-car', String(o.number));
+				if (ghostAnim) { ghostAnim.bind(String(o.number), gEl); }
 			});
-			drawGhostLayer(root, gt, r, c.car);
+			if (ghostAnim) { ghostAnim.sweep(); }
+			if (set) { drawGhostLayers(root, set, r, c.car, ghostAnim); }
 			mapBox.appendChild(root);
 		}
 		pics.appendChild(mapBox);
 		body.appendChild(pics);
 
-		var line = el('p', 'ghost-big');
-		line.appendChild(el('span', 'muted', 'Box this lap: '));
-		line.appendChild(el('strong', '', 'P' + g.now.position));
-		line.appendChild(el('span', 'muted', ' of ' + g.now.classSize + ' (now P' + cur + ')'));
-		if (g.afterDue) {
-			line.appendChild(el('span', 'ghost-after', ' · P' + g.afterDue.position + ' once ' + g.afterDue.due.slice(0, 4).map(function (n) { return '#' + n; }).join(', ') + (g.afterDue.due.length > 4 ? ' and ' + (g.afterDue.due.length - 4) + ' more' : '') + ' have stopped'));
-		}
-		if (g.now.ahead) { line.appendChild(el('span', 'ghost-after', ' · behind #' + g.now.ahead.car.number + ' by ' + (g.now.ahead.gapMs / 1000).toFixed(1) + ' s')); }
-		if (g.now.behind) { line.appendChild(el('span', 'ghost-after', ' · ahead of #' + g.now.behind.car.number + ' by ' + (g.now.behind.gapMs / 1000).toFixed(1) + ' s')); }
-		body.appendChild(line);
-		var key = el('p', 'muted small pg-key');
-		key.appendChild(el('span', 'pg-k pg-k-us', 'filled orange: our car'));
-		key.appendChild(el('span', 'pg-k pg-k-ghost', 'hollow orange: where we’d rejoin'));
-		if (g.afterDue) { key.appendChild(el('span', 'pg-k pg-k-due', 'ringed P: due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps')); }
-		body.appendChild(key);
-		foot(body, 'pit-ghost-help', 'Strip: the class by time gap at the line (long gaps shortened, marked //), losing ' + loss.note + '. “After their stops”: the rivals due to stop within ' + FR.DEFAULTS.dueWithinLaps +
-			' laps (their typical stint, from the stops seen) lose their own stop too. ' + (gt.why ? '' : ghostMapNote(gt, c.car, loss) + ' ') +
-			(FR.laps(c.session, c.car) ? FR.sourceNote(FR.laps(c.session, c.car).source) : ''));
+		if (set) { body.appendChild(drawPicker(set, function () { redraw('pit-ghost'); })); }
+		foot(body, 'pit-ghost-help', { lead: 'Where we would rejoin the class if we pitted now, for each way of stopping.', items: [
+			'Rejoin: our class place after the stop.',
+			'vs now: places lost against our place now.',
+			'Loses to: the cars that get ahead while we are in the pits.',
+			'Best: the highest rejoin place. If all match, it says no difference.',
+			'Strip: time runs left to right. Filled dot is us, hollow dots are the stops.',
+			'Ringed P: due to stop within ' + FR.DEFAULTS.dueWithinLaps + ' laps. Hover it to see where its stop drops it.',
+			'Stop time: ' + loss.note + '.',
+			'Box in N laps: place is from the projected field, the dot sits on today’s gaps.',
+			'Under yellow: the stop costs less, since the field is slow.',
+			'Fuel only, Full fill: pit lane plus the longer of minimum stop and fuel time.',
+			'An action the plan has no figure for is left out, and says what to set.'
+		].concat(FR.laps(c.session, c.car) ? [FR.sourceNote(FR.laps(c.session, c.car).source)] : []) });
 	}
 
 	// ── Crossing order ──────────────────────────────────────────────────────
@@ -755,7 +1015,10 @@
 
 	// The track outline, from the sheet's map.json (public/js/map-feed.js, shared with the Track map window).
 	var mapTrack = null, mapTrackKey = '';
+	var fieldPitSince = {};   // car number → when this page first saw it in the pit lane (the Field map's column)
+	var ghostAnim = null;   // the same, for the Pit ghost window's map
 	var fieldAnim = null;   // moves the field map's marks between fixes (map-anim.js)
+	var speedProfile = null;   // our logged speeds round the lap, for both maps' dots (RWMapFeed.speedProfile)
 	var MAP_CLASSES = 6;   // class colours fm-c0 … fm-c5 (screen.css); more classes reuse them
 
 	function onMapData(d) {
@@ -764,6 +1027,7 @@
 		mapTrackKey = key;
 		mapTrack = key && window.TrackMapCore ? window.TrackMapCore.build(d.outline) : null;
 		if (fieldAnim) { fieldAnim.setTrack(mapTrack); }
+		if (ghostAnim) { ghostAnim.setTrack(mapTrack); }
 		soon();
 	}
 
@@ -807,6 +1071,12 @@
 		try { return window.localStorage.getItem(GHOST_PREF) === '1'; } catch (e) { return false; }
 	}
 
+	/** A car record's fix, as map-anim.js takes it. */
+	function mapSpec(o) {
+		var T = window.TrackMapCore;
+		return { lat: o.lat, lon: o.lon, pit: !!T.pitOf(o), stale: !!o.stale, speedMph: typeof o.speedMph === 'number' ? o.speedMph : undefined };
+	}
+
 	function drawFieldMap(body, c) {
 		var m = FR.fieldMap(c.session, c.car, c.set);
 		body.textContent = '';
@@ -814,7 +1084,7 @@
 		if (!window.TrackMapDraw) { body.appendChild(el('p', 'muted small', 'The map drawing didn\u2019t load.')); return; }
 		var T = window.TrackMapCore, D = window.TrackMapDraw;
 		var plane = mapTrack || carPlane(m.cars);
-		if (!fieldAnim && window.MapAnim) { fieldAnim = window.MapAnim.create(); }
+		if (!fieldAnim && window.MapAnim) { fieldAnim = window.MapAnim.create(); fieldAnim.setProfile(speedProfile); }
 		if (fieldAnim) { fieldAnim.setTrack(mapTrack); fieldAnim.setPlane(plane); }
 		var xy = m.cars.map(function (x) { return T.toXY(plane, x.lat, x.lon); });
 		var root = svg('svg', { 'class': 'field-map', role: 'img', 'aria-label': 'The field on track from GPS' });
@@ -829,10 +1099,16 @@
 			root.setAttribute('viewBox', [minX - pad, minY - pad, maxX - minX + 2 * pad, maxY - minY + 2 * pad].map(function (v) { return v.toFixed(1); }).join(' '));
 		}
 		var r = size * 0.011;
+		var focusClassId = c.session.byNumber(c.car).classId;
+		var classSetting = T.classSettingFor(D.classSetting(), m.classes.map(function (k) { return k.id; }));
+		var labelled = [];   // the cars wearing a number, for keeping close ones readable
 		m.cars.forEach(function (x, i) {
+			if (x.pit) { return; }
+			var at = fieldAnim ? fieldAnim.place(x.car, { lat: x.lat, lon: x.lon, pit: !!x.pit, stale: x.stale, speedMph: x.speedMph === null ? undefined : x.speedMph }) : xy[i];
+			if (x.role !== 'other') { labelled.push({ key: x.car, x: at[0], y: at[1], us: x.role === 'us' }); }
 			var mark = D.drawCar(root, {
-				xy: fieldAnim ? fieldAnim.place(x.car, { lat: x.lat, lon: x.lon, pit: !!x.pit, stale: x.stale, speedMph: x.speedMph === null ? undefined : x.speedMph }) : xy[i], size: x.role === 'us' ? 1.6 : x.role === 'set' ? 1.2 : 1, square: !!x.pit,
-				cls: 'fm-car fm-' + x.role + ' fm-c' + (x.classIndex % MAP_CLASSES) + (x.pit ? ' fm-pit' : '') + (x.stale ? ' fm-stale' : ''),
+				xy: at, size: x.role === 'us' ? 1.6 : x.role === 'set' ? 1.2 : 1, square: !!x.pit,
+				cls: 'fm-car fm-' + x.role + ' fm-c' + (x.classIndex % MAP_CLASSES) + (x.role !== 'us' && T.classTreatment(x.classId, focusClassId, classSetting).muted ? ' fm-dim' : '') + (x.pit ? ' fm-pit' : '') + (x.stale ? ' fm-stale' : ''),
 				title: '#' + x.car + ' (' + x.cls + ')' + (x.pit ? ' · pit lane: ' + x.pit : '') + (x.speedMph !== null ? ' · ' + Math.round(x.speedMph) + ' mph' : '') + (x.stale ? ' · no recent update' : ''),
 				label: x.role === 'other' ? null : '#' + x.car, below: x.role === 'us'
 			}, r);
@@ -840,21 +1116,40 @@
 			if (fieldAnim) { fieldAnim.bind(x.car, mark); }
 		});
 		if (fieldAnim) { fieldAnim.sweep(); }
+		// Of two labels that would overlap, the car nearer ours keeps its number.
+		var ours = labelled.filter(function (l) { return l.us; })[0];
+		if (ours) {
+			var order = [ours].concat(labelled.filter(function (l) { return !l.us; }).sort(function (a, b) { return Math.hypot(a.x - ours.x, a.y - ours.y) - Math.hypot(b.x - ours.x, b.y - ours.y); }));
+			var keep = T.labelsKept(order, r * 6);
+			labelled.forEach(function (l) {
+				var t = keep.indexOf(l.key) < 0 ? root.querySelector('[data-car="' + l.key + '"] text') : null;
+				if (t) { t.remove(); }
+			});
+		}
+		var pointerOn = D.pointerPref();
+		if (fieldAnim) { fieldAnim.follow('pointer', null); }
+		if (pointerOn && mapTrack) {
+			var pi = -1;
+			m.cars.forEach(function (x, i) { if (x.car === c.car) { pi = i; } });
+			if (pi >= 0) {
+				var pcar = m.cars[pi];
+				D.drawPointer(root, mapTrack, pcar.car, fieldAnim && fieldAnim.xy(pcar.car) || xy[pi], 'fm-c' + (pcar.classIndex % MAP_CLASSES), size, fieldAnim);
+			}
+		}
 		var caught = catchMarks(root, m, c, r);
+		dropGhostFollowers(fieldAnim);
 		var ghostOn = ghostPref();
 		var gt = null, loss = null;
 		if (ghostOn) {
 			loss = pitLoss(c);
-			gt = ghostTrack(c, loss.ms);
-			if (!gt.why) { drawGhostLayer(root, gt, r, c.car); }
+			var gset = actionGhosts(c, loss);
+			gt = gset.shown.length ? gset.shown[0].gt : ghostTrack(c, loss.ms);
+			if (!gt.why) { drawGhostLayers(root, gset, r, c.car, fieldAnim); }
 		}
 		var legend = el('div', 'fm-legend');
-		m.classes.forEach(function (k) {
-			var chip = el('span', 'fm-chip fm-c' + (k.index % MAP_CLASSES));
-			chip.appendChild(el('i', 'fm-swatch'));
-			chip.appendChild(document.createTextNode(k.name));
-			legend.appendChild(chip);
-		});
+		var classBox = el('span', 'fm-classes');
+		legend.appendChild(classBox);
+		D.drawClassChips(classBox, m.classes, focusClassId, function () { redraw('field-map'); });
 		var tog = el('label', 'fm-chip fm-ghost-toggle');
 		var box = el('input');
 		box.type = 'checkbox';
@@ -866,26 +1161,34 @@
 		tog.appendChild(box);
 		tog.appendChild(document.createTextNode('Show pit ghost'));
 		legend.appendChild(tog);
+		var ptog = el('label', 'fm-chip fm-pointer-toggle');
+		var pbox = el('input');
+		pbox.type = 'checkbox';
+		pbox.checked = pointerOn;
+		pbox.addEventListener('change', function () { D.setPointerPref(pbox.checked); redraw('field-map'); });
+		ptog.appendChild(pbox);
+		ptog.appendChild(document.createTextNode('Car pointer'));
+		legend.appendChild(ptog);
 		body.appendChild(legend);
-		body.appendChild(root);
-		var lane = el('p', 'fm-lane small');
-		if (m.pitLane.length) {
-			lane.appendChild(el('strong', '', 'Pit lane: '));
-			m.pitLane.forEach(function (p, i) {
-				lane.appendChild(el('span', 'fm-lane-car fm-' + p.role, (i ? ', ' : '') + '#' + p.car + ' ' + p.phase));
-			});
-		} else {
-			lane.appendChild(el('span', 'muted', 'Pit lane: empty.'));
-		}
-		body.appendChild(lane);
+		var stage = el('div', 'fm-stage');
+		var pitCol = el('div', 'pit-col fm-pitcol');
+		stage.appendChild(root);
+		stage.appendChild(pitCol);
+		body.appendChild(stage);
+		var inPit = m.pitLane.map(function (p) { var k = c.session.byNumber(p.car); return { number: p.car, classId: k ? k.classId : null, phase: p.phase }; });
+		fieldPitSince = T.pitSince(fieldPitSince, inPit.map(function (p) { return p.number; }), Date.now());
+		var ourNo = window.RWField && window.RWField.read ? window.RWField.read().car : null;
+		D.drawPitColumn(pitCol, T.pitColumn(inPit, { since: fieldPitSince, nowMs: Date.now(), ourNo: ourNo, focusNo: c.car, focusClassId: focusClassId, setting: classSetting, max: 8 }),
+			function (id) { var k = m.classes.filter(function (q) { return String(q.id) === String(id); })[0]; return k ? k.index : 0; });
+		D.placePitColumn(stage, root);
 		var notes = [];
 		if (!mapTrack) { notes.push('No track outline for this event yet: cars only, at their GPS fixes, and no catch points.'); }
 		if (caught) { notes.push(caught); }
 		if (gt) { notes.push(gt.why ? 'Pit ghost: ' + gt.why : ghostMapNote(gt, c.car, loss)); }
 		if (m.noGps.length) { notes.push('No GPS: ' + m.noGps.slice(0, 12).map(function (n) { return '#' + n; }).join(', ') + (m.noGps.length > 12 ? ' and ' + (m.noGps.length - 12) + ' more' : '') + '.'); }
 		// The explanation sits behind a ⓘ like every window's, closed until opened.
-		foot(body, 'field-map-key', ['Every car at its Red Mist GPS fix.', '#' + c.car + ' is large. The comparison set is labelled. The rest are faded.', 'Colour is class.', 'Square: in the pit lane (Red Mist’s pit phase).',
-			'Dashed outline: a car Red Mist marks stale.'].concat(notes));
+		foot(body, 'field-map-key', ['Every car at its Red Mist GPS fix, on the track outline.', '#' + c.car + ' is large. The comparison set is labelled. The rest are faded.', 'Colour is class. The chips above show one class or all.',
+			'Dashed outline: Red Mist marks the fix stale.', 'Cars in the pit lane are listed beside the map, with state and time in the pit.', 'Car pointer: a line from the track’s centre to our car.'].concat(notes));
 	}
 
 	// ── Windows ─────────────────────────────────────────────────────────────
@@ -928,6 +1231,11 @@
 	});
 	if (window.RWMapFeed) {
 		window.RWMapFeed.subscribe('/strategy/' + boot.planId + '/map.json', { want: function () { return (!!open['field-map'] || !!open['pit-ghost']) && !mapTrack; }, onData: onMapData });
+		window.RWMapFeed.speedProfile('/strategy/' + boot.planId + '/map.json', function (speeds) {
+			speedProfile = speeds;
+			if (fieldAnim) { fieldAnim.setProfile(speeds); }
+			if (ghostAnim) { ghostAnim.setProfile(speeds); }
+		});
 	}
 	hub.on('focus', soon);
 	hub.on('sheet', soon);

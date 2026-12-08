@@ -25,21 +25,27 @@ $full = !empty($full);
 		<a class="btn btn-small tm-pop" href="<?= e(url('/strategy/' . $plan['id'] . '/map')) ?>" target="_blank" rel="noopener">Pop out</a>
 	</summary>
 <?php endif; ?>
-	<div class="tm-classes" role="group" aria-label="Show class" hidden></div>
+	<div class="tm-bar">
+		<div class="tm-classes" role="group" aria-label="Show class" hidden></div>
+		<label class="tm-pointer-toggle small" title="A line from the track's centre to our car"><input type="checkbox" checked> Car pointer</label>
+	</div>
 	<div class="tm-stage">
 		<svg class="tm-svg" role="img" aria-label="Track map with cars" hidden></svg>
+		<div class="tm-pitcol pit-col" aria-label="Cars in the pit lane" hidden></div>
 		<p class="tm-empty empty">Loading the track…</p>
 	</div>
-	<p class="tm-lane muted small" hidden></p>
 	<?php help_begin(); ?>
 		<p class="hint">Every car at its place on the track outline.</p>
 		<ul>
-			<li>Orange: our car. Solid: our class. Faded: other classes.</li>
+			<li>Orange: our car. Other cars are class-coloured.</li>
+			<li>The class chips above show one class or all.</li>
 			<li>Solid dot: GPS. Ours comes from our logger, the field's from Red Mist.</li>
-			<li>Dashed dot: estimated from the car's last line crossing and its recent green laps.</li>
+			<li>Dashed dot: estimated from the last line crossing and recent green laps.</li>
 			<li>A dashed dot stops just short of the line until the car crosses.</li>
-			<li>Square: in the pit lane.</li>
-			<li>Car numbers show on hover, and always for us and the cars just ahead and behind in class.</li>
+			<li>Cars in the pit lane are listed beside the map, not drawn on it.</li>
+			<li>Pit list: state and time in the pit, counted from when this page first saw the car there.</li>
+			<li>Car pointer: a line from the track's centre to our car.</li>
+			<li>Numbers show on hover, and always for us and the cars just ahead and behind in class.</li>
 		</ul>
 		<ul class="tm-notes"></ul>
 	<?php help_end('track-map-key'); ?>

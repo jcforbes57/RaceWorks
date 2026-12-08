@@ -1149,6 +1149,9 @@ button.rc-car:focus-visible { outline: 2px solid var(--yellow); outline-offset: 
 .rivals-table .rivals-conf-low { color: var(--text-3); }
 .ft-table thead th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
 .ft-table tr.ft-us-row td { background: var(--green-tint); font-weight: 700; }
+/* A figure that just changed: a faint tint that fades out. */
+@keyframes ft-chg { from { background-color: rgba(87, 166, 255, 0.18); } to { background-color: transparent; } }
+.ft-table td.ft-chg { animation: ft-chg 1.2s ease-out 1; }
 .ft-table tr.ft-us-row td:first-child { box-shadow: inset 3px 0 0 var(--green); }
 .ft-table tr.ft-ours td { background: var(--yellow-tint); }
 

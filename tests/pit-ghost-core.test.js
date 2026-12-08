@@ -7,78 +7,100 @@ function test(name, fn) {
 }
 function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + ' expected ' + b + ' ±' + tol + ', got ' + a); }
 const rel = (...pairs) => pairs.map(([car, s]) => ({ car, gapMs: s * 1000 }));
-const ids = (row) => row.items.map((i) => i.kind === 'car' ? i.car : i.kind);
+const ids = (row) => row.items.map((i) => i.kind === 'car' ? i.car : i.kind === 'ghost' ? 'ghost:' + i.id : i.kind);
+const G = (id, s) => ({ id, lossMs: s * 1000 });
 
-test('strip: cars sit by time gap, ahead on the left, our car and then the ghost in order', () => {
-	const r = P.stripRow(rel(['A', -20], ['B', -5], ['C', 10], ['D', 30], ['E', 90]), 60000, null, false);
-	assert.deepStrictEqual(ids(r), ['A', 'B', 'us', 'C', 'D', 'ghost', 'E']);
-	assert.strictEqual(r.place, 5, 'ahead of us: A B; between us and the ghost: C D; ghost is 5th');
-	const x = Object.fromEntries(r.items.map((i) => [i.kind === 'car' ? i.car : i.kind, i.x]));
-	const r0 = P.stripRow(rel(['A', -20], ['B', -5], ['C', 10], ['D', 30], ['E', 90]), 60000, null, false, { minShare: 0 });
-	near(r0.items[2].x - r0.items[1].x, (r0.items[3].x - r0.items[2].x) * 0.5, 1e-9, 'B is 5 s ahead, C 10 s behind: spacing follows time, not count');
-	assert.ok(x.us > x.B && x.C > x.us);
+test('layout: cars sit by time gap, ahead on the left, our car, then each action\'s ghost in time order', () => {
+	const r = P.layout(rel(['A', -20], ['B', -5], ['C', 10], ['D', 30], ['E', 90]), [G('now', 60), G('yellow', 25)], null, { minShare: 0 });
+	assert.deepStrictEqual(ids(r), ['A', 'B', 'us', 'C', 'ghost:yellow', 'D', 'ghost:now', 'E']);
+	const x = (n) => r.items.find((i) => ids({ items: [i] })[0] === n).x;
+	assert.ok(x('us') > x('B') && x('C') > x('us'));
+	near(x('us') - x('B'), (x('C') - x('us')) * 0.5, 1e-9, 'B is 5 s ahead, C 10 s behind: spacing follows time, not count');
 	assert.strictEqual(r.items[0].x, 0);
 	assert.strictEqual(r.items[r.items.length - 1].x, 1);
 });
 
-test('strip: a car at exactly the ghost\'s time is ahead of it, as pitGhost counts it', () => {
-	const r = P.stripRow(rel(['A', 60]), 60000, null, false);
-	assert.deepStrictEqual(ids(r), ['us', 'A', 'ghost']);
-	assert.strictEqual(r.place, 2);
+test('layout: a car at exactly a ghost\'s time is ahead of it, as pitGhost counts it', () => {
+	assert.deepStrictEqual(ids(P.layout(rel(['A', 60]), [G('now', 60)], null)), ['us', 'A', 'ghost:now']);
 });
 
-test('strip: a very long gap is shortened and flagged, not allowed to squash the cars', () => {
-	const r = P.stripRow(rel(['A', 5], ['B', 600]), 4000, null, false, { capS: 40, minShare: 0 });
-	const b = r.items.find((i) => i.car === 'B');
-	assert.strictEqual(b.broken, true);
-	assert.strictEqual(r.span, 5 + 40 + 0, 'us→ghost(4)→A(5): 5 s, then B capped to 40 s past A... ghost sits 4 s in');
-});
-
-test('strip: at most 6 cars ahead, and 6 behind the ghost; the rest are counted', () => {
+test('layout: about 4 cars ahead; behind us as far as the farthest ghost and 2 more; the rest are counted', () => {
 	const many = [];
 	for (let i = 1; i <= 10; i++) { many.push([`a${i}`, -i * 3]); many.push([`b${i}`, i * 20]); }
-	const r = P.stripRow(rel(...many), 50000, null, false);
-	assert.strictEqual(r.hiddenAhead, 4);
-	assert.strictEqual(r.items.filter((i) => i.car[0] === 'a').length, 6);
-	assert.deepStrictEqual(r.items.filter((i) => i.car[0] === 'a').map((i) => i.car), ['a6', 'a5', 'a4', 'a3', 'a2', 'a1'], 'the nearest six, farthest on the left');
-	const g = r.items.findIndex((i) => i.kind === 'ghost');
-	assert.strictEqual(r.items.length - 1 - g, 6, 'six cars past the ghost');
+	const r = P.layout(rel(...many), [G('now', 50), G('yellow', 25)], null);
+	assert.strictEqual(r.hiddenAhead, 6);
+	assert.deepStrictEqual(r.items.filter((i) => i.car[0] === 'a').map((i) => i.car), ['a4', 'a3', 'a2', 'a1'], 'the nearest four, farthest on the left');
+	const lastGhost = r.items.map((i) => i.kind).lastIndexOf('ghost');
+	assert.strictEqual(r.items.length - 1 - lastGhost, 2, 'b1 and b2 are before the 50 s ghost; two more follow it');
 	assert.strictEqual(r.items.filter((i) => i.car[0] === 'b').length + r.hiddenBehind, 10);
 });
 
-test('strip: cars a second apart are pushed apart enough to read, in the same order; far ones keep their proportions', () => {
-	const r = P.stripRow(rel(['A', -1.0], ['B', -0.5], ['C', 0.5], ['D', 55]), 60000, null, false, { minShare: 0.05, capS: 100 });
-	assert.deepStrictEqual(ids(r), ['A', 'B', 'us', 'C', 'D', 'ghost']);
-	for (let i = 1; i < r.items.length; i++) { if (r.items[i].t - r.items[i - 1].t <= 1) { assert.ok(r.items[i].x - r.items[i - 1].x >= 0.04, 'neighbours ' + i + ' apart by ' + (r.items[i].x - r.items[i - 1].x)); } }
+test('layout: cars a second apart are pushed apart enough to read, in the same order; far ones keep their proportions; no gap is shortened', () => {
+	const r = P.layout(rel(['A', -1.0], ['B', -0.5], ['C', 0.5], ['D', 55]), [G('now', 60)], null, { minShare: 0.05 });
+	assert.deepStrictEqual(ids(r), ['A', 'B', 'us', 'C', 'D', 'ghost:now']);
+	for (let i = 1; i < r.items.length; i++) { if (r.items[i].t - r.items[i - 1].t <= 1) { assert.ok(r.items[i].x - r.items[i - 1].x >= 0.04, 'neighbours ' + i + ' apart'); } }
 	assert.ok(r.items[4].x - r.items[3].x > 0.5, 'the 54.5 s gap to D still dominates');
+	assert.ok(r.items.every((i) => !('broken' in i)), 'no break marks');
 });
 
-test('strip: no cars at all is just us and the ghost', () => {
-	const r = P.stripRow([], 60000, null, false);
-	assert.deepStrictEqual(ids(r), ['us', 'ghost']);
-	assert.strictEqual(r.place, 1);
+test('layout: no cars at all is just us and the ghosts; no ghosts is just the cars', () => {
+	assert.deepStrictEqual(ids(P.layout([], [G('now', 60)], null)), ['us', 'ghost:now']);
+	assert.deepStrictEqual(ids(P.layout(rel(['A', 3]), [], null)), ['us', 'A']);
 });
 
-test('strip: after their stops the due cars move back by their loss, and the ghost may gain places', () => {
-	const g = { now: { rel: rel(['A', 30], ['B', 50], ['C', 110]) }, afterDue: { lossMs: { A: 70000, B: 70000 } } };
-	const s = P.strip(g, 60000);
-	assert.strictEqual(s.now.place, 3, 'A and B are ahead of a ghost at +60 s');
-	assert.strictEqual(s.after.place, 1, 'once both lose 70 s they are behind it');
-	assert.deepStrictEqual(ids(s.after), ['us', 'ghost', 'A', 'C', 'B']);
-	assert.ok(s.now.items.find((i) => i.car === 'A').due, 'marked due in the first row');
-	assert.ok(s.after.items.find((i) => i.car === 'A').due);
-	assert.strictEqual(s.now.items.find((i) => i.car === 'A').t, 30, 'not moved in the first row');
+test('layout: a car due to stop says where its stop drops it back to on the same axis', () => {
+	const r = P.layout(rel(['A', 30], ['B', 50], ['C', 110]), [G('now', 60)], { A: 70000, B: 70000 }, { minShare: 0 });
+	const a = r.items.find((i) => i.car === 'A'), b = r.items.find((i) => i.car === 'B'), c = r.items.find((i) => i.car === 'C');
+	assert.strictEqual(a.due, 70);
+	near(a.afterX, c.x - (c.x - b.x) * 0, 0.4, 'A (30 s) + 70 s = 100 s: between B (50) and C (110)');
+	assert.ok(a.afterX > b.x && a.afterX < c.x);
+	assert.strictEqual(c.due, null);
+	assert.strictEqual(c.afterX, undefined, 'a car not due has no after position');
+	const far = P.layout(rel(['A', 30], ['C', 110]), [G('now', 60)], { C: 70000 }).items.find((i) => i.car === 'C');
+	assert.strictEqual(far.afterX, 1, 'past the last car it is held at the end of the strip');
 });
 
-test('strip: nobody due is one row; no ghost numbers is null', () => {
-	assert.strictEqual(P.strip({ now: { rel: rel(['A', 3]) }, afterDue: null }, 60000).after, null);
-	assert.strictEqual(P.strip({ now: null, afterDue: null }, 60000), null);
-	assert.strictEqual(P.strip(null, 60000), null);
+test('dropsBehind: the cars now behind us that a stop leaves us behind, nearest first, three then a count', () => {
+	const r = rel(['X', -5], ['A', 4], ['B', 9], ['C', 20], ['D', 31], ['E', 90]);
+	assert.deepStrictEqual(P.dropsBehind(r, 60000), { cars: ['A', 'B', 'C'], more: 1 });
+	assert.deepStrictEqual(P.dropsBehind(r, 10000), { cars: ['A', 'B'], more: 0 });
+	assert.deepStrictEqual(P.dropsBehind(r, 1000), { cars: [], more: 0 }, 'a stop that costs less than the nearest gap loses nothing');
+	assert.strictEqual(P.dropsBehind(r, 60000, 3).cars.length + P.dropsBehind(r, 60000, 3).more + 1 + 1, P.placeFor(r, 60000), 'the count agrees with the place: 1 + X ahead + the cars dropped behind');
 });
 
-test('lanes: close labels stagger, spaced ones share a lane', () => {
-	assert.deepStrictEqual(P.lanes([0, 0.01, 0.02, 0.5, 0.9], 0.05), [0, 1, 2, 0, 0]);
-	assert.deepStrictEqual(P.lanes([0, 0.001, 0.002, 0.003], 0.05, 3), [0, 1, 2, 2], 'never more lanes than allowed');
+const act = (id, name, place) => ({ id, name, place });
+
+test('verdict: all the same place is a wash, nothing best, and says so', () => {
+	const v = P.verdict([act('now', 'Box now', 19), act('yellow', 'Box now under yellow', 19), act('laps', 'Box in 5 laps', 19)]);
+	assert.strictEqual(v.kind, 'wash');
+	assert.strictEqual(v.best, undefined);
+	assert.strictEqual(P.verdictText(v), 'No difference: every option rejoins P19');
+});
+
+test('verdict: one better than the rest is best, compared with Box now', () => {
+	const v = P.verdict([act('now', 'Box now', 19), act('yellow', 'Box now under yellow', 18), act('laps', 'Box in 5 laps', 19)]);
+	assert.deepStrictEqual([v.kind, v.best, v.place, v.gain], ['best', ['yellow'], 18, 1]);
+	assert.strictEqual(P.verdictText(v), 'Best: box now under yellow \u2192 P18 (one better than box now)');
+});
+
+test('verdict: a tie for best names every one of them; "best" is the place and nothing else', () => {
+	const v = P.verdict([act('now', 'Box now', 20), act('yellow', 'Box now under yellow', 18), act('laps', 'Box in 5 laps', 18), act('fuel', 'Fuel only', 19)]);
+	assert.deepStrictEqual(v.best, ['yellow', 'laps']);
+	assert.strictEqual(P.verdictText(v), 'Best: box now under yellow and box in 5 laps \u2192 P18 (two better than box now)');
+});
+
+test('verdict: when Box now is itself best, the others are compared by the worst', () => {
+	const v = P.verdict([act('now', 'Box now', 17), act('laps', 'Box in 5 laps', 19), act('fuel', 'Fuel only', 18)]);
+	assert.deepStrictEqual([v.best, v.vs, v.gain], [['now'], 'Box in 5 laps', 2]);
+});
+
+test('verdict: an action with no place is left out; one action alone is not compared; none is nothing', () => {
+	assert.strictEqual(P.verdict([act('now', 'Box now', 19), act('full', 'Full fill', undefined), act('fuel', 'Fuel only', 19)]).kind, 'wash', 'the missing one does not make a difference');
+	const one = P.verdict([act('now', 'Box now', 19), { id: 'full', name: 'Full fill', place: null }]);
+	assert.strictEqual(one.kind, 'single');
+	assert.strictEqual(P.verdictText(one), 'Box now \u2192 rejoin P19');
+	assert.strictEqual(P.verdict([]).kind, 'none');
+	assert.strictEqual(P.verdictText(P.verdict(null)), '');
 });
 
 test('ghost on track: by pace, the lap fraction less the loss over our lap', () => {
@@ -146,12 +168,6 @@ test('trail: the running total follows the car over the line and keeps only the 
 	assert.strictEqual(tr.length, 1, 'older than five minutes dropped');
 });
 
-test('arc: from the ghost forward to us, over the line when it wraps', () => {
-	const a = P.arcFracs(0.9, 0.1, 4);
-	[0.9, 0.95, 0.0, 0.05, 0.1].forEach((v, i) => near(a[i], v, 1e-9));
-	assert.strictEqual(P.arcFracs(0.2, 0.5, 3).length, 4);
-});
-
 test('cars between: those on the arc behind us, nearest first, across the line too', () => {
 	const cars = [{ car: 'A', frac: 0.05 }, { car: 'B', frac: 0.95 }, { car: 'C', frac: 0.8 }, { car: 'D', frac: 0.5 }, { car: 'E', frac: 0.2 }];
 	assert.deepStrictEqual(P.carsBetween(0.1, 0.85, cars), ['A', 'B'], 'ghost 0.85, us 0.1: A and B are on the way');
@@ -203,10 +219,105 @@ test('arc and cars between follow the driving direction in both outlines', () =>
 	assert.deepStrictEqual(P.carsBetween(0.3, 0.7, [{ car: 'A', frac: 0.5 }, { car: 'B', frac: 0.1 }], -1), ['A']);
 	// Across the line in the reversed outline: car 0.9, ghost 0.2 (it came down through 0.0); 0.05 and 0.95 are on the way, 0.5 is not.
 	assert.deepStrictEqual(P.carsBetween(0.9, 0.2, [{ car: 'A', frac: 0.05 }, { car: 'B', frac: 0.95 }, { car: 'C', frac: 0.5 }], -1).sort(), ['A', 'B']);
-	const arc = P.arcFracs(0.7, 0.3, 4, -1);
-	[0.7, 0.6, 0.5, 0.4, 0.3].forEach((v, i) => near(arc[i], v, 1e-9));
-	const fwd = P.arcFracs(0.3, 0.7, 4, 1);
-	[0.3, 0.4, 0.5, 0.6, 0.7].forEach((v, i) => near(fwd[i], v, 1e-9));
+	// The arc runs over the outline from the ghost to the car in driving order: in the outline's order, 0.3 → 0.7 either way.
+	assert.deepStrictEqual(P.arcEnds(0.7, 0.3, -1, 0.4), { from: 0.3, to: 0.7, whole: false, usLast: false });
+	assert.deepStrictEqual(P.arcEnds(0.3, 0.7, 1, 0.4), { from: 0.3, to: 0.7, whole: false, usLast: true });
+	assert.strictEqual(P.arcEnds(0.5, 0.5, 1, 1).whole, true, 'a full lap back is the whole lap');
+});
+
+
+// ── Actions ──
+const plan = { greenLossMs: 60000, greenNote: 'the sheet’s pit loss', cautionFactor: 1.6, cautionFromPlan: true, pitLaneMs: 20000, minStopMs: 30000, secsToFull: 50, secsToAdd: 20 };
+const byId = (list) => Object.fromEntries(list.map((a) => [a.id, a]));
+
+test('actions: box now costs the green pit loss and says where it came from', () => {
+	const a = byId(P.actions(plan));
+	assert.strictEqual(a.now.lossMs, 60000);
+	assert.ok(/60 s/.test(a.now.source) && /sheet/.test(a.now.source), a.now.source);
+});
+
+test('actions: a yellow stop costs less than green, by the plan’s caution factor', () => {
+	const a = byId(P.actions(plan));
+	assert.strictEqual(a.yellow.lossMs, 60000 / 1.6);
+	assert.ok(a.yellow.lossMs < a.now.lossMs);
+	assert.ok(/1\.6/.test(a.yellow.source) && /plan/.test(a.yellow.source));
+	assert.ok(/default/.test(byId(P.actions(Object.assign({}, plan, { cautionFromPlan: false }))).yellow.source), 'a default factor is said to be a default');
+});
+
+test('actions: fuel only is shorter than a full fill, each pit lane + the longer of the minimum stop and the fill', () => {
+	const a = byId(P.actions(plan));
+	assert.strictEqual(a.fuel.lossMs, 20000 + 30000, '20 s of fuel is under the 30 s minimum stop');
+	assert.strictEqual(a.full.lossMs, 20000 + 50000);
+	assert.ok(a.fuel.lossMs < a.full.lossMs);
+	assert.ok(/minimum stop/.test(a.fuel.source) && /tyres/.test(a.full.source));
+});
+
+test('actions: a figure the plan lacks leaves that ghost out and says what to set, never a number', () => {
+	let a = byId(P.actions(Object.assign({}, plan, { secsToFull: null, secsToAdd: null })));
+	assert.strictEqual(a.full.lossMs, null);
+	assert.strictEqual(a.fuel.lossMs, null);
+	assert.ok(/^Full fill: set the stop time in the plan/.test(a.full.why), a.full.why);
+	assert.strictEqual(a.now.lossMs, 60000, 'the others stand');
+	a = byId(P.actions(Object.assign({}, plan, { pitLaneMs: null })));
+	assert.strictEqual(a.full.lossMs, null);
+	assert.ok(/pit-lane time/.test(a.full.why));
+	a = byId(P.actions(Object.assign({}, plan, { greenLossMs: null })));
+	assert.deepStrictEqual([a.now.lossMs, a.yellow.lossMs, a.laps.lossMs], [null, null, null]);
+	a = byId(P.actions(Object.assign({}, plan, { cautionFactor: null })));
+	assert.strictEqual(a.yellow.lossMs, null);
+	assert.ok(/caution lap factor/.test(a.yellow.why));
+});
+
+test('actions: labels carry N', () => {
+	assert.deepStrictEqual(P.actions(plan).map((a) => a.label), ['Now', 'Yellow', '+5 laps', 'Fuel only', 'Full fill']);
+	const l = byId(P.actions(Object.assign({}, plan, { laps: 8 }))).laps;
+	assert.deepStrictEqual([l.label, l.name, l.laps], ['+8 laps', 'Box in 8 laps', 8]);
+});
+
+test('placeFor: a lower loss rejoins ahead of more cars', () => {
+	const r = rel(['A', -10], ['B', 20], ['C', 40], ['D', 70]);
+	assert.strictEqual(P.placeFor(r, 60000), 4);
+	assert.strictEqual(P.placeFor(r, 60000 / 1.6), 3, 'yellow: C is now ahead of us');
+	assert.strictEqual(P.placeFor(r, 40000), 4, 'a car at exactly the loss is ahead, as pitGhost counts');
+});
+
+test('project: rivals drift by their pace against ours, and a due stop costs them its loss', () => {
+	const r = rel(['A', 50], ['B', 30], ['C', 10]);
+	const p = P.project(r, { laps: 5, ourPaceMs: 100000, paceMs: { A: 99000, B: 100000 }, due: { B: { inLaps: 3, lossMs: 40000 } } });
+	const g = Object.fromEntries(p.rel.map((x) => [x.car, x.gapMs]));
+	assert.strictEqual(g.A, 50000 + 5 * -1000, 'A is a second a lap quicker: closes 5 s');
+	assert.strictEqual(g.B, 30000 + 40000, 'B holds our pace but stops within the 5 laps');
+	assert.strictEqual(g.C, 10000, 'no pace seen: held');
+	assert.strictEqual(p.held, 1);
+	const late = P.project(rel(['B', 30]), { laps: 5, ourPaceMs: 1, paceMs: { B: 1 }, due: { B: { inLaps: 6, lossMs: 40000 } } });
+	assert.strictEqual(late.rel[0].gapMs, 30000, 'a stop due after the N laps is not counted');
+});
+
+test('+N laps: the projected field gives a different place from now', () => {
+	const r = rel(['A', 50], ['B', 30], ['C', 10]);
+	const proj = P.project(r, { laps: 5, ourPaceMs: 100000, paceMs: { A: 99000, B: 100000, C: 100000 }, due: { B: { inLaps: 3, lossMs: 40000 } } }).rel;
+	assert.strictEqual(P.placeFor(r, 60000), 4);
+	assert.strictEqual(P.placeFor(proj, 60000), 3, 'B has stopped in the meantime: we rejoin ahead of it');
+});
+
+test('actions: each ghost is drawn on the map at the loss its strip row uses', () => {
+	P.actions(Object.assign({}, plan, { laps: 5 })).forEach((a) => {
+		assert.strictEqual(a.offsetMs, a.lossMs, a.id);
+	});
+	const laps = byId(P.actions(plan)).laps, now = byId(P.actions(plan)).now;
+	assert.strictEqual(laps.offsetMs, now.offsetMs, 'a stop in 5 laps is the same stretch of track behind us as a stop now');
+	assert.strictEqual(byId(P.actions(Object.assign({}, plan, { secsToFull: null }))).full.offsetMs, null);
+});
+
+test('compareItem: the place with the stop loss it was worked at', () => {
+	assert.strictEqual(P.compareItem({ label: 'Now', place: 19, lossMs: 52000 }), 'Now P19 (52 s)');
+	assert.strictEqual(P.compareItem({ label: 'Yellow', place: 14, lossMs: 31200 }), 'Yellow P14 (31 s)');
+});
+
+test('readPick: what a person saved, or the defaults', () => {
+	assert.deepStrictEqual(P.readPick(null), { on: ['now', 'yellow', 'laps'], laps: 5 });
+	assert.deepStrictEqual(P.readPick({ on: ['full', 'bogus'], laps: 8 }), { on: ['full'], laps: 8 });
+	assert.strictEqual(P.readPick({ on: [], laps: 99 }).laps, 5);
 });
 
 console.log(passed + ' passed');

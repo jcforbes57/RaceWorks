@@ -357,5 +357,17 @@
 		};
 	}
 
-	return { Session: Session, toMs: toMs, fields: fields, gap: gap, fmtGap: fmtGap, gapColumn: gapColumn, trend: trend, around: around, pitGhost: pitGhost };
+	/**
+	 * Which cells of a table row changed: the indexes where `next` differs from `prev`.
+	 * A row with no `prev` (first draw, or a car new to the table) has no changes: it
+	 * is new, not changed.
+	 */
+	function changedCells(prev, next) {
+		if (!prev) { return []; }
+		var out = [];
+		next.forEach(function (v, i) { if (prev[i] !== v) { out.push(i); } });
+		return out;
+	}
+
+	return { Session: Session, changedCells: changedCells, toMs: toMs, fields: fields, gap: gap, fmtGap: fmtGap, gapColumn: gapColumn, trend: trend, around: around, pitGhost: pitGhost };
 }));

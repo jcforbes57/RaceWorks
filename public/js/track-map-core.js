@@ -87,20 +87,128 @@
 		return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 	}
 
+	// ── The racing line ─────────────────────────────────────────────────────
+	// Between fixes a car is drawn on a plausible line, not the centre line:
+	// toward the inside of each corner by up to RL_MAX of the drawn road's
+	// half-width, eased in and out along the lap, so a dot and the ghost arc
+	// hug a hairpin's inside the way a car does, and never leave the road.
+
+	/** The drawn road's width as a share of the outline's larger extent (track-map-draw.js drawRoad). */
+	var ROAD_W = 0.014;
+	/** The racing line goes at most this share of the road's half-width off the centre (the rest keeps the drawn line inside the road). */
+	var RL_MAX = 0.85;
+	/** Metres between the racing line's samples. */
+	var RL_STEP = 5;
+	/** A corner this tight (metres radius) or tighter is taken at the full inside; wider ones less, in proportion. */
+	var RL_RADIUS = 60;
+	/** Metres either side a corner's inside is eased in and out over. */
+	var RL_EASE = 40;
+
+	/** The outline's larger extent, metres (the scale drawRoad draws the road at). */
+	function extent(track) {
+		var xs = track.pts.map(function (p) { return p[0]; }), ys = track.pts.map(function (p) { return p[1]; });
+		return Math.max(Math.max.apply(null, xs) - Math.min.apply(null, xs), Math.max.apply(null, ys) - Math.min.apply(null, ys), 1);
+	}
+
+	/** Half the drawn road's width, metres. */
+	function roadHalf(track) { return extent(track) * ROAD_W / 2; }
+
+	function angleDiff(a, b) { var d = b - a; while (d > Math.PI) { d -= 2 * Math.PI; } while (d <= -Math.PI) { d += 2 * Math.PI; } return d; }
+
+	/** Smooth a closed loop of samples by a moving average w samples either side. */
+	function smoothLoop(v, w) {
+		var n = v.length, out = new Array(n), sum = 0, i;
+		if (w < 1 || n < 3) { return v.slice(); }
+		w = Math.min(w, Math.floor((n - 1) / 2));
+		for (i = -w; i <= w; i++) { sum += v[(i + n) % n]; }
+		for (i = 0; i < n; i++) {
+			out[i] = sum / (2 * w + 1);
+			sum += v[(i + w + 1) % n] - v[(i - w + n) % n];
+		}
+		return out;
+	}
+
+	/**
+	 * The racing line, worked out once per outline and kept on it: n samples
+	 * round the lap, each the centre point, the unit left normal and the
+	 * offset to the left (negative: right) the line takes there. max: the
+	 * largest offset (RL_MAX × the road's half-width).
+	 */
+	function racingLine(track) {
+		if (track.rl) { return track.rl; }
+		var L = track.length, n = Math.max(16, Math.min(4000, Math.ceil(L / RL_STEP))), step = L / n;
+		var max = roadHalf(track) * RL_MAX, i;
+		var head = [], c = [], nl = [];
+		var dh = Math.max(step, 10) / L;
+		for (i = 0; i < n; i++) {
+			var f = i / n, a = pointAt(track, f - dh), b = pointAt(track, f + dh), len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+			c.push(pointAt(track, f));
+			head.push(Math.atan2(b[1] - a[1], b[0] - a[0]));
+			nl.push([-(b[1] - a[1]) / len, (b[0] - a[0]) / len]);
+		}
+		// Curvature (+: turning left), over a window either side, then the offset toward the inside.
+		var w = Math.max(1, Math.round(25 / step)), want = [];
+		for (i = 0; i < n; i++) {
+			var k = angleDiff(head[(i - w + n) % n], head[(i + w) % n]) / (2 * w * step);
+			want.push((k > 0 ? 1 : -1) * Math.min(1, Math.abs(k) * RL_RADIUS) * max);
+		}
+		var ease = Math.max(1, Math.round(RL_EASE / step));
+		var off = smoothLoop(smoothLoop(want, ease), ease).map(function (o) { return Math.max(-max, Math.min(max, o)); });
+		track.rl = { n: n, c: c, nl: nl, off: off, max: max, half: roadHalf(track) };
+		return track.rl;
+	}
+
+	/** The racing line's offset (metres left of the centre line) at a fraction of the lap, interpolated. */
+	function lineOffset(track, frac) {
+		var rl = racingLine(track), x = (frac - Math.floor(frac)) * rl.n, i = Math.floor(x) % rl.n, t = x - Math.floor(x);
+		return rl.off[i] * (1 - t) + rl.off[(i + 1) % rl.n] * t;
+	}
+
+	/** The unit left normal of the outline at a fraction of the lap. */
+	function normalAt(track, frac) {
+		var rl = racingLine(track), x = (frac - Math.floor(frac)) * rl.n, i = Math.floor(x) % rl.n, t = x - Math.floor(x);
+		var a = rl.nl[i], b = rl.nl[(i + 1) % rl.n], nx = a[0] * (1 - t) + b[0] * t, ny = a[1] * (1 - t) + b[1] * t, len = Math.hypot(nx, ny) || 1;
+		return [nx / len, ny / len];
+	}
+
+	/**
+	 * The point at a fraction of the lap, lat metres left of the centre line
+	 * (lat undefined: on the racing line). Never further off than the racing
+	 * line's max, so always on the drawn road.
+	 */
+	function lineAt(track, frac, lat) {
+		var rl = racingLine(track), o = lat === undefined || lat === null ? lineOffset(track, frac) : Math.max(-rl.max, Math.min(rl.max, lat));
+		var p = pointAt(track, frac), nv = normalAt(track, frac);
+		return [p[0] + nv[0] * o, p[1] + nv[1] * o];
+	}
+
+	/**
+	 * The racing line from fraction a forward to fraction b (whole: a == b is
+	 * the whole lap), as [x, y] points every RL_STEP metres or so.
+	 */
+	function lineStretch(track, a, b, whole) {
+		var rl = racingLine(track), span = (b - a) - Math.floor(b - a);
+		if (span === 0 && whole) { span = 1; }
+		var k = Math.max(1, Math.ceil(span * rl.n)), out = [];
+		for (var i = 0; i <= k; i++) { out.push(lineAt(track, a + span * i / k)); }
+		return out;
+	}
+
 	/**
 	 * The outline point nearest [x, y] (projected onto its segment):
-	 * { frac: the fraction of the lap there, offset: metres from [x, y] to it, point: [x, y] of it }.
+	 * { frac: the fraction of the lap there, offset: metres from [x, y] to it, point: [x, y] of it,
+	 * side: 1 when [x, y] is left of the outline's direction, −1 right }.
 	 */
 	function project(track, x, y) {
-		var pts = track.pts, n = pts.length, best = Infinity, at = 0, pt = pts[0];
+		var pts = track.pts, n = pts.length, best = Infinity, at = 0, pt = pts[0], side = 1;
 		for (var i = 0; i < n; i++) {
 			var a = pts[i], b = pts[(i + 1) % n];
 			var dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy;
 			var t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / len2)) : 0;
 			var d = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
-			if (d < best) { best = d; at = track.cum[i] + t * Math.sqrt(len2); pt = [a[0] + t * dx, a[1] + t * dy]; }
+			if (d < best) { best = d; at = track.cum[i] + t * Math.sqrt(len2); pt = [a[0] + t * dx, a[1] + t * dy]; side = dx * (y - a[1]) - dy * (x - a[0]) >= 0 ? 1 : -1; }
 		}
-		return { frac: (at / track.length) % 1, offset: best, point: pt };
+		return { frac: (at / track.length) % 1, offset: best, point: pt, side: side };
 	}
 
 	/** The fraction of the lap at the outline point nearest [x, y]. */
@@ -214,9 +322,161 @@
 		return c.inPit && c.pitPhase !== 'exited' ? 'in pit' : null;
 	}
 
+	function insideLoop(pts, x, y) {
+		var c = false;
+		for (var i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+			var a = pts[i], b = pts[j];
+			if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) { c = !c; }
+		}
+		return c;
+	}
+
+	/**
+	 * The point a car pointer starts from, on the plane: the area centroid of the outline (shoelace), worked out once
+	 * per outline. When the centroid falls outside the enclosed area (a horseshoe), the nearest point inside it.
+	 */
+	function centre(track) {
+		if (track.centreXY) { return track.centreXY; }
+		var pts = track.pts, n = pts.length, a2 = 0, cx = 0, cy = 0;
+		for (var i = 0; i < n; i++) {
+			var p = pts[i], q = pts[(i + 1) % n], cr = p[0] * q[1] - q[0] * p[1];
+			a2 += cr; cx += (p[0] + q[0]) * cr; cy += (p[1] + q[1]) * cr;
+		}
+		var at;
+		if (Math.abs(a2) < 1e-9) {
+			at = [pts.reduce(function (m, p) { return m + p[0]; }, 0) / n, pts.reduce(function (m, p) { return m + p[1]; }, 0) / n];
+		} else {
+			at = [cx / (3 * a2), cy / (3 * a2)];
+		}
+		if (!insideLoop(pts, at[0], at[1])) {
+			var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; });
+			var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+			var best = null, bestD = Infinity, N = 60;
+			for (var gx = 0; gx <= N; gx++) {
+				for (var gy = 0; gy <= N; gy++) {
+					var x = x0 + (x1 - x0) * gx / N, y = y0 + (y1 - y0) * gy / N;
+					if (!insideLoop(pts, x, y)) { continue; }
+					var d = Math.hypot(x - at[0], y - at[1]);
+					if (d < bestD) { bestD = d; best = [x, y]; }
+				}
+			}
+			if (best) { at = best; }
+		}
+		track.centreXY = at;
+		return at;
+	}
+
+	/**
+	 * How a map treats a car by its class. setting: 'all', 'focus' (the focused car's class) or a class id.
+	 * Returns { shown, muted }: every car is shown; with one class picked the other classes are muted
+	 * (drawn faded, still in their class colour). No focused class, or no setting, is all.
+	 */
+	function classTreatment(classId, focusClassId, setting) {
+		var pick = setting === 'focus' ? focusClassId : setting;
+		if (!pick || pick === 'all') { return { shown: true, muted: false }; }
+		return { shown: true, muted: String(classId) !== String(pick) };
+	}
+
+	/** The class ids in colour order: the focused car's class first, the rest as given. */
+	function classOrder(ids, focusClassId) {
+		var rest = ids.filter(function (id) { return String(id) !== String(focusClassId); });
+		return ids.some(function (id) { return String(id) === String(focusClassId); }) ? [focusClassId].concat(rest) : rest;
+	}
+
+	/**
+	 * The class control both maps show: "All", then each class with its car count, the focused car's class first
+	 * (value 'focus', which follows the Focus dropdown) and the rest as given. classes: [{ id, name, count }] in any order.
+	 * Each carries index, the colour the class is drawn in (its place in classOrder).
+	 */
+	function classChips(classes, focusClassId) {
+		var order = classOrder(classes.map(function (k) { return k.id; }), focusClassId);
+		var total = classes.reduce(function (n, k) { return n + k.count; }, 0);
+		var items = [{ value: 'all', label: 'All ' + total, index: null }];
+		order.forEach(function (id, i) {
+			var k = classes.filter(function (x) { return x.id === id; })[0];
+			items.push({ value: String(id) === String(focusClassId) ? 'focus' : String(id), label: k.name + ' ' + k.count, index: i });
+		});
+		return items;
+	}
+
+	/** A saved setting that names a class nobody is in is All. ids: the classes on the map now. */
+	function classSettingFor(setting, ids) {
+		if (!setting || setting === 'all' || setting === 'focus') { return setting || 'all'; }
+		return ids.some(function (id) { return String(id) === String(setting); }) ? setting : 'all';
+	}
+
+	// ── The pit column ──────────────────────────────────────────────────────
+
+	var PIT_STATE = { entered: 'entered', 'in box': 'box', exiting: 'out', 'in pit': 'pit' };
+
+	/**
+	 * When each car went into the pit lane, as this page saw it: prev { number: ms } carried on for the cars still
+	 * in the pit (pitted: their numbers), a car newly in the pit stamped nowMs, a car that left forgotten.
+	 */
+	function pitSince(prev, pitted, nowMs) {
+		var out = {};
+		(pitted || []).forEach(function (n) { out[String(n)] = prev && typeof prev[String(n)] === 'number' ? prev[String(n)] : nowMs; });
+		return out;
+	}
+
+	function mmss(ms) {
+		var t = Math.max(Math.floor(ms / 1000), 0);
+		return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2);
+	}
+
+	/**
+	 * The rows of the pit column. cars: [{ number, classId, phase (a pitOf value) }], the cars in the pit lane now.
+	 * o: { since (pitSince), nowMs, ourNo, focusNo, focusClassId, setting (the class setting: the same filter as the dots),
+	 *      max (rows shown, default 8) }.
+	 * Our car, then the focus car, then the longest in the pit first; a class the setting mutes on the map is left out of the list (ours and
+	 * the focus car never are). Returns { rows: [{ number, classId, state, time, text, role: 'us'|'focus'|'other' }],
+	 * more: [rows past max] }.
+	 */
+	function pitColumn(cars, o) {
+		var ourNo = o.ourNo === undefined || o.ourNo === null ? null : String(o.ourNo);
+		var focusNo = o.focusNo === undefined || o.focusNo === null ? null : String(o.focusNo);
+		var rows = (cars || []).map(function (c) {
+			var n = String(c.number), since = o.since && typeof o.since[n] === 'number' ? o.since[n] : o.nowMs;
+			var state = PIT_STATE[c.phase] || 'pit', time = mmss(o.nowMs - since);
+			return { number: n, classId: c.classId, state: state, time: time, text: '#' + n + ' ' + state + ' ' + time, ms: o.nowMs - since,
+				role: n === ourNo ? 'us' : n === focusNo ? 'focus' : 'other' };
+		}).filter(function (r) { return r.role !== 'other' || !classTreatment(r.classId, o.focusClassId, o.setting).muted; });
+		var rank = { us: 0, focus: 1, other: 2 };
+		rows.sort(function (a, b) { return rank[a.role] - rank[b.role] || b.ms - a.ms || (a.number < b.number ? -1 : 1); });
+		var max = o.max === undefined ? 8 : o.max;
+		return { rows: rows.slice(0, max), more: rows.slice(max) };
+	}
+
+	/**
+	 * Which side of a map the pit column goes on: the side the outline leaves empty. stage and view: { w, h } of
+	 * the box and of the outline's viewBox. A box wider than the outline has room on the right; a taller one,
+	 * below. With less than minPx spare either way the column takes the right and the map gives way a little.
+	 */
+	function pitSide(stage, view, minPx) {
+		var min = minPx === undefined ? 100 : minPx;
+		if (!(stage.w > 0 && stage.h > 0 && view.w > 0 && view.h > 0)) { return 'right'; }
+		var spareW = stage.w - stage.h * view.w / view.h, spareH = stage.h - stage.w * view.h / view.w;
+		if (spareW >= min) { return 'right'; }
+		if (spareH >= min * 0.6) { return 'bottom'; }
+		return 'right';
+	}
+
+	/**
+	 * Which labels to draw when cars are close: items [{ key, x, y }] in the order of importance (ours first);
+	 * one is kept unless a kept one is within minDist, so of two overlapping labels the less important goes.
+	 * Returns the kept keys.
+	 */
+	function labelsKept(items, minDist) {
+		var kept = [];
+		items.forEach(function (it) {
+			if (!kept.some(function (k) { return Math.hypot(k.x - it.x, k.y - it.y) < minDist; })) { kept.push(it); }
+		});
+		return kept.map(function (k) { return k.key; });
+	}
+
 	return {
-		CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
-		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
+		pitSince: pitSince, pitColumn: pitColumn, pitSide: pitSide, labelsKept: labelsKept, classChips: classChips, classSettingFor: classSettingFor, classTreatment: classTreatment, classOrder: classOrder, centre: centre, CLAMP: CLAMP, OVERDUE: OVERDUE, GREEN_SLOW: GREEN_SLOW, PIT_LAP: PIT_LAP, RECENT: RECENT, CAUTION_PACE: CAUTION_PACE, DEAD_RECKON_MAX_MS: DEAD_RECKON_MAX_MS,
+		build: build, toXY: toXY, toLatLon: toLatLon, pointAt: pointAt, ROAD_W: ROAD_W, roadHalf: roadHalf, racingLine: racingLine, lineOffset: lineOffset, lineAt: lineAt, lineStretch: lineStretch, fractionAt: fractionAt, project: project, headingAt: headingAt, aheadOf: aheadOf,
 		expectedLapMs: expectedLapMs, estimate: estimate, lapInCaution: lapInCaution, hasFix: hasFix, pitOf: pitOf
 	};
 }));

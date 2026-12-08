@@ -130,6 +130,63 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 		});
 		assert.deepStrictEqual(out, []);
 	});
+
+	// The pace chips in Battle and Cars closing at their longest text: on one line and whole in any window width (the Battle table and the closing list scroll sideways), never cut.
+	const chip = (level, text) => '<span class="pace-chip pace-' + level + '" title="detail">' + text + '</span>';
+	const longest = '\u25b2 12.8 s/lap faster \u2197 \u00b7 catches us L174';
+	const chips = '<div class="dock-body" id="chips" style="height:400px"><div class="competitor-window" data-window="battle"><div class="cw-body">'
+		+ '<div class="table-scroll"><table class="grid battle-table"><tbody><tr><td class="mono">#314 GTO</td><td class="num mono">+105.3</td><td class="pace-cell">' + chip('bad', longest) + '</td><td class="num">2:26.6</td></tr></tbody></table></div>'
+		+ '<ul class="closing-list"><li class="closing-row closing-red"><strong class="mono">#282</strong><span class="muted">GTO</span><span class="mono">132 s</span><span class="closing-chip">' + chip('bad', longest) + '</span></li></ul>'
+		+ '</div></div></div>';
+	await page.setContent('<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark">' + chips + '</div></body>');
+	for (const w of [1100, 600, 380]) {
+		await test('no pace chip is clipped in a ' + w + ' px window', async () => {
+			const clipped = await page.evaluate((width) => {
+				document.getElementById('chips').style.width = width + 'px';
+				const bad = [];
+				document.querySelectorAll('.pace-chip').forEach((e) => {
+					if (e.scrollWidth > e.clientWidth + 1) { bad.push('overflows itself: ' + e.textContent); }
+					// One line, trend arrow and all: a chip taller than a line has wrapped.
+					const line = parseFloat(getComputedStyle(e).lineHeight);
+					if (e.getBoundingClientRect().height > line * 1.5) { bad.push('wrapped: ' + e.textContent); }
+					// In the closing list a chip wider than the window scrolls with the list, which must reach it.
+					const list = e.closest('.closing-list');
+					if (list && list.scrollWidth + 1 < e.getBoundingClientRect().right - list.getBoundingClientRect().left) { bad.push('out of reach: ' + e.textContent); }
+				});
+				return bad;
+			}, w);
+			assert.deepStrictEqual(clipped, []);
+		});
+	}
+
+	// A map sits in the middle of the room its window has left, tall and narrow or short and wide: the stage ends where
+	// the lane line and help begin, and the drawn outline is centred in it.
+	const draw = fs.readFileSync(path.join(__dirname, '../../public/js/track-map-draw.js'), 'utf8');
+	for (const [w, h] of [[360, 800], [1000, 300]]) {
+		await test('the track map is centred in the free room of a ' + w + ' x ' + h + ' window', async () => {
+			await page.setContent('<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark"><div class="dock-body" style="width:' + w + 'px;height:' + h + 'px">'
+				+ '<details class="track-map" open data-window="track-map"><summary class="tm-head"><h2>Track map</h2></summary>'
+				+ '<div class="tm-bar"><div class="tm-classes"><button class="btn btn-small">ALL</button><button class="btn btn-small">GTO</button></div></div>'
+				+ '<div class="tm-stage"><svg class="tm-svg"></svg></div><p class="tm-lane muted small">Pit lane: #10 exiting.</p>'
+				+ '<details class="help"><summary>i</summary><div class="help-body"><p>' + 'Long help text. '.repeat(80) + '</p></div></details></details></div></div></body>');
+			await page.addScriptTag({ content: draw });
+			await page.evaluate(() => {
+				const d = document.querySelector('details.track-map'), svg = d.querySelector('.tm-svg');
+				window.TrackMapDraw.drawRoad(svg, { pts: [[0, 0], [400, 0], [400, 100], [0, 100]] });
+				window.TrackMapDraw.fitStage(d, d.querySelector('.tm-stage'), 80, () => true);
+			});
+			await page.waitForTimeout(200);
+			const m = await page.evaluate(() => {
+				const stage = document.querySelector('.tm-stage').getBoundingClientRect(), svg = document.querySelector('.tm-svg').getBoundingClientRect();
+				const lane = document.querySelector('.tm-lane').getBoundingClientRect(), helpEnd = document.querySelector('details.help > summary').getBoundingClientRect().bottom, host = document.querySelector('.dock-body').getBoundingClientRect();
+				const vb = document.querySelector('.tm-svg').viewBox.baseVal, sc = Math.min(svg.width / vb.width, svg.height / vb.height);
+				const drawnTop = svg.top + (svg.height - vb.height * sc) / 2, drawnBottom = drawnTop + vb.height * sc;
+				return { helpEnd, stageBottom: stage.bottom, laneTop: lane.top, hostBottom: host.bottom, above: drawnTop - stage.top, below: stage.bottom - drawnBottom };
+			});
+			assert(m.helpEnd <= m.hostBottom + 1, 'the lane line and help summary are inside the window, so the stage did not take more than its room: ' + JSON.stringify(m));
+			assert(Math.abs(m.above - m.below) < 3, 'equal room above and below the outline: ' + JSON.stringify(m));
+		});
+	}
 	await browser.close();
 	console.log(counts.passed + ' passed');
 })();
