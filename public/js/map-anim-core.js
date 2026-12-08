@@ -6,13 +6,21 @@
  * ALONG the outline, never across the infield. Each car keeps a continuous
  * ("unwrapped") fraction, so 0.99 → 0.01 is forward across the line.
  *
- * observe() takes a new fix. Its speed, in laps per second, comes from the
- * last two fixes; else from the speed the fix reports; else from the pace
- * the caller gives (the car's green lap). advance() then moves the displayed
- * fraction toward target = fix + speed × age, the age capped at EXTRAP_MAX_MS
- * so a car whose fixes stop does not run on forever. The dot eases to a new
- * fix over about a second (TAU_MS is the time constant) and never moves
- * backwards: a fix behind the dot holds it until the target catches up.
+ * observe() takes a new fix, timed by when it was taken (fixMs, e.g. our
+ * logger's sample time) or else by when it arrived. The car's speed, in laps
+ * per second, is measured between its fixes and smoothed (SPEED_BLEND);
+ * before there are two, it is the speed the fix reports, else the pace the
+ * caller gives (the car's green lap). The target is where the car is meant
+ * to be now: fix + speed × age, the age capped at EXTRAP_MAX_MS so a car
+ * whose fixes stop does not run on forever.
+ *
+ * advance() moves the dot like a phase-locked follower: it runs at the
+ * car's speed plus the gap to the target over CONVERGE_S, so a new fix bends
+ * its speed and it closes the gap over a few seconds, never jumping or
+ * surging. Its speed changes smoothly (SPEED_TAU_MS) and stays between
+ * MIN_RATE and MAX_RATE of the car's: a moving dot never stalls and never
+ * moves backwards, and a dot ahead of its fix slows until the fix catches
+ * up.
  *
  * With an outline, every car is drawn ON the road, moving and at rest. Along
  * the lap it is placed by fraction (a GPS fix far off the outline: the
@@ -32,12 +40,21 @@
 }(typeof self !== 'undefined' ? self : this, function () {
 	'use strict';
 
-	/** A fix is run on from by at most this much age. */
-	var EXTRAP_MAX_MS = 5000;
+	/** A fix is run on from by at most this much age (Red Mist sends every 2 s, every 5 s in a replay; our logger's fix arrives up to 4 s old). */
+	var EXTRAP_MAX_MS = 8000;
 	/** A car whose fix hasn't changed for this long while moving is stale. */
 	var STALE_MS = 10000;
-	/** The easing time constant: 95% of a correction is made in 3 × this. */
+	/** The easing time constant of the dot's place across the road: 95% of a correction is made in 3 × this. */
 	var TAU_MS = 250;
+	/** The dot closes the gap to its target at gap / CONVERGE_S on top of the car's speed: 63% of a correction is made in CONVERGE_S, 86% in twice it. */
+	var CONVERGE_S = 2;
+	/** A dot whose target is still (a pit-lane car, a fix that has stopped) closes on it faster, in about this. */
+	var STILL_CONVERGE_S = 0.8;
+	/** The dot's speed eases to the speed it wants with this time constant, so a new fix never steps its speed. */
+	var SPEED_TAU_MS = 500;
+	/** While the car runs on, the dot runs at no less than MIN_RATE and no more than MAX_RATE of the car's speed. */
+	var MIN_RATE = 0.4;
+	var MAX_RATE = 1.8;
 	/** A correction larger than this share of the lap is a jump (new session, GPS fault): snap. */
 	var SNAP_FRAC = 0.2;
 	/** Two fixes closer than this in time say nothing of speed (the same moment), further than this say too little. */
@@ -47,8 +64,8 @@
 	var LAT_FADE_MS = 1200;
 	/** A step of the clock over this is a pause (hidden tab): the car doesn't lurch through it. */
 	var MAX_STEP_MS = 250;
-	/** How much of a newly measured speed replaces the last (the rest smooths out GPS jitter). */
-	var SPEED_BLEND = 0.6;
+	/** How much of a newly measured speed replaces the last (the rest smooths out GPS and arrival-time jitter). */
+	var SPEED_BLEND = 0.5;
 
 	/** The signed shortest way from fraction a to fraction b, in (−0.5, 0.5]. */
 	function wrapDelta(a, b) {
@@ -58,13 +75,13 @@
 	}
 
 	function newCar() {
-		return { mode: null, d: 0, anchor: 0, anchorMs: 0, v: 0, xy: null, fixXY: null, sig: null, est: false, pit: false, lat: null, resid: 0, fixLat: null, changeMs: 0, moving: true, stale: false, lastMs: null };
+		return { mode: null, d: 0, anchor: 0, anchorMs: 0, v: 0, u: null, xy: null, fixXY: null, sig: null, est: false, pit: false, lat: null, resid: 0, fixLat: null, changeMs: 0, moving: true, stale: false, lastMs: null };
 	}
 
 	/**
 	 * A page's car spec as observe() takes it. spec: { lat, lon } (GPS) or
 	 * { frac } (an estimate), pit, stale, moving, speedMps (m/s), speedMph,
-	 * paceLapsPerS. track: { pointAt(frac), project(x, y) → { frac }, toXY(lat, lon), length }
+	 * paceLapsPerS, fixMs (when the fix was taken, on the caller's clock). track: { pointAt(frac), project(x, y) → { frac }, toXY(lat, lon), length }
 	 * for a map with an outline, else null; toXY(lat, lon): the plane a map
 	 * with no outline lays fixes on. On an outline every fix gets a fraction
 	 * (a GPS fix that of the outline point nearest it, however far off), so
@@ -72,6 +89,7 @@
 	 */
 	function fixFrom(spec, track, toXY) {
 		var f = { pit: !!spec.pit, stale: !!spec.stale, moving: spec.moving };
+		if (typeof spec.fixMs === 'number' && isFinite(spec.fixMs)) { f.fixMs = spec.fixMs; }
 		var mps = spec.speedMps > 0 ? spec.speedMps : spec.speedMph > 0 ? spec.speedMph * 0.44704 : 0;
 		if (track && mps > 0) { f.speed = mps / track.length; }
 		if (spec.paceLapsPerS > 0) { f.pace = spec.paceLapsPerS; }
@@ -98,7 +116,8 @@
 	 *   pit: in the pit lane (no run-on),
 	 *   sig: identifies a GPS fix (e.g. 'lat,lon'): the same sig again is the same fix, not a new one. Omit for estimates, every one new,
 	 *   speed: laps per second the fix reports, or null; pace: laps per second the car's pace gives, or null,
-	 *   moving: false when it reports itself stopped (a still car is not stale), stale: the source marks it stale
+	 *   moving: false when it reports itself stopped (a still car is not stale), stale: the source marks it stale,
+	 *   fixMs: when the fix was taken, on nowMs's clock (omit: when it arrived, nowMs)
 	 * } (fixFrom builds one). track: { pointAt(frac) → [x, y] } (null with no outline).
 	 */
 	function observe(car, fix, nowMs, track) {
@@ -121,35 +140,43 @@
 			return car;
 		}
 		var f = fix.frac;
+		var fixMs = typeof fix.fixMs === 'number' ? Math.min(fix.fixMs, nowMs) : nowMs;
 		// Where across the road the fix is, against the racing line there (track.lineOffset): drawn at the fix, fading back onto the line.
 		car.fixLat = typeof fix.lat === 'number' ? fix.lat : null;
 		car.resid = car.fixLat !== null && track.lineOffset ? car.fixLat - track.lineOffset(f) : 0;
 		car.residMs = nowMs;
 		if (car.mode !== 'track') {
-			car.d = car.anchor = f;
+			car.anchor = f;
 			car.v = car.pit ? 0 : fix.speed > 0 ? fix.speed : fix.pace > 0 ? fix.pace : 0;
 			car.haveV = false;
 			car.mode = 'track';
-			car.anchorMs = nowMs;
+			car.anchorMs = fixMs;
+			car.d = target(car, nowMs);
+			car.u = null;
 			return car;
 		}
 		var fu = car.anchor + wrapDelta(car.anchor, f);
-		var dt = (nowMs - car.anchorMs) / 1000, step = fu - car.anchor;
-		// The step from an estimate to a GPS fix (or back) is the two sources disagreeing, not the car's speed.
-		var measured = !switched && dt >= MIN_SPEED_DT_S && dt <= MAX_SPEED_DT_S && step >= 0 && step < 0.5 ? step / dt : null;
-		if (car.pit) {
+		var dt = (fixMs - car.anchorMs) / 1000, step = fu - car.anchor;
+		// The step from an estimate to a GPS fix (or back) is the two sources disagreeing, not the car's speed;
+		// a jump (a placeholder fix, a GPS fault) says nothing of it either, and the speed is learnt afresh.
+		var jump = Math.abs(step) > SNAP_FRAC;
+		var measured = !switched && !jump && dt >= MIN_SPEED_DT_S && dt <= MAX_SPEED_DT_S && step >= 0 ? step / dt : null;
+		if (jump) {
+			car.v = car.pit ? 0 : fix.speed > 0 ? fix.speed : fix.pace > 0 ? fix.pace : 0;
+			car.haveV = false;
+		} else if (car.pit) {
 			car.v = 0;
 			car.haveV = false;
 		} else if (measured !== null) {
 			car.v = car.haveV ? car.v * (1 - SPEED_BLEND) + measured * SPEED_BLEND : measured;
 			car.haveV = true;
-		} else if (fix.speed > 0) {
+		} else if (!car.haveV && fix.speed > 0) {
 			car.v = fix.speed;
 		} else if (fix.pace > 0 && !(car.v > 0)) {
 			car.v = fix.pace;
 		}
 		car.anchor = fu;
-		car.anchorMs = nowMs;
+		car.anchorMs = fixMs;
 		return car;
 	}
 
@@ -177,6 +204,23 @@
 	}
 
 	/**
+	 * The phase-locked follower: the dot's step this frame (laps, never
+	 * negative), given the gap to its target, the target's speed vt and the
+	 * frame's dt ms. The dot wants vt + gap / CONVERGE_S, kept within
+	 * MIN_RATE..MAX_RATE of vt, and its speed u eases there over
+	 * SPEED_TAU_MS. A still target (vt 0) is closed on over STILL_CONVERGE_S
+	 * and never passed.
+	 */
+	function follow(car, gap, vt, dt) {
+		var want = vt + gap / (vt > 0 ? CONVERGE_S : STILL_CONVERGE_S);
+		var lo = vt * MIN_RATE, hi = vt > 0 ? vt * MAX_RATE : Infinity;
+		want = Math.max(0, Math.min(Math.max(want, lo), hi));
+		car.u = car.u === null ? want : car.u + (want - car.u) * (1 - Math.exp(-dt / SPEED_TAU_MS));
+		var step = car.u * dt / 1000;
+		return vt > 0 ? step : Math.min(step, Math.max(0, gap));
+	}
+
+	/**
 	 * Move the car's displayed position on to nowMs. opts.snap: no
 	 * animation (reduced motion): the dot is at the fix. Returns
 	 * { xy: [x, y] or null, stale }. The car's xy is also kept on it.
@@ -189,14 +233,16 @@
 		var stale = car.stale || isStale(car, nowMs);
 		if (car.mode === 'track' && track) {
 			var tgt = snap ? car.anchor : target(car, nowMs);
-			var running = !stale && nowMs - car.anchorMs < EXTRAP_MAX_MS && !snap;
-			var mv = running ? car.v * dt / 1000 : 0;
+			var running = !stale && nowMs - car.anchorMs < EXTRAP_MAX_MS;
+			var vt = running ? car.v : 0;   // how fast the target moves now
 			if (Math.abs(tgt - car.d) > SNAP_FRAC) {
 				car.d = tgt;
+				car.u = vt;
+			} else if (snap) {
+				if (tgt > car.d) { car.d = tgt; }
+				car.u = 0;
 			} else {
-				var next = car.d + mv;
-				next += k * (tgt - next);
-				if (next > car.d) { car.d = next; }
+				car.d += follow(car, tgt - car.d, vt, dt);
 			}
 			car.xy = track.at ? track.at(car.d, lateral(car, nowMs, track, snap ? 1 : k)) : track.pointAt(car.d);
 		} else if (car.fixXY) {
@@ -207,7 +253,7 @@
 	}
 
 	return {
-		EXTRAP_MAX_MS: EXTRAP_MAX_MS, STALE_MS: STALE_MS, TAU_MS: TAU_MS, SNAP_FRAC: SNAP_FRAC,
+		EXTRAP_MAX_MS: EXTRAP_MAX_MS, STALE_MS: STALE_MS, TAU_MS: TAU_MS, SNAP_FRAC: SNAP_FRAC, CONVERGE_S: CONVERGE_S, MIN_RATE: MIN_RATE, MAX_RATE: MAX_RATE,
 		wrapDelta: wrapDelta, newCar: newCar, fixFrom: fixFrom, observe: observe, advance: advance, target: target
 	};
 }));

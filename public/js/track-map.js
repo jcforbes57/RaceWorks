@@ -237,7 +237,9 @@
 		});
 		if (gps) {
 			var ours = T.aheadOf(track, gps.lat, gps.lon, gps.speed_mps, (now + skewMs) - gps.utc);
-			placed.push({ car: us || { id: '_us', number: usNumber || '', name: '', classId: ourClass }, xy: ours, est: false, spec: { frac: T.fractionAt(track, ours[0], ours[1]), speedMps: gps.speed_mps, moving: !(gps.speed_mps < 1) } });
+			// The fix with the time it was taken: the dot runs on from there (map-anim-core.js), as aheadOf does for a still map.
+			placed.push({ car: us || { id: '_us', number: usNumber || '', name: '', classId: ourClass }, xy: ours, est: false,
+				spec: { lat: gps.lat, lon: gps.lon, fixMs: gps.utc - skewMs, speedMps: gps.speed_mps, moving: !(gps.speed_mps < 1) } });
 		}
 
 		// Others under our class, our class under the cars beside us, our car on top.
