@@ -1850,8 +1850,9 @@
 	function sessionOver(inp) {
 		var crossing = num(inp.lastCrossingMs);
 		var rmEnd = num(inp.endMs);
-		var checkered = /finish|checker/.test(String(inp.flag || '').toLowerCase());
 		var flagAt = num(inp.checkeredAtMs);
+		// A feed that has gone quiet after the race sends no flag text, but the time it turned checkered is kept.
+		var checkered = flagAt !== null || /finish|checker/.test(String(inp.flag || '').toLowerCase());
 		var res = function (over, official, why, lastLap, end) { return { over: over, official: official, why: why, lastLap: lastLap, endMs: end }; };
 		if (crossing === null) {
 			return res(false, false, '', false, rmEnd);
@@ -1880,6 +1881,19 @@
 			return res(true, false, 'parked', false, end);
 		}
 		return res(false, false, '', past || checkered, end);
+	}
+
+	/**
+	 * When the checkered flag fell, from what the page has seen: the leader's last crossing (the flag comes out as
+	 * the leader finishes) when it is known, before the sighting and within 3 laps of it, else the sighting itself.
+	 * A page opened after the flag fell would otherwise date it by its own load, after our final crossing.
+	 */
+	function checkeredDroppedAt(seenMs, leaderCrossedMs, expectedLapMs) {
+		var seen = num(seenMs), at = num(leaderCrossedMs), lap = num(expectedLapMs);
+		if (seen === null || at === null || at > seen || !(lap > 0) || seen - at > 3 * lap) {
+			return seen;
+		}
+		return at;
 	}
 
 	/**
@@ -2472,6 +2486,7 @@
 		liveUntil: liveUntil,
 		sessionOver: sessionOver,
 		raceOverChanged: raceOverChanged,
+		checkeredDroppedAt: checkeredDroppedAt,
 		sessionState: sessionState,
 		sessionEnded: sessionEnded,
 		endQuietMs: endQuietMs,
