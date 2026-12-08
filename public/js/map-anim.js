@@ -9,8 +9,9 @@
  *   var anim = MapAnim.create();
  *   anim.setTrack(track);                       // TrackMapCore.build, or null for no outline
  *   anim.setPlane(plane);                       // with no outline: the plane the fixes are laid on
+ *   anim.setProfile(speeds);                    // our logged speeds round the lap (else the outline's corners set the pace)
  *   // on each (re)draw of the map:
- *   var xy = anim.place(key, { lat, lon, pit, stale, speedMps, paceLapsPerS, moving });
+ *   var xy = anim.place(key, { lat, lon, pit, stale, speedMps, paceLapsPerS, moving, fixMs });
  *   var g = TrackMapDraw.drawCar(layer, { xy: xy, ... }, r);
  *   anim.bind(key, g);                          // this redraw's mark for the car
  *   anim.sweep();                               // forget cars not placed since the last sweep
@@ -39,10 +40,13 @@
 	function create() {
 		var inst = {
 			track: null, plane: null, wrap: null, cars: {}, marks: {}, seen: {}, followers: {}, visible: true, checkedAt: -1e9, resync: true,
+			speeds: null,
 			setTrack: function (track) {
 				if (track === inst.track) { return; }
 				inst.track = track;
+				var mo = track ? T.motion(inst.speeds || T.cornerSpeeds(track)) : null;
 				inst.wrap = track ? {
+					phase: mo && mo.phase, frac: mo && mo.frac, rate: mo && mo.rate,
 					length: track.length,
 					pointAt: function (f) { return T.pointAt(track, f); },
 					at: function (f, lat) { return T.lineAt(track, f, lat); },
@@ -52,17 +56,33 @@
 				} : null;
 				inst.cars = {};   // fractions are meaningless on another outline
 			},
+			/**
+			 * Our car's logged speeds round the lap (equally spaced by fraction, from map.json's speed_profile) to run
+			 * every car's dot on in place of the outline's own corner model; null goes back to the corner model.
+			 */
+			setProfile: function (speeds) {
+				var use = speeds && T.motion(speeds) ? speeds : null;
+				if ((use ? use.join(',') : '') === (inst.speeds ? inst.speeds.join(',') : '')) { return; }
+				inst.speeds = use;
+				if (!inst.wrap) { return; }
+				var mo = T.motion(use || T.cornerSpeeds(inst.track));
+				if (!mo) { return; }
+				inst.wrap.phase = mo.phase; inst.wrap.frac = mo.frac; inst.wrap.rate = mo.rate;
+				Object.keys(inst.cars).forEach(function (k) { C.rephase(inst.cars[k], inst.wrap); });
+			},
 			/** The flat plane to place fixes on when there is no outline (TrackMapCore.build's lat0, lon0, k). */
 			setPlane: function (plane) { inst.plane = plane; },
 			/**
 			 * Take a car's fix; returns where to draw its mark now. spec: { lat, lon } or { frac } (an estimate),
-			 * pit, stale, moving, speedMps (m/s), speedMph, paceLapsPerS.
+			 * pit, stale, moving, speedMps (m/s), speedMph, paceLapsPerS, fixMs (when the fix was taken, on Date.now()'s clock;
+			 * omit: when it is placed).
 			 */
 			place: function (key, spec) {
 				var car = inst.cars[key] || (inst.cars[key] = C.newCar());
 				inst.seen[key] = true;
 				var plane = inst.plane;
 				var f = C.fixFrom(spec, inst.wrap, plane ? function (lat, lon) { return T.toXY(plane, lat, lon); } : null);
+				if (typeof f.fixMs === 'number') { f.fixMs += now() - Date.now(); }   // onto the animation's clock
 				C.observe(car, f, now(), inst.wrap);
 				if (!car.xy || reduced && reduced.matches) { C.advance(car, now(), inst.wrap, { snap: true }); }
 				return car.xy || f.xy;

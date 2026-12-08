@@ -2024,8 +2024,10 @@ use RaceWorks\Core\Request;
 use RaceWorks\Live;
 use RaceWorks\TrackOutline;
 use RaceWorks\TrackMap;
+use RaceWorks\SpeedProfile;
 
 Live::$cacheDir = sys_get_temp_dir() . '/rw-live-' . getmypid();
+SpeedProfile::$cacheDir = Live::$cacheDir;
 $lvNow = (int) floor(microtime(true) * 1000);
 $lvToday = gmdate('Y-m-d', intdiv($lvNow, 1000));
 $lvTrack = $a->insert('tracks', ['name' => 'Circuit of the Test', 'short_name' => 'COTT', 'timezone' => 'UTC']);
@@ -2187,10 +2189,47 @@ $lvCache = (new LiveController())->json(new Request('GET', '/api/live/979.json')
 check($lvCache->status === 200 && ($lvCache->headers['Cache-Control'] ?? '') === 'public, max-age=1' && str_contains($lvCache->headers['Content-Type'], 'application/json') && ($lvCache->headers['Access-Control-Allow-Origin'] ?? '') === '*', 'live JSON: served with a one-second cache header');
 check(json_decode($lvCache->body, true)['v'] === 1 && json_decode((new LiveController())->json(new Request('GET', '/x'), $lvToken)->body, true)['car']['number'] === '979', 'live JSON: reachable by name and by token');
 
+// Our car's speed round the lap, from its clean laps (the maps' dots run on it between fixes).
+$spPlan = $a->find('strategy_plans', $lvPlan);
+$sp = SpeedProfile::forPlan($a, $spPlan, $lvNow);
+check(is_array($sp) && count($sp) === SpeedProfile::BUCKETS && min($sp) === 50.3 && max($sp) === 50.3, 'speed profile: the two clean laps at 112.44 mph give 50.3 m/s all round (the partial lap is left out)');
+check(is_file(SpeedProfile::$cacheDir . '/speed-profile-' . $lvTrack . '-' . $lvCar . '.json'), 'speed profile: kept per track and car');
+$spRes = (new RaceWorks\Controllers\TrackMapController())->speedProfile(new Request('GET', '/x'), $lvPlan);
+check($spRes->status === 200 && json_decode($spRes->body, true)['speeds'] === $sp, 'speed profile: served as speed-profile.json');
+// A lap out along a 2700 m straight and back 30 m north of it, slow (20 m/s) from 900 to 1800 m out, else 50 m/s;
+// one with no speed channel takes it from the fixes.
+$spK = 111320 * cos(deg2rad(30.0));
+$spLine = [];
+for ($i = 0; $i <= 90; $i++) {
+	$spLine[] = [30.0, -97.0 + 30 * $i / $spK];
+}
+for ($i = 90; $i >= 1; $i--) {
+	$spLine[] = [30.0 + 30 / 111320, -97.0 + 30 * $i / $spK];
+}
+$spAt = fn (float $m) => $m <= 2700 ? [30.0, -97.0 + $m / $spK] : ($m <= 2730 ? [30.0 + ($m - 2700) / 111320, -97.0 + 2700 / $spK] : [30.0 + 30 / 111320, -97.0 + max(0.0, 5430 - $m) / $spK]);
+$spLap = function (bool $withSpeed) use ($spAt) {
+	$fixes = [];
+	for ($m = 0.0, $ms = 0; $m < 5430; $ms += 1000) {
+		$v = $m >= 900 && $m < 1800 ? 20.0 : 50.0;
+		$fixes[] = [...$spAt($m), $ms, $withSpeed ? $v : null];
+		$m += $v;
+	}
+	return $fixes;
+};
+$spA = SpeedProfile::fromLaps([$spLap(true)], $spLine);
+check(abs($spA[10] - 50) < 0.01 && abs($spA[50] - 20) < 0.01 && abs($spA[150] - 50) < 0.01, 'speed profile: placed on the outline by distance round the lap: fast, slow where the car was slow, fast');
+$spB = SpeedProfile::fromLaps([$spLap(false)], $spLine);
+check(abs($spB[10] - 50) < 0.5 && abs($spB[50] - 20) < 0.5, 'speed profile: with no speed channel, the speed comes from the fixes');
+$spC = SpeedProfile::fromLaps([$spLap(true), array_map(fn ($f) => [$f[0], $f[1], $f[2], $f[3] + 10], $spLap(true))], $spLine);
+check(abs($spC[50] - 25) < 0.01, 'speed profile: laps are averaged');
+check(SpeedProfile::fromLaps([], $spLine) === null && SpeedProfile::fromLaps([array_slice($spLap(true), 0, 10)], $spLine) === null && SpeedProfile::fromLaps([$spLap(true)], []) === null, 'speed profile: no lap, too few fixes, or no outline gives none');
+check(SpeedProfile::fromLaps([array_values(array_filter($spLap(true), fn ($f, $i) => $i % 3 === 0, ARRAY_FILTER_USE_BOTH))], $spLine) === null, 'speed profile: fixes over 60 m apart on average (they would miss the corners) give none, and the maps use the outline\'s corners');
+
 // The outline is kept per track: built once, then read.
 check(count(json_decode((string) $a->value('SELECT outline_json FROM track_outlines WHERE team_id = :team_id AND track_id = :t', ['t' => $lvTrack]), true)) === count($lv['map']['outline']), 'outline: kept per track');
 $a->execute('DELETE FROM telemetry_laps WHERE team_id = :team_id');
 check(TrackOutline::forTrack($a, $lvTrack, $lvNow)[0] === $lv['map']['outline'][0], 'outline: once built it needs no lap');
+check(SpeedProfile::forPlan($a, $spPlan, $lvNow + 1000) === $sp && SpeedProfile::forPlan($a, $spPlan, $lvNow + (SpeedProfile::KEEP_S + 1) * 1000) === null, 'speed profile: kept for ten minutes, then rebuilt (no laps now: none)');
 $lvTrack2 = $a->insert('tracks', ['name' => 'No laps here', 'timezone' => 'UTC']);
 check(TrackOutline::forTrack($a, $lvTrack2, $lvNow) === null && $a->value('SELECT outline_json FROM track_outlines WHERE team_id = :team_id AND track_id = :t', ['t' => $lvTrack2]) === null, 'outline: no clean lap gives null, and the try is recorded');
 $lvBig = [];

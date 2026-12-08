@@ -53,9 +53,11 @@ test('a car keeps moving between fixes at the speed of its last two', () => {
 	const c = A.newCar();
 	fix(c, 0.10, 0); A.advance(c, 0, track);
 	fix(c, 0.12, 2000);                       // 0.01 laps/s
-	run(c, 2000, 2000 + 1500);
-	assert.ok(c.d > 0.12 + 0.01, 'moved on past the fix: ' + c.d);
-	near(c.d, 0.12 + 0.015, 0.004);
+	run(c, 2000, 2000 + 7000);
+	near(c.d, 0.12 + 0.07, 0.001, 'locked on fix + speed × age:');
+	const at = c.d;
+	run(c, 9000, 10000);
+	near(c.d - at, 0.01, 0.0005, 'at the speed of the last two:');
 });
 
 test('speed comes from the fix, then the pace, when there is no pair to measure', () => {
@@ -73,15 +75,18 @@ test('extrapolation is capped: a car whose fixes stop holds where the cap put it
 	near(c.d, 0.10 + 0.01 * A.EXTRAP_MAX_MS / 1000, 0.003);
 });
 
-test('easing to a fix ahead takes under a second and does not overshoot', () => {
+test('a fix ahead bends the speed: the gap closes in about 3 s, no surge, no step in speed, barely an overshoot', () => {
 	const c = A.newCar();
-	fix(c, 0.10, 0); A.advance(c, 0, track);
-	fix(c, 0.12, 2000);
-	run(c, 2000, 2000 + 1000);
-	// By 1 s the dot is within a hair of fix + speed × age.
-	const tgt = A.target(c, 3000);
-	near(c.d, tgt, 0.002);
-	assert.ok(c.d <= tgt + 1e-9, 'no overshoot');
+	fix(c, 0.10, 0, { pace: 0.01 }); run(c, 0, 2000);    // dot at ~0.12, running at 0.01 laps/s
+	fix(c, 0.13, 2000);                                   // 30 m ahead of it: 0.015 laps/s measured
+	const path = run(c, 2000, 8000);
+	const sp = path.slice(1).map((d, i) => (d - path[i]) / FRAME * 1000);
+	near(c.d, A.target(c, 8000), 0.0003, 'locked on after 6 s:');
+	let over = 0;
+	for (let i = 0, t = 2000; i < path.length; i++, t += FRAME) { over = Math.max(over, path[i] - A.target(c, t)); }
+	assert.ok(over < 0.001, 'overshoot under 3 m: ' + (over * 3000).toFixed(1) + ' m');
+	assert.ok(Math.max.apply(null, sp) <= c.v * A.MAX_RATE + 1e-9, 'no faster than ' + A.MAX_RATE + ' × the car');
+	for (let i = 1; i < sp.length; i++) { assert.ok(Math.abs(sp[i] - sp[i - 1]) < 0.0005, 'speed changes smoothly at ' + i + ': ' + sp[i - 1] + ' → ' + sp[i]); }
 });
 
 test('a fix behind the dot eases: the dot slows, never reverses', () => {
@@ -172,10 +177,9 @@ test('estimate ↔ GPS: the switch eases along the outline, and the disagreement
 	const v = c.v;
 	place(c, gps(400, 0), 2500);                            // GPS: 0.1333, ahead of the estimate's 0.125
 	assert.ok(Math.abs(c.v - v) < 1e-9, 'speed kept: ' + v + ' → ' + c.v);
-	const path = run(c, 2500, 4500);
+	const path = run(c, 2500, 6000);
 	monotone(path);
-	near(c.d, A.target(c, 4500), 0.002, 'caught up');
-	for (let t = 4500; t < 6000; t += FRAME) { onRoad(built, A.advance(c, t, track).xy); }
+	near(c.d, A.target(c, 6000), 0.003, 'all but caught up');
 	// Back to an estimate behind the dot: it holds, on the outline, never back across the infield.
 	const before = c.d;
 	place(c, { frac: 0.14 }, 6000);

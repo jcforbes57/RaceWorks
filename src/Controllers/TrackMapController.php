@@ -5,6 +5,7 @@ namespace RaceWorks\Controllers;
 
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
+use RaceWorks\SpeedProfile;
 use RaceWorks\TrackMap;
 
 /**
@@ -16,6 +17,12 @@ final class TrackMapController {
 	public function json(Request $request, string $id): Response {
 		$plan = scope()->findOrFail('strategy_plans', $id);
 		return Response::json(TrackMap::forPlan(scope(), $plan, (int) round(microtime(true) * 1000)));
+	}
+
+	/** Our car's speed round the lap from its logged laps (src/SpeedProfile.php), for the maps' moving dots; speeds null without one. */
+	public function speedProfile(Request $request, string $id): Response {
+		$plan = scope()->findOrFail('strategy_plans', $id);
+		return Response::json(['speeds' => SpeedProfile::forPlan(scope(), $plan, (int) round(microtime(true) * 1000))]);
 	}
 
 	public function page(Request $request, string $id): string {
