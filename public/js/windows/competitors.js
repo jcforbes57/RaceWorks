@@ -857,7 +857,7 @@
 			tr.appendChild(name);
 			tr.appendChild(el('td', 'num pg-place' + (wash ? ' pg-same' : ''), 'P' + a.place));
 			var d = a.place - cur;
-			tr.appendChild(el('td', 'num mono ' + (wash ? 'pg-same' : d > 0 ? 'bad' : d < 0 ? 'good' : 'muted'), d === 0 ? 'no change' : d > 0 ? '▼' + d : '▲' + (-d)));
+			tr.appendChild(el('td', 'num mono ' + (wash ? 'pg-same' : a.best ? 'good' : ''), d === 0 ? 'no change' : d > 0 ? '▼' + d : '▲' + (-d)));
 			var lose = PG.dropsBehind(a.rel, a.lossMs, 3);
 			tr.appendChild(el('td', 'mono pg-loses' + (lose.cars.length ? '' : ' muted'), lose.cars.length ? lose.cars.map(function (n) { return '#' + n; }).join(', ') + (lose.more ? ' +' + lose.more : '') : 'nobody'));
 			tb.appendChild(tr);

@@ -223,7 +223,6 @@ tr.fc-other > td { opacity: 0.45; }
 .pg-table tr.pg-dim td { color: var(--text-2, #b3b3b3); }
 .pg-tag { margin-left: 8px; padding: 0 6px; border-radius: 3px; background: var(--green-hi, #6fcf73); color: #000; font: 700 0.65rem var(--mono, monospace); letter-spacing: 0.08em; vertical-align: 2px; }
 .pg-table td.good { color: var(--green-hi, #6fcf73); }
-.pg-table td.bad { color: var(--red, #ff5252); }
 .pg-loss { margin-left: 6px; }
 .pg-duering { fill: none; stroke: var(--yellow, #f2c418); stroke-width: 1.5; stroke-dasharray: 2 2; }
 .pg-num { fill: var(--text, #f0f0f0); font: 9px var(--mono, monospace); text-anchor: middle; }
