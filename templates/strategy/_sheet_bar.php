@@ -38,6 +38,8 @@ $stream = $stream ?? null;
 		<span class="name">
 			<?= nav_up([[$event['name'], '/events/' . $event['id'] . '/strategy']], true) ?>
 			<h1><?= e($plan['name']) ?></h1><span class="mode-tag mode-<?= e($mode) ?>"><?= e($modeName) ?></span>
+			<?php if (!empty($screen)): ?><a class="btn btn-small page-switch" href="<?= e(url('/strategy/' . $plan['id'], ['view' => 'sheet'])) ?>" title="The whole run sheet as one long page">Sheet</a>
+			<?php else: ?><a class="btn btn-small page-switch" href="<?= e(url('/strategy/' . $plan['id'] . '/screen')) ?>" title="The run sheet's panels as windows to dock, tab, float and pop out">Control screen</a><?php endif; ?>
 			<?php if ($entry): ?><span class="car"><?= e(($entry['race_number'] ? '#' . $entry['race_number'] . ' · ' : '') . $entry['nickname']) ?></span><?php endif; ?>
 		</span>
 		<?php if (empty($screen)): ?>
@@ -93,13 +95,11 @@ Dash used goes back, and its stop is unticked.">Undo</button>
 					<?php foreach (entry_crew($plan['entry_id']) as $role => $who): ?><br><?= e($role) ?> <?= e($who) ?><?php endforeach; ?>
 				</div>
 				<hr>
-				<?php if (empty($screen)): ?><a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'] . '/screen')) ?>" title="The run sheet's panels as windows to dock, tab, float and pop out">Control screen</a>
-				<details class="layout-menu" id="layout-menu">
+				<?php if (empty($screen)): ?><details class="layout-menu" id="layout-menu">
 					<summary role="menuitem">Layout</summary>
 					<div id="layout-menu-body"></div>
 				</details>
-				<?php else: ?><a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'])) ?>">Long page</a>
-				<?php endif; ?><hr>
+				<hr><?php endif; ?>
 				<?php if (can('strategy.edit')): ?><a role="menuitem" href="<?= e(url('/plans/' . $plan['id'] . '/edit')) ?>">Settings</a><?php endif; ?>
 				<a role="menuitem" data-fuel="jugs"<?= $event['fueling'] === 'jugs' ? '' : ' hidden' ?> href="<?= e(url('/strategy/' . $plan['id'] . '/fuel')) ?>">Jug weights</a>
 				<?php if (can('notes.add')): ?><a role="menuitem" href="<?= e(url('/events/' . $event['id'] . '/notes', ['plan' => $plan['id']])) ?>" target="_blank" rel="noopener" title="Write an event note about this session (opens in a new tab, so this sheet keeps running)">Note</a><?php endif; ?>

@@ -3571,7 +3571,7 @@ $tsPageV = $tsCall('GET', '/tracks/' . $tsTrack . '/sectors', $tsViewer)->body;
 check(str_contains($tsPageE, 'id="sector-editor"') && str_contains($tsPageE, 'id="se-save"') && str_contains($tsPageE, 'data-save="/tracks/' . $tsTrack . '/sectors"') && str_contains($tsPageE, 'data-tool="corner"'), 'editor page: an engineer gets the tools and Save');
 check(str_contains($tsPageV, 'id="sector-editor"') && !str_contains($tsPageV, 'id="se-save"') && !str_contains($tsPageV, 'data-save=') && !str_contains($tsPageV, 'data-tool='), 'editor page: a viewer gets the map and the lists, read-only');
 check(str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsEngineer)->body, '/tracks/' . $tsTrack . '/sectors') && str_contains($tsCall('GET', '/tracks/' . $tsTrack, $tsViewer)->body, 'View sectors'), 'track page: links to the editor, or to the read-only view');
-$tsSheet = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer)->body;
+$tsSheet = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer, null, null, ['view' => 'sheet'])->body;
 check(str_contains($tsSheet, 'id="lap-clock" data-map-url="/strategy/' . $tsPlan . '/map.json"') && str_contains($tsSheet, 'js/lap-sectors-core.js') && str_contains($tsSheet, 'js/lap-sectors.js'), 'run sheet: the lap clock knows where its map data is and loads the sector scripts');
 // ── The control screen (/strategy/{id}/screen) ───────────────────────────────
 $csRes = $tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsEngineer);
@@ -3582,13 +3582,21 @@ check($csRes->status === 200 && $csLong[1] !== [] && array_diff($csLong[1], $csD
 check(str_contains($csPage, 'id="screen-dock"') && str_contains($csPage, 'id="alert-strip"') && str_contains($csPage, 'id="window-park" hidden') && str_contains($csPage, 'vendor/dockview/dockview-core.min.js') && str_contains($csPage, 'js/screen.js'), 'control screen: the dock, the alert strip and the parked windows, with the dock scripts');
 $a->update('events', $tsEvent, ['race_monitor_race' => '3355'], false);
 $csLive = $tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsEngineer)->body;
-$csLongLive = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer)->body;
+$csLongLive = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer, null, null, ['view' => 'sheet'])->body;
 $a->update('events', $tsEvent, ['race_monitor_race' => null], false);
 check(preg_match('/<script[^>]+field-timing\.js/', $csLive) === 1 && preg_match('/<script[^>]+field-timing\.js/', $csLongLive) === 1, 'control screen: with live timing, every tab loads field-timing.js and opens its own timing connection, as the long page does');
-check(str_contains($tsSheet, '/strategy/' . $tsPlan . '/screen') && str_contains($csPage, 'href="/strategy/' . $tsPlan . '"'), 'control screen: the sheet menu links to it, and it links back to the long page');
 // The flag, the forecast and the feed lights are the alert strip's on the control screen, drawn once; the long page keeps them in its top bar.
 check(str_contains($csPage, 'id="alert-slots" hidden') && str_contains($csPage, 'id="strat-weather"') && str_contains($csPage, 'id="light-telemetry"') && !str_contains($csPage, 'id="rm-flag"'), 'control screen: the forecast and the feed lights wait to be moved into the alert strip, and there is no flag pill in the top bar');
 check(!str_contains($tsSheet, 'id="alert-slots"') && str_contains($tsSheet, 'id="strat-weather"') && str_contains($tsSheet, 'id="light-telemetry"'), 'long page: the top bar still has the forecast and the feed lights');
+// Race sheets open on the control screen; each page has a visible link to the other.
+$sc = \RaceWorks\Controllers\StrategyController::class;
+$tsGo = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer);
+check($tsGo->status === 303 && str_ends_with((string) ($tsGo->headers['Location'] ?? ''), '/strategy/' . $tsPlan . '/screen'), 'sheet landing: the plain address of a race sheet redirects to its control screen');
+check($sc::landsOnScreen('race', []) === true, 'sheet landing: a race sheet opens on the control screen');
+check($sc::landsOnScreen('practice', []) === false && $sc::landsOnScreen('qualifying', []) === false, 'sheet landing: practice and qualifying keep the long page');
+check($sc::landsOnScreen('race', ['view' => 'sheet']) === false && $sc::landsOnScreen('race', ['lap' => '5']) === false, 'sheet landing: a query string keeps the long page');
+check(str_contains($csPage, 'class="btn btn-small page-switch" href="/strategy/' . $tsPlan . '?view=sheet"') && !str_contains($csPage, '>Long page<'), 'control screen: a visible Sheet link in the top bar goes to the long page');
+check(str_contains($tsSheet, 'class="btn btn-small page-switch" href="/strategy/' . $tsPlan . '/screen"'), 'long page: a visible Control screen link in the top bar');
 check(str_contains($tsCall('GET', '/strategy/' . $tsPlan . '/screen', $tsViewer)->body, 'id="screen-dock"'), 'control screen: a viewer gets it too');
 check(array_diff(['battle', 'gap-evolution', 'head-to-head', 'stints', 'pit-cycle', 'cars-closing', 'pit-ghost', 'field-map', 'crossing-order', 'driver-report'], $csDock[1]) === [] && array_intersect(['battle', 'gap-evolution', 'head-to-head', 'stints', 'pit-cycle', 'cars-closing', 'pit-ghost', 'field-map', 'crossing-order', 'driver-report'], $csLong[1]) === []
 	&& str_contains($csPage, 'js/field-race.js') && str_contains($csPage, 'js/windows/competitors.js'), 'control screen: a race sheet gets the competitor windows; the long page doesn\'t');
@@ -3650,7 +3658,7 @@ check($ppGot['avg_green_ms'] === null && $ppGot['best_ms'] === 149000 && $ppGot[
 check($tsJ($tsCall('GET', '/strategy/' . $tsPlan . '/state', $tsViewer, null, null, ['rev' => '-1']))['plan']['prior_pace'] === null, 'prior pace: null for a sheet with no car or no track');
 $rtPost = fn (string $who, string $body) => $tsCall('POST', '/strategy/' . $tsPlan . '/retired', $who, null, $body);
 $rtRow = fn () => $a->find('strategy_plans', $tsPlan);
-check(str_contains($tsSheet, 'id="menu-retire"') && !str_contains($tsCall('GET', '/strategy/' . $tsPlan, $tsViewer)->body, 'id="menu-retire"'), 'retired: the sheet menu offers it to editors, not to viewers');
+check(str_contains($tsSheet, 'id="menu-retire"') && !str_contains($tsCall('GET', '/strategy/' . $tsPlan, $tsViewer, null, null, ['view' => 'sheet'])->body, 'id="menu-retire"'), 'retired: the sheet menu offers it to editors, not to viewers');
 check($rtPost($tsViewer, '{"lap":5}')->status === 403 && $rtRow()['retired_lap'] === null, 'retired: a viewer cannot mark the car retired');
 check($rtPost($tsEngineer, '{"lap":"x"}')->status === 400 && $rtPost($tsEngineer, '{"lap":-1}')->status === 400 && $rtPost($tsEngineer, '{}')->status === 400 && $rtRow()['retired_lap'] === null, 'retired: a lap that is not a whole number, or none sent, is refused and nothing is stored');
 foreach ([1 => 'G', 2 => 'P', 3 => 'G', 4 => 'Y'] as $rtSeq => $rtFlag) {
@@ -3685,7 +3693,7 @@ $stCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Stream car', 'def
 $stCarNo = $a->insert('assets', ['kind' => 'car', 'nickname' => 'No stream', 'base_km' => 0]);
 $stEng = $tsUser('engineer', 'st-eng@example.com');
 $stView = $tsUser('viewer', 'st-view@example.com');
-$stCall = function (string $method, string $path, ?string $session, ?string $bearer = null, ?string $body = null, ?string $csrf = 'auto') {
+$stCall = function (string $method, string $path, ?string $session, ?string $bearer = null, ?string $body = null, ?string $csrf = 'auto', array $query = []) {
 	Auth::reset();
 	$_SERVER['HTTP_COOKIE'] = $session !== null ? 'rw_session=' . $session : '';
 	$server = ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json'];
@@ -3695,7 +3703,7 @@ $stCall = function (string $method, string $path, ?string $session, ?string $bea
 	if ($session !== null && $method === 'POST' && $csrf === 'auto') {
 		$server['HTTP_X_CSRF_TOKEN'] = hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key());
 	}
-	$req = new Request($method, $path, [], [], $server);
+	$req = new Request($method, $path, $query, [], $server);
 	if ($body !== null) {
 		(new ReflectionProperty($req, 'rawBody'))->setValue($req, $body);
 	}
@@ -3835,10 +3843,10 @@ $stEntry = $a->insert('event_entries', ['event_id' => $stEvent, 'asset_id' => $s
 $stEntryNo = $a->insert('event_entries', ['event_id' => $stEvent, 'asset_id' => $stCarNo]);
 $stPlan = $a->insert('strategy_plans', ['event_id' => $stEvent, 'entry_id' => $stEntry, 'name' => 'Race', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
 $stPlanNo = $a->insert('strategy_plans', ['event_id' => $stEvent, 'entry_id' => $stEntryNo, 'name' => 'Race no stream', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
-$stSheet = $stCall('GET', '/strategy/' . $stPlan, $stEng)->body;
+$stSheet = $stCall('GET', '/strategy/' . $stPlan, $stEng, null, null, 'auto', ['view' => 'sheet'])->body;
 check(str_contains($stSheet, 'id="light-stream"') && str_contains($stSheet, 'id="pop-light-stream"') && str_contains($stSheet, 'js/stream-core.js') && str_contains($stSheet, 'data-can-edit="1"') && str_contains($stSheet, '/assets/' . $stCar . '/stream'), 'run sheet: a car with a stream gets the Stream light, its popover and the scripts');
-check(!str_contains($stCall('GET', '/strategy/' . $stPlanNo, $stEng)->body, 'light-stream'), 'run sheet: a car with no stream has no Stream light');
-check(!str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer)->body, 'data-can-edit="1"') && str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer)->body, 'id="light-stream"'), 'run sheet: a viewer sees the light and status, without the mode buttons');
+check(!str_contains($stCall('GET', '/strategy/' . $stPlanNo, $stEng, null, null, 'auto', ['view' => 'sheet'])->body, 'light-stream'), 'run sheet: a car with no stream has no Stream light');
+check(!str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer, null, null, 'auto', ['view' => 'sheet'])->body, 'data-can-edit="1"') && str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer, null, null, 'auto', ['view' => 'sheet'])->body, 'id="light-stream"'), 'run sheet: a viewer sees the light and status, without the mode buttons');
 $stState = $stJ($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng));
 check($stState['stream']['mode'] === 'arm' && $stState['stream']['status']['broadcast']['state'] === 'standby' && $stState['stream']['page'] === '/assets/' . $stCar . '/stream', 'run sheet: the state poll carries the stream (no second poll)');
 check($stJ($stCall('GET', '/strategy/' . $stPlanNo . '/state', $stEng))['stream'] === null, 'run sheet: the state poll has stream null for a car without one');

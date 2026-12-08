@@ -324,8 +324,20 @@ final class StrategyController {
 		]);
 	}
 
-	public function show(Request $request, string $id): string {
-		return view('strategy/show', $this->sheetView($id));
+	/**
+	 * Whether opening a run sheet lands on the control screen: a race sheet reached by its plain address. Practice and
+	 * qualifying keep the long page, and any query string (the long page's own links, ?view=sheet) keeps it too.
+	 */
+	public static function landsOnScreen(string $mode, array $query): bool {
+		return $mode === 'race' && $query === [];
+	}
+
+	public function show(Request $request, string $id): Response|string {
+		$data = $this->sheetView($id);
+		if (self::landsOnScreen((string) ($data['plan']['mode'] ?? 'race'), $request->allQuery())) {
+			return redirect('/strategy/' . $id . '/screen');
+		}
+		return view('strategy/show', $data);
 	}
 
 	/**
