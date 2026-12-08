@@ -117,4 +117,73 @@ test('a car on the profile with no new fix runs on through the corner for the ca
 	assert.ok(slowest < 0.5 * fastest, 'slowed through the hairpin: ' + slowest.toFixed(1) + ' vs ' + fastest.toFixed(1));
 });
 
+/** A car at lapS on the profile, fixed every 2 s from 0 to untilMs and drawn every frame; returns the car. */
+function lapping(lapS, untilMs) {
+	const car = A.newCar();
+	for (let t = 0, n = 0; t <= untilMs; t += FRAME) {
+		if (t >= n * 2000) { A.observe(car, { frac: mo.frac(n * 2 / lapS), sig: 'f' + n, fixMs: n * 2000 }, t, track); n++; }
+		A.advance(car, t, track);
+	}
+	return car;
+}
+const truthM = (lapS, t) => mo.frac(t / 1000 / lapS) * L;
+
+test('back from a hidden tab: the first frame is at the car, not where the dot froze', () => {
+	for (const hiddenS of [10, 20, 25]) {
+		const car = lapping(130, 20000);
+		// Hidden: fixes keep arriving, no frames.
+		let t = 20000;
+		for (let n = 11; n * 2000 <= 20000 + hiddenS * 1000; n++) { t = n * 2000; A.observe(car, { frac: mo.frac(t / 1000 / 130), sig: 'f' + n, fixMs: t }, t, track); }
+		car.lastMs = null;   // map-anim.js resyncs every car when the map is seen again
+		const back = t + 300;
+		A.advance(car, back, track);
+		const miss = car.d * L - truthM(130, back);
+		assert.ok(Math.abs(miss) < 20, 'hidden ' + hiddenS + ' s: first frame ' + miss.toFixed(0) + ' m from the car');
+	}
+});
+
+test('a map closed for most of a lap and reopened: the first fix is read forward from where the car has run on, not backwards', () => {
+	const car = lapping(130, 20000);
+	const t = 20000 + 110000;   // no fixes, no frames for 110 s (0.85 lap)
+	A.observe(car, { frac: mo.frac(t / 1000 / 130), sig: 'late', fixMs: t }, t, track);
+	car.lastMs = null;
+	A.advance(car, t + 16, track);
+	const miss = car.d * L - truthM(130, t + 16);
+	assert.ok(Math.abs(miss) < 20, 'first frame ' + miss.toFixed(0) + ' m from the car');
+	assert.ok(car.v > 0.5 / 130, 'kept its pace: ' + (car.v * 130).toFixed(2) + ' of a lap per lap time');
+});
+
+test('a car that stops: the dot comes back to it and stays, though its GPS jitters', () => {
+	for (const extra of [{}, { moving: false }]) {
+		const car = lapping(130, 30000);
+		const stopM = truthM(130, 30000);
+		let t = 30000, n = 100;
+		for (; t <= 34000; t += FRAME) {
+			if (t % 2000 < FRAME) { const j = (n % 2 ? 1 : -1); A.observe(car, Object.assign({ frac: (stopM + j) / L, sig: 's' + n++, fixMs: t }, extra), t, track); }
+			A.advance(car, t, track);
+		}
+		const miss = ((car.d * L - stopM) % L + L * 1.5) % L - L / 2;
+		assert.ok(Math.abs(miss) < 10, (extra.moving === false ? 'reported stopped' : 'no speed sent') + ': 4 s after stopping the dot is ' + miss.toFixed(0) + ' m from the car');
+	}
+});
+
+test('a car pulling away after a stop: the dot takes up its new speed from the first moving fix, not blended with the stop', () => {
+	const car = lapping(130, 30000);
+	const stopM = truthM(130, 30000);
+	let t = 30000, n = 200;
+	for (; t <= 40000; t += FRAME) {   // stopped 10 s
+		if (t % 2000 < FRAME) { A.observe(car, { frac: (stopM + (n % 2 ? 1 : -1)) / L, sig: 's' + n++, fixMs: t }, t, track); }
+		A.advance(car, t, track);
+	}
+	// Away again at the old pace from t = 40 s, along the profile from where it stopped.
+	const startPhase = mo.phase(stopM / L), at = (ms) => mo.frac(startPhase + (ms - 40000) / 1000 / 130) * L;
+	let worst = 0;
+	for (; t <= 50000; t += FRAME) {
+		if (t % 2000 < FRAME) { A.observe(car, { frac: at(t) / L, sig: 'g' + n++, fixMs: t }, t, track); }
+		A.advance(car, t, track);
+		if (t >= 44000) { worst = Math.max(worst, Math.abs(car.d * L - at(t))); }
+	}
+	assert.ok(worst < 30, 'from 4 s after pulling away the dot is within 30 m of the car: worst ' + worst.toFixed(0) + ' m');
+});
+
 console.log(passed + ' passed');

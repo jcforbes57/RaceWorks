@@ -1339,7 +1339,7 @@ final class StrategyController {
 	}
 
 	/** An event's layout (e, with its layout as tl): the one it names, else its track's default. */
-	private const LAYOUT_SQL = '(CASE WHEN e.layout_id IS NOT NULL THEN e.layout_id ELSE (SELECT d.id FROM track_layouts d WHERE d.track_id = e.track_id AND d.is_default = 1 ORDER BY d.id LIMIT 1) END)';
+	private const LAYOUT_SQL = \RaceWorks\TrackMap::EVENT_LAYOUT_SQL;
 
 	/**
 	 * This car's pace on its latest earlier race sheet at the same track and layout
