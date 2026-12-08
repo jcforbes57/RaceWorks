@@ -53,11 +53,37 @@
 	var NUM_HEADS = ['Total', 'Stationary', 'Fuel'];
 	var FUEL_TIPS = { typed: 'Typed or weighed', reading: 'From the fuel in the car', plugged: 'Estimated from seconds plugged in', assumed: 'Full tank assumed' };
 
-	function drawStops(el, v, hub) {
+	// Red Mist's pit report for our car (the sheet's pit-stops.json), for each stop's total time. Read again when a
+	// stop is added and every PIT_REFRESH_MS after while the session is live; a failure or no report leaves "—".
+	var PIT_REFRESH_MS = 60000;
+	var pitReport = { stops: [], count: -1, at: 0, live: false, busy: false };
+
+	function loadPitReport(el, v, hub) {
+		var url = v.boot && v.boot.links ? v.boot.links.pitStops : null;
+		if (!url || pitReport.busy) { return; }
+		var count = v.rows.filter(function (r) { return r.isPit && !r.predicted; }).length;
+		var now = Date.now();
+		if (count === pitReport.count && !(pitReport.live && now - pitReport.at > PIT_REFRESH_MS)) { return; }
+		pitReport.busy = true;
+		pitReport.count = count;
+		window.fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+			.then(function (res) { return res.ok ? res.json() : null; })
+			.catch(function () { return null; })
+			.then(function (data) {
+				pitReport.busy = false;
+				pitReport.at = Date.now();
+				pitReport.live = !!(data && data.live);
+				pitReport.stops = data && Array.isArray(data.stops) ? data.stops : [];
+				if (el.isConnected) { drawStops(el, v, hub, true); }
+			});
+	}
+
+	function drawStops(el, v, hub, fetched) {
 		var box = el.querySelector('#stops-list');
 		if (!box) { return; }
 		var K = v.kit;
-		var recs = window.StopRecords.stopRecords(v.rows, (v.summary && v.summary.runs) || [], { records: v.runs || [], positions: K.TI.positions });
+		var recs = window.StopRecords.stopRecords(v.rows, (v.summary && v.summary.runs) || [], { records: v.runs || [], positions: K.TI.positions, official: pitReport.stops });
+		if (!fetched) { loadPitReport(el, v, hub); }
 		box.textContent = '';
 		el.hidden = !recs.length;
 		if (!recs.length) { return; }

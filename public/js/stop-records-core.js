@@ -12,7 +12,7 @@
  *   rows  RWStrategy.forecast/compute rows (predicted rows are skipped)
  *   runs  summary.runs of the same result
  *   opts.records  the saved run records ([{after_lap_id, data}], the sheet view's "runs")
- *   opts.official [{ lap, inMs, outMs }]: official pit-lane in and out times by race lap
+ *   opts.official Red Mist's pit report for our car: [{ lap, endLap, inMs, outMs, durationMs }] (pit lane time)
  *
  * fuel.basis: 'typed' (typed or weighed), 'reading' (from the fuel in the car),
  * 'plugged' (estimated from seconds plugged in), 'assumed' (a full tank assumed).
@@ -58,6 +58,22 @@
 		return { litres: litres, basis: basis };
 	}
 
+	/**
+	 * Pit lane time in seconds for the stop on race lap `lap` from Red Mist's pit report (opts.official:
+	 * [{lap, endLap, inMs, outMs, durationMs}]): the longest of the entries spanning the lap, since the
+	 * in-lap's own entry can be a crossing of the pit lane line of a second or two. Its duration, else out minus in.
+	 */
+	function officialTotalS(official, lap) {
+		var best = null;
+		(official || []).forEach(function (o) {
+			if (!(o.lap <= lap && lap <= (o.endLap === undefined || o.endLap === null ? o.lap : o.endLap))) { return; }
+			var ms = num(o.durationMs);
+			if (ms === null && num(o.inMs) !== null && num(o.outMs) !== null && o.outMs >= o.inMs) { ms = o.outMs - o.inMs; }
+			if (ms !== null && ms > 0 && (best === null || ms > best)) { best = ms; }
+		});
+		return best === null ? null : best / 1000;
+	}
+
 	function stopRecords(rows, runs, opts) {
 		opts = opts || {};
 		var positions = opts.positions || ['FL', 'FR', 'RL', 'RR'];
@@ -76,8 +92,7 @@
 			var before = null;
 			for (var k = i - 1; k >= 0 && !before; k--) { if (!real[k].isPace) { before = real[k]; } }
 			var stopMs = num(r.stop_ms);
-			var official = (opts.official || []).filter(function (o) { return o.lap === r.raceLap; })[0];
-			var totalS = official && num(official.inMs) !== null && num(official.outMs) !== null && official.outMs >= official.inMs ? (official.outMs - official.inMs) / 1000 : null;
+			var totalS = officialTotalS(opts.official, r.raceLap);
 			var notes = String(r.notes || '').split('\n').map(function (x) { return x.trim(); }).filter(function (x) { return x && !MACHINE_NOTES.test(x); });
 			out.push({
 				kind: 'stop', no: r.stopNo, lap: r.label, lapId: r.id,
