@@ -311,7 +311,7 @@
 		serverNow: serverNow, mode: mode, adoptRevision: adoptRevision, merged: merged, find: find, saveOutbox: saveOutbox,
 		safely: safely, render: render, redrawSoon: redrawSoon, publishView: publishView,
 		focusIn: focusIn, redrawBlocked: redrawBlocked, holdFields: holdFields, poll: poll,
-		lapsBand: lapsBand, flagsUntil: flagsUntil
+		lapsBand: lapsBand
 	};
 
 	// What the race is doing now: public/js/sheet-race.js
@@ -1107,6 +1107,12 @@
 	function renderLapClock() { return P.renderLapClock.apply(null, arguments); }
 	function tickLapClock() { return P.tickLapClock.apply(null, arguments); }
 
+	// The flag banner: public/js/sheet-flags.js
+	Object.assign(P, window.RWSheetParts.flags(P));
+	var flagTimeFmt = P.flagTimeFmt;
+	function renderFlags() { return P.renderFlags.apply(null, arguments); }
+	function tickFlags() { return P.tickFlags.apply(null, arguments); }
+
 	// One line: is the car's telemetry arriving, its last lap, and whether laps fill the log.
 	function renderTelemetry() {
 		var box = $('telemetry-status');
@@ -1472,67 +1478,6 @@
 	if ($('light-timing') && window.MutationObserver) {
 		new MutationObserver(function () { safely('problems', renderProblems); paintPinned(); })
 			.observe($('light-timing'), { attributes: true, attributeFilter: ['data-state', 'data-kind', 'data-age', 'data-reject', 'data-note'] });
-	}
-
-	// ── Race-control flags (Flagtronics via telemetry) ──────────────────────
-
-	var flagTimeFmt = (function () {
-		var opts = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
-		try {
-			return new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: boot.zone || undefined }, opts));
-		} catch (e) {
-			return new Intl.DateTimeFormat('en-US', opts);   // a zone this browser doesn't know: its own
-		}
-	})();
-
-
-	// What the banner shows (public/js/sheet-kit.js).
-	var flagBannerItems = K.flagItems;
-
-	function renderFlags() {
-		renderFlagBanner();
-	}
-
-	function renderFlagBanner() {
-		var box = $('flag-banner');
-		if (!box) { return; }
-		var t = state.telemetry;
-		var items = flagBannerItems(t, serverNow());
-		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
-		var stale = seen !== null && seen > FLAG_STALE_S;
-		// The same flags keep their elements, so an arrival animation plays once, not on every poll (tickFlags updates the times).
-		var sig = JSON.stringify([stale, stale ? Math.round(seen / 60) : 0, items.map(function (it) { return [it.level, it.kind, it.state, it.label, it.since]; })]);
-		if (box.getAttribute('data-sig') === sig) { return; }
-		box.setAttribute('data-sig', sig);
-		box.textContent = '';
-		items.forEach(function (it) {
-			var el = cell('div', null, 'fb fb-' + it.level + ' fb-' + it.kind + (it.state ? ' fb-' + it.state : ''));
-			el.appendChild(cell('span', null, 'fb-cloth'));
-			el.appendChild(cell('span', it.label, 'fb-label'));
-			var time = cell('span', flagLen(it.since), 'fb-time');
-			time.setAttribute('data-since', it.since);
-			el.appendChild(time);
-			box.appendChild(el);
-		});
-		if (items.length && stale) {
-			box.appendChild(cell('div', 'No telemetry for ' + (seen < 5400 ? Math.round(seen / 60) + ' min' : Math.round(seen / 3600) + ' h') + ': flags as last seen.', 'fb-stale-note'));
-		}
-		box.classList.toggle('stale', stale);
-		box.hidden = !items.length;
-	}
-
-	// Lengths count up between polls; ongoing ones stop counting once the data is stale.
-	function flagsUntil() { return K.flagsUntil(state.telemetry, serverNow()); }
-	// How long an ongoing flag has lasted: the one rule for the first draw and every tick.
-	function flagLen(since) {
-		return clockLen(flagsUntil() - Number(since));
-	}
-	function tickFlags() {
-		var banner = $('flag-banner');
-		if (!banner) { return; }
-		banner.querySelectorAll('[data-since]').forEach(function (el) {
-			el.textContent = flagLen(el.getAttribute('data-since'));
-		});
 	}
 
 

@@ -62,6 +62,7 @@ $scripts = [
 	['windows/fuel-plan', $S, 'always'],
 	['windows/pressures', $S, 'always'],
 	['windows/lap-clock', $S, 'always'],
+	['sheet-flags', $S, 'always'],
 	['strategy', $S, 'always'],
 	['stop-records-core', $S, 'always'],
 	['plan-inputs-core', $S, 'always'],
