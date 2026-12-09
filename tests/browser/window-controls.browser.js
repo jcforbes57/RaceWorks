@@ -55,21 +55,40 @@ const CHECK = () => {
 
 (async () => {
 	const { browser, page, ids, redraw, open } = await openScreen();
+	// New race data (a lap, a run) rebuilds a window for real, and a field rebuilt that way is a new element. A try that saw
+	// new data arrive is run again, up to 3 times; a window that loses a control on quiet data fails at once.
+	let fresh = 0;
+	let lastRuns = null;
+	page.on('response', async (res) => {
+		if (!/^\/strategy\/[^/]+\/state$/.test(new URL(res.url()).pathname)) { return; }
+		let j;
+		try { j = await res.json(); } catch (e) { return; }
+		const runs = JSON.stringify(j.runs || null);
+		if (j.laps || (lastRuns !== null && runs !== lastRuns)) { fresh++; }
+		lastRuns = runs;
+	});
 	const bad = [];
 	const none = [];
+	const retried = [];
 	for (const id of ids.filter((w) => !process.env.RW_ONLY || process.env.RW_ONLY.split(',').includes(w))) {
 		await test(id + ': its controls stay as they were through 3 redraws', async () => {
 			await open(id);
 			const lost = [];
 			let tried = 0;
 			for (const kind of ['select', 'field', 'button', 'details']) {
-				const picks = await page.evaluate(ARM, [id, kind]);
-				if (!picks.length) { continue; }
-				tried += 1;
-				for (let i = 0; i < 3; i++) { await redraw(id); await page.waitForTimeout(400); }
-				await page.waitForTimeout(Number(process.env.RW_LIVE_MS || 0));
-				const r = await page.evaluate(CHECK);
-				r.filter((x) => !x.live || !x.held || x.problems.length).forEach((x) => lost.push(x.label + ' (' + x.kind + '): ' + [!x.live ? 'replaced' : '', !x.held ? (x.kind === 'details' ? 'closed' : 'lost focus (now ' + x.active + ')') : '', ...new Set(x.problems.map((p) => p.split(': ')[1]))].filter(Boolean).join(', ')));
+				for (let attempt = 1; ; attempt++) {
+					const freshBefore = fresh;
+					const picks = await page.evaluate(ARM, [id, kind]);
+					if (!picks.length) { break; }
+					if (attempt === 1) { tried += 1; }
+					for (let i = 0; i < 3; i++) { await redraw(id); await page.waitForTimeout(400); }
+					await page.waitForTimeout(Number(process.env.RW_LIVE_MS || 0));
+					const r = await page.evaluate(CHECK);
+					const gone = r.filter((x) => !x.live || !x.held || x.problems.length);
+					if (gone.length && fresh !== freshBefore && attempt < 3) { retried.push(id + ' ' + kind); continue; }
+					gone.forEach((x) => lost.push(x.label + ' (' + x.kind + '): ' + [!x.live ? 'replaced' : '', !x.held ? (x.kind === 'details' ? 'closed' : 'lost focus (now ' + x.active + ')') : '', ...new Set(x.problems.map((p) => p.split(': ')[1]))].filter(Boolean).join(', ')));
+					break;
+				}
 			}
 			if (!tried) { none.push(id); }
 			if (lost.length) { bad.push(id); }
@@ -78,6 +97,7 @@ const CHECK = () => {
 	}
 	console.log('windows with no select, field or details to try: ' + (none.join(', ') || 'none'));
 	console.log('windows that lost a control: ' + (bad.join(', ') || 'none'));
+	console.log('tried again after new race data: ' + (retried.join(', ') || 'none'));
 	await browser.close();
 	console.log(counts.passed + ' window controls browser tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });
