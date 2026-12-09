@@ -12,7 +12,7 @@ window.RWSheetParts.timeline = function (P) {
 	var $ = P.$;
 	var state = P.state;
 	var mode = P.mode;
-	var tickLapClock = P.tickLapClock;
+	function tickLapClock() { return P.tickLapClock.apply(null, arguments); }
 	var flagsUntil = P.flagsUntil;
 	var driveStopNote = P.driveStopNote;
 	var greenFlagMs = P.greenFlagMs;
