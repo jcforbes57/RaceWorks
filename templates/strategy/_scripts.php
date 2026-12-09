@@ -57,6 +57,7 @@ $scripts = [
 	['sheet-run-records', $S, 'always'],
 	['windows/runs', $S, 'always'],
 	['windows/fuel-plan', $S, 'always'],
+	['windows/pressures', $S, 'always'],
 	['strategy', $S, 'always'],
 	['stop-records-core', $S, 'always'],
 	['plan-inputs-core', $S, 'always'],

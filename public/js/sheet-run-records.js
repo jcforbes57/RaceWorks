@@ -19,7 +19,7 @@ window.RWSheetParts.runRecords = function (P) {
 	var state = P.state;
 	var serverNow = P.serverNow;
 	var adoptRevision = P.adoptRevision;
-	var pressureSnapshot = P.pressureSnapshot;
+	function pressureSnapshot() { return P.pressureSnapshot.apply(null, arguments); }
 	var poll = P.poll;
 
 	// ── Practice runs ───────────────────────────────────────────────────────

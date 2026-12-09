@@ -15,7 +15,9 @@ function test(name, fn) {
 
 const ROOT = path.join(__dirname, '../..');
 // part name -> the names it may read from parts after it.
-const HOOKS = {};
+const HOOKS = {
+	runRecords: ['pressureSnapshot'],
+};
 
 // The names a P literal or a part's return literal lists: `{ a: a, b: b }` (one level; values are not read).
 function keysOf(literal) {
