@@ -18,6 +18,8 @@ final class Units {
 	public const MM_PER_32ND = 0.79375;
 	public const MM_PER_INCH = 25.4;
 	public const LITRES_PER_GALLON = 3.785411784;
+	// Two fuel figures closer than this (L) are the same reading: stored decimals and float sums differ by less.
+	public const SAME_LITRES = 0.005;
 
 	public const DISTANCE = ['mi' => 'Miles', 'km' => 'Kilometres'];
 	public const TREAD = ['mm' => 'Millimetres', '32nds' => '32nds of an inch', 'in' => 'Inches'];

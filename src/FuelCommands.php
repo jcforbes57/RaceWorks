@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Units;
+use RaceWorks\Core\Uuid;
 
 /**
  * The run sheet's "Refuelled now" and "Undo last refuel" buttons, and what the
@@ -28,20 +30,39 @@ final class FuelCommands {
 
 	/**
 	 * Store a command for one of the team's cars (one with a Podium device).
-	 * When the newest pending command for the car is the same kind it is
-	 * returned instead of a second one: a double click or two screens must not
-	 * refuel twice.
+	 * $clientId is the browser's id for the press: a command already stored
+	 * under it is returned, whatever its status, so a press resent after a
+	 * timeout is the same command. Otherwise, when the newest pending command
+	 * for the car is the same kind it is returned instead of a second one: a
+	 * double click or two screens must not refuel twice.
 	 *
 	 * @throws \InvalidArgumentException for an unknown kind or a car that can't take one
 	 */
-	public static function create(Scope $s, string $assetId, string $kind, ?string $userId): string {
+	public static function create(Scope $s, string $assetId, string $kind, ?string $userId, ?string $clientId = null): string {
+		return self::press($s, $assetId, $kind, $userId, $clientId)['id'];
+	}
+
+	/**
+	 * create(), saying whether the press was one already stored under its client
+	 * id (existing, with that command's status and when it was pressed), so the
+	 * page can tell a resend that found an older command from a new press.
+	 *
+	 * @return array{id: string, existing: bool, status: ?string, created_at: ?string}
+	 * @throws \InvalidArgumentException for an unknown kind or a car that can't take one
+	 */
+	public static function press(Scope $s, string $assetId, string $kind, ?string $userId, ?string $clientId = null): array {
 		if (!in_array($kind, self::KINDS, true)) {
 			throw new \InvalidArgumentException('Unknown fuel command.');
 		}
-		return (string) $s->transaction(function () use ($s, $assetId, $kind, $userId) {
+		$clientId = $clientId !== null && Uuid::valid(strtolower($clientId)) ? strtolower($clientId) : null;
+		return $s->transaction(function () use ($s, $assetId, $kind, $userId, $clientId) {
 			$car = $s->one('SELECT id, podium_device FROM assets WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $assetId]);
 			if ($car === null || (string) $car['podium_device'] === '') {
 				throw new \InvalidArgumentException('This car has no Podium device, so no bridge follows it.');
+			}
+			$same = $clientId === null ? null : $s->one('SELECT id, status, created_at FROM fuel_commands WHERE team_id = :team_id AND client_id = :client', ['client' => $clientId]);
+			if ($same !== null) {
+				return ['id' => $same['id'], 'existing' => true, 'status' => $same['status'], 'created_at' => $same['created_at']];
 			}
 			self::expire($s);
 			// A repeat of the newest pending command is the same press; refuel, undo,
@@ -54,7 +75,7 @@ final class FuelCommands {
 			// (and nothing is pending ahead of it that could change that).
 			$target = $kind === 'undo' && $newest === null ? self::reportedRefuels($s, $assetId) : null;
 			if ($newest !== null && $newest['kind'] === $kind) {
-				return $newest['id'];
+				return ['id' => $newest['id'], 'existing' => false, 'status' => null, 'created_at' => null];
 			}
 			// Commands are applied in created_at order. Two in the same millisecond
 			// would tie (and the id can't break a tie in order), so each is stamped
@@ -64,10 +85,11 @@ final class FuelCommands {
 			if ($last !== null) {
 				$at = max($at, Telemetry::dtToMs((string) $last) + 1);
 			}
-			return $s->insert('fuel_commands', [
-				'asset_id' => $assetId, 'kind' => $kind, 'status' => 'pending', 'created_by' => $userId, 'target' => $target,
+			$id = $s->insert('fuel_commands', [
+				'asset_id' => $assetId, 'client_id' => $clientId, 'kind' => $kind, 'status' => 'pending', 'created_by' => $userId, 'target' => $target,
 				'created_at' => Telemetry::dt($at),
 			], false);
+			return ['id' => $id, 'existing' => false, 'status' => null, 'created_at' => null];
 		});
 	}
 
@@ -153,7 +175,7 @@ final class FuelCommands {
 	public static function recent(Scope $s, string $assetId, int $limit = 3): array {
 		self::expire($s);
 		return $s->all(
-			'SELECT fc.kind, fc.status, fc.message, fc.created_at, fc.applied_at, fc.created_by FROM fuel_commands fc
+			'SELECT fc.id, fc.kind, fc.status, fc.message, fc.created_at, fc.applied_at, fc.created_by, fc.client_id FROM fuel_commands fc
 			 WHERE fc.team_id = :team_id AND fc.asset_id = :asset ORDER BY fc.created_at DESC, fc.id DESC LIMIT ' . max(1, $limit),
 			['asset' => $assetId],
 		);
@@ -234,7 +256,7 @@ final class FuelCommands {
 		Telemetry::write($s, 'strategy_laps', $stop['id'], [
 			'telemetry_pit' => 0, 'is_pit' => 0, 'telemetry_fuel_before_l' => null, 'telemetry_fuel_after_l' => null,
 		] + (PlannedNotes::without($stop['notes'], Telemetry::REFUEL_NOTE) !== $stop['notes'] ? ['notes' => PlannedNotes::without($stop['notes'], Telemetry::REFUEL_NOTE)] : []));
-		$same = fn (mixed $a, mixed $b) => $a !== null && $b !== null && abs((float) $a - (float) $b) < 0.005;
+		$same = fn (mixed $a, mixed $b) => $a !== null && $b !== null && abs((float) $a - (float) $b) < Units::SAME_LITRES;
 		foreach ($rows as $r) {
 			if ((int) $r['seq'] < (int) $stop['seq'] || (int) $r['seq'] >= $undoSeq) {
 				continue;

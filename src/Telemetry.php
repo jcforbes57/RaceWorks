@@ -142,12 +142,13 @@ final class Telemetry {
 						$counts['samples_dropped']++;
 						continue;
 					}
-					$this->s->execute(
+					// Text that isn't UTF-8 is stored with U+FFFD in its place, never as an empty row.
+					$counts['samples'] += $this->s->execute(
 						'INSERT IGNORE INTO telemetry_samples (session_id, at, team_id, data_json) VALUES (:session, :at, :team_id, :data)',
-						['session' => $session['id'], 'at' => self::dt($utc), 'data' => json_encode($data, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION)],
+						['session' => $session['id'], 'at' => self::dt($utc),
+							'data' => json_encode($data, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)],
 					);
 					$lastSampleMs = $utc;
-					$counts['samples']++;
 				} elseif ($kind === 'flag') {
 					if (!$this->flag($session, $item)) {
 						$counts['ignored']++;
@@ -253,16 +254,16 @@ final class Telemetry {
 	public const PENDING_MAX = 60;
 
 	/**
-	 * Sheets of the car (fill on, following a Race Monitor race) while their
-	 * planned session is on (Timing::sessionWindowMs()). Ends at the planned
-	 * end, not the next sheet: laps must never wait for an official lap 1
+	 * Sheets of the car (fill on, following official timing: a Race Monitor
+	 * race or a Red Mist event) while their planned session is on
+	 * (Timing::sessionWindowMs()). Ends at the planned end, not the next sheet: laps must never wait for an official lap 1
 	 * indefinitely, and by then lap 1 has come or never will. The end instant
 	 * itself still holds (>=), unlike sessionWindowMs()'s half-open end.
 	 */
 	private function holdingPlans(string $assetId, ?string $planId = null): array {
 		return $this->s->all(
 			"SELECT sp.* FROM strategy_plans sp JOIN event_entries en ON en.id = sp.entry_id AND en.team_id = sp.team_id JOIN events e ON e.id = sp.event_id AND e.team_id = sp.team_id
-			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.telemetry_fill = 1 AND e.race_monitor_race IS NOT NULL AND e.race_monitor_race <> ''
+			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.telemetry_fill = 1 AND ((e.race_monitor_race IS NOT NULL AND e.race_monitor_race <> '') OR e.redmist_event > 0)
 				AND sp.race_start_at IS NOT NULL AND sp.race_start_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . intdiv(Timing::SESSION_MARGIN_MS, 1000) . " SECOND)
 				AND DATE_ADD(sp.race_start_at, INTERVAL (sp.race_length_ms DIV 1000) + " . intdiv(Timing::SESSION_MARGIN_MS, 1000) . " SECOND) >= UTC_TIMESTAMP()"
 				. ($planId === null ? '' : ' AND sp.id = :plan'),
@@ -408,9 +409,21 @@ final class Telemetry {
 	/** How a flag period is shown; see migration 021. */
 	public const FLAG_LEVELS = ['green', 'yellow', 'purple', 'red', 'black', 'white', 'checkered', 'blue', 'warn', 'info', 'none'];
 
-	/** Full-track levels that make a lap a caution lap (Y; red and black make it R and B); the others that make it green. Anything else says nothing. */
-	private const CAUTION_LEVELS = ['yellow', 'purple', 'red', 'black'];
-	private const GREEN_LEVELS = ['green', 'white', 'checkered', 'info'];
+	/** The FT200's own levels that are not a flag name in config/flags.json: they never make a lap a caution, and 'info' makes it green. */
+	private const GREEN_EXTRA_LEVELS = ['info'];
+	private const INCIDENT_EXTRA_LEVELS = ['warn'];
+	/** A flag station's levels shown to the overlay's readers although no flag name in the table says them. */
+	public const LOCAL_EXTRA_LEVELS = ['blue'];
+
+	/** Full-track levels that make a lap a caution lap (Y; red and black make it R and B): the flag table's lapCaution kinds. */
+	private static function cautionLevels(): array {
+		return Flags::levels('lapCaution');
+	}
+
+	/** The levels that make a lap green: the flag table's lapGreen kinds, and 'info'. Anything else says nothing. */
+	private static function greenLevels(): array {
+		return [...Flags::levels('lapGreen'), ...self::GREEN_EXTRA_LEVELS];
+	}
 
 	/** Store the start of a flag period; false if the item is unusable. Re-sent starts are ignored. */
 	private function flag(array $session, array $item): bool {
@@ -485,24 +498,23 @@ final class Telemetry {
 	 */
 	public static function lapFlag(array $periods, int $startMs, int $endMs): ?string {
 		$seen = [];
-		$stopped = null;   // 'R' or 'B': the lap is that whatever else it saw
+		$stopped = null;   // the Flags::lapStop of the stopping period seen (R or B): the lap is that whatever else it saw
 		foreach ($periods as $p) {
 			if ($p['scope'] !== 'track' || !self::overlaps($p, $startMs, $endMs)) {
 				continue;
 			}
-			if ($p['level'] === 'red') {
-				$stopped = 'R';
-			} elseif ($p['level'] === 'black' && $stopped === null) {
-				$stopped = 'B';
+			$stop = Flags::lapStop($p['level']);
+			if ($stop !== null && ($stopped === null || $stop['rank'] < $stopped['rank'])) {
+				$stopped = $stop;
 			}
-			if (in_array($p['level'], self::CAUTION_LEVELS, true)) {
+			if (in_array($p['level'], self::cautionLevels(), true)) {
 				$seen[] = 'Y';
-			} elseif (in_array($p['level'], self::GREEN_LEVELS, true)) {
+			} elseif (in_array($p['level'], self::greenLevels(), true)) {
 				$seen[] = 'G';
 			}
 		}
 		if ($stopped !== null) {
-			return $stopped;
+			return $stopped['letter'];
 		}
 		if (!$seen) {
 			return null;
@@ -742,7 +754,7 @@ final class Telemetry {
 					$gap = $rows[$index - 1];
 					if ($gap['notes'] === null && (int) $this->s->value('SELECT created_at < UTC_TIMESTAMP() - INTERVAL ' . self::STOP_WAIT_NOTE_S . ' SECOND FROM telemetry_pit_stops WHERE id = :id AND team_id = :team_id', ['id' => $stop['id']]) === 1) {
 						self::write($this->s, 'strategy_laps', $gap['id'], ['notes' => sprintf(self::STOP_WAITING_NOTE, gmdate('H:i:s', intdiv($startMs, 1000)))]);
-						$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+						Plans::touch($this->s, $planId);
 					}
 					return;
 				}
@@ -784,7 +796,7 @@ final class Telemetry {
 					LapDriver::pitTicked($this->s, $target['id']);
 					$target['is_pit'] = 1;
 					self::reconcile($this->s, $planId);
-					$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+					Plans::touch($this->s, $planId);
 				}
 				// The row holding the stop's tick: the target, else the near row whose tick settled it.
 				$holder = $target;
@@ -797,7 +809,7 @@ final class Telemetry {
 				foreach ($rows as $r) {
 					if (PlannedNotes::without($r['notes'], $waiting) !== $r['notes']) {
 						self::write($this->s, 'strategy_laps', $r['id'], ['notes' => PlannedNotes::without($r['notes'], $waiting)]);
-						$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+						Plans::touch($this->s, $planId);
 					}
 				}
 				$this->s->execute('UPDATE telemetry_pit_stops SET applied_at = UTC_TIMESTAMP() WHERE id = :id AND team_id = :team_id', ['id' => $stop['id']]);
@@ -832,7 +844,7 @@ final class Telemetry {
 		}
 		$startMs = self::dtToMs($stop['start_at']);
 		self::write($this->s, 'strategy_laps', $target['id'], ['stop_offset_ms' => $startMs - $prev, 'stop_ms' => self::dtToMs($stop['end_at']) - $startMs]);
-		$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $planId]);
+		Plans::touch($this->s, $planId);
 	}
 
 	/**
@@ -914,6 +926,12 @@ final class Telemetry {
 
 	/** Note on the lap that arrived after missed laps with a refuel among them. */
 	public const REFUEL_MISSED_NOTE = 'refuel during missed laps';
+
+	/** Whether one segment of a lap's notes is text telemetry writes (and takes out) itself, not a person's. */
+	public static function isAutoNote(string $segment): bool {
+		return in_array($segment, [self::REFUEL_NOTE, self::PRESTART_REFUEL_NOTE, self::REFUEL_MISSED_NOTE], true)
+			|| preg_match('/^' . str_replace('%s', '\\d\\d:\\d\\d:\\d\\d', preg_quote(self::STOP_WAITING_NOTE, '/')) . '$/', $segment) === 1;
+	}
 
 	/**
 	 * After a batch is stored, fill the car's run sheet with one of its laps
@@ -1187,7 +1205,7 @@ final class Telemetry {
 			$this->keepRefuel($fuel, $lap, $plan, $here, $pace, $linked['id']);
 			$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], (int) $linked['seq'], $fuel['undo']);
 			self::reconcile($this->s, $plan['id']);
-			$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+			Plans::touch($this->s, $plan['id']);
 			return true;
 		}
 		$gate = new StartGate($this->s);
@@ -1302,7 +1320,7 @@ final class Telemetry {
 		$this->keepRefuel($fuel, $lap, $plan, $here, $pace, $rowId);
 		$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], $seq, $fuel['undo']);
 		self::reconcile($this->s, $plan['id']);
-		$this->s->execute('UPDATE strategy_plans SET revision = revision + 1 WHERE id = :id AND team_id = :team_id', ['id' => $plan['id']]);
+		Plans::touch($this->s, $plan['id']);
 		\RaceWorks\Controllers\StrategyController::syncTrackSession($this->s, $plan, false);
 		return true;
 	}
@@ -1444,7 +1462,7 @@ final class Telemetry {
 			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 			['plan' => $planId],
 		);
-		$same = fn ($a, $b) => $a === null ? $b === null : ($b !== null && abs((float) $a - (float) $b) < 0.005);
+		$same = fn ($a, $b) => $a === null ? $b === null : ($b !== null && abs((float) $a - (float) $b) < Units::SAME_LITRES);
 		foreach ($rows as $i => $r) {
 			if ((int) $r['telemetry_pit'] !== 1 || (int) $r['telemetry_pit_crew'] === 1) {
 				continue;
@@ -1493,7 +1511,7 @@ final class Telemetry {
 		$old = $existing['dash_fuel_used_l'] ?? null;
 		if ($new === null) {
 			$values['dash_fuel_source'] = null;
-		} elseif ($old === null || abs((float) $new - (float) $old) >= 0.005) {
+		} elseif ($old === null || abs((float) $new - (float) $old) >= Units::SAME_LITRES) {
 			$values['dash_fuel_source'] = $by;
 		}
 		return $values;
@@ -1589,7 +1607,7 @@ final class Telemetry {
 		// the fill on a pit lap), or blank when telemetry has nothing. The
 		// caller stamps it as telemetry's (_dash_restored).
 		if ($existing['telemetry_lap_id'] !== null && array_key_exists('dash_fuel_used_l', $row) && $row['dash_fuel_used_l'] === null
-			&& $dashSeen !== null && $existing['dash_fuel_used_l'] !== null && abs((float) $existing['dash_fuel_used_l'] - $dashSeen) < 0.005) {
+			&& $dashSeen !== null && $existing['dash_fuel_used_l'] !== null && abs((float) $existing['dash_fuel_used_l'] - $dashSeen) < Units::SAME_LITRES) {
 			$pit = (int) ($row['is_pit'] ?? $existing['is_pit']) === 1;
 			$tele = $pit ? ($existing['telemetry_fuel_before_l'] ?? $existing['telemetry_fuel_used_l'] ?? null) : ($existing['telemetry_fuel_used_l'] ?? null);
 			$row['dash_fuel_used_l'] = $tele;
@@ -1885,7 +1903,9 @@ final class Telemetry {
 	}
 
 	/** Levels that count as an incident in the sheet's flag log. */
-	private const INCIDENT_LEVELS = ['yellow', 'purple', 'red', 'black', 'warn'];
+	private static function incidentLevels(): array {
+		return [...Flags::levels('lapCaution'), ...self::INCIDENT_EXTRA_LEVELS];
+	}
 
 	/**
 	 * What the run sheet shows of race control's flags: the current period of
@@ -1926,7 +1946,7 @@ final class Telemetry {
 		unset($l);
 		$incidents = [];
 		foreach (array_reverse($periods) as $p) {
-			if (!in_array($p['level'], self::INCIDENT_LEVELS, true) || ($window !== null && $p['start_ms'] < $window[0])) {
+			if (!in_array($p['level'], self::incidentLevels(), true) || ($window !== null && $p['start_ms'] < $window[0])) {
 				continue;
 			}
 			$from = $to = null;

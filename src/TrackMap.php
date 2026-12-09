@@ -17,11 +17,16 @@ use RaceWorks\Core\Scope;
  * our car. Both kinds start where a telemetry lap starts: the line.
  */
 final class TrackMap {
+	/** An event's layout in SQL (events aliased e): the one it names, else its track's default. */
+	public const EVENT_LAYOUT_SQL = '(CASE WHEN e.layout_id IS NOT NULL THEN e.layout_id ELSE (SELECT d.id FROM track_layouts d WHERE d.track_id = e.track_id AND d.is_default = 1 ORDER BY d.id LIMIT 1) END)';
 	/** A bundled outline is this close to our car's fix to be the track it's on. */
 	public const BUNDLED_NEAR_M = 3000;
 	private const MPS_PER_MPH = 0.44704;
 	/** How many of the newest samples are searched for a GPS fix. */
 	private const FIX_TRIES = 5;
+	/** How far back (ms) and how many fixes fixHistory returns: enough laps for the lap clock's usual and best. */
+	public const HISTORY_MS = 3 * 3600 * 1000;
+	public const HISTORY_MAX = 12000;
 
 	/** Where the bundled outlines are (tests point it elsewhere). */
 	public static ?string $bundledDir = null;
@@ -115,6 +120,40 @@ final class TrackMap {
 		return null;
 	}
 
+	/**
+	 * Our car's stored GPS fixes, oldest first, as [utc ms, lat, lon]: what the lap clock replays after a reload to
+	 * rebuild its usual and best sector times. The newest HISTORY_MAX within HISTORY_MS of now; [] without a car or channels.
+	 *
+	 * @return list<array{0: int, 1: float, 2: float}>
+	 */
+	public static function fixHistory(Scope $s, array $plan, int $nowMs): array {
+		$assetId = $plan['entry_id'] ? $s->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $plan['entry_id']]) : null;
+		if (!$assetId) {
+			return [];
+		}
+		$session = $s->one('SELECT id, channels_json FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :a ORDER BY last_seen_at DESC LIMIT 1', ['a' => $assetId]);
+		if ($session === null) {
+			return [];
+		}
+		$ch = Live::channels(json_decode((string) $session['channels_json'], true) ?: []);
+		if ($ch['lat'] === null || $ch['lon'] === null) {
+			return [];
+		}
+		$rows = $s->all(
+			'SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at >= :since ORDER BY at DESC LIMIT ' . self::HISTORY_MAX,
+			['s' => $session['id'], 'since' => Telemetry::dt($nowMs - self::HISTORY_MS)],
+		);
+		$out = [];
+		foreach (array_reverse($rows) as $r) {
+			$d = json_decode((string) $r['data_json'], true) ?: [];
+			$fix = Live::fix($d[$ch['lat']] ?? null, $d[$ch['lon']] ?? null);
+			if ($fix !== null) {
+				$out[] = [Live::dtMs((string) $r['at']), $fix[0], $fix[1]];
+			}
+		}
+		return $out;
+	}
+
 	/** Our car's newest GPS fix and its speed in m/s (null without a speed channel), while it is fresh (Live::SAMPLE_FRESH_MS). */
 	private static function latestFix(Scope $s, string $assetId, int $nowMs): ?array {
 		$session = $s->one('SELECT id, channels_json FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :a ORDER BY last_seen_at DESC LIMIT 1', ['a' => $assetId]);
@@ -129,12 +168,24 @@ final class TrackMap {
 			'SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at >= :since ORDER BY at DESC LIMIT ' . self::FIX_TRIES,
 			['s' => $session['id'], 'since' => Telemetry::dt($nowMs - Live::SAMPLE_FRESH_MS)],
 		);
+		// The logger leaves PredTime out of about every other sample: the prediction is the newest one among these rows.
+		$pred = null;
+		foreach ($rows as $r) {
+			$d = json_decode((string) $r['data_json'], true) ?: [];
+			$p = $ch['pred'] !== null && is_numeric($d[$ch['pred']] ?? null) && (float) $d[$ch['pred']] > 0 ? (float) $d[$ch['pred']] : null;
+			if ($p !== null) {
+				$delta = $ch['delta'] !== null && is_numeric($d[$ch['delta']] ?? null) && (float) $d[$ch['delta']] != 0.0 ? (int) round((float) $d[$ch['delta']] * 1000) : null;
+				$pred = ['predicted_ms' => (int) round($p * 60000), 'delta_ms' => $delta, 'predicted_utc' => Live::dtMs((string) $r['at'])];
+				break;
+			}
+		}
 		foreach ($rows as $r) {
 			$d = json_decode((string) $r['data_json'], true) ?: [];
 			$fix = Live::fix($d[$ch['lat']] ?? null, $d[$ch['lon']] ?? null);
 			if ($fix !== null) {
 				$speed = $ch['speed'] !== null && is_numeric($d[$ch['speed']] ?? null) ? round((float) $d[$ch['speed']] * $ch['speed_to_mph'] * self::MPS_PER_MPH, 1) : null;
-				return ['lat' => $fix[0], 'lon' => $fix[1], 'utc' => Live::dtMs((string) $r['at']), 'speed_mps' => $speed];
+				return ['lat' => $fix[0], 'lon' => $fix[1], 'utc' => Live::dtMs((string) $r['at']), 'speed_mps' => $speed]
+					+ ($pred ?? ['predicted_ms' => null, 'delta_ms' => null, 'predicted_utc' => null]);
 			}
 		}
 		return null;

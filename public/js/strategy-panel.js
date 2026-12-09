@@ -4,8 +4,9 @@
  * mount for the rivals module (#strategy-rivals, filled by rivals code).
  *
  * Numbers come from public/js/strategy-model.js. Inputs:
- *   window.RWSheet  the plan, laps and drivers, set by strategy.js on every
- *                   render (event "rw:sheet")
+ *   window.RWSheet  the plan, laps, drivers and paceHistory (earlier sheets
+ *                   of the car and track, and tire brands: src/PaceHistory.php),
+ *                   set by strategy.js on every render (event "rw:sheet")
  *   window.RWField  field-timing.js's read(): the live Race Monitor session,
  *                   read afresh on every compute (event "rw:field")
  * Nothing here writes anywhere: the two settings (tire change time, cost
@@ -14,7 +15,8 @@
 (function () {
 	'use strict';
 	var box = document.getElementById('strategy-panel');
-	if (!box || !window.RWStrategyModel || !window.RWStrategy) { return; }
+	if (!box) { return; }
+	if (!window.RW.needs('strategy-panel.js', ['RWStrategyModel', 'RWStrategy', 'RWFlags', 'RWTime', 'RWDom'])) { return; }
 	var M = window.RWStrategyModel;
 	var S = window.RWStrategy;
 	var $ = function (id) { return document.getElementById(id); };
@@ -26,28 +28,14 @@
 		try { return Object.assign({ tireChangeS: 30, saveCostS: 0.4 }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (e) { return { tireChangeS: 30, saveCostS: 0.4 }; }
 	}());
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined && text !== null) { e.textContent = text; }
-		return e;
-	}
-	function svgEl(tag, attrs) {
-		var e = document.createElementNS('http://www.w3.org/2000/svg', tag);
-		Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
-		return e;
-	}
+	var el = window.RWDom.el;
+	var svgEl = window.RWDom.svg;
+	var RWTime = window.RWTime;
+	/** A lap time given in seconds, to 0.01 s. */
+	function lapSecs(s) { return RWTime.lap(s * 1000, 2); }
 	function fmtS(s, d) { return s === null || s === undefined || !isFinite(s) ? '–' : s.toFixed(d === undefined ? 1 : d) + ' s'; }
-	function signed(s, d) { return (s > 0 ? '+' : s < 0 ? '−' : '±') + Math.abs(s).toFixed(d === undefined ? 1 : d); }
-	function lapText(s) {
-		var m = Math.floor(s / 60);
-		var r = s - m * 60;
-		return m + ':' + (r < 10 ? '0' : '') + r.toFixed(2);
-	}
-	function hms(t) {
-		var m = /^(\d+):(\d\d):(\d\d)/.exec(String(t || '').trim());
-		return m ? (+m[1] * 3600 + +m[2] * 60 + +m[3]) : null;
-	}
+	/** Race Monitor's h:mm:ss time to go, in seconds (null when unreadable). */
+	function hms(t) { var ms = RWTime.hms(String(t || '')); return ms === null ? null : ms / 1000; }
 	function empty(node, why) {
 		node.textContent = '';
 		node.appendChild(el('p', 'empty', why));
@@ -63,7 +51,7 @@
 		var laps = (typeof sh.laps === 'function' ? sh.laps() : sh.laps) || [];
 		var comp = S.compute(plan, laps);
 		var np = S.normalisePlan(plan);
-		var stretches = S.driveStretches(comp.rows, Math.round(comp.summary.avgGreenMs || np.targetMs || 0));
+		var stretches = S.driveStretches(comp.rows, Math.round(comp.summary.paceMs || 0));
 		var driverAt = {};
 		stretches.forEach(function (st) { st.rows.forEach(function (i) { driverAt[i] = st.driverId; }); });
 		var last = stretches.length ? stretches[stretches.length - 1] : null;
@@ -71,11 +59,42 @@
 			return { id: d.id, name: d.name, colour: COLOURS[i % COLOURS.length] };
 		});
 		var green = M.greenLaps(comp.rows, driverAt);
-		var fit = M.fit(green, drivers);
+		var hist = history(sh.paceHistory);
+		var fit = M.historyPace(M.fit(green, drivers), drivers, hist.sheets, {
+			target: M.tireKey(comp.summary.tires, hist.models), labels: hist.labels, here: np.mode === 'race' ? 'this race' : 'this session',
+			hereAt: plan.race_start_at ? Date.parse(String(plan.race_start_at).replace(' ', 'T') + 'Z') : Date.now()
+		});
 		return { plan: plan, np: np, comp: comp, s: comp.summary, drivers: drivers, fit: fit, green: green,
 			// The max drive time is per stretch in the car (as the Driver box): the current stretch, pace laps included.
 			current: last ? last.driverId : null, currentStretchS: last ? last.ms / 1000 : 0,
 			confound: M.confound(green, drivers) };
+	}
+
+	/**
+	 * Each earlier sheet's pace per driver and tire model, through the same
+	 * engine and fit as this sheet. Worked out once: earlier sheets don't
+	 * change while this one is open.
+	 */
+	var histCache = null;
+	function history(ph) {
+		if (histCache && histCache.from === ph) { return histCache; }
+		var models = (ph && ph.tireModels) || {};
+		var labels = {};
+		Object.keys(models).forEach(function (id) { var k = M.tireKey({ x: id }, models); if (k) { labels[k.key] = k.label; } });
+		var tireKey = function (row) { var k = M.tireKey(row.tires, models); return k ? k.key : ''; };
+		var sheets = ((ph && ph.sheets) || []).map(function (h) {
+			try {
+				var comp = S.compute(h.plan, h.laps);
+				var at = {};
+				S.driveStretches(comp.rows, Math.round(comp.summary.avgGreenMs || 0)).forEach(function (st) { st.rows.forEach(function (i) { at[i] = st.driverId; }); });
+				var green = M.greenLaps(comp.rows, at, { tireKey: tireKey });
+				var ids = {};
+				green.forEach(function (l) { ids[l.driverId] = true; });
+				return { name: h.name, startedAt: h.startedAt, pace: M.fitByTires(green, Object.keys(ids).map(function (id) { return { id: id }; })).pace };
+			} catch (e) { return null; }
+		}).filter(Boolean);
+		histCache = { from: ph, sheets: sheets, models: models, labels: labels };
+		return histCache;
 	}
 
 	/** Recent green pace of a field car (s/lap): its last 8 laps, those over the median + 5 s dropped. */
@@ -101,13 +120,13 @@
 	function fieldInputs(stopsLeftUs, sheetLeftS) {
 		var F = window.RWField && typeof window.RWField.read === 'function' ? window.RWField.read() : null;
 		var session = F && F.live ? F.session : null;
-		if (!session) { return { why: 'no live timing (Live timing is off, or there is no Race Monitor session)' }; }
+		if (!session) { return { why: 'no live timing (Live timing is off, or there is no live session)' }; }
 		var us = F.car ? session.byNumber(F.car) : null;
-		if (!us) { return { why: 'no live timing: our car isn’t in the Race Monitor session' }; }
+		if (!us) { return { why: 'no live timing: our car isn’t in the live timing session' }; }
 		// Race Monitor's time to go; a race that doesn't send one (00:00:00 while running) uses the sheet's.
-		var togo = hms(session.timeToGo);
-		var clock = 'Race Monitor';
-		if (!togo && !/finish|checker/i.test(session.flag || '') && sheetLeftS > 0) { togo = sheetLeftS; clock = 'run sheet'; }
+		var source = S.raceClockSource(hms(session.timeToGo), session.flag, sheetLeftS, F.sourceName);
+		var togo = source.togo;
+		var clock = source.clock;
 		if (session.startedAt === null || togo === null || us.totalMs === null) { return { why: 'no live timing: waiting for the race clock' }; }
 		var now = Date.now();
 		var raceNowS = (now - session.startedAt) / 1000;
@@ -129,7 +148,7 @@
 				stopsLeft: rv && rv.stopsLeftEst !== undefined && rv.stopsLeftEst !== null ? rv.stopsLeftEst : stopsLeftUs,
 				confidence: rv ? rv.confidence : null });
 		});
-		return { us: us, rivals: rivals, toFlagS: flagRaceS - us.totalMs / 1000, session: session, car: F.car, source: source, clock: clock, position: session.order(us.classId).indexOf(us) + 1, className: session.classes[us.classId] || '' };
+		return { us: us, rivals: rivals, toFlagS: flagRaceS - us.totalMs / 1000, session: session, car: F.car, source: source, clock: clock, from: F.sourceName || 'live timing', position: session.order(us.classId).indexOf(us) + 1, className: session.classes[us.classId] || '' };
 	}
 
 	// ── Driver choice ───────────────────────────────────────────────────────
@@ -155,6 +174,7 @@
 		};
 		var p = M.project(input);
 		if (!p.rows.length) { empty(node, p.why); return; }
+		var nameOf = function (id) { return (inp.drivers.filter(function (d) { return d.id === id; })[0] || {}).name || 'Driver'; };
 		var head = el('p', 'sp-lead');
 		var best = p.rows.filter(function (r) { return r.position !== null; })[0];
 		if (best && live) {
@@ -178,22 +198,31 @@
 		var tb = el('tbody');
 		p.rows.forEach(function (r) {
 			var tr = el('tr', r === p.baseline ? 'sp-base' : '');
-			tr.appendChild(el('td', '', r.label + (r === p.baseline ? ' (in the car)' : '')));
+			var who = el('td', '', r.label + (r === p.baseline ? ' (in the car)' : ''));
+			tr.appendChild(who);
+			// Where each driver's pace comes from: this race, or an earlier sheet.
+			var srcs = r.ids.map(function (id) { return inp.fit.drivers[id]; }).filter(function (d) { return d && d.offset !== null && d.text; });
+			if (srcs.length) {
+				who.appendChild(el('span', 'hint sp-src', ' · ' + srcs.map(function (d) { return d.text; }).join(' + ')));
+				who.title = r.ids.map(function (id) { var d = inp.fit.drivers[id]; return d && d.detail ? (nameOf(id) + ': ' + d.detail) : ''; }).filter(Boolean).join('\n');
+			}
 			if (r.position === null) {
+				var why = inp.fit.drivers[r.ids[0]];
 				var td = el('td', 'muted', r.note || '');
+				if (why && why.offset === null && why.detail) { td.title = why.detail; }
 				td.colSpan = 7;
 				tr.appendChild(td);
 				tb.appendChild(tr);
 				return;
 			}
 			tr.appendChild(el('td', 'num mono', live ? 'P' + r.position : '–'));
-			tr.appendChild(el('td', 'num mono' + (r.deltaPos > 0 ? ' sp-up' : r.deltaPos < 0 ? ' sp-down' : ''), live && r.deltaPos ? signed(r.deltaPos, 0) : ''));
-			tr.appendChild(el('td', 'num mono', r.paceS ? lapText(r.paceS) + (r.paceDeltaS > 0.05 ? ' (+' + r.paceDeltaS.toFixed(1) + ')' : '') : '–'));
+			tr.appendChild(el('td', 'num mono' + (r.deltaPos > 0 ? ' sp-up' : r.deltaPos < 0 ? ' sp-down' : ''), live && r.deltaPos ? RWTime.signed(r.deltaPos, 0) : ''));
+			tr.appendChild(el('td', 'num mono', r.paceS ? lapSecs(r.paceS) + (r.paceDeltaS > 0.05 ? ' (+' + r.paceDeltaS.toFixed(1) + ')' : '') : '–'));
 			tr.appendChild(el('td', 'num mono', r.laps.toFixed(1)));
 			tr.appendChild(el('td', 'num mono', r.ahead ? '#' + r.ahead.car + ' ' + fmtS(r.ahead.gapS) : ''));
 			tr.appendChild(el('td', 'num mono', r.behind ? '#' + r.behind.car + ' ' + fmtS(r.behind.gapS) : ''));
 			tr.appendChild(el('td', 'num', r.confidence + (r.note ? ' *' : '')));
-			tr.title = (r.note ? r.note + '. ' : '') + (r.sigmaS ? 'Pace uncertainty over the run: ±' + r.sigmaS.toFixed(0) + ' s. ' : '') + r.stops + ' stop(s)' + (r.extraStop ? ' (one extra for the driver change)' : '');
+			tr.title = [r.note ? r.note + '.' : '', r.sigmaS ? 'Pace uncertainty over the run: ±' + r.sigmaS.toFixed(0) + ' s.' : '', r.stops + ' stop(s)' + (r.extraStop ? ' (one extra for the driver change)' : '')].filter(Boolean).join('\n');
 			tb.appendChild(tr);
 		});
 		t.appendChild(tb);
@@ -201,10 +230,19 @@
 		wrap.appendChild(t);
 		node.appendChild(wrap);
 		var f = inp.fit;
-		node.appendChild(el('p', 'hint', 'From now to the flag at green pace: the driver in the car stays until the next fuel stop, then the chosen driver drives to the flag (paired with the quickest driver with time left if the max drive time runs out). Pace = driver offset ' +
-			'+ fuel ' + f.a.toFixed(4) + ' s/lap since the fill (' + f.source.fuel + ') + tires ' + f.b.toFixed(4) + ' s/lap of tire age (' + f.source.tire + '), from ' + f.n + ' green laps' + (f.rmse ? ', ±' + f.rmse.toFixed(2) + ' s per lap' : '') + '. ' +
-			(live ? 'Time to the flag from the ' + field.clock + ' clock. Class cars from Race Monitor' + (field.source === 'rivals' ? ' with the rivals module’s stop estimates' : ': recent pace, assuming they stop as often as we do') + '. Gaps are at the flag. ' : '') +
-			'Confidence: likely = margin over twice the pace uncertainty, lean = over once, toss-up = less.' + (f.note ? ' Note: ' + f.note + '.' : '')));
+		node.appendChild(window.RWHelp.rich('driver-choice-help', 'Who should drive to the flag, from now at green pace.', [
+			'The driver in the car stays until the next fuel stop.',
+			'Then the chosen driver takes over.',
+			'If max drive time runs out, they pair with the quickest driver with time left.',
+			'Pace: the driver\u2019s own, plus fuel ' + f.a.toFixed(4) + ' and tire ' + f.b.toFixed(4) + ' s per lap.',
+			'A driver with fewer than ' + M.DEFAULTS.minLapsPerDriver + ' green laps here takes pace from earlier run sheets of this car and track, on the same tires when they have them.',
+			'A \u201c?\u201d after the pace means it may be off. Hover a name for how it was worked out.',
+			'Fitted from ' + f.n + ' green laps' + (f.rmse ? ', ±' + f.rmse.toFixed(2) + ' s per lap' : '') + '.',
+			live ? 'Time to the flag uses the ' + field.clock + ' clock. Gaps are at the flag.' : '',
+			live ? 'Class cars come from ' + (field.from || 'live timing') + (field.source === 'rivals' ? ', with the rivals module’s stop estimates.' : ': recent pace, assuming they stop as often as we do.') : '',
+			'Likely: margin over twice the pace uncertainty. Lean: over once. Toss-up: less.',
+			f.note ? f.note + '.' : '',
+			S.GREEN_LAPS_RULE]));
 		if (!inp.confound.ok) { node.appendChild(el('p', 'sp-warn', '† ' + inp.confound.note + ', so part of a driver’s pace here may be their tires’ age.')); }
 	}
 
@@ -221,7 +259,7 @@
 		var w = f.wear;
 		if (!w) { return 'Tire wear: can’t be fitted from these laps (' + (f.note || 'too few laps') + ').'; }
 		var pm = w.se !== null ? ' ± ' + (2 * w.se).toFixed(3) : '';
-		return 'Tire wear (fitted): ' + signed(w.b, 3) + pm + ' s per lap of tire age. ' +
+		return 'Tire wear (fitted): ' + RWTime.signed(w.b, 3) + pm + ' s per lap of tire age. ' +
 			(w.zero ? 'That is indistinguishable from 0: no wear you can measure in these laps.' : (w.b > 0 ? 'Lap times measurably rise as the tires age.' : 'Lap times measurably fall as the tires age, which tires don’t do: something else (track, traffic, drivers) is in it.')) +
 			(f.b !== w.b ? ' The projections use ' + f.b.toFixed(3) + '.' : '');
 	}
@@ -259,7 +297,7 @@
 		var stepY = (yMax - yMin) > 8 ? 2 : 1;
 		for (var v = yMin; v <= yMax; v += stepY) {
 			svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'sp-grid' }));
-			var tl = svgEl('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'sp-tick' }); tl.textContent = lapText(v); svg.appendChild(tl);
+			var tl = svgEl('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'sp-tick' }); tl.textContent = lapSecs(v); svg.appendChild(tl);
 		}
 		var stepX = (xMax - xMin) > 60 ? 10 : 5;
 		for (var a = Math.ceil(xMin / stepX) * stepX; a <= xMax; a += stepX) {
@@ -286,7 +324,7 @@
 				hit.addEventListener('mouseenter', function (e) {
 					hovering = true;
 					tip.textContent = 'Lap ' + p.label + ' · ' + (nameOf[p.driverId] || 'Driver') + ' · stint ' + (n + 1) + ' (' + title + ') · ' + p.x + '-lap tires · ' +
-						lapText(p.rawS) + ' raw, ' + lapText(p.y) + ' fuel-corrected (' + p.fuelLaps + ' laps since the fill)';
+						lapSecs(p.rawS) + ' raw, ' + lapSecs(p.y) + ' fuel-corrected (' + p.fuelLaps + ' laps since the fill)';
 					tip.hidden = false;
 					var r = node.getBoundingClientRect();
 					tip.style.left = Math.max(Math.min(e.clientX - r.left + 10, r.width - 420), 0) + 'px';
@@ -338,7 +376,11 @@
 		node.appendChild(legend);
 		node.appendChild(svg);
 		node.appendChild(tip);
-		node.appendChild(el('p', 'hint', 'Each line is one stint, drawn against the age of the tires on the car (a stint on tires kept from the last stint starts further right). Lap times have the fuel effect taken out (' + f.a.toFixed(4) + ' s per lap since the fill, ' + f.source.fuel + '), so a line that rises means the car got slower as the tires aged. Green laps only: no in-, out-, yellow or excluded laps, nor laps over 5 s off the driver’s average.'));
+		node.appendChild(window.RWHelp.rich('tire-wear-help', 'Lap time against the age of the tires, one line per stint.', [
+			'A line that rises means the car got slower as the tires aged.',
+			'A stint on tires kept from the last stint starts further right.',
+			'Lap times have the fuel effect taken out: ' + f.a.toFixed(4) + ' s per lap since the fill.',
+			'Green laps only: no in-, out-, yellow or excluded laps, none over 5 s off the driver’s average.']));
 	}
 
 	// ── Tires now? / Fuel save? ─────────────────────────────────────────────
@@ -374,9 +416,12 @@
 		var t = M.tiresNow(inp.fit, age + toStop, after, settings.tireChangeS);
 		if (!t || after < 1) { node.appendChild(el('p', 'empty', 'Needs laps on the tires and laps after the next stop.')); return; }
 		node.appendChild(el('p', 'sp-lead ' + (t.worth ? 'sp-up' : 'sp-down'),
-			(t.worth ? 'Worth it: ' + signed(t.netS) + ' s' : 'Not worth it: ' + signed(-t.netS) + ' s lost') +
+			(t.worth ? 'Worth it: ' + RWTime.signed(t.netS) + ' s' : 'Not worth it: ' + RWTime.signed(-t.netS) + ' s lost') +
 			' (tires ' + (age + toStop) + ' laps old at the next stop, ' + after.toFixed(0) + ' laps after it: gain ' + fmtS(t.gainS) + ' vs ' + fmtS(t.costS) + ' in the pits).'));
-		node.appendChild(el('p', 'hint', 'Uses wear ' + t.b.toFixed(3) + ' s per lap of tire age (' + (inp.fit.wear ? 'fitted ' + signed(inp.fit.wear.b, 3) + (inp.fit.wear.se !== null ? ' ± ' + (2 * inp.fit.wear.se).toFixed(3) : '') + ', never below 0' : t.source) + '). New tires pay at ' + t.breakEvenB.toFixed(3) + ' s/lap of wear or more.' + (inp.confound.ok ? '' : ' ' + inp.confound.note + '.')));
+		node.appendChild(window.RWHelp.rich('tires-now-help', 'Uses wear ' + t.b.toFixed(3) + ' s per lap of tire age.', [
+			'Source: ' + (inp.fit.wear ? 'fitted ' + RWTime.signed(inp.fit.wear.b, 3) + (inp.fit.wear.se !== null ? ' ± ' + (2 * inp.fit.wear.se).toFixed(3) : '') + ', never below 0.' : t.source + '.'),
+			'New tires are worth it at ' + t.breakEvenB.toFixed(3) + ' s/lap of wear or more.',
+			inp.confound.ok ? '' : inp.confound.note + '.']));
 	}
 
 	function renderFuelSave(inp, lapsToGo) {
@@ -390,7 +435,10 @@
 		node.appendChild(el('p', 'sp-lead ' + (r.worth ? 'sp-up' : 'sp-down'),
 			'Save ' + r.saveL.toFixed(2) + ' L/lap (' + r.pct.toFixed(0) + '%, ' + rate.toFixed(2) + ' → ' + r.newRateL.toFixed(2) + ') for ' + lapsToGo.toFixed(0) + ' laps to make ' + (inp.s.stopsLeft - 1) + ' stop' + (inp.s.stopsLeft - 1 === 1 ? '' : 's') + ' instead of ' + inp.s.stopsLeft +
 			': costs ' + fmtS(r.costS, 0) + ' on track, saves ' + fmtS(r.gainS, 0) + ' in the pits → ' + (r.worth ? 'gain ' + fmtS(r.netS, 0) : 'lose ' + fmtS(-r.netS, 0)) + '.' + (r.pct > 15 ? ' A save that big is probably not drivable.' : '')));
-		node.appendChild(el('p', 'hint', 'From the fuel forecast: fuel left ' + inp.s.fuelLeft.toFixed(1) + ' L, ' + inp.np.reserve + ' L reserve, ' + (inp.np.capacity - inp.np.reserve).toFixed(0) + ' L per fill, stop cost (pit loss) ' + fmtS((inp.np.stopCostMs || 0) / 1000, 0) + '. The lap-time cost per 0.1 L/lap is the setting above, not measured.'));
+		node.appendChild(window.RWHelp.rich('fuel-save-help', 'Worked out from the fuel forecast.', [
+			'Fuel left ' + inp.s.fuelLeft.toFixed(1) + ' L, ' + inp.np.reserve + ' L reserve, ' + (inp.np.capacity - inp.np.reserve).toFixed(0) + ' L per fill.',
+			'Stop cost (pit loss) ' + fmtS((inp.np.stopCostMs || 0) / 1000, 0) + '.',
+			'The lap-time cost per 0.1 L/lap is the setting above, not measured.']));
 	}
 
 	// ── Refresh ─────────────────────────────────────────────────────────────
@@ -440,25 +488,11 @@
 		try { renderFuelSave(inp, lapsToGo); } catch (e) { empty(fuelOut, 'Couldn’t work this out (' + e.message + ').'); }
 	}
 
-	var pending = false;
-	function refresh() {
-		if (pending) { return; }
-		pending = true;
-		setTimeout(function () { pending = false; draw(); }, 300);
-	}
-	var lastLive = 0;
-	var liveQueued = false;
-	function refreshField() {
-		if (!box.open || !inp || liveQueued) { return; }
-		var wait = Math.max(2000 - (Date.now() - lastLive), 0);
-		liveQueued = true;
-		setTimeout(function () {
-			liveQueued = false;
-			if (!box.open || !inp) { return; }
-			lastLive = Date.now();
-			drawLive(readField());
-		}, wait);
-	}
+	var refresh = window.RWDom.throttle(draw, 300);
+	var refreshField = window.RWDom.throttle(function () {
+		if (!box.open || !inp) { return; }
+		drawLive(readField());
+	}, 2000);
 
 	document.addEventListener('rw:sheet', refresh);
 	document.addEventListener('rw:field', refreshField);

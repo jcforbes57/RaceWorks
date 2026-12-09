@@ -1,4 +1,4 @@
--- 045_race1_dash_backfill.sql — Race1 (WRL COTA, 2026-12-05): fill the run
+-- race1-20261205-dash-backfill.sql — Race1 (WRL COTA, 2026-12-05): fill the run
 -- sheet's blank Used dash cells from the bridge's readings that arrived too
 -- late for the live ingest (link holes). Same rules as bin/dash-backfill.php
 -- (src/DashBackfill.php): only rows that exist, aren't pit rows and have no

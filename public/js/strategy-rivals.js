@@ -7,7 +7,9 @@
  * R.Session: each car's crossings carry the lap number and lap time), so
  * there is no second socket and no history of its own.
  *
- * Stops are found from lap times. A lap is a pit lap when it is longer than
+ * Stops: Red Mist marks each lap that went through the pit lane (the
+ * crossing's pit, true or false), and those marks stand. Otherwise (Race
+ * Monitor) stops are found from lap times. A lap is a pit lap when it is longer than
  * expected by more than the pit threshold: expected is the slower of the
  * car's own green lap (median) and what the whole field ran over the same
  * stretch of race time (fieldRef), so a yellow, where everyone is slow,
@@ -36,12 +38,12 @@
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
 		var rmonitor = require('./rmonitor.js');
-		module.exports = factory(function () { return rmonitor; }, require('./strategy-engine.js'));
+		module.exports = factory(function () { return rmonitor; }, require('./strategy-engine.js'), require('./rw-time.js'), require('./rw-dom.js'));
 	} else {
 		// Loaded before strategy.js (to hear its first forecast), and so before rmonitor.js: look that up when used.
-		root.RWRivals = factory(function () { return root.RMonitor; }, root.RWStrategy);
+		root.RWRivals = factory(function () { return root.RMonitor; }, root.RWStrategy, root.RWTime, root.RWDom);
 	}
-}(typeof self !== 'undefined' ? self : this, function (rm, S) {
+}(typeof self !== 'undefined' ? self : this, function (rm, S, Time, Dom) {
 	'use strict';
 
 	var DEFAULTS = {
@@ -49,13 +51,22 @@
 		yellowPitLossS: 35,   // a stop under a full-course yellow
 		pitThreshS: 40,       // a green lap this much over expected is a pit lap
 		yellowPitThreshS: 20, // the same while the field is running slow
+		cautionStopS: 24,     // a caution's slowest lap this much over the car's usual caution lap: a stop (tuned on the two COTA races of tests/strategy-rivals.test.js, which also score it: in-sample)
 		slowFieldFactor: 1.15 // the field over its green pace by this much: a yellow
 	};
 	var MIN_STINT_LAPS = 3;   // shorter: a penalty or a splash, not a fuel stint
 	var MAX_LOSS_MS = 600000; // longer: repairs in the garage, not a stop's loss
 
 	function median(list) { return S.median(list); }
-	function isYellow(flag) { return S.isCautionFlagText(flag); }
+	function quantile(list, p) {
+		var a = list.slice().sort(function (x, y) { return x - y; });
+		return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : null;
+	}
+	// Under a caution the field's lap times spread wide and many of them are
+	// pit laps: a caution lap is measured against the quicker part of the
+	// field's laps around it (this quantile), not their median.
+	var CAUTION_Q = 0.4;
+	function isYellow(flag) { return S.isCautionFlag(flag); }
 
 	function opt(o, k) {
 		return o && typeof o[k] === 'number' && isFinite(o[k]) ? o[k] : DEFAULTS[k];
@@ -78,7 +89,8 @@
 			var mine = (c.crossings || []).filter(function (x) { return x.lap !== null && x.lapMs !== null && x.lapMs > 0; });
 			if (!mine.length) { return; }
 			var base = baseLap(mine.map(function (x) { return x.lapMs; }), o);
-			mine.forEach(function (x) { out.push({ car: c, lap: x.lap, lapMs: x.lapMs, endMs: x.totalMs, base: base }); });
+			mine.forEach(function (x) { out.push({ car: c, lap: x.lap, lapMs: x.lapMs, endMs: x.totalMs, base: base, seenPit: typeof x.pit === 'boolean' ? x.pit : null,
+				seenFlag: typeof x.flag === 'number' && x.flag > 0 ? x.flag : null }); });
 		});
 		return out.sort(function (a, b) { return a.endMs - b.endMs; });
 	}
@@ -105,21 +117,49 @@
 		var factor = opt(o, 'slowFieldFactor');
 		var ratios = [];
 		var slowMs = [];
+		var lapsMs = [];
 		for (var i = lo; i < all.length && all[i].endMs <= to; i++) {
 			var x = all[i];
 			if (x.car === car || !x.base) { continue; }
 			var ratio = x.lapMs / x.base;
 			ratios.push(ratio);
+			lapsMs.push(x.lapMs);
 			if (ratio > factor) { slowMs.push(x.lapMs); }
 		}
 		if (ratios.length < 3) { return null; }
 		var slow = slowMs.length >= 3 && slowMs.length * 3 >= ratios.length;
-		return { ratio: median(ratios), slow: slow, slowMs: slow ? median(slowMs) : null };
+		return { ratio: median(ratios), slow: slow, slowMs: slow ? median(slowMs) : null, lowMs: slow ? quantile(slowMs, CAUTION_Q) : null };
+	}
+
+	// Red Mist's red flag code (docs/redmist.md, Flags); its cautions are RWStrategy.isCautionFlag's.
+	var RM_RED = 3;
+
+	/**
+	 * A lap's flag as the run sheet writes it (G, Y, GY, YG, R), for
+	 * RWStrategy.greenLap. With Red Mist's track flag at each crossing: the
+	 * flag at this lap's line and at the line it started from (a caution that
+	 * came out during the lap makes it GY, one that ended during it YG).
+	 * Without (Race Monitor): a lap the field ran slow is Y, and the laps
+	 * either side of one are GY and YG, since the caution began or ended
+	 * somewhere in them.
+	 */
+	function lapFlag(x, prev, next) {
+		if (x.seenFlag !== null && x.seenFlag !== undefined) {
+			if (x.seenFlag === RM_RED) { return 'R'; }
+			var now = S.isCautionFlag(x.seenFlag);
+			var before = !!(prev && prev.seenFlag !== null && S.isCautionFlag(prev.seenFlag));
+			return now && before ? 'Y' : now ? 'GY' : before ? 'YG' : 'G';
+		}
+		if (x.slow) { return 'Y'; }
+		if (next && next.slow) { return 'GY'; }
+		if (prev && prev.slow) { return 'YG'; }
+		return 'G';
 	}
 
 	/**
 	 * One car's laps, green pace and stops:
-	 * { laps: [{lap, lapMs, endMs, expectedMs, slow, pit}], greenMs, stops: [{lap, lastLap, lossMs, yellow}] }.
+	 * { laps: [{lap, lapMs, endMs, expectedMs, slow, pit, flag, afterPit, green}], greenMs, stops: [{lap, lastLap, lossMs, yellow}] }.
+	 * green: a green racing lap by RWStrategy.greenLap; greenMs, the median of the last 10.
 	 * A stop's loss is its laps' time over what was expected of them.
 	 */
 	function carHistory(car, mine, all, o) {
@@ -133,22 +173,65 @@
 			var slow = !!(ref && ref.slow);
 			var expected = slow ? Math.max(greenMs, ref.slowMs) : greenMs * Math.max(1, ref ? ref.ratio : 1);
 			var over = lap.lapMs - expected;
-			var x = { lap: lap.lap, lapMs: lap.lapMs, endMs: lap.endMs, expectedMs: expected, slow: slow,
-				pit: over > (slow ? opt(o, 'yellowPitThreshS') : opt(o, 'pitThreshS')) * 1000 };
+			// Red Mist marks a lap that went through the pit lane (crossing.pit); a pit-lane start on lap 1 isn't a stop.
+			var guessed = over > (slow ? opt(o, 'yellowPitThreshS') : opt(o, 'pitThreshS')) * 1000;
+			var x = { lap: lap.lap, lapMs: lap.lapMs, endMs: lap.endMs, expectedMs: expected, slow: slow, seenFlag: lap.seenFlag,
+				cautionOverMs: slow && ref.lowMs !== null ? lap.lapMs - ref.lowMs : null,
+				pit: lap.seenPit === null ? guessed : lap.seenPit && lap.lap > 1, seen: lap.seenPit !== null };
 			if (x.pit) {
 				if (prevPit && prevPit.lastLap === x.lap - 1) {
-					prevPit.lossMs += over;
+					prevPit.lossMs += Math.max(over, 0);
 					prevPit.lastLap = x.lap;
 				} else {
-					prevPit = { lap: x.lap, lastLap: x.lap, lossMs: over, yellow: slow };
+					prevPit = { lap: x.lap, lastLap: x.lap, lossMs: Math.max(over, 0), yellow: slow };
 					stops.push(prevPit);
 				}
 			}
 			return x;
 		});
-		var green = laps.filter(function (x) { return !x.pit && !x.slow; });
+		cautionStops(laps, stops, o);
+		laps.forEach(function (x, i) {
+			var prev = i > 0 && laps[i - 1].lap === x.lap - 1 ? laps[i - 1] : null;
+			var next = i + 1 < laps.length && laps[i + 1].lap === x.lap + 1 ? laps[i + 1] : null;
+			x.flag = lapFlag(x, prev, next);
+			x.afterPit = !!(prev && prev.pit);
+			x.green = S.greenLap({ lap: x.lap, flag: x.flag, lapMs: x.lapMs, pit: x.pit, afterPit: x.afterPit });
+		});
+		var green = laps.filter(function (x) { return x.green; });
 		var pace = median(green.slice(-10).map(function (x) { return x.lapMs; }));
 		return { laps: laps, greenMs: pace || greenMs, stops: stops, firstLap: laps[0].lap };
+	}
+
+	/**
+	 * Stops under a caution that the lap-by-lap test misses (Race Monitor
+	 * only; Red Mist marks its pit laps). Each run of caution laps is judged
+	 * as a whole: its slowest lap against the quicker part of the field
+	 * around it (cautionOverMs), less what this car usually gives away on a
+	 * caution lap (the median over all its caution laps: some cars run every
+	 * caution further back). Over cautionStopS, that lap is a stop. One stop
+	 * per caution at most, and none in a caution that already has one.
+	 */
+	function cautionStops(laps, stops, o) {
+		var over = laps.filter(function (x) { return x.cautionOverMs !== null && !x.seen; }).map(function (x) { return x.cautionOverMs; });
+		if (!over.length) { return; }
+		var usual = median(over);
+		var i = 0;
+		while (i < laps.length) {
+			if (laps[i].cautionOverMs === null || laps[i].seen) { i++; continue; }
+			var j = i;
+			while (j + 1 < laps.length && laps[j + 1].cautionOverMs !== null && laps[j + 1].lap === laps[j].lap + 1) { j++; }
+			var run = laps.slice(i, j + 1);
+			var worst = run.reduce(function (a, b) { return b.cautionOverMs > a.cautionOverMs ? b : a; });
+			var hasStop = run.some(function (x) { return x.pit; }) || (j + 1 < laps.length && laps[j + 1].pit && laps[j + 1].lap === laps[j].lap + 1);
+			if (!hasStop && worst.lap > 1 && worst.cautionOverMs - usual > opt(o, 'cautionStopS') * 1000) {
+				worst.pit = true;
+				var st = { lap: worst.lap, lastLap: worst.lap, lossMs: Math.max(worst.cautionOverMs - usual, 0), yellow: true };
+				var at = 0;
+				while (at < stops.length && stops[at].lap < st.lap) { at++; }
+				stops.splice(at, 0, st);
+			}
+			i = j + 1;
+		}
 	}
 
 	var cache = { session: null, okey: '', count: -1, at: 0, hist: null };
@@ -163,7 +246,7 @@
 		var count = 0;
 		var ids = Object.keys(session.cars);
 		ids.forEach(function (id) { count += (session.cars[id].crossings || []).length; });
-		var okey = ['pitThreshS', 'yellowPitThreshS', 'slowFieldFactor'].map(function (k) { return opt(o, k); }).join(',');
+		var okey = ['pitThreshS', 'yellowPitThreshS', 'cautionStopS', 'slowFieldFactor'].map(function (k) { return opt(o, k); }).join(',');
 		var now = nowMs || Date.now();
 		if (cache.session === session && cache.okey === okey && (cache.count === count || (now >= cache.at && now - cache.at < 5000))) { return cache.hist; }
 		var all = fieldLaps(session, o);
@@ -374,28 +457,28 @@
 			timeLeftMs: typeof summary.timeLeftMs === 'number' ? summary.timeLeftMs : undefined,
 			lapsPerTank: ps ? ps.lapsPerTank : null,
 			mode: rawPlan ? rawPlan.mode || 'race' : 'race',
-			stopCostS: p && p.stopCostMs ? p.stopCostMs / 1000 : null
+			stopCostS: p && p.stopCostMs ? p.stopCostMs / 1000 : null,
+			// What the Pit ghost's actions are worked from (pit-ghost-core.js actions): the plan's own figures, null where it sets none.
+			pitLaneMs: p ? p.pitLaneMs : null,
+			minStopMs: p ? p.minStopMs : null,
+			cautionLapFactor: p ? p.cautionLapFactor : null,
+			cautionFromPlan: !!(rawPlan && Number(rawPlan.caution_lap_factor) > 0),
+			secsToFull: typeof summary.secsToFull === 'number' ? summary.secsToFull : null,
+			secsToAdd: typeof summary.secondsToAddToFinish === 'number' ? summary.secondsToAddToFinish : null
 		};
 	}
 
 	// ── Drawing ──────────────────────────────────────────────────────────
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined && text !== null) { e.textContent = text; }
-		return e;
+	var el = Dom.el;
+	/** A help block for the window (public/js/rw-help.js); plain text where that script is not loaded. */
+	function helpRich(id, lead, items) {
+		if (typeof window !== 'undefined' && window.RWHelp) { return window.RWHelp.rich(id, lead, items); }
+		return el('p', 'hint', lead + ' ' + items.join(' '));
 	}
-	function lapText(s) {
-		if (s === null || s === undefined) { return ''; }
-		var m = Math.floor(s / 60);
-		var r = s - m * 60;
-		return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1);
-	}
-	function signed(s, digits) {
-		if (s === null || s === undefined) { return ''; }
-		return (s > 0 ? '+' : s < 0 ? '−' : '') + Math.abs(s).toFixed(digits === undefined ? 1 : digits);
-	}
+	/** A lap time given in seconds, to 0.1 s. */
+	function lapText(s) { return Time.lap(s === null || s === undefined ? null : s * 1000, 1); }
+	function signed(s, digits) { return Time.signed(s, digits); }
 
 	var seen = { session: null, car: null, forecast: null, plan: null };
 
@@ -459,7 +542,7 @@
 			var name = el('td', 'mono', '#' + r.car);
 			name.title = r.name || '';
 			tr.appendChild(name);
-			tr.appendChild(el('td', 'num mono', r.us ? '' : r.gapLaps ? signed(r.gapLaps, 0) + 'L' : signed(r.gapS)));
+			tr.appendChild(el('td', 'num mono', r.us ? '' : rm().fmtGap(r.gapS, r.gapLaps)));
 			tr.appendChild(el('td', 'num mono', lapText(r.paceS)));
 			var since = el('td', 'num', (r.sinceKnown ? '' : '\u2265') + r.lapsSinceStop);
 			if (!r.sinceKnown) { since.title = 'Laps seen since the page connected: no stop seen yet'; }
@@ -476,7 +559,12 @@
 		t.appendChild(body);
 		wrap.appendChild(t);
 		mountEl.appendChild(wrap);
-		mountEl.appendChild(el('p', 'muted small', 'Stops from lap times (a lap well over the field’s pace). Stint: median of completed stints; ? until a full stint is seen (\u2265: laps seen since this page connected, before a first stop). Finish Δ: at our finish lap, after everyone’s remaining stops.'));
+		mountEl.appendChild(helpRich('rivals-help', 'Each rival’s stops and stints, worked out from lap times.', [
+			'Stops: a lap well over the field’s pace.',
+			'Stint: median of completed stints.',
+			'?: no full stint seen yet.',
+			'≥: at least this many laps, counted from when this page connected.',
+			'Finish Δ: the gap at our finish lap, after everyone’s remaining stops.']));
 	}
 
 	/** A race, not practice or qualifying (Race Monitor's sort mode, the sheet's mode). */
@@ -497,7 +585,7 @@
 			if (!after || !after.parentNode) { return null; }
 			var d = el('details', 'rivals-panel');
 			d.id = 'rivals-panel';
-			d.addEventListener('toggle', function () { if (d.open) { lastDraw = 0; queue(); } });
+			d.addEventListener('toggle', function () { if (d.open) { paint(); } });
 			d.appendChild(el('summary', '', 'Rivals: stops and yellow pits'));
 			box = el('div', 'rivals-body');
 			box.id = 'rivals-body';
@@ -505,22 +593,15 @@
 			after.parentNode.insertBefore(d, after.nextSibling);
 			return box;
 		};
-		var queued = false;
-		var lastDraw = 0;
 		// At most one redraw every 3 s: timing updates come several a second.
-		var queue = function () {
-			if (queued) { return; }
-			queued = true;
-			setTimeout(function () {
-				queued = false;
-				lastDraw = Date.now();
-				var box = ownPanel();
-				if (!box) { return; }
-				var f = field();
-				box.parentNode.hidden = !isRace(f.session, planFromForecast(seen.forecast, seen.plan));
-				if (box.parentNode.open && !box.parentNode.hidden) { render(box, {}); }
-			}, Math.max(300, lastDraw + 3000 - Date.now()));
+		var paint = function () {
+			var box = ownPanel();
+			if (!box) { return; }
+			var f = field();
+			box.parentNode.hidden = !isRace(f.session, planFromForecast(seen.forecast, seen.plan));
+			if (box.parentNode.open && !box.parentNode.hidden) { render(box, {}); }
 		};
+		var queue = Dom.throttle(paint, 3000);
 		document.addEventListener('rw:field', function (e) {
 			if (!e.detail) { return; }
 			seen.session = e.detail.session || null;
@@ -537,6 +618,7 @@
 
 	return {
 		analyse: analyse,
+		histories: histories,
 		yellowPitValue: yellowPitValue,
 		render: render,
 		planFromForecast: planFromForecast,

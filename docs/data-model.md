@@ -68,7 +68,7 @@ Text blocks resolve per section key: the event's own block if it has one, else t
 ## Strategy (004)
 
 ```
-events ── strategy_plans (inputs + editor lock + revision) ── strategy_laps (seq, flag, lap_ms, pit fields)
+events ── strategy_plans (inputs + revision + timing writer lease) ── strategy_laps (seq, flag, lap_ms, pit fields)
            schedule_items.entry_id (blank = all cars), schedule_items.on_clock (pit clock); events.clock_token (unlisted pit clock link)
            assets.odometer_unit km | mi; odometer_readings (asset_id, read_at, odometer_km, source manual | run_sheet | session | checklist, plan_id / session_id / checklist_item_id + which start | end)
              → src/Odometer.php: odometer at any moment = readings, with sessions sharing out the distance between them
