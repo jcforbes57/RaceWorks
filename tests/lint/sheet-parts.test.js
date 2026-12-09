@@ -19,6 +19,7 @@ const HOOKS = {
 	runRecords: ['pressureSnapshot'],
 	timeline: ['tickLapClock', 'flagsUntil'],
 	summary: ['paintPinned', 'renderBar', 'renderControl'],
+	inline: ['queue', 'startEdit', 'openedSeen'],
 };
 
 // The names a P literal or a part's return literal lists: `{ a: a, b: b }` (one level; values are not read).

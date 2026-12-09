@@ -36,7 +36,7 @@ window.RWSheetParts.summary = function (P) {
 	var poll = P.poll;
 	var lapsBand = P.lapsBand;
 	var fuelBand = P.fuelBand;
-	var renderControl = P.renderControl;
+	function renderControl() { return P.renderControl.apply(null, arguments); }
 	var clockOfDay = P.clockOfDay;
 	var driveParts = P.driveParts;
 	var finishInfo = P.finishInfo;

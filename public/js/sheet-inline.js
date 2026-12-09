@@ -28,9 +28,9 @@ window.RWSheetParts.inline = function (P) {
 	var focusIn = P.focusIn;
 	var poll = P.poll;
 	var COL = P.COL;
-	var openedSeen = P.openedSeen;
-	var queue = P.queue;
-	var startEdit = P.startEdit;
+	function openedSeen() { return P.openedSeen.apply(null, arguments); }
+	function queue() { return P.queue.apply(null, arguments); }
+	function startEdit() { return P.startEdit.apply(null, arguments); }
 
 	// ── Inline editing ──────────────────────────────────────────────────────
 	// Clicking a cell of the lap table edits that cell where it is. Saving goes
