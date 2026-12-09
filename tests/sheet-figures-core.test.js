@@ -73,6 +73,13 @@ test('a pit row with no driver asks who got in', () => {
 	assert.strictEqual(x.noteRow, 31);
 });
 
+test('a pit row with no driver, while the driver before may have stayed in: their time, coloured by it', () => {
+	const x = figures.driveParts({ drive: { laps: 30, changeAtPit: 31, stayedDriverId: 'p1', stayedMs: 92 * MIN, stayedState: 'over', maxMs: 90 * MIN } }, at(false));
+	assert.strictEqual(x.sub, 'pit L31 · Max stayed? 1:32');
+	assert.strictEqual(x.stayed, 'if Max stayed in: 1:32 / 1:30');
+	assert.strictEqual(x.cls, 'bad');
+});
+
 test('no laps, no drive figures; no max, no change-by line', () => {
 	assert.strictEqual(figures.driveParts({ drive: { laps: 0 } }, at(false)), null);
 	assert.strictEqual(figures.driveParts({}, at(false)), null);
