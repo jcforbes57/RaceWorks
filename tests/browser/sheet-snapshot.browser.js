@@ -81,7 +81,12 @@ const SERIALIZE = () => {
 		el.setAttribute('data-snap-value', el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.value);
 	});
 	const body = document.body.cloneNode(true);
-	body.querySelectorAll('script').forEach((s) => s.remove());
+	// A script tag and the line break after it: the list of scripts is what a move changes, not what the page draws.
+	body.querySelectorAll('script').forEach((s) => {
+		const next = s.nextSibling;
+		if (next && next.nodeType === 3 && !next.textContent.trim()) { next.remove(); }
+		s.remove();
+	});
 	// The track map's car marks animate on frames, drawn only while the map is on screen: where and how faded they are
 	// at the moment of the snapshot is not the page's drawing.
 	body.querySelectorAll('.tm-car, .tm-pointer').forEach((g) => ['transform', 'style', 'x2', 'y2'].forEach((a) => g.removeAttribute(a)));
