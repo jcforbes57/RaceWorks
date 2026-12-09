@@ -55,6 +55,8 @@ $scripts = [
 	['sheet-race', $S, 'always'],
 	['sheet-figures', $S, 'always'],
 	['sheet-pinned', $S, 'always'],
+	['windows/tires', $S, 'always'],
+	['windows/timeline', $S, 'always'],
 	['sheet-run-records', $S, 'always'],
 	['windows/runs', $S, 'always'],
 	['windows/fuel-plan', $S, 'always'],
