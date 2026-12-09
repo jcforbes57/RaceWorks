@@ -54,6 +54,8 @@ $scripts = [
 	['sheet-race-core', $S, 'always'],
 	['sheet-race', $S, 'always'],
 	['sheet-figures', $S, 'always'],
+	['sheet-run-records', $S, 'always'],
+	['windows/runs', $S, 'always'],
 	['strategy', $S, 'always'],
 	['stop-records-core', $S, 'always'],
 	['plan-inputs-core', $S, 'always'],
