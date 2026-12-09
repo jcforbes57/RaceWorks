@@ -16,6 +16,11 @@
  *
  * Everything user-typed is written with textContent, never innerHTML, so a
  * note like "<b>" shows as text.
+ *
+ * This file holds the page's state, its render, the hub view, the window
+ * registrations and the timers. Each other piece is a part in its own file,
+ * created here with the page context P (docs/architecture.md, "The run
+ * sheet's parts").
  */
 (function () {
 	'use strict';
@@ -302,47 +307,20 @@
 		state: state, view: view, hub: hub, outboxStore: outboxStore,
 		serverNow: serverNow, mode: mode, adoptRevision: adoptRevision, merged: merged, find: find, saveOutbox: saveOutbox,
 		safely: safely, render: render, redrawSoon: redrawSoon, publishView: publishView,
-		focusIn: focusIn, redrawBlocked: redrawBlocked, holdFields: holdFields, lapsBand: lapsBand,
-		fuelBand: fuelBand, COL: COL,
-		paintPresence: paintPresence,
-		buildCols: buildCols
+		focusIn: focusIn, redrawBlocked: redrawBlocked, holdFields: holdFields, paintPresence: paintPresence,
+		COL: COL, buildCols: buildCols, fuelBand: fuelBand, lapsBand: lapsBand
 	};
 
 	// What the race is doing now: public/js/sheet-race.js
 	Object.assign(P, window.RWSheetParts.race(P));
-	function isOnScreen() { return P.isOnScreen.apply(null, arguments); }
-	var FLAG_GROUP = P.FLAG_GROUP;
-	function expectedLapMs() { return P.expectedLapMs.apply(null, arguments); }
-	function greenFlagMs() { return P.greenFlagMs.apply(null, arguments); }
-	function lastCrossingMs() { return P.lastCrossingMs.apply(null, arguments); }
-	function crossingMsOf() { return P.crossingMsOf.apply(null, arguments); }
-	function liveFlagLetter() { return P.liveFlagLetter.apply(null, arguments); }
-	function noteOfficialEnd() { return P.noteOfficialEnd.apply(null, arguments); }
-	var OVER_WHY = P.OVER_WHY;
-	function retiredMark() { return P.retiredMark.apply(null, arguments); }
 	function raceOverNow() { return P.raceOverNow.apply(null, arguments); }
-	function pnum() { return P.pnum.apply(null, arguments); }
-	function ago() { return P.ago.apply(null, arguments); }
 
-	// ── Official time to go (Race Monitor, via field-timing.js) ────────────
-	// Shown beside the sheet's own time left while Race Monitor has a live
-	// session. They should agree: more than a minute apart usually means the
-	// sheet's green time or session length is off (or a red flag stopped the
-	// official clock), so the box turns amber and says by how much.
+	// Official time to go (Race Monitor, via field-timing.js): the Summary's rw:timing listener fills it in.
 	state.official = { live: false };
+
 	// Figures the read-out, timeline and pinned line share: public/js/sheet-figures.js
 	Object.assign(P, window.RWSheetParts.figures(P));
-	function officialParts() { return P.officialParts.apply(null, arguments); }
-	function clockOfDay() { return P.clockOfDay.apply(null, arguments); }
-	function stopEstimate() { return P.stopEstimate.apply(null, arguments); }
-	function stopTimeParts() { return P.stopTimeParts.apply(null, arguments); }
-	function stopsNote() { return P.stopsNote.apply(null, arguments); }
-	function paceEstTip() { return P.paceEstTip.apply(null, arguments); }
-	function driveParts() { return P.driveParts.apply(null, arguments); }
-	function driveStopNote() { return P.driveStopNote.apply(null, arguments); }
 	function liveFuelNow() { return P.liveFuelNow.apply(null, arguments); }
-	function raceClockParts() { return P.raceClockParts.apply(null, arguments); }
-	function finishInfo() { return P.finishInfo.apply(null, arguments); }
 
 	// The Summary window: read-out and race cards: public/js/windows/summary.js
 	Object.assign(P, window.RWSheetParts.summary(P));
@@ -357,7 +335,6 @@
 	// The Tires window: public/js/windows/tires.js
 	Object.assign(P, window.RWSheetParts.tires(P));
 	function renderTires() { return P.renderTires.apply(null, arguments); }
-	function labelled() { return P.labelled.apply(null, arguments); }
 
 	// The Timeline window: public/js/windows/timeline.js
 	Object.assign(P, window.RWSheetParts.timeline(P));
@@ -365,18 +342,9 @@
 
 	// Practice run records: public/js/sheet-run-records.js
 	Object.assign(P, window.RWSheetParts.runRecords(P));
-	function runKey() { return P.runKey.apply(null, arguments); }
-	function runRecord() { return P.runRecord.apply(null, arguments); }
-	function legacyRun() { return P.legacyRun.apply(null, arguments); }
-	function markSaved() { return P.markSaved.apply(null, arguments); }
-	function savedNote() { return P.savedNote.apply(null, arguments); }
-	function readInput() { return P.readInput.apply(null, arguments); }
-	function setPath() { return P.setPath.apply(null, arguments); }
-	function saveRunInputs() { return P.saveRunInputs.apply(null, arguments); }
 
 	// The Practice runs window: public/js/windows/runs.js
 	Object.assign(P, window.RWSheetParts.runs(P));
-	function runHeadRow() { return P.runHeadRow.apply(null, arguments); }
 	function renderRunPanel() { return P.renderRunPanel.apply(null, arguments); }
 
 	// The Fuel plan window: public/js/windows/fuel-plan.js
@@ -394,32 +362,18 @@
 
 	// The flag banner: public/js/sheet-flags.js
 	Object.assign(P, window.RWSheetParts.flags(P));
-	var flagTimeFmt = P.flagTimeFmt;
 	function renderFlags() { return P.renderFlags.apply(null, arguments); }
 	function tickFlags() { return P.tickFlags.apply(null, arguments); }
 
 	// The top bar: telemetry line, feed lights, menu, pin, problem chips: public/js/sheet-bar.js
 	Object.assign(P, window.RWSheetParts.bar(P));
 	function renderTelemetry() { return P.renderTelemetry.apply(null, arguments); }
-	var fuelPress = P.fuelPress;
 	function paintLights() { return P.paintLights.apply(null, arguments); }
-	function announcePlan() { return P.announcePlan.apply(null, arguments); }
 	function paintRetireItem() { return P.paintRetireItem.apply(null, arguments); }
 	function renderProblems() { return P.renderProblems.apply(null, arguments); }
 
 	// Editing a lap in its cell: public/js/sheet-inline.js
 	Object.assign(P, window.RWSheetParts.inline(P));
-	var inline = P.inline;
-	var inlineText = P.inlineText;
-	function colKey() { return P.colKey.apply(null, arguments); }
-	function saveCell() { return P.saveCell.apply(null, arguments); }
-	function savePlannedNote() { return P.savePlannedNote.apply(null, arguments); }
-	function dropInline() { return P.dropInline.apply(null, arguments); }
-	function mountInline() { return P.mountInline.apply(null, arguments); }
-	function placeDashHint() { return P.placeDashHint.apply(null, arguments); }
-	function paintNoteCount() { return P.paintNoteCount.apply(null, arguments); }
-	function inlineCaret() { return P.inlineCaret.apply(null, arguments); }
-	function restoreInline() { return P.restoreInline.apply(null, arguments); }
 
 	// The lap entry form: public/js/lap-entry.js
 	Object.assign(P, window.RWSheetParts.lapEntry(P));
@@ -427,7 +381,6 @@
 	function renderControl() { return P.renderControl.apply(null, arguments); }
 	function fillDrivers() { return P.fillDrivers.apply(null, arguments); }
 	function fillTireSet() { return P.fillTireSet.apply(null, arguments); }
-	var LAP_BASE = P.LAP_BASE;
 
 	// Sending laps and polling: public/js/sheet-sync.js
 	Object.assign(P, window.RWSheetParts.sync(P));

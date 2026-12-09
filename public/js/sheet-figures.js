@@ -24,6 +24,9 @@ window.RWSheetParts.figures = function (P) {
 
 	var FC = window.RWSheetFigures.create({ S: S, fmt: fmt, fmtClock: fmtClock, hm: RWTime.hm, zone: boot.zone, driverNames: driverNames });
 
+	// The official time to go, shown beside the sheet's own time left while Race Monitor has a live session. They should
+	// agree: more than a minute apart usually means the sheet's green time or session length is off (or a red flag
+	// stopped the official clock), so the box turns amber and says by how much.
 	function officialParts(s) {
 		var o = state.official;
 		var ms = o.live ? RWTime.hms(o.timeToGo) : null;
