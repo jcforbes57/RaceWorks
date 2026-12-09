@@ -29,7 +29,7 @@ const html = `<!doctype html><meta charset="utf-8"><body>
 window.RW = { getJSON: function () { return Promise.resolve(${JSON.stringify(doc)}); }, postJSON: function (u, b) { window.posted = b; return Promise.resolve(Object.assign({}, ${JSON.stringify(doc)}, { corners: [] })); },
   uuid: (function () { var n = 0; return function () { n++; return '00000000-0000-4000-8000-' + ('000000000000' + n).slice(-12); }; }()) };
 </script>
-${['track-map-core', 'track-map-draw', 'track-sectors-core', 'track-sectors-editor'].map((f) => `<script src="file://${root}/public/js/${f}.js"></script>`).join('\n')}`;
+${['rw-dom', 'track-map-core', 'track-map-draw', 'track-sectors-core', 'track-sectors-editor'].map((f) => `<script src="file://${root}/public/js/${f}.js"></script>`).join('\n')}`;
 const page = path.join(os.tmpdir(), 'rw-editor-test-' + process.pid + '.html');
 fs.writeFileSync(page, html);
 

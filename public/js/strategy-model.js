@@ -4,9 +4,9 @@
  * fuel to skip a stop pays.
  *
  * Pure functions, no page access: `node tests/strategy-model.test.js`.
- * Times in seconds unless a name ends in Ms. Green pace only: yellows,
- * pit in- and out-laps and outliers are left out, and the projection
- * assumes green running to the flag.
+ * Times in seconds unless a name ends in Ms. Green pace only: the laps
+ * RWStrategy.greenLap counts (strategy-engine.js, loaded first), less
+ * outliers, and the projection assumes green running to the flag.
  *
  * Pace model, fitted by least squares over every driver's green laps:
  *
@@ -14,23 +14,24 @@
  *
  * a is the fuel effect (negative: the car gets quicker as fuel burns off),
  * b the tire wear. A driver's offset is their pace on fresh tires and a full
- * tank. With too few laps the defaults stand in (see DEFAULTS).
+ * tank. A driver with too few green laps on this sheet takes their pace from
+ * earlier run sheets of the same car and track (historyPace).
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory();
+		module.exports = factory(require('./strategy-engine.js'));
 	} else {
-		root.RWStrategyModel = factory();
+		root.RWStrategyModel = factory(root.RWStrategy);
 	}
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (S) {
 	'use strict';
 
-	// Measured on WRL Race1 (car #979): fuel −0.0545 s per lap since the
-	// fill, no tire wear once fuel is taken out, offsets by first name.
+	// The fuel effect until a sheet has enough laps to fit its own: measured
+	// on one car (−0.0545 s per lap since the fill); no tire wear once fuel
+	// is taken out.
 	var DEFAULTS = {
 		a: -0.0545,
 		b: 0,
-		offsets: { cody: 150.4, max: 151.9, preston: 153.6 },
 		minLapsPerDriver: 5,
 		minLapsForFit: 20,
 		outlierS: 5,
@@ -43,14 +44,14 @@
 		var n = Number(v);
 		return isFinite(n) ? n : null;
 	}
-	function firstName(name) { return String(name || '').trim().split(/\s+/)[0].toLowerCase(); }
 
 	/**
 	 * Green laps from the engine's computed rows.
 	 * rows: RWStrategy.compute(...).rows; driverAt: row index → driver id.
 	 * Each lap: { driverId, lapS, fuelLaps (laps since the fill, this one
 	 * included), tireAge (laps on the tires, this one included), index,
-	 * stint (0 from the start, +1 after each pit row), tireSetId, label (the lap's name) }.
+	 * stint (0 from the start, +1 after each pit row), tireSetId, label (the lap's name),
+	 * tireKey (opts.tireKey(row): the brand and model the lap ran on, '' unknown) }.
 	 * Out-laps, in-laps, pace and caution laps, excluded laps and laps more
 	 * than outlierS over the driver's average are left out.
 	 */
@@ -66,10 +67,11 @@
 			if (!r.isPace) { sinceFill += 1; }
 			var ms = num(r.lap_ms);
 			var id = driverAt ? driverAt[i] : r.driver_person_id;
-			var ok = !r.isPace && !r.isPit && !prevPit && (r.flag || 'G') === 'G' && !r.excluded && ms !== null && ms > 0 && id;
+			var ok = S.greenLap({ lap: r.raceLap, flag: r.flag, lapMs: ms, pit: r.isPit, afterPit: prevPit, pace: r.isPace, excluded: r.excluded }) && id;
 			if (ok) {
 				out.push({ driverId: id, lapS: ms / 1000, fuelLaps: sinceFill, tireAge: num(r.lapsOnTires) !== null ? num(r.lapsOnTires) : sinceFill,
-					index: i, stint: stint, tireSetId: r.tireSetId || null, label: r.label !== undefined && r.label !== null ? String(r.label) : String(i + 1) });
+					index: i, stint: stint, tireSetId: r.tireSetId || null, label: r.label !== undefined && r.label !== null ? String(r.label) : String(i + 1),
+					tireKey: opts.tireKey ? opts.tireKey(r) || '' : '' });
 			}
 			if (r.isPit) { sinceFill = 0; stint += 1; }
 			prevPit = !!r.isPit;
@@ -130,9 +132,9 @@
 	/**
 	 * Fit lap = offset[driver] + a·fuelLaps + b·tireAge.
 	 *
-	 * drivers: [{ id, name }] (names pick the default offsets).
+	 * drivers: [{ id, name }].
 	 * Returns { a, b, wear, source: { fuel, tire }, drivers: { id: { offset,
-	 * laps, source: 'fit' | 'default' | 'none', se } }, rmse, n, laps, note }.
+	 * laps, source: 'fit' | 'none', se } }, rmse, n, laps, note }.
 	 * b is what the projection uses (never below 0); wear is the tire term as
 	 * fitted, unclamped: { b, se, zero (within 2 standard errors of 0) }, or
 	 * null when it couldn't be fitted.
@@ -140,15 +142,13 @@
 	 * The tire term is fitted only when tire age moves apart from laps
 	 * since the fill (tires not changed at every fuel stop); otherwise b
 	 * keeps its default and the note says why. A driver with fewer than
-	 * minLapsPerDriver green laps takes the default offset for their name,
-	 * moved by how far the fitted drivers sit from their own defaults.
+	 * minLapsPerDriver green laps gets no offset here (historyPace fills it).
 	 */
 	function fit(laps, drivers, opts) {
 		opts = opts || {};
 		var d = {
 			a: num(opts.a) !== null ? num(opts.a) : DEFAULTS.a,
 			b: num(opts.b) !== null ? num(opts.b) : DEFAULTS.b,
-			offsets: opts.offsets || DEFAULTS.offsets,
 			minLaps: num(opts.minLapsPerDriver) || DEFAULTS.minLapsPerDriver,
 			minFit: num(opts.minLapsForFit) || DEFAULTS.minLapsForFit
 		};
@@ -202,10 +202,8 @@
 			}
 			if (!tireFree && out.source.tire === 'default') { notes.push('tire wear can’t be told apart from fuel burn or driver (tires changed at every fill, or always with the same driver): wear ' + (d.b === 0 ? 'taken as 0' : 'from the default')); }
 		} else {
-			notes.push('needs ' + d.minFit + ' green laps across drivers with ' + d.minLaps + '+ each to fit; using the Race1 defaults');
+			notes.push('needs ' + d.minFit + ' green laps across drivers with ' + d.minLaps + '+ each to fit; fuel effect from the default, driver pace from earlier sheets');
 		}
-		var shift = 0;
-		var shiftN = 0;
 		if (sol) {
 			out.a = sol[fitted.length];
 			out.source.fuel = 'fit';
@@ -219,19 +217,189 @@
 			out.rmse = Math.sqrt(sq / Math.max(use.length - sol.length, 1));
 			fitted.forEach(function (dr, i) {
 				out.drivers[dr.id] = { offset: sol[i], laps: count[dr.id], source: 'fit', se: out.rmse / Math.sqrt(count[dr.id]) };
-				var def = d.offsets[firstName(dr.name)];
-				if (def !== undefined) { shift += sol[i] - def; shiftN += 1; }
 			});
 		}
-		var move = shiftN ? shift / shiftN : 0;
 		drivers.forEach(function (dr) {
-			if (out.drivers[dr.id]) { return; }
-			var def = d.offsets[firstName(dr.name)];
-			out.drivers[dr.id] = def !== undefined
-				? { offset: def + move, laps: count[dr.id] || 0, source: 'default', se: 1.0 }
-				: { offset: null, laps: count[dr.id] || 0, source: 'none', se: null };
+			if (!out.drivers[dr.id]) { out.drivers[dr.id] = { offset: null, laps: count[dr.id] || 0, source: 'none', se: null }; }
 		});
 		out.note = notes.join('; ');
+		return out;
+	}
+
+	/**
+	 * The tire brand and model most corners of a car run, from { pos: part id }
+	 * and models { part id: { brand, model } }: { key, label } (key is
+	 * lowercase "brand|model"), or null when no corner has a brand recorded.
+	 */
+	function tireKey(tires, models) {
+		var votes = {};
+		var best = null;
+		Object.keys(tires || {}).forEach(function (pos) {
+			var m = (models || {})[tires[pos]];
+			var brand = m && m.brand ? String(m.brand).trim() : '';
+			if (!brand) { return; }
+			var model = m.model ? String(m.model).trim() : '';
+			var key = brand.toLowerCase() + '|' + model.toLowerCase();
+			var v = votes[key] || (votes[key] = { key: key, label: brand + (model ? ' ' + model : ''), n: 0 });
+			v.n += 1;
+			if (!best || v.n > best.n) { best = v; }
+		});
+		return best ? { key: best.key, label: best.label } : null;
+	}
+
+	var SEP = '\u0001';
+
+	/**
+	 * fit() with each driver split by the tires they ran (laps carry tireKey),
+	 * so a sheet that ran two tire models gives each driver one offset per model.
+	 * Returns { fit, pace: { driverId: { tireKey: { offset, se, laps } } } }.
+	 */
+	function fitByTires(laps, drivers, opts) {
+		var keys = {};
+		(laps || []).forEach(function (l) { keys[l.tireKey || ''] = true; });
+		var split = [];
+		(drivers || []).forEach(function (d) { Object.keys(keys).forEach(function (k) { split.push({ id: d.id + SEP + k, name: d.name }); }); });
+		var f = fit((laps || []).map(function (l) { return Object.assign({}, l, { driverId: l.driverId + SEP + (l.tireKey || '') }); }), split, opts);
+		var pace = {};
+		Object.keys(f.drivers).forEach(function (sid) {
+			var dr = f.drivers[sid];
+			if (dr.source !== 'fit') { return; }
+			var at = sid.indexOf(SEP);
+			var id = sid.slice(0, at);
+			(pace[id] || (pace[id] = {}))[sid.slice(at + 1)] = { offset: dr.offset, se: dr.se, laps: dr.laps };
+		});
+		return { fit: f, pace: pace };
+	}
+
+	function signedText(v) { return (v < 0 ? '−' : '+') + Math.abs(v).toFixed(1); }
+	function mean(xs) { return xs.reduce(function (a, b) { return a + b; }, 0) / xs.length; }
+
+	/**
+	 * Every driver's pace for this sheet: their own fit when they have enough
+	 * green laps here, otherwise their newest pace from an earlier sheet of the
+	 * same car and track, on the tires the car runs now if they have any.
+	 *
+	 * f          fit() of this sheet
+	 * drivers    [{ id, name }]
+	 * histories  earlier sheets, newest first: [{ name, startedAt (ms),
+	 *            pace (fitByTires().pace) }]
+	 * opts       { target: tireKey() of the car now (null: not recorded),
+	 *            labels: { tireKey: label }, hereAt (ms), here: 'this race' }
+	 *
+	 * A history pace is moved onto this sheet by the drivers fitted both here
+	 * and on that sheet's same tires (the mean of their differences), which
+	 * takes in the day and any tire change together. It is uncertain ("?")
+	 * when those drivers differ by over 1 s, or when the tires changed (the
+	 * move assumes the new tires suit every driver alike). With nobody to move it:
+	 * same tires are taken as they were; other tires are moved by the gap
+	 * between the two models measured on this car and track (a driver who ran
+	 * both on one sheet, else on two sheets); unmeasurable is no pace.
+	 *
+	 * Returns f with drivers: { id: { offset, se, laps, source: 'fit' |
+	 * 'history' | 'none', text (where the pace is from, "?" when uncertain),
+	 * detail (how), uncertain } }.
+	 */
+	function historyPace(f, drivers, histories, opts) {
+		opts = opts || {};
+		f = f || { drivers: {} };
+		var T = opts.target ? opts.target.key : null;
+		var labels = Object.assign({}, opts.labels || {});
+		if (opts.target) { labels[T] = opts.target.label; }
+		var label = function (k) { return labels[k] || k.split('|')[0] || 'tires not recorded'; };
+		var nameOf = {};
+		(drivers || []).forEach(function (d) { nameOf[d.id] = d.name || 'a driver'; });
+		var hs = histories || [];
+		var here = {};
+		Object.keys(f.drivers || {}).forEach(function (id) {
+			var dr = f.drivers[id];
+			if (dr.source === 'fit' && dr.offset !== null) { here[id] = dr; }
+		});
+		var at = function (h, id, k) {
+			var p = h.pace && h.pace[id] ? h.pace[id][k] : null;
+			return p && p.offset !== null && p.offset !== undefined ? p : null;
+		};
+		var ago = function (h) {
+			if (!(opts.hereAt > 0) || !(h.startedAt > 0)) { return ''; }
+			var d = Math.floor((opts.hereAt - h.startedAt) / 86400000);
+			return d <= 0 ? ', the same day' : ', ' + d + (d === 1 ? ' day ago' : ' days ago');
+		};
+		// The tire gap T − U from drivers who ran both: on one sheet, else across two.
+		var gap = function (U) {
+			var on = [];
+			hs.forEach(function (h) {
+				Object.keys(h.pace || {}).forEach(function (e) {
+					var t = at(h, e, T), u = at(h, e, U);
+					if (t && u) { on.push({ d: t.offset - u.offset, why: (nameOf[e] || 'a driver') + ' on ' + h.name }); }
+				});
+			});
+			if (!on.length) {
+				var ids = {};
+				hs.forEach(function (h) { Object.keys(h.pace || {}).forEach(function (e) { ids[e] = true; }); });
+				Object.keys(ids).forEach(function (e) {
+					var ht = hs.filter(function (h) { return at(h, e, T); })[0];
+					var hu = hs.filter(function (h) { return at(h, e, U); })[0];
+					if (ht && hu && ht !== hu) { on.push({ d: at(ht, e, T).offset - at(hu, e, U).offset, why: (nameOf[e] || 'a driver') + ' on ' + ht.name + ' and ' + hu.name }); }
+				});
+			}
+			return on.length ? { d: mean(on.map(function (x) { return x.d; })), why: on.map(function (x) { return x.why + ' ' + signedText(x.d); }).join(', ') } : null;
+		};
+
+		var out = Object.assign({}, f, { drivers: {} });
+		(drivers || []).forEach(function (dr) {
+			var id = dr.id;
+			if (here[id]) {
+				out.drivers[id] = Object.assign({}, here[id], { text: opts.here || 'this race', detail: here[id].laps + ' green laps here', uncertain: false });
+				return;
+			}
+			var laps = f.drivers && f.drivers[id] ? f.drivers[id].laps || 0 : 0;
+			// Newest on the same tires, else newest on any other (the tires it ran most there).
+			var same = null, other = null;
+			hs.forEach(function (h) {
+				Object.keys((h.pace && h.pace[id]) || {}).sort(function (x, y) { return h.pace[id][y].laps - h.pace[id][x].laps; }).forEach(function (k) {
+					if (!at(h, id, k)) { return; }
+					if (T && k === T) { same = same || { h: h, k: k }; } else { other = other || { h: h, k: k }; }
+				});
+			});
+			var pick = same || other;
+			if (!pick) {
+				out.drivers[id] = { offset: null, se: null, laps: laps, source: 'none', uncertain: false,
+					text: 'no green laps here or on earlier sheets', detail: 'Fewer than ' + DEFAULTS.minLapsPerDriver + ' green laps here, and none on earlier run sheets of this car and track.' };
+				return;
+			}
+			var h = pick.h, k = pick.k, p0 = at(h, id, k);
+			var sameTires = T !== null && k === T;
+			var common = Object.keys(here).filter(function (e) { return e !== id && at(h, e, k); })
+				.map(function (e) { return { e: e, d: here[e].offset - at(h, e, k).offset }; });
+			var move, seMove, uncertain, kind, detail;
+			var tiresThere = label(k) + ' on ' + h.name;
+			var kindOf = function () { return sameTires ? 'same tires' : (T && k ? 'adjusted for ' + label(T) + ' vs ' + label(k) : 'tires not recorded'); };
+			if (common.length) {
+				var ds = common.map(function (c) { return c.d; });
+				move = mean(ds);
+				var spread = Math.max.apply(null, ds) - Math.min.apply(null, ds);
+				seMove = ds.length > 1 ? Math.sqrt(ds.reduce(function (a, d) { return a + (d - move) * (d - move); }, 0) / (ds.length - 1) / ds.length) : 0.5;
+				// A tire change moved by the other drivers assumes it suits every driver alike: always uncertain.
+				uncertain = spread > 1 || !sameTires;
+				kind = kindOf();
+				detail = 'Pace on ' + tiresThere + ' (' + p0.laps + ' green laps), moved ' + signedText(move) + ' s by the drivers on both sheets: ' +
+					common.map(function (c) { return (nameOf[c.e] || 'a driver') + ' ' + signedText(c.d); }).join(', ') + (spread > 1 ? ' (they differ by over 1 s)' : '') + '.' +
+					(sameTires ? '' : ' That assumes the change of tires suits every driver alike.');
+			} else if (sameTires) {
+				move = 0; seMove = 1.0; uncertain = true; kind = kindOf();
+				detail = 'Pace on ' + tiresThere + ' (' + p0.laps + ' green laps) as it was: no driver fitted here also drove that sheet, so the day’s conditions aren’t taken into account.';
+			} else {
+				var g = T && k ? gap(k) : null;
+				if (!g) {
+					out.drivers[id] = { offset: null, se: null, laps: laps, source: 'none', uncertain: false, text: 'no pace on these tires',
+						detail: 'Last pace on ' + tiresThere + '. ' + (T && k ? 'No driver has run both ' + label(T) + ' and ' + label(k) + ' on this car and track, so the difference can’t be measured.' : 'The tires ' + (T ? 'on that sheet' : 'on the car now') + ' have no brand recorded in the Garage.') };
+					return;
+				}
+				move = g.d; seMove = 1.0; uncertain = true; kind = kindOf();
+				detail = 'Pace on ' + tiresThere + ' (' + p0.laps + ' green laps), moved ' + signedText(move) + ' s for ' + label(T) + ' vs ' + label(k) + ', measured by ' + g.why + '.';
+			}
+			out.drivers[id] = { offset: p0.offset + move, se: Math.sqrt(p0.se * p0.se + seMove * seMove), laps: laps, source: 'history', uncertain: uncertain,
+				text: 'from ' + h.name + ago(h) + ', ' + kind + (uncertain ? ' ?' : ''), detail: detail };
+		});
 		return out;
 	}
 
@@ -370,7 +538,12 @@
 	function project(input) {
 		var f = input.fit;
 		var drivers = (input.drivers || []).filter(function (d) { return f && f.drivers[d.id] && f.drivers[d.id].offset !== null; });
-		if (!f || !drivers.length) { return { rows: [], why: 'needs ' + DEFAULTS.minLapsPerDriver + ' green laps per driver' }; }
+		// Drivers with no pace are listed with the reason, never ranked.
+		var unpaced = (input.drivers || []).filter(function (d) { return f && drivers.indexOf(d) < 0; }).map(function (d) {
+			var dr = f.drivers[d.id];
+			return { ids: [d.id], label: d.name, position: null, note: (dr && dr.text) || 'no pace' };
+		});
+		if (!f || !drivers.length) { return { rows: unpaced, why: 'needs ' + DEFAULTS.minLapsPerDriver + ' green laps per driver, here or on an earlier sheet of this car and track (on these tires, or with a measured difference)' }; }
 		if (!(input.timeLeftS > 0)) { return { rows: [], why: 'the race is over (no time left to the flag)' }; }
 		if (input.timeLeftS < Math.min.apply(null, drivers.map(function (d) { return f.drivers[d.id].offset; }))) { return { rows: [], why: 'less than a lap to the flag: nothing left to choose' }; }
 		var maxS = num(input.maxDriveS);
@@ -452,8 +625,10 @@
 			else if (sigma === null || !isFinite(margin)) { r.confidence = 'low'; }
 			else { r.confidence = margin > 2 * sigma ? 'likely' : (margin > sigma ? 'lean' : 'toss-up'); }
 			r.sigmaS = sigma;
-			if (f.drivers[r.ids[0]] && f.drivers[r.ids[0]].source === 'default') { r.note = 'pace from the Race1 default (too few green laps)'; }
+			var src = f.drivers[r.ids[0]];
+			if (src && src.source === 'history') { r.note = 'pace ' + src.text; }
 		});
+		rows = rows.concat(unpaced);
 		return { rows: rows.sort(function (x, y) { return (x.position || 99) - (y.position || 99) || (y.laps || 0) - (x.laps || 0); }), baseline: base, rivals: rivals, why: rivals.length ? '' : 'no live timing: laps at the flag only, no positions' };
 	}
 
@@ -495,6 +670,9 @@
 		DEFAULTS: DEFAULTS,
 		greenLaps: greenLaps,
 		fit: fit,
+		tireKey: tireKey,
+		fitByTires: fitByTires,
+		historyPace: historyPace,
 		lapAt: lapAt,
 		confound: confound,
 		stints: stints,

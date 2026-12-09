@@ -10,7 +10,13 @@ namespace RaceWorks;
  * used, however old, rather than nothing.
  */
 final class Http {
+	/** Tests put a fake site here: fn (string $url): ?string. Null reads the real one. */
+	public static ?\Closure $fetch = null;
+
 	public static function get(string $url, int $timeout = 8): ?string {
+		if (self::$fetch !== null) {
+			return (self::$fetch)($url);
+		}
 		if (!function_exists('curl_init')) {
 			$ctx = stream_context_create(['http' => ['timeout' => $timeout, 'header' => "User-Agent: RaceWorks\r\n"]]);
 			$body = @file_get_contents($url, false, $ctx);

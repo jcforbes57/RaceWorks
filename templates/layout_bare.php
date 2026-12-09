@@ -16,8 +16,11 @@ $flashMessage = Flash::take();
 	<link rel="stylesheet" href="<?= e(asset('css/rw.css')) ?>">
 	<script src="<?= e(asset('js/nav-core.js')) ?>" defer></script>
 	<script src="<?= e(asset('js/rw.js')) ?>" defer></script>
+	<script src="<?= e(asset('js/rw-time.js')) ?>" defer></script>
+	<script src="<?= e(asset('js/rw-dom.js')) ?>" defer></script>
 </head>
 <body class="bare">
+<?= partial('_demo_bar') ?>
 <main class="bare-main">
 	<div class="bare-brand">
 		<span class="wordmark">RACE<b>WORKS</b></span>

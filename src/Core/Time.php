@@ -92,14 +92,18 @@ final class Time {
 
 	/**
 	 * Milliseconds → "1:35.500" (or "0:01:35.500" with $withHours).
-	 * Negative values get a leading minus sign.
+	 * Negative values get a leading minus sign. Browser twin: RWTime.lap in public/js/rw-time.js; tests/fixtures/durations.json
+	 * holds the answers both give.
 	 */
 	public static function duration(?int $ms, bool $withHours = false, int $decimals = 3): string {
 		if ($ms === null) {
 			return '';
 		}
-		$sign = $ms < 0 ? '-' : '';
-		$ms = abs($ms);
+		// Rounded to the precision shown first, so 119.96 s at one decimal is 2:00.0 and never 1:60.0.
+		$step = $decimals >= 3 ? 1 : 10 ** (3 - $decimals);
+		$abs = (int) (round(abs($ms) / $step) * $step);
+		$sign = $ms < 0 && $abs > 0 ? '-' : '';
+		$ms = $abs;
 		$hours = intdiv($ms, 3_600_000);
 		$minutes = intdiv($ms % 3_600_000, 60_000);
 		$seconds = ($ms % 60_000) / 1000;

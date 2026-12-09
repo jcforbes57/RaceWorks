@@ -15,7 +15,7 @@ $file = realpath(__DIR__ . '/../public' . $path);
 $public = realpath(__DIR__ . '/../public');
 
 if ($file !== false && is_file($file) && str_starts_with($file, $public) && !str_ends_with($file, '.php')) {
-	$types = ['css' => 'text/css', 'js' => 'application/javascript', 'svg' => 'image/svg+xml', 'png' => 'image/png', 'jpg' => 'image/jpeg', 'webp' => 'image/webp'];
+	$types = ['css' => 'text/css', 'js' => 'application/javascript', 'svg' => 'image/svg+xml', 'png' => 'image/png', 'jpg' => 'image/jpeg', 'webp' => 'image/webp', 'html' => 'text/html'];
 	$ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
 	header('Content-Type: ' . ($types[$ext] ?? 'application/octet-stream'));
 	readfile($file);

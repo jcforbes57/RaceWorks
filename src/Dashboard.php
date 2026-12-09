@@ -15,7 +15,7 @@ use RaceWorks\Core\Time;
  *             lists, the debrief and notes to review
  *
  * Lists take part through their "When used" setting (used_when on
- * checklists and job_lists, migration 053). A list with no setting is never
+ * checklists and job_lists, migration 058). A list with no setting is never
  * pulled onto the dashboard; it stays on the event and Jobs pages.
  *
  * phase() and raceFinished() are pure so the tests can drive them with

@@ -1,23 +1,34 @@
 /*
- * The field, live from Race Monitor, on the run sheet.
+ * The field, live, on the run sheet: Red Mist first, Race Monitor as the
+ * backup. timing-source.js decides which (step(), every 2 s and on every
+ * change); this file runs the two feeds and shows the one in use.
  *
- * Connects the way Race Monitor's own live page does (no key): ask which
- * session of the race is live (Info/WebRaceList, every 30 s), open its
- * WebSocket, send $JOIN, and keep it open, reading the RMonitor lines as
- * cars cross the line (public/js/rmonitor.js). Each screen connects only
- * while its run sheet is open and live timing is on for the sheet, like one
- * more spectator. A race can limit its live timing to named sites; then
- * this says so and doesn't connect.
+ * Red Mist (public/js/redmist.js, docs/redmist.md): when the event has a Red
+ * Mist event, its live/recent list says whether it's live (every 60 s);
+ * while it is, the feed takes Red Mist's snapshot and hub patches, the way
+ * its own web page does (no key).
+ *
+ * Race Monitor: connects the way Race Monitor's own live page does (no
+ * key): ask which session of the race is live (Info/WebRaceList, every
+ * 30 s), open its WebSocket, send $JOIN, and keep it open, reading the
+ * RMonitor lines as cars cross the line (public/js/rmonitor.js). Its socket
+ * opens only while it is the source (or just before it takes over). A race
+ * can limit its live timing to named sites; then this says so and doesn't
+ * connect.
  *
  * NOTE: Race Monitor's API usage policy requires authorization for third
  * parties. The team is requesting API access.
  *
+ * Each screen connects only while its run sheet is open and live timing is
+ * on for the sheet, like one more spectator.
+ *
  * On / off: the Live timing light on the run sheet (boot.on, then the
  * "rw:plan" event strategy.js sends when the sheet's settings change, on any
- * screen). Off: no screen of this sheet talks to Race Monitor at all, and
- * the lap log doesn't fill from it. The light's colour is the connection:
- * green while lines arrive, amber while waiting or quiet, red when Race
- * Monitor can't be reached or won't let us in.
+ * screen). Off: no screen of this sheet talks to Red Mist or Race Monitor at
+ * all, and the lap log doesn't fill from them. The light's colour is the
+ * connection: green while updates arrive, amber while waiting or quiet, red
+ * when neither can be reached or Race Monitor won't let us in. Its detail
+ * names the source in use, and why when it's the backup.
  *
  * Shows: where our car is in its class and overall, the cars just ahead and
  * behind with the gap and which way it's moving, where a stop now would put
@@ -25,18 +36,23 @@
  * and the class order.
  *
  * Official laps: each lap our car completes (lap, lap time, race time at the
- * line, and when it crossed) is sent to the server (boot.post, only for
- * people who can edit). The server keeps it for the car, pairs it with the
- * telemetry lap for the same crossing, and fills the lap log
- * (src/Timing.php).
+ * line, and when it crossed) is sent to the server (boot.post) by one tab
+ * only: the one the server elected while no bridge follows the race
+ * (src/TimingWriter.php; RW.timingWriter asks), from whichever source is in
+ * use. The server keeps it for the car, pairs it with the telemetry lap for
+ * the same crossing, and fills the lap log (src/Timing.php); a lap both
+ * sources send is kept once. RW.timingFeedLive tells the sheet's poll this
+ * tab has a live feed, so it may be elected.
  */
 (function () {
 	'use strict';
 	var box = document.getElementById('field-timing');
 	var bootEl = document.getElementById('field-timing-boot');
-	if (!box || !bootEl || !window.RMonitor) { return; }
+	if (!box || !bootEl) { return; }
+	if (!window.RW.needs('field-timing.js', ['RMonitor', 'RedMist', 'TimingSource', 'RWFlags'])) { return; }
 	var boot = JSON.parse(bootEl.textContent);
 	var R = window.RMonitor;
+	var RM = window.RedMist;
 	var API = 'https://api.race-monitor.com';
 	var status = document.getElementById('ft-status');
 	var usBox = document.getElementById('ft-us');
@@ -49,28 +65,28 @@
 	var RETRY_MS = 5000;      // reconnect after a dropped socket
 
 	var on = !!boot.on;
-	var session = new R.Session();
+	var rmonSession = new R.Session();   // Race Monitor's
+	var session = rmonSession;           // the one in use (Red Mist's feed.session or Race Monitor's)
 	var ws = null;
 	var live = null;          // the live race from WebRaceList
-	var lastData = 0;
+	var rmonLive = null;      // Race Monitor has a session receiving data (null: not asked yet)
+	var rmonLast = 0;         // when Race Monitor's last line came
+	var lastData = 0;         // when the source in use last changed
+
+	// Red Mist: its event, whether its list says live (null: not asked yet), and the feed while it runs.
+	var redmistLive = null;
+	var feed = null;
+	var choice = null;        // TimingSource.step()'s last decision
 	var sent = {};            // session key → { lap number: true } the server has
 	var sending = false;
 	var lastSend = 0;
 	var renderQueued = false;
 	var timingStatus = document.getElementById('timing-status');
+	window.RW = window.RW || {};
+	window.RW.timingFeedLive = function () { return !!(on && boot.post && boot.car && lastData && Date.now() - lastData <= STALE_S * 1000); };
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined && text !== null) { e.textContent = text; }
-		return e;
-	}
-	function lapTime(ms) {
-		if (ms === null || ms === undefined) { return ''; }
-		var m = Math.floor(ms / 60000);
-		var s = (ms % 60000) / 1000;
-		return (m ? m + ':' + (s < 10 ? '0' : '') : '') + s.toFixed(3);
-	}
+	var el = window.RWDom.el;
+	var lapTime = function (ms) { return window.RWTime.lap(ms, 3); };
 	function secs(ms) { return ms === null || ms === undefined ? '' : (Math.abs(ms) / 1000).toFixed(1) + ' s'; }
 	function carLabel(c) { return '#' + c.number + (c.name ? ' ' + c.name : ''); }
 
@@ -91,10 +107,129 @@
 		}
 	}
 
-	// ── Connection ──────────────────────────────────────────────────────────
+	/** The source in use, in words: "Red Mist", "Race Monitor", or Race Monitor as the backup and why. */
+	function sourceName() { return choice && choice.source === 'redmist' ? 'Red Mist' : 'Race Monitor'; }
+	function usingRedMist() { return !!choice && choice.source === 'redmist'; }
+	function withSource(text) { return choice && choice.reason ? choice.reason + ': ' + text : text; }
+
+	// ── Choosing the source (timing-source.js) ──────────────────────────────
+
+	/** Decide again, and open or close each feed to match. */
+	/**
+	 * A Red Mist access token from our server (boot.redmistToken), kept until
+	 * 30 s before it expires; null reads Red Mist anonymously (no
+	 * credentials configured, or the server couldn't get one).
+	 */
+	var tokenKept = null;
+	function redmistToken() {
+		if (!boot.redmistToken) { return Promise.resolve(null); }
+		if (tokenKept && tokenKept.until > Date.now()) { return Promise.resolve(tokenKept.token); }
+		return fetch(boot.redmistToken, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+			.then(function (r) { return r.ok ? r.json() : null; })
+			.then(function (j) {
+				var until = j && j.token ? Date.parse(j.expires_utc) - 30000 : NaN;
+				tokenKept = j && j.token && isFinite(until) ? { token: j.token, until: until } : null;
+				return tokenKept ? tokenKept.token : null;
+			}, function () { return null; });
+	}
+
+	/**
+	 * Whether Red Mist's session lists one of our cars: true or false once it
+	 * has cars, null while it has none or we have no race number to look for.
+	 * A session full of other cars means the event's Red Mist id is wrong.
+	 */
+	function ourCarIn(f) {
+		var mine = (boot.ours || []).concat(boot.car ? [boot.car] : []);
+		if (!f || !mine.length || !Object.keys(f.session.cars).length) { return null; }
+		return mine.some(function (n) { return !!f.session.byNumber(n); });
+	}
+
+	function decide() {
+		if (!on) { return; }
+		var now = Date.now();
+		var before = choice ? choice.source : null;
+		choice = window.TimingSource.step(choice, {
+			redmist: { configured: !!boot.redmist, live: redmistLive, state: feed ? feed.status.state : 'stopped', lastData: feed ? feed.lastData : 0, ourCar: ourCarIn(feed) },
+			racemonitor: { configured: !!boot.race, live: rmonLive }
+		}, now);
+		if (light) { light.setAttribute('data-source', choice.source || ''); }
+		// Red Mist: runs while its event is live; on the backup, as a slow probe.
+		if (choice.wantRedMist && !feed) {
+			feed = new RM.Feed({ eventId: boot.redmist, token: redmistToken, onChange: onRedMist, onStatus: function () { if (on) { decide(); } } });
+			feed.start();
+		} else if (!choice.wantRedMist && feed) {
+			// Cleared first: stopping reports its status, which decides again.
+			var stopping = feed;
+			feed = null;
+			stopping.stop();
+		}
+		if (feed) { feed.setProbe(choice.probe); }
+		// Race Monitor: its socket only while it is the source or about to be.
+		if (choice.wantRaceMonitor && live && !ws) { connect(); } else if (!choice.wantRaceMonitor && ws) { disconnect(); }
+		var next = usingRedMist() && feed ? feed.session : rmonSession;
+		if (choice.source !== before || next !== session) {
+			session = next;
+			lastData = usingRedMist() ? (feed ? feed.lastData : 0) : rmonLast;
+			if (lastData) { queueRender(); sendLaps(); } else { waiting(); }
+			if (!lastData) { announceTiming(false); }
+		} else if (!lastData) {
+			waiting();
+		}
+	}
+
+	/** Nothing to show yet from the source in use: say why. */
+	function waiting() {
+		if (!on) { return; }
+		if (!choice || choice.source === null) {
+			setStatus('No live timing set up for this event.', 'muted', 'idle');
+		} else if (usingRedMist()) {
+			var st = feed ? feed.status : { state: 'stopped', text: '' };
+			if (redmistLive === false || st.state === 'nosession') {
+				setStatus('No live session on Red Mist right now (checking every 60 s).', 'muted', 'wait', 'nosession');
+			} else {
+				setStatus(st.text || 'Looking for a live session on Red Mist…', st.state === 'retrying' ? 'warn-text' : 'muted', 'wait');
+			}
+		} else if (rmonStatus) {
+			setStatus(withSource(rmonStatus.text), rmonStatus.cls, rmonStatus.light, rmonStatus.kind);
+		} else {
+			setStatus(withSource('Looking for a live session…'), 'muted', 'wait', 'nosession');
+		}
+	}
+
+	/** Red Mist's session changed. */
+	function onRedMist() {
+		if (!on || !feed) { return; }
+		if (usingRedMist()) {
+			session = feed.session;
+			lastData = feed.lastData;
+			queueRender();
+			sendLaps();
+		} else {
+			decide();
+		}
+	}
+
+	/** Is the event's Red Mist event live? Red Mist's live/recent list, every 60 s. */
+	function checkRedMist() {
+		if (!on || !boot.redmist) { return; }
+		RM.loadEvents(window.fetch.bind(window)).then(function (list) {
+			var ev = RM.findEvent(list, boot.redmist);
+			// Not in the list at all (it lists the newest 25): not live.
+			redmistLive = ev ? ev.live : false;
+			decide();
+		}).catch(function () { decide(); });
+	}
+
+	// ── Race Monitor ────────────────────────────────────────────────────────
+
+	var rmonStatus = null;    // Race Monitor's own state, for when it is the source: { text, cls, light, kind }
+	function rmonSay(text, cls, lightState, kind) {
+		rmonStatus = { text: text, cls: cls, light: lightState, kind: kind };
+		if (!usingRedMist() && !lastData) { setStatus(withSource(text), cls, lightState, kind); }
+	}
 
 	function checkLive() {
-		if (!on) { return; }
+		if (!on || !boot.race) { return; }
 		fetch(API + '/Info/WebRaceList?accountID=&seriesID=&raceID=' + encodeURIComponent(boot.race) + '&t=' + Date.now())
 			.then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.json(); })
 			.then(function (d) {
@@ -103,7 +238,9 @@
 					var allowed = d.Restrictions.split(';').some(function (h) { return h && boot.host && h.toLowerCase() === boot.host.toLowerCase(); });
 					if (!allowed) {
 						disconnect();
-						setStatus('This race limits its live timing to approved sites, so RaceWorks can\u2019t show it.', 'warn-text', 'bad');
+						rmonLive = false;
+						rmonSay('This race limits its live timing to approved sites, so RaceWorks can’t show it.', 'warn-text', 'bad');
+						decide();
 						return;
 					}
 				}
@@ -111,47 +248,60 @@
 				if (!race) {
 					disconnect();
 					live = null;
-					lastData = 0;
-					announceTiming(false);
-					setStatus('No live session on Race Monitor right now (checking every 30 s).', 'muted', 'wait', 'nosession');
+					rmonLive = false;
+					rmonLast = 0;
+					if (!usingRedMist()) { lastData = 0; announceTiming(false); }
+					rmonSay('No live session on Race Monitor right now (checking every 30 s).', 'muted', 'wait', 'nosession');
+					decide();
 					return;
 				}
+				rmonLive = true;
 				var target = { instance: race.Instance, host: d.LiveTimingHost || 'cluster1.race-monitor.com', token: d.LiveTimingToken, id: race.ID };
-				if (!ws || !live || live.instance !== target.instance) {
-					// A new session (or first): start afresh.
-					if (!live || live.instance !== target.instance) { session = new R.Session(); }
+				if (!live || live.instance !== target.instance) {
+					// A new session (or first): start afresh. The socket's handlers know their session by this object.
+					rmonSession = new R.Session();
+					rmonLast = 0;
+					if (ws) { disconnect(); }
 					live = target;
-					connect();
 				}
+				decide();
 			})
-			.catch(function () { if (on) { setStatus('Can\u2019t reach Race Monitor (checking again in 30 s).', 'warn-text', 'bad'); } });
+			.catch(function () {
+				if (!on) { return; }
+				rmonLive = null;
+				rmonSay('Can’t reach Race Monitor (checking again in 30 s).', 'warn-text', 'bad');
+				decide();
+			});
 	}
 
-	/** One socket, kept open while the session is live and live timing is on. */
+	/** One socket, kept open while Race Monitor is the source (or about to be) and its session is live. */
 	function connect() {
 		disconnect();
 		var target = live;
-		if (!lastData) { setStatus('Connecting to Race Monitor\u2026', 'muted', 'wait'); }
+		if (!rmonLast) { rmonSay('Connecting to Race Monitor…', 'muted', 'wait'); }
 		var sock;
 		try {
 			sock = ws = new WebSocket('wss://' + target.host + '/instance/' + target.instance + '/' + target.token);
 		} catch (e) {
 			ws = null;
-			setStatus('Couldn\u2019t open Race Monitor\u2019s live feed.', 'warn-text', 'bad');
+			rmonSay('Couldn’t open Race Monitor’s live feed.', 'warn-text', 'bad');
 			return;
 		}
 		// Each handler uses its own socket: a reconnect may have replaced ws by then.
 		sock.onopen = function () { sock.send('$JOIN,' + target.instance + ',' + target.token); };
 		sock.onmessage = function (e) {
-			if (ws === sock && live === target && session.feed(e.data)) { lastData = Date.now(); queueRender(); sendLaps(); }
+			if (ws === sock && live === target && rmonSession.feed(e.data)) {
+				rmonLast = Date.now();
+				if (!usingRedMist()) { session = rmonSession; lastData = rmonLast; queueRender(); sendLaps(); }
+			}
 		};
 		sock.onclose = function () {
 			if (ws !== sock) { return; }   // replaced, or closed on purpose
 			ws = null;
 			if (!on) { return; }
-			setStatus('Race Monitor connection dropped: reconnecting\u2026', 'warn-text', 'wait');
-			// Still live? Reconnect shortly; the 30 s check decides otherwise.
-			setTimeout(function () { if (on && live === target && !ws) { connect(); } }, RETRY_MS);
+			rmonSay('Race Monitor connection dropped: reconnecting…', 'warn-text', 'wait');
+			// Still wanted? Reconnect shortly; the 30 s check decides otherwise.
+			setTimeout(function () { if (on && live === target && !ws && choice && choice.wantRaceMonitor) { connect(); } }, RETRY_MS);
 		};
 		sock.onerror = function () { /* onclose follows */ };
 	}
@@ -165,18 +315,29 @@
 		if (value === on) { return; }
 		on = value;
 		if (on) {
-			setStatus('Looking for a live session on Race Monitor\u2026', 'muted', 'wait', 'nosession');
-			checkLive();
+			setStatus('Looking for a live session…', 'muted', 'wait', 'nosession');
+			start();
 			return;
 		}
 		disconnect();
+		if (feed) { feed.stop(); feed = null; }
 		live = null;
+		rmonLive = null;
+		redmistLive = null;
+		choice = null;
 		lastData = 0;
-		session = new R.Session();
+		rmonLast = 0;
+		rmonSession = session = new R.Session();
 		usBox.textContent = '';
 		table.hidden = true;
 		announceTiming(false);
-		setStatus('Live timing is off for this run sheet: no screen reads Race Monitor until it\u2019s turned back on.', 'muted', 'idle');
+		setStatus('Live timing is off for this run sheet: no screen reads Red Mist or Race Monitor until it’s turned back on.', 'muted', 'idle');
+	}
+
+	function start() {
+		decide();
+		checkRedMist();
+		checkLive();
 	}
 	document.addEventListener('rw:plan', function (e) {
 		if (e.detail) { setOn(!!Number(e.detail.timing_fill)); }
@@ -188,17 +349,17 @@
 	// go in the read-out beside the sheet's own time left. Sent with each
 	// redraw, so about twice a second while lines arrive; {live: false} when
 	// there's nothing current to show.
-	var FLAG_CLASS = { green: 'green', yellow: 'yellow', red: 'red', finish: 'checkered', checkered: 'checkered', white: 'white', black: 'black' };
 	function announceTiming(live, stale) {
-		var flag = live ? String(session.flag || '').trim() : '';
+		var chip = live ? window.RWFlags.chip(session.flag, boot.car) : null;
+		var flag = chip ? chip.flag : '';
 		if (flagChip) {
-			flagChip.hidden = !flag;
-			flagChip.textContent = flag ? (flag.toLowerCase() === 'finish' ? 'Checkered' : flag) + (stale ? ' (no update)' : '') : '';
-			flagChip.className = 'rm-flag rm-flag-' + (FLAG_CLASS[flag.toLowerCase()] || 'none') + (stale ? ' stale' : '');
-			flagChip.title = flag ? 'Race Monitor: ' + flag + ' flag' + (session.name ? ' · ' + session.name : '') : '';
+			flagChip.hidden = !chip;
+			flagChip.textContent = chip ? chip.text + (stale ? ' (no update)' : '') : '';
+			flagChip.className = 'rm-flag rm-flag-' + (chip ? chip.cls : 'none') + (stale ? ' stale' : '');
+			flagChip.title = chip ? sourceName() + ': ' + flag + ' flag' + (session.name ? ' · ' + session.name : '') : '';
 		}
 		document.dispatchEvent(new CustomEvent('rw:timing', { detail: live ? {
-			live: true, stale: !!stale, flag: flag, timeToGo: session.timeToGo || '', session: session.name || ''
+			live: true, stale: !!stale, flag: flag, timeToGo: session.timeToGo || '', session: session.name || '', sourceName: sourceName()
 		} : { live: false } }));
 		// The live session for the rest of the sheet (gaps box, strategy, rivals, track map); null while there's none.
 		document.dispatchEvent(new CustomEvent('rw:field', { detail: { session: live ? session : null, car: boot.car || null } }));
@@ -213,7 +374,9 @@
 		read: function () {
 			return {
 				session: session, car: boot.car || null, ours: boot.ours || [],
-				live: on && lastData > 0, stale: lastData > 0 && Date.now() - lastData > STALE_S * 1000
+				live: on && lastData > 0, stale: lastData > 0 && Date.now() - lastData > STALE_S * 1000,
+				// 'redmist' or 'racemonitor' (null: none yet), and the words the light shows for it.
+				source: choice ? choice.source : null, reason: choice ? choice.reason : '', sourceName: choice && choice.source ? sourceName() : ''
 			};
 		}
 	};
@@ -226,7 +389,11 @@
 
 	// ── Official laps to the server ─────────────────────────────────────────
 
-	function sessionKey() { return live ? 'rm:' + live.id + ':' + (session.sessionId || '') : null; }
+	/** The key the server keeps our laps under: per source and session ('redmist:event:session', 'rm:race:session'). */
+	function sessionKey() {
+		if (usingRedMist()) { return session.sessionId ? 'redmist:' + boot.redmist + ':' + session.sessionId : null; }
+		return live ? 'rm:' + live.id + ':' + (session.sessionId || '') : null;
+	}
 
 	/** The best lap in our car's class this session, and who set it. */
 	function classBest() {
@@ -240,7 +407,8 @@
 	var sentBest = {};        // session key → the class best last sent (as text)
 
 	function sendLaps() {
-		if (!boot.post || !boot.car || sending || !window.RW) { return; }
+		// Only the elected tab posts; the laps wait here until this tab is elected (or the bridge has them).
+		if (!boot.post || !boot.car || sending || !window.RW || !RW.timingWriter || !RW.timingWriter()) { return; }
 		var key = sessionKey();
 		if (!key) { return; }
 		var have = sent[key] || (sent[key] = {});
@@ -257,6 +425,7 @@
 			session: { key: key, name: session.name },
 			car: boot.car,
 			sent_ms: Date.now(),
+			client: RW.sheetClientId || null,
 			class_best: best,
 			laps: laps.map(function (x) { return { lap: x.lap, lap_ms: x.lapMs, total_ms: x.totalMs, crossed_ms: x.crossedMs }; })
 		}).then(function (res) {
@@ -282,7 +451,7 @@
 		var quali = session.sortMode === 'qualifying';
 		var age = lastData ? Math.round((Date.now() - lastData) / 1000) : null;
 		announceTiming(true, age !== null && age > STALE_S);
-		setStatus([session.name, session.flag ? session.flag + ' flag' : '', session.timeToGo ? session.timeToGo + ' to go' : '',
+		setStatus([choice && choice.reason ? choice.reason : sourceName(), session.name, session.flag ? session.flag + ' flag' : '', session.timeToGo ? session.timeToGo + ' to go' : '',
 			quali ? 'ordered by best lap' : '', age !== null && age > STALE_S ? 'no update for ' + age + ' s' : 'updated ' + (age || 0) + ' s ago'].filter(Boolean).join(' · '),
 			age !== null && age > STALE_S ? 'warn-text' : 'ft-live', age !== null && age > STALE_S ? 'wait' : 'ok',
 			age !== null && age > STALE_S ? 'stale' : '', age);
@@ -339,40 +508,64 @@
 		}
 	}
 
+	// A changed number's tint (rw.css ft-chg) fades out on its own: the next render leaves it running, and a number that changes again starts it over.
+	var K = window.RWKeepView;
+	if (rows && K) { K.fadeOut(rows, 'ft-chg'); }
+
+	var rowByCar = {};        // car number → { tr, cells: [text per column] }, so a row is updated, not rebuilt
+
 	function drawTable(us, quali) {
 		var list = us ? session.order(us.classId) : session.order().slice(0, 30);
-		rows.textContent = '';
 		table.hidden = list.length === 0;
 		var lead = list[0];
+		var seen = {};
+		var flash = [];
 		list.forEach(function (c, i) {
 			var ours = boot.ours.indexOf(String(c.number)) >= 0;
-			var tr = el('tr', (c === us ? 'ft-us-row' : '') + (ours && c !== us ? ' ft-ours' : ''));
-			tr.appendChild(el('td', 'num', String(i + 1)));
-			tr.appendChild(el('td', 'mono', '#' + c.number + (us ? '' : (session.classes[c.classId] ? ' ' + session.classes[c.classId] : ''))));
-			tr.appendChild(el('td', 'hide-sm', c.name));
-			tr.appendChild(el('td', 'num', c.laps === null ? '' : String(c.laps)));
 			var gapText = '';
 			if (i > 0) {
 				if (quali) {
 					gapText = c.bestMs && lead.bestMs ? '+' + ((c.bestMs - lead.bestMs) / 1000).toFixed(3) : '';
 				} else {
-					var gp = R.gap(list[i - 1], c);
-					gapText = gp ? (gp.laps ? '+' + gp.laps + 'L' : '+' + (gp.ms / 1000).toFixed(1)) : '';
+					gapText = R.gapColumn(lead, c);
 				}
 			}
-			tr.appendChild(el('td', 'num mono', gapText));
-			tr.appendChild(el('td', 'num mono', lapTime(c.lastMs)));
-			tr.appendChild(el('td', 'num mono', lapTime(c.bestMs)));
-			rows.appendChild(tr);
+			var cells = [String(i + 1), '#' + c.number + (us ? '' : (session.classes[c.classId] ? ' ' + session.classes[c.classId] : '')), c.driver || c.name,
+				c.laps === null ? '' : String(c.laps), gapText, lapTime(c.lastMs), lapTime(c.bestMs)];
+			var key = String(c.number);
+			seen[key] = true;
+			var row = rowByCar[key];
+			if (!row) {
+				var tr = el('tr', '');
+				['num', 'mono', 'hide-sm', 'num', 'num mono', 'num mono', 'num mono'].forEach(function (cls) { tr.appendChild(el('td', cls, '')); });
+				row = rowByCar[key] = { tr: tr, cells: null };
+			}
+			// Only the numbers that moved are touched and flagged; the marks other
+			// scripts put on a row (focus, dimming) stay on it.
+			var changed = R.changedCells(row.cells, cells);
+			cells.forEach(function (text, k) {
+				var td = row.tr.children[k];
+				if (!row.cells || row.cells[k] !== text) { td.textContent = text; }
+				if (changed.indexOf(k) >= 0 && k >= 3) { flash.push(td); }
+			});
+			row.cells = cells;
+			row.tr.classList.toggle('ft-us-row', c === us);
+			row.tr.classList.toggle('ft-ours', ours && c !== us);
+			if (rows.children[i] !== row.tr) { rows.insertBefore(row.tr, rows.children[i] || null); }
 		});
+		while (rows.children.length > list.length) { rows.removeChild(rows.lastChild); }
+		if (K) { K.flash(rows, flash, 'ft-chg'); }
+		Object.keys(rowByCar).forEach(function (k) { if (!seen[k]) { delete rowByCar[k]; } });
 	}
 
 	if (on) {
-		checkLive();
+		start();
 	} else {
 		setStatus('Live timing is off for this run sheet. Open the Live timing light to turn it on.', 'muted', 'idle');
 	}
 	setInterval(checkLive, 30000);
+	setInterval(checkRedMist, 60000);
+	setInterval(decide, 2000);
 	setInterval(function () { if (on && lastData) { render(); } }, 5000);   // keeps the age honest
-	window.addEventListener('beforeunload', disconnect);
+	window.addEventListener('beforeunload', function () { disconnect(); if (feed) { feed.stop(); } });
 })();

@@ -176,4 +176,171 @@ test('headingAt: a unit vector along the way the lap runs', () => {
 	near(Math.hypot(...T.headingAt(t, 0.5)), 1, 1e-9);
 });
 
+test('a GPS fix (Red Mist\'s car.lat/lon): numbers, not 0,0; the pit lane by pit phase', () => {
+	assert.strictEqual(T.hasFix({ lat: 30.13, lon: -97.64 }), true);
+	[{}, { lat: null, lon: null }, { lat: 0, lon: 0 }, { lat: NaN, lon: 1 }, { lat: '30', lon: '-97' }, null].forEach((c) => assert.strictEqual(T.hasFix(c), false, JSON.stringify(c)));
+	assert.deepStrictEqual(['entered', 'in box', 'exiting', 'in pit', 'exited', ''].map((p) => T.pitOf({ pitPhase: p })), ['entered', 'in box', 'exiting', 'in pit', null, null]);
+	assert.strictEqual(T.pitOf({ inPit: true, pitPhase: '' }), 'in pit');
+	assert.strictEqual(T.pitOf({ inPit: true, pitPhase: 'exited' }), null, 'out of the lane once exited');
+	assert.strictEqual(T.pitOf(null), null);
+});
+
+test('racing line: on the road everywhere, the inside of each corner, the centre on a long straight', () => {
+	const t = T.build(rect);
+	const rl = T.racingLine(t), half = T.roadHalf(t);
+	assert.ok(rl.max < half);
+	let worst = 0;
+	for (let f = 0; f < 1; f += 0.0005) { const p = T.lineAt(t, f); worst = Math.max(worst, T.project(t, p[0], p[1]).offset); }
+	assert.ok(worst <= rl.max + 1e-9, 'worst ' + worst + ' > ' + rl.max);
+	// The rectangle runs anticlockwise: every corner turns left, so the inside is left (positive).
+	assert.ok(T.lineOffset(t, 1000 / 3000) > rl.max * 0.5, 'inside at the SE corner: ' + T.lineOffset(t, 1000 / 3000));
+	near(T.lineOffset(t, 500 / 3000), 0, 0.01, 'mid-straight: the centre');
+	// A lat given is kept (within the max), and lineAt(f, 0) is the centre line.
+	assert.deepStrictEqual(T.lineAt(t, 0.1, 0).map(Math.round), T.pointAt(t, 0.1).map(Math.round));
+	near(T.project(t, ...T.lineAt(t, 0.1, -100)).offset, rl.max, 1e-6, 'clamped to the road');
+});
+
+test('lineStretch: the racing line between two fractions, forward over the line, on the road, points a few metres apart', () => {
+	const t = T.build(rect);
+	const s = T.lineStretch(t, 0.9, 0.4);
+	assert.ok(s.length > 1500 / 6, 'dense: ' + s.length);
+	for (let i = 1; i < s.length; i++) {
+		assert.ok(Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1]) < 8, 'spacing');
+		for (let k = 0; k <= 4; k++) {
+			const x = s[i - 1][0] + (s[i][0] - s[i - 1][0]) * k / 4, y = s[i - 1][1] + (s[i][1] - s[i - 1][1]) * k / 4;
+			assert.ok(T.project(t, x, y).offset <= T.roadHalf(t), 'off the road at ' + [x, y]);
+		}
+	}
+	assert.strictEqual(T.lineStretch(t, 0.6, 0.6).length, 2, 'the same fraction: nothing');
+	assert.ok(T.lineStretch(t, 0.6, 0.6, true).length > 500, 'or the whole lap');
+});
+
+const planeOf = (xy) => T.build(xy.map(([x, y]) => [y * deg, x * deg]));   // metres east, north on the equator
+
+test('centre: the area centroid, not the bounding-box centre (an L shape)', () => {
+	// 100 x 100 square with its top-right 50 x 50 corner cut away: area 7500, centroid (41.67, 41.67), box centre (50, 50).
+	const t = planeOf([[0, 0], [100, 0], [100, 50], [50, 50], [50, 100], [0, 100]]);
+	const c = T.centre(t);
+	near(c[0], 41.667, 0.05); near(c[1], 41.667, 0.05);
+});
+
+test('centre: a rectangle\u2019s centroid is its centre, whichever way it is wound', () => {
+	const c = T.centre(T.build(rect));
+	near(c[0], 500, 0.5); near(c[1], 250, 0.5);
+	const w = T.build(rect.slice().reverse()), cw = T.centre(w);
+	const o = w.pts[0];
+	near(cw[0] - o[0], 500 - 0, 0.5, 'x from the line'); near(Math.abs(cw[1] - o[1]), 250, 0.5, 'y from the line');
+});
+
+test('centre: a horseshoe whose centroid is off the road gets the nearest point inside the outline', () => {
+	// A "U": the centroid sits in the notch of the U, outside the shape.
+	const t = planeOf([[0, 0], [300, 0], [300, 300], [200, 300], [200, 100], [100, 100], [100, 300], [0, 300]]);
+	const c = T.centre(t);
+	const inside = (x, y) => (x >= 0 && x <= 100 && y <= 300) || (x >= 200 && x <= 300 && y <= 300) || (y >= 0 && y <= 100 && x >= 0 && x <= 300);
+	assert.ok(inside(c[0], c[1]), 'inside the U: ' + c);
+});
+
+test('centre: worked out once per outline', () => {
+	const t = T.build(rect);
+	assert.strictEqual(T.centre(t), T.centre(t));
+});
+
+test('classTreatment: All shows every car unmuted', () => {
+	assert.deepStrictEqual(T.classTreatment('GTU', 'GTO', 'all'), { shown: true, muted: false });
+	assert.deepStrictEqual(T.classTreatment('GTU', 'GTO', undefined), { shown: true, muted: false });
+});
+
+test('classTreatment: the focused car\u2019s class mutes the other classes', () => {
+	assert.strictEqual(T.classTreatment('GTO', 'GTO', 'focus').muted, false);
+	assert.strictEqual(T.classTreatment('GTU', 'GTO', 'focus').muted, true);
+	assert.strictEqual(T.classTreatment('GTU', 'GTO', 'focus').shown, true, 'muted, not hidden');
+});
+
+test('classTreatment: a chosen class mutes all the others, whatever the focus', () => {
+	assert.strictEqual(T.classTreatment('GTU', 'GTO', 'GTU').muted, false);
+	assert.strictEqual(T.classTreatment('GTO', 'GTO', 'GTU').muted, true);
+	assert.strictEqual(T.classTreatment(2, 1, '2').muted, false, 'ids compare as text');
+});
+
+test('classTreatment: focus with no focused class is All', () => {
+	assert.deepStrictEqual(T.classTreatment('GTU', null, 'focus'), { shown: true, muted: false });
+});
+
+test('classOrder: the focused class first, the others as given', () => {
+	assert.deepStrictEqual(T.classOrder(['A', 'B', 'C'], 'B'), ['B', 'A', 'C']);
+	assert.deepStrictEqual(T.classOrder(['A', 'B'], 'Z'), ['A', 'B'], 'a focus class nobody is in is not invented');
+});
+
+test('classChips: All with the total, the focused class first with its count, then the others', () => {
+	const k = [{ id: 'GTU', name: 'GTU', count: 3 }, { id: 'GTO', name: 'GTO', count: 29 }, { id: 'GP1', name: 'GP1', count: 27 }];
+	assert.deepStrictEqual(T.classChips(k, 'GTO'), [
+		{ value: 'all', label: 'All 59', index: null },
+		{ value: 'focus', label: 'GTO 29', index: 0 },
+		{ value: 'GTU', label: 'GTU 3', index: 1 },
+		{ value: 'GP1', label: 'GP1 27', index: 2 }]);
+});
+
+test('classChips: colours follow classOrder, so a map that colours by classOrder agrees with its chips', () => {
+	const k = [{ id: 'A', name: 'A', count: 1 }, { id: 'B', name: 'B', count: 2 }];
+	const order = T.classOrder(['A', 'B'], 'B');
+	T.classChips(k, 'B').slice(1).forEach((it, i) => assert.strictEqual(it.index, i));
+	assert.deepStrictEqual(order, ['B', 'A']);
+});
+
+test('classSettingFor: a saved class nobody is in is All', () => {
+	assert.strictEqual(T.classSettingFor('GTU', ['GTO']), 'all');
+	assert.strictEqual(T.classSettingFor('GTU', ['GTO', 'GTU']), 'GTU');
+	assert.strictEqual(T.classSettingFor('focus', []), 'focus');
+	assert.strictEqual(T.classSettingFor(null, []), 'all');
+});
+
+test('labelsKept: of two labels too close the less important goes; far ones stay', () => {
+	const items = [{ key: 'us', x: 0, y: 0 }, { key: 'a', x: 5, y: 0 }, { key: 'b', x: 100, y: 0 }, { key: 'c', x: 103, y: 0 }];
+	assert.deepStrictEqual(T.labelsKept(items, 20), ['us', 'b']);
+	assert.deepStrictEqual(T.labelsKept(items, 2), ['us', 'a', 'b', 'c']);
+	assert.deepStrictEqual(T.labelsKept([], 10), []);
+});
+
+test('pitSince: a car keeps the time it went in, a newcomer is stamped now, one that left is forgotten', () => {
+	assert.deepStrictEqual(T.pitSince({ 5: 1000, 7: 2000 }, ['5', '9'], 9000), { 5: 1000, 9: 9000 });
+	assert.deepStrictEqual(T.pitSince(null, [], 5), {});
+});
+
+const pc = (list, o) => T.pitColumn(list.map(([number, classId, phase]) => ({ number, classId, phase: phase || 'in box' })), Object.assign({ nowMs: 100000, since: {}, focusClassId: 'A', setting: 'all' }, o));
+
+test('pitColumn: our car first, then the focus car, then the longest in the pit; state words and m:ss', () => {
+	const r = pc([['11', 'A', 'entered'], ['928', 'A'], ['5', 'B', 'exiting'], ['979', 'A'], ['42', 'A', 'in pit']],
+		{ ourNo: '979', focusNo: '5', since: { 11: 95000, 928: 58000, 979: 90000, 5: 99000, 42: 70000 } });
+	assert.deepStrictEqual(r.rows.map((x) => x.number), ['979', '5', '928', '42', '11']);
+	assert.deepStrictEqual(r.rows.map((x) => x.role), ['us', 'focus', 'other', 'other', 'other']);
+	assert.strictEqual(r.rows[2].text, '#928 box 0:42');
+	assert.strictEqual(r.rows[1].state, 'out');
+	assert.strictEqual(r.rows[3].state, 'pit');
+	assert.strictEqual(r.rows[4].state, 'entered');
+});
+
+test('pitColumn: the class filter leaves other classes\' cars out but never ours or the focus car', () => {
+	const cars = [['1', 'A'], ['2', 'B'], ['3', 'B'], ['979', 'C']];
+	assert.deepStrictEqual(pc(cars, { setting: 'all', ourNo: '979' }).rows.map((x) => x.number).sort(), ['1', '2', '3', '979']);
+	assert.deepStrictEqual(pc(cars, { setting: 'focus', ourNo: '979', focusNo: '3' }).rows.map((x) => x.number).sort(), ['1', '3', '979'], 'my class (A) plus ours and the focus car');
+	assert.deepStrictEqual(pc(cars, { setting: 'B' }).rows.map((x) => x.number).sort(), ['2', '3']);
+});
+
+test('pitColumn: more cars than rows leaves the rest in "more", in the same order', () => {
+	const cars = Array.from({ length: 12 }, (_, i) => [String(i + 1), 'A']);
+	const since = {}; cars.forEach(([n], i) => { since[n] = 100000 - (i + 1) * 1000; });
+	const r = pc(cars, { max: 8, since });
+	assert.strictEqual(r.rows.length, 8);
+	assert.deepStrictEqual(r.more.map((x) => x.number), ['4', '3', '2', '1'], 'the most recent entries');
+	assert.deepStrictEqual(r.rows.map((x) => x.number), ['12', '11', '10', '9', '8', '7', '6', '5'], 'longest in the pit first');
+	assert.deepStrictEqual(pc([], {}), { rows: [], more: [] });
+});
+
+test('pitSide: the column goes where the outline leaves room', () => {
+	assert.strictEqual(T.pitSide({ w: 800, h: 400 }, { w: 100, h: 100 }), 'right', '400 px spare beside a square outline');
+	assert.strictEqual(T.pitSide({ w: 400, h: 800 }, { w: 100, h: 100 }), 'bottom', '400 px spare below it');
+	assert.strictEqual(T.pitSide({ w: 410, h: 400 }, { w: 100, h: 100 }), 'right', 'no room either way: the right, and the map gives way');
+	assert.strictEqual(T.pitSide({ w: 0, h: 0 }, { w: 1, h: 1 }), 'right');
+});
+
 console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));

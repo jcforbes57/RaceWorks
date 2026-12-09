@@ -36,6 +36,8 @@ $boot = ['dataUrl' => $dataUrl, 'zone' => $zone];
 		</footer>
 	</main>
 	<script type="application/json" id="clock-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES) ?></script>
+	<script src="<?= e(asset('js/rw-time.js')) ?>" defer></script>
+	<script src="<?= e(asset('js/rw-dom.js')) ?>" defer></script>
 	<script src="<?= e(asset('js/clock.js')) ?>" defer></script>
 </body>
 </html>

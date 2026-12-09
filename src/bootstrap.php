@@ -34,4 +34,5 @@ require __DIR__ . '/helpers.php';
 // form (see Core/Time.php).
 date_default_timezone_set('UTC');
 
-RaceWorks\Core\Config::load(RW_ROOT . '/config/config.php');
+// RW_CONFIG names another config file (bin/demo runs the demo on its own); unset, config/config.php.
+RaceWorks\Core\Config::load(getenv('RW_CONFIG') ?: RW_ROOT . '/config/config.php');

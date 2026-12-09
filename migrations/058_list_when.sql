@@ -1,4 +1,4 @@
--- 053_list_when.sql — when a checklist or job list is used, so the dashboard
+-- 058_list_when.sql — when a checklist or job list is used, so the dashboard
 -- can put the right lists in front of people at the right time:
 --   planning  before the event (packing, travel, entries, car build)
 --   track     at the track, each day (race-day checklists, car prep)

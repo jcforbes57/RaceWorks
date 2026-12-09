@@ -68,8 +68,8 @@ body{font-family:var(--cond);color:var(--hl);position:relative;font-variant-nume
 #band{position:absolute;left:0;right:0;top:110px;height:70px;display:none;align-items:center;justify-content:center;gap:40px;
  font-weight:800;font-style:italic;font-size:48px;letter-spacing:.14em;color:#111;
  background:repeating-linear-gradient(-60deg,var(--fc) 0 46px,color-mix(in srgb,var(--fc) 82%,#000) 46px 92px)}
-body.loud #band{display:flex}
-body.loud #clock .fl{background:var(--fc);color:#111}
-body.loud #tower .hdr{border-left-color:var(--fc)}
+body.loud #band,body.local #band{display:flex}
+body.loud #clock .fl,body.local #clock .fl{background:var(--fc);color:#111}
+body.loud #tower .hdr,body.local #tower .hdr{border-left-color:var(--fc)}
 body.code35 #band{color:#fff}
 body.code35 #clock .fl{color:#fff}

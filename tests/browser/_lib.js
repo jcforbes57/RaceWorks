@@ -47,4 +47,20 @@ async function firstRun(page, base, key) {
 	}
 }
 
-module.exports = { test, counts, len, submitAndWait, save, firstRun };
+// The helpers every page loads before its own scripts (templates/layout.php, templates/strategy/_scripts.php): the
+// flag table with RWFlags, RWTime and RWDom. A test that draws a page's modules over setContent adds these first.
+async function sharedScripts(page, root) {
+	const fs = require('fs');
+	const path = require('path');
+	const table = fs.readFileSync(path.join(root, 'config/flags.json'), 'utf8');
+	await page.evaluate((t) => {
+		const tag = document.createElement('script');
+		tag.type = 'application/json';
+		tag.id = 'rw-flags-table';
+		tag.textContent = t;
+		document.head.appendChild(tag);
+	}, table);
+	for (const f of ['rw-flags.js', 'rw-time.js', 'rw-dom.js']) { await page.addScriptTag({ path: path.join(root, 'public/js', f) }); }
+}
+
+module.exports = { test, counts, len, submitAndWait, save, firstRun, sharedScripts };

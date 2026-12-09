@@ -37,37 +37,51 @@ final class PlannedNotes {
 	 * the text was appended to that row's notes instead. $replaces: planned
 	 * text already folded into the row that this note takes the place of (a
 	 * note still being typed when its lap's row arrived); it is taken out of
-	 * the row's notes first, whatever else they hold now.
+	 * the row's notes first, whatever else they hold now. $hasBase / $base: the
+	 * planned note this page started from; a note someone else changed since
+	 * to different text throws ConflictException, and the same text is a no-op.
 	 *
 	 * The plan row is locked first, as storeLaps and the fills do, so a note
 	 * saved as a row is created lands on the row or is folded into it, never
 	 * orphaned under a seq that already has one.
 	 */
-	public static function set(Scope $s, string $planId, int $seq, ?string $note, ?string $replaces = null): string {
-		$note = mb_substr(trim((string) $note), 0, self::TYPED_MAX);
-		$replaces = trim((string) $replaces);
-		return $s->transaction(function () use ($s, $planId, $seq, $note, $replaces) {
+	public static function set(Scope $s, string $planId, int $seq, ?string $note, ?string $replaces = null, bool $hasBase = false, ?string $base = null): string {
+		$note = mb_substr(self::trim((string) $note), 0, self::TYPED_MAX);
+		$replaces = self::trim((string) $replaces);
+		return $s->transaction(function () use ($s, $planId, $seq, $note, $replaces, $hasBase, $base) {
 			$s->one('SELECT id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $planId]);
-			$lap = $s->one('SELECT id, notes FROM strategy_laps WHERE plan_id = :plan AND team_id = :team_id AND seq = :seq AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1', ['plan' => $planId, 'seq' => $seq]);
+			$lap = $s->one('SELECT id, notes, edit_rev, edited_fields FROM strategy_laps WHERE plan_id = :plan AND team_id = :team_id AND seq = :seq AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1', ['plan' => $planId, 'seq' => $seq]);
 			if ($lap !== null) {
 				$notes = $replaces !== '' ? self::withoutPlanned($lap['notes'], $replaces) : $lap['notes'];
 				if ($note !== '') {
 					$notes = self::appendTyped($notes, $note);
 				}
 				if ($notes !== $lap['notes']) {
+					// A person's change to the row: stamped, so it counts in the next merge of this lap.
 					$s->update('strategy_laps', $lap['id'], ['notes' => $notes === '' ? null : $notes]);
+					$s->update('strategy_laps', $lap['id'], Concurrency::stamp($lap, ['notes']), false);
 				}
 				return 'row';
 			}
-			$row = $s->one('SELECT id FROM lap_notes_planned WHERE plan_id = :plan AND seq = :seq AND team_id = :team_id FOR UPDATE', ['plan' => $planId, 'seq' => $seq]);
+			$row = $s->one('SELECT * FROM lap_notes_planned WHERE plan_id = :plan AND seq = :seq AND team_id = :team_id FOR UPDATE', ['plan' => $planId, 'seq' => $seq]);
+			// Someone else changed this lap's note since this person's copy (base): ask, don't overwrite.
+			$merge = $hasBase ? Concurrency::merge(['note' => $row['note'] ?? null], ['note' => $base], ['note' => $note], ['note']) : null;
+			if ($merge !== null && $merge['conflicts']) {
+				throw new ConflictException([Concurrency::conflict(['type' => 'planned_note', 'id' => (string) $seq, 'label' => 'Lap ' . $seq], 'edit',
+					$merge['conflicts'], ['note' => 'Note'], $row === null ? null : ['edited_by' => $row['edited_by'] ?? $row['updated_by']] + $row, ['seq' => $seq, 'note' => $row['note'] ?? null])]);
+			}
+			if ($merge !== null && !$merge['changed']) {
+				return 'planned';
+			}
+			$stamp = Concurrency::stamp($row ?? [], ['note']);
 			if ($note === '') {
 				if ($row !== null) {
 					$s->delete('lap_notes_planned', $row['id']);
 				}
 			} elseif ($row !== null) {
-				$s->update('lap_notes_planned', $row['id'], ['note' => $note, 'updated_by' => Auth::userId()]);
+				$s->update('lap_notes_planned', $row['id'], ['note' => $note, 'updated_by' => Auth::userId()] + $stamp);
 			} else {
-				$s->insert('lap_notes_planned', ['plan_id' => $planId, 'seq' => $seq, 'note' => $note, 'updated_by' => Auth::userId()]);
+				$s->insert('lap_notes_planned', ['plan_id' => $planId, 'seq' => $seq, 'note' => $note, 'updated_by' => Auth::userId()] + $stamp);
 			}
 			return 'planned';
 		});
@@ -95,8 +109,8 @@ final class PlannedNotes {
 
 	/** "first · second" within MAX characters (code points); $keepSecond: which one stays whole. */
 	private static function fit(?string $first, string $second, bool $keepSecond): string {
-		$first = trim((string) $first);
-		$second = trim($second);
+		$first = self::trim((string) $first);
+		$second = self::trim($second);
 		if ($second === '' || $first === $second || str_ends_with($first, self::JOIN . $second)) {
 			return $first;
 		}
@@ -110,10 +124,10 @@ final class PlannedNotes {
 		$join = mb_strlen(self::JOIN);
 		if ($keepSecond) {
 			$second = mb_substr($second, 0, self::MAX);
-			$cut = rtrim(mb_substr($first, 0, max(self::MAX - $join - mb_strlen($second), 0)));
+			$cut = self::trim(mb_substr($first, 0, max(self::MAX - $join - mb_strlen($second), 0)));
 			return $cut === '' ? $second : $cut . self::JOIN . $second;
 		}
-		$cut = rtrim(mb_substr($second, 0, max(self::MAX - $join - mb_strlen($first), 0)));
+		$cut = self::trim(mb_substr($second, 0, max(self::MAX - $join - mb_strlen($first), 0)));
 		return $cut === '' ? mb_substr($first, 0, self::MAX) : $first . self::JOIN . $cut;
 	}
 
@@ -125,8 +139,8 @@ final class PlannedNotes {
 	 * cases in tests/fixtures/without-planned.json.
 	 */
 	public static function withoutPlanned(?string $notes, string $planned): string {
-		$notes = trim((string) $notes);
-		$planned = trim($planned);
+		$notes = self::trim((string) $notes);
+		$planned = self::trim($planned);
 		if ($planned === '') {
 			return $notes;
 		}
@@ -137,6 +151,44 @@ final class PlannedNotes {
 			return substr($notes, 0, strlen($notes) - strlen(self::JOIN . $planned));
 		}
 		return $notes;
+	}
+
+	/** Whitespace off both ends, as JavaScript's trim() takes it: Unicode spaces (no-break, ideographic) and line breaks too. */
+	public static function trim(string $text): string {
+		return (string) preg_replace('/^[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+$/u', '', $text);
+	}
+
+	/**
+	 * A person's save of a lap's notes, rebased over what telemetry wrote since their copy: $base, $stored and
+	 * $mine split into segments, those $isAuto says are automatic set apart. When the people's text in $stored is
+	 * still $base's, the notes are not someone else's change: returns [base, mine] to merge with, mine carrying the
+	 * automatic segments telemetry added since (after its own text, which stays whole). Null when someone changed
+	 * the text.
+	 *
+	 * @param callable(string): bool $isAuto
+	 * @return array{0: ?string, 1: ?string}|null
+	 */
+	public static function overAuto(?string $base, ?string $stored, ?string $mine, callable $isAuto): ?array {
+		$parts = fn (?string $n) => array_values(array_filter(explode(self::JOIN, self::trim((string) $n)), fn ($p) => $p !== ''));
+		$people = fn (?string $n) => array_values(array_filter($parts($n), fn ($p) => !$isAuto($p)));
+		if ($people($base) !== $people($stored)) {
+			return null;
+		}
+		if (self::trim((string) $mine) === self::trim((string) $base)) {
+			return [$stored, $stored];
+		}
+		$autoBase = array_values(array_filter($parts($base), $isAuto));
+		$autoStored = array_values(array_filter($parts($stored), $isAuto));
+		// Automatic text telemetry took out since is taken out of mine too; text it added since is kept after mine.
+		// Automatic text this person's copy had and they took out stays out.
+		$out = array_values(array_filter($parts($mine), fn ($p) => !$isAuto($p) || !in_array($p, $autoBase, true) || in_array($p, $autoStored, true)));
+		$notes = $out ? implode(self::JOIN, $out) : null;
+		foreach ($autoStored as $a) {
+			if (!in_array($a, $out, true) && !in_array($a, $autoBase, true)) {
+				$notes = self::foldPlanned($notes, $a);
+			}
+		}
+		return [$stored, $notes === '' ? null : $notes];
 	}
 
 	/** $notes with the segment $auto taken out of a joined note; null when nothing is left. A note without it comes back as it was. */

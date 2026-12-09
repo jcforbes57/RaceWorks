@@ -144,8 +144,8 @@ final class SetupController {
 	 * Create a team with sensible starting data: the three standard part types
 	 * and starter text blocks for the event doc.
 	 */
-	public static function createTeam(string $name, string $timezone, string $distanceUnit): string {
-		$teamId = Uuid::v7();
+	public static function createTeam(string $name, string $timezone, string $distanceUnit, ?string $teamId = null): string {
+		$teamId ??= Uuid::v7();
 		$now = gmdate('Y-m-d H:i:s');
 		db()->insert('teams', [
 			'id' => $teamId,
@@ -215,7 +215,12 @@ final class SetupController {
 
 	public function migrate(Request $request): Response {
 		$migrator = new Migrator(db(), RW_ROOT . '/migrations');
-		$done = $migrator->migrate();
+		try {
+			$done = $migrator->migrate();
+		} catch (\RuntimeException $e) {
+			flash($e->getMessage(), 'warn');
+			return redirect('/');
+		}
 		flash($done ? 'Applied: ' . implode(', ', $done) : 'The database was already up to date.');
 		return redirect('/');
 	}

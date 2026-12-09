@@ -46,7 +46,7 @@ Data older than it can be trusted for is left out: a telemetry sample over 30 s 
  "car": {"number": "979", "name": "Black Forest Racing", "class": "GTO"},
  "driver": "Preston Brown",
  "session": {"name": "Saturday - 8 hour", "kind": "race", "time_left_s": 28430, "laps_to_go": null},
- "flag": {"official": "Green", "local": null, "code35": false},
+ "flag": {"official": "Green", "official_kind": "green", "official_fresh": true, "local": null, "code35": false, "track": null},
  "position": {"overall": 12, "overall_of": 78, "class": 3, "class_of": 14},
  "lap": {"number": 12, "last_ms": 146203, "best_ms": 141003, "class_best_ms": 139800, "class_best_car": "12",
          "predicted_ms": 147684, "delta_ms": -70, "pred_utc": 1796483135000},
@@ -56,7 +56,7 @@ Data older than it can be trusted for is left out: a telemetry sample over 30 s 
  "video": {"youtube_url": "https://www.youtube.com/live/8aOSqT4Tcws", "embed_url": "https://www.youtube.com/embed/8aOSqT4Tcws?autoplay=1&mute=1"}}
 ```
 
-Differences from the draft contract: `video.embed_url` is added (what the page embeds); `car.name` is the team's name; `lap.predicted_ms`, `lap.delta_ms` and `lap.pred_utc` are added (all null under a caution: Code 35, or a flag named red, yellow, FCY, caution, full course or purple, case-insensitive; the same words are in `Live::CAUTION_WORDS` and `FLAG_WORDS` in overlay-common.js).
+Differences from the draft contract: `video.embed_url` is added (what the page embeds); `car.name` is the team's name; `lap.predicted_ms`, `lap.delta_ms` and `lap.pred_utc` are added (all null while the field is not racing at speed: Code 35, or a flag named red, Code 60, yellow, FCY, caution, full course or purple, case-insensitive; Checkered and Finish are the finish, not a red flag; the words are `config/flags.json`'s, read by `Flags` (PHP) and `rw-flags.js`; the official flag wins over the FT200's track flag while it is fresh, and Code 35 over an official green, white or yellow).
 
 Where each value comes from:
 
@@ -64,7 +64,7 @@ Where each value comes from:
 - **lap.last_ms, best_ms**: the car's official laps (`timing_laps`) in the standing's session. With no official lap, `last_ms` is the logger's latest whole lap of the last 30 minutes.
 - **lap.predicted_ms, delta_ms, pred_utc**: the latest sample's RaceCapture `PredTime` (minutes, × 60000) and `LapDelta` (seconds, × 1000; negative is faster than the logger's best lap). Null when the channel is absent or 0 (PredTime is often empty until a best lap exists); `delta_ms` is null whenever there is no prediction. No other channel is passed on.
 - **position.class, class_of, car.class**: from Race Monitor's classes through the standing item (each car's class id and the class names). When Race Monitor gives an event no class data, `car.class` is null and the class position and count are those of the whole field, so the overlay shows overall only; there is no separate class list in RaceWorks. **class best**: `timing_class_bests` for the standing's class.
-- **flag.official**: the latest official flag (`timing_flags`) of the standing's session. **flag.local, code35**: the latest FT200 flag periods of the car's newest telemetry session (`local` scope; `track` scope level purple).
+- **flag.official**: the latest official flag (`timing_flags`) of the standing's session. **official_kind**: its kind in the flag table (green, yellow, code60, red, …), which the live page colours by. **official_fresh**: false once `LapFlags::GRACE_MS` (2 min) has passed since the bridge's last flag or official lap; the flag is then not used. A red, a caution (yellow, Code 35, Code 60) or the finish stands until the next flag, since nothing is sent while the field is stopped (the standing's own 30-minute limit still ends it, and so does the FT200 reporting the track green). **track, code35, local**: the latest FT200 flag periods of the car's newest telemetry session: `track` is the full-course flag (what the overlay falls back to), `code35` is true when it is Code 35 (purple), `local` the flag station's flag (the overlay does not use it).
 - **driver**: `strategy_laps.driver_person_id` of the car's newest lap on any run sheet entered in the last 3 hours (a run sheet stores a driver per lap, not a stint).
 - **map.car, telemetry**: the car's newest telemetry sample. The channels are found in the session's stored channel list: latitude (`Latitude`, `Lat`, `GPS_Latitude`…), longitude, speed (`Speed`; km/h, m/s and knots are converted to mph; no unit means mph) and RPM. 
 - **map.outline**: see below.

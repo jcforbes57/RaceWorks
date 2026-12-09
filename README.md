@@ -40,23 +40,41 @@ You need PHP 8.1+ with `pdo_mysql`, and MySQL or MariaDB.
 
 To put it on HostGator next to ShopWorks, see [docs/deploy.md](docs/deploy.md).
 
+## Demo
+
+`bin/demo` runs a replay of WRL @ COTA 2026 on your own computer: Red Mist's recorded field, the team's two run sheets, and
+our car's telemetry if you have its pack. Commands, settings, how it works and troubleshooting: [docs/demo.md](docs/demo.md).
+
+```bash
+RW_DEMO_DB_HOST=127.0.0.1 RW_DEMO_DB_USER=root bin/demo up   # both races as they finished: http://localhost:8090
+bin/demo sim --race 2 --at 45 --speed 4                       # Race 2 live from lap 45, 4x speed
+RW_DEMO_TELEMETRY=~/Code/raceworks-demo-data bin/demo sim      # the same, with our car's telemetry (team members only)
+bin/demo down
+```
+
+Sign in as `demo@demo.local` / `demo-race-979`. Every page shows a yellow DEMO bar.
+
 ## Tests
 
 ```bash
-php tests/run.php
-```
-```bash
-node tests/strategy-engine.test.js
-node tests/inline-edit.test.js
-node tests/sheet-layout.test.js
-node tests/track-map.test.js
-node tests/track-sectors.test.js
-node tests/lap-sectors.test.js
-node tests/map-feed.test.js
-node tests/stream.test.js
+RW_TEST_STRICT=1 node tests/run.js     # every tests/*.test.js, then the lint checks in tests/lint/
+RW_TEST_STRICT=1 php tests/run.php     # tests/php/unit/ (no database), then the database tests
 ```
 
-`run.php` needs a MySQL user that can create and drop a scratch database (`RW_TEST_DB_HOST`, `RW_TEST_DB_USER`, `RW_TEST_DB_PASS`; it skips cleanly without one). It checks team isolation, derived mileage, encryption, and time/unit conversions. The Node test checks the strategy math against the numbers in the IMS strategy spreadsheet.
+- **A gate run sets `RW_TEST_STRICT=1`.** Then a test that prints SKIP (no database, no browser) fails the run.
+  The result to report is the last line, `N passed, 0 failed`, from each runner.
+- `node tests/run.js` finds every `*.test.js` file itself: a new test file needs no list.
+  - `--only <module>`: the test files that load `public/js/<module>.js`.
+  - `--lint`: the lint checks only. `--fast`: leaves out the slow files.
+  - `editor-browser.test.js` needs Chrome: `RW_CHROME=/path/to/chrome` and `playwright-core` on `NODE_PATH`.
+- `run.php` needs a MySQL user that can create and drop a scratch database (`RW_TEST_DB_HOST`, `RW_TEST_DB_USER`,
+  `RW_TEST_DB_PASS`). The database has a random name and is dropped when the run ends, also after a timeout
+  (`RW_TEST_TIMEOUT_S`, default 480).
+  - A pure rule's test goes in `tests/php/unit/<area>.php`, with `check()` from `tests/php/_check.php`.
+- `tests/browser/` holds the Playwright tests; run them before a release.
+- `python3 tests/mutate.py` breaks the lines a branch changed, one at a time, and runs that file's tests: a mutant that
+  survives is a line no test guards. Dev machine only; run it once per PR before review. See its header for options.
+- Where each fixture came from: `tests/fixtures/README.md`.
 
 ## How the code is laid out
 
@@ -80,7 +98,7 @@ config/            config.example.php (your real config.php is never committed)
 storage/           logs and uploads (not web-reachable)
 bin/               dev-router.php for local use, migrate.php for the command line
 docs/              architecture, data model, deploy steps, strategy formulas, telemetry, public live page
-tests/             run.php (PHP + database), strategy-engine.test.js (Node)
+tests/             run.js (Node runner), run.php (PHP), php/unit/, lint/, fixtures/, browser/, mutate.py
 ```
 
 ### Following one request

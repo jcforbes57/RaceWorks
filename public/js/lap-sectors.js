@@ -16,9 +16,8 @@
 	'use strict';
 	var box = document.getElementById('lap-clock');
 	var T = window.TrackMapCore, LS = window.LapSectors;
-	if (!box || !T || !LS) { window.RWLapSectors = { apply: function () { return false; }, release: function () {} }; return; }
+	if (!box || !T || !LS) { window.RWLapSectors = { pred: function () { return null; }, apply: function () { return false; }, release: function () {} }; return; }
 	var url = box.getAttribute('data-map-url');
-	var IDLE_POLL_MS = 30000;
 	/** A segment narrower than this share of the lap shows only its number. */
 	var LABEL_MIN_SHARE = 0.09;
 
@@ -28,6 +27,10 @@
 	var tracker = null;
 	var lastFixUtc = 0;
 	var fix = null;
+	// Our stored fixes, fetched once and replayed into the tracker, so a reload has the green laps (usual and best
+	// sector times) an open page would have learned. Live fixes wait for that: they must follow the stored ones in time.
+	var HISTORY_WAIT_MS = 5000;   // how long to wait for the sheet's laps (their flags) before replaying without them
+	var history = null, historyState = '', historyAt = 0;
 	var drawn = '';       // the structure on screen: sector fractions
 	var segs = [];        // the segment elements
 	var corners = [];     // the track's corners from map.json: { number, name, frac, confirmed, predicted }
@@ -43,17 +46,32 @@
 	/** The lap clock line is on screen (the layout can hide it) and the tab is visible. */
 	function shown() { return !document.hidden && box.offsetParent !== null; }
 
-	// Wanted while the choice is on and the lap clock shows; a track with no boundaries is only looked at now and then.
-	var asked = 0;
-	function want() {
-		if (!layoutOn() || !shown()) { return false; }
-		if (fracs.length) { return true; }
-		if (Date.now() - asked < IDLE_POLL_MS) { return false; }
-		return true;
+	// Wanted whenever the lap clock shows: the sector bar and the pace fill (the car's predicted lap) both read the answer.
+	function want() { return shown(); }
+
+	function fetchHistory() {
+		historyState = 'loading';
+		fetch(url.replace(/map\.json(\?.*)?$/, 'fixes.json'), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+			.then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.json(); })
+			.then(function (d) { history = d.fixes || []; historyState = 'ready'; historyAt = Date.now(); replayHistory(); })
+			.catch(function () { historyState = 'done'; });
+	}
+
+	/** Once the fixes are in and the sheet has drawn (its laps say which were green), feed them to the tracker. */
+	function replayHistory() {
+		if (historyState !== 'ready' || !track || !fracs.length || !tracker) { return; }
+		var spec = window.RWLapClockMarks ? window.RWLapClockMarks() : null;
+		if (!spec && Date.now() - historyAt < HISTORY_WAIT_MS) { return; }
+		historyState = 'done';
+		var frames = history.map(function (f) {
+			var xy = T.toXY(track, f[1], f[2]);
+			return { frac: T.project(track, xy[0], xy[1]).frac, utc: f[0] };
+		});
+		LS.replay(tracker, frames, spec);
+		if (frames.length) { lastFixUtc = Math.max(lastFixUtc, frames[frames.length - 1].utc); }
 	}
 
 	function onData(d, skew) {
-		asked = Date.now();
 		if (skew !== null) { skewMs = skew; }
 		var key = (d.outline || []).length ? d.outline.length + ':' + d.outline[0].join(',') : '';
 		if (key !== trackKey) { trackKey = key; track = key ? T.build(d.outline) : null; fracsKey = ''; }
@@ -63,22 +81,20 @@
 			fracs = f;
 			tracker = LS.createTracker(f);
 			lastFixUtc = 0;
+			if (history) { historyState = 'ready'; historyAt = Date.now(); }
 		}
 		corners = d.corners || [];
 		fix = d.car || null;
-		if (track && fracs.length && fix && fix.utc > lastFixUtc) {
+		if (track && fracs.length && !historyState) { fetchHistory(); }
+		replayHistory();
+		if (track && fracs.length && historyState === 'done' && fix && fix.utc > lastFixUtc) {
 			lastFixUtc = fix.utc;
 			var xy = T.toXY(track, fix.lat, fix.lon);
 			tracker.feed(T.project(track, xy[0], xy[1]).frac, fix.utc);
 		}
 	}
 
-	function el(tag, cls, text) {
-		var e = document.createElement(tag);
-		if (cls) { e.className = cls; }
-		if (text !== undefined) { e.textContent = text; }
-		return e;
-	}
+	var el = window.RWDom.el;
 
 	function setCls(e, c) { if (e.className !== c) { e.className = c; } }
 	function setText(e, t) { if (e.textContent !== t) { e.textContent = t; } }
@@ -154,7 +170,7 @@
 
 	/**
 	 * Draw the sectors on the lap clock's line and put the dot where the car is,
-	 * or take them away. ctx: { nowMs, stintKey }. Returns true when the sector
+	 * or take them away. ctx: { nowMs, group (the flag now: green|yellow|red|black|pace), pit (an out-lap) }. Returns true when the sector
 	 * bar is showing (strategy.js then leaves the dot and the text alone).
 	 */
 	function apply(ctx) {
@@ -162,12 +178,13 @@
 		var text = box.querySelector('.lap-clock-text');
 		var dot = box.querySelector('.lap-clock-dot');
 		if (!line || !dot) { return false; }
+		// Whatever bar shows, the lap in progress is told what it is running under, so a caution never sets a best.
+		if (tracker) { tracker.mark(ctx.group, ctx.pit); }
 		var prog = track && fix ? LS.progress(T, track, fix, ctx.nowMs) : null;
 		var m = LS.mode({ on: layoutOn(), boundaries: fracs.length, hasOutline: !!track, fix: fix, nowMs: ctx.nowMs, offsetM: prog ? prog.offsetM : 0 });
 		// The corner ticks are drawn under the bar whichever bar shows, while the layout choice is on.
 		if (layoutOn() && corners.length) { drawCorners(line); } else { removeCorners(line); }
 		if (m.mode !== 'sectors' || !tracker) { releaseSectors(line); return false; }
-		tracker.setStint(ctx.stintKey);
 		var v = tracker.view(ctx.nowMs);
 		var edges = LS.sectorEdges(fracs);
 		if (drawn !== edges.map(function (e) { return e.start; }).join(',')) { build(line, edges); }
@@ -189,7 +206,7 @@
 			if (s.state === 'done') {
 				tail = ' ' + LS.fmtSplit(s.splitMs);
 				if (s.deltaMs !== null) { delta = ' ' + LS.fmtDelta(s.deltaMs); }
-				title = 'Sector ' + s.n + (s.deltaMs !== null && v.best ? ': ' + LS.fmtDelta(s.deltaMs) + ' to the best lap of the stint (' + LS.fmtSplit(v.best.splits[i]) + ')' : ': no earlier lap this stint to compare with');
+				title = 'Sector ' + s.n + (s.deltaMs !== null && v.usual ? ': ' + LS.fmtDelta(s.deltaMs) + ' to our usual (' + LS.fmtSplit(v.usual.medians[i]) + '), our best ' + LS.fmtSplit(v.usual.bests[i]) : !v.green ? ': not coloured, this lap is not green' : ': too few green laps this race to compare with');
 			} else if (s.state === 'current') {
 				tail = ' ' + (s.elapsedMs === null ? '–' : LS.fmtSplit(s.elapsedMs));
 				title = 'Sector ' + s.n + ' so far';
@@ -211,7 +228,10 @@
 		return true;
 	}
 
-	window.RWLapSectors = { apply: function (ctx) { return apply(ctx); }, release: function () { var l = box.querySelector('.lap-clock-line'); if (l) { release(l); } } };
+	/** The car's predicted lap from the newest answer: { predictedMs, utc } or null. */
+	function pred() { return fix && fix.predicted_ms > 0 ? { predictedMs: fix.predicted_ms, utc: fix.predicted_utc || fix.utc } : null; }
+
+	window.RWLapSectors = { pred: pred, apply: function (ctx) { return apply(ctx); }, release: function () { var l = box.querySelector('.lap-clock-line'); if (l) { release(l); } } };
 	document.addEventListener('rw:layout', function () { if (window.RWMapFeed) { window.RWMapFeed.poll(); } });
-	if (window.RWMapFeed) { window.RWMapFeed.subscribe(url, { want: want, onData: onData, onError: function () { asked = Date.now(); } }); }
+	if (window.RWMapFeed) { window.RWMapFeed.subscribe(url, { want: want, onData: onData, onError: function () {} }); }
 }());

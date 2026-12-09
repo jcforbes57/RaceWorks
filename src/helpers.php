@@ -173,8 +173,29 @@ function view(string $template, array $data = []): string {
 	return View::render($template, $data);
 }
 
+/** The flag table as the JSON block public/js/rw-flags.js reads, for a page that loads it. */
+function flags_table_tag(): string {
+	return '<script type="application/json" id="rw-flags-table">' . \RaceWorks\Flags::json() . '</script>' . "\n";
+}
+
 function partial(string $template, array $data = []): string {
 	return View::partial($template, $data);
+}
+
+/**
+ * A window's explanation, kept hidden in the window until its "?" is pressed (public/js/rw-help.js): everything echoed
+ * between help_begin() and help_end($id) is the block's text. $id names the block (lower case, digits, dashes); a window
+ * with several shows each under a subheading made from it.
+ */
+function help_begin(): void {
+	ob_start();
+}
+
+/** $part: the window this block belongs to when a window's parts move with its root (data-window-part). */
+function help_end(string $id, string $part = ''): void {
+	// Take the buffer first: echoing the opening tag before ob_get_clean() would put it inside the buffer, and the text would come out ahead of its block.
+	$body = (string) ob_get_clean();
+	echo '<div class="rw-help-src" hidden data-help="', e($id), '"', $part !== '' ? ' data-window-part="' . e($part) . '"' : '', '><div class="rw-help-body">', $body, '</div></div>';
 }
 
 /** A message for the next page; $undo: a form it offers as Undo (Flash::set). */

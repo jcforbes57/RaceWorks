@@ -31,16 +31,20 @@ $menu = [
 	<meta name="theme-color" content="#000000">
 	<meta name="csrf-token" content="<?= e(csrf_token()) ?>">
 	<meta name="rw-base" content="<?= e(base_path()) ?>">
+	<meta name="rw-redmist-api" content="<?= e(\RaceWorks\RedMistApi::base()) ?>">
 	<title><?= e($title ?? 'RaceWorks') ?> · RaceWorks</title>
 	<link rel="icon" href="<?= e(asset('img/favicon.svg')) ?>" type="image/svg+xml">
 	<link rel="stylesheet" href="<?= e(asset('css/rw.css')) ?>">
 	<script src="<?= e(asset('js/nav-core.js')) ?>" defer></script>
 	<script src="<?= e(asset('js/rw.js')) ?>" defer></script>
+	<script src="<?= e(asset('js/rw-time.js')) ?>" defer></script>
+	<script src="<?= e(asset('js/rw-dom.js')) ?>" defer></script>
 	<script src="<?= e(asset('js/list-core.js')) ?>" defer></script>
 	<script src="<?= e(asset('js/lists.js')) ?>" defer></script>
 	<?= $head ?? '' ?>
 </head>
 <body class="<?= e($bodyClass ?? '') ?>">
+<?= partial('_demo_bar') ?>
 <header class="topbar">
 	<div class="topbar-inner">
 		<a class="wordmark" href="<?= e(url('/')) ?>" aria-label="RaceWorks home">RACE<b>WORKS</b></a>
