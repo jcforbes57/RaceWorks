@@ -14,7 +14,7 @@ final class RedMistPitStops {
 	private const FOREVER = 315360000;
 
 	public static function url(int $event, int $session): string {
-		return 'https://api.redmist.racing/status/Exports/GetPitStops?eventId=' . $event . '&sessionId=' . $session . '&format=json';
+		return RedMistApi::base() . '/Exports/GetPitStops?eventId=' . $event . '&sessionId=' . $session . '&format=json';
 	}
 
 	/** [event, session] from a timing session key like "redmist:540:35"; null for any other key. */
@@ -34,7 +34,7 @@ final class RedMistPitStops {
 			// No report (a series without pit data answers 404) and none kept: remembered, so polling doesn't ask Red Mist each time.
 			// For good only when the session is over and Red Mist's availability says it has no pit report; any other miss
 			// (a timeout, an error, a report that exists but didn't arrive) is asked again after LIVE_SECONDS.
-			$avail = Http::get('https://api.redmist.racing/status/Exports/GetAvailability?eventId=' . $event . '&sessionId=' . $session);
+			$avail = Http::get(RedMistApi::base() . '/Exports/GetAvailability?eventId=' . $event . '&sessionId=' . $session);
 			$a = $avail === null ? null : json_decode($avail, true);
 			$over = is_array($a) && ($a['sessionCompleted'] ?? false) === true && ($a['pitReportAvailable'] ?? true) === false;
 			db()->run(

@@ -30,8 +30,19 @@
 }(typeof self !== 'undefined' ? self : this, function (RMonitor, MsgPack) {
 	'use strict';
 
-	var API = 'https://api.redmist.racing/status';
-	var HUB = 'wss://api.redmist.racing/status/event-status';
+	// Red Mist's REST base. In a page, the server's choice (config 'redmist.base_url', in <meta name="rw-redmist-api">)
+	// wins, so a demo or a test can point every reader at a stand-in; the hub is the same host over ws(s).
+	var OFFICIAL_API = 'https://api.redmist.racing/status';
+	var API = pageApi() || OFFICIAL_API;
+	var HUB = hubOf(API);
+	function pageApi() {
+		var m = typeof document !== 'undefined' && document.querySelector ? document.querySelector('meta[name="rw-redmist-api"]') : null;
+		return m && m.getAttribute('content') ? m.getAttribute('content').replace(/\/+$/, '') : null;
+	}
+	/** The live hub's URL for a REST base: https → wss, http → ws, then /event-status. */
+	function hubOf(api) {
+		return String(api).replace(/^http/, 'ws').replace(/\/+$/, '') + '/event-status';
+	}
 
 	// Positions in Red Mist's MessagePack arrays (docs/redmist.md, "Shapes").
 	var S = { eventId: 0, sessionId: 2, sessionName: 3, lapsToGo: 4, timeToGo: 5, localTimeOfDay: 6, runningRaceTime: 7,
@@ -613,7 +624,7 @@
 		this.opts = opts;
 		this.eventId = opts.eventId;
 		this.api = opts.api || API;
-		this.hubUrl = opts.hub || HUB;
+		this.hubUrl = opts.hub || (opts.api ? hubOf(opts.api) : HUB);
 		this.fetch = opts.fetch || (typeof fetch !== 'undefined' ? fetch.bind(null) : null);
 		this.token = opts.token || function () { return Promise.resolve(null); };
 		this.now = opts.now || Date.now;
@@ -1064,7 +1075,7 @@
 	}
 
 	return {
-		API: API, HUB: HUB, FLAGS: FLAGS, Session: Session, Hub: Hub, Feed: Feed,
+		API: API, HUB: HUB, hubOf: hubOf, FLAGS: FLAGS, Session: Session, Hub: Hub, Feed: Feed,
 		frame: frame, unframe: unframe, handshakeReply: handshakeReply, HANDSHAKE: HANDSHAKE,
 		loadEvents: loadEvents, findEvent: findEvent, suggest: suggest, orgs: orgs, browse: browse, twins: twins, featuresOf: featuresOf, probe: probe, capability: capability, latest: latest, eventIdFrom: eventIdFrom,
 		CAR_INDEX: C, SESSION_INDEX: S, CAR_KEYS: CAR_KEYS, carFromJson: carFromJson

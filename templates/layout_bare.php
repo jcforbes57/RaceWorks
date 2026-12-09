@@ -20,6 +20,7 @@ $flashMessage = Flash::take();
 	<script src="<?= e(asset('js/rw-dom.js')) ?>" defer></script>
 </head>
 <body class="bare">
+<?= partial('_demo_bar') ?>
 <main class="bare-main">
 	<div class="bare-brand">
 		<span class="wordmark">RACE<b>WORKS</b></span>

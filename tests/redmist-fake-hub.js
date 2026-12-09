@@ -22,10 +22,10 @@
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const M = require('../public/js/msgpack.js');
 const RM = require('../public/js/redmist.js');
 const P = require('./redmist-replay.js');
+const { accept } = require('./ws-server.js');
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf('--' + name); return i < 0 ? dflt : (args[i + 1] === undefined || args[i + 1].startsWith('--') ? true : args[i + 1]); };
@@ -49,53 +49,6 @@ const raceNow = () => RACE_START_MS + (Date.now() - began) * SPEED;
 const date = (iso) => M.timestamp(Date.parse(iso));
 const events = P.replay(rows, { date });
 const stalled = () => STALL_S !== null && Date.now() - began > STALL_S * 1000;
-
-// ── A minimal WebSocket server (RFC 6455): enough for one browser ──────────
-
-function accept(req, socket, onMessage) {
-	const key = req.headers['sec-websocket-key'];
-	const acceptKey = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
-	socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + acceptKey + '\r\n\r\n');
-	let buf = Buffer.alloc(0);
-	const ws = {
-		open: true,
-		send(data) {
-			if (!ws.open) { return; }
-			const bin = typeof data !== 'string';
-			const payload = bin ? Buffer.from(data) : Buffer.from(data, 'utf8');
-			const n = payload.length;
-			const head = n < 126 ? Buffer.from([bin ? 0x82 : 0x81, n]) : n < 65536 ? Buffer.from([bin ? 0x82 : 0x81, 126, n >> 8, n & 0xff])
-				: Buffer.concat([Buffer.from([bin ? 0x82 : 0x81, 127, 0, 0, 0, 0]), (() => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; })()]);
-			socket.write(Buffer.concat([head, payload]));
-		},
-		close() { if (ws.open) { ws.open = false; try { socket.write(Buffer.from([0x88, 0])); socket.end(); } catch (e) { /* gone */ } } },
-		onclose: null,
-	};
-	socket.on('data', (chunk) => {
-		buf = Buffer.concat([buf, chunk]);
-		for (;;) {
-			if (buf.length < 2) { return; }
-			const op = buf[0] & 0x0f;
-			let len = buf[1] & 0x7f;
-			let at = 2;
-			if (len === 126) { if (buf.length < 4) { return; } len = buf.readUInt16BE(2); at = 4; } else if (len === 127) { if (buf.length < 10) { return; } len = buf.readUInt32BE(6); at = 10; }
-			const masked = buf[1] & 0x80;
-			const maskAt = at;
-			if (masked) { at += 4; }
-			if (buf.length < at + len) { return; }
-			const payload = Buffer.from(buf.subarray(at, at + len));
-			if (masked) { for (let i = 0; i < len; i++) { payload[i] ^= buf[maskAt + (i % 4)]; } }
-			buf = buf.subarray(at + len);
-			if (op === 8) { ws.open = false; socket.end(); return; }
-			if (op === 9) { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); continue; }
-			if (op === 1 || op === 2) { onMessage(op === 1 ? payload.toString('utf8') : new Uint8Array(payload)); }
-		}
-	});
-	const gone = () => { if (ws.open) { ws.open = false; } if (ws.onclose) { const f = ws.onclose; ws.onclose = null; f(); } };
-	socket.on('close', gone);
-	socket.on('error', gone);
-	return ws;
-}
 
 // ── Red Mist ─────────────────────────────────────────────────────────────
 

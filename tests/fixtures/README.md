@@ -10,3 +10,4 @@
 
 A new fixture gets a row here: what it is, where it came from (recorded, saved, generated or hand-written, with the date), and
 which tests read it. A recording has personal names replaced before it is committed.
+The demo's run sheets (`demo/data/sheet-race*.json`) keep the team's driver names, by the team owner's choice.

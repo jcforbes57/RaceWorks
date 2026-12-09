@@ -203,6 +203,9 @@ main.wrap-wide { max-width: none; }
 .footer a { color: var(--text-3); }
 .footer a:hover { color: var(--orange-hi); }
 
+/* The demo's mark (templates/_demo_bar.php): a replay, never mistaken for a live race. */
+.demo-bar { padding: 4px 12px; font-size: 0.85rem; text-align: center; background: var(--yellow-tint); color: var(--yellow); border-bottom: 1px solid var(--yellow); }
+.demo-bar b { margin-right: 8px; letter-spacing: 0.08em; }
 .flash { padding: 9px 0; font-size: 0.9rem; border-bottom: 1px solid var(--line); }
 .flash-ok { background: var(--green-tint); color: #a6e9a9; }
 .flash-warn { background: var(--orange-tint); color: #ffbe94; }

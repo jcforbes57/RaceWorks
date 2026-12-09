@@ -40,6 +40,20 @@ You need PHP 8.1+ with `pdo_mysql`, and MySQL or MariaDB.
 
 To put it on HostGator next to ShopWorks, see [docs/deploy.md](docs/deploy.md).
 
+## Demo
+
+`bin/demo` runs a replay of WRL @ COTA 2026 on your own computer: Red Mist's recorded field, the team's two run sheets, and
+our car's telemetry if you have its pack. Commands, settings, how it works and troubleshooting: [docs/demo.md](docs/demo.md).
+
+```bash
+RW_DEMO_DB_HOST=127.0.0.1 RW_DEMO_DB_USER=root bin/demo up   # both races as they finished: http://localhost:8090
+bin/demo sim --race 2 --at 45 --speed 4                       # Race 2 live from lap 45, 4x speed
+RW_DEMO_TELEMETRY=~/Code/raceworks-demo-data bin/demo sim      # the same, with our car's telemetry (team members only)
+bin/demo down
+```
+
+Sign in as `demo@demo.local` / `demo-race-979`. Every page shows a yellow DEMO bar.
+
 ## Tests
 
 ```bash
