@@ -33,7 +33,7 @@ window.RWSheetParts.summary = function (P) {
 	var adoptRevision = P.adoptRevision;
 	var safely = P.safely;
 	var render = P.render;
-	var poll = P.poll;
+	function poll() { return P.poll.apply(null, arguments); }
 	var lapsBand = P.lapsBand;
 	var fuelBand = P.fuelBand;
 	function renderControl() { return P.renderControl.apply(null, arguments); }

@@ -26,7 +26,7 @@ window.RWSheetParts.inline = function (P) {
 	var find = P.find;
 	var render = P.render;
 	var focusIn = P.focusIn;
-	var poll = P.poll;
+	function poll() { return P.poll.apply(null, arguments); }
 	var COL = P.COL;
 	function openedSeen() { return P.openedSeen.apply(null, arguments); }
 	function queue() { return P.queue.apply(null, arguments); }

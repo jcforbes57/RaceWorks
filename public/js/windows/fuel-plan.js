@@ -23,7 +23,7 @@ window.RWSheetParts.fuelPlan = function (P) {
 	var render = P.render;
 	var redrawBlocked = P.redrawBlocked;
 	var holdFields = P.holdFields;
-	var poll = P.poll;
+	function poll() { return P.poll.apply(null, arguments); }
 	var pnum = P.pnum;
 
 	// ── Fuel plan (no fuel stops: sprint, practice, qualifying) ─────────────

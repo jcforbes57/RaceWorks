@@ -20,7 +20,7 @@ window.RWSheetParts.runRecords = function (P) {
 	var serverNow = P.serverNow;
 	var adoptRevision = P.adoptRevision;
 	function pressureSnapshot() { return P.pressureSnapshot.apply(null, arguments); }
-	var poll = P.poll;
+	function poll() { return P.poll.apply(null, arguments); }
 
 	// ── Practice runs ───────────────────────────────────────────────────────
 	// A run is worked out from the pit stops (see runsOf in the engine); what's

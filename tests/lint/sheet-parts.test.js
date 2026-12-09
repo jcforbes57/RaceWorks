@@ -16,10 +16,12 @@ function test(name, fn) {
 const ROOT = path.join(__dirname, '../..');
 // part name -> the names it may read from parts after it.
 const HOOKS = {
-	runRecords: ['pressureSnapshot'],
+	runRecords: ['pressureSnapshot', 'poll'],
+	fuelPlan: ['poll'],
 	timeline: ['tickLapClock', 'flagsUntil'],
-	summary: ['paintPinned', 'renderBar', 'renderControl'],
-	inline: ['queue', 'startEdit', 'openedSeen'],
+	summary: ['paintPinned', 'renderBar', 'renderControl', 'poll'],
+	inline: ['queue', 'startEdit', 'openedSeen', 'poll'],
+	lapEntry: ['sync'],
 };
 
 // The names a P literal or a part's return literal lists: `{ a: a, b: b }` (one level; values are not read).

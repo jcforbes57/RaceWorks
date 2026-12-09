@@ -29,7 +29,7 @@ window.RWSheetParts.lapEntry = function (P) {
 	var find = P.find;
 	var saveOutbox = P.saveOutbox;
 	var render = P.render;
-	var sync = P.sync;
+	function sync() { return P.sync.apply(null, arguments); }
 	var inlineText = P.inlineText;
 	var labelled = P.labelled;
 
