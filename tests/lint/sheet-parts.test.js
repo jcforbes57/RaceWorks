@@ -18,6 +18,7 @@ const ROOT = path.join(__dirname, '../..');
 const HOOKS = {
 	runRecords: ['pressureSnapshot'],
 	timeline: ['tickLapClock', 'flagsUntil'],
+	summary: ['paintPinned', 'renderBar', 'renderControl'],
 };
 
 // The names a P literal or a part's return literal lists: `{ a: a, b: b }` (one level; values are not read).
