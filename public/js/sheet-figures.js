@@ -22,6 +22,8 @@ window.RWSheetParts.figures = function (P) {
 	var liveFlagLetter = P.liveFlagLetter;
 	var pnum = P.pnum;
 
+	var FC = window.RWSheetFigures.create({ S: S, fmt: fmt, fmtClock: fmtClock, hm: RWTime.hm, zone: boot.zone, driverNames: driverNames });
+
 	function officialParts(s) {
 		var o = state.official;
 		var ms = o.live ? RWTime.hms(o.timeToGo) : null;
@@ -57,31 +59,8 @@ window.RWSheetParts.figures = function (P) {
 			lapFactor: p.cautionLapFactor, fuelFactor: p.cautionFuelFactor, cautionLaps: p.cautionLaps
 		});
 	}
-	function stopTimeParts(est) {
-		if (!est || est.status === 'none') { return null; }
-		// A countdown shows whole seconds left, never rounded up.
-		var count = function (ms) { return S.fmtMs(Math.floor(ms / 1000) * 1000, false, 0); };
-		var tag = est.caution ? ' (under caution)' : '';
-		var parts = {
-			cls: est.caution ? 'warn' : '', closes: '', label: 'Pit by time' + tag,
-			title: 'Expecting ' + fmt(est.lapMs) + ' laps' + (est.caution ? ' under caution' : ' at green pace') + ', pit by lap ' + est.latestLap
-				+ (est.earliestLap !== est.latestLap ? ' (window from lap ' + est.earliestLap + ')' : '')
-				+ (est.caution ? '\nAssumes ' + est.cautionLeft + ' more caution lap' + (est.cautionLeft === 1 ? '' : 's') + ', then green.' : '')
-		};
-		if (est.status === 'finish') {
-			return Object.assign(parts, { text: 'No stop needed', sub: 'fuel lasts to the flag', cls: 'good' });
-		}
-		if (est.status === 'now') {
-			return Object.assign(parts, { text: 'Stop now', sub: 'last lap to pit', cls: 'bad' });
-		}
-		// The window's two ends come from the same lap clock as the by time.
-		var wc = S.windowClock(est, boot.zone, serverNow());
-		parts.text = '~' + wc.text;
-		parts.closes = wc.countdown.kind + ' in ' + count(wc.countdown.ms);
-		parts.title += '. The window runs from ' + (wc.open ? 'now' : wc.from) + ' to ' + wc.to + ' ' + wc.zone + (est.caution ? ' if the caution lasts as assumed' : '');
-		if (est.status !== 'wait') { parts.cls = est.caution ? 'warn' : 'good'; }
-		return parts;
-	}
+	// The Pit-by-time box (sheet-figures-core.js).
+	function stopTimeParts(est) { return FC.stopTimeParts(est, serverNow()); }
 
 	function stopsNote(est, s) { return est && est.caution ? 'under caution' : (s && s.paceEstimated ? 'next window, estimated' : 'next window'); }
 	// The stop plan rests on an assumed pace until the first green lap: say which.
@@ -97,57 +76,13 @@ window.RWSheetParts.figures = function (P) {
 		return flag === 'Y' || flag === 'R' || flag === 'YG';
 	}
 
+	// The driver's time against the max (sheet-figures-core.js): the change-by time is from the last crossing.
 	function driveParts(s) {
-		var d = s.drive;
-		if (!d || !d.laps) { return null; }
-		if (d.changeAtPit) {
-			// Each row is the car at the line, so a pit row holds the driver who got in: until the crew names them, whose time it is isn't known.
-			// name/time/max feed the header's Driver panel and pinned line, as in the normal case below;
-			// stayed is the worst case, the driver before having stayed in, and the colour is by it.
-			var stayed = d.stayedDriverId ? driverNames[d.stayedDriverId] || 'Driver' : null;
-			var worst = stayed ? 'if ' + stayed + ' stayed in: ' + RWTime.hm(d.stayedMs) + (d.maxMs ? ' / ' + RWTime.hm(d.maxMs) : '') : '';
-			return {
-				text: 'driver change?',
-				name: 'Driver?', time: 'change?', max: '', stayed: worst,
-				cls: { over: 'bad' }[d.stayedState] || 'warn', sub: 'pit L' + d.changeAtPit + (stayed ? ' · ' + stayed + ' stayed? ' + hoursMinutes(d.stayedMs) : ''), note: 'set driver', noteRow: d.changeAtPit,
-				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver.\nEnter the driver getting in on its pit row: the drive time picks up from that stop.'
-					+ (stayed ? '\nUntil then the time shown is ' + stayed + '’s, if they stayed in.' : '')
-			};
-		}
-		var name = d.driverId ? (driverNames[d.driverId] || 'Driver') : 'Driver?';
-		var notes = [];
-		if (d.unknown) {
-			notes.push(d.blankLaps ? 'no driver on the last ' + d.blankLaps + ' lap' + (d.blankLaps === 1 ? '' : 's') + ': counted as ' + name : 'no driver entered');
-		}
-		if (d.estimatedLaps) {
-			notes.push(d.estimatedLaps + ' lap' + (d.estimatedLaps === 1 ? '' : 's') + ' with no time counted at the average lap');
-		}
-		var parts = {
-			text: name + ' ' + (d.estimatedLaps ? '~' : '') + fmtClock(d.ms) + (d.maxMs ? ' / ' + RWTime.hm(d.maxMs) : ''),
-			cls: { near: 'warn', over: 'bad' }[d.state] || '',
-			name: name,
-			time: (d.estimatedLaps ? '~' : '') + fmtClock(d.ms),
-			max: d.maxMs ? RWTime.hm(d.maxMs) : '',
-			sub: '',
-			note: notes.join('; '),
-			title: 'Time since ' + name + ' got in (from lap ' + d.firstLabel + ').\nFuel stops with the same driver don’t restart it.\nPace laps and time in the pits count.'
-		};
-		if (!d.maxMs) { return parts; }
-		if (d.state === 'over') {
-			parts.sub = 'over max: change now';
-		} else if (d.afterFlag) {
-			parts.sub = 'max not reached before the flag';
-		} else if (d.changeNow) {
-			parts.sub = 'change this lap';
-		} else {
-			// The deadline is by the clock (last crossing + time left to max), whatever the pace; the lap is an estimate.
-			var crossing = lastCrossingMs(view.sheetRows) || serverNow();
-			var lap = d.changeLap !== null ? ' (~lap ' + d.changeLap + (underCaution() ? ' if green' : '') + ')' : '';
-			parts.sub = 'change by ~' + clockOfDay(crossing + d.leftMs) + lap;
-			parts.title += '\nMax is reached at about ' + clockOfDay(crossing + d.leftMs) + ' by the clock.'
-				+ (d.changeLap !== null ? '\nLap ' + d.changeLap + ' is the last lap inside it, at the average green lap and with the forecast’s fuel stops.\nUnder a caution the laps are slower, so it comes after the clock time.' : '');
-		}
-		return parts;
+		return FC.driveParts(s, {
+			nowMs: serverNow(),
+			crossingMs: function () { return lastCrossingMs(view.sheetRows) || serverNow(); },
+			caution: underCaution
+		});
 	}
 
 	// The stop the driver can't reach inside max: "driver over max before stop 2".
