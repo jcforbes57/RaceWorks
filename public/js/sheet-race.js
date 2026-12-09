@@ -28,47 +28,21 @@ window.RWSheetParts.race = function (P) {
 		return r.bottom > top && r.top < bottom;
 	}
 
-	var FLAG_GROUP = { G: 'green', Y: 'yellow', GY: 'yellow', YG: 'yellow', R: 'red', B: 'black', P: 'pace' };
+	var R = window.RWSheetRace;
+	var FLAG_GROUP = R.FLAG_GROUP;
+	// The expected lap under a flag (sheet-race-core.js), falling back to the summary's pace.
 	function expectedLapMs(rows, flag) {
-		var group = FLAG_GROUP[flag] || 'green';
-		var picks = [];
-		for (var i = rows.length - 1; i >= 0 && picks.length < 3; i--) {
-			var r = rows[i];
-			var outLap = i > 0 && rows[i - 1].isPit;
-			if (r.predicted || r.isPit || outLap || r.excluded || !r.lap_ms) { continue; }
-			if ((FLAG_GROUP[r.flag] || 'green') === group) { picks.push(Number(r.lap_ms)); }
-		}
-		if (!picks.length) {
-			var s = view.lastSummary;
-			return s && s.paceMs ? s.paceMs : null;
-		}
-		// Newest counts most: weights 3, 2, 1.
-		var weights = [3, 2, 1];
-		var sum = 0, wsum = 0;
-		picks.forEach(function (ms, k) { sum += ms * weights[k]; wsum += weights[k]; });
-		return sum / wsum;
+		var s = view.lastSummary;
+		return R.expectedLapMs(rows, flag, s && s.paceMs ? s.paceMs : null);
 	}
 	// The green flag by the clock (the sheet's green time), or null when not set.
 	function greenFlagMs() {
 		return state.plan.race_start_at ? RWTime.utcMs(state.plan.race_start_at) : null;
 	}
-	// When the last lap ended. If the green flag time is set and the lap times
-	// add up to within a minute of when the last lap was typed, that's exact;
-	// otherwise use when it was typed (a few seconds late, but always there).
-	function lastCrossingMs(rows) {
-		var real = rows.filter(function (r) { return !r.predicted; });
-		return real.length ? crossingMsOf(real[real.length - 1]) : null;
-	}
-	// When a real lap ended, by the same rule.
-	function crossingMsOf(row) {
-		var typed = row.entered_ms ? Number(row.entered_ms) : null;
-		var start = greenFlagMs();
-		if (start && !row.isPace) {
-			var byTimes = start + row.elapsedMs;
-			if (!typed || Math.abs(byTimes - typed) < 60000) { return byTimes; }
-		}
-		return typed;
-	}
+	// When the last lap ended, and when a real lap ended: by the lap times from the green flag when they agree with
+	// when the lap was typed, else when it was typed (sheet-race-core.js).
+	function lastCrossingMs(rows) { return R.lastCrossingMs(rows, greenFlagMs()); }
+	function crossingMsOf(row) { return R.crossingMsOf(row, greenFlagMs()); }
 	// The flag the car is running under right now, as a sheet flag letter:
 	// Race Monitor's live flag first, else the flag receiver's track flag.
 	// Null when neither is known, so the sheet's own flag decides.
