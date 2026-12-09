@@ -188,7 +188,7 @@ const { test, counts, len, submitAndWait, save, firstRun } = require('./_lib.js'
 	});
 
 	await test('GET filters are new addresses', async () => {
-		await page.goto(BASE + '/garage');
+		await page.goto(BASE + '/parts');
 		const before = await len(page);
 		await Promise.all([page.waitForURL(/status=/), page.selectOption('select[name=status]', 'all')]);
 		assert.strictEqual(await len(page), before + 1, 'a filter is a new address');
@@ -219,7 +219,7 @@ const { test, counts, len, submitAndWait, save, firstRun } = require('./_lib.js'
 		const sheetUrl = page.url();
 		const pages = [
 			['jobs', '/jobs'], ['job-list', listUrl], ['set', setUrl], ['event-roster', eventUrl + '/roster'],
-			['run-sheet', sheetUrl], ['edit-job', null], ['settings', '/settings/members'], ['garage', '/garage'],
+			['run-sheet', sheetUrl], ['edit-job', null], ['settings', '/settings/members'], ['parts', '/parts'],
 		];
 		for (const [w, h] of [[1280, 860], [390, 760]]) {
 			await page.setViewportSize({ width: w, height: h });

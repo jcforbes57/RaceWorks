@@ -149,7 +149,7 @@ final class ImportController {
 		});
 		$skipped = count(array_filter($plan, fn ($p) => $p['status'] !== 'new'));
 		flash("Imported {$created} " . strtolower(self::LABELS[$type]) . ($skipped ? ", skipped {$skipped}." : '.'));
-		return redirect(['tracks' => '/tracks', 'people' => '/people', 'assets' => '/assets'][$type]);
+		return redirect(['tracks' => '/tracks', 'people' => '/people', 'assets' => '/garage'][$type]);
 	}
 
 	// ── Parsing ───────────────────────────────────────────────────────────────

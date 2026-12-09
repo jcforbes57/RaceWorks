@@ -68,14 +68,14 @@ if (count($points) >= 2) {
 	<?php if (can('garage.edit')): ?>
 		<?php if ($part['category'] === 'wheel'): ?>
 		<?php elseif ($part['location']): ?>
-			<a class="btn" href="<?= e(url('/garage/wear', ['asset_id' => $part['location']['asset_id']])) ?>">Enter wear</a>
+			<a class="btn" href="<?= e(url('/parts/wear', ['asset_id' => $part['location']['asset_id']])) ?>">Enter wear</a>
 		<?php elseif ($part['set']): ?>
-			<a class="btn" href="<?= e(url('/garage/wear', ['set_id' => $part['set']['set_id']])) ?>">Enter wear</a>
+			<a class="btn" href="<?= e(url('/parts/wear', ['set_id' => $part['set']['set_id']])) ?>">Enter wear</a>
 		<?php endif; ?>
 		<a class="btn" href="<?= e(url('/parts/' . $part['id'] . '/edit')) ?>">Edit</a>
 	<?php endif; ?>
 <?php $actions = ob_get_clean(); ?>
-<?= page_head($part['serial'], [['Garage', '/garage'], [$part['type_name'], '/garage?type=' . rawurlencode((string) $part['part_type_id'])]], [
+<?= page_head($part['serial'], [['Parts', '/parts'], [$part['type_name'], '/parts?type=' . rawurlencode((string) $part['part_type_id'])]], [
 	'title_class' => 'mono',
 	'meta' => $meta,
 	'actions' => $actions,
@@ -178,7 +178,7 @@ if (count($points) >= 2) {
 				<tbody>
 				<?php foreach ($installs as $i): ?>
 					<tr>
-						<td><a href="<?= e(url('/assets/' . $i['asset_id'])) ?>"><?= e($i['nickname']) ?></a> <?= e($i['position']) ?></td>
+						<td><a href="<?= e(url('/garage/' . $i['asset_id'])) ?>"><?= e($i['nickname']) ?></a> <?= e($i['position']) ?></td>
 						<td class="nowrap"><?= e(fmt_dt($i['installed_at'], null, 'M j, Y')) ?><?php if ($i['install_note']): ?><span class="sub"><?= e($i['install_note']) ?></span><?php endif; ?></td>
 						<td class="nowrap"><?= $i['removed_at'] ? e(fmt_dt($i['removed_at'], null, 'M j, Y')) : '<span class="st st-installed">On now</span>' ?><?php if ($i['remove_note']): ?><span class="sub"><?= e($i['remove_note']) ?></span><?php endif; ?></td>
 						<td class="num"><?= e(dist($i['km'])) ?><span class="sub"><?= e(plural((int) $i['sessions'], 'session')) ?></span></td>

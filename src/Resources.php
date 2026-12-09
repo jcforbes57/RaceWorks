@@ -53,6 +53,11 @@ use RaceWorks\Core\Units;
  * after_save in $extra (e.g. a new track's first layout length).
  */
 final class Resources {
+	/** The URL segment a resource is served at: its 'path', else its name (the cars resource "assets" is at /garage). */
+	public static function path(string $name): string {
+		return self::get($name)['path'] ?? $name;
+	}
+
 	public static function names(): array {
 		return array_keys(self::all());
 	}
@@ -356,6 +361,7 @@ final class Resources {
 
 			'assets' => [
 				'table' => 'assets',
+				'path' => 'garage',
 				'label' => 'vehicle',
 				'perm' => 'core.edit',
 				'fields' => fn (?array $row) => [
@@ -436,9 +442,9 @@ final class Resources {
 					}
 					return $data;
 				},
-				'trail' => fn (?array $row) => array_merge([['Fleet', '/assets']], $row ? [[$row['nickname'], '/assets/' . $row['id']]] : []),
+				'trail' => fn (?array $row) => array_merge([['Garage', '/garage']], $row ? [[$row['nickname'], '/garage/' . $row['id']]] : []),
 				'bulk' => $active('assets'),
-				'after_delete' => fn () => '/assets',
+				'after_delete' => fn () => '/garage',
 			],
 
 			'events' => [
@@ -695,7 +701,7 @@ final class Resources {
 					$data['sort_order'] ??= 10;
 					return $data;
 				},
-				'trail' => fn () => [['Garage', '/garage'], ['Part types', '/garage/types']],
+				'trail' => fn () => [['Parts', '/parts'], ['Part types', '/parts/types']],
 				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM parts WHERE team_id = :team_id AND part_type_id = :id', ['id' => $row['id']]) > 0
 					? 'Parts of this type exist. Retire or delete them first.' : null,
 			],
@@ -733,9 +739,9 @@ final class Resources {
 					$data['initial_km'] ??= 0;
 					return $data;
 				},
-				'trail' => fn (?array $row) => array_merge([['Garage', '/garage']], $row ? [[$row['serial'], '/parts/' . $row['id']]] : []),
+				'trail' => fn (?array $row) => array_merge([['Parts', '/parts']], $row ? [[$row['serial'], '/parts/' . $row['id']]] : []),
 				'bulk' => $retire('parts'),
-				'after_delete' => fn () => '/garage',
+				'after_delete' => fn () => '/parts',
 			],
 
 			'sets' => [
@@ -762,9 +768,9 @@ final class Resources {
 					}
 					return $data;
 				},
-				'trail' => fn (?array $row) => array_merge([['Garage', '/garage'], ['Sets', '/garage/sets']], $row ? [[$row['name'], '/sets/' . $row['id']]] : []),
+				'trail' => fn (?array $row) => array_merge([['Parts', '/parts'], ['Sets', '/parts/sets']], $row ? [[$row['name'], '/sets/' . $row['id']]] : []),
 				'bulk' => $retire('part_sets'),
-				'after_delete' => fn () => '/garage/sets',
+				'after_delete' => fn () => '/parts/sets',
 			],
 
 			'fuel-jugs' => [
@@ -792,7 +798,7 @@ final class Resources {
 				'after_save' => function (): void {
 					\RaceWorks\Plans::touchTeam(scope());
 				},
-				'trail' => fn () => [['Garage', '/garage'], ['Fuel jugs', '/garage/jugs']],
+				'trail' => fn () => [['Parts', '/parts'], ['Fuel jugs', '/parts/jugs']],
 				'delete_check' => fn (array $row) => scope()->value('SELECT COUNT(*) FROM fuel_stop_jugs WHERE team_id = :team_id AND jug_id = :id', ['id' => $row['id']]) > 0
 					? 'This jug has been weighed at a stop, so it is kept for that record. Untick "In use" to hide it.' : null,
 			],
@@ -807,6 +813,7 @@ final class Resources {
 					'event_id' => ['label' => 'Event', 'type' => 'select', 'blank' => '—', 'options' => Lookup::upcomingEvents()],
 					'asset_id' => ['label' => 'Car', 'type' => 'select', 'blank' => '—', 'options' => Lookup::assets()],
 					'is_template' => ['label' => 'Template', 'type' => 'checkbox', 'check_label' => 'Reusable template (copied, never checked off)'],
+					'used_when' => self::usedWhenField(),
 					'notes' => ['label' => 'Notes', 'type' => 'textarea', 'wide' => true],
 				],
 				'defaults' => fn ($parent, $request) => [
@@ -908,6 +915,7 @@ final class Resources {
 				'perm' => 'jobs.edit',
 				'fields' => fn () => [
 					'title' => ['label' => 'Name', 'required' => true, 'max' => 160, 'placeholder' => 'Between sessions — 718 Cayman'],
+					'used_when' => self::usedWhenField(),
 					'definition' => ['label' => 'Items', 'type' => 'textarea', 'required' => true, 'wide' => true, 'rows' => 30,
 						'help' => '"## Section" starts a section; then one item per line. Add options after a bar: | note: 140 Nm   | input: mm   | input: mm | fields: FA 1, FA 2   | text   | choice: Save, Discard   | link: pumpout / fuel_next / tires_next / pressures_next / pitlane (these fill in the run sheets).'],
 				],
@@ -1269,6 +1277,19 @@ final class Resources {
 	}
 
 	/** Helpful for tests and docs: which permission a resource needs. */
+	/** When a list is used (migration 058): what the dashboard shows it for. */
+	public const USED_WHEN = [
+		'planning' => 'Before the event (planning)',
+		'track' => 'At the track (race day)',
+		'post' => 'After the race',
+	];
+
+	/** The "When used" field shared by job lists and checklist templates. */
+	public static function usedWhenField(): array {
+		return ['label' => 'When used', 'type' => 'select', 'blank' => 'Any time (not on the dashboard)', 'options' => self::USED_WHEN,
+			'help' => 'Puts the list on the dashboard at that time. Lists started from a template take its setting.'];
+	}
+
 	public static function permFor(string $name): string {
 		return self::get($name)['perm'] ?? 'core.edit';
 	}

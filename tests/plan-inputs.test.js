@@ -50,20 +50,20 @@ test('planned stops are the fuel stops\' inputs plus the required stops', () => 
 	assert.ok(planned.includes('required_stops') && !fuel.includes('required_stops'));
 });
 
-const links = { plan: '/plans/p1/edit', car: '/assets/c1/edit', event: '/events/e1/edit' };
+const links = { plan: '/plans/p1/edit', car: '/garage/c1/edit', event: '/events/e1/edit' };
 test('inputs the plan has are edited on the plan form', () => {
 	const l = PI.linksFor('lapsPerTank', base, links);
 	assert.deepStrictEqual(l.map((x) => [x.label, x.href]), [['tank', '/plans/p1/edit#f_tank_capacity_l'], ['reserve', '/plans/p1/edit#f_reserve_l'], ['fuel/lap', '/plans/p1/edit#f_fuel_per_lap_l']]);
 });
 test('a blank tank is the car\'s and a blank target lap the event\'s, and they say so', () => {
 	const l = PI.linksFor('timePerTank', Object.assign({}, base, { tank_capacity_l: null, target_lap_ms: '' }), links);
-	assert.deepStrictEqual(l.filter((x) => /\(/.test(x.label)).map((x) => [x.label, x.href]), [['tank (car)', '/assets/c1/edit#f_tank_capacity_l'], ['target lap (event)', '/events/e1/edit#f_target_lap_ms']]);
+	assert.deepStrictEqual(l.filter((x) => /\(/.test(x.label)).map((x) => [x.label, x.href]), [['tank (car)', '/garage/c1/edit#f_tank_capacity_l'], ['target lap (event)', '/events/e1/edit#f_target_lap_ms']]);
 	assert.strictEqual(l.filter((x) => x.href.startsWith('/plans/')).length, 2);
 });
 test('a blank tank whose car cannot be edited by this person links to the plan form; with no plan form either, no links', () => {
 	const l = PI.linksFor('lapsPerTank', Object.assign({}, base, { tank_capacity_l: null }), { plan: '/plans/p1/edit', car: null, event: null });
 	assert.deepStrictEqual(l.map((x) => x.label), ['tank', 'reserve', 'fuel/lap']);
-	assert.deepStrictEqual(PI.linksFor('lapsPerTank', base, { plan: null, car: '/assets/c1/edit', event: null }), []);
+	assert.deepStrictEqual(PI.linksFor('lapsPerTank', base, { plan: null, car: '/garage/c1/edit', event: null }), []);
 });
 
 console.log(passed + ' passed');

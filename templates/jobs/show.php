@@ -39,7 +39,7 @@ $row = function (array $j, bool $sub) use ($edit, $canTick, $back, $children, &$
 ?>
 <?php ob_start(); ?>
 	<?php if ($event): ?><a href="<?= e(url('/events/' . $event['id'])) ?>"><?= e($event['name']) ?></a><span class="sep">/</span><?php endif; ?>
-	<?php if ($asset): ?><a href="<?= e(url('/assets/' . $asset['id'])) ?>"><?= e($asset['nickname']) ?></a><span class="sep">/</span><?php endif; ?>
+	<?php if ($asset): ?><a href="<?= e(url('/garage/' . $asset['id'])) ?>"><?= e($asset['nickname']) ?></a><span class="sep">/</span><?php endif; ?>
 	<?= e(count($done)) ?> of <?= e(count($work)) ?> done
 <?php $meta = ob_get_clean(); ?>
 <?php ob_start(); ?>

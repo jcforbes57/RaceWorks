@@ -332,7 +332,7 @@ function row_action(string $action, string $label, array $o = []): string {
  * down to that parent. On a phone only "‹ Parent" shows (rw.css "Page header").
  *
  * $trail: [[label, path], ...], top first; the last item is the parent. A
- * path may carry a query ("/garage?type=..."). No trail, no link.
+ * path may carry a query ("/parts?type=..."). No trail, no link.
  * $compact: the run sheet's one-line strip, which sets its own type sizes.
  */
 function nav_up(array $trail, bool $compact = false): string {

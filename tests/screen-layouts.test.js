@@ -226,7 +226,7 @@ test('every window says where its data comes from when empty, never just "nothin
 	});
 	assert.strictEqual(L.empty('nope'), null);
 	assert.strictEqual(L.empty('stops').action, 'laps');
-	assert.strictEqual(L.empty('tires').action, '/garage');
+	assert.strictEqual(L.empty('tires').action, '/parts');
 });
 
 

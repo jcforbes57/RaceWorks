@@ -14,7 +14,7 @@
 				<tbody>
 				<?php foreach ($entries as $en): ?>
 					<tr>
-						<td><a href="<?= e(url('/assets/' . $en['asset_id'])) ?>"><?= e($en['nickname']) ?></a><span class="sub"><?= e(trim($en['year'] . ' ' . $en['make'] . ' ' . $en['model'])) ?></span></td>
+						<td><a href="<?= e(url('/garage/' . $en['asset_id'])) ?>"><?= e($en['nickname']) ?></a><span class="sub"><?= e(trim($en['year'] . ' ' . $en['make'] . ' ' . $en['model'])) ?></span></td>
 						<td><?= e($en['class_name']) ?></td>
 						<td class="mono"><?= $en['race_number'] !== null && $en['race_number'] !== '' ? '#' . e($en['race_number']) : '<span class="tbd">TBD</span>' ?></td>
 						<td><?= e($en['garage']) ?></td>

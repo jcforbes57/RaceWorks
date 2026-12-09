@@ -1420,9 +1420,9 @@
 			// Nothing to choose from yet: say where tires come from, and go there.
 			var none = document.createElement('p');
 			none.className = 'muted small';
-			none.appendChild(document.createTextNode('No tires in the garage yet: add tires there to record laps against them. '));
-			var gl = cell('a', 'Open the Garage', 'btn btn-small');
-			gl.href = '/garage';
+			none.appendChild(document.createTextNode('No tires in Parts yet: add tires there to record laps against them. '));
+			var gl = cell('a', 'Open Parts', 'btn btn-small');
+			gl.href = '/parts';
 			none.appendChild(gl);
 			box.appendChild(none);
 		}

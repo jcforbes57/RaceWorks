@@ -1,17 +1,17 @@
 <?php
 $unit = distance_unit();
 ?>
-<?= page_head('Garage', [], [
+<?= page_head('Parts', [], [
 	'meta' => 'Serialized consumables · distance comes from sessions run while installed',
 	'actions' => can('garage.edit')
-		? '<a class="btn" href="' . e(url('/garage/wear')) . '">Enter tread</a>'
-			. '<a class="btn" href="' . e(url('/garage/install')) . '">Install</a>'
-			. '<a class="btn btn-primary" href="' . e(url('/garage/bulk', ['type' => $type ?: null])) . '">Add parts</a>'
+		? '<a class="btn" href="' . e(url('/parts/wear')) . '">Enter tread</a>'
+			. '<a class="btn" href="' . e(url('/parts/install')) . '">Install</a>'
+			. '<a class="btn btn-primary" href="' . e(url('/parts/bulk', ['type' => $type ?: null])) . '">Add parts</a>'
 		: '',
 ]) ?>
 <?= section_tabs(\RaceWorks\Controllers\GarageController::TABS, 'parts', 'Garage') ?>
 
-<form method="get" action="<?= e(url('/garage')) ?>" class="filters">
+<form method="get" action="<?= e(url('/parts')) ?>" class="filters">
 	<select name="type" data-autosubmit aria-label="Part type">
 		<option value="">All types</option>
 		<?php foreach ($types as $id => $label): ?><option value="<?= e($id) ?>"<?= $type === $id ? ' selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?>
@@ -24,7 +24,7 @@ $unit = distance_unit();
 </form>
 
 <?php if (!$parts): ?>
-	<p class="empty">No parts match. <?php if (can('garage.edit')): ?><a href="<?= e(url('/garage/bulk')) ?>">Add parts</a> by serial number.<?php endif; ?></p>
+	<p class="empty">No parts match. <?php if (can('garage.edit')): ?><a href="<?= e(url('/parts/bulk')) ?>">Add parts</a> by serial number.<?php endif; ?></p>
 <?php else: ?>
 	<div class="table-scroll">
 	<table class="grid">

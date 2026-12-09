@@ -4,12 +4,12 @@ use RaceWorks\Core\Units;
 ?>
 <?php ob_start(); ?>
 	<?php if (can('garage.edit') && $asset['kind'] === 'car'): ?>
-		<a class="btn" href="<?= e(url('/garage/wear', ['asset_id' => $asset['id']])) ?>">Enter tread</a>
-		<a class="btn" href="<?= e(url('/garage/install', ['asset_id' => $asset['id']])) ?>">Install parts</a>
+		<a class="btn" href="<?= e(url('/parts/wear', ['asset_id' => $asset['id']])) ?>">Enter tread</a>
+		<a class="btn" href="<?= e(url('/parts/install', ['asset_id' => $asset['id']])) ?>">Install parts</a>
 	<?php endif; ?>
-	<?php if (can('core.edit')): ?><a class="btn" href="<?= e(url('/assets/' . $asset['id'] . '/edit')) ?>">Edit</a><?php endif; ?>
+	<?php if (can('core.edit')): ?><a class="btn" href="<?= e(url('/garage/' . $asset['id'] . '/edit')) ?>">Edit</a><?php endif; ?>
 <?php $actions = ob_get_clean(); ?>
-<?= page_head($asset['nickname'], [['Fleet', '/assets']], [
+<?= page_head($asset['nickname'], [['Garage', '/garage']], [
 	'after_title' => $asset['is_active'] ? '' : ' <span class="st st-retired">inactive</span>',
 	'meta' => e(trim($asset['year'] . ' ' . $asset['make'] . ' ' . $asset['model'])) . ($asset['default_number'] ? '<span class="sep">/</span>#' . e($asset['default_number']) : ''),
 	'actions' => $actions,
@@ -37,7 +37,7 @@ use RaceWorks\Core\Units;
 		<div class="section-head">
 			<h2><?= e($type['name']) ?>s on the car</h2>
 			<div class="actions">
-				<?php if (can('garage.edit')): ?><a href="<?= e(url('/garage/install', ['asset_id' => $asset['id'], 'type' => $type['id']])) ?>">Install / swap</a><?php endif; ?>
+				<?php if (can('garage.edit')): ?><a href="<?= e(url('/parts/install', ['asset_id' => $asset['id'], 'type' => $type['id']])) ?>">Install / swap</a><?php endif; ?>
 			</div>
 		</div>
 		<div class="corners">
@@ -104,20 +104,20 @@ use RaceWorks\Core\Units;
 			<dt>Live page</dt><dd><code data-select-all><?= e($abs('/live/' . ($asset['live_slug'] ?: $asset['live_token']))) ?></code><?= $asset['live_slug'] ? '' : ' <span class="muted small">(set a Live page name under Edit for a short link)</span>' ?></dd>
 			<dt>Overlay (OBS)</dt><dd><code data-select-all><?= e($abs('/live/' . $asset['live_token'] . '/overlay')) ?></code></dd>
 			<dt>Data</dt><dd><code data-select-all><?= e($abs('/api/live/' . $asset['live_token'] . '.json')) ?></code></dd>
-			<dt>Stream</dt><dd><?= $asset['live_youtube_url'] ? e($asset['live_youtube_url']) : '<span class="muted">No YouTube watch link yet (<a href="' . e(url('/assets/' . $asset['id'] . '/stream#youtube')) . '">Stream page</a>)</span>' ?></dd>
+			<dt>Stream</dt><dd><?= $asset['live_youtube_url'] ? e($asset['live_youtube_url']) : '<span class="muted">No YouTube watch link yet (<a href="' . e(url('/garage/' . $asset['id'] . '/stream#youtube')) . '">Stream page</a>)</span>' ?></dd>
 		</dl>
 		<p class="hint">Anyone with these links, signed in or not, sees the car's position, laps, gaps, flags, current driver's name, speed, RPM and where it is on the track map, and the stream. Fuel, pit windows, strategy and every other channel are never shown. The overlay link is secret: <strong>New overlay link</strong> replaces it (put the new one into OBS); <strong>Turn off</strong> stops the live page, the overlay and the data at once.</p>
-		<p><?= post_button('/assets/' . $asset['id'] . '/live', 'New overlay link', 'btn', 'Make a new overlay link? The current one stops working.', ['action' => 'rotate']) ?>
-			<?= post_button('/assets/' . $asset['id'] . '/live', 'Turn off', 'btn', 'Turn the public link off? The live page, the overlay and the data stop at once.', ['action' => 'revoke']) ?></p>
+		<p><?= post_button('/garage/' . $asset['id'] . '/live', 'New overlay link', 'btn', 'Make a new overlay link? The current one stops working.', ['action' => 'rotate']) ?>
+			<?= post_button('/garage/' . $asset['id'] . '/live', 'Turn off', 'btn', 'Turn the public link off? The live page, the overlay and the data stop at once.', ['action' => 'revoke']) ?></p>
 	<?php else: ?>
 		<p class="hint">Off: nothing about this car is public. Turning it on makes a link anyone can open without signing in, showing the car's timing, flags, driver's name and map position beside its YouTube live stream (never fuel or strategy).</p>
-		<p><?= post_button('/assets/' . $asset['id'] . '/live', 'Make a public link', 'btn', null, ['action' => 'enable']) ?></p>
+		<p><?= post_button('/garage/' . $asset['id'] . '/live', 'Make a public link', 'btn', null, ['action' => 'enable']) ?></p>
 	<?php endif; ?>
 <?php endif; ?>
 
 <?php if ($asset['kind'] === 'car'): ?>
 	<div class="section-head" id="stream"><h2>Stream</h2></div>
-	<p><a href="<?= e(url('/assets/' . $asset['id'] . '/stream')) ?>">Stream page</a>: the stream's status and mode (hold, arm, auto, live), the YouTube key and watch link, pull feeds, the overlay, the host key and the action log.</p>
+	<p><a href="<?= e(url('/garage/' . $asset['id'] . '/stream')) ?>">Stream page</a>: the stream's status and mode (hold, arm, auto, live), the YouTube key and watch link, pull feeds, the overlay, the host key and the action log.</p>
 <?php endif; ?>
 
 <div class="cols">
@@ -168,7 +168,7 @@ use RaceWorks\Core\Units;
 			<h2 id="odometer">Odometer</h2>
 			<p class="hint">Readings are the truth for distance: parts' lives count everything the car does, test drives and paddock laps included. Between readings, sessions share out the distance; after the last one they add an estimate until the next reading. Also taken from run sheets (start / end), sessions and the checklist.</p>
 			<?php if (can('garage.edit')): ?>
-				<form method="post" action="<?= e(url('/assets/' . $asset['id'] . '/odometer')) ?>" class="inline-fields">
+				<form method="post" action="<?= e(url('/garage/' . $asset['id'] . '/odometer')) ?>" class="inline-fields">
 					<?= csrf_field() ?>
 					<div class="field tiny"><label for="odo_reading">Reading (<?= e($odometerUnit) ?>)</label><input id="odo_reading" name="odometer" inputmode="decimal" required autocomplete="off"></div>
 					<div class="field"><label for="read_at">When</label><input type="datetime-local" id="read_at" name="read_at" value="<?= e(Time::inputValue(Time::nowUtc(), tz())) ?>"></div>

@@ -9,14 +9,14 @@
 use RaceWorks\Live;
 use RaceWorks\Stream;
 $edit = can('strategy.edit');
-$base = '/assets/' . $asset['id'] . '/stream';
+$base = '/garage/' . $asset['id'] . '/stream';
 $watchUrl = (string) ($asset['live_youtube_url'] ?? '');
 $liveFeeds = array_values(array_filter($feeds, fn ($f) => $f['revoked_at'] === null));
 $posLabel = fn (string $p) => ['tl' => 'Top left', 'tr' => 'Top right', 'bl' => 'Bottom left', 'br' => 'Bottom right'][$p] ?? ucfirst(str_replace('-', ' ', $p));
 $look = Live::look($asset);
 $hudPos = Stream::hudPos($asset);
 ?>
-<?= page_head('Stream', [['Fleet', '/assets'], [$asset['nickname'], '/assets/' . $asset['id']]], [
+<?= page_head('Stream', [['Garage', '/garage'], [$asset['nickname'], '/garage/' . $asset['id']]], [
 	'meta' => e($stream['car'] ?? ($asset['default_number'] ? '#' . $asset['default_number'] : $asset['nickname'])) . ($stream ? '<span class="sep">/</span>host ' . e($stream['host']) : ''),
 ]) ?>
 
@@ -51,7 +51,7 @@ RW_STREAM_KEY=<?= e($newKey) ?></pre>
 <?php if (!$stream): ?>
 	<p class="lead">No stream is set up for this car. Setting one up makes a host key for the stream host (zeus): it uses the key to ask RaceWorks what to do and to report how it is. Nothing changes on the host until you put the key into its <code>config.env</code>.</p>
 	<?php if ($edit): ?>
-		<p><?= post_button('/assets/' . $asset['id'] . '/stream/key', 'Set up the stream', 'btn btn-primary') ?></p>
+		<p><?= post_button('/garage/' . $asset['id'] . '/stream/key', 'Set up the stream', 'btn btn-primary') ?></p>
 	<?php else: ?>
 		<p class="muted">Anyone who can edit the run sheet can set it up.</p>
 	<?php endif; ?>
@@ -59,7 +59,7 @@ RW_STREAM_KEY=<?= e($newKey) ?></pre>
 	<?php $watchForm(); ?>
 <?php else: ?>
 	<div class="section-head"><h2>Status</h2></div>
-	<div class="stream-panel" data-stream="<?= e(json_encode($stream)) ?>" data-poll-url="<?= e(url('/assets/' . $asset['id'] . '/stream.json')) ?>"<?= $edit ? ' data-can-edit="1"' : '' ?>></div>
+	<div class="stream-panel" data-stream="<?= e(json_encode($stream)) ?>" data-poll-url="<?= e(url('/garage/' . $asset['id'] . '/stream.json')) ?>"<?= $edit ? ' data-can-edit="1"' : '' ?>></div>
 	<p class="hint">The host reports every 5 seconds; a report older than <?= (int) $stream['stale_s'] ?> seconds is shown as stale. A mode asked for here is applied by the host within a few seconds. Live starts the public broadcast: it asks first, naming the car and its YouTube watch link<?= $stream['live_url'] ? ' (<code>' . e($stream['live_url']) . '</code>)' : ' (none set yet: see YouTube below)' ?>. Arm times are in <?= e($stream['zone']) ?> (<?= e($stream['zone_abbr']) ?>).</p>
 
 	<div class="section-head" id="sentinel"><h2>Sentinel</h2></div>
@@ -167,7 +167,7 @@ RW_STREAM_KEY=<?= e($newKey) ?></pre>
 RW_STREAM_ASSET=<?= e($asset['id']) ?>
 
 RW_STREAM_KEY=<em>(the key, shown once when made)</em></pre>
-		<p><?= post_button('/assets/' . $asset['id'] . '/stream/key', $stream['has_key'] ? 'New host key' : 'Make a host key', 'btn', $stream['has_key'] ? 'Make a new host key? The current one stops working at once. The host stays in whatever mode it is in (live stays live), and RaceWorks cannot control it again until the new key is in config.env on the host.' : null) ?></p>
+		<p><?= post_button('/garage/' . $asset['id'] . '/stream/key', $stream['has_key'] ? 'New host key' : 'Make a host key', 'btn', $stream['has_key'] ? 'Make a new host key? The current one stops working at once. The host stays in whatever mode it is in (live stays live), and RaceWorks cannot control it again until the new key is in config.env on the host.' : null) ?></p>
 	<?php elseif (!$edit): ?>
 		<p class="muted">Anyone who can edit the run sheet can make or replace the host key.</p>
 	<?php endif; ?>

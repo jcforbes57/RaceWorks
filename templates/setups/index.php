@@ -13,7 +13,7 @@
 		<tbody>
 		<?php foreach ($cars as $c): $s = $latest[$c['id']] ?? null; ?>
 			<tr>
-				<td><a href="<?= e(url('/assets/' . $c['id'])) ?>"><?= e($c['nickname']) ?></a><span class="sub"><?= e(trim($c['year'] . ' ' . $c['make'] . ' ' . $c['model'])) ?></span></td>
+				<td><a href="<?= e(url('/garage/' . $c['id'])) ?>"><?= e($c['nickname']) ?></a><span class="sub"><?= e(trim($c['year'] . ' ' . $c['make'] . ' ' . $c['model'])) ?></span></td>
 				<td><?php if ($s): ?><a href="<?= e(url('/setups/' . $s['id'])) ?>"><?= e($s['name']) ?></a><span class="sub"><?= e(fmt_dt($s['created_at'], null, 'M j, g:i A')) ?></span><?php else: ?><span class="muted">None recorded</span><?php endif; ?></td>
 				<td class="num"><?= e($counts[$c['id']] ?? 0) ?></td>
 				<td class="act"><?php if (can('setups.edit')): ?>

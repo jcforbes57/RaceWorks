@@ -32,7 +32,7 @@ $timingReady = !empty($fieldTiming);
 // Red Mist first, Race Monitor as the backup (public/js/timing-source.js); the light names the one in use once it's live.
 $timingName = !$timingReady ? '' : (!empty($fieldTiming['redmist']) ? (!empty($fieldTiming['race']) ? 'Red Mist (Race Monitor as backup)' : 'Red Mist') : 'Race Monitor');
 $editEvent = can('core.edit') ? ' <a href="' . e(url('/events/' . $event['id'] . '/edit')) . '">Edit event</a>' : '';
-$carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/assets/' . $entry['asset_id'] . '/edit')) . '">Edit car</a>' : '';
+$carLink = $entry && can('core.edit') ? ' <a href="' . e(url('/garage/' . $entry['asset_id'] . '/edit')) . '">Edit car</a>' : '';
 $fuelCmds = $telemetryReady && can('strategy.edit');
 $stream = $stream ?? null;
 ?>

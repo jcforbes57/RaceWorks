@@ -60,7 +60,7 @@ final class StreamController {
 	// ── People ──────────────────────────────────────────────────────────────
 
 	/**
-	 * POST /assets/{id}/stream/mode (strategy.edit): hold, arm (with arm_at, local time), auto, live
+	 * POST /garage/{id}/stream/mode (strategy.edit): hold, arm (with arm_at, local time), auto, live
 	 * (with confirm = 1) or idle. JSON in, JSON out: the Stream page and the run sheet both post it from script.
 	 */
 	public function mode(Request $request, string $id): Response {
@@ -78,25 +78,25 @@ final class StreamController {
 		return Response::json(['ok' => true, 'stream' => Stream::view(scope(), $record)]);
 	}
 
-	/** GET /assets/{id}/stream.json: the stream as the page polls it. */
+	/** GET /garage/{id}/stream.json: the stream as the page polls it. */
 	public function json(Request $request, string $id): Response {
 		$car = scope()->findOrFail('assets', $id);
 		$record = Stream::record(scope(), $car['id']);
 		return $record === null ? Response::json(['error' => 'No stream for this car.'], 404) : Response::json(['stream' => Stream::view(scope(), $record)]);
 	}
 
-	/** POST /assets/{id}/stream/key (strategy.edit): set the car's stream up, or replace its host key. Shown once. */
+	/** POST /garage/{id}/stream/key (strategy.edit): set the car's stream up, or replace its host key. Shown once. */
 	public function key(Request $request, string $id): Response {
 		$car = scope()->findOrFail('assets', $id);
 		if ($car['kind'] !== 'car') {
 			flash('Only a car has a stream.', 'error');
-			return redirect('/assets/' . $car['id']);
+			return redirect('/garage/' . $car['id']);
 		}
 		$record = Stream::record(scope(), $car['id']);
 		$block = $record === null ? null : Stream::rotationBlock(Stream::view(scope(), $record));
 		if ($block !== null) {
 			flash($block, 'error');
-			return redirect('/assets/' . $car['id'] . '/stream');
+			return redirect('/garage/' . $car['id'] . '/stream');
 		}
 		$raw = Stream::newHostKey(scope(), $car);
 		// The raw key rides to the next page once, encrypted, so a refresh can't make another.
@@ -105,7 +105,7 @@ final class StreamController {
 				'expires' => time() + 60, 'path' => cookie_path(), 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Strict',
 			]);
 		}
-		return redirect('/assets/' . $car['id'] . '/stream');
+		return redirect('/garage/' . $car['id'] . '/stream');
 	}
 
 	// ── Settings: YouTube, pull feeds, overlay (form posts back to the Stream page) ──
@@ -120,11 +120,11 @@ final class StreamController {
 	}
 
 	private function back(array $car, string $anchor): Response {
-		return redirect('/assets/' . $car['id'] . '/stream#' . $anchor);
+		return redirect('/garage/' . $car['id'] . '/stream#' . $anchor);
 	}
 
 	/**
-	 * POST /assets/{id}/stream/youtube (strategy.edit): `key` sets or replaces
+	 * POST /garage/{id}/stream/youtube (strategy.edit): `key` sets or replaces
 	 * the stream key (`confirm` 1 while on air), `watch_url` the watch link.
 	 * Either may come alone. The key is never echoed back.
 	 */
@@ -151,7 +151,7 @@ final class StreamController {
 		return $this->back($car, 'youtube');
 	}
 
-	/** POST /assets/{id}/stream/feeds (strategy.edit): a new pull feed, `name` and `for_whom`. */
+	/** POST /garage/{id}/stream/feeds (strategy.edit): a new pull feed, `name` and `for_whom`. */
 	public function createFeed(Request $request, string $id): Response {
 		[$car, $record] = $this->carAndRecord($id);
 		try {
@@ -166,12 +166,12 @@ final class StreamController {
 		return $this->back($car, 'feeds');
 	}
 
-	/** POST /assets/{id}/stream/feeds/{feed}/replace (strategy.edit): a new link; the old one dies. */
+	/** POST /garage/{id}/stream/feeds/{feed}/replace (strategy.edit): a new link; the old one dies. */
 	public function replaceFeed(Request $request, string $id, string $feed): Response {
 		return $this->feedAction($id, fn (array $record) => Stream::replaceFeedLink(scope(), $record, $feed), 'New link made. The old one stops working within a few seconds; copy the new one for whoever reads the feed.');
 	}
 
-	/** POST /assets/{id}/stream/feeds/{feed}/revoke (strategy.edit): for good. */
+	/** POST /garage/{id}/stream/feeds/{feed}/revoke (strategy.edit): for good. */
 	public function revokeFeed(Request $request, string $id, string $feed): Response {
 		return $this->feedAction($id, fn (array $record) => Stream::revokeFeed(scope(), $record, $feed, Auth::userId()), 'Pull feed revoked. Its readers are cut off within a few seconds.');
 	}
@@ -190,7 +190,7 @@ final class StreamController {
 		return $this->back($car, 'feeds');
 	}
 
-	/** POST /assets/{id}/stream/feeds/{feed}/link (strategy.edit): the feed's link, for Copy. Audited. */
+	/** POST /garage/{id}/stream/feeds/{feed}/link (strategy.edit): the feed's link, for Copy. Audited. */
 	public function feedLink(Request $request, string $id, string $feed): Response {
 		[, $record] = $this->carAndRecord($id);
 		if ($record === null) {
@@ -204,7 +204,7 @@ final class StreamController {
 	}
 
 	/**
-	 * POST /assets/{id}/sentinel/check and /sentinel/apply (strategy.edit; JSON,
+	 * POST /garage/{id}/sentinel/check and /sentinel/apply (strategy.edit; JSON,
 	 * apply with confirm_stream_risk): queue the command for the car's bridge.
 	 * Answers the car's stream (with its Sentinel) as stream.json does.
 	 */
@@ -227,7 +227,7 @@ final class StreamController {
 		return $this->sentinel($request, $id, 'apply');
 	}
 
-	/** POST /assets/{id}/stream/overlay (strategy.edit): `look` and `pos` (the HUD's place on look C). */
+	/** POST /garage/{id}/stream/overlay (strategy.edit): `look` and `pos` (the HUD's place on look C). */
 	public function overlay(Request $request, string $id): Response {
 		[$car] = $this->carAndRecord($id);
 		try {
@@ -238,7 +238,7 @@ final class StreamController {
 		return $this->back($car, 'overlay');
 	}
 
-	/** GET /assets/{id}/stream: status, the mode controls, the action log and the host key. */
+	/** GET /garage/{id}/stream: status, the mode controls, the action log and the host key. */
 	public function show(Request $request, string $id): string {
 		$car = scope()->findOrFail('assets', $id);
 		if ($car['kind'] !== 'car') {
@@ -248,7 +248,7 @@ final class StreamController {
 		$view = $record === null ? null : Stream::view(scope(), $record);
 		return view('stream/show', [
 			'title' => $car['nickname'] . ' · Stream',
-			'nav' => 'fleet',
+			'nav' => 'garage',
 			'asset' => $car,
 			'stream' => $view,
 			'log' => $record === null ? [] : Stream::auditEntries(scope(), $record['id']),

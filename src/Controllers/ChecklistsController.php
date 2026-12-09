@@ -66,6 +66,7 @@ final class ChecklistsController {
 			$id = $s->insert('checklists', [
 				'title' => mb_substr($template['title'] . ($plan ? ' · ' . $plan['name'] : ''), 0, 160),
 				'template_id' => $template['id'],
+				'used_when' => $template['used_when'] ?? null,
 				'event_id' => $eventId,
 				'entry_id' => $plan['entry_id'] ?? null,
 				'plan_id' => $plan['id'] ?? null,

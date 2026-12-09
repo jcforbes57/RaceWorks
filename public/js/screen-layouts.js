@@ -203,13 +203,13 @@
 	}
 
 	// What an empty window says: where its data comes from, and what fills it. [text, button label, action]:
-	// the action is a window to open ('laps') or a link ('/garage').
+	// the action is a window to open ('laps') or a link ('/parts').
 	var EMPTY = {
 		boxes: ['Fills in from the sheet\'s laps and plan: add the first lap in the Lap list.', 'Open Lap list', 'laps'],
 		timeline: ['Draws from the plan\'s race length and the laps in the Lap list.', 'Open Lap list', 'laps'],
 		'lap-clock': ['Follows the car round the lap once the sheet has a lap and the track has a map.', 'Open Lap list', 'laps'],
 		laps: ['Add laps with the entry form: a lap time, then a stop when the car pits.'],
-		tires: ['Starting tires are set here; the tires themselves come from the Garage.', 'Open the Garage', '/garage'],
+		tires: ['Starting tires are set here; the tires themselves come from Parts.', 'Open Parts', '/parts'],
 		runs: ['Fills from the runs recorded in the Lap list (the laps between stops).', 'Open Lap list', 'laps'],
 		'fuel-plan': ['Fills in from the plan\'s fuel figures and the laps in the Lap list.', 'Open Lap list', 'laps'],
 		pressures: ['Fills from the tire pressures entered with each stop in the Lap list.', 'Open Lap list', 'laps'],

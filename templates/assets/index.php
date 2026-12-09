@@ -6,9 +6,9 @@ foreach ($assets as $a) {
 }
 $kinds['inactive'] = 'Inactive';
 ?>
-<?= page_head('Fleet', [], [
+<?= page_head('Garage', [], [
 	'meta' => 'Cars, trucks and trailers',
-	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/assets/new')) . '">Add vehicle</a>' : '',
+	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/garage/new')) . '">Add vehicle</a>' : '',
 ]) ?>
 
 <?php if (!$assets): ?>
@@ -21,10 +21,10 @@ $kinds['inactive'] = 'Inactive';
 	<div class="table-scroll">
 	<table class="grid">
 		<thead><tr><th>Name</th><th>Vehicle</th><th class="hide-sm">Number</th><th class="hide-sm">Owner</th><th class="num">Track distance</th><th class="num hide-sm">Last run</th></tr></thead>
-		<tbody<?= list_attrs('assets', can('core.edit') ? ['inactive', 'active'] : [], '/assets') ?>>
+		<tbody<?= list_attrs('assets', can('core.edit') ? ['inactive', 'active'] : [], '/garage') ?>>
 		<?php foreach ($grouped[$kind] as $a): $d = $distances[$a['id']] ?? null; ?>
-			<tr<?= row_attrs($a['id'], $a['nickname'], [$a['is_active'] ? 'inactive' : 'active'], '/assets/' . $a['id']) ?>>
-				<td><a href="<?= e(url('/assets/' . $a['id'])) ?>"><?= e($a['nickname']) ?></a></td>
+			<tr<?= row_attrs($a['id'], $a['nickname'], [$a['is_active'] ? 'inactive' : 'active'], '/garage/' . $a['id']) ?>>
+				<td><a href="<?= e(url('/garage/' . $a['id'])) ?>"><?= e($a['nickname']) ?></a></td>
 				<td><?= e(trim($a['year'] . ' ' . $a['make'] . ' ' . $a['model'])) ?><?php if ($a['color']): ?><span class="sub"><?= e($a['color']) ?></span><?php endif; ?></td>
 				<td class="hide-sm mono"><?= $a['default_number'] ? '#' . e($a['default_number']) : '' ?></td>
 				<td class="hide-sm"><?= e($a['owner_first'] ? trim($a['owner_first'] . ' ' . $a['owner_last']) : $a['owner_text']) ?></td>

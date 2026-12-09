@@ -71,7 +71,7 @@ The 2023 *Fuel Jug Weights* sheet, replaced by **Jug weights** on the strategy p
 
 | Sheet | App | |
 |---|---|---|
-| Jug #, Empty Jug, Jug Size | Garage → **Fuel jugs**: number, serial, size, dry weight | Same, kept once instead of per sheet |
+| Jug #, Empty Jug, Jug Size | Parts → **Fuel jugs**: number, serial, size, dry weight | Same, kept once instead of per sheet |
 | Before Gal = (Before − Empty) ÷ 6 | In jug = (before − dry weight) ÷ density | **Fixed**: the sheet uses 6.0 here but 6.05 below |
 | Gal Used = (Before − After) ÷ 6.05 | Used = (before − after) ÷ density | **Fixed**: jug 1 divides by 6 instead of 6.05 |
 | L Used = (Before − After) ÷ 1.598 | the same, in litres | Same (1.598 lb/L = 6.05 lb/gal) |

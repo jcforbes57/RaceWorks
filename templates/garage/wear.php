@@ -4,11 +4,11 @@ use RaceWorks\Core\Units;
 $tu = tread_unit();
 $label = Units::treadLabel($tu);
 ?>
-<?= page_head('Enter wear readings', [['Garage', '/garage']], [
+<?= page_head('Enter wear readings', [['Parts', '/parts']], [
 	'meta' => ($context !== '' ? e($context) . '<span class="sep">/</span>' : '') . 'in ' . e($label),
 ]) ?>
 
-<form method="get" action="<?= e(url('/garage/wear')) ?>" class="filters">
+<form method="get" action="<?= e(url('/parts/wear')) ?>" class="filters">
 	<select name="asset_id" data-autosubmit aria-label="Car">
 		<option value="">Pick a car…</option>
 		<?php foreach ($cars as $id => $name): ?><option value="<?= e($id) ?>"<?= $assetId === $id ? ' selected' : '' ?>><?= e($name) ?></option><?php endforeach; ?>
@@ -25,7 +25,7 @@ $label = Units::treadLabel($tu);
 <?php if (!$parts): ?>
 	<p class="empty"><?= $context !== '' ? 'No parts are installed there. Install parts first, then measure them.' : 'Choose a car or a set.' ?></p>
 <?php else: ?>
-	<form method="post" action="<?= e(url('/garage/wear')) ?>" class="wear-form">
+	<form method="post" action="<?= e(url('/parts/wear')) ?>" class="wear-form">
 		<?= csrf_field() ?>
 		<input type="hidden" name="asset_id" value="<?= e($assetId) ?>">
 		<input type="hidden" name="set_id" value="<?= e($setId) ?>">

@@ -167,6 +167,7 @@ final class JobsController {
 				'event_id' => $eventId,
 				'asset_id' => $assetId,
 				'is_template' => $template ? 1 : 0,
+				'used_when' => $source['used_when'] ?? null,
 				'notes' => $source['notes'],
 			]);
 			// Headings first, so each sub-job can point at its new heading.

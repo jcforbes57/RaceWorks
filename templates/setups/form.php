@@ -1,4 +1,4 @@
-<?= page_head($title, [['Setups', '/setups'], [$asset['nickname'], '/assets/' . $asset['id']]], [
+<?= page_head($title, [['Setups', '/setups'], [$asset['nickname'], '/garage/' . $asset['id']]], [
 	'meta' => $basedOn
 		? 'Starting from <a href="' . e(url('/setups/' . $basedOn['id'])) . '">' . e($basedOn['name']) . '</a> (' . e(fmt_dt($basedOn['created_at'], null, 'M j g:i A')) . '). Saving keeps that version and adds a new one.'
 		: 'Sheet: ' . e($template['name']),

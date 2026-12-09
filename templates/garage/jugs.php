@@ -4,7 +4,7 @@ use RaceWorks\Core\Units;
 $wu = weight_unit();
 $vu = Units::jugVolumeUnit($wu);
 ?>
-<?= page_head('Garage', [], [
+<?= page_head('Parts', [], [
 	'actions' => can('garage.edit') ? '<a class="btn btn-primary" href="' . e(url('/fuel-jugs/new')) . '">Add jug</a>' : '',
 ]) ?>
 <?= section_tabs(\RaceWorks\Controllers\GarageController::TABS, 'jugs', 'Garage') ?>

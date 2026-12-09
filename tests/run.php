@@ -2459,7 +2459,7 @@ check(str_contains($tmPanel, 'data-url="/strategy/' . $lvPlan . '/map.json"') &&
 check(preg_match('#<div class="rw-help-src" hidden data-help="track-map-key"><div class="rw-help-body">(?:(?!</div></div>).)*<(?:p|ul) class="tm-notes#s', $tmPanel) === 1, 'track map: its explanation sits inside its help block, not above it');
 
 // Revoking, replacing, and the pages.
-$lvManage = fn (string $action) => (new LiveController())->manage(new Request('POST', '/assets/x/live', [], ['action' => $action]), $lvCar);
+$lvManage = fn (string $action) => (new LiveController())->manage(new Request('POST', '/garage/x/live', [], ['action' => $action]), $lvCar);
 $lvOverlay = fn (string $key) => (new LiveController())->overlay(new Request('GET', '/x'), $key);
 check(str_contains($lvOverlay($lvToken)->body, 'id="hud"') && str_contains($lvOverlay($lvToken)->body, '/api/live/' . $lvToken . '.json') && str_contains((new LiveController())->page(new Request('GET', '/x'), '979')->body, 'youtube.com/embed/8aOSqT4Tcws'), 'pages: the overlay and the live page render for a live link');
 check(throws(fn () => $lvOverlay('979')), 'pages: the overlay does not open by the friendly name');
@@ -4302,10 +4302,10 @@ check($stCall('GET', '/api/stream/' . $stCar, null)->status === 401, 'stream api
 check($stCall('GET', '/api/stream/not-an-id', null, 'rws_x')->status === 404, 'stream api: a non-id is 404');
 
 // Setting up needs the sheet-edit permission and the form token; it makes the record with a hashed key, shown once.
-check($stCall('POST', '/assets/' . $stCar . '/stream/key', $stView, null, '{}')->status === 403, 'stream key: a viewer cannot set up the stream');
-check($stCall('POST', '/assets/' . $stCar . '/stream/key', $stEng, null, '{}', null)->status === 419, 'stream key: the form token is required');
-check($stCall('GET', '/assets/' . $stCar . '/stream', $stView)->status === 200 && !str_contains($stCall('GET', '/assets/' . $stCar . '/stream', $stView)->body, 'Set up the stream</button>'), 'stream page: a viewer sees it, without the set-up button');
-check(str_contains($stCall('GET', '/assets/' . $stCar . '/stream', $stEng)->body, 'Set up the stream'), 'stream page: an engineer is offered the set-up');
+check($stCall('POST', '/garage/' . $stCar . '/stream/key', $stView, null, '{}')->status === 403, 'stream key: a viewer cannot set up the stream');
+check($stCall('POST', '/garage/' . $stCar . '/stream/key', $stEng, null, '{}', null)->status === 419, 'stream key: the form token is required');
+check($stCall('GET', '/garage/' . $stCar . '/stream', $stView)->status === 200 && !str_contains($stCall('GET', '/garage/' . $stCar . '/stream', $stView)->body, 'Set up the stream</button>'), 'stream page: a viewer sees it, without the set-up button');
+check(str_contains($stCall('GET', '/garage/' . $stCar . '/stream', $stEng)->body, 'Set up the stream'), 'stream page: an engineer is offered the set-up');
 $stKeyRes = Stream::newHostKey($a, $a->find('assets', $stCar));
 $stRec = Stream::record($a, $stCar);
 check($stRec !== null && $stRec['key_hash'] === hash('sha256', $stKeyRes) && !str_contains(json_encode($stRec), $stKeyRes) && $stRec['mode'] === 'hold' && (int) $stRec['seq'] === 0, 'stream key: the record stores only the key\'s hash; it starts on hold at seq 0');
@@ -4331,7 +4331,7 @@ for ($i = 0; $i < 5; $i++) {
 check((int) db()->value('SELECT COUNT(*) FROM audit_log') === $stWrites && db()->value('SELECT updated_at FROM car_streams WHERE asset_id = :a', ['a' => $stCar]) === $stUpd, 'stream api: polling writes nothing');
 
 // Mode: session + token + sheet-edit permission; seq goes up on every change, with an audit entry each time.
-$stMode = fn (?string $sess, array $body, ?string $csrf = 'auto') => $stCall('POST', '/assets/' . $stCar . '/stream/mode', $sess, null, json_encode($body), $csrf);
+$stMode = fn (?string $sess, array $body, ?string $csrf = 'auto') => $stCall('POST', '/garage/' . $stCar . '/stream/mode', $sess, null, json_encode($body), $csrf);
 check($stMode($stView, ['mode' => 'auto'])->status === 403, 'stream mode: a viewer cannot change it');
 check($stMode($stEng, ['mode' => 'auto'], null)->status === 419, 'stream mode: no form token is refused (419)');
 check((int) Stream::record($a, $stCar)['seq'] === 0, 'stream mode: refused requests change nothing');
@@ -4379,7 +4379,7 @@ $stBSess = (function () use ($teamB) {
 	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamB, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't', 'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
 	return $raw;
 })();
-check($stMode($stBSess, ['mode' => 'auto'])->status === 404 && $stCall('GET', '/assets/' . $stCar . '/stream.json', $stBSess)->status === 404, 'stream mode: another team\'s engineer gets 404');
+check($stMode($stBSess, ['mode' => 'auto'])->status === 404 && $stCall('GET', '/garage/' . $stCar . '/stream.json', $stBSess)->status === 404, 'stream mode: another team\'s engineer gets 404');
 
 // Status: stored as sent, at most 8 KiB, objects only, with the host's key.
 $stStatus = ['v' => 1, 'applied_seq' => 7, 'mode' => 'armed', 'mode_set_by' => 'raceworks seq 7 (st-eng)',
@@ -4412,7 +4412,7 @@ check($stRot('hold', 3, 'hold', 'live') !== null, 'stream key: refused when the 
 check($stRot('arm', Stream::STALE_S + 1, 'hold') !== null && $stRot('auto', null, null) !== null && $stRot('live', null, null) !== null, 'stream key: with no fresh status, refused when arm, auto or live is asked for');
 check($stRot('hold', Stream::STALE_S + 1, 'armed') === null && $stRot('idle', null, null) === null, 'stream key: with no fresh status, allowed when hold or idle is asked for');
 $stKeyBefore = Stream::record($a, $stCar)['key_hash'];
-$stKeyPost = $stCall('POST', '/assets/' . $stCar . '/stream/key', $stEng, null, '{}');
+$stKeyPost = $stCall('POST', '/garage/' . $stCar . '/stream/key', $stEng, null, '{}');
 check($stVw['status']['broadcast']['state'] === 'standby' && $stKeyPost->status === 303 && Stream::record($a, $stCar)['key_hash'] === $stKeyBefore, 'stream key: the POST does not rotate while the fresh status is standby');
 // An arm time's zone label is the one at that time, not today's.
 $stDst = Stream::record($a, $stCar);
@@ -4425,7 +4425,7 @@ $stEntryNo = $a->insert('event_entries', ['event_id' => $stEvent, 'asset_id' => 
 $stPlan = $a->insert('strategy_plans', ['event_id' => $stEvent, 'entry_id' => $stEntry, 'name' => 'Race', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
 $stPlanNo = $a->insert('strategy_plans', ['event_id' => $stEvent, 'entry_id' => $stEntryNo, 'name' => 'Race no stream', 'mode' => 'race', 'race_length_ms' => 3600000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 95000]);
 $stSheet = $stCall('GET', '/strategy/' . $stPlan, $stEng, null, null, 'auto', ['view' => 'sheet'])->body;
-check(str_contains($stSheet, 'id="light-stream"') && str_contains($stSheet, 'id="pop-light-stream"') && str_contains($stSheet, 'js/stream-core.js') && str_contains($stSheet, 'data-can-edit="1"') && str_contains($stSheet, '/assets/' . $stCar . '/stream'), 'run sheet: a car with a stream gets the Stream light, its popover and the scripts');
+check(str_contains($stSheet, 'id="light-stream"') && str_contains($stSheet, 'id="pop-light-stream"') && str_contains($stSheet, 'js/stream-core.js') && str_contains($stSheet, 'data-can-edit="1"') && str_contains($stSheet, '/garage/' . $stCar . '/stream'), 'run sheet: a car with a stream gets the Stream light, its popover and the scripts');
 check(!str_contains($stCall('GET', '/strategy/' . $stPlanNo, $stEng, null, null, 'auto', ['view' => 'sheet'])->body, 'light-stream'), 'run sheet: a car with no stream has no Stream light');
 // The run sheet and the track map page get their scripts and stylesheet from one list (templates/strategy/_scripts.php).
 $scSrcs = fn (string $html) => preg_match_all('#<script src="[^"]*/js/([a-z0-9-]+)\.js[^"]*"#', $html, $m) ? $m[1] : [];
@@ -4443,11 +4443,11 @@ check(in_array('stream', $scSheet, true) && in_array('strategy-panel', $scSheet,
 
 check(!str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer, null, null, 'auto', ['view' => 'sheet'])->body, 'data-can-edit="1"') && str_contains($stCall('GET', '/strategy/' . $stPlan, $tsViewer, null, null, 'auto', ['view' => 'sheet'])->body, 'id="light-stream"'), 'run sheet: a viewer sees the light and status, without the mode buttons');
 $stState = $stJ($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng));
-check($stState['stream']['mode'] === 'arm' && $stState['stream']['status']['broadcast']['state'] === 'standby' && $stState['stream']['page'] === '/assets/' . $stCar . '/stream', 'run sheet: the state poll carries the stream (no second poll)');
+check($stState['stream']['mode'] === 'arm' && $stState['stream']['status']['broadcast']['state'] === 'standby' && $stState['stream']['page'] === '/garage/' . $stCar . '/stream', 'run sheet: the state poll carries the stream (no second poll)');
 check($stJ($stCall('GET', '/strategy/' . $stPlanNo . '/state', $stEng))['stream'] === null, 'run sheet: the state poll has stream null for a car without one');
 check(!str_contains($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng)->body, $stKey) && !str_contains($stSheet, $stKey), 'run sheet: the host key is nowhere on the sheet or its poll');
 // The car page links to the Stream page.
-check(str_contains($stCall('GET', '/assets/' . $stCar, $tsViewer)->body, '/assets/' . $stCar . '/stream'), 'car page: links to the Stream page');
+check(str_contains($stCall('GET', '/garage/' . $stCar, $tsViewer)->body, '/garage/' . $stCar . '/stream'), 'car page: links to the Stream page');
 
 // ── Stream settings: YouTube key, pull feeds, overlay (docs/stream.md "Settings") ──
 
@@ -4463,7 +4463,7 @@ $stForm = function (string $path, ?string $session, array $post, bool $csrf = tr
 };
 $stConfig = fn (?string $key = null) => $stCall('GET', '/api/stream/' . $stCar . '/config', null, $key ?? $stKey);
 $stSeq = fn () => (int) Stream::record($a, $stCar)['config_seq'];
-$stPage = fn (string $sess) => $stCall('GET', '/assets/' . $stCar . '/stream', $sess)->body;
+$stPage = fn (string $sess) => $stCall('GET', '/garage/' . $stCar . '/stream', $sess)->body;
 $stAudits = fn () => implode("\n", $a->column("SELECT COALESCE(changes, '') FROM audit_log WHERE team_id = :team_id", []));
 
 // The host's config: same key rules as the poll, and nothing set yet.
@@ -4474,26 +4474,26 @@ check(str_contains((string) $stConfig()->headers['Cache-Control'], 'no-store'), 
 
 // YouTube key: write-only, encrypted, audited without the key.
 $stYtKey = 'abcd-efgh-ijkl-mnop-qr7x';
-check($stForm('/assets/' . $stCar . '/stream/youtube', $stView, ['key' => $stYtKey])->status === 403 && $stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey], false)->status === 419 && Stream::record($a, $stCar)['youtube_key_enc'] === null, 'youtube key: a viewer or a post without the form token sets nothing');
+check($stForm('/garage/' . $stCar . '/stream/youtube', $stView, ['key' => $stYtKey])->status === 403 && $stForm('/garage/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey], false)->status === 419 && Stream::record($a, $stCar)['youtube_key_enc'] === null, 'youtube key: a viewer or a post without the form token sets nothing');
 $stVwBefore = Stream::view($a, Stream::record($a, $stCar));
 check(Stream::onAir($stVwBefore), 'youtube key: (the fresh status shows standby: on air)');
-$stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey]);
+$stForm('/garage/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey]);
 check(Stream::record($a, $stCar)['youtube_key_enc'] === null && $stSeq() === 0, 'youtube key: even the first key set while on air needs confirming (the host swaps to it, restarting the encoder)');
-check($stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey, 'confirm' => '1'])->status === 303, 'youtube key: an engineer sets it, confirming');
+check($stForm('/garage/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey, 'confirm' => '1'])->status === 303, 'youtube key: an engineer sets it, confirming');
 $stRec = Stream::record($a, $stCar);
 check($stRec['youtube_key_enc'] !== null && !str_contains($stRec['youtube_key_enc'], $stYtKey) && Crypto::decrypt($stRec['youtube_key_enc']) === $stYtKey && $stSeq() === 1, 'youtube key: stored encrypted; config_seq goes to 1');
 check($stJ($stCall('GET', '/api/stream/' . $stCar, null, $stKey))['config_seq'] === 1 && !str_contains($stCall('GET', '/api/stream/' . $stCar, null, $stKey)->body, $stYtKey), 'stream api: the poll carries config_seq and never the key');
 $stCfg = $stJ($stConfig());
 check($stCfg['config_seq'] === 1 && $stCfg['youtube']['key'] === $stYtKey && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', (string) $stCfg['youtube']['set_at_utc']) === 1, 'stream config: the host gets the key and when it was set');
 $stEngPage = $stPage($stEng);
-check(!str_contains($stEngPage, $stYtKey) && !str_contains($stPage($stView), $stYtKey) && !str_contains($stCall('GET', '/assets/' . $stCar . '/stream.json', $stEng)->body, $stYtKey) && !str_contains($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng)->body, $stYtKey), 'youtube key: on no page or JSON a browser gets (Stream page, stream.json, the sheet poll)');
+check(!str_contains($stEngPage, $stYtKey) && !str_contains($stPage($stView), $stYtKey) && !str_contains($stCall('GET', '/garage/' . $stCar . '/stream.json', $stEng)->body, $stYtKey) && !str_contains($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng)->body, $stYtKey), 'youtube key: on no page or JSON a browser gets (Stream page, stream.json, the sheet poll)');
 check(str_contains($stEngPage, 'Set by st-eng@example.com') && str_contains($stEngPage, 'Replace the stream key') && str_contains($stEngPage, 'type="password"') && !str_contains($stPage($stView), 'name="key"'), 'youtube key: the page says who set it and offers Replace to editors only');
 check(!str_contains($stAudits(), $stYtKey) && Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'YouTube stream key set', 'youtube key: audited as set, without the key');
 // Replacing on air needs confirming; a bad key is refused and nothing changes.
-$stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => 'zzzz-zzzz-zzzz-zzzz-zz01']);
+$stForm('/garage/' . $stCar . '/stream/youtube', $stEng, ['key' => 'zzzz-zzzz-zzzz-zzzz-zz01']);
 check(Crypto::decrypt(Stream::record($a, $stCar)['youtube_key_enc']) === $stYtKey && $stSeq() === 1, 'youtube key: replacing while on air without confirming changes nothing');
 $stYtKey2 = 'zzzz-zzzz-zzzz-zzzz-zz02';
-$stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey2, 'confirm' => '1']);
+$stForm('/garage/' . $stCar . '/stream/youtube', $stEng, ['key' => $stYtKey2, 'confirm' => '1']);
 check(Crypto::decrypt(Stream::record($a, $stCar)['youtube_key_enc']) === $stYtKey2 && $stSeq() === 2 && Stream::auditEntries($a, $stRec['id'])[0]['changes'] === ['youtube_key' => 'replaced'], 'youtube key: replacing on air with confirming goes through, audited as replaced');
 foreach (['has space here', 'short', str_repeat('a', 129), 'semi;colon-key'] as $bad) {
 	check(throws(fn () => Stream::setYoutubeKey($a, Stream::record($a, $stCar), $bad, null, false, false)), 'youtube key: refused: ' . $bad);
@@ -4510,22 +4510,22 @@ check(count($stRefl) === 1, 'crypto: what encrypt is given never shows in a trac
 $stSeqKey = $stSeq();
 
 // Watch link: on the Stream page (the car form no longer has it); also for a car with no stream.
-$stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['watch_url' => 'https://www.youtube.com/live/new42']);
+$stForm('/garage/' . $stCar . '/stream/youtube', $stEng, ['watch_url' => 'https://www.youtube.com/live/new42']);
 check($a->find('assets', $stCar)['live_youtube_url'] === 'https://www.youtube.com/live/new42' && $stSeq() === $stSeqKey, 'watch link: saved to the car (the live page\'s field), no config change for the host');
-$stForm('/assets/' . $stCar . '/stream/youtube', $stEng, ['watch_url' => 'javascript:alert(1)']);
+$stForm('/garage/' . $stCar . '/stream/youtube', $stEng, ['watch_url' => 'javascript:alert(1)']);
 check($a->find('assets', $stCar)['live_youtube_url'] === 'https://www.youtube.com/live/new42', 'watch link: not a web address is refused');
-$stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'https://www.youtube.com/channel/UCabc']);
-check($a->find('assets', $stCarNo)['live_youtube_url'] === 'https://www.youtube.com/channel/UCabc' && str_contains($stCall('GET', '/assets/' . $stCarNo . '/stream', $stEng)->body, 'name="watch_url"'), 'watch link: a car with no stream sets it on its Stream page too');
-$stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => '']);
+$stForm('/garage/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'https://www.youtube.com/channel/UCabc']);
+check($a->find('assets', $stCarNo)['live_youtube_url'] === 'https://www.youtube.com/channel/UCabc' && str_contains($stCall('GET', '/garage/' . $stCarNo . '/stream', $stEng)->body, 'name="watch_url"'), 'watch link: a car with no stream sets it on its Stream page too');
+$stForm('/garage/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => '']);
 check($a->find('assets', $stCarNo)['live_youtube_url'] === null, 'watch link: blank clears it');
-$stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'www.youtube.com/live/stripped99']);
+$stForm('/garage/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'www.youtube.com/live/stripped99']);
 check($a->find('assets', $stCarNo)['live_youtube_url'] === 'https://www.youtube.com/live/stripped99', 'watch link: as a browser sends it (rw.js strips https://), it gets https:// back');
-$stForm('/assets/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'not a web address']);
+$stForm('/garage/' . $stCarNo . '/stream/youtube', $stEng, ['watch_url' => 'not a web address']);
 check($a->find('assets', $stCarNo)['live_youtube_url'] === 'https://www.youtube.com/live/stripped99' && \RaceWorks\Core\Form::webAddress('http://x.example/a') === 'http://x.example/a', 'watch link: still refused when it is not a web address; http:// is kept');
-check(!str_contains($stCall('GET', '/assets/' . $stCar . '/edit', $stEng)->body, 'live_youtube_url'), 'car form: the YouTube live URL field has moved to the Stream page');
+check(!str_contains($stCall('GET', '/garage/' . $stCar . '/edit', $stEng)->body, 'live_youtube_url'), 'car form: the YouTube live URL field has moved to the Stream page');
 
 // Pull feeds.
-$stFeedPost = fn (string $sess, array $post) => $stForm('/assets/' . $stCar . '/stream/feeds', $sess, $post);
+$stFeedPost = fn (string $sess, array $post) => $stForm('/garage/' . $stCar . '/stream/feeds', $sess, $post);
 check($stFeedPost($stView, ['name' => 'Viewer feed'])->status === 403 && !$a->all('SELECT id FROM car_stream_feeds WHERE team_id = :team_id', []), 'pull feeds: a viewer cannot make one');
 $stFeedPost($stEng, ['name' => 'Speedvision', 'for_whom' => 'SV truck, call Dana']);
 $stF1 = $a->one('SELECT * FROM car_stream_feeds WHERE team_id = :team_id AND name = :n', ['n' => 'Speedvision']);
@@ -4536,12 +4536,12 @@ $stFeedPost($stEng, ['name' => '  ']);
 check(count($a->all('SELECT id FROM car_stream_feeds WHERE team_id = :team_id', [])) === 1, 'pull feeds: a blank name is refused');
 $stEngPage = $stPage($stEng);
 $stViewPage = $stPage($stView);
-check(!str_contains($stEngPage, $stP1) && !str_contains($stViewPage, $stP1) && !str_contains($stCall('GET', '/assets/' . $stCar . '/stream.json', $stEng)->body, $stP1), 'pull feeds: the path is on no page and not in stream.json');
+check(!str_contains($stEngPage, $stP1) && !str_contains($stViewPage, $stP1) && !str_contains($stCall('GET', '/garage/' . $stCar . '/stream.json', $stEng)->body, $stP1), 'pull feeds: the path is on no page and not in stream.json');
 check(str_contains($stEngPage, 'SV truck, call Dana') && str_contains($stEngPage, 'data-feed-copy=') && str_contains($stViewPage, 'Speedvision') && !str_contains($stViewPage, 'data-feed-copy=') && !str_contains($stViewPage, '/revoke'), 'pull feeds: everyone sees the list; Copy, Replace and Revoke only for editors');
 check(!str_contains($stViewPage, 'SV truck, call Dana') && !str_contains($stAudits(), 'SV truck, call Dana'), 'pull feeds: who a feed is for (contact details) is for editors only, and not in the log');
 check(str_contains($stEngPage, 'data-row="' . $stF1['id'] . '"') && str_contains($stEngPage, 'data-swipe="left"') && str_contains($stEngPage, 'data-legacy-feed'), 'pull feeds: rows are lists.js rows with swipe actions; the hand-made feed has its row');
 // Copy link: only once the host has said where it is; audited.
-$stLinkPost = fn (string $sess, string $feed) => $stCall('POST', '/assets/' . $stCar . '/stream/feeds/' . $feed . '/link', $sess, null, '{}');
+$stLinkPost = fn (string $sess, string $feed) => $stCall('POST', '/garage/' . $stCar . '/stream/feeds/' . $feed . '/link', $sess, null, '{}');
 check($stLinkPost($stEng, $stF1['id'])->status === 409 && str_contains($stJ($stLinkPost($stEng, $stF1['id']))['error'], 'address'), 'feed link: none before the host reports its address');
 $stStatus2 = $stStatus + ['config' => ['applied_seq' => $stSeq(), 'error' => null], 'pull_base' => 'rtmp://65.191.8.113:1935', 'pull_feeds' => [['id' => $stF1['id'], 'up' => true, 'readers' => 1], ['id' => 'not-a-uuid', 'readers' => 9]], 'overlay' => ['look' => 'c']];
 $stCall('POST', '/api/stream/' . $stCar . '/status', null, $stKey, json_encode($stStatus2));
@@ -4558,8 +4558,8 @@ check(Stream::summary(json_encode(['pull_base' => "rtmp://1.2.3.4:1935\n"]))['pu
 check(Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'pull feed "Speedvision" link copied', 'feed link: copying is audited');
 // Replace link and revoke.
 $stSeqF = $stSeq();
-check($stForm('/assets/' . $stCar . '/stream/feeds/' . $stF1['id'] . '/replace', $stView, [])->status === 403, 'feed replace: not for a viewer');
-$stForm('/assets/' . $stCar . '/stream/feeds/' . $stF1['id'] . '/replace', $stEng, []);
+check($stForm('/garage/' . $stCar . '/stream/feeds/' . $stF1['id'] . '/replace', $stView, [])->status === 403, 'feed replace: not for a viewer');
+$stForm('/garage/' . $stCar . '/stream/feeds/' . $stF1['id'] . '/replace', $stEng, []);
 $stP1b = Crypto::decrypt($a->find('car_stream_feeds', $stF1['id'])['path_enc']);
 check($stP1b !== $stP1 && preg_match('/^pgm-[A-Za-z0-9_-]{32}$/', (string) $stP1b) === 1 && $stSeq() === $stSeqF + 1 && $stJ($stConfig())['pull_feeds'][0]['path'] === $stP1b && $stJ($stConfig())['pull_feeds'][0]['id'] === $stF1['id'], 'feed replace: the same feed gets a new path; the host is told');
 for ($i = 2; $i <= Stream::MAX_FEEDS; $i++) {
@@ -4568,7 +4568,7 @@ for ($i = 2; $i <= Stream::MAX_FEEDS; $i++) {
 $stFeedPost($stEng, ['name' => 'One too many']);
 check((int) $a->value('SELECT COUNT(*) FROM car_stream_feeds WHERE team_id = :team_id AND revoked_at IS NULL', []) === Stream::MAX_FEEDS && !str_contains($stPage($stEng), 'name="for_whom"'), 'pull feeds: at most ' . Stream::MAX_FEEDS . ' at once; the Create form goes away at the limit');
 $stSeqR = $stSeq();
-$stForm('/assets/' . $stCar . '/stream/feeds/' . $stF1['id'] . '/revoke', $stEng, []);
+$stForm('/garage/' . $stCar . '/stream/feeds/' . $stF1['id'] . '/revoke', $stEng, []);
 $stF1r = $a->find('car_stream_feeds', $stF1['id']);
 check($stF1r['path_enc'] === null && $stF1r['revoked_at'] !== null && $stF1r['revoked_by'] !== null && $stSeq() === $stSeqR + 1 && !in_array($stF1['id'], array_column($stJ($stConfig())['pull_feeds'], 'id'), true) && count($stJ($stConfig())['pull_feeds']) === Stream::MAX_FEEDS - 1, 'feed revoke: the path is wiped, the record kept, the host drops it');
 check($stLinkPost($stEng, $stF1['id'])->status === 409 && throws(fn () => Stream::replaceFeedLink($a, Stream::record($a, $stCar), $stF1['id'])) && throws(fn () => Stream::revokeFeed($a, Stream::record($a, $stCar), $stF1['id'], null)), 'feed revoke: a revoked feed has no link and can\'t be replaced or revoked again');
@@ -4593,24 +4593,24 @@ check(!str_contains($stAll, $stP1) && !str_contains($stAll, $stP1b) && !str_cont
 
 // Overlay: the car's look and layout (shared with its OBS page); the host is told.
 $stSeqO = $stSeq();
-check($stForm('/assets/' . $stCar . '/stream/overlay', $stView, ['look' => 'c', 'pos' => 'bl'])->status === 403, 'overlay: not for a viewer');
-$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'bl']);
+check($stForm('/garage/' . $stCar . '/stream/overlay', $stView, ['look' => 'c', 'pos' => 'bl'])->status === 403, 'overlay: not for a viewer');
+$stForm('/garage/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'bl']);
 check($a->find('assets', $stCar)['live_layout'] === '{"hud":{"pos":"bl"}}' && $stSeq() === $stSeqO + 1 && $stJ($stConfig())['overlay'] === ['look' => 'c', 'layout' => ['hud' => ['pos' => 'bl']]], 'overlay: the HUD position goes into the car\'s layout and to the host');
 check(Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'overlay HUD position default → bl', 'overlay: audited in the stream log, in words');
-$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'bl']);
+$stForm('/garage/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'bl']);
 check($stSeq() === $stSeqO + 1, 'overlay: saving the same thing changes nothing');
 $a->update('assets', $stCar, ['live_layout' => '{"hud":{"pos":"bl","scale":0.8},"flagTab":{"y":10}}']);
-$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => '']);
+$stForm('/garage/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => '']);
 check(json_decode($a->find('assets', $stCar)['live_layout'], true) === ['hud' => ['scale' => 0.8], 'flagTab' => ['y' => 10]], 'overlay: the default position clears pos and keeps the rest of the layout');
-$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'nowhere']);
-$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'z', 'pos' => 'bl']);
+$stForm('/garage/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'nowhere']);
+$stForm('/garage/' . $stCar . '/stream/overlay', $stEng, ['look' => 'z', 'pos' => 'bl']);
 check(json_decode($a->find('assets', $stCar)['live_layout'], true) === ['hud' => ['scale' => 0.8], 'flagTab' => ['y' => 10]], 'overlay: an unknown position or look is refused');
-$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'b', 'pos' => 'tl']);
+$stForm('/garage/' . $stCar . '/stream/overlay', $stEng, ['look' => 'b', 'pos' => 'tl']);
 check($a->find('assets', $stCar)['live_look'] === 'b' && json_decode($a->find('assets', $stCar)['live_layout'], true) === ['hud' => ['scale' => 0.8], 'flagTab' => ['y' => 10]] && $stJ($stConfig())['overlay']['look'] === 'b', 'overlay: look B keeps C\'s layout');
-$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'tl']);
+$stForm('/garage/' . $stCar . '/stream/overlay', $stEng, ['look' => 'c', 'pos' => 'tl']);
 check(json_decode($a->find('assets', $stCar)['live_layout'], true) === ['hud' => ['scale' => 0.8, 'pos' => 'tl'], 'flagTab' => ['y' => 10]], 'overlay: back on look C, its layout is all there');
 check(Live::cleanLayout('b', '{"hud": {"pos": "bl"}, "tower": {"y": 5}}')[1] === null && Live::cleanLayout('c', '{"nope": {}}')[1] !== null, 'overlay layout: either look\'s blocks are kept; unknown blocks are still refused');
-$stForm('/assets/' . $stCar . '/stream/overlay', $stEng, ['look' => 'b', 'pos' => '']);
+$stForm('/garage/' . $stCar . '/stream/overlay', $stEng, ['look' => 'b', 'pos' => '']);
 $stSeqE = $stSeq();
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
@@ -4660,13 +4660,13 @@ check(Sentinel::mask('zeus ingest · rtmp://h:1935/live2/abc') === 'zeus ingest 
 $snView = Stream::view($a, Stream::record($a, $stCar))['sentinel'];
 check($snView['state'] === 'drift' && $snView['drift'] === 2 && $snView['start_needed'] === true && $snView['start_url'] === Sentinel::START_URL && $snView['stale'] === false && $snView['checked_age_s'] >= 59 && $snView['pending'] === [], 'sentinel view: drift counted, start needed, fresh');
 check(Sentinel::view($a, $stCar, time() + Sentinel::STALE_S + 120)['stale'] === true, 'sentinel view: a read older than 15 min is stale');
-check(str_contains($stCall('GET', '/assets/' . $stCar . '/stream.json', $stView)->body, '"sentinel":{"state":"drift"') && str_contains($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng)->body, '"start_needed":true'), 'sentinel: stream.json and the run sheet\'s poll carry it, for viewers too');
+check(str_contains($stCall('GET', '/garage/' . $stCar . '/stream.json', $stView)->body, '"sentinel":{"state":"drift"') && str_contains($stCall('GET', '/strategy/' . $stPlan . '/state', $stEng)->body, '"start_needed":true'), 'sentinel: stream.json and the run sheet\'s poll carry it, for viewers too');
 check(str_contains($stPage($stEng), 'class="sentinel-panel" data-can-edit="1"') && str_contains($stPage($stView), 'class="sentinel-panel"></div>'), 'sentinel: the Stream page has the section, with the buttons for editors only');
 
 // Check now and Apply: sheet-edit permission, JSON, audited, one per press.
-$snPost = fn (?string $sess, string $kind, array $body = []) => $stCall('POST', '/assets/' . $stCar . '/sentinel/' . $kind, $sess, null, json_encode($body));
+$snPost = fn (?string $sess, string $kind, array $body = []) => $stCall('POST', '/garage/' . $stCar . '/sentinel/' . $kind, $sess, null, json_encode($body));
 check($snPost($stView, 'check')->status === 403 && $snPost($stEng, 'check', [])->status === 200, 'sentinel check: a viewer cannot; an engineer can');
-check($stCall('POST', '/assets/' . $stCar . '/sentinel/check', $stEng, null, '{}', null)->status === 419, 'sentinel check: the form token is needed');
+check($stCall('POST', '/garage/' . $stCar . '/sentinel/check', $stEng, null, '{}', null)->status === 419, 'sentinel check: the form token is needed');
 $snPost($stEng, 'check');
 check((int) $a->value("SELECT COUNT(*) FROM sentinel_commands WHERE team_id = :team_id AND kind = 'sentinel_check'", []) === 1, 'sentinel check: a second press while one is pending is the same command');
 check(Stream::describeAudit(Stream::auditEntries($a, $stRec['id'])[0], 'UTC') === 'Sentinel Check now sent', 'sentinel check: audited on the stream');
@@ -4796,11 +4796,11 @@ use RaceWorks\Resources;
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 
 // The up-link goes to the last item of the trail; ancestors come before it.
-$up = nav_up([['Garage', '/garage'], ['Sets & <wheels>', '/garage/sets?type=t1']]);
-check(str_contains($up, '<a class="up" href="/garage/sets?type=t1" tabindex="-1" aria-hidden="true">'), 'the chevron goes to the parent');
-check(str_contains($up, '<a href="/garage/sets?type=t1" class="parent" rel="up">Sets &amp; &lt;wheels&gt;</a>'), 'the parent link is the last item, escaped');
-check(str_contains($up, '<span class="anc"><a href="/garage">Garage</a>'), 'ancestors come before the parent');
-check(strpos($up, '/garage"') < strpos($up, 'class="parent"'), 'the trail reads top first');
+$up = nav_up([['Garage', '/parts'], ['Sets & <wheels>', '/parts/sets?type=t1']]);
+check(str_contains($up, '<a class="up" href="/parts/sets?type=t1" tabindex="-1" aria-hidden="true">'), 'the chevron goes to the parent');
+check(str_contains($up, '<a href="/parts/sets?type=t1" class="parent" rel="up">Sets &amp; &lt;wheels&gt;</a>'), 'the parent link is the last item, escaped');
+check(str_contains($up, '<span class="anc"><a href="/parts">Garage</a>'), 'ancestors come before the parent');
+check(strpos($up, '/parts"') < strpos($up, 'class="parent"'), 'the trail reads top first');
 check(nav_up([]) === '', 'no trail, no up-link');
 $upC = nav_up([['COTA <6h>', '/events/1/strategy']], true);
 check(str_contains($upC, 'class="nav-up nav-up-compact"'), 'the run sheet strip gets the compact up-link');
@@ -4843,16 +4843,16 @@ $cases = [
 	['layouts', null, ['id' => 't1', 'name' => 'VIR'], '/tracks/t1'],
 	['series', null, null, '/series'],
 	['people', null, null, '/people'], ['people', ['id' => 'p1', 'first_name' => 'A', 'last_name' => 'B', 'nickname' => null], null, '/people/p1'],
-	['assets', null, null, '/assets'], ['assets', ['id' => 'a1', 'nickname' => '979'], null, '/assets/a1'],
+	['assets', null, null, '/garage'], ['assets', ['id' => 'a1', 'nickname' => '979'], null, '/garage/a1'],
 	['events', null, null, '/events'], ['events', $evRow, null, '/events/e1'],
 	['entries', null, $evRow, '/events/e1'], ['assignments', null, $evRow, '/events/e1/roster'], ['sessions', null, $evRow, '/events/e1/sessions'],
 	['links', null, $evRow, '/events/e1/logistics'], ['travel', null, $evRow, '/events/e1/logistics'], ['lodging', null, $evRow, '/events/e1/logistics'],
 	['days', null, $evRow, '/events/e1/logistics'], ['schedule', null, $evRow, '/events/e1/logistics'], ['meals', null, $evRow, '/events/e1/logistics'],
 	['blocks', null, $evRow, '/events/e1/logistics'], ['blocks', null, null, '/settings/blocks'],
 	['guests', null, ['id' => 'lo1', 'event_id' => $navEvent], '/events/' . $navEvent . '/logistics'],
-	['part-types', null, null, '/garage/types'], ['fuel-jugs', null, null, '/garage/jugs'],
-	['parts', null, null, '/garage'], ['parts', ['id' => 'pa1', 'serial' => 'S-1'], null, '/parts/pa1'],
-	['sets', null, null, '/garage/sets'], ['sets', ['id' => 's1', 'name' => 'Front A'], null, '/sets/s1'],
+	['part-types', null, null, '/parts/types'], ['fuel-jugs', null, null, '/parts/jugs'],
+	['parts', null, null, '/parts'], ['parts', ['id' => 'pa1', 'serial' => 'S-1'], null, '/parts/pa1'],
+	['sets', null, null, '/parts/sets'], ['sets', ['id' => 's1', 'name' => 'Front A'], null, '/sets/s1'],
 	['job-lists', null, null, '/jobs'], ['job-lists', ['id' => 'l1', 'title' => 'Prep'], null, '/job-lists/l1'],
 	['jobs', null, ['id' => 'l1', 'title' => 'Prep'], '/job-lists/l1'],
 	['checklist-templates', null, null, '/checklists'], ['setup-templates', null, null, '/setups/templates'],
@@ -5015,13 +5015,13 @@ check($a->find('job_lists', $lsList)['archived_at'] !== null, 'bulk: a job list 
 $lsPost('/job-lists/bulk', ['action' => 'restore', 'ids' => [$lsList], 'back' => '/jobs'], $lsEng);
 check($a->find('job_lists', $lsList)['archived_at'] === null, 'bulk: ... and its Undo restores it');
 $lsPart = $a->insert('parts', ['part_type_id' => $tireType, 'serial' => 'LS-1', 'initial_km' => 0]);
-$lsPost('/parts/bulk', ['action' => 'retire', 'ids' => [$lsPart], 'back' => '/garage'], $lsEng);
+$lsPost('/parts/bulk', ['action' => 'retire', 'ids' => [$lsPart], 'back' => '/parts'], $lsEng);
 $lsRetired = $a->find('parts', $lsPart)['retired_on'];
-$lsPost('/parts/bulk', ['action' => 'unretire', 'ids' => [$lsPart], 'back' => '/garage'], $lsEng);
+$lsPost('/parts/bulk', ['action' => 'unretire', 'ids' => [$lsPart], 'back' => '/parts'], $lsEng);
 check($lsRetired !== null && $a->find('parts', $lsPart)['retired_on'] === null, 'bulk: a part retires today and is put back in use');
 $a->update('parts', $lsPart, ['retired_on' => '2026-10-01']);
-$lsPost('/parts/bulk', ['action' => 'unretire', 'ids' => [$lsPart], 'back' => '/garage'], $lsEng);
-$lsPost('/parts/bulk', ['action' => 'undo', 'token' => $lsToken(), 'back' => '/garage'], $lsEng);
+$lsPost('/parts/bulk', ['action' => 'unretire', 'ids' => [$lsPart], 'back' => '/parts'], $lsEng);
+$lsPost('/parts/bulk', ['action' => 'undo', 'token' => $lsToken(), 'back' => '/parts'], $lsEng);
 check($a->find('parts', $lsPart)['retired_on'] === '2026-10-01', 'Undo of Put back in use restores the original retire date');
 Auth::reset();
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
@@ -5418,6 +5418,66 @@ check($dsDb->query('SELECT COUNT(*) FROM schema_migrations WHERE version = ' . $
 	'demo seed: on a database that is not the demo\'s, runs no migration');
 check($dsOther['code'] !== 0 && str_contains($dsOther['err'], 'other team') && $dsState()['teams'] !== null && str_contains((string) $dsState()['teams'], '01a20000-0000-7000-8000-0000000000bb') && $dsState()['strategy_laps'] === 167 + 121,
 	'demo seed: refuses a database that holds another team, and changes nothing');
+
+// ── Dashboard: phase and what it shows ──────────────────────────────────────
+
+use RaceWorks\Dashboard;
+
+$dbEv = ['start_date' => '2031-05-09', 'end_date' => '2031-05-11'];
+$dbRace = fn (string $start, ?string $retired = null, string $mode = 'race') => ['mode' => $mode, 'race_start_at' => $start, 'race_length_ms' => 3600000, 'retired_at' => $retired];
+check(Dashboard::phase($dbEv, '2031-05-08', [], '2031-05-08 12:00:00') === 'planning', 'dashboard: before the event is planning');
+check(Dashboard::phase($dbEv, '2031-05-12', [], '2031-05-12 12:00:00') === 'post', 'dashboard: after the event is post-race');
+check(Dashboard::phase($dbEv, '2031-05-10', [], '2031-05-10 12:00:00') === 'track', 'dashboard: during the event with no run sheets is race day');
+check(Dashboard::phase($dbEv, '2031-05-10', [$dbRace('2031-05-10 14:00:00')], '2031-05-10 14:30:00') === 'track', 'dashboard: race day while the race is running');
+check(Dashboard::phase($dbEv, '2031-05-10', [$dbRace('2031-05-10 14:00:00')], '2031-05-10 15:00:00') === 'post', 'dashboard: post-race once the race clock has run out');
+check(Dashboard::phase($dbEv, '2031-05-10', [$dbRace('2031-05-10 14:00:00', '2031-05-10 14:20:00')], '2031-05-10 14:21:00') === 'post', 'dashboard: post-race once the car is marked retired');
+check(Dashboard::phase($dbEv, '2031-05-10', [$dbRace('2031-05-10 09:00:00', null, 'practice')], '2031-05-10 15:00:00') === 'track', 'dashboard: a finished practice sheet doesn\'t end race day');
+check(Dashboard::phase($dbEv, '2031-05-10', [$dbRace('2031-05-10 10:00:00'), $dbRace('2031-05-11 10:00:00')], '2031-05-10 15:00:00') === 'track', 'dashboard: with two races, race day lasts until the last one is over');
+
+Auth::reset();
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+$dbPerson = $a->insert('people', ['first_name' => 'Dash', 'is_crew' => 1]);
+(new ReflectionProperty(Auth::class, 'membership'))->setValue(null, ['role' => 'crew', 'person_id' => $dbPerson]);
+$dbE = $a->insert('events', ['name' => 'Dash weekend', 'start_date' => '2031-05-09', 'end_date' => '2031-05-11']);
+$a->insert('event_assignments', ['event_id' => $dbE, 'person_id' => $dbPerson, 'position' => 'Mechanic', 'pit_duty' => 'Fuel']);
+$dbCk = $a->insert('checklists', ['title' => 'Car prep', 'event_id' => $dbE, 'used_when' => 'track']);
+$a->insert('checklist_items', ['checklist_id' => $dbCk, 'label' => 'Torque wheels', 'status' => 'ok', 'sort_order' => 0], false);
+$a->insert('checklist_items', ['checklist_id' => $dbCk, 'label' => 'Fuel', 'sort_order' => 1], false);
+$a->insert('checklists', ['title' => 'Unlabelled', 'event_id' => $dbE]);
+$dbTpl = $a->insert('checklists', ['title' => 'Race morning', 'is_template' => 1, 'used_when' => 'track']);
+$dbPlan = $a->insert('job_lists', ['title' => 'Book hotel', 'event_id' => $dbE, 'used_when' => 'planning']);
+$dbPost = $a->insert('job_lists', ['title' => 'Unload', 'event_id' => $dbE, 'used_when' => 'post']);
+$dbJob = $a->insert('jobs', ['list_id' => $dbPost, 'title' => 'Wash the car', 'assignee_person_id' => $dbPerson]);
+
+$g = Dashboard::gather('2031-05-10', '2031-05-10 15:00:00');
+check($g['focus']['id'] === $dbE && $g['phase'] === 'track', 'dashboard: an event underway is in focus on race day');
+check(array_column($g['lists'], 'title') === ['Car prep'] && $g['lists'][0]['done'] === 1 && $g['lists'][0]['total'] === 2,
+	'dashboard: race day shows only lists marked for the track, with progress');
+check(array_column($g['templates'], 'title') === ['Race morning'], 'dashboard: race-day templates are offered to start');
+check($g['me']['position'] === 'Mechanic' && $g['me']['pit_duty'] === 'Fuel', 'dashboard: shows your place on the roster');
+check(array_column($g['myJobs'], 'title') === ['Wash the car'], 'dashboard: my jobs are the open ones assigned to me');
+
+$g = Dashboard::gather('2031-05-01', '2031-05-01 15:00:00');
+check($g['focus']['id'] === $dbE && $g['phase'] === 'planning' && array_column($g['lists'], 'title') === ['Book hotel'] && isset($g['openItems']),
+	'dashboard: before the event, planning lists and open items');
+
+$a->insert('strategy_plans', ['event_id' => $dbE, 'name' => 'Race', 'mode' => 'race', 'race_start_at' => '2031-05-10 13:00:00', 'race_length_ms' => 3600000,
+	'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$g = Dashboard::gather('2031-05-10', '2031-05-10 15:00:00');
+check($g['phase'] === 'post' && array_column($g['lists'], 'title') === ['Unload'] && $g['notesOpen'] === 0,
+	'dashboard: once the last race is over, the post-race lists');
+$g = Dashboard::gather('2031-05-10', '2031-05-10 13:30:00');
+check($g['phase'] === 'track' && count($g['plans']) === 1 && $g['plans'][0]['state'] === 'Running', 'dashboard: today\'s run sheet shows as running');
+
+$g = Dashboard::gather('2031-05-20', '2031-05-20 15:00:00');
+check($g['focus']['id'] === $dbE && $g['phase'] === 'post', 'dashboard: an ended event stays in focus while its post-race list is unfinished');
+$a->update('jobs', $dbJob, ['status' => 'done']);
+$g = Dashboard::gather('2031-05-20', '2031-05-20 15:00:00');
+check(($g['focus']['id'] ?? null) !== $dbE && $g['myJobs'] === [], 'dashboard: ...and lets go once it is done');
+$g = Dashboard::gather('2031-05-13', '2031-05-13 15:00:00');
+check($g['focus']['id'] === $dbE && $g['phase'] === 'post', 'dashboard: an event that ended in the last few days is in focus for the debrief');
+Auth::reset();
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

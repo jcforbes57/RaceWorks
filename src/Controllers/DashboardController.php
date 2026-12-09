@@ -5,50 +5,47 @@ namespace RaceWorks\Controllers;
 
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Time;
+use RaceWorks\Dashboard;
 use RaceWorks\Garage;
 
+/**
+ * The dashboard: the event that matters now and what this person should be
+ * doing about it (see Dashboard for how the phase is chosen), then the
+ * wider picture on the side.
+ */
 final class DashboardController {
 	public function index(Request $request): string {
 		$s = scope();
-		$today = Time::local(Time::nowUtc(), tz(), 'Y-m-d');
+		$now = Time::nowUtc();
+		$today = Time::local($now, tz(), 'Y-m-d');
+		$data = Dashboard::gather($today, $now);
 
-		$events = $s->all(
-			"SELECT e.*, t.name AS track_name, t.short_name AS track_short, sr.short_name AS series_short
-			 FROM events e
-			 LEFT JOIN tracks t ON t.id = e.track_id
-			 LEFT JOIN series sr ON sr.id = e.series_id
-			 WHERE e.team_id = :team_id AND e.end_date >= :today AND e.status <> 'cancelled'
-			 ORDER BY e.start_date LIMIT 6",
-			['today' => $today],
+		$focusId = $data['focus']['id'] ?? '';
+		$upcoming = $s->all(
+			"SELECT e.id, e.name, e.start_date, e.end_date, e.status, t.name AS track_name, t.short_name AS track_short
+			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id
+			 WHERE e.team_id = :team_id AND e.end_date >= :today AND e.status <> 'cancelled' AND e.id <> :focus
+			 ORDER BY e.start_date LIMIT 5",
+			['today' => $today, 'focus' => $focusId],
 		);
-		$next = $events[0] ?? null;
-		$openItems = $next ? EventsController::openItems($next) : [];
-
-		$cars = $s->all("SELECT * FROM assets WHERE team_id = :team_id AND kind = 'car' AND is_active = 1 ORDER BY nickname");
-		$garage = Garage::make();
-		$distances = $garage->assetDistances(array_column($cars, 'id'));
 
 		// Parts that need a look: past/near life or worn to the limit.
 		$attention = array_values(array_filter(
-			$garage->parts('AND p.retired_on IS NULL'),
+			Garage::make()->parts('AND p.retired_on IS NULL'),
 			fn ($p) => $p['flags'] !== [],
 		));
 
-		$recent = $s->all(
+		$recent = can('core.edit') ? $s->all(
 			'SELECT a.*, u.name AS user_name FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
-			 WHERE a.team_id = :team_id ORDER BY a.created_at DESC LIMIT 12'
-		);
+			 WHERE a.team_id = :team_id ORDER BY a.created_at DESC LIMIT 8'
+		) : [];
 
-		return view('dashboard', [
+		return view('dashboard', $data + [
 			'title' => 'Dashboard',
 			'nav' => 'dashboard',
-			'events' => $events,
-			'next' => $next,
-			'openItems' => $openItems,
 			'today' => $today,
-			'cars' => $cars,
-			'distances' => $distances,
-			'attention' => array_slice($attention, 0, 12),
+			'upcoming' => $upcoming,
+			'attention' => array_slice($attention, 0, 10),
 			'recent' => $recent,
 		]);
 	}

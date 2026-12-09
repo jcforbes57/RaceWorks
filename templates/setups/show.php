@@ -1,7 +1,7 @@
 <?php
 use RaceWorks\SetupSheet;
 ?>
-<?= page_head($setup['name'], [['Setups', '/setups'], [$setup['nickname'], '/assets/' . $setup['asset_id']]], [
+<?= page_head($setup['name'], [['Setups', '/setups'], [$setup['nickname'], '/garage/' . $setup['asset_id']]], [
 	'after_title' => ' <span class="mode-tag kind-' . e($setup['kind']) . '">' . e(\RaceWorks\Controllers\SetupsController::KIND_LABELS[$setup['kind']] ?? $setup['kind']) . '</span>',
 	'meta' => e(fmt_dt($setup['created_at'], null, 'D M j, Y g:i A')) . ($setup['author'] ? ' by ' . e($setup['author']) : '')
 		. ($setup['event_name'] ? '<span class="sep">/</span><a href="' . e(url('/events/' . $setup['event_id'])) . '">' . e($setup['event_name']) . '</a>' : '')

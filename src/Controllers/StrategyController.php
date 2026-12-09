@@ -418,7 +418,7 @@ final class StrategyController {
 				'folds' => Auth::userId() !== null ? \RaceWorks\UserPrefs::get(db(), Auth::userId(), \RaceWorks\UserPrefs::SHEET_FOLDS) : null,
 				// Where the sheet's inputs are edited, for windows that link to them (null: this person cannot edit them).
 				'links' => ['plan' => can('strategy.edit') ? url('/plans/' . $plan['id'] . '/edit') : null,
-					'car' => $entry && can('core.edit') ? url('/assets/' . $entry['asset_id'] . '/edit') : null,
+					'car' => $entry && can('core.edit') ? url('/garage/' . $entry['asset_id'] . '/edit') : null,
 					'event' => can('core.edit') ? url('/events/' . $event['id'] . '/edit') : null,
 					'pitStops' => url('/strategy/' . $plan['id'] . '/pit-stops.json')],
 				'revision' => (int) $plan['revision'],
