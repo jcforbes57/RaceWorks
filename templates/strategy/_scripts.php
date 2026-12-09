@@ -69,6 +69,7 @@ $scripts = [
 	['sheet-inline', $S, 'always'],
 	['lap-entry', $S, 'always'],
 	['sheet-sync', $S, 'always'],
+	['windows/laps', $S, 'always'],
 	['strategy', $S, 'always'],
 	['stop-records-core', $S, 'always'],
 	['plan-inputs-core', $S, 'always'],
