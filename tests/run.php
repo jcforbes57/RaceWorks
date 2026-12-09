@@ -5410,7 +5410,12 @@ check($dsSim['code'] === 0 && $dsLaps('01a229e5-92f3-795d-a429-787bf4bc880d') ==
 	'demo seed: a sim cuts its race back to the lap (its two pace rows kept), the other race whole');
 check($dsRun()['code'] === 0 && $dsState() === $dsOnce, 'demo seed: seeding again after a sim gives the finished demo back');
 $dsDb->exec("INSERT INTO teams (id, name, timezone, distance_unit, created_at, updated_at) VALUES ('01a20000-0000-7000-8000-0000000000bb', 'Real team', 'UTC', 'mi', UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+// A migration still pending on that database stays pending: the seed refuses before migrating.
+$dsLastMigration = $dsDb->query('SELECT MAX(version) FROM schema_migrations')->fetchColumn();
+$dsDb->exec('DELETE FROM schema_migrations WHERE version = ' . $dsDb->quote((string) $dsLastMigration));
 $dsOther = $dsRun();
+check($dsDb->query('SELECT COUNT(*) FROM schema_migrations WHERE version = ' . $dsDb->quote((string) $dsLastMigration))->fetchColumn() == 0,
+	'demo seed: on a database that is not the demo\'s, runs no migration');
 check($dsOther['code'] !== 0 && str_contains($dsOther['err'], 'other team') && $dsState()['teams'] !== null && str_contains((string) $dsState()['teams'], '01a20000-0000-7000-8000-0000000000bb') && $dsState()['strategy_laps'] === 167 + 121,
 	'demo seed: refuses a database that holds another team, and changes nothing');
 

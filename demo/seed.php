@@ -49,13 +49,14 @@ if (!preg_match('/^[A-Za-z0-9_]+$/', $name)) {
 }
 $server = new PDO('mysql:host=' . config('db.host', 'localhost') . ';port=' . (int) config('db.port', 3306), (string) config('db.user', ''), (string) config('db.pass', ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $server->exec("CREATE DATABASE IF NOT EXISTS `$name` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-(new Migrator(db(), RW_ROOT . '/migrations'))->migrate();
-
+// Checked before anything is written, migrations included: a database with any other team is not the demo's.
 $team = demo_id('team');
-$others = (int) db()->value('SELECT COUNT(*) FROM teams WHERE id <> :id', ['id' => $team]);
+$hasTeams = (int) db()->value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'teams'") > 0;
+$others = $hasTeams ? (int) db()->value('SELECT COUNT(*) FROM teams WHERE id <> :id', ['id' => $team]) : 0;
 if ($others > 0) {
 	demo_fail("database '$name' holds $others other team(s); the demo seeds only an empty database or its own.");
 }
+(new Migrator(db(), RW_ROOT . '/migrations'))->migrate();
 
 // Clear the demo's earlier rows: every table's rows of the demo team, its logins, and the shared caches.
 $emails = ['demo@demo.local', 'shots@demo.local'];
