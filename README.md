@@ -72,6 +72,9 @@ RW_TEST_STRICT=1 php tests/run.php     # tests/php/unit/ (no database), then the
   (`RW_TEST_TIMEOUT_S`, default 480).
   - A pure rule's test goes in `tests/php/unit/<area>.php`, with `check()` from `tests/php/_check.php`.
 - `tests/browser/` holds the Playwright tests; run them before a release.
+  - `sheet-snapshot.browser.js`: the run sheet and control screen drawn from a recording, with the clock stopped. A
+    change that only moves code must draw byte-identical HTML. Record on the base, replay there, then compare; see its
+    header.
 - `python3 tests/mutate.py` breaks the lines a branch changed, one at a time, and runs that file's tests: a mutant that
   survives is a line no test guards. Dev machine only; run it once per PR before review. See its header for options.
 - Where each fixture came from: `tests/fixtures/README.md`.
