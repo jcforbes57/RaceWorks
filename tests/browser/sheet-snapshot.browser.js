@@ -2,7 +2,9 @@
 // between files). The pages load with the clock fixed, sockets closed and every data request answered from a recording,
 // so two runs over the same recording draw the same HTML; a change that draws anything differently shows as a diff.
 //
-//   RW_BASE, RW_EMAIL, RW_PASSWORD, RW_PLAN as in _live.js; RW_SNAPSHOT_DIR=<dir> holds the recording and the snapshots.
+//   RW_BASE, RW_EMAIL, RW_PASSWORD as in _live.js; RW_SNAPSHOT_DIR=<dir> holds the recording and the snapshots.
+//   RW_PLAN=<id>[,<id>...]     the sheets to draw. With the demo: race 2 live at lap 64 (a pit row with no driver) and
+//                              race 1 finished, which between them draw every Summary card.
 //   RW_SNAPSHOT_RECORD=1         record: load the pages live and save every data reply (and the clock) in the dir
 //   RW_SNAPSHOT_NAME=<name>      the snapshot's name (default "snapshot"): <dir>/<name>-sheet.html, <name>-screen.html
 //   RW_SNAPSHOT_BASELINE=<name>  compare with that earlier snapshot: any difference fails, with the first line that differs
@@ -27,7 +29,13 @@ const DIR = process.env.RW_SNAPSHOT_DIR;
 const RECORD = !!process.env.RW_SNAPSHOT_RECORD;
 const NAME = process.env.RW_SNAPSHOT_NAME || 'snapshot';
 const REC_FILE = path.join(DIR, 'recording.json');
-const PAGES = { sheet: '/strategy/' + process.env.RW_PLAN, screen: '/strategy/' + process.env.RW_PLAN + '/screen' };
+const PLANS = process.env.RW_PLAN.split(',');
+const PAGES = {};
+PLANS.forEach((id, i) => {
+	const pre = PLANS.length > 1 ? 'plan' + (i + 1) + '-' : '';
+	PAGES[pre + 'sheet'] = '/strategy/' + id;
+	PAGES[pre + 'screen'] = '/strategy/' + id + '/screen';
+});
 // Files the tree under test serves; everything else is data, answered from the recording.
 const ASSET = /\.(js|css|png|svg|jpg|jpeg|gif|webp|ico|woff2?|ttf|map)(\?|$)/;
 
@@ -98,12 +106,17 @@ const SERIALIZE = () => {
 async function snapshot(browser, label) {
 	const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
 	const page = await context.newPage();
+	// A page that drew with an error is not a baseline: an uncaught error, a console error (safely() and RWWindows log
+	// the part that failed) or the sheet's "could not be drawn" banner fails the run.
 	const errors = [];
-	page.on('pageerror', (e) => errors.push(e.message));
-	let inflight = 0;
-	page.on('request', () => { inflight++; });
-	page.on('requestfinished', () => { inflight--; });
-	page.on('requestfailed', () => { inflight--; });
+	page.on('pageerror', (e) => errors.push('page error: ' + e.message));
+	// A missing optional file (a sheet with no pit-stops.json answers 404) is the recording's data, not a drawing error.
+	page.on('console', (m) => { if (m.type() === 'error' && !/^Failed to load resource/.test(m.text())) { errors.push('console error: ' + m.text().split('\n')[0]); } });
+	// A request is answered once its response arrives: a page that never reads a 404's body never finishes the request.
+	const waiting = new Set();
+	page.on('request', (r) => { waiting.add(r); });
+	page.on('response', (r) => { waiting.delete(r.request()); });
+	page.on('requestfailed', (r) => { waiting.delete(r); });
 	// The page's clock stands still and moves only by settle(): every timer, animation frame and Date.now() fires at the
 	// same page time on every run, between the same replies.
 	await page.clock.install({ time: rec.at - 1000 });
@@ -123,14 +136,14 @@ async function snapshot(browser, label) {
 	// Page time moves in steps; before each step every request the page has made is answered and handled.
 	const settle = async (ms) => {
 		for (let t = 0; t <= ms; t += 250) {
-			do { await page.waitForTimeout(40); } while (inflight > 0);
+			do { await page.waitForTimeout(40); } while (waiting.size > 0);
 			await page.waitForTimeout(40);
 			if (t < ms) { await page.clock.runFor(250); }
 		}
 	};
 	await page.waitForFunction(() => window.RWWindows && window.RWHub);
 	await settle(6000);
-	if (label === 'screen') {
+	if (label.endsWith('screen')) {
 		// Every registered window, opened in turn, so each one's body is in the snapshot.
 		const ids = await page.evaluate(() => RWWindows.list().map((d) => d.id));
 		for (const id of ids) {
@@ -139,6 +152,8 @@ async function snapshot(browser, label) {
 		}
 		await settle(2000);
 	}
+	const banner = await page.evaluate(() => { const b = document.getElementById('sheet-error'); return b && !b.hidden ? b.textContent : ''; });
+	if (banner) { errors.push('banner: ' + banner); }
 	const html = await page.evaluate(SERIALIZE);
 	await context.close();
 	return { html, errors };
