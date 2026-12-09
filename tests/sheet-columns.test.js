@@ -41,12 +41,28 @@ test('the logger channels the plan picked sit before Notes', () => {
 	assert.strictEqual(cols[cols.length - 2][1]({ raceLap: 4 }), '');
 });
 
+test('a logger value under 100 shows two decimals, from 100 none; a live logger reads by the telemetry lap', () => {
+	const plan = { fueling: 'rig', data_columns: ['v'], logger: { live: false, laps: { 1: { v: 99.456 }, 2: { v: 100 } } } };
+	const col = columns('practice', null, plan).buildCols(false).find((c) => c[0] === 'v');
+	assert.strictEqual(col[1]({ raceLap: 1 }), '99.46');
+	assert.strictEqual(col[1]({ raceLap: 2 }), '100');
+	const live = { fueling: 'rig', data_columns: ['v'], logger: { live: true, byTelemetry: { t9: { v: 1.5 } } } };
+	const lcol = columns('practice', null, live).buildCols(false).find((c) => c[0] === 'v');
+	assert.strictEqual(lcol[1]({ telemetry_lap_id: 't9', raceLap: 1 }), '1.50');
+	assert.strictEqual(lcol[1]({ telemetry_lap_id: 't8', raceLap: 1 }), '');
+});
+
 test('fuel and laps to reserve band at the defaults until the summary has thresholds', () => {
 	const c = columns('race');
 	assert.strictEqual(c.fuelBand(21).bg, GREEN);
 	assert.strictEqual(c.fuelBand(20).bg, YELLOW);
 	assert.strictEqual(c.lapsBand(11).bg, GREEN);
 	assert.strictEqual(c.lapsBand(10).bg, YELLOW);
+	// Below the danger line the colour shades from yellow toward red.
+	assert.strictEqual(c.fuelBand(15).bg, YELLOW);
+	assert.notStrictEqual(c.fuelBand(5).bg, YELLOW);
+	assert.strictEqual(c.lapsBand(8).bg, YELLOW);
+	assert.notStrictEqual(c.lapsBand(3).bg, YELLOW);
 	const t = columns('race', { fuelWarn: 30, fuelDanger: 10, lapsWarn: 6, lapsDanger: 2 });
 	assert.strictEqual(t.fuelBand(25).bg, YELLOW);
 	assert.strictEqual(t.lapsBand(7).bg, GREEN);
