@@ -53,6 +53,7 @@ $scripts = [
 	['sheet-columns', $S, 'always'],
 	['sheet-race-core', $S, 'always'],
 	['sheet-race', $S, 'always'],
+	['sheet-figures', $S, 'always'],
 	['strategy', $S, 'always'],
 	['stop-records-core', $S, 'always'],
 	['plan-inputs-core', $S, 'always'],
