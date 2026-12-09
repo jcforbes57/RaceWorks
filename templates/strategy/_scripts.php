@@ -50,6 +50,7 @@ $scripts = [
 	['fuel-cmd', $S, 'always'],
 	['window-goto', $S, 'always'],
 	['card-links-core', $S, 'always'],
+	['sheet-columns', $S, 'always'],
 	['strategy', $S, 'always'],
 	['stop-records-core', $S, 'always'],
 	['plan-inputs-core', $S, 'always'],
