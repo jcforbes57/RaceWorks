@@ -71,7 +71,7 @@ final class App {
 		if (empty($options['public'])) {
 			if (!$signedIn) {
 				if ($request->wantsJson()) {
-					return Response::json(['error' => 'signed_out'], 401);
+					return Response::error('You\'re signed out.', 401, ['code' => 'signed_out']);
 				}
 				$next = $request->path . ($request->allQuery() ? '?' . http_build_query($request->allQuery()) : '');
 				return Response::redirect('/login?' . http_build_query(['next' => $next]));
@@ -112,7 +112,7 @@ final class App {
 
 	private static function error(Request $request, int $status, string $message): Response {
 		if ($request->wantsJson()) {
-			return Response::json(['error' => $message], $status);
+			return Response::error($message, $status);
 		}
 		try {
 			$html = View::render('errors/error', [

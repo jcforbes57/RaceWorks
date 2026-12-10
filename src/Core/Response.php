@@ -33,6 +33,14 @@ final class Response {
 		);
 	}
 
+	/**
+	 * A JSON error reply. message: a sentence for the person (public/js/rw.js shows it as it is). extra: more keys,
+	 * such as 'code' for a script that acts on the refusal ('conflict', 'not_writer', 'signed_out') and its details.
+	 */
+	public static function error(string $message, int $status, array $extra = []): self {
+		return self::json(['error' => $message] + $extra, $status);
+	}
+
 	public static function download(string $body, string $filename, string $type = 'text/csv'): self {
 		$safe = preg_replace('/[^A-Za-z0-9._-]+/', '_', $filename);
 		return new self($body, 200, [

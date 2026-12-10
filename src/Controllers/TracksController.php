@@ -71,7 +71,7 @@ final class TracksController {
 		$now = (int) round(microtime(true) * 1000);
 		$errors = TrackSectors::save(scope(), $track, $request->json() ?? [], $now);
 		if ($errors) {
-			return Response::json(['error' => implode(' ', $errors), 'errors' => $errors], $errors === [TrackSectors::CONFLICT] ? 409 : 422);
+			return Response::error(implode(' ', $errors), $errors === [TrackSectors::CONFLICT] ? 409 : 422, ['errors' => $errors]);
 		}
 		$track = scope()->findOrFail('tracks', $id);
 		return Response::json(['ok' => true] + TrackSectors::document(scope(), $track, $now, false) + ['version' => TrackSectors::version(scope(), $track)]);

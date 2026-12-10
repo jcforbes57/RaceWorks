@@ -218,7 +218,7 @@ final class JobsController {
 			['list' => $list['id'], 'parent' => $parent],
 		);
 		if (!$ids || array_diff($ids, $level)) {
-			return Response::json(['error' => 'Those jobs aren\'t one level of this list.'], 400);
+			return Response::error('Those jobs aren\'t one level of this list.', 400);
 		}
 		scope()->transaction(function ($s) use ($ids) {
 			foreach ($ids as $i => $jobId) {

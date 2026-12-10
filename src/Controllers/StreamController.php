@@ -39,7 +39,7 @@ final class StreamController {
 		try {
 			Stream::storeStatus(db(), $record['id'], $request->body());
 		} catch (\InvalidArgumentException $e) {
-			return Response::json(['error' => $e->getMessage()], strlen($request->body()) > Stream::MAX_STATUS_BYTES ? 413 : 400);
+			return Response::error($e->getMessage(), strlen($request->body()) > Stream::MAX_STATUS_BYTES ? 413 : 400);
 		}
 		return Response::json(['ok' => true]);
 	}
@@ -48,13 +48,13 @@ final class StreamController {
 	private function host(Request $request, string $id): array|Response {
 		$key = Stream::bearer($request->header('Authorization'));
 		if ($key === '') {
-			return Response::json(['error' => 'A stream key is needed (Authorization: Bearer).'], 401);
+			return Response::error('A stream key is needed (Authorization: Bearer).', 401);
 		}
 		$record = Stream::recordForHost(db(), $id);
 		if ($record === null) {
-			return Response::json(['error' => 'No stream for this car.'], 404);
+			return Response::error('No stream for this car.', 404);
 		}
-		return Stream::keyMatches($record, $key) ? $record : Response::json(['error' => 'Unknown stream key.'], 401);
+		return Stream::keyMatches($record, $key) ? $record : Response::error('Unknown stream key.', 401);
 	}
 
 	// ── People ──────────────────────────────────────────────────────────────
@@ -73,7 +73,7 @@ final class StreamController {
 				in_array($str('confirm'), ['1', 'true'], true), Auth::userId(),
 			);
 		} catch (\InvalidArgumentException $e) {
-			return Response::json(['error' => $e->getMessage()], 422);
+			return Response::error($e->getMessage(), 422);
 		}
 		return Response::json(['ok' => true, 'stream' => Stream::view(scope(), $record)]);
 	}
@@ -82,7 +82,7 @@ final class StreamController {
 	public function json(Request $request, string $id): Response {
 		$car = scope()->findOrFail('assets', $id);
 		$record = Stream::record(scope(), $car['id']);
-		return $record === null ? Response::json(['error' => 'No stream for this car.'], 404) : Response::json(['stream' => Stream::view(scope(), $record)]);
+		return $record === null ? Response::error('No stream for this car.', 404) : Response::json(['stream' => Stream::view(scope(), $record)]);
 	}
 
 	/** POST /garage/{id}/stream/key (strategy.edit): set the car's stream up, or replace its host key. Shown once. */
@@ -194,12 +194,12 @@ final class StreamController {
 	public function feedLink(Request $request, string $id, string $feed): Response {
 		[, $record] = $this->carAndRecord($id);
 		if ($record === null) {
-			return Response::json(['error' => 'No stream for this car.'], 404);
+			return Response::error('No stream for this car.', 404);
 		}
 		try {
 			return Response::json(['link' => Stream::feedLink(scope(), $record, $feed)]);
 		} catch (\InvalidArgumentException $e) {
-			return Response::json(['error' => $e->getMessage()], 409);
+			return Response::error($e->getMessage(), 409);
 		}
 	}
 
@@ -214,7 +214,7 @@ final class StreamController {
 		try {
 			\RaceWorks\Sentinel::command(scope(), $car['id'], 'sentinel_' . $kind, in_array($input['confirm_stream_risk'] ?? null, [true, 1, '1', 'true'], true), Auth::userId());
 		} catch (\InvalidArgumentException $e) {
-			return Response::json(['error' => $e->getMessage()], 422);
+			return Response::error($e->getMessage(), 422);
 		}
 		return Response::json(['ok' => true, 'stream' => $record === null ? null : Stream::view(scope(), Stream::record(scope(), $car['id']))]);
 	}

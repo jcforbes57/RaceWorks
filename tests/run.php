@@ -3714,7 +3714,7 @@ $tsCall = function (string $method, string $path, ?string $session, ?string $key
 	try {
 		return \RaceWorks\Core\App::handle($req);
 	} catch (\RaceWorks\Core\HttpException $e) {
-		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+		return \RaceWorks\Core\Response::error($e->getMessage(), $e->status);
 	}
 };
 $tsJ = fn ($r) => json_decode($r->body, true);
@@ -3782,7 +3782,7 @@ $tsNoCsrf = (function () use ($tsEngineer, $tsTrack, $tsBody) {
 	try {
 		return \RaceWorks\Core\App::handle($req);
 	} catch (\RaceWorks\Core\HttpException $e) {
-		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+		return \RaceWorks\Core\Response::error($e->getMessage(), $e->status);
 	}
 })();
 check($tsNoCsrf->status >= 400 && count($tsJ($tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA))['boundaries']) === 2, 'editor: saving without the form token is refused');
@@ -4291,7 +4291,7 @@ $stCall = function (string $method, string $path, ?string $session, ?string $bea
 	try {
 		return \RaceWorks\Core\App::handle($req);
 	} catch (\RaceWorks\Core\HttpException $e) {
-		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+		return \RaceWorks\Core\Response::error($e->getMessage(), $e->status);
 	}
 };
 $stJ = fn ($r) => json_decode($r->body, true);
@@ -4458,7 +4458,7 @@ $stForm = function (string $path, ?string $session, array $post, bool $csrf = tr
 	try {
 		return \RaceWorks\Core\App::handle(new Request('POST', $path, [], $post, $server));
 	} catch (\RaceWorks\Core\HttpException $e) {
-		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+		return \RaceWorks\Core\Response::error($e->getMessage(), $e->status);
 	}
 };
 $stConfig = fn (?string $key = null) => $stCall('GET', '/api/stream/' . $stCar . '/config', null, $key ?? $stKey);
@@ -5157,6 +5157,9 @@ check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Fuel | tires 
 
 // ── Several editors on one run sheet: merges, conflicts, presence, the timing writer ──
 require __DIR__ . '/php/integration/record-locking.php';
+
+// ── JSON error replies: a sentence for the person, a code for a script ──
+require __DIR__ . '/php/integration/json-errors.php';
 
 // ── Members: who may change, reset or remove whom ──
 

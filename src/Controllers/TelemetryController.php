@@ -24,20 +24,20 @@ final class TelemetryController {
 	public function ingest(Request $request): Response {
 		$key = Telemetry::keyFor(db(), $request->header('X-Podium-Tap-Key'));
 		if ($key === null) {
-			return Response::json(['error' => 'Unknown or revoked telemetry key.'], 401);
+			return Response::error('Unknown or revoked telemetry key.', 401);
 		}
 		$body = $request->body();
 		if (strlen($body) > self::MAX_BODY_BYTES) {
-			return Response::json(['error' => 'Batch too large; send smaller batches.'], 413);
+			return Response::error('Batch too large; send smaller batches.', 413);
 		}
 		$batch = Telemetry::decodeBody($body, $request->header('Content-Encoding'));
 		if ($batch === null) {
-			return Response::json(['error' => 'Body is not JSON (or gzip-compressed JSON), or is over 10 MB unzipped.'], 400);
+			return Response::error('Body is not JSON (or gzip-compressed JSON), or is over 10 MB unzipped.', 400);
 		}
 		try {
 			$counts = (new Telemetry(new Scope(db(), $key['team_id'], null)))->ingest($batch);
 		} catch (\InvalidArgumentException $e) {
-			return Response::json(['error' => $e->getMessage()], 400);
+			return Response::error($e->getMessage(), 400);
 		}
 		return Response::json(['ok' => true, 'batch_id' => $batch['batch_id'] ?? null] + $counts);
 	}
