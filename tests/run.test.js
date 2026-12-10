@@ -69,6 +69,19 @@ test('--only runs the files that load that module, and not lint', () => {
 	assert.strictEqual(r.last, '1 passed, 0 failed');
 });
 
+test('--only also runs the files that load a module requiring it, however deep', () => {
+	const r = run(tree({
+		'../public/js/zeta.js': 'module.exports = 1;\n',
+		'../public/js/mid.js': 'module.exports = require(\'./zeta.js\');\n',
+		'../public/js/alpha.js': 'module.exports = require(\'./mid.js\');\n',
+		'../public/js/other.js': 'module.exports = 2;\n',
+		'a.test.js': 'const m = "../public/js/alpha.js"; console.log("1 passed");\n',
+		'o.test.js': 'const m = "../public/js/other.js"; console.log("FAIL other ran");\n',
+	}), ['--only', 'zeta']);
+	assert.strictEqual(r.code, 0, r.out);
+	assert.strictEqual(r.last, '1 passed, 0 failed');
+});
+
 test('--only a module no test loads is a failure, not an empty pass', () => {
 	const r = run(tree({ 'a.test.js': OK }), ['--only', 'nothing-loads-me']);
 	assert.strictEqual(r.code, 1);

@@ -36,7 +36,7 @@ async function load(browser, rows, omit) {
 	await sharedScripts(page, path.join(__dirname, '../..'));
 	// The window parts (windows/competitors-*.js) load before the file that creates them.
 	const parts = fs.readdirSync(path.join(__dirname, '../../public/js/windows')).filter((f) => /^competitors-.+\.js$/.test(f) && f !== 'competitors-' + omit + '.js').sort().map((f) => 'js/windows/' + f);
-	for (const f of ['js/strategy-engine.js', 'js/strategy-rivals.js', 'js/track-map-core.js', 'js/field-race.js', 'js/keep-view.js', 'js/extra-picks.js', ...parts, 'js/windows/competitors.js']) {
+	for (const f of ['js/strategy-util.js', 'js/strategy-session.js', 'js/strategy-sheet-view.js', 'js/strategy-pressures.js', 'js/strategy-fuel-plan.js', 'js/strategy-drive.js', 'js/strategy-engine.js', 'js/strategy-rivals.js', 'js/track-map-core.js', 'js/field-race.js', 'js/keep-view.js', 'js/extra-picks.js', ...parts, 'js/windows/competitors.js']) {
 		await page.addScriptTag({ content: pub(f) });
 	}
 	await page.evaluate(() => { Object.keys(window.regs).forEach((id) => window.regs[id].render()); });

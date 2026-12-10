@@ -1,0 +1,50 @@
+/*
+ * strategy-util.js: the strategy engine's small shared helpers (strategy-engine.js and its parts).
+ *
+ * num reads a typed value as a number (blank: null); fmtMs and parseMs write and read lap times;
+ * median is the middle of a list. Pure: node tests/strategy-engine.test.js covers them through RWStrategy.
+ */
+(function (root, factory) {
+	if (typeof module === 'object' && module.exports) {
+		module.exports = factory(require('./rw-time.js'));
+	} else {
+		root.RWStrategyUtil = factory(root.RWTime);
+	}
+})(typeof self !== 'undefined' ? self : this, function (Time) {
+	'use strict';
+
+	function num(v) {
+		if (v === null || v === undefined || v === '') {
+			return null;
+		}
+		var n = Number(v);
+		return isFinite(n) ? n : null;
+	}
+
+	/** Milliseconds as a lap time ("1:35.500", "0:01:35.500" with withHours): RWTime.lap. */
+	function fmtMs(ms, withHours, decimals) {
+		return Time.lap(ms, decimals, withHours);
+	}
+
+	/** A typed time ("1:35.500", "95.5", phone-pad "1.35.500") as milliseconds, or null: RWTime.parse. Server twin: Time::parseDuration. */
+	function parseMs(text) {
+		return Time.parse(text);
+	}
+
+	/** Median of a list of numbers (null for an empty list). */
+	function median(list) {
+		if (!list.length) {
+			return null;
+		}
+		var a = list.slice().sort(function (x, y) { return x - y; });
+		var m = a.length >> 1;
+		return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+	}
+
+	return {
+		num: num,
+		fmtMs: fmtMs,
+		parseMs: parseMs,
+		median: median
+	};
+});
