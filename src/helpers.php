@@ -140,6 +140,11 @@ function e(mixed $value): string {
 	return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+/** The class a part's life state (Garage::lifeState) adds to its bar or figure: ' warn' near the end, ' over' past it. */
+function life_class(?string $state): string {
+	return ['near' => ' warn', 'over' => ' over'][$state] ?? '';
+}
+
 /** Escape text and keep its line breaks. */
 function e_lines(?string $text): string {
 	return nl2br(e($text), false);

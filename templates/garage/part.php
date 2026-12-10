@@ -56,13 +56,7 @@ if (count($points) >= 2) {
 <?php ob_start(); ?>
 	<?= e(trim($part['brand'] . ' ' . $part['model'])) ?><?= $part['size'] ? '<span class="sep">/</span>' . e($part['size']) : '' ?>
 	<span class="sep">/</span>
-	<?php if ($part['status'] === 'installed'): ?>
-		<span class="st st-installed">On <?= e($part['location']['nickname']) ?> <?= e($part['location']['position']) ?></span>
-	<?php elseif ($part['status'] === 'retired'): ?>
-		<span class="st st-retired">Retired <?= e(fmt_date($part['retired_on'])) ?></span>
-	<?php else: ?>
-		<span class="st st-spare">Spare</span>
-	<?php endif; ?>
+	<?= partial('garage/_location', ['part' => $part, 'long' => true]) ?>
 <?php $meta = ob_get_clean(); ?>
 <?php ob_start(); ?>
 	<?php if (can('garage.edit')): ?>
@@ -88,7 +82,7 @@ if (count($points) >= 2) {
 	<div class="figure"><span class="val"><?= e($part['usage']['sessions']) ?></span><span class="lbl">Sessions (heat cycles)</span></div>
 	<div class="figure"><span class="val"><?= e(fmt_num($part['usage']['laps'])) ?></span><span class="lbl">Laps</span></div>
 	<?php if ($part['life'] !== null): ?>
-		<div class="figure<?= $part['life_pct'] >= 0.9 ? ' warn' : '' ?>"><span class="val"><?= e(round($part['life_pct'] * 100)) ?><small>%</small></span><span class="lbl">Of <?= e(dist($part['life'], 0)) ?> life</span></div>
+		<div class="figure<?= e(life_class($part['life_state'])) ?>"><span class="val"><?= e(round($part['life_pct'] * 100)) ?><small>%</small></span><span class="lbl">Of <?= e(dist($part['life'], 0)) ?> life</span></div>
 	<?php endif; ?>
 	<?php if ($wearRate !== null): ?>
 		<div class="figure"><span class="val"><?= e(number_format((float) Units::mmTo($wearRate['per100_mm'], $tu), Units::treadDecimals($tu) + 1)) ?><small><?= e(Units::treadLabel($tu)) ?></small></span><span class="lbl">Wear per 100 <?= e($unit) ?></span></div>

@@ -396,6 +396,7 @@ body.bare main.bare-main { max-width: 560px; margin: 0 auto; padding: 48px 20px 
 	margin-top: 2px;
 }
 .figure.warn .val { color: var(--orange); }
+.figure.over .val { color: var(--red); }
 .figure.good .val { color: var(--green-hi); }
 
 dl.kv {

@@ -25,7 +25,7 @@
 				<td class="mono"><?= e($m['slot']) ?></td>
 				<td><a class="mono" href="<?= e(url('/parts/' . $p['id'])) ?>"><?= e($p['serial']) ?></a><?php if ($p['flags']): ?><span class="sub flag-note"><?= e(implode(' · ', $p['flags'])) ?></span><?php endif; ?></td>
 				<?php if ($partnerCategory): ?><td><?php if ($p['mount']): ?><a class="mono" href="<?= e(url('/parts/' . $p['mount']['partner_id'])) ?>"><?= e($p['mount']['partner_serial']) ?></a><?php if ($p['mount']['partner_set']): ?><span class="sub"><?= e($p['mount']['partner_set']) ?></span><?php endif; ?><?php else: ?><span class="muted">—</span><?php endif; ?></td><?php endif; ?>
-				<td><?= $p['location'] ? '<span class="st st-installed">' . e($p['location']['nickname'] . ' ' . $p['location']['position']) . '</span>' : '<span class="st st-spare">Spare</span>' ?></td>
+				<td><?= partial('garage/_location', ['part' => $p]) ?></td>
 				<td class="num"><?= e(dist($p['total_km'])) ?></td>
 				<td class="num"><?= e($p['usage']['sessions']) ?></td>
 				<?php if ($type['category'] !== 'wheel'): ?><td class="tread nowrap"><?= $p['wear'] ? partial('garage/_wear', ['part' => $p]) : '<span class="muted">—</span>' ?></td><?php endif; ?>
