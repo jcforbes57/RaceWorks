@@ -239,6 +239,7 @@ const { test, counts, len, submitAndWait, save, firstRun } = require('./_lib.js'
 	// Last: it signs out.
 	await test('sign-out goes to the sign-in page', async () => {
 		await page.goto(BASE + '/jobs');
+		await page.click('details.user-menu > summary');   // Sign out is in the menu under the name
 		await submitAndWait(page, () => page.click('form[action$="/logout"] [type=submit]'));
 		assert.match(page.url(), /\/login/);
 		assert.strictEqual(await page.locator('form [name=password]').count(), 1, 'the sign-in form');

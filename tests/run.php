@@ -27,6 +27,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/../src/bootstrap.php';
 
+use RaceWorks\Controllers\AdminController;
 use RaceWorks\Controllers\ImportController;
 use RaceWorks\Controllers\SetupController;
 use RaceWorks\Core\Auth;
@@ -34,6 +35,7 @@ use RaceWorks\Core\Config;
 use RaceWorks\Core\Crypto;
 use RaceWorks\Core\Db;
 use RaceWorks\Core\Form;
+use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Migrator;
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
@@ -5540,6 +5542,148 @@ check(Bridge::active($a)['picked'] === null, 'picker: Automatic clears the pick'
 
 Auth::reset();
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+// ── RaceWorks admin: teams above the teams (migration 059) ───────────────────
+
+$saCols = array_column(db()->all("SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'"), 'c');
+check(in_array('is_site_admin', $saCols, true), 'site admin: migration 059 adds users.is_site_admin');
+
+$saUser = function (string $email, ?string $teamId, string $role = 'owner', int $admin = 0): array {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'kept-hash', 'is_site_admin' => $admin, 'created_at' => $now, 'updated_at' => $now]);
+	if ($teamId !== null) {
+		db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamId, 'user_id' => $uid, 'role' => $role, 'created_at' => $now, 'updated_at' => $now]);
+	}
+	$raw = bin2hex(random_bytes(32));
+	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamId, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+		'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+	return [$uid, $raw];
+};
+
+// The backfill: the owners of the oldest team, and nobody else.
+[$saOwnerA] = $saUser('sa-owner-a@example.com', $teamA);
+[$saOwnerB] = $saUser('sa-owner-b@example.com', $teamB);
+[$saCrewA] = $saUser('sa-crew-a@example.com', $teamA, 'crew');
+db()->run('UPDATE users SET is_site_admin = 0');
+$saSql = file_get_contents(RW_ROOT . '/migrations/059_site_admin.sql');
+db()->run(substr($saSql, strpos($saSql, 'UPDATE users')));
+$saFlag = fn (string $uid) => (int) db()->value('SELECT is_site_admin FROM users WHERE id = :id', ['id' => $uid]);
+check($saFlag($saOwnerA) === 1 && $saFlag($saOwnerB) === 0 && $saFlag($saCrewA) === 0, 'site admin: migration 059 flags the first team\'s owners only');
+db()->run('UPDATE users SET is_site_admin = 0');
+
+// One request through the whole app, signed in as $raw: the status, or the HttpException's.
+$saCall = function (string $method, string $path, string $raw, array $post = []): array {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $raw;
+	if ($method === 'POST') {
+		$post['_csrf'] = hash_hmac('sha256', 'csrf|' . hash('sha256', $raw), app_key());
+	}
+	try {
+		$resp = \RaceWorks\Core\App::handle(new Request($method, $path, [], $post, []));
+		return [$resp->status, $resp->body];
+	} catch (HttpException $e) {
+		return [$e->status, ''];
+	}
+};
+[$saAdmin, $saAdminRaw] = $saUser('sa-admin@example.com', null, 'owner', 1);   // a RaceWorks admin on no team
+[, $saOwnerRaw] = $saUser('sa-plain-owner@example.com', $teamA);               // a team owner, not an admin
+
+[$st, $body] = $saCall('GET', '/admin', $saAdminRaw);
+check($st === 200 && str_contains($body, 'Team A') && str_contains($body, 'Team B'), 'site admin: /admin lists every team, even for an admin on no team');
+check($saCall('GET', '/admin', $saOwnerRaw)[0] === 403, 'site admin: a team owner who isn\'t an admin is refused /admin');
+check($saCall('GET', '/', $saAdminRaw)[0] === 403, 'site admin: the flag grants nothing inside a team (no team: the No team page)');
+check($saCall('GET', '/admin/teams/new', $saAdminRaw)[0] === 200, 'site admin: the new team form opens');
+
+$saTeams = fn () => (int) db()->value('SELECT COUNT(*) FROM teams');
+$saBefore = $saTeams();
+check($saCall('POST', '/admin/teams/new', $saOwnerRaw, ['team_name' => 'Sneaky', 'timezone' => 'America/New_York', 'distance_unit' => 'mi', 'owner_email' => 'x@example.com', 'owner_name' => 'X'])[0] === 403
+	&& $saTeams() === $saBefore, 'site admin: a non-admin can\'t create a team');
+
+// A new owner: a new account with a temporary password, shown once.
+[$st, $body] = $saCall('POST', '/admin/teams/new', $saAdminRaw, ['team_name' => 'Gamma Racing', 'short_name' => 'GR', 'timezone' => 'Europe/London', 'distance_unit' => 'km',
+	'owner_email' => 'Manager@Gamma.example', 'owner_name' => 'Gina Manager']);
+$saGamma = db()->one("SELECT * FROM teams WHERE name = 'Gamma Racing'");
+$saGina = db()->one("SELECT * FROM users WHERE email = 'manager@gamma.example'");
+check($st === 200 && $saGamma !== null && $saGamma['short_name'] === 'GR' && $saGamma['timezone'] === 'Europe/London' && $saGamma['distance_unit'] === 'km', 'site admin: the team is made with its settings');
+check($saGina !== null && (int) $saGina['force_password_change'] === 1 && (int) $saGina['is_site_admin'] === 0, 'site admin: a new owner gets a new account, password to change, not an admin');
+check(preg_match('/temporary password <code[^>]*>([a-z]+-\d{4}-[a-z]+)</', $body, $saPw) === 1 && password_verify($saPw[1], $saGina['password_hash']), 'site admin: the temporary password shown is the account\'s');
+check(db()->value('SELECT role FROM team_members WHERE team_id = :t AND user_id = :u', ['t' => $saGamma['id'], 'u' => $saGina['id']]) === 'owner'
+	&& (int) db()->value('SELECT COUNT(*) FROM team_members WHERE team_id = :t', ['t' => $saGamma['id']]) === 1, 'site admin: the owner is the only member (the admin was not added)');
+check((int) db()->value('SELECT COUNT(*) FROM part_types WHERE team_id = :t', ['t' => $saGamma['id']]) === 3
+	&& (int) db()->value('SELECT COUNT(*) FROM text_blocks WHERE team_id = :t', ['t' => $saGamma['id']]) === 3, 'site admin: the team starts with the standard part types and doc text');
+check((int) db()->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :t AND user_id = :u AND action = 'create'", ['t' => $saGamma['id'], 'u' => $saAdmin]) === 2, 'site admin: the new team\'s change log records the team and its owner, by the admin');
+
+// An existing account: used as it is, and the admin joins when asked.
+$saMade = AdminController::create(['team_name' => 'Delta', 'short_name' => '', 'timezone' => 'America/New_York', 'distance_unit' => 'mi',
+	'owner_email' => 'sa-owner-b@example.com', 'owner_name' => '', 'add_me' => '1'], $saAdmin);
+check(is_array($saMade) && $saMade['password'] === null && db()->value('SELECT password_hash FROM users WHERE id = :id', ['id' => $saOwnerB]) === 'kept-hash', 'site admin: an existing owner keeps their password');
+$saRoles = array_column(db()->all('SELECT user_id, role FROM team_members WHERE team_id = :t', ['t' => $saMade['team_id']]), 'role', 'user_id');
+check($saRoles === [$saOwnerB => 'owner', $saAdmin => 'admin'] || ($saRoles[$saOwnerB] ?? '') === 'owner' && ($saRoles[$saAdmin] ?? '') === 'admin' && count($saRoles) === 2, 'site admin: "add me" makes the admin an Admin of the team');
+$saMine = AdminController::create(['team_name' => 'Epsilon', 'short_name' => '', 'timezone' => 'America/New_York', 'distance_unit' => 'mi',
+	'owner_email' => 'sa-admin@example.com', 'owner_name' => '', 'add_me' => '1'], $saAdmin);
+check(is_array($saMine) && db()->all('SELECT role FROM team_members WHERE team_id = :t', ['t' => $saMine['team_id']]) === [['role' => 'owner']], 'site admin: an admin who owns the new team is in it once, as owner');
+
+// Refusals: nothing is made.
+$saBefore = $saTeams();
+check(is_string(AdminController::create(['team_name' => 'gamma racing', 'short_name' => '', 'timezone' => 'America/New_York', 'distance_unit' => 'mi', 'owner_email' => 'new@example.com', 'owner_name' => 'N', 'add_me' => ''], $saAdmin))
+	&& $saTeams() === $saBefore, 'site admin: a name already in use (any case) is refused');
+check(is_string(AdminController::create(['team_name' => 'Zeta', 'short_name' => '', 'timezone' => 'America/New_York', 'distance_unit' => 'mi', 'owner_email' => 'nobody@example.com', 'owner_name' => '', 'add_me' => ''], $saAdmin))
+	&& $saTeams() === $saBefore && db()->value("SELECT id FROM users WHERE email = 'nobody@example.com'") === null, 'site admin: a new owner needs a name; nothing is made without one');
+$saBad = AdminController::validate(['team_name' => '', 'short_name' => str_repeat('x', 21), 'timezone' => 'Mars/Base', 'distance_unit' => 'furlongs', 'owner_email' => 'not-an-email', 'owner_name' => '']);
+check(array_keys($saBad) === ['team_name', 'short_name', 'timezone', 'distance_unit', 'owner_email'], 'site admin: the form checks every field (' . implode(', ', array_keys($saBad)) . ')');
+
+// First-run setup makes its account a RaceWorks admin (SetupController::install sets the flag).
+check(str_contains(file_get_contents(RW_ROOT . '/src/Controllers/SetupController.php'), "'is_site_admin' => 1"), 'site admin: the account made at first-run setup is a RaceWorks admin');
+Auth::reset();
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+unset($_SERVER['HTTP_COOKIE']);
+
+// ── A car's session checklists on its Garage page ────────────────────────────
+$ckCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Checklist car', 'base_km' => 0]);
+$ckOther = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Other car', 'base_km' => 0]);
+$ckEv = $a->insert('events', ['name' => 'Checklist weekend', 'start_date' => '2026-10-03', 'end_date' => '2026-10-04']);
+$ckEntry = $a->insert('event_entries', ['event_id' => $ckEv, 'asset_id' => $ckCar]);
+$ckOtherEntry = $a->insert('event_entries', ['event_id' => $ckEv, 'asset_id' => $ckOther]);
+$ckPlan = $a->insert('strategy_plans', ['event_id' => $ckEv, 'entry_id' => $ckEntry, 'name' => 'Q1', 'mode' => 'qualifying', 'race_length_ms' => 1800000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 120000]);
+// A checklist with $answered of $total items answered ('ok', or 'not_ok' for the first when $bad), created at $at.
+$ckMake = function (string $title, ?string $entry, int $total, int $answered, string $at, bool $bad = false, ?string $archived = null, int $template = 0) use ($a, $ckEv, $ckPlan): string {
+	$id = $a->insert('checklists', ['title' => $title, 'is_template' => $template, 'event_id' => $ckEv, 'entry_id' => $entry, 'plan_id' => $entry ? $ckPlan : null, 'archived_at' => $archived]);
+	db()->run('UPDATE checklists SET created_at = :at WHERE id = :id', ['at' => $at, 'id' => $id]);
+	for ($i = 0; $i < $total; $i++) {
+		$a->insert('checklist_items', ['checklist_id' => $id, 'label' => 'Item ' . $i, 'sort_order' => $i,
+			'status' => $i < $answered ? ($bad && $i === 0 ? 'not_ok' : 'ok') : null, 'checked_at' => $i < $answered ? gmdate('Y-m-d H:i:s', strtotime($at) + 60 * ($i + 1)) : null]);
+	}
+	return $id;
+};
+$ckStarted = $ckMake('Pre-session', $ckEntry, 4, 1, '2026-10-03 13:00:00');
+$ckFresh = $ckMake('Pre-race', $ckEntry, 3, 0, '2026-10-04 08:00:00');
+$ckFinishedOld = $ckMake('Post-session Q', $ckEntry, 2, 2, '2026-10-03 09:00:00', true);
+$ckFinishedNew = $ckMake('Post-session R', $ckEntry, 2, 2, '2026-10-04 16:00:00', false, '2026-10-04 18:00:00');   // archived once done: still listed
+$ckGivenUp = $ckMake('Abandoned', $ckEntry, 2, 1, '2026-10-03 10:00:00', false, '2026-10-03 11:00:00');
+$ckMake('Other car list', $ckOtherEntry, 2, 2, '2026-10-03 12:00:00');
+$ckMake('No car', null, 2, 2, '2026-10-03 12:00:00');
+$ckMake('A template', $ckEntry, 2, 0, '2026-10-01 12:00:00', false, null, 1);
+
+$ckGot = \RaceWorks\Controllers\ChecklistsController::forAsset($ckCar);
+check(array_column($ckGot['open'], 'id') === [$ckFresh, $ckStarted], 'car checklists: under way, newest first (not yet started included)');
+check(array_column($ckGot['done'], 'id') === [$ckFinishedNew, $ckFinishedOld], 'car checklists: finished ones, newest finished first, archived or not');
+check(!in_array($ckGivenUp, array_merge(array_column($ckGot['open'], 'id'), array_column($ckGot['done'], 'id')), true), 'car checklists: one archived unfinished was given up, not listed');
+check((int) $ckGot['done'][1]['not_ok'] === 1 && $ckGot['open'][1]['event_name'] === 'Checklist weekend' && $ckGot['open'][1]['plan_name'] === 'Q1', 'car checklists: not OK count and the session they were for');
+check(count(\RaceWorks\Controllers\ChecklistsController::forAsset($ckCar, 1)['done']) === 1, 'car checklists: the finished list is capped');
+check(\RaceWorks\Controllers\ChecklistsController::forAsset($ckOther)['done'][0]['title'] === 'Other car list', 'car checklists: each car only its own');
+
+// The page itself, for a team member.
+[, $ckRaw] = $saUser('ck-viewer@example.com', $teamA, 'viewer');
+[$st, $body] = $saCall('GET', '/garage/' . $ckCar, $ckRaw);
+check($st === 200 && str_contains($body, '>Checklists</h2>') && str_contains($body, 'Pre-session') && str_contains($body, '1/4 done')
+	&& str_contains($body, '>Completed</h3>') && str_contains($body, 'Post-session R') && !str_contains($body, 'Abandoned') && !str_contains($body, 'Other car list'), 'car page: shows the car\'s checklists under way and completed');
+check(str_contains($body, 'class="user-menu"') && str_contains($body, '>Sign out</button>') && !str_contains($body, 'RaceWorks admin</a>'), 'top bar: the name menu holds Sign out, and Admin only for RaceWorks admins');
+[, $body] = $saCall('GET', '/admin', $saAdminRaw);
+check(str_contains($body, 'RaceWorks admin</a>'), 'top bar: a RaceWorks admin finds Admin in the name menu');
+Auth::reset();
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+unset($_SERVER['HTTP_COOKIE']);
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

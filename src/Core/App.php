@@ -101,6 +101,13 @@ final class App {
 			flash('Choose a new password to continue.', 'warn');
 			return Response::redirect('/account');
 		}
+		// The admin pages sit above the teams: the account's flag lets them in, with or without a team.
+		if ($perm === 'site.admin') {
+			if (!Auth::isSiteAdmin()) {
+				throw new HttpException(403);
+			}
+			return null;
+		}
 		if (Auth::team() === null && !in_array($request->path, ['/account', '/logout'], true)) {
 			return new Response(View::render('errors/no_team', ['title' => 'No team']), 403);
 		}

@@ -18,7 +18,7 @@ Plain PHP 8 and MySQL, no framework and no build step, so it runs on the same cP
 | **Strategy** | Fuel/stint plan plus live lap log, matching the race engineering spreadsheet. One person types laps, everyone else watches. Laps typed with no signal are kept on the device and sent later. Per-driver fuel rates with fuel-save laps. On jug events: jug weights per stop, jugs to full/end, and measured fuel per lap. It also logs the race as a session so the laps count toward mileage |
 | **Telemetry** | Live lap times, Dash used and every logger channel from the car's RaceCapture logger via Podium, plus Race Monitor's official laps and flags, collected by the RaceWorks Data Bridge (podium-tap) on a server, filling the run sheet's lap log and Logger data as the car completes laps ([docs/telemetry.md](docs/telemetry.md)) |
 | **People** | Crew, drivers, clients. Allergies, TSA number and loyalty numbers live in a separate, encrypted, permission-gated area |
-| **Teams** | Multi-team from day one: each team's data is walled off, and users can belong to several teams with a different role on each |
+| **Teams** | Multi-team from day one: each team's data is walled off, and users can belong to several teams with a different role on each. RaceWorks admins create teams and their owners (`/admin`) |
 | **Import** | CSV import of your existing tracks, crew and cars sheets, matched by column heading |
 
 ## Running it on your own computer

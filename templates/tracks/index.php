@@ -2,6 +2,7 @@
 	'meta' => e(plural(count($tracks), 'track')),
 	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/tracks/new')) . '">Add track</a>' : '',
 ]) ?>
+<?= partial('tracks/_tabs', ['active' => 'tracks']) ?>
 
 <?php if (!$tracks): ?>
 	<p class="empty">No tracks yet.<?php if (can('import.run')): ?> Add them one at a time, or <a href="<?= e(url('/import', ['type' => 'tracks'])) ?>">import your tracks spreadsheet</a>.<?php endif; ?></p>

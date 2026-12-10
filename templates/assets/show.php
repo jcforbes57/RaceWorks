@@ -89,6 +89,37 @@ use RaceWorks\Core\Units;
 					<?php foreach ($jobLists as $l): ?><li><a href="<?= e(url('/job-lists/' . $l['id'])) ?>"><?= e($l['title']) ?></a> <span class="muted small"><?= e($l['done']) ?>/<?= e($l['total']) ?> done</span></li><?php endforeach; ?>
 				</ul>
 			<?php endif; ?>
+
+			<?php
+			// Session checklists, like the job lists above: the ones under way, then the latest finished.
+			$ckWhere = fn (array $c) => implode(' · ', array_filter([$c['event_name'], $c['plan_name']]));
+			?>
+			<div class="section-head">
+				<h2>Checklists</h2>
+				<div class="actions"><a href="<?= e(url('/checklists')) ?>">All checklists</a></div>
+			</div>
+			<?php if (!$checklists['open'] && !$checklists['done']): ?>
+				<p class="empty">No checklists for this car yet. Start one for a session from Checklists.</p>
+			<?php endif; ?>
+			<?php if ($checklists['open']): ?>
+				<ul class="plain open-items">
+					<?php foreach ($checklists['open'] as $c): ?>
+						<li><a href="<?= e(url('/checklists/' . $c['id'])) ?>"><?= e($c['title']) ?></a>
+							<span class="muted small"><?= e($c['done']) ?>/<?= e($c['items']) ?> done</span><?php if ($c['not_ok']): ?> <span class="st st-bad"><?= e($c['not_ok']) ?> not OK</span><?php endif; ?>
+							<?php if ($ckWhere($c) !== ''): ?><span class="sub"><?= e($ckWhere($c)) ?></span><?php endif; ?></li>
+					<?php endforeach; ?>
+				</ul>
+			<?php endif; ?>
+			<?php if ($checklists['done']): ?>
+				<h3 class="list-subhead">Completed</h3>
+				<ul class="plain open-items">
+					<?php foreach ($checklists['done'] as $c): ?>
+						<li class="is-done"><a href="<?= e(url('/checklists/' . $c['id'])) ?>"><?= e($c['title']) ?></a>
+							<span class="muted small">done <?= e(fmt_dt($c['finished_at'], null, 'M j')) ?></span><?php if ($c['not_ok']): ?> <span class="st st-bad"><?= e($c['not_ok']) ?> not OK</span><?php endif; ?>
+							<?php if ($ckWhere($c) !== ''): ?><span class="sub"><?= e($ckWhere($c)) ?></span><?php endif; ?></li>
+					<?php endforeach; ?>
+				</ul>
+			<?php endif; ?>
 		</div>
 	</div>
 <?php endif; ?>

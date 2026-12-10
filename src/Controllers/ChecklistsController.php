@@ -472,6 +472,43 @@ final class ChecklistsController {
 		);
 	}
 
+	/**
+	 * A car's checklists, for its Garage page: the ones under way (newest first), then the latest $completed that are
+	 * finished (every item answered, newest first). A checklist is the car's through its event entry, which Start
+	 * takes from the run sheet. One archived before it was finished was given up, so it isn't listed.
+	 *
+	 * @return array{open: array[], done: array[]} rows: id, title, event_name, plan_name, items, done, not_ok, finished_at
+	 */
+	public static function forAsset(string $assetId, int $completed = 10): array {
+		$rows = scope()->all(
+			"SELECT * FROM (
+				SELECT c.id, c.title, c.created_at, c.archived_at, e.name AS event_name, sp.name AS plan_name,
+					(SELECT COUNT(*) FROM checklist_items i WHERE i.checklist_id = c.id) AS items,
+					(SELECT COUNT(*) FROM checklist_items i WHERE i.checklist_id = c.id AND i.status IS NOT NULL) AS done,
+					(SELECT COUNT(*) FROM checklist_items i WHERE i.checklist_id = c.id AND i.status = 'not_ok') AS not_ok,
+					(SELECT MAX(i.checked_at) FROM checklist_items i WHERE i.checklist_id = c.id) AS finished_at
+				 FROM checklists c
+				 JOIN event_entries en ON en.id = c.entry_id
+				 LEFT JOIN events e ON e.id = c.event_id
+				 LEFT JOIN strategy_plans sp ON sp.id = c.plan_id
+				 WHERE c.team_id = :team_id AND c.is_template = 0 AND en.asset_id = :asset
+			 ) x
+			 ORDER BY x.created_at DESC",
+			['asset' => $assetId],
+		);
+		$open = $done = [];
+		foreach ($rows as $r) {
+			$finished = (int) $r['items'] > 0 && (int) $r['done'] >= (int) $r['items'];
+			if ($finished) {
+				$done[] = $r;
+			} elseif ($r['archived_at'] === null) {
+				$open[] = $r;
+			}
+		}
+		usort($done, fn ($a, $b) => strcmp((string) $b['finished_at'], (string) $a['finished_at']));
+		return ['open' => $open, 'done' => array_slice($done, 0, $completed)];
+	}
+
 	private function templates(): array {
 		return scope()->all('SELECT id, title, definition, updated_at FROM checklists WHERE team_id = :team_id AND is_template = 1 ORDER BY title');
 	}

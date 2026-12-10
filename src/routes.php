@@ -7,11 +7,13 @@
  *
  * Options (third argument):
  *   'public' => true  no sign-in needed
- *   'perm' => '...'   permission required (default 'view'; see Core/Perm.php)
+ *   'perm' => '...'   permission required (default 'view'; see Core/Perm.php;
+ *                     'site.admin' for the RaceWorks admin pages)
  */
 
 declare(strict_types=1);
 
+use RaceWorks\Controllers\AdminController;
 use RaceWorks\Controllers\AssetsController;
 use RaceWorks\Controllers\AuthController;
 use RaceWorks\Controllers\BridgeController;
@@ -277,6 +279,11 @@ return function (Router $r): void {
 	$r->get('/import', [ImportController::class, 'index'], ['perm' => 'import.run']);
 	$r->post('/import', [ImportController::class, 'preview'], ['perm' => 'import.run']);
 	$r->post('/import/run', [ImportController::class, 'run'], ['perm' => 'import.run']);
+
+	// ── RaceWorks admin: every team, above any one of them ────────────────────
+	$r->get('/admin', [AdminController::class, 'teams'], ['perm' => 'site.admin']);
+	$r->get('/admin/teams/new', [AdminController::class, 'newTeam'], ['perm' => 'site.admin']);
+	$r->post('/admin/teams/new', [AdminController::class, 'newTeam'], ['perm' => 'site.admin']);
 
 	// ── Settings ──────────────────────────────────────────────────────────────
 	$r->get('/settings', [SettingsController::class, 'team'], ['perm' => 'team.manage']);
