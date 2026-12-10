@@ -3,8 +3,8 @@
  * The debrief: the event on one page. Event-wide notes first (notes not tied
  * to a session), then each session in order: who drove, their laps and best
  * lap, our best against the class best, the run sheet's own notes (its
- * settings' Notes box) and lap notes, and the
- * notes written about that session. Printable.
+ * settings' Notes box), and the session's notes: those written about it and
+ * those typed on its laps (RunSheetNotes). Printable.
  */
 $base = '/events/' . $event['id'];
 $zone = $event['zone'];
@@ -115,25 +115,6 @@ $t = fn (?int $ms) => $ms === null ? '—' : fmt_ms($ms);
 		<?php if (trim((string) ($p['notes'] ?? '')) !== ''): ?>
 			<h4>Run sheet notes</h4>
 			<p class="debrief-sheet-notes"><?= nl2br(e(trim((string) $p['notes']))) ?></p>
-		<?php endif; ?>
-
-		<?php if ($s['lap_notes']): ?>
-			<h4>Lap notes</h4>
-			<div class="table-scroll">
-			<table class="grid debrief-lapnotes">
-				<thead><tr><th class="num">Lap</th><th>Driver</th><th class="num">Time</th><th>Note</th></tr></thead>
-				<tbody>
-				<?php foreach ($s['lap_notes'] as $ln): ?>
-					<tr>
-						<td class="num"><?= e($ln['lap']) ?><?= $ln['is_pit'] ? ' <span class="muted small">pit</span>' : '' ?></td>
-						<td><?= e($ln['driver']) ?></td>
-						<td class="num mono"><?= e($t($ln['lap_ms'])) ?></td>
-						<td><?= e($ln['notes']) ?></td>
-					</tr>
-				<?php endforeach; ?>
-				</tbody>
-			</table>
-			</div>
 		<?php endif; ?>
 
 		<?php if (!empty($byPlan[$p['id']])): ?>

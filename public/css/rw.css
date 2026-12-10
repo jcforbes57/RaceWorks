@@ -1221,6 +1221,8 @@ button.rc-car:focus-visible { outline: 2px solid var(--yellow); outline-offset: 
 .note-suggestion .note-kind { color: var(--cyan); }
 .note-learned .note-kind { color: var(--green-hi); }
 .note-tag { font-size: 0.78rem; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--text-2); }
+.note-tag.note-lap { border-style: dashed; }
+.note-kind-form select { width: auto; padding: 2px 6px; font-size: 0.8rem; }
 .note-who { margin-left: auto; }
 .note-body { line-height: 1.45; }
 .note-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; }
@@ -1243,7 +1245,7 @@ button.rc-car:focus-visible { outline: 2px solid var(--yellow); outline-offset: 
 .debrief-stats dd { margin: 2px 0 0; font: 600 1.1rem var(--mono); }
 .debrief-stats dd .small { font-family: var(--font); font-weight: 400; }
 .debrief-stats dd.good { color: var(--green-hi); }
-.debrief-drivers, .debrief-lapnotes { max-width: 900px; }
+.debrief-drivers { max-width: 900px; }
 .debrief-drivers td.best-lap { color: #b39ddb; font-weight: 700; }
 .debrief-session-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 18px; margin-top: 10px; }
 .class-best-form summary { cursor: pointer; color: var(--green-hi); }
