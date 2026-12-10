@@ -5,6 +5,7 @@ namespace RaceWorks;
 
 use RaceWorks\Core\Auth;
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Time;
 
 /**
  * Several people save the same record: a three-way merge, field by field.
@@ -158,7 +159,7 @@ final class Concurrency {
 	public static function conflict(array $record, string $kind, array $fields, array $labels, ?array $stored, mixed $current): array {
 		// Who changed the clashing field (the first one that says), else whoever saved the record last.
 		$userId = $stored['edited_by'] ?? null;
-		$atMs = ($stored['edited_at'] ?? null) !== null ? self::ms((string) $stored['edited_at']) : null;
+		$atMs = ($stored['edited_at'] ?? null) !== null ? Time::dbMs((string) $stored['edited_at']) : null;
 		$perField = json_decode((string) ($stored['edited_fields'] ?? ''), true) ?: [];
 		foreach ($fields as $f) {
 			if (is_array($perField[$f['path']] ?? null)) {
@@ -216,7 +217,7 @@ final class Concurrency {
 		return [
 			'edit_rev' => (int) ($stored['edit_rev'] ?? 0) + 1,
 			'edited_by' => Auth::userId(),
-			'edited_at' => gmdate('Y-m-d H:i:s', intdiv($ms, 1000)) . sprintf('.%03d', $ms % 1000),
+			'edited_at' => Time::dbDt($ms),
 			'edited_fields' => $fields ? json_encode($fields) : null,
 		];
 	}
@@ -247,8 +248,4 @@ final class Concurrency {
 		return $s->one("SELECT * FROM `{$table}` WHERE id = :id AND team_id = :team_id FOR UPDATE", ['id' => $id]);
 	}
 
-	private static function ms(string $dt): int {
-		$t = \DateTimeImmutable::createFromFormat('Y-m-d H:i:s.v', strlen($dt) > 19 ? substr($dt . '000', 0, 23) : $dt . '.000', new \DateTimeZone('UTC'));
-		return $t === false ? (int) (strtotime($dt . ' UTC') * 1000) : (int) $t->format('Uv');
-	}
 }

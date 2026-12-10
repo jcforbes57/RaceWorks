@@ -44,6 +44,12 @@ final class Perm {
 		'viewer' => ['view'],
 	];
 
+	/** A role's rank, highest first in ROLES: viewer 0 up to owner 5. Null for a name that is no role. */
+	public static function rank(?string $role): ?int {
+		$i = array_search($role, array_keys(self::ROLES), true);
+		return $i === false ? null : count(self::ROLES) - 1 - $i;
+	}
+
 	public static function roleCan(?string $role, string $permission): bool {
 		$grants = self::GRANTS[$role ?? ''] ?? [];
 		return in_array('*', $grants, true) || in_array($permission, $grants, true);

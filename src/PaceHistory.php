@@ -27,7 +27,7 @@ final class PaceHistory {
 		$sheets = self::sheets($s, $plan);
 		$laps = [];
 		if ($sheets) {
-			[$in, $params] = self::in(array_column($sheets, 'id'));
+			[$in, $params] = Core\Db::inList(array_column($sheets, 'id'));
 			foreach ($s->all(
 				'SELECT plan_id, ' . self::LAP_COLUMNS . " FROM strategy_laps
 				 WHERE team_id = :team_id AND plan_id IN ({$in}) AND deleted_at IS NULL ORDER BY plan_id, seq",
@@ -46,7 +46,7 @@ final class PaceHistory {
 			$out[] = [
 				'id' => $p['id'],
 				'name' => $p['name'],
-				'startedAt' => (int) strtotime($p['started_at'] . ' UTC') * 1000,
+				'startedAt' => Core\Time::dbMs((string) $p['started_at']),
 				'plan' => $payload,
 				'laps' => $laps[$p['id']] ?? [],
 			];
@@ -99,7 +99,7 @@ final class PaceHistory {
 	 * @return array<string, array{brand: ?string, model: ?string}>
 	 */
 	public static function tireModels(Scope $s, array $planIds): array {
-		[$in, $params] = self::in($planIds);
+		[$in, $params] = Core\Db::inList($planIds);
 		$out = [];
 		foreach ($s->all(
 			"SELECT p.id, p.brand, p.model FROM parts p JOIN part_types pt ON pt.id = p.part_type_id
@@ -113,11 +113,4 @@ final class PaceHistory {
 	}
 
 	/** @return array{0: string, 1: array<string, string>} placeholders and params for IN (...) */
-	private static function in(array $ids): array {
-		$params = [];
-		foreach (array_values($ids) as $i => $id) {
-			$params['i' . $i] = $id;
-		}
-		return [implode(', ', array_map(fn ($k) => ':' . $k, array_keys($params))), $params];
-	}
 }

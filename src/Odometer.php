@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Time;
 
 /**
  * A car's odometer at any moment, from its readings, with track sessions
@@ -57,7 +58,7 @@ final class Odometer {
 			"SELECT asset_id, read_at, odometer_km FROM odometer_readings WHERE team_id = :team_id AND asset_id IN ({$in}) ORDER BY read_at, created_at",
 			$params,
 		) as $r) {
-			$this->cars[$r['asset_id']]['readings'][] = [self::ms($r['read_at']), (float) $r['odometer_km']];
+			$this->cars[$r['asset_id']]['readings'][] = [Time::dbMs($r['read_at']), (float) $r['odometer_km']];
 		}
 		foreach ($this->scope->all(
 			"SELECT s.id, s.asset_id, s.starts_at, " . session_km_sql('s', 'l') . " AS km
@@ -66,7 +67,7 @@ final class Odometer {
 			$params,
 		) as $s) {
 			$c = &$this->cars[$s['asset_id']];
-			$t = self::ms($s['starts_at']);
+			$t = Time::dbMs($s['starts_at']);
 			$c['starts'][] = $t;
 			$c['cum'][] = (end($c['cum']) ?: 0.0) + (float) $s['km'];
 			$c['sessions'][$s['id']] = [$t, (float) $s['km']];
@@ -78,7 +79,7 @@ final class Odometer {
 	/** Odometer (km) at a moment ("Y-m-d H:i:s" UTC, or null for now). */
 	public function at(string $assetId, ?string $when = null): float {
 		$this->load([$assetId]);
-		return $this->atMs($assetId, $when === null ? self::nowMs() : self::ms($when));
+		return $this->atMs($assetId, $when === null ? self::nowMs() : Time::dbMs($when));
 	}
 
 	/** Odometer distance covered between two moments (null end = now). */
@@ -156,10 +157,6 @@ final class Odometer {
 		return $lo > 0 ? $c['cum'][$lo - 1] : 0.0;
 	}
 
-	private static function ms(string $utc): int {
-		return (int) (strtotime($utc . ' UTC') * 1000);
-	}
-
 	private static function nowMs(): int {
 		return (int) round(microtime(true) * 1000);
 	}
@@ -227,12 +224,12 @@ final class Odometer {
 		$o = new self(scope());
 		$c = ['base' => $base, 'readings' => [], 'starts' => [], 'cum' => [], 'sessions' => []];
 		foreach ($readings as [$at, $km]) {
-			$c['readings'][] = [self::ms($at), (float) $km];
+			$c['readings'][] = [Time::dbMs($at), (float) $km];
 		}
 		usort($c['readings'], fn ($a, $b) => $a[0] <=> $b[0]);
 		$cum = 0.0;
 		foreach ($sessions as $id => [$at, $km]) {
-			$t = self::ms($at);
+			$t = Time::dbMs($at);
 			$cum += $km;
 			$c['starts'][] = $t;
 			$c['cum'][] = $cum;

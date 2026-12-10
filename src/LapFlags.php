@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace RaceWorks;
 
+use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
 
 /**
@@ -130,11 +131,8 @@ final class LapFlags {
 		$out = [];
 		foreach ($sessions as $key => $flags) {
 			usort($flags, fn ($x, $y) => $x[1] <=> $y[1]);
-			$keys = ['k' => $key];
-			foreach (array_keys($keep, $key, true) as $i => $alias) {
-				$keys['k' . $i] = $alias;
-			}
-			$lap = $this->s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND session_key IN (:' . implode(', :', array_keys($keys)) . ')', $keys);
+			[$in, $keys] = Db::inList(array_merge([$key], array_keys($keep, $key, true)), 'k');
+			$lap = $this->s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND session_key IN (' . $in . ')', $keys);
 			$seenUntil = self::seenUntil(end($flags)[1], $lap === null ? null : Telemetry::dtToMs((string) $lap));
 			$prev = null;   // [state, start, level] of the period being built
 			$periods = [];

@@ -2218,14 +2218,14 @@ check(Live::resolve(db(), 'anything') === null && $a->value('SELECT live_token F
 Live::enable($a, $lvCar);
 $lvCarRow = $a->find('assets', $lvCar);
 $lvToken = $lvCarRow['live_token'];
-check(Live::isToken($lvToken) && $lvCarRow['live_slug'] === '979', 'live: turning it on makes a 32-character token and claims the car\'s number as its name');
+check(\RaceWorks\Core\Token::valid($lvToken) && $lvCarRow['live_slug'] === '979', 'live: turning it on makes a 32-character token and claims the car\'s number as its name');
 check(Live::resolve(db(), $lvToken)['id'] === $lvCar && Live::resolve(db(), '979')['id'] === $lvCar && Live::resolve(db(), $lvToken, true)['id'] === $lvCar && Live::resolve(db(), '979', true) === null, 'live: the token or the name finds the car; the overlay takes the token only');
 Live::enable($a, $lvCar);
 check($a->value('SELECT live_token FROM assets WHERE team_id = :team_id AND id = :id', ['id' => $lvCar]) === $lvToken, 'live: turning it on again keeps the token');
 $lvCarB = $b->insert('assets', ['kind' => 'car', 'nickname' => 'B 979', 'base_km' => 0, 'default_number' => '979']);
 Live::enable($b, $lvCarB);
 $lvB = $b->find('assets', $lvCarB);
-check($lvB['live_slug'] === null && Live::isToken($lvB['live_token']) && Live::resolve(db(), '979')['id'] === $lvCar, 'live: a number another team already uses is not claimed, and it still names the first car');
+check($lvB['live_slug'] === null && \RaceWorks\Core\Token::valid($lvB['live_token']) && Live::resolve(db(), '979')['id'] === $lvCar, 'live: a number another team already uses is not claimed, and it still names the first car');
 check(Live::slugTaken('979', $lvCarB) && !Live::slugTaken('979', $lvCar) && Live::cleanSlug(str_repeat('a', 32)) === null && Live::cleanSlug('Bad Name') === null && Live::cleanSlug(' 979 ') === '979', 'live: names are unique across teams and can\'t look like a token');
 check(Live::resolve(db(), str_repeat('0', 32)) === null && Live::resolve(db(), 'nope') === null && Live::resolve(db(), "979'; --") === null, 'live: unknown links find nothing');
 
@@ -3700,6 +3700,7 @@ $tsUser = function (string $role, string $email) use ($teamA) {
 };
 $tsViewer = $tsUser('viewer', 'ts-viewer@example.com');
 $tsEngineer = $tsUser('engineer', 'ts-eng@example.com');
+
 $tsCall = function (string $method, string $path, ?string $session, ?string $key = null, ?string $body = null, array $query = []) {
 	Auth::reset();
 	$_SERVER['HTTP_COOKIE'] = $session !== null ? 'rw_session=' . $session : '';
@@ -3721,6 +3722,15 @@ $tsCall = function (string $method, string $path, ?string $session, ?string $key
 	}
 };
 $tsJ = fn ($r) => json_decode($r->body, true);
+
+// A part's status reads the same on every garage page: a retired part still in a set is retired on the set too.
+$psType = $a->insert('part_types', ['name' => 'PS tire', 'category' => 'tire']);
+$psPart = $a->insert('parts', ['part_type_id' => $psType, 'serial' => 'PS-1', 'initial_km' => 0, 'retired_on' => '2026-11-30']);
+$psSet = $a->insert('part_sets', ['part_type_id' => $psType, 'name' => 'PS set']);
+$a->insert('part_set_members', ['set_id' => $psSet, 'part_id' => $psPart, 'slot' => 'FL', 'joined_at' => Time::nowUtc()]);
+$psPage = fn (string $path) => (string) $tsCall('GET', $path, $tsEngineer)->body;
+check(str_contains($psPage('/sets/' . $psSet), 'st-retired') && !str_contains($psPage('/sets/' . $psSet), 'st-spare'), 'part status: a retired part in a set shows Retired on the set page');
+check(str_contains($psPage('/parts/' . $psPart), 'Retired Nov 30, 2026'), 'part status: the part page gives the retired date');
 
 $tsApi = $tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA);
 $tsDocApi = $tsJ($tsApi);

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace RaceWorks;
 
+use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
 
 /**
@@ -28,18 +29,6 @@ final class Garage {
 	}
 
 	/** Builds ":p0, :p1, ..." and the matching params for an IN (...) list. */
-	private static function in(array $ids, string $prefix = 'p'): array {
-		$ids = array_values(array_unique($ids));
-		if (!$ids) {
-			return ['NULL', []];
-		}
-		$params = [];
-		foreach ($ids as $i => $id) {
-			$params[$prefix . $i] = $id;
-		}
-		return [':' . implode(', :', array_keys($params)), $params];
-	}
-
 	/**
 	 * Usage since install (excludes initial_km), keyed by part id.
 	 *
@@ -53,7 +42,7 @@ final class Garage {
 	 * @return array<string, array{km: float, laps: int, sessions: int}>
 	 */
 	public function usage(array $partIds, ?string $until = null): array {
-		[$in, $params] = self::in($partIds);
+		[$in, $params] = Db::inList($partIds);
 		$this->odometer = new Odometer($this->scope);   // fresh: data may have changed since the last call
 		$out = $this->counts($partIds, $in, $params, $until);
 		foreach ($this->odometerKm($partIds, $in, $params, $until) as $id => $km) {
@@ -225,7 +214,7 @@ final class Garage {
 
 	/** Open installations: where each part is right now. */
 	public function locations(array $partIds): array {
-		[$in, $params] = self::in($partIds);
+		[$in, $params] = Db::inList($partIds);
 		$rows = $this->scope->all(
 			"SELECT i.id, i.part_id, i.asset_id, i.position, i.installed_at, a.nickname
 			 FROM installations i JOIN assets a ON a.id = i.asset_id
@@ -237,7 +226,7 @@ final class Garage {
 
 	/** Current set membership for each part. */
 	public function sets(array $partIds): array {
-		[$in, $params] = self::in($partIds);
+		[$in, $params] = Db::inList($partIds);
 		$rows = $this->scope->all(
 			"SELECT m.id AS member_id, m.part_id, m.set_id, m.slot, ps.name
 			 FROM part_set_members m JOIN part_sets ps ON ps.id = m.set_id
@@ -252,7 +241,7 @@ final class Garage {
 	 * [part_id => {mount_id, partner_id, partner_serial, partner_set_id, partner_set, since}].
 	 */
 	public function mounts(array $partIds): array {
-		[$in, $params] = self::in($partIds);
+		[$in, $params] = Db::inList($partIds);
 		$rows = $this->scope->all(
 			"SELECT tm.id, tm.tire_part_id, tm.wheel_part_id, tm.mounted_at,
 				t.serial AS tire_serial, w.serial AS wheel_serial,
@@ -296,7 +285,7 @@ final class Garage {
 
 	/** Most recent wear reading for each part. */
 	public function latestWear(array $partIds): array {
-		[$in, $params] = self::in($partIds);
+		[$in, $params] = Db::inList($partIds);
 		// Newest reading per part without window functions (older MySQL has none):
 		// join each reading to the part's latest measured_at.
 		$rows = $this->scope->all(
@@ -392,7 +381,7 @@ final class Garage {
 
 	/** Total track distance for cars: base + every session. */
 	public function assetDistances(array $assetIds): array {
-		[$in, $params] = self::in($assetIds);
+		[$in, $params] = Db::inList($assetIds);
 		$rows = $this->scope->all(
 			"SELECT s.asset_id, COUNT(s.id) AS sessions, COALESCE(SUM(s.laps), 0) AS laps,
 				COALESCE(SUM(" . session_km_sql('s', 'l') . "), 0) AS km, MAX(s.starts_at) AS last_run

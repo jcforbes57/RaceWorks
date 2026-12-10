@@ -56,13 +56,7 @@ if (count($points) >= 2) {
 <?php ob_start(); ?>
 	<?= e(trim($part['brand'] . ' ' . $part['model'])) ?><?= $part['size'] ? '<span class="sep">/</span>' . e($part['size']) : '' ?>
 	<span class="sep">/</span>
-	<?php if ($part['status'] === 'installed'): ?>
-		<span class="st st-installed">On <?= e($part['location']['nickname']) ?> <?= e($part['location']['position']) ?></span>
-	<?php elseif ($part['status'] === 'retired'): ?>
-		<span class="st st-retired">Retired <?= e(fmt_date($part['retired_on'])) ?></span>
-	<?php else: ?>
-		<span class="st st-spare">Spare</span>
-	<?php endif; ?>
+	<?= part_status_badge($part, true) ?>
 <?php $meta = ob_get_clean(); ?>
 <?php ob_start(); ?>
 	<?php if (can('garage.edit')): ?>

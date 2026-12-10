@@ -8,6 +8,7 @@ use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Token;
 use RaceWorks\Core\View;
 
 /**
@@ -47,14 +48,14 @@ final class DocController {
 	public function share(Request $request, string $id): Response {
 		$event = scope()->findOrFail('events', $id);
 		$enable = $request->post('enable') === '1';
-		scope()->update('events', $id, ['share_token' => $enable ? bin2hex(random_bytes(16)) : null]);
+		scope()->update('events', $id, ['share_token' => $enable ? Token::mint() : null]);
 		flash($enable ? 'Share link created. Anyone with the link can read the doc.' : 'Share link turned off. The old link no longer works.');
 		return redirect('/events/' . $id . '/doc');
 	}
 
 	/** Public: /d/{token}. No account needed, read-only. */
 	public function shared(Request $request, string $token): Response {
-		if (!preg_match('/^[a-f0-9]{32}$/', $token)) {
+		if (!Token::valid($token)) {
 			throw new HttpException(404);
 		}
 		$event = db()->one('SELECT * FROM events WHERE share_token = :token', ['token' => $token]);
