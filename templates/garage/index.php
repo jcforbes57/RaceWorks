@@ -39,7 +39,13 @@ $unit = distance_unit();
 				<td><?= e($p['type_name']) ?><?php if ($p['size']): ?><span class="sub"><?= e($p['size']) ?></span><?php endif; ?></td>
 				<td class="hide-sm"><?= e(trim($p['brand'] . ' ' . $p['model'])) ?></td>
 				<td>
-					<?= partial('garage/_location', ['part' => $p]) ?>
+					<?php if ($p['status'] === 'installed'): ?>
+						<span class="st st-installed"><?= e($p['location']['nickname']) ?> <?= e($p['location']['position']) ?></span>
+					<?php elseif ($p['status'] === 'retired'): ?>
+						<span class="st st-retired">Retired</span>
+					<?php else: ?>
+						<span class="st st-spare">Spare</span>
+					<?php endif; ?>
 					<?php if ($p['set']): ?><span class="sub"><a href="<?= e(url('/sets/' . $p['set']['set_id'])) ?>"><?= e($p['set']['name']) ?></a><?= $p['set']['slot'] ? ' · ' . e($p['set']['slot']) : '' ?></span><?php endif; ?>
 					<?php if ($p['mount']): ?><span class="sub"><?= $p['category'] === 'tire' ? 'on wheel' : 'tire' ?> <a class="mono" href="<?= e(url('/parts/' . $p['mount']['partner_id'])) ?>"><?= e($p['mount']['partner_serial']) ?></a></span><?php endif; ?>
 				</td>
