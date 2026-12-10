@@ -9,7 +9,6 @@ use RaceWorks\Core\Response;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\FuelJugs;
-use RaceWorks\PaceHistory;
 use RaceWorks\Plans;
 use RaceWorks\Telemetry\Status;
 

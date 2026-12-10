@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace RaceWorks\Controllers\Strategy;
 
 use RaceWorks\Core\Auth;
-use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Time;

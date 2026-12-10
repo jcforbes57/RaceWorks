@@ -33,7 +33,6 @@ use RaceWorks\Controllers\SetupController;
 use RaceWorks\Core\Auth;
 use RaceWorks\Core\Config;
 use RaceWorks\Core\Crypto;
-use RaceWorks\Core\Db;
 use RaceWorks\Core\Form;
 use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Migrator;

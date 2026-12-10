@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace RaceWorks\Controllers;
 
-use RaceWorks\Core\Auth;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Scope;
