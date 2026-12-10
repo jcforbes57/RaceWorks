@@ -18,16 +18,18 @@
  *             RaceWorks event (for the event form's suggestion).
  *
  * Session, the framing and the event helpers are pure (no page, no network),
- * so tests/redmist.test.js runs them in Node. Needs rmonitor.js and
- * msgpack.js loaded first (or require()d).
+ * so tests/redmist.test.js runs them in Node. Needs rmonitor.js,
+ * msgpack.js and rw-flags.js loaded first (or require()d). Red Mist's flag
+ * codes are read as Race Monitor's words through the flag table (RWFlags.redMist),
+ * so the flag chip and strategy.js read them unchanged.
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./rmonitor.js'), require('./msgpack.js'));
+		module.exports = factory(require('./rmonitor.js'), require('./msgpack.js'), require('./rw-flags.js'));
 	} else {
-		root.RedMist = factory(root.RMonitor, root.MsgPack);
+		root.RedMist = factory(root.RMonitor, root.MsgPack, root.RWFlags);
 	}
-}(typeof self !== 'undefined' ? self : this, function (RMonitor, MsgPack) {
+}(typeof self !== 'undefined' ? self : this, function (RMonitor, MsgPack, Flags) {
 	'use strict';
 
 	// Red Mist's REST base. In a page, the server's choice (config 'redmist.base_url', in <meta name="rw-redmist-api">)
@@ -53,9 +55,6 @@
 		projectedLapTimeMs: 42, driverName: 44, driverId: 45, latitude: 47, longitude: 48, speedMph: 54, pitEntryTime: 55,
 		pitDurationMs: 56, lapPositionPercent: 66, pitPhase: 69, pitStopStartTime: 70, lastPitStopDurationMs: 71, sectors: 72 };
 
-	/** Red Mist's flags in Race Monitor's words, so the flag chip and strategy.js read them unchanged. */
-	var FLAGS = { 1: 'Green', 2: 'Yellow', 3: 'Red', 4: 'White', 5: 'Finish', 6: 'Black', 7: 'Code 35', 8: 'Code 60',
-		9: 'Blue', 10: 'Meatball', 11: 'Debris', 12: 'Yellow' };
 	var PIT_PHASES = { 0: '', 1: 'entered', 2: 'in box', 3: 'exiting', 4: 'exited', 5: 'in pit' };
 
 	/** A date Red Mist sent (ms, a Date or ISO text) as ms; placeholders before 2000 → null. */
@@ -241,7 +240,7 @@
 		if (has(a, S.runningRaceTime)) { this.noteRaceTime(RMonitor.toMs(a[S.runningRaceTime]), now); }
 		if (has(a, S.isPracticeQualifying)) { this.sortMode = a[S.isPracticeQualifying] ? 'qualifying' : 'race'; }
 		if (has(a, S.isLive)) { this.isLive = !!a[S.isLive]; }
-		if (has(a, S.currentFlag)) { this.flagCode = Number(a[S.currentFlag]) || 0; this.flag = FLAGS[this.flagCode] || ''; }
+		if (has(a, S.currentFlag)) { this.flagCode = Number(a[S.currentFlag]) || 0; this.flag = Flags.redMist(this.flagCode); }
 		if (has(a, S.lastUpdated)) { this.lastUpdated = dateMs(a[S.lastUpdated]); }
 		var self = this;
 		if (has(a, S.eventEntries)) {
@@ -1075,7 +1074,7 @@
 	}
 
 	return {
-		API: API, HUB: HUB, hubOf: hubOf, FLAGS: FLAGS, Session: Session, Hub: Hub, Feed: Feed,
+		API: API, HUB: HUB, hubOf: hubOf, Session: Session, Hub: Hub, Feed: Feed,
 		frame: frame, unframe: unframe, handshakeReply: handshakeReply, HANDSHAKE: HANDSHAKE,
 		loadEvents: loadEvents, findEvent: findEvent, suggest: suggest, orgs: orgs, browse: browse, twins: twins, featuresOf: featuresOf, probe: probe, capability: capability, latest: latest, eventIdFrom: eventIdFrom,
 		CAR_INDEX: C, SESSION_INDEX: S, CAR_KEYS: CAR_KEYS, carFromJson: carFromJson

@@ -27,12 +27,14 @@
 		return Flags.isCaution(text);
 	}
 
-	// Red Mist's track flag codes that are a caution (docs/redmist.md, Flags): 2 Yellow, 7 Code 35, 8 Code 60, 12 Yellow.
-	var RM_CAUTION_CODES = { 2: true, 7: true, 8: true, 12: true };
+	/** A track flag's kind in the flag table ('red', 'code35', ...), from a Red Mist flag code (a number) or flag text; null for none. */
+	function trackFlagKind(flag) {
+		return Flags.kind(typeof flag === 'number' ? Flags.redMist(flag) : flag);
+	}
 
-	/** The one caution test: a Red Mist flag code (a number), else flag text as isCautionFlagText reads it. */
+	/** The one caution test: a Red Mist flag code or flag text, read through the flag table. */
 	function isCautionFlag(flag) {
-		return typeof flag === 'number' ? !!RM_CAUTION_CODES[flag] : isCautionFlagText(flag);
+		return Flags.prop(trackFlagKind(flag), 'caution') === true;
 	}
 
 	/**
@@ -516,6 +518,7 @@
 		CAUTION_LAPS_MIN: CAUTION_LAPS_MIN,
 		isCautionFlagText: isCautionFlagText,
 		isCautionFlag: isCautionFlag,
+		trackFlagKind: trackFlagKind,
 		flagKind: flagKind,
 		flagBand: flagBand,
 		GREEN_LAPS_RULE: GREEN_LAPS_RULE,

@@ -47,7 +47,8 @@
 		finalLap = Session.finalLap, liveUntil = Session.liveUntil, msToLap = Session.msToLap,
 		redPeriods = Session.redPeriods, liveFlagLetter = Session.liveFlagLetter,
 		flagBannerItems = Session.flagBannerItems, raceEndSeen = Session.raceEndSeen,
-		raceClockSource = Session.raceClockSource, liveFlagBand = Session.liveFlagBand, flagSpans = Session.flagSpans;
+		raceClockSource = Session.raceClockSource, liveFlagBand = Session.liveFlagBand, flagSpans = Session.flagSpans,
+		trackFlagKind = Session.trackFlagKind;
 	var stopTime = SheetView.stopTime, stopKind = SheetView.stopKind, clockText = SheetView.clockText,
 		windowClock = SheetView.windowClock, pitIn = SheetView.pitIn, shortAge = SheetView.shortAge,
 		problemChips = SheetView.problemChips, driverView = SheetView.driverView;
@@ -1096,6 +1097,7 @@
 		flagKind: flagKind,
 		greenLap: greenLap,
 		isCautionFlag: isCautionFlag,
+		trackFlagKind: trackFlagKind,
 		GREEN_LAPS_RULE: GREEN_LAPS_RULE,
 		liveFlagBand: liveFlagBand,
 		liveFlagLetter: liveFlagLetter,
