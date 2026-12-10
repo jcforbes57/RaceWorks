@@ -47,7 +47,7 @@ final class SetupController {
 	public static function checks(): array {
 		$logs = RW_ROOT . '/storage/logs';
 		return [
-			['PHP 8.1 or newer', PHP_VERSION_ID >= 80100, 'This server runs PHP ' . PHP_VERSION . '. cPanel → MultiPHP Manager switches versions.'],
+			['PHP 8.3 or newer', PHP_VERSION_ID >= 80300, 'This server runs PHP ' . PHP_VERSION . '. cPanel → MultiPHP Manager switches versions.'],
 			['pdo_mysql extension', extension_loaded('pdo_mysql'), 'cPanel → Select PHP Version → Extensions: tick pdo_mysql (or nd_pdo_mysql).'],
 			['openssl extension', extension_loaded('openssl'), 'Encrypts travel ID and loyalty numbers. cPanel → Select PHP Version → Extensions.'],
 			['mbstring extension', extension_loaded('mbstring'), 'cPanel → Select PHP Version → Extensions: tick mbstring.'],
