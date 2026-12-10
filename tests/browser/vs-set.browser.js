@@ -87,6 +87,12 @@ async function open(browser, saved) {
 		await page.waitForSelector('#battle-body .cw-vs-select', { state: 'attached', timeout: 10000 });
 	};
 	await go();
+	// The windows the tests compare (Battle and Stints) are both in the Strategy layout; the person's own may lack them.
+	// Choosing it is saved with the layout, so the reload builds it too.
+	await page.selectOption('#screen-preset', 'strategy');
+	for (const id of ['battle', 'stints']) {
+		await page.waitForSelector('#' + id + '-body .cw-vs-select', { state: 'attached', timeout: 10000 });
+	}
 	// The save is sent 1.5 s after the last change: wait for it to arrive, not a fixed time.
 	const until = async (fn, ms = 15000) => {
 		const end = Date.now() + ms;
