@@ -17,5 +17,5 @@ return [
 		'day_date' => ['label' => 'Date', 'type' => 'select', 'required' => true, 'options' => Lookup::eventDates($parent)],
 		'title' => ['label' => 'Title', 'required' => true, 'max' => 160, 'placeholder' => 'Max Track Time, Load-in, Tech & Registration'],
 	],
-	'trail' => $eventTrail('logistics', 'Logistics'),
+	'trail' => $eventTrail('schedule', 'Schedule'),
 ];

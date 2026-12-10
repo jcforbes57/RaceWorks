@@ -50,17 +50,17 @@ $canStart = can('jobs.edit');
 				<?php endif; ?>
 				<div class="focus-links">
 					<?php if ($phase === 'track'): ?>
-						<a class="btn btn-small" href="<?= e(url($base . '/strategy')) ?>">Run sheets</a>
+						<a class="btn btn-small" href="<?= e(url($base . '/schedule')) ?>">Schedule &amp; run sheets</a>
 						<a class="btn btn-small" href="<?= e(url($base . '/clock')) ?>">Pit clock</a>
-						<a class="btn btn-small" href="<?= e(url($base . '/logistics')) ?>">Schedule</a>
 						<a class="btn btn-small" href="<?= e(url($base . '/notes')) ?>">Notes</a>
 					<?php elseif ($phase === 'post'): ?>
 						<a class="btn btn-small" href="<?= e(url($base . '/debrief')) ?>">Debrief</a>
 						<a class="btn btn-small" href="<?= e(url($base . '/notes', ['show' => 'open'])) ?>">Notes<?= !empty($notesOpen) ? ' (' . e($notesOpen) . ' to review)' : '' ?></a>
-						<a class="btn btn-small" href="<?= e(url($base . '/strategy')) ?>">Run sheets</a>
+						<a class="btn btn-small" href="<?= e(url($base . '/schedule')) ?>">Run sheets</a>
 					<?php else: ?>
 						<a class="btn btn-small" href="<?= e(url($base . '/roster')) ?>">Roster</a>
-						<a class="btn btn-small" href="<?= e(url($base . '/logistics')) ?>"><?= can('logistics.edit') ? 'Logistics' : 'Schedule & travel' ?></a>
+						<a class="btn btn-small" href="<?= e(url($base . '/schedule')) ?>">Schedule</a>
+						<a class="btn btn-small" href="<?= e(url($base . '/logistics')) ?>"><?= can('logistics.edit') ? 'Logistics' : 'Travel &amp; lodging' ?></a>
 						<?php if (can('strategy.edit')): ?><a class="btn btn-small" href="<?= e(url($base . '/weekend')) ?>">Plan the weekend</a><?php endif; ?>
 						<a class="btn btn-small" href="<?= e(url($base . '/doc')) ?>">Team doc</a>
 					<?php endif; ?>
@@ -113,10 +113,10 @@ $canStart = can('jobs.edit');
 				<?php elseif ($section === 'plans'): ?>
 					<div class="section-head">
 						<h2><?= $phase === 'track' ? 'Today\'s run sheets' : 'Run sheets' ?></h2>
-						<div class="actions"><a href="<?= e(url($base . '/strategy')) ?>">All for this event</a></div>
+						<div class="actions"><a href="<?= e(url($base . '/schedule')) ?>">All for this event</a></div>
 					</div>
 					<?php if (!$plans): ?>
-						<p class="empty">No run sheets for today. <?php if (can('strategy.edit')): ?><a href="<?= e(url($base . '/strategy')) ?>">Make one</a>.<?php endif; ?></p>
+						<p class="empty">No run sheets for today. <?php if (can('strategy.edit')): ?><a href="<?= e(url($base . '/schedule')) ?>">Make one</a>.<?php endif; ?></p>
 					<?php else: ?>
 						<table class="grid">
 							<tbody>
@@ -133,7 +133,7 @@ $canStart = can('jobs.edit');
 				<?php elseif ($section === 'schedule'): ?>
 					<div class="section-head">
 						<h2>Today's schedule</h2>
-						<div class="actions"><a href="<?= e(url($base . '/logistics')) ?>">Whole weekend</a></div>
+						<div class="actions"><a href="<?= e(url($base . '/schedule')) ?>">Whole weekend</a></div>
 					</div>
 					<?php if (!$schedule): ?>
 						<p class="empty">Nothing on the schedule today.</p>

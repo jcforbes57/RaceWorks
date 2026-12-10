@@ -156,9 +156,15 @@ return function (Router $r): void {
 	$r->get('/events', [EventsController::class, 'index']);
 	$r->get('/events/{id}', [EventsController::class, 'show']);
 	$r->get('/events/{id}/roster', [EventsController::class, 'roster']);
-	$r->get('/events/{id}/sessions', [EventsController::class, 'sessions']);
+	$r->get('/events/{id}/schedule', [EventsController::class, 'schedule']);
 	$r->get('/events/{id}/logistics', [EventsController::class, 'logistics']);
-	$r->get('/events/{id}/strategy', [EventsController::class, 'strategy']);
+	// The Sessions and Run sheets tabs became the Schedule tab: old links and bookmarks land there.
+	foreach (['sessions' => 'mileage', 'strategy' => ''] as $oldTab => $anchor) {
+		$r->get('/events/{id}/' . $oldTab, function (Request $req, string $id) use ($anchor): Response {
+			$q = $req->allQuery();
+			return Response::redirect('/events/' . rawurlencode($id) . '/schedule' . ($q ? '?' . http_build_query($q) : '') . ($anchor ? '#' . $anchor : ''), 301);
+		}, $was);
+	}
 	$r->get('/events/{id}/notes', [EventsController::class, 'notes']);
 	$r->post('/events/{id}/notes', [EventsController::class, 'addNote'], ['perm' => 'notes.add']);
 	$r->post('/events/{id}/notes/{noteId}', [EventsController::class, 'saveNote'], ['perm' => 'notes.add']);

@@ -73,5 +73,5 @@ return [
 			'laps' => 0,
 		];
 	},
-	'trail' => $eventTrail('sessions', 'Sessions'),
+	'trail' => $eventTrail('schedule', 'Schedule'),
 ];
