@@ -83,6 +83,22 @@ test('flag levels', () => {
 	assert.deepStrictEqual(['Green', 'Yellow', 'Red', 'Black', 'White', 'Finish', 'purple', 'warn', 'info', ''].map(A.flagLevel), ['ok', 'warn', 'bad', 'bad', 'info', 'info', 'warn', 'warn', 'info', null]);
 });
 
+// The strip's look for each kind in the flag table: the yellow family is one caution tint, a meatball looks black.
+const STRIP = { green: 'green', yellow: 'caution', code35: 'caution', code60: 'caution', red: 'red', black: 'black', meatball: 'black', white: 'white', checkered: 'checkered', debris: null };
+const VECTORS = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'fixtures/flag-vectors.json'), 'utf8'));
+
+test('the strip reads every flag name as the flag table does (Cleared is no red flag; Checkered is no alarm)', () => {
+	VECTORS.names.forEach((v) => {
+		assert.strictEqual(A.flagKind(v.name), v.kind === null ? null : STRIP[v.kind], 'kind of ' + JSON.stringify(v.name));
+		assert.strictEqual(A.flagLevel(v.name), v.alert, 'level of ' + JSON.stringify(v.name));
+	});
+});
+
+test('the flag receiver\'s own levels: warn is a caution, blue and info are plain', () => {
+	assert.deepStrictEqual(['warn', 'blue', 'info'].map(A.flagLevel), ['warn', 'info', 'info']);
+	assert.deepStrictEqual(['warn', 'blue', 'info'].map(A.flagKind), ['caution', null, null]);
+});
+
 test('pit call: box now, soon, later with the window open; nothing outside a race, after the finish, or with no stop', () => {
 	const at = (pit, extra) => one(A.alerts(Object.assign({ mode: 'race', pit }, extra)), 'pit');
 	assert.deepStrictEqual([at({ kind: 'now', laps: 0 }).text, at({ kind: 'now', laps: 0 }).level], ['BOX NOW', 'bad']);

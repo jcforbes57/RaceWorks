@@ -131,9 +131,6 @@
 		return { ratio: median(ratios), slow: slow, slowMs: slow ? median(slowMs) : null, lowMs: slow ? quantile(slowMs, CAUTION_Q) : null };
 	}
 
-	// Red Mist's red flag code (docs/redmist.md, Flags); its cautions are RWStrategy.isCautionFlag's.
-	var RM_RED = 3;
-
 	/**
 	 * A lap's flag as the run sheet writes it (G, Y, GY, YG, R), for
 	 * RWStrategy.greenLap. With Red Mist's track flag at each crossing: the
@@ -145,7 +142,7 @@
 	 */
 	function lapFlag(x, prev, next) {
 		if (x.seenFlag !== null && x.seenFlag !== undefined) {
-			if (x.seenFlag === RM_RED) { return 'R'; }
+			if (S.trackFlagKind(x.seenFlag) === 'red') { return 'R'; }
 			var now = S.isCautionFlag(x.seenFlag);
 			var before = !!(prev && prev.seenFlag !== null && S.isCautionFlag(prev.seenFlag));
 			return now && before ? 'Y' : now ? 'GY' : before ? 'YG' : 'G';

@@ -1,271 +1,309 @@
 {
-	"_about": "Answers every flag reader must give: PHP (src/Flags.php, Live, LapFlags) and JS (public/js/rw-flags.js and what reads it). Run by tests/flags.test.js and tests/run.php.",
+	"_about": "Answers every flag reader must give: PHP (src/Flags.php, Live, LapFlags) and JS (public/js/rw-flags.js and what reads it). Run by tests/flags.test.js and tests/run.php. alert: how the screen's alert strip rates the name (ok, warn, bad, info; null for no name). redmist: Red Mist's track flag codes (docs/redmist.md, Flags) and the kind each must read as.",
 	"names": [
 		{
 			"name": "Green",
 			"kind": "green",
 			"caution": false,
 			"level": "green",
-			"neutral": false
+			"neutral": false,
+			"alert": "ok"
 		},
 		{
 			"name": "GREEN FLAG",
 			"kind": "green",
 			"caution": false,
 			"level": "green",
-			"neutral": false
+			"neutral": false,
+			"alert": "ok"
 		},
 		{
 			"name": "Yellow",
 			"kind": "yellow",
 			"caution": true,
 			"level": "yellow",
-			"neutral": true
+			"neutral": true,
+			"alert": "warn"
 		},
 		{
 			"name": "Full Course Yellow",
 			"kind": "yellow",
 			"caution": true,
 			"level": "yellow",
-			"neutral": true
+			"neutral": true,
+			"alert": "warn"
 		},
 		{
 			"name": "FCY",
 			"kind": "yellow",
 			"caution": true,
 			"level": "yellow",
-			"neutral": true
+			"neutral": true,
+			"alert": "warn"
 		},
 		{
 			"name": "CAUTION",
 			"kind": "yellow",
 			"caution": true,
 			"level": "yellow",
-			"neutral": true
+			"neutral": true,
+			"alert": "warn"
 		},
 		{
 			"name": "Debris",
 			"kind": "debris",
 			"caution": false,
 			"level": null,
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Code 35",
 			"kind": "code35",
 			"caution": true,
 			"level": "purple",
-			"neutral": true
+			"neutral": true,
+			"alert": "warn"
 		},
 		{
 			"name": "code35",
 			"kind": "code35",
 			"caution": true,
 			"level": "purple",
-			"neutral": true
+			"neutral": true,
+			"alert": "warn"
 		},
 		{
 			"name": "Code-35",
 			"kind": "code35",
 			"caution": true,
 			"level": "purple",
-			"neutral": true
+			"neutral": true,
+			"alert": "warn"
 		},
 		{
 			"name": "Purple",
 			"kind": "code35",
 			"caution": true,
 			"level": "purple",
-			"neutral": true
+			"neutral": true,
+			"alert": "warn"
 		},
 		{
 			"name": "Code 60",
 			"kind": "code60",
 			"caution": true,
 			"level": "yellow",
-			"neutral": true
+			"neutral": true,
+			"alert": "warn"
 		},
 		{
 			"name": "code60",
 			"kind": "code60",
 			"caution": true,
 			"level": "yellow",
-			"neutral": true
+			"neutral": true,
+			"alert": "warn"
 		},
 		{
 			"name": "CODE-60",
 			"kind": "code60",
 			"caution": true,
 			"level": "yellow",
-			"neutral": true
+			"neutral": true,
+			"alert": "warn"
 		},
 		{
 			"name": "Red",
 			"kind": "red",
 			"caution": false,
 			"level": "red",
-			"neutral": true
+			"neutral": true,
+			"alert": "bad"
 		},
 		{
 			"name": "Red Flag",
 			"kind": "red",
 			"caution": false,
 			"level": "red",
-			"neutral": true
+			"neutral": true,
+			"alert": "bad"
 		},
 		{
 			"name": "RED",
 			"kind": "red",
 			"caution": false,
 			"level": "red",
-			"neutral": true
+			"neutral": true,
+			"alert": "bad"
 		},
 		{
 			"name": "Red-flag",
 			"kind": "red",
 			"caution": false,
 			"level": "red",
-			"neutral": true
+			"neutral": true,
+			"alert": "bad"
 		},
 		{
 			"name": "Session red",
 			"kind": "red",
 			"caution": false,
 			"level": "red",
-			"neutral": true
+			"neutral": true,
+			"alert": "bad"
 		},
 		{
 			"name": "Black",
 			"kind": "black",
 			"caution": false,
 			"level": "black",
-			"neutral": false
+			"neutral": false,
+			"alert": "bad"
 		},
 		{
 			"name": "Meatball",
 			"kind": "meatball",
 			"caution": false,
 			"level": null,
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "White",
 			"kind": "white",
 			"caution": false,
 			"level": "white",
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Checkered",
 			"kind": "checkered",
 			"caution": false,
 			"level": "checkered",
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "CHECKERED FLAG",
 			"kind": "checkered",
 			"caution": false,
 			"level": "checkered",
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Local Checkered",
 			"kind": "checkered",
 			"caution": false,
 			"level": "checkered",
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Finish",
 			"kind": "checkered",
 			"caution": false,
 			"level": "checkered",
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Cleared",
 			"kind": null,
 			"caution": false,
 			"level": null,
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Tired",
 			"kind": null,
 			"caution": false,
 			"level": null,
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Unflagged",
 			"kind": null,
 			"caution": false,
 			"level": null,
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "",
 			"kind": null,
 			"caution": false,
 			"level": null,
-			"neutral": false
+			"neutral": false,
+			"alert": null
 		},
 		{
 			"name": null,
 			"kind": null,
 			"caution": false,
 			"level": null,
-			"neutral": false
+			"neutral": false,
+			"alert": null
 		},
 		{
 			"name": "Chequered",
 			"kind": "checkered",
 			"caution": false,
 			"level": "checkered",
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Chequered Flag",
 			"kind": "checkered",
 			"caution": false,
 			"level": "checkered",
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Blue",
 			"kind": null,
 			"caution": false,
 			"level": null,
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Black flag, all cars",
 			"kind": "black",
 			"caution": false,
 			"level": "black",
-			"neutral": false
+			"neutral": false,
+			"alert": "bad"
 		},
 		{
 			"name": "Redflag",
 			"kind": null,
 			"caution": false,
 			"level": null,
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Code  35",
 			"kind": null,
 			"caution": false,
 			"level": null,
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		},
 		{
 			"name": "Meatball #979",
 			"kind": "meatball",
 			"caution": false,
 			"level": null,
-			"neutral": false
+			"neutral": false,
+			"alert": "info"
 		}
 	],
 	"decide": [
@@ -650,6 +688,78 @@
 			"name": null,
 			"carNo": "979",
 			"shown": null
+		}
+	],
+	"redmist": [
+		{
+			"code": 0,
+			"kind": null,
+			"caution": false
+		},
+		{
+			"code": 1,
+			"kind": "green",
+			"caution": false
+		},
+		{
+			"code": 2,
+			"kind": "yellow",
+			"caution": true
+		},
+		{
+			"code": 3,
+			"kind": "red",
+			"caution": false
+		},
+		{
+			"code": 4,
+			"kind": "white",
+			"caution": false
+		},
+		{
+			"code": 5,
+			"kind": "checkered",
+			"caution": false
+		},
+		{
+			"code": 6,
+			"kind": "black",
+			"caution": false
+		},
+		{
+			"code": 7,
+			"kind": "code35",
+			"caution": true
+		},
+		{
+			"code": 8,
+			"kind": "code60",
+			"caution": true
+		},
+		{
+			"code": 9,
+			"kind": null,
+			"caution": false
+		},
+		{
+			"code": 10,
+			"kind": "meatball",
+			"caution": false
+		},
+		{
+			"code": 11,
+			"kind": "debris",
+			"caution": false
+		},
+		{
+			"code": 12,
+			"kind": "yellow",
+			"caution": true
+		},
+		{
+			"code": 99,
+			"kind": null,
+			"caution": false
 		}
 	]
 }

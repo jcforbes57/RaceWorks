@@ -1141,10 +1141,6 @@ test('stop time: nothing to say without a window', () => {
 
 test('caution flag wording', () => {
 	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution', 'Code 60', 'code60', 'Purple'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
-	// Red Mist's flag codes (docs/redmist.md): 2 Yellow, 7 Code 35, 8 Code 60, 12 Yellow are cautions; their names agree with the text test.
-	const names = { 1: 'Green', 2: 'Yellow', 3: 'Red', 4: 'White', 5: 'Finish', 6: 'Black', 7: 'Code 35', 8: 'Code 60', 9: 'Blue', 10: 'Meatball', 11: 'Debris', 12: 'Yellow' };
-	Object.keys(names).forEach((k) => assert.strictEqual(S.isCautionFlag(Number(k)), S.isCautionFlagText(names[k]), k + ' ' + names[k]));
-	assert.deepStrictEqual([2, 7, 8, 12].map(S.isCautionFlag), [true, true, true, true]);
 	assert.deepStrictEqual([S.isCautionFlag('Code 60'), S.isCautionFlag(null), S.isCautionFlag(0)], [true, false, false]);
 	['Green', 'Checkered', 'Black', 'Red', 'Red Flag', 'Debris', '', null].forEach((t) => assert.ok(!S.isCautionFlagText(t), String(t)));
 });

@@ -30,39 +30,38 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./sheet-kit.js'));
+		module.exports = factory(require('./sheet-kit.js'), require('./rw-flags.js'));
 	} else {
-		root.RWScreenAlerts = factory(root.RWSheetKit);
+		root.RWScreenAlerts = factory(root.RWSheetKit, root.RWFlags);
 	}
-})(typeof self !== 'undefined' ? self : this, function (K) {
+})(typeof self !== 'undefined' ? self : this, function (K, Flags) {
 	'use strict';
 
 	var ICONS = { flag: '⚑', conn: '⇅', pit: '↳', fuel: '⛽', feed: '◉', penalty: '⚠', telemetry: '●', timing: '●', stream: '●', weather: '☂', vs: '◎' };
 
-	/** A flag's word as an alert level: green ok, cautions warn, red and black bad, the rest info. */
+	// The flag receiver's levels that name no flag in the table (Telemetry::FLAG_LEVELS): its own warning is a caution.
+	var RECEIVER_LEVELS = { warn: { kind: 'caution', level: 'warn' }, blue: { kind: null, level: 'info' }, info: { kind: null, level: 'info' } };
+	// How the strip looks for each kind in the flag table: the yellow family is one caution tint, a meatball looks black.
+	var STRIP_KINDS = { code35: 'caution', code60: 'caution', yellow: 'caution', meatball: 'black', debris: null };
+
+	/** A flag's word as an alert level, from the flag table: green ok, cautions warn, red and black bad, the rest info. */
 	function flagLevel(word) {
 		var w = String(word || '').toLowerCase();
 		if (!w) { return null; }
-		if (/green/.test(w)) { return 'ok'; }
-		if (/red|black/.test(w)) { return 'bad'; }
-		if (/yellow|caution|purple|fcy|code|slow|warn/.test(w)) { return 'warn'; }
-		return 'info';
+		if (RECEIVER_LEVELS[w]) { return RECEIVER_LEVELS[w].level; }
+		return Flags.prop(Flags.kind(w), 'alert') || 'info';
 	}
 
 	/**
 	 * What a flag word is, for how the strip looks: 'black' (black and meatball), 'red', 'checkered', 'caution' (yellow,
-	 * full course yellow, Code 60, Code 35, purple, slow), 'green', 'white', or null.
+	 * full course yellow, Code 60, Code 35, the receiver's warning), 'green', 'white', or null. Read through the flag table.
 	 */
 	function flagKind(word) {
 		var w = String(word || '').toLowerCase();
 		if (!w) { return null; }
-		if (/black|meatball/.test(w)) { return 'black'; }
-		if (/check|finish/.test(w)) { return 'checkered'; }
-		if (/red/.test(w)) { return 'red'; }
-		if (/yellow|caution|purple|fcy|code|slow|full course|warn/.test(w)) { return 'caution'; }
-		if (/green/.test(w)) { return 'green'; }
-		if (/white/.test(w)) { return 'white'; }
-		return null;
+		if (RECEIVER_LEVELS[w]) { return RECEIVER_LEVELS[w].kind; }
+		var k = Flags.kind(w);
+		return k === null ? null : (k in STRIP_KINDS ? STRIP_KINDS[k] : k);
 	}
 
 	// The receiver's flags that stop the session or the car: never overridden by Race Monitor.
