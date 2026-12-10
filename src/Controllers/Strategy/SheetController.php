@@ -130,7 +130,6 @@ final class SheetController {
 			'entry' => $entry,
 			// The field from live timing (public/js/field-timing.js).
 			'fieldTiming' => FieldTiming::boot($event, $plan, $entry['race_number'] ?? null,
-				(int) $plan['pit_lane_ms'] + max((int) $plan['min_stop_ms'], (int) round((float) $plan['full_fill_seconds'] * 1000)),
 				can('strategy.edit') && !empty($entry['race_number']) ? '/strategy/' . $plan['id'] . '/timing' : null),
 			'zone' => Lookup::eventZone($event),
 			'telemetry' => $telemetry,

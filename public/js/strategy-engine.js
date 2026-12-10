@@ -35,7 +35,7 @@
 })(typeof self !== 'undefined' ? self : this, function (FuelAnchor, Time, Util, Session, SheetView, Pressures, FuelPlan, Drive) {
 	'use strict';
 	// The engine's parts, each its own file (loaded before this one): the names this file uses from each.
-	var num = Util.num, fmtMs = Util.fmtMs, parseMs = Util.parseMs, median = Util.median;
+	var num = Util.num, fmtMs = Util.fmtMs, parseMs = Util.parseMs, median = Util.median, mostOf = Util.mostOf;
 	var CAUTION_LAP_FACTOR = Session.CAUTION_LAP_FACTOR, CAUTION_FUEL_FACTOR = Session.CAUTION_FUEL_FACTOR,
 		CAUTION_LAPS_ASSUMED = Session.CAUTION_LAPS_ASSUMED, isCautionFlagText = Session.isCautionFlagText,
 		isCautionFlag = Session.isCautionFlag, flagKind = Session.flagKind, flagBand = Session.flagBand,
@@ -1112,6 +1112,7 @@
 		stopTime: stopTime,
 		isCautionFlagText: isCautionFlagText,
 		median: median,
+		mostOf: mostOf,
 		flagBand: flagBand,
 		flagKind: flagKind,
 		greenLap: greenLap,

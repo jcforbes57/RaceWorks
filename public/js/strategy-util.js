@@ -2,7 +2,7 @@
  * strategy-util.js: the strategy engine's small shared helpers (strategy-engine.js and its parts).
  *
  * num reads a typed value as a number (blank: null); fmtMs and parseMs write and read lap times;
- * median is the middle of a list. Pure: node tests/strategy-engine.test.js covers them through RWStrategy.
+ * median is the middle of a list and mostOf its commonest value. Pure: node tests/strategy-engine.test.js covers them through RWStrategy.
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
@@ -31,6 +31,18 @@
 		return Time.parse(text);
 	}
 
+	/** The value that comes up most often in a list (a stint's driver, its tire set), blanks skipped; a tie goes to the one that reached the count first. null for none. */
+	function mostOf(list) {
+		var count = {}, best = null;
+		(list || []).forEach(function (v) {
+			if (v === null || v === undefined || v === '') { return; }
+			var k = String(v);
+			count[k] = (count[k] || 0) + 1;
+			if (best === null || count[k] > count[String(best)]) { best = v; }
+		});
+		return best;
+	}
+
 	/** Median of a list of numbers (null for an empty list). */
 	function median(list) {
 		if (!list.length) {
@@ -45,6 +57,7 @@
 		num: num,
 		fmtMs: fmtMs,
 		parseMs: parseMs,
-		median: median
+		median: median,
+		mostOf: mostOf
 	};
 });

@@ -444,12 +444,8 @@
 		});
 		return order.map(function (k) {
 			var ls = by[k].slice().sort(function (p, q) { return p.tireAge - q.tireAge; });
-			var count = {};
-			ls.forEach(function (l) { count[l.driverId] = (count[l.driverId] || 0) + 1; });
-			var driverId = Object.keys(count).sort(function (p, q) { return count[q] - count[p]; })[0];
-			var sets = {};
-			ls.forEach(function (l) { if (l.tireSetId) { sets[l.tireSetId] = (sets[l.tireSetId] || 0) + 1; } });
-			var tireSetId = Object.keys(sets).sort(function (p, q) { return sets[q] - sets[p]; })[0] || null;
+			var driverId = S.mostOf(ls.map(function (l) { return l.driverId; }));
+			var tireSetId = S.mostOf(ls.map(function (l) { return l.tireSetId; }));
 			var points = ls.map(function (l) { return { x: l.tireAge, y: l.lapS - a * l.fuelLaps, rawS: l.lapS, label: l.label, fuelLaps: l.fuelLaps, driverId: l.driverId }; });
 			var median = points.map(function (p, i) {
 				var w = points.slice(Math.max(i - 1, 0), i + 2).map(function (q) { return q.y; }).sort(function (u, v) { return u - v; });
