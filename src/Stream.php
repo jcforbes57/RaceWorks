@@ -180,18 +180,12 @@ final class Stream {
 	}
 
 	/**
-	 * The time zone an arm time is typed in: the track's zone of the car's event
-	 * that is on now (or within a day of it), else the team's.
+	 * The time zone an arm time is typed in: the zone of the car's event on at $utc (now by default;
+	 * CurrentEvent), else the team's.
 	 */
-	public static function zoneFor(Scope $s, string $assetId): string {
-		$zone = $s->value(
-			'SELECT t.timezone FROM event_entries en JOIN events e ON e.id = en.event_id AND e.team_id = en.team_id JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id
-			 WHERE en.team_id = :team_id AND en.asset_id = :a AND t.timezone IS NOT NULL AND t.timezone <> \'\'
-			   AND e.start_date <= DATE_ADD(UTC_DATE(), INTERVAL 1 DAY) AND e.end_date >= DATE_SUB(UTC_DATE(), INTERVAL 1 DAY)
-			 ORDER BY e.start_date DESC LIMIT 1',
-			['a' => $assetId],
-		);
-		return is_string($zone) && $zone !== '' ? $zone : (string) $s->value('SELECT timezone FROM teams WHERE id = :team_id');
+	public static function zoneFor(Scope $s, string $assetId, ?string $utc = null): string {
+		$entry = CurrentEvent::entry($s, $assetId, $utc ?? gmdate('Y-m-d H:i:s'));
+		return $entry !== null ? $entry['zone'] : (string) $s->value('SELECT timezone FROM teams WHERE id = :team_id');
 	}
 
 	/**

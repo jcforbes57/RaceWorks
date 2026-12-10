@@ -2261,6 +2261,21 @@ check($lvLeaky === [], 'live JSON: no field is named for fuel, pit, strategy, ti
 check(!preg_match('/dash_fuel|61\.5|OilTemp|SECRETNOTE|LIVEKEY|rwt_|podium/i', $lvJson), 'live JSON: no fuel level, other channel value, note or Podium device appears');
 check(!str_contains($lvJson, $lvToken) && !str_contains($lvJson, $teamA), 'live JSON: neither the token nor the team\'s id is in it');
 
+// "The car's event is on now" is one rule for the live page and the stream: the event's dates in its own zone, a day's
+// grace. An event at a Chicago track ended Dec 7; at 01:00 UTC on Dec 9 it is still Dec 8 in Chicago, so it is on.
+$ceTrack = $a->insert('tracks', ['name' => 'Chicago test track', 'timezone' => 'America/Chicago']);
+$ceCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Zone car', 'base_km' => 0, 'default_number' => '500']);
+$ceEvent = $a->insert('events', ['name' => 'Chicago weekend', 'start_date' => '2026-12-05', 'end_date' => '2026-12-07', 'track_id' => $ceTrack]);
+$a->insert('event_entries', ['event_id' => $ceEvent, 'asset_id' => $ceCar, 'race_number' => '57']);
+$ceCarRow = $a->find('assets', $ceCar) + ['team_name' => 'Team A'];
+$ceTeamZone = (string) $a->value('SELECT timezone FROM teams WHERE id = :team_id');
+$ceAt = fn (string $utc) => [
+	Live::payload($a, $ceCarRow, (int) (strtotime($utc . ' UTC') * 1000))['car']['number'],
+	\RaceWorks\Stream::zoneFor($a, $ceCar, $utc),
+];
+check($ceAt('2026-12-09 01:00:00') === ['57', 'America/Chicago'], 'event on now: Dec 8 evening in Chicago (Dec 9 UTC) is inside the grace day, for the live page and the stream: ' . json_encode($ceAt('2026-12-09 01:00:00')));
+check($ceAt('2026-12-09 07:00:00') === ['500', $ceTeamZone], 'event on now: past midnight in Chicago on Dec 9 it is over (the car\'s own number, the team\'s zone): ' . json_encode($ceAt('2026-12-09 07:00:00')));
+
 // The flag table's golden vectors, through the PHP readers (tests/flags.test.js runs the same file through the JS ones).
 $flV = json_decode((string) file_get_contents(__DIR__ . '/fixtures/flag-vectors.json'), true);
 foreach ($flV['names'] as $v) {
