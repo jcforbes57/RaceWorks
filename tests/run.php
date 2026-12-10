@@ -4081,10 +4081,10 @@ check(str_contains($rmSheet, 'js/msgpack.js') && str_contains($rmSheet, 'js/redm
 	'run sheet: loads the Red Mist client and the source choice, and names both sources');
 $rmEventOnly = $a->insert('events', ['name' => 'Red Mist only', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06', 'redmist_event' => 485]);
 $rmPlanOnly = $a->insert('strategy_plans', ['event_id' => $rmEventOnly, 'name' => 'R', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000]);
-$rmBoot = \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
+$rmBoot = \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
 check($rmBoot !== null && $rmBoot['redmist'] === 485 && $rmBoot['race'] === null, 'run sheet: an event with only a Red Mist event has live timing');
 $rmNone = $a->insert('events', ['name' => 'Nothing', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06']);
-check(\RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmNone), $a->find('strategy_plans', $rmPlanOnly), null, 0, null) === null, 'run sheet: neither source, no live timing');
+check(\RaceWorks\FieldTiming::boot($a->find('events', $rmNone), $a->find('strategy_plans', $rmPlanOnly), null, 0, null) === null, 'run sheet: neither source, no live timing');
 
 // A Red Mist token for the browser, minted from the team's developer credentials; the secret never leaves the server.
 $rmCfg = new ReflectionProperty(Config::class, 'values');
@@ -4113,9 +4113,9 @@ check($tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', null)->status !=
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
-$rmBootTok = \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
+$rmBootTok = \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
 check($rmBootTok['redmistToken'] === '/strategy/' . $rmPlanOnly . '/redmist-token'
-	&& \RaceWorks\Controllers\StrategyController::fieldTimingBoot(['redmist_event' => null] + $a->find('events', $rmEvent), $a->find('strategy_plans', $rmPlan), null, 0, null)['redmistToken'] === null,
+	&& \RaceWorks\FieldTiming::boot(['redmist_event' => null] + $a->find('events', $rmEvent), $a->find('strategy_plans', $rmPlan), null, 0, null)['redmistToken'] === null,
 	'run sheet: the boot names the token route when there are credentials and a Red Mist event');
 Config::set($rmCfgSaved + ['redmist' => ['client_id' => 'rw-other-client', 'client_secret' => 'other', 'token_url' => 'https://auth.test/token']]);
 $rmAnswer = ['status' => 200, 'body' => json_encode(['access_token' => 'tok-2', 'expires_in' => 300])];
@@ -4136,7 +4136,7 @@ $rmPosts = [];
 check(str_starts_with(\RaceWorks\RedMistPitStops::url(540, 35), 'http://localhost:8091/status/Exports/GetPitStops?eventId=540&sessionId=35'), 'red mist base: the pit report is read from the configured base');
 check($rmSheetMeta() === 'http://localhost:8091/status', 'red mist base: the page tells its readers the configured base');
 check(\RaceWorks\RedMistToken::get() === null && $rmPosts === []
-	&& \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null)['redmistToken'] === null,
+	&& \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null)['redmistToken'] === null,
 	'red mist base: with a stand-in, the credentials are never used and the page reads anonymously');
 \RaceWorks\RedMistToken::$post = null;
 $rmDemoBar = fn () => str_contains($tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer, null, null, ['view' => 'sheet'])->body, 'class="demo-bar"');

@@ -1321,7 +1321,7 @@ final class Telemetry {
 		$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], $seq, $fuel['undo']);
 		self::reconcile($this->s, $plan['id']);
 		Plans::touch($this->s, $plan['id']);
-		\RaceWorks\Controllers\StrategyController::syncTrackSession($this->s, $plan, false);
+		\RaceWorks\RunSheetSession::syncTrackSession($this->s, $plan, false);
 		return true;
 	}
 

@@ -161,7 +161,7 @@ final class Timing {
 			// A stop waiting for its lap (it came after the last crossing) goes on the new rows.
 			(new Telemetry($this->s))->applyPitStops($assetId);
 			$fresh = $this->s->find('strategy_plans', $plan['id']);
-			\RaceWorks\Controllers\StrategyController::syncTrackSession($this->s, $fresh, false);
+			\RaceWorks\RunSheetSession::syncTrackSession($this->s, $fresh, false);
 		}
 		return $out;
 	}

@@ -13,6 +13,7 @@ use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\Concurrency;
 use RaceWorks\ConflictException;
+use RaceWorks\FieldTiming;
 use RaceWorks\FuelCommands;
 use RaceWorks\FuelJugs;
 use RaceWorks\LapDriver;
@@ -20,6 +21,7 @@ use RaceWorks\PaceHistory;
 use RaceWorks\PlannedNotes;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
+use RaceWorks\RunSheetSession;
 use RaceWorks\RunSheetTires;
 use RaceWorks\SheetPresence;
 use RaceWorks\Stream;
@@ -392,7 +394,7 @@ final class StrategyController {
 			'event' => $event,
 			'entry' => $entry,
 			// The field from live timing (public/js/field-timing.js).
-			'fieldTiming' => self::fieldTimingBoot($event, $plan, $entry['race_number'] ?? null,
+			'fieldTiming' => FieldTiming::boot($event, $plan, $entry['race_number'] ?? null,
 				(int) $plan['pit_lane_ms'] + max((int) $plan['min_stop_ms'], (int) round((float) $plan['full_fill_seconds'] * 1000)),
 				can('strategy.edit') && !empty($entry['race_number']) ? '/strategy/' . $plan['id'] . '/timing' : null),
 			'zone' => Lookup::eventZone($event),
@@ -517,7 +519,7 @@ final class StrategyController {
 		RunSheetTires::rebuild(scope(), $plan['id']);
 		RunSheetTires::syncInstalled(scope(), $plan['id']);
 		FuelJugs::ensureStops(scope(), $plan['id']);
-		self::syncTrackSession(scope(), $plan);
+		RunSheetSession::syncTrackSession(scope(), $plan);
 		// The summary came worked out with these laps in: kept when they all landed and nothing else changed the sheet.
 		if (!$conflicts && ($request->json()['summary_rev'] ?? null) === (int) $plan['revision']) {
 			$this->saveSummary($plan['id'], $request->json()['summary'] ?? null, (int) $plan['revision'] + 1);
@@ -914,37 +916,6 @@ final class StrategyController {
 	}
 
 	/**
-	 * What field-timing.js needs for a run sheet (or its track map): the
-	 * event's live timing (its Red Mist event, the primary, and its Race
-	 * Monitor race, the backup; either may be missing), our car, every car we
-	 * have entered, what a stop costs, and where to send our laps (null: this
-	 * page doesn't). Null when the event has neither source.
-	 */
-	public static function fieldTimingBoot(array $event, array $plan, mixed $car, int $pitLossMs, ?string $post): ?array {
-		$race = $event['race_monitor_race'] ?: null;
-		$redmist = $event['redmist_event'] ? (int) $event['redmist_event'] : null;
-		if ($race === null && $redmist === null) {
-			return null;
-		}
-		return [
-			'race' => $race,
-			'redmist' => $redmist,
-			'car' => $car === null || $car === '' ? null : (string) $car,
-			'ours' => array_values(array_filter(array_map('strval', scope()->column(
-				'SELECT race_number FROM event_entries WHERE team_id = :team_id AND event_id = :event AND race_number IS NOT NULL', ['event' => $event['id']],
-			)))),
-			'pitLossMs' => $pitLossMs,
-			'host' => (string) ($_SERVER['HTTP_HOST'] ?? ''),
-			// Sends our car's laps to the server (kept for the car; fill the log when on).
-			'post' => $post,
-			// Live timing on for this sheet: off, no screen reads Red Mist or Race Monitor.
-			'on' => (bool) $plan['timing_fill'],
-			// Where the page gets a Red Mist token; null reads Red Mist anonymously.
-			'redmistToken' => $redmist !== null && \RaceWorks\RedMistToken::configured() ? url('/strategy/' . $plan['id'] . '/redmist-token') : null,
-		];
-	}
-
-	/**
 	 * A Red Mist access token for this sheet's live timing:
 	 * {token, expires_utc}, or {token: null} when none can be had (no
 	 * credentials, or Red Mist refused), and the page reads anonymously.
@@ -1108,7 +1079,7 @@ final class StrategyController {
 	 */
 	public function logSession(Request $request, string $id): Response {
 		$plan = $this->plan($id);
-		$laps = self::syncTrackSession(scope(), $plan);
+		$laps = RunSheetSession::syncTrackSession(scope(), $plan);
 		if ($laps === null) {
 			flash('Choose the car for this run sheet first (Settings).', 'error');
 		} else {
@@ -1118,115 +1089,11 @@ final class StrategyController {
 	}
 
 	/**
-	 * Keep the event's Sessions tab in step with the lap log: a run sheet
-	 * with laps is a track session, so its laps count toward the car's and
-	 * every installed part's mileage without typing them in twice. Called
-	 * after every lap save; the same session is updated, never duplicated.
-	 * Pace laps count, as they're still distance on the car. If every lap
-	 * is deleted, a session this made is removed again.
-	 *
-	 * Returns the lap count, or null when the run sheet has no car.
-	 */
-	public static function syncTrackSession(Scope $s, array $plan, bool $audit = true): ?int {
-		// Under the plan row's lock, reading session_id afresh: two syncs at
-		// once (a telemetry lap and the event page) mustn't both create one.
-		return $s->transaction(function () use ($s, $plan, $audit) {
-			$plan['session_id'] = $s->value('SELECT session_id FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
-			return self::syncTrackSessionLocked($s, $plan, $audit);
-		});
-	}
-
-	private static function syncTrackSessionLocked(Scope $s, array $plan, bool $audit): ?int {
-		$assetId = $plan['entry_id'] ? $s->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
-		if (!$assetId) {
-			return null;
-		}
-		$existing = $plan['session_id'] ? $s->one('SELECT * FROM track_sessions WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['session_id']]) : null;
-		$laps = (int) $s->value('SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL', ['plan' => $plan['id']]);
-		if ($laps === 0) {
-			if ($existing && ($existing['notes'] ?? '') === 'From the run sheet') {
-				$s->update('strategy_plans', $plan['id'], ['session_id' => null], false);
-				$s->delete('track_sessions', $existing['id']);
-			}
-			return 0;
-		}
-		$event = $s->findOrFail('events', $plan['event_id']);
-		// Start: the planned start, else when the first lap was typed.
-		$firstMs = $s->value('SELECT MIN(entered_ms) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL', ['plan' => $plan['id']]);
-		$start = $plan['race_start_at'] ?? ($firstMs ? gmdate('Y-m-d H:i:s', intdiv((int) $firstMs, 1000)) : ($existing['starts_at'] ?? Time::nowUtc()));
-		$data = [
-			'event_id' => $event['id'],
-			'asset_id' => $assetId,
-			'layout_id' => $event['layout_id'],
-			'kind' => $plan['mode'] ?? 'race',
-			'name' => $plan['name'],
-			'starts_at' => $start,
-			'laps' => $laps,
-		];
-		if ($existing) {
-			// Only write when something changed, so the change log doesn't get a line for every lap.
-			if (array_diff_assoc(array_map('strval', $data), array_map('strval', array_intersect_key($existing, $data)))) {
-				if ($audit) {
-					$s->update('track_sessions', $existing['id'], $data);
-				} else {
-					Telemetry::write($s, 'track_sessions', $existing['id'], $data);
-				}
-			}
-		} else {
-			$sessionId = $s->insert('track_sessions', $data + ['notes' => 'From the run sheet'], $audit);
-			$s->update('strategy_plans', $plan['id'], ['session_id' => $sessionId], false);
-		}
-		return $laps;
-	}
-
-	/**
 	 * Best lap and measured fuel per lap as the run sheet page worked them
 	 * out (its Stats table), kept for the car's history and for estimating
 	 * fuel at tracks the car hasn't run. Written without a change-log line:
 	 * it's a figure derived from laps that are already logged.
 	 */
-	/**
-	 * Per event, for a car: best lap over all its run sheets, and the fuel per
-	 * lap from its final session (the last one by start time with a measured
-	 * figure; usually the last race), turned into fuel per km so it carries
-	 * over to tracks of a different length.
-	 *
-	 * Fuel per lap comes from the sheet's Stats (full-to-full stops and dash
-	 * readings); a sheet without those falls back to its fuel plan's pump-out
-	 * (installed − pumped out, over its green laps).
-	 *
-	 * @return array<string, array{best_ms: ?int, fuel_per_lap_l: ?float, fuel_per_km_l: ?float, from: ?string}> keyed by event id
-	 */
-	public static function carHistory(string $assetId, ?string $eventId = null): array {
-		$out = [];
-		foreach (scope()->all(
-			"SELECT sp.id, sp.event_id, sp.name, sp.track_length_km, sp.summary_best_ms, sp.summary_fuel_per_lap_l, sp.start_fuel_l, sp.pumpout_l,
-				(SELECT COUNT(*) FROM strategy_laps l WHERE l.plan_id = sp.id AND l.deleted_at IS NULL AND l.flag <> 'P') AS green_laps
-			 FROM strategy_plans sp JOIN event_entries en ON en.id = sp.entry_id
-			 WHERE sp.team_id = :team_id AND en.asset_id = :asset" . ($eventId ? ' AND sp.event_id = :event' : '') . "
-			 ORDER BY COALESCE(sp.race_start_at, sp.created_at)",
-			['asset' => $assetId] + ($eventId ? ['event' => $eventId] : []),
-		) as $p) {
-			$e = &$out[$p['event_id']];
-			$e ??= ['best_ms' => null, 'fuel_per_lap_l' => null, 'fuel_per_km_l' => null, 'from' => null];
-			if ($p['summary_best_ms'] !== null && ($e['best_ms'] === null || (int) $p['summary_best_ms'] < $e['best_ms'])) {
-				$e['best_ms'] = (int) $p['summary_best_ms'];
-			}
-			$rate = $p['summary_fuel_per_lap_l'] !== null ? (float) $p['summary_fuel_per_lap_l'] : null;
-			if ($rate === null && $p['start_fuel_l'] !== null && $p['pumpout_l'] !== null && $p['green_laps'] > 0) {
-				$rate = ((float) $p['start_fuel_l'] - (float) $p['pumpout_l']) / (int) $p['green_laps'];
-			}
-			if ($rate !== null && $rate > 0) {
-				// Ordered by start, so the last one wins: the final session.
-				$e['fuel_per_lap_l'] = $rate;
-				$e['fuel_per_km_l'] = (float) $p['track_length_km'] > 0 ? $rate / (float) $p['track_length_km'] : null;
-				$e['from'] = $p['name'];
-			}
-			unset($e);
-		}
-		return $out;
-	}
-
 	/**
 	 * A sheet sends its summary when the stored one is out of date, with rev:
 	 * the sheet revision it was worked out from. It is kept only while that is
