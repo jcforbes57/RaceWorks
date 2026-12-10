@@ -14,18 +14,6 @@ use RaceWorks\Telemetry;
 
 /** What every run sheet controller shares: the plan as the browser takes it, the revision bump, and the replies a refused save gets. */
 trait PlanAccess {
-	/** The plan's own columns the browser's engine reads (planPayload, PaceHistory). */
-	public const PLAN_KEYS = ['id', 'name', 'mode', 'race_start_at', 'race_length_ms', 'track_length_km', 'tank_capacity_l', 'reserve_l', 'start_fuel_l',
-		'fuel_per_lap_l', 'fuel_per_lap_caution_l', 'fuel_per_lap_pace_l', 'fuel_per_lap_save_l', 'target_lap_ms', 'full_fill_seconds',
-		'jug_fill_l', 'required_stops', 'min_stop_ms', 'pit_lane_ms', 'min_drive_ms', 'max_stint_ms', 'max_drive_ms', 'drive_warn_ms', 'stint_rule_text', 'session_id',
-		'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'caution_lap_factor', 'caution_fuel_factor', 'caution_laps',
-		'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa',
-		'transit_fuel_l', 'intended_laps', 'pumpout_l', 'dash_start_l', 'dash_end_l',
-		'summary_best_ms', 'summary_avg_green_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill', 'retired_lap', 'retired_at'];
-
-	/** An event's layout (e, with its layout as tl): the one it names, else its track's default. */
-	private const LAYOUT_SQL = \RaceWorks\TrackMap::EVENT_LAYOUT_SQL;
-
 	private function plan(string $id): array {
 		return scope()->findOrFail('strategy_plans', $id);
 	}
@@ -36,7 +24,7 @@ trait PlanAccess {
 	 * measured by jug weighing at each stop.
 	 */
 	private function planPayload(array $plan, int $loggerAfterMs = 0): array {
-		$payload = array_intersect_key($plan, array_flip(self::PLAN_KEYS));
+		$payload = array_intersect_key($plan, array_flip(PlanKeys::ALL));
 		$payload['start_tires'] = $plan['start_tires'] ? json_decode($plan['start_tires'], true) : null;
 		$event = scope()->find('events', $plan['event_id']);
 		$payload['fueling'] = $event['fueling'] ?? 'rig';
@@ -192,7 +180,7 @@ trait PlanAccess {
 	 */
 	private function priorPace(array $plan): ?array {
 		$here = scope()->one(
-			'SELECT en.asset_id, COALESCE(e.track_id, tl.track_id) AS track_id, ' . self::LAYOUT_SQL . ' AS layout_id
+			'SELECT en.asset_id, COALESCE(e.track_id, tl.track_id) AS track_id, ' . \RaceWorks\TrackMap::EVENT_LAYOUT_SQL . ' AS layout_id
 			 FROM strategy_plans sp JOIN events e ON e.id = sp.event_id JOIN event_entries en ON en.id = sp.entry_id
 			 LEFT JOIN track_layouts tl ON tl.id = e.layout_id
 			 WHERE sp.team_id = :team_id AND sp.id = :id',
@@ -207,7 +195,7 @@ trait PlanAccess {
 			 FROM strategy_plans sp JOIN events e ON e.id = sp.event_id JOIN event_entries en ON en.id = sp.entry_id
 			 LEFT JOIN track_layouts tl ON tl.id = e.layout_id
 			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.id <> :id AND sp.mode = :mode
-			 AND COALESCE(e.track_id, tl.track_id) = :track AND ' . self::LAYOUT_SQL . ' <=> :layout
+			 AND COALESCE(e.track_id, tl.track_id) = :track AND ' . \RaceWorks\TrackMap::EVENT_LAYOUT_SQL . ' <=> :layout
 			 AND COALESCE(sp.race_start_at, sp.created_at) < COALESCE(:start, :created)
 			 AND (sp.summary_avg_green_ms IS NOT NULL OR sp.summary_best_ms IS NOT NULL)
 			 ORDER BY COALESCE(sp.race_start_at, sp.created_at) DESC LIMIT 20',
