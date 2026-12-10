@@ -323,62 +323,6 @@
 			'S: the stint, then the driver. A stint ends on the lap its stop is in.', 'Grey: not a green racing lap for that car.', 'P: a pit lap.', window.RWStrategy.GREEN_LAPS_RULE].concat(FR.sourceItems(h.source)));
 	}
 
-	// ── Stints ──────────────────────────────────────────────────────────────
-
-	function drawStints(body, c) {
-		var extra = picks().cars;
-		var set = c.setFor('stints');
-		var shown = [String(c.car)].concat(set.map(String));
-		var byClass = {};
-		var classOrder = [];
-		c.session.order().forEach(function (k) {
-			var n = String(k.number);
-			if (shown.indexOf(n) >= 0) { return; }
-			var cls = c.session.classes[k.classId] || '';
-			if (!byClass[cls]) { byClass[cls] = []; classOrder.push(cls); }
-			byClass[cls].push({ value: n, label: '#' + n + (cls ? ' ' + cls : '') });
-		});
-		pickBar(c.top, 'cars', { label: 'Add car', empty: 'No other cars in the timing.',
-			groups: classOrder.map(function (cls) { return { label: cls || 'No class', items: byClass[cls] }; }),
-			picked: extra.map(function (n) { return { value: n, label: '#' + n }; }) });
-		var t = FR.stintTable(c.session, c.car, set.concat(extra.filter(function (n) { return shown.indexOf(n) < 0; })));
-		var missing = extra.filter(function (n) { return !t.some(function (row) { return row.car === n; }); });
-		body.textContent = '';
-		if (!t.length) { note(body, 'No stints yet.'); return; }
-		var wrap = el('div', 'table-scroll');
-		var table = el('table', 'grid stints-table');
-		var head = el('tr');
-		[['Car', ''], ['Stint', 'num'], ['Laps', 'num'], ['', ''], ['Driver', ''], ['Green pace', 'num'], ['Fall-off', 'num']].forEach(function (x) { head.appendChild(el('th', x[1], x[0])); });
-		var thead = el('thead');
-		thead.appendChild(head);
-		table.appendChild(thead);
-		var tb = el('tbody');
-		var source = 'inferred';
-		t.forEach(function (row) {
-			if (row.source === 'redmist') { source = 'redmist'; }
-			row.stints.forEach(function (st, i) {
-				var tr = el('tr', (row.us ? 'ft-us-row' : '') + (i === 0 ? ' st-first' : ''));
-				tr.appendChild(el('td', 'mono', i === 0 ? '#' + row.car + (row.cls && !row.us ? ' ' + row.cls : '') : ''));
-				tr.appendChild(el('td', 'num', 'S' + st.n + (st.complete ? '' : ' •')));
-				tr.appendChild(el('td', 'num', String(st.laps)));
-				tr.appendChild(el('td', 'muted small', 'L' + st.from + '–' + st.to));
-				tr.appendChild(el('td', '', st.driver || ''));
-				var pace = el('td', 'num mono', st.greenMs === null ? '' : lapText(st.greenMs / 1000));
-				pace.title = st.greenLaps + ' green racing laps';
-				tr.appendChild(pace);
-				var f = st.falloffMsPerLap;
-				tr.appendChild(el('td', 'num mono' + (f === null ? '' : f > 100 ? ' bad' : f < -100 ? ' good' : ''), f === null ? '' : signed(f / 1000, 2)));
-				tb.appendChild(tr);
-			});
-		});
-		missing.forEach(function (n) { tb.appendChild(noDataRow('#' + n, 7)); });
-		table.appendChild(tb);
-		wrap.appendChild(table);
-		body.appendChild(wrap);
-		foot(body, 'stints-help', ['Our car, then the comparison set, one row per stint.', 'A stint ends on the lap its stop is in. • means still running.', 'Driver: who drove most of it.', 'Green pace: the median green racing lap.',
-			'Fall-off: seconds slower per lap, the median slope. + means slowing.', 'Fall-off is blank under 5 green laps.', 'Add car: any other car in the timing. “no data” means it is not in the timing now.', window.RWStrategy.GREEN_LAPS_RULE].concat(FR.sourceItems(source)));
-	}
-
 	// ── Extra picks: the Driver report's drivers from other cars, Stints' cars ──
 
 	/** This person's extra picks for this event: { drivers: ["car|name"], cars: ["number"] } (screen.js saves them). */
@@ -494,103 +438,6 @@
 		wrap.appendChild(table);
 		body.appendChild(wrap);
 		foot(body, 'driver-report-help', ['Our car’s drivers from this run sheet, one row each, with the class reference below.'].concat(r.footnote, ['Add driver: another car’s driver, from live timing. “no data”: not in the timing now.'], ref ? [] : ['No class row: ' + (c.why || 'no class timing.')]));
-	}
-
-	// ── Pit cycle ───────────────────────────────────────────────────────────
-
-	function drawPitCycle(body, c) {
-		var rows = FR.pitCycle(c.session, c.car, c.setFor('pit-cycle'), c.car === c.ours ? ourWindow() : null);
-		body.textContent = '';
-		if (!rows.length) { note(body, 'No cars to show.'); return; }
-		var us = rows[0].us ? rows[0] : null;
-		var wrap = el('div', 'table-scroll');
-		var t = el('table', 'grid cycle-table');
-		var head = el('tr');
-		[['Car', ''], ['Since stop', 'num'], ['Window', ''], ['From now', ''], ['From', '']].forEach(function (x) { head.appendChild(el('th', x[1], x[0])); });
-		var thead = el('thead');
-		thead.appendChild(head);
-		t.appendChild(thead);
-		var tb = el('tbody');
-		rows.forEach(function (r) {
-			var tr = el('tr', r.us ? 'ft-us-row' : '');
-			tr.appendChild(el('td', 'mono', '#' + r.car + (r.cls && !r.us ? ' ' + r.cls : '')));
-			tr.appendChild(el('td', 'num', r.sinceStop === null ? '' : (r.sinceKnown ? '' : '≥') + r.sinceStop));
-			tr.appendChild(el('td', 'mono', r.close === null ? '' : 'L' + r.open + (r.close !== r.open ? '–' + r.close : '')));
-			tr.appendChild(el('td', r.close === null ? 'muted small' : '', r.close === null ? r.why : r.close <= r.laps ? 'due now' : 'in ' + Math.max(r.open - r.laps, 0) + (r.close !== r.open ? '–' + (r.close - r.laps) : '') + ' laps'));
-			tr.appendChild(el('td', 'muted small', r.basis === 'fuel' ? 'our fuel model' : r.basis === 'stints' ? 'tank of ' + r.tankLaps + ' laps' : ''));
-			tb.appendChild(tr);
-		});
-		t.appendChild(tb);
-		wrap.appendChild(t);
-		body.appendChild(wrap);
-		var ourCar = c.session.byNumber(c.car);
-		var ourPace = FR.laps(c.session, c.car) ? FR.laps(c.session, c.car).greenMs : null;
-		if (ourCar && ourCar.totalMs !== null && ourPace) { body.appendChild(cycleChart(rows, ourCar, ourPace)); }
-		foot(body, 'pit-cycle-help', ['When each car’s next stop should fall, if it stays green.', 'Window: the laps, in each car’s own count, its next stop should fall in.', 'Ours: the run sheet’s next stop window. With none yet, worked out as theirs.',
-			'Theirs: from their shortest to their longest full tank so far, in laps.', 'A caution can cut a tank short.', 'So a window never closes before the class’s usual longest tank.',
-			'Timeline: every window at each car’s green pace, in our laps from now.', 'Shaded: where a rival’s window overlaps ours.'].concat(FR.sourceItems(FR.laps(c.session, c.car) ? FR.laps(c.session, c.car).source : 'inferred')));
-	}
-
-	function cycleChart(rows, ourCar, ourPace) {
-		var drawn = rows.filter(function (r) { return r.startMs !== null; });
-		var W0 = 640, padL = 70, padR = 10, rowH = 18, top = 6, H0 = top + drawn.length * rowH + 24;
-		var now = ourCar.totalMs;
-		var end = Math.max.apply(null, drawn.map(function (r) { return r.endMs; }).concat([now + 10 * ourPace]));
-		var lapsAcross = Math.ceil((end - now) / ourPace);
-		var X = function (ms) { return padL + Math.max(ms - now, 0) / (lapsAcross * ourPace) * (W0 - padL - padR); };
-		var root = svg('svg', { viewBox: '0 0 ' + W0 + ' ' + H0, class: 'cycle-chart', role: 'img', 'aria-label': 'Pit windows on one timeline' });
-		var ours = drawn.filter(function (r) { return r.us; })[0];
-		drawn.forEach(function (r, i) {
-			var y = top + i * rowH;
-			var label = svg('text', { x: padL - 6, y: y + rowH - 6, class: 'gc-axis', 'text-anchor': 'end' });
-			label.textContent = '#' + r.car;
-			root.appendChild(label);
-			root.appendChild(svg('rect', { x: X(r.startMs).toFixed(1), y: y + 3, width: Math.max(X(r.endMs) - X(r.startMs), 3).toFixed(1), height: rowH - 6, class: r.us ? 'cy-bar cy-us' : 'cy-bar' }));
-			if (ours && !r.us) {
-				var a = Math.max(ours.startMs, r.startMs), b = Math.min(ours.endMs, r.endMs);
-				if (b > a) { root.appendChild(svg('rect', { x: X(a).toFixed(1), y: y + 3, width: Math.max(X(b) - X(a), 2).toFixed(1), height: rowH - 6, class: 'cy-overlap' })); }
-			}
-		});
-		var axisY = top + drawn.length * rowH + 14;
-		var step = lapsAcross > 40 ? 10 : 5;
-		for (var k = 0; k <= lapsAcross; k += step) {
-			var tx = svg('text', { x: X(now + k * ourPace), y: axisY, class: 'gc-axis', 'text-anchor': k === 0 ? 'start' : 'middle' });
-			tx.textContent = k === 0 ? 'now' : '+' + k;
-			root.appendChild(tx);
-			root.appendChild(svg('line', { x1: X(now + k * ourPace), x2: X(now + k * ourPace), y1: top, y2: axisY - 10, class: 'cy-grid' }));
-		}
-		return root;
-	}
-
-	// ── Cars closing ────────────────────────────────────────────────────────
-
-	function drawClosing(body, c) {
-		var r = FR.closing(c.session, c.car, c.nowRace, { lapsLeft: c.lapsLeft, raceLaps: c.plan.finishLap || null });
-		body.textContent = '';
-		if (r.hidden) { body.appendChild(el('p', 'muted small', r.why)); return; }
-		if (r.why) { body.appendChild(el('p', 'muted small', r.why)); return; }
-		if (!r.cars.length) {
-			body.appendChild(el('p', 'cw-calm', 'No one catches #' + c.car + ' within a lap.'));
-		} else {
-			var list = el('ul', 'closing-list');
-			var vsSet = c.setFor('cars-closing');
-			// The comparison set's cars first, each group still soonest first.
-			(WV ? WV.first(r.cars, vsSet, function (x) { return x.car; }) : r.cars).forEach(function (x) {
-				var inVs = vsSet.indexOf(x.car) >= 0;
-				var li = el('li', 'closing-row' + (x.level ? ' closing-' + x.level : '') + (inVs ? ' closing-vs' : ''));
-				var num = el('strong', 'mono', '#' + x.car);
-				if (inVs) { num.title = 'In this window’s vs set'; }
-				li.appendChild(num);
-				li.appendChild(el('span', 'muted', x.cls));
-				li.appendChild(el('span', 'mono', Math.max(Math.round(x.contactS), 0) + ' s'));
-				var chipBox = el('span', 'closing-chip');
-				chipBox.appendChild(paceChipEl(x.chip, [x.roadS.toFixed(1) + ' s back on the road', 'Contact in ' + Math.max(Math.round(x.contactS), 0) + ' s at our pace']));
-				li.appendChild(chipBox);
-				list.appendChild(li);
-			});
-			body.appendChild(list);
-		}
-		foot(body, 'cars-closing-help', ['Cars about to catch us, and the seconds to contact on the road.', 'Worked out from the latest line crossings and each car’s green pace.', 'Red: under 10 s. Amber: under 30 s.', 'Cars in this window’s vs set are listed first.', 'Hidden under a caution.'].concat(r.footnote || []));
 	}
 
 	// ── Pit ghost ───────────────────────────────────────────────────────────
@@ -1050,74 +897,6 @@
 		].concat(FR.laps(c.session, c.car) ? FR.sourceItems(FR.laps(c.session, c.car).source) : []) });
 	}
 
-	// ── Crossing order ──────────────────────────────────────────────────────
-
-	var CROSSINGS_KEY = 'rw.screen.crossings';
-	var CROSSINGS_N = [10, 20, 40];
-
-	function crossingsN() {
-		var n = 20;
-		try { n = Number(window.localStorage.getItem(CROSSINGS_KEY)) || 20; } catch (e) { /* private mode */ }
-		return CROSSINGS_N.indexOf(n) >= 0 ? n : 20;
-	}
-
-	/** A place change as "▲2", "▼1" or "–" (none), with its class for colour. */
-	function changeCell(d) {
-		var td = el('td', 'num mono' + (d > 0 ? ' good' : d < 0 ? ' bad' : ' muted'));
-		td.textContent = d === null ? '' : d > 0 ? '▲' + d : d < 0 ? '▼' + (-d) : '–';
-		return td;
-	}
-
-	function drawCrossings(body, c) {
-		var n = crossingsN();
-		var o = FR.crossingOrder(c.session, c.car, c.setFor('crossing-order'), n);
-		body.textContent = '';
-		var bar = K.slot(c.top, 'count', function () {
-			var b = el('div', 'cw-bar');
-			b.appendChild(el('span', 'muted', 'Last'));
-			var sel = el('select');
-			sel.setAttribute('aria-label', 'How many crossings');
-			CROSSINGS_N.forEach(function (k) { var op = el('option', '', String(k)); op.value = String(k); sel.appendChild(op); });
-			sel.addEventListener('change', function () {
-				try { window.localStorage.setItem(CROSSINGS_KEY, sel.value); } catch (e) { /* private mode */ }
-				redraw('crossing-order');
-			});
-			b.appendChild(sel);
-			b.appendChild(el('span', 'muted', 'line crossings'));
-			return b;
-		});
-		K.options(bar.querySelector('select'), CROSSINGS_N.map(function (k) { return { value: String(k), label: String(k) }; }), String(n));
-		if (!o.rows.length) { body.appendChild(el('p', 'muted small', 'No line crossings yet.')); return; }
-		var wrap = el('div', 'table-scroll');
-		var t = el('table', 'grid crossings-table');
-		var head = el('tr');
-		[['Race time', 'num'], ['Car', ''], ['Class', ''], ['Lap', 'num'], ['Lap time', 'num'], ['Pos', 'num'], ['', 'num'], ['In class', 'num'], ['', 'num'], ['', '']]
-			.forEach(function (h) { head.appendChild(el('th', h[1], h[0])); });
-		var thead = el('thead');
-		thead.appendChild(head);
-		t.appendChild(thead);
-		var tb = el('tbody');
-		o.rows.forEach(function (r) {
-			var tr = el('tr', 'xo-' + r.role);
-			tr.appendChild(el('td', 'num mono', window.RWStrategy.fmtMs(r.totalMs, true, 0)));
-			tr.appendChild(el('td', 'mono', '#' + r.car));
-			tr.appendChild(el('td', 'muted', r.cls));
-			tr.appendChild(el('td', 'num', String(r.lap)));
-			tr.appendChild(el('td', 'num mono', window.RWStrategy.fmtMs(r.lapMs)));
-			tr.appendChild(el('td', 'num', 'P' + r.position));
-			tr.appendChild(changeCell(r.change));
-			tr.appendChild(el('td', 'num', 'P' + r.classPosition));
-			tr.appendChild(changeCell(r.classChange));
-			tr.appendChild(el('td', 'muted small', r.pit ? 'pit' : ''));
-			tb.appendChild(tr);
-		});
-		t.appendChild(tb);
-		wrap.appendChild(t);
-		body.appendChild(wrap);
-		foot(body, 'crossings-help', ['Each car’s line crossings, newest first.', 'Pos: the car’s place as it crossed, overall and in class.', 'Place: one more than the cars that finished that lap first.', 'Arrow: the places it gained or lost on that lap.',
-			'#' + c.car + ' is orange. The comparison set is bold.'].concat(o.source ? FR.sourceItems(o.source) : []));
-	}
-
 	// ── Field map ───────────────────────────────────────────────────────────
 
 	// The track outline, from the sheet's map.json (public/js/map-feed.js, shared with the Track map window).
@@ -1305,6 +1084,17 @@
 		foot(body, 'field-map-key', ['Every car at its live timing GPS fix, on the track outline.', '#' + c.car + ' is large. The comparison set is labelled. The rest are faded.', 'Colour is class. The chips above show one class or all.',
 			'Dashed outline: Red Mist marks the fix stale.', 'Pit-lane cars are listed beside the map, with state and time in the pit.', 'Car pointer: a line from the track’s centre to our car.'].concat(notes));
 	}
+
+	// ── Window parts ───────────────────────────────────────────────────────────
+
+	// Each window part (windows/competitors-<name>.js, loaded first) takes what it needs from P and adds what it
+	// gives. They are created in page order; a part reads only what the core or an earlier part gives.
+	var P = { FR: FR, K: K, WV: WV, el: el, foot: foot, lapText: lapText, noDataRow: noDataRow, note: note, ourWindow: ourWindow, paceChipEl: paceChipEl, pickBar: pickBar, picks: picks, redraw: redraw, signed: signed, svg: svg };
+	['stints', 'pit-cycle', 'cars-closing', 'crossing-order'].forEach(function (name) {
+		var made = window.RWCompetitorParts[name](P);
+		Object.keys(made).forEach(function (k) { P[k] = made[k]; });
+	});
+	var drawClosing = P.drawClosing, drawCrossings = P.drawCrossings, drawPitCycle = P.drawPitCycle, drawStints = P.drawStints;
 
 	// ── Windows ─────────────────────────────────────────────────────────────
 
