@@ -62,7 +62,7 @@ function readParts(order, sources, rootFile) {
 			imports: [...new Set([...src.matchAll(/\bP\.([A-Za-z_$][\w$]*)/g)].map((m) => m[1]))],
 			eager: [...new Set([...src.replace(LATE, '').matchAll(/\bP\.([A-Za-z_$][\w$]*)/g)].map((m) => m[1]))],
 			exports: ret ? keysOf(ret[1]) : [],
-			created: (root.match(new RegExp('RWSheetParts\\.' + def[1] + '\\(P\\)', 'g')) || []).length,
+			created: (root.match(new RegExp('RWSheetParts\\.' + def[1] + '\\(P\\)|createPart\\(\'' + def[1] + '\'\\)', 'g')) || []).length,
 		});
 	});
 	return { core, parts, rootIndex: order.indexOf(rootFile), rootLate: lateBound(root) };

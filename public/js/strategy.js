@@ -309,87 +309,92 @@
 		safely: safely, render: render, redrawSoon: redrawSoon, publishView: publishView,
 		focusIn: focusIn, redrawBlocked: redrawBlocked, holdFields: holdFields, paintPresence: paintPresence,
 		COL: COL, buildCols: buildCols, fuelBand: fuelBand, lapsBand: lapsBand
-	};
+	};	// A part whose file did not load (or threw while it was created) shows in the "could not be drawn" line; the rest of
+	// the page, lap entry included, still starts.
+	function createPart(name) {
+		safely('part ' + name, function () { Object.assign(P, window.RWSheetParts[name](P)); });
+	}
+
 
 	// What the race is doing now: public/js/sheet-race.js
-	Object.assign(P, window.RWSheetParts.race(P));
+	createPart('race');
 	function raceOverNow() { return P.raceOverNow.apply(null, arguments); }
 
 	// Official time to go (Race Monitor, via field-timing.js): the Summary's rw:timing listener fills it in.
 	state.official = { live: false };
 
 	// Figures the read-out, timeline and pinned line share: public/js/sheet-figures.js
-	Object.assign(P, window.RWSheetParts.figures(P));
+	createPart('figures');
 	function liveFuelNow() { return P.liveFuelNow.apply(null, arguments); }
 
 	// The Summary window: read-out and race cards: public/js/windows/summary.js
-	Object.assign(P, window.RWSheetParts.summary(P));
+	createPart('summary');
 	function tickStopTime() { return P.tickStopTime.apply(null, arguments); }
 	function renderReadout() { return P.renderReadout.apply(null, arguments); }
 
 	// The pinned line: public/js/sheet-pinned.js
-	Object.assign(P, window.RWSheetParts.pinned(P));
+	createPart('pinned');
 	function paintPinned() { return P.paintPinned.apply(null, arguments); }
 	function pinVisibility() { return P.pinVisibility.apply(null, arguments); }
 
 	// The Tires window: public/js/windows/tires.js
-	Object.assign(P, window.RWSheetParts.tires(P));
+	createPart('tires');
 	function renderTires() { return P.renderTires.apply(null, arguments); }
 
 	// The Timeline window: public/js/windows/timeline.js
-	Object.assign(P, window.RWSheetParts.timeline(P));
+	createPart('timeline');
 	function renderBar() { return P.renderBar.apply(null, arguments); }
 
 	// Practice run records: public/js/sheet-run-records.js
-	Object.assign(P, window.RWSheetParts.runRecords(P));
+	createPart('runRecords');
 
 	// The Practice runs window: public/js/windows/runs.js
-	Object.assign(P, window.RWSheetParts.runs(P));
+	createPart('runs');
 	function renderRunPanel() { return P.renderRunPanel.apply(null, arguments); }
 
 	// The Fuel plan window: public/js/windows/fuel-plan.js
-	Object.assign(P, window.RWSheetParts.fuelPlan(P));
+	createPart('fuelPlan');
 	function renderFuelPlan() { return P.renderFuelPlan.apply(null, arguments); }
 
 	// The Tire pressures window: public/js/windows/pressures.js
-	Object.assign(P, window.RWSheetParts.pressures(P));
+	createPart('pressures');
 	function renderPressures() { return P.renderPressures.apply(null, arguments); }
 
 	// The Lap clock window: public/js/windows/lap-clock.js
-	Object.assign(P, window.RWSheetParts.lapClock(P));
+	createPart('lapClock');
 	function renderLapClock() { return P.renderLapClock.apply(null, arguments); }
 	function tickLapClock() { return P.tickLapClock.apply(null, arguments); }
 
 	// The flag banner: public/js/sheet-flags.js
-	Object.assign(P, window.RWSheetParts.flags(P));
+	createPart('flags');
 	function renderFlags() { return P.renderFlags.apply(null, arguments); }
 	function tickFlags() { return P.tickFlags.apply(null, arguments); }
 
 	// The top bar: telemetry line, feed lights, menu, pin, problem chips: public/js/sheet-bar.js
-	Object.assign(P, window.RWSheetParts.bar(P));
+	createPart('bar');
 	function renderTelemetry() { return P.renderTelemetry.apply(null, arguments); }
 	function paintLights() { return P.paintLights.apply(null, arguments); }
 	function paintRetireItem() { return P.paintRetireItem.apply(null, arguments); }
 	function renderProblems() { return P.renderProblems.apply(null, arguments); }
 
 	// Editing a lap in its cell: public/js/sheet-inline.js
-	Object.assign(P, window.RWSheetParts.inline(P));
+	createPart('inline');
 
 	// The lap entry form: public/js/lap-entry.js
-	Object.assign(P, window.RWSheetParts.lapEntry(P));
+	createPart('lapEntry');
 	function labelSubmit() { return P.labelSubmit.apply(null, arguments); }
 	function renderControl() { return P.renderControl.apply(null, arguments); }
 	function fillDrivers() { return P.fillDrivers.apply(null, arguments); }
 	function fillTireSet() { return P.fillTireSet.apply(null, arguments); }
 
 	// Sending laps and polling: public/js/sheet-sync.js
-	Object.assign(P, window.RWSheetParts.sync(P));
+	createPart('sync');
 	function checkSummary() { return P.checkSummary.apply(null, arguments); }
 	function sync() { return P.sync.apply(null, arguments); }
 	function poll() { return P.poll.apply(null, arguments); }
 
 	// The Lap list window: public/js/windows/laps.js
-	Object.assign(P, window.RWSheetParts.laps(P));
+	createPart('laps');
 	function renderTable() { return P.renderTable.apply(null, arguments); }
 
 	// ── CSV of the calculated sheet ─────────────────────────────────────────
