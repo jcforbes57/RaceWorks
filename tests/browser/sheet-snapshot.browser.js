@@ -113,9 +113,11 @@ const SERIALIZE = () => {
 	// The track map's car marks animate on frames, drawn only while the map is on screen: where and how faded they are
 	// at the moment of the snapshot is not the page's drawing.
 	body.querySelectorAll('.tm-car, .tm-pointer').forEach((g) => ['transform', 'style', 'x2', 'y2'].forEach((a) => g.removeAttribute(a)));
-	// The same for the field map's car marks, and the pit ghost's arc, drawn from where our mark is on that frame.
+	// The same for the field map's car marks, and the pit ghost's arc and ghost marks, drawn from where our mark is on
+	// that frame.
 	body.querySelectorAll('.fm-car').forEach((g) => ['transform', 'style'].forEach((a) => g.removeAttribute(a)));
 	body.querySelectorAll('.pg-arc').forEach((g) => g.removeAttribute('d'));
+	body.querySelectorAll('.pg-ghost[transform]').forEach((g) => g.removeAttribute('transform'));
 	body.querySelectorAll('input[name=_csrf]').forEach((s) => { s.removeAttribute('value'); s.removeAttribute('data-snap-value'); });
 	// Asset links carry the file's version (?v=<mtime>), which differs between two checkouts of the same code.
 	return body.outerHTML.replace(/(\.(?:css|js|png|svg)\?v=)\d+/g, '$1-').replace(/></g, '>\n<');
