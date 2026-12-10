@@ -41,9 +41,27 @@ function usesModule(file, mod) {
 	return new RegExp('public/js/' + esc + '(\\.js)?[\'"`]').test(fs.readFileSync(file, 'utf8'));
 }
 
+// The module and every public/js file that loads it, directly or through another (require('./<module>.js')): a test
+// of strategy-engine.js also tests the parts the engine requires.
+function loadersOf(jsDir, mod) {
+	const files = fs.existsSync(jsDir) ? fs.readdirSync(jsDir, { recursive: true }).filter((f) => f.endsWith('.js')) : [];
+	const text = Object.fromEntries(files.map((f) => [f.replace(/\.js$/, ''), fs.readFileSync(path.join(jsDir, f), 'utf8')]));
+	const found = new Set([mod]);
+	for (let grew = true; grew;) {
+		grew = false;
+		for (const [name, src] of Object.entries(text)) {
+			if (!found.has(name) && [...found].some((m) => src.includes('require(\'./' + m + '.js\')'))) { found.add(name); grew = true; }
+		}
+	}
+	return [...found];
+}
+
 function pickFiles(opts) {
 	let tests = opts.lint === 'only' ? [] : listTests(opts.dir);
-	if (opts.only) { tests = tests.filter((f) => usesModule(f, opts.only)); }
+	if (opts.only) {
+		const mods = loadersOf(path.join(path.dirname(opts.dir), 'public/js'), opts.only);
+		tests = tests.filter((f) => mods.some((m) => usesModule(f, m)));
+	}
 	if (opts.fast) { tests = tests.filter((f) => !SLOW.includes(path.basename(f))); }
 	// Slow files last, so the quick ones report first.
 	tests.sort((a, b) => SLOW.includes(path.basename(a)) - SLOW.includes(path.basename(b)));
