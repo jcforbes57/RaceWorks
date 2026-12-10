@@ -406,7 +406,9 @@
 		if (!us) { return null; }
 		var best = null;
 		session.order(us.classId).forEach(function (c) { if (c.bestMs && (!best || c.bestMs < best.bestMs)) { best = c; } });
-		return best ? { 'class': session.classes[us.classId] || '', ms: best.bestMs, car: String(best.number), name: best.name } : null;
+		// vetted: laps no car could run are already set aside (RMonitor screenLaps), so the server may let this
+		// replace a stored best that was one of them.
+		return best ? { 'class': session.classes[us.classId] || '', ms: best.bestMs, car: String(best.number), name: best.name, vetted: true } : null;
 	}
 
 	var sentBest = {};        // session key → the class best last sent (as text)

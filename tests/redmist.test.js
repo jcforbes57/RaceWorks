@@ -817,4 +817,23 @@ test('Rivals reads the same from a joined page once seeded, and no longer marks 
 	assert.ok(after.every((r) => r.sinceKnown), 'seeded, every stint is known');
 });
 
+test('a 2-second best from the feed is never the class best (real COTA field, one car\'s best corrupted)', () => {
+	const at = P.toMs(rows[rows.length - 1].ttm);
+	const clean = new RM.Session();
+	clean.applyState(P.snapshotAt(rows, at), START + at);
+	const us = clean.byNumber('979');
+	const realBest = Math.min.apply(null, clean.order(us.classId).map((c) => c.bestMs || Infinity));
+	const other = clean.order(us.classId).find((c) => c.number !== '979' && c.bestMs);
+	// The same moment, with the feed reporting a 0:02.000 best for another car in our class.
+	const bad = rows.map((r) => (r.n === other.number ? Object.assign({}, r, { bt: '00:00:02.000' }) : r));
+	const s = new RM.Session();
+	s.applyState(P.snapshotAt(bad, at), START + at);
+	const glitched = s.byNumber(other.number);
+	assert.strictEqual(glitched.feedBestMs, 2000);
+	assert.ok(glitched.bestMs === null || glitched.bestMs > 100000, 'its best is a believable lap or none: ' + glitched.bestMs);
+	const classBest = Math.min.apply(null, s.order(us.classId).map((c) => c.bestMs || Infinity));
+	assert.ok(classBest > 100000 && classBest >= realBest, 'class best ' + classBest + ' is a real lap');
+	assert.deepStrictEqual(clean.order().map((c) => c.bestMs), clean.order().map((c) => c.feedBestMs), 'a clean field is left as the feed said');
+});
+
 Promise.all(pending).then(() => console.log('redmist: ' + passed + ' passed'));
