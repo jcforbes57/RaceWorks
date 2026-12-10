@@ -31,9 +31,9 @@
 .se-hit { stroke: transparent; fill: transparent; cursor: grab; }
 .se-label { fill: var(--text); font-family: var(--mono); font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: #000; stroke-linejoin: round; pointer-events: none; }
 .se-cross { stroke: var(--text-2); stroke-linecap: round; fill: none; }
-.se-corner .se-ring { fill: rgba(12, 12, 12, 0.6); stroke: var(--yellow); stroke-dasharray: 3 2; }
+.se-corner .se-ring { fill: color-mix(in srgb, var(--bg-raise) 60%, transparent); stroke: var(--yellow); stroke-dasharray: 3 2; }
 .se-corner.ok .se-ring { stroke: var(--green-hi); stroke-dasharray: none; fill: rgba(70, 200, 110, 0.18); }
-.se-suggest .se-ring { fill: rgba(12, 12, 12, 0.45); stroke: #fff; opacity: 0.9; }
+.se-suggest .se-ring { fill: color-mix(in srgb, var(--bg-raise) 45%, transparent); stroke: #fff; opacity: 0.9; }
 #se-suggested-box { margin-top: 18px; }
 .se-suggest .se-label { fill: var(--text-2); }
 .se-suggest .se-hit { fill: transparent; cursor: pointer; }

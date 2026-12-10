@@ -23,7 +23,7 @@
 .tm-sf { stroke: var(--text); }
 
 /* Cars: our class solid, other classes faded, our car orange and on top. */
-.tm-car circle, .tm-car rect { fill: #3d8bfd; stroke: #0c0c0c; }
+.tm-car circle, .tm-car rect { fill: #3d8bfd; stroke: var(--bg-raise); }
 .tm-car.tm-other circle, .tm-car.tm-other rect { fill: #8a8f99; opacity: 0.5; }
 .tm-car.tm-us circle, .tm-car.tm-us rect { fill: var(--orange); stroke: var(--text); }
 /* Estimated from timing: a dashed ring. */
@@ -44,7 +44,7 @@
 
 /* Class colours, shared by the Track map and the control screen's Field map. */
 .fm-c0 { --fm: #3d8bfd; } .fm-c1 { --fm: #2fbf71; } .fm-c2 { --fm: #c77dff; }
-.fm-c3 { --fm: #f2c418; } .fm-c4 { --fm: #ff6b6b; } .fm-c5 { --fm: #4dd0e1; }
+.fm-c3 { --fm: var(--yellow); } .fm-c4 { --fm: #ff6b6b; } .fm-c5 { --fm: #4dd0e1; }
 .fm-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--fm, var(--text-3)); }
 .tm-car[class*='fm-c'] circle, .tm-car[class*='fm-c'] rect { fill: var(--fm); }
 .tm-car.tm-us circle, .tm-car.tm-us rect { fill: var(--orange); }
@@ -53,16 +53,16 @@
 .map-class-chip[aria-pressed="true"] { border-color: var(--orange); color: var(--text); }
 
 /* The pit column beside a map (both maps): one chip per car in the pit, on the side the outline leaves empty. */
-.pit-col { flex: 0 0 auto; display: flex; flex-direction: column; gap: 3px; width: 130px; padding-left: 8px; overflow: hidden; font: 0.8rem var(--mono, monospace); }
+.pit-col { flex: 0 0 auto; display: flex; flex-direction: column; gap: 3px; width: 130px; padding-left: 8px; overflow: hidden; font: 0.8rem var(--mono); }
 .pit-col[hidden] { display: none; }
 [data-pit-side="bottom"] { flex-direction: column; }
 [data-pit-side="bottom"] > .pit-col { width: auto; max-height: 38%; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 4px 0 0; gap: 3px 10px; }
-.pit-head { color: var(--text-3, #7a7a7a); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.65rem; }
-.pit-row { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--text-2, #b3b3b3); }
-.pit-row .pit-no { color: var(--text, #f0f0f0); }
-.pit-row.pit-us .pit-no, .pit-row.pit-focus .pit-no { color: var(--orange, #ff8c1a); }
+.pit-head { color: var(--text-3); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.65rem; }
+.pit-row { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--text-2); }
+.pit-row .pit-no { color: var(--text); }
+.pit-row.pit-us .pit-no, .pit-row.pit-focus .pit-no { color: var(--orange); }
 .pit-row.pit-us, .pit-row.pit-focus { font-weight: 700; }
-.pit-more { color: var(--text-3, #7a7a7a); cursor: help; }
+.pit-more { color: var(--text-3); cursor: help; }
 
 /* Cars in the window's vs set: a ring in the focus colour, kept even where the car's class is faded. */
 .tm-car.tm-vs circle, .tm-car.tm-vs rect { stroke: var(--orange); stroke-width: 5; }
