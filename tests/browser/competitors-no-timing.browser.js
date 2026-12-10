@@ -34,7 +34,7 @@ const rows = Array.from({ length: 8 }, (_, i) => ({ raceLap: i + 1, lap_ms: i ==
 		window.RWHub = { forSheet: () => ({ get: (k) => (k === 'sheet' ? { rows: rows, summary: null, plan: {} } : null), on: () => {} }) };
 	}, rows);
 	await sharedScripts(page, path.join(__dirname, '../..'));
-	for (const f of ['js/strategy-engine.js', 'js/strategy-rivals.js', 'js/track-map-core.js', 'js/field-race.js', 'js/keep-view.js', 'js/extra-picks.js', 'js/windows/competitors.js']) {
+	for (const f of ['js/strategy-util.js', 'js/strategy-engine.js', 'js/strategy-rivals.js', 'js/track-map-core.js', 'js/field-race.js', 'js/keep-view.js', 'js/extra-picks.js', 'js/windows/competitors.js']) {
 		await page.addScriptTag({ content: pub(f) });
 	}
 	await page.evaluate(() => { Object.keys(window.regs).forEach((id) => window.regs[id].render()); });

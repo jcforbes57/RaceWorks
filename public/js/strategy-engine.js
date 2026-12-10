@@ -19,20 +19,14 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./fuel-anchor.js'), require('./rw-flags.js'), require('./rw-time.js'));
+		module.exports = factory(require('./fuel-anchor.js'), require('./rw-flags.js'), require('./rw-time.js'), require('./strategy-util.js'));
 	} else {
-		root.RWStrategy = factory(root.RWFuelAnchor, root.RWFlags, root.RWTime);
+		root.RWStrategy = factory(root.RWFuelAnchor, root.RWFlags, root.RWTime, root.RWStrategyUtil);
 	}
-})(typeof self !== 'undefined' ? self : this, function (FuelAnchor, Flags, Time) {
+})(typeof self !== 'undefined' ? self : this, function (FuelAnchor, Flags, Time, Util) {
 	'use strict';
-
-	function num(v) {
-		if (v === null || v === undefined || v === '') {
-			return null;
-		}
-		var n = Number(v);
-		return isFinite(n) ? n : null;
-	}
+	// The engine's parts, each its own file (loaded before this one): the names this file uses from each.
+	var num = Util.num, fmtMs = Util.fmtMs, parseMs = Util.parseMs, median = Util.median;
 
 	/**
 	 * Normalise a plan from the server into numbers with defaults filled in.
@@ -1648,26 +1642,6 @@
 			return 'short';
 		}
 		return 'none';
-	}
-
-	/** Milliseconds as a lap time ("1:35.500", "0:01:35.500" with withHours): RWTime.lap. */
-	function fmtMs(ms, withHours, decimals) {
-		return Time.lap(ms, decimals, withHours);
-	}
-
-	/** A typed time ("1:35.500", "95.5", phone-pad "1.35.500") as milliseconds, or null: RWTime.parse. Server twin: Time::parseDuration. */
-	function parseMs(text) {
-		return Time.parse(text);
-	}
-
-	/** Median of a list of numbers (null for an empty list). */
-	function median(list) {
-		if (!list.length) {
-			return null;
-		}
-		var a = list.slice().sort(function (x, y) { return x - y; });
-		var m = a.length >> 1;
-		return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
 	}
 
 	var CAUTION_LAP_FACTOR = 1.4;
