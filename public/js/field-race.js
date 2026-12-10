@@ -1,6 +1,6 @@
 /*
  * field-race.js: the numbers behind the control screen's competitor windows
- * (public/js/windows/competitors.js): Battle, Gap evolution, Cars closing,
+ * (public/js/windows/competitors-*.js): Battle, Gap evolution, Cars closing,
  * Pit ghost and the Driver report. Pure: a live session in (rmonitor.js's RMonitor.Session, or Red
  * Mist's, which keeps the same car records), plain objects out. Tested on two
  * real COTA fields by `node tests/field-race.test.js`.

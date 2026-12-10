@@ -79,6 +79,7 @@ $scripts = [
 	['windows/competitors-driver-report', ['screen'], 'race'],
 	['windows/competitors-pit-cycle', ['screen'], 'race'],
 	['windows/competitors-cars-closing', ['screen'], 'race'],
+	['windows/competitors-maps', ['screen'], 'race'],
 	['windows/competitors-crossing-order', ['screen'], 'race'],
 	['windows/competitors', ['screen'], 'race'],
 	['vendor/dockview/dockview-core.min', ['screen'], 'always'],
