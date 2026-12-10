@@ -1,6 +1,6 @@
 <?php
 /**
- * Cars closing: cars that catch us on the road within a lap (public/js/windows/competitors.js). Control screen only.
+ * Cars closing: cars that catch us on the road within a lap (public/js/windows/competitors-cars-closing.js). Control screen only.
  */
 ?>
 <section class="competitor-window" id="cars-closing-window" data-window="cars-closing">

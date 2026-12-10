@@ -106,10 +106,11 @@ Each save bumps `revision`, so an unchanged poll costs almost nothing. Polling i
 
 ## Front-end modules
 
-Every file in `public/js/` is one of two kinds.
+Every file in `public/js/` is one of three kinds.
 
 - **Core:** a UMD factory with no DOM, so `node tests/<name>.test.js` can load it. It holds the numbers and the rules.
 - **Page or window:** an IIFE that wires the DOM to a core. It reads other modules from `window` and is not loaded by Node.
+- **Run sheet part:** one piece of the run sheet page, `window.RWSheetParts.<name> = function (P) { … }` (below).
 
 A core opens with this header, and a page module is the same without the `module.exports` branch:
 
@@ -141,6 +142,22 @@ A module reads an optional dependency when it uses it, never when it loads, beca
 | `C` | `StreamCore` |
 
 A name that is in this table means that module in every file. A summary object is `sum`, never `S`.
+
+**The run sheet's parts.** `strategy.js` holds the page's state, its render, the window registrations and the timers.
+Everything else is a part in its own file. strategy.js builds the page context `P` and creates each part in page order
+(`Object.assign(P, RWSheetParts.<name>(P))`). `P` holds the constants, `state`, `view` (what the last redraw drew) and
+the core functions. A part's first lines are its imports (`var state = P.state;`), and its last line returns what it
+exports, which is added to `P`.
+- A part does nothing when its file loads. What it wires up (listeners, `window.RWLapClockMarks`, `RW.feedLightTitle`)
+  runs when strategy.js creates it.
+- A part reads only from `P`: the core and the parts created before it. A call to a later part is a late-bound
+  one-liner (`function sync() { return P.sync.apply(null, arguments); }`), named in `HOOKS` in
+  `tests/lint/sheet-parts.test.js`. The lint fails on any other upward read.
+- Parts: `sheet-race.js` (what the race is doing now), `sheet-figures.js` (shared read-out figures), `sheet-pinned.js`,
+  `sheet-run-records.js`, `sheet-flags.js`, `sheet-bar.js` (telemetry line, lights, menu, chips), `sheet-inline.js`,
+  `lap-entry.js`, `sheet-sync.js`, and the windows `windows/summary.js`, `tires.js`, `timeline.js`, `runs.js`,
+  `fuel-plan.js`, `pressures.js`, `lap-clock.js`, `laps.js`. Their pure rules are cores with node tests:
+  `sheet-columns.js`, `sheet-race-core.js`, `sheet-figures-core.js`.
 
 **Which scripts a page loads.** `templates/strategy/_scripts.php` is the one list, for the run sheet and the track map page. A file is one line there: its name, the pages it is on and its condition. The order of the list is the load order. Its stylesheets go in `<head>` through the controller's `head` value. A page template or partial never carries its own script tags for these modules.
 

@@ -5,6 +5,7 @@ namespace RaceWorks\Controllers;
 
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
+use RaceWorks\FieldTiming;
 use RaceWorks\SpeedProfile;
 use RaceWorks\TrackMap;
 
@@ -45,7 +46,7 @@ final class TrackMapController {
 			'event' => $event,
 			'car' => $car,
 			// The run sheet's field-timing boot, read-only: this page never posts laps.
-			'fieldTiming' => StrategyController::fieldTimingBoot($event, $plan, $car, 0, null),
+			'fieldTiming' => FieldTiming::boot($event, $plan, $car, 0, null),
 		]);
 	}
 }

@@ -1224,12 +1224,13 @@ check($r['filled'] === 0 && str_contains((string) $r['note'], 'Practice 2') && c
 check((int) $b->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id') === 0, 'another team sees none of it');
 
 // saveLaps' batch: new rows carry the driver, a crew edit cascades, a correction fixes the run.
-$ctl = new \RaceWorks\Controllers\StrategyController();
+$ctl = new \RaceWorks\Controllers\Strategy\SettingsController();
+$lapLog = new \RaceWorks\LapLog();
 $people = [$drvA => 0, $drvB => 1];
-$sl = fn (string $pl, array $laps) => (function () use ($ctl, $a, $pl, $laps, $people) {
+$sl = fn (string $pl, array $laps) => (function () use ($lapLog, $a, $pl, $laps, $people) {
 	$saved = $rej = $abs = [];
-	$a->transaction(function ($sc) use ($ctl, $pl, $laps, $people, &$saved, &$rej, &$abs) {
-		$ctl->storeLaps($sc, ['id' => $pl], $laps, $people, $saved, $rej, $abs);
+	$a->transaction(function ($sc) use ($lapLog, $pl, $laps, $people, &$saved, &$rej, &$abs) {
+		$lapLog->storeLaps($sc, ['id' => $pl], $laps, $people, $saved, $rej, $abs);
 	});
 	return [$saved, $rej];
 })();
@@ -2985,7 +2986,7 @@ check(count($recs13) === 1 && $recs13[0]['source'] === 'bridge' && (int) $recs13
 check($sStamp(5)['stop_offset_ms'] === null, 'stop time: none on a lap with no stop');
 
 // The driver's dash reset after a stop (the MRK press): one per car and time, the stop's latest press standing.
-$sStateLaps = fn () => (new \ReflectionMethod(\RaceWorks\Controllers\StrategyController::class, 'laps'))->invoke(new \RaceWorks\Controllers\StrategyController(), $sPlan);
+$sStateLaps = fn () => (new \ReflectionMethod(\RaceWorks\LapLog::class, 'laps'))->invoke(new \RaceWorks\LapLog(), $sPlan);
 $sReset = fn (string $rowId) => array_values(array_filter($sStateLaps(), fn ($l) => $l['id'] === $rowId))[0]['telemetry_dash_reset_l'];
 $sPresses = fn () => (int) $a->value('SELECT COUNT(*) FROM telemetry_dash_resets WHERE team_id = :team_id AND asset_id = :c', ['c' => $sCar]);
 $sPress = fn (int $at, float $used, ?int $pit) => ['kind' => 'dash_reset', 'car' => '979', 'utc' => $at, 'used_l' => $used, 'total_l' => 500.0, 'speed_mph' => 56.5, 'pit_start_utc' => $pit];
@@ -3842,7 +3843,7 @@ $csMapPop = fn (string $page) => preg_match('#<details class="track-map"[^>]*>.*
 check($csMapPop($csPage) === false && $csMapPop($tsSheet) === true, 'track map: the long page has a Pop out link to the map page; the control screen\'s window has none (its header pops out)');
 check(!str_contains($tsSheet, 'id="alert-slots"') && str_contains($tsSheet, 'id="strat-weather"') && str_contains($tsSheet, 'id="light-telemetry"'), 'long page: the top bar still has the forecast and the feed lights');
 // Race sheets open on the control screen; each page has a visible link to the other.
-$sc = \RaceWorks\Controllers\StrategyController::class;
+$sc = \RaceWorks\Controllers\Strategy\SheetController::class;
 $tsGo = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer);
 check($tsGo->status === 303 && str_ends_with((string) ($tsGo->headers['Location'] ?? ''), '/strategy/' . $tsPlan . '/screen'), 'sheet landing: the plain address of a race sheet redirects to its control screen');
 check($sc::landsOnScreen('race', []) === true, 'sheet landing: a race sheet opens on the control screen');
@@ -4083,10 +4084,10 @@ check(str_contains($rmSheet, 'js/msgpack.js') && str_contains($rmSheet, 'js/redm
 	'run sheet: loads the Red Mist client and the source choice, and names both sources');
 $rmEventOnly = $a->insert('events', ['name' => 'Red Mist only', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06', 'redmist_event' => 485]);
 $rmPlanOnly = $a->insert('strategy_plans', ['event_id' => $rmEventOnly, 'name' => 'R', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000]);
-$rmBoot = \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
+$rmBoot = \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
 check($rmBoot !== null && $rmBoot['redmist'] === 485 && $rmBoot['race'] === null, 'run sheet: an event with only a Red Mist event has live timing');
 $rmNone = $a->insert('events', ['name' => 'Nothing', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06']);
-check(\RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmNone), $a->find('strategy_plans', $rmPlanOnly), null, 0, null) === null, 'run sheet: neither source, no live timing');
+check(\RaceWorks\FieldTiming::boot($a->find('events', $rmNone), $a->find('strategy_plans', $rmPlanOnly), null, 0, null) === null, 'run sheet: neither source, no live timing');
 
 // A Red Mist token for the browser, minted from the team's developer credentials; the secret never leaves the server.
 $rmCfg = new ReflectionProperty(Config::class, 'values');
@@ -4115,9 +4116,9 @@ check($tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', null)->status !=
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
-$rmBootTok = \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
+$rmBootTok = \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
 check($rmBootTok['redmistToken'] === '/strategy/' . $rmPlanOnly . '/redmist-token'
-	&& \RaceWorks\Controllers\StrategyController::fieldTimingBoot(['redmist_event' => null] + $a->find('events', $rmEvent), $a->find('strategy_plans', $rmPlan), null, 0, null)['redmistToken'] === null,
+	&& \RaceWorks\FieldTiming::boot(['redmist_event' => null] + $a->find('events', $rmEvent), $a->find('strategy_plans', $rmPlan), null, 0, null)['redmistToken'] === null,
 	'run sheet: the boot names the token route when there are credentials and a Red Mist event');
 Config::set($rmCfgSaved + ['redmist' => ['client_id' => 'rw-other-client', 'client_secret' => 'other', 'token_url' => 'https://auth.test/token']]);
 $rmAnswer = ['status' => 200, 'body' => json_encode(['access_token' => 'tok-2', 'expires_in' => 300])];
@@ -4138,7 +4139,7 @@ $rmPosts = [];
 check(str_starts_with(\RaceWorks\RedMistPitStops::url(540, 35), 'http://localhost:8091/status/Exports/GetPitStops?eventId=540&sessionId=35'), 'red mist base: the pit report is read from the configured base');
 check($rmSheetMeta() === 'http://localhost:8091/status', 'red mist base: the page tells its readers the configured base');
 check(\RaceWorks\RedMistToken::get() === null && $rmPosts === []
-	&& \RaceWorks\Controllers\StrategyController::fieldTimingBoot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null)['redmistToken'] === null,
+	&& \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null)['redmistToken'] === null,
 	'red mist base: with a stand-in, the credentials are never used and the page reads anonymously');
 \RaceWorks\RedMistToken::$post = null;
 $rmDemoBar = fn () => str_contains($tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer, null, null, ['view' => 'sheet'])->body, 'class="demo-bar"');
@@ -5081,9 +5082,18 @@ foreach ([
 	check($after === $want, "plan revision: saving {$what} bumps the plans that read it, and only those");
 }
 
+// ── Run sheet form: the defaults and the save go through the classes the strategy code moved to ──
+$rfEvent = $a->insert('events', ['name' => 'RF', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02', 'layout_id' => $layout]);
+$rfEntry = $a->insert('event_entries', ['event_id' => $rfEvent, 'asset_id' => $car]);
+$rfDefaults = Resources::get('plans')['defaults']($a->find('events', $rfEvent));
+check(($rfDefaults['entry_id'] ?? null) === $rfEntry && $rfDefaults['track_length_km'] >= 5, 'run sheet form: a new sheet for an event whose entry has a car builds its defaults');
+$rfPlan = $a->insert('strategy_plans', ['event_id' => $rfEvent, 'name' => 'RF', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$pvSave('plans', $rfPlan, ['name' => 'RF renamed', 'mode' => 'practice']);
+check($a->find('strategy_plans', $rfPlan)['name'] === 'RF renamed', 'run sheet form: saving a name and mode runs the plan\'s after-save hook');
+
 // ── Logger data: a corrupt or empty stored import reads as no logger, never an error ──
-$lgCtl = new \RaceWorks\Controllers\StrategyController();
-$lgPayload = new \ReflectionMethod(\RaceWorks\Controllers\StrategyController::class, 'loggerPayload');
+$lgCtl = new \RaceWorks\Controllers\Strategy\LoggerController();
+$lgPayload = new \ReflectionMethod(\RaceWorks\Controllers\Strategy\LoggerController::class, 'loggerPayload');
 foreach (['not json' => ['{', '[['], 'empty' => ['', ''], 'null' => ['null', 'null']] as $lgWhat => [$lgCols, $lgRows]) {
 	$lgPlan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'LG ' . $lgWhat, 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
 	$a->insert('strategy_logger', ['plan_id' => $lgPlan, 'source_name' => 'bad.csv', 'columns_json' => $lgCols, 'rows_json' => $lgRows]);

@@ -1,6 +1,5 @@
 // Tests for public/js/sheet-layout.js: presets, custom choices, the generated CSS, the Gaps box maths. Run: node tests/sheet-layout.test.js
 const assert = require('assert');
-const fs = require('fs');
 const L = require('../public/js/sheet-layout.js');
 const R = require('../public/js/rmonitor.js');
 let passed = 0;
@@ -95,14 +94,6 @@ test('the readout grid: the boxes showing share the row, in their usual proporti
 	assert.strictEqual(L.gridFor(v, ['race', 'stops', 'fuel', 'drv', 'pace', 'gaps']), 'minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.15fr) minmax(0, 0.9fr)');
 	assert.strictEqual(L.gridFor(v, ['race', 'stops', 'fuel', 'pace']), 'minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.15fr)');
 	assert.strictEqual(L.gridFor(L.toggle(v, 'boxes', 'race', false), ['race']), '');
-});
-
-test('strategy.js and the layout agree on the column keys', () => {
-	const src = fs.readFileSync(__dirname + '/../public/js/strategy.js', 'utf8');
-	const block = src.slice(src.indexOf('var COL = {'), src.indexOf('function buildCols'));
-	const keys = [...block.matchAll(/^\t\t(\w+): \[/gm)].map((m) => m[1]);
-	assert.deepStrictEqual(L.COLUMNS.map((c) => c[0]), keys);
-	assert.strictEqual(L.COLUMNS.length, new Set(keys).size);
 });
 
 // ── The Gaps box ────────────────────────────────────────────────────────────

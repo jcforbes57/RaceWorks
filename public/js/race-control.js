@@ -1,6 +1,6 @@
 /*
  * Race-control messages on the run sheet, from the series' public sheet
- * (StrategyController::raceControl). The server reads the sheet (shared by
+ * (Strategy\InfoController::raceControl). The server reads the sheet (shared by
  * every screen, every 20 s); this draws:
  *   #rc-ours        a strip for our cars: penalties, warning count, latest call
  *   #race-control   the day's log, newest first, filterable

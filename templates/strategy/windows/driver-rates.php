@@ -23,7 +23,7 @@
 							<td class="num">
 								<?php if (can('strategy.edit')): ?>
 									<input name="rate[<?= e($r['id']) ?>][<?= $k ?>]" value="<?= e($v) ?>" inputmode="decimal" autocomplete="off" aria-label="<?= e(person_name($r) . ' ' . $k) ?>">
-									<?php /* What this page shows: the save keeps a rate someone else changed since (StrategyController::saveDrivers). */ ?>
+									<?php /* What this page shows: the save keeps a rate someone else changed since (Strategy\SettingsController::saveDrivers). */ ?>
 									<input type="hidden" name="rate_base[<?= e($r['id']) ?>][<?= $k ?>]" value="<?= e($v) ?>">
 								<?php else: ?>
 									<?= e($v) ?>
