@@ -286,6 +286,9 @@
 	 * and its current stint so far. Its open is where its shortest tank ran out.
 	 * With no tank of its own (basis 'class'), the window runs from the class's
 	 * usual shortest whole stint (classShort) to the floor. Neither: null, with why.
+	 * tankLaps is the range the close uses, and closeBy what set it: 'tank' (its
+	 * own longest), 'class', 'caution' (its longest caution-ended stint) or
+	 * 'stint' (the current stint so far).
 	 * startMs and endMs: the window in race time, at the car's green pace,
 	 * for drawing every car on one timeline.
 	 */
@@ -319,13 +322,15 @@
 				} else {
 					var last = st[st.length - 1];
 					var cur = last && !last.complete ? last.laps : 0;
-					var floor = Math.max(classTankLaps, RV.cautionFloor({ stints: st }), cur);
-					var longest = Math.max(tanks.length ? Math.max.apply(null, tanks) : 0, floor);
+					var ownTank = tanks.length ? Math.max.apply(null, tanks) : 0;
+					var cautionLaps = RV.cautionFloor({ stints: st });
+					var longest = Math.max(ownTank, classTankLaps, cautionLaps, cur);
 					row.close = car.laps + Math.max(longest - cur, 0);
 					var shortest = tanks.length ? Math.min.apply(null, tanks) : shortOfClass(car);
 					row.open = Math.min(car.laps + Math.max(shortest - cur, 0), row.close);
 					row.basis = tanks.length ? 'stints' : 'class';
 					row.tankLaps = longest;
+					row.closeBy = longest === ownTank ? 'tank' : longest === classTankLaps ? 'class' : longest === cautionLaps ? 'caution' : 'stint';
 				}
 			}
 			var pace = L.greenMs;

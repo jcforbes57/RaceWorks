@@ -133,6 +133,16 @@ test('class range: the median over the class\'s cars of each one\'s longest tank
 	assert.deepStrictEqual(rows.map((r) => r.tankLaps), [12, 12, 16]);
 });
 
+test('close by: the window says what set its close, its own tank, the class, a caution-ended stint or this stint', () => {
+	// #1 a 10-lap green tank, #2 a 12, #3 a 16: the class range is 12, so #1's close is the class's, #3's its own.
+	// #4 stopped once, under yellow, after 30 laps: no tank of its own, and 30 is past the class's 12.
+	// #5 stopped under yellow after 8 laps and has run 15 since: its current stint is the longest.
+	const s = field([stopper('1', 20, [10]), stopper('2', 20, [12]), stopper('3', 20, [16]),
+		stopper('4', 34, [30], { 30: 2 }), stopper('5', 23, [8], { 8: 2 })]);
+	const rows = FR.pitCycle(s, '1', ['3', '4', '5'], null);
+	assert.deepStrictEqual(rows.map((r) => [r.car, r.closeBy, r.tankLaps]), [['1', 'class', 12], ['3', 'tank', 16], ['4', 'caution', 30], ['5', 'stint', 15]]);
+});
+
 // ── Road gap ────────────────────────────────────────────────────────────────
 
 test('road gap behind us: a car that crossed after us is that far behind; one that crossed before us, a lap less that far; one at the same time is on us', () => {

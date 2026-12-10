@@ -21,6 +21,8 @@
 	var K = window.RWKeepView;
 	var WV = window.RWWindowVs;
 	var XP = window.RWExtraPicks;
+	// Pit cycle's From column: what set a rival's close (RWFieldRace.pitCycle closeBy).
+	var CLOSE_BY = { tank: 'own tank', 'class': 'class range', caution: 'longest stint', stint: 'this stint' };
 	var NS = 'http://www.w3.org/2000/svg';
 
 	function el(tag, cls, text) {
@@ -517,7 +519,7 @@
 			tr.appendChild(el('td', 'num', r.sinceStop === null ? '' : (r.sinceKnown ? '' : '≥') + r.sinceStop));
 			tr.appendChild(el('td', 'mono', r.close === null ? '' : 'L' + r.open + (r.close !== r.open ? '–' + r.close : '')));
 			tr.appendChild(el('td', r.close === null ? 'muted small' : '', r.close === null ? r.why : r.close <= r.laps ? 'due now' : 'in ' + Math.max(r.open - r.laps, 0) + (r.close !== r.open ? '–' + (r.close - r.laps) : '') + ' laps'));
-			tr.appendChild(el('td', 'muted small', r.basis === 'fuel' ? 'our fuel model' : r.basis === 'stints' ? 'tank of ' + r.tankLaps + ' laps' : r.basis === 'class' ? 'class range, ' + r.tankLaps + ' laps' : ''));
+			tr.appendChild(el('td', 'muted small', r.basis === 'fuel' ? 'our fuel model' : r.closeBy ? CLOSE_BY[r.closeBy] + ', ' + r.tankLaps + ' laps' : ''));
 			tb.appendChild(tr);
 		});
 		t.appendChild(tb);
