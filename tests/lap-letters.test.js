@@ -4,10 +4,7 @@
 const assert = require('assert');
 const S = require('../public/js/strategy-engine.js');
 const R = require('../public/js/sheet-race-core.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.stack); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 // Decision 1: GY and YG are caution laps; B is not, and burns at the racing rate. No letter is G.
 // An unknown letter is no caution, burns at the racing rate, is timed with green laps but is never a green lap.
@@ -43,4 +40,4 @@ Object.keys(LETTERS).forEach((f) => {
 	});
 });
 
-console.log(passed + ' lap letter tests passed' + (process.exitCode ? ' (some failed, see above)' : ''));
+done('lap letter tests');

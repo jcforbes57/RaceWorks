@@ -3,10 +3,7 @@ const assert = require('assert');
 const RWUnits = require('../public/js/rw-units.js');
 const K = require('../public/js/sheet-kit.js');
 const S = require('../public/js/strategy-engine.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.stack); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const metric = { fuel: 'L', litresPerUnit: 1, weight: 'kg', kgPerUnit: 1, pressure: 'kPa', kpaPerUnit: 1, temp: 'C' };
 const us = { fuel: 'gal', litresPerUnit: 3.785411784, weight: 'lb', kgPerUnit: 0.45359237, pressure: 'psi', kpaPerUnit: 6.894757, temp: 'F' };
 const bar = Object.assign({}, metric, { pressure: 'bar', kpaPerUnit: 100 });
@@ -39,4 +36,4 @@ test('the run sheet\'s kit writes fuel and pressure the same way', () => {
 	});
 });
 
-console.log(passed + ' rw-units tests passed' + (process.exitCode ? ' (some failed, see above)' : ''));
+done('rw-units tests');
