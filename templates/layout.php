@@ -68,13 +68,19 @@ $menu = [
 				<span class="team-name"><?= e($currentTeam['short_name'] ?: $currentTeam['name']) ?></span>
 			<?php endif; ?>
 			<?php if ($user): ?>
-				<?php if (Auth::isSiteAdmin()): ?><a href="<?= e(url('/admin')) ?>" class="user-link<?= $nav === 'admin' ? ' active' : '' ?>"<?= $nav === 'admin' ? ' aria-current="page"' : '' ?>>Admin</a><?php endif; ?>
-				<?php if ($currentTeam && can('team.manage')): ?><a href="<?= e(url('/settings/members')) ?>" class="user-link">Settings</a><?php endif; ?>
-				<a href="<?= e(url('/account')) ?>" class="user-link"><?= e($user['name']) ?></a>
-				<form method="post" action="<?= e(url('/logout')) ?>" class="inline-form">
-					<?= csrf_field() ?>
-					<button type="submit" class="linkish">Sign out</button>
-				</form>
+				<?php // A <details> menu: opens and closes without script; rw.js closes it on a click elsewhere or Esc. ?>
+				<details class="user-menu">
+					<summary class="user-link"><?= e($user['name']) ?></summary>
+					<div class="user-menu-panel">
+						<a href="<?= e(url('/account')) ?>">Account</a>
+						<?php if ($currentTeam && can('team.manage')): ?><a href="<?= e(url('/settings')) ?>">Team settings</a><?php endif; ?>
+						<?php if (Auth::isSiteAdmin()): ?><a href="<?= e(url('/admin')) ?>"<?= $nav === 'admin' ? ' aria-current="page"' : '' ?>>RaceWorks admin</a><?php endif; ?>
+						<form method="post" action="<?= e(url('/logout')) ?>">
+							<?= csrf_field() ?>
+							<button type="submit">Sign out</button>
+						</form>
+					</div>
+				</details>
 			<?php endif; ?>
 		</div>
 	</div>

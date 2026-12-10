@@ -5577,5 +5577,51 @@ Auth::reset();
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 unset($_SERVER['HTTP_COOKIE']);
 
+// ── A car's session checklists on its Garage page ────────────────────────────
+$ckCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Checklist car', 'base_km' => 0]);
+$ckOther = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Other car', 'base_km' => 0]);
+$ckEv = $a->insert('events', ['name' => 'Checklist weekend', 'start_date' => '2026-10-03', 'end_date' => '2026-10-04']);
+$ckEntry = $a->insert('event_entries', ['event_id' => $ckEv, 'asset_id' => $ckCar]);
+$ckOtherEntry = $a->insert('event_entries', ['event_id' => $ckEv, 'asset_id' => $ckOther]);
+$ckPlan = $a->insert('strategy_plans', ['event_id' => $ckEv, 'entry_id' => $ckEntry, 'name' => 'Q1', 'mode' => 'qualifying', 'race_length_ms' => 1800000, 'tank_capacity_l' => 80, 'fuel_per_lap_l' => 3, 'target_lap_ms' => 120000]);
+// A checklist with $answered of $total items answered ('ok', or 'not_ok' for the first when $bad), created at $at.
+$ckMake = function (string $title, ?string $entry, int $total, int $answered, string $at, bool $bad = false, ?string $archived = null, int $template = 0) use ($a, $ckEv, $ckPlan): string {
+	$id = $a->insert('checklists', ['title' => $title, 'is_template' => $template, 'event_id' => $ckEv, 'entry_id' => $entry, 'plan_id' => $entry ? $ckPlan : null, 'archived_at' => $archived]);
+	db()->run('UPDATE checklists SET created_at = :at WHERE id = :id', ['at' => $at, 'id' => $id]);
+	for ($i = 0; $i < $total; $i++) {
+		$a->insert('checklist_items', ['checklist_id' => $id, 'label' => 'Item ' . $i, 'sort_order' => $i,
+			'status' => $i < $answered ? ($bad && $i === 0 ? 'not_ok' : 'ok') : null, 'checked_at' => $i < $answered ? gmdate('Y-m-d H:i:s', strtotime($at) + 60 * ($i + 1)) : null]);
+	}
+	return $id;
+};
+$ckStarted = $ckMake('Pre-session', $ckEntry, 4, 1, '2026-10-03 13:00:00');
+$ckFresh = $ckMake('Pre-race', $ckEntry, 3, 0, '2026-10-04 08:00:00');
+$ckFinishedOld = $ckMake('Post-session Q', $ckEntry, 2, 2, '2026-10-03 09:00:00', true);
+$ckFinishedNew = $ckMake('Post-session R', $ckEntry, 2, 2, '2026-10-04 16:00:00', false, '2026-10-04 18:00:00');   // archived once done: still listed
+$ckGivenUp = $ckMake('Abandoned', $ckEntry, 2, 1, '2026-10-03 10:00:00', false, '2026-10-03 11:00:00');
+$ckMake('Other car list', $ckOtherEntry, 2, 2, '2026-10-03 12:00:00');
+$ckMake('No car', null, 2, 2, '2026-10-03 12:00:00');
+$ckMake('A template', $ckEntry, 2, 0, '2026-10-01 12:00:00', false, null, 1);
+
+$ckGot = \RaceWorks\Controllers\ChecklistsController::forAsset($ckCar);
+check(array_column($ckGot['open'], 'id') === [$ckFresh, $ckStarted], 'car checklists: under way, newest first (not yet started included)');
+check(array_column($ckGot['done'], 'id') === [$ckFinishedNew, $ckFinishedOld], 'car checklists: finished ones, newest finished first, archived or not');
+check(!in_array($ckGivenUp, array_merge(array_column($ckGot['open'], 'id'), array_column($ckGot['done'], 'id')), true), 'car checklists: one archived unfinished was given up, not listed');
+check((int) $ckGot['done'][1]['not_ok'] === 1 && $ckGot['open'][1]['event_name'] === 'Checklist weekend' && $ckGot['open'][1]['plan_name'] === 'Q1', 'car checklists: not OK count and the session they were for');
+check(count(\RaceWorks\Controllers\ChecklistsController::forAsset($ckCar, 1)['done']) === 1, 'car checklists: the finished list is capped');
+check(\RaceWorks\Controllers\ChecklistsController::forAsset($ckOther)['done'][0]['title'] === 'Other car list', 'car checklists: each car only its own');
+
+// The page itself, for a team member.
+[, $ckRaw] = $saUser('ck-viewer@example.com', $teamA, 'viewer');
+[$st, $body] = $saCall('GET', '/garage/' . $ckCar, $ckRaw);
+check($st === 200 && str_contains($body, '>Checklists</h2>') && str_contains($body, 'Pre-session') && str_contains($body, '1/4 done')
+	&& str_contains($body, '>Completed</h3>') && str_contains($body, 'Post-session R') && !str_contains($body, 'Abandoned') && !str_contains($body, 'Other car list'), 'car page: shows the car\'s checklists under way and completed');
+check(str_contains($body, 'class="user-menu"') && str_contains($body, '>Sign out</button>') && !str_contains($body, 'RaceWorks admin</a>'), 'top bar: the name menu holds Sign out, and Admin only for RaceWorks admins');
+[, $body] = $saCall('GET', '/admin', $saAdminRaw);
+check(str_contains($body, 'RaceWorks admin</a>'), 'top bar: a RaceWorks admin finds Admin in the name menu');
+Auth::reset();
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+unset($_SERVER['HTTP_COOKIE']);
+
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);
