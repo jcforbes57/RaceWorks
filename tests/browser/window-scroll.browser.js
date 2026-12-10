@@ -101,9 +101,11 @@ const OFFSETS = ([id, d]) => {
 			await new Promise((r) => setTimeout(r, 1200));
 			clearInterval(timer);
 			const n = note.getBoundingClientRect(), b = body.getBoundingClientRect();
-			return { noteBottom: n.bottom, bodyBottom: b.bottom, noteRight: n.right, bodyRight: b.right, over: body.scrollHeight - body.clientHeight, shown: !note.hidden };
+			const cards = document.getElementById('readout');
+			return { noteBottom: n.bottom, bodyBottom: b.bottom, noteRight: n.right, bodyRight: b.right, over: body.scrollHeight - body.clientHeight, cardsOver: cards.scrollHeight - cards.clientHeight, shown: !note.hidden };
 		});
-		assert(m.shown && m.noteBottom <= m.bodyBottom + 1 && m.noteRight <= m.bodyRight + 1 && m.over <= 1, JSON.stringify(m));
+		// The window grows to hold the note too: the cards are whole, not scrolled.
+		assert(m.shown && m.noteBottom <= m.bodyBottom + 1 && m.noteRight <= m.bodyRight + 1 && m.over <= 1 && m.cardsOver <= 1, JSON.stringify(m));
 	});
 	await test('a Summary sized smaller by hand keeps the live-fuel note in view, and its cards scroll', async () => {
 		// The drag would save the layout as sized by hand: this page's saves go nowhere from here on.
