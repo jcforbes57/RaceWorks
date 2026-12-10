@@ -44,10 +44,7 @@
 
 	/** Seconds as s.d under a minute, else m:ss.d. */
 	function stopClock(s) {
-		if (s < 60) { return s.toFixed(1); }
-		var m = Math.floor(s / 60);
-		var rest = s - m * 60;
-		return m + ':' + (rest < 10 ? '0' : '') + rest.toFixed(1);
+		return window.RWTime.split(s * 1000, 1);
 	}
 
 	var NUM_HEADS = ['Total', 'Stationary', 'Fuel'];

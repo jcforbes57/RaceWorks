@@ -3,22 +3,12 @@
  */
 (window.RWCompetitorParts = window.RWCompetitorParts || {})['driver-report'] = function (P) {
 	'use strict';
-	var FR = P.FR, boot = P.boot, el = P.el, foot = P.foot, hub = P.hub, noDataRow = P.noDataRow, note = P.note, pickBar = P.pickBar, pickedDriverLabel = P.pickedDriverLabel, picks = P.picks, signed = P.signed;
+	var FR = P.FR, T = P.T, boot = P.boot, el = P.el, foot = P.foot, hub = P.hub, noDataRow = P.noDataRow, note = P.note, pickBar = P.pickBar, pickedDriverLabel = P.pickedDriverLabel, picks = P.picks, signed = P.signed;
 
 	// ── Driver report ───────────────────────────────────────────────────────
 
-	function paceText(ms) {
-		if (ms === null || ms === undefined || !isFinite(ms)) { return ''; }
-		var s = ms / 1000;
-		var m = Math.floor(s / 60);
-		var r = s - m * 60;
-		return m + ':' + (r < 10 ? '0' : '') + r.toFixed(2);
-	}
-	function driveText(ms) {
-		if (!ms) { return ''; }
-		var min = Math.round(ms / 60000);
-		return Math.floor(min / 60) + ':' + ('0' + (min % 60)).slice(-2);
-	}
+	function paceText(ms) { return T.lap(ms, 2); }
+	function driveText(ms) { return ms ? T.hm(ms) : ''; }
 	var DRIVER_NAMES = {};
 	(boot.drivers || []).forEach(function (d) { DRIVER_NAMES[d.id] = d.name; });
 

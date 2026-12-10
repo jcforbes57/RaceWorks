@@ -252,7 +252,7 @@
 
 	/**
 	 * A gap as the sheet writes it, in every window (Field, Rivals, Battle, Gap evolution): "+N laps" for a car laps
-	 * down, "+1.2" seconds behind, "−1.2" seconds ahead (a true minus), "±0.0" level, '' when unknown.
+	 * down, "+1.2" seconds behind, "−1.2" seconds ahead (a true minus), "+1:15.2" a minute or more, "0.0" level, '' when unknown.
 	 * seconds and laps are signed the same way: positive = the other car is behind.
 	 */
 	function fmtGap(seconds, laps, digits) {
@@ -261,9 +261,7 @@
 			return (laps > 0 ? '+' : '\u2212') + n + (n === 1 ? ' lap' : ' laps');
 		}
 		if (seconds === null || seconds === undefined || isNaN(seconds)) { return ''; }
-		var d = digits === undefined ? 1 : digits;
-		var text = Math.abs(seconds).toFixed(d);
-		return (seconds > 0 && Number(text) !== 0 ? '+' : seconds < 0 && Number(text) !== 0 ? '\u2212' : '\u00b1') + text;
+		return Time.gap(seconds * 1000, { decimals: digits === undefined ? 1 : digits });
 	}
 	/**
 	 * The gap column for car b measured from reference car a (the leader, or our car): "+N laps" when b is whole laps

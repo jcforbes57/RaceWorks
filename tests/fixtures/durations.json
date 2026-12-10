@@ -1,5 +1,5 @@
 {
-	"_about": "Durations both Core\\Time and RWTime must give: duration(ms, withHours, decimals) = text, and parse(text) = ms.",
+	"_about": "Times as text that the app writes in one way everywhere. duration and parse: Core\\Time and RWTime. age: RWTime.age and Core\\Time::age (seconds → \"35 s\", short \"35s\"). elapsed: RWTime.elapsed (h:mm:ss, m:ss under an hour, seconds cut off). gap: a gap in seconds and laps as every window writes it (RMonitor.fmtGap): zero is 0.0, a minute or more is m:ss.d.",
 	"duration": [
 		{
 			"ms": 95500,
@@ -174,6 +174,130 @@
 		{
 			"text": "1:2:3:4",
 			"ms": null
+		}
+	],
+	"age": [
+		{
+			"s": 0,
+			"long": "0 s",
+			"short": "0s"
+		},
+		{
+			"s": 35,
+			"long": "35 s",
+			"short": "35s"
+		},
+		{
+			"s": 89,
+			"long": "89 s",
+			"short": "89s"
+		},
+		{
+			"s": 90,
+			"long": "2 min",
+			"short": "2m"
+		},
+		{
+			"s": 300,
+			"long": "5 min",
+			"short": "5m"
+		},
+		{
+			"s": 5399,
+			"long": "90 min",
+			"short": "90m"
+		},
+		{
+			"s": 5400,
+			"long": "2 h",
+			"short": "2h"
+		},
+		{
+			"s": 10800,
+			"long": "3 h",
+			"short": "3h"
+		},
+		{
+			"s": 12600,
+			"long": "4 h",
+			"short": "4h"
+		}
+	],
+	"elapsed": [
+		{
+			"ms": 0,
+			"text": "0:00"
+		},
+		{
+			"ms": 65000,
+			"text": "1:05"
+		},
+		{
+			"ms": 65999,
+			"text": "1:05"
+		},
+		{
+			"ms": 3599999,
+			"text": "59:59"
+		},
+		{
+			"ms": 3600000,
+			"text": "1:00:00"
+		},
+		{
+			"ms": 4985000,
+			"text": "1:23:05"
+		},
+		{
+			"ms": -5000,
+			"text": "0:00"
+		}
+	],
+	"gap": [
+		{
+			"seconds": 0,
+			"laps": 0,
+			"text": "0.0"
+		},
+		{
+			"seconds": -0.04,
+			"laps": 0,
+			"text": "0.0"
+		},
+		{
+			"seconds": 0.06,
+			"laps": 0,
+			"text": "+0.1"
+		},
+		{
+			"seconds": -1.2,
+			"laps": 0,
+			"text": "−1.2"
+		},
+		{
+			"seconds": 75.2,
+			"laps": 0,
+			"text": "+1:15.2"
+		},
+		{
+			"seconds": 59.96,
+			"laps": 0,
+			"text": "+1:00.0"
+		},
+		{
+			"seconds": null,
+			"laps": 2,
+			"text": "+2 laps"
+		},
+		{
+			"seconds": null,
+			"laps": -1,
+			"text": "−1 lap"
+		},
+		{
+			"seconds": null,
+			"laps": 0,
+			"text": ""
 		}
 	]
 }

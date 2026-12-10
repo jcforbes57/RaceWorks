@@ -3,7 +3,7 @@
  */
 (window.RWCompetitorParts = window.RWCompetitorParts || {})['gap-evolution'] = function (P) {
 	'use strict';
-	var FR = P.FR, K = P.K, el = P.el, foot = P.foot, note = P.note, redraw = P.redraw, signed = P.signed, svg = P.svg;
+	var FR = P.FR, K = P.K, el = P.el, foot = P.foot, gapS = P.gapS, note = P.note, redraw = P.redraw, signed = P.signed, svg = P.svg;
 
 	// ── Gap evolution ───────────────────────────────────────────────────────
 
@@ -16,7 +16,7 @@
 	 * first. Returns the car, or null (with a note) when the set is empty.
 	 */
 	/** An option for a car in our class: "#11 · P12 · +3.4 s", the gap from ours (+ behind us). */
-	function classLabel(x) { return '#' + x.car + ' · P' + x.pos + (x.gapMs === null ? '' : ' · ' + signed(x.gapMs / 1000) + ' s'); }
+	function classLabel(x) { return '#' + x.car + ' · P' + x.pos + (x.gapMs === null ? '' : ' · ' + gapS(x.gapMs)); }
 
 	/**
 	 * The bar's car picker. wide: any car in our class, nearest first, each with its place and gap; otherwise the
@@ -65,10 +65,10 @@
 		var proj = g.projection;
 		var ahead10 = proj ? FR.projectGap(g, last.lap + 10) : null;
 		var sum = el('p', 'cw-summary');
-		sum.appendChild(el('strong', 'mono', signed(last.gapMs / 1000)));
-		sum.appendChild(document.createTextNode(' s ' + (last.gapMs < 0 ? 'behind #' + gapRival : 'ahead of #' + gapRival) + ' after lap ' + last.lap));
+		sum.appendChild(el('strong', 'mono', gapS(last.gapMs)));
+		sum.appendChild(document.createTextNode(' ' + (last.gapMs < 0 ? 'behind #' + gapRival : 'ahead of #' + gapRival) + ' after lap ' + last.lap));
 		if (g.trendMsPerLap !== null) { sum.appendChild(document.createTextNode(' · trend ' + signed(g.trendMsPerLap / 1000, 2) + ' s/lap')); }
-		if (ahead10 !== null) { sum.appendChild(document.createTextNode(' · projected ' + signed(ahead10 / 1000) + ' s at lap ' + (last.lap + 10))); }
+		if (ahead10 !== null) { sum.appendChild(document.createTextNode(' · projected ' + gapS(ahead10) + ' at lap ' + (last.lap + 10))); }
 		if (proj && proj.zeroLap) { sum.appendChild(document.createTextNode(' · the gap closes by lap ' + proj.zeroLap)); }
 		body.appendChild(sum);
 		body.appendChild(chart(g, last.lap + 10));

@@ -16,7 +16,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '../../public', p), 'ut
 const page0 = '<!doctype html><style>' + read('css/rw.css') + '</style><body>'
 	+ '<details open data-window="fuel-plan" id="fp"><summary>Fuel plan</summary><div id="fields">Start fuel 50</div></details>'
 	+ '<div id="btnrow"></div>'
-	+ '<script>' + read('js/conflict-core.js') + '</script><script>' + read('js/conflict-ui.js') + '</script><script>' + read('js/save-button.js') + '</script>'
+	+ '<script>' + read('js/rw-time.js') + '</script><script>' + read('js/conflict-core.js') + '</script><script>' + read('js/conflict-ui.js') + '</script><script>' + read('js/save-button.js') + '</script>'
 	+ `<script>
 	window.posts = [];
 	window.answers = [];

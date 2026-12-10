@@ -128,6 +128,19 @@ final class Time {
 	}
 
 	/**
+	 * How long ago, in seconds → "35 s", "4 min", "2 h" ($short: "35s", "4m", "2h"); '' when unknown.
+	 * Browser twin: RWTime.age; tests/fixtures/durations.json holds the answers both give.
+	 */
+	public static function age(int|float|null $seconds, bool $short = false): string {
+		if ($seconds === null || !is_finite((float) $seconds)) {
+			return '';
+		}
+		$s = max(0, $seconds);
+		[$n, $unit] = $s < 90 ? [round($s), ['s', ' s']] : ($s < 5400 ? [round($s / 60), ['m', ' min']] : [round($s / 3600), ['h', ' h']]);
+		return (int) $n . $unit[$short ? 0 : 1];
+	}
+
+	/**
 	 * Parse a typed duration into milliseconds. Accepts the formats people
 	 * actually type: "95.5", "1:35.5", "1:35.500", "2:00:00", "0:40:00.000".
 	 */

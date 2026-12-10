@@ -14,11 +14,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./strategy-engine.js'));
+		module.exports = factory(require('./strategy-engine.js'), require('./rw-time.js'));
 	} else {
-		root.RWSheetKit = factory(root.RWStrategy);
+		root.RWSheetKit = factory(root.RWStrategy, root.RWTime);
 	}
-})(typeof self !== 'undefined' ? self : this, function (Engine) {
+})(typeof self !== 'undefined' ? self : this, function (Engine, Time) {
 	'use strict';
 
 	// Pressures to the gauge's resolution: psi 0.01 (the baseline method works in hundredths), bar 0.001, kPa 0.1.
@@ -74,11 +74,7 @@
 
 	/** A length of time as h:mm:ss, or m:ss under an hour. */
 	function clockLen(ms) {
-		var s = Math.max(0, Math.floor(ms / 1000));
-		var h = Math.floor(s / 3600);
-		var m = Math.floor(s / 60) % 60;
-		var sec = s % 60;
-		return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
+		return Time.elapsed(ms);
 	}
 
 	function numOrNull(text) {
@@ -119,7 +115,7 @@
 		function tOut(c) { return c === undefined || c === null ? '' : (U.temp === 'F' ? c * 9 / 5 + 32 : c).toFixed(0); }
 		function tIn(text) { var v = numOrNull(text); return v === null || Number.isNaN(v) ? v : Math.round((U.temp === 'F' ? (v - 32) * 5 / 9 : v) * 100) / 100; }
 		function jugs(x) { return x === null || x === undefined ? '' : Math.ceil(x - 1e-9) + ' (' + x.toFixed(1) + ')'; }
-		function delta(ms) { return ms === null || ms === undefined ? '' : (ms > 0 ? '+' : ms < 0 ? '−' : '±') + (Math.abs(ms) / 1000).toFixed(3); }
+		function delta(ms) { return Time.gap(ms, { decimals: 3 }); }
 
 		function serialOf(id) { return id ? (tireLabel[id] || '?').replace(/ \(.*\)$/, '') : '—'; }
 		// "Set 3", "Set 3*" (a tire swapped from another set) or "Mixed".

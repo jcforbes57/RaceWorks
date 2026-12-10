@@ -16,21 +16,16 @@
  *                   Stream::STALE_S: the one limit, above 2 host posts + a sheet poll)
  */
 (function (root, factory) {
-	if (typeof module === 'object' && module.exports) { module.exports = factory(); } else { root.StreamCore = factory(); }
-}(typeof self !== 'undefined' ? self : this, function () {
+	if (typeof module === 'object' && module.exports) { module.exports = factory(require('./rw-time.js')); } else { root.StreamCore = factory(root.RWTime); }
+}(typeof self !== 'undefined' ? self : this, function (Time) {
 	'use strict';
 
 	var STALE_FALLBACK_S = 30;
 	var MODES = [['hold', 'Hold'], ['arm', 'Arm'], ['auto', 'Auto'], ['live', 'Live'], ['idle', 'Idle']];
 
-	function two(n) { return (n < 10 ? '0' : '') + n; }
-
 	/** 4985 → "1:23:05"; 65 → "1:05". */
 	function duration(sec) {
-		sec = Math.max(0, Math.floor(sec));
-		var h = Math.floor(sec / 3600);
-		var m = Math.floor((sec % 3600) / 60);
-		return h > 0 ? h + ':' + two(m) + ':' + two(sec % 60) : m + ':' + two(sec % 60);
+		return Time.elapsed(sec * 1000);
 	}
 
 	/** Seconds since an ISO time, or null. */
@@ -132,8 +127,7 @@
 
 	/** "3 min ago" for a number of seconds. */
 	function ago(sec) {
-		if (sec === null || sec === undefined) { return 'never'; }
-		return sec < 90 ? Math.round(sec) + ' s ago' : (sec < 5400 ? Math.round(sec / 60) + ' min ago' : (sec / 3600).toFixed(1) + ' h ago');
+		return sec === null || sec === undefined ? 'never' : Time.age(sec) + ' ago';
 	}
 
 	/** Sentinel in one line, [text, tone]: its state, and how old the read is when stale. */

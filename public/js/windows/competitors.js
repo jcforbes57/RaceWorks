@@ -22,6 +22,7 @@
 	var K = window.RWKeepView;
 	var WV = window.RWWindowVs;
 	var XP = window.RWExtraPicks;
+	var T = window.RWTime;
 	var NS = 'http://www.w3.org/2000/svg';
 
 	function el(tag, cls, text) {
@@ -35,16 +36,10 @@
 		Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
 		return e;
 	}
-	function lapText(s) {
-		if (s === null || s === undefined || !isFinite(s)) { return ''; }
-		var m = Math.floor(s / 60);
-		var r = s - m * 60;
-		return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1);
-	}
-	function signed(s, digits) {
-		if (s === null || s === undefined || !isFinite(s)) { return ''; }
-		return (s > 0 ? '+' : s < 0 ? '−' : '±') + Math.abs(s).toFixed(digits === undefined ? 1 : digits);
-	}
+	function lapText(s) { return s === null || s === undefined ? '' : T.lap(s * 1000, 1); }
+	function signed(s, digits) { return T.signed(s, digits); }
+	/** A gap in seconds with its unit: "+2.3 s", "0.0 s", "+1:15.2" from a minute. */
+	function gapS(ms) { var t = T.gap(ms); return t.indexOf(':') === -1 ? t + ' s' : t; }
 	function note(body, text) { body.textContent = ''; body.appendChild(el('p', 'muted small', text)); }
 
 	// ── What every window reads ─────────────────────────────────────────────
@@ -130,7 +125,7 @@
 
 	// Each window part (windows/competitors-<name>.js, loaded first) takes what it needs from P and adds what it
 	// gives. They are created in page order; a part reads only what the core or an earlier part gives.
-	var P = { FO: FO, FR: FR, K: K, RV: RV, WV: WV, boot: boot, el: el, foot: foot, hub: hub, lapText: lapText, noDataRow: noDataRow, note: note, paceChipEl: paceChipEl, pickBar: pickBar, pickedDriverLabel: pickedDriverLabel, picks: picks, redraw: redraw, signed: signed, soon: soon, svg: svg };
+	var P = { FO: FO, FR: FR, K: K, RV: RV, T: T, WV: WV, boot: boot, el: el, foot: foot, gapS: gapS, hub: hub, lapText: lapText, noDataRow: noDataRow, note: note, paceChipEl: paceChipEl, pickBar: pickBar, pickedDriverLabel: pickedDriverLabel, picks: picks, redraw: redraw, signed: signed, soon: soon, svg: svg };
 	// A part that fails to load or to build takes only its own windows with it: they say so, and the rest (and RWVsWatch) work.
 	var WINDOWS_OF = { battle: ['battle'], 'gap-evolution': ['gap-evolution'], 'head-to-head': ['head-to-head'], stints: ['stints'], 'driver-report': ['driver-report'], 'pit-cycle': ['pit-cycle'], 'cars-closing': ['cars-closing'], maps: ['pit-ghost', 'field-map'], 'crossing-order': ['crossing-order'] };
 	var partFailed = {};

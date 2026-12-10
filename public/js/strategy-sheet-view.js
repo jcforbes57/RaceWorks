@@ -7,11 +7,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./strategy-util.js'), require('./strategy-session.js'));
+		module.exports = factory(require('./strategy-util.js'), require('./strategy-session.js'), require('./rw-time.js'));
 	} else {
-		root.RWStrategySheetView = factory(root.RWStrategyUtil, root.RWStrategySession);
+		root.RWStrategySheetView = factory(root.RWStrategyUtil, root.RWStrategySession, root.RWTime);
 	}
-})(typeof self !== 'undefined' ? self : this, function (Util, Session) {
+})(typeof self !== 'undefined' ? self : this, function (Util, Session, Time) {
 	'use strict';
 	var num = Util.num, median = Util.median;
 	var CAUTION_LAP_FACTOR = Session.CAUTION_LAP_FACTOR, CAUTION_FUEL_FACTOR = Session.CAUTION_FUEL_FACTOR,
@@ -263,8 +263,7 @@
 
 	/** An age in seconds as the short text beside a feed dot: 35s, 4m, 2h. */
 	function shortAge(s) {
-		if (s === null || s === undefined || !isFinite(s)) { return ''; }
-		return s < 90 ? Math.round(s) + 's' : (s < 5400 ? Math.round(s / 60) + 'm' : Math.round(s / 3600) + 'h');
+		return Time.age(s, true);
 	}
 
 	var TELEMETRY_STALE_S = 60;
@@ -283,8 +282,7 @@
 			if (t.on && (t.seenAgoS === null || t.seenAgoS === undefined)) {
 				chips.push({ id: 'telemetry', level: 'amber', label: 'Telem: no data yet', source: 'telemetry' });
 			} else if (t.on && t.seenAgoS > TELEMETRY_STALE_S) {
-				var s = t.seenAgoS;
-				chips.push({ id: 'telemetry', level: 'amber', label: 'Telem: no data ' + (s < 90 ? Math.round(s) + ' s' : (s < 5400 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h')), source: 'telemetry' });
+				chips.push({ id: 'telemetry', level: 'amber', label: 'Telem: no data ' + Time.age(t.seenAgoS), source: 'telemetry' });
 			}
 			if (t.fuelUntrusted) { chips.push({ id: 'fuel', level: 'red', label: 'Fuel untrusted', source: 'telemetry' }); }
 			if (t.alarm) { chips.push({ id: 'bridge', level: 'red', label: 'Bridge: ' + t.alarm, source: 'telemetry' }); }

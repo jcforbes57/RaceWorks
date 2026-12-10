@@ -3,7 +3,7 @@
  */
 (window.RWCompetitorParts = window.RWCompetitorParts || {})['head-to-head'] = function (P) {
 	'use strict';
-	var FR = P.FR, el = P.el, foot = P.foot, lapText = P.lapText, rivalBar = P.rivalBar, signed = P.signed;
+	var FR = P.FR, T = P.T, el = P.el, foot = P.foot, gapS = P.gapS, lapText = P.lapText, rivalBar = P.rivalBar, signed = P.signed;
 
 	// ── Head-to-head ────────────────────────────────────────────────────────
 
@@ -24,8 +24,8 @@
 		var last = h.rows[h.rows.length - 1];
 		var sum = el('p', 'cw-summary');
 		if (last.gapMs !== null) {
-			sum.appendChild(el('strong', 'mono', signed(last.gapMs / 1000)));
-			sum.appendChild(document.createTextNode(' s ' + (last.gapMs < 0 ? 'behind #' + rival : 'ahead of #' + rival) + ' after lap ' + last.lap));
+			sum.appendChild(el('strong', 'mono', gapS(last.gapMs)));
+			sum.appendChild(document.createTextNode(' ' + (last.gapMs < 0 ? 'behind #' + rival : 'ahead of #' + rival) + ' after lap ' + last.lap));
 		}
 		if (h.meanGreenDeltaMs !== null) {
 			sum.appendChild(document.createTextNode(' · ' + signed(h.meanGreenDeltaMs / 1000, 2) + ' s/lap on ' + h.greenLaps + ' laps green for both (' + (h.meanGreenDeltaMs >= 0 ? 'we are quicker' : 'they are quicker') + ')'));
@@ -50,7 +50,7 @@
 			tr.appendChild(whoCell(r.them));
 			var both = r.us.green && r.them.green;
 			tr.appendChild(el('td', 'num mono' + (!both ? ' h2h-off' : r.deltaMs > 50 ? ' good' : r.deltaMs < -50 ? ' bad' : ''), signed(r.deltaMs / 1000, 2)));
-			tr.appendChild(el('td', 'num mono', r.gapMs === null ? '' : signed(r.gapMs / 1000)));
+			tr.appendChild(el('td', 'num mono', T.gap(r.gapMs)));
 			tb.appendChild(tr);
 		});
 		t.appendChild(tb);
