@@ -406,7 +406,7 @@ test('pit cycle: ours from the sheet\'s stop window; theirs from their longest t
 	const car = s.byNumber('25'), pace = FR.laps(s, '25').greenMs;
 	near(them.startMs, car.totalMs + (them.open - car.laps) * pace);
 	near(them.endMs, car.totalMs + (them.close - car.laps + 1) * pace);
-	assert.strictEqual(FR.pitCycle(s, '979', [], null)[0].basis, 'stints', 'no stop window on the sheet: ours from our own tanks');
+	assert.strictEqual(FR.pitCycle(s, '979', [], null)[0].basis, 'class', 'no stop window on the sheet, and our one stop was under a caution: ours from the class range');
 	const early = FX.session(1, at(1, 12), { redMist: true });
 	assert.strictEqual(FR.pitCycle(early, '979', ['25'], null)[1].why, 'No full tank seen yet.');
 });
@@ -432,8 +432,9 @@ test('pit cycle against the stops cars made (Red Mist), 10 laps into each stint,
 	};
 	const r1 = score(1), r2 = score(2);
 	console.log('  pit cycle: Race 1 ' + r1.inWindow + '/' + r1.n + ' stopped in the window, ' + r1.byClose + ' by its close; Race 2 ' + r2.inWindow + '/' + r2.n + ', ' + r2.byClose);
-	// Counting green laps only, without the class floor, gives Race 1 64/141 in and 77 by close, Race 2 37/106 and 39.
-	assert.ok(r1.inWindow >= 90 && r1.byClose >= 115 && r2.inWindow >= 61 && r2.byClose >= 71);
+	// Measured: Race 1 74/155 in the window and 129 by its close, Race 2 58/87 and 72. Opening every window at the car's
+	// shortest stint, caution stops included, gives 78/155 and 56/117 in; a one-lap window at the class range, 43 and 9.
+	assert.ok(r1.inWindow >= 74 && r1.byClose >= 129 && r2.inWindow >= 58 && r2.byClose >= 72);
 });
 
 // ── Head-to-head ────────────────────────────────────────────────────────────
@@ -780,16 +781,21 @@ test('battle: calls on the real field, with the stop horizon from the stop windo
 	const rows = (o) => FR.battle(s, '979', ['91', '14', '92'], Object.assign({}, ctx, o)).rows.filter((r) => !r.us);
 	const by = (rs, n) => rs.find((r) => r.car === n);
 	const none = rows({});
-	// #91's shortest tank (laps 1-8, its in-lap counted) runs out next lap: its own stop, 1 lap on, is the soonest horizon,
-	// and it catches us after it, so Safe. The sheet's window does not move that (field-race-rules covers our stop's horizon).
-	assert.deepStrictEqual([by(none, '91').pace.kind, by(none, '91').pace.call, by(none, '91').callout.kind], ['closing', 'safe', 'safe']);
-	assert.deepStrictEqual(by(none, '91').pace.horizon, { laps: 1, source: 'their stop' });
+	// #91's two stops (laps 8 and 24-26) were both under a caution, so it has no tank of its own: its window is the
+	// class range, laps 50 to 50 (17 laps on). Ours is too, 15 laps on, and comes first.
+	assert.deepStrictEqual([by(none, '91').pace.kind, by(none, '91').pace.call, by(none, '91').callout.kind], ['closing', 'defend', 'defend']);
+	assert.deepStrictEqual(by(none, '91').pace.horizon, { laps: 15, source: 'our stop' }, 'no sheet window: our stop from the class range');
 	near(by(none, '91').pace.catchLaps, 2.95, 0.01);
 	assert.deepStrictEqual([by(none, '14').pace.kind, by(none, '14').pace.call], ['pulling-away', 'out-of-reach']);
 	assert.deepStrictEqual([by(none, '92').pace.kind, by(none, '92').pace.call, by(none, '92').callout], ['holding', null, null]);
-	[{ earliest: 30, latest: 40 }, { earliest: 30, latest: 33 }].forEach((w) => {
-		assert.deepStrictEqual(by(rows({ ourWindow: w }), '91').pace.horizon, { laps: 1, source: 'their stop' }, JSON.stringify(w));
-	});
+	// The sheet's window already open (laps 30 to 40, we are on 34): the horizon is its close, 6 laps, not 0.
+	const open = rows({ ourWindow: { earliest: 30, latest: 40 } });
+	assert.deepStrictEqual([by(open, '91').pace.call, by(open, '91').pace.horizon], ['defend', { laps: 6, source: 'our stop' }]);
+	// A window already shut (latest 33 < 34): overdue, so none from our stop; the soonest left is #91's own, 17 laps on.
+	const over = rows({ ourWindow: { earliest: 30, latest: 33 } });
+	assert.deepStrictEqual([by(over, '91').pace.call, by(over, '91').pace.horizon], ['defend', { laps: 17, source: 'their stop' }]);
+	const p91 = FR.pitCycle(s, '979', ['91'], null).find((r) => r.car === '91');
+	assert.deepStrictEqual([p91.laps, p91.open, p91.close, p91.basis], [33, 50, 50, 'class'], '#91: 33 laps run, 7 on this tank, the class\'s 24-lap range');
 	// Across the whole class at laps 20 to 100: no row has a stop horizon of 0.
 	[1, 2].forEach((race) => {
 		for (let lap = 20; lap <= 100; lap += 8) {

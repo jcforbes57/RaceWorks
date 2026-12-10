@@ -99,7 +99,7 @@ test('typical stint is the median of completed stints; confidence follows how ma
 	const rows = RV.analyse(s, '979', NOW, END);
 	const by = no => rows.find(r => r.car === no);
 	assert.strictEqual(by('11').stintLapsTypical, 20);
-	assert.strictEqual(by('11').confidence, 'high');
+	assert.strictEqual(by('11').confidence, 'med', 'its second 20-lap stop fell under the yellow: one green-ended tank');
 	assert.strictEqual(by('22').stintLapsTypical, 15, 'the short stint ended by its yellow stop does not move the median');
 	assert.strictEqual(by('33').stintLapsTypical, 30);
 	assert.strictEqual(by('33').confidence, 'med', 'one completed 30-lap stint so far');

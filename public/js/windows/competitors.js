@@ -517,7 +517,7 @@
 			tr.appendChild(el('td', 'num', r.sinceStop === null ? '' : (r.sinceKnown ? '' : '≥') + r.sinceStop));
 			tr.appendChild(el('td', 'mono', r.close === null ? '' : 'L' + r.open + (r.close !== r.open ? '–' + r.close : '')));
 			tr.appendChild(el('td', r.close === null ? 'muted small' : '', r.close === null ? r.why : r.close <= r.laps ? 'due now' : 'in ' + Math.max(r.open - r.laps, 0) + (r.close !== r.open ? '–' + (r.close - r.laps) : '') + ' laps'));
-			tr.appendChild(el('td', 'muted small', r.basis === 'fuel' ? 'our fuel model' : r.basis === 'stints' ? 'tank of ' + r.tankLaps + ' laps' : ''));
+			tr.appendChild(el('td', 'muted small', r.basis === 'fuel' ? 'our fuel model' : r.basis === 'stints' ? 'tank of ' + r.tankLaps + ' laps' : r.basis === 'class' ? 'class range, ' + r.tankLaps + ' laps' : ''));
 			tb.appendChild(tr);
 		});
 		t.appendChild(tb);

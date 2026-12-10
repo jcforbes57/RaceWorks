@@ -107,8 +107,17 @@ const tankOf = (s, no) => FR.pitCycle(s, no, [], null)[0];
 test('tank: a stint under 8 laps says nothing about range; one of exactly 8 does, its in-lap counted', () => {
 	assert.strictEqual(tankOf(field([stopper('14', 20, [7])]), '14').why, 'No full tank seen yet.');
 	const r = tankOf(field([stopper('14', 20, [8])]), '14');
-	assert.strictEqual(r.why, null);
-	assert.strictEqual(r.tankLaps, 8);
+	assert.deepStrictEqual([r.why, r.basis, r.open], [null, 'stints', 20], 'the 8-lap tank, 12 laps into the next: due now');
+	assert.strictEqual(r.tankLaps, 12, 'never shorter than the 12 laps run on this tank so far');
+});
+
+test('tank: a stint a caution stop cut short is no tank, so it cannot pull a car\'s window early', () => {
+	// A 20-lap tank ended by a green stop, then a stop under yellow (laps 28-30) after 10 laps; 5 laps since.
+	const r = tankOf(field([stopper('14', 35, [20, 30], { 28: 2, 29: 2, 30: 2 })]), '14');
+	assert.deepStrictEqual([r.open, r.close, r.tankLaps], [50, 50, 20], 'the 20-lap tank runs out 15 laps on; the 10-lap stint says nothing');
+	// The same 10-lap stint ended by a green stop is a tank, and opens the window 5 laps on.
+	const g = tankOf(field([stopper('14', 35, [20, 30])]), '14');
+	assert.deepStrictEqual([g.open, g.close], [40, 50]);
 });
 
 test('tank: the laps run on it count caution laps and the in-lap', () => {

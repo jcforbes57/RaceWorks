@@ -35,7 +35,7 @@ test('Rivals and the competitor windows give every car of the class the same sti
 		assert.ok(rows.length > 3, 'race ' + race + ': a class to compare');
 		rows.forEach((r) => {
 			const L = FR.laps(s, r.car);
-			const tanks = FR.stints(L).filter((x) => x.complete && x.known !== false && x.laps >= RV.MIN_TANK_LAPS).map((x) => x.laps);
+			const tanks = FR.stints(L).filter((x) => x.complete && x.known !== false && x.greenEnd !== false && x.laps >= RV.MIN_TANK_LAPS).map((x) => x.laps);
 			const at = 'race ' + race + ' lap ' + lap + ' #' + r.car;
 			assert.deepStrictEqual([r.stintsSeen, r.stintLapsTypical], [tanks.length, tanks.length ? median(tanks) : null], at + ': Rivals\' whole tanks are the Stints window\'s');
 			if (L.sinceStop !== null) { assert.deepStrictEqual([r.lapsSinceStop, r.sinceKnown], [L.sinceStop, L.sinceKnown], at + ': laps since the stop'); }
