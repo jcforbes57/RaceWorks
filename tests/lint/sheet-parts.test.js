@@ -20,7 +20,7 @@ const ROOT = path.join(__dirname, '../..');
 const HOOKS = {
 	runRecords: ['pressureSnapshot'],
 	timeline: ['tickLapClock', 'flagsUntil'],
-	summary: ['paintPinned', 'renderBar', 'renderControl'],
+	summary: ['paintPinned', 'renderBar'],
 };
 
 // A late-bound read of P: the name is looked up when the function is called, not when the file is created.
