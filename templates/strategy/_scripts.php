@@ -23,6 +23,7 @@ $scripts = [
 	['fuel-anchor', $S, 'always'],
 	['strategy-util', $ALL, $engine],
 	['strategy-session', $ALL, $engine],
+	['strategy-sheet-view', $ALL, $engine],
 	['strategy-engine', $ALL, $engine],
 	['strategy-rivals', $S, 'always'],
 	['inline-edit', $S, 'always'],
