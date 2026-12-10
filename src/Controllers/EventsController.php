@@ -11,6 +11,7 @@ use RaceWorks\Core\Time;
 use RaceWorks\Debrief;
 use RaceWorks\Lookup;
 use RaceWorks\Resources;
+use RaceWorks\RunSheetSession;
 
 /**
  * Event pages. Each tab is its own URL (/events/{id}/roster etc.) so tabs can
@@ -125,7 +126,7 @@ final class EventsController {
 			 AND (sp.session_id IS NOT NULL OR EXISTS (SELECT 1 FROM strategy_laps l WHERE l.plan_id = sp.id AND l.deleted_at IS NULL))',
 			['event' => $id],
 		) as $plan) {
-			StrategyController::syncTrackSession(scope(), $plan);
+			RunSheetSession::syncTrackSession(scope(), $plan);
 		}
 		$rows = scope()->all(
 			'SELECT s.*, a.nickname, a.odometer_unit, l.name AS layout_name, l.length_km, ' . session_km_sql('s', 'l') . ' AS km

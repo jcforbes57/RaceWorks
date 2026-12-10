@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks\Controllers;
 
 use RaceWorks\Core\Request;
+use RaceWorks\CarHistory;
 use RaceWorks\Garage;
 
 /** Garage: the race cars, trucks and trailers (at /garage). */
@@ -92,7 +93,7 @@ final class AssetsController {
 			'mounted' => $garage->onAsset($id),
 			'people' => $people,
 			'events' => $events,
-			'history' => $asset['kind'] === 'car' ? StrategyController::carHistory($id) : [],
+			'history' => $asset['kind'] === 'car' ? CarHistory::carHistory($id) : [],
 			'odometerUnit' => \RaceWorks\Odometer::unit($asset),
 			'odometerReadings' => $asset['kind'] === 'car' ? scope()->all(
 				'SELECT r.*, sp.name AS plan_name, s.name AS session_name, u.name AS by_name FROM odometer_readings r

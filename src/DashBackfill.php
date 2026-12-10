@@ -10,7 +10,7 @@ use RaceWorks\Core\Scope;
  * late for the live ingest (bin/dash-backfill.php). A value goes on a row only
  * where the live ingest would have put one: the row exists, is not a pit row,
  * and has no Used dash yet. A filled cell is marked as telemetry's
- * (telemetry_fuel_done), as Telemetry::fuelValues() marks it, so a lap
+ * (telemetry_fuel_done), as Telemetry\Fill::fuelValues() marks it, so a lap
  * arriving later leaves it alone.
  */
 final class DashBackfill {
