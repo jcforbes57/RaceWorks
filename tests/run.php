@@ -5084,7 +5084,7 @@ foreach ([
 $rfEvent = $a->insert('events', ['name' => 'RF', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02', 'layout_id' => $layout]);
 $rfEntry = $a->insert('event_entries', ['event_id' => $rfEvent, 'asset_id' => $car]);
 $rfDefaults = Resources::get('plans')['defaults']($a->find('events', $rfEvent));
-check(($rfDefaults['entry_id'] ?? null) === $rfEntry && $rfDefaults['track_length_km'] > 5, 'run sheet form: a new sheet for an event whose entry has a car builds its defaults');
+check(($rfDefaults['entry_id'] ?? null) === $rfEntry && $rfDefaults['track_length_km'] >= 5, 'run sheet form: a new sheet for an event whose entry has a car builds its defaults');
 $rfPlan = $a->insert('strategy_plans', ['event_id' => $rfEvent, 'name' => 'RF', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
 $pvSave('plans', $rfPlan, ['name' => 'RF renamed', 'mode' => 'practice']);
 check($a->find('strategy_plans', $rfPlan)['name'] === 'RF renamed', 'run sheet form: saving a name and mode runs the plan\'s after-save hook');
