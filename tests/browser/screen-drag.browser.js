@@ -8,19 +8,14 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test, counts } = require('./_lib.js');
+const { test, launch, main, root } = require('./_lib.js');
 
-const root = path.join(__dirname, '../..');
-const read = (f) => fs.readFileSync(path.join(root, 'public', f), 'utf8');
+const read = (f) => fs.readFileSync(path.join(root(), 'public', f), 'utf8');
 const css = ['vendor/dockview/dockview.css', 'css/rw.css', 'css/screen.css'].map(read).join('\n');
 const html = '<!doctype html><style>' + css + '</style><body class="screen-page"><div id="dock" class="screen-dock" style="position:fixed;left:20px;top:60px;right:20px;bottom:20px"></div></body>';
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const context = await browser.newContext({ viewport: { width: 1400, height: 800 }, recordVideo: process.env.RW_VIDEO ? { dir: process.env.RW_VIDEO, size: { width: 1400, height: 800 } } : undefined });
-	const page = await context.newPage();
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+main(async () => {
+	const { context, page } = await launch({ viewport: { width: 1400, height: 800 }, video: process.env.RW_VIDEO });
 	await page.setContent(html);
 	await page.addScriptTag({ content: read('vendor/dockview/dockview-core.min.js') });
 	await page.addScriptTag({ content: read('js/screen-layouts.js') });
@@ -118,6 +113,4 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 		assert.strictEqual(group(await layout(), 'clock').tabs.split('/').length, 2, 'clock joined a group with another window');
 	});
 	await context.close();
-	await browser.close();
-	console.log(counts.passed + ' passed');
-})();
+});

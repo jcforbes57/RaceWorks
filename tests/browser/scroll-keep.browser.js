@@ -7,20 +7,17 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test, counts } = require('./_lib.js');
+const { test, launch, main, root } = require('./_lib.js');
 
-const js = fs.readFileSync(path.join(__dirname, '../../public/js/scroll-keep.js'), 'utf8');
+const js = fs.readFileSync(path.join(root(), 'public/js/scroll-keep.js'), 'utf8');
 const html = '<!doctype html><body>'
 	+ '<div data-dock="a" style="width:300px;height:200px;overflow:auto"><div data-window="a"><div class="table-scroll" style="width:250px;height:120px;overflow:auto"><table id="ta"></table></div>'
 	+ '<div class="table-scroll" style="width:250px;height:60px;overflow:auto"><table id="tb"></table></div></div></div>'
 	+ '<div data-dock="b" style="width:300px;height:200px;overflow:auto"><div data-window="b" id="wb"></div></div></body>';
 const FILL = `window.fill = (host, rows) => { host.textContent = ''; for (let i = 0; i < rows; i++) { const tr = document.createElement('tr'); for (let c = 0; c < 8; c++) { const td = document.createElement('td'); td.style.minWidth = '90px'; td.textContent = 'r' + i + 'c' + c; tr.appendChild(td); } host.appendChild(tr); } };`;
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+main(async () => {
+	const { page } = await launch({ viewport: { width: 800, height: 600 } });
 	const setup = async () => {
 		await page.setContent(html);
 		await page.addScriptTag({ content: js });
@@ -154,6 +151,4 @@ const FILL = `window.fill = (host, rows) => { host.textContent = ''; for (let i 
 		assert.strictEqual(await focusedPath(), 'b');
 	});
 
-	await browser.close();
-	console.log(counts.passed + ' scroll keep browser tests passed');
-})().catch((e) => { console.error(e); process.exit(1); });
+}, 'scroll keep browser tests');

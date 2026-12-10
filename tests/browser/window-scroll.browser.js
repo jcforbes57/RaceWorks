@@ -6,7 +6,7 @@
 //   NODE_PATH=<dir with playwright-core> RW_CHROME=<path to chrome> node tests/browser/window-scroll.browser.js
 'use strict';
 const assert = require('assert');
-const { test, counts } = require('./_lib.js');
+const { test, main } = require('./_lib.js');
 const { openScreen } = require('./_live.js');
 
 // In the page: the scrollers of a window (its dock box, or anything inside it, that overflows), described so they can be found again.
@@ -33,8 +33,8 @@ const OFFSETS = ([id, d]) => {
 	return el ? [Math.round(el.scrollLeft), Math.round(el.scrollTop), el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight] : null;
 };
 
-(async () => {
-	const { browser, page, ids, goto, redraw, open } = await openScreen();
+main(async () => {
+	const { page, ids, goto, redraw, open } = await openScreen();
 	console.log('windows: ' + ids.join(', '));
 
 	const reset = [];
@@ -142,6 +142,4 @@ const OFFSETS = ([id, d]) => {
 		await page.waitForTimeout(200);
 	});
 
-	await browser.close();
-	console.log(counts.passed + ' window scroll browser tests passed');
-})().catch((e) => { console.error(e); process.exit(1); });
+}, 'window scroll browser tests');

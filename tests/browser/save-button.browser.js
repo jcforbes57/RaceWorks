@@ -8,16 +8,12 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test, counts } = require('./_lib.js');
+const { test, launch, main, root } = require('./_lib.js');
 
-const pub = (f) => fs.readFileSync(path.join(__dirname, '../../public', f), 'utf8');
+const pub = (f) => fs.readFileSync(path.join(root(), 'public', f), 'utf8');
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
-	const errors = [];
-	page.on('pageerror', (e) => { errors.push(e.message); });
+main(async () => {
+	const { page, errors } = await launch({ viewport: { width: 900, height: 600 } });
 	// A data: page has no sessionStorage; this one is served from a route.
 	await page.route('http://rw.test/**', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><style>' + pub('css/rw.css') + '</style><body><div id="host" style="width:600px"></div></body>' }));
 	await page.goto('http://rw.test/');
@@ -118,6 +114,4 @@ const pub = (f) => fs.readFileSync(path.join(__dirname, '../../public', f), 'utf
 		assert.strictEqual((await look()).state, 'clean', 'the post came back refused');
 	});
 	await test('no script error', async () => { assert.deepStrictEqual(errors, []); });
-	await browser.close();
-	if (!process.exitCode) { console.log(counts.passed + ' passed'); }
-})();
+});

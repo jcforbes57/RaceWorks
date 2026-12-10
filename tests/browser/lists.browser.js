@@ -7,8 +7,7 @@
 // Never point it at a real site: it creates a team and posts forms.
 'use strict';
 const assert = require('assert');
-const { chromium } = require('playwright-core');
-const { test, counts, len, submitAndWait, firstRun } = require('./_lib.js');
+const { test, len, submitAndWait, firstRun, launch, main, watchPage } = require('./_lib.js');
 
 const BASE = (process.env.RW_URL || '').replace(/\/$/, '');
 const KEY = process.env.RW_KEY || '';
@@ -43,11 +42,8 @@ async function centre(locator) {
 const mark = (page) => page.evaluate(() => { window.__noReload = true; });
 const marked = (page) => page.evaluate(() => window.__noReload === true);
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const phone = await browser.newContext({ viewport: { width: 390, height: 760 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
-	const page = await phone.newPage();
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+main(async () => {
+	const { browser, context: phone, page } = await launch({ viewport: { width: 390, height: 760 }, context: { deviceScaleFactor: 2, hasTouch: true, isMobile: true } });
 	const cdp = await phone.newCDPSession(page);
 	const touch = finger(page, cdp);
 
@@ -245,7 +241,7 @@ const marked = (page) => page.evaluate(() => window.__noReload === true);
 	// A mouse: Select and drag handles, no gestures.
 	const desk = await browser.newContext({ viewport: { width: 1280, height: 860 }, storageState: await phone.storageState() });
 	const dp = await desk.newPage();
-	dp.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+	watchPage(dp);
 
 	await test('with a mouse: Select, click rows, Delete asks first', async () => {
 		await dp.goto(listUrl);
@@ -303,6 +299,4 @@ const marked = (page) => page.evaluate(() => window.__noReload === true);
 		await dp.screenshot({ path: SHOTS + '/lists-select-desktop.png' });
 	}
 
-	await browser.close();
-	console.log(counts.passed + ' passed');
-})().catch((e) => { console.error(e); process.exit(1); });
+});

@@ -8,20 +8,16 @@
 // Never point it at a real site: it creates a team and posts forms.
 'use strict';
 const assert = require('assert');
-const { chromium } = require('playwright-core');
 
 const BASE = (process.env.RW_URL || '').replace(/\/$/, '');
 const KEY = process.env.RW_KEY || '';
 const SHOTS = process.env.RW_SHOTS || '';
 if (!BASE || !KEY) { console.error('Set RW_URL and RW_KEY'); process.exit(2); }
 
-const { test, counts, len, submitAndWait, save, firstRun } = require('./_lib.js');
+const { test, len, submitAndWait, save, firstRun, launch, main } = require('./_lib.js');
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const ctx = await browser.newContext({ viewport: { width: 390, height: 700 }, deviceScaleFactor: 2 });
-	const page = await ctx.newPage();
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+main(async () => {
+	const { page } = await launch({ viewport: { width: 390, height: 700 }, context: { deviceScaleFactor: 2 } });
 
 	await firstRun(page, BASE, KEY);
 
@@ -247,6 +243,4 @@ const { test, counts, len, submitAndWait, save, firstRun } = require('./_lib.js'
 		assert.match(page.url(), /\/login/, 'signed out for real');
 	});
 
-	await browser.close();
-	console.log(counts.passed + ' passed');
-})().catch((e) => { console.error(e); process.exit(1); });
+});

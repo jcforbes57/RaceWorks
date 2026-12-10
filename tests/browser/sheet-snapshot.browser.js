@@ -23,12 +23,10 @@ const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test, counts } = require('./_lib.js');
+const { test, launch, main, root, watchPage } = require('./_lib.js');
+const { requireEnv, login } = require('./_live.js');
 
-for (const k of ['RW_BASE', 'RW_EMAIL', 'RW_PASSWORD', 'RW_PLAN', 'RW_SNAPSHOT_DIR']) {
-	if (!process.env[k]) { console.error('FAIL ' + k + ' is not set: this test needs a running RaceWorks with a race sheet'); process.exit(1); }
-}
+requireEnv(['RW_BASE', 'RW_EMAIL', 'RW_PASSWORD', 'RW_PLAN', 'RW_SNAPSHOT_DIR']);
 const BASE = process.env.RW_BASE.replace(/\/$/, '');
 const DIR = process.env.RW_SNAPSHOT_DIR;
 const RECORD = !!process.env.RW_SNAPSHOT_RECORD;
@@ -42,8 +40,7 @@ PLANS.forEach((id, i) => {
 	PAGES[pre + 'sheet'] = { path: '/strategy/' + id, field: FIELDS[i] };
 	PAGES[pre + 'screen'] = { path: '/strategy/' + id + '/screen', field: FIELDS[i] };
 });
-const ROOT = path.join(__dirname, '../..');
-const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const read = (p) => fs.readFileSync(path.join(root(), p), 'utf8');
 const FIXTURE = {
 	fx: read('tests/field-fixture.js'),
 	races: { 1: JSON.parse(read('tests/fixtures/field-cota-race1.json')), 2: JSON.parse(read('tests/fixtures/field-cota-race2.json')) },
@@ -129,7 +126,7 @@ async function snapshot(browser, label) {
 	// A page that drew with an error is not a baseline: an uncaught error, a console error (safely() and RWWindows log
 	// the part that failed) or the sheet's "could not be drawn" banner fails the run.
 	const errors = [];
-	page.on('pageerror', (e) => errors.push('page error: ' + e.message));
+	const pageErrors = watchPage(page);
 	// A missing optional file (a sheet with no pit-stops.json answers 404) is the recording's data, not a drawing error.
 	page.on('console', (m) => { if (m.type() === 'error' && !/^Failed to load resource/.test(m.text())) { errors.push('console error: ' + m.text().split('\n')[0]); } });
 	// A request is answered once its response arrives: a page that never reads a 404's body never finishes the request.
@@ -173,10 +170,7 @@ async function snapshot(browser, label) {
 			});
 		}, Object.assign({ fx: FIXTURE.fx, data: FIXTURE.races[field.race], lane: FIXTURE.lane, outline: FIXTURE.outline }, field));
 	}
-	await page.goto(BASE + '/login');
-	await page.fill('[name=email]', process.env.RW_EMAIL);
-	await page.fill('[name=password]', process.env.RW_PASSWORD);
-	await Promise.all([page.waitForNavigation(), page.click('form [type=submit]')]);
+	await login(page);
 	await route(page, label);
 	await page.goto(BASE + PAGES[label].path);
 	// Page time moves in steps; before each step every request the page has made is answered and handled.
@@ -208,12 +202,13 @@ async function snapshot(browser, label) {
 		const paces = await page.evaluate(() => [...document.querySelectorAll('#sp-drivers tbody tr')].map((tr) => tr.children[3] ? tr.children[3].textContent : '').filter(Boolean));
 		paces.filter((t) => !/^\d{1,2}:\d\d\.\d/.test(t)).forEach((t) => errors.push('Driver choice pace is not a lap time: ' + t));
 	}
+	pageErrors.forEach((m) => errors.push('page error: ' + m));
 	await context.close();
 	return { html, errors };
 }
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
+main(async () => {
+	const { browser } = await launch();
 	for (const label of Object.keys(PAGES)) {
 		await test(label + ': draws ' + (process.env.RW_SNAPSHOT_BASELINE ? 'the same HTML as ' + process.env.RW_SNAPSHOT_BASELINE : 'with no page error'), async () => {
 			const { html, errors } = await snapshot(browser, label);
@@ -234,6 +229,4 @@ async function snapshot(browser, label) {
 	}
 	if (RECORD) { fs.writeFileSync(REC_FILE, JSON.stringify(rec)); }
 	await test('every data request was in the recording', async () => { assert.deepStrictEqual([...new Set(missing)], []); });
-	await browser.close();
-	console.log(counts.passed + ' passed');
-})().catch((e) => { console.error('FAIL ' + (e.stack || e.message)); process.exit(1); });
+});

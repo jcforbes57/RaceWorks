@@ -7,11 +7,10 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test } = require('./_lib.js');
+const { test, launch, main, root, cssText } = require('./_lib.js');
 
-const css = ['rw.css', 'screen.css'].map((f) => fs.readFileSync(path.join(__dirname, '../../public/css', f), 'utf8')).join('\n');
-const js = fs.readFileSync(path.join(__dirname, '../../public/js/keep-view.js'), 'utf8');
+const css = cssText(['rw.css', 'screen.css']);
+const js = fs.readFileSync(path.join(root(), 'public/js/keep-view.js'), 'utf8');
 const html = '<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark">'
 	+ '<div class="dock-body" id="dock" style="width:500px;height:300px;overflow:auto"><section class="competitor-window"><div class="cw-body" id="body"></div></section></div></div></body>';
 
@@ -49,10 +48,8 @@ const setup = () => {
 	window.redraw();
 };
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+main(async () => {
+	const { page } = await launch({ viewport: { width: 800, height: 600 } });
 	await page.setContent(html);
 	await page.addScriptTag({ content: js });
 	await page.evaluate(setup);
@@ -127,7 +124,4 @@ const setup = () => {
 	await test('the class is taken off when the fade has finished', async () => {
 		await page.waitForFunction(() => !document.getElementById('a').classList.contains('ft-chg'), null, { timeout: 3000 });
 	});
-	await browser.close();
-	if (process.exitCode) { return; }
-	console.log(require('./_lib.js').counts.passed + ' passed');
-})();
+});
