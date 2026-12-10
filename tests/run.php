@@ -3841,7 +3841,7 @@ $csMapPop = fn (string $page) => preg_match('#<details class="track-map"[^>]*>.*
 check($csMapPop($csPage) === false && $csMapPop($tsSheet) === true, 'track map: the long page has a Pop out link to the map page; the control screen\'s window has none (its header pops out)');
 check(!str_contains($tsSheet, 'id="alert-slots"') && str_contains($tsSheet, 'id="strat-weather"') && str_contains($tsSheet, 'id="light-telemetry"'), 'long page: the top bar still has the forecast and the feed lights');
 // Race sheets open on the control screen; each page has a visible link to the other.
-$sc = \RaceWorks\Controllers\StrategyController::class;
+$sc = \RaceWorks\Controllers\Strategy\SheetController::class;
 $tsGo = $tsCall('GET', '/strategy/' . $tsPlan, $tsEngineer);
 check($tsGo->status === 303 && str_ends_with((string) ($tsGo->headers['Location'] ?? ''), '/strategy/' . $tsPlan . '/screen'), 'sheet landing: the plain address of a race sheet redirects to its control screen');
 check($sc::landsOnScreen('race', []) === true, 'sheet landing: a race sheet opens on the control screen');
@@ -5081,8 +5081,8 @@ foreach ([
 }
 
 // ── Logger data: a corrupt or empty stored import reads as no logger, never an error ──
-$lgCtl = new \RaceWorks\Controllers\StrategyController();
-$lgPayload = new \ReflectionMethod(\RaceWorks\Controllers\StrategyController::class, 'loggerPayload');
+$lgCtl = new \RaceWorks\Controllers\Strategy\LoggerController();
+$lgPayload = new \ReflectionMethod(\RaceWorks\Controllers\Strategy\LoggerController::class, 'loggerPayload');
 foreach (['not json' => ['{', '[['], 'empty' => ['', ''], 'null' => ['null', 'null']] as $lgWhat => [$lgCols, $lgRows]) {
 	$lgPlan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'LG ' . $lgWhat, 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
 	$a->insert('strategy_logger', ['plan_id' => $lgPlan, 'source_name' => 'bad.csv', 'columns_json' => $lgCols, 'rows_json' => $lgRows]);

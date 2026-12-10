@@ -1,4 +1,4 @@
-// Route-response snapshot of the run sheet's server side (the routes StrategyController serves), for a change that
+// Route-response snapshot of the run sheet's server side (the routes under /strategy and the weekend planner), for a change that
 // must not change any reply (moving PHP between classes). Against a freshly seeded demo, it signs in, calls every
 // route in a fixed order (the reads, then each save with a fixed body built from what /state showed), and writes
 // each reply's status, location and body, with what differs run to run (time, form tokens, asset versions, new ids)

@@ -2,7 +2,7 @@
  * Run sheet header forecast: condition icon and text, chance of rain,
  * temperature, wind (an arrow pointing where the wind blows, the compass
  * point it comes from, and speed) and rain spells during the session.
- * The server works it all out (StrategyController::weather); this only
+ * The server works it all out (Strategy\InfoController::weather); this only
  * draws it, and asks again every 10 minutes.
  */
 (function () {
