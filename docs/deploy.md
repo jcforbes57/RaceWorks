@@ -14,7 +14,7 @@ cPanel → **MySQL Databases**:
 
 ### 2. PHP
 
-cPanel → **MultiPHP Manager**: the domain should be on PHP 8.1 or newer (ShopWorks uses 8.3).
+cPanel → **MultiPHP Manager**: the domain should be on PHP 8.3 or newer. Older versions no longer get security fixes.
 cPanel → **Select PHP Version → Extensions**: make sure `pdo_mysql` (or `nd_pdo_mysql`), `openssl` and `mbstring` are ticked. The setup screen checks these and says which is missing.
 
 ### 3. Get the code onto the server

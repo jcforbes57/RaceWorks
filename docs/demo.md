@@ -27,7 +27,7 @@ bin/demo status
 bin/demo down
 ```
 
-Sign in as `demo@demo.local` / `demo-race-979`. It needs PHP 8.1+ with `pdo_mysql`, MySQL or MariaDB, Node 20+ and `curl`.
+Sign in as `demo@demo.local` / `demo-race-979`. It needs PHP 8.3+ with `pdo_mysql`, MySQL or MariaDB, Node 20+ and `curl`.
 
 **PHP in Docker:** point `RW_DEMO_PHP` at a php command. `--init` is required (see Troubleshooting); `--network host` lets PHP reach the hub and the database.
 

@@ -23,7 +23,7 @@ Plain PHP 8 and MySQL, no framework and no build step, so it runs on the same cP
 
 ## Running it on your own computer
 
-You need PHP 8.1+ with `pdo_mysql`, and MySQL or MariaDB.
+You need PHP 8.3+ with `pdo_mysql`, and MySQL or MariaDB.
 
 1. Create a database and a user (any name), for example in MySQL:
    ```sql
