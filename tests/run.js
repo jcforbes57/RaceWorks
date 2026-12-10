@@ -41,16 +41,19 @@ function usesModule(file, mod) {
 	return new RegExp('public/js/' + esc + '(\\.js)?[\'"`]').test(fs.readFileSync(file, 'utf8'));
 }
 
-// The module and every public/js file that loads it, directly or through another (require('./<module>.js')): a test
-// of strategy-engine.js also tests the parts the engine requires.
+// The module and every public/js file that loads it, directly or through another (require('./<module>.js'), or
+// require('../<module>.js') from a subfolder): a test of strategy-engine.js also tests the parts the engine requires.
+// Names are paths under public/js without .js, so windows/zeta and zeta are different modules.
 function loadersOf(jsDir, mod) {
 	const files = fs.existsSync(jsDir) ? fs.readdirSync(jsDir, { recursive: true }).filter((f) => f.endsWith('.js')) : [];
-	const text = Object.fromEntries(files.map((f) => [f.replace(/\.js$/, ''), fs.readFileSync(path.join(jsDir, f), 'utf8')]));
+	const name = (rel) => rel.split(path.sep).join('/').replace(/\.js$/, '');
+	const requires = Object.fromEntries(files.map((f) => [name(f), [...fs.readFileSync(path.join(jsDir, f), 'utf8')
+		.matchAll(/require\('(\.\.?\/[^']+)'\)/g)].map((m) => name(path.join(path.dirname(f), m[1])))]));
 	const found = new Set([mod]);
 	for (let grew = true; grew;) {
 		grew = false;
-		for (const [name, src] of Object.entries(text)) {
-			if (!found.has(name) && [...found].some((m) => src.includes('require(\'./' + m + '.js\')'))) { found.add(name); grew = true; }
+		for (const [file, reqs] of Object.entries(requires)) {
+			if (!found.has(file) && reqs.some((r) => found.has(r))) { found.add(file); grew = true; }
 		}
 	}
 	return [...found];
