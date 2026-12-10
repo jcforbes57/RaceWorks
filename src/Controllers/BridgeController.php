@@ -29,7 +29,7 @@ final class BridgeController {
 	}
 
 	public function status(Request $request): Response {
-		return $this->withBody($request, function (Bridge $bridge, array $body) {
+		return $this->withBody($request, function (Bridge $bridge, array $body) use ($request) {
 			$bridge->report($body, $request->ip(), $this->keyId);
 			return ['ok' => true];
 		}, self::MAX_STATUS_BYTES);
