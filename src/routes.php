@@ -149,6 +149,7 @@ return function (Router $r): void {
 	$r->get('/garage/{id}', [AssetsController::class, 'show']);
 	$r->post('/garage/{id}/odometer', [AssetsController::class, 'addReading'], ['perm' => 'garage.edit']);
 	$r->post('/odometer/{readingId}/delete', [AssetsController::class, 'deleteReading'], ['perm' => 'garage.edit']);
+	$r->post('/odometer/{readingId}/unit', [AssetsController::class, 'retypeReading'], ['perm' => 'garage.edit']);
 
 	// ── Events ────────────────────────────────────────────────────────────────
 	$r->get('/race-monitor/find', [RaceMonitorController::class, 'find'], ['perm' => 'core.edit']);

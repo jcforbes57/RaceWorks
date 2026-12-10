@@ -1047,6 +1047,7 @@ body.pin-on .flag-banner { top: var(--pin-h, 30px); }
 .telemetry-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
 .telemetry-state .stale { color: var(--orange); }
 table.grid tr.warn td { color: var(--orange); }
+.warn-text { color: var(--orange); }
 
 /* Feed lights: one per source of lap times (telemetry, live timing).
    Filled dot = the sheet uses it; hollow = switched off. The colour is the

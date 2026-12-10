@@ -255,6 +255,48 @@ check(abs($garage->usage([$odoPad])[$odoPad]['km'] - 45.0) < 0.001, 'odometer: a
 check(abs($garage->usage([$odoPad], '2026-08-02 16:00:00')[$odoPad]['km'] - 45.0) < 0.001 && abs($garage->usage([$odoPad], '2026-08-02 12:00:00')[$odoPad]['km']) < 0.001, 'odometer: distance up to a moment (for the wear chart)');
 check(\RaceWorks\Odometer::check($a, $car, $a->insert('odometer_readings', ['asset_id' => $car, 'read_at' => '2026-08-04 00:00:00', 'odometer_km' => 4990])) !== null, 'odometer: a reading lower than an earlier one is flagged');
 
+// A car's dash switched from km to miles: each reading keeps the unit it was typed in.
+$mPure = fn (array $rows) => \RaceWorks\Odometer::misfits(array_map(fn ($r) => ['id' => $r[0], 'read_at' => $r[1], 'odometer_km' => $r[2], 'entered_unit' => $r[3] ?? null], $rows));
+check($mPure([['a', '2026-01-01', 1000], ['b', '2026-02-01', 1100], ['c', '2026-03-01', 1200]]) === [], 'odometer misfits: readings in order are left alone');
+$mRun = fn (array $mid) => $mPure([['a', '2026-01-01', 900], ['b', '2026-01-15', 1000], $mid, ['d', '2026-03-01', 1200], ['e', '2026-04-01', 1300]]);
+check($mRun(['c', '2026-02-01', 700]) === ['c' => 'mi'], 'odometer misfits: too low but fits as miles (700 mi = 1127 km) is flagged as miles');
+check($mRun(['c', '2026-02-01', 1770]) === ['c' => 'km'], 'odometer misfits: too high but fits as km (1770 km read as miles = 1100 km) is flagged as km');
+check($mRun(['c', '2026-02-01', 700, 'mi']) === ['a' => null, 'b' => null, 'c' => null], 'odometer misfits: never suggests the unit a reading already says (still out of order, so the person decides)');
+check($mRun(['c', '2026-02-01', 10]) === ['a' => null, 'b' => null, 'c' => null], 'odometer misfits: a plain typo fits neither unit: out of order, no suggested unit');
+check($mPure([['a', '2026-01-01', 1000], ['b', '2026-02-01', 700], ['c', '2026-03-01', 1200]]) === ['a' => 'km', 'b' => 'mi'], 'odometer misfits: with too few readings to tell which is wrong, both fixes are offered');
+$mSwitch = [['a', '2026-01-01', 11000], ['b', '2026-02-01', 11800], ['c', '2026-03-01', 7400], ['d', '2026-04-01', 7600], ['e', '2026-05-01', 7700]];
+check($mPure($mSwitch) === ['a' => null, 'b' => null, 'c' => null, 'd' => null, 'e' => null], 'odometer misfits: a dash switch leaves two runs: no guess which side was wrong, all flagged for the person to say');
+check($mPure([['a', '2026-01-01', 1000], ['b', '2026-02-01', 1100], ['c', '2026-03-01', 1200]]) === [] && $mPure([]) === [], 'odometer misfits: nothing to flag');
+
+$uCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Unit swap car', 'base_km' => 0, 'odometer_unit' => 'mi']);
+(new RaceWorks\Controllers\AssetsController())->addReading(new \RaceWorks\Core\Request('POST', '/garage/x/odometer', [], ['odometer' => '1,000', 'unit' => 'km', 'read_at' => '2026-01-01T09:00']), $uCar);
+(new RaceWorks\Controllers\AssetsController())->addReading(new \RaceWorks\Core\Request('POST', '/garage/x/odometer', [], ['odometer' => '700', 'read_at' => '2026-02-01T09:00']), $uCar);
+$uRows = $a->all('SELECT * FROM odometer_readings WHERE team_id = :team_id AND asset_id = :c ORDER BY read_at', ['c' => $uCar]);
+check(count($uRows) === 2 && abs((float) $uRows[0]['odometer_km'] - 1000) < 0.001 && $uRows[0]['entered_unit'] === 'km' && (float) $uRows[0]['entered_value'] === 1000.0,
+	'odometer: a reading typed in km on a miles car is stored as km, and remembers it was km');
+check(abs((float) $uRows[1]['odometer_km'] - 700 * \RaceWorks\Core\Units::KM_PER_MILE) < 0.001 && $uRows[1]['entered_unit'] === 'mi',
+	'odometer: no unit picked means the car\'s unit (miles here)');
+
+// A legacy reading (no unit known) saved as km that was really miles, and one saved as miles that was really km.
+$lowId = $a->insert('odometer_readings', ['asset_id' => $uCar, 'read_at' => '2026-01-15 00:00:00', 'odometer_km' => 650]);
+check(\RaceWorks\Odometer::retype($a, $lowId, 'mi') && abs((float) $a->find('odometer_readings', $lowId)['odometer_km'] - 650 * \RaceWorks\Core\Units::KM_PER_MILE) < 0.001,
+	'odometer retype: a legacy reading saved as km becomes miles (650 mi = 1046 km)');
+check(!\RaceWorks\Odometer::retype($a, $lowId, 'mi'), 'odometer retype: already miles, nothing to do');
+check(\RaceWorks\Odometer::retype($a, $lowId, 'km') && abs((float) $a->find('odometer_readings', $lowId)['odometer_km'] - 650) < 0.001,
+	'odometer retype: a known typed number stays the same number when its unit is corrected back');
+$highId = $a->insert('odometer_readings', ['asset_id' => $uCar, 'read_at' => '2026-01-20 00:00:00', 'odometer_km' => round(1050 * \RaceWorks\Core\Units::KM_PER_MILE, 3)]);
+check(\RaceWorks\Odometer::retype($a, $highId, 'km') && abs((float) $a->find('odometer_readings', $highId)['odometer_km'] - 1050) < 0.01 && abs((float) $a->find('odometer_readings', $highId)['entered_value'] - 1050) < 0.01,
+	'odometer retype: a legacy reading saved as miles becomes km, its typed number worked back');
+$a->delete('odometer_readings', $lowId);
+$a->delete('odometer_readings', $highId);
+$uBad = $a->insert('odometer_readings', ['asset_id' => $uCar, 'read_at' => '2026-03-01 00:00:00', 'odometer_km' => 720]);
+$a->insert('odometer_readings', ['asset_id' => $uCar, 'read_at' => '2026-04-01 00:00:00', 'odometer_km' => 1300]);
+$a->insert('odometer_readings', ['asset_id' => $uCar, 'read_at' => '2026-05-01 00:00:00', 'odometer_km' => 1400]);
+$uPage = (new RaceWorks\Controllers\AssetsController())->show(new \RaceWorks\Core\Request('GET', '/garage/x'), $uCar);
+check(str_contains($uPage, 'typed 1,000 km') && substr_count($uPage, '>Out of order<') === 1 && str_contains($uPage, 'it fits if it was typed in miles'),
+	'car page: the reading typed in km shows as typed on a miles car; the one out-of-order reading is flagged as likely miles');
+$a->delete('odometer_readings', $uBad);
+
 // ── Run sheet tire changes move the Garage's "installed on car" tires ────────
 // Car S starts the race on S-1 (mounted on wheel W-1) at FL and pits on lap 3
 // for S-2 (mounted on W-2).

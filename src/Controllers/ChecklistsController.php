@@ -366,7 +366,7 @@ final class ChecklistsController {
 				}
 				$unit = \RaceWorks\Odometer::unit($asset);
 				$warn = \RaceWorks\Odometer::save(scope(), $asset['id'], Time::nowUtc(), (float) Units::toKm((float) $value['n'], $unit),
-					['checklist_item_id' => $itemId], 'checklist', mb_substr('Checklist: ' . $list['title'], 0, 255));
+					['checklist_item_id' => $itemId], 'checklist', mb_substr('Checklist: ' . $list['title'], 0, 255), [(float) $value['n'], $unit]);
 				return $warn ?? 'Saved as ' . $asset['nickname'] . "'s odometer.";
 		}
 		return null;
