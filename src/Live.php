@@ -194,13 +194,7 @@ final class Live {
 
 	/** The overlay JSON (contract v1). Absent values are null. */
 	public static function payload(Scope $s, array $car, int $nowMs): array {
-		$entry = $s->one(
-			'SELECT en.race_number, e.id AS event_id, e.track_id FROM event_entries en JOIN events e ON e.id = en.event_id AND e.team_id = en.team_id
-			 WHERE en.team_id = :team_id AND en.asset_id = :a
-			   AND e.start_date <= DATE_ADD(:d, INTERVAL 1 DAY) AND e.end_date >= DATE_SUB(:d, INTERVAL 1 DAY)
-			 ORDER BY e.start_date DESC, e.id LIMIT 1',
-			['a' => $car['id'], 'd' => gmdate('Y-m-d', intdiv($nowMs, 1000))],
-		);
+		$entry = CurrentEvent::entry($s, (string) $car['id'], gmdate('Y-m-d H:i:s', intdiv($nowMs, 1000)));
 		$number = trim((string) ($entry['race_number'] ?? '')) ?: trim((string) $car['default_number']);
 
 		$st = $s->one(
