@@ -19,6 +19,9 @@ final class BridgeController {
 	private const MAX_BODY_BYTES = 8_000_000;
 	private const MAX_STATUS_BYTES = 256_000;
 
+	/** The telemetry key this request authenticated with. */
+	private ?string $keyId = null;
+
 	public function follow(Request $request): Response {
 		$bridge = $this->bridge($request);
 		$id = trim((string) $request->query('bridge_id', ''));
@@ -26,8 +29,8 @@ final class BridgeController {
 	}
 
 	public function status(Request $request): Response {
-		return $this->withBody($request, function (Bridge $bridge, array $body) {
-			$bridge->report($body);
+		return $this->withBody($request, function (Bridge $bridge, array $body) use ($request) {
+			$bridge->report($body, $request->ip(), $this->keyId);
 			return ['ok' => true];
 		}, self::MAX_STATUS_BYTES);
 	}
@@ -65,6 +68,7 @@ final class BridgeController {
 		if ($key === null) {
 			return Response::error('Unknown or revoked telemetry key.', 401);
 		}
+		$this->keyId = $key['id'];
 		return new Bridge(new Scope(db(), $key['team_id'], null));
 	}
 }

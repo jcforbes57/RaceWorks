@@ -45,6 +45,20 @@ $flagClass = fn (string $f) => match (\RaceWorks\Flags::kind($f)) {
 };
 $flagSvg = '<svg class="tap-flagico" viewBox="0 0 20 20" aria-hidden="true"><defs><pattern id="tapchk" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="4" fill="#fff"/><rect width="2" height="2" fill="#000"/><rect x="2" y="2" width="2" height="2" fill="#000"/></pattern></defs><path d="M4 1.5v17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path class="cloth" d="M5 2.5c3-1.4 5 1.4 8 0s3.5-.4 3.5-.4v8.4s-1 .9-3.5.4-5-1.4-8 0z"/></svg>';
 ?>
+<?php
+$names = [];
+foreach ($reports as $x) {
+	$h = $x['report']['host'] ?? [];
+	$names[$x['bridge_id']] = trim((string) ($h['name'] ?? '')) ?: (trim((string) ($h['hostname'] ?? '')) ?: mb_substr((string) $x['bridge_id'], 0, 8));
+}
+$picked = $bridgeChoice['picked'];
+?>
+<?php if ($reports): ?>
+	<?php help_begin(); ?><p>Pick which install does the work when you run more than one.</p><ul><li>Active: gets the cars, events, commands and sign-in, and supplies official timing.</li><li>Standby: reports its health only and follows nothing.</li><li>Automatic: every install works.</li><li>A picked install silent for <?= (int) (\RaceWorks\Bridge::SILENT_S / 60) ?> minutes is skipped until it reports again.</li></ul><?php help_end('bridge-choice-help'); ?>
+	<?php if ($picked !== null && $bridgeChoice['bridge_id'] === null): ?>
+		<p class="tap-note tap-bad-text small"><?= e($names[$picked] ?? $picked) ?> silent <?= $bridgeChoice['silent_s'] === null ? 'and has never reported' : (int) round($bridgeChoice['silent_s'] / 60) . ' min' ?>, using automatic.</p>
+	<?php endif; ?>
+<?php endif; ?>
 <?php foreach ($reports as $r):
 	$rep = $r['report'];
 	$podium = $rep['podium'] ?? [];
@@ -53,7 +67,7 @@ $flagSvg = '<svg class="tap-flagico" viewBox="0 0 20 20" aria-hidden="true"><def
 	$signinBad = $state === 'refused' || $state === 'no_cookie' || ($left !== null && $left < 0);
 	$signinWarn = !$signinBad && $left !== null && $left < 2 * 86400;
 	$since = $r['reported_at'] ? time() - (int) strtotime($r['reported_at'] . ' UTC') : null;
-	$stale = $since === null || $since > 120;
+	$stale = $since === null || $since > \RaceWorks\Bridge::SILENT_S;
 	$cars = $rep['cars'] ?? [];
 	$races = $rep['race_monitor'] ?? [];
 	[$pt, $pw] = $word($state);
@@ -64,14 +78,58 @@ $flagSvg = '<svg class="tap-flagico" viewBox="0 0 20 20" aria-hidden="true"><def
 	foreach ($races as $m) { $tones[] = $word((string) ($m['state'] ?? ''), $rmTone)[0]; }
 	$overall = $stale || in_array('bad', $tones, true) ? 'bad' : (in_array('warn', $tones, true) ? 'warn' : 'ok');
 	$overallWords = $stale ? 'Not reporting' : ['bad' => 'Needs attention', 'warn' => 'Check', 'ok' => 'All good'][$overall];
+	$host = is_array($rep['host'] ?? null) ? $rep['host'] : [];
+	$hostName = trim((string) ($host['name'] ?? '')) !== '' ? trim((string) $host['name']) : trim((string) ($host['hostname'] ?? ''));
+	$lanIps = array_values(array_filter(array_map('strval', is_array($host['ips'] ?? null) ? $host['ips'] : []), fn ($ip) => $ip !== ''));
+	$sentMs = is_numeric($rep['sent_utc'] ?? null) ? (float) $rep['sent_utc'] : null;
+	$startedMs = is_numeric($host['started_utc'] ?? null) ? (float) $host['started_utc'] : null;
+	$upS = $sentMs !== null && $startedMs !== null && $sentMs > $startedMs ? (int) (($sentMs - $startedMs) / 1000) : null;
+	$detail = [];
+	if ($host === []) {
+		$detail[] = 'host not reported (older bridge)';
+	} else {
+		if (trim((string) ($host['name'] ?? '')) !== '' && trim((string) ($host['hostname'] ?? '')) !== '') { $detail[] = 'host ' . $host['hostname']; }
+		if (!empty($host['os'])) { $detail[] = (string) $host['os'] . (isset($host['container']) && $host['container'] ? ' (container)' : ''); }
+		elseif (!empty($host['container'])) { $detail[] = 'container'; }
+	}
+	$detail[] = 'v' . (string) ($r['version'] ?? '?');
+	if ($upS !== null) { $detail[] = 'up ' . ($upS < 5400 ? max(1, (int) round($upS / 60)) . ' min' : ($upS < 172800 ? round($upS / 3600) . ' h' : round($upS / 86400) . ' d')); }
+	if (($r['key_name'] ?? '') !== '') { $detail[] = 'key ' . $r['key_name']; }
+	$detail[] = 'first seen ' . fmt_dt($r['created_at'], null, 'M j, g:i A');
+	$detail[] = 'reported ' . $ago($r['reported_at']);
+	$role = $bridgeChoice['bridge_id'] === null ? ($stale ? 'Silent' : 'Active') : ($bridgeChoice['bridge_id'] === $r['bridge_id'] ? 'Active' : 'Standby');
 	$daysPct = $left === null ? 0 : max(0, min(100, (int) round($left / (7 * 86400) * 100)));
 ?>
 	<section class="tap-board tap-board-<?= $overall ?>">
 		<header class="tap-head">
 			<span class="tap-light tap-<?= $overall ?>"></span>
 			<b><?= e($overallWords) ?></b>
-			<span class="small muted">Data Bridge <code><?= e(mb_substr((string) $r['bridge_id'], 0, 8)) ?></code> · reported <?= e($ago($r['reported_at'])) ?> · v<?= e((string) ($r['version'] ?? '?')) ?></span>
+			<?php if ($hostName !== ''): ?>
+				<span class="tap-host-name"><?= e($hostName) ?></span>
+				<?php if ($lanIps): ?><span class="small"><?= e(implode(', ', $lanIps)) ?></span><?php endif; ?>
+				<?php if (($r['remote_addr'] ?? '') !== ''): ?><span class="small muted">public <?= e((string) $r['remote_addr']) ?></span><?php endif; ?>
+			<?php else: ?>
+				<span class="small muted">Data Bridge <code><?= e(mb_substr((string) $r['bridge_id'], 0, 8)) ?></code></span>
+				<?php if (($r['remote_addr'] ?? '') !== ''): ?><span class="small muted">public <?= e((string) $r['remote_addr']) ?></span><?php endif; ?>
+			<?php endif; ?>
+			<span class="tap-role tap-role-<?= strtolower($role) ?>"><?= e($role) ?></span>
+			<?php if ($picked === $r['bridge_id']): ?><span class="small muted">picked</span>
+			<?php else: ?>
+				<form method="post" action="<?= e(url('/settings/telemetry/bridge')) ?>" class="tap-pick">
+					<?= csrf_field() ?><input type="hidden" name="bridge_id" value="<?= e((string) $r['bridge_id']) ?>">
+					<button class="btn btn-small">Use this bridge</button>
+				</form>
+			<?php endif; ?>
+			<?php if ($picked === $r['bridge_id']): ?>
+				<form method="post" action="<?= e(url('/settings/telemetry/bridge')) ?>" class="tap-pick">
+					<?= csrf_field() ?><input type="hidden" name="bridge_id" value="">
+					<button class="btn btn-small">Automatic</button>
+				</form>
+			<?php endif; ?>
 		</header>
+		<p class="tap-host-detail small muted">
+			<?= e(implode(' · ', $detail)) ?>
+		</p>
 		<?php if ($stale): ?><p class="tap-note tap-bad-text small">Silent for over 2 minutes: the bridge may be stopped or can't reach RaceWorks. Tiles show its last report.</p><?php endif; ?>
 		<div class="tap-tiles">
 			<div class="tap-tile tap-<?= $pt ?>" title="<?= e($state) ?>">
@@ -105,6 +163,7 @@ $flagSvg = '<svg class="tap-flagico" viewBox="0 0 20 20" aria-hidden="true"><def
 	</section>
 <?php endforeach; ?>
 
+<script src="<?= e(asset('js/rw-help.js')) ?>" defer></script>
 <details class="tap-setup"<?= $reports ? '' : ' open' ?>>
 	<summary><h2>Setup</h2></summary>
 	<ol>

@@ -326,6 +326,7 @@ final class SettingsController {
 			'baseUrl' => rtrim(DocController::absoluteUrl('/'), '/'),
 			'reports' => $bridge->reports(),
 			'cookiePastedAt' => $bridge->pendingCookiePastedAt(),
+			'bridgeChoice' => Bridge::active(scope()),
 		]);
 	}
 
@@ -375,6 +376,19 @@ final class SettingsController {
 		}
 		(new Bridge(scope()))->setCookie($value);
 		flash('Podium sign-in saved. The bridge picks it up on its next check (within a minute) and it is deleted from here once it has.');
+		return redirect('/settings/telemetry');
+	}
+
+	public function pickBridge(Request $request): Response {
+		$id = $request->str('bridge_id');
+		$known = $id === '' ? true : scope()->value('SELECT COUNT(*) FROM bridge_reports WHERE team_id = :team_id AND bridge_id = :b', ['b' => $id]) > 0;
+		if (!$known) {
+			flash('That bridge has not reported to this team.', 'error');
+			return redirect('/settings/telemetry');
+		}
+		(new Bridge(scope()))->pick($id === '' ? null : $id);
+		scope()->audit('teams', Auth::teamId(), 'update', ['preferred_bridge_id' => $id === '' ? null : $id]);
+		flash($id === '' ? 'Bridge: automatic. Every install works.' : 'Bridge picked. The others stand by.');
 		return redirect('/settings/telemetry');
 	}
 

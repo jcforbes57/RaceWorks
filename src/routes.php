@@ -296,6 +296,7 @@ return function (Router $r): void {
 	$r->get('/settings/blocks', [SettingsController::class, 'blocks'], ['perm' => 'logistics.edit']);
 	$r->get('/settings/telemetry', [SettingsController::class, 'telemetryKeys'], ['perm' => 'team.manage']);
 	$r->post('/settings/telemetry', [SettingsController::class, 'addTelemetryKey'], ['perm' => 'team.manage']);
+	$r->post('/settings/telemetry/bridge', [SettingsController::class, 'pickBridge'], ['perm' => 'team.manage']);
 	$r->post('/settings/telemetry/cookie', [SettingsController::class, 'podiumCookie'], ['perm' => 'team.manage']);
 	$r->post('/settings/telemetry/{id}/revoke', [SettingsController::class, 'revokeTelemetryKey'], ['perm' => 'team.manage']);
 	$r->get('/settings/history', [SettingsController::class, 'history']);
