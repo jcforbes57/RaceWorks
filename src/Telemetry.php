@@ -7,6 +7,8 @@ use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
+use RaceWorks\Telemetry\Convert;
+use RaceWorks\Telemetry\Keys;
 
 /**
  * Live telemetry from Podium, as sent by the podium-tap bridge.
@@ -25,64 +27,26 @@ final class Telemetry {
 	public const MAX_ITEMS = 20000;
 	/** Samples closer together than this to the last one kept are dropped (~1 Hz). */
 	public const SAMPLE_GAP_MS = 900;
-	private const MIN_UTC_MS = 946684800000;   // 2000-01-01
-	private const MAX_UTC_MS = 4102444800000;  // 2100-01-01
 
 	public function __construct(private Scope $s) {
 	}
 
-	// ── Keys ──────────────────────────────────────────────────────────────────
+	// ── Keys (Telemetry\Keys) ─────────────────────────────────────────────────
 
 	public static function newKey(): string {
-		return 'rwt_' . bin2hex(random_bytes(24));
+		return Keys::newKey();
 	}
 
 	public static function keyHash(string $raw): string {
-		return hash('sha256', $raw);
+		return Keys::keyHash($raw);
 	}
 
-	/** The unrevoked key row for a raw key, or null. Records when it was last used. */
 	public static function keyFor(Db $db, ?string $raw): ?array {
-		$raw = trim((string) $raw);
-		if ($raw === '' || strlen($raw) > 200) {
-			return null;
-		}
-		$key = $db->one('SELECT id, team_id FROM telemetry_keys WHERE key_hash = :h AND revoked_at IS NULL', ['h' => self::keyHash($raw)]);
-		if ($key !== null) {
-			$db->run('UPDATE telemetry_keys SET last_used_at = :now WHERE id = :id', ['now' => gmdate('Y-m-d H:i:s'), 'id' => $key['id']]);
-		}
-		return $key;
+		return Keys::keyFor($db, $raw);
 	}
 
-	/**
-	 * Decode a request body (gzip or plain JSON) into a batch array, or null
-	 * when it isn't JSON or is over $maxBytes once unzipped. Unzipping goes
-	 * in chunks and stops at the limit, so a small body that would inflate
-	 * to gigabytes can't exhaust memory.
-	 */
 	public static function decodeBody(string $body, ?string $encoding, int $maxBytes = 10_000_000): ?array {
-		if (stripos((string) $encoding, 'gzip') !== false || str_starts_with($body, "\x1f\x8b")) {
-			$ctx = @inflate_init(ZLIB_ENCODING_GZIP);
-			if ($ctx === false) {
-				return null;
-			}
-			$out = '';
-			foreach (str_split($body, 8192) as $chunk) {
-				$part = @inflate_add($ctx, $chunk, ZLIB_SYNC_FLUSH);
-				if ($part === false) {
-					return null;
-				}
-				$out .= $part;
-				if (strlen($out) > $maxBytes) {
-					return null;
-				}
-			}
-			$body = $out;
-		} elseif (strlen($body) > $maxBytes) {
-			return null;
-		}
-		$batch = json_decode($body, true);
-		return is_array($batch) ? $batch : null;
+		return Keys::decodeBody($body, $encoding, $maxBytes);
 	}
 
 	// ── Ingest ────────────────────────────────────────────────────────────────
@@ -131,7 +95,7 @@ final class Telemetry {
 			foreach ($items as $item) {
 				$kind = is_array($item) ? ($item['kind'] ?? null) : null;
 				if ($kind === 'sample') {
-					$utc = self::utcMs($item['utc'] ?? null);
+					$utc = Convert::utcMs($item['utc'] ?? null);
 					$data = $item['data'] ?? null;
 					if ($utc === null || !is_array($data)) {
 						$counts['ignored']++;
@@ -166,7 +130,7 @@ final class Telemetry {
 						// Pair it with official timing's lap for the same crossing.
 						(new Timing($this->s))->matchTelemetryLap($lap);
 					}
-					$seenMs = max($seenMs ?? 0, self::utcMs($item['end_utc']));
+					$seenMs = max($seenMs ?? 0, Convert::utcMs($item['end_utc']));
 					if ($session['asset_id'] !== null) {
 						$fills[] = [$lap, $session['asset_id'], $fuelFromThisBridge];
 					}
@@ -363,12 +327,12 @@ final class Telemetry {
 			$device = is_array($item['device'] ?? null) ? $item['device'] : [];
 			$event = is_array($item['event'] ?? null) ? $item['event'] : [];
 			$data = [
-				'podium_device_id' => self::str($device['id'] ?? null, 64),
-				'podium_streaming_key' => self::str($device['streamingKey'] ?? null, 64),
-				'device_name' => self::str($device['name'] ?? null, 120),
-				'event_name' => self::str($event['name'] ?? null, 160),
+				'podium_device_id' => Convert::str($device['id'] ?? null, 64),
+				'podium_streaming_key' => Convert::str($device['streamingKey'] ?? null, 64),
+				'device_name' => Convert::str($device['name'] ?? null, 120),
+				'event_name' => Convert::str($event['name'] ?? null, 160),
 				'channels_json' => is_array($item['channels'] ?? null) ? json_encode($item['channels'], JSON_UNESCAPED_SLASHES) : null,
-				'started_at' => self::isoToDt($item['start_time'] ?? null),
+				'started_at' => Convert::isoToDt($item['start_time'] ?? null),
 			];
 		}
 		if ($row === null) {
@@ -427,7 +391,7 @@ final class Telemetry {
 
 	/** Store the start of a flag period; false if the item is unusable. Re-sent starts are ignored. */
 	private function flag(array $session, array $item): bool {
-		$startMs = self::utcMs($item['start_utc'] ?? null);
+		$startMs = Convert::utcMs($item['start_utc'] ?? null);
 		$scope = $item['scope'] ?? null;
 		$state = $item['state'] ?? null;
 		$level = $item['level'] ?? null;
@@ -440,7 +404,7 @@ final class Telemetry {
 			'INSERT IGNORE INTO telemetry_flags (session_id, scope, started_at, team_id, state, label, level, code)
 			 VALUES (:session, :scope, :at, :team_id, :state, :label, :level, :code)',
 			['session' => $session['id'], 'scope' => $scope, 'at' => self::dt($startMs), 'state' => $state,
-				'label' => self::str($item['label'] ?? null, 80) ?? $state, 'level' => $level, 'code' => $code === false ? null : $code],
+				'label' => Convert::str($item['label'] ?? null, 80) ?? $state, 'level' => $level, 'code' => $code === false ? null : $code],
 		);
 		return true;
 	}
@@ -533,18 +497,18 @@ final class Telemetry {
 
 	/** Upsert one lap item; returns the stored row, or null if the item is unusable. */
 	private function lap(array $session, array $item, string $bridge, bool $fuelBridge): ?array {
-		$endMs = self::utcMs($item['end_utc'] ?? null);
+		$endMs = Convert::utcMs($item['end_utc'] ?? null);
 		$lapNo = filter_var($item['lap'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 1_000_000]]);
 		if ($endMs === null || $lapNo === false) {
 			return null;
 		}
-		$startMs = self::utcMs($item['start_utc'] ?? null);
+		$startMs = Convert::utcMs($item['start_utc'] ?? null);
 		$seconds = $item['lap_time_s'] ?? null;
 		$lapMs = is_numeric($seconds) && $seconds > 0 && $seconds < 86400 ? (int) round($seconds * 1000) : null;
 		$data = [
 			'lap_no' => $lapNo,
 			'lap_ms' => $lapMs,
-			'lap_time_source' => self::str($item['lap_time_source'] ?? null, 10),
+			'lap_time_source' => Convert::str($item['lap_time_source'] ?? null, 10),
 			'start_at' => $startMs === null ? null : self::dt($startMs),
 			'end_at' => self::dt($endMs),
 			'partial' => empty($item['partial']) ? 0 : 1,
@@ -577,8 +541,8 @@ final class Telemetry {
 	 * has no car.
 	 */
 	private function pitStop(array $session, array $item, string $bridge): bool {
-		$startMs = self::utcMs($item['start_utc'] ?? null);
-		$endMs = self::utcMs($item['end_utc'] ?? null);
+		$startMs = Convert::utcMs($item['start_utc'] ?? null);
+		$endMs = Convert::utcMs($item['end_utc'] ?? null);
 		if ($session['asset_id'] === null || $startMs === null || $endMs === null || $endMs < $startMs || $endMs - $startMs > 86_400_000) {
 			return false;
 		}
@@ -637,7 +601,7 @@ final class Telemetry {
 		if ($session['asset_id'] === null) {
 			return false;
 		}
-		return $this->storeDashReset($session['asset_id'], self::utcMs($item['pit_start_utc'] ?? null), $item['utc'] ?? null, $item['used_l'] ?? null);
+		return $this->storeDashReset($session['asset_id'], Convert::utcMs($item['pit_start_utc'] ?? null), $item['utc'] ?? null, $item['used_l'] ?? null);
 	}
 
 	/** The litres a press may say were used from the fill to it: slightly negative when pressed just before the fill counted. */
@@ -651,7 +615,7 @@ final class Telemetry {
 	 * run sheet takes a stop's latest press (StrategyController::laps).
 	 */
 	private function storeDashReset(string $assetId, ?int $pitMs, mixed $utc, mixed $used): bool {
-		$atMs = self::utcMs($utc);
+		$atMs = Convert::utcMs($utc);
 		$litres = is_numeric($used) ? (float) $used : null;
 		if ($atMs === null || $litres === null || $litres < self::DASH_RESET_MIN_L || $litres > self::DASH_RESET_MAX_L) {
 			return false;
@@ -1978,49 +1942,17 @@ final class Telemetry {
 		return array_values(array_filter($names, 'is_string'));
 	}
 
-	// ── Conversions ───────────────────────────────────────────────────────────
+	// ── Conversions (Telemetry\Convert) ───────────────────────────────────────
 
-	private static function utcMs(mixed $v): ?int {
-		if (!is_int($v) && !is_float($v)) {
-			return null;
-		}
-		$ms = (int) round($v);
-		return $ms >= self::MIN_UTC_MS && $ms <= self::MAX_UTC_MS ? $ms : null;
-	}
-
-	/** Milliseconds since the epoch → 'Y-m-d H:i:s.v' in UTC. */
 	public static function dt(int $ms): string {
-		return gmdate('Y-m-d H:i:s', intdiv($ms, 1000)) . sprintf('.%03d', $ms % 1000);
+		return Convert::dt($ms);
 	}
 
-	/** Now as a DATETIME(3), from one clock read, so stamps taken in order sort in order. */
 	public static function nowDt(): string {
-		return self::dt((int) floor(microtime(true) * 1000));
+		return Convert::nowDt();
 	}
 
 	public static function dtToMs(string $dt): int {
-		[$whole, $frac] = array_pad(explode('.', $dt, 2), 2, '0');
-		return (int) (new \DateTimeImmutable($whole, new \DateTimeZone('UTC')))->format('U') * 1000 + (int) str_pad(substr($frac, 0, 3), 3, '0');
-	}
-
-	private static function isoToDt(mixed $iso): ?string {
-		if (!is_string($iso) || $iso === '') {
-			return null;
-		}
-		try {
-			$at = (new \DateTimeImmutable($iso))->setTimezone(new \DateTimeZone('UTC'));
-			$ms = (int) $at->format('U') * 1000;
-			return $ms >= self::MIN_UTC_MS && $ms <= self::MAX_UTC_MS ? $at->format('Y-m-d H:i:s') : null;
-		} catch (\Exception) {
-			return null;
-		}
-	}
-
-	private static function str(mixed $v, int $max): ?string {
-		if (!is_string($v) && !is_int($v)) {
-			return null;
-		}
-		$v = trim((string) $v);
-		return $v === '' ? null : mb_substr($v, 0, $max);
+		return Convert::dtToMs($dt);
 	}
 }
