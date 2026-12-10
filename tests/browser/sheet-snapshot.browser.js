@@ -1,10 +1,15 @@
 // DOM snapshot of the run sheet and the control screen, for a change that must not change what they draw (moving code
 // between files). The pages load with the clock fixed, sockets closed and every data request answered from a recording,
 // so two runs over the same recording draw the same HTML; a change that draws anything differently shows as a diff.
+// The live field is a real race's, from tests/fixtures (tests/field-fixture.js): Race Monitor's lines, Red Mist's
+// extras and GPS up to a fixed lap, put where field-timing.js keeps its session, so every competitor window draws.
 //
 //   RW_BASE, RW_EMAIL, RW_PASSWORD as in _live.js; RW_SNAPSHOT_DIR=<dir> holds the recording and the snapshots.
 //   RW_PLAN=<id>[,<id>...]     the sheets to draw. With the demo: race 2 live at lap 64 (a pit row with no driver) and
 //                              race 1 finished, which between them draw every Summary card.
+//   RW_FIELD=<race>:<lap>[,...]  the live field for each sheet in RW_PLAN, in order: fixture race 1 or 2, as it
+//                              stood when car 979 finished that lap (default 2:64,1:65, for the demo's two sheets).
+//                              Its control screen fails the run if any window there still waits for live timing.
 //   RW_SNAPSHOT_RECORD=1         record: load the pages live and save every data reply (and the clock) in the dir
 //   RW_SNAPSHOT_NAME=<name>      the snapshot's name (default "snapshot"): <dir>/<name>-sheet.html, <name>-screen.html
 //   RW_SNAPSHOT_BASELINE=<name>  compare with that earlier snapshot: any difference fails, with the first line that differs
@@ -30,12 +35,22 @@ const RECORD = !!process.env.RW_SNAPSHOT_RECORD;
 const NAME = process.env.RW_SNAPSHOT_NAME || 'snapshot';
 const REC_FILE = path.join(DIR, 'recording.json');
 const PLANS = process.env.RW_PLAN.split(',');
+const FIELDS = (process.env.RW_FIELD || '2:64,1:65').split(',').map((f) => { const [race, lap] = f.split(':').map(Number); return { race, lap }; });
 const PAGES = {};
 PLANS.forEach((id, i) => {
 	const pre = PLANS.length > 1 ? 'plan' + (i + 1) + '-' : '';
-	PAGES[pre + 'sheet'] = '/strategy/' + id;
-	PAGES[pre + 'screen'] = '/strategy/' + id + '/screen';
+	PAGES[pre + 'sheet'] = { path: '/strategy/' + id, field: FIELDS[i] };
+	PAGES[pre + 'screen'] = { path: '/strategy/' + id + '/screen', field: FIELDS[i] };
 });
+const ROOT = path.join(__dirname, '../..');
+const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const FIXTURE = {
+	fx: read('tests/field-fixture.js'),
+	races: { 1: JSON.parse(read('tests/fixtures/field-cota-race1.json')), 2: JSON.parse(read('tests/fixtures/field-cota-race2.json')) },
+	lane: JSON.parse(read('tests/fixtures/redmist-cota-pitlane.json')),
+	outline: JSON.parse(read('src/tracks/cota.json')).outline
+};
+const WAITING = /Waiting for live timing|No live timing for this event/;
 // Files the tree under test serves; everything else is data, answered from the recording.
 const ASSET = /\.(js|css|png|svg|jpg|jpeg|gif|webp|ico|woff2?|ttf|map)(\?|$)/;
 
@@ -98,6 +113,9 @@ const SERIALIZE = () => {
 	// The track map's car marks animate on frames, drawn only while the map is on screen: where and how faded they are
 	// at the moment of the snapshot is not the page's drawing.
 	body.querySelectorAll('.tm-car, .tm-pointer').forEach((g) => ['transform', 'style', 'x2', 'y2'].forEach((a) => g.removeAttribute(a)));
+	// The same for the field map's car marks, and the pit ghost's arc, drawn from where our mark is on that frame.
+	body.querySelectorAll('.fm-car').forEach((g) => ['transform', 'style'].forEach((a) => g.removeAttribute(a)));
+	body.querySelectorAll('.pg-arc').forEach((g) => g.removeAttribute('d'));
 	body.querySelectorAll('input[name=_csrf]').forEach((s) => { s.removeAttribute('value'); s.removeAttribute('data-snap-value'); });
 	// Asset links carry the file's version (?v=<mtime>), which differs between two checkouts of the same code.
 	return body.outerHTML.replace(/(\.(?:css|js|png|svg)\?v=)\d+/g, '$1-').replace(/></g, '>\n<');
@@ -127,12 +145,37 @@ async function snapshot(browser, label) {
 		window.WebSocket.prototype = { send() {}, close() {}, addEventListener() {}, removeEventListener() {} };
 		window.WebSocket.CONNECTING = 0; window.WebSocket.OPEN = 1; window.WebSocket.CLOSING = 2; window.WebSocket.CLOSED = 3;
 	});
+	// The recorded field in its place: once the page's RMonitor and track map are loaded, the fixture builds the
+	// session, and window.RWField serves it for good (field-timing.js's own, with no feed, is set aside).
+	const field = PAGES[label].field;
+	if (field) {
+		await page.addInitScript(({ fx, data, race, lap, lane, outline }) => {
+			let mine = null;
+			const build = () => {
+				const mods = {
+					'../public/js/rmonitor.js': window.RMonitor, '../public/js/track-map-core.js': window.TrackMapCore,
+					'../src/tracks/cota.json': { outline }, './fixtures/redmist-cota-pitlane.json': lane
+				};
+				const req = (n) => { if (/field-cota-race/.test(n)) { return data; } if (!(n in mods)) { throw new Error('no module ' + n); } return mods[n]; };
+				const module = { exports: {} };
+				new Function('module', 'require', fx)(module, req);
+				const FX = module.exports;
+				const session = FX.session(race, FX.raceTimeAt(race, '979', lap), { redMist: true, gps: true });
+				return { read: () => ({ session, car: '979', ours: ['979'], live: true, stale: false, source: 'redmist', reason: '', sourceName: 'Red Mist' }), session: () => session };
+			};
+			Object.defineProperty(window, 'RWField', {
+				configurable: true,
+				get: () => { if (!mine && window.RMonitor && window.TrackMapCore) { mine = build(); } return mine || undefined; },
+				set: () => {}
+			});
+		}, Object.assign({ fx: FIXTURE.fx, data: FIXTURE.races[field.race], lane: FIXTURE.lane, outline: FIXTURE.outline }, field));
+	}
 	await page.goto(BASE + '/login');
 	await page.fill('[name=email]', process.env.RW_EMAIL);
 	await page.fill('[name=password]', process.env.RW_PASSWORD);
 	await Promise.all([page.waitForNavigation(), page.click('form [type=submit]')]);
 	await route(page, label);
-	await page.goto(BASE + PAGES[label]);
+	await page.goto(BASE + PAGES[label].path);
 	// Page time moves in steps; before each step every request the page has made is answered and handled.
 	const settle = async (ms) => {
 		for (let t = 0; t <= ms; t += 250) {
@@ -142,6 +185,7 @@ async function snapshot(browser, label) {
 		}
 	};
 	await page.waitForFunction(() => window.RWWindows && window.RWHub);
+	if (field) { await page.evaluate(() => document.dispatchEvent(new CustomEvent('rw:field', { detail: { session: window.RWField.session(), car: '979' } }))); }
 	await settle(6000);
 	if (label.endsWith('screen')) {
 		// Every registered window, opened in turn, so each one's body is in the snapshot.
@@ -155,6 +199,7 @@ async function snapshot(browser, label) {
 	const banner = await page.evaluate(() => { const b = document.getElementById('sheet-error'); return b && !b.hidden ? b.textContent : ''; });
 	if (banner) { errors.push('banner: ' + banner); }
 	const html = await page.evaluate(SERIALIZE);
+	if (field && label.endsWith('screen') && WAITING.test(html)) { errors.push('a window waits for live timing: ' + html.match(new RegExp('.*(' + WAITING.source + ').*'))[0].slice(0, 200)); }
 	await context.close();
 	return { html, errors };
 }
