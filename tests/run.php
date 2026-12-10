@@ -1222,7 +1222,7 @@ check($r['filled'] === 0 && str_contains((string) $r['note'], 'Practice 2') && c
 check((int) $b->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id') === 0, 'another team sees none of it');
 
 // saveLaps' batch: new rows carry the driver, a crew edit cascades, a correction fixes the run.
-$ctl = new \RaceWorks\Controllers\StrategyController();
+$ctl = new \RaceWorks\Controllers\Strategy\SettingsController();
 $lapLog = new \RaceWorks\LapLog();
 $people = [$drvA => 0, $drvB => 1];
 $sl = fn (string $pl, array $laps) => (function () use ($lapLog, $a, $pl, $laps, $people) {
