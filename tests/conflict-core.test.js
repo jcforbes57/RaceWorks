@@ -189,7 +189,7 @@ test('save: a 409 with conflicts is handed to onConflict and resolves; other fai
 	const ok = await C.save(() => Promise.resolve({ ok: true }), '/u', {}, {});
 	assert.deepStrictEqual(ok, { ok: true });
 	await assert.rejects(C.save(() => Promise.reject(Object.assign(new Error('gone'), { status: 500 })), '/u', {}, {}), /gone/);
-	await assert.rejects(C.save(() => Promise.reject(Object.assign(new Error('other'), { status: 409, data: { error: 'not_writer' } })), '/u', {}, {}), /other/);
+	await assert.rejects(C.save(() => Promise.reject(Object.assign(new Error('other'), { status: 409, data: { error: 'Another screen or the bridge is sending this car\'s official laps.', code: 'not_writer' } })), '/u', {}, {}), /other/);
 });
 
 process.on('beforeExit', () => {

@@ -83,6 +83,22 @@ test('flag levels', () => {
 	assert.deepStrictEqual(['Green', 'Yellow', 'Red', 'Black', 'White', 'Finish', 'purple', 'warn', 'info', ''].map(A.flagLevel), ['ok', 'warn', 'bad', 'bad', 'info', 'info', 'warn', 'warn', 'info', null]);
 });
 
+// The strip's look for each kind in the flag table: the yellow family is one caution tint, a meatball looks black.
+const STRIP = { green: 'green', yellow: 'caution', code35: 'caution', code60: 'caution', red: 'red', black: 'black', meatball: 'black', white: 'white', checkered: 'checkered', debris: null };
+const VECTORS = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'fixtures/flag-vectors.json'), 'utf8'));
+
+test('the strip reads every flag name as the flag table does (Cleared is no red flag; Checkered is no alarm)', () => {
+	VECTORS.names.forEach((v) => {
+		assert.strictEqual(A.flagKind(v.name), v.kind === null ? null : STRIP[v.kind], 'kind of ' + JSON.stringify(v.name));
+		assert.strictEqual(A.flagLevel(v.name), v.alert, 'level of ' + JSON.stringify(v.name));
+	});
+});
+
+test('the flag receiver\'s own levels: warn is a caution, blue and info are plain', () => {
+	assert.deepStrictEqual(['warn', 'blue', 'info'].map(A.flagLevel), ['warn', 'info', 'info']);
+	assert.deepStrictEqual(['warn', 'blue', 'info'].map(A.flagKind), ['caution', null, null]);
+});
+
 test('pit call: box now, soon, later with the window open; nothing outside a race, after the finish, or with no stop', () => {
 	const at = (pit, extra) => one(A.alerts(Object.assign({ mode: 'race', pit }, extra)), 'pit');
 	assert.deepStrictEqual([at({ kind: 'now', laps: 0 }).text, at({ kind: 'now', laps: 0 }).level], ['BOX NOW', 'bad']);
@@ -229,24 +245,24 @@ test('vs: a reload does not raise a stop again, and the alert is gone once its t
 });
 
 test('vs: closing alerts only when the pace call says Defend (closing, catch inside its horizon)', () => {
-	// Race 1, lap 34: #91 is 5.4 s behind and quicker, catching in 2.95 laps before our stop 14 laps on; #14 pulls away, #92 holds our pace.
-	const cars = watch(1, 34, ['91', '14', '92']);
-	assert.deepStrictEqual(cars.map((c) => [c.car, c.pace.kind, c.pace.call]), [['91', 'closing', 'defend'], ['14', 'pulling-away', 'out-of-reach'], ['92', 'holding', null]]);
-	assert.deepStrictEqual(texts(A.vsAlerts({ cars, nowMs: 0 }, null)), ['#91 closing · catch in ~3 laps']);
-	// The catch falls after the horizon (our stop is a lap away): paceCall says Safe, so no alert.
-	const late = FR.battle(FX.session(1, FX.raceTimeAt(1, '979', 34), { redMist: true }), '979', ['91'], { lapsLeft: 1, raceLaps: 112, rivals: [] }).rows.filter((r) => !r.us);
+	// Race 1, lap 32: #117 is 8.7 s behind and quicker, catching in about 9 laps before our stop 18 laps on; #14 pulls away, #92 holds our pace.
+	const cars = watch(1, 32, ['117', '14', '92']);
+	assert.deepStrictEqual(cars.map((c) => [c.car, c.pace.kind, c.pace.call]), [['117', 'closing', 'defend'], ['14', 'pulling-away', 'out-of-reach'], ['92', 'holding', null]]);
+	assert.deepStrictEqual(texts(A.vsAlerts({ cars, nowMs: 0 }, null)), ['#117 closing · catch in ~10 laps']);
+	// The catch falls after the horizon (the flag is a lap away): paceCall says Safe, so no alert.
+	const late = FR.battle(FX.session(1, FX.raceTimeAt(1, '979', 32), { redMist: true }), '979', ['117'], { lapsLeft: 1, raceLaps: 112, rivals: [] }).rows.filter((r) => !r.us);
 	assert.deepStrictEqual([late[0].pace.kind, late[0].pace.call], ['closing', 'safe']);
-	assert.deepStrictEqual(texts(A.vsAlerts({ cars: [{ car: '91', pit: null, laps: 34, stops: 0, pace: late[0].pace }], nowMs: 0 }, null)), []);
+	assert.deepStrictEqual(texts(A.vsAlerts({ cars: [{ car: '117', pit: null, laps: 32, stops: 0, pace: late[0].pace }], nowMs: 0 }, null)), []);
 });
 
 test('vs: closing alerts once per car and stint, across redraws and a reload', () => {
-	const cars = watch(1, 34, ['91']);
+	const cars = watch(1, 32, ['117']);
 	let r = A.vsAlerts({ cars, nowMs: 0 }, null);
 	for (let t = 1000; t < 20000; t += 1000) { r = A.vsAlerts({ cars, nowMs: t }, JSON.parse(JSON.stringify(r.state))); }
 	assert.strictEqual(Object.keys(r.state.events).length, 1);
 	assert.strictEqual(texts(r).length, 1);
 	assert.strictEqual(texts(A.vsAlerts({ cars, nowMs: A.VS_TTL_MS + 5000 }, r.state)).length, 0, 'a shown alert times out and stays out while the same stint goes on');
-	const stinted = cars.map((c) => Object.assign({}, c, { stops: 1 }));
+	const stinted = cars.map((c) => Object.assign({}, c, { stops: (c.stops || 0) + 1 }));
 	assert.strictEqual(texts(A.vsAlerts({ cars: stinted, nowMs: A.VS_TTL_MS + 6000 }, r.state)).length, 1, 'the next stint is a new event');
 });
 

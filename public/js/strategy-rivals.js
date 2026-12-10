@@ -54,7 +54,8 @@
 		cautionStopS: 24,     // a caution's slowest lap this much over the car's usual caution lap: a stop (tuned on the two COTA races of tests/strategy-rivals.test.js, which also score it: in-sample)
 		slowFieldFactor: 1.15 // the field over its green pace by this much: a yellow
 	};
-	var MIN_STINT_LAPS = 3;   // shorter: a penalty or a splash, not a fuel stint
+	// A completed stint this short was a splash, a penalty or a repair: it says nothing about a car's range.
+	var MIN_TANK_LAPS = 8;
 	var MAX_LOSS_MS = 600000; // longer: repairs in the garage, not a stop's loss
 
 	function median(list) { return S.median(list); }
@@ -131,9 +132,6 @@
 		return { ratio: median(ratios), slow: slow, slowMs: slow ? median(slowMs) : null, lowMs: slow ? quantile(slowMs, CAUTION_Q) : null };
 	}
 
-	// Red Mist's red flag code (docs/redmist.md, Flags); its cautions are RWStrategy.isCautionFlag's.
-	var RM_RED = 3;
-
 	/**
 	 * A lap's flag as the run sheet writes it (G, Y, GY, YG, R), for
 	 * RWStrategy.greenLap. With Red Mist's track flag at each crossing: the
@@ -145,7 +143,7 @@
 	 */
 	function lapFlag(x, prev, next) {
 		if (x.seenFlag !== null && x.seenFlag !== undefined) {
-			if (x.seenFlag === RM_RED) { return 'R'; }
+			if (S.trackFlagKind(x.seenFlag) === 'red') { return 'R'; }
 			var now = S.isCautionFlag(x.seenFlag);
 			var before = !!(prev && prev.seenFlag !== null && S.isCautionFlag(prev.seenFlag));
 			return now && before ? 'Y' : now ? 'GY' : before ? 'YG' : 'G';
@@ -196,6 +194,13 @@
 			x.flag = lapFlag(x, prev, next);
 			x.afterPit = !!(prev && prev.pit);
 			x.green = S.greenLap({ lap: x.lap, flag: x.flag, lapMs: x.lapMs, pit: x.pit, afterPit: x.afterPit });
+		});
+		// A stop under a caution, or as one came out or ended, was cheap: the car chose it, its tank did not.
+		var flagOf = {};
+		laps.forEach(function (x) { flagOf[x.lap] = x.flag; });
+		stops.forEach(function (st) {
+			st.caution = !!st.yellow;
+			for (var n = st.lap; n <= st.lastLap; n++) { if (flagOf[n] && flagOf[n] !== 'G') { st.caution = true; } }
 		});
 		var green = laps.filter(function (x) { return x.green; });
 		var pace = median(green.slice(-10).map(function (x) { return x.lapMs; }));
@@ -259,23 +264,46 @@
 	}
 
 	/**
-	 * Stints from the stops seen: completed lengths (laps), laps since the
-	 * last stop, and whether that count is exact. Race Monitor sends no lap
-	 * history on connecting, so a car first seen after lap 1 (the page was
-	 * opened or reloaded mid-race) starts on a stint of unknown length: it
-	 * isn't a completed stint, and until its first stop is seen, "since" is
-	 * only a lower bound (laps seen).
+	 * A car's stints from its stops ([{lap, lastLap}], in lap order), for every
+	 * window that counts them: { stints: [{from, to, laps, complete, known}],
+	 * since, sinceKnown }.
+	 * A stint runs from the pit-out lap to the pit-in lap, both counted: it
+	 * ends on the lap holding its stop (lastLap: Red Mist marks some stops on
+	 * two laps, the first ending in the pit lane; the run sheet's pit row is
+	 * the second) and the next starts on the lap after, so every lap is in
+	 * one stint. greenEnd: ended by a stop under green (stops: {caution}). complete: ended by a stop. known: its start
+	 * was seen. Race Monitor sends no lap history on connecting, so a car first
+	 * seen after lap 1 starts on a stint of unknown length.
+	 * since: laps run in the current stint to lastLap; sinceKnown false while it
+	 * is only a lower bound (no stop seen, and the start was missed).
 	 */
-	function stints(stops, laps, firstLap) {
-		var known = firstLap !== null && firstLap <= 1;
-		var from = known ? 0 : (firstLap || 1) - 1;
-		var done = [];
-		stops.forEach(function (st) {
-			if (known) { done.push(st.lap - from); }
+	function stintBounds(stops, firstLap, lastLap) {
+		var known = firstLap !== null && firstLap !== undefined && firstLap <= 1;
+		var from = known ? 1 : (firstLap || 1);
+		var out = [];
+		(stops || []).forEach(function (st) {
+			if (st.lastLap < from) { return; }
+			out.push({ from: from, to: st.lastLap, laps: st.lastLap - from + 1, complete: true, known: known, greenEnd: !st.caution });
 			known = true;
-			from = st.lastLap;
+			from = st.lastLap + 1;
 		});
-		return { done: done, since: Math.max((laps || 0) - from, 0), sinceKnown: known };
+		var since = Math.max((lastLap || 0) - from + 1, 0);
+		if (since > 0) { out.push({ from: from, to: lastLap, laps: since, complete: false, known: known, greenEnd: false }); }
+		return { stints: out, since: since, sinceKnown: known };
+	}
+
+	/**
+	 * The completed stints that show a car's range: whole (start seen), ended by a stop under green, and MIN_TANK_LAPS
+	 * or longer. A stint cut short by a caution stop is not one: it only shows the car can run at least that far
+	 * (cautionFloor).
+	 */
+	function tankLengths(bounds) {
+		return bounds.stints.filter(function (x) { return x.complete && x.known && x.greenEnd && x.laps >= MIN_TANK_LAPS; }).map(function (x) { return x.laps; });
+	}
+
+	/** The longest whole stint that a caution stop cut short (0 for none): the car's range is at least this. */
+	function cautionFloor(bounds) {
+		return bounds.stints.reduce(function (m, x) { return x.complete && x.known && !x.greenEnd ? Math.max(m, x.laps) : m; }, 0);
 	}
 
 	/** Race time left: from the flag time given, else Race Monitor's time to go, else the sheet's. */
@@ -320,8 +348,8 @@
 
 		var rows = classCars.map(function (c, i) {
 			var h = hist[i];
-			var st = stints(h.stops, c.laps, h.firstLap);
-			var full = st.done.filter(function (n) { return n >= MIN_STINT_LAPS; });
+			var st = stintBounds(h.stops, h.firstLap, c.laps);
+			var full = tankLengths(st);
 			var typical = full.length ? median(full) : (plan.lapsPerTank ? Math.floor(plan.lapsPerTank) : null);
 			var isUs = c === us;
 			var paceS = h.greenMs ? h.greenMs / 1000 : (isUs ? ourPaceS : null);
@@ -619,6 +647,10 @@
 	return {
 		analyse: analyse,
 		histories: histories,
+		stintBounds: stintBounds,
+		tankLengths: tankLengths,
+		cautionFloor: cautionFloor,
+		MIN_TANK_LAPS: MIN_TANK_LAPS,
 		yellowPitValue: yellowPitValue,
 		render: render,
 		planFromForecast: planFromForecast,

@@ -222,6 +222,28 @@ check($u[$t1]['laps'] === 3, 'run sheet: the old tire gets laps 1-3 (the in-lap 
 check($u[$t2]['laps'] === 2, 'run sheet: the new tire counts from the lap after the stop');
 check(abs($u[$t2]['km'] - 2 * 5.0) < 0.001, 'run sheet tire distance uses the session layout length');
 
+// The parts list and the part page read a part's life and sessions the same way. $t3 sits on the car at RR through
+// the sheet's session, but the sheet logged only FL tires: the session is not $t3's, on either page.
+$t3 = $a->insert('parts', ['part_type_id' => $tireType, 'serial' => 'RS-3', 'initial_km' => 0, 'life_km' => 10]);
+$a->insert('installations', ['part_id' => $t3, 'asset_id' => $car, 'position' => 'RR', 'installed_at' => '2026-07-01 00:00:00']);
+$gaPart = fn (string $id) => (new \RaceWorks\Controllers\GarageController())->part(new \RaceWorks\Core\Request('GET', '/parts/' . $id), $id);
+$gaList = fn () => (new \RaceWorks\Controllers\GarageController())->index(new \RaceWorks\Core\Request('GET', '/garage'));
+$gaBar = function (string $html, string $serial): string {
+	$at = strpos($html, '>' . $serial . '<');
+	return $at !== false && preg_match('/class="pct-bar([^"]*)"/', substr($html, $at), $m) ? trim($m[1]) : '?';
+};
+$gaFigure = fn (string $html) => preg_match('/<div class="figure([^"]*)"><span class="val">\d+<small>%/', $html, $m) ? trim($m[1]) : '?';
+foreach ([[8.9, ''], [9.0, 'warn'], [10.0, 'over'], [12.0, 'over']] as [$km, $want]) {
+	$a->update('parts', $t3, ['initial_km' => $km]);
+	$gaSeen = [$gaBar($gaList(), 'RS-3'), $gaFigure($gaPart($t3))];
+	check($gaSeen === [$want, $want], 'part life at ' . ($km * 10) . '%: list and part page both "' . $want . '" (list "' . $gaSeen[0] . '", part page "' . $gaSeen[1] . '")');
+}
+foreach ([$t1, $t3] as $gaId) {
+	$gaUsage = $garage->usage([$gaId])[$gaId]['sessions'];
+	check(str_contains($gaPart($gaId), '<span class="sub">' . e(plural($gaUsage, 'session')) . '</span>'),
+		'part page: an install\'s sessions are the part\'s usage (' . plural($gaUsage, 'session') . '), a sheet that logged other tires left out');
+}
+
 // Odometer readings are the truth: a test drive between sessions counts.
 $padType2 = $a->insert('part_types', ['name' => 'Pad (odo)', 'category' => 'brake_pad']);
 $odoPad = $a->insert('parts', ['part_type_id' => $padType2, 'serial' => 'OD-1', 'initial_km' => 0]);
@@ -1351,22 +1373,9 @@ check(count($rows) === 7 && $rows[6]['driver_person_id'] === $tmDrv, 'and the ro
 
 // ── Debrief ──────────────────────────────────────────────────────────────────
 
-$lap = fn (string $flag, ?string $driver, ?int $ms, int $pit = 0, int $excl = 0, ?string $notes = null) => ['flag' => $flag, 'driver_person_id' => $driver, 'lap_ms' => $ms, 'is_pit' => $pit, 'excluded' => $excl, 'notes' => $notes];
-$sum = Debrief::summarize([
-	$lap('P', 'ann', null, 0, 0, 'pace: brakes soft'),
-	$lap('G', 'ann', 101000),
-	$lap('G', 'ann', 99500),
-	$lap('G', 'ann', 98000, 1, 0, 'in: box for fuel'),   // in-lap: counts for best, not the green average
-	$lap('G', 'bob', 120000),                            // out-lap: not in the green average
-	$lap('Y', 'bob', 97000, 0, 1),                      // left out: never the best
-	$lap('G', 'bob', 99000),
-], ['ann' => 'Ann', 'bob' => 'Bob']);
-check($sum['overall']['laps'] === 6, 'debrief: a pace lap isn\'t counted as a lap');
-check($sum['overall']['best_ms'] === 98000 && $sum['overall']['best_lap'] === '3' && $sum['overall']['best_driver'] === 'Ann', 'debrief: best lap, its label and driver follow the run sheet (in-lap counts, a left-out lap doesn\'t)');
-check($sum['overall']['avg_green_ms'] === 99833, 'debrief: average green leaves out pace, in- and out-laps and left-out laps');
-check(count($sum['drivers']) === 2 && $sum['drivers'][0]['name'] === 'Ann' && $sum['drivers'][0]['laps'] === 3 && $sum['drivers'][1]['best_ms'] === 99000,
-	'debrief: per driver, in the order they drove');
-check(array_column($sum['lap_notes'], 'lap') === ['P1', '3'] && $sum['lap_notes'][1]['driver'] === 'Ann', 'debrief: lap notes are listed with the sheet\'s lap labels');
+$lap = fn (string $flag, ?string $driver, ?string $notes = null) => ['flag' => $flag, 'driver_person_id' => $driver, 'lap_ms' => 98000, 'is_pit' => 0, 'notes' => $notes];
+$lapNotes = Debrief::lapNotes([$lap('P', 'ann', 'pace: brakes soft'), $lap('G', 'ann'), $lap('G', 'ann'), $lap('G', 'bob', 'in: box for fuel'), $lap('G', null, 'dropout')], ['ann' => 'Ann', 'bob' => 'Bob']);
+check(array_column($lapNotes, 'lap') === ['P1', '3', '4'] && array_column($lapNotes, 'driver') === ['Ann', 'Bob', 'No driver set'], 'debrief: lap notes are listed with the sheet\'s lap labels');
 
 $d = new Debrief($a);
 $timing->classBest('rm:9:1', 'P1', ['class' => 'GTO', 'ms' => 98500, 'car' => '44', 'name' => 'Ann A']);
@@ -2218,14 +2227,14 @@ check(Live::resolve(db(), 'anything') === null && $a->value('SELECT live_token F
 Live::enable($a, $lvCar);
 $lvCarRow = $a->find('assets', $lvCar);
 $lvToken = $lvCarRow['live_token'];
-check(Live::isToken($lvToken) && $lvCarRow['live_slug'] === '979', 'live: turning it on makes a 32-character token and claims the car\'s number as its name');
+check(\RaceWorks\Core\Token::valid($lvToken) && $lvCarRow['live_slug'] === '979', 'live: turning it on makes a 32-character token and claims the car\'s number as its name');
 check(Live::resolve(db(), $lvToken)['id'] === $lvCar && Live::resolve(db(), '979')['id'] === $lvCar && Live::resolve(db(), $lvToken, true)['id'] === $lvCar && Live::resolve(db(), '979', true) === null, 'live: the token or the name finds the car; the overlay takes the token only');
 Live::enable($a, $lvCar);
 check($a->value('SELECT live_token FROM assets WHERE team_id = :team_id AND id = :id', ['id' => $lvCar]) === $lvToken, 'live: turning it on again keeps the token');
 $lvCarB = $b->insert('assets', ['kind' => 'car', 'nickname' => 'B 979', 'base_km' => 0, 'default_number' => '979']);
 Live::enable($b, $lvCarB);
 $lvB = $b->find('assets', $lvCarB);
-check($lvB['live_slug'] === null && Live::isToken($lvB['live_token']) && Live::resolve(db(), '979')['id'] === $lvCar, 'live: a number another team already uses is not claimed, and it still names the first car');
+check($lvB['live_slug'] === null && \RaceWorks\Core\Token::valid($lvB['live_token']) && Live::resolve(db(), '979')['id'] === $lvCar, 'live: a number another team already uses is not claimed, and it still names the first car');
 check(Live::slugTaken('979', $lvCarB) && !Live::slugTaken('979', $lvCar) && Live::cleanSlug(str_repeat('a', 32)) === null && Live::cleanSlug('Bad Name') === null && Live::cleanSlug(' 979 ') === '979', 'live: names are unique across teams and can\'t look like a token');
 check(Live::resolve(db(), str_repeat('0', 32)) === null && Live::resolve(db(), 'nope') === null && Live::resolve(db(), "979'; --") === null, 'live: unknown links find nothing');
 
@@ -2263,6 +2272,21 @@ $lvLeaky = array_filter($lvAllKeys($lv), fn ($k) => preg_match('/fuel|pit|strate
 check($lvLeaky === [], 'live JSON: no field is named for fuel, pit, strategy, tires or another channel');
 check(!preg_match('/dash_fuel|61\.5|OilTemp|SECRETNOTE|LIVEKEY|rwt_|podium/i', $lvJson), 'live JSON: no fuel level, other channel value, note or Podium device appears');
 check(!str_contains($lvJson, $lvToken) && !str_contains($lvJson, $teamA), 'live JSON: neither the token nor the team\'s id is in it');
+
+// "The car's event is on now" is one rule for the live page and the stream: the event's dates in its own zone, a day's
+// grace. An event at a Chicago track ended Dec 7; at 01:00 UTC on Dec 9 it is still Dec 8 in Chicago, so it is on.
+$ceTrack = $a->insert('tracks', ['name' => 'Chicago test track', 'timezone' => 'America/Chicago']);
+$ceCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Zone car', 'base_km' => 0, 'default_number' => '500']);
+$ceEvent = $a->insert('events', ['name' => 'Chicago weekend', 'start_date' => '2026-12-05', 'end_date' => '2026-12-07', 'track_id' => $ceTrack]);
+$a->insert('event_entries', ['event_id' => $ceEvent, 'asset_id' => $ceCar, 'race_number' => '57']);
+$ceCarRow = $a->find('assets', $ceCar) + ['team_name' => 'Team A'];
+$ceTeamZone = (string) $a->value('SELECT timezone FROM teams WHERE id = :team_id');
+$ceAt = fn (string $utc) => [
+	Live::payload($a, $ceCarRow, (int) (strtotime($utc . ' UTC') * 1000))['car']['number'],
+	\RaceWorks\Stream::zoneFor($a, $ceCar, $utc),
+];
+check($ceAt('2026-12-09 01:00:00') === ['57', 'America/Chicago'], 'event on now: Dec 8 evening in Chicago (Dec 9 UTC) is inside the grace day, for the live page and the stream: ' . json_encode($ceAt('2026-12-09 01:00:00')));
+check($ceAt('2026-12-09 07:00:00') === ['500', $ceTeamZone], 'event on now: past midnight in Chicago on Dec 9 it is over (the car\'s own number, the team\'s zone): ' . json_encode($ceAt('2026-12-09 07:00:00')));
 
 // The flag table's golden vectors, through the PHP readers (tests/flags.test.js runs the same file through the JS ones).
 $flV = json_decode((string) file_get_contents(__DIR__ . '/fixtures/flag-vectors.json'), true);
@@ -3700,6 +3724,7 @@ $tsUser = function (string $role, string $email) use ($teamA) {
 };
 $tsViewer = $tsUser('viewer', 'ts-viewer@example.com');
 $tsEngineer = $tsUser('engineer', 'ts-eng@example.com');
+
 $tsCall = function (string $method, string $path, ?string $session, ?string $key = null, ?string $body = null, array $query = []) {
 	Auth::reset();
 	$_SERVER['HTTP_COOKIE'] = $session !== null ? 'rw_session=' . $session : '';
@@ -3717,10 +3742,19 @@ $tsCall = function (string $method, string $path, ?string $session, ?string $key
 	try {
 		return \RaceWorks\Core\App::handle($req);
 	} catch (\RaceWorks\Core\HttpException $e) {
-		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+		return \RaceWorks\Core\Response::error($e->getMessage(), $e->status);
 	}
 };
 $tsJ = fn ($r) => json_decode($r->body, true);
+
+// A part's status reads the same on every garage page: a retired part still in a set is retired on the set too.
+$psType = $a->insert('part_types', ['name' => 'PS tire', 'category' => 'tire']);
+$psPart = $a->insert('parts', ['part_type_id' => $psType, 'serial' => 'PS-1', 'initial_km' => 0, 'retired_on' => '2026-11-30']);
+$psSet = $a->insert('part_sets', ['part_type_id' => $psType, 'name' => 'PS set']);
+$a->insert('part_set_members', ['set_id' => $psSet, 'part_id' => $psPart, 'slot' => 'FL', 'joined_at' => Time::nowUtc()]);
+$psPage = fn (string $path) => (string) $tsCall('GET', $path, $tsEngineer)->body;
+check(str_contains($psPage('/sets/' . $psSet), 'st-retired') && !str_contains($psPage('/sets/' . $psSet), 'st-spare'), 'part status: a retired part in a set shows Retired on the set page');
+check(str_contains($psPage('/parts/' . $psPart), 'Retired Nov 30, 2026'), 'part status: the part page gives the retired date');
 
 $tsApi = $tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA);
 $tsDocApi = $tsJ($tsApi);
@@ -3785,7 +3819,7 @@ $tsNoCsrf = (function () use ($tsEngineer, $tsTrack, $tsBody) {
 	try {
 		return \RaceWorks\Core\App::handle($req);
 	} catch (\RaceWorks\Core\HttpException $e) {
-		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+		return \RaceWorks\Core\Response::error($e->getMessage(), $e->status);
 	}
 })();
 check($tsNoCsrf->status >= 400 && count($tsJ($tsCall('GET', '/api/tracks/cota.json', null, $rawKeyA))['boundaries']) === 2, 'editor: saving without the form token is refused');
@@ -4084,10 +4118,10 @@ check(str_contains($rmSheet, 'js/msgpack.js') && str_contains($rmSheet, 'js/redm
 	'run sheet: loads the Red Mist client and the source choice, and names both sources');
 $rmEventOnly = $a->insert('events', ['name' => 'Red Mist only', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06', 'redmist_event' => 485]);
 $rmPlanOnly = $a->insert('strategy_plans', ['event_id' => $rmEventOnly, 'name' => 'R', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 150000]);
-$rmBoot = \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
+$rmBoot = \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, null);
 check($rmBoot !== null && $rmBoot['redmist'] === 485 && $rmBoot['race'] === null, 'run sheet: an event with only a Red Mist event has live timing');
 $rmNone = $a->insert('events', ['name' => 'Nothing', 'start_date' => '2026-12-03', 'end_date' => '2026-12-06']);
-check(\RaceWorks\FieldTiming::boot($a->find('events', $rmNone), $a->find('strategy_plans', $rmPlanOnly), null, 0, null) === null, 'run sheet: neither source, no live timing');
+check(\RaceWorks\FieldTiming::boot($a->find('events', $rmNone), $a->find('strategy_plans', $rmPlanOnly), null, null) === null, 'run sheet: neither source, no live timing');
 
 // A Red Mist token for the browser, minted from the team's developer credentials; the secret never leaves the server.
 $rmCfg = new ReflectionProperty(Config::class, 'values');
@@ -4116,9 +4150,9 @@ check($tsCall('GET', '/strategy/' . $rmPlan . '/redmist-token', null)->status !=
 Auth::reset();
 $_SERVER['HTTP_COOKIE'] = '';
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
-$rmBootTok = \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null);
+$rmBootTok = \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, null);
 check($rmBootTok['redmistToken'] === '/strategy/' . $rmPlanOnly . '/redmist-token'
-	&& \RaceWorks\FieldTiming::boot(['redmist_event' => null] + $a->find('events', $rmEvent), $a->find('strategy_plans', $rmPlan), null, 0, null)['redmistToken'] === null,
+	&& \RaceWorks\FieldTiming::boot(['redmist_event' => null] + $a->find('events', $rmEvent), $a->find('strategy_plans', $rmPlan), null, null)['redmistToken'] === null,
 	'run sheet: the boot names the token route when there are credentials and a Red Mist event');
 Config::set($rmCfgSaved + ['redmist' => ['client_id' => 'rw-other-client', 'client_secret' => 'other', 'token_url' => 'https://auth.test/token']]);
 $rmAnswer = ['status' => 200, 'body' => json_encode(['access_token' => 'tok-2', 'expires_in' => 300])];
@@ -4139,7 +4173,7 @@ $rmPosts = [];
 check(str_starts_with(\RaceWorks\RedMistPitStops::url(540, 35), 'http://localhost:8091/status/Exports/GetPitStops?eventId=540&sessionId=35'), 'red mist base: the pit report is read from the configured base');
 check($rmSheetMeta() === 'http://localhost:8091/status', 'red mist base: the page tells its readers the configured base');
 check(\RaceWorks\RedMistToken::get() === null && $rmPosts === []
-	&& \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, 0, null)['redmistToken'] === null,
+	&& \RaceWorks\FieldTiming::boot($a->find('events', $rmEventOnly), $a->find('strategy_plans', $rmPlanOnly), null, null)['redmistToken'] === null,
 	'red mist base: with a stand-in, the credentials are never used and the page reads anonymously');
 \RaceWorks\RedMistToken::$post = null;
 $rmDemoBar = fn () => str_contains($tsCall('GET', '/strategy/' . $rmPlan, $tsEngineer, null, null, ['view' => 'sheet'])->body, 'class="demo-bar"');
@@ -4294,7 +4328,7 @@ $stCall = function (string $method, string $path, ?string $session, ?string $bea
 	try {
 		return \RaceWorks\Core\App::handle($req);
 	} catch (\RaceWorks\Core\HttpException $e) {
-		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+		return \RaceWorks\Core\Response::error($e->getMessage(), $e->status);
 	}
 };
 $stJ = fn ($r) => json_decode($r->body, true);
@@ -4461,7 +4495,7 @@ $stForm = function (string $path, ?string $session, array $post, bool $csrf = tr
 	try {
 		return \RaceWorks\Core\App::handle(new Request('POST', $path, [], $post, $server));
 	} catch (\RaceWorks\Core\HttpException $e) {
-		return \RaceWorks\Core\Response::json(['error' => $e->getMessage()], $e->status);
+		return \RaceWorks\Core\Response::error($e->getMessage(), $e->status);
 	}
 };
 $stConfig = fn (?string $key = null) => $stCall('GET', '/api/stream/' . $stCar . '/config', null, $key ?? $stKey);
@@ -5169,6 +5203,12 @@ check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Fuel | tires 
 
 // ── Several editors on one run sheet: merges, conflicts, presence, the timing writer ──
 require __DIR__ . '/php/integration/record-locking.php';
+
+// ── JSON error replies: a sentence for the person, a code for a script ──
+require __DIR__ . '/php/integration/json-errors.php';
+
+// ── The debrief shows the run sheet's own figures ──
+require __DIR__ . '/php/integration/debrief-summary.php';
 
 // ── Members: who may change, reset or remove whom ──
 

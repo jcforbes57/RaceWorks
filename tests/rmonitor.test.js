@@ -150,8 +150,8 @@ test('fmtGap: laps down as "+N laps", behind +s, ahead with a true minus, never 
 	assert.strictEqual(R.fmtGap(2, 1), '+1 lap');
 	assert.strictEqual(R.fmtGap(2, 3), '+3 laps');
 	assert.strictEqual(R.fmtGap(-2, -2), '\u22122 laps', 'a car a lap ahead reads with a minus');
-	assert.strictEqual(R.fmtGap(0, 0), '\u00b10.0');
-	assert.strictEqual(R.fmtGap(0.04, 0), '\u00b10.0');
+	assert.strictEqual(R.fmtGap(0, 0), '0.0');
+	assert.strictEqual(R.fmtGap(0.04, 0), '0.0');
 	assert.strictEqual(R.fmtGap(null, 0), '');
 	assert.strictEqual(R.fmtGap(undefined, 0), '');
 	assert.strictEqual(R.fmtGap(1.234, 0, 2), '+1.23');

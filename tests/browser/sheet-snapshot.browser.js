@@ -162,7 +162,8 @@ async function snapshot(browser, label) {
 				const module = { exports: {} };
 				new Function('module', 'require', fx)(module, req);
 				const FX = module.exports;
-				const session = FX.session(race, FX.raceTimeAt(race, '979', lap), { redMist: true, gps: true });
+				const atMs = FX.raceTimeAt(race, '979', lap);
+				const session = FX.session(race, atMs, { redMist: true, gps: true, startedAt: Date.now() - atMs });
 				return { read: () => ({ session, car: '979', ours: ['979'], live: true, stale: false, source: 'redmist', reason: '', sourceName: 'Red Mist' }), session: () => session };
 			};
 			Object.defineProperty(window, 'RWField', {
@@ -202,6 +203,11 @@ async function snapshot(browser, label) {
 	if (banner) { errors.push('banner: ' + banner); }
 	const html = await page.evaluate(SERIALIZE);
 	if (field && label.endsWith('screen') && WAITING.test(html)) { errors.push('a window waits for live timing: ' + html.match(new RegExp('.*(' + WAITING.source + ').*'))[0].slice(0, 200)); }
+	// The field is a race in progress at the page's clock: the Strategy panel's driver paces are lap times, not hours.
+	if (field && label.endsWith('screen')) {
+		const paces = await page.evaluate(() => [...document.querySelectorAll('#sp-drivers tbody tr')].map((tr) => tr.children[3] ? tr.children[3].textContent : '').filter(Boolean));
+		paces.filter((t) => !/^\d{1,2}:\d\d\.\d/.test(t)).forEach((t) => errors.push('Driver choice pace is not a lap time: ' + t));
+	}
 	await context.close();
 	return { html, errors };
 }

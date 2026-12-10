@@ -24,7 +24,7 @@ final class SettingsController {
 		$plan = $this->plan($id);
 		$mode = (string) ($request->json()['fueling'] ?? '');
 		if (!in_array($mode, ['rig', 'jugs'], true)) {
-			return Response::json(['error' => 'fueling must be rig or jugs'], 422);
+			return Response::error('Fueling is the rig or jugs.', 422);
 		}
 		$base = Concurrency::base($request->json());
 		try {

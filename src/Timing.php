@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace RaceWorks;
 
+use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Uuid;
 
@@ -712,13 +713,10 @@ final class Timing {
 			$maxSeq = $rows ? (int) max(array_column($rows, 'seq')) : 0;
 			$seq = $target !== null ? (int) $target['seq'] : null;
 			if ($seq === null) {
-				$keys = [];
-				foreach ($this->sessionKeys((string) $t['asset_id'], (string) $t['session_key']) as $i => $k) {
-					$keys['session' . $i] = $k;
-				}
+				[$in, $keys] = Db::inList($this->sessionKeys((string) $t['asset_id'], (string) $t['session_key']), 'session');
 				$prev = $this->s->one(
 					'SELECT sl.seq, tl.lap_no FROM strategy_laps sl JOIN timing_laps tl ON tl.id = sl.timing_lap_id AND tl.team_id = sl.team_id
-					 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND tl.session_key IN (:' . implode(', :', array_keys($keys)) . ') AND tl.lap_no < :lap
+					 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND tl.session_key IN (' . $in . ') AND tl.lap_no < :lap
 					 ORDER BY tl.lap_no DESC LIMIT 1',
 					['plan' => $planId, 'lap' => $t['lap_no']] + $keys,
 				);

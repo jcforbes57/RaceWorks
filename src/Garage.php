@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace RaceWorks;
 
+use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
 
 /**
@@ -20,7 +21,28 @@ use RaceWorks\Core\Scope;
  * query, so a list of 200 tires costs a handful of queries, not 200 each.
  */
 final class Garage {
+	/** Share of expected life at which a part reads "near" (1.0 and over: "over"). */
+	public const LIFE_NEAR = 0.9;
+
+	/** Session s ran on installation i's car while the part was on it. */
+	private const IN_WINDOW = 's.asset_id = i.asset_id AND s.team_id = i.team_id AND s.starts_at >= i.installed_at
+		AND (i.removed_at IS NULL OR s.starts_at < i.removed_at)';
+
+	/** Session s has a run sheet that logged tires: its tires' and wheels' laps come from the sheet, not the install history. */
+	private const SHEET_TIRES = 'EXISTS (SELECT 1 FROM strategy_plans sp WHERE sp.session_id = s.id AND sp.team_id = s.team_id
+		AND EXISTS (SELECT 1 FROM strategy_tire_laps tl WHERE tl.plan_id = sp.id))';
+
 	public function __construct(private Scope $scope) {
+	}
+
+	/** Where a part is in its expected life: null (no life set), 'ok', 'near' (LIFE_NEAR and over) or 'over' (all of it). */
+	public static function lifeState(?float $pct): ?string {
+		return match (true) {
+			$pct === null => null,
+			$pct >= 1 => 'over',
+			$pct >= self::LIFE_NEAR => 'near',
+			default => 'ok',
+		};
 	}
 
 	public static function make(): self {
@@ -28,18 +50,6 @@ final class Garage {
 	}
 
 	/** Builds ":p0, :p1, ..." and the matching params for an IN (...) list. */
-	private static function in(array $ids, string $prefix = 'p'): array {
-		$ids = array_values(array_unique($ids));
-		if (!$ids) {
-			return ['NULL', []];
-		}
-		$params = [];
-		foreach ($ids as $i => $id) {
-			$params[$prefix . $i] = $id;
-		}
-		return [':' . implode(', :', array_keys($params)), $params];
-	}
-
 	/**
 	 * Usage since install (excludes initial_km), keyed by part id.
 	 *
@@ -53,7 +63,7 @@ final class Garage {
 	 * @return array<string, array{km: float, laps: int, sessions: int}>
 	 */
 	public function usage(array $partIds, ?string $until = null): array {
-		[$in, $params] = self::in($partIds);
+		[$in, $params] = Db::inList($partIds);
 		$this->odometer = new Odometer($this->scope);   // fresh: data may have changed since the last call
 		$out = $this->counts($partIds, $in, $params, $until);
 		foreach ($this->odometerKm($partIds, $in, $params, $until) as $id => $km) {
@@ -88,9 +98,7 @@ final class Garage {
 		$sheetSessions = [];
 		foreach ($this->scope->all(
 			"SELECT s.id, s.asset_id, s.starts_at FROM track_sessions s
-			 WHERE s.team_id = :team_id AND EXISTS (
-				SELECT 1 FROM strategy_plans sp WHERE sp.session_id = s.id AND sp.team_id = s.team_id
-				AND EXISTS (SELECT 1 FROM strategy_tire_laps tl WHERE tl.plan_id = sp.id))"
+			 WHERE s.team_id = :team_id AND " . self::SHEET_TIRES
 		) as $row) {
 			$sheetSessions[$row['asset_id']][] = $row;
 		}
@@ -163,18 +171,10 @@ final class Garage {
 			 FROM installations i
 			 JOIN parts p ON p.id = i.part_id
 			 JOIN part_types pt ON pt.id = p.part_type_id
-			 JOIN track_sessions s
-				ON s.asset_id = i.asset_id
-				AND s.team_id = i.team_id
-				AND s.starts_at >= i.installed_at
-				AND (i.removed_at IS NULL OR s.starts_at < i.removed_at)
+			 JOIN track_sessions s ON " . self::IN_WINDOW . "
 			 LEFT JOIN track_layouts l ON l.id = s.layout_id
 			 WHERE i.team_id = :team_id AND i.part_id IN ({$in}){$cut}
-				AND NOT (pt.category IN ('tire', 'wheel') AND EXISTS (
-					SELECT 1 FROM strategy_plans sp
-					WHERE sp.session_id = s.id AND sp.team_id = s.team_id
-					AND EXISTS (SELECT 1 FROM strategy_tire_laps tl WHERE tl.plan_id = sp.id)
-				))
+				AND NOT (pt.category IN ('tire', 'wheel') AND " . self::SHEET_TIRES . ")
 			 GROUP BY i.part_id",
 			$params,
 		);
@@ -223,9 +223,55 @@ final class Garage {
 		return $out;
 	}
 
+	/**
+	 * Sessions per installation, counted the way usage() counts a part's:
+	 * the car's sessions while the part was on it, except that a tire or
+	 * wheel gets a session whose run sheet logged tires only when the sheet
+	 * logged it (a wheel: the tire mounted on it). Keyed by installation id.
+	 *
+	 * @return array<string, int>
+	 */
+	public function installSessions(array $installIds): array {
+		[$in, $params] = Db::inList($installIds);
+		$out = array_fill_keys($installIds, 0);
+		$rows = $this->scope->all(
+			"SELECT i.id, COUNT(s.id) AS n
+			 FROM installations i
+			 JOIN parts p ON p.id = i.part_id
+			 JOIN part_types pt ON pt.id = p.part_type_id
+			 JOIN track_sessions s ON " . self::IN_WINDOW . "
+			 WHERE i.team_id = :team_id AND i.id IN ({$in})
+				AND NOT (pt.category IN ('tire', 'wheel') AND " . self::SHEET_TIRES . ")
+			 GROUP BY i.id
+			 UNION ALL
+			 SELECT i.id, COUNT(DISTINCT s.id) AS n
+			 FROM installations i
+			 JOIN strategy_tire_laps tl ON tl.part_id = i.part_id AND tl.team_id = i.team_id
+			 JOIN strategy_plans sp ON sp.id = tl.plan_id
+			 JOIN track_sessions s ON s.id = sp.session_id AND " . self::IN_WINDOW . "
+			 WHERE i.team_id = :team_id AND i.id IN ({$in})
+			 GROUP BY i.id
+			 UNION ALL
+			 SELECT i.id, COUNT(DISTINCT s.id) AS n
+			 FROM installations i
+			 JOIN tire_mounts tm ON tm.wheel_part_id = i.part_id AND tm.team_id = i.team_id
+			 JOIN strategy_tire_laps tl ON tl.part_id = tm.tire_part_id AND tl.team_id = tm.team_id
+			 JOIN strategy_plans sp ON sp.id = tl.plan_id
+			 JOIN track_sessions s ON s.id = sp.session_id AND " . self::IN_WINDOW . "
+				AND tm.mounted_at <= s.starts_at AND (tm.dismounted_at IS NULL OR tm.dismounted_at > s.starts_at)
+			 WHERE i.team_id = :team_id AND i.id IN ({$in})
+			 GROUP BY i.id",
+			$params,
+		);
+		foreach ($rows as $r) {
+			$out[$r['id']] += (int) $r['n'];
+		}
+		return $out;
+	}
+
 	/** Open installations: where each part is right now. */
 	public function locations(array $partIds): array {
-		[$in, $params] = self::in($partIds);
+		[$in, $params] = Db::inList($partIds);
 		$rows = $this->scope->all(
 			"SELECT i.id, i.part_id, i.asset_id, i.position, i.installed_at, a.nickname
 			 FROM installations i JOIN assets a ON a.id = i.asset_id
@@ -237,7 +283,7 @@ final class Garage {
 
 	/** Current set membership for each part. */
 	public function sets(array $partIds): array {
-		[$in, $params] = self::in($partIds);
+		[$in, $params] = Db::inList($partIds);
 		$rows = $this->scope->all(
 			"SELECT m.id AS member_id, m.part_id, m.set_id, m.slot, ps.name
 			 FROM part_set_members m JOIN part_sets ps ON ps.id = m.set_id
@@ -252,7 +298,7 @@ final class Garage {
 	 * [part_id => {mount_id, partner_id, partner_serial, partner_set_id, partner_set, since}].
 	 */
 	public function mounts(array $partIds): array {
-		[$in, $params] = self::in($partIds);
+		[$in, $params] = Db::inList($partIds);
 		$rows = $this->scope->all(
 			"SELECT tm.id, tm.tire_part_id, tm.wheel_part_id, tm.mounted_at,
 				t.serial AS tire_serial, w.serial AS wheel_serial,
@@ -296,7 +342,7 @@ final class Garage {
 
 	/** Most recent wear reading for each part. */
 	public function latestWear(array $partIds): array {
-		[$in, $params] = self::in($partIds);
+		[$in, $params] = Db::inList($partIds);
 		// Newest reading per part without window functions (older MySQL has none):
 		// join each reading to the part's latest measured_at.
 		$rows = $this->scope->all(
@@ -359,10 +405,11 @@ final class Garage {
 			$life = $p['life_km'] ?? $p['type_life_km'] ?? null;
 			$p['life'] = $life !== null ? (float) $life : null;
 			$p['life_pct'] = $p['life'] ? $p['total_km'] / $p['life'] : null;
+			$p['life_state'] = self::lifeState($p['life_pct']);
 			$p['flags'] = [];
-			if ($p['life_pct'] !== null && $p['life_pct'] >= 1) {
+			if ($p['life_state'] === 'over') {
 				$p['flags'][] = 'Past expected life';
-			} elseif ($p['life_pct'] !== null && $p['life_pct'] >= 0.9) {
+			} elseif ($p['life_state'] === 'near') {
 				$p['flags'][] = 'Near expected life';
 			}
 			if ($p['wear_min'] !== null && $p['min_wear_mm'] !== null && $p['wear_min'] <= (float) $p['min_wear_mm']) {
@@ -392,7 +439,7 @@ final class Garage {
 
 	/** Total track distance for cars: base + every session. */
 	public function assetDistances(array $assetIds): array {
-		[$in, $params] = self::in($assetIds);
+		[$in, $params] = Db::inList($assetIds);
 		$rows = $this->scope->all(
 			"SELECT s.asset_id, COUNT(s.id) AS sessions, COALESCE(SUM(s.laps), 0) AS laps,
 				COALESCE(SUM(" . session_km_sql('s', 'l') . "), 0) AS km, MAX(s.starts_at) AS last_run

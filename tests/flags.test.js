@@ -54,6 +54,14 @@ test('the engine reads caution and band from the table', () => {
 	});
 });
 
+test('Red Mist\'s flag codes read through the table: their kind, and the engine\'s caution test (tests/fixtures/flag-vectors.json)', () => {
+	V.redmist.forEach((v) => {
+		assert.strictEqual(F.kind(F.redMist(v.code)), v.kind, 'code ' + v.code);
+		assert.strictEqual(S.trackFlagKind(v.code), v.kind, 'code ' + v.code);
+		assert.strictEqual(S.isCautionFlag(v.code), v.caution, 'code ' + v.code);
+	});
+});
+
 test('precedence: every decide vector', () => {
 	V.decide.forEach((v) => {
 		const d = F.decide({ official: v.official, ft200: v.ft200, code35: v.code35, officialFresh: v.officialFresh, carNo: v.carNo });

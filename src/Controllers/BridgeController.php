@@ -44,26 +44,26 @@ final class BridgeController {
 		}
 		$body = $request->body();
 		if (strlen($body) > $maxBytes) {
-			return Response::json(['error' => 'Request too large; send smaller batches.'], 413);
+			return Response::error('Request too large; send smaller batches.', 413);
 		}
 		$data = Telemetry::decodeBody($body, $request->header('Content-Encoding'));
 		if ($data === null) {
-			return Response::json(['error' => 'Body is not JSON (or gzip-compressed JSON), or is over 10 MB unzipped.'], 400);
+			return Response::error('Body is not JSON (or gzip-compressed JSON), or is over 10 MB unzipped.', 400);
 		}
 		if ($maxBytes < self::MAX_BODY_BYTES && strlen((string) json_encode($data)) > $maxBytes) {
-			return Response::json(['error' => 'Request too large.'], 413);
+			return Response::error('Request too large.', 413);
 		}
 		try {
 			return Response::json($run($bridge, $data));
 		} catch (\InvalidArgumentException $e) {
-			return Response::json(['error' => $e->getMessage()], 400);
+			return Response::error($e->getMessage(), 400);
 		}
 	}
 
 	private function bridge(Request $request): Bridge|Response {
 		$key = Telemetry::keyFor(db(), $request->header('X-Podium-Tap-Key'));
 		if ($key === null) {
-			return Response::json(['error' => 'Unknown or revoked telemetry key.'], 401);
+			return Response::error('Unknown or revoked telemetry key.', 401);
 		}
 		return new Bridge(new Scope(db(), $key['team_id'], null));
 	}

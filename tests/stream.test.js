@@ -254,7 +254,7 @@ test('sentinel: Apply names the stream risk while the car feed is up, or after a
 test('ago: seconds, minutes, hours', () => {
 	assert.strictEqual(C.ago(30), '30 s ago');
 	assert.strictEqual(C.ago(600), '10 min ago');
-	assert.strictEqual(C.ago(7200), '2.0 h ago');
+	assert.strictEqual(C.ago(7200), '2 h ago');
 	assert.strictEqual(C.ago(null), 'never');
 });
 

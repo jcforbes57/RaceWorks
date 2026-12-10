@@ -140,6 +140,11 @@ function e(mixed $value): string {
 	return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+/** The class a part's life state (Garage::lifeState) adds to its bar or figure: ' warn' near the end, ' over' past it. */
+function life_class(?string $state): string {
+	return ['near' => ' warn', 'over' => ' over'][$state] ?? '';
+}
+
 /** Escape text and keep its line breaks. */
 function e_lines(?string $text): string {
 	return nl2br(e($text), false);
@@ -539,6 +544,18 @@ function fmt_date(?string $date, string $format = 'M j, Y'): string {
 	}
 	$ts = strtotime($date);
 	return $ts === false ? '' : date($format, $ts);
+}
+
+/**
+ * A part's status badge from Garage::parts(): on a car (its nickname and position), retired, or spare.
+ * long: the part page's wording, "On 979 FL" and the retired date.
+ */
+function part_status_badge(array $part, bool $long = false): string {
+	return match ($part['status']) {
+		'installed' => '<span class="st st-installed">' . ($long ? 'On ' : '') . e($part['location']['nickname'] . ' ' . $part['location']['position']) . '</span>',
+		'retired' => '<span class="st st-retired">Retired' . ($long && $part['retired_on'] ? ' ' . e(fmt_date($part['retired_on'])) : '') . '</span>',
+		default => '<span class="st st-spare">Spare</span>',
+	};
 }
 
 /** Event date range: "Dec 2–7, 2026", "Nov 30 – Dec 2, 2026". */

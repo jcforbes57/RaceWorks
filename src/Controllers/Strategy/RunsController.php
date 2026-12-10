@@ -5,6 +5,7 @@ namespace RaceWorks\Controllers\Strategy;
 
 use RaceWorks\Concurrency;
 use RaceWorks\ConflictException;
+use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\RunSheetTires;
@@ -28,7 +29,7 @@ final class RunsController {
 	 */
 	public function saveRun(Request $request, string $id): Response {
 		if (!can('strategy.edit') && !can('garage.edit')) {
-			return Response::json(['error' => 'forbidden'], 403);
+			throw new HttpException(403);
 		}
 		$plan = $this->plan($id);
 		$body = $request->json();

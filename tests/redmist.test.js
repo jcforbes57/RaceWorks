@@ -166,7 +166,9 @@ test('a new session id starts afresh; flags read in Race Monitor\'s words; pract
 	const car = (n, best) => { const a = new Array(73).fill(null); a[2] = n; a[4] = 'GTO'; a[5] = best; return a; };
 	s.applyCarPatches([car('1', '00:02:35.000'), car('2', '00:02:31.000'), car('3', '')], START);
 	assert.deepStrictEqual(s.order('GTO').map((c) => c.number), ['2', '1', '3']);
-	assert.deepStrictEqual(Object.values(RM.FLAGS).includes('Code 60'), true);
+	p[15] = 8;
+	s.applyState(p, START);
+	assert.strictEqual(s.flag, 'Code 60', 'Red Mist\'s codes read as Race Monitor\'s words');
 });
 
 test('the race clock gives the session start: the earliest now minus race time', () => {

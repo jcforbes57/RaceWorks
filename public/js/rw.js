@@ -232,13 +232,25 @@
 		if (key.list !== undefined) { return document.querySelectorAll('[data-list]')[key.list] || null; }
 		return shown(formsWith(key.action)[key.n] || null);
 	}
+	/**
+	 * Whether el moves when the page's content does. A form in a closed <details> still has a box in Chrome, and one
+	 * in a fixed or sticky bar stays put while the content under it moves: neither shows where the content went.
+	 */
+	function movesWithContent(el) {
+		if (el.closest('details:not([open])')) { return false; }
+		for (var n = el; n && n !== document.body; n = n.parentElement) {
+			var pos = window.getComputedStyle(n).position;
+			if (pos === 'fixed' || pos === 'sticky') { return false; }
+		}
+		return true;
+	}
 	/** Something on screen near form and where it is now, to keep it there after the page changes. */
 	function anchorOf(form) {
 		var sent = form && form.getAttribute && document.body.contains(form) ? shown(form) : null;
 		var sentTop = sent ? sent.getBoundingClientRect().top : Infinity;
 		var best = null, bestTop = 0;
 		Array.prototype.forEach.call(document.querySelectorAll('form[action]'), function (f) {
-			if (f === form || !f.getClientRects().length) { return; }
+			if (f === form || !f.getClientRects().length || !movesWithContent(f)) { return; }
 			var top = f.getBoundingClientRect().top;
 			if (top < 0 || top >= sentTop) { return; }
 			if (!best || (sent ? top > bestTop : top < bestTop)) { best = f; bestTop = top; }

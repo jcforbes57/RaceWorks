@@ -38,34 +38,33 @@ window.RWSheetParts.sync = function (P) {
 		return copy;
 	}
 
-	// Best lap and measured fuel per lap, as in the Stats table, sent with each
-	// lap save so the car's history can show them.
+	// The sheet's figures (best lap, measured fuel, the session per driver), sent with each lap save so the car's
+	// history and the event debrief show them (RWStrategy.sheetSummary).
 	function summary() {
 		try {
-			var o = S.stats(state.plan, merged()).overall;
-			return { best_ms: o.bestMs, avg_green_ms: o.avgGreenMs, fuel_per_lap_l: o.fuelPerLap, fuel_laps: o.fuelLaps };
+			return S.sheetSummary(state.plan, merged());
 		} catch (e) {
 			return null;
 		}
 	}
 
-	// Stored summary out of date (sheet made before it was kept, or settings
-	// changed the fuel sums)? Send it once; lap saves keep it current after that.
+	// Stored summary from an older revision (laps filled while no sheet was open, settings changed the sums, a sheet
+	// made before it was kept)? Send it once per revision; lap saves keep it current after that.
 	var summarySent = null;
 	function checkSummary() {
 		if (!boot.canEdit || Object.keys(state.outbox).length) { return; }
+		var p = state.plan;
+		var rev = state.revision;
+		if (p.summary_rev !== null && p.summary_rev !== undefined && Number(p.summary_rev) === rev) { return; }
 		var now = summary();
 		if (!now) { return; }
-		var p = state.plan;
-		var same = function (a, b, tol) { return (a === null || a === undefined) ? (b === null || b === undefined) : (b !== null && b !== undefined && Math.abs(a - b) <= tol); };
-		var stored = function (v) { return v === null || v === undefined || v === '' ? null : Number(v); };
-		if (same(now.best_ms, stored(p.summary_best_ms), 0.5) && same(now.avg_green_ms, stored(p.summary_avg_green_ms), 0.5) && same(now.fuel_per_lap_l, stored(p.summary_fuel_per_lap_l), 0.0001)) { return; }
-		var key = JSON.stringify(now);
+		var key = rev + ' ' + JSON.stringify(now);
 		if (summarySent === key) { return; }
 		summarySent = key;
 		// rev: the sheet as worked out; the server keeps it only while that is still the sheet's revision.
-		RW.postJSON('/strategy/' + planId + '/summary', { summary: now, rev: state.revision }).then(function (res) {
+		RW.postJSON('/strategy/' + planId + '/summary', { summary: now, rev: rev }).then(function (res) {
 			if (!res.kept) { summarySent = null; return; }
+			p.summary_rev = rev;
 			p.summary_best_ms = now.best_ms;
 			p.summary_avg_green_ms = now.avg_green_ms;
 			p.summary_fuel_per_lap_l = now.fuel_per_lap_l;

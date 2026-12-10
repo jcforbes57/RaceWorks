@@ -46,7 +46,7 @@ final class TrackMapController {
 			'event' => $event,
 			'car' => $car,
 			// The run sheet's field-timing boot, read-only: this page never posts laps.
-			'fieldTiming' => FieldTiming::boot($event, $plan, $car, 0, null),
+			'fieldTiming' => FieldTiming::boot($event, $plan, $car, null),
 		]);
 	}
 }

@@ -5,6 +5,8 @@ namespace RaceWorks;
 
 use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Time;
+use RaceWorks\Core\Token;
 
 /**
  * The public side of a car: the token and friendly name in its link, and the
@@ -39,18 +41,10 @@ final class Live {
 
 	// ── Links ───────────────────────────────────────────────────────────────
 
-	public static function newToken(): string {
-		return bin2hex(random_bytes(16));
-	}
-
-	public static function isToken(string $key): bool {
-		return (bool) preg_match('/^[a-f0-9]{32}$/', $key);
-	}
-
 	/** A slug as typed → its stored form, or null when it can't be one (also for blank). */
 	public static function cleanSlug(string $raw): ?string {
 		$slug = strtolower(trim($raw));
-		return preg_match('/^[a-z0-9][a-z0-9-]{0,39}$/', $slug) && !self::isToken($slug) ? $slug : null;
+		return preg_match('/^[a-z0-9][a-z0-9-]{0,39}$/', $slug) && !Token::valid($slug) ? $slug : null;
 	}
 
 	/** Make the car's public link (keeps one it has) and, if it has no friendly name, claim its number when nobody else has. */
@@ -61,7 +55,7 @@ final class Live {
 		}
 		$change = [];
 		if ($car['live_token'] === null) {
-			$change['live_token'] = self::newToken();
+			$change['live_token'] = Token::mint();
 		}
 		if ($car['live_slug'] === null && ($slug = self::cleanSlug((string) $car['default_number'])) !== null && !self::slugTaken($slug, $assetId)) {
 			$change['live_slug'] = $slug;
@@ -79,7 +73,7 @@ final class Live {
 
 	/** A new overlay link: the old token stops working. */
 	public static function rotate(Scope $s, string $assetId): void {
-		$s->update('assets', $assetId, ['live_token' => self::newToken()]);
+		$s->update('assets', $assetId, ['live_token' => Token::mint()]);
 		self::forget($assetId);
 	}
 
@@ -90,7 +84,7 @@ final class Live {
 	/** The car (with its team's name) whose public token or friendly name is $key, while its link is on. */
 	public static function resolve(Db $db, string $key, bool $tokenOnly = false): ?array {
 		$key = strtolower($key);
-		if (self::isToken($key)) {
+		if (Token::valid($key)) {
 			$where = 'a.live_token = :k';
 		} elseif (!$tokenOnly && self::cleanSlug($key) === $key) {
 			$where = 'a.live_slug = :k AND a.live_token IS NOT NULL';
@@ -200,13 +194,7 @@ final class Live {
 
 	/** The overlay JSON (contract v1). Absent values are null. */
 	public static function payload(Scope $s, array $car, int $nowMs): array {
-		$entry = $s->one(
-			'SELECT en.race_number, e.id AS event_id, e.track_id FROM event_entries en JOIN events e ON e.id = en.event_id AND e.team_id = en.team_id
-			 WHERE en.team_id = :team_id AND en.asset_id = :a
-			   AND e.start_date <= DATE_ADD(:d, INTERVAL 1 DAY) AND e.end_date >= DATE_SUB(:d, INTERVAL 1 DAY)
-			 ORDER BY e.start_date DESC, e.id LIMIT 1',
-			['a' => $car['id'], 'd' => gmdate('Y-m-d', intdiv($nowMs, 1000))],
-		);
+		$entry = CurrentEvent::entry($s, (string) $car['id'], gmdate('Y-m-d H:i:s', intdiv($nowMs, 1000)));
 		$number = trim((string) ($entry['race_number'] ?? '')) ?: trim((string) $car['default_number']);
 
 		$st = $s->one(
@@ -221,11 +209,8 @@ final class Live {
 		$officialFresh = false;
 		$officialHolds = false;
 		if ($session !== null) {
-			$keys = [];
-			foreach ((new Timing($s))->sessionKeys((string) $car['id'], $session) as $i => $k) {
-				$keys['k' . $i] = $k;
-			}
-			$in = 'session_key IN (:' . implode(', :', array_keys($keys)) . ')';
+			[$in, $keys] = Db::inList((new Timing($s))->sessionKeys((string) $car['id'], $session), 'k');
+			$in = 'session_key IN (' . $in . ')';
 			$lap['last_ms'] = self::int($s->value('SELECT lap_ms FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND ' . $in . ' ORDER BY lap_no DESC LIMIT 1', ['a' => $car['id']] + $keys));
 			$lap['best_ms'] = self::int($s->value('SELECT MIN(lap_ms) FROM timing_laps WHERE team_id = :team_id AND asset_id = :a AND ' . $in, ['a' => $car['id']] + $keys));
 			$cb = $s->one('SELECT best_ms, best_car FROM timing_class_bests WHERE team_id = :team_id AND ' . $in . ' AND class_name = :c ORDER BY best_ms LIMIT 1', ['c' => (string) $st['class_name']] + $keys);
@@ -340,7 +325,7 @@ final class Live {
 		$out['flags']['local'] = Flags::kind($local) !== null || in_array($local, Telemetry::LOCAL_EXTRA_LEVELS, true) ? ucfirst($local) : null;
 
 		$sample = $s->one('SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s ORDER BY at DESC LIMIT 1', ['s' => $session['id']]);
-		$atMs = $sample === null ? null : self::dtMs((string) $sample['at']);
+		$atMs = $sample === null ? null : Time::dbMs((string) $sample['at']);
 		if ($atMs === null || $nowMs - $atMs > self::SAMPLE_FRESH_MS) {
 			return $out;
 		}
@@ -420,11 +405,6 @@ final class Live {
 	}
 
 	/** 'Y-m-d H:i:s.v' (UTC) → ms since 1970. */
-	public static function dtMs(string $dt): int {
-		[$sec, $frac] = array_pad(explode('.', $dt, 2), 2, '0');
-		return strtotime($sec . ' UTC') * 1000 + (int) str_pad(substr($frac, 0, 3), 3, '0');
-	}
-
 	private static function int(mixed $v): ?int {
 		return $v === null || $v === false ? null : (int) $v;
 	}

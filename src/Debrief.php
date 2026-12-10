@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace RaceWorks;
 
+use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
 
 /**
@@ -41,71 +42,35 @@ final class Debrief {
 		$out = [];
 		foreach ($plans as $plan) {
 			$rows = $this->s->all(
-				'SELECT seq, flag, driver_person_id, lap_ms, lap_source, is_pit, excluded, notes FROM strategy_laps
+				'SELECT seq, flag, driver_person_id, lap_ms, is_pit, notes FROM strategy_laps
 				 WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
 				['plan' => $plan['id']],
 			);
-			$out[] = ['plan' => $plan] + self::summarize($rows, $names) + ['class_best' => $this->classBest($plan)];
+			$out[] = ['plan' => $plan, 'figures' => PlanSummary::forDebrief($plan, $names), 'lap_notes' => self::lapNotes($rows, $names), 'class_best' => $this->classBest($plan)];
 		}
 		return $out;
 	}
 
 	/**
-	 * One session's laps summed up: per driver and overall (laps, best and
-	 * its lap, average green lap, drive time) and the laps with a note.
+	 * The laps with a note, labelled as on the sheet (P1, P2 for pace laps, then 1, 2 for race laps).
+	 * The per-driver figures are the sheet's own (PlanSummary).
 	 *
 	 * @param array<int, array> $rows the sheet's rows in order
 	 * @param array<string, string> $names person id → name
 	 */
-	public static function summarize(array $rows, array $names): array {
-		$blank = fn (?string $id, string $name) => ['id' => $id, 'name' => $name, 'laps' => 0, 'best_ms' => null, 'best_lap' => null, 'green_sum' => 0, 'green_n' => 0, 'drive_ms' => 0];
-		$drivers = [];
-		$all = $blank(null, 'All');
+	public static function lapNotes(array $rows, array $names): array {
 		$notes = [];
 		$pace = 0;
 		$race = 0;
-		$prevPit = false;
 		foreach ($rows as $r) {
-			$isPace = $r['flag'] === 'P';
-			$label = $isPace ? 'P' . (++$pace) : (string) (++$race);
-			$id = $r['driver_person_id'];
-			$key = $id ?? '';
-			$drivers[$key] ??= $blank($id, $id === null ? 'No driver set' : ($names[$id] ?? 'Unknown'));
-			$ms = $r['lap_ms'] === null ? null : (int) $r['lap_ms'];
-			$isPit = (int) $r['is_pit'] === 1;
-			if (!$isPace) {
-				foreach ([&$drivers[$key], &$all] as &$b) {
-					$b['laps']++;
-					if ($ms !== null) {
-						$b['drive_ms'] += $ms;
-						if ((int) $r['excluded'] !== 1 && ($b['best_ms'] === null || $ms < $b['best_ms'])) {
-							[$b['best_ms'], $b['best_lap']] = [$ms, $label];
-							$b['best_driver'] = $drivers[$key]['name'];
-						}
-						if ($r['flag'] === 'G' && !$isPit && !$prevPit && (int) $r['excluded'] !== 1) {
-							$b['green_sum'] += $ms;
-							$b['green_n']++;
-						}
-					}
-				}
-				unset($b);
-			}
-			$prevPit = $isPit;
+			$label = $r['flag'] === 'P' ? 'P' . (++$pace) : (string) (++$race);
 			if (trim((string) $r['notes']) !== '') {
-				$notes[] = ['lap' => $label, 'driver' => $drivers[$key]['name'], 'lap_ms' => $ms, 'flag' => $r['flag'], 'is_pit' => $isPit, 'notes' => trim((string) $r['notes'])];
+				$id = $r['driver_person_id'];
+				$notes[] = ['lap' => $label, 'driver' => $id === null ? 'No driver set' : ($names[$id] ?? 'Unknown'), 'lap_ms' => $r['lap_ms'] === null ? null : (int) $r['lap_ms'],
+					'flag' => $r['flag'], 'is_pit' => (int) $r['is_pit'] === 1, 'notes' => trim((string) $r['notes'])];
 			}
 		}
-		$finish = function (array $b): array {
-			$b['avg_green_ms'] = $b['green_n'] ? (int) round($b['green_sum'] / $b['green_n']) : null;
-			unset($b['green_sum']);
-			return $b;
-		};
-		// Drivers in the order they first drove.
-		return [
-			'drivers' => array_values(array_map($finish, array_filter($drivers, fn ($d) => $d['laps'] > 0 || $d['id'] !== null))),
-			'overall' => $finish($all),
-			'lap_notes' => $notes,
-		];
+		return $notes;
 	}
 
 	/**
@@ -124,11 +89,8 @@ final class Debrief {
 		// One session may be known by two keys (Timing aliases), and class bests come under either: the browser's under the
 		// session's key, the bridge's under its source's.
 		$asset = $plan['entry_id'] ? $this->s->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
-		$params = [];
-		foreach ($asset === null ? [(string) $key] : (new Timing($this->s))->sessionKeys((string) $asset, (string) $key) as $i => $k) {
-			$params['session' . $i] = $k;
-		}
-		$sql = 'SELECT * FROM timing_class_bests WHERE team_id = :team_id AND session_key IN (:' . implode(', :', array_keys($params)) . ')';
+		[$in, $params] = Db::inList($asset === null ? [(string) $key] : (new Timing($this->s))->sessionKeys((string) $asset, (string) $key), 'session');
+		$sql = 'SELECT * FROM timing_class_bests WHERE team_id = :team_id AND session_key IN (' . $in . ')';
 		if ($plan['timing_class'] !== null) {
 			$sql .= ' AND class_name = :class';
 			$params['class'] = $plan['timing_class'];

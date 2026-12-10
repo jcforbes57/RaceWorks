@@ -19,14 +19,14 @@ final class RaceMonitorController {
 		$start = $request->str('start');
 		$end = $request->str('end') ?: $start;
 		if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $start) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $end)) {
-			return Response::json(['error' => 'Set the event\'s first and last day first.'], 422);
+			return Response::error('Set the event\'s first and last day first.', 422);
 		}
 		$track = $request->str('track_id') === '' ? null : scope()->one('SELECT name, short_name, timezone FROM tracks WHERE id = :id AND team_id = :team_id', ['id' => $request->str('track_id')]);
 		$series = $request->str('series_id') === '' ? null : scope()->one('SELECT name, short_name FROM series WHERE id = :id AND team_id = :team_id', ['id' => $request->str('series_id')]);
 		$zone = $track['timezone'] ?? tz();
 		$found = RaceMonitorFinder::races();
 		if (isset($found['error'])) {
-			return Response::json(['error' => $found['error']], 502);
+			return Response::error($found['error'], 502);
 		}
 		$races = RaceMonitorFinder::rank($found['races'], [
 			'start_date' => $start, 'end_date' => $end < $start ? $start : $end, 'zone' => $zone,

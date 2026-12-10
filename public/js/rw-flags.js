@@ -62,6 +62,9 @@
 	/** Whether a flag name is a yellow-family caution (Yellow, FCY, Code 35, Code 60): a stop under it is cheap. Red is not: the pits are closed. */
 	function isCaution(name) { return prop(kind(name), 'caution') === true; }
 
+	/** Red Mist's track flag code (a number) as the flag name it stands for ('Code 35' for 7), '' for none or an unknown code. */
+	function redMist(code) { return table.redmist[String(code)] || ''; }
+
 	/**
 	 * The one precedence: the official flag when there is one and it is fresh, else the FT200's. An official flag gives way
 	 * to what its 'yieldsTo' names: Code 35, which the FT200 sees and Race Monitor does not, over green, white and yellow
@@ -111,5 +114,5 @@
 		return { flag: flag, text: kind(flag) === 'checkered' ? 'Checkered' : flag, cls: chipClass(flag) };
 	}
 
-	return { chip: chip, kind: kind, forCar: forCar, prop: prop, isCaution: isCaution, decide: decide, letter: letter, chipClass: chipClass, table: table };
+	return { chip: chip, kind: kind, forCar: forCar, prop: prop, isCaution: isCaution, redMist: redMist, decide: decide, letter: letter, chipClass: chipClass, table: table };
 }));

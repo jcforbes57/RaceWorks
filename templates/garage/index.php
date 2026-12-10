@@ -39,20 +39,14 @@ $unit = distance_unit();
 				<td><?= e($p['type_name']) ?><?php if ($p['size']): ?><span class="sub"><?= e($p['size']) ?></span><?php endif; ?></td>
 				<td class="hide-sm"><?= e(trim($p['brand'] . ' ' . $p['model'])) ?></td>
 				<td>
-					<?php if ($p['status'] === 'installed'): ?>
-						<span class="st st-installed"><?= e($p['location']['nickname']) ?> <?= e($p['location']['position']) ?></span>
-					<?php elseif ($p['status'] === 'retired'): ?>
-						<span class="st st-retired">Retired</span>
-					<?php else: ?>
-						<span class="st st-spare">Spare</span>
-					<?php endif; ?>
+					<?= part_status_badge($p) ?>
 					<?php if ($p['set']): ?><span class="sub"><a href="<?= e(url('/sets/' . $p['set']['set_id'])) ?>"><?= e($p['set']['name']) ?></a><?= $p['set']['slot'] ? ' · ' . e($p['set']['slot']) : '' ?></span><?php endif; ?>
 					<?php if ($p['mount']): ?><span class="sub"><?= $p['category'] === 'tire' ? 'on wheel' : 'tire' ?> <a class="mono" href="<?= e(url('/parts/' . $p['mount']['partner_id'])) ?>"><?= e($p['mount']['partner_serial']) ?></a></span><?php endif; ?>
 				</td>
 				<td class="num">
 					<?= e(fmt_num(\RaceWorks\Core\Units::kmTo($p['total_km'], $unit), 1)) ?>
 					<?php if ($p['life_pct'] !== null): ?>
-						<span class="pct-bar<?= $p['life_pct'] >= 1 ? ' over' : ($p['life_pct'] >= 0.9 ? ' warn' : '') ?>" title="<?= e(round($p['life_pct'] * 100)) ?>% of expected life"><span style="width:<?= e(min(100, round($p['life_pct'] * 100))) ?>%"></span></span>
+						<span class="pct-bar<?= e(life_class($p['life_state'])) ?>" title="<?= e(round($p['life_pct'] * 100)) ?>% of expected life"><span style="width:<?= e(min(100, round($p['life_pct'] * 100))) ?>%"></span></span>
 					<?php endif; ?>
 				</td>
 				<td class="num hide-sm"><?= e($p['usage']['sessions']) ?></td>

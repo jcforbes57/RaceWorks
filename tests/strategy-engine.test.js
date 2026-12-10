@@ -1141,10 +1141,6 @@ test('stop time: nothing to say without a window', () => {
 
 test('caution flag wording', () => {
 	['Yellow', 'FCY', 'Full Course Yellow', 'Code 35', 'caution', 'Code 60', 'code60', 'Purple'].forEach((t) => assert.ok(S.isCautionFlagText(t), t));
-	// Red Mist's flag codes (docs/redmist.md): 2 Yellow, 7 Code 35, 8 Code 60, 12 Yellow are cautions; their names agree with the text test.
-	const names = { 1: 'Green', 2: 'Yellow', 3: 'Red', 4: 'White', 5: 'Finish', 6: 'Black', 7: 'Code 35', 8: 'Code 60', 9: 'Blue', 10: 'Meatball', 11: 'Debris', 12: 'Yellow' };
-	Object.keys(names).forEach((k) => assert.strictEqual(S.isCautionFlag(Number(k)), S.isCautionFlagText(names[k]), k + ' ' + names[k]));
-	assert.deepStrictEqual([2, 7, 8, 12].map(S.isCautionFlag), [true, true, true, true]);
 	assert.deepStrictEqual([S.isCautionFlag('Code 60'), S.isCautionFlag(null), S.isCautionFlag(0)], [true, false, false]);
 	['Green', 'Checkered', 'Black', 'Red', 'Red Flag', 'Debris', '', null].forEach((t) => assert.ok(!S.isCautionFlagText(t), String(t)));
 });
@@ -2253,6 +2249,13 @@ test('parked: the race is over only after two laps without a crossing past the e
 	assert.deepStrictEqual([wait.over, wait.lastLap], [false, true]);
 	const parked = S.sessionOver(Object.assign({}, base, { nowMs: 1500000 }));
 	assert.deepStrictEqual([parked.over, parked.why], [true, 'parked']);
+});
+
+// The summary the sheet keeps for the debrief (tests/fixtures/debrief-summary.json; run.php shows it on the debrief).
+test('the summary a sheet sends for the debrief: per driver, in the order they drove, worked out as the Stats table', () => {
+	const fx = require('./fixtures/debrief-summary.json');
+	const rows = fx.laps.map((l) => ({ id: 'lap-' + l.seq, seq: l.seq, flag: l.flag, lap_ms: l.lap_ms, driver_person_id: l.driver, is_pit: 0, excluded: l.excluded || 0 }));
+	assert.deepStrictEqual(S.sheetSummary(fx.plan, rows), fx.summary);
 });
 
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

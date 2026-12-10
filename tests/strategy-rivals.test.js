@@ -99,7 +99,7 @@ test('typical stint is the median of completed stints; confidence follows how ma
 	const rows = RV.analyse(s, '979', NOW, END);
 	const by = no => rows.find(r => r.car === no);
 	assert.strictEqual(by('11').stintLapsTypical, 20);
-	assert.strictEqual(by('11').confidence, 'high');
+	assert.strictEqual(by('11').confidence, 'med', 'its second 20-lap stop fell under the yellow: one green-ended tank');
 	assert.strictEqual(by('22').stintLapsTypical, 15, 'the short stint ended by its yellow stop does not move the median');
 	assert.strictEqual(by('33').stintLapsTypical, 30);
 	assert.strictEqual(by('33').confidence, 'med', 'one completed 30-lap stint so far');
@@ -519,15 +519,17 @@ test('the field only vouches for a slow lap with three other cars on the track',
 	assert.strictEqual(ours(field(2)).stops, 1, 'two cars are not a field: our slow lap is a stop');
 });
 
-test('a stint of 2 laps is a penalty or a splash, not a fuel stint: the typical stint skips it', () => {
+test('a stint under RV.MIN_TANK_LAPS (8) is a penalty or a splash, not a tank: the typical stint skips it', () => {
+	assert.strictEqual(RV.MIN_TANK_LAPS, 8);
 	// #11 pits on laps 2, 4 and 24 (75 s lost each), so its stints run 2, 2 and 20 laps.
 	const stintLaps = lapsOf(30, { 2: 175000, 4: 175000, 24: 175000 });
 	const s = mini([{ no: '979', laps: lapsOf(30) }, { no: '11', laps: stintLaps }], '01:00:00');
 	const r = RV.analyse(s, '979', 0, 0).find((x) => x.car === '11');
 	assert.deepStrictEqual([r.stops, r.stintsSeen, r.stintLapsTypical], [3, 1, 20]);
-	const three = mini([{ no: '979', laps: lapsOf(30) }, { no: '11', laps: lapsOf(30, { 3: 175000, 6: 175000, 26: 175000 }) }], '01:00:00');
-	const r3 = RV.analyse(three, '979', 0, 0).find((x) => x.car === '11');
-	assert.deepStrictEqual([r3.stintsSeen, r3.stintLapsTypical], [3, 3], 'stints of exactly 3, 3 and 20 laps count (the median is 3)');
+	// Stints of 7, 8 and 14 laps (stops on 7, 15 and 29): the 7 is left out, the median of 8 and 14 is 11.
+	const eight = mini([{ no: '979', laps: lapsOf(30) }, { no: '11', laps: lapsOf(30, { 7: 175000, 15: 175000, 29: 175000 }) }], '01:00:00');
+	const r8 = RV.analyse(eight, '979', 0, 0).find((x) => x.car === '11');
+	assert.deepStrictEqual([r8.stops, r8.stintsSeen, r8.stintLapsTypical], [3, 2, 11], 'a stint of exactly 8 laps counts, 7 does not');
 });
 
 test('time left: the flag time when given, else Race Monitor\'s time to go, else the sheet\'s', () => {

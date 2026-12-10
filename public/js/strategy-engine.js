@@ -35,7 +35,7 @@
 })(typeof self !== 'undefined' ? self : this, function (FuelAnchor, Time, Util, Session, SheetView, Pressures, FuelPlan, Drive) {
 	'use strict';
 	// The engine's parts, each its own file (loaded before this one): the names this file uses from each.
-	var num = Util.num, fmtMs = Util.fmtMs, parseMs = Util.parseMs, median = Util.median;
+	var num = Util.num, fmtMs = Util.fmtMs, parseMs = Util.parseMs, median = Util.median, mostOf = Util.mostOf;
 	var CAUTION_LAP_FACTOR = Session.CAUTION_LAP_FACTOR, CAUTION_FUEL_FACTOR = Session.CAUTION_FUEL_FACTOR,
 		CAUTION_LAPS_ASSUMED = Session.CAUTION_LAPS_ASSUMED, isCautionFlagText = Session.isCautionFlagText,
 		isCautionFlag = Session.isCautionFlag, flagKind = Session.flagKind, flagBand = Session.flagBand,
@@ -47,7 +47,8 @@
 		finalLap = Session.finalLap, liveUntil = Session.liveUntil, msToLap = Session.msToLap,
 		redPeriods = Session.redPeriods, liveFlagLetter = Session.liveFlagLetter,
 		flagBannerItems = Session.flagBannerItems, raceEndSeen = Session.raceEndSeen,
-		raceClockSource = Session.raceClockSource, liveFlagBand = Session.liveFlagBand, flagSpans = Session.flagSpans;
+		raceClockSource = Session.raceClockSource, liveFlagBand = Session.liveFlagBand, flagSpans = Session.flagSpans,
+		trackFlagKind = Session.trackFlagKind;
 	var stopTime = SheetView.stopTime, stopKind = SheetView.stopKind, clockText = SheetView.clockText,
 		windowClock = SheetView.windowClock, pitIn = SheetView.pitIn, shortAge = SheetView.shortAge,
 		problemChips = SheetView.problemChips, driverView = SheetView.driverView;
@@ -956,11 +957,12 @@
 		var stretches = driveStretches(rows, paceMs(computed.summary));
 		var driverAt = {};
 		var by = {};
-		var overall = { laps: 0, driveMs: 0, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
+		var overall = { laps: 0, driveMs: 0, bestMs: null, bestLap: null, bestDriverId: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
 		function bucket(id) {
 			var key = id || '';
 			if (!by[key]) {
-				by[key] = { driverId: id || null, laps: 0, driveMs: 0, longestMs: null, currentMs: null, bestMs: null, greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
+				by[key] = { driverId: id || null, order: Object.keys(by).length, laps: 0, driveMs: 0, longestMs: null, currentMs: null, bestMs: null, bestLap: null,
+					greenSum: 0, greenCount: 0, fuelL: 0, fuelLaps: 0 };
 			}
 			return by[key];
 		}
@@ -1028,8 +1030,8 @@
 				b.laps += 1;
 				overall.laps += 1;
 				if (ms !== null && !r.excluded) {
-					if (b.bestMs === null || ms < b.bestMs) { b.bestMs = ms; }
-					if (overall.bestMs === null || ms < overall.bestMs) { overall.bestMs = ms; }
+					if (b.bestMs === null || ms < b.bestMs) { b.bestMs = ms; b.bestLap = r.raceLap; }
+					if (overall.bestMs === null || ms < overall.bestMs) { overall.bestMs = ms; overall.bestLap = r.raceLap; overall.bestDriverId = b.driverId; }
 				}
 				if (greenLap({ lap: r.raceLap, flag: r.flag, lapMs: ms, pit: r.isPit, afterPit: prevPit, excluded: r.excluded })) {
 					b.greenSum += ms; b.greenCount += 1;
@@ -1081,6 +1083,24 @@
 		};
 	}
 
+	/**
+	 * What a run sheet sends the server to keep (strategy_plans.summary_*): best lap and measured fuel for the car's
+	 * history, and the session per driver for the event debrief, all from stats(). Drivers in the order they first
+	 * drove; times in whole ms; ids are people ids, null for laps nobody was named for.
+	 */
+	function sheetSummary(plan, laps) {
+		var st = stats(plan, laps);
+		var o = st.overall;
+		var ms = function (v) { return v === null || v === undefined ? null : Math.round(v); };
+		return {
+			best_ms: o.bestMs, avg_green_ms: o.avgGreenMs, fuel_per_lap_l: o.fuelPerLap, fuel_laps: o.fuelLaps,
+			laps: o.laps, best_lap: o.bestLap, best_driver: o.bestDriverId, drive_ms: ms(o.driveMs),
+			drivers: st.drivers.slice().sort(function (a, b) { return a.order - b.order; }).map(function (d) {
+				return { id: d.driverId, laps: d.laps, best_ms: d.bestMs, best_lap: d.bestLap, avg_green_ms: ms(d.avgGreenMs), drive_ms: ms(d.driveMs) };
+			})
+		};
+	}
+
 	return {
 		clockText: clockText,
 		windowClock: windowClock,
@@ -1092,10 +1112,12 @@
 		stopTime: stopTime,
 		isCautionFlagText: isCautionFlagText,
 		median: median,
+		mostOf: mostOf,
 		flagBand: flagBand,
 		flagKind: flagKind,
 		greenLap: greenLap,
 		isCautionFlag: isCautionFlag,
+		trackFlagKind: trackFlagKind,
 		GREEN_LAPS_RULE: GREEN_LAPS_RULE,
 		liveFlagBand: liveFlagBand,
 		liveFlagLetter: liveFlagLetter,
@@ -1128,6 +1150,7 @@
 		pitSplit: pitSplit,
 		driveStretches: driveStretches,
 		stats: stats,
+		sheetSummary: sheetSummary,
 		pressureMethod: pressureMethod,
 		hasPressureReading: hasPressureReading,
 		pressureLogChoices: pressureLogChoices,

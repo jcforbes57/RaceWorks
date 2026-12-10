@@ -1,6 +1,6 @@
 <?php
 /**
- * Core\Time's duration text and parser against tests/fixtures/durations.json, the file public/js/rw-time.js is tested with.
+ * Core\Time's duration text, parser and age text against tests/fixtures/durations.json, the file public/js/rw-time.js is tested with.
  * No database.
  */
 
@@ -20,6 +20,14 @@ foreach ($duFixture['parse'] as $c) {
 	$got = Time::parseDuration($c['text']);
 	if ($got !== $c['ms']) {
 		$duBad[] = 'parse ' . json_encode($c['text']) . ': ' . json_encode($got) . ' want ' . json_encode($c['ms']);
+	}
+}
+foreach ($duFixture['age'] as $c) {
+	foreach ([[false, $c['long']], [true, $c['short']]] as [$short, $want]) {
+		$got = Time::age($c['s'], $short);
+		if ($got !== $want) {
+			$duBad[] = "age {$c['s']} s" . ($short ? ' short' : '') . ": {$got} want {$want}";
+		}
 	}
 }
 check($duBad === [], 'durations: Core\Time gives every answer in tests/fixtures/durations.json: ' . implode('; ', $duBad));
