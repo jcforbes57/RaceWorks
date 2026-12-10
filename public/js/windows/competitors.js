@@ -131,16 +131,29 @@
 	// Each window part (windows/competitors-<name>.js, loaded first) takes what it needs from P and adds what it
 	// gives. They are created in page order; a part reads only what the core or an earlier part gives.
 	var P = { FO: FO, FR: FR, K: K, RV: RV, WV: WV, boot: boot, el: el, foot: foot, hub: hub, lapText: lapText, noDataRow: noDataRow, note: note, paceChipEl: paceChipEl, pickBar: pickBar, pickedDriverLabel: pickedDriverLabel, picks: picks, redraw: redraw, signed: signed, soon: soon, svg: svg };
+	// A part that fails to load or to build takes only its own windows with it: they say so, and the rest (and RWVsWatch) work.
+	var WINDOWS_OF = { battle: ['battle'], 'gap-evolution': ['gap-evolution'], 'head-to-head': ['head-to-head'], stints: ['stints'], 'driver-report': ['driver-report'], 'pit-cycle': ['pit-cycle'], 'cars-closing': ['cars-closing'], maps: ['pit-ghost', 'field-map'], 'crossing-order': ['crossing-order'] };
+	var partFailed = {};
+	function noop() { return null; }
 	['battle', 'gap-evolution', 'head-to-head', 'stints', 'driver-report', 'pit-cycle', 'cars-closing', 'maps', 'crossing-order'].forEach(function (name) {
-		var made = window.RWCompetitorParts[name](P);
-		Object.keys(made).forEach(function (k) { P[k] = made[k]; });
+		try {
+			var made = window.RWCompetitorParts[name](P);
+			Object.keys(made).forEach(function (k) { P[k] = made[k]; });
+		} catch (e) {
+			var why = e && e.message ? e.message : String(e);
+			WINDOWS_OF[name].forEach(function (id) { partFailed[id] = why; });
+			if (window.console) { console.error(new Date().toISOString() + ' Competitor windows: ' + name + ': ' + why, e); }
+		}
 	});
-	var drawBattle = P.drawBattle, drawClosing = P.drawClosing, drawCrossings = P.drawCrossings, drawDriverReport = P.drawDriverReport, drawFieldMap = P.drawFieldMap, drawGap = P.drawGap, drawGhost = P.drawGhost, drawHeadToHead = P.drawHeadToHead, drawPitCycle = P.drawPitCycle, drawStints = P.drawStints, noteTrail = P.noteTrail, ourWindow = P.ourWindow, subscribeMapFeed = P.subscribeMapFeed;
+	var drawBattle = P.drawBattle, drawClosing = P.drawClosing, drawCrossings = P.drawCrossings, drawDriverReport = P.drawDriverReport, drawFieldMap = P.drawFieldMap, drawGap = P.drawGap, drawGhost = P.drawGhost, drawHeadToHead = P.drawHeadToHead, drawPitCycle = P.drawPitCycle, drawStints = P.drawStints, noteTrail = P.noteTrail || noop, ourWindow = P.ourWindow || noop, subscribeMapFeed = P.subscribeMapFeed || noop;
 
 	// ── Windows ─────────────────────────────────────────────────────────────
 
 	var DRAW = { battle: drawBattle, 'gap-evolution': drawGap, 'head-to-head': drawHeadToHead, stints: drawStints, 'pit-cycle': drawPitCycle, 'cars-closing': drawClosing, 'pit-ghost': drawGhost, 'field-map': drawFieldMap, 'crossing-order': drawCrossings, 'driver-report': drawDriverReport };
 	var TITLES = { battle: 'Battle', 'gap-evolution': 'Gap evolution', 'head-to-head': 'Head-to-head', stints: 'Stints', 'pit-cycle': 'Pit cycle', 'cars-closing': 'Cars closing', 'pit-ghost': 'Pit ghost', 'field-map': 'Field map', 'crossing-order': 'Crossing order', 'driver-report': 'Driver report' };
+	Object.keys(partFailed).forEach(function (id) {
+		DRAW[id] = function (view) { note(view, TITLES[id] + ' could not be drawn (' + partFailed[id] + '). Try reloading.'); };
+	});
 	// Windows that draw without live timing (from the sheet), given { why } in its place.
 	var NO_FIELD = { 'driver-report': true };
 	var open = {};
