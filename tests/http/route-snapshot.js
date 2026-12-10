@@ -59,7 +59,7 @@ function stable(text) {
 		.replace(/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}/g, (u) => (seeded.has(u) ? u : (ids.has(u) || ids.set(u, 'uuid-' + (ids.size + 1)), ids.get(u))))
 		// Times near now: the clock, not the code.
 		.replace(/\b1[0-9]{12}\b/g, (n) => (Math.abs(Number(n) - T0) < NEAR ? '<now-ms>' : n))
-		.replace(/\b(20[0-9]{2}-[01][0-9]-[0-3][0-9])[ T]([0-2][0-9]:[0-5][0-9]:[0-5][0-9])(\.[0-9]+)?Z?\b/g, (m, d, t) => (Math.abs(Date.parse(d + 'T' + t + 'Z') - T0) < NEAR ? '<now-dt>' : m));
+		.replace(/\b(20[0-9]{2}-[01][0-9]-[0-3][0-9])[ T]([0-2][0-9]:[0-5][0-9])(:[0-5][0-9])?(\.[0-9]+)?Z?\b/g, (m, d, t, sec) => (Math.abs(Date.parse(d + 'T' + t + (sec || ':00') + 'Z') - T0) < NEAR ? '<now-dt>' : m));
 }
 let seeded = new Set();
 
