@@ -145,19 +145,17 @@ final class GarageController {
 		$part = $rows[0];
 
 		$installs = scope()->all(
-			'SELECT i.*, a.nickname,
-				(SELECT COUNT(*) FROM track_sessions s
-				 WHERE s.team_id = i.team_id AND s.asset_id = i.asset_id AND s.starts_at >= i.installed_at
-				 AND (i.removed_at IS NULL OR s.starts_at < i.removed_at)) AS sessions,
-				0 AS km
+			'SELECT i.*, a.nickname, 0 AS km
 			 FROM installations i JOIN assets a ON a.id = i.asset_id
 			 WHERE i.team_id = :team_id AND i.part_id = :part ORDER BY i.installed_at DESC',
 			['part' => $id],
 		);
 
 		// Each install's distance: the car's odometer when it came off (or now)
-		// minus when it went on.
+		// minus when it went on. Its sessions are counted as the part's usage counts them.
+		$installSessions = $garage->installSessions(array_column($installs, 'id'));
 		foreach ($installs as &$i) {
+			$i['sessions'] = $installSessions[$i['id']];
 			$i['km'] = $garage->odometer()->between($i['asset_id'], $i['installed_at'], $i['removed_at']);
 		}
 		unset($i);

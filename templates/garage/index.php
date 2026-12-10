@@ -46,7 +46,7 @@ $unit = distance_unit();
 				<td class="num">
 					<?= e(fmt_num(\RaceWorks\Core\Units::kmTo($p['total_km'], $unit), 1)) ?>
 					<?php if ($p['life_pct'] !== null): ?>
-						<span class="pct-bar<?= $p['life_pct'] >= 1 ? ' over' : ($p['life_pct'] >= 0.9 ? ' warn' : '') ?>" title="<?= e(round($p['life_pct'] * 100)) ?>% of expected life"><span style="width:<?= e(min(100, round($p['life_pct'] * 100))) ?>%"></span></span>
+						<span class="pct-bar<?= e(life_class($p['life_state'])) ?>" title="<?= e(round($p['life_pct'] * 100)) ?>% of expected life"><span style="width:<?= e(min(100, round($p['life_pct'] * 100))) ?>%"></span></span>
 					<?php endif; ?>
 				</td>
 				<td class="num hide-sm"><?= e($p['usage']['sessions']) ?></td>

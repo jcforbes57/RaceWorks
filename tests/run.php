@@ -222,6 +222,28 @@ check($u[$t1]['laps'] === 3, 'run sheet: the old tire gets laps 1-3 (the in-lap 
 check($u[$t2]['laps'] === 2, 'run sheet: the new tire counts from the lap after the stop');
 check(abs($u[$t2]['km'] - 2 * 5.0) < 0.001, 'run sheet tire distance uses the session layout length');
 
+// The parts list and the part page read a part's life and sessions the same way. $t3 sits on the car at RR through
+// the sheet's session, but the sheet logged only FL tires: the session is not $t3's, on either page.
+$t3 = $a->insert('parts', ['part_type_id' => $tireType, 'serial' => 'RS-3', 'initial_km' => 0, 'life_km' => 10]);
+$a->insert('installations', ['part_id' => $t3, 'asset_id' => $car, 'position' => 'RR', 'installed_at' => '2026-07-01 00:00:00']);
+$gaPart = fn (string $id) => (new \RaceWorks\Controllers\GarageController())->part(new \RaceWorks\Core\Request('GET', '/parts/' . $id), $id);
+$gaList = fn () => (new \RaceWorks\Controllers\GarageController())->index(new \RaceWorks\Core\Request('GET', '/garage'));
+$gaBar = function (string $html, string $serial): string {
+	$at = strpos($html, '>' . $serial . '<');
+	return $at !== false && preg_match('/class="pct-bar([^"]*)"/', substr($html, $at), $m) ? trim($m[1]) : '?';
+};
+$gaFigure = fn (string $html) => preg_match('/<div class="figure([^"]*)"><span class="val">\d+<small>%/', $html, $m) ? trim($m[1]) : '?';
+foreach ([[8.9, ''], [9.0, 'warn'], [10.0, 'over'], [12.0, 'over']] as [$km, $want]) {
+	$a->update('parts', $t3, ['initial_km' => $km]);
+	$gaSeen = [$gaBar($gaList(), 'RS-3'), $gaFigure($gaPart($t3))];
+	check($gaSeen === [$want, $want], 'part life at ' . ($km * 10) . '%: list and part page both "' . $want . '" (list "' . $gaSeen[0] . '", part page "' . $gaSeen[1] . '")');
+}
+foreach ([$t1, $t3] as $gaId) {
+	$gaUsage = $garage->usage([$gaId])[$gaId]['sessions'];
+	check(str_contains($gaPart($gaId), '<span class="sub">' . e(plural($gaUsage, 'session')) . '</span>'),
+		'part page: an install\'s sessions are the part\'s usage (' . plural($gaUsage, 'session') . '), a sheet that logged other tires left out');
+}
+
 // Odometer readings are the truth: a test drive between sessions counts.
 $padType2 = $a->insert('part_types', ['name' => 'Pad (odo)', 'category' => 'brake_pad']);
 $odoPad = $a->insert('parts', ['part_type_id' => $padType2, 'serial' => 'OD-1', 'initial_km' => 0]);
