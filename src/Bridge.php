@@ -111,23 +111,24 @@ final class Bridge {
 	 * and drop the pending cookie when the report says it collected it.
 	 * @throws \InvalidArgumentException when the report names no bridge
 	 */
-	public function report(array $body): void {
+	public function report(array $body, ?string $remoteAddr = null, ?string $keyId = null): void {
 		$bridgeId = $body['bridge_id'] ?? null;
 		if (!is_string($bridgeId) || !preg_match('/^[A-Za-z0-9-]{1,64}$/', $bridgeId)) {
 			throw new \InvalidArgumentException('A status report needs a bridge_id.');
 		}
 		$saved = $body['podium']['cookie_saved_utc'] ?? null;
 		$this->s->execute(
-			'INSERT INTO bridge_reports (id, team_id, bridge_id, version, podium_state, cookie_saved_at, report_json, reported_at, created_at, updated_at)
-			 VALUES (:id, :team_id, :bridge, :version, :state, :saved, :json, UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())
+			'INSERT INTO bridge_reports (id, team_id, bridge_id, version, podium_state, cookie_saved_at, report_json, remote_addr, telemetry_key_id, reported_at, created_at, updated_at)
+			 VALUES (:id, :team_id, :bridge, :version, :state, :saved, :json, :addr, :key, UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())
 			 ON DUPLICATE KEY UPDATE version = VALUES(version), podium_state = VALUES(podium_state), cookie_saved_at = VALUES(cookie_saved_at),
-				report_json = VALUES(report_json), reported_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()',
+				report_json = VALUES(report_json), remote_addr = VALUES(remote_addr), telemetry_key_id = VALUES(telemetry_key_id), reported_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()',
 			[
 				'id' => \RaceWorks\Core\Uuid::v7(), 'bridge' => $bridgeId,
 				'version' => is_string($body['version'] ?? null) ? mb_substr($body['version'], 0, 40) : null,
 				'state' => is_string($body['podium']['state'] ?? null) ? mb_substr($body['podium']['state'], 0, 20) : null,
 				'saved' => is_numeric($saved) && $saved >= 946684800000 && $saved <= (time() + 86400) * 1000 ? gmdate('Y-m-d H:i:s', intdiv((int) $saved, 1000)) : null,
 				'json' => json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
+				'addr' => $remoteAddr === null || $remoteAddr === '' ? null : mb_substr($remoteAddr, 0, 45), 'key' => $keyId,
 			],
 		);
 		FuelCommands::ack($this->s, $body['commands'] ?? null, $bridgeId);
@@ -187,7 +188,7 @@ final class Bridge {
 	/** Each bridge's latest report, newest first, for Settings → Telemetry. */
 	public function reports(): array {
 		$out = [];
-		foreach ($this->s->all('SELECT * FROM bridge_reports WHERE team_id = :team_id ORDER BY reported_at DESC') as $r) {
+		foreach ($this->s->all('SELECT r.*, k.name AS key_name FROM bridge_reports r LEFT JOIN telemetry_keys k ON k.id = r.telemetry_key_id AND k.team_id = r.team_id WHERE r.team_id = :team_id ORDER BY r.reported_at DESC') as $r) {
 			$r['report'] = json_decode((string) $r['report_json'], true) ?: [];
 			$r['cookie_expires_at'] = $r['cookie_saved_at'] === null ? null : gmdate('Y-m-d H:i:s', strtotime($r['cookie_saved_at'] . ' UTC') + self::COOKIE_DAYS * 86400);
 			unset($r['report_json']);

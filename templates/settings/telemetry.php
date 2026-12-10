@@ -64,14 +64,43 @@ $flagSvg = '<svg class="tap-flagico" viewBox="0 0 20 20" aria-hidden="true"><def
 	foreach ($races as $m) { $tones[] = $word((string) ($m['state'] ?? ''), $rmTone)[0]; }
 	$overall = $stale || in_array('bad', $tones, true) ? 'bad' : (in_array('warn', $tones, true) ? 'warn' : 'ok');
 	$overallWords = $stale ? 'Not reporting' : ['bad' => 'Needs attention', 'warn' => 'Check', 'ok' => 'All good'][$overall];
+	$host = is_array($rep['host'] ?? null) ? $rep['host'] : [];
+	$hostName = trim((string) ($host['name'] ?? '')) !== '' ? trim((string) $host['name']) : trim((string) ($host['hostname'] ?? ''));
+	$lanIps = array_values(array_filter(array_map('strval', is_array($host['ips'] ?? null) ? $host['ips'] : []), fn ($ip) => $ip !== ''));
+	$sentMs = is_numeric($rep['sent_utc'] ?? null) ? (float) $rep['sent_utc'] : null;
+	$startedMs = is_numeric($host['started_utc'] ?? null) ? (float) $host['started_utc'] : null;
+	$upS = $sentMs !== null && $startedMs !== null && $sentMs > $startedMs ? (int) (($sentMs - $startedMs) / 1000) : null;
+	$detail = [];
+	if ($host === []) {
+		$detail[] = 'host not reported (older bridge)';
+	} else {
+		if (trim((string) ($host['name'] ?? '')) !== '' && trim((string) ($host['hostname'] ?? '')) !== '') { $detail[] = 'host ' . $host['hostname']; }
+		if (!empty($host['os'])) { $detail[] = (string) $host['os'] . (isset($host['container']) && $host['container'] ? ' (container)' : ''); }
+		elseif (!empty($host['container'])) { $detail[] = 'container'; }
+	}
+	$detail[] = 'v' . (string) ($r['version'] ?? '?');
+	if ($upS !== null) { $detail[] = 'up ' . ($upS < 5400 ? max(1, (int) round($upS / 60)) . ' min' : ($upS < 172800 ? round($upS / 3600) . ' h' : round($upS / 86400) . ' d')); }
+	if (($r['key_name'] ?? '') !== '') { $detail[] = 'key ' . $r['key_name']; }
+	$detail[] = 'first seen ' . fmt_dt($r['created_at'], null, 'M j, g:i A');
+	$detail[] = 'reported ' . $ago($r['reported_at']);
 	$daysPct = $left === null ? 0 : max(0, min(100, (int) round($left / (7 * 86400) * 100)));
 ?>
 	<section class="tap-board tap-board-<?= $overall ?>">
 		<header class="tap-head">
 			<span class="tap-light tap-<?= $overall ?>"></span>
 			<b><?= e($overallWords) ?></b>
-			<span class="small muted">Data Bridge <code><?= e(mb_substr((string) $r['bridge_id'], 0, 8)) ?></code> · reported <?= e($ago($r['reported_at'])) ?> · v<?= e((string) ($r['version'] ?? '?')) ?></span>
+			<?php if ($hostName !== ''): ?>
+				<span class="tap-host-name"><?= e($hostName) ?></span>
+				<?php if ($lanIps): ?><span class="small"><?= e(implode(', ', $lanIps)) ?></span><?php endif; ?>
+				<?php if (($r['remote_addr'] ?? '') !== ''): ?><span class="small muted">public <?= e((string) $r['remote_addr']) ?></span><?php endif; ?>
+			<?php else: ?>
+				<span class="small muted">Data Bridge <code><?= e(mb_substr((string) $r['bridge_id'], 0, 8)) ?></code></span>
+				<?php if (($r['remote_addr'] ?? '') !== ''): ?><span class="small muted">public <?= e((string) $r['remote_addr']) ?></span><?php endif; ?>
+			<?php endif; ?>
 		</header>
+		<p class="tap-host-detail small muted">
+			<?= e(implode(' · ', $detail)) ?>
+		</p>
 		<?php if ($stale): ?><p class="tap-note tap-bad-text small">Silent for over 2 minutes: the bridge may be stopped or can't reach RaceWorks. Tiles show its last report.</p><?php endif; ?>
 		<div class="tap-tiles">
 			<div class="tap-tile tap-<?= $pt ?>" title="<?= e($state) ?>">

@@ -5476,6 +5476,32 @@ $g = Dashboard::gather('2031-05-20', '2031-05-20 15:00:00');
 check(($g['focus']['id'] ?? null) !== $dbE && $g['myJobs'] === [], 'dashboard: ...and lets go once it is done');
 $g = Dashboard::gather('2031-05-13', '2031-05-13 15:00:00');
 check($g['focus']['id'] === $dbE && $g['phase'] === 'post', 'dashboard: an event that ended in the last few days is in focus for the debrief');
+// Where each Data Bridge install runs: the report's host block, the address and key RaceWorks saw.
+$bhOwner = $tsUser('owner', 'bh-owner@example.com');
+$bhPost = function (array $body, string $addr) use ($rawKeyA) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = '';
+	$req = new Request('POST', '/api/bridge/status', [], [], ['HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json',
+		'HTTP_X_PODIUM_TAP_KEY' => $rawKeyA, 'REMOTE_ADDR' => $addr]);
+	(new ReflectionProperty($req, 'rawBody'))->setValue($req, json_encode($body));
+	return \RaceWorks\Core\App::handle($req);
+};
+$bhPage = function () use ($bhOwner) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $bhOwner;
+	return \RaceWorks\Core\App::handle(new Request('GET', '/settings/telemetry', [], [], ['HTTP_ACCEPT' => 'text/html']))->body;
+};
+$bhNow = time() * 1000;
+$bhBase = ['v' => 1, 'version' => '0.3.0', 'sent_utc' => $bhNow, 'podium' => ['state' => 'ok', 'cookie_saved_utc' => $bhNow - 3600000], 'cars' => [], 'race_monitor' => []];
+$bhPost($bhBase + ['bridge_id' => 'bh-new', 'host' => ['name' => 'zeus-pit', 'hostname' => 'zeus-box', 'ips' => ['192.168.7.42'], 'os' => 'Linux-6.8-test',
+	'container' => true, 'started_utc' => $bhNow - 7200000]], '203.0.113.9');
+$bhPost($bhBase + ['bridge_id' => 'bh-old', 'version' => '0.1.0'], '198.51.100.4');
+$bhRow = $a->one("SELECT remote_addr, telemetry_key_id FROM bridge_reports WHERE team_id = :team_id AND bridge_id = 'bh-new'");
+check($bhRow['remote_addr'] === '203.0.113.9' && $bhRow['telemetry_key_id'] === $keyIdA, 'bridge host: the report records the address and the key it came with');
+$bhHtml = $bhPage();
+check(str_contains($bhHtml, 'zeus-pit') && str_contains($bhHtml, '192.168.7.42') && str_contains($bhHtml, '203.0.113.9') && str_contains($bhHtml, 'Linux-6.8-test') && str_contains($bhHtml, 'Pit laptop'), 'bridge host: the page shows the install\'s name, LAN and public address, OS and key name');
+check(str_contains($bhHtml, 'host not reported') && str_contains($bhHtml, '198.51.100.4') && str_contains($bhHtml, 'bh-old'), 'bridge host: an older bridge with no host block still renders, with its public address');
+
 Auth::reset();
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 
