@@ -118,7 +118,9 @@ const templates = walk(path.join(ROOT, 'templates', 'strategy'), '.php', []);
 const scripts = ['strategy-panel.js', 'strategy-rivals.js', 'field-timing.js', 'strategy.js', 'track-map.js']
 	.map((f) => path.join(ROOT, 'public', 'js', f))
 	.concat(walk(path.join(ROOT, 'public', 'js', 'windows'), '.js', []))
-	.filter((f) => fs.existsSync(f));
+	// The run sheet's parts (tests/lint/sheet-parts.test.js), wherever they sit.
+	.concat(walk(path.join(ROOT, 'public', 'js'), '.js', []).filter((f) => /RWSheetParts\.[A-Za-z]+ = function/.test(fs.readFileSync(f, 'utf8'))))
+	.filter((f, i, all) => fs.existsSync(f) && all.indexOf(f) === i);
 
 test('no window template has an explanatory paragraph over the limit outside a help block', () => {
 	const bad = [];
