@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace RaceWorks;
 
-use RaceWorks\Controllers\StrategyController;
+use RaceWorks\Controllers\Strategy\PlanKeys;
 use RaceWorks\Core\Scope;
 
 /**
@@ -41,7 +41,7 @@ final class PaceHistory {
 		}
 		$out = [];
 		foreach ($sheets as $p) {
-			$payload = array_intersect_key($p, array_flip(StrategyController::PLAN_KEYS));
+			$payload = array_intersect_key($p, array_flip(PlanKeys::ALL));
 			$payload['start_tires'] = $p['start_tires'] ? json_decode($p['start_tires'], true) : null;
 			$out[] = [
 				'id' => $p['id'],

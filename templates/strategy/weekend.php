@@ -1,5 +1,5 @@
 <?php
-/** Plan the weekend: one row per session makes the run sheets (StrategyController::weekend). */
+/** Plan the weekend: one row per session makes the run sheets (Strategy\WeekendController::weekend). */
 ?>
 <?= page_head('Plan the weekend', [['Events', '/events'], [$event['name'], '/events/' . $event['id']], ['Run sheets', '/events/' . $event['id'] . '/strategy']], [
 	'meta' => 'One row per session; a new row appears as you name each one. Times are track time (' . e($zone) . ').',
