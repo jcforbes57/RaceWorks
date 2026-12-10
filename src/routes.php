@@ -31,7 +31,7 @@ use RaceWorks\Controllers\RaceMonitorController;
 use RaceWorks\Controllers\ResourceController;
 use RaceWorks\Controllers\SettingsController;
 use RaceWorks\Controllers\SetupController;
-use RaceWorks\Controllers\StrategyController;
+use RaceWorks\Controllers\Strategy;
 use RaceWorks\Controllers\StreamController;
 use RaceWorks\Controllers\TelemetryController;
 use RaceWorks\Controllers\TracksController;
@@ -163,8 +163,8 @@ return function (Router $r): void {
 	$r->post('/events/{id}/notes/{noteId}/delete', [EventsController::class, 'deleteNote'], ['perm' => 'notes.add']);
 	$r->get('/events/{id}/debrief', [EventsController::class, 'debrief']);
 	$r->post('/events/{id}/debrief/{planId}', [EventsController::class, 'saveClassBest'], ['perm' => 'strategy.edit']);
-	$r->get('/events/{eventId}/weekend', [StrategyController::class, 'weekend'], ['perm' => 'strategy.edit']);
-	$r->post('/events/{eventId}/weekend', [StrategyController::class, 'weekend'], ['perm' => 'strategy.edit']);
+	$r->get('/events/{eventId}/weekend', [Strategy\WeekendController::class, 'weekend'], ['perm' => 'strategy.edit']);
+	$r->post('/events/{eventId}/weekend', [Strategy\WeekendController::class, 'weekend'], ['perm' => 'strategy.edit']);
 	$r->post('/events/{id}/roster/quick', [EventsController::class, 'quickRoster'], ['perm' => 'logistics.edit']);
 	$r->post('/events/{id}/meals/fill', [EventsController::class, 'fillMeals'], ['perm' => 'logistics.edit']);
 	$r->get('/events/{id}/doc', [DocController::class, 'preview']);
@@ -226,35 +226,35 @@ return function (Router $r): void {
 	$r->post('/jobs/{id}/toggle', [JobsController::class, 'toggle'], ['perm' => 'jobs.edit']);
 
 	// ── Strategy ──────────────────────────────────────────────────────────────
-	$r->get('/strategy', [StrategyController::class, 'index']);
-	$r->get('/strategy/{id}', [StrategyController::class, 'show']);
-	$r->get('/strategy/{id}/screen', [StrategyController::class, 'screen']);
-	$r->get('/strategy/{id}/state', [StrategyController::class, 'state']);
-	$r->post('/strategy/{id}/laps', [StrategyController::class, 'saveLaps'], ['perm' => 'strategy.edit']);
-	$r->post('/strategy/{id}/planned-note', [StrategyController::class, 'savePlannedNote'], ['perm' => 'strategy.edit']);
-	$r->post('/strategy/{id}/summary', [StrategyController::class, 'summary'], ['perm' => 'strategy.edit']);
-	$r->get('/strategy/{id}/weather', [StrategyController::class, 'weather']);
-	$r->get('/strategy/{id}/redmist-token', [StrategyController::class, 'redmistToken']);
-	$r->get('/strategy/{id}/pit-stops.json', [StrategyController::class, 'pitStops']);
-	$r->get('/strategy/{id}/race-control', [StrategyController::class, 'raceControl']);
+	$r->get('/strategy', [Strategy\SheetController::class, 'index']);
+	$r->get('/strategy/{id}', [Strategy\SheetController::class, 'show']);
+	$r->get('/strategy/{id}/screen', [Strategy\SheetController::class, 'screen']);
+	$r->get('/strategy/{id}/state', [Strategy\SheetController::class, 'state']);
+	$r->post('/strategy/{id}/laps', [Strategy\SheetController::class, 'saveLaps'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/planned-note', [Strategy\SheetController::class, 'savePlannedNote'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/summary', [Strategy\SheetController::class, 'summary'], ['perm' => 'strategy.edit']);
+	$r->get('/strategy/{id}/weather', [Strategy\InfoController::class, 'weather']);
+	$r->get('/strategy/{id}/redmist-token', [Strategy\FillController::class, 'redmistToken']);
+	$r->get('/strategy/{id}/pit-stops.json', [Strategy\FillController::class, 'pitStops']);
+	$r->get('/strategy/{id}/race-control', [Strategy\InfoController::class, 'raceControl']);
 	$r->get('/strategy/{id}/map', [TrackMapController::class, 'page']);
 	$r->get('/strategy/{id}/map.json', [TrackMapController::class, 'json']);
 	$r->get('/strategy/{id}/fixes.json', [TrackMapController::class, 'fixes']);
 	$r->get('/strategy/{id}/speed-profile.json', [TrackMapController::class, 'speedProfile']);
-	$r->get('/strategy/{id}/export', [StrategyController::class, 'export']);
-	$r->post('/strategy/{id}/session', [StrategyController::class, 'logSession'], ['perm' => 'strategy.edit']);
-	$r->post('/strategy/{id}/drivers', [StrategyController::class, 'saveDrivers'], ['perm' => 'strategy.edit']);
-	$r->post('/strategy/{id}/tires', [StrategyController::class, 'saveTires'], ['perm' => 'strategy.edit']);
-	$r->post('/strategy/{id}/fueling', [StrategyController::class, 'setFueling'], ['perm' => 'core.edit']);   // the event's fueling mode, for every sheet at it
-	$r->post('/strategy/{id}/fuel-plan', [StrategyController::class, 'saveFuelPlan'], ['perm' => 'strategy.edit']);
-	$r->post('/strategy/{id}/retired', [StrategyController::class, 'saveRetired'], ['perm' => 'strategy.edit']);
-	$r->get('/strategy/{id}/logger', [StrategyController::class, 'logger']);
-	$r->post('/strategy/{id}/logger', [StrategyController::class, 'logger'], ['perm' => 'strategy.edit']);
-	$r->post('/strategy/{id}/telemetry', [StrategyController::class, 'telemetry'], ['perm' => 'strategy.edit']);
-	$r->post('/strategy/{id}/fuel-command', [StrategyController::class, 'fuelCommand'], ['perm' => 'strategy.edit']);
-	$r->post('/strategy/{id}/timing', [StrategyController::class, 'timing'], ['perm' => 'strategy.edit']);
-	$r->post('/strategy/{id}/timing-fill', [StrategyController::class, 'timingFill'], ['perm' => 'strategy.edit']);
-	$r->post('/strategy/{id}/logger/delete', [StrategyController::class, 'deleteLogger'], ['perm' => 'strategy.edit']);
+	$r->get('/strategy/{id}/export', [Strategy\InfoController::class, 'export']);
+	$r->post('/strategy/{id}/session', [Strategy\FillController::class, 'logSession'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/drivers', [Strategy\SettingsController::class, 'saveDrivers'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/tires', [Strategy\SettingsController::class, 'saveTires'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/fueling', [Strategy\SettingsController::class, 'setFueling'], ['perm' => 'core.edit']);   // the event's fueling mode, for every sheet at it
+	$r->post('/strategy/{id}/fuel-plan', [Strategy\SettingsController::class, 'saveFuelPlan'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/retired', [Strategy\SettingsController::class, 'saveRetired'], ['perm' => 'strategy.edit']);
+	$r->get('/strategy/{id}/logger', [Strategy\LoggerController::class, 'logger']);
+	$r->post('/strategy/{id}/logger', [Strategy\LoggerController::class, 'logger'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/telemetry', [Strategy\FillController::class, 'telemetry'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/fuel-command', [Strategy\FillController::class, 'fuelCommand'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/timing', [Strategy\FillController::class, 'timing'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/timing-fill', [Strategy\FillController::class, 'timingFill'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/logger/delete', [Strategy\LoggerController::class, 'deleteLogger'], ['perm' => 'strategy.edit']);
 
 	// Telemetry from the podium-tap bridge: no sign-in or form token, the
 	// X-Podium-Tap-Key header identifies the team (Settings → Telemetry keys).
@@ -265,7 +265,7 @@ return function (Router $r): void {
 	$r->get('/api/bridge', [BridgeController::class, 'follow'], ['public' => true]);
 	$r->post('/api/bridge/status', [BridgeController::class, 'status'], ['public' => true, 'csrf' => false]);
 	$r->post('/api/timing', [BridgeController::class, 'timing'], ['public' => true, 'csrf' => false]);
-	$r->post('/strategy/{id}/runs', [StrategyController::class, 'saveRun']);   // strategy.edit or garage.edit, checked inside
+	$r->post('/strategy/{id}/runs', [Strategy\RunsController::class, 'saveRun']);   // strategy.edit or garage.edit, checked inside
 
 	// Jug weights (crew can enter these without control of the lap log)
 	$r->get('/strategy/{id}/fuel', [FuelController::class, 'index']);

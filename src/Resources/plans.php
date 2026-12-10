@@ -94,7 +94,7 @@ return [
 		$entryId = array_key_first($entries);
 		if (!$hasSheet && $entryId && $length) {
 			$assetId = scope()->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $entryId]);
-			$history = $assetId ? \RaceWorks\Controllers\StrategyController::carHistory((string) $assetId) : [];
+			$history = $assetId ? \RaceWorks\CarHistory::carHistory((string) $assetId) : [];
 			unset($history[$parent['id']]);
 			$perKm = null;
 			foreach ($history as $h) {
@@ -130,7 +130,7 @@ return [
 			scope()->update('strategy_plans', $id, \RaceWorks\Concurrency::stamp($row, \RaceWorks\Concurrency::changedPaths(array_intersect_key($row, $data), $data)), false);
 			\RaceWorks\Plans::touch(scope(), $id);
 			// Name, mode, start or car changed: its session follows.
-			\RaceWorks\Controllers\StrategyController::syncTrackSession(scope(), scope()->find('strategy_plans', $id));
+			\RaceWorks\RunSheetSession::syncTrackSession(scope(), scope()->find('strategy_plans', $id));
 		}
 	},
 	'trail' => fn (?array $row, ?array $parent) => array_merge($eventTrail('strategy', 'Run sheets')($row, $parent), $row ? [[$row['name'], '/strategy/' . $row['id']]] : []),
