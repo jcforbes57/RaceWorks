@@ -35,7 +35,7 @@ final class LiveController {
 	public function json(Request $request, string $key): Response {
 		$car = Live::resolve(db(), $key);
 		if ($car === null) {
-			return Response::json(['error' => 'No live page for this link.'], 404);
+			return Response::error('No live page for this link.', 404);
 		}
 		return new Response(Live::json($car), 200, [
 			'Content-Type' => 'application/json; charset=utf-8',

@@ -31,17 +31,17 @@ final class MeController {
 	private function pref(Request $request, string $key): Response {
 		$userId = Auth::userId();
 		if ($userId === null) {
-			return Response::json(['error' => 'sign in'], 401);
+			return Response::error('You\'re signed out.', 401, ['code' => 'signed_out']);
 		}
 		if (!$request->isPost()) {
 			return Response::json(['layout' => UserPrefs::get(db(), $userId, $key)]);
 		}
 		if (strlen($request->body()) > UserPrefs::maxBytes($key)) {
-			return Response::json(['error' => 'too_large'], 413);
+			return Response::error('That layout is too large to keep.', 413, ['code' => 'too_large']);
 		}
 		$layout = $request->json()['layout'] ?? null;
 		if (!is_array($layout) || !UserPrefs::set(db(), $userId, $key, $layout)) {
-			return Response::json(['error' => 'invalid'], 422);
+			return Response::error('That layout could not be read.', 422, ['code' => 'invalid']);
 		}
 		return Response::json(['layout' => UserPrefs::get(db(), $userId, $key)]);
 	}

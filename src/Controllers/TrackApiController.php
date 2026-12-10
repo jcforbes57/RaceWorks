@@ -38,7 +38,7 @@ final class TrackApiController {
 			$trackId = $eventId === '' ? null : $s->value('SELECT track_id FROM events WHERE team_id = :team_id AND id = :id', ['id' => $eventId]);
 			$track = $trackId ? $s->find('tracks', (string) $trackId) : null;
 			return $track === null
-				? Response::json(['error' => 'No track for that event or run sheet.'], 404)
+				? Response::error('No track for that event or run sheet.', 404)
 				: $this->full($s, $track);
 		}
 		$tracks = [];
@@ -58,7 +58,7 @@ final class TrackApiController {
 			return $s;
 		}
 		$track = TrackSectors::find($s, rawurldecode($id));
-		return $track === null ? Response::json(['error' => 'No such track.'], 404) : $this->full($s, $track);
+		return $track === null ? Response::error('No such track.', 404) : $this->full($s, $track);
 	}
 
 	private function full(Scope $s, array $track): Response {
@@ -69,10 +69,10 @@ final class TrackApiController {
 	private function scope(Request $request): Scope|Response {
 		if ($request->header('X-Podium-Tap-Key') !== null) {
 			$key = Telemetry::keyFor(db(), $request->header('X-Podium-Tap-Key'));
-			return $key === null ? Response::json(['error' => 'Unknown or revoked telemetry key.'], 401) : new Scope(db(), $key['team_id'], null);
+			return $key === null ? Response::error('Unknown or revoked telemetry key.', 401) : new Scope(db(), $key['team_id'], null);
 		}
 		if (!Auth::check($request) || Auth::teamId() === null) {
-			return Response::json(['error' => 'Send the X-Podium-Tap-Key header or sign in.'], 401);
+			return Response::error('Send the X-Podium-Tap-Key header or sign in.', 401);
 		}
 		// The same gates every signed-in page has: pending migrations, a forced password change, no team.
 		$stop = App::sessionGate($request, null);

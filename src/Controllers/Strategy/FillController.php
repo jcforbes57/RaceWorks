@@ -155,7 +155,7 @@ final class FillController {
 		$number = $car ? trim((string) $car['race_number']) : '';
 		$got = $ids !== null && $number !== '' ? \RaceWorks\RedMistPitStops::report($ids[0], $ids[1]) : null;
 		if ($got === null) {
-			return Response::json(['error' => 'No Red Mist pit report for this sheet'], 404);
+			return Response::error('No Red Mist pit report for this sheet.', 404);
 		}
 		return Response::json([
 			'stops' => \RaceWorks\RedMistPitStops::stopsOf($got['report'], $number),
@@ -177,7 +177,7 @@ final class FillController {
 		$body = $request->json();
 		// One writer posts official laps (TimingWriter): the bridge, or the tab holding the lease.
 		if (($writer = TimingWriter::refuse(scope(), $plan, self::clientId($body['client'] ?? null))) !== null) {
-			return Response::json(['error' => 'not_writer', 'writer' => $writer], 409);
+			return Response::error('Another screen or the bridge is sending this car\'s official laps.', 409, ['code' => 'not_writer', 'writer' => $writer]);
 		}
 		$entry = $plan['entry_id'] ? scope()->one('SELECT asset_id, race_number FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
 		$car = trim((string) ($body['car'] ?? ''));

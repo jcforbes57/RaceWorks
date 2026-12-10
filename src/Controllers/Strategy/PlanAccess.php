@@ -236,7 +236,7 @@ trait PlanAccess {
 
 	/** A save refused by a merge: 409 with the conflicts (Concurrency::conflict). */
 	private static function conflictReply(ConflictException $e): Response {
-		return Response::json(['error' => 'conflict', 'conflicts' => $e->conflicts], 409);
+		return Response::error('Someone else changed this since the page loaded it.', 409, ['code' => 'conflict', 'conflicts' => $e->conflicts]);
 	}
 
 	/** The server's clock in ms, so every browser can line up the lap clock. */
