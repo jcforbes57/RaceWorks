@@ -10,6 +10,7 @@ use RaceWorks\Core\Units;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
 use RaceWorks\RunSheetTires;
+use RaceWorks\ScheduleSessions;
 
 /** Plan the weekend: one row per session makes the event's run sheets. */
 final class WeekendController {
@@ -18,8 +19,9 @@ final class WeekendController {
 	/**
 	 * Plan the weekend: one row per session (P1, P2, Q, R1…) makes all the
 	 * run sheets at once, with the car's basics copied from the event's latest
-	 * run sheet, and puts each session on the event schedule. Like the run
-	 * sheet workbook's session list on the Data tab.
+	 * run sheet, and ties each to its session on the event schedule (adding
+	 * the session when it isn't there yet). Like the run sheet workbook's
+	 * session list on the Data tab.
 	 */
 	public function weekend(Request $request, string $eventId): Response|string {
 		require_can('strategy.edit');
@@ -81,32 +83,33 @@ final class WeekendController {
 				$made = scope()->transaction(function ($s) use ($sessions, $eventId, $entry, $number, $tank, $rate, $lapMs, $copy, $setTires, $zone) {
 					$made = 0;
 					foreach ($sessions as $x) {
-						$planId = $s->insert('strategy_plans', $copy + [
+						// The session on the schedule first (one already there for this car or every car, else a
+						// new one), so the run sheet is tied to it. No start time: not on the schedule yet.
+						$itemId = $x['start'] ? ScheduleSessions::findOrMake($s, [
 							'event_id' => $eventId,
 							'entry_id' => $entry,
+							'starts_at' => $x['start'],
+							'ends_at' => gmdate('Y-m-d H:i:s', strtotime($x['start'] . ' UTC') + intdiv($x['length'], 1000)),
+							'title' => ($number ? '#' . $number . ' ' : '') . $x['name'],
+							'kind' => $x['mode'],
+							'notes' => $x['pregrid'] ? 'Pre-grid closes ' . Time::local($x['pregrid'], $zone, 'g:i A') : null,
+						]) : null;
+						$item = $itemId ? $s->find('schedule_items', $itemId) : null;
+						// A session already on the schedule is the truth for its start (and its length, if it has an end).
+						$timing = (ScheduleSessions::isFixed($item) ? ScheduleSessions::timing($item) : []) + ['race_start_at' => $x['start'], 'race_length_ms' => $x['length']];
+						$s->insert('strategy_plans', $timing + $copy + [
+							'event_id' => $eventId,
+							'entry_id' => $entry,
+							'schedule_item_id' => $itemId,
 							'name' => $x['name'],
 							'mode' => $x['mode'],
-							'race_start_at' => $x['start'],
 							'pregrid_at' => $x['pregrid'],
-							'race_length_ms' => $x['length'],
 							'tank_capacity_l' => $tank,
 							'fuel_per_lap_l' => $rate,
 							'target_lap_ms' => $lapMs,
 							'required_stops' => 0,
 							'start_tires' => $x['set'] ? json_encode(['set_id' => $x['set'], 'tires' => $setTires[$x['set']] ?? []]) : null,
 						]);
-						if ($x['start']) {
-							$s->insert('schedule_items', [
-								'event_id' => $eventId,
-								'starts_at' => $x['start'],
-								'ends_at' => gmdate('Y-m-d H:i:s', strtotime($x['start'] . ' UTC') + intdiv($x['length'], 1000)),
-								'title' => ($number ? '#' . $number . ' ' : '') . $x['name'],
-								'entry_id' => $entry,
-								'is_internal' => 0,
-								'on_clock' => 1,
-								'notes' => $x['pregrid'] ? 'Pre-grid closes ' . Time::local($x['pregrid'], $zone, 'g:i A') : null,
-							]);
-						}
 						if ($x['pregrid']) {
 							// A deadline on the pit clock.
 							$s->insert('schedule_items', [
@@ -124,7 +127,7 @@ final class WeekendController {
 					return $made;
 				});
 				flash(plural($made, 'run sheet') . ' made' . ($made ? ' and added to the schedule where they have a start time' : '') . '.');
-				return redirect('/events/' . $eventId . '/strategy');
+				return redirect('/events/' . $eventId . '/schedule');
 			}
 		}
 		if (!$rows) {

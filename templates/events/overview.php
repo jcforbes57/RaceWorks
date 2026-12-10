@@ -80,7 +80,7 @@
 		<div class="section-head"><h2>Quick links</h2></div>
 		<ul class="plain">
 			<li><a href="<?= e(url('/events/' . $event['id'] . '/doc')) ?>">Team doc</a> <span class="muted">— printable itinerary</span></li>
-			<li><a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>">Run sheets</a> <span class="muted">— live lap logs, fuel and stints</span></li>
+			<li><a href="<?= e(url('/events/' . $event['id'] . '/schedule')) ?>">Schedule &amp; run sheets</a> <span class="muted">— sessions, live lap logs, fuel and stints</span></li>
 			<?php if ($event['track']): ?><li><a href="<?= e(url('/tracks/' . $event['track']['id'])) ?>"><?= e($event['track']['name']) ?></a> <span class="muted">— track info</span></li><?php endif; ?>
 		</ul>
 	</div>

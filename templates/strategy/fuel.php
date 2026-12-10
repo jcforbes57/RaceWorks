@@ -12,7 +12,7 @@ $fmtW = fn ($kg) => $kg === null ? '' : rtrim(rtrim(number_format((float) Units:
 $vol = fn (?float $l, string $unit, int $d = 2) => $l === null ? '' : number_format((float) Units::litresTo($l, $unit), $d);
 $ordinal = fn (int $n) => $n . ([1 => 'st', 2 => 'nd', 3 => 'rd'][$n % 100 >= 11 && $n % 100 <= 13 ? 0 : $n % 10] ?? 'th');
 ?>
-<?= page_head('Jug weights', [[$event['name'], '/events/' . $event['id'] . '/strategy'], [$plan['name'], '/strategy/' . $plan['id']]], [
+<?= page_head('Jug weights', [[$event['name'], '/events/' . $event['id'] . '/schedule'], [$plan['name'], '/strategy/' . $plan['id']]], [
 	'meta' => 'Weights in ' . e($wu) . '<span class="sep">/</span>fuel density ' . e(number_format((float) Units::densityTo($density, $wu), 2)) . ' ' . e(Units::densityLabel($wu))
 		. '<span class="sep">/</span>stop 1 applies to the 1st pit lap in the lap log, stop 2 to the 2nd…',
 	'actions' => '<a class="btn" href="' . e(url('/strategy/' . $plan['id'])) . '">Strategy sheet</a>'

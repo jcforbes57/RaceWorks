@@ -174,7 +174,7 @@ final class Odometer {
 	 * warning when the reading doesn't fit the others (lower than an earlier
 	 * one or higher than a later one: a typo, or a new dash).
 	 */
-	public static function save(Scope $s, string $assetId, string $readAt, ?float $km, array $key, string $source, ?string $note = null): ?string {
+	public static function save(Scope $s, string $assetId, string $readAt, ?float $km, array $key, string $source, ?string $note = null, ?array $entered = null): ?string {
 		$where = [];
 		$params = [];
 		foreach ($key as $col => $val) {
@@ -191,7 +191,8 @@ final class Odometer {
 			}
 			return null;
 		}
-		$data = ['asset_id' => $assetId, 'read_at' => $readAt, 'odometer_km' => round($km, 3), 'source' => $source, 'note' => $note] + $key;
+		$data = ['asset_id' => $assetId, 'read_at' => $readAt, 'odometer_km' => round($km, 3), 'source' => $source, 'note' => $note]
+			+ self::enteredColumns($entered) + $key;
 		if ($existing) {
 			$s->update('odometer_readings', $existing['id'], $data);
 			$id = $existing['id'];
@@ -199,6 +200,115 @@ final class Odometer {
 			$id = $s->insert('odometer_readings', $data + ['created_by' => \RaceWorks\Core\Auth::userId()]);
 		}
 		return self::check($s, $assetId, $id);
+	}
+
+	/**
+	 * The number and unit a reading was typed in, for its entered_value / entered_unit columns. $entered is
+	 * [value, unit] as typed; null leaves them empty (not known).
+	 */
+	public static function enteredColumns(?array $entered): array {
+		if ($entered === null || !in_array($entered[1] ?? null, ['km', 'mi'], true) || !is_numeric($entered[0] ?? null)) {
+			return [];
+		}
+		return ['entered_value' => round((float) $entered[0], 3), 'entered_unit' => $entered[1]];
+	}
+
+	/**
+	 * Readings that look typed in the other unit: each one out of order with its neighbours in time (lower than
+	 * the reading before, or higher than the one after) that would fit between them had it been typed in the
+	 * other unit. Returns [reading id => the unit it was most likely typed in ('km' or 'mi'), or null for a
+	 * reading that is out of order with no sure fix (the person knows which side of a dash switch was wrong)].
+	 *
+	 * A car whose dash changed from km to miles, read in the wrong unit around the change, shows up here: a
+	 * 7,500 mi reading saved as 7,500 km sits below the 12,000 km before it, and 7,500 mi (12,070 km) fits.
+	 *
+	 * @param list<array{id: string, read_at: string, odometer_km: float|string, entered_unit?: ?string}> $readings
+	 * @return array<string, ?string>
+	 */
+	public static function misfits(array $readings): array {
+		usort($readings, fn ($a, $b) => strcmp((string) $a['read_at'], (string) $b['read_at']));
+		$km = array_map(fn ($r) => (float) $r['odometer_km'], $readings);
+		$n = count($km);
+		// How many other readings $v at position $i is out of order with. A wrong reading clashes with
+		// everything on the far side of it; its neighbours clash only with it, so the culprit scores highest.
+		$clashes = function (int $i, float $v) use (&$km, $n): int {
+			$c = 0;
+			for ($j = 0; $j < $n; $j++) {
+				if (($j < $i && $km[$j] > $v) || ($j > $i && $km[$j] < $v)) {
+					$c++;
+				}
+			}
+			return $c;
+		};
+		$out = [];
+		while (true) {
+			$score = [];
+			for ($i = 0; $i < $n; $i++) {
+				if (!isset($out[(string) $readings[$i]['id']])) {
+					$score[$i] = $clashes($i, $km[$i]);
+				}
+			}
+			$worst = $score ? max($score) : 0;
+			if ($worst === 0) {
+				break;
+			}
+			// The worst offenders whose number fits everything once read in the other unit. On a tie
+			// (too few readings to tell which is wrong) each is offered; the person knows which it was.
+			$found = [];
+			foreach ($score as $i => $c) {
+				if ($c !== $worst) {
+					continue;
+				}
+				// Saved too low: miles taken as km. Saved too high: km taken as miles.
+				foreach (['mi' => $km[$i] * Core\Units::KM_PER_MILE, 'km' => $km[$i] / Core\Units::KM_PER_MILE] as $unit => $v) {
+					if (($readings[$i]['entered_unit'] ?? null) !== $unit && $clashes($i, $v) === 0) {
+						$found[$i] = [$unit, $v];
+						break;
+					}
+				}
+			}
+			if (!$found) {
+				break; // Out of order, but no unit explains it: a typo, which Odometer::check warned about.
+			}
+			// Sure only when the culprits stand out: one wrong reading scores against everything, its
+			// neighbours against it alone. Two runs (before and after a dash switch) score alike: no guess.
+			$rest = array_diff_key($score, $found);
+			if ($rest && max($rest) * 2 > $worst) {
+				break;
+			}
+			foreach ($found as $i => [$unit, $v]) {
+				$out[(string) $readings[$i]['id']] = $unit;
+				$km[$i] = $v;
+			}
+		}
+		// Whatever is still out of order once those are put right has no sure answer: the numbers alone
+		// can't say whether the readings before a dash switch or after it were taken in the wrong unit.
+		for ($i = 0; $i < $n; $i++) {
+			if (!array_key_exists((string) $readings[$i]['id'], $out) && $clashes($i, $km[$i]) > 0) {
+				$out[(string) $readings[$i]['id']] = null;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Put right a reading typed in the other unit: it was $unit, not what it was saved as. Its typed number
+	 * stays; its km follow. Returns false when the reading already says $unit.
+	 */
+	public static function retype(Scope $s, string $readingId, string $unit): bool {
+		$r = $s->one('SELECT * FROM odometer_readings WHERE team_id = :team_id AND id = :id', ['id' => $readingId]);
+		if (!$r || !in_array($unit, ['km', 'mi'], true) || $r['entered_unit'] === $unit) {
+			return false;
+		}
+		$km = (float) $r['odometer_km'];
+		// The number as it was typed: recorded, else the km undone by the unit it must have been taken as.
+		$typed = $r['entered_value'] !== null ? (float) $r['entered_value'] : ($unit === 'mi' ? $km : $km / Core\Units::KM_PER_MILE);
+		$s->update('odometer_readings', $r['id'], [
+			'odometer_km' => round($unit === 'mi' ? $typed * Core\Units::KM_PER_MILE : $typed, 3),
+			'entered_value' => round($typed, 3),
+			'entered_unit' => $unit,
+		]);
+		return true;
 	}
 
 	/** Does this reading fit between its neighbours in time? */

@@ -1,7 +1,7 @@
 <?php
 /** Plan the weekend: one row per session makes the run sheets (Strategy\WeekendController::weekend). */
 ?>
-<?= page_head('Plan the weekend', [['Events', '/events'], [$event['name'], '/events/' . $event['id']], ['Run sheets', '/events/' . $event['id'] . '/strategy']], [
+<?= page_head('Plan the weekend', [['Events', '/events'], [$event['name'], '/events/' . $event['id']], ['Schedule', '/events/' . $event['id'] . '/schedule']], [
 	'meta' => 'One row per session; a new row appears as you name each one. Times are track time (' . e($zone) . ').',
 ]) ?>
 <?php if ($errors): ?><div class="notice notice-error" role="alert"><?php foreach ($errors as $m): ?><div><?= e($m) ?></div><?php endforeach; ?></div><?php endif; ?>
@@ -44,7 +44,7 @@
 	<p><button type="button" class="btn" id="weekend-add">+ Add session</button></p>
 	<div class="form-actions">
 		<button type="submit" class="btn btn-primary">Make run sheets</button>
-		<a class="btn" href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>">Cancel</a>
+		<a class="btn" href="<?= e(url('/events/' . $event['id'] . '/schedule')) ?>">Cancel</a>
 	</div>
 </form>
 <script src="<?= e(asset('js/rw-help.js')) ?>" defer></script>

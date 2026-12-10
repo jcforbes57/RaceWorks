@@ -197,11 +197,12 @@ use RaceWorks\Core\Units;
 		<?php if ($asset['photo_url']): ?><img class="figure-img" src="<?= e(media_url($asset['photo_url'])) ?>" alt="<?= e($asset['nickname']) ?>"><?php endif; ?>
 		<?php if ($asset['kind'] === 'car'): ?>
 			<h2 id="odometer">Odometer</h2>
-			<p class="hint">Readings are the truth for distance: parts' lives count everything the car does, test drives and paddock laps included. Between readings, sessions share out the distance; after the last one they add an estimate until the next reading. Also taken from run sheets (start / end), sessions and the checklist.</p>
+			<p class="hint">Readings are the truth for distance: parts' lives count everything the car does, test drives and paddock laps included. Between readings, sessions share out the distance; after the last one they add an estimate until the next reading. Also taken from run sheets (start / end), sessions and the checklist. Each reading keeps the unit it was typed in, so a dash switched between km and miles stays right; a reading that looks typed in the other unit is flagged with a fix.</p>
 			<?php if (can('garage.edit')): ?>
 				<form method="post" action="<?= e(url('/garage/' . $asset['id'] . '/odometer')) ?>" class="inline-fields">
 					<?= csrf_field() ?>
-					<div class="field tiny"><label for="odo_reading">Reading (<?= e($odometerUnit) ?>)</label><input id="odo_reading" name="odometer" inputmode="decimal" required autocomplete="off"></div>
+					<div class="field tiny"><label for="odo_reading">Reading</label><input id="odo_reading" name="odometer" inputmode="decimal" required autocomplete="off"></div>
+					<div class="field tiny"><label for="odo_unit">Unit</label><select id="odo_unit" name="unit"><?php foreach (['km' => 'km', 'mi' => 'miles'] as $u => $label): ?><option value="<?= e($u) ?>"<?= $u === $odometerUnit ? ' selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select></div>
 					<div class="field"><label for="read_at">When</label><input type="datetime-local" id="read_at" name="read_at" value="<?= e(Time::inputValue(Time::nowUtc(), tz())) ?>"></div>
 					<div class="field"><label for="odo_note">Note</label><input id="odo_note" name="note" maxlength="255" placeholder="After the dyno"></div>
 					<div class="field tiny"><button type="submit" class="btn">Save</button></div>
@@ -214,14 +215,18 @@ use RaceWorks\Core\Units;
 					<?php foreach ($odometerReadings as $r): ?>
 						<tr>
 							<td class="nowrap"><?= e(fmt_dt($r['read_at'], null, 'M j, Y g:i A')) ?></td>
-							<td class="num mono"><?= e(number_format((float) Units::kmTo((float) $r['odometer_km'], $odometerUnit), 1)) ?> <span class="muted"><?= e($odometerUnit) ?></span></td>
+							<td class="num mono"><?= e(number_format((float) Units::kmTo((float) $r['odometer_km'], $odometerUnit), 1)) ?> <span class="muted"><?= e($odometerUnit) ?></span><?php if ($r['entered_unit'] && $r['entered_unit'] !== $odometerUnit): ?><span class="sub">typed <?= e(rtrim(rtrim(number_format((float) $r['entered_value'], 1, '.', ','), '0'), '.') . ' ' . $r['entered_unit']) ?></span><?php endif; ?></td>
 							<td><?= e(match ($r['source']) {
 								'run_sheet' => ($r['plan_name'] ?? 'Run sheet') . ' ' . ($r['which'] ?? ''),
 								'session' => ($r['session_name'] ?: 'Session') . ' ' . ($r['which'] ?? ''),
 								'checklist' => 'Checklist',
 								default => 'Typed',
 							}) ?><?php if ($r['note'] || $r['by_name']): ?><span class="sub"><?= e(trim(($r['note'] ?? '') . ($r['by_name'] ? ' · ' . $r['by_name'] : ''), ' ·')) ?></span><?php endif; ?></td>
-							<td class="act"><?php if (can('garage.edit') && $r['source'] === 'manual'): ?><?= post_button('/odometer/' . $r['id'] . '/delete', 'Delete', 'linkish danger', 'Delete this reading?') ?><?php endif; ?></td>
+							<td class="act"><?php if (array_key_exists($r['id'], $odometerMisfits)): ?>
+								<?php $fixes = $odometerMisfits[$r['id']] !== null ? [$odometerMisfits[$r['id']]] : array_values(array_diff(['km', 'mi'], [$r['entered_unit']])); ?>
+								<span class="warn-text" title="<?= e($odometerMisfits[$r['id']] !== null ? 'Out of order with the other readings; it fits if it was typed in ' . ($odometerMisfits[$r['id']] === 'mi' ? 'miles' : 'km') : 'Out of order with the other readings. If the dash was switched between km and miles, say which unit this one was typed in; if it\'s a typo, delete it') ?>">Out of order</span>
+								<?php if (can('garage.edit')): ?><?php foreach ($fixes as $u): ?> <?= post_button('/odometer/' . $r['id'] . '/unit', 'It was ' . ($u === 'mi' ? 'miles' : 'km'), 'linkish', null, ['unit' => $u]) ?><?php endforeach; ?><?php endif; ?>
+							<?php endif; ?><?php if (can('garage.edit') && $r['source'] === 'manual'): ?><?= post_button('/odometer/' . $r['id'] . '/delete', 'Delete', 'linkish danger', 'Delete this reading?') ?><?php endif; ?></td>
 						</tr>
 					<?php endforeach; ?>
 					</tbody>

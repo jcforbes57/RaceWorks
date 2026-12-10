@@ -30,7 +30,7 @@ return [
 		'preferred_mechanic_id' => ['label' => 'Preferred mechanic', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
 		'preferred_engineer_id' => ['label' => 'Preferred engineer', 'type' => 'select', 'blank' => '—', 'options' => Lookup::people()],
 		'odometer_unit' => ['label' => 'Odometer reads in', 'type' => 'select', 'blank' => 'Team setting (' . distance_unit() . ')', 'options' => ['km' => 'Kilometres', 'mi' => 'Miles'],
-			'help' => 'For typing and showing odometer readings on this car'],
+			'help' => 'What the dash reads in now: the default for new readings and how they show. Each reading keeps the unit it was typed in, so changing this after a dash swap leaves older readings right'],
 		'base_km' => ['label' => 'Track distance before RaceWorks', 'type' => 'distance',
 			// In the car's odometer unit, so a km car's starting distance is typed in km.
 			'distance_unit' => $row['odometer_unit'] ?? null,

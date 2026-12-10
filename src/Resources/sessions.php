@@ -47,7 +47,8 @@ return [
 			$v = $extra['odo_' . $which] ?? null;
 			$km = is_numeric($v) ? (float) \RaceWorks\Core\Units::toKm((float) $v, $unit) : null;
 			$key = $planId ? ['plan_id' => $planId, 'which' => $which] : ['session_id' => $id, 'which' => $which];
-			$warn = \RaceWorks\Odometer::save(scope(), $asset['id'], gmdate('Y-m-d H:i:s', $t + $offset), $km, $key, $planId ? 'run_sheet' : 'session');
+			$warn = \RaceWorks\Odometer::save(scope(), $asset['id'], gmdate('Y-m-d H:i:s', $t + $offset), $km, $key, $planId ? 'run_sheet' : 'session',
+				null, $km === null ? null : [(float) $v, $unit]);
 			if ($warn) {
 				flash($warn, 'warn');
 			}
@@ -72,5 +73,5 @@ return [
 			'laps' => 0,
 		];
 	},
-	'trail' => $eventTrail('sessions', 'Sessions'),
+	'trail' => $eventTrail('schedule', 'Schedule'),
 ];

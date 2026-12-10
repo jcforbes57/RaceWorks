@@ -38,7 +38,7 @@ $stream = $stream ?? null;
 ?>
 	<div class="strip" id="strip">
 		<span class="name">
-			<?= nav_up([[$event['name'], '/events/' . $event['id'] . '/strategy']], true) ?>
+			<?= nav_up([[$event['name'], '/events/' . $event['id'] . '/schedule']], true) ?>
 			<h1><?= e($plan['name']) ?></h1><span class="mode-tag mode-<?= e($mode) ?>"><?= e($modeName) ?></span>
 			<?php if (!empty($screen)): ?><a class="btn btn-small page-switch" href="<?= e(url('/strategy/' . $plan['id'], ['view' => 'sheet'])) ?>" title="The whole run sheet as one long page">Sheet</a>
 			<?php else: ?><a class="btn btn-small page-switch" href="<?= e(url('/strategy/' . $plan['id'] . '/screen')) ?>" title="The run sheet's panels as windows to dock, tab, float and pop out">Control screen</a><?php endif; ?>
@@ -81,7 +81,7 @@ $stream = $stream ?? null;
 			<button type="button" class="btn" id="menubtn" aria-label="More" aria-haspopup="true" aria-expanded="false">⋯</button>
 			<div class="menu-pop" role="menu">
 				<div class="info">
-					<a href="<?= e(url('/events')) ?>">Events</a> / <a href="<?= e(url('/events/' . $event['id'] . '/strategy')) ?>"><?= e($event['name']) ?></a> / Run sheets<br>
+					<a href="<?= e(url('/events')) ?>">Events</a> / <a href="<?= e(url('/events/' . $event['id'] . '/schedule')) ?>"><?= e($event['name']) ?></a> / Schedule<br>
 					<?= $entry ? e(($entry['race_number'] ? '#' . $entry['race_number'] . ' · ' : '') . $entry['nickname']) . '<span class="sep"> / </span>' : '' ?><?= e(fmt_ms((int) $plan['race_length_ms'], true, 0)) ?> <?= $mode === 'race' ? 'race' : 'session' ?>
 					<?php if ($plan['race_start_at']): ?><span class="sep"> / </span>green <?= e(fmt_dt($plan['race_start_at'], $zone, 'D g:i A T')) ?><?php endif; ?>
 					<?php if (!empty($plan['pregrid_at'])): ?><br>pre-grid closes <?= e(fmt_dt($plan['pregrid_at'], $zone, 'g:i A')) ?><?php endif; ?>

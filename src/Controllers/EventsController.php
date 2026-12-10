@@ -8,6 +8,7 @@ use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Time;
+use RaceWorks\Dashboard;
 use RaceWorks\Debrief;
 use RaceWorks\Lookup;
 use RaceWorks\Resources;
@@ -117,35 +118,81 @@ final class EventsController {
 		return redirect('/events/' . $event['id'] . '/roster');
 	}
 
-	public function sessions(Request $request, string $id): string {
+	/**
+	 * The event's timeline, one block per day: what's on, and on each track session the run sheet of
+	 * every car in it. Below, what the cars ran (mileage). Replaces the Sessions and Run sheets tabs.
+	 */
+	public function schedule(Request $request, string $id): string {
 		$event = $this->load($id);
+		$s = scope();
+		$p = ['event' => $id];
+		$zone = $event['zone'];
 		// A run sheet whose session is behind its laps (never logged, or laps
 		// added since) is caught up here. Unchanged sessions aren't rewritten.
-		foreach (scope()->all(
+		foreach ($s->all(
 			'SELECT sp.* FROM strategy_plans sp WHERE sp.team_id = :team_id AND sp.event_id = :event
 			 AND (sp.session_id IS NOT NULL OR EXISTS (SELECT 1 FROM strategy_laps l WHERE l.plan_id = sp.id AND l.deleted_at IS NULL))',
-			['event' => $id],
+			$p,
 		) as $plan) {
-			RunSheetSession::syncTrackSession(scope(), $plan);
+			RunSheetSession::syncTrackSession($s, $plan);
 		}
-		$rows = scope()->all(
-			'SELECT s.*, a.nickname, a.odometer_unit, l.name AS layout_name, l.length_km, ' . session_km_sql('s', 'l') . ' AS km
+		$items = $s->all(
+			'SELECT si.*, en.race_number, a.nickname FROM schedule_items si
+			 LEFT JOIN event_entries en ON en.id = si.entry_id LEFT JOIN assets a ON a.id = en.asset_id
+			 WHERE si.team_id = :team_id AND si.event_id = :event ORDER BY si.starts_at, si.title',
+			$p,
+		);
+		// Run sheets by the session they're on; the rest are "not on the schedule".
+		$sheets = [];
+		$unlinked = [];
+		foreach (Dashboard::plans($id, $zone, null, Time::nowUtc()) as $plan) {
+			if ($plan['schedule_item_id']) {
+				$sheets[$plan['schedule_item_id']][] = $plan;
+			} else {
+				$unlinked[] = $plan;
+			}
+		}
+		$sessions = $s->all(
+			'SELECT s.*, a.nickname, a.odometer_unit, l.name AS layout_name, l.length_km, ' . session_km_sql('s', 'l') . ' AS km,
+				EXISTS (SELECT 1 FROM strategy_plans sp WHERE sp.session_id = s.id) AS from_sheet
 			 FROM track_sessions s
 			 JOIN assets a ON a.id = s.asset_id
 			 LEFT JOIN track_layouts l ON l.id = s.layout_id
 			 WHERE s.team_id = :team_id AND s.event_id = :event
 			 ORDER BY s.starts_at, a.nickname',
-			['event' => $id],
+			$p,
 		);
 		$totals = [];
-		foreach ($rows as $r) {
+		foreach ($sessions as $r) {
 			$totals[$r['asset_id']] ??= ['nickname' => $r['nickname'], 'odometer_unit' => $r['odometer_unit'], 'laps' => 0, 'km' => 0.0, 'sessions' => 0];
 			$totals[$r['asset_id']]['laps'] += (int) $r['laps'];
 			$totals[$r['asset_id']]['km'] += (float) $r['km'];
 			$totals[$r['asset_id']]['sessions']++;
 		}
-		return $this->page($event, 'sessions', 'events/sessions', [
-			'rows' => $rows,
+		// The day blocks: the event's days, plus any day something is on outside them.
+		$byDate = [];
+		foreach ($items as $item) {
+			$byDate[Time::local($item['starts_at'], $zone, 'Y-m-d')][] = ['at' => $item['starts_at'], 'item' => $item];
+		}
+		foreach ($sessions as $r) {
+			if (!$r['from_sheet']) {
+				$byDate[Time::local($r['starts_at'], $zone, 'Y-m-d')][] = ['at' => $r['starts_at'], 'byHand' => $r];
+			}
+		}
+		$dates = array_keys(Lookup::eventDates($event) + $byDate);
+		sort($dates);
+		foreach ($byDate as &$rows) {
+			usort($rows, fn ($a, $b) => strcmp($a['at'], $b['at']));
+		}
+		unset($rows);
+		return $this->page($event, 'schedule', 'events/schedule', [
+			'dates' => $dates,
+			'byDate' => $byDate,
+			'sheets' => $sheets,
+			'unlinked' => $unlinked,
+			'entries' => Lookup::entries($id),
+			'days' => array_column($s->all('SELECT * FROM event_days WHERE team_id = :team_id AND event_id = :event', $p), null, 'day_date'),
+			'sessions' => $sessions,
 			'totals' => $totals,
 			'hasEntries' => (bool) Lookup::eventAssets($id),
 		]);
@@ -176,8 +223,6 @@ final class EventsController {
 			'travel' => $s->all('SELECT t.*, a.nickname FROM travel_legs t LEFT JOIN assets a ON a.id = t.asset_id WHERE t.team_id = :team_id AND t.event_id = :event ORDER BY t.depart_at IS NULL, t.depart_at, t.title', $p),
 			'lodgings' => $lodgings,
 			'guestsBy' => $guestsBy,
-			'days' => $s->all('SELECT * FROM event_days WHERE team_id = :team_id AND event_id = :event ORDER BY day_date', $p),
-			'schedule' => $s->all('SELECT * FROM schedule_items WHERE team_id = :team_id AND event_id = :event ORDER BY starts_at', $p),
 			'mealGrid' => $mealGrid,
 			'dates' => Lookup::eventDates($event),
 			'blocks' => DocController::blocks($event),
@@ -208,20 +253,6 @@ final class EventsController {
 		}
 		flash($added ? "Added {$added} meal slots marked TBD." : 'Every day already has breakfast, lunch and dinner.');
 		return redirect('/events/' . $id . '/logistics');
-	}
-
-	public function strategy(Request $request, string $id): string {
-		$event = $this->load($id);
-		$plans = scope()->all(
-			'SELECT sp.*, en.race_number, a.nickname,
-				(SELECT COUNT(*) FROM strategy_laps l WHERE l.plan_id = sp.id AND l.deleted_at IS NULL) AS lap_rows
-			 FROM strategy_plans sp
-			 LEFT JOIN event_entries en ON en.id = sp.entry_id
-			 LEFT JOIN assets a ON a.id = en.asset_id
-			 WHERE sp.team_id = :team_id AND sp.event_id = :event ORDER BY sp.race_start_at, sp.name',
-			['event' => $id],
-		);
-		return $this->page($event, 'strategy', 'events/strategy', ['plans' => $plans]);
 	}
 
 	// ── Notes ───────────────────────────────────────────────────────────────

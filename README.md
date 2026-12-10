@@ -10,11 +10,11 @@ Plain PHP 8 and MySQL, no framework and no build step, so it runs on the same cP
 
 | Area | What it does |
 |---|---|
-| **Events** | Dates, track and layout, series, cars entered (class, number, garage), roster with positions and pit duties, track sessions, open-items ("TBD") list |
+| **Events** | Dates, track and layout, series, cars entered (class, number, garage), roster with positions and pit duties, open-items ("TBD") list, and the **Schedule**: the event day by day, each track session with its run sheet per car (the schedule sets their start times), and each car's mileage |
 | **Parts** | Serial-numbered parts and sets; install/swap by corner; mileage, laps and heat cycles worked out from sessions; tread readings (inside/center/outside) with a wear chart and wear rate; flags for parts near end of life or worn to the limit |
 | **Setups** | Setup sheets laid out by corner, built from a plain-text template you can edit. Every save is a new version, so **changes** (with deltas) are kept forever and any two versions can be compared; sessions record which setup they ran |
 | **Jobs** | Job lists per event or car, reusable templates (pre-race prep, teardown), one-tap check-off with who and when, assignees, "my jobs" |
-| **Logistics** | Links, travel legs, lodging and room assignments, day-by-day schedule, meal plan, reusable doc text (attire, safety gear), and the **team doc**: print to PDF, or share by unlisted link |
+| **Logistics** | Links, travel legs, lodging and room assignments, meal plan, reusable doc text (attire, safety gear), and the **team doc**: print to PDF, or share by unlisted link |
 | **Strategy** | Fuel/stint plan plus live lap log, matching the race engineering spreadsheet. One person types laps, everyone else watches. Laps typed with no signal are kept on the device and sent later. Per-driver fuel rates with fuel-save laps. On jug events: jug weights per stop, jugs to full/end, and measured fuel per lap. It also logs the race as a session so the laps count toward mileage |
 | **Telemetry** | Live lap times, Dash used and every logger channel from the car's RaceCapture logger via Podium, plus Race Monitor's official laps and flags, collected by the RaceWorks Data Bridge (podium-tap) on a server, filling the run sheet's lap log and Logger data as the car completes laps ([docs/telemetry.md](docs/telemetry.md)) |
 | **People** | Crew, drivers, clients. Allergies, TSA number and loyalty numbers live in a separate, encrypted, permission-gated area |

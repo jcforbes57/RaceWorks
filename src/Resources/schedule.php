@@ -18,6 +18,8 @@ return [
 		'starts_at' => ['label' => 'Starts', 'type' => 'datetime', 'required' => true, 'help' => 'Track local time'],
 		'ends_at' => ['label' => 'Ends', 'type' => 'datetime'],
 		'title' => ['label' => 'What', 'required' => true, 'max' => 200, 'placeholder' => 'Mandatory drivers & managers meeting'],
+		'session_kind' => ['label' => 'On track', 'type' => 'select', 'blank' => 'No: not a track session', 'options' => ScheduleSessions::KINDS,
+			'help' => 'A track session holds a run sheet per car. Practice, qualifying and race sessions set their run sheets\' start and length: change the time here and the sheets follow. Open track time (a test day) leaves each run sheet its own start.'],
 		'location' => ['label' => 'Where', 'max' => 120, 'placeholder' => 'Suite 205'],
 		'is_internal' => ['label' => 'Internal', 'type' => 'checkbox', 'check_label' => 'Team-internal (not the series schedule)'],
 		'is_highlight' => ['label' => 'Highlight', 'type' => 'checkbox', 'check_label' => 'Bold in the event doc'],
@@ -27,5 +29,13 @@ return [
 		'notes' => ['label' => 'Notes', 'max' => 255, 'wide' => true],
 	],
 	'defaults' => fn (?array $parent) => ['on_clock' => 0, 'is_internal' => 1, 'starts_at' => Time::toUtc(($parent['start_date'] ?? date('Y-m-d')) . 'T08:00', Lookup::eventZone($parent))],
-	'trail' => $eventTrail('logistics', 'Logistics'),
+	'after_save' => function (string $id, array $data, ?array $row): void {
+		// The schedule is the truth: a fixed session's run sheets take its start and length.
+		$moved = ScheduleSessions::push(scope(), $id);
+		if ($moved) {
+			flash(plural($moved, 'run sheet') . ' moved to the new time.');
+		}
+	},
+	'trail' => $eventTrail('schedule', 'Schedule'),
+	'after_delete' => fn (array $row) => '/events/' . $row['event_id'] . '/schedule',
 ];
