@@ -7,16 +7,14 @@
 //   NODE_PATH=<dir with playwright-core> RW_CHROME=<path to chrome> node tests/browser/extra-picks.browser.js
 'use strict';
 const assert = require('assert');
-const { test, counts } = require('./_lib.js');
+const { test, main } = require('./_lib.js');
 const { openScreen } = require('./_live.js');
 
 // The screen saves its prefs 1.5 s after a change.
 const SAVED_MS = 3000;
 
-(async () => {
-	const { browser, page, open: reveal } = await openScreen();
-	const errors = [];
-	page.on('pageerror', (e) => { errors.push(e.message); });
+main(async () => {
+	const { page, errors, open: reveal } = await openScreen();
 	const load = async () => {
 		await page.reload();
 		await page.waitForFunction(() => window.RWWindows && window.RWHub && document.querySelector('.dv-tab'));
@@ -102,6 +100,4 @@ const SAVED_MS = 3000;
 	await hubDo('hub.publish("picks", { drivers: [], cars: [] });');
 	await page.waitForTimeout(SAVED_MS);
 	await test('no script error', async () => { assert.deepStrictEqual(errors, []); });
-	await browser.close();
-	if (!process.exitCode) { console.log(counts.passed + ' passed'); }
-})();
+});

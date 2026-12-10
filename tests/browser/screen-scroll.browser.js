@@ -8,20 +8,17 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test, counts, sharedScripts } = require('./_lib.js');
+const { test, sharedScripts, launch, main, root, cssText } = require('./_lib.js');
 
-const css = ['rw.css', 'screen.css'].map((f) => fs.readFileSync(path.join(__dirname, '../../public/css', f), 'utf8')).join('\n');
+const css = cssText(['rw.css', 'screen.css']);
 const row = (n) => '<tr><td>' + n + '</td>' + Array.from({ length: 24 }, (_, i) => '<td style="min-width:90px">c' + i + '</td>').join('') + '</tr>';
 const html = '<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark">'
 	+ '<div class="dock-body" data-dock="laps" style="width:600px;height:320px"><div class="sheet-wrap" data-window="laps"><table class="sheet">'
 	+ '<thead><tr><th>Lap</th>' + Array.from({ length: 24 }, (_, i) => '<th>h' + i + '</th>').join('') + '</tr></thead><tbody>'
 	+ Array.from({ length: 80 }, (_, i) => row(i + 1)).join('') + '</tbody></table></div><p class="hint">Legend. '.repeat(1) + 'x</p></div></div></body>';
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+main(async () => {
+	const { page } = await launch({ viewport: { width: 900, height: 600 } });
 	await page.setContent(html);
 	const wrap = () => page.evaluate(() => { const w = document.querySelector('.sheet-wrap'); return { x: w.scrollLeft, y: w.scrollTop, ch: w.clientHeight, sh: w.scrollHeight, cw: w.clientWidth, sw: w.scrollWidth, body: document.querySelector('.dock-body').scrollLeft }; });
 	const over = async (dx, dy) => {
@@ -172,7 +169,7 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 
 	// A map sits in the middle of the room its window has left, tall and narrow or short and wide: the stage ends where
 	// the lane line begins, and the drawn outline is centred in it.
-	const draw = fs.readFileSync(path.join(__dirname, '../../public/js/track-map-draw.js'), 'utf8');
+	const draw = fs.readFileSync(path.join(root(), 'public/js/track-map-draw.js'), 'utf8');
 	for (const [w, h] of [[360, 800], [1000, 300]]) {
 		await test('the track map is centred in the free room of a ' + w + ' x ' + h + ' window', async () => {
 			await page.setContent('<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark"><div class="dock-body" style="width:' + w + 'px;height:' + h + 'px">'
@@ -180,7 +177,7 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 				+ '<div class="tm-bar"><div class="tm-classes"><button class="btn btn-small">ALL</button><button class="btn btn-small">GTO</button></div></div>'
 				+ '<div class="tm-stage"><svg class="tm-svg"></svg></div><p class="tm-lane muted small">Pit lane: #10 exiting.</p>'
 				+ '<div class="rw-help-src" hidden data-help="k"><div class="rw-help-body"><p>' + 'Long help text. '.repeat(80) + '</p></div></div></details></div></div></body>');
-			await sharedScripts(page, path.join(__dirname, '../..'));
+			await sharedScripts(page, root());
 			await page.addScriptTag({ content: draw });
 			await page.evaluate(() => {
 				const d = document.querySelector('details.track-map'), svg = d.querySelector('.tm-svg');
@@ -199,6 +196,4 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 			assert(Math.abs(m.above - m.below) < 3, 'equal room above and below the outline: ' + JSON.stringify(m));
 		});
 	}
-	await browser.close();
-	console.log(counts.passed + ' passed');
-})();
+});

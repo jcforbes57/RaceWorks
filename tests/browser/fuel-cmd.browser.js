@@ -5,18 +5,15 @@
 'use strict';
 const assert = require('assert');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test } = require('./_lib.js');
+const { test, launch, main, root } = require('./_lib.js');
 
 const menu = '<div class="menu-pop"><button type="button" class="mi fuel-cmd" id="fuel-refuel" data-kind="refuel" data-card-label="Refuelled now" data-url="/s/p1/fuel-command" title="refuel tip">Refuelled now</button>'
 	+ '<button type="button" class="mi fuel-cmd" id="fuel-undo" data-kind="undo" data-card-label="Undo refuel" data-url="/s/p1/fuel-command" title="undo tip">Undo refuel</button></div><div id="card"></div>';
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await browser.newPage();
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+main(async () => {
+	const { page } = await launch({ viewport: { width: 1280, height: 720 } });
 	await page.setContent('<!doctype html><body>' + menu + '</body>');
-	await page.addScriptTag({ path: path.join(__dirname, '../../public/js/fuel-cmd.js') });
+	await page.addScriptTag({ path: path.join(root(), 'public/js/fuel-cmd.js') });
 	await page.evaluate(() => {
 		window.pressed = []; window.asked = []; window.answer = false;
 		window.RWFuelCmd.bind(document, { confirm: (t) => { window.asked.push(t); return window.answer; }, press: (k, u) => window.pressed.push([k, u]) });
@@ -48,5 +45,4 @@ const menu = '<div class="menu-pop"><button type="button" class="mi fuel-cmd" id
 		await page.evaluate(() => { document.querySelector('.menu-pop').remove(); });
 		assert.strictEqual(await page.evaluate(() => window.RWFuelCmd.pair(document)), null);
 	});
-	await browser.close();
-})();
+});
