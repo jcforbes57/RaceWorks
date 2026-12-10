@@ -16,11 +16,18 @@ $page = $page ?? 'sheet';
 $flags = ['always' => true, 'stream' => !empty($stream), 'timing' => !empty($fieldTiming), 'race' => ($mode ?? 'race') === 'race'];
 $S = ['sheet', 'screen'];
 $ALL = ['sheet', 'screen', 'map'];
-// [file, pages, condition]. The map page needs the engine only for the field table.
+// [file, pages, condition]. The map page needs the engine (and its parts) only for the field table.
+$engine = $page === 'map' ? 'timing' : 'always';
 $scripts = [
 	['rw-flags', $ALL, 'always'],
 	['fuel-anchor', $S, 'always'],
-	['strategy-engine', $ALL, $page === 'map' ? 'timing' : 'always'],
+	['strategy-util', $ALL, $engine],
+	['strategy-session', $ALL, $engine],
+	['strategy-sheet-view', $ALL, $engine],
+	['strategy-pressures', $ALL, $engine],
+	['strategy-fuel-plan', $ALL, $engine],
+	['strategy-drive', $ALL, $engine],
+	['strategy-engine', $ALL, $engine],
 	['strategy-rivals', $S, 'always'],
 	['inline-edit', $S, 'always'],
 	['rw-menu', $S, 'always'],
@@ -92,6 +99,15 @@ $scripts = [
 	['window-vs', ['screen'], 'always'],
 	['field-race', ['screen'], 'race'],
 	['pit-ghost-core', ['screen'], 'race'],
+	['windows/competitors-battle', ['screen'], 'race'],
+	['windows/competitors-gap-evolution', ['screen'], 'race'],
+	['windows/competitors-head-to-head', ['screen'], 'race'],
+	['windows/competitors-stints', ['screen'], 'race'],
+	['windows/competitors-driver-report', ['screen'], 'race'],
+	['windows/competitors-pit-cycle', ['screen'], 'race'],
+	['windows/competitors-cars-closing', ['screen'], 'race'],
+	['windows/competitors-maps', ['screen'], 'race'],
+	['windows/competitors-crossing-order', ['screen'], 'race'],
 	['windows/competitors', ['screen'], 'race'],
 	['vendor/dockview/dockview-core.min', ['screen'], 'always'],
 	['screen-layouts', ['screen'], 'always'],

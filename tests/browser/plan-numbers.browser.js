@@ -13,7 +13,7 @@ const { test, sharedScripts } = require('./_lib.js');
 
 const root = process.env.RW_ROOT || path.join(__dirname, '../..');
 const css = ['rw.css', 'screen.css'].map((f) => fs.readFileSync(path.join(root, 'public/css', f), 'utf8')).join('\n');
-const scripts = ['strategy-engine.js', 'sheet-kit.js', 'sheet-windows.js', 'plan-inputs-core.js', 'window-goto.js', 'windows/sheet-panels.js']
+const scripts = ['strategy-util.js', 'strategy-session.js', 'strategy-sheet-view.js', 'strategy-pressures.js', 'strategy-fuel-plan.js', 'strategy-drive.js', 'strategy-engine.js', 'sheet-kit.js', 'sheet-windows.js', 'plan-inputs-core.js', 'window-goto.js', 'windows/sheet-panels.js']
 	.map((f) => path.join(root, 'public/js', f)).filter((f) => fs.existsSync(f));
 const html = '<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark"><div class="dock-body" id="box" style="width:300px">'
 	+ '<details class="plan-details" data-window="plan-numbers" open><summary>Plan numbers</summary><div class="readout" id="plan-summary"></div></details></div></div></body>';

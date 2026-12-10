@@ -1,6 +1,6 @@
 <?php
 /**
- * Head-to-head: our car and one rival lap by lap, with stints and drivers (public/js/windows/competitors.js). Control screen only.
+ * Head-to-head: our car and one rival lap by lap, with stints and drivers (public/js/windows/competitors-head-to-head.js). Control screen only.
  */
 ?>
 <section class="competitor-window" id="head-to-head-window" data-window="head-to-head">

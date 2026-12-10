@@ -1,6 +1,6 @@
 <?php
 /**
- * Stints: each stint of our car and the comparison set, with driver, green pace and fall-off (public/js/windows/competitors.js). Control screen only.
+ * Stints: each stint of our car and the comparison set, with driver, green pace and fall-off (public/js/windows/competitors-stints.js). Control screen only.
  */
 ?>
 <section class="competitor-window" id="stints-window" data-window="stints">

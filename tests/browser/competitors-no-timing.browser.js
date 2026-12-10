@@ -22,8 +22,8 @@ const html = '<!doctype html><style>' + css + '</style><body class="screen-page"
 // where d1 hands over to d2. d1's green laps 2 and 3 (100100, 100200), d2's 6 to 8 (100500 to 100700).
 const rows = Array.from({ length: 8 }, (_, i) => ({ raceLap: i + 1, lap_ms: i === 3 ? 160000 : i === 4 ? 130000 : 100000 + i * 100, flag: 'G', driver_person_id: i < 4 ? 'd1' : 'd2', isPit: i === 3 }));
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
+/** A page with the competitor scripts loaded, less the window part named in omit (as when that file fails to load). */
+async function load(browser, rows, omit) {
 	const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
 	const errors = [];
 	page.on('pageerror', (e) => { errors.push(e.message); console.error('page error: ' + e.message); process.exitCode = 1; });
@@ -34,12 +34,18 @@ const rows = Array.from({ length: 8 }, (_, i) => ({ raceLap: i + 1, lap_ms: i ==
 		window.RWHub = { forSheet: () => ({ get: (k) => (k === 'sheet' ? { rows: rows, summary: null, plan: {} } : null), on: () => {} }) };
 	}, rows);
 	await sharedScripts(page, path.join(__dirname, '../..'));
-	for (const f of ['js/strategy-engine.js', 'js/strategy-rivals.js', 'js/track-map-core.js', 'js/field-race.js', 'js/keep-view.js', 'js/extra-picks.js', 'js/windows/competitors.js']) {
+	// The window parts (windows/competitors-*.js) load before the file that creates them.
+	const parts = fs.readdirSync(path.join(__dirname, '../../public/js/windows')).filter((f) => /^competitors-.+\.js$/.test(f) && f !== 'competitors-' + omit + '.js').sort().map((f) => 'js/windows/' + f);
+	for (const f of ['js/strategy-util.js', 'js/strategy-session.js', 'js/strategy-sheet-view.js', 'js/strategy-pressures.js', 'js/strategy-fuel-plan.js', 'js/strategy-drive.js', 'js/strategy-engine.js', 'js/strategy-rivals.js', 'js/track-map-core.js', 'js/field-race.js', 'js/keep-view.js', 'js/extra-picks.js', ...parts, 'js/windows/competitors.js']) {
 		await page.addScriptTag({ content: pub(f) });
 	}
 	await page.evaluate(() => { Object.keys(window.regs).forEach((id) => window.regs[id].render()); });
-	const text = (id) => page.evaluate((i) => document.getElementById(i + '-body').textContent, id);
+	return { page, errors, text: (id) => page.evaluate((i) => document.getElementById(i + '-body').textContent, id) };
+}
 
+(async () => {
+	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
+	const { page, errors, text } = await load(browser, rows, null);
 	await test('every window that needs live timing says there is none', async () => {
 		for (const w of WINDOWS.filter((x) => x !== 'driver-report')) {
 			assert(/No live timing/.test(await text(w)), w + ': ' + JSON.stringify(await text(w)));
@@ -67,6 +73,16 @@ const rows = Array.from({ length: 8 }, (_, i) => ({ raceLap: i + 1, lap_ms: i ==
 		assert.deepStrictEqual(bar, [true, 'No other car’s drivers in the timing.']);
 	});
 	await test('no script error', async () => { assert.deepStrictEqual(errors, []); });
+	// One part file that is missing takes only its own window: the others still draw, and RWVsWatch still answers.
+	const gone = await load(browser, rows, 'driver-report');
+	await test('a missing part file: its window says it could not be drawn, the others work', async () => {
+		assert(/Driver report could not be drawn/.test(await gone.text('driver-report')), JSON.stringify(await gone.text('driver-report')));
+		for (const w of WINDOWS.filter((x) => x !== 'driver-report')) {
+			assert(/No live timing/.test(await gone.text(w)), w + ': ' + JSON.stringify(await gone.text(w)));
+		}
+		assert.strictEqual(await gone.page.evaluate(() => typeof window.RWVsWatch), 'function');
+	});
+	await test('a missing part file raises no script error', async () => { assert.deepStrictEqual(gone.errors, []); });
 	await browser.close();
 	if (!process.exitCode) { console.log(counts.passed + ' passed'); }
 })();

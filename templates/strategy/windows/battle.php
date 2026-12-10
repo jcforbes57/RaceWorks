@@ -1,6 +1,6 @@
 <?php
 /**
- * Battle: the focus car against its comparison set: gaps, trends and what to do about each (public/js/windows/competitors.js). Control screen only.
+ * Battle: the focus car against its comparison set: gaps, trends and what to do about each (public/js/windows/competitors-battle.js). Control screen only.
  */
 ?>
 <section class="competitor-window" id="battle-window" data-window="battle">
