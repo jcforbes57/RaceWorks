@@ -1,0 +1,21 @@
+{
+	"_about": "One session's laps and the summary the run sheet sends for them (RWStrategy.sheetSummary). tests/strategy-engine.test.js checks the sheet works it out; tests/run.php checks the event debrief shows it. Figures worked out by hand: lap 1 after the start is never a green lap; a lap with no driver is the driver before's; a left-out lap is never the best; drive time leaves out pace laps.",
+	"plan": { "mode": "race", "race_length_ms": 7200000, "track_length_km": 3.925, "tank_capacity_l": 79.5, "reserve_l": 2.0, "fuel_per_lap_l": 1.95, "fuel_per_lap_pace_l": 1.6, "target_lap_ms": 95500, "full_fill_seconds": 52 },
+	"laps": [
+		{ "seq": 1, "flag": "P", "lap_ms": 120000, "driver": "ann" },
+		{ "seq": 2, "flag": "G", "lap_ms": 100000, "driver": "ann" },
+		{ "seq": 3, "flag": "G", "lap_ms": 98000, "driver": "ann", "notes": "brakes soft" },
+		{ "seq": 4, "flag": "G", "lap_ms": 99000, "driver": null },
+		{ "seq": 5, "flag": "Y", "lap_ms": 110000, "driver": "bob" },
+		{ "seq": 6, "flag": "G", "lap_ms": 97000, "driver": "bob" },
+		{ "seq": 7, "flag": "G", "lap_ms": 96500, "driver": "bob", "excluded": 1 }
+	],
+	"summary": {
+		"best_ms": 97000, "avg_green_ms": 98000, "fuel_per_lap_l": null, "fuel_laps": 0,
+		"laps": 6, "best_lap": 5, "best_driver": "bob", "drive_ms": 600500,
+		"drivers": [
+			{ "id": "ann", "laps": 3, "best_ms": 98000, "best_lap": 2, "avg_green_ms": 98500, "drive_ms": 297000 },
+			{ "id": "bob", "laps": 3, "best_ms": 97000, "best_lap": 5, "avg_green_ms": 97000, "drive_ms": 303500 }
+		]
+	}
+}

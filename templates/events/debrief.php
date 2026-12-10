@@ -17,7 +17,7 @@ foreach ($notes as $n) {
 	}
 }
 $open = count(array_filter($notes, fn ($n) => $n['reviewed_at'] === null));
-$totalLaps = array_sum(array_map(fn ($s) => $s['overall']['laps'], $sessions));
+$totalLaps = array_sum(array_map(fn ($s) => $s['figures']['overall']['laps'] ?? 0, $sessions));
 $modes = ['practice' => 'Practice', 'qualifying' => 'Qualifying', 'race' => 'Race'];
 $t = fn (?int $ms) => $ms === null ? '—' : fmt_ms($ms);
 ?>
@@ -49,7 +49,10 @@ $t = fn (?int $ms) => $ms === null ? '—' : fmt_ms($ms);
 
 <?php foreach ($sessions as $s):
 	$p = $s['plan'];
-	$o = $s['overall'];
+	// The sheet's own figures (PlanSummary): none until someone with edit rights opens the sheet.
+	$f = $s['figures'];
+	$o = $f['overall'] ?? ['laps' => null, 'best_ms' => null, 'avg_green_ms' => null];
+	$drivers = $f['drivers'] ?? [];
 	$cb = $s['class_best'];
 	$gap = $cb && $o['best_ms'] !== null ? $o['best_ms'] - $cb['ms'] : null;
 	?>
@@ -64,8 +67,8 @@ $t = fn (?int $ms) => $ms === null ? '—' : fmt_ms($ms);
 		</div>
 
 		<dl class="debrief-stats">
-			<div><dt>Laps</dt><dd><?= e($o['laps']) ?></dd></div>
-			<div><dt>Our best</dt><dd><?= e($t($o['best_ms'])) ?><?php if ($o['best_ms'] !== null): ?> <span class="muted small">lap <?= e($o['best_lap']) ?><?= count($s['drivers']) > 1 ? ', ' . e($o['best_driver'] ?? '') : '' ?></span><?php endif; ?></dd></div>
+			<div><dt>Laps</dt><dd><?= e($o['laps'] ?? '—') ?></dd></div>
+			<div><dt>Our best</dt><dd><?= e($t($o['best_ms'])) ?><?php if ($o['best_ms'] !== null): ?> <span class="muted small">lap <?= e($o['best_lap']) ?><?= count($drivers) > 1 ? ', ' . e($o['best_driver'] ?? '') : '' ?></span><?php endif; ?></dd></div>
 			<div><dt>Avg green</dt><dd><?= e($t($o['avg_green_ms'])) ?></dd></div>
 			<div>
 				<dt>Class best<?= $cb && ($cb['class'] ?? '') !== '' ? ' (' . e($cb['class']) . ')' : '' ?></dt>
@@ -82,16 +85,21 @@ $t = fn (?int $ms) => $ms === null ? '—' : fmt_ms($ms);
 			<?php endif; ?>
 		</dl>
 
-		<?php if ($s['drivers']): ?>
+		<?php if ($f === null): ?>
+			<p class="debrief-figures-note">No figures yet: open the run sheet once to work them out.</p>
+		<?php elseif (!$f['current']): ?>
+			<p class="debrief-figures-note">These figures are from before the sheet's last change. Open it to update them.</p>
+		<?php endif; ?>
+		<?php if ($drivers): ?>
 			<div class="table-scroll">
 			<table class="grid debrief-drivers">
 				<thead><tr><th>Driver</th><th class="num">Laps</th><th class="num">Best</th><th class="num">Best lap</th><th class="num">Avg green</th><th class="num">Drive time</th></tr></thead>
 				<tbody>
-				<?php foreach ($s['drivers'] as $d): ?>
+				<?php foreach ($drivers as $d): ?>
 					<tr>
 						<td><?= e($d['name']) ?></td>
 						<td class="num"><?= e($d['laps']) ?></td>
-						<td class="num mono<?= $d['best_ms'] !== null && $d['best_ms'] === $o['best_ms'] && count($s['drivers']) > 1 ? ' best-lap' : '' ?>"><?= e($t($d['best_ms'])) ?></td>
+						<td class="num mono<?= $d['best_ms'] !== null && $d['best_ms'] === $o['best_ms'] && count($drivers) > 1 ? ' best-lap' : '' ?>"><?= e($t($d['best_ms'])) ?></td>
 						<td class="num"><?= e($d['best_lap'] ?? '') ?></td>
 						<td class="num mono"><?= e($t($d['avg_green_ms'])) ?></td>
 						<td class="num"><?= e($d['drive_ms'] ? fmt_ms($d['drive_ms'], true, 0) : '—') ?></td>
@@ -100,7 +108,7 @@ $t = fn (?int $ms) => $ms === null ? '—' : fmt_ms($ms);
 				</tbody>
 			</table>
 			</div>
-		<?php else: ?>
+		<?php elseif ($f !== null): ?>
 			<p class="empty">No laps logged.</p>
 		<?php endif; ?>
 

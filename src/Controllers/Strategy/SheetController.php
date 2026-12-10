@@ -15,6 +15,7 @@ use RaceWorks\FieldTiming;
 use RaceWorks\FuelJugs;
 use RaceWorks\LapLog;
 use RaceWorks\PaceHistory;
+use RaceWorks\PlanSummary;
 use RaceWorks\PlannedNotes;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetSession;
@@ -318,19 +319,7 @@ final class SheetController {
 
 	/** Store a summary worked out at sheet revision $rev, if the plan is still at it. */
 	private function saveSummary(string $planId, mixed $summary, int $rev): bool {
-		if (!is_array($summary)) {
-			return false;
-		}
-		$int = fn ($v, int $max) => is_numeric($v) && $v > 0 && $v < $max ? (int) round((float) $v) : null;
-		$fuel = is_numeric($summary['fuel_per_lap_l'] ?? null) && $summary['fuel_per_lap_l'] > 0 && $summary['fuel_per_lap_l'] < 100
-			? round((float) $summary['fuel_per_lap_l'], 4) : null;
-		$fuelLaps = $int($summary['fuel_laps'] ?? null, 100000);
-		return scope()->execute(
-			'UPDATE strategy_plans SET summary_best_ms = :best, summary_avg_green_ms = :avg, summary_fuel_per_lap_l = :fuel, summary_fuel_laps = :laps, summary_rev = :rev
-			 WHERE id = :id AND team_id = :team_id AND revision = :rev',
-			['id' => $planId, 'rev' => $rev, 'best' => $int($summary['best_ms'] ?? null, 3_600_000), 'avg' => $int($summary['avg_green_ms'] ?? null, 3_600_000),
-				'fuel' => $fuelLaps ? $fuel : null, 'laps' => $fuel !== null ? $fuelLaps : null],
-		) > 0 || (int) scope()->value('SELECT summary_rev FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $planId]) === $rev;
+		return PlanSummary::save(scope(), $planId, $summary, $rev);
 	}
 
 	/** Drivers to offer: the event's roster drivers first, then other drivers. */
