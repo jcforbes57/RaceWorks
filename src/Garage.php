@@ -232,7 +232,7 @@ final class Garage {
 	 * @return array<string, int>
 	 */
 	public function installSessions(array $installIds): array {
-		[$in, $params] = self::in($installIds);
+		[$in, $params] = Db::inList($installIds);
 		$out = array_fill_keys($installIds, 0);
 		$rows = $this->scope->all(
 			"SELECT i.id, COUNT(s.id) AS n
