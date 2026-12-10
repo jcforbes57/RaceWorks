@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Time;
 
 /**
  * What the run sheet's track map needs from the server (public/js/track-map.js):
@@ -148,7 +149,7 @@ final class TrackMap {
 			$d = json_decode((string) $r['data_json'], true) ?: [];
 			$fix = Live::fix($d[$ch['lat']] ?? null, $d[$ch['lon']] ?? null);
 			if ($fix !== null) {
-				$out[] = [Live::dtMs((string) $r['at']), $fix[0], $fix[1]];
+				$out[] = [Time::dbMs((string) $r['at']), $fix[0], $fix[1]];
 			}
 		}
 		return $out;
@@ -175,7 +176,7 @@ final class TrackMap {
 			$p = $ch['pred'] !== null && is_numeric($d[$ch['pred']] ?? null) && (float) $d[$ch['pred']] > 0 ? (float) $d[$ch['pred']] : null;
 			if ($p !== null) {
 				$delta = $ch['delta'] !== null && is_numeric($d[$ch['delta']] ?? null) && (float) $d[$ch['delta']] != 0.0 ? (int) round((float) $d[$ch['delta']] * 1000) : null;
-				$pred = ['predicted_ms' => (int) round($p * 60000), 'delta_ms' => $delta, 'predicted_utc' => Live::dtMs((string) $r['at'])];
+				$pred = ['predicted_ms' => (int) round($p * 60000), 'delta_ms' => $delta, 'predicted_utc' => Time::dbMs((string) $r['at'])];
 				break;
 			}
 		}
@@ -184,7 +185,7 @@ final class TrackMap {
 			$fix = Live::fix($d[$ch['lat']] ?? null, $d[$ch['lon']] ?? null);
 			if ($fix !== null) {
 				$speed = $ch['speed'] !== null && is_numeric($d[$ch['speed']] ?? null) ? round((float) $d[$ch['speed']] * $ch['speed_to_mph'] * self::MPS_PER_MPH, 1) : null;
-				return ['lat' => $fix[0], 'lon' => $fix[1], 'utc' => Live::dtMs((string) $r['at']), 'speed_mps' => $speed]
+				return ['lat' => $fix[0], 'lon' => $fix[1], 'utc' => Time::dbMs((string) $r['at']), 'speed_mps' => $speed]
 					+ ($pred ?? ['predicted_ms' => null, 'delta_ms' => null, 'predicted_utc' => null]);
 			}
 		}

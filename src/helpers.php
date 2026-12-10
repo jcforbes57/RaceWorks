@@ -541,6 +541,18 @@ function fmt_date(?string $date, string $format = 'M j, Y'): string {
 	return $ts === false ? '' : date($format, $ts);
 }
 
+/**
+ * A part's status badge from Garage::parts(): on a car (its nickname and position), retired, or spare.
+ * long: the part page's wording, "On 979 FL" and the retired date.
+ */
+function part_status_badge(array $part, bool $long = false): string {
+	return match ($part['status']) {
+		'installed' => '<span class="st st-installed">' . ($long ? 'On ' : '') . e($part['location']['nickname'] . ' ' . $part['location']['position']) . '</span>',
+		'retired' => '<span class="st st-retired">Retired' . ($long && $part['retired_on'] ? ' ' . e(fmt_date($part['retired_on'])) : '') . '</span>',
+		default => '<span class="st st-spare">Spare</span>',
+	};
+}
+
 /** Event date range: "Dec 2–7, 2026", "Nov 30 – Dec 2, 2026". */
 function fmt_date_range(?string $start, ?string $end): string {
 	if (!$start) {

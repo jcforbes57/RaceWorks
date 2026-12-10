@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Time;
 use RaceWorks\Core\Uuid;
 
 /**
@@ -282,7 +283,7 @@ final class Sentinel {
 	public static function motion(Scope $s, string $assetId, int $nowMs): ?string {
 		$session = $s->one('SELECT id, channels_json FROM telemetry_sessions WHERE team_id = :team_id AND asset_id = :a ORDER BY last_seen_at DESC LIMIT 1', ['a' => $assetId]);
 		$latest = $session === null ? null : $s->value('SELECT MAX(at) FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s', ['s' => $session['id']]);
-		$latestMs = $latest === null ? null : Live::dtMs((string) $latest);
+		$latestMs = $latest === null ? null : Time::dbMs((string) $latest);
 		if ($latestMs === null || $nowMs - $latestMs > self::IDLE_S * 1000) {
 			return 'idle';
 		}
@@ -300,7 +301,7 @@ final class Sentinel {
 		);
 		$prev = null;
 		foreach ($rows as $r) {
-			$at = Live::dtMs((string) $r['at']);
+			$at = Time::dbMs((string) $r['at']);
 			$v = (json_decode((string) $r['data_json'], true) ?: [])[$ch['speed']] ?? null;
 			if (!is_numeric($v) || abs((float) $v * $ch['speed_to_mph']) >= self::STAND_MPH) {
 				return null;

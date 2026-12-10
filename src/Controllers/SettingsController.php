@@ -94,9 +94,10 @@ final class SettingsController {
 			 FROM team_members m
 			 JOIN users u ON u.id = m.user_id
 			 LEFT JOIN people p ON p.id = m.person_id
-			 WHERE m.team_id = :team ORDER BY FIELD(m.role, 'owner', 'admin', 'manager', 'engineer', 'crew', 'viewer'), u.name",
+			 WHERE m.team_id = :team ORDER BY u.name",
 			['team' => Auth::teamId()],
 		);
+		usort($members, fn ($x, $y) => Perm::rank($y['role']) <=> Perm::rank($x['role']));   // highest role first, by name within one
 		$elsewhere = array_column(db()->all(
 			'SELECT user_id, COUNT(*) AS n FROM team_members WHERE team_id <> :team AND user_id IN (SELECT user_id FROM team_members WHERE team_id = :team2) GROUP BY user_id',
 			['team' => Auth::teamId(), 'team2' => Auth::teamId()],

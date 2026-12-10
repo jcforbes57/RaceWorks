@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Token;
 
 /**
  * Files uploaded for logos, maps, photos and rule books.
@@ -70,7 +71,7 @@ final class Uploads {
 		if ($existing) {
 			return ['url' => '/f/' . $existing['token']];
 		}
-		$token = bin2hex(random_bytes(16));
+		$token = Token::mint();
 		$ext = $allowed[$mime];
 		$dir = self::dir($teamId);
 		if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {

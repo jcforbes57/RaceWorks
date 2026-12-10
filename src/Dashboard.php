@@ -35,8 +35,8 @@ final class Dashboard {
 		if (empty($plan['race_start_at']) || empty($plan['race_length_ms'])) {
 			return false;
 		}
-		$endMs = (int) (strtotime($plan['race_start_at'] . ' UTC') * 1000) + (int) $plan['race_length_ms'];
-		return $endMs <= (int) (strtotime($nowUtc . ' UTC') * 1000);
+		$endMs = Time::dbMs((string) $plan['race_start_at']) + (int) $plan['race_length_ms'];
+		return $endMs <= Time::dbMs($nowUtc);
 	}
 
 	/**

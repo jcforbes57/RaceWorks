@@ -57,6 +57,18 @@ final class Db {
 		return $this->pdo;
 	}
 
+	/**
+	 * Placeholders and params for "col IN (...)": [':in0, :in1', ['in0' => a, 'in1' => b]]. Repeats are dropped; an
+	 * empty list gives 'NULL', which matches nothing. prefix: the param names, distinct per list in one query.
+	 */
+	public static function inList(array $values, string $prefix = 'in'): array {
+		$params = [];
+		foreach (array_values(array_unique($values)) as $i => $v) {
+			$params[$prefix . $i] = $v;
+		}
+		return [$params ? ':' . implode(', :', array_keys($params)) : 'NULL', $params];
+	}
+
 	/** Prepare, bind and execute. Every other method goes through here. */
 	public function run(string $sql, array $params = []): PDOStatement {
 		$stmt = $this->pdo->prepare($sql);

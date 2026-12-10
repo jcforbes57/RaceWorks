@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Time;
 
 /**
  * Our car's speed round the lap at a track, from its own logged laps: what the
@@ -102,8 +103,8 @@ final class SpeedProfile {
 			if ($ch['lat'] === null || $ch['lon'] === null) {
 				continue;
 			}
-			$endMs = Live::dtMs((string) $lap['end_at']);
-			$startMs = $lap['start_at'] !== null ? Live::dtMs((string) $lap['start_at']) : $endMs - (int) $lap['lap_ms'];
+			$endMs = Time::dbMs((string) $lap['end_at']);
+			$startMs = $lap['start_at'] !== null ? Time::dbMs((string) $lap['start_at']) : $endMs - (int) $lap['lap_ms'];
 			$rows = $s->all(
 				'SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at >= :a AND at <= :b ORDER BY at',
 				['s' => $sid, 'a' => Telemetry::dt($startMs), 'b' => Telemetry::dt($endMs)],
@@ -114,7 +115,7 @@ final class SpeedProfile {
 				$fix = Live::fix($d[$ch['lat']] ?? null, $d[$ch['lon']] ?? null);
 				if ($fix !== null) {
 					$v = $ch['speed'] !== null && is_numeric($d[$ch['speed']] ?? null) ? (float) $d[$ch['speed']] * $ch['speed_to_mph'] * self::MPS_PER_MPH : null;
-					$fixes[] = [$fix[0], $fix[1], Live::dtMs((string) $r['at']), $v];
+					$fixes[] = [$fix[0], $fix[1], Time::dbMs((string) $r['at']), $v];
 				}
 			}
 			$out[] = $fixes;

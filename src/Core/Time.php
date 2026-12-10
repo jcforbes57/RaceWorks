@@ -23,6 +23,17 @@ final class Time {
 		return gmdate('Y-m-d H:i:s');
 	}
 
+	/** Epoch ms → a DATETIME(3) value, UTC. */
+	public static function dbDt(int $ms): string {
+		return gmdate('Y-m-d H:i:s', intdiv($ms, 1000)) . sprintf('.%03d', $ms % 1000);
+	}
+
+	/** A DATETIME or DATETIME(3) value, UTC (or a date alone, its midnight) → epoch ms. */
+	public static function dbMs(string $dt): int {
+		[$whole, $frac] = array_pad(explode('.', $dt, 2), 2, '0');
+		return (int) (new DateTimeImmutable($whole, new DateTimeZone('UTC')))->format('U') * 1000 + (int) str_pad(substr($frac, 0, 3), 3, '0');
+	}
+
 	/** UTC 'Y-m-d H:i:s' → formatted local time. */
 	public static function local(?string $utc, string $tz, string $format = 'D M j, g:i A'): string {
 		if ($utc === null || $utc === '') {

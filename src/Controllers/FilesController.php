@@ -6,6 +6,7 @@ namespace RaceWorks\Controllers;
 use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
+use RaceWorks\Core\Token;
 use RaceWorks\Uploads;
 
 /**
@@ -17,7 +18,7 @@ use RaceWorks\Uploads;
  */
 final class FilesController {
 	public function show(Request $request, string $token): Response {
-		if (!preg_match('/^[a-f0-9]{32}$/', $token)) {
+		if (!Token::valid($token)) {
 			throw new HttpException(404);
 		}
 		$f = db()->one('SELECT team_id, token, mime, ext, original_name FROM uploads WHERE token = :t', ['t' => $token]);

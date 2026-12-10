@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace RaceWorks;
 
+use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
 
 /**
@@ -124,11 +125,8 @@ final class Debrief {
 		// One session may be known by two keys (Timing aliases), and class bests come under either: the browser's under the
 		// session's key, the bridge's under its source's.
 		$asset = $plan['entry_id'] ? $this->s->value('SELECT asset_id FROM event_entries WHERE id = :id AND team_id = :team_id', ['id' => $plan['entry_id']]) : null;
-		$params = [];
-		foreach ($asset === null ? [(string) $key] : (new Timing($this->s))->sessionKeys((string) $asset, (string) $key) as $i => $k) {
-			$params['session' . $i] = $k;
-		}
-		$sql = 'SELECT * FROM timing_class_bests WHERE team_id = :team_id AND session_key IN (:' . implode(', :', array_keys($params)) . ')';
+		[$in, $params] = Db::inList($asset === null ? [(string) $key] : (new Timing($this->s))->sessionKeys((string) $asset, (string) $key), 'session');
+		$sql = 'SELECT * FROM timing_class_bests WHERE team_id = :team_id AND session_key IN (' . $in . ')';
 		if ($plan['timing_class'] !== null) {
 			$sql .= ' AND class_name = :class';
 			$params['class'] = $plan['timing_class'];

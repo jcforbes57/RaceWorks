@@ -8,6 +8,8 @@ use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Scope;
+use RaceWorks\Core\Time;
+use RaceWorks\Core\Token;
 use RaceWorks\Core\View;
 use RaceWorks\Lookup;
 
@@ -44,7 +46,7 @@ final class ClockController {
 	public function share(Request $request, string $id): Response {
 		$event = scope()->findOrFail('events', $id);
 		$enable = $request->post('enable') === '1';
-		scope()->update('events', $id, ['clock_token' => $enable ? bin2hex(random_bytes(16)) : null]);
+		scope()->update('events', $id, ['clock_token' => $enable ? Token::mint() : null]);
 		flash($enable ? 'Pit clock link made. Any screen with the link can show the clock, without signing in.' : 'Pit clock link turned off. Screens using it stop updating.');
 		return redirect('/events/' . $event['id'] . '/logistics');
 	}
@@ -73,7 +75,7 @@ final class ClockController {
 	}
 
 	private static function byToken(string $token): array {
-		if (!preg_match('/^[a-f0-9]{32}$/', $token)) {
+		if (!Token::valid($token)) {
 			throw new HttpException(404);
 		}
 		$event = db()->one('SELECT * FROM events WHERE clock_token = :token', ['token' => $token]);
@@ -133,7 +135,7 @@ final class ClockController {
 				$title = $number && str_starts_with($it['title'], $number . ' ') ? substr($it['title'], strlen($number) + 1) : $it['title'];
 				$marks = $it['ends_at'] ? [[$it['starts_at'], $title . ' start'], [$it['ends_at'], $title . ' end']] : [[$it['starts_at'], $title]];
 				foreach ($marks as [$at, $label]) {
-					$ms = strtotime($at . ' UTC') * 1000;
+					$ms = Time::dbMs((string) $at);
 					$side = $it['is_internal'] ? 'team' : 'series';
 					$list[$side . '|' . $ms . '|' . $label] = ['at_ms' => $ms, 'label' => $label, 'side' => $side];
 				}
