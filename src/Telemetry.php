@@ -648,7 +648,7 @@ final class Telemetry {
 	 * Keep a press of the car's dash reset, one per car and time: the same
 	 * press sent again (a retried batch, a bridge resending after a crash) is
 	 * the same press, and its latest copy wins, stop and litres alike. The
-	 * run sheet takes a stop's latest press (StrategyController::laps).
+	 * run sheet takes a stop's latest press (LapLog::laps).
 	 */
 	private function storeDashReset(string $assetId, ?int $pitMs, mixed $utc, mixed $used): bool {
 		$atMs = self::utcMs($utc);

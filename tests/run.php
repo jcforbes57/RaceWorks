@@ -1223,11 +1223,12 @@ check((int) $b->value('SELECT COUNT(*) FROM timing_laps WHERE team_id = :team_id
 
 // saveLaps' batch: new rows carry the driver, a crew edit cascades, a correction fixes the run.
 $ctl = new \RaceWorks\Controllers\StrategyController();
+$lapLog = new \RaceWorks\LapLog();
 $people = [$drvA => 0, $drvB => 1];
-$sl = fn (string $pl, array $laps) => (function () use ($ctl, $a, $pl, $laps, $people) {
+$sl = fn (string $pl, array $laps) => (function () use ($lapLog, $a, $pl, $laps, $people) {
 	$saved = $rej = $abs = [];
-	$a->transaction(function ($sc) use ($ctl, $pl, $laps, $people, &$saved, &$rej, &$abs) {
-		$ctl->storeLaps($sc, ['id' => $pl], $laps, $people, $saved, $rej, $abs);
+	$a->transaction(function ($sc) use ($lapLog, $pl, $laps, $people, &$saved, &$rej, &$abs) {
+		$lapLog->storeLaps($sc, ['id' => $pl], $laps, $people, $saved, $rej, $abs);
 	});
 	return [$saved, $rej];
 })();
@@ -2983,7 +2984,7 @@ check(count($recs13) === 1 && $recs13[0]['source'] === 'bridge' && (int) $recs13
 check($sStamp(5)['stop_offset_ms'] === null, 'stop time: none on a lap with no stop');
 
 // The driver's dash reset after a stop (the MRK press): one per car and time, the stop's latest press standing.
-$sStateLaps = fn () => (new \ReflectionMethod(\RaceWorks\Controllers\StrategyController::class, 'laps'))->invoke(new \RaceWorks\Controllers\StrategyController(), $sPlan);
+$sStateLaps = fn () => (new \ReflectionMethod(\RaceWorks\LapLog::class, 'laps'))->invoke(new \RaceWorks\LapLog(), $sPlan);
 $sReset = fn (string $rowId) => array_values(array_filter($sStateLaps(), fn ($l) => $l['id'] === $rowId))[0]['telemetry_dash_reset_l'];
 $sPresses = fn () => (int) $a->value('SELECT COUNT(*) FROM telemetry_dash_resets WHERE team_id = :team_id AND asset_id = :c', ['c' => $sCar]);
 $sPress = fn (int $at, float $used, ?int $pit) => ['kind' => 'dash_reset', 'car' => '979', 'utc' => $at, 'used_l' => $used, 'total_l' => 500.0, 'speed_mph' => 56.5, 'pit_start_utc' => $pit];
