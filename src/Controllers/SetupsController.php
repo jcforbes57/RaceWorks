@@ -72,14 +72,14 @@ final class SetupsController {
 		$notes = '';
 		// What this snapshot is (a setup, a tech check, a setdown after a
 		// session, a baseline) and the conditions it was measured in.
-		$kind = in_array($request->str('kind'), self::KINDS, true) ? $request->str('kind') : 'setup';
+		$kind = $request->oneOf('kind', self::KINDS, 'setup');
 		$conditions = $basedOn['conditions'] ?? $template['conditions'] ?? '';
 		$eventId = $basedOn['event_id'] ?? $request->str('event_id');
 		$values = $base;
 		if ($request->isPost()) {
 			$name = mb_substr($request->str('name'), 0, 120);
 			$notes = mb_substr($request->str('notes'), 0, 5000);
-			$kind = in_array($request->str('kind'), self::KINDS, true) ? $request->str('kind') : 'setup';
+			$kind = $request->oneOf('kind', self::KINDS, 'setup');
 			$conditions = mb_substr($request->str('conditions'), 0, 255);
 			$eventId = $request->str('event_id');
 			$values = SetupSheet::collect($sections, (array) $request->post('v', []));

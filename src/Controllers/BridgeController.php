@@ -7,7 +7,6 @@ use RaceWorks\Bridge;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Scope;
-use RaceWorks\Telemetry;
 
 /**
  * The podium-tap bridge's three endpoints (GET /api/bridge, POST
@@ -16,7 +15,6 @@ use RaceWorks\Telemetry;
  * the team, and 4xx means the request can never be accepted.
  */
 final class BridgeController {
-	private const MAX_BODY_BYTES = 8_000_000;
 	private const MAX_STATUS_BYTES = 256_000;
 
 	/** The telemetry key this request authenticated with. */
@@ -40,21 +38,14 @@ final class BridgeController {
 	}
 
 	/** Authenticate, read the (maybe gzip) JSON body, and answer with what $run returns. */
-	private function withBody(Request $request, callable $run, int $maxBytes = self::MAX_BODY_BYTES): Response {
+	private function withBody(Request $request, callable $run, int $maxBytes = BridgeRequest::MAX_BODY_BYTES): Response {
 		$bridge = $this->bridge($request);
 		if ($bridge instanceof Response) {
 			return $bridge;
 		}
-		$body = $request->body();
-		if (strlen($body) > $maxBytes) {
-			return Response::error('Request too large; send smaller batches.', 413);
-		}
-		$data = Telemetry::decodeBody($body, $request->header('Content-Encoding'));
-		if ($data === null) {
-			return Response::error('Body is not JSON (or gzip-compressed JSON), or is over 10 MB unzipped.', 400);
-		}
-		if ($maxBytes < self::MAX_BODY_BYTES && strlen((string) json_encode($data)) > $maxBytes) {
-			return Response::error('Request too large.', 413);
+		$data = BridgeRequest::body($request, $maxBytes);
+		if ($data instanceof Response) {
+			return $data;
 		}
 		try {
 			return Response::json($run($bridge, $data));
@@ -64,9 +55,9 @@ final class BridgeController {
 	}
 
 	private function bridge(Request $request): Bridge|Response {
-		$key = Telemetry::keyFor(db(), $request->header('X-Podium-Tap-Key'));
-		if ($key === null) {
-			return Response::error('Unknown or revoked telemetry key.', 401);
+		$key = BridgeRequest::key($request);
+		if ($key instanceof Response) {
+			return $key;
 		}
 		$this->keyId = $key['id'];
 		return new Bridge(new Scope(db(), $key['team_id'], null));

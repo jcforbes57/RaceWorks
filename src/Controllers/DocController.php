@@ -47,7 +47,7 @@ final class DocController {
 
 	public function share(Request $request, string $id): Response {
 		$event = scope()->findOrFail('events', $id);
-		$enable = $request->post('enable') === '1';
+		$enable = $request->flag('enable');
 		scope()->update('events', $id, ['share_token' => $enable ? Token::mint() : null]);
 		flash($enable ? 'Share link created. Anyone with the link can read the doc.' : 'Share link turned off. The old link no longer works.');
 		return redirect('/events/' . $id . '/doc');

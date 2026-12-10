@@ -341,10 +341,7 @@ final class Fill {
 		// even when the row before is a pace row.
 		$preStart = $gate->preStart($plan, $lap) !== null;
 		$started = !$preStart && $gate->start($plan, $lap) !== null;
-		$rows = $this->s->all(
-			'SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
-			['plan' => $plan['id']],
-		);
+		$rows = Plans::laps($this->s, $plan['id']);
 		$lastFilled = 0;
 		$maxSeq = 0;
 		foreach ($rows as $r) {

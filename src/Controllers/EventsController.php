@@ -229,8 +229,8 @@ final class EventsController {
 	/** Issues, suggestions and things learned, written during the event to review after. */
 	public function notes(Request $request, string $id): string {
 		$event = $this->load($id);
-		$filter = in_array($request->query('show'), ['open', 'reviewed', 'all'], true) ? $request->query('show') : 'all';
-		$kind = array_key_exists((string) $request->query('kind'), Debrief::KINDS) ? (string) $request->query('kind') : '';
+		$filter = $request->oneOf('show', ['open', 'reviewed', 'all'], 'all');
+		$kind = $request->oneOf('kind', array_keys(Debrief::KINDS), '');
 		$notes = array_values(array_filter((new Debrief(scope()))->notes($id), fn ($n) =>
 			($filter === 'all' || ($filter === 'open') === ($n['reviewed_at'] === null)) && ($kind === '' || $n['kind'] === $kind)));
 		return $this->page($event, 'notes', 'events/notes', [

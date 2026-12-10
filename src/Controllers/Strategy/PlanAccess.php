@@ -10,6 +10,7 @@ use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 use RaceWorks\FuelJugs;
 use RaceWorks\PaceHistory;
+use RaceWorks\Plans;
 use RaceWorks\Telemetry;
 
 /** What every run sheet controller shares: the plan as the browser takes it, the revision bump, and the replies a refused save gets. */
@@ -153,10 +154,7 @@ trait PlanAccess {
 			 ORDER BY COALESCE(race_start_at, created_at) DESC LIMIT 5',
 			['entry' => $plan['entry_id'], 'id' => $plan['id'], 'start' => $plan['race_start_at'], 'created' => $plan['created_at']],
 		) as $p) {
-			$laps = (int) scope()->value(
-				"SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL AND flag <> 'P'",
-				['plan' => $p['id']],
-			);
+			$laps = Plans::raceLapCount(scope(), $p['id']);
 			if ($laps < 1) {
 				continue;
 			}

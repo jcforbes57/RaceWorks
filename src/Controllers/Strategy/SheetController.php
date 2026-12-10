@@ -163,7 +163,7 @@ final class SheetController {
 				'plannedNotes' => (object) PlannedNotes::forPlan(scope(), $plan['id']),
 				'runs' => $this->runs($plan['id']),
 				'nowMs' => self::nowMs(),
-				'canRuns' => can('strategy.edit') || can('garage.edit'),
+				'canRuns' => RunsController::canSave(),
 				'telemetry' => $telemetry,
 				'zone' => Lookup::eventZone($event),
 				'drivers' => $this->drivers($event['id']),
@@ -205,7 +205,7 @@ final class SheetController {
 			'revision' => (int) $plan['revision'],
 			'nowMs' => self::nowMs(),
 			'presence' => SheetPresence::forPlan(scope(), $plan['id'], $me),
-			'writer' => TimingWriter::poll(scope(), $plan, $client, $me, can('strategy.edit') && (string) $request->query('feed', '') === '1'),
+			'writer' => TimingWriter::poll(scope(), $plan, $client, $me, can('strategy.edit') && $request->flag('feed')),
 			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
 			// The car's stream (null when it has none): the Stream light and its popover.
 			'stream' => Stream::forPlan(scope(), $plan),
