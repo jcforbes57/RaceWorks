@@ -12,7 +12,7 @@ $popLink = $popLink ?? true;
 ?>
 <?php if ($full): ?>
 <section class="track-map tm-full" id="track-map" data-url="<?= e('/strategy/' . $plan['id'] . '/map.json') ?>" data-car="<?= e((string) ($car ?? '')) ?>">
-	<?= nav_up([[$event['name'], '/events/' . $event['id'] . '/strategy'], [$plan['name'], '/strategy/' . $plan['id']]]) ?>
+	<?= nav_up([[$event['name'], '/events/' . $event['id'] . '/schedule'], [$plan['name'], '/strategy/' . $plan['id']]]) ?>
 	<div class="tm-head">
 		<h1><?= e($plan['name']) ?> · Track map</h1>
 		<span class="tm-status muted small"></span>

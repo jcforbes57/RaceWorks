@@ -491,6 +491,9 @@ input:focus, select:focus, textarea:focus {
 }
 input[type="checkbox"] { width: auto; accent-color: var(--green); transform: scale(1.15); }
 input[type="datetime-local"], input[type="date"] { color-scheme: dark; }
+/* Shown, not editable (a run sheet's start on a scheduled session): no field box, so it doesn't invite typing. */
+input[readonly] { background: transparent; border-style: dashed; color: var(--text-2); cursor: default; }
+input[readonly]:focus { border-color: var(--line-strong); box-shadow: none; }
 select { color-scheme: dark; }
 textarea { line-height: 1.45; resize: vertical; }
 [aria-invalid="true"] { border-color: var(--orange); }
@@ -1047,6 +1050,7 @@ body.pin-on .flag-banner { top: var(--pin-h, 30px); }
 .telemetry-state { font-size: 0.82rem; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
 .telemetry-state .stale { color: var(--orange); }
 table.grid tr.warn td { color: var(--orange); }
+.warn-text { color: var(--orange); }
 
 /* Feed lights: one per source of lap times (telemetry, live timing).
    Filled dot = the sheet uses it; hollow = switched off. The colour is the
@@ -1217,6 +1221,8 @@ button.rc-car:focus-visible { outline: 2px solid var(--yellow); outline-offset: 
 .note-suggestion .note-kind { color: var(--cyan); }
 .note-learned .note-kind { color: var(--green-hi); }
 .note-tag { font-size: 0.78rem; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--text-2); }
+.note-tag.note-lap { border-style: dashed; }
+.note-kind-form select { width: auto; padding: 2px 6px; font-size: 0.8rem; }
 .note-who { margin-left: auto; }
 .note-body { line-height: 1.45; }
 .note-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; }
@@ -1239,7 +1245,7 @@ button.rc-car:focus-visible { outline: 2px solid var(--yellow); outline-offset: 
 .debrief-stats dd { margin: 2px 0 0; font: 600 1.1rem var(--mono); }
 .debrief-stats dd .small { font-family: var(--font); font-weight: 400; }
 .debrief-stats dd.good { color: var(--green-hi); }
-.debrief-drivers, .debrief-lapnotes { max-width: 900px; }
+.debrief-drivers { max-width: 900px; }
 .debrief-drivers td.best-lap { color: #b39ddb; font-weight: 700; }
 .debrief-session-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 18px; margin-top: 10px; }
 .class-best-form summary { cursor: pointer; color: var(--green-hi); }
@@ -1396,6 +1402,16 @@ table.sheet tr.predicted td.banded { opacity: 0.7; }
 .mode-tag.mode-race { border-color: var(--orange); color: var(--orange); }
 .mode-tag.mode-qualifying { border-color: #9575cd; color: #b39ddb; }
 .mode-tag.mode-practice { border-color: var(--cyan); color: var(--cyan); }
+.mode-tag.mode-open { border-style: dashed; border-color: var(--green-hi); color: var(--green-hi); }
+
+/* Event Schedule tab: a track session's run sheets, one chip per car. */
+.sheet-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.sheet-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 3px 9px; border: 1px solid var(--line-strong); border-radius: var(--radius); font-size: 0.8rem; color: var(--text); text-decoration: none; }
+.sheet-chip:hover { border-color: var(--text-3); }
+.sheet-chip.add { border-style: dashed; color: var(--text-3); }
+.sheet-chip .st { font-size: 0.62rem; }
+details.fold { margin-top: 12px; }
+details.fold > summary { cursor: pointer; color: var(--text-2); font-size: 0.85rem; }
 
 /* Qualifying read-out: best lap first and biggest, then fuel and clock. */
 .readout > div.hero { grid-column: span 2; }

@@ -3,13 +3,8 @@ $edit = can('logistics.edit');
 $z = $event['zone'];
 $ev = ['event_id' => $event['id']];
 $slots = ['breakfast' => 'Breakfast', 'lunch' => 'Lunch', 'dinner' => 'Dinner'];
-$daysByDate = array_column($days, null, 'day_date');
-$scheduleByDate = [];
-foreach ($schedule as $item) {
-	$scheduleByDate[fmt_dt($item['starts_at'], $z, 'Y-m-d')][] = $item;
-}
 ?>
-<p class="hint">Everything on this tab feeds the <a href="<?= e(url('/events/' . $event['id'] . '/doc')) ?>">team doc</a>. Times are track local (<?= e($z) ?>).</p>
+<p class="hint">Everything on this tab feeds the <a href="<?= e(url('/events/' . $event['id'] . '/doc')) ?>">team doc</a>, as does the <a href="<?= e(url('/events/' . $event['id'] . '/schedule')) ?>">schedule</a>. Times are track local (<?= e($z) ?>).</p>
 
 <!-- Links -->
 <div class="section-head">
@@ -88,48 +83,6 @@ foreach ($schedule as $item) {
 				<?php if ($edit): ?><a class="small" href="<?= e(url('/guests/new', ['lodging_id' => $l['id']])) ?>">+ Assign a room</a><?php endif; ?>
 			</dd>
 		</dl>
-	</div>
-<?php endforeach; ?>
-
-<!-- Schedule -->
-<div class="section-head">
-	<h2>Schedule</h2>
-	<div class="actions">
-		<a href="<?= e(url('/events/' . $event['id'] . '/clock')) ?>" target="_blank" rel="noopener">Pit clock</a>
-		<?php if ($edit): ?> · <a href="<?= e(url('/schedule/new', $ev)) ?>">+ Add item</a><?php endif; ?>
-	</div>
-</div>
-<?php $clockUrl = $event['clock_token'] ? \RaceWorks\Controllers\DocController::absoluteUrl('/c/' . $event['clock_token']) : null; ?>
-<p class="hint">The pit clock counts down to the next item marked <span class="tag">Clock</span>, and to its end if it has one. Items for one car (set on the item) give that car its own countdown when the cars' schedules differ.
-	<?php if ($clockUrl): ?>
-		Screens without an account (a TV in the pit box) can show it at <code data-select-all><?= e($clockUrl) ?></code>
-		<?php if ($edit): ?><?= post_button('/events/' . $event['id'] . '/clock/share', 'Turn off', 'linkish', 'Turn off the pit clock link? Screens using it stop updating.', ['enable' => '0']) ?><?php endif; ?>
-	<?php elseif ($edit): ?>
-		<?= post_button('/events/' . $event['id'] . '/clock/share', 'Make a link for screens without an account', 'linkish', null, ['enable' => '1']) ?>
-	<?php endif; ?>
-</p>
-<?php foreach ($dates as $date => $label): ?>
-	<?php $day = $daysByDate[$date] ?? null; ?>
-	<div class="day-block">
-		<h3><?= e(date('l, F j', strtotime($date))) ?><?= $day && $day['title'] !== '' ? ' — ' . e($day['title']) : '' ?>
-			<?php if ($edit && $day): ?><a class="small" href="<?= e(url('/days/' . $day['id'] . '/edit')) ?>"><?= $day['title'] === '' ? 'name this day' : 'edit' ?></a><?php endif; ?></h3>
-		<?php if (empty($scheduleByDate[$date])): ?>
-			<p class="empty small">Nothing scheduled.</p>
-		<?php else: ?>
-			<table class="grid">
-				<tbody>
-				<?php foreach ($scheduleByDate[$date] as $item): ?>
-					<tr>
-						<td class="nowrap col-time"><?= e(fmt_dt($item['starts_at'], $z, 'g:i A')) ?><?= $item['ends_at'] ? ' – ' . e(fmt_dt($item['ends_at'], $z, 'g:i A')) : '' ?></td>
-						<td><?= $item['is_highlight'] ? '<strong>' . e($item['title']) . '</strong>' : e($item['title']) ?><?= $item['location'] ? ' <span class="muted">· ' . e($item['location']) . '</span>' : '' ?>
-							<?php if (!$item['is_internal']): ?><span class="sub">Series schedule</span><?php endif; ?>
-							<?php if (!empty($item['on_clock'])): ?><span class="tag" title="On the pit clock">Clock</span><?php endif; ?></td>
-						<td class="act"><?php if ($edit): ?><a href="<?= e(url('/schedule/' . $item['id'] . '/edit')) ?>">Edit</a><?php endif; ?></td>
-					</tr>
-				<?php endforeach; ?>
-				</tbody>
-			</table>
-		<?php endif; ?>
 	</div>
 <?php endforeach; ?>
 

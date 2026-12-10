@@ -106,6 +106,7 @@ final class Dashboard {
 			));
 		} elseif ($phase === 'post') {
 			$out['plans'] = self::plans($event['id'], $out['zone'], null, $nowUtc);
+			RunSheetNotes::sync($s, $event['id']);   // lap notes count as notes to review
 			$out['notesOpen'] = (int) $s->value('SELECT COUNT(*) FROM event_notes WHERE team_id = :team_id AND event_id = :event AND reviewed_at IS NULL', $p);
 		} else {
 			$out['openItems'] = \RaceWorks\Controllers\EventsController::openItems($event);
@@ -212,12 +213,13 @@ final class Dashboard {
 	}
 
 	/**
-	 * The event's run sheets with a status word. With $day, only sheets
+	 * The event's run sheets with a status word (also the event's Schedule tab). With $day, only sheets
 	 * whose race starts that local day (or have no start time yet).
 	 */
-	private static function plans(string $eventId, string $zone, ?string $day, string $nowUtc): array {
+	public static function plans(string $eventId, string $zone, ?string $day, string $nowUtc): array {
 		$rows = scope()->all(
-			'SELECT sp.id, sp.name, sp.mode, sp.race_start_at, sp.race_length_ms, sp.retired_at, a.nickname AS car
+			'SELECT sp.id, sp.name, sp.mode, sp.race_start_at, sp.race_length_ms, sp.retired_at, sp.entry_id, sp.schedule_item_id, a.nickname AS car, en.race_number,
+				(SELECT COUNT(*) FROM strategy_laps l WHERE l.plan_id = sp.id AND l.deleted_at IS NULL) AS lap_rows
 			 FROM strategy_plans sp
 			 LEFT JOIN event_entries en ON en.id = sp.entry_id
 			 LEFT JOIN assets a ON a.id = en.asset_id

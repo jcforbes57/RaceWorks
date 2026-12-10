@@ -20,7 +20,7 @@ final class PlannedNotes {
 	public const MAX = 1000;
 	/** One piece of text a person types (the lap form, a note editor, lap_notes_planned.note). */
 	public const TYPED_MAX = 255;
-	private const JOIN = ' · ';
+	public const JOIN = ' · ';
 
 	/** [seq => note] for a plan. */
 	public static function forPlan(Scope $s, string $planId): array {

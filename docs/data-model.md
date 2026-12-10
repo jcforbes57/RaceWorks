@@ -70,9 +70,13 @@ Text blocks resolve per section key: the event's own block if it has one, else t
 ```
 events ── strategy_plans (inputs + revision + timing writer lease) ── strategy_laps (seq, flag, lap_ms, pit fields)
            schedule_items.entry_id (blank = all cars), schedule_items.on_clock (pit clock); events.clock_token (unlisted pit clock link)
+           schedule_items.session_kind (practice | qualifying | race | open; blank = not on track)
+           strategy_plans.schedule_item_id ── schedule_items (the session the sheet is for; a fixed session writes its start and length into it)
            assets.odometer_unit km | mi; odometer_readings (asset_id, read_at, odometer_km, source manual | run_sheet | session | checklist, plan_id / session_id / checklist_item_id + which start | end)
              → src/Odometer.php: odometer at any moment = readings, with sessions sharing out the distance between them
            strategy_plans.session_id ── track_sessions (kept in step with the lap count on every lap save)
+events ── event_notes (kind issue | suggestion | learned | note, reviewed_at; about a car asset_id and/or a run sheet plan_id)
+           event_notes.lap_id ── strategy_laps (a lap's note, kept in step by RunSheetNotes::sync when notes are read)
            strategy_plans.summary_best_ms / summary_fuel_per_lap_l / summary_fuel_laps (from the page's Stats, for the car's history)
 ```
 

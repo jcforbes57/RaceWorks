@@ -1,6 +1,27 @@
 # Plan: one home for an event's sessions, schedule and run sheets
 
-Status: proposal (December 2026). Nothing here is built yet.
+Status: Phases 1 and 2 built (December 2026), as one step and with the rule below in place of "offer to move".
+Phase 3 is still a proposal.
+
+## Decided: the schedule is the truth
+
+A run sheet is tied directly to a session on the schedule (`strategy_plans.schedule_item_id`, migration 063), and
+the schedule decides when it is:
+
+- **Practice, qualifying and race sessions are fixed.** Saving the schedule item writes its start (and its length,
+  when it has an end) into every run sheet on it (`ScheduleSessions::push`). On the run sheet's form those two fields
+  are read-only, with a note to edit the session instead. If the schedule changes, the person edits the session: one
+  edit, every car's sheet follows.
+- **RaceWorks takes no action of its own.** A session that starts late (often on purpose) is still the scheduled
+  session. Nothing watches the green flag or the first lap to move it, and the run sheet shows the scheduled start.
+- **Open track time is the exception.** An all-day open test has one item (`session_kind = 'open'`), and the team
+  goes out when it chooses: each run sheet on it keeps its own start.
+- **Not every item is a session.** `session_kind` NULL means not on track (meetings, meals, "grid closed").
+  Changing a session to that unlinks its run sheets, which keep their times.
+
+Why copy the start onto the run sheet instead of reading it through the link? Everything that already reads
+`race_start_at` (the sheet, the pit clock, telemetry matching, the dashboard) keeps working with no change. The cost is
+keeping the copy in step, and there is exactly one writer for that: `ScheduleSessions::push`.
 
 ## The problem
 
@@ -77,8 +98,9 @@ the data model changes. If the view is wrong, nothing has been migrated.
 - Migration: `strategy_plans.schedule_item_id` (nullable, `ON DELETE SET NULL`), plus a best-effort backfill. Match by
   event, car and start time. Anything that doesn't match stays unlinked and shows as in Phase 1.
 - The weekend planner sets the link when it makes both.
-- Editing a run sheet's start time or name offers to move its schedule item too. Editing the schedule item offers to
-  move its run sheets. Both say what else will change before saving.
+- ~~Editing a run sheet's start time or name offers to move its schedule item too. Editing the schedule item offers to
+  move its run sheets.~~ Replaced by "the schedule is the truth" above: the run sheet's start can't be edited while it
+  is on a fixed session, and the session's sheets follow it without asking.
 - Phase 1's time matching then only covers old, unlinked rows.
 
 Teaching note: the link goes on the run sheet (many sheets → one item), not on the schedule item, because one session

@@ -41,15 +41,15 @@ final class Debrief {
 		}
 		$out = [];
 		foreach ($plans as $plan) {
-			$rows = Plans::laps($this->s, $plan['id'], 'seq, flag, driver_person_id, lap_ms, is_pit, notes');
-			$out[] = ['plan' => $plan, 'figures' => PlanSummary::forDebrief($plan, $names), 'lap_notes' => self::lapNotes($rows, $names), 'class_best' => $this->classBest($plan)];
+			// Its lap notes are event notes now (RunSheetNotes), listed with the session's other notes.
+			$out[] = ['plan' => $plan, 'figures' => PlanSummary::forDebrief($plan, $names), 'class_best' => $this->classBest($plan)];
 		}
 		return $out;
 	}
 
 	/**
-	 * The laps with a note, labelled as on the sheet (P1, P2 for pace laps, then 1, 2 for race laps).
-	 * The per-driver figures are the sheet's own (PlanSummary).
+	 * The laps with a note, labelled as on the sheet (P1, P2 for pace laps, then 1, 2 for race laps),
+	 * for RunSheetNotes. The per-driver figures are the sheet's own (PlanSummary).
 	 *
 	 * @param array<int, array> $rows the sheet's rows in order
 	 * @param array<string, string> $names person id → name
@@ -62,7 +62,7 @@ final class Debrief {
 			$label = $r['flag'] === 'P' ? 'P' . (++$pace) : (string) (++$race);
 			if (trim((string) $r['notes']) !== '') {
 				$id = $r['driver_person_id'];
-				$notes[] = ['lap' => $label, 'driver' => $id === null ? 'No driver set' : ($names[$id] ?? 'Unknown'), 'lap_ms' => $r['lap_ms'] === null ? null : (int) $r['lap_ms'],
+				$notes[] = ['id' => $r['id'] ?? null, 'lap' => $label, 'driver' => $id === null ? 'No driver set' : ($names[$id] ?? 'Unknown'), 'lap_ms' => $r['lap_ms'] === null ? null : (int) $r['lap_ms'],
 					'flag' => $r['flag'], 'is_pit' => (int) $r['is_pit'] === 1, 'notes' => trim((string) $r['notes'])];
 			}
 		}

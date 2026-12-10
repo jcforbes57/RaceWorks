@@ -28,6 +28,7 @@ namespace RaceWorks\Core;
  *   after       raw HTML after the hint (a button next to the input)
  *   wide        true to span the full form width
  *   suggest     [string, ...] offered as you type (a datalist); any text is still accepted
+ *   readonly    shown but not editable (inputs only, not selects); parse() leaves it out, so the stored value stands
  *   placeholder, step, decimals, tz (datetime fields: zone override)
  */
 final class Form {
@@ -54,6 +55,10 @@ final class Form {
 		}
 		if (!empty($f['placeholder'])) {
 			$attrs .= ' placeholder="' . e($f['placeholder']) . '"';
+		}
+		if (!empty($f['readonly'])) {
+			// Shown, not sent back: parse() skips it, so the stored value stands.
+			$attrs .= ' readonly';
 		}
 		if ($error !== null) {
 			$attrs .= ' aria-invalid="true"';

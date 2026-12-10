@@ -260,6 +260,48 @@ check(abs($garage->usage([$odoPad])[$odoPad]['km'] - 45.0) < 0.001, 'odometer: a
 check(abs($garage->usage([$odoPad], '2026-08-02 16:00:00')[$odoPad]['km'] - 45.0) < 0.001 && abs($garage->usage([$odoPad], '2026-08-02 12:00:00')[$odoPad]['km']) < 0.001, 'odometer: distance up to a moment (for the wear chart)');
 check(\RaceWorks\Odometer::check($a, $car, $a->insert('odometer_readings', ['asset_id' => $car, 'read_at' => '2026-08-04 00:00:00', 'odometer_km' => 4990])) !== null, 'odometer: a reading lower than an earlier one is flagged');
 
+// A car's dash switched from km to miles: each reading keeps the unit it was typed in.
+$mPure = fn (array $rows) => \RaceWorks\Odometer::misfits(array_map(fn ($r) => ['id' => $r[0], 'read_at' => $r[1], 'odometer_km' => $r[2], 'entered_unit' => $r[3] ?? null], $rows));
+check($mPure([['a', '2026-01-01', 1000], ['b', '2026-02-01', 1100], ['c', '2026-03-01', 1200]]) === [], 'odometer misfits: readings in order are left alone');
+$mRun = fn (array $mid) => $mPure([['a', '2026-01-01', 900], ['b', '2026-01-15', 1000], $mid, ['d', '2026-03-01', 1200], ['e', '2026-04-01', 1300]]);
+check($mRun(['c', '2026-02-01', 700]) === ['c' => 'mi'], 'odometer misfits: too low but fits as miles (700 mi = 1127 km) is flagged as miles');
+check($mRun(['c', '2026-02-01', 1770]) === ['c' => 'km'], 'odometer misfits: too high but fits as km (1770 km read as miles = 1100 km) is flagged as km');
+check($mRun(['c', '2026-02-01', 700, 'mi']) === ['a' => null, 'b' => null, 'c' => null], 'odometer misfits: never suggests the unit a reading already says (still out of order, so the person decides)');
+check($mRun(['c', '2026-02-01', 10]) === ['a' => null, 'b' => null, 'c' => null], 'odometer misfits: a plain typo fits neither unit: out of order, no suggested unit');
+check($mPure([['a', '2026-01-01', 1000], ['b', '2026-02-01', 700], ['c', '2026-03-01', 1200]]) === ['a' => 'km', 'b' => 'mi'], 'odometer misfits: with too few readings to tell which is wrong, both fixes are offered');
+$mSwitch = [['a', '2026-01-01', 11000], ['b', '2026-02-01', 11800], ['c', '2026-03-01', 7400], ['d', '2026-04-01', 7600], ['e', '2026-05-01', 7700]];
+check($mPure($mSwitch) === ['a' => null, 'b' => null, 'c' => null, 'd' => null, 'e' => null], 'odometer misfits: a dash switch leaves two runs: no guess which side was wrong, all flagged for the person to say');
+check($mPure([['a', '2026-01-01', 1000], ['b', '2026-02-01', 1100], ['c', '2026-03-01', 1200]]) === [] && $mPure([]) === [], 'odometer misfits: nothing to flag');
+
+$uCar = $a->insert('assets', ['kind' => 'car', 'nickname' => 'Unit swap car', 'base_km' => 0, 'odometer_unit' => 'mi']);
+(new RaceWorks\Controllers\AssetsController())->addReading(new \RaceWorks\Core\Request('POST', '/garage/x/odometer', [], ['odometer' => '1,000', 'unit' => 'km', 'read_at' => '2026-01-01T09:00']), $uCar);
+(new RaceWorks\Controllers\AssetsController())->addReading(new \RaceWorks\Core\Request('POST', '/garage/x/odometer', [], ['odometer' => '700', 'read_at' => '2026-02-01T09:00']), $uCar);
+$uRows = $a->all('SELECT * FROM odometer_readings WHERE team_id = :team_id AND asset_id = :c ORDER BY read_at', ['c' => $uCar]);
+check(count($uRows) === 2 && abs((float) $uRows[0]['odometer_km'] - 1000) < 0.001 && $uRows[0]['entered_unit'] === 'km' && (float) $uRows[0]['entered_value'] === 1000.0,
+	'odometer: a reading typed in km on a miles car is stored as km, and remembers it was km');
+check(abs((float) $uRows[1]['odometer_km'] - 700 * \RaceWorks\Core\Units::KM_PER_MILE) < 0.001 && $uRows[1]['entered_unit'] === 'mi',
+	'odometer: no unit picked means the car\'s unit (miles here)');
+
+// A legacy reading (no unit known) saved as km that was really miles, and one saved as miles that was really km.
+$lowId = $a->insert('odometer_readings', ['asset_id' => $uCar, 'read_at' => '2026-01-15 00:00:00', 'odometer_km' => 650]);
+check(\RaceWorks\Odometer::retype($a, $lowId, 'mi') && abs((float) $a->find('odometer_readings', $lowId)['odometer_km'] - 650 * \RaceWorks\Core\Units::KM_PER_MILE) < 0.001,
+	'odometer retype: a legacy reading saved as km becomes miles (650 mi = 1046 km)');
+check(!\RaceWorks\Odometer::retype($a, $lowId, 'mi'), 'odometer retype: already miles, nothing to do');
+check(\RaceWorks\Odometer::retype($a, $lowId, 'km') && abs((float) $a->find('odometer_readings', $lowId)['odometer_km'] - 650) < 0.001,
+	'odometer retype: a known typed number stays the same number when its unit is corrected back');
+$highId = $a->insert('odometer_readings', ['asset_id' => $uCar, 'read_at' => '2026-01-20 00:00:00', 'odometer_km' => round(1050 * \RaceWorks\Core\Units::KM_PER_MILE, 3)]);
+check(\RaceWorks\Odometer::retype($a, $highId, 'km') && abs((float) $a->find('odometer_readings', $highId)['odometer_km'] - 1050) < 0.01 && abs((float) $a->find('odometer_readings', $highId)['entered_value'] - 1050) < 0.01,
+	'odometer retype: a legacy reading saved as miles becomes km, its typed number worked back');
+$a->delete('odometer_readings', $lowId);
+$a->delete('odometer_readings', $highId);
+$uBad = $a->insert('odometer_readings', ['asset_id' => $uCar, 'read_at' => '2026-03-01 00:00:00', 'odometer_km' => 720]);
+$a->insert('odometer_readings', ['asset_id' => $uCar, 'read_at' => '2026-04-01 00:00:00', 'odometer_km' => 1300]);
+$a->insert('odometer_readings', ['asset_id' => $uCar, 'read_at' => '2026-05-01 00:00:00', 'odometer_km' => 1400]);
+$uPage = (new RaceWorks\Controllers\AssetsController())->show(new \RaceWorks\Core\Request('GET', '/garage/x'), $uCar);
+check(str_contains($uPage, 'typed 1,000 km') && substr_count($uPage, '>Out of order<') === 1 && str_contains($uPage, 'it fits if it was typed in miles'),
+	'car page: the reading typed in km shows as typed on a miles car; the one out-of-order reading is flagged as likely miles');
+$a->delete('odometer_readings', $uBad);
+
 // ── Run sheet tire changes move the Garage's "installed on car" tires ────────
 // Car S starts the race on S-1 (mounted on wheel W-1) at FL and pits on lap 3
 // for S-2 (mounted on W-2).
@@ -4888,9 +4930,9 @@ $cases = [
 	['people', null, null, '/people'], ['people', ['id' => 'p1', 'first_name' => 'A', 'last_name' => 'B', 'nickname' => null], null, '/people/p1'],
 	['assets', null, null, '/garage'], ['assets', ['id' => 'a1', 'nickname' => '979'], null, '/garage/a1'],
 	['events', null, null, '/events'], ['events', $evRow, null, '/events/e1'],
-	['entries', null, $evRow, '/events/e1'], ['assignments', null, $evRow, '/events/e1/roster'], ['sessions', null, $evRow, '/events/e1/sessions'],
+	['entries', null, $evRow, '/events/e1'], ['assignments', null, $evRow, '/events/e1/roster'], ['sessions', null, $evRow, '/events/e1/schedule'],
 	['links', null, $evRow, '/events/e1/logistics'], ['travel', null, $evRow, '/events/e1/logistics'], ['lodging', null, $evRow, '/events/e1/logistics'],
-	['days', null, $evRow, '/events/e1/logistics'], ['schedule', null, $evRow, '/events/e1/logistics'], ['meals', null, $evRow, '/events/e1/logistics'],
+	['days', null, $evRow, '/events/e1/schedule'], ['schedule', null, $evRow, '/events/e1/schedule'], ['meals', null, $evRow, '/events/e1/logistics'],
 	['blocks', null, $evRow, '/events/e1/logistics'], ['blocks', null, null, '/settings/blocks'],
 	['guests', null, ['id' => 'lo1', 'event_id' => $navEvent], '/events/' . $navEvent . '/logistics'],
 	['part-types', null, null, '/parts/types'], ['fuel-jugs', null, null, '/parts/jugs'],
@@ -4899,7 +4941,7 @@ $cases = [
 	['job-lists', null, null, '/jobs'], ['job-lists', ['id' => 'l1', 'title' => 'Prep'], null, '/job-lists/l1'],
 	['jobs', null, ['id' => 'l1', 'title' => 'Prep'], '/job-lists/l1'],
 	['checklist-templates', null, null, '/checklists'], ['setup-templates', null, null, '/setups/templates'],
-	['plans', null, $evRow, '/events/e1/strategy'], ['plans', ['id' => 'pl1', 'name' => 'Race'], $evRow, '/strategy/pl1'],
+	['plans', null, $evRow, '/events/e1/schedule'], ['plans', ['id' => 'pl1', 'name' => 'Race'], $evRow, '/strategy/pl1'],
 ];
 foreach ($cases as [$name, $row, $parent, $want]) {
 	$got = Resources::back(Resources::get($name), $row, $parent);
@@ -5130,6 +5172,170 @@ check(($rfDefaults['entry_id'] ?? null) === $rfEntry && $rfDefaults['track_lengt
 $rfPlan = $a->insert('strategy_plans', ['event_id' => $rfEvent, 'name' => 'RF', 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
 $pvSave('plans', $rfPlan, ['name' => 'RF renamed', 'mode' => 'practice']);
 check($a->find('strategy_plans', $rfPlan)['name'] === 'RF renamed', 'run sheet form: saving a name and mode runs the plan\'s after-save hook');
+
+// ── Run sheets on scheduled sessions: the schedule is the truth (migration 063) ──
+$ssEvent = $a->insert('events', ['name' => 'SS', 'start_date' => '2026-12-05', 'end_date' => '2026-12-06', 'layout_id' => $layout]);
+$ssEntry = $a->insert('event_entries', ['event_id' => $ssEvent, 'asset_id' => $car, 'race_number' => '12']);
+$ssOtherEntry = $a->insert('event_entries', ['event_id' => $ssEvent, 'asset_id' => $sCar, 'race_number' => '34']);
+$ssRace = $a->insert('schedule_items', ['event_id' => $ssEvent, 'starts_at' => '2026-12-05 17:00:00', 'ends_at' => '2026-12-05 23:00:00', 'title' => 'Race 1', 'session_kind' => 'race', 'is_internal' => 0]);
+$ssOpen = $a->insert('schedule_items', ['event_id' => $ssEvent, 'starts_at' => '2026-12-06 15:00:00', 'ends_at' => '2026-12-06 23:00:00', 'title' => 'Open testing', 'session_kind' => 'open', 'is_internal' => 0]);
+$ssMeet = $a->insert('schedule_items', ['event_id' => $ssEvent, 'starts_at' => '2026-12-05 15:00:00', 'title' => 'Drivers\' meeting', 'is_internal' => 0]);
+$ssPlanBase = ['event_id' => $ssEvent, 'entry_id' => $ssEntry, 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000];
+$ssSheet = $a->insert('strategy_plans', ['name' => 'Race 1', 'mode' => 'race', 'schedule_item_id' => $ssRace, 'race_start_at' => '2026-12-05 17:00:00', 'race_length_ms' => 21600000] + $ssPlanBase);
+$ssTest = $a->insert('strategy_plans', ['name' => 'Test run 3', 'mode' => 'practice', 'schedule_item_id' => $ssOpen, 'race_start_at' => '2026-12-06 19:40:00'] + $ssPlanBase);
+$ssLoose = $a->insert('strategy_plans', ['name' => 'Shakedown', 'mode' => 'practice', 'race_start_at' => '2026-12-05 14:00:00'] + $ssPlanBase);
+
+check(\RaceWorks\ScheduleSessions::timing($a->find('schedule_items', $ssRace)) === ['race_start_at' => '2026-12-05 17:00:00', 'race_length_ms' => 21600000]
+	&& \RaceWorks\ScheduleSessions::timing($a->find('schedule_items', $ssMeet)) === ['race_start_at' => '2026-12-05 15:00:00'],
+	'sessions: a session gives its start, and its length when it has an end');
+check(\RaceWorks\ScheduleSessions::isFixed($a->find('schedule_items', $ssRace)) && !\RaceWorks\ScheduleSessions::isFixed($a->find('schedule_items', $ssOpen)) && !\RaceWorks\ScheduleSessions::isFixed($a->find('schedule_items', $ssMeet)),
+	'sessions: practice/qualifying/race are fixed; open track time and non-track items are not');
+
+// The schedule changes: the person edits the session, and its run sheets follow.
+$ssRev = $pvRev($ssSheet);
+$pvSave('schedule', $ssRace, ['starts_at' => '2026-12-05 18:00:00']);
+$ssRow = $a->find('strategy_plans', $ssSheet);
+check($ssRow['race_start_at'] === '2026-12-05 18:00:00' && (int) $ssRow['race_length_ms'] === 18000000 && $pvRev($ssSheet) === $ssRev + 1,
+	'sessions: moving a race session moves its run sheet\'s start and length (to the item\'s end), and open sheets hear about it');
+$pvSave('schedule', $ssRace, ['title' => 'Race 1 (renamed)']);
+check($pvRev($ssSheet) === $ssRev + 1, 'sessions: a save that doesn\'t change the time leaves the run sheet alone');
+$pvSave('schedule', $ssOpen, ['starts_at' => '2026-12-06 14:00:00']);
+check($a->find('strategy_plans', $ssTest)['race_start_at'] === '2026-12-06 19:40:00', 'sessions: open track time leaves its run sheets their own start');
+check($a->find('strategy_plans', $ssLoose)['race_start_at'] === '2026-12-05 14:00:00', 'sessions: a run sheet on no session is left alone');
+
+// The run sheet form: the session sets the start; on a fixed session the start and length are read-only.
+$ssDef = Resources::get('plans');
+$ssEv = $a->find('events', $ssEvent);
+$ssFields = $ssDef['fields']($a->find('strategy_plans', $ssSheet), $ssEv);
+$ssOpenFields = $ssDef['fields']($a->find('strategy_plans', $ssTest), $ssEv);
+check(!empty($ssFields['race_start_at']['readonly']) && !empty($ssFields['race_length_ms']['readonly']) && empty($ssOpenFields['race_start_at']['readonly']),
+	'run sheet form: start and length are read-only on a race session, editable on open track time');
+check(array_keys($ssFields['schedule_item_id']['options']) === [$ssRace, $ssOpen], 'run sheet form: the Session choices are the event\'s track sessions, not its other items');
+check(str_contains(\RaceWorks\Core\Form::field('race_start_at', $ssFields['race_start_at'], '2026-12-05T10:00', null, []), ' readonly'), 'form: a read-only field is drawn read-only');
+$ssErr = [];
+$ssPrep = $ssDef['prepare'](['schedule_item_id' => $ssRace, 'entry_id' => $ssEntry, 'race_start_at' => '2026-12-05 09:00:00', 'race_length_ms' => 60000, 'name' => 'x', 'fuel_per_lap_l' => 2, 'tank_capacity_l' => 100, 'target_lap_ms' => 100000], null, $ssEv, $ssErr);
+check(!$ssErr && $ssPrep['race_start_at'] === '2026-12-05 18:00:00' && (int) $ssPrep['race_length_ms'] === 18000000, 'run sheet form: a new sheet on a race session takes the session\'s start and length, whatever was typed');
+$ssErr = [];
+$ssPrep = $ssDef['prepare'](['schedule_item_id' => $ssOpen, 'entry_id' => $ssEntry, 'race_start_at' => '2026-12-06 20:00:00', 'race_length_ms' => 1800000, 'name' => 'x', 'fuel_per_lap_l' => 2, 'tank_capacity_l' => 100, 'target_lap_ms' => 100000], null, $ssEv, $ssErr);
+check(!$ssErr && $ssPrep['race_start_at'] === '2026-12-06 20:00:00', 'run sheet form: on open track time the typed start stands');
+$ssCarItem = $a->insert('schedule_items', ['event_id' => $ssEvent, 'entry_id' => $ssOtherEntry, 'starts_at' => '2026-12-05 16:00:00', 'title' => '#34 Q', 'session_kind' => 'qualifying', 'is_internal' => 0]);
+$ssErr = [];
+$ssDef['prepare'](['schedule_item_id' => $ssCarItem, 'entry_id' => $ssEntry, 'name' => 'x'], null, $ssEv, $ssErr);
+$ssErr2 = [];
+$ssDef['prepare'](['schedule_item_id' => $ssMeet, 'entry_id' => $ssEntry, 'name' => 'x'], null, $ssEv, $ssErr2);
+check(isset($ssErr['schedule_item_id']) && isset($ssErr2['schedule_item_id']), 'run sheet form: another car\'s session, or an item that isn\'t a session, is refused');
+$ssNew = $ssDef['defaults']($ssEv, new \RaceWorks\Core\Request('GET', '/plans/new', ['event_id' => $ssEvent, 'schedule_item_id' => $ssCarItem, 'entry_id' => $ssOtherEntry, 'mode' => 'qualifying']));
+check($ssNew['schedule_item_id'] === $ssCarItem && $ssNew['name'] === 'Q' && $ssNew['entry_id'] === $ssOtherEntry && $ssNew['mode'] === 'qualifying' && $ssNew['race_start_at'] === '2026-12-05 16:00:00',
+	'run sheet form: "+ run sheet" on a session starts with that session, car, name (car number dropped) and time');
+
+// No longer a track session: its run sheets let go, keeping their times.
+$pvSave('schedule', $ssCarItem, ['session_kind' => null]);
+$ssCarSheet = $a->insert('strategy_plans', ['name' => 'Q', 'entry_id' => $ssOtherEntry, 'schedule_item_id' => $ssCarItem, 'race_start_at' => '2026-12-05 16:00:00'] + $ssPlanBase);
+$pvSave('schedule', $ssCarItem, ['session_kind' => null]);
+check($a->find('strategy_plans', $ssCarSheet)['schedule_item_id'] === null && $a->find('strategy_plans', $ssCarSheet)['race_start_at'] === '2026-12-05 16:00:00', 'sessions: an item that stops being a track session unlinks its run sheets, their times kept');
+$a->delete('schedule_items', $ssCarItem);
+
+// The weekend planner's session: one already on the schedule is reused, a "grid closed" deadline never is.
+$ssGrid = $a->insert('schedule_items', ['event_id' => $ssEvent, 'starts_at' => '2026-12-06 16:00:00', 'title' => '#12 Q grid closed', 'is_internal' => 1]);
+$ssSeriesQ = $a->insert('schedule_items', ['event_id' => $ssEvent, 'starts_at' => '2026-12-06 17:00:00', 'title' => 'Qualifying', 'is_internal' => 0]);
+$ssWant = ['event_id' => $ssEvent, 'entry_id' => $ssEntry, 'ends_at' => null, 'title' => '#12 Q', 'kind' => 'qualifying', 'notes' => null];
+check(\RaceWorks\ScheduleSessions::findOrMake($a, $ssWant + ['starts_at' => '2026-12-06 17:00:00']) === $ssSeriesQ && $a->find('schedule_items', $ssSeriesQ)['session_kind'] === 'qualifying',
+	'weekend planner: the series schedule\'s item at that time becomes the session (marked qualifying), not a second item');
+$ssMade = \RaceWorks\ScheduleSessions::findOrMake($a, $ssWant + ['starts_at' => '2026-12-06 16:00:00']);
+check($ssMade !== $ssGrid && $a->find('schedule_items', $ssMade)['session_kind'] === 'qualifying' && $a->find('schedule_items', $ssMade)['entry_id'] === $ssEntry,
+	'weekend planner: a "grid closed" deadline at the same time is not the session; a session for the car is made');
+$a->delete('schedule_items', $ssMade);
+$a->delete('schedule_items', $ssGrid);
+$a->delete('schedule_items', $ssSeriesQ);
+
+// The Schedule tab: each session with its run sheets, the others, and running logged by hand.
+$ssHand = $a->insert('track_sessions', ['event_id' => $ssEvent, 'asset_id' => $car, 'layout_id' => $layout, 'starts_at' => '2026-12-06 13:00:00', 'laps' => 5, 'kind' => 'test', 'name' => 'Paddock shakedown']);
+$ssPage = (new \RaceWorks\Controllers\EventsController())->schedule(new \RaceWorks\Core\Request('GET', '/events/x/schedule'), $ssEvent);
+$ssRaceRow = substr($ssPage, strpos($ssPage, 'Race 1 (renamed)'), 1500);
+check(str_contains($ssRaceRow, 'mode-race') && str_contains($ssRaceRow, '/strategy/' . $ssSheet) && str_contains($ssRaceRow, '#12'),
+	'schedule tab: a race session shows its tag and its car\'s run sheet');
+check(str_contains($ssPage, 'Run sheets not on the schedule') && str_contains($ssPage, '/strategy/' . $ssLoose) && str_contains($ssPage, 'Paddock shakedown') && str_contains($ssPage, 'logged by hand')
+	&& str_contains($ssPage, 'Drivers&#039; meeting') && str_contains($ssPage, 'Mileage this event'),
+	'schedule tab: a run sheet on no session is listed apart; a session logged by hand and a non-track item are on their day; mileage below');
+check(strpos($ssPage, 'Drivers&#039; meeting') < strpos($ssPage, 'Race 1 (renamed)') && strpos($ssPage, 'Paddock shakedown') < strpos($ssPage, 'Open testing'),
+	'schedule tab: each day in time order');
+$a->delete('track_sessions', $ssHand);
+
+// Migration 063's backfill, run again over rows made the old way: a sheet and an item at the same moment are one session.
+$bfEvent = $a->insert('events', ['name' => 'BF', 'start_date' => '2026-12-05', 'end_date' => '2026-12-05']);
+$bfEntry = $a->insert('event_entries', ['event_id' => $bfEvent, 'asset_id' => $car, 'race_number' => '12']);
+$bfAll = $a->insert('schedule_items', ['event_id' => $bfEvent, 'starts_at' => '2026-12-05 17:00:00', 'title' => 'Race', 'is_internal' => 0]);
+$bfMine = $a->insert('schedule_items', ['event_id' => $bfEvent, 'entry_id' => $bfEntry, 'starts_at' => '2026-12-05 17:00:00', 'title' => '#12 Race', 'is_internal' => 0]);
+$bfGrid = $a->insert('schedule_items', ['event_id' => $bfEvent, 'entry_id' => $bfEntry, 'starts_at' => '2026-12-05 14:00:00', 'title' => '#12 P1 grid closed', 'is_internal' => 1]);
+$bfRace = $a->insert('strategy_plans', ['event_id' => $bfEvent, 'entry_id' => $bfEntry, 'name' => 'Race', 'mode' => 'race', 'race_start_at' => '2026-12-05 17:00:00'] + $ssPlanBase);
+$bfP1 = $a->insert('strategy_plans', ['event_id' => $bfEvent, 'entry_id' => $bfEntry, 'name' => 'P1', 'mode' => 'practice', 'race_start_at' => '2026-12-05 14:00:00'] + $ssPlanBase);
+foreach (array_slice(\RaceWorks\Core\Migrator::split((string) file_get_contents(__DIR__ . '/../migrations/063_schedule_sessions.sql')), 2) as $bfSql) {
+	db()->run($bfSql);
+}
+check($a->find('strategy_plans', $bfRace)['schedule_item_id'] === $bfMine && $a->find('schedule_items', $bfMine)['session_kind'] === 'race' && $a->find('schedule_items', $bfAll)['session_kind'] === null,
+	'migration 063: a run sheet is tied to the item at its start, the car\'s own over an every-car one, which becomes a race session');
+check($a->find('strategy_plans', $bfP1)['schedule_item_id'] === null && $a->find('schedule_items', $bfGrid)['session_kind'] === null,
+	'migration 063: a "grid closed" deadline at a sheet\'s start is not its session');
+
+// ── A run sheet's lap notes are event notes: on the Notes tab and debrief, with a kind and a review (migration 064) ──
+check(\RaceWorks\RunSheetNotes::typed('refuel detected · Right front vibration') === 'Right front vibration'
+	&& \RaceWorks\RunSheetNotes::typed('refuel detected') === ''
+	&& \RaceWorks\RunSheetNotes::typed('pit stop at 14:02:11 UTC waits: this lap has no crossing time · Radio cut out · in at T5') === 'Radio cut out · in at T5',
+	'lap notes: the pieces RaceWorks wrote itself are left out, what a person typed is kept as typed');
+$lnEvent = $a->insert('events', ['name' => 'LN', 'start_date' => '2026-12-05', 'end_date' => '2026-12-05']);
+$lnEntry = $a->insert('event_entries', ['event_id' => $lnEvent, 'asset_id' => $car, 'race_number' => '12']);
+$lnAnn = $a->insert('people', ['first_name' => 'Ann', 'last_name' => 'Driver', 'is_crew' => 1]);
+$lnPlan = $a->insert('strategy_plans', ['event_id' => $lnEvent, 'entry_id' => $lnEntry, 'name' => 'Race 1', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$lnLap = fn (int $seq, string $flag, ?string $notes, array $more = []) => $a->insert('strategy_laps', $more + ['plan_id' => $lnPlan, 'seq' => $seq, 'flag' => $flag, 'lap_ms' => 100000, 'driver_person_id' => $lnAnn,
+	'notes' => $notes, 'entered_ms' => strtotime('2026-12-05 15:00:00 UTC') * 1000 + $seq * 100000]);
+$lnPace = $lnLap(1, 'P', 'Brakes feel soft');
+$lnLap(2, 'G', null);
+$lnVib = $lnLap(3, 'G', 'Right front vibration', ['is_pit' => 1]);
+$lnLap(4, 'G', 'refuel detected');
+$lnGone = $lnLap(5, 'G', 'Typed on a lap later deleted', ['deleted_at' => '2026-12-05 16:00:00']);
+check(\RaceWorks\RunSheetNotes::sync($a, $lnEvent) === 2, 'lap notes: syncing adds one event note per lap a person typed on (not a deleted lap, not automatic text)');
+$lnNotes = $a->all('SELECT * FROM event_notes WHERE team_id = :team_id AND event_id = :e ORDER BY created_at', ['e' => $lnEvent]);
+check(array_column($lnNotes, 'lap_label') === ['Pace lap 1 · Ann Driver', 'Lap 2 (pit) · Ann Driver'] && array_column($lnNotes, 'body') === ['Brakes feel soft', 'Right front vibration']
+	&& $lnNotes[1]['plan_id'] === $lnPlan && $lnNotes[1]['asset_id'] === $car && $lnNotes[1]['kind'] === 'note' && $lnNotes[1]['created_at'] === '2026-12-05 15:05:00',
+	'lap notes: each is about the session and its car, labelled as the sheet labels the lap, and dated when the lap was');
+check(\RaceWorks\RunSheetNotes::sync($a, $lnEvent) === 0, 'lap notes: syncing again writes nothing');
+
+// Given a kind and reviewed on the Notes tab; then more is typed on the lap: the text follows, the kind stays, and it's open again.
+$lnVibNote = $a->value('SELECT id FROM event_notes WHERE team_id = :team_id AND lap_id = :l', ['l' => $lnVib]);
+(new \RaceWorks\Controllers\EventsController())->saveNote(new \RaceWorks\Core\Request('POST', '/x', [], ['kind' => 'issue', 'body' => 'Changed here']), $lnEvent, $lnVibNote);
+$a->update('event_notes', $lnVibNote, ['reviewed_at' => '2026-12-05 18:00:00']);
+check($a->find('event_notes', $lnVibNote)['kind'] === 'issue' && $a->find('event_notes', $lnVibNote)['body'] === 'Right front vibration', 'lap notes: the Notes tab sets a lap note\'s kind, never its text');
+$a->update('strategy_laps', $lnVib, ['notes' => 'Right front vibration · worse under braking']);
+\RaceWorks\RunSheetNotes::sync($a, $lnEvent);
+$lnRow = $a->find('event_notes', $lnVibNote);
+check($lnRow['body'] === 'Right front vibration · worse under braking' && $lnRow['kind'] === 'issue' && $lnRow['reviewed_at'] === null,
+	'lap notes: text added on the sheet reaches the note, which keeps its kind and opens again for review');
+(new \RaceWorks\Controllers\EventsController())->deleteNote(new \RaceWorks\Core\Request('POST', '/x'), $lnEvent, $lnVibNote);
+check($a->find('event_notes', $lnVibNote) !== null, 'lap notes: deleting one on the Notes tab is refused (it is cleared on the run sheet)');
+$a->update('strategy_laps', $lnPace, ['notes' => null]);
+$a->update('strategy_laps', $lnVib, ['deleted_at' => '2026-12-05 17:00:00']);
+check(\RaceWorks\RunSheetNotes::sync($a, $lnEvent) === 2 && (int) $a->value('SELECT COUNT(*) FROM event_notes WHERE team_id = :team_id AND event_id = :e', ['e' => $lnEvent]) === 0,
+	'lap notes: a note cleared on the sheet, or its lap deleted, leaves the event notes');
+
+// The Notes tab and the debrief catch up on their own, and show it as the lap's.
+$a->update('strategy_laps', $lnVib, ['deleted_at' => null]);
+$lnTyped = $a->insert('event_notes', ['event_id' => $lnEvent, 'kind' => 'learned', 'body' => 'Typed on the Notes tab', 'plan_id' => $lnPlan]);
+$lnNotesPage = (new \RaceWorks\Controllers\EventsController())->notes(new \RaceWorks\Core\Request('GET', '/x'), $lnEvent);
+check(str_contains($lnNotesPage, 'Lap 2 (pit) · Ann') && str_contains($lnNotesPage, 'worse under braking') && str_contains($lnNotesPage, 'Typed on the Notes tab'),
+	'notes tab: lists the lap notes with the notes typed there');
+$lnDebrief = (new \RaceWorks\Controllers\EventsController())->debrief(new \RaceWorks\Core\Request('GET', '/x'), $lnEvent);
+check(str_contains($lnDebrief, 'worse under braking') && !str_contains($lnDebrief, '<h4>Lap notes</h4>') && str_contains($lnDebrief, '2 notes, <strong>2 not reviewed</strong>'),
+	'debrief: a lap note is one of the session\'s notes and counts toward those to review');
+
+// The old tabs forward to it.
+$ssRouter = new \RaceWorks\Core\Router();
+(require __DIR__ . '/../src/routes.php')($ssRouter);
+foreach (['sessions' => '/events/e9/schedule?x=1#mileage', 'strategy' => '/events/e9/schedule?x=1'] as $ssOld => $ssTo) {
+	$ssReq = new \RaceWorks\Core\Request('GET', '/events/e9/' . $ssOld, ['x' => '1']);
+	$ssRoute = $ssRouter->match($ssReq);
+	$ssRes = \RaceWorks\Core\Router::call($ssRoute['handler'], $ssReq, $ssRoute['params']);
+	check($ssRes->status === 301 && str_ends_with((string) $ssRes->headers['Location'], $ssTo), "routes: /events/{id}/{$ssOld} forwards to the Schedule tab");
+}
 
 // ── Logger data: a corrupt or empty stored import reads as no logger, never an error ──
 $lgCtl = new \RaceWorks\Controllers\Strategy\LoggerController();
