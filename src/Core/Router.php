@@ -25,7 +25,8 @@ final class Router {
 	/**
 	 * Options:
 	 *   'public' => true   page works without signing in (login, shared docs)
-	 *   'perm'   => 'x'    permission the signed-in user must hold (see Core/Perm.php)
+	 *   'perm'   => 'x'    permission the signed-in user must hold (see Core/Perm.php);
+	 *                      'site.admin' is the account's RaceWorks admin flag instead, and needs no team
 	 *   'csrf'   => false  skip the form-token check (only for token-protected public endpoints)
 	 */
 	public function add(string $method, string $pattern, array|callable $handler, array $options = []): void {

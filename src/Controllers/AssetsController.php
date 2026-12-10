@@ -102,6 +102,7 @@ final class AssetsController {
 			) : [],
 			'latestSetup' => $asset['kind'] === 'car' ? SetupsController::latestFor($id) : null,
 			'jobLists' => JobsController::openFor('asset_id', $id),
+			'checklists' => $asset['kind'] === 'car' ? ChecklistsController::forAsset($id) : ['open' => [], 'done' => []],
 		]);
 	}
 }

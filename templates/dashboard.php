@@ -20,7 +20,6 @@ $canStart = can('jobs.edit');
 ?>
 <?= page_head(team()['name'] ?? 'RaceWorks', [], [
 	'eyebrow' => date('l, F j', strtotime($today)),
-	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/events/new')) . '">Add event</a>' : '',
 ]) ?>
 
 <div class="cols-main">

@@ -1,6 +1,7 @@
-<?= page_head('Series', [['Events', '/events']], [
+<?= page_head('Series', [], [
 	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/series/new')) . '">Add series</a>' : '',
 ]) ?>
+<?= partial('tracks/_tabs', ['active' => 'series']) ?>
 <?php if (!$series): ?>
 	<p class="empty">No series yet.</p>
 <?php else: ?>

@@ -1,6 +1,6 @@
 <?= page_head('Events', [], [
 	'meta' => e(count($upcoming)) . ' upcoming · ' . e(count($past)) . ' past',
-	'actions' => can('core.edit') ? '<a class="btn" href="' . e(url('/series')) . '">Series</a><a class="btn btn-primary" href="' . e(url('/events/new')) . '">Add event</a>' : '',
+	'actions' => can('core.edit') ? '<a class="btn btn-primary" href="' . e(url('/events/new')) . '">Add event</a>' : '',
 ]) ?>
 
 <?php foreach (['Upcoming' => $upcoming, 'Past' => $past] as $heading => $list): ?>

@@ -4,6 +4,7 @@
  *   data-confirm="..."   on a <form>: ask before submitting (Delete buttons)
  *   data-autosubmit      on a <select>: submit its form when changed
  *   data-select-all      on an element: select its text when clicked
+ *   details.user-menu    the top bar's menu: closes on a click outside it or Esc
  *   (every POST form)    links lose their "https://" before sending (stripSchemes)
  *   (every POST form)    sent with fetch, so an action that comes back to the
  *                        same page reloads it in place instead of adding a
@@ -439,6 +440,21 @@
 			var form = e.target.form;
 			if (form.requestSubmit) { form.requestSubmit(); } else { form.submit(); }
 		}
+	});
+
+	// The top bar's menu is a <details>, which only closes from its own summary: close it
+	// from anywhere else too, and with Esc (focus back on the summary).
+	document.addEventListener('click', function (e) {
+		document.querySelectorAll('details.user-menu[open]').forEach(function (menu) {
+			if (!menu.contains(e.target)) { menu.open = false; }
+		});
+	});
+	document.addEventListener('keydown', function (e) {
+		if (e.key !== 'Escape') { return; }
+		document.querySelectorAll('details.user-menu[open]').forEach(function (menu) {
+			menu.open = false;
+			menu.querySelector('summary').focus();
+		});
 	});
 
 	document.addEventListener('click', function (e) {
