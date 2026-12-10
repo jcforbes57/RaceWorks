@@ -17,6 +17,7 @@ use RaceWorks\FuelCommands;
 use RaceWorks\FuelJugs;
 use RaceWorks\LapDriver;
 use RaceWorks\PaceHistory;
+use RaceWorks\PlanSummary;
 use RaceWorks\PlannedNotes;
 use RaceWorks\Lookup;
 use RaceWorks\RunSheetDefaults;
@@ -1241,19 +1242,7 @@ final class StrategyController {
 
 	/** Store a summary worked out at sheet revision $rev, if the plan is still at it. */
 	private function saveSummary(string $planId, mixed $summary, int $rev): bool {
-		if (!is_array($summary)) {
-			return false;
-		}
-		$int = fn ($v, int $max) => is_numeric($v) && $v > 0 && $v < $max ? (int) round((float) $v) : null;
-		$fuel = is_numeric($summary['fuel_per_lap_l'] ?? null) && $summary['fuel_per_lap_l'] > 0 && $summary['fuel_per_lap_l'] < 100
-			? round((float) $summary['fuel_per_lap_l'], 4) : null;
-		$fuelLaps = $int($summary['fuel_laps'] ?? null, 100000);
-		return scope()->execute(
-			'UPDATE strategy_plans SET summary_best_ms = :best, summary_avg_green_ms = :avg, summary_fuel_per_lap_l = :fuel, summary_fuel_laps = :laps, summary_rev = :rev
-			 WHERE id = :id AND team_id = :team_id AND revision = :rev',
-			['id' => $planId, 'rev' => $rev, 'best' => $int($summary['best_ms'] ?? null, 3_600_000), 'avg' => $int($summary['avg_green_ms'] ?? null, 3_600_000),
-				'fuel' => $fuelLaps ? $fuel : null, 'laps' => $fuel !== null ? $fuelLaps : null],
-		) > 0 || (int) scope()->value('SELECT summary_rev FROM strategy_plans WHERE id = :id AND team_id = :team_id', ['id' => $planId]) === $rev;
+		return PlanSummary::save(scope(), $planId, $summary, $rev);
 	}
 
 	/**
@@ -1404,7 +1393,7 @@ final class StrategyController {
 		'fuel_warn_l', 'fuel_danger_l', 'laps_warn', 'laps_danger', 'caution_lap_factor', 'caution_fuel_factor', 'caution_laps',
 		'tire_base_tire_c', 'tire_base_track_c', 'cold_min_front_kpa', 'cold_min_rear_kpa', 'hot_min_kpa',
 		'transit_fuel_l', 'intended_laps', 'pumpout_l', 'dash_start_l', 'dash_end_l',
-		'summary_best_ms', 'summary_avg_green_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'timing_fill', 'retired_lap', 'retired_at'];
+		'summary_best_ms', 'summary_avg_green_ms', 'summary_fuel_per_lap_l', 'summary_fuel_laps', 'summary_rev', 'timing_fill', 'retired_lap', 'retired_at'];
 
 	private function plan(string $id): array {
 		return scope()->findOrFail('strategy_plans', $id);

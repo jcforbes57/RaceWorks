@@ -2255,4 +2255,11 @@ test('parked: the race is over only after two laps without a crossing past the e
 	assert.deepStrictEqual([parked.over, parked.why], [true, 'parked']);
 });
 
+// The summary the sheet keeps for the debrief (tests/fixtures/debrief-summary.json; run.php shows it on the debrief).
+test('the summary a sheet sends for the debrief: per driver, in the order they drove, worked out as the Stats table', () => {
+	const fx = require('./fixtures/debrief-summary.json');
+	const rows = fx.laps.map((l) => ({ id: 'lap-' + l.seq, seq: l.seq, flag: l.flag, lap_ms: l.lap_ms, driver_person_id: l.driver, is_pit: 0, excluded: l.excluded || 0 }));
+	assert.deepStrictEqual(S.sheetSummary(fx.plan, rows), fx.summary);
+});
+
 console.log(`${passed} strategy engine tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));

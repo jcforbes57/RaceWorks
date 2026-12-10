@@ -1348,22 +1348,9 @@ check(count($rows) === 7 && $rows[6]['driver_person_id'] === $tmDrv, 'and the ro
 
 // ── Debrief ──────────────────────────────────────────────────────────────────
 
-$lap = fn (string $flag, ?string $driver, ?int $ms, int $pit = 0, int $excl = 0, ?string $notes = null) => ['flag' => $flag, 'driver_person_id' => $driver, 'lap_ms' => $ms, 'is_pit' => $pit, 'excluded' => $excl, 'notes' => $notes];
-$sum = Debrief::summarize([
-	$lap('P', 'ann', null, 0, 0, 'pace: brakes soft'),
-	$lap('G', 'ann', 101000),
-	$lap('G', 'ann', 99500),
-	$lap('G', 'ann', 98000, 1, 0, 'in: box for fuel'),   // in-lap: counts for best, not the green average
-	$lap('G', 'bob', 120000),                            // out-lap: not in the green average
-	$lap('Y', 'bob', 97000, 0, 1),                      // left out: never the best
-	$lap('G', 'bob', 99000),
-], ['ann' => 'Ann', 'bob' => 'Bob']);
-check($sum['overall']['laps'] === 6, 'debrief: a pace lap isn\'t counted as a lap');
-check($sum['overall']['best_ms'] === 98000 && $sum['overall']['best_lap'] === '3' && $sum['overall']['best_driver'] === 'Ann', 'debrief: best lap, its label and driver follow the run sheet (in-lap counts, a left-out lap doesn\'t)');
-check($sum['overall']['avg_green_ms'] === 99833, 'debrief: average green leaves out pace, in- and out-laps and left-out laps');
-check(count($sum['drivers']) === 2 && $sum['drivers'][0]['name'] === 'Ann' && $sum['drivers'][0]['laps'] === 3 && $sum['drivers'][1]['best_ms'] === 99000,
-	'debrief: per driver, in the order they drove');
-check(array_column($sum['lap_notes'], 'lap') === ['P1', '3'] && $sum['lap_notes'][1]['driver'] === 'Ann', 'debrief: lap notes are listed with the sheet\'s lap labels');
+$lap = fn (string $flag, ?string $driver, ?string $notes = null) => ['flag' => $flag, 'driver_person_id' => $driver, 'lap_ms' => 98000, 'is_pit' => 0, 'notes' => $notes];
+$lapNotes = Debrief::lapNotes([$lap('P', 'ann', 'pace: brakes soft'), $lap('G', 'ann'), $lap('G', 'ann'), $lap('G', 'bob', 'in: box for fuel'), $lap('G', null, 'dropout')], ['ann' => 'Ann', 'bob' => 'Bob']);
+check(array_column($lapNotes, 'lap') === ['P1', '3', '4'] && array_column($lapNotes, 'driver') === ['Ann', 'Bob', 'No driver set'], 'debrief: lap notes are listed with the sheet\'s lap labels');
 
 $d = new Debrief($a);
 $timing->classBest('rm:9:1', 'P1', ['class' => 'GTO', 'ms' => 98500, 'car' => '44', 'name' => 'Ann A']);
@@ -5157,6 +5144,9 @@ check(($flRead(\RaceWorks\Core\Flash::encode(['t' => 'ok', 'm' => 'Fuel | tires 
 
 // ── Several editors on one run sheet: merges, conflicts, presence, the timing writer ──
 require __DIR__ . '/php/integration/record-locking.php';
+
+// ── The debrief shows the run sheet's own figures ──
+require __DIR__ . '/php/integration/debrief-summary.php';
 
 // ── Members: who may change, reset or remove whom ──
 

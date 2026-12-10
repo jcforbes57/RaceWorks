@@ -1202,6 +1202,7 @@ button.rc-car:focus-visible { outline: 2px solid var(--yellow); outline-offset: 
 .debrief-block h3 { margin: 0 0 10px; }
 .debrief-block h4 { margin: 16px 0 6px; font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
 .debrief-session { padding-top: 16px; border-top: 1px solid var(--line-strong); }
+.debrief-figures-note { margin: 0 0 10px; color: var(--text-2); font-size: 0.85rem; }
 .debrief-sheet-notes { margin: 0; max-width: 80ch; line-height: 1.5; }
 .debrief-session-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 10px; }
 .debrief-session-head h3 { margin: 0; }
