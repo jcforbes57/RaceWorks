@@ -6,6 +6,8 @@
  *   lap(ms, decimals, withHours)  "1:35.500", "0:59.5", "1:00:03.250": a lap, always m:ss.d, rounded before it is split
  *   clock(ms)                     "7:53:50": a countdown or a time of day, seconds cut off
  *   hm(ms)                        "3:07": hours and minutes, rounded to the minute
+ *   elapsed(ms)                   "1:23:05", "1:05" under an hour: how long something has run, seconds cut off
+ *   age(seconds, short)           "35 s", "4 min", "2 h" (short: "35s", "4m", "2h"): how long ago; '' when unknown
  *   signed(seconds, decimals)     "+2.3", "−0.4", "0.0": a difference in seconds
  *   gap(ms, {decimals, signed})   "+2.3" under a minute, "+1:15.2" over; zero is "0.0"
  *   gapText(ms, laps, signed)     "3 laps", "2 laps", "1 lap", else gap; "—" when neither is known
@@ -60,6 +62,20 @@
 		if (!usable(ms)) { return ''; }
 		var m = Math.round(ms / 60000);
 		return Math.floor(m / 60) + ':' + pad(m % 60);
+	}
+
+	function elapsed(ms) {
+		var s = usable(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
+		var h = Math.floor(s / 3600);
+		return (h ? h + ':' + pad(Math.floor(s % 3600 / 60)) : String(Math.floor(s / 60))) + ':' + pad(s % 60);
+	}
+
+	function age(seconds, short) {
+		if (!usable(seconds)) { return ''; }
+		var s = Math.max(0, seconds);
+		var n = s < 90 ? Math.round(s) : (s < 5400 ? Math.round(s / 60) : Math.round(s / 3600));
+		var unit = s < 90 ? ['s', ' s'] : (s < 5400 ? ['m', ' min'] : ['h', ' h']);
+		return n + unit[short ? 0 : 1];
 	}
 
 	function signed(seconds, decimals) {
@@ -120,5 +136,5 @@
 		return isFinite(ms) ? ms : null;
 	}
 
-	return { pad: pad, lap: lap, clock: clock, hm: hm, signed: signed, gap: gap, gapText: gapText, split: split, parse: parse, hms: hms, utcMs: utcMs };
+	return { pad: pad, lap: lap, clock: clock, hm: hm, elapsed: elapsed, age: age, signed: signed, gap: gap, gapText: gapText, split: split, parse: parse, hms: hms, utcMs: utcMs };
 }));

@@ -45,7 +45,7 @@ test('n1, jugs, delta and h:mm:ss lengths', () => {
 	assert.strictEqual(k.jugs(2), '2 (2.0)');
 	assert.strictEqual(k.delta(1500), '+1.500');
 	assert.strictEqual(k.delta(-250), '−0.250');
-	assert.strictEqual(k.delta(0), '±0.000');
+	assert.strictEqual(k.delta(0), '0.000');
 	assert.strictEqual(K.clockLen(59999), '0:59');
 	assert.strictEqual(K.clockLen(3723000), '1:02:03');
 });

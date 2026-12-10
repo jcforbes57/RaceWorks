@@ -18,6 +18,43 @@ function test(name, fn) {
 	try { fn(); passed++; } catch (e) { console.error('FAIL: ' + name + '\n' + e.message); process.exitCode = 1; }
 }
 
+// The copies that write ages, elapsed times and gaps, each against the shared fixture.
+const RM = require('../public/js/rmonitor.js');
+const SC = require('../public/js/stream-core.js');
+const CC = require('../public/js/conflict-core.js');
+const K = require('../public/js/sheet-kit.js');
+const TM = require('../public/js/track-map-core.js');
+
+test('ages: RWTime and every "3 min ago" read the same way', () => {
+	durations.age.forEach((c) => {
+		assert.strictEqual(S.shortAge(c.s), c.short, 'shortAge ' + c.s);
+		assert.strictEqual(SC.ago(c.s), c.long + ' ago', 'StreamCore.ago ' + c.s);
+		if (c.s >= 2) { assert.strictEqual(CC.ago({ at_ms: 1e12, now_ms: 1e12 + c.s * 1000 }), c.long + ' ago', 'RWConflict.ago ' + c.s); }
+	});
+	durations.age.forEach((c) => {
+		assert.strictEqual(T.age(c.s), c.long, 'RWTime.age ' + c.s);
+		assert.strictEqual(T.age(c.s, true), c.short, 'RWTime.age short ' + c.s);
+	});
+	assert.strictEqual(T.age(null), '');
+	assert.strictEqual(SC.ago(null), 'never');
+});
+
+test('elapsed times: h:mm:ss, or m:ss under an hour, everywhere', () => {
+	durations.elapsed.forEach((c) => {
+		assert.strictEqual(K.clockLen(c.ms), c.text, 'clockLen ' + c.ms);
+		assert.strictEqual(SC.duration(c.ms / 1000), c.text, 'StreamCore.duration ' + c.ms);
+		const pit = TM.pitColumn([{ number: '7', classId: 'A', phase: 'in box' }], { nowMs: 1e7 + c.ms, since: { 7: 1e7 }, setting: 'all' });
+		assert.strictEqual(pit.rows[0].time, c.text, 'the map\'s pit column ' + c.ms);
+	});
+	durations.elapsed.forEach((c) => assert.strictEqual(T.elapsed(c.ms), c.text, 'RWTime.elapsed ' + c.ms));
+});
+
+test('gaps: zero is 0.0 with no sign, a minute or more is m:ss.d, laps down are signed', () => {
+	durations.gap.forEach((c) => assert.strictEqual(RM.fmtGap(c.seconds, c.laps), c.text, JSON.stringify(c)));
+	const k = K.create({ units: {} }, S);
+	assert.deepStrictEqual([0, 400, -1200, 75200].map(k.delta), ['0.000', '+0.400', '\u22121.200', '+1:15.200'], 'the sheet\'s lap deltas');
+});
+
 test('lap text rounds before splitting: 119.96 s is 2:00.0, 69.97 is 1:10.0, 59.96 is 1:00.0', () => {
 	assert.deepStrictEqual([119960, 69970, 59960].map((ms) => T.lap(ms, 1)), ['2:00.0', '1:10.0', '1:00.0']);
 });

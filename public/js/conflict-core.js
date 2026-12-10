@@ -22,11 +22,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory();
+		module.exports = factory(require('./rw-time.js'));
 	} else {
-		root.RWConflict = factory();
+		root.RWConflict = factory(root.RWTime);
 	}
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (Time) {
 	'use strict';
 
 	function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
@@ -54,10 +54,7 @@
 	function ago(c) {
 		if (c.at_ms === null || c.at_ms === undefined) { return ''; }
 		var s = Math.max(0, Math.round((c.now_ms - c.at_ms) / 1000));
-		if (s < 2) { return 'just now'; }
-		if (s < 90) { return s + ' s ago'; }
-		if (s < 5400) { return Math.round(s / 60) + ' min ago'; }
-		return Math.round(s / 3600) + ' h ago';
+		return s < 2 ? 'just now' : Time.age(s) + ' ago';
 	}
 
 	/** What the panel says: who did what when, and each field as theirs and mine. format(path, value) → text. */

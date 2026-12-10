@@ -21,7 +21,7 @@
 // The bridge's reports as the panel shows them: ms epoch → local time, and how stale.
 $ago = function (?string $utc): string {
 	$s = $utc ? max(0, time() - (int) strtotime($utc . ' UTC')) : null;
-	return $s === null ? 'never' : ($s < 90 ? $s . ' s ago' : ($s < 5400 ? round($s / 60) . ' min ago' : round($s / 3600) . ' h ago'));
+	return $s === null ? 'never' : \RaceWorks\Core\Time::age($s) . ' ago';
 };
 $msTime = fn ($ms) => is_numeric($ms) && $ms > 0 ? fmt_dt(gmdate('Y-m-d H:i:s', intdiv((int) $ms, 1000)), null, 'M j, g:i:s A') : '';
 ?>

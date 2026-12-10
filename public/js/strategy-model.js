@@ -19,11 +19,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./strategy-engine.js'));
+		module.exports = factory(require('./strategy-engine.js'), require('./rw-time.js'));
 	} else {
-		root.RWStrategyModel = factory(root.RWStrategy);
+		root.RWStrategyModel = factory(root.RWStrategy, root.RWTime);
 	}
-})(typeof self !== 'undefined' ? self : this, function (S) {
+})(typeof self !== 'undefined' ? self : this, function (S, Time) {
 	'use strict';
 
 	// The fuel effect until a sheet has enough laps to fit its own: measured
@@ -271,7 +271,7 @@
 		return { fit: f, pace: pace };
 	}
 
-	function signedText(v) { return (v < 0 ? '−' : '+') + Math.abs(v).toFixed(1); }
+	function signedText(v) { return Time.signed(v, 1); }
 	function mean(xs) { return xs.reduce(function (a, b) { return a + b; }, 0) / xs.length; }
 
 	/**

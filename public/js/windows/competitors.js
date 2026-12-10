@@ -21,6 +21,7 @@
 	var K = window.RWKeepView;
 	var WV = window.RWWindowVs;
 	var XP = window.RWExtraPicks;
+	var T = window.RWTime;
 	var NS = 'http://www.w3.org/2000/svg';
 
 	function el(tag, cls, text) {
@@ -34,16 +35,10 @@
 		Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
 		return e;
 	}
-	function lapText(s) {
-		if (s === null || s === undefined || !isFinite(s)) { return ''; }
-		var m = Math.floor(s / 60);
-		var r = s - m * 60;
-		return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1);
-	}
-	function signed(s, digits) {
-		if (s === null || s === undefined || !isFinite(s)) { return ''; }
-		return (s > 0 ? '+' : s < 0 ? '−' : '±') + Math.abs(s).toFixed(digits === undefined ? 1 : digits);
-	}
+	function lapText(s) { return s === null || s === undefined ? '' : T.lap(s * 1000, 1); }
+	function signed(s, digits) { return T.signed(s, digits); }
+	/** A gap in seconds with its unit: "+2.3 s", "0.0 s", "+1:15.2" from a minute. */
+	function gapS(ms) { var t = T.gap(ms); return t.indexOf(':') === -1 ? t + ' s' : t; }
 	function note(body, text) { body.textContent = ''; body.appendChild(el('p', 'muted small', text)); }
 
 	// ── What every window reads ─────────────────────────────────────────────
@@ -158,7 +153,7 @@
 	 * first. Returns the car, or null (with a note) when the set is empty.
 	 */
 	/** An option for a car in our class: "#11 · P12 · +3.4 s", the gap from ours (+ behind us). */
-	function classLabel(x) { return '#' + x.car + ' · P' + x.pos + (x.gapMs === null ? '' : ' · ' + signed(x.gapMs / 1000) + ' s'); }
+	function classLabel(x) { return '#' + x.car + ' · P' + x.pos + (x.gapMs === null ? '' : ' · ' + gapS(x.gapMs)); }
 
 	/**
 	 * The bar's car picker. wide: any car in our class, nearest first, each with its place and gap; otherwise the
@@ -207,10 +202,10 @@
 		var proj = g.projection;
 		var ahead10 = proj ? FR.projectGap(g, last.lap + 10) : null;
 		var sum = el('p', 'cw-summary');
-		sum.appendChild(el('strong', 'mono', signed(last.gapMs / 1000)));
-		sum.appendChild(document.createTextNode(' s ' + (last.gapMs < 0 ? 'behind #' + gapRival : 'ahead of #' + gapRival) + ' after lap ' + last.lap));
+		sum.appendChild(el('strong', 'mono', gapS(last.gapMs)));
+		sum.appendChild(document.createTextNode(' ' + (last.gapMs < 0 ? 'behind #' + gapRival : 'ahead of #' + gapRival) + ' after lap ' + last.lap));
 		if (g.trendMsPerLap !== null) { sum.appendChild(document.createTextNode(' · trend ' + signed(g.trendMsPerLap / 1000, 2) + ' s/lap')); }
-		if (ahead10 !== null) { sum.appendChild(document.createTextNode(' · projected ' + signed(ahead10 / 1000) + ' s at lap ' + (last.lap + 10))); }
+		if (ahead10 !== null) { sum.appendChild(document.createTextNode(' · projected ' + gapS(ahead10) + ' at lap ' + (last.lap + 10))); }
 		if (proj && proj.zeroLap) { sum.appendChild(document.createTextNode(' · the gap closes by lap ' + proj.zeroLap)); }
 		body.appendChild(sum);
 		body.appendChild(chart(g, last.lap + 10));
@@ -287,8 +282,8 @@
 		var last = h.rows[h.rows.length - 1];
 		var sum = el('p', 'cw-summary');
 		if (last.gapMs !== null) {
-			sum.appendChild(el('strong', 'mono', signed(last.gapMs / 1000)));
-			sum.appendChild(document.createTextNode(' s ' + (last.gapMs < 0 ? 'behind #' + rival : 'ahead of #' + rival) + ' after lap ' + last.lap));
+			sum.appendChild(el('strong', 'mono', gapS(last.gapMs)));
+			sum.appendChild(document.createTextNode(' ' + (last.gapMs < 0 ? 'behind #' + rival : 'ahead of #' + rival) + ' after lap ' + last.lap));
 		}
 		if (h.meanGreenDeltaMs !== null) {
 			sum.appendChild(document.createTextNode(' · ' + signed(h.meanGreenDeltaMs / 1000, 2) + ' s/lap on ' + h.greenLaps + ' laps green for both (' + (h.meanGreenDeltaMs >= 0 ? 'we are quicker' : 'they are quicker') + ')'));
@@ -313,7 +308,7 @@
 			tr.appendChild(whoCell(r.them));
 			var both = r.us.green && r.them.green;
 			tr.appendChild(el('td', 'num mono' + (!both ? ' h2h-off' : r.deltaMs > 50 ? ' good' : r.deltaMs < -50 ? ' bad' : ''), signed(r.deltaMs / 1000, 2)));
-			tr.appendChild(el('td', 'num mono', r.gapMs === null ? '' : signed(r.gapMs / 1000)));
+			tr.appendChild(el('td', 'num mono', T.gap(r.gapMs)));
 			tb.appendChild(tr);
 		});
 		t.appendChild(tb);
@@ -415,18 +410,8 @@
 
 	// ── Driver report ───────────────────────────────────────────────────────
 
-	function paceText(ms) {
-		if (ms === null || ms === undefined || !isFinite(ms)) { return ''; }
-		var s = ms / 1000;
-		var m = Math.floor(s / 60);
-		var r = s - m * 60;
-		return m + ':' + (r < 10 ? '0' : '') + r.toFixed(2);
-	}
-	function driveText(ms) {
-		if (!ms) { return ''; }
-		var min = Math.round(ms / 60000);
-		return Math.floor(min / 60) + ':' + ('0' + (min % 60)).slice(-2);
-	}
+	function paceText(ms) { return T.lap(ms, 2); }
+	function driveText(ms) { return ms ? T.hm(ms) : ''; }
 	var DRIVER_NAMES = {};
 	(boot.drivers || []).forEach(function (d) { DRIVER_NAMES[d.id] = d.name; });
 

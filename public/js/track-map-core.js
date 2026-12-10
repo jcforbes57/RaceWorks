@@ -24,8 +24,8 @@
  * the outline by its speed over that age (aheadOf).
  */
 (function (root, factory) {
-	if (typeof module === 'object' && module.exports) { module.exports = factory(); } else { root.TrackMapCore = factory(); }
-}(typeof self !== 'undefined' ? self : this, function () {
+	if (typeof module === 'object' && module.exports) { module.exports = factory(require('./rw-time.js')); } else { root.TrackMapCore = factory(root.RWTime); }
+}(typeof self !== 'undefined' ? self : this, function (Time) {
 	'use strict';
 
 	var CLAMP = 0.99;
@@ -493,11 +493,6 @@
 		return out;
 	}
 
-	function mmss(ms) {
-		var t = Math.max(Math.floor(ms / 1000), 0);
-		return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2);
-	}
-
 	/**
 	 * The rows of the pit column. cars: [{ number, classId, phase (a pitOf value) }], the cars in the pit lane now.
 	 * o: { since (pitSince), nowMs, ourNo, focusNo, focusClassId, setting (the class setting: the same filter as the dots),
@@ -511,7 +506,7 @@
 		var focusNo = o.focusNo === undefined || o.focusNo === null ? null : String(o.focusNo);
 		var rows = (cars || []).map(function (c) {
 			var n = String(c.number), since = o.since && typeof o.since[n] === 'number' ? o.since[n] : o.nowMs;
-			var state = PIT_STATE[c.phase] || 'pit', time = mmss(o.nowMs - since);
+			var state = PIT_STATE[c.phase] || 'pit', time = Time.elapsed(o.nowMs - since);
 			return { number: n, classId: c.classId, state: state, time: time, text: '#' + n + ' ' + state + ' ' + time, ms: o.nowMs - since,
 				role: n === ourNo ? 'us' : n === focusNo ? 'focus' : 'other' };
 		}).filter(function (r) { return r.role !== 'other' || !classTreatment(r.classId, o.focusClassId, o.setting).muted; });
