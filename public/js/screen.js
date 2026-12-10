@@ -426,7 +426,8 @@
 			var ps = window.getComputedStyle(n);
 			parts += n.offsetHeight + (parseFloat(ps.marginTop) || 0) + (parseFloat(ps.marginBottom) || 0);
 		});
-		var want = L.fitHeight(root.offsetHeight + parts, chrome, dockEl.clientHeight * 0.6);
+		// The cards' full height: in a window that is too short for them they scroll, and offsetHeight is only what shows.
+		var want = L.fitHeight(root.scrollHeight + parts, chrome, dockEl.clientHeight * 0.6);
 		if (L.needsFit(p.group.api.height, want)) { p.group.api.setSize({ height: want }); }
 		return true;
 	}

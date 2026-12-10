@@ -116,6 +116,10 @@ body.screen-page > main.wrap { flex: 1 1 auto; min-height: 0; width: 100%; max-w
 .dock-body.hdr { display: block; padding: 4px 10px 10px; }
 /* The live-fuel note is one line under the cards, clipped at the window's edge, and counted when the Summary fits its cards. */
 .dock-body .live-fuel-note { margin: 0 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The Summary: the live-fuel note always shows under the cards; a window sized smaller by hand scrolls the cards, not the window. */
+.dock-body.hdr[data-dock="boxes"] { display: flex; flex-direction: column; gap: 0; overflow: hidden; }
+.dock-body[data-dock="boxes"] > .readout { flex: 0 1 auto; min-height: 0; overflow: auto; grid-auto-rows: max-content; }
+.dock-body[data-dock="boxes"] > .live-fuel-note { flex: none; }
 /* A card's headline scales with the card (its width, not the page's), and its unit drops under it rather than past the edge.
    Below ~180 px a card wraps to the next row instead of squeezing. */
 .dock-body .readout.panels { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }

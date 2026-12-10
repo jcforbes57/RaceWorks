@@ -105,6 +105,36 @@ const OFFSETS = ([id, d]) => {
 		});
 		assert(m.shown && m.noteBottom <= m.bodyBottom + 1 && m.noteRight <= m.bodyRight + 1 && m.over <= 1, JSON.stringify(m));
 	});
+	await test('a Summary sized smaller by hand keeps the live-fuel note in view, and its cards scroll', async () => {
+		// The drag would save the layout as sized by hand: this page's saves go nowhere from here on.
+		await page.route('**/me/prefs/**', (r) => (r.request().method() === 'GET' ? r.continue() : r.fulfill({ status: 200, contentType: 'application/json', body: '{}' })));
+		await goto('boxes');
+		await page.waitForTimeout(700);
+		const sash = await page.evaluate(() => {
+			const bottom = document.querySelector('[data-dock="boxes"]').getBoundingClientRect().bottom;
+			const r = [...document.querySelectorAll('.dv-sash')].map((e) => e.getBoundingClientRect())
+				.find((x) => x.width > 200 && Math.abs(x.top + x.height / 2 - bottom) < 30);
+			return r ? { x: r.left + 300, y: r.top + r.height / 2 } : null;
+		});
+		assert(sash, 'the border under the Summary');
+		await page.mouse.move(sash.x, sash.y);
+		await page.mouse.down();
+		await page.mouse.move(sash.x, sash.y - 30, { steps: 5 });
+		await page.mouse.up();
+		await page.waitForTimeout(500);
+		const m = await page.evaluate(async () => {
+			const note = document.getElementById('live-fuel-note');
+			const body = document.querySelector('[data-dock="boxes"]');
+			const cards = document.getElementById('readout');
+			const show = () => { note.hidden = false; note.textContent = 'Refuel seen 11:27:35, waiting for the lap'; };
+			const timer = setInterval(show, 80);
+			await new Promise((r) => setTimeout(r, 1200));
+			clearInterval(timer);
+			const n = note.getBoundingClientRect(), b = body.getBoundingClientRect();
+			return { noteBottom: n.bottom, bodyBottom: b.bottom, over: body.scrollHeight - body.clientHeight, cardsScroll: cards.scrollHeight - cards.clientHeight };
+		});
+		assert(m.noteBottom <= m.bodyBottom + 1 && m.over <= 1 && m.cardsScroll > 0, JSON.stringify(m));
+	});
 	await test('goto for a window that does not exist changes nothing and breaks nothing', async () => {
 		await goto('no-such-window');
 		await page.waitForTimeout(200);
