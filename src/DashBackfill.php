@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
+use RaceWorks\Telemetry\LapRows;
 
 /**
  * Fills a plan's blank Used dash cells from bridge readings that arrived too
@@ -49,7 +50,7 @@ final class DashBackfill {
 				$out[] = ['seq' => $seq, 'value' => $value, 'estimated' => $estimated, 'action' => $reason === null ? 'fill' : 'skip',
 					'reason' => $reason, 'current' => $row['dash_fuel_used_l'] ?? null];
 				if ($reason === null && $apply) {
-					$s->update('strategy_laps', $row['id'], Telemetry::dashSource(['dash_fuel_used_l' => $value, 'telemetry_fuel_done' => 1], $row, 'telemetry'));
+					$s->update('strategy_laps', $row['id'], LapRows::dashSource(['dash_fuel_used_l' => $value, 'telemetry_fuel_done' => 1], $row, 'telemetry'));
 					$filled++;
 				}
 			}

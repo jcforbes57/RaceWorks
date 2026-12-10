@@ -1,6 +1,7 @@
 // Lint: every name a script in public/js reads without declaring it is a known global. Run: node tests/lint/free-identifiers.test.js
 // A name nothing declares (a helper renamed or moved away) throws a ReferenceError only when its line runs, which may be
 // a rare branch inside safely(). Scope is resolved by acorn and eslint-scope, vendored in tests/vendor/node_modules.
+// competitor-parts.test.js requires this file for freeNames and the known globals; the tests below run only when it is run.
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
@@ -45,6 +46,9 @@ function scripts() {
 	walk(root, { keep: (p) => p.endsWith('.js'), skip: [] }).forEach((p) => { sources[path.relative(root, p)] = fs.readFileSync(p, 'utf8'); });
 	return sources;
 }
+
+module.exports = { freeNames, PLATFORM, PROJECT };
+if (require.main !== module) { return; }
 
 test('the check finds a name nothing declares, and not one declared later, in an outer function or a catch', () => {
 	const free = freeNames({ 'a.js': [

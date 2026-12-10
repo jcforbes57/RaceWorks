@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
+use RaceWorks\Telemetry\Convert;
 
 /**
  * Where a telemetry lap goes on a run sheet: laps before the session's start
@@ -59,8 +60,8 @@ final class StartGate {
 			return null;
 		}
 		// A single lap starts where the record says; of several, the last one starts a lap time before the end.
-		$start = (int) ($lap['laps_skipped'] ?? 0) === 0 && $lap['start_at'] !== null ? Telemetry::dtToMs((string) $lap['start_at']) : $this->lastLapStart($lap);
-		return $before($start, Telemetry::dtToMs((string) $lap['end_at'])) ? $ref : null;
+		$start = (int) ($lap['laps_skipped'] ?? 0) === 0 && $lap['start_at'] !== null ? Convert::dtToMs((string) $lap['start_at']) : $this->lastLapStart($lap);
+		return $before($start, Convert::dtToMs((string) $lap['end_at'])) ? $ref : null;
 	}
 
 	/**
@@ -78,7 +79,7 @@ final class StartGate {
 		if ($ref === null) {
 			return 0;
 		}
-		$from = Telemetry::dtToMs((string) $lap['start_at']);
+		$from = Convert::dtToMs((string) $lap['start_at']);
 		$each = ($last - $from) / $missed;
 		$n = 0;
 		for ($i = 0; $i < $missed; $i++) {
@@ -93,7 +94,7 @@ final class StartGate {
 	}
 
 	private function lastLapStart(array $lap): ?int {
-		return $lap['lap_ms'] !== null ? Telemetry::dtToMs((string) $lap['end_at']) - (int) $lap['lap_ms'] : ($lap['start_at'] !== null ? Telemetry::dtToMs((string) $lap['start_at']) : null);
+		return $lap['lap_ms'] !== null ? Convert::dtToMs((string) $lap['end_at']) - (int) $lap['lap_ms'] : ($lap['start_at'] !== null ? Convert::dtToMs((string) $lap['start_at']) : null);
 	}
 
 	/**
@@ -101,7 +102,7 @@ final class StartGate {
 	 * before it: [ref ms, fn(?int start, int end): bool], or [null, null].
 	 */
 	private function judge(array $plan, array $lap): array {
-		$scheduled = $plan['race_start_at'] ? Telemetry::dtToMs((string) $plan['race_start_at']) : null;
+		$scheduled = $plan['race_start_at'] ? Convert::dtToMs((string) $plan['race_start_at']) : null;
 		$official = $this->officialStart($plan, $scheduled);
 		if ($official !== null) {
 			return [$official['ms'], fn (?int $start, int $end) => $end < $official['ms'] - $official['tolerance']];
@@ -124,10 +125,10 @@ final class StartGate {
 	 * it is sending, when the session is over.
 	 */
 	public function held(array $plan, array $lap, ?int $nowMs = null): bool {
-		$scheduled = $plan['race_start_at'] ? Telemetry::dtToMs((string) $plan['race_start_at']) : null;
+		$scheduled = $plan['race_start_at'] ? Convert::dtToMs((string) $plan['race_start_at']) : null;
 		$now = $nowMs ?? (int) floor(microtime(true) * 1000);
 		$race = $this->followed($plan);
-		if ($scheduled === null || $race === null || Telemetry::dtToMs((string) $lap['end_at']) < $scheduled - self::HOLD_BEFORE_MS || $this->officialStart($plan, $scheduled) !== null) {
+		if ($scheduled === null || $race === null || Convert::dtToMs((string) $lap['end_at']) < $scheduled - self::HOLD_BEFORE_MS || $this->officialStart($plan, $scheduled) !== null) {
 			return false;
 		}
 		return !$this->waitOver($plan, $race, $scheduled, $now);
@@ -146,7 +147,7 @@ final class StartGate {
 	 * drop out of the pending list by themselves.
 	 */
 	public function pendingFrom(array $plan): int {
-		return Telemetry::dtToMs((string) $plan['race_start_at']) - self::HOLD_BEFORE_MS;
+		return Convert::dtToMs((string) $plan['race_start_at']) - self::HOLD_BEFORE_MS;
 	}
 
 	/**
@@ -170,7 +171,7 @@ final class StartGate {
 
 	/** True when the lap is no longer held only because the leader has started the race and we have no lap 1. */
 	public function noOfficialLap(array $plan, ?int $nowMs = null): bool {
-		$scheduled = $plan['race_start_at'] ? Telemetry::dtToMs((string) $plan['race_start_at']) : null;
+		$scheduled = $plan['race_start_at'] ? Convert::dtToMs((string) $plan['race_start_at']) : null;
 		$race = $this->followed($plan);
 		return $scheduled !== null && $race !== null && $this->officialStart($plan, $scheduled) === null
 			&& $this->leaderStarted($race, $scheduled, $nowMs ?? (int) floor(microtime(true) * 1000));
@@ -206,7 +207,7 @@ final class StartGate {
 		[$where, $params] = $this->keysWhere($race);
 		$lap = $this->s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND ' . $where, $params);
 		foreach ([$flag, $lap] as $at) {
-			$last = $at === null ? $last : max($last, Telemetry::dtToMs((string) $at));
+			$last = $at === null ? $last : max($last, Convert::dtToMs((string) $at));
 		}
 		foreach ($this->reports($race) as $m) {
 			if (is_numeric($m['last_utc'])) {
@@ -267,13 +268,13 @@ final class StartGate {
 			$known = $timing->canonicalKey((string) $asset, (string) $known);
 			foreach ($firsts as $f) {
 				// A warmup noted as seen ends before the race: its lap 1 isn't ours.
-				$early = $scheduled !== null && Telemetry::dtToMs((string) $f['crossed_at']) < $scheduled - self::HOLD_BEFORE_MS;
+				$early = $scheduled !== null && Convert::dtToMs((string) $f['crossed_at']) < $scheduled - self::HOLD_BEFORE_MS;
 				$lap = $timing->canonicalKey((string) $asset, (string) $f['session_key']) === $known && !$early ? $f : $lap;
 			}
 		} elseif ($scheduled !== null) {
 			$bestD = self::OFFICIAL_WINDOW_MS + 1;
 			foreach ($firsts as $f) {
-				$at = Telemetry::dtToMs((string) $f['crossed_at']);
+				$at = Convert::dtToMs((string) $f['crossed_at']);
 				$d = abs($at - $scheduled);
 				if ($at >= $scheduled - self::HOLD_BEFORE_MS && $d < $bestD) {
 					[$lap, $bestD] = [$f, $d];
@@ -286,9 +287,9 @@ final class StartGate {
 		if ($lap['telemetry_lap_id'] !== null) {
 			$end = $this->s->value('SELECT end_at FROM telemetry_laps WHERE id = :id AND team_id = :team_id', ['id' => $lap['telemetry_lap_id']]);
 			if ($end !== null) {
-				return ['ms' => Telemetry::dtToMs((string) $end), 'tolerance' => 0];
+				return ['ms' => Convert::dtToMs((string) $end), 'tolerance' => 0];
 			}
 		}
-		return ['ms' => Telemetry::dtToMs((string) $lap['crossed_at']) + (new Timing($this->s))->clockOffset($lap['asset_id'], $lap['crossed_at']), 'tolerance' => Timing::window((int) $lap['lap_ms'])];
+		return ['ms' => Convert::dtToMs((string) $lap['crossed_at']) + (new Timing($this->s))->clockOffset($lap['asset_id'], $lap['crossed_at']), 'tolerance' => Timing::window((int) $lap['lap_ms'])];
 	}
 }

@@ -11,7 +11,7 @@ use RaceWorks\Core\Uuid;
 use RaceWorks\FuelJugs;
 use RaceWorks\PaceHistory;
 use RaceWorks\Plans;
-use RaceWorks\Telemetry;
+use RaceWorks\Telemetry\Status;
 
 /** What every run sheet controller shares: the plan as the browser takes it, the revision bump, and the replies a refused save gets. */
 trait PlanAccess {
@@ -87,7 +87,7 @@ trait PlanAccess {
 			if (!$shown) {
 				return null;
 			}
-			$live = (new Telemetry(scope()))->liveLogger($plan, $shown, $afterMs);
+			$live = (new Status(scope()))->liveLogger($plan, $shown, $afterMs);
 			return ['live' => true, 'columns' => $shown, 'byTelemetry' => (object) $live['laps'], 'since' => $afterMs, 'cursor' => $live['cursor']];
 		}
 		[$meta, $blocks] = self::loggerImport($row);

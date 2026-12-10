@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Units;
+use RaceWorks\Telemetry\Status;
 
 // The assets resource (Resources::get).
 // Resources::define() includes this file in place, so $eventZone, $today, $retire, $active, $jobsResync, $jobFamily
@@ -38,12 +39,12 @@ return [
 		'photo_url' => ['label' => 'Photo', 'type' => 'upload'],
 		'podium_device' => ['label' => 'Podium device', 'max' => 64,
 			'help' => 'The streaming key typed into the logger (or Podium\'s device id), not a Podium event link: those change every day. Live telemetry from it is matched to this car.'],
-		'podium_fuel_used_channel' => ['label' => 'Telemetry: fuel used channel', 'max' => 40, 'suggest' => Telemetry::channelNames($row['id'] ?? null),
+		'podium_fuel_used_channel' => ['label' => 'Telemetry: fuel used channel', 'max' => 40, 'suggest' => Status::channelNames($row['id'] ?? null),
 			'help' => 'Optional. A channel counting fuel used since the last fill, e.g. calc_fuel_used_l from the data bridge. Fills "Dash used" on run sheets.'],
 		'podium_fuel_used_unit' => ['label' => 'Fuel used channel is in', 'type' => 'select', 'options' => Units::FUEL],
-		'podium_fuel_refuels_channel' => ['label' => 'Telemetry: refuel count channel', 'max' => 40, 'placeholder' => 'calc_fuel_refuels', 'suggest' => Telemetry::channelNames($row['id'] ?? null),
+		'podium_fuel_refuels_channel' => ['label' => 'Telemetry: refuel count channel', 'max' => 40, 'placeholder' => 'calc_fuel_refuels', 'suggest' => Status::channelNames($row['id'] ?? null),
 			'help' => 'Counts refuels (blank = calc_fuel_refuels): a lap where it goes up is ticked as the stop.'],
-		'podium_fuel_trusted_channel' => ['label' => 'Telemetry: fuel count trusted channel', 'max' => 40, 'placeholder' => 'calc_fuel_trusted', 'suggest' => Telemetry::channelNames($row['id'] ?? null),
+		'podium_fuel_trusted_channel' => ['label' => 'Telemetry: fuel count trusted channel', 'max' => 40, 'placeholder' => 'calc_fuel_trusted', 'suggest' => Status::channelNames($row['id'] ?? null),
 			'help' => '1 while the fuel used count can be trusted (blank = calc_fuel_trusted). Dash used is filled only for laps it stays 1.'],
 		'live_slug' => ['label' => 'Live page name', 'max' => 40, 'placeholder' => '979',
 			'help' => 'Public link name: /live/979. Letters, numbers and dashes; unique across every team using this RaceWorks. Works only while the car\'s public link is on (the car\'s page turns it on and off).'],

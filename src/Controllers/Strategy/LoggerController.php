@@ -5,7 +5,7 @@ namespace RaceWorks\Controllers\Strategy;
 
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
-use RaceWorks\Telemetry;
+use RaceWorks\Telemetry\Status;
 
 /** A run sheet's logger data: the imported data logger file and the live columns the sheet shows. */
 final class LoggerController {
@@ -44,7 +44,7 @@ final class LoggerController {
 				}
 			} elseif (!$row) {
 				// Live from telemetry: pick from the session's channels.
-				$show = array_values(array_intersect((array) $request->post('show', []), Telemetry::liveColumns(scope(), $plan)));
+				$show = array_values(array_intersect((array) $request->post('show', []), Status::liveColumns(scope(), $plan)));
 				scope()->update('strategy_plans', $id, ['data_columns' => json_encode(array_slice($show, 0, 12), JSON_UNESCAPED_UNICODE)]);
 				$this->bumpPlan($id);
 				flash('Saved.');
@@ -60,7 +60,7 @@ final class LoggerController {
 				return redirect('/strategy/' . $id);
 			}
 		}
-		$liveColumns = $row ? [] : Telemetry::liveColumns(scope(), $plan);
+		$liveColumns = $row ? [] : Status::liveColumns(scope(), $plan);
 		[$meta, $blocks] = $row ? self::loggerImport($row) : [$liveColumns ? ['columns' => $liveColumns, 'block' => 0] : null, []];
 		return view('strategy/logger', [
 			'title' => 'Logger data · ' . $plan['name'],

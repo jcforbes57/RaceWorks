@@ -5,6 +5,7 @@ namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
+use RaceWorks\Telemetry\LapRows;
 
 /** A run sheet's track session on the event's Sessions tab. */
 final class RunSheetSession {
@@ -60,7 +61,7 @@ final class RunSheetSession {
 				if ($audit) {
 					$s->update('track_sessions', $existing['id'], $data);
 				} else {
-					Telemetry::write($s, 'track_sessions', $existing['id'], $data);
+					LapRows::write($s, 'track_sessions', $existing['id'], $data);
 				}
 			}
 		} else {

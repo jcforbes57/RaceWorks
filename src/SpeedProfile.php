@@ -5,6 +5,7 @@ namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
+use RaceWorks\Telemetry\Convert;
 
 /**
  * Our car's speed round the lap at a track, from its own logged laps: what the
@@ -107,7 +108,7 @@ final class SpeedProfile {
 			$startMs = $lap['start_at'] !== null ? Time::dbMs((string) $lap['start_at']) : $endMs - (int) $lap['lap_ms'];
 			$rows = $s->all(
 				'SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at >= :a AND at <= :b ORDER BY at',
-				['s' => $sid, 'a' => Telemetry::dt($startMs), 'b' => Telemetry::dt($endMs)],
+				['s' => $sid, 'a' => Convert::dt($startMs), 'b' => Convert::dt($endMs)],
 			);
 			$fixes = [];
 			foreach ($rows as $r) {

@@ -6,6 +6,9 @@ namespace RaceWorks;
 use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Uuid;
+use RaceWorks\Telemetry\Convert;
+use RaceWorks\Telemetry\LapRows;
+use RaceWorks\Telemetry\PitStops;
 
 /**
  * Official timing (Red Mist or Race Monitor) in the lap log, and its match with telemetry.
@@ -124,7 +127,7 @@ final class Timing {
 				'INSERT IGNORE INTO timing_laps (id, team_id, asset_id, source, session_key, session_name, car_number, lap_no, lap_ms, total_ms, crossed_at, created_at, updated_at)
 				 VALUES (:id, :team_id, :asset, :source, :session, :name, :car, :lap, :ms, :total, :at, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
 				['id' => $id, 'asset' => $assetId, 'source' => $source, 'session' => $sessionKey, 'name' => $sessionName, 'car' => $carNumber,
-					'lap' => $lap['lap'], 'ms' => $lap['lap_ms'], 'total' => $lap['total_ms'], 'at' => Telemetry::dt($lap['crossed_ms'])],
+					'lap' => $lap['lap'], 'ms' => $lap['lap_ms'], 'total' => $lap['total_ms'], 'at' => Convert::dt($lap['crossed_ms'])],
 			);
 			if ($new > 0) {
 				$out['recorded']++;
@@ -160,7 +163,7 @@ final class Timing {
 			// Telemetry laps waiting for these rows go on them.
 			(new Telemetry($this->s))->releaseHeldForAsset($assetId);
 			// A stop waiting for its lap (it came after the last crossing) goes on the new rows.
-			(new Telemetry($this->s))->applyPitStops($assetId);
+			(new PitStops($this->s))->applyPitStops($assetId);
 			$fresh = $this->s->find('strategy_plans', $plan['id']);
 			\RaceWorks\RunSheetSession::syncTrackSession($this->s, $fresh, false);
 		}
@@ -240,7 +243,7 @@ final class Timing {
 			'SELECT session_key, lap_no, total_ms, crossed_at FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND session_key <> :key
 				AND total_ms IS NOT NULL AND crossed_at BETWEEN :from AND :to ORDER BY crossed_at DESC LIMIT 500',
 			['asset' => $assetId, 'key' => $sessionKey,
-				'from' => Telemetry::dt(min($at) - 86_400_000), 'to' => Telemetry::dt(max($at) + 86_400_000)],
+				'from' => Convert::dt(min($at) - 86_400_000), 'to' => Convert::dt(max($at) + 86_400_000)],
 		);
 		$source = self::sourceOfKey($sessionKey);
 		foreach ($timed as $lap) {
@@ -252,7 +255,7 @@ final class Timing {
 				}
 				$kTotal = (int) $k['total_ms'];
 				$kLap = (int) $k['lap_no'];
-				$sameStart = abs(Telemetry::dtToMs((string) $k['crossed_at']) - $kTotal - $start) <= self::SAME_START_MS;
+				$sameStart = abs(Convert::dtToMs((string) $k['crossed_at']) - $kTotal - $start) <= self::SAME_START_MS;
 				$inOrder = $kLap === $lap['lap'] ? abs($kTotal - $lap['total_ms']) <= self::SAME_START_MS : ($kLap < $lap['lap']) === ($kTotal < $lap['total_ms']);
 				if ($sameStart && $inOrder) {
 					// The kept key may itself be an alias (two first posts raced, each storing
@@ -327,7 +330,7 @@ final class Timing {
 		if (empty($plan['race_start_at'])) {
 			return null;
 		}
-		$start = Telemetry::dtToMs((string) $plan['race_start_at']);
+		$start = Convert::dtToMs((string) $plan['race_start_at']);
 		return [$start - self::SESSION_MARGIN_MS, $start + (int) $plan['race_length_ms'] + self::SESSION_MARGIN_MS];
 	}
 
@@ -354,7 +357,7 @@ final class Timing {
 			 WHERE sp.team_id = :team_id AND sp.id <> :id AND sp.race_start_at > :start',
 			['entry' => $plan['entry_id'], 'id' => $plan['id'], 'start' => $plan['race_start_at']],
 		);
-		return [$window[0], $next === null ? null : max(Telemetry::dtToMs((string) $next) - self::SESSION_MARGIN_MS, $window[1])];
+		return [$window[0], $next === null ? null : max(Convert::dtToMs((string) $next) - self::SESSION_MARGIN_MS, $window[1])];
 	}
 
 	/**
@@ -425,13 +428,13 @@ final class Timing {
 		if ($t === null || $t['telemetry_lap_id'] !== null) {
 			return;
 		}
-		$at = Telemetry::dtToMs($t['crossed_at']) + $this->clockOffset($t['asset_id'], $t['crossed_at']);
+		$at = Convert::dtToMs($t['crossed_at']) + $this->clockOffset($t['asset_id'], $t['crossed_at']);
 		$laps = $this->s->all(
 			'SELECT tl.* FROM telemetry_laps tl
 			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.partial = 0 AND tl.end_at BETWEEN :from AND :to
 				AND NOT EXISTS (SELECT 1 FROM timing_laps x WHERE x.team_id = tl.team_id AND x.telemetry_lap_id = tl.id)
 			 ORDER BY tl.end_at',
-			['asset' => $t['asset_id'], 'from' => Telemetry::dt($at - self::window(null) - self::MAX_HOLE_MS), 'to' => Telemetry::dt($at + self::window(null) + self::MAX_HOLE_MS)],
+			['asset' => $t['asset_id'], 'from' => Convert::dt($at - self::window(null) - self::MAX_HOLE_MS), 'to' => Convert::dt($at + self::window(null) + self::MAX_HOLE_MS)],
 		);
 		foreach ($laps as $lap) {
 			$this->matchTelemetryLap($lap);
@@ -455,12 +458,12 @@ final class Timing {
 
 	/** The last stored sample (ms) of the lap's session before its end, no further back than MAX_HOLE_MS; null with no samples. */
 	private function sampleBefore(array $lap): ?int {
-		$end = Telemetry::dtToMs($lap['end_at']);
+		$end = Convert::dtToMs($lap['end_at']);
 		$at = $this->s->value(
 			'SELECT MAX(at) FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at < :end',
 			['s' => $lap['session_id'], 'end' => $lap['end_at']],
 		);
-		return $at === null ? null : max(Telemetry::dtToMs((string) $at), $end - self::MAX_HOLE_MS);
+		return $at === null ? null : max(Convert::dtToMs((string) $at), $end - self::MAX_HOLE_MS);
 	}
 
 	/**
@@ -468,12 +471,12 @@ final class Timing {
 	 * when there is none in its end span or none can be told from the others.
 	 */
 	private function crossingFor(array $lap, ?int $lastSample): ?array {
-		$end = Telemetry::dtToMs($lap['end_at']);
+		$end = Convert::dtToMs($lap['end_at']);
 		$offset = $this->clockOffset($lap['asset_id'], $lap['end_at']);
 		$w = self::window($lap['lap_ms'] === null ? null : (int) $lap['lap_ms']);
 		$candidates = $this->s->all(
 			'SELECT * FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND crossed_at BETWEEN :from AND :to ORDER BY crossed_at',
-			['asset' => $lap['asset_id'], 'from' => Telemetry::dt(($lastSample ?? $end) - $offset - $w), 'to' => Telemetry::dt($end - $offset + $w)],
+			['asset' => $lap['asset_id'], 'from' => Convert::dt(($lastSample ?? $end) - $offset - $w), 'to' => Convert::dt($end - $offset + $w)],
 		);
 		if ($candidates === [] || !$this->spanClosed($lap, $candidates, $lastSample, $end - $offset + $w)) {
 			return null;
@@ -505,7 +508,7 @@ final class Timing {
 	 * timing's crossings can come late and several in one post.
 	 */
 	private function spanClosed(array $lap, array $candidates, ?int $lastSample, int $spanEndMs): bool {
-		$end = Telemetry::dtToMs($lap['end_at']);
+		$end = Convert::dtToMs($lap['end_at']);
 		$shortest = min([...array_map(fn ($c) => (int) $c['lap_ms'], $candidates), ...($lap['lap_ms'] === null ? [] : [(int) $lap['lap_ms']])]);
 		$w = self::window($lap['lap_ms'] === null ? null : (int) $lap['lap_ms']);
 		if ($lastSample === null || $end - $lastSample + 2 * $w < 0.75 * $shortest) {
@@ -513,7 +516,7 @@ final class Timing {
 		}
 		return $this->s->value(
 			'SELECT id FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND crossed_at > :at LIMIT 1',
-			['asset' => $lap['asset_id'], 'at' => Telemetry::dt($spanEndMs)],
+			['asset' => $lap['asset_id'], 'at' => Convert::dt($spanEndMs)],
 		) !== null;
 	}
 
@@ -618,16 +621,16 @@ final class Timing {
 	 */
 	public function unpaired(array $lap): string {
 		$offset = $this->clockOffset($lap['asset_id'], $lap['end_at']);
-		$endCar = Telemetry::dtToMs($lap['end_at']);
+		$endCar = Convert::dtToMs($lap['end_at']);
 		$end = $endCar - $offset;
 		$latest = $this->s->value(
 			'SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND asset_id = :asset AND crossed_at >= :from',
-			['asset' => $lap['asset_id'], 'from' => Telemetry::dt($end - self::OFFICIAL_LIVE_MS)],
+			['asset' => $lap['asset_id'], 'from' => Convert::dt($end - self::OFFICIAL_LIVE_MS)],
 		);
 		$last = $this->sampleBefore($lap);
 		$lapMs = $lap['lap_ms'] === null ? null : (int) $lap['lap_ms'];
 		return self::unpairedPlan(
-			$latest === null ? null : Telemetry::dtToMs((string) $latest),
+			$latest === null ? null : Convert::dtToMs((string) $latest),
 			$end,
 			self::window($lapMs),
 			$last === null || $endCar - $last <= self::TIGHT_END_MS,
@@ -637,7 +640,7 @@ final class Timing {
 	}
 
 	private function pair(array $t, array $lap, ?int $lastSample): void {
-		$end = Telemetry::dtToMs($lap['end_at']);
+		$end = Convert::dtToMs($lap['end_at']);
 		$tight = $lastSample === null || $end - $lastSample <= self::TIGHT_END_MS;
 		$this->s->execute(
 			'UPDATE timing_laps SET telemetry_lap_id = :lap, telemetry_lap_ms = :ms, lap_delta_ms = :delta, clock_offset_ms = :offset, updated_at = UTC_TIMESTAMP()
@@ -647,7 +650,7 @@ final class Timing {
 				'lap' => $lap['id'],
 				'ms' => $lap['lap_ms'],
 				'delta' => $lap['lap_ms'] === null ? null : (int) $lap['lap_ms'] - (int) $t['lap_ms'],
-				'offset' => $tight ? $end - Telemetry::dtToMs($t['crossed_at']) : null,
+				'offset' => $tight ? $end - Convert::dtToMs($t['crossed_at']) : null,
 			],
 		);
 	}
@@ -692,7 +695,7 @@ final class Timing {
 				return false;
 			}
 			$rows = Plans::laps($this->s, $planId);
-			$crossed = Telemetry::dtToMs($t['crossed_at']);
+			$crossed = Convert::dtToMs($t['crossed_at']);
 			$target = null;
 			// 1. Telemetry's row for the same crossing.
 			if ($t['telemetry_lap_id'] !== null) {
@@ -759,7 +762,7 @@ final class Timing {
 				$values += ($raceFlag !== null ? ['flag' => $raceFlag] : []) + ['telemetry_flag' => 1];
 			}
 			if ($target !== null) {
-				Telemetry::write($this->s, 'strategy_laps', $target['id'], $values);
+				LapRows::write($this->s, 'strategy_laps', $target['id'], $values);
 			} else {
 				$before = null;
 				foreach ($rows as $r) {

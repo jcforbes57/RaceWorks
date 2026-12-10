@@ -145,9 +145,9 @@ check(!$rlAgain['conflicts'] && in_array($rlR, $rlAgain['saved'], true) && (floa
 $rlF = Uuid::v7();
 $rlSend($rlP, [['id' => $rlF, 'seq' => 14, 'flag' => 'G', 'lap_ms' => 95000, 'base' => []]]);
 $rlF0 = $rlLap($rlF);
-$a->execute('UPDATE strategy_laps SET notes = :n WHERE team_id = :team_id AND id = :id', ['n' => \RaceWorks\Telemetry::REFUEL_NOTE, 'id' => $rlF]);
+$a->execute('UPDATE strategy_laps SET notes = :n WHERE team_id = :team_id AND id = :id', ['n' => \RaceWorks\Telemetry\Fill::REFUEL_NOTE, 'id' => $rlF]);
 $rlFill = $rlSend($rlP, [$rlEdit($rlF0, ['notes' => 'box, 4 tires', 'fuel_added_l' => 30])]);
-check(!$rlFill['conflicts'] && (float) $rlRow($rlF)['fuel_added_l'] === 30.0 && $rlRow($rlF)['notes'] === 'box, 4 tires · ' . \RaceWorks\Telemetry::REFUEL_NOTE,
+check(!$rlFill['conflicts'] && (float) $rlRow($rlF)['fuel_added_l'] === 30.0 && $rlRow($rlF)['notes'] === 'box, 4 tires · ' . \RaceWorks\Telemetry\Fill::REFUEL_NOTE,
 	'record locking: a crew note saved over telemetry\'s "refuel detected" since the copy lands, with telemetry\'s note kept after it');
 $rlF1 = $rlLap($rlF);
 $rlSend($rlC, [$rlEdit($rlF1, ['notes' => 'box, 4 tires, tight'])]);

@@ -33,7 +33,7 @@ Each completed telemetry lap takes the first row after the last row telemetry fi
 - Laps podium-tap joined part-way through aren't used. Re-sent batches change nothing: laps are recognized by when they ended.
 - Each fill also updates the run sheet's track session, so car and part mileage stay current.
 
-**Lap time:** the logger's lap time (GPS timing) replaces a typed stopwatch time, on rows telemetry fills and when completing its rows. Editing a row afterwards can still change it. To keep typed times instead, set `Telemetry::TYPED_LAP_TIME_WINS` to true.
+**Lap time:** the logger's lap time (GPS timing) replaces a typed stopwatch time, on rows telemetry fills and when completing its rows. Editing a row afterwards can still change it. To keep typed times instead, set `Telemetry\Fill::TYPED_LAP_TIME_WINS` to true.
 
 **Refuels:** podium-tap counts refuels (`calc_fuel_refuels`, kept across restarts; it only counts one while the car is stopped). A lap where that count went up since the car's previous lap (looked up by car, so a logger restart and a new Podium session don't matter) is the stop. It's ticked **Pit stop** with Fuel added left blank and *full tank* off: the sheet assumes a full fill until litres are typed. Dash used is the reading from before the fill: the highest count before it drops, or the previous lap's last reading if the fill registered right on the timing line. The note "refuel detected" is added if the notes are empty. The readings before and after the fill are kept on the row.
 

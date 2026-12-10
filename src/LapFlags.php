@@ -5,6 +5,8 @@ namespace RaceWorks;
 
 use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
+use RaceWorks\Telemetry\Convert;
+use RaceWorks\Telemetry\LapRows;
 
 /**
  * A lap's flag (G, Y, GY, YG, R, B) from the track flags over it.
@@ -113,7 +115,7 @@ final class LapFlags {
 		$rows = $this->s->all(
 			'SELECT session_key, flag, started_at FROM timing_flags
 			 WHERE team_id = :team_id AND race = :race AND started_at <= :to AND started_at >= :from ORDER BY session_key, started_at',
-			['race' => $race, 'to' => Telemetry::dt($toMs), 'from' => Telemetry::dt($fromMs - self::LOOKBACK_MS)],
+			['race' => $race, 'to' => Convert::dt($toMs), 'from' => Convert::dt($fromMs - self::LOOKBACK_MS)],
 		);
 		if (!$rows) {
 			return [];
@@ -126,14 +128,14 @@ final class LapFlags {
 		}
 		$sessions = [];
 		foreach ($rows as $r) {
-			$sessions[$keep[$r['session_key']]][] = [$r['flag'], Telemetry::dtToMs((string) $r['started_at'])];
+			$sessions[$keep[$r['session_key']]][] = [$r['flag'], Convert::dtToMs((string) $r['started_at'])];
 		}
 		$out = [];
 		foreach ($sessions as $key => $flags) {
 			usort($flags, fn ($x, $y) => $x[1] <=> $y[1]);
 			[$in, $keys] = Db::inList(array_merge([$key], array_keys($keep, $key, true)), 'k');
 			$lap = $this->s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND session_key IN (' . $in . ')', $keys);
-			$seenUntil = self::seenUntil(end($flags)[1], $lap === null ? null : Telemetry::dtToMs((string) $lap));
+			$seenUntil = self::seenUntil(end($flags)[1], $lap === null ? null : Convert::dtToMs((string) $lap));
 			$prev = null;   // [state, start, level] of the period being built
 			$periods = [];
 			foreach ($flags as [$flag, $start]) {
@@ -205,18 +207,18 @@ final class LapFlags {
 				 WHERE sl.team_id = :team_id AND sl.plan_id = :plan AND sl.deleted_at IS NULL AND sl.flag <> 'P' AND (sl.telemetry_flag = 1" . ($unjudged ? " OR sl.flag = 'G'" : '') . ")
 					AND COALESCE(tl.end_at, tm.crossed_at) >= :since
 				 ORDER BY sl.seq",
-				['plan' => $planId, 'since' => Telemetry::dt($sinceMs)],
+				['plan' => $planId, 'since' => Convert::dt($sinceMs)],
 			);
 			$changes = [];
 			foreach ($rows as $r) {
 				if ($r['start_at'] === null || $r['end_at'] === null) {
 					continue;
 				}
-				$flag = $this->forLap($plan, $r['session_id'], Telemetry::dtToMs((string) $r['start_at']), Telemetry::dtToMs((string) $r['end_at']));
+				$flag = $this->forLap($plan, $r['session_id'], Convert::dtToMs((string) $r['start_at']), Convert::dtToMs((string) $r['end_at']));
 				if ($flag !== null && $flag !== $r['flag']) {
 					$changes[] = ['id' => $r['id'], 'seq' => (int) $r['seq'], 'from' => $r['flag'], 'to' => $flag];
 					if ($apply) {
-						Telemetry::write($this->s, 'strategy_laps', $r['id'], ['flag' => $flag, 'telemetry_flag' => 1]);
+						LapRows::write($this->s, 'strategy_laps', $r['id'], ['flag' => $flag, 'telemetry_flag' => 1]);
 					}
 				}
 			}

@@ -22,7 +22,7 @@ use RaceWorks\RunSheetSession;
 use RaceWorks\RunSheetTires;
 use RaceWorks\SheetPresence;
 use RaceWorks\Stream;
-use RaceWorks\Telemetry;
+use RaceWorks\Telemetry\Status;
 use RaceWorks\TimingWriter;
 
 /**
@@ -113,7 +113,7 @@ final class SheetController {
 	/** What the run sheet's pages draw from: the plan, its event and car, the field's boot and the sheet's boot JSON. */
 	private function sheetView(string $id): array {
 		$plan = $this->plan($id);
-		$telemetry = (new Telemetry(scope()))->statusForPlan($plan);
+		$telemetry = (new Status(scope()))->statusForPlan($plan);
 		$event = scope()->findOrFail('events', $plan['event_id']);
 		$entry = $plan['entry_id'] ? scope()->one(
 			'SELECT en.*, a.nickname FROM event_entries en JOIN assets a ON a.id = en.asset_id WHERE en.id = :id AND en.team_id = :team_id',
@@ -206,7 +206,7 @@ final class SheetController {
 			'nowMs' => self::nowMs(),
 			'presence' => SheetPresence::forPlan(scope(), $plan['id'], $me),
 			'writer' => TimingWriter::poll(scope(), $plan, $client, $me, can('strategy.edit') && $request->flag('feed')),
-			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+			'telemetry' => (new Status(scope()))->statusForPlan($plan),
 			// The car's stream (null when it has none): the Stream light and its popover.
 			'stream' => Stream::forPlan(scope(), $plan),
 		];

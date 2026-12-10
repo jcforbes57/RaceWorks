@@ -10,7 +10,8 @@ use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\FuelCommands;
 use RaceWorks\RunSheetSession;
-use RaceWorks\Telemetry;
+use RaceWorks\Telemetry\Convert;
+use RaceWorks\Telemetry\Status;
 use RaceWorks\Timing;
 use RaceWorks\TimingWriter;
 
@@ -35,7 +36,7 @@ final class FillController {
 			);
 			scope()->update('strategy_plans', $id, [
 				'telemetry_fill' => 1,
-				'telemetry_from_at' => Telemetry::nowDt(),
+				'telemetry_from_at' => Convert::nowDt(),
 				'telemetry_seq_base' => $base,
 			]);
 			$message = 'Telemetry fill is on: each lap the car completes from now fills the next row of the lap log.';
@@ -85,9 +86,9 @@ final class FillController {
 			// A resend that found the command its client id already made: the page says when, and what became of it.
 			'existing' => $press['existing'],
 			'status' => $press['status'],
-			'created_ms' => $press['created_at'] === null ? null : Telemetry::dtToMs($press['created_at']),
+			'created_ms' => $press['created_at'] === null ? null : Convert::dtToMs($press['created_at']),
 			'message' => $kind === 'undo' ? 'Undo sent to the bridge.' : 'Refuelled now sent to the bridge.',
-			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+			'telemetry' => (new Status(scope()))->statusForPlan($plan),
 		]);
 	}
 
@@ -215,7 +216,7 @@ final class FillController {
 			scope()->update('strategy_plans', $id, [
 				'timing_fill' => 1,
 				// A minute back: a lap that crossed just before the click still counts.
-				'timing_from_at' => Telemetry::dt((int) floor(microtime(true) * 1000) - 60000),
+				'timing_from_at' => Convert::dt((int) floor(microtime(true) * 1000) - 60000),
 				'timing_seq_base' => (int) scope()->value('SELECT COALESCE(MAX(seq), 0) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL', ['plan' => $id]),
 				'timing_session' => null,
 			]);
@@ -263,7 +264,7 @@ final class FillController {
 				'message' => $message,
 				'revision' => (int) $plan['revision'],
 				'plan' => $this->planPayload($plan),
-				'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+				'telemetry' => (new Status(scope()))->statusForPlan($plan),
 			]);
 		}
 		flash($message, $refused ? 'error' : 'ok');
