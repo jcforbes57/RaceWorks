@@ -5081,8 +5081,8 @@ foreach ([
 }
 
 // ── Logger data: a corrupt or empty stored import reads as no logger, never an error ──
-$lgCtl = new \RaceWorks\Controllers\StrategyController();
-$lgPayload = new \ReflectionMethod(\RaceWorks\Controllers\StrategyController::class, 'loggerPayload');
+$lgCtl = new \RaceWorks\Controllers\Strategy\LoggerController();
+$lgPayload = new \ReflectionMethod(\RaceWorks\Controllers\Strategy\LoggerController::class, 'loggerPayload');
 foreach (['not json' => ['{', '[['], 'empty' => ['', ''], 'null' => ['null', 'null']] as $lgWhat => [$lgCols, $lgRows]) {
 	$lgPlan = $a->insert('strategy_plans', ['event_id' => $pvEvent, 'name' => 'LG ' . $lgWhat, 'race_length_ms' => 900000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
 	$a->insert('strategy_logger', ['plan_id' => $lgPlan, 'source_name' => 'bad.csv', 'columns_json' => $lgCols, 'rows_json' => $lgRows]);
