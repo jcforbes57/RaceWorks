@@ -5210,6 +5210,9 @@ require __DIR__ . '/php/integration/json-errors.php';
 // ── The debrief shows the run sheet's own figures ──
 require __DIR__ . '/php/integration/debrief-summary.php';
 
+// ── Shared plumbing: a plan's laps, the bridge's key and body ──
+require __DIR__ . '/php/integration/plumbing.php';
+
 // ── Members: who may change, reset or remove whom ──
 
 $mbMake = function (string $role, string $email, bool $alsoTeamB = false) use ($teamA, $teamB) {

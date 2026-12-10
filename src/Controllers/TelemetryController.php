@@ -19,20 +19,14 @@ use RaceWorks\Telemetry;
  * batch itself can never be accepted.
  */
 final class TelemetryController {
-	private const MAX_BODY_BYTES = 8_000_000;
-
 	public function ingest(Request $request): Response {
-		$key = Telemetry::keyFor(db(), $request->header('X-Podium-Tap-Key'));
-		if ($key === null) {
-			return Response::error('Unknown or revoked telemetry key.', 401);
+		$key = BridgeRequest::key($request);
+		if ($key instanceof Response) {
+			return $key;
 		}
-		$body = $request->body();
-		if (strlen($body) > self::MAX_BODY_BYTES) {
-			return Response::error('Batch too large; send smaller batches.', 413);
-		}
-		$batch = Telemetry::decodeBody($body, $request->header('Content-Encoding'));
-		if ($batch === null) {
-			return Response::error('Body is not JSON (or gzip-compressed JSON), or is over 10 MB unzipped.', 400);
+		$batch = BridgeRequest::body($request);
+		if ($batch instanceof Response) {
+			return $batch;
 		}
 		try {
 			$counts = (new Telemetry(new Scope(db(), $key['team_id'], null)))->ingest($batch);

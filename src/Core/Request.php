@@ -64,6 +64,17 @@ final class Request {
 		return is_string($value) ? trim($value) : '';
 	}
 
+	/** A form or query value that must be one of $allowed: it, else $default (missing or anything else). */
+	public function oneOf(string $key, array $allowed, string $default): string {
+		$value = $this->str($key);
+		return in_array($value, $allowed, true) ? $value : $default;
+	}
+
+	/** A yes/no switch from the form or query string: true only for '1'. */
+	public function flag(string $key): bool {
+		return $this->str($key) === '1';
+	}
+
 	public function allPost(): array {
 		return $this->post;
 	}

@@ -691,7 +691,7 @@ final class Timing {
 			if ($this->s->value('SELECT id FROM strategy_laps WHERE team_id = :team_id AND timing_lap_id = :t', ['t' => $t['id']]) !== null) {
 				return false;
 			}
-			$rows = $this->s->all('SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq', ['plan' => $planId]);
+			$rows = Plans::laps($this->s, $planId);
 			$crossed = Telemetry::dtToMs($t['crossed_at']);
 			$target = null;
 			// 1. Telemetry's row for the same crossing.

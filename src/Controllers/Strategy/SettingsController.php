@@ -9,6 +9,7 @@ use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
+use RaceWorks\Plans;
 use RaceWorks\RunSheetTires;
 use RaceWorks\SheetPresence;
 
@@ -207,7 +208,7 @@ final class SettingsController {
 			return Response::json(['error' => 'The lap is a whole number from 0 to 5000.'], 400);
 		}
 		if ($lap !== null) {
-			$run = (int) scope()->value("SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :p AND deleted_at IS NULL AND COALESCE(flag, 'G') <> 'P'", ['p' => $id]);
+			$run = Plans::raceLapCount(scope(), $id);
 			$lap = min($lap, $run);
 		}
 		$base = Concurrency::base($body);

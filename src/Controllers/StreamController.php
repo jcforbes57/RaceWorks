@@ -136,7 +136,7 @@ final class StreamController {
 				if ($record === null) {
 					throw new \InvalidArgumentException('Set the stream up first: the key goes to its host.');
 				}
-				Stream::setYoutubeKey(scope(), $record, $key, Auth::userId(), Stream::onAir(Stream::view(scope(), $record)), $request->str('confirm') === '1');
+				Stream::setYoutubeKey(scope(), $record, $key, Auth::userId(), Stream::onAir(Stream::view(scope(), $record)), $request->flag('confirm'));
 				flash($record['youtube_key_enc'] === null ? 'YouTube stream key set. The host picks it up within a few seconds.' : 'YouTube stream key replaced. The host picks it up within a few seconds.');
 			}
 			if ($request->post('watch_url') !== null) {

@@ -41,11 +41,7 @@ final class Debrief {
 		}
 		$out = [];
 		foreach ($plans as $plan) {
-			$rows = $this->s->all(
-				'SELECT seq, flag, driver_person_id, lap_ms, is_pit, notes FROM strategy_laps
-				 WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
-				['plan' => $plan['id']],
-			);
+			$rows = Plans::laps($this->s, $plan['id'], 'seq, flag, driver_person_id, lap_ms, is_pit, notes');
 			$out[] = ['plan' => $plan, 'figures' => PlanSummary::forDebrief($plan, $names), 'lap_notes' => self::lapNotes($rows, $names), 'class_best' => $this->classBest($plan)];
 		}
 		return $out;

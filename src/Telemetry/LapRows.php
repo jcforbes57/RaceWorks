@@ -9,6 +9,7 @@ use RaceWorks\Core\Units;
 use RaceWorks\FuelJugs;
 use RaceWorks\LapDriver;
 use RaceWorks\PlannedNotes;
+use RaceWorks\Plans;
 use RaceWorks\Telemetry;
 use RaceWorks\Timing;
 
@@ -30,11 +31,7 @@ final class LapRows {
 	 * telemetry put there.
 	 */
 	public static function reconcile(Scope $s, string $planId): void {
-		$rows = $s->all(
-			'SELECT id, seq, is_pit, telemetry_pit, telemetry_pit_crew, dash_fuel_used_l, telemetry_fuel_before_l, telemetry_fuel_after_l
-			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
-			['plan' => $planId],
-		);
+		$rows = Plans::laps($s, $planId, 'id, seq, is_pit, telemetry_pit, telemetry_pit_crew, dash_fuel_used_l, telemetry_fuel_before_l, telemetry_fuel_after_l');
 		$same = fn ($a, $b) => $a === null ? $b === null : ($b !== null && abs((float) $a - (float) $b) < Units::SAME_LITRES);
 		foreach ($rows as $i => $r) {
 			if ((int) $r['telemetry_pit'] !== 1 || (int) $r['telemetry_pit_crew'] === 1) {

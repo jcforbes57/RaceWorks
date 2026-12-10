@@ -8,7 +8,6 @@ use RaceWorks\Core\Auth;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Scope;
-use RaceWorks\Telemetry;
 use RaceWorks\TrackSectors;
 
 /**
@@ -68,8 +67,8 @@ final class TrackApiController {
 	/** The team's scope from the bridge key, else from the signed-in user, else a 401 to return. */
 	private function scope(Request $request): Scope|Response {
 		if ($request->header('X-Podium-Tap-Key') !== null) {
-			$key = Telemetry::keyFor(db(), $request->header('X-Podium-Tap-Key'));
-			return $key === null ? Response::error('Unknown or revoked telemetry key.', 401) : new Scope(db(), $key['team_id'], null);
+			$key = BridgeRequest::key($request);
+			return $key instanceof Response ? $key : new Scope(db(), $key['team_id'], null);
 		}
 		if (!Auth::check($request) || Auth::teamId() === null) {
 			return Response::error('Send the X-Podium-Tap-Key header or sign in.', 401);

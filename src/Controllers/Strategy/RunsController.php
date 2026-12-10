@@ -20,15 +20,20 @@ final class RunsController {
 		'start.weather' => 'Weather at the start', 'start.setup' => 'Setup', 'end.hot' => 'Hot reading', 'end.bled' => 'Bled to',
 		'end.weather' => 'Weather at the end', 'end.brakes' => 'Brake temperature', 'end.driver' => 'Driver notes', 'end.engineer' => 'Engineer notes'];
 
+	/** Who may save a run's record: anyone who can edit the run sheet or the garage. */
+	public static function canSave(): bool {
+		return can('strategy.edit') || can('garage.edit');
+	}
+
 	/**
 	 * Save one run's start / end record (practice). Anyone who can edit the
-	 * run sheet or the garage can do this, so the crew types pressures while
+	 * run sheet or the garage can do this (canSave), so the crew types pressures while
 	 * the engineer types laps. base: the record as the page had it. Readings
 	 * merge one by one: cold pressures from one person and hot pressures from
 	 * another both land; two values for one reading answer 409.
 	 */
 	public function saveRun(Request $request, string $id): Response {
-		if (!can('strategy.edit') && !can('garage.edit')) {
+		if (!self::canSave()) {
 			throw new HttpException(403);
 		}
 		$plan = $this->plan($id);
