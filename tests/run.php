@@ -27,6 +27,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/../src/bootstrap.php';
 
+use RaceWorks\Controllers\AdminController;
 use RaceWorks\Controllers\ImportController;
 use RaceWorks\Controllers\SetupController;
 use RaceWorks\Core\Auth;
@@ -34,6 +35,7 @@ use RaceWorks\Core\Config;
 use RaceWorks\Core\Crypto;
 use RaceWorks\Core\Db;
 use RaceWorks\Core\Form;
+use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Migrator;
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
@@ -5478,6 +5480,102 @@ $g = Dashboard::gather('2031-05-13', '2031-05-13 15:00:00');
 check($g['focus']['id'] === $dbE && $g['phase'] === 'post', 'dashboard: an event that ended in the last few days is in focus for the debrief');
 Auth::reset();
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+
+// ── RaceWorks admin: teams above the teams (migration 059) ───────────────────
+
+$saCols = array_column(db()->all("SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'"), 'c');
+check(in_array('is_site_admin', $saCols, true), 'site admin: migration 059 adds users.is_site_admin');
+
+$saUser = function (string $email, ?string $teamId, string $role = 'owner', int $admin = 0): array {
+	$uid = Uuid::v7();
+	$now = gmdate('Y-m-d H:i:s');
+	db()->insert('users', ['id' => $uid, 'email' => $email, 'name' => $email, 'password_hash' => 'kept-hash', 'is_site_admin' => $admin, 'created_at' => $now, 'updated_at' => $now]);
+	if ($teamId !== null) {
+		db()->insert('team_members', ['id' => Uuid::v7(), 'team_id' => $teamId, 'user_id' => $uid, 'role' => $role, 'created_at' => $now, 'updated_at' => $now]);
+	}
+	$raw = bin2hex(random_bytes(32));
+	db()->insert('user_sessions', ['id' => Uuid::v7(), 'user_id' => $uid, 'team_id' => $teamId, 'token_hash' => hash('sha256', $raw), 'ip_address' => '127.0.0.1', 'user_agent' => 't',
+		'created_at' => $now, 'last_seen_at' => $now, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600)]);
+	return [$uid, $raw];
+};
+
+// The backfill: the owners of the oldest team, and nobody else.
+[$saOwnerA] = $saUser('sa-owner-a@example.com', $teamA);
+[$saOwnerB] = $saUser('sa-owner-b@example.com', $teamB);
+[$saCrewA] = $saUser('sa-crew-a@example.com', $teamA, 'crew');
+db()->run('UPDATE users SET is_site_admin = 0');
+$saSql = file_get_contents(RW_ROOT . '/migrations/059_site_admin.sql');
+db()->run(substr($saSql, strpos($saSql, 'UPDATE users')));
+$saFlag = fn (string $uid) => (int) db()->value('SELECT is_site_admin FROM users WHERE id = :id', ['id' => $uid]);
+check($saFlag($saOwnerA) === 1 && $saFlag($saOwnerB) === 0 && $saFlag($saCrewA) === 0, 'site admin: migration 059 flags the first team\'s owners only');
+db()->run('UPDATE users SET is_site_admin = 0');
+
+// One request through the whole app, signed in as $raw: the status, or the HttpException's.
+$saCall = function (string $method, string $path, string $raw, array $post = []): array {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $raw;
+	if ($method === 'POST') {
+		$post['_csrf'] = hash_hmac('sha256', 'csrf|' . hash('sha256', $raw), app_key());
+	}
+	try {
+		$resp = \RaceWorks\Core\App::handle(new Request($method, $path, [], $post, []));
+		return [$resp->status, $resp->body];
+	} catch (HttpException $e) {
+		return [$e->status, ''];
+	}
+};
+[$saAdmin, $saAdminRaw] = $saUser('sa-admin@example.com', null, 'owner', 1);   // a RaceWorks admin on no team
+[, $saOwnerRaw] = $saUser('sa-plain-owner@example.com', $teamA);               // a team owner, not an admin
+
+[$st, $body] = $saCall('GET', '/admin', $saAdminRaw);
+check($st === 200 && str_contains($body, 'Team A') && str_contains($body, 'Team B'), 'site admin: /admin lists every team, even for an admin on no team');
+check($saCall('GET', '/admin', $saOwnerRaw)[0] === 403, 'site admin: a team owner who isn\'t an admin is refused /admin');
+check($saCall('GET', '/', $saAdminRaw)[0] === 403, 'site admin: the flag grants nothing inside a team (no team: the No team page)');
+check($saCall('GET', '/admin/teams/new', $saAdminRaw)[0] === 200, 'site admin: the new team form opens');
+
+$saTeams = fn () => (int) db()->value('SELECT COUNT(*) FROM teams');
+$saBefore = $saTeams();
+check($saCall('POST', '/admin/teams/new', $saOwnerRaw, ['team_name' => 'Sneaky', 'timezone' => 'America/New_York', 'distance_unit' => 'mi', 'owner_email' => 'x@example.com', 'owner_name' => 'X'])[0] === 403
+	&& $saTeams() === $saBefore, 'site admin: a non-admin can\'t create a team');
+
+// A new owner: a new account with a temporary password, shown once.
+[$st, $body] = $saCall('POST', '/admin/teams/new', $saAdminRaw, ['team_name' => 'Gamma Racing', 'short_name' => 'GR', 'timezone' => 'Europe/London', 'distance_unit' => 'km',
+	'owner_email' => 'Manager@Gamma.example', 'owner_name' => 'Gina Manager']);
+$saGamma = db()->one("SELECT * FROM teams WHERE name = 'Gamma Racing'");
+$saGina = db()->one("SELECT * FROM users WHERE email = 'manager@gamma.example'");
+check($st === 200 && $saGamma !== null && $saGamma['short_name'] === 'GR' && $saGamma['timezone'] === 'Europe/London' && $saGamma['distance_unit'] === 'km', 'site admin: the team is made with its settings');
+check($saGina !== null && (int) $saGina['force_password_change'] === 1 && (int) $saGina['is_site_admin'] === 0, 'site admin: a new owner gets a new account, password to change, not an admin');
+check(preg_match('/temporary password <code[^>]*>([a-z]+-\d{4}-[a-z]+)</', $body, $saPw) === 1 && password_verify($saPw[1], $saGina['password_hash']), 'site admin: the temporary password shown is the account\'s');
+check(db()->value('SELECT role FROM team_members WHERE team_id = :t AND user_id = :u', ['t' => $saGamma['id'], 'u' => $saGina['id']]) === 'owner'
+	&& (int) db()->value('SELECT COUNT(*) FROM team_members WHERE team_id = :t', ['t' => $saGamma['id']]) === 1, 'site admin: the owner is the only member (the admin was not added)');
+check((int) db()->value('SELECT COUNT(*) FROM part_types WHERE team_id = :t', ['t' => $saGamma['id']]) === 3
+	&& (int) db()->value('SELECT COUNT(*) FROM text_blocks WHERE team_id = :t', ['t' => $saGamma['id']]) === 3, 'site admin: the team starts with the standard part types and doc text');
+check((int) db()->value("SELECT COUNT(*) FROM audit_log WHERE team_id = :t AND user_id = :u AND action = 'create'", ['t' => $saGamma['id'], 'u' => $saAdmin]) === 2, 'site admin: the new team\'s change log records the team and its owner, by the admin');
+
+// An existing account: used as it is, and the admin joins when asked.
+$saMade = AdminController::create(['team_name' => 'Delta', 'short_name' => '', 'timezone' => 'America/New_York', 'distance_unit' => 'mi',
+	'owner_email' => 'sa-owner-b@example.com', 'owner_name' => '', 'add_me' => '1'], $saAdmin);
+check(is_array($saMade) && $saMade['password'] === null && db()->value('SELECT password_hash FROM users WHERE id = :id', ['id' => $saOwnerB]) === 'kept-hash', 'site admin: an existing owner keeps their password');
+$saRoles = array_column(db()->all('SELECT user_id, role FROM team_members WHERE team_id = :t', ['t' => $saMade['team_id']]), 'role', 'user_id');
+check($saRoles === [$saOwnerB => 'owner', $saAdmin => 'admin'] || ($saRoles[$saOwnerB] ?? '') === 'owner' && ($saRoles[$saAdmin] ?? '') === 'admin' && count($saRoles) === 2, 'site admin: "add me" makes the admin an Admin of the team');
+$saMine = AdminController::create(['team_name' => 'Epsilon', 'short_name' => '', 'timezone' => 'America/New_York', 'distance_unit' => 'mi',
+	'owner_email' => 'sa-admin@example.com', 'owner_name' => '', 'add_me' => '1'], $saAdmin);
+check(is_array($saMine) && db()->all('SELECT role FROM team_members WHERE team_id = :t', ['t' => $saMine['team_id']]) === [['role' => 'owner']], 'site admin: an admin who owns the new team is in it once, as owner');
+
+// Refusals: nothing is made.
+$saBefore = $saTeams();
+check(is_string(AdminController::create(['team_name' => 'gamma racing', 'short_name' => '', 'timezone' => 'America/New_York', 'distance_unit' => 'mi', 'owner_email' => 'new@example.com', 'owner_name' => 'N', 'add_me' => ''], $saAdmin))
+	&& $saTeams() === $saBefore, 'site admin: a name already in use (any case) is refused');
+check(is_string(AdminController::create(['team_name' => 'Zeta', 'short_name' => '', 'timezone' => 'America/New_York', 'distance_unit' => 'mi', 'owner_email' => 'nobody@example.com', 'owner_name' => '', 'add_me' => ''], $saAdmin))
+	&& $saTeams() === $saBefore && db()->value("SELECT id FROM users WHERE email = 'nobody@example.com'") === null, 'site admin: a new owner needs a name; nothing is made without one');
+$saBad = AdminController::validate(['team_name' => '', 'short_name' => str_repeat('x', 21), 'timezone' => 'Mars/Base', 'distance_unit' => 'furlongs', 'owner_email' => 'not-an-email', 'owner_name' => '']);
+check(array_keys($saBad) === ['team_name', 'short_name', 'timezone', 'distance_unit', 'owner_email'], 'site admin: the form checks every field (' . implode(', ', array_keys($saBad)) . ')');
+
+// First-run setup makes its account a RaceWorks admin (SetupController::install sets the flag).
+check(str_contains(file_get_contents(RW_ROOT . '/src/Controllers/SetupController.php'), "'is_site_admin' => 1"), 'site admin: the account made at first-run setup is a RaceWorks admin');
+Auth::reset();
+Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
+unset($_SERVER['HTTP_COOKIE']);
 
 echo "{$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

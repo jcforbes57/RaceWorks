@@ -32,6 +32,7 @@ final class Auth {
 	private static ?array $team = null;
 	private static ?array $membership = null;
 	private static ?array $memberships = null;
+	private static ?bool $siteAdmin = null;   // isSiteAdmin(), read once per request
 
 	/** Try to sign in. Returns an error message, or null on success. */
 	public static function attempt(Request $request, string $email, string $password): ?string {
@@ -144,6 +145,7 @@ final class Auth {
 		}
 
 		self::$session = $row;
+		self::$siteAdmin = null;
 		self::$user = [
 			'id' => $row['user_id'],
 			'email' => $row['email'],
@@ -196,6 +198,7 @@ final class Auth {
 		}
 		self::setCookie('', $request->isHttps(), time() - 3600);
 		self::$session = self::$user = self::$team = self::$membership = self::$memberships = null;
+		self::$siteAdmin = null;
 	}
 
 	/** Sign out every other device after a password change. */
@@ -244,6 +247,25 @@ final class Auth {
 		return Perm::roleCan(self::role(), $permission);
 	}
 
+	/**
+	 * A RaceWorks admin (users.is_site_admin): may see every team and create new ones (/admin). Not a team role, so
+	 * can() never consults it. Read on first use rather than with the session, so that signing in, and with it the
+	 * page that runs migration 059, keeps working on a database that doesn't have the column yet.
+	 */
+	public static function isSiteAdmin(): bool {
+		if (self::$user === null) {
+			return false;
+		}
+		if (self::$siteAdmin === null) {
+			try {
+				self::$siteAdmin = (bool) db()->value('SELECT is_site_admin FROM users WHERE id = :id', ['id' => self::$user['id']]);
+			} catch (\PDOException) {
+				self::$siteAdmin = false;   // migration 059 not run yet
+			}
+		}
+		return self::$siteAdmin;
+	}
+
 	/** Basis for form tokens (see Csrf). Never the raw cookie value. */
 	public static function sessionTokenHash(): ?string {
 		return self::$session['token_hash'] ?? null;
@@ -262,6 +284,7 @@ final class Auth {
 	/** Forget the in-memory user (tests use this between simulated requests). */
 	public static function reset(): void {
 		self::$session = self::$user = self::$team = self::$membership = self::$memberships = null;
+		self::$siteAdmin = null;
 	}
 
 	private static function setCookie(string $value, bool $secure, int $expires): void {

@@ -52,10 +52,9 @@ come in. So it's one tab, organised by day.
 
 ### The top-level menu
 
-**Run Sheets** in the main menu duplicates the event tab, and the dashboard already lists today's run sheets on race day.
-Proposal: take it out of the main menu and keep `/strategy` as an **All run sheets** link on the Events page, for looking
-back across events. *Decision for Cody*: on a race weekend, is one tap from any page to the sheets worth a menu slot? If
-so, keep it, but have it open the focus event's Schedule tab instead of the cross-event list.
+**Run Sheets stays in the main menu** (decided December 2026): on a race weekend it has to be one tap from any page.
+The event's Schedule tab is where run sheets are *made and organised*; the menu item is the fast way *in*. Worth
+considering in Phase 3: have it open on the focus event's sheets (today's first) rather than every event's.
 
 ## How to get there
 
@@ -87,7 +86,7 @@ on the schedule can have a sheet for each car. It's the same shape as `strategy_
 
 ### Phase 3: menu and naming
 
-- The Run Sheets menu decision above.
+- The Run Sheets menu item opens on the focus event's sheets (see above).
 - Rename **Plan the weekend** to **Add sessions** on the Schedule tab (the page title can stay).
 - Car pages (Garage) get a **Sessions** list across events, since mileage is the car's story more than the event's.
 

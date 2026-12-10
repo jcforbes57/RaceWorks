@@ -113,6 +113,7 @@ final class SetupController {
 					'email' => strtolower($values['email']),
 					'name' => $values['name'],
 					'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+					'is_site_admin' => 1,   // whoever installs RaceWorks runs it: they can add more teams (/admin)
 					'created_at' => $now,
 					'updated_at' => $now,
 				]);
