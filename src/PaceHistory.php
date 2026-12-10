@@ -4,9 +4,7 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Controllers\StrategyController;
-use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
-use RaceWorks\Core\Time;
 
 /**
  * Earlier run sheets of the same car and track, for driver pace on a sheet
@@ -29,7 +27,7 @@ final class PaceHistory {
 		$sheets = self::sheets($s, $plan);
 		$laps = [];
 		if ($sheets) {
-			[$in, $params] = Db::inList(array_column($sheets, 'id'));
+			[$in, $params] = Core\Db::inList(array_column($sheets, 'id'));
 			foreach ($s->all(
 				'SELECT plan_id, ' . self::LAP_COLUMNS . " FROM strategy_laps
 				 WHERE team_id = :team_id AND plan_id IN ({$in}) AND deleted_at IS NULL ORDER BY plan_id, seq",
@@ -48,7 +46,7 @@ final class PaceHistory {
 			$out[] = [
 				'id' => $p['id'],
 				'name' => $p['name'],
-				'startedAt' => Time::dbMs((string) $p['started_at']),
+				'startedAt' => Core\Time::dbMs((string) $p['started_at']),
 				'plan' => $payload,
 				'laps' => $laps[$p['id']] ?? [],
 			];
@@ -101,7 +99,7 @@ final class PaceHistory {
 	 * @return array<string, array{brand: ?string, model: ?string}>
 	 */
 	public static function tireModels(Scope $s, array $planIds): array {
-		[$in, $params] = Db::inList($planIds);
+		[$in, $params] = Core\Db::inList($planIds);
 		$out = [];
 		foreach ($s->all(
 			"SELECT p.id, p.brand, p.model FROM parts p JOIN part_types pt ON pt.id = p.part_type_id

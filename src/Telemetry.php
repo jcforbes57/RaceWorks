@@ -5,7 +5,6 @@ namespace RaceWorks;
 
 use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
-use RaceWorks\Core\Time;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
 
@@ -1991,7 +1990,7 @@ final class Telemetry {
 
 	/** Milliseconds since the epoch → 'Y-m-d H:i:s.v' in UTC. */
 	public static function dt(int $ms): string {
-		return Time::dbDt($ms);
+		return Core\Time::dbDt($ms);
 	}
 
 	/** Now as a DATETIME(3), from one clock read, so stamps taken in order sort in order. */
@@ -2000,7 +1999,7 @@ final class Telemetry {
 	}
 
 	public static function dtToMs(string $dt): int {
-		return Time::dbMs($dt);
+		return Core\Time::dbMs($dt);
 	}
 
 	private static function isoToDt(mixed $iso): ?string {
