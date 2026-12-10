@@ -12,6 +12,7 @@ use RaceWorks\Dashboard;
 use RaceWorks\Debrief;
 use RaceWorks\Lookup;
 use RaceWorks\Resources;
+use RaceWorks\RunSheetNotes;
 use RaceWorks\RunSheetSession;
 
 /**
@@ -260,6 +261,8 @@ final class EventsController {
 	/** Issues, suggestions and things learned, written during the event to review after. */
 	public function notes(Request $request, string $id): string {
 		$event = $this->load($id);
+		// The run sheets' lap notes are notes too: caught up before they're listed.
+		RunSheetNotes::sync(scope(), $id);
 		$filter = in_array($request->query('show'), ['open', 'reviewed', 'all'], true) ? $request->query('show') : 'all';
 		$kind = array_key_exists((string) $request->query('kind'), Debrief::KINDS) ? (string) $request->query('kind') : '';
 		$notes = array_values(array_filter((new Debrief(scope()))->notes($id), fn ($n) =>
@@ -288,6 +291,13 @@ final class EventsController {
 
 	public function saveNote(Request $request, string $id, string $noteId): Response {
 		$note = $this->note($id, $noteId);
+		if ($note['lap_id'] !== null) {
+			// A lap's note: its text is the run sheet's; here it only gets a kind, which anyone who writes notes may set.
+			$kind = $request->str('kind');
+			scope()->update('event_notes', $note['id'], ['kind' => array_key_exists($kind, Debrief::KINDS) ? $kind : 'note']);
+			flash('Note saved.');
+			return redirect(safe_next($request->str('next'), '/events/' . $id . '/notes'));
+		}
 		$this->mayChange($note);
 		$data = $this->noteInput($request, $id);
 		if ($data['body'] === '') {
@@ -309,6 +319,11 @@ final class EventsController {
 
 	public function deleteNote(Request $request, string $id, string $noteId): Response {
 		$note = $this->note($id, $noteId);
+		if ($note['lap_id'] !== null) {
+			// It would only come back from the lap: the note goes when it's cleared on the run sheet.
+			flash('This note is from a lap of the run sheet: clear it there, or mark it reviewed here.', 'warn');
+			return redirect(safe_next($request->str('next'), '/events/' . $id . '/notes'));
+		}
 		$this->mayChange($note);
 		scope()->delete('event_notes', $note['id']);
 		flash('Note deleted.');
@@ -374,6 +389,7 @@ final class EventsController {
 	/** One page to review the event: its notes, then every session summed up. */
 	public function debrief(Request $request, string $id): string {
 		$event = $this->load($id);
+		RunSheetNotes::sync(scope(), $id);
 		$d = new Debrief(scope());
 		return $this->page($event, 'debrief', 'events/debrief', [
 			'notes' => $d->notes($id),

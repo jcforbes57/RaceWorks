@@ -5271,6 +5271,56 @@ check($a->find('strategy_plans', $bfRace)['schedule_item_id'] === $bfMine && $a-
 check($a->find('strategy_plans', $bfP1)['schedule_item_id'] === null && $a->find('schedule_items', $bfGrid)['session_kind'] === null,
 	'migration 063: a "grid closed" deadline at a sheet\'s start is not its session');
 
+// ── A run sheet's lap notes are event notes: on the Notes tab and debrief, with a kind and a review (migration 064) ──
+check(\RaceWorks\RunSheetNotes::typed('refuel detected · Right front vibration') === 'Right front vibration'
+	&& \RaceWorks\RunSheetNotes::typed('refuel detected') === ''
+	&& \RaceWorks\RunSheetNotes::typed('pit stop at 14:02:11 UTC waits: this lap has no crossing time · Radio cut out · in at T5') === 'Radio cut out · in at T5',
+	'lap notes: the pieces RaceWorks wrote itself are left out, what a person typed is kept as typed');
+$lnEvent = $a->insert('events', ['name' => 'LN', 'start_date' => '2026-12-05', 'end_date' => '2026-12-05']);
+$lnEntry = $a->insert('event_entries', ['event_id' => $lnEvent, 'asset_id' => $car, 'race_number' => '12']);
+$lnAnn = $a->insert('people', ['first_name' => 'Ann', 'last_name' => 'Driver', 'is_crew' => 1]);
+$lnPlan = $a->insert('strategy_plans', ['event_id' => $lnEvent, 'entry_id' => $lnEntry, 'name' => 'Race 1', 'race_length_ms' => 3600000, 'tank_capacity_l' => 100, 'fuel_per_lap_l' => 2.5, 'target_lap_ms' => 100000]);
+$lnLap = fn (int $seq, string $flag, ?string $notes, array $more = []) => $a->insert('strategy_laps', $more + ['plan_id' => $lnPlan, 'seq' => $seq, 'flag' => $flag, 'lap_ms' => 100000, 'driver_person_id' => $lnAnn,
+	'notes' => $notes, 'entered_ms' => strtotime('2026-12-05 15:00:00 UTC') * 1000 + $seq * 100000]);
+$lnPace = $lnLap(1, 'P', 'Brakes feel soft');
+$lnLap(2, 'G', null);
+$lnVib = $lnLap(3, 'G', 'Right front vibration', ['is_pit' => 1]);
+$lnLap(4, 'G', 'refuel detected');
+$lnGone = $lnLap(5, 'G', 'Typed on a lap later deleted', ['deleted_at' => '2026-12-05 16:00:00']);
+check(\RaceWorks\RunSheetNotes::sync($a, $lnEvent) === 2, 'lap notes: syncing adds one event note per lap a person typed on (not a deleted lap, not automatic text)');
+$lnNotes = $a->all('SELECT * FROM event_notes WHERE team_id = :team_id AND event_id = :e ORDER BY created_at', ['e' => $lnEvent]);
+check(array_column($lnNotes, 'lap_label') === ['Pace lap 1 · Ann Driver', 'Lap 2 (pit) · Ann Driver'] && array_column($lnNotes, 'body') === ['Brakes feel soft', 'Right front vibration']
+	&& $lnNotes[1]['plan_id'] === $lnPlan && $lnNotes[1]['asset_id'] === $car && $lnNotes[1]['kind'] === 'note' && $lnNotes[1]['created_at'] === '2026-12-05 15:05:00',
+	'lap notes: each is about the session and its car, labelled as the sheet labels the lap, and dated when the lap was');
+check(\RaceWorks\RunSheetNotes::sync($a, $lnEvent) === 0, 'lap notes: syncing again writes nothing');
+
+// Given a kind and reviewed on the Notes tab; then more is typed on the lap: the text follows, the kind stays, and it's open again.
+$lnVibNote = $a->value('SELECT id FROM event_notes WHERE team_id = :team_id AND lap_id = :l', ['l' => $lnVib]);
+(new \RaceWorks\Controllers\EventsController())->saveNote(new \RaceWorks\Core\Request('POST', '/x', [], ['kind' => 'issue', 'body' => 'Changed here']), $lnEvent, $lnVibNote);
+$a->update('event_notes', $lnVibNote, ['reviewed_at' => '2026-12-05 18:00:00']);
+check($a->find('event_notes', $lnVibNote)['kind'] === 'issue' && $a->find('event_notes', $lnVibNote)['body'] === 'Right front vibration', 'lap notes: the Notes tab sets a lap note\'s kind, never its text');
+$a->update('strategy_laps', $lnVib, ['notes' => 'Right front vibration · worse under braking']);
+\RaceWorks\RunSheetNotes::sync($a, $lnEvent);
+$lnRow = $a->find('event_notes', $lnVibNote);
+check($lnRow['body'] === 'Right front vibration · worse under braking' && $lnRow['kind'] === 'issue' && $lnRow['reviewed_at'] === null,
+	'lap notes: text added on the sheet reaches the note, which keeps its kind and opens again for review');
+(new \RaceWorks\Controllers\EventsController())->deleteNote(new \RaceWorks\Core\Request('POST', '/x'), $lnEvent, $lnVibNote);
+check($a->find('event_notes', $lnVibNote) !== null, 'lap notes: deleting one on the Notes tab is refused (it is cleared on the run sheet)');
+$a->update('strategy_laps', $lnPace, ['notes' => null]);
+$a->update('strategy_laps', $lnVib, ['deleted_at' => '2026-12-05 17:00:00']);
+check(\RaceWorks\RunSheetNotes::sync($a, $lnEvent) === 2 && (int) $a->value('SELECT COUNT(*) FROM event_notes WHERE team_id = :team_id AND event_id = :e', ['e' => $lnEvent]) === 0,
+	'lap notes: a note cleared on the sheet, or its lap deleted, leaves the event notes');
+
+// The Notes tab and the debrief catch up on their own, and show it as the lap's.
+$a->update('strategy_laps', $lnVib, ['deleted_at' => null]);
+$lnTyped = $a->insert('event_notes', ['event_id' => $lnEvent, 'kind' => 'learned', 'body' => 'Typed on the Notes tab', 'plan_id' => $lnPlan]);
+$lnNotesPage = (new \RaceWorks\Controllers\EventsController())->notes(new \RaceWorks\Core\Request('GET', '/x'), $lnEvent);
+check(str_contains($lnNotesPage, 'Lap 2 (pit) · Ann') && str_contains($lnNotesPage, 'worse under braking') && str_contains($lnNotesPage, 'Typed on the Notes tab'),
+	'notes tab: lists the lap notes with the notes typed there');
+$lnDebrief = (new \RaceWorks\Controllers\EventsController())->debrief(new \RaceWorks\Core\Request('GET', '/x'), $lnEvent);
+check(str_contains($lnDebrief, 'worse under braking') && !str_contains($lnDebrief, '<h4>Lap notes</h4>') && str_contains($lnDebrief, '2 notes, <strong>2 not reviewed</strong>'),
+	'debrief: a lap note is one of the session\'s notes and counts toward those to review');
+
 // The old tabs forward to it.
 $ssRouter = new \RaceWorks\Core\Router();
 (require __DIR__ . '/../src/routes.php')($ssRouter);

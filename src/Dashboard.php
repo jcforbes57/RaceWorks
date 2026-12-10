@@ -106,6 +106,7 @@ final class Dashboard {
 			));
 		} elseif ($phase === 'post') {
 			$out['plans'] = self::plans($event['id'], $out['zone'], null, $nowUtc);
+			RunSheetNotes::sync($s, $event['id']);   // lap notes count as notes to review
 			$out['notesOpen'] = (int) $s->value('SELECT COUNT(*) FROM event_notes WHERE team_id = :team_id AND event_id = :event AND reviewed_at IS NULL', $p);
 		} else {
 			$out['openItems'] = \RaceWorks\Controllers\EventsController::openItems($event);
