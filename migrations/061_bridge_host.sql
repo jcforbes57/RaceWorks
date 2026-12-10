@@ -1,4 +1,4 @@
--- 059_bridge_host.sql — where each Data Bridge install runs, for Settings → Telemetry.
+-- 061_bridge_host.sql — where each Data Bridge install runs, for Settings → Telemetry.
 -- remote_addr: the address its latest report came from, as RaceWorks sees it.
 -- telemetry_key_id: the telemetry key the report was sent with.
 -- (The install's own view of itself, hostname and LAN IPs, arrives in report_json as `host`.)
