@@ -4,6 +4,8 @@
 //   session(race, atMs, { redMist })  redMist: also Red Mist's extras, as public/js/redmist.js keeps them
 //                                     (car.driver, car.pitCount, car.lastLapPitted, car.inPit, and each
 //                                     crossing's pit, driver and track flag); without it, Race Monitor only.
+//                                     startedAt: the wall clock ms of race time 0 (default 0, so race time is
+//                                     the clock); a page with a real clock passes its now less atMs.
 //                                     gps: also each car's GPS (implies redMist), as Red Mist would send it at
 //                                     atMs: placed on the bundled COTA outline by timing (the fraction of the
 //                                     lap in progress run so far, at that lap's real time), and for a car in a
@@ -87,7 +89,7 @@ function session(race, atMs, opts) {
 	// Final positions for everyone (Race Monitor resends the order as cars cross).
 	const order = Object.keys(state).sort((a, b) => state[b].lap - state[a].lap || state[a].totalMs - state[b].totalMs);
 	order.forEach((n, i) => { s.cars[n].position = i + 1; });
-	s.startedAt = 0;
+	s.startedAt = opts.startedAt || 0;
 	s.flag = 'Green';
 	if (opts.redMist || opts.gps) {
 		s.source = 'redmist';
