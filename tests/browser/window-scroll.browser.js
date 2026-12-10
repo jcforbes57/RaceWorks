@@ -32,6 +32,19 @@ const OFFSETS = ([id, d]) => {
 	const el = d.sel ? box.querySelectorAll(d.sel)[d.idx] : box;
 	return el ? [Math.round(el.scrollLeft), Math.round(el.scrollTop), el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight] : null;
 };
+// In the page: show the live-fuel note with this text and keep it shown. The sheet's redraws hide it while no refuel is
+// waiting; a note they hide and the test shows again between two frames never reaches the window's fit.
+const PIN_NOTE = (text) => {
+	const note = document.getElementById('live-fuel-note');
+	note.hidden = false;
+	note.textContent = text;
+	Object.defineProperty(note, 'hidden', { configurable: true, get: () => false, set: () => {} });
+};
+const UNPIN_NOTE = () => {
+	const note = document.getElementById('live-fuel-note');
+	delete note.hidden;
+	note.hidden = true;
+};
 
 main(async () => {
 	const { page, ids, goto, redraw, open } = await openScreen();
@@ -93,17 +106,16 @@ main(async () => {
 	await test('the Summary holds the live-fuel note inside its window, however long it is', async () => {
 		await goto('boxes');
 		await page.waitForTimeout(700);
-		const m = await page.evaluate(async () => {
+		await page.evaluate(PIN_NOTE, 'Refuel seen 11:27:35, waiting for the lap '.repeat(6));
+		await page.waitForTimeout(1200);
+		const m = await page.evaluate(() => {
 			const note = document.getElementById('live-fuel-note');
 			const body = document.querySelector('[data-dock="boxes"]');
-			const show = () => { note.hidden = false; note.textContent = 'Refuel seen 11:27:35, waiting for the lap '.repeat(6); };
-			const timer = setInterval(show, 80);
-			await new Promise((r) => setTimeout(r, 1200));
-			clearInterval(timer);
 			const n = note.getBoundingClientRect(), b = body.getBoundingClientRect();
 			const cards = document.getElementById('readout');
-			return { noteBottom: n.bottom, bodyBottom: b.bottom, noteRight: n.right, bodyRight: b.right, over: body.scrollHeight - body.clientHeight, cardsOver: cards.scrollHeight - cards.clientHeight, shown: !note.hidden };
+			return { noteBottom: n.bottom, bodyBottom: b.bottom, noteRight: n.right, bodyRight: b.right, over: body.scrollHeight - body.clientHeight, cardsOver: cards.scrollHeight - cards.clientHeight, shown: n.height > 0 };
 		});
+		await page.evaluate(UNPIN_NOTE);
 		// The window grows to hold the note too: the cards are whole, not scrolled.
 		assert(m.shown && m.noteBottom <= m.bodyBottom + 1 && m.noteRight <= m.bodyRight + 1 && m.over <= 1 && m.cardsOver <= 1, JSON.stringify(m));
 	});
@@ -124,17 +136,16 @@ main(async () => {
 		await page.mouse.move(sash.x, sash.y - 30, { steps: 5 });
 		await page.mouse.up();
 		await page.waitForTimeout(500);
-		const m = await page.evaluate(async () => {
+		await page.evaluate(PIN_NOTE, 'Refuel seen 11:27:35, waiting for the lap');
+		await page.waitForTimeout(1200);
+		const m = await page.evaluate(() => {
 			const note = document.getElementById('live-fuel-note');
 			const body = document.querySelector('[data-dock="boxes"]');
 			const cards = document.getElementById('readout');
-			const show = () => { note.hidden = false; note.textContent = 'Refuel seen 11:27:35, waiting for the lap'; };
-			const timer = setInterval(show, 80);
-			await new Promise((r) => setTimeout(r, 1200));
-			clearInterval(timer);
 			const n = note.getBoundingClientRect(), b = body.getBoundingClientRect();
 			return { noteBottom: n.bottom, bodyBottom: b.bottom, over: body.scrollHeight - body.clientHeight, cardsScroll: cards.scrollHeight - cards.clientHeight };
 		});
+		await page.evaluate(UNPIN_NOTE);
 		assert(m.noteBottom <= m.bodyBottom + 1 && m.over <= 1 && m.cardsScroll > 0, JSON.stringify(m));
 	});
 	await test('goto for a window that does not exist changes nothing and breaks nothing', async () => {
