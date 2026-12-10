@@ -62,7 +62,7 @@
 		var hist = history(sh.paceHistory);
 		var fit = M.historyPace(M.fit(green, drivers), drivers, hist.sheets, {
 			target: M.tireKey(comp.summary.tires, hist.models), labels: hist.labels, here: np.mode === 'race' ? 'this race' : 'this session',
-			hereAt: plan.race_start_at ? Date.parse(String(plan.race_start_at).replace(' ', 'T') + 'Z') : Date.now()
+			hereAt: (plan.race_start_at ? RWTime.utcMs(plan.race_start_at) : null) || Date.now()
 		});
 		return { plan: plan, np: np, comp: comp, s: comp.summary, drivers: drivers, fit: fit, green: green,
 			// The max drive time is per stretch in the car (as the Driver box): the current stretch, pace laps included.

@@ -18,7 +18,7 @@
 		CAUTION_LAPS_ASSUMED = Session.CAUTION_LAPS_ASSUMED, GREEN_LAPS_USED = Session.GREEN_LAPS_USED,
 		GREEN_LAPS_MIN = Session.GREEN_LAPS_MIN, CAUTION_LAPS_USED = Session.CAUTION_LAPS_USED,
 		CAUTION_LAPS_MIN = Session.CAUTION_LAPS_MIN, isCautionFlagText = Session.isCautionFlagText,
-		rowGreen = Session.rowGreen;
+		rowGreen = Session.rowGreen, isCautionLetter = Session.isCautionLetter;
 
 	/**
 	 * Estimated time until the next fuel stop, for the run sheet.
@@ -30,8 +30,8 @@
 	 * Green: lap time = median of the last 5 green laps of the current stint
 	 * (3 at least), else the sheet's assumed pace (summary.paceMs).
 	 *
-	 * Caution (the live flag says so, or with no live flag the latest lap's
-	 * flag is Y, GY, YG, R or B): lap time and fuel per lap are the medians of
+	 * Caution (the live flag says so, or with no live flag the latest lap is
+	 * a caution lap: Y, GY, YG or R): lap time and fuel per lap are the medians of
 	 * the sheet's recent Y laps (2 at least; the fuel only when the plan has a
 	 * yellow rate). Without them the lap time is the plan's caution factor
 	 * (default x1.4) and the fuel is the plan's yellow rate, else its fuel
@@ -63,7 +63,7 @@
 		var live = o.liveFlag && o.liveFlag.live && !o.liveFlag.stale ? o.liveFlag : null;
 		var caution = live
 			? isCautionFlagText(live.flag)
-			: !!last && (last.flag === 'Y' || last.flag === 'GY' || last.flag === 'YG' || last.flag === 'R' || last.flag === 'B');
+			: !!last && isCautionLetter(last.flag);
 
 		// A usable lap: not a pit lap, not the lap after one, not excluded.
 		var usable = function (r, i) {
@@ -116,7 +116,7 @@
 		var cautionLeft = 0;
 		if (caution) {
 			var run = 0;
-			for (var k = rows.length - 1; k >= 0 && (rows[k].flag === 'Y' || rows[k].flag === 'YG'); k--) {
+			for (var k = rows.length - 1; k >= 0 && isCautionLetter(rows[k].flag); k--) {
 				run++;
 			}
 			if (live) {
@@ -314,12 +314,9 @@
 		return chips;
 	}
 
-	var DRIVE_NEAR_MS = 30 * 60000;
-
 	/**
 	 * The DRIVER panel from the engine's summary.drive (drive time branch), or
-	 * null when there is none. The colour is the engine's own state when it
-	 * gives one, else amber within 30 minutes of the max and red at it.
+	 * null when there is none. The colour is the engine's drive state (near, over, else ok).
 	 */
 	function driverView(drive) {
 		if (!drive || !drive.laps) { return null; }
@@ -333,9 +330,6 @@
 			};
 		}
 		var state = drive.state === 'near' || drive.state === 'over' ? drive.state : 'ok';
-		if (drive.state === undefined && max) {
-			state = drive.ms >= max ? 'over' : (max - drive.ms <= DRIVE_NEAR_MS ? 'near' : 'ok');
-		}
 		return { state: state, pct: max ? Math.min(100, drive.ms / max * 100) : null };
 	}
 

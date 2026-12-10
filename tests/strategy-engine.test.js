@@ -86,10 +86,10 @@ test('fuel burns at the flag rate and pace laps are numbered separately', () => 
 	assert.strictEqual(r.summary.elapsedMs, 127434 + 104354, 'pace laps do not count toward race time');
 });
 
-test('red and black flag laps burn at the caution rate and are never green laps', () => {
+test('a red flag lap burns at the caution rate, a black flag lap at the racing rate; neither is a green lap', () => {
 	const plan = Object.assign({}, imsPlan, { fuel_per_lap_caution_l: 1 });
 	const r = S.compute(plan, laps([['G', '2:00'], ['R', '9:00'], ['B', '3:00'], ['G', '2:02']]));
-	near(r.rows[1].fuelLeft - r.rows[2].fuelLeft, 1, 1e-9, 'black flag lap at the caution rate');
+	near(r.rows[1].fuelLeft - r.rows[2].fuelLeft, 1.95, 1e-9, 'black flag lap at the racing rate');
 	near(r.rows[0].fuelLeft - r.rows[1].fuelLeft, 1, 1e-9, 'red flag lap at the caution rate');
 	assert.strictEqual(r.summary.avgGreenMs, 122000, 'the average green lap leaves out red and black laps, and lap 1 (the start)');
 	assert.deepStrictEqual(r.rows.map(x => x.flag), ['G', 'R', 'B', 'G']);
@@ -1578,14 +1578,15 @@ test('driverView: absent drive time hides the panel', () => {
 	assert.strictEqual(S.driverView({ laps: 0 }), null);
 });
 
-test('driverView: progress against the max, and the colour', () => {
-	const mk = (ms, extra) => Object.assign({ laps: 20, ms: ms, maxMs: 10800000 }, extra || {});
-	const ok = S.driverView(mk(56 * 60000 + 33000));
+test('driverView: progress against the max, and the colour from the engine\'s drive state (the plan\'s warning time)', () => {
+	const plan = Object.assign({}, imsPlan, { max_drive_ms: 3 * 3600000, drive_warn_ms: 45 * 60000 });
+	const view = (n) => S.driverView(driveOf(plan, lance(n, '1:40')));
+	const ok = view(34);
 	assert.strictEqual(ok.state, 'ok');
-	near(ok.pct, 31.4, 0.1, 'pct');
-	assert.strictEqual(S.driverView(mk(2 * 3600000 + 41 * 60000)).state, 'near');
-	assert.strictEqual(S.driverView(mk(10800000)).state, 'over');
-	assert.strictEqual(S.driverView(mk(3 * 3600000 + 2 * 60000)).pct, 100);
+	near(ok.pct, 3400 / 10800 * 100, 0.1, 'pct');
+	assert.strictEqual(view(84).state, 'near', '2:20 in, 40 min to the max: inside the plan\'s 45');
+	assert.strictEqual(view(108).state, 'over');
+	assert.strictEqual(view(110).pct, 100);
 });
 
 test('driverView: an unnamed driver change is coloured and measured by the worst case when the engine gives one', () => {
@@ -2218,11 +2219,11 @@ test('a GY or YG lap burns halfway between racing and caution', () => {
 	assert.strictEqual(S.ratesFor({ flag: 'G' }, p).burn, 2.0);
 });
 
-test('stop time: a GY, YG, R or B last row is a caution when there is no live flag; G and P are not', () => {
-	['Y', 'GY', 'YG', 'R', 'B'].forEach((f) => {
+test('stop time: a Y, GY, YG or R last row is a caution when there is no live flag; G, P and B are not', () => {
+	['Y', 'GY', 'YG', 'R'].forEach((f) => {
 		assert.strictEqual(S.stopTime(stopIn({ rows: [lapRow('G', 100000), lapRow(f, 150000)] })).caution, true, f);
 	});
-	['G', 'P'].forEach((f) => {
+	['G', 'P', 'B'].forEach((f) => {
 		assert.strictEqual(S.stopTime(stopIn({ rows: [lapRow('G', 100000), lapRow(f, 100000)] })).caution, false, f);
 	});
 });

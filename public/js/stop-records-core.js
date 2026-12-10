@@ -118,7 +118,7 @@
 			out.push({
 				kind: 'stop', no: r.stopNo, lap: r.label, lapId: r.id,
 				driverIn: before ? before.driver_person_id || null : null, driverOut: r.driver_person_id || null,
-				flag: { caution: S.flagBand(r.flag) !== null, raw: r.flag || 'G' },
+				flag: { caution: S.isCautionLetter(r.flag), raw: r.flag || 'G' },
 				totalS: totalS, totalWhy: totalWhy,
 				stationaryS: stopMs !== null && stopMs > 0 ? stopMs / 1000 : null,
 				stationaryWhy: stopMs !== null && stopMs > 0 ? null : 'no telemetry',

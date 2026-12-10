@@ -4,33 +4,34 @@
  *   RWSheetRace.expectedLapMs(rows, flag, paceMs)  the next lap's expected time under a flag
  *   RWSheetRace.crossingMsOf(row, greenMs)          when a real lap ended
  *   RWSheetRace.lastCrossingMs(rows, greenMs)       when the last real lap ended
- *   RWSheetRace.FLAG_GROUP                          sheet flag letter → the group its laps are timed in
+ *
+ * A lap's group (the laps it is timed with) is RWStrategySession.lapGroup, from the one lap letter table.
  *
  * Tested by `node tests/sheet-race-core.test.js`.
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory();
+		module.exports = factory(require('./strategy-session.js'));
 	} else {
-		root.RWSheetRace = factory();
+		root.RWSheetRace = factory(root.RWStrategySession);
 	}
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (Session) {
 	'use strict';
 
-	var FLAG_GROUP = { G: 'green', Y: 'yellow', GY: 'yellow', YG: 'yellow', R: 'red', B: 'black', P: 'pace' };
+	var lapGroup = Session.lapGroup;
 
 	/**
 	 * The last three timed laps under the flag's group, newest weighted most (3, 2, 1). Pit laps, out-laps, excluded and
 	 * predicted rows don't count. With none, paceMs (the plan's pace), or null.
 	 */
 	function expectedLapMs(rows, flag, paceMs) {
-		var group = FLAG_GROUP[flag] || 'green';
+		var group = lapGroup(flag);
 		var picks = [];
 		for (var i = rows.length - 1; i >= 0 && picks.length < 3; i--) {
 			var r = rows[i];
 			var outLap = i > 0 && rows[i - 1].isPit;
 			if (r.predicted || r.isPit || outLap || r.excluded || !r.lap_ms) { continue; }
-			if ((FLAG_GROUP[r.flag] || 'green') === group) { picks.push(Number(r.lap_ms)); }
+			if (lapGroup(r.flag) === group) { picks.push(Number(r.lap_ms)); }
 		}
 		if (!picks.length) { return paceMs || null; }
 		var weights = [3, 2, 1];
@@ -59,5 +60,5 @@
 		return real.length ? crossingMsOf(real[real.length - 1], greenMs) : null;
 	}
 
-	return { FLAG_GROUP: FLAG_GROUP, expectedLapMs: expectedLapMs, crossingMsOf: crossingMsOf, lastCrossingMs: lastCrossingMs };
+	return { expectedLapMs: expectedLapMs, crossingMsOf: crossingMsOf, lastCrossingMs: lastCrossingMs };
 });
