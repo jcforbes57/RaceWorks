@@ -7,7 +7,7 @@ use RaceWorks\Bridge;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Scope;
-use RaceWorks\Telemetry;
+use RaceWorks\Telemetry\Keys;
 
 /**
  * The podium-tap bridge's three endpoints (GET /api/bridge, POST
@@ -49,7 +49,7 @@ final class BridgeController {
 		if (strlen($body) > $maxBytes) {
 			return Response::error('Request too large; send smaller batches.', 413);
 		}
-		$data = Telemetry::decodeBody($body, $request->header('Content-Encoding'));
+		$data = Keys::decodeBody($body, $request->header('Content-Encoding'));
 		if ($data === null) {
 			return Response::error('Body is not JSON (or gzip-compressed JSON), or is over 10 MB unzipped.', 400);
 		}
@@ -64,7 +64,7 @@ final class BridgeController {
 	}
 
 	private function bridge(Request $request): Bridge|Response {
-		$key = Telemetry::keyFor(db(), $request->header('X-Podium-Tap-Key'));
+		$key = Keys::keyFor(db(), $request->header('X-Podium-Tap-Key'));
 		if ($key === null) {
 			return Response::error('Unknown or revoked telemetry key.', 401);
 		}

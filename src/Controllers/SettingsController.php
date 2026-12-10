@@ -17,7 +17,7 @@ use RaceWorks\Core\Uuid;
 use RaceWorks\Lookup;
 use RaceWorks\Members;
 use RaceWorks\Resources;
-use RaceWorks\Telemetry;
+use RaceWorks\Telemetry\Keys;
 
 final class SettingsController {
 	private const ENTITY_LABELS = [
@@ -336,8 +336,8 @@ final class SettingsController {
 			flash('Name the key after where it will be used, e.g. "Telemetry server".', 'error');
 			return redirect('/settings/telemetry');
 		}
-		$raw = Telemetry::newKey();
-		$id = scope()->insert('telemetry_keys', ['name' => $name, 'key_hash' => Telemetry::keyHash($raw)], false);
+		$raw = Keys::newKey();
+		$id = scope()->insert('telemetry_keys', ['name' => $name, 'key_hash' => Keys::keyHash($raw)], false);
 		scope()->audit('telemetry_keys', $id, 'create', ['name' => $name]);
 		// The raw key rides to the next page once, encrypted, so a refresh of
 		// that page can't make another key. Only its hash is stored.

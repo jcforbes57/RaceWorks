@@ -92,7 +92,7 @@ $series = $s->insert('series', ['id' => demo_id('series'), 'name' => 'World Raci
 $car = $s->insert('assets', ['id' => demo_id('car'), 'kind' => 'car', 'nickname' => $races['car'], 'default_number' => $races['car'], 'podium_device' => 'demo-979',
 	'podium_fuel_used_channel' => 'calc_fuel_used_l', 'podium_fuel_used_unit' => 'L'], false);
 // The telemetry replay's key (demo/run.js sends it); only its hash is stored.
-$s->insert('telemetry_keys', ['id' => demo_id('telemetry-key'), 'name' => 'Demo telemetry replay', 'key_hash' => \RaceWorks\Telemetry::keyHash('rwt_demo979key')], false);
+$s->insert('telemetry_keys', ['id' => demo_id('telemetry-key'), 'name' => 'Demo telemetry replay', 'key_hash' => \RaceWorks\Telemetry\Keys::keyHash('rwt_demo979key')], false);
 $ev = $s->insert('events', ['id' => demo_id('event'), 'name' => 'WRL @ COTA 2026', 'series_id' => $series,
 	'start_date' => $sim ? gmdate('Y-m-d') : '2026-12-05', 'end_date' => $sim ? gmdate('Y-m-d', time() + 86400) : '2026-12-06',
 	'track_id' => $track, 'fueling' => 'jugs', 'fuel_density_kg_l' => 0.74173, 'redmist_event' => $races['event']], false);

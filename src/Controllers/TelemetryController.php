@@ -8,6 +8,7 @@ use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Scope;
 use RaceWorks\Telemetry;
+use RaceWorks\Telemetry\Keys;
 
 /**
  * POST /api/telemetry: batches from the podium-tap bridge.
@@ -22,7 +23,7 @@ final class TelemetryController {
 	private const MAX_BODY_BYTES = 8_000_000;
 
 	public function ingest(Request $request): Response {
-		$key = Telemetry::keyFor(db(), $request->header('X-Podium-Tap-Key'));
+		$key = Keys::keyFor(db(), $request->header('X-Podium-Tap-Key'));
 		if ($key === null) {
 			return Response::error('Unknown or revoked telemetry key.', 401);
 		}
@@ -30,7 +31,7 @@ final class TelemetryController {
 		if (strlen($body) > self::MAX_BODY_BYTES) {
 			return Response::error('Batch too large; send smaller batches.', 413);
 		}
-		$batch = Telemetry::decodeBody($body, $request->header('Content-Encoding'));
+		$batch = Keys::decodeBody($body, $request->header('Content-Encoding'));
 		if ($batch === null) {
 			return Response::error('Body is not JSON (or gzip-compressed JSON), or is over 10 MB unzipped.', 400);
 		}

@@ -7,6 +7,7 @@ use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Token;
+use RaceWorks\Telemetry\Convert;
 
 /**
  * The public side of a car: the token and friendly name in its link, and the
@@ -216,12 +217,12 @@ final class Live {
 			$cb = $s->one('SELECT best_ms, best_car FROM timing_class_bests WHERE team_id = :team_id AND ' . $in . ' AND class_name = :c ORDER BY best_ms LIMIT 1', ['c' => (string) $st['class_name']] + $keys);
 			$lap['class_best_ms'] = self::int($cb['best_ms'] ?? null);
 			$lap['class_best_car'] = $cb['best_car'] ?? null;
-			$flagRow = $s->one('SELECT flag, started_at FROM timing_flags WHERE team_id = :team_id AND ' . $in . ' AND started_at <= :now ORDER BY started_at DESC LIMIT 1', ['now' => Telemetry::dt($nowMs)] + $keys);
+			$flagRow = $s->one('SELECT flag, started_at FROM timing_flags WHERE team_id = :team_id AND ' . $in . ' AND started_at <= :now ORDER BY started_at DESC LIMIT 1', ['now' => Convert::dt($nowMs)] + $keys);
 			// A meatball that does not name this car says nothing here (and ends the flag before it, as any flag we ignore does).
 			$official = Flags::forCar($flagRow['flag'] ?? null, $number);
 			if ($flagRow !== null) {
 				$lastLap = $s->value('SELECT MAX(crossed_at) FROM timing_laps WHERE team_id = :team_id AND ' . $in, $keys);
-				$officialFresh = $nowMs <= LapFlags::seenUntil(Telemetry::dtToMs((string) $flagRow['started_at']), $lastLap === null ? null : Telemetry::dtToMs((string) $lastLap));
+				$officialFresh = $nowMs <= LapFlags::seenUntil(Convert::dtToMs((string) $flagRow['started_at']), $lastLap === null ? null : Convert::dtToMs((string) $lastLap));
 				$officialHolds = Flags::prop(Flags::kind($official), 'holds') === true;
 			}
 		}
@@ -238,7 +239,7 @@ final class Live {
 			'SELECT tl.lap_ms FROM telemetry_laps tl JOIN telemetry_sessions ts ON ts.id = tl.session_id
 			 WHERE tl.team_id = :team_id AND ts.asset_id = :a AND tl.partial = 0 AND tl.lap_ms IS NOT NULL AND tl.end_at <= :now AND tl.end_at >= :since
 			 ORDER BY tl.end_at DESC LIMIT 1',
-			['a' => $car['id'], 'now' => Telemetry::dt($nowMs), 'since' => Telemetry::dt($nowMs - 1_800_000)],
+			['a' => $car['id'], 'now' => Convert::dt($nowMs), 'since' => Convert::dt($nowMs - 1_800_000)],
 		));
 		$track = $entry['track_id'] ?? null;
 		$trackName = $track === null ? null : $s->one('SELECT name, short_name FROM tracks WHERE team_id = :team_id AND id = :t', ['t' => $track]);

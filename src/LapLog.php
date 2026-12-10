@@ -7,6 +7,8 @@ use RaceWorks\Core\Auth;
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Uuid;
+use RaceWorks\Telemetry\Fill;
+use RaceWorks\Telemetry\LapRows;
 
 /** A run sheet's lap log: storing the laps a browser sends, merging saves that meet, and reading the laps back. */
 final class LapLog {
@@ -64,7 +66,7 @@ final class LapLog {
 				}
 				$this->updateLap($s, $plan, $row, $existing, $lap, $driverSet);
 			} else {
-				$row = Telemetry::absorbTwin($s, $plan['id'], $row, $absorbed);
+				$row = LapRows::absorbTwin($s, $plan['id'], $row, $absorbed);
 				$twin = $row['deleted_at'] === null ? $s->one(
 					'SELECT * FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND seq = :seq AND deleted_at IS NULL AND id <> :id ORDER BY created_at LIMIT 1',
 					['plan' => $plan['id'], 'seq' => $row['seq'], 'id' => $row['id']],
@@ -83,7 +85,7 @@ final class LapLog {
 					continue;
 				}
 				if (!array_key_exists('dash_fuel_source', $row)) {
-					$row = Telemetry::dashSource($row, null, Telemetry::DASH_TYPED);
+					$row = LapRows::dashSource($row, null, LapRows::DASH_TYPED);
 				}
 				if (!array_key_exists('lap_source', $row)) {
 					$row['lap_source'] = $row['lap_ms'] === null ? null : Timing::MANUAL;
@@ -115,7 +117,7 @@ final class LapLog {
 		foreach ($driverSet as $rid => $was) {
 			LapDriver::cascade($s, $plan['id'], $rid, $was);
 		}
-		Telemetry::reconcile($s, $plan['id']);
+		LapRows::reconcile($s, $plan['id']);
 		\RaceWorks\Plans::touch($s, $plan['id']);
 	}
 
@@ -127,12 +129,12 @@ final class LapLog {
 		if ($row['driver_person_id'] === $existing['driver_person_id']) {
 			unset($row['driver_carried']);
 		}
-		$kept = Telemetry::dashSource(Telemetry::keepFilled($row, $existing, Auth::userId(),
+		$kept = LapRows::dashSource(LapRows::keepFilled($row, $existing, Auth::userId(),
 			isset($lap['is_pit_seen']) && $lap['is_pit_seen'] !== null ? (int) (bool) $lap['is_pit_seen'] : null,
 			isset($lap['flag_seen']) && in_array($lap['flag_seen'], self::FLAGS, true) ? $lap['flag_seen'] : null,
-			isset($lap['dash_seen']) && is_numeric($lap['dash_seen']) ? (float) $lap['dash_seen'] : null), $existing, Telemetry::DASH_TYPED);
+			isset($lap['dash_seen']) && is_numeric($lap['dash_seen']) ? (float) $lap['dash_seen'] : null), $existing, LapRows::DASH_TYPED);
 		if (!empty($kept['_dash_restored'])) {
-			$kept['dash_fuel_source'] = Telemetry::DASH_TELEMETRY;   // a cleared typed reading: telemetry's is back
+			$kept['dash_fuel_source'] = LapRows::DASH_TELEMETRY;   // a cleared typed reading: telemetry's is back
 		}
 		unset($kept['_dash_restored']);
 		$changed = Concurrency::changedPaths($this->lapView($existing), $this->lapView(array_merge($existing, $kept)));
@@ -179,7 +181,7 @@ final class LapLog {
 		$mine = $this->lapView($row);
 		// Notes telemetry changed since the copy (a refuel, a stop waiting) are not someone's change: mine is
 		// merged over them, keeping them.
-		$notes = PlannedNotes::overAuto($base['notes'] ?? null, $current['notes'], $mine['notes'], [Telemetry::class, 'isAutoNote']);
+		$notes = PlannedNotes::overAuto($base['notes'] ?? null, $current['notes'], $mine['notes'], [Fill::class, 'isAutoNote']);
 		if ($notes !== null) {
 			[$base['notes'], $mine['notes']] = $notes;
 			$row['notes'] = $notes[1];
@@ -198,7 +200,7 @@ final class LapLog {
 		if ((int) ($existing['telemetry_pit'] ?? 0) === 1 && (int) ($existing['telemetry_pit_crew'] ?? 0) === 0) {
 			array_push($skip, 'is_pit', 'full_tank');
 		}
-		if (($existing['dash_fuel_source'] ?? null) === Telemetry::DASH_TELEMETRY) {
+		if (($existing['dash_fuel_source'] ?? null) === LapRows::DASH_TELEMETRY) {
 			$skip[] = 'dash_fuel_used_l';
 		}
 		$compare = array_values(array_diff($keys, $skip, ['deleted']));

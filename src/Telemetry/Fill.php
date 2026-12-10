@@ -29,31 +29,31 @@ final class Fill {
 	public const TYPED_LAP_TIME_WINS = false;
 
 	/** Default channels podium-tap sends for the fuel count (each can be set per car). */
-	public const DEFAULT_REFUELS_CHANNEL = 'calc_fuel_refuels';
+	private const DEFAULT_REFUELS_CHANNEL = 'calc_fuel_refuels';
 	/** How far back a partial lap is looked through for the last full lap of its session: an endurance race's length, so a long repair stop followed by a counter reset still ticks its stop. */
-	public const PARTIAL_SKIP_S = 21600;
-	public const DEFAULT_TRUSTED_CHANNEL = 'calc_fuel_trusted';
+	private const PARTIAL_SKIP_S = 21600;
+	private const DEFAULT_TRUSTED_CHANNEL = 'calc_fuel_trusted';
 	/**
 	 * Cumulative refuels taken back with "Undo last refuel"; the refuel count itself never goes down.
 	 * A fixed name, unlike the refuels channel: it is podium-tap's own counter with no per-car
 	 * mapping, and a car whose refuels channel is renamed has no undo netting (undone reads as 0).
 	 */
-	public const DEFAULT_UNDONE_CHANNEL = 'calc_fuel_undone';
+	private const DEFAULT_UNDONE_CHANNEL = 'calc_fuel_undone';
 
 	/** Channels left out of the logger columns: clocks, not measurements. */
 	public const NOT_LOGGER_CHANNELS = ['Utc', 'Interval'];
 
 	/** Note on a row whose lap had fuel go in. */
 	public const REFUEL_NOTE = 'refuel detected';
-	public const PRESTART_REFUEL_NOTE = 'refuel before the start (not a stop)';
+	private const PRESTART_REFUEL_NOTE = 'refuel before the start (not a stop)';
 
 	/** Note on the lap that arrived after missed laps with a refuel among them. */
-	public const REFUEL_MISSED_NOTE = 'refuel during missed laps';
+	private const REFUEL_MISSED_NOTE = 'refuel during missed laps';
 
 	/** Whether one segment of a lap's notes is text telemetry writes (and takes out) itself, not a person's. */
 	public static function isAutoNote(string $segment): bool {
 		return in_array($segment, [self::REFUEL_NOTE, self::PRESTART_REFUEL_NOTE, self::REFUEL_MISSED_NOTE], true)
-			|| preg_match('/^' . str_replace('%s', '\\d\\d:\\d\\d:\\d\\d', preg_quote(Telemetry::STOP_WAITING_NOTE, '/')) . '$/', $segment) === 1;
+			|| preg_match('/^' . str_replace('%s', '\\d\\d:\\d\\d:\\d\\d', preg_quote(PitStops::STOP_WAITING_NOTE, '/')) . '$/', $segment) === 1;
 	}
 
 	/**
@@ -183,7 +183,7 @@ final class Fill {
 				'bridge_id' => $lap['bridge_id'] ?? null, 'asset_id' => $lap['asset_id'] ?? null];
 		}
 		if (!$refuel) {
-			$out['at_line'] = $trustedAll ? Telemetry::litres($used['last'] ?? null, $unit) : null;
+			$out['at_line'] = $trustedAll ? LapRows::litres($used['last'] ?? null, $unit) : null;
 			return $out;
 		}
 		$prevTrusted = is_numeric($prevStats[$trustCh]['min'] ?? null) && (float) $prevStats[$trustCh]['min'] === 1.0;
@@ -202,10 +202,10 @@ final class Fill {
 			$beforeCandidates[] = (float) $used['max'];
 		}
 		if ($prevTrusted && (float) ($trust['first'] ?? 0) === 1.0 && $beforeCandidates) {
-			$out['before'] = Telemetry::litres(max($beforeCandidates), $unit);
+			$out['before'] = LapRows::litres(max($beforeCandidates), $unit);
 		}
 		if ((float) ($trust['last'] ?? 0) === 1.0) {
-			$out['after'] = Telemetry::litres($used['last'] ?? null, $unit);
+			$out['after'] = LapRows::litres($used['last'] ?? null, $unit);
 		}
 		$out['at_ms'] = $this->refuelAtMs($lap, $prev, $refCh, (float) $prevRefuels, $sampled);
 		$out['at_sampled'] = $sampled;
@@ -220,7 +220,7 @@ final class Fill {
 	 */
 	private function refuelAtMs(array $lap, ?array $prev, string $refCh, float $prevRefuels, ?bool &$sampled = null): int {
 		$sampled = false;
-		$endMs = Telemetry::dtToMs($lap['end_at']);
+		$endMs = Convert::dtToMs($lap['end_at']);
 		$from = $prev['end_at'] ?? $lap['start_at'];
 		if ($from !== null && $lap['asset_id'] !== null) {
 			$at = $this->s->value(
@@ -232,11 +232,11 @@ final class Fill {
 			);
 			if ($at !== null) {
 				$sampled = true;
-				return Telemetry::dtToMs((string) $at);
+				return Convert::dtToMs((string) $at);
 			}
 		}
 		if ($lap['start_at'] !== null) {
-			return intdiv(Telemetry::dtToMs($lap['start_at']) + $endMs, 2);
+			return intdiv(Convert::dtToMs($lap['start_at']) + $endMs, 2);
 		}
 		return $lap['lap_ms'] !== null ? $endMs - intdiv((int) $lap['lap_ms'], 2) : $endMs;
 	}
@@ -307,7 +307,7 @@ final class Fill {
 	 *
 	 * @param array{refuel: bool, at_line: ?float, before: ?float, after: ?float, undo: ?array} $fuel
 	 */
-	public function fillStrategy(array $lap, array $plan, array $fuel): bool {
+	private function fillStrategy(array $lap, array $plan, array $fuel): bool {
 		if ((int) $lap['partial'] === 1) {
 			return false;
 		}
@@ -321,13 +321,13 @@ final class Fill {
 			$pace = $linked['flag'] === 'P';
 			$here = $this->refuelHere($fuel, $lap, $plan, $linked, $pace);
 			$values = self::fuelValues($here ? $fuel : ['refuel' => false] + $fuel, $linked, (int) $lap['laps_skipped'], $pace);
-			Telemetry::write($this->s, 'strategy_laps', $linked['id'], $values);
+			LapRows::write($this->s, 'strategy_laps', $linked['id'], $values);
 			if (!empty($values['is_pit']) && (int) $linked['is_pit'] === 0) {
 				LapDriver::pitTicked($this->s, $linked['id']);
 			}
 			$this->keepRefuel($fuel, $lap, $plan, $here, $pace, $linked['id']);
 			$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], (int) $linked['seq'], $fuel['undo']);
-			Telemetry::reconcile($this->s, $plan['id']);
+			LapRows::reconcile($this->s, $plan['id']);
 			Plans::touch($this->s, $plan['id']);
 			return true;
 		}
@@ -408,15 +408,15 @@ final class Fill {
 
 		$pace = $preStart || ($target['flag'] ?? null) === 'P';
 		$here = $this->refuelHere($fuel, $lap, $plan, $target, $pace);
-		$values = Telemetry::lapTimeValues($target, $lap['lap_ms']) + [
-			'entered_ms' => $target['entered_ms'] ?? Telemetry::dtToMs($lap['end_at']),
+		$values = LapRows::lapTimeValues($target, $lap['lap_ms']) + [
+			'entered_ms' => $target['entered_ms'] ?? Convert::dtToMs($lap['end_at']),
 			'telemetry_lap_id' => $lap['id'],
 		] + ($fuel['ok'] ? self::fuelValues($here ? $fuel : ['refuel' => false] + $fuel, $target ?? [], $missed, $pace) : []);
 		// Race control's flags over the lap win over the sheet's flag, as the
 		// logger's lap time does (Race Monitor's first, the FT200's where it has
 		// none: LapFlags); a pace lap the crew marked stays one.
 		$raceFlag = $lap['start_at'] === null ? null
-			: (new LapFlags($this->s))->forLap($plan, $lap['session_id'], Telemetry::dtToMs($lap['start_at']), Telemetry::dtToMs($lap['end_at']));
+			: (new LapFlags($this->s))->forLap($plan, $lap['session_id'], Convert::dtToMs($lap['start_at']), Convert::dtToMs($lap['end_at']));
 		if ($preStart) {
 			// Marked as telemetry's flag, so a save from a browser whose flag buttons were on G keeps P.
 			$values += ['flag' => 'P', 'telemetry_flag' => 1];
@@ -425,7 +425,7 @@ final class Fill {
 		}
 		$rowId = $target['id'] ?? Uuid::v7();
 		if ($target !== null) {
-			Telemetry::write($this->s, 'strategy_laps', $target['id'], $values);
+			LapRows::write($this->s, 'strategy_laps', $target['id'], $values);
 			if (!empty($values['is_pit']) && (int) ($target['is_pit'] ?? 0) === 0) {
 				LapDriver::pitTicked($this->s, $target['id']);
 			}
@@ -442,7 +442,7 @@ final class Fill {
 		}
 		$this->keepRefuel($fuel, $lap, $plan, $here, $pace, $rowId);
 		$fuel['undo'] === null || FuelCommands::undoStop($this->s, $plan['id'], $seq, $fuel['undo']);
-		Telemetry::reconcile($this->s, $plan['id']);
+		LapRows::reconcile($this->s, $plan['id']);
 		Plans::touch($this->s, $plan['id']);
 		\RaceWorks\RunSheetSession::syncTrackSession($this->s, $plan, false);
 		return true;
@@ -465,8 +465,8 @@ final class Fill {
 			return true;
 		}
 		$bridge = (new PitStops($this->s))->bridgeStop($lap['asset_id'], $fuel['at_ms']);
-		$fuel['at_ms'] = $bridge === null ? $fuel['at_ms'] : Telemetry::dtToMs((string) $bridge['start_at']);
-		$lapEnd = Telemetry::dtToMs($lap['end_at']);
+		$fuel['at_ms'] = $bridge === null ? $fuel['at_ms'] : Convert::dtToMs((string) $bridge['start_at']);
+		$lapEnd = Convert::dtToMs($lap['end_at']);
 		$crossings = [];
 		$filled = null;
 		foreach ((new PitStops($this->s))->stopRows($plan['id'], $lap['asset_id']) as $r) {
@@ -481,7 +481,7 @@ final class Fill {
 			$filled = count($crossings);
 			$crossings[] = $lapEnd;
 		}
-		return Telemetry::stopRowIndex($crossings, $fuel['at_ms']) === $filled;
+		return PitStops::stopRowIndex($crossings, $fuel['at_ms']) === $filled;
 	}
 
 	/**
@@ -494,7 +494,7 @@ final class Fill {
 	private function keepOffSheetRefuel(array $fuel, array $lap, array $plan): void {
 		if ($fuel['ok'] && $fuel['refuel'] && $fuel['at_sampled'] && $lap['asset_id'] !== null) {
 			$bridge = (new PitStops($this->s))->bridgeStop($lap['asset_id'], $fuel['at_ms']);
-			$fuel['at_ms'] = $bridge === null ? $fuel['at_ms'] : Telemetry::dtToMs((string) $bridge['start_at']);
+			$fuel['at_ms'] = $bridge === null ? $fuel['at_ms'] : Convert::dtToMs((string) $bridge['start_at']);
 			(new PitStops($this->s))->recordRefuel($lap, $fuel, $plan, null);
 		}
 	}
@@ -540,13 +540,13 @@ final class Fill {
 		$notes = $row['notes'] ?? null;
 		if (!$fuel['refuel']) {
 			$values['dash_fuel_used_l'] = $row['dash_fuel_used_l'] ?? $fuel['at_line'];
-			return Telemetry::dashSource($values, $row, Telemetry::DASH_TELEMETRY);
+			return LapRows::dashSource($values, $row, LapRows::DASH_TELEMETRY);
 		}
 		if ($lapsSkipped > 0) {
 			$values['notes'] = $notes ?? self::REFUEL_MISSED_NOTE;
 			return $values;
 		}
-		$values = Telemetry::dashSource($values + ['dash_fuel_used_l' => $row['dash_fuel_used_l'] ?? $fuel['before']], $row, Telemetry::DASH_TELEMETRY);
+		$values = LapRows::dashSource($values + ['dash_fuel_used_l' => $row['dash_fuel_used_l'] ?? $fuel['before']], $row, LapRows::DASH_TELEMETRY);
 		$values['notes'] = $notes ?? self::REFUEL_NOTE;
 		$values['telemetry_fuel_before_l'] = $fuel['before'];
 		$values['telemetry_fuel_after_l'] = $fuel['after'];

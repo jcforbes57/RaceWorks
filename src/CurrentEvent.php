@@ -4,10 +4,11 @@ declare(strict_types=1);
 namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
+use RaceWorks\Telemetry\Fill;
 
 /**
  * The event a car is entered in that is on at a moment. "On" is the event's dates in its own time zone (the
- * track's, else the team's), with a day's grace either side: Telemetry::eventCovers, the rule the bridge uses too.
+ * track's, else the team's), with a day's grace either side: Fill::eventCovers, the rule the bridge uses too.
  */
 final class CurrentEvent {
 	/**
@@ -28,7 +29,7 @@ final class CurrentEvent {
 			['a' => $assetId, 'd' => $utc],
 		);
 		foreach ($rows as $r) {
-			if (Telemetry::eventCovers($r, (string) $r['zone'], $utc)) {
+			if (Fill::eventCovers($r, (string) $r['zone'], $utc)) {
 				return ['race_number' => $r['race_number'], 'event_id' => $r['event_id'], 'track_id' => $r['track_id'], 'zone' => (string) $r['zone']];
 			}
 		}

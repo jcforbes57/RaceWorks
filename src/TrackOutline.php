@@ -5,6 +5,7 @@ namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
+use RaceWorks\Telemetry\Convert;
 
 /**
  * A track's shape for the live map: [lat, lon] points from one clean telemetry
@@ -61,7 +62,7 @@ final class TrackOutline {
 			$startMs = $lap['start_at'] !== null ? Time::dbMs((string) $lap['start_at']) : $endMs - (int) $lap['lap_ms'];
 			$rows = $s->all(
 				'SELECT data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at >= :a AND at <= :b ORDER BY at',
-				['s' => $lap['session_id'], 'a' => Telemetry::dt($startMs), 'b' => Telemetry::dt($endMs)],
+				['s' => $lap['session_id'], 'a' => Convert::dt($startMs), 'b' => Convert::dt($endMs)],
 			);
 			$pts = [];
 			foreach ($rows as $r) {

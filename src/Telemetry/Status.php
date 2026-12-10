@@ -50,7 +50,7 @@ final class Status {
 	 */
 	public function liveLogger(array $plan, array $columns, int $afterMs): array {
 		$select = [];
-		$params = ['plan' => $plan['id'], 'after' => Telemetry::dt(max(0, $afterMs))];
+		$params = ['plan' => $plan['id'], 'after' => Convert::dt(max(0, $afterMs))];
 		$keys = [];
 		foreach (array_values($columns) as $i => $col) {
 			$stat = 'avg';
@@ -80,7 +80,7 @@ final class Status {
 				$values[$col] = is_numeric($r[$alias]) ? (float) $r[$alias] : null;
 			}
 			$laps[$r['id']] = $values;
-			$cursor = max($cursor, Telemetry::dtToMs((string) $r['end_at']));
+			$cursor = max($cursor, Convert::dtToMs((string) $r['end_at']));
 		}
 		return ['laps' => $laps, 'cursor' => $cursor];
 	}
@@ -134,7 +134,7 @@ final class Status {
 		$nowMs ??= (int) floor(microtime(true) * 1000);
 		$window = Timing::shownWindowMs($this->s, $plan);
 		$windowSql = $window === null ? '' : ' AND end_at >= :from' . ($window[1] === null ? '' : ' AND end_at < :to');
-		$windowParams = $window === null ? [] : ['from' => Telemetry::dt($window[0])] + ($window[1] === null ? [] : ['to' => Telemetry::dt($window[1])]);
+		$windowParams = $window === null ? [] : ['from' => Convert::dt($window[0])] + ($window[1] === null ? [] : ['to' => Convert::dt($window[1])]);
 		$past = $window !== null && $window[1] !== null && $nowMs >= $window[1];
 		// Once the car's next sheet has taken over: the telemetry session of the car's last lap in this sheet's time, not a later one.
 		$lapSession = $past ? $this->s->value(
@@ -161,7 +161,7 @@ final class Status {
 			if ($last !== null) {
 				// Dash used is waiting for a trusted count (after an outage or restart: the next refuel).
 				if ($car['podium_fuel_used_channel']) {
-					$trust = $lapStats[Telemetry::fuelChannels($car)['trusted']]['last'] ?? null;
+					$trust = $lapStats[Fill::fuelChannels($car)['trusted']]['last'] ?? null;
 					$status['fuel_untrusted'] = !is_numeric($trust) || (float) $trust !== 1.0;
 				}
 				unset($last['stats_json']);
@@ -183,7 +183,7 @@ final class Status {
 	}
 
 	/** A live fuel sample older than this (ms) is not shown: the car's fuel now is unknown. */
-	public const LIVE_FUEL_MAX_AGE_MS = 60000;
+	private const LIVE_FUEL_MAX_AGE_MS = 60000;
 
 	/**
 	 * The session's newest sample's fuel channels, for the readout between lap
@@ -196,7 +196,7 @@ final class Status {
 	 * @param array<string, mixed> $lapStats the newest lap's channel stats
 	 */
 	private function liveFuel(string $sessionId, array $car, array $lapStats, int $nowMs): ?array {
-		$ch = Telemetry::fuelChannels($car);
+		$ch = Fill::fuelChannels($car);
 		if ($ch['used'] === null) {
 			return null;
 		}
@@ -204,11 +204,11 @@ final class Status {
 			'SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s ORDER BY at DESC LIMIT 1',
 			['s' => $sessionId],
 		);
-		if ($row === null || $nowMs - Telemetry::dtToMs((string) $row['at']) > self::LIVE_FUEL_MAX_AGE_MS) {
+		if ($row === null || $nowMs - Convert::dtToMs((string) $row['at']) > self::LIVE_FUEL_MAX_AGE_MS) {
 			return null;
 		}
 		$data = json_decode((string) $row['data_json'], true) ?: [];
-		$used = Telemetry::litres($data[$ch['used']] ?? null, $ch['unit']);
+		$used = LapRows::litres($data[$ch['used']] ?? null, $ch['unit']);
 		if ($used === null || !is_numeric($data[$ch['refuels']] ?? null) || !is_numeric($data[$ch['trusted']] ?? null)) {
 			return null;
 		}
@@ -261,7 +261,7 @@ final class Status {
 			['plan' => $planId, 's' => $sessionId],
 		);
 		foreach ($laps as &$l) {
-			$l = [(int) $l['seq'], Telemetry::dtToMs((string) $l['start_at']), Telemetry::dtToMs((string) $l['end_at'])];
+			$l = [(int) $l['seq'], Convert::dtToMs((string) $l['start_at']), Convert::dtToMs((string) $l['end_at'])];
 		}
 		unset($l);
 		$incidents = [];
