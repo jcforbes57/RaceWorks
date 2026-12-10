@@ -4,14 +4,11 @@
 'use strict';
 const assert = require('assert');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test } = require('./_lib.js');
-const js = (f) => path.join(__dirname, '../../public/js', f);
+const { test, launch, main, root } = require('./_lib.js');
+const js = (f) => path.join(root(), 'public/js', f);
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await browser.newPage();
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+main(async () => {
+	const { page } = await launch({ viewport: { width: 1280, height: 720 } });
 	await page.setContent('<!doctype html><body><div id="x"></div></body>');
 	for (const f of ['screen-focus.js', 'window-vs.js', 'window-goto.js']) { await page.addScriptTag({ path: js(f) }); }
 	await page.evaluate(() => {
@@ -43,5 +40,4 @@ const js = (f) => path.join(__dirname, '../../public/js', f);
 		await page.evaluate(() => { window.sent = []; window.RWGoto.go({ window: 'battle' }); window.RWGoto.go({ window: 'field' }); });
 		assert.deepStrictEqual(await picks(), []);
 	});
-	await browser.close();
-})();
+});

@@ -9,10 +9,9 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test, counts } = require('./_lib.js');
+const { test, launch, main, root } = require('./_lib.js');
 
-const read = (p) => fs.readFileSync(path.join(__dirname, '../../public', p), 'utf8');
+const read = (p) => fs.readFileSync(path.join(root(), 'public', p), 'utf8');
 const page0 = '<!doctype html><style>' + read('css/rw.css') + '</style><body>'
 	+ '<details open data-window="fuel-plan" id="fp"><summary>Fuel plan</summary><div id="fields">Start fuel 50</div></details>'
 	+ '<div id="btnrow"></div>'
@@ -51,9 +50,8 @@ const page0 = '<!doctype html><style>' + read('css/rw.css') + '</style><body>'
 	};
 	</script></body>`;
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME });
-	const page = await browser.newPage();
+main(async () => {
+	const { page } = await launch({ viewport: { width: 1280, height: 720 } });
 	const fresh = async () => { await page.setContent(page0); };
 
 	await test('a clash shows in its window: who, when, theirs and mine', async () => {
@@ -113,6 +111,4 @@ const page0 = '<!doctype html><style>' + read('css/rw.css') + '</style><body>'
 		assert.strictEqual(await page.locator('.rw-conflict').count(), 0);
 	});
 
-	await browser.close();
-	console.log(counts.passed + ' conflict panel browser tests passed' + (process.exitCode ? ' (some failed, see above)' : ''));
-})();
+}, 'conflict panel browser tests');

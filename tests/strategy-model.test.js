@@ -12,19 +12,7 @@
 const assert = require('assert');
 const M = require('../public/js/strategy-model.js');
 
-let passed = 0;
-function test(name, fn) {
-	try {
-		fn();
-		passed++;
-	} catch (e) {
-		console.error('FAIL: ' + name);
-		console.error(e.stack);
-		process.exitCode = 1;
-	}
-}
-const near = (actual, expected, tolerance, label) =>
-	assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: expected ${expected}, got ${actual}`);
+const { test, done, near } = require('./_harness.js');
 
 const DRIVERS = [{ id: 'c', name: 'Cody Smith' }, { id: 'm', name: 'Max Jones' }, { id: 'p', name: 'Preston Brown' }];
 const TRUE = { c: 150.4, m: 151.9, p: 153.6 };
@@ -497,4 +485,4 @@ test('tires now: break-even is not worth it, a second over is', () => {
 	assert.strictEqual(at(99.9).worth, true);
 });
 
-console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));
+done();

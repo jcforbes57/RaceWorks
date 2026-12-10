@@ -4,10 +4,8 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('../_harness.js');
+const { walk } = require('../_tree.js');
 
 // The templates ({ name: text }) that write class="page-head" or class="crumbs" themselves.
 function handMadeHeaders(sources) {
@@ -16,10 +14,7 @@ function handMadeHeaders(sources) {
 
 function readTree(dir, base) {
 	const out = {};
-	for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-		const p = path.join(dir, e.name);
-		if (e.isDirectory()) { Object.assign(out, readTree(p, base)); } else { out[path.relative(base, p)] = fs.readFileSync(p, 'utf8'); }
-	}
+	walk(dir, { skip: [] }).forEach((p) => { out[path.relative(base, p)] = fs.readFileSync(p, 'utf8'); });
 	return out;
 }
 
@@ -38,4 +33,4 @@ test('no template builds its own page header', () => {
 	assert.deepStrictEqual(handMadeHeaders(sources), []);
 });
 
-console.log(passed + ' passed');
+done();

@@ -6,10 +6,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('../_harness.js');
 
 const pairs = (text) => [...text.matchAll(/(\w+) = P\.(\w+)/g)].map((m) => [m[1], m[2]]);
 
@@ -84,4 +81,4 @@ test('every competitor window part reads only what is given before it, and loads
 	assert.deepStrictEqual(problems(core, parts, scripts), []);
 });
 
-console.log(passed + ' passed');
+done();

@@ -9,10 +9,9 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test, counts } = require('./_lib.js');
+const { test, launch, main, root } = require('./_lib.js');
 
-const read = (p) => fs.readFileSync(path.join(__dirname, '../../public', p), 'utf8');
+const read = (p) => fs.readFileSync(path.join(root(), 'public', p), 'utf8');
 const css = read('css/rw.css') + '\n' + read('css/screen.css');
 const js = read('js/rw-help.js');
 const src = (id, lead, items) => '<div class="rw-help-src" hidden data-help="' + id + '"><div class="rw-help-body"><p class="hint">' + lead + '</p><ul>'
@@ -32,10 +31,8 @@ const sheet = '<!doctype html><style>' + css + '</style><body><section data-wind
 	+ src('stats-help', 'Each driver\'s totals.', ['Drive time: race laps added up.']) + '</section>'
 	+ '<details id="det" class="plan-details" data-window="strategy2"><summary>Strategy</summary><p>Body</p>' + src('one-help', 'One.', ['a']) + '</details></body>';
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+main(async () => {
+	const { page } = await launch({ viewport: { width: 1600, height: 1000 } });
 	const pop = () => page.locator('.rw-help-pop');
 	const box = (sel) => page.locator(sel).first().boundingBox();
 
@@ -139,6 +136,4 @@ const sheet = '<!doctype html><style>' + css + '</style><body><section data-wind
 		assert.strictEqual(await page.evaluate(() => document.getElementById('det').open), false);
 	});
 
-	await browser.close();
-	console.log(counts.passed + ' help popover browser tests passed');
-})().catch((e) => { console.error(e); process.exit(1); });
+}, 'help popover browser tests');

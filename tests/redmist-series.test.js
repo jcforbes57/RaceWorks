@@ -6,16 +6,7 @@ const RM = require('../public/js/redmist.js');
 const P = require('./redmist-replay.js');
 const rows = require('./fixtures/redmist-vir-46.json').rows;
 
-let passed = 0;
-const pending = [];
-function test(name, fn) {
-	const fail = (e) => { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; };
-	try {
-		const r = fn();
-		if (r && typeof r.then === 'function') { pending.push(r.then(() => { passed++; }, fail)); return; }
-		passed++;
-	} catch (e) { fail(e); }
-}
+const { test, done } = require('./_harness.js');
 
 const START = Date.UTC(2026, 11, 5, 17, 19, 53);
 const rowsOf = (n) => rows.filter((r) => r.n === n).sort((a, b) => a.llp - b.llp);
@@ -234,4 +225,4 @@ test('twins: events of two organizations on one day at one track; a lone event i
 	assert.deepStrictEqual(RM.twins([]), {});
 });
 
-Promise.all(pending).then(() => console.log('redmist-series: ' + passed + ' passed'));
+done('redmist-series tests');

@@ -1,10 +1,7 @@
 // Tests for public/js/screen-alerts.js: the control screen's alert list. Run: node tests/screen-alerts.test.js
 const assert = require('assert');
 const A = require('../public/js/screen-alerts.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const ids = (list) => list.map((a) => a.id);
 const one = (list, id) => list.find((a) => a.id === id);
 const TH = { lapsWarn: 10, lapsDanger: 5 };
@@ -374,4 +371,4 @@ test('vs: the catch is in whole laps rounded up, never under 1; a hair over a la
 	assert.deepStrictEqual(t(undefined, 'closing-in', 'push'), []);
 });
 
-console.log(passed + ' passed');
+done();

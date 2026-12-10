@@ -20,11 +20,7 @@ global.window = {
 	}
 };
 const OM = require('../public/js/overlay-map.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
-function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + ' expected ' + b + ' ±' + tol + ', got ' + a); }
+const { test, done, near } = require('./_harness.js');
 
 // A 2 km x 1 km loop near COTA's latitude.
 const lat0 = 30.13, lon0 = -97.63, dLat = 0.009, dLon = 0.018 / Math.cos(lat0 * Math.PI / 180) * 0.5;
@@ -114,4 +110,4 @@ test('draw: no car, no dot and nothing placed; no outline, an empty box', () => 
 	assert.strictEqual(el.innerHTML, '<svg width="5" height="6"></svg>');
 });
 
-console.log(passed + ' passed');
+done();

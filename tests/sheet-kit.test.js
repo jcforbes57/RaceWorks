@@ -2,10 +2,7 @@
 const assert = require('assert');
 const K = require('../public/js/sheet-kit.js');
 const S = require('../public/js/strategy-engine.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const metric = { units: { fuel: 'L', litresPerUnit: 1, pressure: 'kPa', kpaPerUnit: 1, temp: 'C' } };
 const us = {
 	units: { fuel: 'gal', litresPerUnit: 3.785411784, pressure: 'psi', kpaPerUnit: 6.894757, temp: 'F' },
@@ -67,4 +64,4 @@ test('tire set labels: the set, a swapped set marked *, Mixed, nothing', () => {
 	assert.strictEqual(k.driverNames.p1, 'Max');
 });
 
-console.log(passed + ' passed');
+done();

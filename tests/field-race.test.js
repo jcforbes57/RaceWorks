@@ -5,11 +5,7 @@ const R = require('../public/js/rmonitor.js');
 const S = require('../public/js/strategy-engine.js');
 const FR = require('../public/js/field-race.js');
 const FX = require('./field-fixture.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e.stack || e.message)); process.exitCode = 1; }
-}
-const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= (tol || 1e-6), (msg || '') + ` ${a} vs ${b}`);
+const { test, done, near } = require('./_harness.js');
 const at = (race, lap, car) => FX.raceTimeAt(race, car || '979', lap);
 const raw = (race, car) => FX.load(race).cars.find((c) => c.n === car).laps.map((l) => ({ lap: l[0], totalMs: l[1], lapMs: l[2], pit: !!l[3], flag: l[4] }));
 
@@ -858,4 +854,4 @@ test('a keep-view list that must hold still keeps the order it has and adds the 
 	assert.deepStrictEqual(K.frozenOrder([], ['a', 'b']), ['a', 'b']);
 });
 
-console.log(passed + ' passed');
+done();

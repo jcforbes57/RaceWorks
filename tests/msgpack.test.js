@@ -2,10 +2,7 @@
 // The byte strings were written by Python's msgpack 1.0 (the reference implementation's packb).
 const assert = require('assert');
 const M = require('../public/js/msgpack.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const hex = (h) => new Uint8Array(Buffer.from(h, 'hex'));
 const toHex = (b) => Buffer.from(b).toString('hex');
 
@@ -52,4 +49,4 @@ test('decode at an offset returns where the value ends; truncation and leftovers
 	assert.throws(() => M.decode(hex('c1')), /unknown type/);
 });
 
-console.log('msgpack: ' + passed + ' passed');
+done('msgpack tests');

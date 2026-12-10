@@ -1,9 +1,9 @@
 // Browser test for a window's own "vs" choice on the control screen: changing one window's vs changes only that window,
 // the choice is saved with the person's screen layout and is there after a reload, and a window that follows the screen
-// shows the header's choice. Runs against a served RaceWorks control screen, with a real race's field (tests/fixtures,
+// shows the header's choice. Runs against a served RaceWorks control screen (/strategy/<RW_PLAN>/screen, as _live.js), with a real race's field (tests/fixtures,
 // race 1 at lap 34) put in place of live timing. Needs playwright-core with a Chromium:
 //
-//   RW_BASE=http://127.0.0.1:8093 RW_USER=<email> RW_PASS=<password> RW_SCREEN=/strategy/<plan>/screen \
+//   RW_BASE=http://127.0.0.1:8093 RW_EMAIL=<email> RW_PASSWORD=<password> RW_PLAN=<race sheet id> \
 //   NODE_PATH=<dir with playwright-core> RW_CHROME=<path to chrome> node tests/browser/vs-set.browser.js
 //
 // The saving of the layout is caught in the browser (the POST is answered there, not sent), so nothing is written to the
@@ -12,14 +12,12 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test } = require('./_lib.js');
+const { test, launch, main, root, watchPage } = require('./_lib.js');
+const { requireEnv, login } = require('./_live.js');
 
-for (const k of ['RW_BASE', 'RW_USER', 'RW_PASS', 'RW_SCREEN']) {
-	if (!process.env[k]) { console.error('FAIL cannot run: ' + k + ' is not set'); process.exit(1); }
-}
-const root = path.join(__dirname, '../..');
-const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+requireEnv(['RW_BASE', 'RW_EMAIL', 'RW_PASSWORD', 'RW_PLAN']);
+const SCREEN = '/strategy/' + process.env.RW_PLAN + '/screen';
+const read = (p) => fs.readFileSync(path.join(root(), p), 'utf8');
 const SESSION = { race: 1, lap: 34 };
 
 /** Put the fixture's field where field-timing.js's would be: a Race Monitor session for our car #979. */
@@ -51,13 +49,13 @@ async function open(browser, saved) {
 	const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
 	// Before the page's scripts, as the screen has it when it has a timing feed: field-race.js takes it up as it loads.
 	await page.addInitScript({ content: read('public/js/rmonitor.js') });
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+	watchPage(page);
 	await page.route('**/me/prefs/sheet-screen', (r) => {
 		if (r.request().method() === 'POST') { saved.layout = r.request().postDataJSON().layout; return r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }); }
 		return r.continue();
 	});
 	// A reload is given the layout the page saved, as the server would render it.
-	await page.route((u) => u.pathname === process.env.RW_SCREEN, async (r) => {
+	await page.route((u) => u.pathname === SCREEN, async (r) => {
 		const res = await r.fetch();
 		let body = await res.text();
 		if (saved.layout) {
@@ -72,16 +70,13 @@ async function open(browser, saved) {
 	return page;
 }
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
+main(async () => {
+	const { browser } = await launch();
 	const saved = {};
 	let page = await open(browser, saved);
-	await page.goto(process.env.RW_BASE + '/login');
-	await page.fill('[name=email]', process.env.RW_USER);
-	await page.fill('[name=password]', process.env.RW_PASS);
-	await Promise.all([page.waitForNavigation(), page.click('form [type=submit]')]);
+	await login(page);
 	const go = async () => {
-		await page.goto(process.env.RW_BASE + process.env.RW_SCREEN);
+		await page.goto(process.env.RW_BASE + SCREEN);
 		await page.waitForSelector('#battle-body', { state: 'attached' });
 		await putField(page);
 		await page.waitForSelector('#battle-body .cw-vs-select', { state: 'attached', timeout: 10000 });
@@ -160,5 +155,4 @@ async function open(browser, saved) {
 		assert.notStrictEqual(await page.locator('#battle-body .cw-view').textContent(), await battleNone, 'Battle follows the header again');
 		await page.selectOption('#focus-set', 'near');
 	});
-	await browser.close();
-})();
+});

@@ -1,11 +1,7 @@
 // Tests for public/js/track-sectors-core.js: the editor's sums. Run: node tests/track-sectors.test.js
 const assert = require('assert');
 const C = require('../public/js/track-sectors-core.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
-function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + ' expected ' + b + ' ±' + tol + ', got ' + a); }
+const { test, done, near } = require('./_harness.js');
 
 test('N boundaries make N+1 sectors that add up to the lap, whatever order they were placed in', () => {
 	const s = C.sectorsOf([0.66, 0.33], 5000);
@@ -69,4 +65,4 @@ test('describe: metres and share of the lap', () => {
 	assert.strictEqual(C.describe({ lengthM: 1088.4, share: 0.2005 }), '1,088 m · 20.1%');
 });
 
-console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));
+done();

@@ -4,10 +4,7 @@ const assert = require('assert');
 const CL = require('../public/js/card-links-core.js');
 const L = require('../public/js/screen-layouts.js');
 
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 // The windows the control screen can place: every window its layouts name.
 const windows = new Set();
@@ -22,4 +19,4 @@ test('a link names a window, not a settings field, and the settings links name f
 	assert.ok(Object.keys(CL.window).length >= 12);
 });
 
-console.log(passed + ' passed');
+done();

@@ -4,10 +4,7 @@
 const assert = require('assert');
 const P = require('../public/js/presence-core.js');
 
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e.stack || e.message)); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const people = [
 	{ name: 'Preston', me: true, editing: [{ window: 'laps', record: null }] },
@@ -55,4 +52,4 @@ test('blur and a save end the typing', () => {
 	assert.strictEqual(t.param(), '', 'typing outside any window is not reported');
 });
 
-console.log(passed + ' presence-core tests passed');
+done('presence-core tests');

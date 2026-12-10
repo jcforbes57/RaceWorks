@@ -9,10 +9,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const PAGES = ['templates/strategy/show.php', 'templates/strategy/screen.php'];
 
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed += 1; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const lineOf = (src, at) => src.slice(0, at).split('\n').length;
 
@@ -91,4 +88,4 @@ test('the lint sees what it looks for', () => {
 	}
 });
 
-console.log(passed + ' passed');
+done();

@@ -1,10 +1,7 @@
 // Tests for public/js/rmonitor.js (Race Monitor's RMonitor stream). Run: node tests/rmonitor.test.js
 const assert = require('assert');
 const R = require('../public/js/rmonitor.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 test('times and quoted fields', () => {
 	assert.strictEqual(R.toMs('01:02:03.456'), 3723456);
@@ -252,4 +249,4 @@ test('a repeated lap report adds no history point', () => {
 	assert.deepStrictEqual(s.cars['1'].history, [{ laps: 5, totalMs: 600000 }, { laps: 6, totalMs: 700000 }]);
 });
 
-console.log(`${passed} RMonitor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
+done('RMonitor tests');

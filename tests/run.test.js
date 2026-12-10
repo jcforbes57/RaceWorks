@@ -5,10 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const RUNNER = path.join(__dirname, 'run.js');
 // A repo-shaped folder: <root>/tests/<name> for each file given.
@@ -93,4 +90,4 @@ test('--lint runs only tests/lint; a plain run runs both', () => {
 	assert.strictEqual(run(tree(files)).last, '1 passed, 1 failed');
 });
 
-console.log(passed + ' passed');
+done();

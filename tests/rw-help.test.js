@@ -4,10 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const H = require('../public/js/rw-help.js');
 
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed += 1; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 test('a block\'s parts keep the lead and the bullets that apply', () => {
 	assert.deepStrictEqual(H.parts('Shows X.', ['a', '', null, ' ', 'b']), { lead: 'Shows X.', items: ['a', 'b'] });
@@ -38,17 +35,11 @@ test('on a narrow screen the popover is as wide as the screen less its margins, 
 });
 
 // No ⓘ pill or inline help <details> is left in the app: a window's explanation opens from its "?".
-function walk(dir, out) {
-	fs.readdirSync(dir, { withFileTypes: true }).forEach((d) => {
-		const p = path.join(dir, d.name);
-		if (d.isDirectory()) { if (d.name !== 'vendor') { walk(p, out); } } else if (/\.(php|js|css)$/.test(p)) { out.push(p); }
-	});
-	return out;
-}
+const { walk } = require('./_tree.js');
 test('no inline help block or ⓘ pill remains in the templates, scripts, styles or sources', () => {
 	const root = path.join(__dirname, '..');
 	const bad = [];
-	['templates', 'public/js', 'public/css', 'src'].forEach((d) => walk(path.join(root, d), []).forEach((f) => {
+	['templates', 'public/js', 'public/css', 'src'].forEach((d) => walk(path.join(root, d), { keep: (p) => /\.(php|js|css)$/.test(p) }).forEach((f) => {
 		fs.readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
 			if (/details\.help|<details class="help"|ⓘ|data-help-switch/.test(line)) { bad.push(path.relative(root, f) + ':' + (i + 1) + ' ' + line.trim().slice(0, 80)); }
 		});
@@ -56,4 +47,4 @@ test('no inline help block or ⓘ pill remains in the templates, scripts, styles
 	assert.deepStrictEqual(bad, []);
 });
 
-console.log(passed + ' rw-help tests passed');
+done('rw-help tests');

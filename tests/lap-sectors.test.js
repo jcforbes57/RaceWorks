@@ -3,11 +3,7 @@
 const assert = require('assert');
 const T = require('../public/js/track-map-core.js');
 const LS = require('../public/js/lap-sectors-core.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
-function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + ' expected ' + b + ' ±' + tol + ', got ' + a); }
+const { test, done, near } = require('./_harness.js');
 
 // A 1000 m × 500 m rectangle on the equator, 3000 m round, line at the south-west corner, running east first.
 const deg = 1 / 111320;
@@ -487,4 +483,4 @@ test('reload: the lap a time falls in decides its flag; after the last lap it is
 	assert.deepStrictEqual(LS.markAt(null, 5), { group: 'green', pit: false });
 });
 
-console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));
+done();

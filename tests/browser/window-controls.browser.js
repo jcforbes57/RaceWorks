@@ -9,7 +9,7 @@
 //   NODE_PATH=<dir with playwright-core> RW_CHROME=<path to chrome> node tests/browser/window-controls.browser.js
 'use strict';
 const assert = require('assert');
-const { test, counts } = require('./_lib.js');
+const { test, main } = require('./_lib.js');
 const { openScreen } = require('./_live.js');
 
 // In the page: pick the window's controls, mark them, and start recording what happens to them and their ancestors.
@@ -53,8 +53,8 @@ const CHECK = () => {
 	});
 };
 
-(async () => {
-	const { browser, page, ids, redraw, open } = await openScreen();
+main(async () => {
+	const { page, ids, redraw, open } = await openScreen();
 	// New race data (a lap, a run) rebuilds a window for real, and a field rebuilt that way is a new element. A try that saw
 	// new data arrive is run again, up to 3 times; a window that loses a control on quiet data fails at once.
 	let fresh = 0;
@@ -98,6 +98,4 @@ const CHECK = () => {
 	console.log('windows with no select, field or details to try: ' + (none.join(', ') || 'none'));
 	console.log('windows that lost a control: ' + (bad.join(', ') || 'none'));
 	console.log('tried again after new race data: ' + (retried.join(', ') || 'none'));
-	await browser.close();
-	console.log(counts.passed + ' window controls browser tests passed');
-})().catch((e) => { console.error(e); process.exit(1); });
+}, 'window controls browser tests');

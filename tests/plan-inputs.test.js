@@ -5,10 +5,7 @@ const S = require('../public/js/strategy-engine.js');
 const PI = require('../public/js/plan-inputs-core.js');
 const fixture = require('./fixtures/stops-race2.json');
 
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 // Each figure's value in planSummary, and a plan where every input has a value to change.
 const READ = {
@@ -66,4 +63,4 @@ test('a blank tank whose car cannot be edited by this person links to the plan f
 	assert.deepStrictEqual(PI.linksFor('lapsPerTank', base, { plan: null, car: '/garage/c1/edit', event: null }), []);
 });
 
-console.log(passed + ' passed');
+done();

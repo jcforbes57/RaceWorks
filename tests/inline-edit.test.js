@@ -10,17 +10,7 @@ const assert = require('assert');
 const S = require('../public/js/strategy-engine.js');
 const IE = require('../public/js/inline-edit.js');
 
-let passed = 0;
-function test(name, fn) {
-	try {
-		fn();
-		passed++;
-	} catch (e) {
-		console.error('FAIL: ' + name);
-		console.error(e.message);
-		process.exitCode = 1;
-	}
-}
+const { test, done } = require('./_harness.js');
 
 // Gallons-free: 1 unit = 1 litre keeps the arithmetic readable.
 const ctx = {
@@ -319,4 +309,4 @@ test('tab past the last cell of a row goes to the next row\'s first, and back to
 	assert.strictEqual(IE.nextCell(ks, rows, 'a', 'driver', -1), null);
 });
 
-console.log(`${passed} inline edit tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
+done('inline edit tests');

@@ -44,10 +44,7 @@ function page(wanted) {
 	return { feeds };
 }
 
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 test('Red Mist no longer wanted: the feed is stopped once, and deciding again from its status does not stop it again', () => {
 	let wanted = true;
@@ -58,4 +55,4 @@ test('Red Mist no longer wanted: the feed is stopped once, and deciding again fr
 	assert.strictEqual(p.feeds[0].stops, 1);
 });
 
-console.log('field-timing-stop: ' + passed + ' passed');
+done('field-timing-stop tests');
