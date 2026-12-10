@@ -5502,6 +5502,42 @@ $bhHtml = $bhPage();
 check(str_contains($bhHtml, 'zeus-pit') && str_contains($bhHtml, '192.168.7.42') && str_contains($bhHtml, '203.0.113.9') && str_contains($bhHtml, 'Linux-6.8-test') && str_contains($bhHtml, 'Pit laptop'), 'bridge host: the page shows the install\'s name, LAN and public address, OS and key name');
 check(str_contains($bhHtml, 'host not reported') && str_contains($bhHtml, '198.51.100.4') && str_contains($bhHtml, 'bh-old'), 'bridge host: an older bridge with no host block still renders, with its public address');
 
+// Picking one install: it gets the work, the rest stand by, and a silent pick falls back to automatic.
+$pkFeed = fn (string $id) => ['v' => 1, 'bridge_id' => $id, 'version' => '0.3.0', 'sent_utc' => $bhNow, 'podium' => ['state' => 'ok'], 'cars' => [],
+	'race_monitor' => [['race' => '4242', 'state' => 'live', 'last_line_utc' => (int) floor(microtime(true) * 1000)]],
+	'host' => ['name' => 'host-' . $id]];
+$pkA = 'pk-a';
+$pkB = 'pk-b';
+(new Bridge($a))->report($pkFeed($pkA));
+(new Bridge($a))->report($pkFeed($pkB));
+$pkCars = fn (string $id) => count((new Bridge($a))->follow(null, $id)['cars']);
+$pkWriter = fn () => \RaceWorks\TimingWriter::liveBridge($a, ['event_id' => $bgEvent]);
+check($pkCars($pkA) > 0 && $pkCars($pkB) > 0 && Bridge::active($a)['bridge_id'] === null, 'picker: automatic, every install gets the work');
+$pkCall = function (string $session, string $id) {
+	Auth::reset();
+	$_SERVER['HTTP_COOKIE'] = 'rw_session=' . $session;
+	$server = ['HTTP_ACCEPT' => 'text/html', 'HTTP_X_CSRF_TOKEN' => hash_hmac('sha256', 'csrf|' . hash('sha256', $session), app_key())];
+	try {
+		return \RaceWorks\Core\App::handle(new Request('POST', '/settings/telemetry/bridge', [], ['bridge_id' => $id, '_csrf' => $server['HTTP_X_CSRF_TOKEN']], $server))->status;
+	} catch (\RaceWorks\Core\HttpException $e) {
+		return $e->status;
+	}
+};
+$pkViewer = $tsUser('viewer', 'pk-viewer@example.com');
+check($pkCall($pkViewer, $pkB) === 403 && Bridge::active($a)['picked'] === null, 'picker: a viewer cannot pick');
+$pkCall($bhOwner, $pkB);
+check(Bridge::active($a)['picked'] === $pkB, 'picker: a manager picks an install');
+$pkFollowA = (new Bridge($a))->follow(null, $pkA);
+check($pkFollowA['standby'] === true && $pkFollowA['cars'] === [] && $pkFollowA['events'] === [] && $pkFollowA['podium_cookie'] === null && $pkCars($pkB) > 0, 'picker: the standby install follows nothing, the picked one everything');
+check($pkWriter() === $pkB, 'picker: official timing comes from the picked install');
+$bhPicked = $bhPage();
+check(str_contains($bhPicked, 'tap-role-active') && str_contains($bhPicked, 'tap-role-standby'), 'picker: the page shows one install Active and the other Standby');
+$a->execute("UPDATE bridge_reports SET reported_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL " . (Bridge::SILENT_S + 60) . " SECOND) WHERE team_id = :team_id AND bridge_id = :b", ['b' => $pkB]);
+check($pkCars($pkA) > 0 && Bridge::active($a)['bridge_id'] === null && $pkWriter() === $pkA, 'picker: a silent pick falls back to automatic, and the other install works again');
+check(str_contains($bhPage(), 'host-pk-b silent 3 min, using automatic'), 'picker: the page says the pick is silent');
+$pkCall($bhOwner, '');
+check(Bridge::active($a)['picked'] === null, 'picker: Automatic clears the pick');
+
 Auth::reset();
 Auth::useTeamForDisplay(db()->one('SELECT * FROM teams WHERE id = :id', ['id' => $teamA]));
 

@@ -32,9 +32,13 @@ final class TimingWriter {
 			return null;
 		}
 		$nowMs ??= (int) floor(microtime(true) * 1000);
+		$active = Bridge::active($s)['bridge_id'];
 		foreach ($s->all(
 			'SELECT bridge_id, report_json FROM bridge_reports WHERE team_id = :team_id AND reported_at >= UTC_TIMESTAMP() - INTERVAL ' . self::REPORT_S . ' SECOND ORDER BY reported_at DESC',
 		) as $r) {
+			if ($active !== null && $r['bridge_id'] !== $active) {
+				continue;
+			}
 			foreach ((json_decode((string) $r['report_json'], true)['race_monitor'] ?? []) as $feed) {
 				if (!is_array($feed) || (string) ($feed['race'] ?? '') !== $race) {
 					continue;

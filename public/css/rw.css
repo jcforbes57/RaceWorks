@@ -1892,6 +1892,10 @@ body.doc-body .doc-paper { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); margin-bot
 .tap-board-ok .tap-head { background: linear-gradient(90deg, var(--green-tint), var(--line)); }
 .tap-board-warn .tap-head { background: linear-gradient(90deg, var(--orange-tint), var(--line)); }
 .tap-board-bad .tap-head { background: linear-gradient(90deg, var(--red-tint), var(--line)); }
+.tap-role { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; padding: 1px 7px; border-radius: var(--radius); background: var(--line-strong); }
+.tap-role-active { background: var(--green-tint); color: var(--green-hi); }
+.tap-role-silent { background: var(--red-tint); }
+.tap-pick { margin: 0 0 0 auto; }
 .tap-host-name { font-weight: 600; }
 .tap-host-detail { margin: 0; padding: 4px 10px; border-top: 1px solid var(--line-strong); }
 .tap-light { width: 11px; height: 11px; border-radius: 50%; background: var(--text-3); }
