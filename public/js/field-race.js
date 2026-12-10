@@ -84,15 +84,14 @@
 		var out = h.laps.map(function (x) {
 			return { lap: x.lap, lapMs: x.lapMs, endMs: x.endMs, pit: x.pit, afterPit: x.afterPit, slow: x.slow, flag: x.flag, green: x.green, driver: drivers[x.lap] || null };
 		});
-		var last = h.stops.length ? h.stops[h.stops.length - 1] : null;
-		var known = h.firstLap !== null && h.firstLap <= 1;
+		var since = car.laps === null ? null : RV.stintBounds(h.stops, h.firstLap, car.laps);
 		var count = typeof car.pitCount === 'number' && isFinite(car.pitCount) && seen ? car.pitCount : h.stops.length;
 		return {
 			source: seen || session.source === 'redmist' ? 'redmist' : 'inferred',
 			laps: out, stops: h.stops.map(function (st) { return { lap: st.lap, lastLap: st.lastLap }; }),
 			stopCount: count,
-			sinceStop: car.laps === null ? null : Math.max(car.laps - (last ? last.lastLap : known ? 0 : (h.firstLap || 1) - 1), 0),
-			sinceKnown: !!last || known,
+			sinceStop: since ? since.since : null,
+			sinceKnown: since ? since.sinceKnown : h.stops.length > 0 || (h.firstLap !== null && h.firstLap <= 1),
 			greenMs: h.greenMs
 		};
 	}
@@ -196,11 +195,9 @@
 	}
 
 	/**
-	 * A car's stints from laps(): [{n, from, to, laps, driver, greenLaps,
-	 * greenMs, falloffMsPerLap, complete}]. A stint ends on the lap holding its
-	 * stop (lastLap: Red Mist marks some stops on two laps, the first ending in
-	 * the pit lane; the run sheet's pit row is the second); the next starts on
-	 * the lap after. driver: the one
+	 * A car's stints from laps(): [{n, from, to, laps, known, driver, greenLaps,
+	 * greenMs, falloffMsPerLap, complete}]. Where a stint starts and ends, and
+	 * known (its start was seen), are RWRivals.stintBounds'. driver: the one
 	 * who drove most of its laps (Red Mist), else null. greenMs: the median
 	 * green racing lap; falloffMsPerLap: how much slower each lap got across
 	 * the stint, the median of the slopes between every pair of its green
@@ -212,28 +209,17 @@
 	 */
 	function stints(L, lengthsOnly) {
 		if (!L || !L.laps || !L.laps.length) { return []; }
-		var first = L.laps[0].lap;
-		var last = L.laps[L.laps.length - 1].lap;
-		var bounds = [];
-		var from = first;
-		(L.stops || []).forEach(function (st) {
-			if (st.lastLap < from) { return; }
-			bounds.push([from, st.lastLap, true]);
-			from = st.lastLap + 1;
-		});
-		if (from <= last) { bounds.push([from, last, false]); }
+		var bounds = RV.stintBounds(L.stops, L.laps[0].lap, L.laps[L.laps.length - 1].lap).stints;
 		return bounds.map(function (b, i) {
-			var mine = L.laps.filter(function (x) { return x.lap >= b[0] && x.lap <= b[1]; });
-			var count = {};
-			var driver = null;
-			mine.forEach(function (x) { if (x.driver) { count[x.driver] = (count[x.driver] || 0) + 1; if (!driver || count[x.driver] > count[driver]) { driver = x.driver; } } });
+			var mine = L.laps.filter(function (x) { return x.lap >= b.from && x.lap <= b.to; });
+			var driver = S.mostOf(mine.map(function (x) { return x.driver; }));
 			var green = mine.filter(function (x) { return x.green; });
 			var slope = !lengthsOnly && green.length >= FALLOFF_MIN_LAPS ? medianSlope(green) : null;
 			return {
-				n: i + 1, from: b[0], to: b[1], laps: b[1] - b[0] + 1, driver: driver, greenLaps: green.length,
+				n: i + 1, from: b.from, to: b.to, laps: b.laps, known: b.known, driver: driver, greenLaps: green.length,
 				cautionLaps: mine.filter(function (x) { return !x.green && !x.pit; }).length,
 				greenMs: green.length ? median(green.map(function (x) { return x.lapMs; })) : null,
-				falloffMsPerLap: slope, complete: b[2]
+				falloffMsPerLap: slope, complete: b.complete
 			};
 		});
 	}
@@ -249,10 +235,9 @@
 		}).filter(Boolean);
 	}
 
-	/** A tank as laps run on it: a stint's laps less its pit laps, green or caution. */
-	function tankLaps(st) { return st.greenLaps + st.cautionLaps; }
+	/** A car's whole tanks, as laps (RWRivals.tankLengths). */
 	function tanksOf(L) {
-		return stints(L, true).filter(function (x) { return x.complete && x.laps >= MIN_TANK_LAPS; }).map(tankLaps);
+		return L && L.laps.length ? RV.tankLengths({ stints: stints(L, true) }) : [];
 	}
 	/** The class's usual range: the median over its cars of each one's longest tank. */
 	function classTank(session, car) {
@@ -263,9 +248,6 @@
 		});
 		return all.length ? median(all) : 0;
 	}
-
-	// A stint this short was a splash, a penalty or a repair, not a tank: it says nothing about range.
-	var MIN_TANK_LAPS = 8;
 
 	/**
 	 * Where each car's next stop falls: for our car and each car of the set,
@@ -304,7 +286,7 @@
 					row.why = 'No full tank seen yet.';
 				} else {
 					var last = st[st.length - 1];
-					var cur = last && !last.complete ? tankLaps(last) : 0;
+					var cur = last && !last.complete ? last.laps : 0;
 					var longest = Math.max(Math.max.apply(null, tanks), tankOfClass(car));
 					row.close = car.laps + Math.max(longest - cur, 0);
 					row.open = Math.min(car.laps + Math.max(Math.min.apply(null, tanks) - cur, 0), row.close);

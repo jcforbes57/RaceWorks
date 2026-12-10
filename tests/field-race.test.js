@@ -780,17 +780,16 @@ test('battle: calls on the real field, with the stop horizon from the stop windo
 	const rows = (o) => FR.battle(s, '979', ['91', '14', '92'], Object.assign({}, ctx, o)).rows.filter((r) => !r.us);
 	const by = (rs, n) => rs.find((r) => r.car === n);
 	const none = rows({});
-	assert.deepStrictEqual([by(none, '91').pace.kind, by(none, '91').pace.call, by(none, '91').callout.kind], ['closing', 'defend', 'defend']);
-	assert.deepStrictEqual(by(none, '91').pace.horizon, { laps: 14, source: 'our stop' }, 'no sheet window: our stop from our own stints');
+	// #91's shortest tank (laps 1-8, its in-lap counted) runs out next lap: its own stop, 1 lap on, is the soonest horizon,
+	// and it catches us after it, so Safe. The sheet's window does not move that (field-race-rules covers our stop's horizon).
+	assert.deepStrictEqual([by(none, '91').pace.kind, by(none, '91').pace.call, by(none, '91').callout.kind], ['closing', 'safe', 'safe']);
+	assert.deepStrictEqual(by(none, '91').pace.horizon, { laps: 1, source: 'their stop' });
 	near(by(none, '91').pace.catchLaps, 2.95, 0.01);
 	assert.deepStrictEqual([by(none, '14').pace.kind, by(none, '14').pace.call], ['pulling-away', 'out-of-reach']);
 	assert.deepStrictEqual([by(none, '92').pace.kind, by(none, '92').pace.call, by(none, '92').callout], ['holding', null, null]);
-	// The sheet's window already open (laps 30 to 40, we are on 34): the horizon is its close, 6 laps, not 0.
-	const open = rows({ ourWindow: { earliest: 30, latest: 40 } });
-	assert.deepStrictEqual([by(open, '91').pace.call, by(open, '91').pace.horizon], ['defend', { laps: 6, source: 'our stop' }]);
-	// A window already shut (latest 33 < 34): overdue, so none from our stop; the soonest left is #91's own, 16 laps on.
-	const over = rows({ ourWindow: { earliest: 30, latest: 33 } });
-	assert.deepStrictEqual([by(over, '91').pace.call, by(over, '91').pace.horizon], ['defend', { laps: 16, source: 'their stop' }]);
+	[{ earliest: 30, latest: 40 }, { earliest: 30, latest: 33 }].forEach((w) => {
+		assert.deepStrictEqual(by(rows({ ourWindow: w }), '91').pace.horizon, { laps: 1, source: 'their stop' }, JSON.stringify(w));
+	});
 	// Across the whole class at laps 20 to 100: no row has a stop horizon of 0.
 	[1, 2].forEach((race) => {
 		for (let lap = 20; lap <= 100; lap += 8) {

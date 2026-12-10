@@ -32,7 +32,7 @@
  *
  * Shows: where our car is in its class and overall, the cars just ahead and
  * behind with the gap and which way it's moving, where a stop now would put
- * us (pit loss = pit lane + the longer of the minimum stop and a full fill),
+ * us (pit loss: the sheet's stop cost, RWStrategy.normalisePlan),
  * and the class order.
  *
  * Official laps: each lap our car completes (lap, lap time, race time at the
@@ -65,6 +65,11 @@
 	var RETRY_MS = 5000;      // reconnect after a dropped socket
 
 	var on = !!boot.on;
+	// What a stop costs, for "Pit now": the run sheet's own figure (RWStrategy.normalisePlan's stopCostMs), from the
+	// sheet's boot and then each "rw:plan". A page without a sheet (the map) shows no ghost.
+	function stopCostOf(plan) { return plan && window.RWStrategy ? window.RWStrategy.normalisePlan(plan).stopCostMs : 0; }
+	var sheetBoot = document.getElementById('strategy-boot');
+	var pitLossMs = stopCostOf(sheetBoot && sheetBoot.textContent ? JSON.parse(sheetBoot.textContent).plan : null);
 	var rmonSession = new R.Session();   // Race Monitor's
 	var session = rmonSession;           // the one in use (Red Mist's feed.session or Race Monitor's)
 	var ws = null;
@@ -340,7 +345,7 @@
 		checkLive();
 	}
 	document.addEventListener('rw:plan', function (e) {
-		if (e.detail) { setOn(!!Number(e.detail.timing_fill)); }
+		if (e.detail) { setOn(!!Number(e.detail.timing_fill)); pitLossMs = stopCostOf(e.detail); }
 	});
 
 	// ── The official flag and clock, for the top of the sheet ──────────────
@@ -495,12 +500,12 @@
 			}
 			usBox.appendChild(line);
 		});
-		if (boot.pitLossMs > 0) {
-			var g = R.pitGhost(session, us.number, boot.pitLossMs);
+		if (pitLossMs > 0) {
+			var g = R.pitGhost(session, us.number, pitLossMs);
 			if (g) {
 				var p = el('div', 'ft-line ft-ghost');
 				p.appendChild(el('span', 'ft-side', 'Pit now'));
-				p.appendChild(el('span', '', '≈ ' + secs(boot.pitLossMs) + ' stop → rejoin P' + g.position + ' in class' +
+				p.appendChild(el('span', '', '≈ ' + secs(pitLossMs) + ' stop → rejoin P' + g.position + ' in class' +
 					(g.ahead ? ', ' + secs(g.ahead.gapMs) + ' behind ' + carLabel(g.ahead.car) : '') +
 					(g.behind ? ', ' + secs(g.behind.gapMs) + ' ahead of ' + carLabel(g.behind.car) : '')));
 				usBox.appendChild(p);

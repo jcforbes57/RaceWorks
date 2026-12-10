@@ -104,24 +104,24 @@ function field(cars) {
 }
 const tankOf = (s, no) => FR.pitCycle(s, no, [], null)[0];
 
-test('tank: a stint under 8 laps says nothing about range; one of exactly 8 does, less its pit lap', () => {
+test('tank: a stint under 8 laps says nothing about range; one of exactly 8 does, its in-lap counted', () => {
 	assert.strictEqual(tankOf(field([stopper('14', 20, [7])]), '14').why, 'No full tank seen yet.');
 	const r = tankOf(field([stopper('14', 20, [8])]), '14');
 	assert.strictEqual(r.why, null);
-	assert.strictEqual(r.tankLaps, 7);
+	assert.strictEqual(r.tankLaps, 8);
 });
 
-test('tank: the laps run on it count caution laps and not the pit lap', () => {
+test('tank: the laps run on it count caution laps and the in-lap', () => {
 	// Stint 1 is laps 1-10 with the stop on 10; laps 4 and 5 ran under yellow.
 	const r = tankOf(field([stopper('14', 20, [10], { 4: 2, 5: 2 })]), '14');
-	assert.strictEqual(r.tankLaps, 9);
+	assert.strictEqual(r.tankLaps, 10);
 });
 
 test('class range: the median over the class\'s cars of each one\'s longest tank, not the longest of all', () => {
-	// Tanks of 9, 11 and 15 laps; the 9-lap car's own longest tank is raised to the class's usual, 11.
+	// Tanks of 10, 12 and 16 laps; the 10-lap car's own longest tank is raised to the class's usual, 12.
 	const s = field([stopper('1', 20, [10]), stopper('2', 20, [12]), stopper('3', 20, [16])]);
 	const rows = FR.pitCycle(s, '1', ['2', '3'], null);
-	assert.deepStrictEqual(rows.map((r) => r.tankLaps), [11, 11, 15]);
+	assert.deepStrictEqual(rows.map((r) => r.tankLaps), [12, 12, 16]);
 });
 
 // ── Road gap ────────────────────────────────────────────────────────────────
@@ -525,7 +525,7 @@ test('pit cycle: with no earliest on the sheet the window opens at its latest; t
 	assert.deepStrictEqual([r.startMs, r.endMs, r.cls], [U + 5 * 100000, U + 11 * 100000, 'GT4']);
 	const f = field([stopper('14', 14, [10])]);
 	const t = tankOf(f, '14');
-	assert.deepStrictEqual([t.open, t.close, t.tankLaps], [19, 19, 9], 'a 9-lap tank, 4 laps into the next');
+	assert.deepStrictEqual([t.open, t.close, t.tankLaps], [20, 20, 10], 'a 10-lap tank (its in-lap counted), 4 laps into the next');
 	const none = tankOf(field([stopper('14', 5, [])]), '14');
 	assert.deepStrictEqual([none.close, none.startMs, none.endMs], [null, null, null]);
 });

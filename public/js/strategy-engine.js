@@ -1660,6 +1660,18 @@
 		return Time.parse(text);
 	}
 
+	/** The value that comes up most often in a list (a stint's driver, its tire set), blanks skipped; a tie goes to the one that reached the count first. null for none. */
+	function mostOf(list) {
+		var count = {}, best = null;
+		(list || []).forEach(function (v) {
+			if (v === null || v === undefined || v === '') { return; }
+			var k = String(v);
+			count[k] = (count[k] || 0) + 1;
+			if (best === null || count[k] > count[String(best)]) { best = v; }
+		});
+		return best;
+	}
+
 	/** Median of a list of numbers (null for an empty list). */
 	function median(list) {
 		if (!list.length) {
@@ -2494,6 +2506,7 @@
 		stopTime: stopTime,
 		isCautionFlagText: isCautionFlagText,
 		median: median,
+		mostOf: mostOf,
 		flagBand: flagBand,
 		flagKind: flagKind,
 		greenLap: greenLap,
