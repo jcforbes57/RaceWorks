@@ -8,6 +8,7 @@ window.RWSheetParts.bar = function (P) {
 	'use strict';
 	var S = P.S;
 	var RWTime = P.RWTime;
+	var K = P.K;
 	var RW = P.RW;
 	var boot = P.boot;
 	var planId = P.planId;
@@ -47,12 +48,12 @@ window.RWSheetParts.bar = function (P) {
 			text = 'Telemetry: nothing received from ' + t.car + ' yet.';
 		} else {
 			var s = ago(t.last_seen_at);
-			stale = s !== null && s > 60;
+			stale = K.flagsStale(t, serverNow());
 			text = 'Telemetry: ' + t.car;
 			if (t.last_lap) {
 				text += ', last lap ' + t.last_lap.lap_no + (t.last_lap.lap_ms ? ' ' + fmt(Number(t.last_lap.lap_ms)) : '');
 			}
-			text += s === null ? '.' : ', data ' + (s < 90 ? s + ' s' : (s < 5400 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h')) + ' ago.';
+			text += s === null ? '.' : ', data ' + RWTime.age(s) + ' ago.';
 		}
 		if (t.fill) { text += ' Filling the lap log.'; }
 		if (t.no_official_lap !== null && t.no_official_lap !== undefined) { text += ' No official lap for #' + t.no_official_lap + ' yet: filling from telemetry.'; }
@@ -93,7 +94,7 @@ window.RWSheetParts.bar = function (P) {
 		var s = ago(c.created_at);
 		// Only a command still waiting, one that failed, or one applied in the last two minutes is news.
 		box.hidden = c.status === 'applied' && s !== null && s > 120;
-		var when = s === null ? '' : ' ' + (s < 90 ? s + ' s' : Math.round(s / 60) + ' min') + ' ago';
+		var when = s === null ? '' : ' ' + RWTime.age(s) + ' ago';
 		var what = FUEL_COMMAND_NAMES[c.kind] || c.kind;
 		box.textContent = c.status === 'pending' ? what + when + ': waiting for the bridge to apply it.'
 			: c.status === 'applied' ? what + when + ': ' + (c.message || 'applied') + '.'

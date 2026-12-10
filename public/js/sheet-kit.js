@@ -38,14 +38,19 @@
 	}
 
 	function seenMs(telemetry) {
-		var seen = telemetry && telemetry.last_seen_at ? Date.parse(String(telemetry.last_seen_at).replace(' ', 'T') + 'Z') : NaN;
-		return isFinite(seen) ? seen : null;
+		return telemetry && telemetry.last_seen_at ? Time.utcMs(telemetry.last_seen_at) : null;
 	}
 
-	/** True when the car's telemetry (and so its flag receiver) has been quiet longer than FLAG_STALE_S. */
-	function flagsStale(telemetry, nowMs) {
+	/**
+	 * The one staleness rule for the flag receiver: its flags count while the car's telemetry was last seen
+	 * FLAG_STALE_S or less ago. flagsFresh: seen and in time; flagsStale: seen, but too long ago.
+	 */
+	function flagsFresh(telemetry, nowMs) {
 		var seen = seenMs(telemetry);
-		return seen !== null && nowMs - seen > FLAG_STALE_S * 1000;
+		return seen !== null && nowMs - seen <= FLAG_STALE_S * 1000;
+	}
+	function flagsStale(telemetry, nowMs) {
+		return seenMs(telemetry) !== null && !flagsFresh(telemetry, nowMs);
 	}
 
 	/**
@@ -160,12 +165,12 @@
 
 		return {
 			U: U, TI: TI, setById: setById, driverNames: driverNames,
-			flagsUntil: flagsUntil, flagItems: flagItems, flagsStale: flagsStale, FLAG_STALE_S: FLAG_STALE_S,
+			flagsUntil: flagsUntil, flagItems: flagItems, flagsStale: flagsStale, flagsFresh: flagsFresh, FLAG_STALE_S: FLAG_STALE_S,
 			cell: cell, fmt: fmt, fmtClock: fmtClock, n1: n1, fuel: fuel, toLitres: toLitres, numOrNull: numOrNull,
 			pOut: pOut, pIn: pIn, tOut: tOut, tIn: tIn, jugs: jugs, delta: delta, band: band, clockLen: clockLen,
 			serialOf: serialOf, setLabel: setLabel, tiresTitle: tiresTitle, tireSelect: tireSelect, readoutCell: readoutCell
 		};
 	}
 
-	return { create: create, band: band, clockLen: clockLen, numOrNull: numOrNull, flagItems: flagItems, flagsStale: flagsStale, FLAG_STALE_S: FLAG_STALE_S };
+	return { create: create, band: band, clockLen: clockLen, numOrNull: numOrNull, flagItems: flagItems, flagsStale: flagsStale, flagsFresh: flagsFresh, FLAG_STALE_S: FLAG_STALE_S };
 });

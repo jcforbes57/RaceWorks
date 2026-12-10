@@ -40,6 +40,7 @@
 	var CAUTION_LAP_FACTOR = Session.CAUTION_LAP_FACTOR, CAUTION_FUEL_FACTOR = Session.CAUTION_FUEL_FACTOR,
 		CAUTION_LAPS_ASSUMED = Session.CAUTION_LAPS_ASSUMED, isCautionFlagText = Session.isCautionFlagText,
 		isCautionFlag = Session.isCautionFlag, flagKind = Session.flagKind, flagBand = Session.flagBand,
+		lapLetter = Session.lapLetter, lapGroup = Session.lapGroup, isCautionLetter = Session.isCautionLetter,
 		GREEN_LAPS_RULE = Session.GREEN_LAPS_RULE, greenLap = Session.greenLap, lapEndsMs = Session.lapEndsMs,
 		lapToMs = Session.lapToMs, raceClockStart = Session.raceClockStart, sessionOver = Session.sessionOver,
 		checkeredDroppedAt = Session.checkeredDroppedAt, raceOverChanged = Session.raceOverChanged,
@@ -185,7 +186,7 @@
 	/**
 	 * Litres per lap for one lap: the driver's own rates if they have them
 	 * (the sheet's "Lance" / "LanceY" / "LanceFS" rows), else the plan's.
-	 * burn   = what this lap used (depends on the flag and fuel-save mode)
+	 * burn   = what this lap used (the flag letter's rate, LAP_LETTERS, and fuel-save mode)
 	 * racing = what a racing lap would use now, for "laps to reserve"
 	 */
 	function ratesFor(lap, p) {
@@ -195,18 +196,8 @@
 		var save = num(d.save_l) !== null ? num(d.save_l) : (p.saveExplicit !== null ? p.saveExplicit : green);
 		var pace = p.paceExplicit !== null ? p.paceExplicit : caution;
 		var racing = Number(lap.fuel_save) ? save : green;
-		var burn;
-		switch (lap.flag || 'G') {
-			case 'P': burn = pace; break;
-			case 'Y':
-			case 'R':   // red flag: crawl to the stop, then engine off
-			case 'B':   // black flag to every car: slow to the pits
-				burn = caution; break;
-			case 'GY':
-			case 'YG': burn = (racing + caution) / 2; break;
-			default: burn = racing;
-		}
-		return { burn: burn, racing: racing };
+		var by = { racing: racing, caution: caution, mixed: (racing + caution) / 2, pace: pace };
+		return { burn: by[lapLetter(lap.flag).burn], racing: racing };
 	}
 
 	/**
@@ -1116,6 +1107,8 @@
 		median: median,
 		mostOf: mostOf,
 		flagBand: flagBand,
+		lapGroup: lapGroup,
+		isCautionLetter: isCautionLetter,
 		flagKind: flagKind,
 		greenLap: greenLap,
 		isCautionFlag: isCautionFlag,

@@ -47,9 +47,6 @@
 		typing.saved();
 		return RW.postJSON(url, body);
 	}
-	/** A flag reading older than this many seconds is stale. */
-	var FLAG_STALE_S = 60;
-
 	var state = {
 		plan: boot.plan,
 		server: {},
@@ -297,7 +294,7 @@
 	// functions. What it returns is added to P, for the parts after it and for this file.
 	var P = {
 		S: S, RWTime: RWTime, IE: IE, RW: RW, RWSave: RWSave, boot: boot, planId: planId, U: U, CF: CF,
-		clientId: clientId, typing: typing, sheetPost: sheetPost, FLAG_STALE_S: FLAG_STALE_S,
+		clientId: clientId, typing: typing, sheetPost: sheetPost,
 		K: K, TI: TI, setById: setById, driverNames: driverNames,
 		serialOf: serialOf, setLabel: setLabel, tiresTitle: tiresTitle, tireSelect: tireSelect,
 		pOut: pOut, pIn: pIn, tOut: tOut, tIn: tIn, numOrNull: numOrNull, toLitres: toLitres,

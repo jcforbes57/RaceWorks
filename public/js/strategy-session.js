@@ -38,14 +38,37 @@
 	}
 
 	/**
-	 * What a lap's flag letter means: 'green' (G, or none typed), 'yellow' (Y),
-	 * 'yellow-part' (a lap that was green and yellow, GY or YG), 'red' (R),
-	 * 'pace' (P), 'black' (B), or 'other'. flagBand and greenLap read flags
-	 * through this one table.
+	 * What a lap's flag letter means, the one table every reader goes through:
+	 *   kind     'green', 'yellow', 'yellow-part' (green and yellow in one lap), 'red', 'pace' or 'black'
+	 *   group    the laps it is timed with on the lap clock
+	 *   caution  a caution lap: GY and YG count, as Y and R do; B does not
+	 *   burn     the fuel rate it burns at (ratesFor): racing, caution, the two averaged, or pace
+	 * A black flag lap has no rate of its own: it burns at the racing rate, a default the plan cannot set.
+	 * No letter is G. A letter not in the table is kind 'other' (never a green lap), timed with green.
 	 */
-	var FLAG_KINDS = { G: 'green', Y: 'yellow', GY: 'yellow-part', YG: 'yellow-part', R: 'red', P: 'pace', B: 'black' };
+	var LAP_LETTERS = {
+		G: { kind: 'green', group: 'green', caution: false, burn: 'racing' },
+		Y: { kind: 'yellow', group: 'yellow', caution: true, burn: 'caution' },
+		GY: { kind: 'yellow-part', group: 'yellow', caution: true, burn: 'mixed' },
+		YG: { kind: 'yellow-part', group: 'yellow', caution: true, burn: 'mixed' },
+		R: { kind: 'red', group: 'red', caution: true, burn: 'caution' },
+		B: { kind: 'black', group: 'black', caution: false, burn: 'racing' },
+		P: { kind: 'pace', group: 'pace', caution: false, burn: 'pace' }
+	};
+	var OTHER_LETTER = { kind: 'other', group: 'green', caution: false, burn: 'racing' };
+	function lapLetter(flag) {
+		return flag === null || flag === undefined || flag === '' ? LAP_LETTERS.G : LAP_LETTERS[flag] || OTHER_LETTER;
+	}
 	function flagKind(flag) {
-		return flag === null || flag === undefined || flag === '' ? 'green' : FLAG_KINDS[flag] || 'other';
+		return lapLetter(flag).kind;
+	}
+	/** The group a lap is timed with on the lap clock: 'green', 'yellow', 'red', 'black' or 'pace'. */
+	function lapGroup(flag) {
+		return lapLetter(flag).group;
+	}
+	/** A caution lap: Y, GY, YG or R. */
+	function isCautionLetter(flag) {
+		return lapLetter(flag).caution;
 	}
 
 	/**
@@ -54,8 +77,7 @@
 	 * null (green, pace, black).
 	 */
 	function flagBand(flag) {
-		var kind = flagKind(flag);
-		return kind === 'yellow' || kind === 'yellow-part' || kind === 'red' ? kind : null;
+		return isCautionLetter(flag) ? flagKind(flag) : null;
 	}
 
 	/** The green racing laps rule in words, for the footnote under every rate worked out from them. */
@@ -400,12 +422,11 @@
 	/**
 	 * The flag the car is running under, as a sheet flag letter ('G', 'Y', 'R') or null: Race Monitor's live flag while it
 	 * is live and fresh, else the flag receiver's track flag while its telemetry is fresh, by the flag table's precedence.
-	 * o: { official: {live, stale, flag} | null, track: the receiver's track level, telemetryAgeS, staleS }.
+	 * o: { official: {live, stale, flag} | null, track: the receiver's track level, trackFresh (RWSheetKit.flagsFresh) }.
 	 */
 	function liveFlagLetter(o) {
 		var off = o.official && o.official.live && !o.official.stale ? o.official.flag : null;
-		var fresh = o.telemetryAgeS !== null && o.telemetryAgeS !== undefined && o.telemetryAgeS <= o.staleS;
-		var track = fresh ? o.track || null : null;
+		var track = o.trackFresh ? o.track || null : null;
 		return Flags.letter({ official: off, ft200: track, code35: Flags.kind(track) === 'code35' });
 	}
 
@@ -520,6 +541,9 @@
 		isCautionFlag: isCautionFlag,
 		trackFlagKind: trackFlagKind,
 		flagKind: flagKind,
+		lapLetter: lapLetter,
+		lapGroup: lapGroup,
+		isCautionLetter: isCautionLetter,
 		flagBand: flagBand,
 		GREEN_LAPS_RULE: GREEN_LAPS_RULE,
 		greenLap: greenLap,
