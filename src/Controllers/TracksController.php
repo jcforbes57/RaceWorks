@@ -80,7 +80,7 @@ final class TracksController {
 	public function series(Request $request): string {
 		return view('tracks/series', [
 			'title' => 'Series',
-			'nav' => 'events',
+			'nav' => 'tracks',
 			'series' => scope()->all(
 				'SELECT s.*, (SELECT COUNT(*) FROM events e WHERE e.series_id = s.id) AS event_count
 				 FROM series s WHERE s.team_id = :team_id ORDER BY s.name'

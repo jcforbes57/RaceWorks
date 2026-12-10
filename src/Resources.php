@@ -320,7 +320,7 @@ final class Resources {
 				'after_save' => function (string $id): void {
 					\RaceWorks\Plans::touchSeries(scope(), $id);
 				},
-				'trail' => fn () => [['Events', '/events'], ['Series', '/series']],
+				'trail' => fn () => [['Tracks', '/tracks'], ['Series', '/series']],
 			],
 
 			'people' => [
