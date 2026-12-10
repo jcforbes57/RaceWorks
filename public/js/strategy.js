@@ -743,7 +743,7 @@
 			return {
 				text: 'driver change?',
 				name: 'Driver?', time: 'change?', max: '', stayed: worst,
-				cls: { over: 'bad' }[d.stayedState] || 'warn', sub: 'pit L' + d.changeAtPit + (stayed ? ' · ' + stayed + ' stayed? ' + hoursMinutes(d.stayedMs) : ''), note: 'set driver', noteRow: d.changeAtPit,
+				cls: { over: 'bad' }[d.stayedState] || 'warn', sub: 'pit L' + d.changeAtPit + (stayed ? ' · ' + stayed + ' stayed? ' + RWTime.hm(d.stayedMs) : ''), note: 'set driver', noteRow: d.changeAtPit,
 				title: 'Lap ' + d.changeAtPit + ' is a pit stop with no driver.\nEnter the driver getting in on its pit row: the drive time picks up from that stop.'
 					+ (stayed ? '\nUntil then the time shown is ' + stayed + '’s, if they stayed in.' : '')
 			};
