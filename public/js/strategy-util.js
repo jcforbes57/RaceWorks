@@ -2,7 +2,8 @@
  * strategy-util.js: the strategy engine's small shared helpers (strategy-engine.js and its parts).
  *
  * num reads a typed value as a number (blank: null); fmtMs and parseMs write and read lap times;
- * median is the middle of a list and mostOf its commonest value. Pure: node tests/strategy-engine.test.js covers them through RWStrategy.
+ * median is the middle of a list and mostOf its commonest value; FUEL_BANDS are the default colour bands for fuel
+ * left and laps to reserve (a plan's own thresholds replace them). Pure: node tests/strategy-engine.test.js covers them through RWStrategy.
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
@@ -53,7 +54,11 @@
 		return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
 	}
 
+	/** Fuel left (litres) and laps to reserve at or under which a figure turns amber (warn) and red (danger). */
+	var FUEL_BANDS = { fuelWarn: 20, fuelDanger: 10, lapsWarn: 10, lapsDanger: 5 };
+
 	return {
+		FUEL_BANDS: FUEL_BANDS,
 		num: num,
 		fmtMs: fmtMs,
 		parseMs: parseMs,

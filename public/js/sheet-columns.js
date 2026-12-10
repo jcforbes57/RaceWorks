@@ -45,7 +45,7 @@
 		// see docs/strategy-formulas.md for each formula. Jug events swap
 		// "Secs to full" for "Jugs to full" and add "Jugs to end".
 		// Fuel and laps to reserve are banded green / yellow / red (K.band) at the plan's thresholds.
-		function th() { return c.thresholds() || { fuelWarn: 20, fuelDanger: 10, lapsWarn: 10, lapsDanger: 5 }; }
+		function th() { return c.thresholds() || S.FUEL_BANDS; }
 		function fuelBand(litres) { return band(litres, th().fuelWarn, th().fuelDanger); }
 		function lapsBand(laps) { return band(laps, th().lapsWarn, th().lapsDanger); }
 

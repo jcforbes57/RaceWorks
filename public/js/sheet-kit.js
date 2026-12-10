@@ -14,15 +14,13 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./strategy-engine.js'), require('./rw-time.js'));
+		module.exports = factory(require('./strategy-engine.js'), require('./rw-time.js'), require('./rw-units.js'));
 	} else {
-		root.RWSheetKit = factory(root.RWStrategy, root.RWTime);
+		root.RWSheetKit = factory(root.RWStrategy, root.RWTime, root.RWUnits);
 	}
-})(typeof self !== 'undefined' ? self : this, function (Engine, Time) {
+})(typeof self !== 'undefined' ? self : this, function (Engine, Time, Units) {
 	'use strict';
 
-	// Pressures to the gauge's resolution: psi 0.01 (the baseline method works in hundredths), bar 0.001, kPa 0.1.
-	var P_DECIMALS = { psi: 2, bar: 3, kPa: 1 };
 	// Flags stop counting up once telemetry has been quiet this long.
 	var FLAG_STALE_S = 60;
 	// Green above "warn", yellow down to "danger", then shading to red at 0.
@@ -86,6 +84,7 @@
 
 	function create(boot, S) {
 		var U = boot.units;
+		var units = Units.create(U, null);
 		var TI = boot.tires || { positions: ['FL', 'FR', 'RL', 'RR'], sets: [], tires: [] };
 		var tireLabel = {};
 		TI.tires.forEach(function (t) { tireLabel[t.id] = t.label; });
@@ -103,14 +102,14 @@
 		function fmt(ms) { return ms === null || ms === undefined ? '' : S.fmtMs(ms, false, 3); }
 		function fmtClock(ms) { return ms === null || ms === undefined ? '' : S.fmtMs(ms, true, 0); }
 		function n1(v) { return v === null || v === undefined || !isFinite(v) ? '' : v.toFixed(1); }
-		function fuel(litres) { return litres === null || litres === undefined ? '' : (litres / U.litresPerUnit).toFixed(1); }
+		function fuel(litres) { return units.fuel(litres); }
 		function toLitres(text) {
 			var t = String(text || '').trim().replace(',', '.');
 			if (t === '') { return null; }
 			var v = Number(t);
 			return isFinite(v) ? Math.round(v * U.litresPerUnit * 100) / 100 : NaN;
 		}
-		function pOut(kpa) { return kpa === undefined || kpa === null ? '' : (kpa / U.kpaPerUnit).toFixed(P_DECIMALS[U.pressure] === undefined ? 2 : P_DECIMALS[U.pressure]); }
+		function pOut(kpa) { return units.pressure(kpa); }
 		function pIn(text) { var v = numOrNull(text); return v === null || Number.isNaN(v) ? v : Math.round(v * U.kpaPerUnit * 100) / 100; }
 		function tOut(c) { return c === undefined || c === null ? '' : (U.temp === 'F' ? c * 9 / 5 + 32 : c).toFixed(0); }
 		function tIn(text) { var v = numOrNull(text); return v === null || Number.isNaN(v) ? v : Math.round((U.temp === 'F' ? (v - 32) * 5 / 9 : v) * 100) / 100; }

@@ -44,6 +44,7 @@ $scripts = [
 	['lap-sectors', $S, 'always'],
 	['sheet-hub', $S, 'always'],
 	['sheet-windows', $S, 'always'],
+	['rw-units', $S, 'always'],
 	['sheet-kit', $S, 'always'],
 	['sheet-outbox', $S, 'always'],
 	['conflict-core', $S, 'always'],

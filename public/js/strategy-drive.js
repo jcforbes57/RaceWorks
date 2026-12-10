@@ -371,17 +371,35 @@
 		return n;
 	}
 
+	/** Litres a full tank holds above the reserve. */
+	function usableL(p) {
+		return Math.max(p.capacity - p.reserve, 0);
+	}
+
+	/** Laps the fuel aboard lasts before the reserve at rate litres a lap; null with no rate. */
+	function lapsToReserve(p, fuel, rate) {
+		return rate > 0 ? (fuel - p.reserve) / rate : null;
+	}
+
+	/**
+	 * The latest lap to pit by, toReserve laps of fuel after lap: the last lap the fuel
+	 * runs above the reserve. Once it is done, the call is BOX NOW. Never before lap.
+	 */
+	function lastFuelLap(lap, toReserve) {
+		return lap + Math.floor(Math.max(toReserve, 0) + 1e-9);
+	}
+
 	/**
 	 * Full tanks still needed to reach the flag: laps the fuel aboard won't
 	 * cover (down to reserve) ÷ laps per tank. 0 when it'll make it; null
 	 * when there's no rate or tank to work from.
 	 */
 	function tanksNeeded(p, lap, fuel, rate, finishLap) {
-		var usable = Math.max(p.capacity - p.reserve, 0);
+		var usable = usableL(p);
 		if (!(rate > 0) || usable <= 0) {
 			return null;
 		}
-		var uncovered = (finishLap - lap) - (fuel - p.reserve) / rate;
+		var uncovered = (finishLap - lap) - lapsToReserve(p, fuel, rate);
 		return uncovered > 1e-9 ? uncovered / (usable / rate) : 0;
 	}
 
@@ -389,7 +407,8 @@
 	 * Fuel stop windows for the rest of the race.
 	 *
 	 * latest   (forward from now): run to reserve, then a full tank per stop
-	 *          → lap + laps to reserve + (k − 1) × laps per tank
+	 *          → lastFuelLap(lap, laps to reserve + (k − 1) × laps per tank);
+	 *          the first is the summary's pitByLap, the lap BOX NOW comes after
 	 * earliest (backward from the flag): every later stint is a full tank
 	 *          → finish lap − (stops still to make from this one) × laps per tank
 	 *
@@ -402,15 +421,14 @@
 		if (!tanks) {
 			return [];
 		}
-		var perTank = Math.max(p.capacity - p.reserve, 0) / rate;
-		var toReserve = (fuel - p.reserve) / rate;
+		var perTank = usableL(p) / rate;
+		var toReserve = lapsToReserve(p, fuel, rate);
 		var stops = Math.ceil(tanks - 1e-9);
 		var out = [];
 		for (var k = 1; k <= stops; k++) {
-			var latest = Math.floor(lap + toReserve + (k - 1) * perTank + 1e-9);
+			var latest = lastFuelLap(lap, toReserve + (k - 1) * perTank);
 			var earliest = Math.ceil(finishLap - (stops - k + 1) * perTank - 1e-9);
 			earliest = Math.max(earliest, lap + 1);
-			latest = Math.max(latest, lap + 1);
 			if (earliest > latest) {
 				earliest = latest;
 			}
@@ -451,6 +469,9 @@
 		pitSplit: pitSplit,
 		runsOf: runsOf,
 		finishLaps: finishLaps,
+		usableL: usableL,
+		lapsToReserve: lapsToReserve,
+		lastFuelLap: lastFuelLap,
 		tanksNeeded: tanksNeeded,
 		stopWindows: stopWindows,
 		stintState: stintState

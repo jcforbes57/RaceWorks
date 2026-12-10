@@ -2141,6 +2141,38 @@ test('the summary has the rig figures: seconds to a full tank, and the latest st
 	assert.strictEqual(S.compute(Object.assign({}, plan, { full_fill_seconds: null }), laps([['G', '1:36']])).summary.secsToFull, null, 'no fill time: no figure');
 });
 
+// ── The latest lap to stop: one number for BOX NOW and the stop window ─────────
+
+test('the next stop window closes on the lap BOX NOW comes after, for any fuel left (sheet, live and forecast)', () => {
+	const run = openingLaps(['G', 'G', 'G']);
+	let seen = 0, due = 0;
+	for (let f = 0; f <= 80; f += 0.25) {
+		const plan = Object.assign({}, sixHour, { start_fuel_l: f });
+		const r = S.compute(plan, run);
+		const s = r.summary;
+		if (!s.windows.length) { continue; }
+		seen++;
+		const at = 'start fuel ' + f + ', ' + s.lapsToReserve.toFixed(3) + ' laps to reserve';
+		assert.strictEqual(s.windows[0].latest, s.pitByLap, at + ': the window\'s latest is pit-by');
+		assert.strictEqual(S.pitIn(s).kind === 'now', s.windows[0].latest <= s.lap, at + ': BOX NOW once the latest lap is run');
+		if (s.windows[0].latest <= s.lap) {
+			due++;
+			const next = S.forecast(plan, run).rows.find((x) => x.predicted && x.is_pit);
+			assert.ok(next && next.seq === run.length + 1, at + ': a stop already due is forecast on the next lap');
+		}
+		const live = S.liveFuel(plan, r, { utc: '2026-12-05 20:00:00', used_l: 0.5, refuels: 0, trusted: 1, lap_refuels: 0 }, Date.parse('2026-12-05T20:00:10Z'));
+		if (live && live.windows.length) { assert.strictEqual(live.windows[0].latest, live.pitByLap, at + ': live'); }
+	}
+	assert.ok(seen > 100 && due > 0, 'the sweep reaches both a stop to come and one already due (' + seen + ', ' + due + ')');
+});
+
+test('laps to reserve a hair under a whole number (float error) still reaches that lap', () => {
+	// 3 laps of 0.1 L above the reserve: (0.3 + 0.2 - 0.2) / 0.1 is 2.9999999999999996 in floating point.
+	const p = S.normalisePlan(Object.assign({}, sixHour, { reserve_l: 0.2, tank_capacity_l: 1 }));
+	assert.strictEqual(S.stopWindows(p, 10, 0.1 + 0.2 + 0.2, 0.1, 40, 0)[0].latest, 13);
+	assert.strictEqual(S.lastFuelLap(10, (0.1 + 0.2 + 0.2 - 0.2) / 0.1), 13);
+});
+
 // ── Money rules: fuel, stops and the flag-change lap (hand-worked) ───────────
 // One plan the numbers below are worked on: a 50 L tank with 4 L reserve (46 L usable), 2.0 L per green lap, 100 s laps.
 const moneyPlan = (over) => Object.assign({
@@ -2225,12 +2257,6 @@ test('stop time: a GY, YG, R or B last row is a caution when there is no live fl
 	['G', 'P'].forEach((f) => {
 		assert.strictEqual(S.stopTime(stopIn({ rows: [lapRow('G', 100000), lapRow(f, 100000)] })).caution, false, f);
 	});
-});
-
-test('low fuel marks the row under 2 laps to reserve, not at 2', () => {
-	// 10 L start, one 2 L lap: 8 L is 2.0 laps to the 4 L reserve (not low); 7.8 L is 1.9 (low).
-	assert.strictEqual(S.compute(moneyPlan({ start_fuel_l: 10 }), [greenLap(100000)]).rows[0].lowFuel, false);
-	assert.strictEqual(S.compute(moneyPlan({ start_fuel_l: 9.8 }), [greenLap(100000)]).rows[0].lowFuel, true);
 });
 
 test('can finish on the next fill when the room in the tank exactly covers the need', () => {

@@ -35,7 +35,8 @@
 })(typeof self !== 'undefined' ? self : this, function (FuelAnchor, Time, Util, Session, SheetView, Pressures, FuelPlan, Drive) {
 	'use strict';
 	// The engine's parts, each its own file (loaded before this one): the names this file uses from each.
-	var num = Util.num, fmtMs = Util.fmtMs, parseMs = Util.parseMs, median = Util.median, mostOf = Util.mostOf;
+	var num = Util.num, fmtMs = Util.fmtMs, parseMs = Util.parseMs, median = Util.median, mostOf = Util.mostOf,
+		FUEL_BANDS = Util.FUEL_BANDS;
 	var CAUTION_LAP_FACTOR = Session.CAUTION_LAP_FACTOR, CAUTION_FUEL_FACTOR = Session.CAUTION_FUEL_FACTOR,
 		CAUTION_LAPS_ASSUMED = Session.CAUTION_LAPS_ASSUMED, isCautionFlagText = Session.isCautionFlagText,
 		isCautionFlag = Session.isCautionFlag, flagKind = Session.flagKind, flagBand = Session.flagBand,
@@ -60,7 +61,8 @@
 		dashFitsLaps = Drive.dashFitsLaps, dashReadingIsAfterFill = Drive.dashReadingIsAfterFill,
 		FUEL_ONLY = Drive.FUEL_ONLY, inFueling = Drive.inFueling, lastStopOf = Drive.lastStopOf,
 		pitSplit = Drive.pitSplit, runsOf = Drive.runsOf, finishLaps = Drive.finishLaps,
-		tanksNeeded = Drive.tanksNeeded, stopWindows = Drive.stopWindows, stintState = Drive.stintState;
+		tanksNeeded = Drive.tanksNeeded, stopWindows = Drive.stopWindows, stintState = Drive.stintState,
+		usableL = Drive.usableL, lapsToReserve = Drive.lapsToReserve, lastFuelLap = Drive.lastFuelLap;
 
 	/**
 	 * Normalise a plan from the server into numbers with defaults filled in.
@@ -166,10 +168,10 @@
 			fueling: p.fueling === 'jugs' ? 'jugs' : 'rig',
 			// Colour bands for fuel left and laps to reserve (plan settings).
 			thresholds: {
-				fuelWarn: num(p.fuel_warn_l) !== null ? num(p.fuel_warn_l) : 20,
-				fuelDanger: num(p.fuel_danger_l) !== null ? num(p.fuel_danger_l) : 10,
-				lapsWarn: num(p.laps_warn) !== null ? num(p.laps_warn) : 10,
-				lapsDanger: num(p.laps_danger) !== null ? num(p.laps_danger) : 5
+				fuelWarn: num(p.fuel_warn_l) !== null ? num(p.fuel_warn_l) : FUEL_BANDS.fuelWarn,
+				fuelDanger: num(p.fuel_danger_l) !== null ? num(p.fuel_danger_l) : FUEL_BANDS.fuelDanger,
+				lapsWarn: num(p.laps_warn) !== null ? num(p.laps_warn) : FUEL_BANDS.lapsWarn,
+				lapsDanger: num(p.laps_danger) !== null ? num(p.laps_danger) : FUEL_BANDS.lapsDanger
 			},
 			cautionLapFactor: num(p.caution_lap_factor) > 0 ? num(p.caution_lap_factor) : CAUTION_LAP_FACTOR,
 			cautionFuelFactor: num(p.caution_fuel_factor) > 0 ? num(p.caution_fuel_factor) : CAUTION_FUEL_FACTOR,
@@ -213,7 +215,7 @@
 	 */
 	function planSummary(plan) {
 		var p = normalisePlan(plan);
-		var usable = Math.max(p.capacity - p.reserve, 0);
+		var usable = usableL(p);
 		var lapsPerTank = p.green > 0 ? usable / p.green : null;
 		var totalLaps = p.targetMs > 0 ? p.raceMs / p.targetMs : null;
 		var totalFuel = totalLaps !== null ? totalLaps * p.green : null;
@@ -621,7 +623,7 @@
 			// Laps to go (sheet Lap2Go): time left at the average lap, plus the
 			// lap in progress when the clock runs out, which still has to be run.
 			var lapsLeftAvg = avgLap ? (running ? timeLeft / avgLap + 1 : 0) : lapsLeftGreen;
-			var lapsToReserve = rates.racing > 0 ? (fuel - p.reserve) / rates.racing : null;
+			var toReserve = lapsToReserve(p, fuel, rates.racing);
 			// Fuel for the rest of the race (sheet FuelLiters2End): max laps plus one, at the plan rate.
 			var fuelToEnd = lapsLeftGreen !== null ? (running ? (lapsLeftGreen + 1) * p.green : 0) : null;
 
@@ -642,8 +644,8 @@
 			// estimate the dash replaced, so the two sit side by side.
 			row.usedEst = isPit ? (dashUsed !== null ? estUsed : usedBeforeStop) : estUsed;
 			row.dashDelta = dashUsed !== null ? dashUsed - estUsed : null;
-			row.lapsToReserve = lapsToReserve;
-			row.timeToReserveMs = lapsToReserve !== null && avgGreen ? lapsToReserve * avgGreen : null;
+			row.lapsToReserve = toReserve;
+			row.timeToReserveMs = toReserve !== null && avgGreen ? toReserve * avgGreen : null;
 			row.secsToFull = p.refuelRate ? Math.max(p.capacity - fuel, 0) / p.refuelRate : null;
 			row.jugsToFull = p.jugFill ? Math.max(p.capacity - fuel, 0) / p.jugFill : null;
 			row.jugsToEnd = p.jugFill && lapsLeftAvg !== null ? lapsLeftAvg * p.green / p.jugFill : null;
@@ -669,7 +671,6 @@
 			row.excluded = excluded;
 			row.stintMs = stintMs;
 			row.stintState = stintState(stintMs, p);
-			row.lowFuel = lapsToReserve !== null && lapsToReserve < 2;
 			rows.push(row);
 			prevPit = isPit;
 		});
@@ -698,7 +699,7 @@
 			elapsedMs: elapsed,
 			timeLeftMs: p.raceMs - elapsed,
 			fuelLeft: fuel,
-			lapsToReserve: last ? last.lapsToReserve : (lastRates.racing > 0 ? (fuel - p.reserve) / lastRates.racing : null),
+			lapsToReserve: last ? last.lapsToReserve : lapsToReserve(p, fuel, lastRates.racing),
 			pitByLap: null,
 			avgGreenMs: greenCount > 0 ? greenSum / greenCount : null,
 			// The lap time stop planning assumes (sheetPace): the average green;
@@ -737,7 +738,7 @@
 			windowOpensLap: null
 		};
 		if (summary.lapsToReserve !== null) {
-			summary.pitByLap = raceLap + Math.floor(Math.max(summary.lapsToReserve, 0));
+			summary.pitByLap = lastFuelLap(raceLap, summary.lapsToReserve);
 		}
 		// The final-stint numbers (sheet FuelLiters2End / FuelS2End):
 		// "stop now and add X litres to finish".
@@ -819,8 +820,8 @@
 		}
 		var rate = s.burnRate;
 		var out = { fuelLeft: fuel, refuelSeen: refuelSeen, refuelUtc: refuelSeen ? live.utc : null, utc: live.utc };
-		out.lapsToReserve = rate > 0 ? (fuel - p.reserve) / rate : null;
-		out.pitByLap = out.lapsToReserve !== null ? s.lap + Math.floor(Math.max(out.lapsToReserve, 0)) : null;
+		out.lapsToReserve = lapsToReserve(p, fuel, rate);
+		out.pitByLap = out.lapsToReserve !== null ? lastFuelLap(s.lap, out.lapsToReserve) : null;
 		if (s.noPace) {
 			out.windows = [];
 			out.stopsLeft = null;
@@ -851,7 +852,8 @@
 			return actual;
 		}
 		var pits = {};
-		s.windows.forEach(function (w) { pits[w.latest] = true; });
+		// A stop already due (latest is the lap just run) is made on the next lap.
+		s.windows.forEach(function (w) { pits[Math.max(w.latest, s.lap + 1)] = true; });
 		var maxSeq = real.reduce(function (m, l) { return Math.max(m, l.seq || 0); }, 0);
 		var pitExtra = p.stopCostMs || 0;
 		var synth = [];
@@ -1156,6 +1158,10 @@
 		pressureLogChoices: pressureLogChoices,
 		fuelPlan: fuelPlan,
 		stopWindows: stopWindows,
+		usableL: usableL,
+		lapsToReserve: lapsToReserve,
+		lastFuelLap: lastFuelLap,
+		FUEL_BANDS: FUEL_BANDS,
 		planSummary: planSummary,
 		normalisePlan: normalisePlan,
 		startPace: startPace,

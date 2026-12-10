@@ -30,11 +30,11 @@
  */
 (function (root, factory) {
 	if (typeof module === 'object' && module.exports) {
-		module.exports = factory(require('./sheet-kit.js'), require('./rw-flags.js'));
+		module.exports = factory(require('./sheet-kit.js'), require('./rw-flags.js'), require('./strategy-util.js'));
 	} else {
-		root.RWScreenAlerts = factory(root.RWSheetKit, root.RWFlags);
+		root.RWScreenAlerts = factory(root.RWSheetKit, root.RWFlags, root.RWStrategyUtil);
 	}
-})(typeof self !== 'undefined' ? self : this, function (K, Flags) {
+})(typeof self !== 'undefined' ? self : this, function (K, Flags, Util) {
 	'use strict';
 
 	var ICONS = { flag: '⚑', conn: '⇅', pit: '↳', fuel: '⛽', feed: '◉', penalty: '⚠', telemetry: '●', timing: '●', stream: '●', weather: '☂', vs: '◎' };
@@ -132,7 +132,7 @@
 	function fuelAlert(input) {
 		var s = input.readout;
 		if (!s || input.raceOver || s.lapsToReserve === null || s.lapsToReserve === undefined || !isFinite(s.lapsToReserve)) { return null; }
-		var th = s.thresholds || { lapsWarn: 10, lapsDanger: 5 };
+		var th = s.thresholds || Util.FUEL_BANDS;
 		if (s.lapsToReserve > th.lapsWarn) { return null; }
 		return {
 			id: 'fuel', kind: 'fuel', level: s.lapsToReserve <= th.lapsDanger ? 'bad' : 'warn', icon: ICONS.fuel,
