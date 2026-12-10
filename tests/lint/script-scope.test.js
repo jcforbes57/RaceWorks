@@ -6,10 +6,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('../_harness.js');
 
 // "file:line" for each top-level let, const or class in the given sources ({ name: text }).
 function topLevelDeclarations(sources) {
@@ -37,4 +34,4 @@ test('no script in public/js declares a top-level let, const or class', () => {
 	assert.deepStrictEqual(topLevelDeclarations(sources), []);
 });
 
-console.log(passed + ' passed');
+done();

@@ -1,11 +1,10 @@
 // Tests for public/js/sheet-windows.js: the window registry. Run: node tests/sheet-windows.test.js
 const assert = require('assert');
 const W = require('../public/js/sheet-windows.js');
-let passed = 0;
-function test(name, fn) {
-	W.reset();
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const H = require('./_harness.js');
+const done = H.done;
+// Each test starts from an empty registry.
+const test = (name, fn) => H.test(name, () => { W.reset(); return fn(); });
 
 test('register keeps the order and the defaults: every mode, not entry', () => {
 	W.register({ id: 'stats', title: 'Stats' });
@@ -136,4 +135,4 @@ test('eachDocument: the page document and every pop-out document, now and as the
 	} finally { delete global.document; }
 });
 
-console.log(passed + ' passed');
+done();

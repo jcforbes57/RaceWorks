@@ -13,10 +13,7 @@ const D = require('../public/js/rw-dom.js');
 const S = require('../public/js/strategy-engine.js');
 const durations = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/durations.json'), 'utf8'));
 
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL: ' + name + '\n' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 // The copies that write ages, elapsed times and gaps, each against the shared fixture.
 const RM = require('../public/js/rmonitor.js');
@@ -152,4 +149,4 @@ test('throttle with the real timers: a burst runs once now and once more later',
 	}, 80);
 });
 
-console.log(`${passed} passed`);
+done();

@@ -2,11 +2,7 @@
 const assert = require('assert');
 const T = require('../public/js/track-map-core.js');
 const A = require('../public/js/map-anim-core.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
-function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + ' expected ' + b + ' ±' + tol + ', got ' + a); }
+const { test, done, near } = require('./_harness.js');
 
 // 1000 m × 500 m rectangle: 3000 m round, east first, as in track-map.test.js.
 const deg = 1 / 111320;
@@ -434,4 +430,4 @@ test('a fix\'s own place across the road fades onto the racing line over 1.2 s',
 	near(c.lat, track.lineOffset(c.d) + resid * Math.exp(-1), 1e-9);
 });
 
-console.log(passed + ' passed');
+done();

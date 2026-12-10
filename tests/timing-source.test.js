@@ -1,10 +1,7 @@
 // Tests for public/js/timing-source.js (Red Mist first, Race Monitor as the backup). Run: node tests/timing-source.test.js
 const assert = require('assert');
 const T = require('../public/js/timing-source.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.stack); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const t0 = 1765000000000;
 /** Red Mist delivering at `now` (an update a second ago). */
@@ -113,4 +110,4 @@ test('the event list saying "not live" never stops a delivering feed; it stops a
 	assert.strictEqual(T.step(null, { redmist: { configured: true, live: false, state: 'stopped' }, racemonitor: rmon }, t0).wantRedMist, false, 'not started over a "not live" list');
 });
 
-console.log('timing-source: ' + passed + ' passed');
+done('timing-source tests');

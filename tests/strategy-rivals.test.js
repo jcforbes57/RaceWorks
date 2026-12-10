@@ -2,10 +2,7 @@
 const assert = require('assert');
 const R = require('../public/js/rmonitor.js');
 const RV = require('../public/js/strategy-rivals.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e.stack || e.message)); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const { fmt, mini, lapsOf, mark } = require('./mini-session.js');
 const GREEN_LOSS = 75000;
@@ -544,4 +541,4 @@ test('time left: the flag time when given, else Race Monitor\'s time to go, else
 	assert.strictEqual(flag, onlySheet, 'a flag time of an hour from now is the same hour');
 });
 
-console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));
+done();

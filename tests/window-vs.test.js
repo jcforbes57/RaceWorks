@@ -2,10 +2,7 @@
 const assert = require('assert');
 const WV = require('../public/js/window-vs.js');
 const R = require('../public/js/rmonitor.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 function session() {
 	const s = new R.Session();
 	s.classes = { a: 'GTO' };
@@ -77,4 +74,4 @@ test('a window set to a car lists it among its choices, selected', () => {
 	assert.strictEqual(WV.items({ set: 'near' }, '').length, 6);
 });
 
-console.log(passed + ' passed');
+done();

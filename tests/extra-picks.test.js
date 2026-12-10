@@ -1,10 +1,7 @@
 // Tests for public/js/extra-picks.js: the windows' extra drivers and cars, kept per event. Run: node tests/extra-picks.test.js
 const assert = require('assert');
 const XP = require('../public/js/extra-picks.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const E1 = '01a229e5-92f3-795d-a429-787bf4bc880d';
 const E2 = '01a24b77-de3b-7fc6-94db-bb87317cb4d7';
 const ev = (i) => '01a229e5-92f3-795d-a429-' + String(i).padStart(12, '0');
@@ -37,4 +34,4 @@ test('write: at most MAX_EVENTS events (the oldest go) and MAX_PICKS of a kind',
 	assert.strictEqual(XP.write({}, E1, { cars: many })[E1].cars.length, XP.MAX_PICKS);
 });
 
-console.log(passed + ' passed');
+done();

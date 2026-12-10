@@ -1,10 +1,7 @@
 // Tests for public/js/sheet-hub.js: the in-page bus (topics, last values). Run: node tests/sheet-hub.test.js
 const assert = require('assert');
 const H = require('../public/js/sheet-hub.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 test('a subscriber gets the last value at once, then every publish; off() stops it', () => {
 	const hub = H.create({ key: 'p1' });
@@ -42,4 +39,4 @@ test('nothing crosses tabs: no channel, no lock, no leader (every tab polls and 
 	assert.ok(!/BroadcastChannel|navigator\.locks/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')), 'no cross-tab code');
 });
 
-console.log(passed + ' passed');
+done();

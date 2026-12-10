@@ -2,10 +2,7 @@
 // Run: node tests/stream.test.js
 const assert = require('assert');
 const C = require('../public/js/stream-core.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const NOW = Date.parse('2026-12-07T13:00:00Z');
 const iso = (s) => new Date(NOW - s * 1000).toISOString();
@@ -258,4 +255,4 @@ test('ago: seconds, minutes, hours', () => {
 	assert.strictEqual(C.ago(null), 'never');
 });
 
-console.log(passed + ' passed');
+done();

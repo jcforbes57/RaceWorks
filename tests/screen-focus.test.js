@@ -2,10 +2,7 @@
 const assert = require('assert');
 const F = require('../public/js/screen-focus.js');
 const R = require('../public/js/rmonitor.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 // Class A: 1, 2, 3, 4, 5, 6 in that order; class B: 50, 51.
 function session() {
 	const s = new R.Session();
@@ -118,4 +115,4 @@ test('cleanOverride and effectiveSet', () => {
 	assert.strictEqual(F.effectiveSet({ set: 'field' }, 'none'), 'none');
 });
 
-console.log(passed + ' passed');
+done();

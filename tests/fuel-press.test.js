@@ -1,10 +1,7 @@
 // Tests for public/js/fuel-press.js: the Refuelled now / Undo buttons' presses. Run: node tests/fuel-press.test.js
 const assert = require('assert');
 const P = require('../public/js/fuel-press.js');
-let passed = 0;
-async function test(name, fn) {
-	try { await fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const tick = () => new Promise((r) => setImmediate(r));
 
 /** A presser whose posts the test answers by hand. */
@@ -151,5 +148,5 @@ const timeout = () => Object.assign(new Error('No answer in 20 s'), { timeout: t
 		assert.strictEqual(r.said.length, 2);
 	});
 
-	console.log(passed + ' passed');
+	await done();
 })();

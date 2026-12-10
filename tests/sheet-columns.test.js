@@ -5,10 +5,7 @@ const C = require('../public/js/sheet-columns.js');
 const K = require('../public/js/sheet-kit.js');
 const S = require('../public/js/strategy-engine.js');
 const L = require('../public/js/sheet-layout.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const boot = { units: { fuel: 'L', litresPerUnit: 1, pressure: 'kPa', kpaPerUnit: 1, temp: 'C' }, drivers: [{ id: 'p1', name: 'Max' }],
 	tires: { positions: ['FL', 'FR', 'RL', 'RR'], sets: [], tires: [] } };
 function columns(mode, thresholds, plan) {
@@ -73,4 +70,4 @@ test('the CSV quotes a value holding a quote, comma or line break, and writes no
 	assert.strictEqual(text, 'Lap,"Note, short"\n"say ""hi""",\n"1\n2",3');
 });
 
-console.log(passed + ' passed');
+done();

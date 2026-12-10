@@ -1,11 +1,7 @@
 // Tests for public/js/pit-ghost-core.js (the Pit ghost window's strip and track ghost). Run: node tests/pit-ghost-core.test.js
 const assert = require('assert');
 const P = require('../public/js/pit-ghost-core.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
-function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + ' expected ' + b + ' ±' + tol + ', got ' + a); }
+const { test, done, near } = require('./_harness.js');
 const rel = (...pairs) => pairs.map(([car, s]) => ({ car, gapMs: s * 1000 }));
 const ids = (row) => row.items.map((i) => i.kind === 'car' ? i.car : i.kind === 'ghost' ? 'ghost:' + i.id : i.kind);
 const G = (id, s) => ({ id, lossMs: s * 1000 });
@@ -446,4 +442,4 @@ test('readPick: laps from 1 to 50, rounded; anything else is 5; nothing saved is
 	assert.deepStrictEqual(P.readPick({ on: 'now' }), { on: ['now', 'yellow', 'laps'], laps: 5 });
 });
 
-console.log(passed + ' passed');
+done();

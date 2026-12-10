@@ -2,10 +2,7 @@
 'use strict';
 const assert = require('assert');
 const R = require('../public/js/sheet-race-core.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const lap = (ms, flag, extra) => Object.assign({ lap_ms: ms, flag: flag || 'G' }, extra || {});
 
 test('the expected lap weights the last three green laps 3, 2, 1, newest first', () => {
@@ -52,4 +49,4 @@ test('the last crossing is the last real lap\'s, and null before the first', () 
 	assert.strictEqual(R.lastCrossingMs([{ elapsedMs: 100000, predicted: true }], 5000), null);
 });
 
-console.log(passed + ' passed');
+done();

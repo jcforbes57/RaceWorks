@@ -3,10 +3,7 @@
 const assert = require('assert');
 const FR = require('../public/js/field-race.js');
 const { mini, lapsOf, mark } = require('./mini-session.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e.stack || e.message)); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const laps = (n, f) => Array.from({ length: n }, (_, k) => f(k + 1));
 
 // Us at 100 s a lap; them closing 1 s a lap: their first lap is first1 ms, then 99 s.
@@ -577,4 +574,4 @@ test('catch points: where on the lap each reaches us, wrapped past the line; our
 	assert.strictEqual(FR.catchPoints(s, '979', U + 50000, null).from, 'timing');
 });
 
-console.log(passed + ' passed');
+done();

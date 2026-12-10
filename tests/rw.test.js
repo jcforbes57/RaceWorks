@@ -4,10 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 // rw.js loaded into a page with no DOM to speak of: every element is a stand-in that accepts anything.
 function load() {
@@ -57,4 +54,4 @@ test('needs: asking again after the global arrives is true and logs nothing more
 	assert.strictEqual(warnings.length, 1);
 });
 
-console.log(passed + ' passed');
+done();

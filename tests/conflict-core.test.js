@@ -4,10 +4,7 @@
 const assert = require('assert');
 const C = require('../public/js/conflict-core.js');
 
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e.stack || e.message)); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const conflict = (over) => Object.assign({
 	record: { type: 'lap', id: 'lap-1', label: 'Lap 12' }, rev: 4, by: { name: 'Cody' }, at_ms: 1000, now_ms: 9000, kind: 'edit',
@@ -192,6 +189,4 @@ test('save: a 409 with conflicts is handed to onConflict and resolves; other fai
 	await assert.rejects(C.save(() => Promise.reject(Object.assign(new Error('other'), { status: 409, data: { error: 'Another screen or the bridge is sending this car\'s official laps.', code: 'not_writer' } })), '/u', {}, {}), /other/);
 });
 
-process.on('beforeExit', () => {
-	if (!process.exitCode) { console.log(passed + ' conflict-core tests passed'); }
-});
+done('conflict-core tests');

@@ -3,11 +3,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const T = require('../public/js/track-map-core.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
-function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + ' expected ' + b + ' ±' + tol + ', got ' + a); }
+const { test, done, near } = require('./_harness.js');
 
 // A 1000 m × 500 m rectangle on the equator (no longitude squeeze): 3000 m round,
 // starting at the south-west corner and running east first.
@@ -343,4 +339,4 @@ test('pitSide: the column goes where the outline leaves room', () => {
 	assert.strictEqual(T.pitSide({ w: 0, h: 0 }, { w: 1, h: 1 }), 'right');
 });
 
-console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));
+done();

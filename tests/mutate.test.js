@@ -6,10 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 if (spawnSync('python3', ['--version']).status !== 0 || spawnSync('git', ['--version']).status !== 0) {
 	console.log('SKIP mutate.py tests: python3 and git are needed');
@@ -66,4 +63,4 @@ test('--list prints the mutants without running them', () => {
 	assert.ok(!/KILLED|SURVIVED/.test(r.out), r.out);
 });
 
-console.log(passed + ' passed');
+done();

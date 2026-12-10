@@ -7,10 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const acorn = require('../vendor/node_modules/acorn');
 const escope = require('../vendor/node_modules/eslint-scope');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('../_harness.js');
+const { walk } = require('../_tree.js');
 
 // The language's and the browser's globals the scripts use, and Node's for the UMD branch that loads a core in tests.
 const PLATFORM = new Set([
@@ -44,12 +42,7 @@ const unknown = (free, known) => Object.keys(free).filter((n) => !known.has(n)).
 function scripts() {
 	const root = path.join(__dirname, '../../public/js');
 	const sources = {};
-	(function walk(dir) {
-		for (const f of fs.readdirSync(dir)) {
-			const p = path.join(dir, f);
-			if (fs.statSync(p).isDirectory()) { walk(p); } else if (f.endsWith('.js')) { sources[path.relative(root, p)] = fs.readFileSync(p, 'utf8'); }
-		}
-	}(root));
+	walk(root, { keep: (p) => p.endsWith('.js'), skip: [] }).forEach((p) => { sources[path.relative(root, p)] = fs.readFileSync(p, 'utf8'); });
 	return sources;
 }
 
@@ -75,4 +68,4 @@ test('each RaceWorks module read as a bare name is set by a file in public/js', 
 	assert.deepStrictEqual(PROJECT.filter((n) => !new RegExp('\\b(window|root|self)\\.' + n + '\\s*=').test(all)), []);
 });
 
-console.log(passed + ' passed');
+done();
