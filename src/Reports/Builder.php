@@ -15,6 +15,8 @@ final class Builder {
 	public const MAX_SERIES = 8;
 	public const BEST_SO_FAR = 'Best so far';
 
+	/** A row with no lap number that is still a lap: an out, in or pit lap the logger didn't number. */
+	public const NAMED_LAP = '/\b(out|in)\s*-?\s*lap\b|\bpit\b|\bbox\b/i';
 	private const NOT_TIMED = '/\b(out|in)\s*-?\s*lap\b|\bpit\b|\bbox\b/i';
 	private const IN_LAP = '/\bin\s*-?\s*lap\b|\bpit\b|\bbox\b/i';
 
@@ -47,7 +49,9 @@ final class Builder {
 				$n += count($st['rows']);
 			}
 			foreach ($s['rows'] as $i => $r) {
-				$x = $event ? $x + 1 : ($r['lap'] ?? $i + 1);
+				// A lap's own number, but never back past the last: a row with no number (or a stint the
+				// logger didn't number on) comes next, so the laps read left to right.
+				$x = !$event && $r['lap'] !== null && $r['lap'] > $x ? (int) $r['lap'] : $x + 1;
 				$values = [];
 				foreach ($map as $channel => $col) {
 					if (isset($r['values'][$col])) {
@@ -78,11 +82,25 @@ final class Builder {
 		$setAside = [];
 		foreach ($points as &$p) {
 			if (isset($junk[$p['x']])) {
-				$setAside[] = ['label' => $p['label'], 'seconds' => $p['values'][$lapTime]];
+				$setAside[] = ['label' => $p['label'], 'seconds' => $p['values'][$lapTime], 'name' => $lapTime];
 				unset($p['values'][$lapTime]);
 			}
 		}
 		unset($p);
+		// Any other lap time channel (the logger's own, in seconds) gets the same: a 0:00 lap is a glitch there too.
+		foreach ($layout->channels as $c) {
+			if ($c['name'] === $lapTime || !isset($matched[$c['name']]) || !Layout::isLapTime($c)) {
+				continue;
+			}
+			$otherJunk = self::fastLaps($points, $c['name'])[2];
+			foreach ($points as &$p) {
+				if (isset($otherJunk[$p['x']], $p['values'][$c['name']])) {
+					$setAside[] = ['label' => $p['label'], 'seconds' => $p['values'][$c['name']], 'name' => $c['name']];
+					unset($p['values'][$c['name']]);
+				}
+			}
+			unset($p);
+		}
 		$fast = null;
 		foreach ($fastBySession as $f) {
 			if ($fast === null || $f['seconds'] < $fast['seconds']) {

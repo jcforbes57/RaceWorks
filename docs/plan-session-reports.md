@@ -20,7 +20,10 @@ runs (the logger's `block`s, where its lap count restarted) are used unless unti
 holds another session's run can leave it out. The runs are read in order as one session: a run whose laps
 restart is renumbered to carry on from the last (`Source::renumber`, label too: "1 (Out Lap)" becomes
 "13 (Out Lap)"); one the logger kept counting is left alone. With two or more runs each is a band ("Stint k")
-on the charts, with its own fast lap. On the event report a session stays one band, and the Builder's `breaks`
+on the charts, with its own fast lap. A row with no lap number in a run that numbers its laps (engine on to the first
+line crossing) isn't a lap: `Source` leaves it out and counts it (`unnumbered`); one labelled as an out or in lap
+stays. The Builder never lets x run back, so a row with no number comes next. Every lap time channel (`Layout::isLapTime`)
+has its glitch laps set aside, not just the layout's main one. On the event report a session stays one band, and the Builder's `breaks`
 (each session's and each stint's first lap) start a new line, so none is drawn across a stop.
 
 ## Layouts: the mapping, per car
@@ -35,7 +38,7 @@ A **report layout** (Settings → Reports) is a list of channels. Each channel r
 | Group | The report section it appears in ("Tires"). Sections come in the order their first channel is listed |
 | Show as | Line, dashed line, steps (its own small chart, for settings like ABS or TC), a tile (highest, lowest, last with change), table only, or not shown |
 | Corner | FL/FR/RL/RR: fixed colours on every chart, and a corner grid ("on fast lap", "peak") |
-| Valid range | min/max: a reading outside is no reading (a TPMS sensor not reading sends 6+ bar). Blank: a corner tire channel defaults by unit (`Layout::TIRE_MAX`: 75 psi, 5.2 bar, 520 kPa, 150 °C, 300 °F), others no limit. The Builder drops those readings and lists them (`no_reading`) |
+| Valid range | min/max: a reading outside is no reading (a TPMS sensor not reading sends 6+ bar). Blank: a corner tire channel defaults by unit (`Layout::TIRE_MAX`: 75 psi, 5.2 bar, 520 kPa, 150 °C, 300 °F), a speed by unit (`SPEED_MAX`: 400 kph, 250 mph), others no limit. The Builder drops those readings and lists them (`no_reading`) |
 
 A layout is assigned to one or more cars (`assets.report_layout_id`): cars that share a data system share a
 layout, which is what "groupable" means here. A car with no layout gets one guessed from the import's column
