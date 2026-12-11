@@ -21,6 +21,9 @@ use RaceWorks\SetupSheet;
  * be bookmarked and the back button works.
  */
 final class EventsController {
+	/** The race report's drivers table: a driver with fewer laps than this (a few laps to close a race) is left out by default. */
+	public const DRIVER_MIN_LAPS = 10;
+
 	public function index(Request $request): string {
 		$today = Time::local(Time::nowUtc(), tz(), 'Y-m-d');
 		$rows = scope()->all(
@@ -466,6 +469,8 @@ final class EventsController {
 			'ours' => $ours,
 			'final' => $data['field']['final'] ?? null,
 			'hasPits' => ($data['pits'] ?? null) !== null,
+			// The drivers table shows those with at least this many laps (?laps=, 10 by default).
+			'minLaps' => is_numeric($request->query('laps', '')) ? max(0, min(9999, (int) $request->query('laps'))) : self::DRIVER_MIN_LAPS,
 		]);
 	}
 

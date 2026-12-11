@@ -645,6 +645,19 @@ check(substr_count($rrPitSvg, 'class="rpt-row-label') === 4 && substr_count($rrP
 $rrRed = $rrPit;
 $rrRed['cars'][3]['stops'][0]['pitLane'] = 1011400;   // a red flag held in the lane: 16:51.4
 check(str_contains(\RaceWorks\Reports\RaceChart::pitStops($rrRed), 'rpt-pit-over') && str_contains(\RaceWorks\Reports\RaceChart::pitStops($rrRed), '16:51.4 in the pit lane'), 'pit chart: a stop far past the rest is an arrow off the end, its time in the hover');
+$rrPage = fn (?int $min) => partial('reports/race', ['event' => ['id' => 'e1'], 'pick' => ['event' => 'a', 'session' => 'b'], 'race' => $rr, 'sessions' => ['a:b' => ['name' => 'Race 2', 'sheets' => []]], 'ours' => '979', 'final' => true, 'hasPits' => true] + ($min === null ? [] : ['minLaps' => $min]));
+$rrDrvAll = count($rr['drivers']);
+$rrDrv10 = count(array_filter($rr['drivers'], fn ($d) => $d['laps'] >= 10));
+$rrHtml = $rrPage(null);
+preg_match_all('/<tr data-laps="(\d+)"[^>]*?( hidden)?>/', $rrHtml, $rrRows, PREG_SET_ORDER);
+$rrHiddenOk = count($rrRows) === $rrDrvAll;
+foreach ($rrRows as $m) {
+	$rrHiddenOk = $rrHiddenOk && (((int) $m[1] < 10) === isset($m[2]));
+}
+check($rrDrv10 < $rrDrvAll && $rrHiddenOk && str_contains($rrHtml, $rrDrv10 . ' of ' . $rrDrvAll . '</span> drivers') && str_contains($rrHtml, 'name="laps" min="0" max="9999" step="1" value="10"'), 'race report drivers: at least 10 laps by default, the others hidden (not removed: the filter can bring them back), with the count');
+$rrHtml0 = $rrPage(0);
+check(!str_contains($rrHtml0, ' hidden><td>') && str_contains($rrHtml0, $rrDrvAll . ' of ' . $rrDrvAll . '</span>') && str_contains($rrHtml0, 'type="hidden" name="laps" value="0" data-laps-copy'), 'race report drivers: ?laps=0 shows every driver, and the session form keeps the number');
+check(str_contains($rrPage(9999), 'data-none-for="rpt-drivers">No driver did that many laps.'), 'race report drivers: a number no driver reached says so');
 $rrOther = \RaceWorks\Reports\Race::analyse($rrField, null, '979', 'GTU');
 check($rrOther['class'] === 'GTU' && $rrOther['compare'] === null, 'race report: another class can be shown; our car isn\'t in it, so no comparison');
 check(\RaceWorks\Reports\Race::analyse([], null, null)['empty'] === true, 'race report: no laps, no report (not an error)');
