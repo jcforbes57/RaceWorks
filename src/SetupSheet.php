@@ -178,17 +178,25 @@ TXT;
 
 	/**
 	 * For setups in order, the cells that changed: a value that differs from the last value that cell had in an
-	 * earlier setup. A blank is never a change (a tech check that measured only camber changes nothing else), and
-	 * the first value a cell gets is not one either.
+	 * earlier setup (or baseline). A blank is never a change, and the first value a cell gets is not one either.
+	 * A setdown is compared with the setup before it, but the next setup is compared with that setup, not with the
+	 * setdown: a setdown measures what a session did, a setup is what the crew set. A tech check is a record for the
+	 * scrutineers: it shows no changes and is never compared against.
 	 *
 	 * @param list<array> $valuesList each setup's values, oldest first
+	 * @param list<string> $kinds each one's kind (setup, baseline, setdown, tech); missing means setup
 	 * @return list<array<string, string>> per setup, "key|slot" => the value it changed from
 	 */
-	public static function changesAlong(array $sections, array $valuesList): array {
+	public static function changesAlong(array $sections, array $valuesList, array $kinds = []): array {
 		$last = [];
 		$out = [];
-		foreach ($valuesList as $values) {
+		foreach ($valuesList as $i => $values) {
+			$kind = $kinds[$i] ?? 'setup';
 			$changed = [];
+			if ($kind === 'tech') {
+				$out[] = $changed;
+				continue;
+			}
 			foreach ($sections as $section) {
 				foreach ($section['fields'] as $field) {
 					foreach (self::slots($field) as $slot) {
@@ -200,7 +208,9 @@ TXT;
 						if (isset($last[$cell]) && $last[$cell] !== $v) {
 							$changed[$cell] = $last[$cell];
 						}
-						$last[$cell] = $v;
+						if ($kind !== 'setdown') {
+							$last[$cell] = $v;
+						}
 					}
 				}
 			}

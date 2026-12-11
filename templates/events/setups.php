@@ -44,7 +44,7 @@ $latest = $setups ? $setups[$n - 1] : null;
 			<a class="btn btn-primary" href="<?= e(url('/setups/new', ['based_on' => $latest['id']])) ?>">Change from <?= e($latest['name']) ?></a>
 		<?php endif; ?>
 		<button type="button" class="btn" onclick="window.print()">Print</button>
-		<span class="hint">Highlighted: changed since the last time that value was recorded. Blanks aren't changes.</span>
+		<span class="hint">Highlighted: changed from the setup before. A setdown is compared with its setup; tech checks aren't compared. Blanks aren't changes.</span>
 	</div>
 
 	<div class="table-scroll es-scroll">
@@ -57,7 +57,7 @@ $latest = $setups ? $setups[$n - 1] : null;
 						<a href="<?= e(url('/setups/' . $s['id'])) ?>"><?= e($s['name']) ?></a>
 						<div class="es-sub"><?= e(SetupsController::KIND_LABELS[$s['kind']] ?? '') ?> · <?= e(fmt_dt($s['created_at'], $event['zone'] ?? null, 'D g:i A')) ?></div>
 						<?php $count = count($changed[$i]); ?>
-						<div class="es-sub"><?= $i === 0 ? 'first here' : ($count ? e(plural($count, 'change')) : 'no changes') ?></div>
+						<div class="es-sub"><?= $s['kind'] === 'tech' ? 'as measured' : ($i === 0 ? 'first here' : ($count ? e(plural($count, 'change')) : 'no changes')) ?></div>
 					</th>
 				<?php endforeach; ?>
 				<th class="es-unit"></th>

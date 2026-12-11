@@ -541,6 +541,14 @@ $spAlong = \RaceWorks\SetupSheet::changesAlong($spSheet, [
 	['alignment.camber' => ['FL' => '-4.13', 'RL' => '-3.3'], 'aero.rear-wing' => '8', 'weights.ballast' => '20'],
 ]);
 check($spAlong[0] === [] && $spAlong[1] === ['alignment.camber|FL' => '-4.1'] && $spAlong[2] === ['aero.rear-wing|' => '7'], 'setups side by side: a change is a value unlike the last one recorded for that cell; blanks and first values are not changes');
+$spKinds = \RaceWorks\SetupSheet::changesAlong($spSheet, [
+	['alignment.camber' => ['FL' => '-4.1'], 'aero.rear-wing' => '7'],   // setup
+	['alignment.camber' => ['FL' => '-4.13']],                           // tech: measured, never highlighted
+	['alignment.camber' => ['FL' => '-4.0']],                            // setdown: against the setup
+	['alignment.camber' => ['FL' => '-4.1'], 'aero.rear-wing' => '8'],   // setup: against the setup, not the setdown
+	['alignment.camber' => ['FL' => '-3.9']],                            // setdown: against the newest setup
+], ['setup', 'tech', 'setdown', 'setup', 'setdown']);
+check($spKinds[1] === [] && $spKinds[2] === ['alignment.camber|FL' => '-4.1'] && $spKinds[3] === ['aero.rear-wing|' => '7'] && $spKinds[4] === ['alignment.camber|FL' => '-4.1'], 'setups side by side: tech checks show no changes and aren\'t compared against; a setdown is compared with its setup, and the next setup with the setup, not the setdown');
 
 // ── Fuel jugs (the "Pit stop gas jug weights" sheet's own numbers) ───────────
 $lb = fn (float $v) => Units::toKg($v, 'lb');

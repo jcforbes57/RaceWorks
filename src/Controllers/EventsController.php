@@ -522,7 +522,7 @@ final class EventsController {
 			'setups' => $setups,
 			'sections' => $sections,
 			'values' => $values,
-			'changed' => SetupSheet::changesAlong($sections, $values),
+			'changed' => SetupSheet::changesAlong($sections, $values, array_column($setups, 'kind')),
 		]);
 	}
 
