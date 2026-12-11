@@ -411,14 +411,21 @@ final class EventsController {
 		$report = null;
 		$layout = null;
 		$layoutRow = null;
+		$sessions = [];
 		if ($pick !== null) {
-			$sessions = array_values(array_filter(array_map(fn ($p) => $src->session($p), $pick['plans'])));
-			[$layout, $layoutRow] = $src->layout($pick['car'], array_values(array_unique(array_merge(...array_column($sessions, 'columns')))));
-			$report = \RaceWorks\Reports\Builder::build($layout, $sessions, true);
+			foreach ($pick['plans'] as $p) {
+				$sessions[$p['id']] = $src->session($p);
+			}
+			$withData = array_values(array_filter($sessions, fn ($s) => $s !== null && $s['rows']));
+			if ($withData) {
+				[$layout, $layoutRow] = $src->layout($pick['car'], array_values(array_unique(array_merge(...array_column($withData, 'columns')))));
+				$report = \RaceWorks\Reports\Builder::build($layout, $withData, true);
+			}
 		}
 		return $this->page($event, 'report', 'reports/event', [
 			'cars' => $cars,
 			'pick' => $pick,
+			'sessions' => $sessions,
 			'report' => $report,
 			'layout' => $layout,
 			'layoutRow' => $layoutRow,

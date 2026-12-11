@@ -85,8 +85,8 @@ final class Chart {
 				$o[] = '<text class="rpt-mark rpt-mark-fast" x="' . $px . '" y="' . (self::T - 6) . '" text-anchor="middle">Fast</text>';
 			}
 		}
-		// The lines. A gap in the data, or a new session, starts a new line.
-		$starts = array_flip(array_column($report['bands'], 'from'));
+		// The lines. A gap in the data, a new session or a new stint (the engine off) starts a new line.
+		$starts = array_flip($report['breaks'] ?? array_column($report['bands'], 'from'));
 		$clip = 'rpt-clip' . (++self::$clips);
 		$o[] = '<clipPath id="' . $clip . '"><rect x="' . self::L . '" y="' . (self::T - 2) . '" width="' . $plotW . '" height="' . self::n($plotB - self::T + 4) . '"/></clipPath><g clip-path="url(#' . $clip . ')">';
 		foreach ($chart['series'] as $s) {

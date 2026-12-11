@@ -12,25 +12,17 @@ if ($report !== null) {
 }
 ?>
 <?= page_head('Data report', [[$event['name'], '/events/' . $event['id'] . '/schedule'], [$plan['name'], $planUrl]], [
-	'meta' => e($plan['name']) . ($session ? ' <span class="sep">/</span>' . e($session['source']) . ' <span class="sep">/</span><a href="' . e(url($planUrl . '/logger')) . '">Logger data</a>' : ''),
+	'meta' => e($plan['name']) . ($car ? ' <span class="sep">/</span>' . e(($car['race_number'] ? '#' . $car['race_number'] . ' ' : '') . $car['nickname']) : ''),
 	'actions' => $actions,
 ]) ?>
 
 <?php if ($session === null): ?>
-	<p class="lead">A report is drawn from the logger's lap statistics for this session: one row per lap, one column per channel.</p>
-	<?php if (can('strategy.edit')): ?>
-		<form method="post" action="<?= e(url($planUrl . '/logger')) ?>" enctype="multipart/form-data" class="inline-fields">
-			<?= csrf_field() ?>
-			<input type="hidden" name="return" value="report">
-			<div class="field"><label for="csv">Logger CSV</label><input type="file" id="csv" name="csv" accept=".csv,.txt,text/csv" required></div>
-			<div class="field tiny"><button type="submit" class="btn btn-primary">Upload</button></div>
-		</form>
-		<p class="hint">The same import shows on the run sheet's lap table (Logger data).</p>
-	<?php else: ?>
-		<p class="empty">No logger data for this session yet.</p>
-	<?php endif; ?>
+	<p class="lead">A report is drawn from the logger's lap statistics for this session: upload the export to see it.</p>
+<?php endif; ?>
+<div class="no-print"><?= partial('reports/_upload', ['plan' => $plan, 'session' => $session]) ?></div>
+<?php if ($session === null): ?>
 <?php elseif (!$session['rows']): ?>
-	<p class="empty">The import has no laps. <a href="<?= e(url($planUrl . '/logger')) ?>">Check the logger data</a>.</p>
+	<p class="empty">The runs chosen have no laps.</p>
 <?php else: ?>
 	<?php
 	$fast = $report['fast'];

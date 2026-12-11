@@ -262,6 +262,8 @@ return function (Router $r): void {
 	$r->post('/strategy/{id}/fuel-plan', [Strategy\SettingsController::class, 'saveFuelPlan'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/retired', [Strategy\SettingsController::class, 'saveRetired'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/report', [ReportsController::class, 'session']);
+	$r->post('/strategy/{id}/report', [ReportsController::class, 'upload'], ['perm' => 'strategy.edit']);
+	$r->post('/strategy/{id}/report/delete', [ReportsController::class, 'deleteUpload'], ['perm' => 'strategy.edit']);
 	$r->get('/strategy/{id}/logger', [Strategy\LoggerController::class, 'logger']);
 	$r->post('/strategy/{id}/logger', [Strategy\LoggerController::class, 'logger'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/telemetry', [Strategy\FillController::class, 'telemetry'], ['perm' => 'strategy.edit']);

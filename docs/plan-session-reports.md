@@ -5,10 +5,23 @@ logger's per-lap export, for one session or for a car's whole event.
 
 ## Where the data comes from
 
-The run sheet's **Logger data** import (`strategy_logger`, `LoggerImport`). That export is already "lap
-statistics": one row per lap, one column per channel, each channel already reduced to a per-lap figure by
-the data system (`ecu_tmot (°C)mean`, `VehicleSpeed max`). So a report never aggregates; it maps and draws.
-One upload serves both the lap table on the sheet and the report.
+The logger's per-lap export, uploaded **for the report** (`report_uploads`, migration 066; parsed by
+`LoggerImport`). That export is already "lap statistics": one row per lap, one column per channel, each
+channel already reduced to a per-lap figure by the data system (`ecu_tmot (°C)mean`, `VehicleSpeed max`).
+So a report never aggregates; it maps and draws.
+
+The report's upload is its own: the run sheet never reads it, so uploading after the session doesn't change
+the sheet's lap table. Upload it on the session's report page or on the event's **Data** tab, which lists
+every session (run sheet) at the event with an upload for each. A session with no upload of its own uses the
+run sheet's **Logger data** import (`strategy_logger`) if it has one, and the report says which it is reading.
+A session can have several uploads: a race comes off the logger a stint at a time, and any session splits
+where the engine was off. They're ordered by `seq` (name order on upload, then moved by hand). Each file's
+runs (the logger's `block`s, where its lap count restarted) are used unless unticked, so a file that also
+holds another session's run can leave it out. The runs are read in order as one session: a run whose laps
+restart is renumbered to carry on from the last (`Source::renumber`, label too: "1 (Out Lap)" becomes
+"13 (Out Lap)"); one the logger kept counting is left alone. With two or more runs each is a band ("Stint k")
+on the charts, with its own fast lap. On the event report a session stays one band, and the Builder's `breaks`
+(each session's and each stint's first lap) start a new line, so none is drawn across a stop.
 
 ## Layouts: the mapping, per car
 

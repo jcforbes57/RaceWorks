@@ -20,27 +20,20 @@ final class LoggerController {
 			require_can('strategy.edit');
 			$file = $request->file('csv');
 			if ($file !== null) {
-				$text = ($file['error'] ?? 1) === UPLOAD_ERR_OK && $file['size'] <= 4_000_000 ? (string) file_get_contents($file['tmp_name']) : '';
-				if (!mb_check_encoding($text, 'UTF-8')) {
-					$text = mb_convert_encoding($text, 'UTF-8', 'Windows-1252');
-				}
-				$parsed = \RaceWorks\LoggerImport::parse($text);
-				if (!$parsed['columns'] || !$parsed['blocks']) {
-					$error = 'No laps found. Export lap statistics as CSV: one row per lap, a lap number column, one column per channel.';
+				$data = \RaceWorks\LoggerImport::fromUpload($file);
+				if ($data === null) {
+					$error = \RaceWorks\LoggerImport::NO_LAPS;
 				} else {
-					$data = [
-						'source_name' => mb_substr((string) ($file['name'] ?? 'logger.csv'), 0, 160),
-						'columns_json' => json_encode(['columns' => $parsed['columns'], 'block' => count($parsed['blocks']) - 1, 'lap_column' => $parsed['lapColumn']], JSON_UNESCAPED_UNICODE),
-						'rows_json' => json_encode($parsed['blocks'], JSON_UNESCAPED_UNICODE),
-					];
+					$blocks = $data['blocks'];
+					unset($data['blocks']);
 					if ($row) {
 						scope()->update('strategy_logger', $row['id'], $data);
 					} else {
 						scope()->insert('strategy_logger', $data + ['plan_id' => $id]);
 					}
 					$this->bumpPlan($id);
-					flash(count($parsed['blocks']) > 1 ? 'Imported. The file has ' . count($parsed['blocks']) . ' sessions: check the right one is chosen.' : 'Imported.');
-					return redirect('/strategy/' . $id . ($request->post('return') === 'report' ? '/report' : '/logger'));
+					flash($blocks > 1 ? 'Imported. The file has ' . $blocks . ' sessions: check the right one is chosen.' : 'Imported.');
+					return redirect('/strategy/' . $id . '/logger');
 				}
 			} elseif (!$row) {
 				// Live from telemetry: pick from the session's channels.

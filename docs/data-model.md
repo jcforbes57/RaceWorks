@@ -155,14 +155,15 @@ checklist_items   section, label, spec (JSON), status ok | not_ok | na, value_js
 
 Checklist links write into run sheets: pumpout → previous run sheet of the same car (`pumpout_l`), fuel_next → this run sheet's `start_fuel_l`, tires_next → `start_tires`, pressures_next → run 1's `start.cold` in `strategy_runs`.
 
-## Session data reports (065)
+## Session data reports (065, 066)
 
 ```
 report_layouts    name, lap_time_channel, channels_json [{name, columns[], unit, group, show, corner, decimals}]
 assets.report_layout_id   the layout the car's reports use (none: one is guessed from the export's columns)
+report_uploads    plan_id, seq (order in the session: stint files), source_name (a same-name upload replaces in place), columns_json {columns, use: runs used (none = all), lap_column}, rows_json (every run in the file)
 ```
 
-Reports read `strategy_logger` (the run sheet's import, its chosen block); nothing is stored per report. `src/Reports/` has the layout (`Layout`), the report as data (`Builder`), the SVG charts (`Chart`) and the queries (`Source`). docs/plan-session-reports.md has the design.
+A report reads its own uploads (`report_uploads`, in seq order, each file's used runs, laps renumbered on through the session; each run a stint/band), which the run sheet never reads; with none, the run sheet's Logger data import (`strategy_logger`). `src/Reports/` has the layout (`Layout`), the report as data (`Builder`), the SVG charts (`Chart`) and the queries (`Source`). docs/plan-session-reports.md has the design.
 
 ## Telemetry (020)
 
