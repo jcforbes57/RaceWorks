@@ -2325,6 +2325,23 @@ tr.rpt-fast-row th, tr.rpt-fast-row td { background: var(--green-tint); }
 .rpt-channels input, .rpt-channels select { width: 100%; min-width: 7rem; padding: 5px 6px; }
 .rpt-channels td.tiny input { min-width: 4.5rem; }
 .rpt-channels tr.rpt-new td { background: var(--yellow-tint); }
+.rpt-muted { stroke-width: 1; stroke-opacity: 0.35; }
+.rpt-key-muted::before { border-top-width: 1px; opacity: 0.6; }
+.rpt-key-caution::before { height: 10px; border: 0; background: var(--yellow); opacity: 0.35; width: 12px; }
+.rpt-caution { fill: var(--yellow); fill-opacity: 0.14; }
+.rpt-red-flag { fill: var(--red); fill-opacity: 0.2; }
+.rpt-stint { fill-opacity: 0.3; stroke-width: 1; }
+.rpt-stint-muted { fill-opacity: 0.18; stroke-opacity: 0.5; }
+.rpt-svg .rpt-stint-text { fill: var(--text); font-size: 10px; pointer-events: none; }
+.rpt-svg .rpt-row-label { fill: var(--text-2); font: 11px var(--mono); }
+.rpt-svg .rpt-ours { fill: var(--text); font-weight: 700; }
+.rpt-strategy { min-width: 760px; }
+.rpt-verdict { font-size: 1rem; margin: 0 0 10px; }
+.rpt-compare { max-width: 760px; }
+.rpt-compare tfoot th, .rpt-compare tfoot td { border-top: 1px solid var(--line-strong); }
+tr.rpt-ours-row td, tr.rpt-ours-row th { background: var(--green-tint); }
+.rpt-stop { display: inline-block; margin: 1px 8px 1px 0; white-space: nowrap; font: 0.78rem var(--mono); }
+.rpt-stop-caution { background: var(--yellow-tint); border-radius: var(--radius); padding: 0 4px; }
 @media print {
 	:root {
 		--rpt-0: #257de0; --rpt-1: #f47230; --rpt-2: #00b894; --rpt-3: #f2a600;
@@ -2342,5 +2359,9 @@ tr.rpt-fast-row th, tr.rpt-fast-row td { background: var(--green-tint); }
 	.rpt-figure figcaption, .rpt-tile-name, .rpt-tile-sub, .rpt-corners-head, .rpt-corner-name, .rpt-corner-at, .rpt-head dt, .rpt-unit, .hint { color: #444; }
 	.rpt-bar, .rpt-mapping, .rpt-tip, .notice { display: none !important; }
 	.rpt-laps summary { display: none; }
-	tr.rpt-fast-row th, tr.rpt-fast-row td { background: #eee !important; }
+	tr.rpt-fast-row th, tr.rpt-fast-row td, tr.rpt-ours-row th, tr.rpt-ours-row td { background: #eee !important; }
+	.rpt-caution { fill-opacity: 0.25; }
+	.rpt-svg .rpt-stint-text, .rpt-svg .rpt-ours { fill: #000; }
+	.rpt-svg .rpt-row-label { fill: #333; }
+	.rpt-stop-caution { background: #f6eec8; }
 }

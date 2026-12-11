@@ -10,6 +10,7 @@ $tabs = [
 	'notes' => [$base . '/notes', 'Notes'],
 	'debrief' => [$base . '/debrief', 'Debrief'],
 	'report' => [$base . '/report', 'Data'],
+	'race' => [$base . '/race', 'Race report'],
 ];
 ?>
 <?php ob_start(); ?>

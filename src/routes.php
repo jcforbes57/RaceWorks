@@ -173,6 +173,7 @@ return function (Router $r): void {
 	$r->post('/events/{id}/notes/{noteId}/delete', [EventsController::class, 'deleteNote'], ['perm' => 'notes.add']);
 	$r->get('/events/{id}/debrief', [EventsController::class, 'debrief']);
 	$r->get('/events/{id}/report', [EventsController::class, 'report']);
+	$r->get('/events/{id}/race', [EventsController::class, 'race']);
 	$r->post('/events/{id}/debrief/{planId}', [EventsController::class, 'saveClassBest'], ['perm' => 'strategy.edit']);
 	$r->get('/events/{eventId}/weekend', [Strategy\WeekendController::class, 'weekend'], ['perm' => 'strategy.edit']);
 	$r->post('/events/{eventId}/weekend', [Strategy\WeekendController::class, 'weekend'], ['perm' => 'strategy.edit']);
