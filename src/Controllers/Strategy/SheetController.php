@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace RaceWorks\Controllers\Strategy;
 
 use RaceWorks\Core\Auth;
-use RaceWorks\Core\HttpException;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Time;
@@ -22,7 +21,7 @@ use RaceWorks\RunSheetSession;
 use RaceWorks\RunSheetTires;
 use RaceWorks\SheetPresence;
 use RaceWorks\Stream;
-use RaceWorks\Telemetry;
+use RaceWorks\Telemetry\Status;
 use RaceWorks\TimingWriter;
 
 /**
@@ -113,7 +112,7 @@ final class SheetController {
 	/** What the run sheet's pages draw from: the plan, its event and car, the field's boot and the sheet's boot JSON. */
 	private function sheetView(string $id): array {
 		$plan = $this->plan($id);
-		$telemetry = (new Telemetry(scope()))->statusForPlan($plan);
+		$telemetry = (new Status(scope()))->statusForPlan($plan);
 		$event = scope()->findOrFail('events', $plan['event_id']);
 		$entry = $plan['entry_id'] ? scope()->one(
 			'SELECT en.*, a.nickname FROM event_entries en JOIN assets a ON a.id = en.asset_id WHERE en.id = :id AND en.team_id = :team_id',
@@ -163,7 +162,7 @@ final class SheetController {
 				'plannedNotes' => (object) PlannedNotes::forPlan(scope(), $plan['id']),
 				'runs' => $this->runs($plan['id']),
 				'nowMs' => self::nowMs(),
-				'canRuns' => can('strategy.edit') || can('garage.edit'),
+				'canRuns' => RunsController::canSave(),
 				'telemetry' => $telemetry,
 				'zone' => Lookup::eventZone($event),
 				'drivers' => $this->drivers($event['id']),
@@ -205,8 +204,8 @@ final class SheetController {
 			'revision' => (int) $plan['revision'],
 			'nowMs' => self::nowMs(),
 			'presence' => SheetPresence::forPlan(scope(), $plan['id'], $me),
-			'writer' => TimingWriter::poll(scope(), $plan, $client, $me, can('strategy.edit') && (string) $request->query('feed', '') === '1'),
-			'telemetry' => (new Telemetry(scope()))->statusForPlan($plan),
+			'writer' => TimingWriter::poll(scope(), $plan, $client, $me, can('strategy.edit') && $request->flag('feed')),
+			'telemetry' => (new Status(scope()))->statusForPlan($plan),
 			// The car's stream (null when it has none): the Stream light and its popover.
 			'stream' => Stream::forPlan(scope(), $plan),
 		];

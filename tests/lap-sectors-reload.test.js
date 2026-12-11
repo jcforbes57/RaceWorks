@@ -7,10 +7,7 @@ const path = require('path');
 const T = require('../public/js/track-map-core.js');
 const LS = require('../public/js/lap-sectors-core.js');
 
-let passed = 0;
-async function test(name, fn) {
-	try { await fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const deg = 1 / 111320;
 const outline = [[0, 0], [0, 1000 * deg], [500 * deg, 1000 * deg], [500 * deg, 0]];
@@ -86,5 +83,5 @@ const green = { laps: [], current: { group: 'green', pit: false } };
 		assert.strictEqual(page.calls.tracker.laps().length, 2, 'replayed once the sheet had drawn (one lap), then the live fix ended the next');
 	});
 
-	console.log(passed + ' passed' + (process.exitCode ? ', some FAILED' : ''));
+	await done();
 })();

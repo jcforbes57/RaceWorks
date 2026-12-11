@@ -9,10 +9,8 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('../_harness.js');
+const { walk } = require('../_tree.js');
 
 const ROOT = path.join(__dirname, '../..');
 const SHEETS = ['rw.css', 'screen.css', 'track-map.css', 'track-sectors.css'];
@@ -74,12 +72,7 @@ function problems(file, text, tok, defined, setElsewhere, skip) {
 }
 
 function readTree(dir) {
-	let out = '';
-	for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-		const p = path.join(dir, e.name);
-		if (e.isDirectory()) { if (e.name !== 'vendor') { out += readTree(p); } } else if (/\.(js|php)$/.test(e.name)) { out += fs.readFileSync(p, 'utf8'); }
-	}
-	return out;
+	return walk(dir, { keep: (p) => /\.(js|php)$/.test(p) }).map((p) => fs.readFileSync(p, 'utf8')).join('');
 }
 
 test('the check finds a fallback, an unknown property, a literal z-index and a token colour written out', () => {
@@ -105,4 +98,4 @@ test('the app\'s sheets take colours and stacking from the tokens', () => {
 	assert.deepStrictEqual(all, []);
 });
 
-console.log(passed + ' passed');
+done();

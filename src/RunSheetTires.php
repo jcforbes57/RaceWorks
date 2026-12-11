@@ -129,10 +129,7 @@ final class RunSheetTires {
 		$start = json_decode((string) ($plan['start_tires'] ?? ''), true);
 		$current = is_array($start['tires'] ?? null) ? $start['tires'] : [];
 		$count = [];
-		foreach ($s->all(
-			'SELECT is_pit, stop_data FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
-			['plan' => $planId],
-		) as $lap) {
+		foreach (Plans::laps($s, $planId, 'is_pit, stop_data') as $lap) {
 			foreach ($current as $pos => $partId) {
 				$key = $partId . '|' . $pos;
 				$count[$key] = ($count[$key] ?? 0) + 1;
@@ -173,10 +170,7 @@ final class RunSheetTires {
 		if ($asset === null) {
 			return 0;
 		}
-		$laps = $s->all(
-			'SELECT seq, is_pit, stop_data, entered_ms FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
-			['plan' => $planId],
-		);
+		$laps = Plans::laps($s, $planId, 'seq, is_pit, stop_data, entered_ms');
 		if (!$laps || self::newerSheetFor($s, $plan, (string) $assetId)) {
 			return 0;
 		}

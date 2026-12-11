@@ -17,7 +17,7 @@ window.RWSheetParts.lapClock = function (P) {
 	var render = P.render;
 	var crossingMsOf = P.crossingMsOf;
 	var expectedLapMs = P.expectedLapMs;
-	var FLAG_GROUP = P.FLAG_GROUP;
+	var lapGroup = S.lapGroup;
 	var lastCrossingMs = P.lastCrossingMs;
 	var liveFlagLetter = P.liveFlagLetter;
 	var OVER_WHY = P.OVER_WHY;
@@ -61,9 +61,9 @@ window.RWSheetParts.lapClock = function (P) {
 		var laps = [];
 		real.forEach(function (r, i) {
 			var endMs = crossingMsOf(r);
-			if (endMs !== null && endMs !== undefined) { laps.push({ endMs: endMs, group: FLAG_GROUP[r.flag] || 'green', pit: i > 0 && !!real[i - 1].isPit }); }
+			if (endMs !== null && endMs !== undefined) { laps.push({ endMs: endMs, group: lapGroup(r.flag), pit: i > 0 && !!real[i - 1].isPit }); }
 		});
-		return { laps: laps, current: { group: FLAG_GROUP[clockFlag(real)] || 'green', pit: real.length > 0 && !!real[real.length - 1].isPit } };
+		return { laps: laps, current: { group: lapGroup(clockFlag(real)), pit: real.length > 0 && !!real[real.length - 1].isPit } };
 	};
 	function tickLapClock() {
 		// Two views of the same clock: the line under the timeline with the
@@ -110,7 +110,7 @@ window.RWSheetParts.lapClock = function (P) {
 			if (expectEl) { expectEl.textContent = over ? (ended && mode() === 'race' ? (retired ? 'retired' : 'finished') : 'session over') : ''; }
 			return;
 		}
-		var group = FLAG_GROUP[flag] || 'green';
+		var group = lapGroup(flag);
 		var since = serverNow() - from;
 		var frac = since / expected;
 		var lapNo = (view.lastSummary ? view.lastSummary.lap : 0) + (flag === 'P' ? 0 : 1);

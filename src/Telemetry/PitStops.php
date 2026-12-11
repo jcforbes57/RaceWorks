@@ -35,7 +35,7 @@ final class PitStops {
 		$refuel = empty($item['refuel']) ? null : $this->s->one(
 			'SELECT id, applied_at, strategy_lap_id FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :asset AND source = \'refuel\'
 			 AND start_at BETWEEN :early AND :late ORDER BY start_at LIMIT 1',
-			['asset' => $session['asset_id'], 'early' => Telemetry::dt($startMs - self::SAME_STOP_AFTER_S * 1000), 'late' => Telemetry::dt($endMs + self::SAME_STOP_BEFORE_S * 1000)],
+			['asset' => $session['asset_id'], 'early' => Convert::dt($startMs - self::SAME_STOP_AFTER_S * 1000), 'late' => Convert::dt($endMs + self::SAME_STOP_BEFORE_S * 1000)],
 		);
 		if ($refuel !== null) {
 			$ticked = $refuel['strategy_lap_id'] === null ? null
@@ -45,8 +45,8 @@ final class PitStops {
 				'UPDATE IGNORE telemetry_pit_stops SET source = \'bridge\', session_id = :session, bridge_id = :bridge, start_at = :start, end_at = :end,
 				 trusted = :trusted, used_before_l = COALESCE(used_before_l, :used), lat = :lat, lon = :lon, dist_from_line_m = :dist' . ($again ? ', applied_at = NULL' : '') . '
 				 WHERE id = :id AND team_id = :team_id',
-				['id' => $refuel['id'], 'session' => $session['id'], 'bridge' => $bridge, 'start' => Telemetry::dt($startMs), 'end' => Telemetry::dt($endMs),
-					'trusted' => empty($item['trusted']) ? 0 : 1, 'used' => Telemetry::litres($item['used_before_l'] ?? null, 'L'),
+				['id' => $refuel['id'], 'session' => $session['id'], 'bridge' => $bridge, 'start' => Convert::dt($startMs), 'end' => Convert::dt($endMs),
+					'trusted' => empty($item['trusted']) ? 0 : 1, 'used' => LapRows::litres($item['used_before_l'] ?? null, 'L'),
 					'lat' => $num('lat', 90), 'lon' => $num('lon', 180), 'dist' => $num('dist_from_line_m', 100000)],
 			);
 			if (($item['dash_reset_utc'] ?? null) !== null) {
@@ -59,11 +59,11 @@ final class PitStops {
 			 VALUES (:id, :team_id, :session, :asset, :bridge, :source, :start, :end, :refuel, :count, :trusted, :used, :lat, :lon, :dist)',
 			[
 				'id' => Uuid::v7(), 'session' => $session['id'], 'asset' => $session['asset_id'], 'bridge' => $bridge, 'source' => 'bridge',
-				'start' => Telemetry::dt($startMs), 'end' => Telemetry::dt($endMs),
+				'start' => Convert::dt($startMs), 'end' => Convert::dt($endMs),
 				'refuel' => empty($item['refuel']) ? 0 : 1,
 				'count' => is_numeric($item['refuel_count'] ?? null) ? (int) $item['refuel_count'] : null,
 				'trusted' => empty($item['trusted']) ? 0 : 1,
-				'used' => Telemetry::litres($item['used_before_l'] ?? null, 'L'),
+				'used' => LapRows::litres($item['used_before_l'] ?? null, 'L'),
 				'lat' => $num('lat', 90), 'lon' => $num('lon', 180), 'dist' => $num('dist_from_line_m', 100000),
 			],
 		);
@@ -104,7 +104,7 @@ final class PitStops {
 		$this->s->execute(
 			'INSERT INTO telemetry_dash_resets (team_id, asset_id, at, pit_start_at, used_l) VALUES (:team_id, :asset, :at, :pit, :used)
 			 ON DUPLICATE KEY UPDATE pit_start_at = VALUES(pit_start_at), used_l = VALUES(used_l), updated_at = CURRENT_TIMESTAMP',
-			['asset' => $assetId, 'at' => Telemetry::dt($atMs), 'pit' => $pitMs === null ? null : Telemetry::dt($pitMs), 'used' => round($litres, 3)],
+			['asset' => $assetId, 'at' => Convert::dt($atMs), 'pit' => $pitMs === null ? null : Convert::dt($pitMs), 'used' => round($litres, 3)],
 		);
 		return true;
 	}
@@ -148,9 +148,9 @@ final class PitStops {
 		foreach ($rows as &$r) {
 			if ($r['tm_crossed_at'] !== null) {
 				$offset ??= (new Timing($this->s))->latestClockOffset($assetId);
-				$r['crossing_ms'] = Telemetry::dtToMs((string) $r['tm_crossed_at']) + $offset;
+				$r['crossing_ms'] = Convert::dtToMs((string) $r['tm_crossed_at']) + $offset;
 			} elseif ($r['tl_end_at'] !== null) {
-				$r['crossing_ms'] = Telemetry::dtToMs((string) $r['tl_end_at']);
+				$r['crossing_ms'] = Convert::dtToMs((string) $r['tl_end_at']);
 			} else {
 				$r['crossing_ms'] = $r['entered_ms'] !== null ? (int) $r['entered_ms'] : null;
 			}
@@ -177,7 +177,7 @@ final class PitStops {
 			['asset' => $assetId, 'none' => '9999-12-31'],
 		);
 		foreach ($stops as $stop) {
-			$planId = (new Telemetry($this->s))->fillPlanId($assetId, $stop['end_at']);
+			$planId = (new Fill($this->s))->fillPlanId($assetId, $stop['end_at']);
 			if ($planId === null) {
 				continue;
 			}
@@ -187,8 +187,8 @@ final class PitStops {
 					return;
 				}
 				$rows = $this->stopRows($planId, $assetId);
-				$startMs = Telemetry::dtToMs($stop['start_at']);
-				$endMs = Telemetry::dtToMs($stop['end_at']);
+				$startMs = Convert::dtToMs($stop['start_at']);
+				$endMs = Convert::dtToMs($stop['end_at']);
 				$index = self::stopRowIndex(array_column($rows, 'crossing_ms'), $startMs);
 				// Not posted yet, or behind a row with no crossing (a lap telemetry missed): can't be placed yet.
 				if ($index === null) {
@@ -198,7 +198,7 @@ final class PitStops {
 					// Say so on that row once the stop has waited a while: nothing will give it a crossing.
 					$gap = $rows[$index - 1];
 					if ($gap['notes'] === null && (int) $this->s->value('SELECT created_at < UTC_TIMESTAMP() - INTERVAL ' . self::STOP_WAIT_NOTE_S . ' SECOND FROM telemetry_pit_stops WHERE id = :id AND team_id = :team_id', ['id' => $stop['id']]) === 1) {
-						Telemetry::write($this->s, 'strategy_laps', $gap['id'], ['notes' => sprintf(self::STOP_WAITING_NOTE, gmdate('H:i:s', intdiv($startMs, 1000)))]);
+						LapRows::write($this->s, 'strategy_laps', $gap['id'], ['notes' => sprintf(self::STOP_WAITING_NOTE, gmdate('H:i:s', intdiv($startMs, 1000)))]);
 						Plans::touch($this->s, $planId);
 					}
 					return;
@@ -226,7 +226,7 @@ final class PitStops {
 				if (!$settled && $target['flag'] !== 'P') {
 					$values = ['is_pit' => 1, 'full_tank' => 0, 'telemetry_pit' => 1];
 					if ((int) $stop['refuel'] === 1) {
-						$values['notes'] = $target['notes'] ?? Telemetry::REFUEL_NOTE;
+						$values['notes'] = $target['notes'] ?? Fill::REFUEL_NOTE;
 						if ($stop['used_before_l'] !== null) {
 							// Dash used on a stop row is the reading before the fill; the lap's own
 							// (after the fill) is telemetry's until somebody saves the row.
@@ -237,10 +237,10 @@ final class PitStops {
 							$values['telemetry_fuel_after_l'] = $stop['used_after_l'];
 						}
 					}
-					Telemetry::write($this->s, 'strategy_laps', $target['id'], Telemetry::dashSource($values, $target, Telemetry::DASH_TELEMETRY));
+					LapRows::write($this->s, 'strategy_laps', $target['id'], LapRows::dashSource($values, $target, LapRows::DASH_TELEMETRY));
 					LapDriver::pitTicked($this->s, $target['id']);
 					$target['is_pit'] = 1;
-					Telemetry::reconcile($this->s, $planId);
+					LapRows::reconcile($this->s, $planId);
 					Plans::touch($this->s, $planId);
 				}
 				// The row holding the stop's tick: the target, else the near row whose tick settled it.
@@ -253,7 +253,7 @@ final class PitStops {
 				$waiting = sprintf(self::STOP_WAITING_NOTE, gmdate('H:i:s', intdiv($startMs, 1000)));
 				foreach ($rows as $r) {
 					if (PlannedNotes::without($r['notes'], $waiting) !== $r['notes']) {
-						Telemetry::write($this->s, 'strategy_laps', $r['id'], ['notes' => PlannedNotes::without($r['notes'], $waiting)]);
+						LapRows::write($this->s, 'strategy_laps', $r['id'], ['notes' => PlannedNotes::without($r['notes'], $waiting)]);
 						Plans::touch($this->s, $planId);
 					}
 				}
@@ -287,8 +287,8 @@ final class PitStops {
 		if ($prev === null) {
 			return;
 		}
-		$startMs = Telemetry::dtToMs($stop['start_at']);
-		Telemetry::write($this->s, 'strategy_laps', $target['id'], ['stop_offset_ms' => $startMs - $prev, 'stop_ms' => Telemetry::dtToMs($stop['end_at']) - $startMs]);
+		$startMs = Convert::dtToMs($stop['start_at']);
+		LapRows::write($this->s, 'strategy_laps', $target['id'], ['stop_offset_ms' => $startMs - $prev, 'stop_ms' => Convert::dtToMs($stop['end_at']) - $startMs]);
 		Plans::touch($this->s, $planId);
 	}
 
@@ -313,7 +313,7 @@ final class PitStops {
 				'INSERT IGNORE INTO telemetry_pit_stops (id, team_id, session_id, asset_id, bridge_id, source, start_at, end_at, refuel, refuel_count, trusted, used_before_l, used_after_l)
 				 VALUES (:id, :team_id, :session, :asset, :bridge, \'refuel\', :at, :at2, 1, :count, :trusted, :before, :after)',
 				['id' => $id, 'session' => $lap['session_id'], 'asset' => $lap['asset_id'], 'bridge' => $lap['bridge_id'] ?? null,
-					'at' => Telemetry::dt($fuel['at_ms']), 'at2' => Telemetry::dt($fuel['at_ms']), 'count' => $fuel['count'], 'trusted' => $fuel['before'] !== null ? 1 : 0,
+					'at' => Convert::dt($fuel['at_ms']), 'at2' => Convert::dt($fuel['at_ms']), 'count' => $fuel['count'], 'trusted' => $fuel['before'] !== null ? 1 : 0,
 					'before' => $fuel['before'], 'after' => $fuel['after']],
 			);
 		}
@@ -335,7 +335,7 @@ final class PitStops {
 		return $this->s->one(
 			'SELECT * FROM telemetry_pit_stops WHERE team_id = :team_id AND asset_id = :asset AND source = \'bridge\' AND refuel = 1
 			 AND start_at <= :late AND end_at >= :early ORDER BY start_at DESC LIMIT 1',
-			['asset' => $assetId, 'late' => Telemetry::dt($atMs + self::SAME_STOP_BEFORE_S * 1000), 'early' => Telemetry::dt($atMs - self::SAME_STOP_AFTER_S * 1000)],
+			['asset' => $assetId, 'late' => Convert::dt($atMs + self::SAME_STOP_BEFORE_S * 1000), 'early' => Convert::dt($atMs - self::SAME_STOP_AFTER_S * 1000)],
 		);
 	}
 }

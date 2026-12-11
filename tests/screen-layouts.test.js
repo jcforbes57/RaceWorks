@@ -1,10 +1,7 @@
 // Tests for public/js/screen-layouts.js: presets, the saved layout document, the phone order. Run: node tests/screen-layouts.test.js
 const assert = require('assert');
 const L = require('../public/js/screen-layouts.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 // Every window the run sheet registers (strategy.js, windows/sheet-panels.js, windows/adapters.js).
 const ALL = ['boxes', 'timeline', 'lap-clock', 'laps', 'tires', 'runs', 'fuel-plan', 'pressures', 'stops', 'flags', 'stats',
 	'plan-numbers', 'driver-rates', 'strategy', 'rivals', 'track-map', 'field', 'race-control', 'battle', 'gap-evolution', 'head-to-head', 'stints', 'pit-cycle', 'cars-closing', 'pit-ghost', 'field-map', 'crossing-order', 'driver-report'];
@@ -342,4 +339,4 @@ test('the saved fingerprints survive reading, and bad ones are dropped', () => {
 	assert.strictEqual(L.read({ v: 1, active: 'engineer', docks: {}, built: [] }).built, undefined);
 });
 
-console.log(passed + ' passed');
+done();

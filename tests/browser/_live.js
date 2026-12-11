@@ -7,22 +7,30 @@
 //   [RW_NO_PREF_WRITES=1] answer preference saves with an empty 200 (the run writes nothing)
 //   [RW_LIVE_MS=3000]     wait this long after the forced redraws, for new data on a live sheet
 'use strict';
-const { chromium } = require('playwright-core');
+const { launch } = require('./_lib.js');
 
-async function openScreen() {
-	for (const k of ['RW_BASE', 'RW_EMAIL', 'RW_PASSWORD', 'RW_PLAN']) {
+// Exit with FAIL, not a skip, when one of these environment variables is missing.
+function requireEnv(names) {
+	for (const k of names) {
 		if (!process.env[k]) { console.error('FAIL ' + k + ' is not set: this test needs a running RaceWorks with a race sheet'); process.exit(1); }
 	}
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage();
-	if (process.env.RW_BLOCK) { await page.route(new RegExp(process.env.RW_BLOCK), (r) => r.abort()); }
-	// RW_NO_PREF_WRITES=1: answer every preference save with an empty 200, so a run writes nothing to the person's saved screen.
-	if (process.env.RW_NO_PREF_WRITES) { await page.route('**/me/prefs/**', (r) => (r.request().method() === 'GET' ? r.continue() : r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }))); }
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
-	await page.goto(process.env.RW_BASE + '/login');
+}
+
+// Sign in at RW_BASE as RW_EMAIL.
+async function login(page) {
+	await page.goto(process.env.RW_BASE.replace(/\/$/, '') + '/login');
 	await page.fill('[name=email]', process.env.RW_EMAIL);
 	await page.fill('[name=password]', process.env.RW_PASSWORD);
 	await Promise.all([page.waitForNavigation(), page.click('form [type=submit]')]);
+}
+
+async function openScreen() {
+	requireEnv(['RW_BASE', 'RW_EMAIL', 'RW_PASSWORD', 'RW_PLAN']);
+	const { browser, page, errors } = await launch();
+	if (process.env.RW_BLOCK) { await page.route(new RegExp(process.env.RW_BLOCK), (r) => r.abort()); }
+	// RW_NO_PREF_WRITES=1: answer every preference save with an empty 200, so a run writes nothing to the person's saved screen.
+	if (process.env.RW_NO_PREF_WRITES) { await page.route('**/me/prefs/**', (r) => (r.request().method() === 'GET' ? r.continue() : r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }))); }
+	await login(page);
 	await page.goto(process.env.RW_BASE + '/strategy/' + process.env.RW_PLAN + '/screen');
 	await page.waitForFunction(() => window.RWWindows && window.RWHub && document.querySelector('.dv-tab'));
 	await page.waitForTimeout(3000);
@@ -43,6 +51,6 @@ async function openScreen() {
 		await page.waitForFunction((w) => RWWindows.isMounted(w) && document.querySelector('[data-dock="' + w + '"]'), id, { timeout: 5000 });
 		await page.waitForTimeout(700);
 	};
-	return { browser, page, ids, goto, redraw, open };
+	return { browser, page, errors, ids, goto, redraw, open };
 }
-module.exports = { openScreen };
+module.exports = { openScreen, requireEnv, login };

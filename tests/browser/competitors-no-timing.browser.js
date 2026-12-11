@@ -8,10 +8,9 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test, counts, sharedScripts } = require('./_lib.js');
+const { test, sharedScripts, launch, main, root, watchPage } = require('./_lib.js');
 
-const pub = (f) => fs.readFileSync(path.join(__dirname, '../../public', f), 'utf8');
+const pub = (f) => fs.readFileSync(path.join(root(), 'public', f), 'utf8');
 const css = ['css/rw.css', 'css/screen.css'].map(pub).join('\n');
 const WINDOWS = ['battle', 'gap-evolution', 'head-to-head', 'stints', 'pit-cycle', 'cars-closing', 'pit-ghost', 'crossing-order', 'field-map', 'driver-report'];
 const html = '<!doctype html><style>' + css + '</style><body class="screen-page"><div class="dockview-theme-dark">'
@@ -25,17 +24,16 @@ const rows = Array.from({ length: 8 }, (_, i) => ({ raceLap: i + 1, lap_ms: i ==
 /** A page with the competitor scripts loaded, less the window part named in omit (as when that file fails to load). */
 async function load(browser, rows, omit) {
 	const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
-	const errors = [];
-	page.on('pageerror', (e) => { errors.push(e.message); console.error('page error: ' + e.message); process.exitCode = 1; });
+	const errors = watchPage(page);
 	await page.setContent(html);
 	await page.evaluate((rows) => {
 		window.regs = {};
 		window.RWWindows = { byId: (id) => document.getElementById(id), register: (d) => { window.regs[d.id] = d; } };
 		window.RWHub = { forSheet: () => ({ get: (k) => (k === 'sheet' ? { rows: rows, summary: null, plan: {} } : null), on: () => {} }) };
 	}, rows);
-	await sharedScripts(page, path.join(__dirname, '../..'));
+	await sharedScripts(page, root());
 	// The window parts (windows/competitors-*.js) load before the file that creates them.
-	const parts = fs.readdirSync(path.join(__dirname, '../../public/js/windows')).filter((f) => /^competitors-.+\.js$/.test(f) && f !== 'competitors-' + omit + '.js').sort().map((f) => 'js/windows/' + f);
+	const parts = fs.readdirSync(path.join(root(), 'public/js/windows')).filter((f) => /^competitors-.+\.js$/.test(f) && f !== 'competitors-' + omit + '.js').sort().map((f) => 'js/windows/' + f);
 	for (const f of ['js/strategy-util.js', 'js/strategy-session.js', 'js/strategy-sheet-view.js', 'js/strategy-pressures.js', 'js/strategy-fuel-plan.js', 'js/strategy-drive.js', 'js/strategy-engine.js', 'js/strategy-rivals.js', 'js/track-map-core.js', 'js/field-race.js', 'js/keep-view.js', 'js/extra-picks.js', ...parts, 'js/windows/competitors.js']) {
 		await page.addScriptTag({ content: pub(f) });
 	}
@@ -43,8 +41,8 @@ async function load(browser, rows, omit) {
 	return { page, errors, text: (id) => page.evaluate((i) => document.getElementById(i + '-body').textContent, id) };
 }
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
+main(async () => {
+	const { browser } = await launch();
 	const { page, errors, text } = await load(browser, rows, null);
 	await test('every window that needs live timing says there is none', async () => {
 		for (const w of WINDOWS.filter((x) => x !== 'driver-report')) {
@@ -83,6 +81,4 @@ async function load(browser, rows, omit) {
 		assert.strictEqual(await gone.page.evaluate(() => typeof window.RWVsWatch), 'function');
 	});
 	await test('a missing part file raises no script error', async () => { assert.deepStrictEqual(gone.errors, []); });
-	await browser.close();
-	if (!process.exitCode) { console.log(counts.passed + ' passed'); }
-})();
+});

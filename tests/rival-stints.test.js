@@ -8,10 +8,7 @@ const M = require('../public/js/strategy-model.js');
 const S = require('../public/js/strategy-engine.js');
 const FX = require('./field-fixture.js');
 
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e.stack || e.message)); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const median = (xs) => S.median(xs);
 
 test('stint bounds: pit-out lap to the lap holding the stop, both counted; a start not seen is not a tank', () => {
@@ -54,4 +51,4 @@ test('a stint\'s driver is whoever drove most of it, a tie going to the one who 
 	assert.strictEqual(S.mostOf([null, '', undefined]), null);
 });
 
-console.log(passed + ' passed');
+done();

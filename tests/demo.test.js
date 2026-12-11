@@ -13,7 +13,8 @@ const { Client } = require('./ws-server.js');
 const { createHub, raceTimeOfLap, RACES } = require('../demo/hub.js');
 const feed = require('../demo/feed.js');
 
-let passed = 0;
+const H = require('./_harness.js');
+// Tests queue here and run in order once the demo is up.
 const queue = [];
 const test = (name, fn) => queue.push([name, fn]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -129,8 +130,6 @@ test('redmist.js reads its base from the page\'s rw-redmist-api meta, the hub on
 });
 
 (async () => {
-	for (const [name, fn] of queue) {
-		try { await fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; }
-	}
-	console.log(passed + ' passed' + (process.exitCode ? ', some failed' : ''));
+	for (const [name, fn] of queue) { await H.test(name, fn); }
+	await H.done();
 })();

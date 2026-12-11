@@ -12,20 +12,11 @@ const path = require('path');
 const vm = require('vm');
 const F = require('../public/js/rw-flags.js');
 const S = require('../public/js/strategy-engine.js');
+const Kit = require('../public/js/sheet-kit.js');
 
 const V = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/flag-vectors.json'), 'utf8'));
 
-let passed = 0;
-function test(name, fn) {
-	try {
-		fn();
-		passed++;
-	} catch (e) {
-		console.error('FAIL: ' + name);
-		console.error(e.message);
-		process.exitCode = 1;
-	}
-}
+const { test, done } = require('./_harness.js');
 
 /** overlay-common.js in a page with only what it reads at load. */
 function loadOverlay() {
@@ -164,8 +155,24 @@ test('the overlay refuses to guess without the flag table', () => {
 
 // ── The run sheet's readers, extracted from strategy.js, strategy-panel.js (their pages have no harness) ──
 
+test('the flag receiver is stale once telemetry has been quiet over FLAG_STALE_S, by the millisecond', () => {
+	const NOW = Date.parse('2026-12-06T14:01:00.400Z');
+	const at = (utc) => ({ last_seen_at: utc });
+	assert.strictEqual(Kit.FLAG_STALE_S, 60);
+	assert.deepStrictEqual([Kit.flagsFresh(at('2026-12-06 14:00:00.400'), NOW), Kit.flagsStale(at('2026-12-06 14:00:00.400'), NOW)], [true, false], 'exactly 60 s');
+	assert.deepStrictEqual([Kit.flagsFresh(at('2026-12-06 14:00:00'), NOW), Kit.flagsStale(at('2026-12-06 14:00:00'), NOW)], [false, true], '60.4 s is over the minute');
+	assert.strictEqual(Kit.flagsStale(at('2026-12-06 14:00:00Z'), NOW), true, 'a time that carries its zone reads the same');
+	assert.strictEqual(Kit.flagsStale(at('2026-12-06T09:00:30-05:00'), NOW), false, '30.4 s, written in another zone');
+	assert.deepStrictEqual([Kit.flagsFresh({}, NOW), Kit.flagsStale({}, NOW), Kit.flagsFresh(null, NOW)], [false, false, false], 'never seen: neither');
+});
+
 test('the live flag letter: Race Monitor while live and fresh, else the receiver while fresh; Code 35 over a green', () => {
-	const L = (o) => S.liveFlagLetter(Object.assign({ official: null, track: null, telemetryAgeS: 5, staleS: 60 }, o));
+	const NOW = Date.parse('2026-12-06T14:00:00Z');
+	const seenAgo = (s) => ({ last_seen_at: new Date(NOW - s * 1000).toISOString().replace('T', ' ').replace(/\.\d+Z$/, '') });
+	const L = (o) => {
+		const t = o.ageS === undefined ? seenAgo(5) : (o.ageS === null ? {} : seenAgo(o.ageS));
+		return S.liveFlagLetter(Object.assign({ official: null, track: null, trackFresh: Kit.flagsFresh(t, NOW) }, o));
+	};
 	const live = (flag, extra) => Object.assign({ live: true, stale: false, flag }, extra);
 	assert.strictEqual(L({ official: live('Green') }), 'G');
 	assert.strictEqual(L({ official: live('Green'), track: 'purple' }), 'Y', 'Code 35 is the receiver\'s purple');
@@ -173,9 +180,9 @@ test('the live flag letter: Race Monitor while live and fresh, else the receiver
 	assert.strictEqual(L({ official: live('Green', { stale: true }), track: 'yellow' }), 'Y', 'a stale official flag is ignored');
 	assert.strictEqual(L({ official: { live: false, stale: false, flag: 'Green' }, track: 'yellow' }), 'Y', 'official timing not live is ignored');
 	assert.strictEqual(L({ track: 'red' }), 'R');
-	assert.strictEqual(L({ track: 'red', telemetryAgeS: 61 }), null, 'a receiver quiet for over a minute is ignored');
-	assert.strictEqual(L({ track: 'red', telemetryAgeS: 60 }), 'R', 'exactly at the limit still counts');
-	assert.strictEqual(L({ track: 'red', telemetryAgeS: null }), null, 'no telemetry time: ignored');
+	assert.strictEqual(L({ track: 'red', ageS: 61 }), null, 'a receiver quiet for over a minute is ignored');
+	assert.strictEqual(L({ track: 'red', ageS: 60 }), 'R', 'exactly at the limit still counts');
+	assert.strictEqual(L({ track: 'red', ageS: null }), null, 'no telemetry time: ignored');
 	assert.strictEqual(L({ official: live('White'), track: 'yellow' }), 'Y');
 	assert.strictEqual(L({}), null);
 });
@@ -273,4 +280,4 @@ test('the engine\'s checkered test is the table\'s: no checkered flag is a red f
 	});
 });
 
-console.log(`${passed} passed`);
+done();

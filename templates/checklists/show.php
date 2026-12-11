@@ -31,4 +31,5 @@
 <?php if (!$plan): ?><p class="hint">Not linked to a run sheet, so linked items (fuel, tires, pressures) are only recorded here.</p><?php endif; ?>
 
 <script type="application/json" id="checklist-boot"><?= json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
+<script src="<?= e(asset('js/rw-units.js')) ?>" defer></script>
 <script src="<?= e(asset('js/checklist.js')) ?>" defer></script>

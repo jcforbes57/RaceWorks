@@ -13,6 +13,20 @@ use RaceWorks\Core\Scope;
  */
 final class Plans {
 	/**
+	 * A plan's laps in sheet order, the deleted ones left out. $cols: the columns to read (a SELECT list).
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public static function laps(Scope $s, string $planId, string $cols = '*'): array {
+		return $s->all("SELECT {$cols} FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq", ['plan' => $planId]);
+	}
+
+	/** How many race laps a plan has: its laps less the deleted ones and the pace laps. */
+	public static function raceLapCount(Scope $s, string $planId): int {
+		return (int) $s->value("SELECT COUNT(*) FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL AND flag <> 'P'", ['plan' => $planId]);
+	}
+
+	/**
 	 * One plan changed. $also: other columns of the plan set in the same statement.
 	 *
 	 * @param array<string, mixed> $also

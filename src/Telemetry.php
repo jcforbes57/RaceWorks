@@ -3,14 +3,10 @@ declare(strict_types=1);
 
 namespace RaceWorks;
 
-use RaceWorks\Core\Db;
 use RaceWorks\Core\Scope;
 use RaceWorks\Telemetry\Convert;
 use RaceWorks\Telemetry\Fill;
-use RaceWorks\Telemetry\Keys;
-use RaceWorks\Telemetry\LapRows;
 use RaceWorks\Telemetry\PitStops;
-use RaceWorks\Telemetry\Status;
 
 /**
  * Live telemetry from Podium, as sent by the podium-tap bridge.
@@ -23,7 +19,7 @@ use RaceWorks\Telemetry\Status;
  * Podium's event-device id, laps by the time they ended, samples by their time.
  *
  * Completed laps also fill the strategy lap log when the car's plan has
- * the Telemetry light switched on (see fillStrategy()).
+ * the Telemetry light switched on (see Telemetry\Fill).
  */
 final class Telemetry {
 	public const MAX_ITEMS = 20000;
@@ -31,24 +27,6 @@ final class Telemetry {
 	public const SAMPLE_GAP_MS = 900;
 
 	public function __construct(private Scope $s) {
-	}
-
-	// ── Keys (Telemetry\Keys) ─────────────────────────────────────────────────
-
-	public static function newKey(): string {
-		return Keys::newKey();
-	}
-
-	public static function keyHash(string $raw): string {
-		return Keys::keyHash($raw);
-	}
-
-	public static function keyFor(Db $db, ?string $raw): ?array {
-		return Keys::keyFor($db, $raw);
-	}
-
-	public static function decodeBody(string $body, ?string $encoding, int $maxBytes = 10_000_000): ?array {
-		return Keys::decodeBody($body, $encoding, $maxBytes);
 	}
 
 	// ── Ingest ────────────────────────────────────────────────────────────────
@@ -111,7 +89,7 @@ final class Telemetry {
 					// Text that isn't UTF-8 is stored with U+FFFD in its place, never as an empty row.
 					$counts['samples'] += $this->s->execute(
 						'INSERT IGNORE INTO telemetry_samples (session_id, at, team_id, data_json) VALUES (:session, :at, :team_id, :data)',
-						['session' => $session['id'], 'at' => self::dt($utc),
+						['session' => $session['id'], 'at' => Convert::dt($utc),
 							'data' => json_encode($data, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)],
 					);
 					$lastSampleMs = $utc;
@@ -137,7 +115,7 @@ final class Telemetry {
 						$fills[] = [$lap, $session['asset_id'], $fuelFromThisBridge];
 					}
 				} elseif ($kind === 'pit_stop') {
-					if (!$this->pitStop($session, $item, $bridge)) {
+					if (!(new PitStops($this->s))->pitStop($session, $item, $bridge)) {
 						$counts['ignored']++;
 						continue;
 					}
@@ -150,12 +128,12 @@ final class Telemetry {
 				}
 			}
 			foreach ($resets as $item) {
-				$counts[$this->dashReset($session, $item) ? 'dash_resets' : 'ignored']++;
+				$counts[(new PitStops($this->s))->dashReset($session, $item) ? 'dash_resets' : 'ignored']++;
 			}
 			if ($seenMs !== null) {
 				$this->s->execute(
 					'UPDATE telemetry_sessions SET last_seen_at = GREATEST(COALESCE(last_seen_at, :at), :at) WHERE id = :id AND team_id = :team_id',
-					['id' => $session['id'], 'at' => self::dt($seenMs)],
+					['id' => $session['id'], 'at' => Convert::dt($seenMs)],
 				);
 			}
 		});
@@ -176,14 +154,14 @@ final class Telemetry {
 			if (in_array($lap['id'], $released, true)) {
 				continue;
 			}
-			if ($this->fill($lap, $assetId, $fuelOk)) {
+			if ((new Fill($this->s))->fill($lap, $assetId, $fuelOk)) {
 				$counts['filled']++;
 			}
 			$pitAssets[$assetId] = true;
 		}
 		// After the laps, so a stop the refuel count already ticked is seen as ticked.
 		foreach (array_keys($pitAssets) as $assetId) {
-			$this->applyPitStops((string) $assetId);
+			(new PitStops($this->s))->applyPitStops((string) $assetId);
 		}
 		return $counts;
 	}
@@ -196,7 +174,7 @@ final class Telemetry {
 	 * @return list<array>
 	 */
 	public function pendingLaps(array $plan, string $assetId): array {
-		$from = max((new StartGate($this->s))->pendingFrom($plan), $plan['telemetry_from_at'] ? self::dtToMs((string) $plan['telemetry_from_at']) : 0);
+		$from = max((new StartGate($this->s))->pendingFrom($plan), $plan['telemetry_from_at'] ? Convert::dtToMs((string) $plan['telemetry_from_at']) : 0);
 		// Left out: a race lap no crossing paired with that official timing has crossed well past (Timing::unpairedPlan's
 		// 'leave' with margin for the clock offset), as nothing can still place it. Paired laps stay, to fill when their row comes.
 		$left = (int) $plan['timing_fill'] !== 1 ? '' : '
@@ -210,7 +188,7 @@ final class Telemetry {
 			 WHERE tl.team_id = :team_id AND tl.asset_id = :asset AND tl.partial = 0 AND tl.end_at >= :from
 				AND NOT EXISTS (SELECT 1 FROM strategy_laps sl WHERE sl.team_id = tl.team_id AND sl.telemetry_lap_id = tl.id)' . $left . '
 			 ORDER BY tl.end_at DESC LIMIT ' . self::PENDING_MAX,
-			['asset' => $assetId, 'from' => self::dt($from)],
+			['asset' => $assetId, 'from' => Convert::dt($from)],
 		));
 	}
 
@@ -254,7 +232,7 @@ final class Telemetry {
 				$locked = $this->s->one('SELECT * FROM strategy_plans WHERE id = :id AND team_id = :team_id FOR UPDATE', ['id' => $plan['id']]);
 				$ids = [];
 				foreach ($locked === null ? [] : $this->pendingLaps($locked, $assetId) as $lap) {
-					if ($this->fill($lap, $assetId, $lap['bridge_id'] === $lap['fuel_bridge_id'])) {
+					if ((new Fill($this->s))->fill($lap, $assetId, $lap['bridge_id'] === $lap['fuel_bridge_id'])) {
 						$ids[] = $lap['id'];
 					}
 				}
@@ -317,7 +295,7 @@ final class Telemetry {
 			return true;
 		}
 		$this->s->execute('UPDATE telemetry_sessions SET other_bridge_at = :now WHERE id = :id AND team_id = :team_id',
-			['id' => $session['id'], 'now' => self::dt((int) floor(microtime(true) * 1000))]);
+			['id' => $session['id'], 'now' => Convert::dt((int) floor(microtime(true) * 1000))]);
 		return false;
 	}
 
@@ -369,7 +347,7 @@ final class Telemetry {
 
 	private function lastSampleMs(string $sessionId): ?int {
 		$at = $this->s->value('SELECT MAX(at) FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s', ['s' => $sessionId]);
-		return $at === null ? null : self::dtToMs((string) $at);
+		return $at === null ? null : Convert::dtToMs((string) $at);
 	}
 
 	/** How a flag period is shown; see migration 021. */
@@ -405,7 +383,7 @@ final class Telemetry {
 		$this->s->execute(
 			'INSERT IGNORE INTO telemetry_flags (session_id, scope, started_at, team_id, state, label, level, code)
 			 VALUES (:session, :scope, :at, :team_id, :state, :label, :level, :code)',
-			['session' => $session['id'], 'scope' => $scope, 'at' => self::dt($startMs), 'state' => $state,
+			['session' => $session['id'], 'scope' => $scope, 'at' => Convert::dt($startMs), 'state' => $state,
 				'label' => Convert::str($item['label'] ?? null, 80) ?? $state, 'level' => $level, 'code' => $code === false ? null : $code],
 		);
 		return true;
@@ -438,7 +416,7 @@ final class Telemetry {
 		$out = [];
 		$open = [];   // scope => index in $out of its latest period
 		foreach ($rows as $r) {
-			$ms = self::dtToMs((string) $r['started_at']);
+			$ms = Convert::dtToMs((string) $r['started_at']);
 			$prev = $open[$r['scope']] ?? null;
 			if ($prev !== null && $out[$prev]['state'] === $r['state']) {
 				continue;
@@ -511,8 +489,8 @@ final class Telemetry {
 			'lap_no' => $lapNo,
 			'lap_ms' => $lapMs,
 			'lap_time_source' => Convert::str($item['lap_time_source'] ?? null, 10),
-			'start_at' => $startMs === null ? null : self::dt($startMs),
-			'end_at' => self::dt($endMs),
+			'start_at' => $startMs === null ? null : Convert::dt($startMs),
+			'end_at' => Convert::dt($endMs),
 			'partial' => empty($item['partial']) ? 0 : 1,
 			'laps_skipped' => max(0, min(1000, (int) ($item['laps_skipped'] ?? 0))),
 			'fuel_json' => is_array($item['fuel'] ?? null) ? json_encode($item['fuel'], JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION) : null,
@@ -533,141 +511,5 @@ final class Telemetry {
 		}
 		$id = $this->s->insert('telemetry_laps', $data + ['session_id' => $session['id'], 'asset_id' => $session['asset_id'], 'bridge_id' => $bridge], false);
 		return $this->s->find('telemetry_laps', $id) + ['is_new' => true];
-	}
-
-	// ── Pit stops (Telemetry\PitStops) ──────────────────────────────────────────
-
-	private function pitStop(array $session, array $item, string $bridge): bool {
-		return (new PitStops($this->s))->pitStop($session, $item, $bridge);
-	}
-
-	private function dashReset(array $session, array $item): bool {
-		return (new PitStops($this->s))->dashReset($session, $item);
-	}
-
-	public static function stopRowIndex(array $crossings, int $atMs): ?int {
-		return PitStops::stopRowIndex($crossings, $atMs);
-	}
-
-	public function applyPitStops(string $assetId): void {
-		(new PitStops($this->s))->applyPitStops($assetId);
-	}
-
-	public const STOP_WAITING_NOTE = PitStops::STOP_WAITING_NOTE;
-
-	// ── Run sheet lap log (Telemetry\Fill) ──────────────────────────────────────
-
-	public const LOGGER_SOURCE = Fill::LOGGER_SOURCE;
-
-	public const TYPED_LAP_TIME_WINS = Fill::TYPED_LAP_TIME_WINS;
-
-	public const DEFAULT_REFUELS_CHANNEL = Fill::DEFAULT_REFUELS_CHANNEL;
-
-	public const PARTIAL_SKIP_S = Fill::PARTIAL_SKIP_S;
-
-	public const DEFAULT_TRUSTED_CHANNEL = Fill::DEFAULT_TRUSTED_CHANNEL;
-
-	public const DEFAULT_UNDONE_CHANNEL = Fill::DEFAULT_UNDONE_CHANNEL;
-
-	public const REFUEL_NOTE = Fill::REFUEL_NOTE;
-
-	public const PRESTART_REFUEL_NOTE = Fill::PRESTART_REFUEL_NOTE;
-
-	public const REFUEL_MISSED_NOTE = Fill::REFUEL_MISSED_NOTE;
-
-	public static function isAutoNote(string $segment): bool {
-		return Fill::isAutoNote($segment);
-	}
-
-	private function fill(array $lap, string $assetId, bool $fuelOk): bool {
-		return (new Fill($this->s))->fill($lap, $assetId, $fuelOk);
-	}
-
-	public static function fuelChannels(array $car): array {
-		return Fill::fuelChannels($car);
-	}
-
-	public function fillPlanId(string $assetId, string $endAt, string $source = 'telemetry', ?string $eventId = null): ?string {
-		return (new Fill($this->s))->fillPlanId($assetId, $endAt, $source, $eventId);
-	}
-
-	public static function eventCovers(array $event, string $zone, string $utc): bool {
-		return Fill::eventCovers($event, $zone, $utc);
-	}
-
-	public function fillStrategy(array $lap, array $plan, array $fuel): bool {
-		return (new Fill($this->s))->fillStrategy($lap, $plan, $fuel);
-	}
-
-	// ── Lap rows (Telemetry\LapRows) ────────────────────────────────────────────
-
-	public static function reconcile(Scope $s, string $planId): void {
-		LapRows::reconcile($s, $planId);
-	}
-
-	public const DASH_TELEMETRY = LapRows::DASH_TELEMETRY;
-
-	public const DASH_TYPED = LapRows::DASH_TYPED;
-
-	public static function dashSource(array $values, ?array $existing, string $by): array {
-		return LapRows::dashSource($values, $existing, $by);
-	}
-
-	public static function write(Scope $s, string $table, string $id, array $data): void {
-		LapRows::write($s, $table, $id, $data);
-	}
-
-	public static function lapTimeValues(?array $row, mixed $telemetryMs): array {
-		return LapRows::lapTimeValues($row, $telemetryMs);
-	}
-
-	public static function lapTime(mixed $typed, mixed $telemetry): mixed {
-		return LapRows::lapTime($typed, $telemetry);
-	}
-
-	public static function litres(mixed $value, ?string $unit): ?float {
-		return LapRows::litres($value, $unit);
-	}
-
-	public static function keepFilled(array $row, array $existing, ?string $userId = null, ?int $pitSeen = null, ?string $flagSeen = null, ?float $dashSeen = null): array {
-		return LapRows::keepFilled($row, $existing, $userId, $pitSeen, $flagSeen, $dashSeen);
-	}
-
-	public static function absorbTwin(Scope $s, string $planId, array $row, array &$absorbed): array {
-		return LapRows::absorbTwin($s, $planId, $row, $absorbed);
-	}
-
-	// ── Logger data, live (Telemetry\Status) ────────────────────────────────────
-
-	public static function liveColumns(Scope $s, array $plan): array {
-		return Status::liveColumns($s, $plan);
-	}
-
-	public function liveLogger(array $plan, array $columns, int $afterMs): array {
-		return (new Status($this->s))->liveLogger($plan, $columns, $afterMs);
-	}
-
-	public function statusForPlan(array $plan, ?int $nowMs = null): array {
-		return (new Status($this->s))->statusForPlan($plan, $nowMs);
-	}
-
-	public const LIVE_FUEL_MAX_AGE_MS = Status::LIVE_FUEL_MAX_AGE_MS;
-
-	public static function channelNames(?string $assetId): array {
-		return Status::channelNames($assetId);
-	}
-
-	// ── Conversions (Telemetry\Convert) ───────────────────────────────────────
-
-	public static function dt(int $ms): string {
-		return Convert::dt($ms);
-	}
-
-	public static function nowDt(): string {
-		return Convert::nowDt();
-	}
-
-	public static function dtToMs(string $dt): int {
-		return Convert::dtToMs($dt);
 	}
 }

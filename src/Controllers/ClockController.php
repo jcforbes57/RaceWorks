@@ -45,7 +45,7 @@ final class ClockController {
 	/** Turn the no-account link on (a fresh one) or off. */
 	public function share(Request $request, string $id): Response {
 		$event = scope()->findOrFail('events', $id);
-		$enable = $request->post('enable') === '1';
+		$enable = $request->flag('enable');
 		scope()->update('events', $id, ['clock_token' => $enable ? Token::mint() : null]);
 		flash($enable ? 'Pit clock link made. Any screen with the link can show the clock, without signing in.' : 'Pit clock link turned off. Screens using it stop updating.');
 		return redirect('/events/' . $event['id'] . '/schedule');

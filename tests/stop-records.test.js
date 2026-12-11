@@ -4,10 +4,7 @@ const S = require('../public/js/strategy-engine.js');
 const SR = require('../public/js/stop-records-core.js');
 const fixture = require('./fixtures/stops-race2.json');
 
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 function records(edit, opts) {
@@ -158,4 +155,4 @@ test('machine notes are hidden, human notes kept', () => {
 	assert.deepStrictEqual(byLap(list, 12).notes, ['clutch slipping']);
 });
 
-console.log(passed + ' passed');
+done();

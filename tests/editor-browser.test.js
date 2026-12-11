@@ -3,6 +3,7 @@
 //   RW_CHROME=/path/to/chrome node tests/editor-browser.test.js   (NODE_PATH may point at playwright-core)
 // Without them it prints SKIP and passes. The page is the editor's markup from templates/tracks/sectors.php with a stub RW.
 const assert = require('assert');
+const H = require('./_harness.js');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -35,12 +36,11 @@ fs.writeFileSync(page, html);
 
 (async () => {
 	const b = await chromium.launch({ executablePath: exe });
-	let failed = 0, passed = 0;
 	async function test(name, fn) {
 		const p = await b.newPage({ viewport: { width: 1200, height: 900 } });
 		await p.goto('file://' + page);
 		await p.waitForSelector('.se-suggest');
-		try { await fn(p); passed++; } catch (e) { failed++; console.error('FAIL ' + name + '\n  ' + e.message); }
+		await H.test(name, () => fn(p));
 		await p.close();
 	}
 	const numbers = (p) => p.evaluate(() => [...document.querySelectorAll('#se-corners .se-row input[type=number]')].map((i) => Number(i.value)).sort((a, b) => a - b));
@@ -73,6 +73,5 @@ fs.writeFileSync(page, html);
 
 	await b.close();
 	fs.unlinkSync(page);
-	console.log(passed + ' passed' + (failed ? ', ' + failed + ' FAILED' : ''));
-	process.exitCode = failed ? 1 : 0;
+	await H.done();
 })();

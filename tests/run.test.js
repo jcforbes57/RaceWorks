@@ -5,10 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const RUNNER = path.join(__dirname, 'run.js');
 // A repo-shaped folder: <root>/tests/<name> for each file given.
@@ -82,6 +79,19 @@ test('--only also runs the files that load a module requiring it, however deep',
 	assert.strictEqual(r.last, '1 passed, 0 failed');
 });
 
+test('--only follows a require that climbs out of a folder, and keeps a same-named module in that folder apart', () => {
+	const r = run(tree({
+		'../public/js/zeta.js': 'module.exports = 1;\n',
+		'../public/js/windows/zeta.js': 'module.exports = 3;\n',
+		'../public/js/windows/up.js': 'module.exports = require(\'../zeta.js\');\n',
+		'../public/js/windows/side.js': 'module.exports = require(\'./zeta.js\');\n',
+		'u.test.js': 'const m = "../public/js/windows/up.js"; console.log("1 passed");\n',
+		's.test.js': 'const m = "../public/js/windows/side.js"; console.log("FAIL side ran");\n',
+	}), ['--only', 'zeta']);
+	assert.strictEqual(r.code, 0, r.out);
+	assert.strictEqual(r.last, '1 passed, 0 failed');
+});
+
 test('--only a module no test loads is a failure, not an empty pass', () => {
 	const r = run(tree({ 'a.test.js': OK }), ['--only', 'nothing-loads-me']);
 	assert.strictEqual(r.code, 1);
@@ -93,4 +103,4 @@ test('--lint runs only tests/lint; a plain run runs both', () => {
 	assert.strictEqual(run(tree(files)).last, '1 passed, 1 failed');
 });
 
-console.log(passed + ' passed');
+done();

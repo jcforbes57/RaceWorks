@@ -1,10 +1,7 @@
 // Tests for public/js/sheet-outbox.js: each tab's unsent laps in localStorage. Run: node tests/sheet-outbox.test.js
 const assert = require('assert');
 const O = require('../public/js/sheet-outbox.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 // localStorage stand-in.
 function store(init) {
 	const m = new Map(Object.entries(init || {}));
@@ -150,4 +147,4 @@ test('no storage (private mode): the outbox lives in the tab', () => {
 	assert.deepStrictEqual(t.write({ a: {} }), { a: {} });
 });
 
-console.log(passed + ' passed');
+done();

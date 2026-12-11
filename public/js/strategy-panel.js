@@ -62,7 +62,7 @@
 		var hist = history(sh.paceHistory);
 		var fit = M.historyPace(M.fit(green, drivers), drivers, hist.sheets, {
 			target: M.tireKey(comp.summary.tires, hist.models), labels: hist.labels, here: np.mode === 'race' ? 'this race' : 'this session',
-			hereAt: plan.race_start_at ? Date.parse(String(plan.race_start_at).replace(' ', 'T') + 'Z') : Date.now()
+			hereAt: (plan.race_start_at ? RWTime.utcMs(plan.race_start_at) : null) || Date.now()
 		});
 		return { plan: plan, np: np, comp: comp, s: comp.summary, drivers: drivers, fit: fit, green: green,
 			// The max drive time is per stretch in the car (as the Driver box): the current stretch, pace laps included.
@@ -158,7 +158,7 @@
 		node.textContent = '';
 		var s = inp.s;
 		var rate = S.ratesFor({ flag: 'G', driver_person_id: inp.current }, inp.np).racing;
-		var stintLaps = rate > 0 ? Math.max(inp.np.capacity - inp.np.reserve, 0) / rate : null;
+		var stintLaps = rate > 0 ? S.usableL(inp.np) / rate : null;
 		var live = !field.why;
 		var input = {
 			fit: inp.fit,
@@ -168,7 +168,7 @@
 			maxDriveS: inp.np.maxDriveMs ? inp.np.maxDriveMs / 1000 : null,
 			timeLeftS: live ? field.toFlagS : (s.timeLeftMs || 0) / 1000,
 			car: { lapsDone: live ? field.us.laps : s.lap, fuelLaps: lastFuelLaps(inp), tireAge: s.lapsOnTires || 0 },
-			pit: { toStop: s.stopsLeft > 0 && s.lapsToReserve !== null ? Math.max(Math.floor(s.lapsToReserve), 0) : null,
+			pit: { toStop: s.stopsLeft > 0 && s.lapsToReserve !== null ? S.lastFuelLap(0, s.lapsToReserve) : null,
 				stintLaps: stintLaps ? Math.floor(stintLaps) : null, stopS: (inp.np.stopCostMs || 0) / 1000, tiresAtStop: false },
 			rivals: live ? field.rivals : []
 		};
@@ -411,7 +411,7 @@
 		var node = tiresOut;
 		node.textContent = '';
 		var age = inp.s.lapsOnTires || 0;
-		var toStop = inp.s.stopsLeft > 0 && inp.s.lapsToReserve !== null ? Math.max(Math.floor(inp.s.lapsToReserve), 0) : 0;
+		var toStop = inp.s.stopsLeft > 0 && inp.s.lapsToReserve !== null ? S.lastFuelLap(0, inp.s.lapsToReserve) : 0;
 		var after = lapsToGo !== null ? lapsToGo - toStop : null;
 		var t = M.tiresNow(inp.fit, age + toStop, after, settings.tireChangeS);
 		if (!t || after < 1) { node.appendChild(el('p', 'empty', 'Needs laps on the tires and laps after the next stop.')); return; }
@@ -436,7 +436,7 @@
 			'Save ' + r.saveL.toFixed(2) + ' L/lap (' + r.pct.toFixed(0) + '%, ' + rate.toFixed(2) + ' → ' + r.newRateL.toFixed(2) + ') for ' + lapsToGo.toFixed(0) + ' laps to make ' + (inp.s.stopsLeft - 1) + ' stop' + (inp.s.stopsLeft - 1 === 1 ? '' : 's') + ' instead of ' + inp.s.stopsLeft +
 			': costs ' + fmtS(r.costS, 0) + ' on track, saves ' + fmtS(r.gainS, 0) + ' in the pits → ' + (r.worth ? 'gain ' + fmtS(r.netS, 0) : 'lose ' + fmtS(-r.netS, 0)) + '.' + (r.pct > 15 ? ' A save that big is probably not drivable.' : '')));
 		node.appendChild(window.RWHelp.rich('fuel-save-help', 'Worked out from the fuel forecast.', [
-			'Fuel left ' + inp.s.fuelLeft.toFixed(1) + ' L, ' + inp.np.reserve + ' L reserve, ' + (inp.np.capacity - inp.np.reserve).toFixed(0) + ' L per fill.',
+			'Fuel left ' + inp.s.fuelLeft.toFixed(1) + ' L, ' + inp.np.reserve + ' L reserve, ' + S.usableL(inp.np).toFixed(0) + ' L per fill.',
 			'Stop cost (pit loss) ' + fmtS((inp.np.stopCostMs || 0) / 1000, 0) + '.',
 			'The lap-time cost per 0.1 L/lap is the setting above, not measured.']));
 	}

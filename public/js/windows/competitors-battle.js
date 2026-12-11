@@ -12,7 +12,7 @@
 		var sum = (hub.get('sheet') || {}).summary || {};
 		var w = sum.windows && sum.windows.length ? sum.windows[0] : null;
 		if (!w) { return null; }
-		return { earliest: w.earliest, latest: sum.pitByLap !== null && sum.pitByLap !== undefined ? Math.min(w.latest, sum.pitByLap) : w.latest };
+		return { earliest: w.earliest, latest: w.latest };
 	}
 
 	function drawBattle(body, c) {

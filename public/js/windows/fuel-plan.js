@@ -44,7 +44,7 @@ window.RWSheetParts.fuelPlan = function (P) {
 		// The server always sends the density: the event's, else the team's.
 		var density = pnum(p.density);
 		function toUnit(l) { return l === null || l === undefined || !isFinite(l) ? '' : (l / U.litresPerUnit).toFixed(2); }
-		function toWeight(l) { return l === null || l === undefined || !isFinite(l) ? '' : (l * density / U.kgPerUnit).toFixed(2); }
+		var toWeight = window.RWUnits.create(U, density).weight;
 		var fields = {};
 		function field(key, label, value, kind) {
 			var wrap = document.createElement('label');

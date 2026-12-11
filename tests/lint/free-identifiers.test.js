@@ -1,16 +1,15 @@
 // Lint: every name a script in public/js reads without declaring it is a known global. Run: node tests/lint/free-identifiers.test.js
 // A name nothing declares (a helper renamed or moved away) throws a ReferenceError only when its line runs, which may be
 // a rare branch inside safely(). Scope is resolved by acorn and eslint-scope, vendored in tests/vendor/node_modules.
+// competitor-parts.test.js requires this file for freeNames and the known globals; the tests below run only when it is run.
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const acorn = require('../vendor/node_modules/acorn');
 const escope = require('../vendor/node_modules/eslint-scope');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('../_harness.js');
+const { walk } = require('../_tree.js');
 
 // The language's and the browser's globals the scripts use, and Node's for the UMD branch that loads a core in tests.
 const PLATFORM = new Set([
@@ -44,14 +43,12 @@ const unknown = (free, known) => Object.keys(free).filter((n) => !known.has(n)).
 function scripts() {
 	const root = path.join(__dirname, '../../public/js');
 	const sources = {};
-	(function walk(dir) {
-		for (const f of fs.readdirSync(dir)) {
-			const p = path.join(dir, f);
-			if (fs.statSync(p).isDirectory()) { walk(p); } else if (f.endsWith('.js')) { sources[path.relative(root, p)] = fs.readFileSync(p, 'utf8'); }
-		}
-	}(root));
+	walk(root, { keep: (p) => p.endsWith('.js'), skip: [] }).forEach((p) => { sources[path.relative(root, p)] = fs.readFileSync(p, 'utf8'); });
 	return sources;
 }
+
+module.exports = { freeNames, PLATFORM, PROJECT };
+if (require.main !== module) { return; }
 
 test('the check finds a name nothing declares, and not one declared later, in an outer function or a catch', () => {
 	const free = freeNames({ 'a.js': [
@@ -75,4 +72,4 @@ test('each RaceWorks module read as a bare name is set by a file in public/js', 
 	assert.deepStrictEqual(PROJECT.filter((n) => !new RegExp('\\b(window|root|self)\\.' + n + '\\s*=').test(all)), []);
 });
 
-console.log(passed + ' passed');
+done();

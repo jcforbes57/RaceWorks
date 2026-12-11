@@ -3,11 +3,7 @@
 const assert = require('assert');
 const T = require('../public/js/track-map-core.js');
 const A = require('../public/js/map-anim-core.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
-function near(a, b, tol, msg) { assert.ok(Math.abs(a - b) <= tol, (msg || '') + ' expected ' + b + ' ±' + tol + ', got ' + a); }
+const { test, done, near } = require('./_harness.js');
 
 // A lap with one hairpin: 1000 m east along y = 0, a 15 m-radius hairpin, a straight back up to (0, 400), and a
 // 200 m-radius arc round the west end to the line. Points every few metres, on the equator (x east = lon, y north = lat).
@@ -186,4 +182,4 @@ test('a car pulling away after a stop: the dot takes up its new speed from the f
 	assert.ok(worst < 30, 'from 4 s after pulling away the dot is within 30 m of the car: worst ' + worst.toFixed(0) + ' m');
 });
 
-console.log(passed + ' passed');
+done();

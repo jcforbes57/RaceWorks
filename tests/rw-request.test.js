@@ -5,10 +5,7 @@ const vm = require('vm');
 const path = require('path');
 
 const src = fs.readFileSync(path.join(__dirname, '../public/js/rw.js'), 'utf8');
-let passed = 0;
-async function test(name, fn) {
-	try { await fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 /** The page's window, as far as rw.js's load touches it (its form handling listens on it). */
 function stubWindow() {
@@ -74,5 +71,5 @@ const reply = (status, body) => ({ ok: status < 300, status, json: () => Promise
 		assert.deepStrictEqual([err.status, err.message, err.data.editor, !!err.timeout], [409, 'taken', 'x', false]);
 	});
 
-	console.log(passed + ' passed');
+	await done();
 })();

@@ -4,18 +4,15 @@
 'use strict';
 const assert = require('assert');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test } = require('./_lib.js');
+const { test, launch, main, root } = require('./_lib.js');
 
 const FORM = '<form id="lap-entry"><input id="f-lap" name="lap"><input id="f-notes" name="notes"><input type="checkbox" id="f-pit">'
 	+ '<input type="checkbox" id="f-full" checked><button type="button" id="f-cancel" hidden>Cancel</button></form>';
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await browser.newPage();
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+main(async () => {
+	const { page } = await launch({ viewport: { width: 1280, height: 720 } });
 	await page.setContent('<!doctype html><body>' + FORM + '<div id="host"></div></body>');
-	await page.addScriptTag({ path: path.join(__dirname, '../../public/js/window-goto.js') });
+	await page.addScriptTag({ path: path.join(root(), 'public/js/window-goto.js') });
 	await page.evaluate(() => {
 		const a = window.RWGoto.page('/plans/1/edit#f_reserve_l', 'reserve', 'tip');
 		a.addEventListener('click', (e) => e.preventDefault());
@@ -54,5 +51,4 @@ const FORM = '<form id="lap-entry"><input id="f-lap" name="lap"><input id="f-not
 		await set(() => { document.getElementById('f-cancel').hidden = true; });
 		assert.strictEqual(await target(), null);
 	});
-	await browser.close();
-})();
+});

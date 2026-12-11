@@ -6,6 +6,7 @@ namespace RaceWorks;
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
 use RaceWorks\Core\Uuid;
+use RaceWorks\Telemetry\Convert;
 
 /**
  * The car's Sentinel (in-car video) settings, read and applied by the
@@ -148,7 +149,7 @@ final class Sentinel {
 			}
 			$id = $s->insert('sentinel_commands', [
 				'asset_id' => $assetId, 'kind' => $kind, 'confirm_stream_risk' => $risk ? 1 : 0, 'status' => 'pending', 'created_by' => $userId,
-				'created_at' => Telemetry::nowDt(),
+				'created_at' => Convert::nowDt(),
 			], false);
 			$stream = Stream::record($s, $assetId);
 			$changes = ['sentinel' => $kind === 'sentinel_apply' ? 'apply' : 'check'] + ($risk ? ['confirm_stream_risk' => true] : []);
@@ -183,7 +184,7 @@ final class Sentinel {
 			 WHERE c.team_id = :team_id AND c.status = 'pending' AND st.bridge_id = :bridge ORDER BY c.created_at, c.id",
 			['bridge' => (string) $bridgeId],
 		) as $r) {
-			$out[$r['asset_id']][] = ['id' => $r['id'], 'kind' => $r['kind'], 'created_utc' => Telemetry::dtToMs($r['created_at'])]
+			$out[$r['asset_id']][] = ['id' => $r['id'], 'kind' => $r['kind'], 'created_utc' => Convert::dtToMs($r['created_at'])]
 				+ ($r['kind'] === 'sentinel_apply' ? ['confirm_stream_risk' => (bool) $r['confirm_stream_risk']] : []);
 		}
 		return $out;
@@ -262,7 +263,7 @@ final class Sentinel {
 			'commands' => array_map(fn ($c) => [
 				'kind' => $c['kind'], 'label' => self::KINDS[$c['kind']] ?? $c['kind'], 'status' => $c['status'], 'message' => $c['message'],
 				'confirm_stream_risk' => (bool) $c['confirm_stream_risk'], 'by' => $c['by_name'],
-				'created_utc' => gmdate('Y-m-d\TH:i:s\Z', intdiv(Telemetry::dtToMs($c['created_at']), 1000)),
+				'created_utc' => gmdate('Y-m-d\TH:i:s\Z', intdiv(Convert::dtToMs($c['created_at']), 1000)),
 			], $commands),
 			'pending' => array_values(array_unique(array_column(array_filter($commands, fn ($c) => $c['status'] === 'pending'), 'kind'))),
 			'motion' => self::motion($s, $assetId, $now * 1000),

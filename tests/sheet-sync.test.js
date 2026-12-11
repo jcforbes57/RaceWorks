@@ -6,10 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const CF = require('../public/js/conflict-core.js');
-let passed = 0;
-async function test(name, fn) {
-	try { await fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + (e.stack || e.message)); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const SRC = fs.readFileSync(path.join(__dirname, '../public/js/sheet-sync.js'), 'utf8');
 const LAP_BASE = ['flag', 'lap_ms', 'notes', 'deleted'];
 
@@ -138,5 +135,5 @@ const lap = (id, v, extra) => Object.assign({ id, lap_ms: 95000, flag: 'G', note
 		assert.strictEqual(t.lapPosts().length, 0);
 	});
 
-	console.log(passed + ' passed');
+	await done();
 })();

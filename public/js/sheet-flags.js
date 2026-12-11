@@ -6,8 +6,8 @@ window.RWSheetParts = window.RWSheetParts || {};
 window.RWSheetParts.flags = function (P) {
 	'use strict';
 	var boot = P.boot;
-	var FLAG_STALE_S = P.FLAG_STALE_S;
 	var K = P.K;
+	var RWTime = P.RWTime;
 	var cell = P.cell;
 	var clockLen = P.clockLen;
 	var $ = P.$;
@@ -40,7 +40,7 @@ window.RWSheetParts.flags = function (P) {
 		var t = state.telemetry;
 		var items = flagBannerItems(t, serverNow());
 		var seen = t && t.last_seen_at ? ago(t.last_seen_at) : null;
-		var stale = seen !== null && seen > FLAG_STALE_S;
+		var stale = K.flagsStale(t, serverNow());
 		// The same flags keep their elements, so an arrival animation plays once, not on every poll (tickFlags updates the times).
 		var sig = JSON.stringify([stale, stale ? Math.round(seen / 60) : 0, items.map(function (it) { return [it.level, it.kind, it.state, it.label, it.since]; })]);
 		if (box.getAttribute('data-sig') === sig) { return; }
@@ -56,7 +56,7 @@ window.RWSheetParts.flags = function (P) {
 			box.appendChild(el);
 		});
 		if (items.length && stale) {
-			box.appendChild(cell('div', 'No telemetry for ' + (seen < 5400 ? Math.round(seen / 60) + ' min' : Math.round(seen / 3600) + ' h') + ': flags as last seen.', 'fb-stale-note'));
+			box.appendChild(cell('div', 'No telemetry for ' + RWTime.age(seen) + ': flags as last seen.', 'fb-stale-note'));
 		}
 		box.classList.toggle('stale', stale);
 		box.hidden = !items.length;

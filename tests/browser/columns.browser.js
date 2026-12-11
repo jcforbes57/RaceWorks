@@ -5,29 +5,24 @@
 //   NODE_PATH=<dir with playwright-core> RW_CHROME=<path to chrome> node tests/browser/columns.browser.js
 'use strict';
 const assert = require('assert');
-const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright-core');
-const { test, sharedScripts } = require('./_lib.js');
+const { test, sharedScripts, launch, main, watchPage, root, cssText } = require('./_lib.js');
 
-const root = path.join(__dirname, '../..');
-const css = ['rw.css'].map((f) => fs.readFileSync(path.join(root, 'public/css', f), 'utf8')).join('\n');
-const L = require(path.join(root, 'public/js/sheet-layout.js'));
+const css = cssText(['rw.css']);
+const L = require(path.join(root(), 'public/js/sheet-layout.js'));
 const keys = L.COLUMNS.map((c) => c[0]);
 const html = '<!doctype html><style>' + css + '</style><body><script id="strategy-boot" type="application/json">{}</script>'
 	+ '<div id="chips"></div><table class="sheet" id="sheet"><thead><tr id="sheet-head">'
 	+ L.COLUMNS.map((c) => '<th data-col="' + c[0] + '">' + c[1] + '</th>').join('') + '</tr></thead><tbody id="sheet-body"><tr>'
 	+ L.COLUMNS.map((c) => '<td data-col="' + c[0] + '">x</td>').join('') + '</tr></tbody></table></body>';
 
-(async () => {
-	const browser = await chromium.launch({ executablePath: process.env.RW_CHROME || undefined });
-	const page = await browser.newPage({ viewport: { width: 1400, height: 700 } });
-	page.on('pageerror', (e) => { console.error('page error: ' + e.message); process.exitCode = 1; });
+main(async () => {
+	const { page } = await launch({ viewport: { width: 1400, height: 700 } });
 	await page.setContent(html);
-	await sharedScripts(page, root);
-	await page.addScriptTag({ path: path.join(root, 'public/js/rw-menu.js') });
-	await page.addScriptTag({ path: path.join(root, 'public/js/sheet-windows.js') });
-	await page.addScriptTag({ path: path.join(root, 'public/js/sheet-layout.js') });
+	await sharedScripts(page, root());
+	await page.addScriptTag({ path: path.join(root(), 'public/js/rw-menu.js') });
+	await page.addScriptTag({ path: path.join(root(), 'public/js/sheet-windows.js') });
+	await page.addScriptTag({ path: path.join(root(), 'public/js/sheet-layout.js') });
 	await page.evaluate((cols) => {
 		window.saved = [];
 		RWLayout.setColumns(cols);
@@ -137,7 +132,7 @@ const html = '<!doctype html><style>' + css + '</style><body><script id="strateg
 	await test('in a pop-out window the chips, the hiding rules, the header menu and the markers all work', async () => {
 		const [popup] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.pop = window.open('about:blank', 'pop', 'width=900,height=500'); })]);
 		await popup.waitForLoadState();
-		popup.on('pageerror', (e) => { console.error('popup error: ' + e.message); process.exitCode = 1; });
+		watchPage(popup);
 		// What dockview does: copy the page's styles in, move the window's element over, tell the registry.
 		await page.evaluate(() => {
 			const d = window.pop.document;
@@ -161,6 +156,4 @@ const html = '<!doctype html><style>' + css + '</style><body><script id="strateg
 		assert.strictEqual(await pshown('fuelLeft'), true);
 		await popup.close();
 	});
-	await browser.close();
-	console.log(require('./_lib.js').counts.passed + ' passed');
-})();
+});

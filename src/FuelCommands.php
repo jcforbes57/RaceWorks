@@ -6,6 +6,9 @@ namespace RaceWorks;
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Units;
 use RaceWorks\Core\Uuid;
+use RaceWorks\Telemetry\Convert;
+use RaceWorks\Telemetry\Fill;
+use RaceWorks\Telemetry\LapRows;
 
 /**
  * The run sheet's "Refuelled now" and "Undo last refuel" buttons, and what the
@@ -80,14 +83,14 @@ final class FuelCommands {
 			// Commands are applied in created_at order. Two in the same millisecond
 			// would tie (and the id can't break a tie in order), so each is stamped
 			// at least 1 ms after the car's newest; the car row lock above keeps this safe.
-			$at = Telemetry::dtToMs(Telemetry::nowDt());
+			$at = Convert::dtToMs(Convert::nowDt());
 			$last = $s->value('SELECT MAX(created_at) FROM fuel_commands WHERE team_id = :team_id AND asset_id = :asset', ['asset' => $assetId]);
 			if ($last !== null) {
-				$at = max($at, Telemetry::dtToMs((string) $last) + 1);
+				$at = max($at, Convert::dtToMs((string) $last) + 1);
 			}
 			$id = $s->insert('fuel_commands', [
 				'asset_id' => $assetId, 'client_id' => $clientId, 'kind' => $kind, 'status' => 'pending', 'created_by' => $userId, 'target' => $target,
-				'created_at' => Telemetry::dt($at),
+				'created_at' => Convert::dt($at),
 			], false);
 			return ['id' => $id, 'existing' => false, 'status' => null, 'created_at' => null];
 		});
@@ -145,7 +148,7 @@ final class FuelCommands {
 			if ($fuelBridge !== null && $fuelBridge !== $bridgeId) {
 				continue;
 			}
-			$out[$r['asset_id']][] = ['id' => $r['id'], 'kind' => $r['kind'], 'created_utc' => Telemetry::dtToMs($r['created_at'])]
+			$out[$r['asset_id']][] = ['id' => $r['id'], 'kind' => $r['kind'], 'created_utc' => Convert::dtToMs($r['created_at'])]
 				+ ($r['kind'] === 'undo' ? ['target' => $r['target'] === null ? null : (int) $r['target']] : []);
 		}
 		return $out;
@@ -253,15 +256,15 @@ final class FuelCommands {
 			return;
 		}
 		$before = $stop['telemetry_fuel_before_l'] === null ? null : (float) $stop['telemetry_fuel_before_l'];
-		Telemetry::write($s, 'strategy_laps', $stop['id'], [
+		LapRows::write($s, 'strategy_laps', $stop['id'], [
 			'telemetry_pit' => 0, 'is_pit' => 0, 'telemetry_fuel_before_l' => null, 'telemetry_fuel_after_l' => null,
-		] + (PlannedNotes::without($stop['notes'], Telemetry::REFUEL_NOTE) !== $stop['notes'] ? ['notes' => PlannedNotes::without($stop['notes'], Telemetry::REFUEL_NOTE)] : []));
+		] + (PlannedNotes::without($stop['notes'], Fill::REFUEL_NOTE) !== $stop['notes'] ? ['notes' => PlannedNotes::without($stop['notes'], Fill::REFUEL_NOTE)] : []));
 		$same = fn (mixed $a, mixed $b) => $a !== null && $b !== null && abs((float) $a - (float) $b) < Units::SAME_LITRES;
 		foreach ($rows as $r) {
 			if ((int) $r['seq'] < (int) $stop['seq'] || (int) $r['seq'] >= $undoSeq) {
 				continue;
 			}
-			$line = Telemetry::litres((json_decode((string) $r['stats_json'], true) ?: [])[$undo['used_channel']]['last'] ?? null, $undo['unit']);
+			$line = LapRows::litres((json_decode((string) $r['stats_json'], true) ?: [])[$undo['used_channel']]['last'] ?? null, $undo['unit']);
 			if ($line === null) {
 				continue;
 			}
@@ -274,7 +277,7 @@ final class FuelCommands {
 			if ($holdsBefore || $same($r['dash_fuel_used_l'], $line)) {
 				$values['dash_fuel_used_l'] = $restored;
 			}
-			Telemetry::write($s, 'strategy_laps', $r['id'], Telemetry::dashSource($values, $r, Telemetry::DASH_TELEMETRY));
+			LapRows::write($s, 'strategy_laps', $r['id'], LapRows::dashSource($values, $r, LapRows::DASH_TELEMETRY));
 		}
 	}
 }

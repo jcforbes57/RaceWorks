@@ -8,6 +8,7 @@ use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Core\Units;
 use RaceWorks\FuelJugs;
+use RaceWorks\Plans;
 
 /**
  * Jug weights for a strategy plan: /strategy/{id}/fuel.
@@ -130,10 +131,7 @@ final class FuelController {
 	 * stop N's weights apply to the Nth of these.
 	 */
 	private function pitLaps(string $planId): array {
-		$laps = scope()->all(
-			'SELECT flag, is_pit FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
-			['plan' => $planId],
-		);
+		$laps = Plans::laps(scope(), $planId, 'flag, is_pit');
 		$raceLap = 0;
 		$pits = [];
 		foreach ($laps as $lap) {

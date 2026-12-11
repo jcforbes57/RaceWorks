@@ -1,10 +1,7 @@
 // Tests for public/js/rmonitor.js (Race Monitor's RMonitor stream). Run: node tests/rmonitor.test.js
 const assert = require('assert');
 const R = require('../public/js/rmonitor.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 test('times and quoted fields', () => {
 	assert.strictEqual(R.toMs('01:02:03.456'), 3723456);
@@ -304,4 +301,4 @@ test('nothing set aside in a clean field (a quick car within the class\'s spread
 	assert.deepStrictEqual(['1', '2', '3'].map((id) => s.cars[id].bestMs), [140000, 145000, 190000], 'a car stuck in the pits all session is slow, not junk');
 });
 
-console.log(`${passed} RMonitor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
+done('RMonitor tests');

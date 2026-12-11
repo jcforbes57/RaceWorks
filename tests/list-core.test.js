@@ -3,10 +3,7 @@
 // Run: node tests/list-core.test.js
 const assert = require('assert');
 const L = require('../public/js/list-core.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const W = 390;   // a phone's row width
 const both = { right: { count: 1, undo: true }, left: { count: 1, undo: false } };
@@ -69,4 +66,4 @@ test('a dragged row lands before the first row whose middle is below the finger'
 	assert.strictEqual(L.dropBefore([], 10), -1);
 });
 
-console.log(passed + ' passed');
+done();

@@ -2,10 +2,7 @@
 // which navigate. Run: node tests/nav-core.test.js
 const assert = require('assert');
 const N = require('../public/js/nav-core.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const HERE = 'https://rw.example/raceworks/job-lists/abc';
 
@@ -120,4 +117,4 @@ test('a saved scroll position is used once, on the same page, while fresh', () =
 	assert.strictEqual(N.restoreState({ href: HERE }, 1500, HERE), null, 'no time');
 });
 
-console.log(passed + ' passed');
+done();

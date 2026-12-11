@@ -9,7 +9,7 @@ use RaceWorks\Core\Units;
 use RaceWorks\FuelJugs;
 use RaceWorks\LapDriver;
 use RaceWorks\PlannedNotes;
-use RaceWorks\Telemetry;
+use RaceWorks\Plans;
 use RaceWorks\Timing;
 
 /** Writing a run sheet's lap rows: which source owns each value, the pit ticks, and twin rows for one lap. */
@@ -30,11 +30,7 @@ final class LapRows {
 	 * telemetry put there.
 	 */
 	public static function reconcile(Scope $s, string $planId): void {
-		$rows = $s->all(
-			'SELECT id, seq, is_pit, telemetry_pit, telemetry_pit_crew, dash_fuel_used_l, telemetry_fuel_before_l, telemetry_fuel_after_l
-			 FROM strategy_laps WHERE team_id = :team_id AND plan_id = :plan AND deleted_at IS NULL ORDER BY seq',
-			['plan' => $planId],
-		);
+		$rows = Plans::laps($s, $planId, 'id, seq, is_pit, telemetry_pit, telemetry_pit_crew, dash_fuel_used_l, telemetry_fuel_before_l, telemetry_fuel_after_l');
 		$same = fn ($a, $b) => $a === null ? $b === null : ($b !== null && abs((float) $a - (float) $b) < Units::SAME_LITRES);
 		foreach ($rows as $i => $r) {
 			if ((int) $r['telemetry_pit'] !== 1 || (int) $r['telemetry_pit_crew'] === 1) {
@@ -121,13 +117,13 @@ final class LapRows {
 		if ($ms === null) {
 			return ['lap_ms' => null, 'lap_source' => null];
 		}
-		$usedTelemetry = $telemetryMs !== null && ($typed === null || !Telemetry::TYPED_LAP_TIME_WINS);
+		$usedTelemetry = $telemetryMs !== null && ($typed === null || !Fill::TYPED_LAP_TIME_WINS);
 		return ['lap_ms' => $ms, 'lap_source' => $usedTelemetry ? Timing::TELEMETRY : ($row['lap_source'] ?? Timing::MANUAL)];
 	}
 
 	/** The lap time a row ends up with when telemetry fills it. */
 	public static function lapTime(mixed $typed, mixed $telemetry): mixed {
-		if (Telemetry::TYPED_LAP_TIME_WINS) {
+		if (Fill::TYPED_LAP_TIME_WINS) {
 			return $typed ?? $telemetry;
 		}
 		return $telemetry ?? $typed;
@@ -237,7 +233,7 @@ final class LapRows {
 			[$row['lap_ms'], $row['lap_source']] = [(int) $twin['lap_ms'], Timing::OFFICIAL];
 		} elseif ($twin['telemetry_lap_id'] !== null) {
 			$row['lap_ms'] = self::lapTime($typed, $twin['lap_ms']);
-			$row['lap_source'] = $row['lap_ms'] === null ? null : ($typed === null || ($twin['lap_ms'] !== null && !Telemetry::TYPED_LAP_TIME_WINS) ? Timing::TELEMETRY : Timing::MANUAL);
+			$row['lap_source'] = $row['lap_ms'] === null ? null : ($typed === null || ($twin['lap_ms'] !== null && !Fill::TYPED_LAP_TIME_WINS) ? Timing::TELEMETRY : Timing::MANUAL);
 		} else {
 			$row['lap_source'] = $typed === null ? null : Timing::MANUAL;
 		}

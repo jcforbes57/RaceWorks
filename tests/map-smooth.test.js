@@ -9,10 +9,7 @@ const assert = require('assert');
 const T = require('../public/js/track-map-core.js');
 const A = require('../public/js/map-anim-core.js');
 const FX = require('./fixtures/map-smooth-fixes.json');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const built = T.build(FX.outline);
 const mo = T.motion(T.cornerSpeeds(built));
@@ -115,4 +112,4 @@ Object.keys(FX.redMist).forEach((n) => {
 	});
 });
 
-console.log(passed + ' passed');
+done();

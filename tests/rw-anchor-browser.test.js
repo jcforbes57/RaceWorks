@@ -5,6 +5,7 @@
 // Without them it prints SKIP and passes (RW_TEST_STRICT=1 makes that a failure).
 'use strict';
 const assert = require('assert');
+const H = require('./_harness.js');
 const path = require('path');
 let chromium = null;
 try { chromium = require('playwright-core').chromium; } catch (e) { /* not installed */ }
@@ -31,10 +32,9 @@ ${extra || ''}
 
 (async () => {
 	const b = await chromium.launch({ executablePath: exe });
-	let failed = 0, passed = 0;
 	async function test(name, fn) {
 		const p = await b.newPage({ viewport: { width: 800, height: 600 } });
-		try { await fn(p); passed++; console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n  ' + e.message); }
+		await H.test(name, () => fn(p));
 		await p.close();
 	}
 	async function load(p, html) {
@@ -95,6 +95,5 @@ ${extra || ''}
 	});
 
 	await b.close();
-	console.log(passed + ' passed' + (failed ? ', ' + failed + ' failed' : ''));
-	if (failed) { process.exitCode = 1; }
+	await H.done();
 })().catch((e) => { console.error('FAIL ' + (e.stack || e.message)); process.exit(1); });

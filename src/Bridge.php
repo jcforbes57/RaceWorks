@@ -5,6 +5,8 @@ namespace RaceWorks;
 
 use RaceWorks\Core\Crypto;
 use RaceWorks\Core\Scope;
+use RaceWorks\Telemetry\Convert;
+use RaceWorks\Telemetry\Fill;
 
 /**
  * The podium-tap bridge's control panel (docs/telemetry.md, "The bridge").
@@ -64,7 +66,7 @@ final class Bridge {
 	 * and Sentinel commands for the cars whose Sentinel it reports.
 	 */
 	public function follow(?int $nowMs = null, ?string $bridgeId = null): array {
-		$nowUtc = Telemetry::dt($nowMs ?? (int) floor(microtime(true) * 1000));
+		$nowUtc = Convert::dt($nowMs ?? (int) floor(microtime(true) * 1000));
 		$team = $this->s->one('SELECT id, name FROM teams WHERE id = :team_id');
 		$active = self::active($this->s)['bridge_id'];
 		if ($active !== null && $bridgeId !== $active) {
@@ -90,7 +92,7 @@ final class Bridge {
 			 ORDER BY e.start_date, e.id',
 		);
 		foreach ($rows as $e) {
-			if (!Telemetry::eventCovers($e, (string) $e['zone'], $nowUtc)) {
+			if (!Fill::eventCovers($e, (string) $e['zone'], $nowUtc)) {
 				continue;
 			}
 			$events[] = [
@@ -195,7 +197,7 @@ final class Bridge {
 			$at = is_numeric($a['applied_utc'] ?? null) && $a['applied_utc'] > 946684800000 && $a['applied_utc'] < (time() + 86400) * 1000 ? (int) $a['applied_utc'] : (int) floor(microtime(true) * 1000);
 			$msg = mb_substr(trim(is_scalar($a['message'] ?? null) ? (string) $a['message'] : ''), 0, 4 * $messageMax);
 			$msg = trim(mb_substr($clean === null ? $msg : $clean($msg), 0, $messageMax));
-			$out[] = ['id' => $id, 'status' => $status, 'message' => $msg === '' ? null : $msg, 'at' => Telemetry::dt($at)];
+			$out[] = ['id' => $id, 'status' => $status, 'message' => $msg === '' ? null : $msg, 'at' => Convert::dt($at)];
 		}
 		return $out;
 	}
@@ -269,7 +271,7 @@ final class Bridge {
 		$out = ['laps' => 0, 'filled' => 0, 'ignored' => 0, 'flags' => 0];
 		$newFlags = [];   // race => earliest start of a flag stored now
 		$now = (int) floor(microtime(true) * 1000);
-		$telemetry = new Telemetry($this->s);
+		$fill = new Fill($this->s);
 		$timing = new Timing($this->s);
 		$buckets = [];
 		foreach ($items as $item) {
@@ -283,25 +285,25 @@ final class Bridge {
 			$name = mb_substr(trim((string) ($item['session_name'] ?? '')), 0, 120) ?: null;
 			if ($kind === 'official_lap') {
 				$lap = Timing::cleanLap(['crossed_ms' => $item['crossed_utc'] ?? null] + $item, $now);
-				$entry = $lap === null ? null : $this->entryFor($events, trim((string) ($item['car'] ?? '')), Telemetry::dt($lap['crossed_ms']));
+				$entry = $lap === null ? null : $this->entryFor($events, trim((string) ($item['car'] ?? '')), Convert::dt($lap['crossed_ms']));
 				if ($entry === null) {
 					$out['ignored']++;
 					continue;
 				}
-				$plan = $telemetry->fillPlanId($entry['asset_id'], Telemetry::dt($lap['crossed_ms']), 'timing', $entry['event_id']);
+				$plan = $fill->fillPlanId($entry['asset_id'], Convert::dt($lap['crossed_ms']), 'timing', $entry['event_id']);
 				$buckets[$entry['asset_id'] . '|' . $session . '|' . $plan] ??= $entry + ['session' => $session, 'name' => $name, 'plan' => $plan, 'laps' => []];
 				$buckets[$entry['asset_id'] . '|' . $session . '|' . $plan]['laps'][] = $lap;
 			} elseif ($kind === 'class_best') {
 				$timing->classBest($session, $name, ['class' => $item['class'] ?? null, 'ms' => $item['ms'] ?? null, 'car' => $item['car'] ?? null, 'name' => $item['name'] ?? null]);
 				// for_car: our car this class is for; its sheet learns the class, as when its browser sends it.
-				$nowUtc = Telemetry::dt($now);
+				$nowUtc = Convert::dt($now);
 				$ours = is_scalar($item['for_car'] ?? null) ? $this->entryFor($events, trim((string) $item['for_car']), $nowUtc) : null;
-				$sheet = $ours === null ? null : $telemetry->fillPlanId($ours['asset_id'], $nowUtc, 'timing', $ours['event_id']);
+				$sheet = $ours === null ? null : $fill->fillPlanId($ours['asset_id'], $nowUtc, 'timing', $ours['event_id']);
 				if ($sheet !== null && Timing::className($item['class'] ?? null) !== '') {
 					Timing::noteSession($this->s, $this->s->find('strategy_plans', $sheet), $session, (string) $item['class']);
 				}
 			} elseif ($kind === 'standing') {
-				$ours = is_scalar($item['car'] ?? null) ? $this->entryFor($events, trim((string) $item['car']), Telemetry::dt($now)) : null;
+				$ours = is_scalar($item['car'] ?? null) ? $this->entryFor($events, trim((string) $item['car']), Convert::dt($now)) : null;
 				if ($ours === null || !$this->standing($ours['asset_id'], $session, $name, ['race' => $raceKey] + $item, $now)) {
 					$out['ignored']++;
 				}
@@ -310,7 +312,7 @@ final class Bridge {
 					'INSERT IGNORE INTO timing_flags (id, team_id, race, session_key, flag, started_at, created_at, updated_at)
 					 VALUES (:id, :team_id, :race, :session, :flag, :at, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
 					['id' => \RaceWorks\Core\Uuid::v7(), 'race' => $raceKey, 'session' => $session,
-						'flag' => mb_substr(trim((string) $item['flag']), 0, 20), 'at' => Telemetry::dt((int) $item['start_utc'])],
+						'flag' => mb_substr(trim((string) $item['flag']), 0, 20), 'at' => Convert::dt((int) $item['start_utc'])],
 				);
 				if ($added > 0) {
 					$race = $raceKey;
@@ -444,7 +446,7 @@ final class Bridge {
 	/** The entry of one of $events (that covers the moment) with this race number: its car, event and number. */
 	private function entryFor(array $events, string $number, string $utc): ?array {
 		foreach ($events as $e) {
-			if ($number === '' || !Telemetry::eventCovers($e, (string) $e['zone'], $utc)) {
+			if ($number === '' || !Fill::eventCovers($e, (string) $e['zone'], $utc)) {
 				continue;
 			}
 			$entry = $this->s->one(

@@ -31,9 +31,8 @@
 		var v = Number(t);
 		return isFinite(v) ? v : NaN;
 	}
-	function fuelOut(l) { return l === null || l === undefined ? '' : (l / U.litresPerUnit).toFixed(2); }
-	function weightOut(l) { return l === null || l === undefined ? '' : (l * boot.density / U.kgPerUnit).toFixed(2); }
-	function pOut(kpa) { return kpa === null || kpa === undefined ? '' : (kpa / U.kpaPerUnit).toFixed(U.pressure === 'bar' ? 3 : U.pressure === 'kPa' ? 1 : 2); }
+	var units = window.RWUnits.create(U, boot.density);
+	var fuelOut = units.fuel, weightOut = units.weight, pOut = units.pressure;
 	function input(value, label, cls) {
 		var i = el('input', cls || '');
 		i.inputMode = 'decimal';

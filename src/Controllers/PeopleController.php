@@ -48,7 +48,7 @@ final class PeopleController {
 		if ($canPrivate) {
 			$private = scope()->one('SELECT * FROM person_private WHERE team_id = :team_id AND person_id = :person', ['person' => $id]);
 			$loyalty = scope()->all('SELECT * FROM person_loyalty WHERE team_id = :team_id AND person_id = :person ORDER BY program', ['person' => $id]);
-			$reveal = $request->query('reveal') === '1';
+			$reveal = $request->flag('reveal');
 			if ($reveal) {
 				scope()->audit('person_private', $id, 'update', ['viewed' => 'travel and loyalty numbers shown']);
 			}

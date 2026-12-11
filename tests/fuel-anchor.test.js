@@ -10,19 +10,7 @@ const assert = require('assert');
 const S = require('../public/js/strategy-engine.js');
 const A = require('../public/js/fuel-anchor.js');
 
-let passed = 0;
-function test(name, fn) {
-	try {
-		fn();
-		passed++;
-	} catch (e) {
-		console.error('FAIL: ' + name);
-		console.error(e.message);
-		process.exitCode = 1;
-	}
-}
-const near = (actual, expected, tolerance, label) =>
-	assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: expected ${expected}, got ${actual}`);
+const { test, done, near } = require('./_harness.js');
 
 const plan = {
 	race_length_ms: 24 * 3600000,
@@ -499,4 +487,4 @@ test('the crew\'s in-lap with the stop record (and its reset) on the out-lap: th
 	near(byLabel(S.compute(plan, typed), 22).fuelLeft, 86 - 2.5, 0.001, 'typed 2.0 on the out-lap: 2.5 since the fill');
 });
 
-console.log(`${passed} fuel anchor tests passed` + (process.exitCode ? ' (some failed, see above)' : ''));
+done('fuel anchor tests');

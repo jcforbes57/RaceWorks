@@ -5,6 +5,7 @@ namespace RaceWorks;
 
 use RaceWorks\Core\Scope;
 use RaceWorks\Core\Time;
+use RaceWorks\Telemetry\Convert;
 
 /**
  * What the run sheet's track map needs from the server (public/js/track-map.js):
@@ -142,7 +143,7 @@ final class TrackMap {
 		}
 		$rows = $s->all(
 			'SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at >= :since ORDER BY at DESC LIMIT ' . self::HISTORY_MAX,
-			['s' => $session['id'], 'since' => Telemetry::dt($nowMs - self::HISTORY_MS)],
+			['s' => $session['id'], 'since' => Convert::dt($nowMs - self::HISTORY_MS)],
 		);
 		$out = [];
 		foreach (array_reverse($rows) as $r) {
@@ -167,7 +168,7 @@ final class TrackMap {
 		}
 		$rows = $s->all(
 			'SELECT at, data_json FROM telemetry_samples WHERE team_id = :team_id AND session_id = :s AND at >= :since ORDER BY at DESC LIMIT ' . self::FIX_TRIES,
-			['s' => $session['id'], 'since' => Telemetry::dt($nowMs - Live::SAMPLE_FRESH_MS)],
+			['s' => $session['id'], 'since' => Convert::dt($nowMs - Live::SAMPLE_FRESH_MS)],
 		);
 		// The logger leaves PredTime out of about every other sample: the prediction is the newest one among these rows.
 		$pred = null;

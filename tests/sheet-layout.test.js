@@ -2,10 +2,7 @@
 const assert = require('assert');
 const L = require('../public/js/sheet-layout.js');
 const R = require('../public/js/rmonitor.js');
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed++; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 const on = (m) => Object.keys(m).filter((k) => m[k]);
 
 test('dense shows everything, the Gaps box included', () => {
@@ -355,4 +352,4 @@ test('tire folds: clearing the stops keeps Start and other sheets', () => {
 	assert.deepStrictEqual(L.foldClear({ p1: { 'stop:first': true } }, 'p1', 'stop:'), {}, 'a sheet left with nothing is dropped');
 });
 
-console.log(passed + ' passed');
+done();

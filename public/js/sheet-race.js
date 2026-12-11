@@ -8,7 +8,7 @@ window.RWSheetParts.race = function (P) {
 	'use strict';
 	var S = P.S;
 	var RWTime = P.RWTime;
-	var FLAG_STALE_S = P.FLAG_STALE_S;
+	var K = P.K;
 	var state = P.state;
 	var view = P.view;
 	var serverNow = P.serverNow;
@@ -29,7 +29,6 @@ window.RWSheetParts.race = function (P) {
 	}
 
 	var R = window.RWSheetRace;
-	var FLAG_GROUP = R.FLAG_GROUP;
 	// The expected lap under a flag (sheet-race-core.js), falling back to the summary's pace.
 	function expectedLapMs(rows, flag) {
 		var s = view.lastSummary;
@@ -49,7 +48,7 @@ window.RWSheetParts.race = function (P) {
 	function liveFlagLetter() {
 		var t = state.telemetry;
 		var tr = t && t.flags && t.flags.track;
-		return S.liveFlagLetter({ official: state.official, track: tr ? tr.level : null, telemetryAgeS: t && t.last_seen_at ? ago(t.last_seen_at) : null, staleS: FLAG_STALE_S });
+		return S.liveFlagLetter({ official: state.official, track: tr ? tr.level : null, trackFresh: K.flagsFresh(t, serverNow()) });
 	}
 	/**
 	 * What Race Monitor has shown in this session: when its clock reaches 0
@@ -123,7 +122,6 @@ window.RWSheetParts.race = function (P) {
 
 	return {
 		isOnScreen: isOnScreen,
-		FLAG_GROUP: FLAG_GROUP,
 		expectedLapMs: expectedLapMs,
 		greenFlagMs: greenFlagMs,
 		lastCrossingMs: lastCrossingMs,

@@ -7,18 +7,7 @@ const M = require('../public/js/msgpack.js');
 const P = require('./redmist-replay.js');
 const rows = require('./fixtures/redmist-cota-35.json').rows;
 
-let passed = 0;
-const pending = [];
-function test(name, fn) {
-	try {
-		const r = fn();
-		if (r && typeof r.then === 'function') {
-			pending.push(r.then(() => { passed++; }, (e) => { console.error('FAIL ' + name + '\n  ' + (e && e.stack || e)); process.exitCode = 1; }));
-			return;
-		}
-		passed++;
-	} catch (e) { console.error('FAIL ' + name + '\n  ' + e.stack); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
 const START = Date.UTC(2026, 11, 6, 14, 0, 0);   // the wall clock when race time was 0, for these tests
 const rowsOf = (n) => rows.filter((r) => r.n === n).sort((a, b) => a.llp - b.llp);
@@ -836,4 +825,4 @@ test('a 2-second best from the feed is never the class best (real COTA field, on
 	assert.deepStrictEqual(clean.order().map((c) => c.bestMs), clean.order().map((c) => c.feedBestMs), 'a clean field is left as the feed said');
 });
 
-Promise.all(pending).then(() => console.log('redmist: ' + passed + ' passed'));
+done('redmist tests');

@@ -14,18 +14,10 @@ const ROOT = path.join(__dirname, '..');
 // Paragraphs that are status or the thing to do next rather than an explanation, by element id or class.
 const STATUS = /class="[^"]*\b(empty|tm-lane|ft-status)\b|id="timing-status"/;
 
-let passed = 0;
-function test(name, fn) {
-	try { fn(); passed += 1; } catch (e) { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; }
-}
+const { test, done } = require('./_harness.js');
 
-function walk(dir, ext, out) {
-	fs.readdirSync(dir, { withFileTypes: true }).forEach((d) => {
-		const p = path.join(dir, d.name);
-		if (d.isDirectory()) { walk(p, ext, out); } else if (p.endsWith(ext)) { out.push(p); }
-	});
-	return out;
-}
+const tree = require('./_tree.js');
+const walk = (dir, ext) => tree.walk(dir, { keep: (p) => p.endsWith(ext) });
 
 /** The paragraphs of a PHP template outside help_begin() … help_end(), as [line, visible text length]. */
 function longParagraphs(src) {
@@ -114,12 +106,12 @@ function longHelpBuilt(src) {
 	return found;
 }
 
-const templates = walk(path.join(ROOT, 'templates', 'strategy'), '.php', []);
+const templates = walk(path.join(ROOT, 'templates', 'strategy'), '.php');
 const scripts = ['strategy-panel.js', 'strategy-rivals.js', 'field-timing.js', 'strategy.js', 'track-map.js']
 	.map((f) => path.join(ROOT, 'public', 'js', f))
-	.concat(walk(path.join(ROOT, 'public', 'js', 'windows'), '.js', []))
+	.concat(walk(path.join(ROOT, 'public', 'js', 'windows'), '.js'))
 	// The run sheet's parts (tests/lint/sheet-parts.test.js), wherever they sit.
-	.concat(walk(path.join(ROOT, 'public', 'js'), '.js', []).filter((f) => /RWSheetParts\.[A-Za-z]+ = function/.test(fs.readFileSync(f, 'utf8'))))
+	.concat(walk(path.join(ROOT, 'public', 'js'), '.js').filter((f) => /RWSheetParts\.[A-Za-z]+ = function/.test(fs.readFileSync(f, 'utf8'))))
 	.filter((f, i, all) => fs.existsSync(f) && all.indexOf(f) === i);
 
 test('no window template has an explanatory paragraph over the limit outside a help block', () => {
@@ -170,4 +162,4 @@ test('the lint sees a long paragraph, in markup and in a script, and lets help b
 	assert.strictEqual(longBuilt('node.appendChild(el(\'p\', \'muted small\', \'No live timing.\'));').length, 0);
 });
 
-console.log(passed + ' help lint tests passed');
+done('help lint tests');

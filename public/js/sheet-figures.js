@@ -76,7 +76,7 @@ window.RWSheetParts.figures = function (P) {
 			var real = view.sheetRows.filter(function (r) { return !r.predicted; });
 			flag = real.length ? real[real.length - 1].flag : null;
 		}
-		return flag === 'Y' || flag === 'R' || flag === 'YG';
+		return S.isCautionLetter(flag);
 	}
 
 	// The driver's time against the max (sheet-figures-core.js): the change-by time is from the last crossing.
