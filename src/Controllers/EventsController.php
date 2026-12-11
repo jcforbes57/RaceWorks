@@ -398,6 +398,70 @@ final class EventsController {
 		] + $this->noteChoices($id));
 	}
 
+	/**
+	 * The event's data report for one car: its sessions' logger imports end to
+	 * end, laps counted through the weekend (docs/plan-session-reports.md).
+	 */
+	public function report(Request $request, string $id): string {
+		$event = $this->load($id);
+		$src = new \RaceWorks\Reports\Source(scope());
+		$cars = $src->eventCars($id);
+		$carId = (string) $request->query('car', '');
+		$pick = $cars[$carId] ?? ($cars ? reset($cars) : null);
+		$report = null;
+		$layout = null;
+		$layoutRow = null;
+		if ($pick !== null) {
+			$sessions = array_values(array_filter(array_map(fn ($p) => $src->session($p), $pick['plans'])));
+			[$layout, $layoutRow] = $src->layout($pick['car'], array_values(array_unique(array_merge(...array_column($sessions, 'columns')))));
+			$report = \RaceWorks\Reports\Builder::build($layout, $sessions, true);
+		}
+		return $this->page($event, 'report', 'reports/event', [
+			'cars' => $cars,
+			'pick' => $pick,
+			'report' => $report,
+			'layout' => $layout,
+			'layoutRow' => $layoutRow,
+		]);
+	}
+
+	/**
+	 * The race report: a Red Mist session's whole field, analysed (Reports\Race). ?s=event:session picks the
+	 * session (newest first by default), ?class= the class (ours by default).
+	 */
+	public function race(Request $request, string $id): string {
+		$event = $this->load($id);
+		$src = new \RaceWorks\Reports\RaceSource(scope());
+		$sessions = $src->sessions($event);
+		$key = (string) $request->query('s', '');
+		$pick = $sessions[$key] ?? ($sessions ? reset($sessions) : null);
+		$race = null;
+		$data = null;
+		$ours = null;
+		if ($pick !== null) {
+			$data = $src->load($pick['event'], $pick['session']);
+			if ($data['field'] !== null) {
+				$numbers = array_column($data['field']['cars'], 'n');
+				foreach ($src->ourNumbers($id) as $n) {
+					if (in_array($n, array_map('strval', $numbers), true)) {
+						$ours = $n;
+						break;
+					}
+				}
+				$class = trim((string) $request->query('class', ''));
+				$race = \RaceWorks\Reports\Race::analyse($data['field']['cars'], $data['pits'], $ours, $class !== '' ? $class : null);
+			}
+		}
+		return $this->page($event, 'race', 'reports/race', [
+			'sessions' => $sessions,
+			'pick' => $pick,
+			'race' => $race,
+			'ours' => $ours,
+			'final' => $data['field']['final'] ?? null,
+			'hasPits' => ($data['pits'] ?? null) !== null,
+		]);
+	}
+
 	/** Type (or clear) a session's class best, for sessions official timing didn't cover. */
 	public function saveClassBest(Request $request, string $id, string $planId): Response {
 		$plan = scope()->findOrFail('strategy_plans', $planId);

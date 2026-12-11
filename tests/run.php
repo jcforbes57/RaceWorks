@@ -514,6 +514,81 @@ check($lg['lapColumn'] === 'Laps' && $lg['columns'] === ['Oil (°C)', 'Lap time'
 check(count($lg['blocks']) === 2 && $lg['blocks'][0][0]['lap'] === 1 && $lg['blocks'][1][0]['lap'] === 0, 'logger: a restart in lap numbers starts a new session');
 check($lg['blocks'][0][0]['values']['Oil (°C)'] === 88.5 && abs($lg['blocks'][0][1]['values']['Lap time'] - 132.821) < 1e-9, 'logger: decimal commas and mm:ss lap times');
 
+// ── Session data reports ─────────────────────────────────────────────────────
+$rl = \RaceWorks\Reports\Layout::guess(['Lap Time', 'BestLapTimeFixed', 'VehicleSpeed max (kph)', 'FL_PSI', 'FR_PSI', 'RL_PSI', 'RR_PSI', 'tpms_temp_FL (°C)', 'EngineWaterTemp (°C)', 'GearboxOilTemp (°C)', 'ABS Setting', 'TC1 (Man1)', 'Odometer (km)', 'Mystery']);
+$rlBy = array_column($rl->channels, null, 'name');
+check($rl->lapTime === 'Lap Time' && $rlBy['Lap Time']['group'] === 'Performance' && $rlBy['BestLapTimeFixed']['show'] === 'hide', 'report layout guess: lap time found; the export\'s own best lap is left out (the report draws its own)');
+check($rlBy['FL_PSI']['group'] === 'Tires' && $rlBy['FL_PSI']['corner'] === 'FL' && $rlBy['FL_PSI']['unit'] === 'psi' && $rlBy['tpms_temp_FL (°C)']['unit'] === '°C', 'report layout guess: corner pressures and temperatures go under Tires, with their corner and unit');
+check($rlBy['GearboxOilTemp (°C)']['group'] === 'Engine & gearbox' && $rlBy['ABS Setting']['show'] === 'steps' && $rlBy['TC1 (Man1)']['unit'] === '', 'report layout guess: gearbox temps with the engine, driver settings as steps, "(Man1)" is not a unit');
+check($rlBy['Odometer (km)']['show'] === 'last' && $rlBy['Mystery']['group'] === 'Other' && $rlBy['Mystery']['show'] === 'table', 'report layout guess: odometer as a tile with its change, unknown columns in the lap table only');
+check($rl->groups() === ['Performance', 'Tires', 'Engine & gearbox', 'Driver settings', 'Life', 'Other'], 'report layout guess: sections in the usual order');
+$rc = \RaceWorks\Reports\Layout::clean([['name' => 'A', 'group' => 'Tires'], ['name' => 'B', 'group' => 'Engine'], ['name' => 'C', 'group' => 'Tires', 'show' => 'bogus', 'corner' => 'xx'], ['name' => 'a'], ['name' => ' ']]);
+check(array_column($rc, 'name') === ['A', 'C', 'B'] && $rc[1]['show'] === 'line' && $rc[1]['corner'] === '', 'report layout: a group\'s rows kept together, duplicate and blank names dropped, unknown choices reset');
+$rm = new \RaceWorks\Reports\Layout('t', \RaceWorks\Reports\Layout::clean([['name' => 'Lap', 'columns' => 'LapTime, Lap Time'], ['name' => 'Oil', 'columns' => 'Oil (°C)']]), 'Lap');
+check($rm->match(['lap  time', 'Water']) === ['Lap' => 'lap  time'], 'report layout: a channel reads the first of its columns the export has, case and spacing aside');
+
+$rpCsv = "Lap,Lap Time,FL_PSI,FR_PSI,Odometer (km),ABS Setting\n1 (Out Lap),2:31.400,24.1,24.3,100.0,4\n2,1:46.812,26.8,27.1,104.6,4\n3,1:45.091,27.6,28.0,109.2,4\n4,1:45.402,28.1,28.6,113.8,3\n5,0:02.000,28.4,28.9,118.4,3\n6 (In Lap),2:12.300,28.6,29.1,123.0,3";
+$rpParsed = \RaceWorks\LoggerImport::parse($rpCsv);
+$rpSession = ['name' => 'Qual', 'columns' => $rpParsed['columns'], 'rows' => $rpParsed['blocks'][0], 'plan_id' => 'p1'];
+$rpLayout = \RaceWorks\Reports\Layout::guess($rpParsed['columns']);
+$rp = \RaceWorks\Reports\Builder::build($rpLayout, [$rpSession]);
+check($rp['fast']['lap'] === 3 && abs($rp['fast']['seconds'] - 105.091) < 1e-9, 'report: the fast lap leaves out the out lap, the in lap and a 0:02 glitch');
+check($rp['box'] === [6] && count($rp['set_aside']) === 1 && str_contains($rp['set_aside'][0]['label'], '5'), 'report: the in lap is a Box marker; the glitch lap is set aside and named');
+$rpPerf = $rp['groups'][0];
+$rpLapSeries = array_column($rpPerf['charts'][0]['series'], null, 'name');
+check(!isset($rpLapSeries['Lap Time']['values'][5]) && abs($rpLapSeries[\RaceWorks\Reports\Builder::BEST_SO_FAR]['values'][4] - 105.091) < 1e-9 && $rpLapSeries[\RaceWorks\Reports\Builder::BEST_SO_FAR]['color'] === null, 'report: the glitch is off the lap time chart; the best-so-far line runs alongside, in neutral grey');
+$rpGroups = array_column($rp['groups'], null, 'title');
+$rpTires = $rpGroups['Tires'];
+check(array_column($rpTires['charts'][0]['series'], 'color') === [0, 1] && $rpTires['corners'][0]['cells']['FL']['fast'] === 27.6 && $rpTires['corners'][0]['cells']['FR']['peak'] === 29.1, 'report: corners keep their colours; the corner grid has the fast lap\'s and the peak values');
+$rpTile = $rpGroups['Life']['tiles'][0];
+check($rpTile['value'] === 123.0 && abs($rpTile['change'] - 23.0) < 1e-9 && $rpGroups['Driver settings']['steps'][0]['steps'] === true, 'report: the odometer tile has the last reading and the session\'s distance; settings get their own step chart');
+check(\RaceWorks\Reports\Builder::format(105.091, null, true) === '1:45.091' && \RaceWorks\Reports\Builder::format(3716.24) === '3716.2' && \RaceWorks\Reports\Builder::format(-0.5) === '−0.50', 'report: values read as lap times or with sensible decimals');
+$rpEv = \RaceWorks\Reports\Builder::build($rpLayout, [$rpSession, ['name' => 'Race'] + $rpSession], true);
+check($rpEv['xs'] === range(1, 12) && array_column($rpEv['bands'], 'from') === [1, 7] && $rpEv['bands'][1]['fast']['x'] === 9, 'event report: laps run on through the sessions, each a band with its own fast lap');
+check(str_starts_with($rpEv['labels'][9], 'Race · Lap 3') && \RaceWorks\Reports\Chart::fastMarks($rpEv) === [3, 9], 'event report: a lap is named with its session; each session\'s fast lap is marked');
+$rpSvg = \RaceWorks\Reports\Chart::svg($rpTires['charts'][0], $rp);
+check(str_contains($rpSvg, 'var(--rpt-0)') && substr_count($rpSvg, 'class="rpt-line') === 2 && str_contains($rpSvg, '>Fast<') && str_contains($rpSvg, '>Box<') && str_contains($rpSvg, 'data-chart='), 'report chart: a line per corner, fast lap and box marked, data for the hover readout');
+$rpEvSvg = \RaceWorks\Reports\Chart::svg(array_column($rpEv['groups'], null, 'title')['Tires']['charts'][0], $rpEv);
+check(substr_count($rpEvSvg, 'class="rpt-line') === 4 && str_contains($rpEvSvg, 'rpt-band'), 'report chart: a new session starts a new line, under its band');
+check(\RaceWorks\Reports\Chart::niceStep(0.37) === 0.5 && \RaceWorks\Reports\Chart::niceRange(23.4, 29.1) === [22.0, 30.0, 2.0], 'report chart: axes on round numbers');
+check(\RaceWorks\Reports\Builder::build(new \RaceWorks\Reports\Layout('x', [], null), [$rpSession])['groups'] === [], 'report: an empty layout has no sections, not an error');
+
+// ── Race reports: the whole field from Red Mist ──────────────────────────────
+$rrRaw = json_decode((string) file_get_contents(__DIR__ . '/fixtures/redmist-cota-35.json'), true)['rows'];
+$rrCompact = \RaceWorks\RedMistField::compact(array_merge($rrRaw, [['n' => '979', 'llp' => 0, 'ttm' => '00:00:01.000'], ['n' => '', 'llp' => 3, 'ttm' => '00:09:00.000']]));
+$rr979 = array_values(array_filter($rrCompact, fn ($c) => $c['n'] === '979'))[0];
+check(count($rrCompact) === 6 && $rr979['cls'] === 'GTO' && $rr979['laps'][0][0] === 1 && array_column($rr979['laps'], 0) === range(1, count($rr979['laps'])), 'red mist field: stored rows become each car\'s laps in order; the grid (lap 0) and rows with no car are dropped');
+check($rr979['laps'][0][1] === 289122 && $rr979['laps'][0][2] === 160069 && $rr979['laps'][0][5] === 1 && $rr979['drivers'][0] !== '', 'red mist field: race time, lap time and driver (an index into the car\'s drivers) kept');
+check(\RaceWorks\RedMistField::ms('00:02:42.115') === 162115 && \RaceWorks\RedMistField::ms('1:02:03.5') === 3723500 && \RaceWorks\RedMistField::ms('') === null, 'red mist field: times read as ms');
+
+$rrField = json_decode((string) file_get_contents(__DIR__ . '/fixtures/field-cota-race2.json'), true)['cars'];
+$rrField = array_map(fn ($c) => $c + ['drivers' => array_map(fn ($k) => 'Driver ' . $c['n'] . '-' . $k, range(1, 6))], $rrField);
+$rrPits = json_decode((string) file_get_contents(__DIR__ . '/fixtures/redmist-pitstops-35.json'), true);
+$rr = \RaceWorks\Reports\Race::analyse($rrField, $rrPits, '979');
+$rrCars = array_column($rr['cars'], null, 'n');
+check($rr['class'] === 'GTO' && $rr['cars'][0]['n'] === '678' && $rr['cars'][0]['laps'] === 150 && $rr['facts']['classCars'] === 29, 'race report: our class by default, ordered by laps then time: #678 won with 150 laps');
+check($rrCars['979']['ours'] && $rrCars['979']['pos'] === 24 && $rrCars['979']['out'] && $rrCars['282']['gap'] === '+1.5' && $rrCars['87']['gap'] === '+1 lap', 'race report: our car found by its number (a numeric key, still matched), its place, out before the end; gaps in time or laps');
+check($rr['facts']['cautions'] === 14 && abs($rr['facts']['cautionShare'] - 0.367) < 0.01, 'race report: the cautions, from the field\'s flags at the line');
+$rrOurs = $rrCars['979']['stops'];
+check(array_column($rrOurs, 'lap') === [12, 40, 64, 92, 102, 119] && $rrOurs[0]['caution'] && !$rrOurs[1]['caution'] && $rrOurs[1]['swap'] && $rrOurs[1]['driverAfter'] === 'Driver 979-2', 'race report: our stops from the pit-marked laps: under caution or green, and the driver changes');
+check(abs($rrOurs[1]['cost'] - $rrOurs[1]['lane']) < 10000 && abs($rrOurs[3]['cost'] - $rrOurs[3]['lane']) < 10000 && $rrOurs[0]['cost'] < $rrOurs[0]['lane'], 'race report: a green-flag stop costs about its pit lane time against the class lapping then; one under caution costs less');
+check($rrCars['979']['laneMs'] === array_sum(array_column($rrOurs, 'lane')) && $rrCars['678']['laneMs'] === null, 'race report: pit lane times from Red Mist\'s report, where it has the car');
+$rr14 = array_column($rrCars['14']['lapList'], null, 'lap');
+check(!empty($rr14[113]['outLap']) && $rr14[113]['pit'] && empty($rr14[115]['outLap']) && end($rrCars['14']['stops'])['lap'] === 111 && end($rrCars['14']['stops'])['laps'] === 4, 'race report: slow laps after a stop that Red Mist didn\'t mark as pit laps are the stop\'s out-laps (#14\'s long repair)');
+check(min(array_merge(...array_map(fn ($c) => array_column($c['stops'], 'cost'), $rr['cars']))) === 0, 'race report: a stop never costs less than nothing');
+$rrCmp = $rr['compare'];
+check($rrCmp['them']['n'] === '678' && $rrCmp['lap'] === 119 && $rrCmp['gap'] === 482825 && $rrCmp['pace'] + $rrCmp['stops'] + $rrCmp['rest'] === $rrCmp['gap'], 'race report: against the winner at the last lap we both completed, and pace + stops + the rest add up to the gap');
+check($rrCmp['pace'] > 0 && $rrCmp['ourCaution'] === 3 && $rrCmp['theirCaution'] === 7, 'race report: our slower green laps, and how many stops each made under caution');
+check(array_sum($rr['gaps']['series'][count($rr['gaps']['series']) - 4]['values'] ?? [1]) !== null && max(array_column(array_filter($rr['gaps']['series'], fn ($s) => $s['name'] === '#678'), 'values')[0]) == 0, 'race report: the gap chart is to the winner (the winner\'s line is zero)');
+check($rr['named'] === ['979' => 0, '678' => 1, '282' => 2, '77' => 3] && count(array_filter($rr['gaps']['series'], fn ($s) => !$s['muted'])) === 4, 'race report: ours and the top three in colour, the rest grey');
+check($rr['drivers'][0]['median'] <= $rr['drivers'][1]['median'] && array_sum(array_column(array_filter($rr['drivers'], fn ($d) => $d['car'] === '979'), 'laps')) === 118, 'race report: drivers by pace, each car\'s laps shared among its drivers (a lap timing gave no driver for is no one\'s)');
+$rrSvg = \RaceWorks\Reports\RaceChart::strategy($rr);
+check(substr_count($rrSvg, 'class="rpt-caution') === 14 && substr_count($rrSvg, 'class="rpt-row-label') === 29 && preg_match('/rpt-ours"[^>]*>P24 #979/', $rrSvg) === 1, 'race strategy chart: a row per car, our row marked, the cautions behind');
+$rrOther = \RaceWorks\Reports\Race::analyse($rrField, null, '979', 'GTU');
+check($rrOther['class'] === 'GTU' && $rrOther['compare'] === null, 'race report: another class can be shown; our car isn\'t in it, so no comparison');
+check(\RaceWorks\Reports\Race::analyse([], null, null)['empty'] === true, 'race report: no laps, no report (not an error)');
+check(\RaceWorks\Reports\Race::duration(482787) === '8:02.8' && \RaceWorks\Reports\Race::duration(-12200, true) === '−12.2' && \RaceWorks\Reports\Race::duration(25320474) === '7:02:00' && \RaceWorks\Reports\Race::lap(144274) === '2:24.274', 'race report: times read as on a timing sheet');
+
 // ── Setup sheets ─────────────────────────────────────────────────────────────
 $sheet = \RaceWorks\SetupSheet::parse("# comment\n## Alignment\nCamber | deg | corners\nCaster | deg | axle\n## Aero\nRear wing | deg\nRear wing | deg");
 check(count($sheet) === 2 && count($sheet[0]['fields']) === 2, 'template text parses into sections and fields');
@@ -1448,6 +1523,15 @@ $timing->classBest('rm:9:1', 'P1', ['class' => 'GTU', 'ms' => 104000, 'car' => '
 $a->update('strategy_plans', $tmPlan, ['timing_session' => null, 'timing_seen_session' => 'rm:9:1', 'timing_class' => 'GTO']);
 $cb = $d->classBest($tmPlanRow());
 check($cb !== null && $cb['ms'] === 98500 && $cb['by'] === '#44 Ann A' && $cb['source'] === 'official', 'class best: our class\'s, and a slower one from a late screen doesn\'t replace it');
+// A timing glitch kept before it could be caught (a 2-second "best"): a vetted best from the browser replaces it; an unvetted one (an older screen) can't.
+$timing->classBest('rm:9:2', 'R2', ['class' => 'GTO', 'ms' => 2000, 'car' => '313', 'name' => 'Glitch']);
+$timing->classBest('rm:9:2', 'R2', ['class' => 'GTO', 'ms' => 146000, 'car' => '313', 'name' => 'Cipri']);
+$cbRow = fn () => $a->one("SELECT best_ms, best_car, best_name FROM timing_class_bests WHERE team_id = :team_id AND session_key = 'rm:9:2'");
+check((int) $cbRow()['best_ms'] === 2000, 'class best: without vetting, a slower best never replaces the stored one');
+$timing->classBest('rm:9:2', 'R2', ['class' => 'GTO', 'ms' => 145352, 'car' => '979', 'name' => 'Us', 'vetted' => true]);
+check((int) $cbRow()['best_ms'] === 145352 && $cbRow()['best_car'] === '979' && $cbRow()['best_name'] === 'Us', 'class best: a vetted best replaces a stored one that could not have been a real lap');
+$timing->classBest('rm:9:2', 'R2', ['class' => 'GTO', 'ms' => 146500, 'car' => '61', 'name' => 'Late', 'vetted' => true]);
+check((int) $cbRow()['best_ms'] === 145352 && $cbRow()['best_car'] === '979', 'class best: a vetted but slower best still doesn\'t replace a real one');
 $a->update('strategy_plans', $tmPlan, ['timing_class' => null]);
 check($d->classBest($tmPlanRow()) === null, 'class best: with several classes and ours unknown, none is guessed');
 $a->update('strategy_plans', $tmPlan, ['class_best_ms' => 97000, 'class_best_by' => '#1 Typed']);
@@ -5377,6 +5461,56 @@ $a->delete('setup_templates', $esTpl);
 $a->delete('setup_templates', $esTpl2);
 $a->delete('events', $esEvent);
 $a->delete('events', $esNone);
+
+// ── Session data reports: the pages, and a layout's cars ─────────────────────
+$drPlan = $a->insert('strategy_plans', ['name' => 'Report Q', 'race_start_at' => '2026-12-05 10:00:00'] + $ssPlanBase);
+$drEmpty = (new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan);
+check(str_contains($drEmpty, 'No logger data for this session yet') && !str_contains($drEmpty, 'type="file"'), 'data report: a session with no export says so (no upload for someone who can\'t edit)');
+$a->insert('strategy_logger', ['plan_id' => $drPlan, 'source_name' => 'q.csv', 'columns_json' => json_encode(['columns' => $rpParsed['columns'], 'block' => 0]), 'rows_json' => json_encode($rpParsed['blocks'])]);
+$drPage = (new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan);
+check(str_contains($drPage, '1:45.091') && str_contains($drPage, 'guessed from the export') && str_contains($drPage, '<svg class="rpt-svg"') && str_contains($drPage, '#12 979'), 'data report: the fast lap, the car, charts, and a guessed layout said so');
+$drSave = fn (string $id, array $post) => (new \RaceWorks\Controllers\ReportsController())->saveLayout(new \RaceWorks\Core\Request('POST', '/x', [], $post), $id);
+$drSave('new', ['name' => 'Test layout', 'lap_time_channel' => 'Laps', 'cars' => [$car], 'ch' => [['name' => 'Laps', 'columns' => 'Lap Time', 'group' => 'Pace'], ['name' => 'FL', 'columns' => 'FL_PSI', 'unit' => 'psi', 'group' => 'Tires', 'corner' => 'FL']]]);
+$drLayout = $a->one('SELECT * FROM report_layouts WHERE team_id = :team_id AND name = :n', ['n' => 'Test layout']);
+check($drLayout !== null && $drLayout['lap_time_channel'] === 'Laps' && $a->find('assets', $car)['report_layout_id'] === $drLayout['id'], 'report layouts: saved with its lap time channel, and the ticked car uses it');
+$drPage = (new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan);
+check(!str_contains($drPage, 'guessed from the export') && str_contains($drPage, '>Pace</h2>') && str_contains($drPage, 'In the export but not in the layout: FR_PSI'), 'data report: the car\'s layout is used, and the export\'s other columns are listed');
+$drEvent = (new \RaceWorks\Controllers\EventsController())->report(new \RaceWorks\Core\Request('GET', '/x'), $ssEvent);
+check(str_contains($drEvent, 'Report Q') && str_contains($drEvent, '/strategy/' . $drPlan . '/report') && str_contains($drEvent, '>Pace</h2>'), 'event data tab: the car\'s sessions with exports, each linked to its own report');
+$drSave($drLayout['id'], ['name' => 'Test layout', 'lap_time_channel' => 'Gone', 'ch' => [['name' => 'Laps', 'columns' => 'Lap Time']]]);
+check($a->find('assets', $car)['report_layout_id'] === null && $a->find('report_layouts', $drLayout['id'])['lap_time_channel'] === null, 'report layouts: an unticked car stops using it; a lap time channel that isn\'t in the layout is dropped');
+$a->delete('report_layouts', $drLayout['id']);
+$a->delete('strategy_plans', $drPlan);
+
+// ── Race report tab: a fake Red Mist ─────────────────────────────────────────
+$rrRows = json_encode(array_merge(...array_map(fn ($c) => array_map(fn ($l) => ['n' => $c['n'], 'class' => $c['cls'], 'llp' => $l[0],
+	'ttm' => sprintf('%02d:%02d:%06.3f', intdiv($l[1], 3600000), intdiv($l[1] % 3600000, 60000), ($l[1] % 60000) / 1000), 'ltm' => sprintf('00:%02d:%06.3f', intdiv($l[2], 60000), ($l[2] % 60000) / 1000),
+	'lip' => (bool) $l[3], 'flg' => $l[4], 'dn' => 'Driver ' . $c['n'] . '-' . $l[5]], $c['laps']), array_slice($rrField, 0, 12))));
+$rrAsked = [];
+\RaceWorks\Http::$fetch = function (string $url) use ($rrRows, &$rrAsked): ?string {
+	$rrAsked[] = $url;
+	return match (true) {
+		str_contains($url, '/Events/LoadSessions?eventId=540') => json_encode([['sid' => 34, 'n' => 'Saturday', 'st' => '2026-12-05T08:00:00'], ['sid' => 35, 'n' => 'Sunday - 7 hour', 'st' => '2026-12-06T08:00:00']]),
+		str_contains($url, '/Events/LoadSessionLaps?eventId=540&sessionId=35') => $rrRows,
+		str_contains($url, 'GetAvailability') => json_encode(['sessionCompleted' => true, 'pitReportAvailable' => false]),
+		default => null,
+	};
+};
+db()->run("DELETE FROM feed_cache WHERE cache_key LIKE 'rm-%:540%'");
+$rrEvent = $a->insert('events', ['name' => 'RR', 'start_date' => '2026-12-05', 'end_date' => '2026-12-06', 'redmist_event' => 540]);
+$a->insert('event_entries', ['event_id' => $rrEvent, 'asset_id' => $car, 'race_number' => (string) $rrField[0]['n']]);
+$rrPage = (new \RaceWorks\Controllers\EventsController())->race(new \RaceWorks\Core\Request('GET', '/x'), $rrEvent);
+check(str_contains($rrPage, 'Sunday - 7 hour') && str_contains($rrPage, 'results</h2>') && str_contains($rrPage, 'class="rpt-svg rpt-strategy"') && str_contains($rrPage, 'rpt-ours-row'), 'race tab: the newest Red Mist session of the event, its results, strategy chart, our car marked');
+$rrBefore = count($rrAsked);
+(new \RaceWorks\Controllers\EventsController())->race(new \RaceWorks\Core\Request('GET', '/x'), $rrEvent);
+check(count(array_filter(array_slice($rrAsked, $rrBefore), fn ($u) => str_contains($u, 'LoadSessionLaps'))) === 0, 'race tab: a finished session\'s laps are fetched once and kept');
+$rrPage34 = (new \RaceWorks\Controllers\EventsController())->race(new \RaceWorks\Core\Request('GET', '/x', ['s' => '540:34']), $rrEvent);
+check(str_contains($rrPage34, 'no lap data for this session'), 'race tab: a session Red Mist has no laps for says so');
+$a->update('events', $rrEvent, ['redmist_event' => null]);
+check(str_contains((new \RaceWorks\Controllers\EventsController())->race(new \RaceWorks\Core\Request('GET', '/x'), $rrEvent), 'No Red Mist sessions for this event yet'), 'race tab: an event with no Red Mist sessions explains how to get some');
+\RaceWorks\Http::$fetch = null;
+db()->run("DELETE FROM feed_cache WHERE cache_key LIKE 'rm-%:540%'");
+$a->delete('events', $rrEvent);
 
 // ── Logger data: a corrupt or empty stored import reads as no logger, never an error ──
 $lgCtl = new \RaceWorks\Controllers\Strategy\LoggerController();

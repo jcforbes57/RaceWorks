@@ -2372,3 +2372,113 @@ table.sheet th.has-gap { z-index: 2; }
 .fuel-cmd-card { flex: 1 1 auto; min-width: 0; padding: 2px 6px; font: 600 0.66rem var(--font); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); background: var(--bg-field); border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; }
 .fuel-cmd-card:hover:not(:disabled), .fuel-cmd-card:focus-visible { color: var(--text); border-color: var(--text-3); }
 .fuel-cmd-card:disabled { opacity: 0.5; cursor: default; }
+
+/* ── Data reports (Reports\Chart, templates/reports) ───────────────────────────
+   Series colours are the dataviz reference palette's dark steps, validated as a set against this background
+   (adjacent CVD ΔE ≥ 10, contrast ≥ 3:1). Slots 0–3 are the corners FL, FR, RL, RR on every chart. Print
+   swaps in the light steps. Text never takes a series colour: a swatch beside it carries the identity. */
+:root {
+	--rpt-0: #338ced; --rpt-1: #e76624; --rpt-2: #00a888; --rpt-3: #d28e05;
+	--rpt-4: #e24d8b; --rpt-5: #0aac23; --rpt-6: #9887ef; --rpt-7: #eb6263;
+	--rpt-neutral: #9c9c9c;
+}
+.rpt-head { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px 18px; margin: 0 0 18px; padding: 12px 14px; background: var(--bg-raise); border: 1px solid var(--line); border-radius: var(--radius); }
+.rpt-head dt { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); }
+.rpt-head dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+.rpt-head .rpt-big { font: 700 1.35rem var(--mono); }
+.rpt-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 0 0 12px; }
+.rpt-cars { display: flex; flex-wrap: wrap; gap: 6px; }
+.rpt-car { padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 14px; color: var(--text-2); font-size: 0.85rem; text-decoration: none; }
+.rpt-car.active { color: var(--text); border-color: var(--green); background: var(--green-tint); }
+.rpt-flag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 0.7rem; font-weight: 600; color: var(--text-2); }
+.rpt-group { margin: 26px 0 8px; break-inside: avoid-page; }
+.rpt-group > h2 { margin: 0 0 10px; padding-bottom: 4px; border-bottom: 1px solid var(--line); font-size: 1.05rem; }
+.rpt-tiles { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+.rpt-tile { min-width: 150px; padding: 10px 14px; background: var(--bg-raise); border: 1px solid var(--line); border-radius: var(--radius); }
+.rpt-tile-name { font-size: 0.75rem; color: var(--text-2); }
+.rpt-tile-value { font: 700 1.6rem/1.2 var(--mono); font-variant-numeric: tabular-nums; }
+.rpt-tile-sub { font-size: 0.75rem; color: var(--text-3); }
+.rpt-unit { font-size: 0.75rem; font-weight: 400; color: var(--text-3); }
+.rpt-figure { margin: 0 0 12px; break-inside: avoid; }
+.rpt-figure figcaption { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin: 0 0 4px; font-size: 0.8rem; color: var(--text-2); }
+.rpt-chart-name { color: var(--text); font-weight: 600; }
+.rpt-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.rpt-key { display: inline-flex; align-items: center; gap: 6px; }
+.rpt-key::before { content: ""; width: 16px; height: 0; border-top: 2px solid var(--k); }
+.rpt-key-dashed::before { border-top-style: dashed; }
+.rpt-plot { position: relative; }
+.rpt-svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+.rpt-svg text { font: 11px var(--font); fill: var(--text-3); }
+.rpt-svg .rpt-mark { fill: var(--text-2); font-size: 10px; }
+.rpt-svg .rpt-mark-fast { fill: var(--text); font-weight: 600; }
+.rpt-svg .rpt-band-name { fill: var(--text-2); font-size: 10px; }
+.rpt-band { fill: #fff; fill-opacity: 0.035; }
+.rpt-grid { stroke: var(--line); stroke-width: 1; }
+.rpt-axis { stroke: var(--line-strong); stroke-width: 1; }
+.rpt-fast { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 4 3; }
+.rpt-box { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 2 3; }
+.rpt-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.rpt-dashed { stroke-dasharray: 6 4; }
+.rpt-cross { stroke: var(--text-3); stroke-width: 1; pointer-events: none; }
+.rpt-tip { position: absolute; top: 18px; z-index: var(--z-pop); min-width: 150px; padding: 6px 8px; background: var(--bg-field); border: 1px solid var(--line-strong); border-radius: var(--radius); font-size: 0.75rem; pointer-events: none; }
+.rpt-tip-head { margin-bottom: 3px; color: var(--text-2); }
+.rpt-tip-row { display: flex; align-items: center; gap: 6px; }
+.rpt-tip-row::before { content: ""; width: 10px; height: 0; border-top: 2px solid var(--k); }
+.rpt-tip-row b { margin-left: auto; padding-left: 10px; font: 600 0.75rem var(--mono); }
+.rpt-multiples { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 4px 16px; }
+.rpt-corner-sets { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 4px 0 12px; }
+.rpt-corners-head { font-size: 0.8rem; color: var(--text-2); margin-bottom: 4px; }
+.rpt-corner-grid { display: grid; grid-template-columns: repeat(2, minmax(96px, auto)); gap: 4px; }
+.rpt-corner { display: flex; flex-direction: column; padding: 6px 10px; background: var(--bg-raise); border: 1px solid var(--line); border-left: 3px solid var(--k); border-radius: var(--radius); }
+.rpt-corner-name { font-size: 0.7rem; color: var(--text-3); }
+.rpt-corner-value { font: 700 1.1rem var(--mono); font-variant-numeric: tabular-nums; }
+.rpt-corner-at { font-size: 0.7rem; color: var(--text-3); }
+.rpt-laps, .rpt-mapping { margin: 4px 0 12px; }
+.rpt-laps summary, .rpt-mapping summary { cursor: pointer; color: var(--text-2); font-size: 0.85rem; }
+.rpt-laps table { margin-top: 6px; }
+tr.rpt-fast-row th, tr.rpt-fast-row td { background: var(--green-tint); }
+.rpt-sessions { margin-bottom: 6px; }
+.rpt-layout-cars { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0; }
+.rpt-channels input, .rpt-channels select { width: 100%; min-width: 7rem; padding: 5px 6px; }
+.rpt-channels td.tiny input { min-width: 4.5rem; }
+.rpt-channels tr.rpt-new td { background: var(--yellow-tint); }
+.rpt-muted { stroke-width: 1; stroke-opacity: 0.35; }
+.rpt-key-muted::before { border-top-width: 1px; opacity: 0.6; }
+.rpt-key-caution::before { height: 10px; border: 0; background: var(--yellow); opacity: 0.35; width: 12px; }
+.rpt-caution { fill: var(--yellow); fill-opacity: 0.14; }
+.rpt-red-flag { fill: var(--red); fill-opacity: 0.2; }
+.rpt-stint { fill-opacity: 0.3; stroke-width: 1; }
+.rpt-stint-muted { fill-opacity: 0.18; stroke-opacity: 0.5; }
+.rpt-svg .rpt-stint-text { fill: var(--text); font-size: 10px; pointer-events: none; }
+.rpt-svg .rpt-row-label { fill: var(--text-2); font: 11px var(--mono); }
+.rpt-svg .rpt-ours { fill: var(--text); font-weight: 700; }
+.rpt-strategy { min-width: 760px; }
+.rpt-verdict { font-size: 1rem; margin: 0 0 10px; }
+.rpt-compare { max-width: 760px; }
+.rpt-compare tfoot th, .rpt-compare tfoot td { border-top: 1px solid var(--line-strong); }
+tr.rpt-ours-row td, tr.rpt-ours-row th { background: var(--green-tint); }
+.rpt-stop { display: inline-block; margin: 1px 8px 1px 0; white-space: nowrap; font: 0.78rem var(--mono); }
+.rpt-stop-caution { background: var(--yellow-tint); border-radius: var(--radius); padding: 0 4px; }
+@media print {
+	:root {
+		--rpt-0: #257de0; --rpt-1: #f47230; --rpt-2: #00b894; --rpt-3: #f2a600;
+		--rpt-4: #ee7fac; --rpt-5: #008a17; --rpt-6: #6a4ce2; --rpt-7: #ec4647;
+		--rpt-neutral: #666;
+	}
+	.rpt-head, .rpt-tile, .rpt-corner { background: none; border-color: #bbb; color: #000; }
+	.rpt-svg text, .rpt-svg .rpt-mark, .rpt-svg .rpt-band-name { fill: #444; }
+	.rpt-svg .rpt-mark-fast { fill: #000; }
+	.rpt-grid { stroke: #e4e4e4; }
+	.rpt-axis, .rpt-fast { stroke: #888; }
+	.rpt-box { stroke: #aaa; }
+	.rpt-band { fill: #000; fill-opacity: 0.05; }
+	.rpt-tile-value, .rpt-corner-value, .rpt-chart-name, .rpt-group > h2 { color: #000; }
+	.rpt-figure figcaption, .rpt-tile-name, .rpt-tile-sub, .rpt-corners-head, .rpt-corner-name, .rpt-corner-at, .rpt-head dt, .rpt-unit, .hint { color: #444; }
+	.rpt-bar, .rpt-mapping, .rpt-tip, .notice { display: none !important; }
+	.rpt-laps summary { display: none; }
+	tr.rpt-fast-row th, tr.rpt-fast-row td, tr.rpt-ours-row th, tr.rpt-ours-row td { background: #eee !important; }
+	.rpt-caution { fill-opacity: 0.25; }
+	.rpt-svg .rpt-stint-text, .rpt-svg .rpt-ours { fill: #000; }
+	.rpt-svg .rpt-row-label { fill: #333; }
+	.rpt-stop-caution { background: #f6eec8; }
+}

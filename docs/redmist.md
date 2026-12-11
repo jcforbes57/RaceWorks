@@ -363,3 +363,21 @@ no class. Live fields for ChampCar are unverified (no event was live).
 ## Laps before this page connected
 
 The hub sends no history, so a page opened or reloaded mid-race would know each car only from its next lap. On the first snapshot that names a session, `Feed.backfill` reads `Events/LoadSessionLaps?eventId=&sessionId=` (anonymous, no token) once. `Session.seedLaps` plays those rows through a scratch session, the same code as live patches, and adds the history points and crossings the page lacks (lap time, flag, driver, pit mark). What the live feed set stays. A failed read is tried again on a later snapshot, three times at most; the live feed carries on either way. Rivals then counts stints from lap 1, so its "?" and "≥" marks go. A Race Monitor-only page has no such read and shows them as before.
+
+## Race reports (the whole field, after the fact)
+
+An event's **Race report** tab (`EventsController::race`, `src/Reports/Race.php`) reads, all anonymous:
+
+| What | URL | Kept in `feed_cache` |
+| --- | --- | --- |
+| The event's sessions | `Events/LoadSessions?eventId=` | `rm-sessions:E`, 5 minutes; merged with the sessions run sheets point at |
+| Every car's laps | `Events/LoadSessionLaps?eventId=&sessionId=` | `rm-field:E:S`, compacted (`RedMistField::compact`); for good once `Exports/GetAvailability` says `sessionCompleted`, else 60 s |
+| Pit lane times | `Exports/GetPitStops?…&format=json` | as for run sheets (`RedMistPitStops`) |
+
+A 7-hour race is about 10,000 rows (about 7 MB as sent; the compact form keeps only what the report reads). What the analysis finds in Red Mist's data:
+
+- `lip` marks both the in-lap and the out-lap of a stop. A stop's out-lap is sometimes left unmarked (a long stop, or one where the car crossed the line in the lane), so the lap after a marked run that is still over 15% slower than the class at that minute is taken as part of the stop, up to two laps.
+- WRL teams pit under full-course yellow: in COTA Race 2 the winner (#678) made all 8 of its stops under caution. So a stop's cost is measured against what the class lapped in the same minute, not against green-flag pace.
+- The flag is the flag at the line (`flg`), per car, so caution periods are read from the whole field's crossings (within a few seconds).
+- Positions and gaps (`ovp`, `clp`, `cg`) are Red Mist's at each lap; the report orders the class by laps then race time and works gaps out itself, so a car that stopped is placed where it stopped.
+
