@@ -424,6 +424,43 @@ final class EventsController {
 		]);
 	}
 
+	/**
+	 * The race report: a Red Mist session's whole field, analysed (Reports\Race). ?s=event:session picks the
+	 * session (newest first by default), ?class= the class (ours by default).
+	 */
+	public function race(Request $request, string $id): string {
+		$event = $this->load($id);
+		$src = new \RaceWorks\Reports\RaceSource(scope());
+		$sessions = $src->sessions($event);
+		$key = (string) $request->query('s', '');
+		$pick = $sessions[$key] ?? ($sessions ? reset($sessions) : null);
+		$race = null;
+		$data = null;
+		$ours = null;
+		if ($pick !== null) {
+			$data = $src->load($pick['event'], $pick['session']);
+			if ($data['field'] !== null) {
+				$numbers = array_column($data['field']['cars'], 'n');
+				foreach ($src->ourNumbers($id) as $n) {
+					if (in_array($n, array_map('strval', $numbers), true)) {
+						$ours = $n;
+						break;
+					}
+				}
+				$class = trim((string) $request->query('class', ''));
+				$race = \RaceWorks\Reports\Race::analyse($data['field']['cars'], $data['pits'], $ours, $class !== '' ? $class : null);
+			}
+		}
+		return $this->page($event, 'race', 'reports/race', [
+			'sessions' => $sessions,
+			'pick' => $pick,
+			'race' => $race,
+			'ours' => $ours,
+			'final' => $data['field']['final'] ?? null,
+			'hasPits' => ($data['pits'] ?? null) !== null,
+		]);
+	}
+
 	/** Type (or clear) a session's class best, for sessions official timing didn't cover. */
 	public function saveClassBest(Request $request, string $id, string $planId): Response {
 		$plan = scope()->findOrFail('strategy_plans', $planId);

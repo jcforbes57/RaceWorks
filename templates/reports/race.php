@@ -1,0 +1,196 @@
+<?php
+/**
+ * The event's Race report tab: a Red Mist session's whole field (Reports\Race). Facts, us against the winner,
+ * class results, the strategy chart, gaps, pace, stops and drivers. Hardpoint's race report pages, from timing.
+ */
+use RaceWorks\Reports\Chart;
+use RaceWorks\Reports\Race;
+use RaceWorks\Reports\RaceChart;
+
+$base = '/events/' . $event['id'] . '/race';
+$pickKey = $pick ? $pick['event'] . ':' . $pick['session'] : null;
+$frame = fn (array $xs, string $label) => ['xs' => $xs, 'labels' => array_combine($xs, array_map(fn ($x) => sprintf($label, $x), $xs)) ?: [], 'bands' => [], 'box' => [], 'event' => false, 'fast' => null];
+$legend = function (array $series): string {
+	$named = array_filter($series, fn ($s) => !$s['muted']);
+	usort($named, fn ($a, $b) => $a['color'] <=> $b['color']);
+	$html = '<span class="rpt-legend">';
+	foreach ($named as $s) {
+		$html .= '<span class="rpt-key" style="--k: var(--rpt-' . (int) $s['color'] . ')">' . e($s['name']) . '</span>';
+	}
+	if (count($named) < count($series)) {
+		$html .= '<span class="rpt-key rpt-key-muted" style="--k: var(--rpt-neutral)">Other cars</span>';
+	}
+	return $html . '</span>';
+};
+$signed = fn (?int $ms) => Race::duration($ms, true);
+?>
+<?php if (!$sessions): ?>
+	<p class="lead">The race report reads the whole field from Red Mist's timing: every car's laps and pit stops.</p>
+	<p class="empty">No Red Mist sessions for this event yet. Add the event's Red Mist link (Edit event → Red Mist event), or time a run sheet from Red Mist. Race Monitor keeps no history RaceWorks can read afterwards, so a Race Monitor-only race can't be reported on.</p>
+	<?php return; ?>
+<?php endif; ?>
+
+<form method="get" class="inline-fields rpt-bar">
+	<div class="field">
+		<label for="rs">Session</label>
+		<select id="rs" name="s" data-autosubmit>
+			<?php foreach ($sessions as $k => $x): ?>
+				<option value="<?= e($k) ?>"<?= $k === $pickKey ? ' selected' : '' ?>><?= e($x['name']) ?><?= $x['sheets'] ? ' (run sheet: ' . e(implode(', ', array_keys($x['sheets']))) . ')' : '' ?></option>
+			<?php endforeach; ?>
+		</select>
+	</div>
+	<?php if ($race && !$race['empty'] && count($race['classes']) > 1): ?>
+		<div class="field">
+			<label for="rc">Class</label>
+			<select id="rc" name="class" data-autosubmit>
+				<?php foreach ($race['classes'] as $cls => $n): ?><option value="<?= e((string) $cls) ?>"<?= (string) $cls === $race['class'] ? ' selected' : '' ?>><?= e((string) $cls) ?> (<?= (int) $n ?> cars)</option><?php endforeach; ?>
+			</select>
+		</div>
+	<?php endif; ?>
+	<noscript><div class="field tiny"><button class="btn" type="submit">Show</button></div></noscript>
+	<div class="field tiny"><button type="button" class="btn" onclick="window.print()">Print</button></div>
+</form>
+
+<?php if ($race === null): ?>
+	<p class="empty">Red Mist has no lap data for this session, or couldn't be reached. Try again later.</p>
+	<?php return; ?>
+<?php endif; ?>
+<?php if ($race['empty']): ?>
+	<p class="empty">No laps in this session yet.</p>
+	<?php return; ?>
+<?php endif; ?>
+<?php if ($final === false): ?><p class="hint">Red Mist hasn't marked this session finished: this is the field so far, read again each minute.</p><?php endif; ?>
+<?php if ($ours === null): ?><p class="hint">None of our cars' numbers at this event are in this session, so there's no "us" to compare.</p><?php endif; ?>
+
+<?php $f = $race['facts']; ?>
+<section class="rpt-group">
+	<h2>The race</h2>
+	<div class="rpt-tiles">
+		<div class="rpt-tile"><div class="rpt-tile-name">Race time</div><div class="rpt-tile-value"><?= e(Race::duration($f['length'])) ?></div><div class="rpt-tile-sub"><?= (int) $f['winnerLaps'] ?> laps for the <?= e($race['class']) ?> winner</div></div>
+		<div class="rpt-tile"><div class="rpt-tile-name">Cautions</div><div class="rpt-tile-value"><?= (int) $f['cautions'] ?></div><div class="rpt-tile-sub"><?= e(Race::duration($f['cautionMs'])) ?>, <?= (int) round($f['cautionShare'] * 100) ?>% of the race<?= $f['reds'] ? ', ' . (int) $f['reds'] . ' red' : '' ?></div></div>
+		<div class="rpt-tile"><div class="rpt-tile-name"><?= e($race['class']) ?> cars</div><div class="rpt-tile-value"><?= (int) $f['classCars'] ?></div><div class="rpt-tile-sub"><?= (int) $f['finished'] ?> running at the end, of <?= (int) $f['cars'] ?> in the race</div></div>
+		<div class="rpt-tile"><div class="rpt-tile-name">Class lead changes</div><div class="rpt-tile-value"><?= (int) $f['leadChanges'] ?></div><div class="rpt-tile-sub">at the line, lap by lap</div></div>
+		<div class="rpt-tile"><div class="rpt-tile-name">Stops in class</div><div class="rpt-tile-value"><?= (int) $f['stops'] ?></div><div class="rpt-tile-sub"><?= $f['classCars'] ? number_format($f['stops'] / $f['classCars'], 1) : '–' ?> a car</div></div>
+	</div>
+</section>
+
+<?php if ($race['compare']): $c = $race['compare']; $usWon = $c['us']['pos'] === 1; ?>
+	<section class="rpt-group">
+		<h2><?= $usWon ? 'Our win against #' . e($c['them']['n']) : 'Us against the winner, #' . e($c['them']['n']) ?></h2>
+		<p class="rpt-verdict">
+			At lap <?= (int) $c['lap'] ?>, the last lap we both completed, #<?= e($c['us']['n']) ?> was <strong><?= e(Race::duration(abs($c['gap']))) ?> <?= $c['gap'] >= 0 ? 'behind' : 'ahead' ?></strong>.
+			<?php if ($c['lapsDown'] > 0): ?>We finished <?= (int) $c['lapsDown'] ?> lap<?= $c['lapsDown'] === 1 ? '' : 's' ?> down<?= $c['us']['out'] ? ', out before the end' : '' ?>.<?php endif; ?>
+		</p>
+		<table class="grid compact rpt-compare">
+			<thead><tr><th>Where the time went (estimate)</th><th class="num">#<?= e($c['us']['n']) ?></th><th class="num">#<?= e($c['them']['n']) ?></th><th class="num">Time</th></tr></thead>
+			<tbody>
+				<tr><td>Green-flag pace: median green lap, × our <?= (int) $c['greenLaps'] ?> green laps</td><td class="num"><?= e(Race::lap($c['us']['median'])) ?></td><td class="num"><?= e(Race::lap($c['them']['median'])) ?></td><td class="num"><?= e($signed($c['pace'])) ?></td></tr>
+				<tr><td>Stops: their laps against what the class lapped at the time</td><td class="num"><?= (int) $c['ourStops'] ?> (<?= (int) $c['ourCaution'] ?> under caution)</td><td class="num"><?= (int) $c['theirStops'] ?> (<?= (int) $c['theirCaution'] ?> under caution)</td><td class="num"><?= e($signed($c['stops'])) ?></td></tr>
+				<tr><td>Everything else: cautions' timing, traffic, restarts</td><td></td><td></td><td class="num"><?= e($signed($c['rest'])) ?></td></tr>
+			</tbody>
+			<tfoot><tr><th>Gap at lap <?= (int) $c['lap'] ?></th><td></td><td></td><th class="num"><?= e($signed($c['gap'])) ?></th></tr></tfoot>
+		</table>
+		<p class="hint">Positive is time we lost. Pace is the difference in median green laps (out, in and caution laps left out), times our green laps. A stop's cost is its laps' time over what the rest of the class was lapping in the same minute, so a stop under caution costs less: everyone was slow. What's left is everything those two don't explain.</p>
+	</section>
+<?php endif; ?>
+
+<section class="rpt-group">
+	<h2><?= e($race['class']) ?> results</h2>
+	<div class="table-scroll">
+		<table class="grid compact rpt-results">
+			<thead><tr><th class="num">P</th><th>#</th><th>Drivers</th><th class="num">Laps</th><th class="num">Gap</th><th class="num">Best lap</th><th class="num">Median green</th><th class="num">Stops</th><th class="num">Pit lane</th><th class="num">Stop cost</th><th class="num">Longest stint</th><th class="num">Led</th></tr></thead>
+			<tbody>
+				<?php foreach ($race['cars'] as $c): ?>
+					<tr<?= $c['ours'] ? ' class="rpt-ours-row"' : '' ?>>
+						<td class="num"><?= (int) $c['pos'] ?></td>
+						<td><?= e($c['n']) ?><?= $c['out'] ? ' <span class="rpt-flag">Out</span>' : '' ?></td>
+						<td class="small"><?= e(implode(', ', $c['driverNames'])) ?></td>
+						<td class="num"><?= (int) $c['laps'] ?></td>
+						<td class="num"><?= e($c['gap'] ?? '–') ?></td>
+						<td class="num"><?= e(Race::lap($c['best'])) ?><?= $c['bestLap'] ? ' <span class="muted">L' . (int) $c['bestLap'] . '</span>' : '' ?></td>
+						<td class="num"><?= e(Race::lap($c['median'])) ?></td>
+						<td class="num"><?= count($c['stops']) ?><?= $c['cautionStops'] ? ' <span class="muted">(' . (int) $c['cautionStops'] . ' Y)</span>' : '' ?></td>
+						<td class="num"><?= e(Race::duration($c['laneMs'])) ?></td>
+						<td class="num"><?= e(Race::duration($c['stopCost'])) ?></td>
+						<td class="num"><?= (int) $c['longestStint'] ?> laps</td>
+						<td class="num"><?= (int) $c['led'] ?: '' ?></td>
+					</tr>
+				<?php endforeach; ?>
+			</tbody>
+		</table>
+	</div>
+	<p class="hint">Order is laps, then who completed them first: penalties applied after the race aren't in Red Mist's laps. (Y): stops under caution. Pit lane: entry to exit, from Red Mist's pit report<?= $hasPits ? '' : ' (none for this session)' ?>.</p>
+</section>
+
+<section class="rpt-group">
+	<h2>Strategy</h2>
+	<figure class="rpt-figure">
+		<figcaption><?= $legend($race['gaps']['series']) ?><span class="rpt-key rpt-key-caution">Caution</span></figcaption>
+		<div class="table-scroll"><?= RaceChart::strategy($race) ?></div>
+	</figure>
+	<p class="hint">Each bar is a stint; the gaps between are stops. A stop inside a yellow band was made under caution. Hover a bar for its driver, laps and median green lap.</p>
+</section>
+
+<section class="rpt-group">
+	<h2>Gap to the winner</h2>
+	<figure class="rpt-figure">
+		<figcaption><?= $legend($race['gaps']['series']) ?><span class="rpt-unit">seconds behind the class winner, by lap (below zero: ahead)</span></figcaption>
+		<div class="rpt-plot"><?= Chart::svg(['title' => 'Gap to the winner', 'unit' => 's', 'steps' => false, 'cap' => $race['gaps']['cap'], 'series' => $race['gaps']['series']], $frame($race['gaps']['xs'], 'Lap %d'), 280) ?></div>
+	</figure>
+</section>
+
+<section class="rpt-group">
+	<h2>Pace</h2>
+	<figure class="rpt-figure">
+		<figcaption><?= $legend($race['pace']['series']) ?><span class="rpt-unit">average of each car's N fastest green laps</span></figcaption>
+		<div class="rpt-plot"><?= Chart::svg(['title' => 'Average of the fastest green laps', 'unit' => '', 'steps' => false, 'cap' => $race['pace']['cap'], 'series' => $race['pace']['series']], $frame($race['pace']['xs'], 'Fastest %d'), 260) ?></div>
+	</figure>
+	<p class="hint">A flat line is a car that could do its best lap again and again; one that climbs early had a few quick laps and a slower race pace.</p>
+	<?php $byPace = $race['cars']; usort($byPace, fn ($a, $b) => [$a['best10'] === null, $a['best10']] <=> [$b['best10'] === null, $b['best10']]); ?>
+	<div class="table-scroll">
+		<table class="grid compact">
+			<thead><tr><th class="num">Rank</th><th>#</th><th class="num">Best lap</th><th class="num">Best 10 average</th><th class="num">Best 20% average</th><th class="num">Median green</th><th class="num">Green laps</th></tr></thead>
+			<tbody>
+				<?php foreach ($byPace as $i => $c): ?>
+					<tr<?= $c['ours'] ? ' class="rpt-ours-row"' : '' ?>><td class="num"><?= $i + 1 ?></td><td><?= e($c['n']) ?> <span class="muted">P<?= (int) $c['pos'] ?></span></td><td class="num"><?= e(Race::lap($c['best'])) ?></td><td class="num"><?= e(Race::lap($c['best10'])) ?></td><td class="num"><?= e(Race::lap($c['best20'])) ?></td><td class="num"><?= e(Race::lap($c['median'])) ?></td><td class="num"><?= (int) $c['greenLaps'] ?></td></tr>
+				<?php endforeach; ?>
+			</tbody>
+		</table>
+	</div>
+</section>
+
+<section class="rpt-group">
+	<h2>Pit stops</h2>
+	<div class="table-scroll">
+		<table class="grid compact rpt-stops">
+			<thead><tr><th class="num">P</th><th>#</th><th class="num">Stops</th><th>Each stop: lap, pit lane time, cost</th></tr></thead>
+			<tbody>
+				<?php foreach ($race['cars'] as $c): ?>
+					<tr<?= $c['ours'] ? ' class="rpt-ours-row"' : '' ?>>
+						<td class="num"><?= (int) $c['pos'] ?></td><td><?= e($c['n']) ?></td><td class="num"><?= count($c['stops']) ?></td>
+						<td><?php foreach ($c['stops'] as $s): ?><span class="rpt-stop<?= $s['caution'] ? ' rpt-stop-caution' : '' ?>" title="<?= e('Lap ' . $s['lap'] . ($s['caution'] ? ', under caution' : ', under green') . ($s['swap'] ? ', driver change to ' . ($s['driverAfter'] ?? '?') : '')) ?>">L<?= (int) $s['lap'] ?> <b><?= e(Race::duration($s['lane'] ?? null)) ?></b> <span class="muted"><?= e(Race::duration($s['cost'])) ?></span><?= $s['caution'] ? ' Y' : '' ?><?= $s['swap'] ? ' ⇄' : '' ?></span><?php endforeach; ?></td>
+					</tr>
+				<?php endforeach; ?>
+			</tbody>
+		</table>
+	</div>
+	<p class="hint">Bold: time in the pit lane (Red Mist's pit report). Grey: what the stop cost against the class lapping at the time. Y: under caution. ⇄: driver change.</p>
+</section>
+
+<section class="rpt-group">
+	<h2>Drivers</h2>
+	<details class="rpt-laps"<?= count($race['drivers']) <= 30 ? ' open' : '' ?>>
+		<summary><?= count($race['drivers']) ?> drivers in <?= e($race['class']) ?>, fastest median green lap first</summary>
+		<div class="table-scroll">
+			<table class="grid compact">
+				<thead><tr><th>Driver</th><th>#</th><th class="num">Laps</th><th class="num">In the car</th><th class="num">Best</th><th class="num">Median green</th><th class="num">Green laps</th></tr></thead>
+				<tbody>
+					<?php foreach ($race['drivers'] as $d): ?>
+						<tr<?= $d['ours'] ? ' class="rpt-ours-row"' : '' ?>><td><?= e($d['name']) ?></td><td><?= e($d['car']) ?></td><td class="num"><?= (int) $d['laps'] ?></td><td class="num"><?= e(Race::duration($d['ms'])) ?></td><td class="num"><?= e(Race::lap($d['best'])) ?></td><td class="num"><?= e(Race::lap($d['median'])) ?></td><td class="num"><?= (int) $d['greenLaps'] ?></td></tr>
+					<?php endforeach; ?>
+				</tbody>
+			</table>
+		</div>
+	</details>
+</section>
+<script src="<?= e(asset('js/report-chart.js')) ?>" defer></script>
