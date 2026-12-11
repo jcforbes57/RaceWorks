@@ -15,6 +15,34 @@ namespace RaceWorks;
  * that has numbers is kept; lap times like 02:12.821 are kept as seconds.
  */
 final class LoggerImport {
+	public const NO_LAPS = 'No laps found. Export lap statistics as CSV: one row per lap, a lap number column, one column per channel.';
+	/** The largest export read, in bytes. */
+	public const MAX_BYTES = 4_000_000;
+
+	/**
+	 * An uploaded export ($request->file(...)) parsed, with what to store for it, or null when it holds no laps
+	 * (also when the upload failed or is over MAX_BYTES). A file that isn't UTF-8 is read as Windows-1252, as
+	 * logger software on Windows writes it. The chosen block is the last session in the file.
+	 *
+	 * @return array{source_name: string, columns_json: string, rows_json: string, blocks: int}|null
+	 */
+	public static function fromUpload(array $file): ?array {
+		$text = ($file['error'] ?? 1) === UPLOAD_ERR_OK && ($file['size'] ?? 0) <= self::MAX_BYTES ? (string) file_get_contents($file['tmp_name']) : '';
+		if (!mb_check_encoding($text, 'UTF-8')) {
+			$text = mb_convert_encoding($text, 'UTF-8', 'Windows-1252');
+		}
+		$parsed = self::parse($text);
+		if (!$parsed['columns'] || !$parsed['blocks']) {
+			return null;
+		}
+		return [
+			'source_name' => mb_substr((string) ($file['name'] ?? 'logger.csv'), 0, 160),
+			'columns_json' => json_encode(['columns' => $parsed['columns'], 'block' => count($parsed['blocks']) - 1, 'lap_column' => $parsed['lapColumn']], JSON_UNESCAPED_UNICODE),
+			'rows_json' => json_encode($parsed['blocks'], JSON_UNESCAPED_UNICODE),
+			'blocks' => count($parsed['blocks']),
+		];
+	}
+
 	public const MAX_ROWS = 3000;
 	public const MAX_COLUMNS = 120;
 

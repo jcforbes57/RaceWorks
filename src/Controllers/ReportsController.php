@@ -6,13 +6,14 @@ namespace RaceWorks\Controllers;
 use RaceWorks\Core\Request;
 use RaceWorks\Core\Response;
 use RaceWorks\Debrief;
+use RaceWorks\LoggerImport;
 use RaceWorks\Reports\Builder;
 use RaceWorks\Reports\Layout;
 use RaceWorks\Reports\Source;
 
-/** Session data reports (docs/plan-session-reports.md): a run sheet's report, and the layouts in Settings. */
+/** Session data reports (docs/plan-session-reports.md): a session's report and its upload, and the layouts in Settings. */
 final class ReportsController {
-	/** One session's report, from its run sheet's logger import. */
+	/** One session's report, from its own upload (or the run sheet's Logger data). */
 	public function session(Request $request, string $id): string {
 		$plan = scope()->findOrFail('strategy_plans', $id);
 		$event = scope()->findOrFail('events', $plan['event_id']);
@@ -39,6 +40,57 @@ final class ReportsController {
 			$data['classBest'] = (new Debrief(scope()))->classBest($plan);
 		}
 		return view('reports/session', $data);
+	}
+
+	/**
+	 * POST /strategy/{id}/report — the report's own export: a file (csv) uploaded, or the session in it chosen
+	 * (block). Kept apart from the run sheet: the lap table never reads it. return=event goes back to the event's
+	 * Data tab.
+	 */
+	public function upload(Request $request, string $id): Response {
+		$plan = scope()->findOrFail('strategy_plans', $id);
+		$row = scope()->one('SELECT * FROM report_uploads WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $id]);
+		$file = $request->file('csv');
+		if ($file !== null) {
+			$data = LoggerImport::fromUpload($file);
+			if ($data === null) {
+				flash(LoggerImport::NO_LAPS, 'error');
+			} else {
+				$blocks = $data['blocks'];
+				unset($data['blocks']);
+				if ($row) {
+					scope()->update('report_uploads', $row['id'], $data);
+				} else {
+					scope()->insert('report_uploads', $data + ['plan_id' => $id]);
+				}
+				flash($blocks > 1 ? 'Uploaded. The file has ' . $blocks . ' sessions: the last is shown; choose another above the report.' : 'Uploaded.');
+			}
+		} elseif ($row && $request->post('block') !== null) {
+			$meta = json_decode((string) $row['columns_json'], true) ?: [];
+			$count = count((array) json_decode((string) $row['rows_json'], true));
+			$meta['block'] = max(0, min($count - 1, (int) $request->post('block')));
+			scope()->update('report_uploads', $row['id'], ['columns_json' => json_encode($meta, JSON_UNESCAPED_UNICODE)]);
+		}
+		return $this->back($request, $plan);
+	}
+
+	/** POST /strategy/{id}/report/delete — remove the report's upload (the run sheet's own Logger data stays). */
+	public function deleteUpload(Request $request, string $id): Response {
+		$plan = scope()->findOrFail('strategy_plans', $id);
+		$row = scope()->one('SELECT id FROM report_uploads WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $id]);
+		if ($row) {
+			scope()->delete('report_uploads', $row['id']);
+			flash('Upload removed.');
+		}
+		return $this->back($request, $plan);
+	}
+
+	private function back(Request $request, array $plan): Response {
+		if ($request->post('return') === 'event') {
+			$car = (new Source(scope()))->car($plan);
+			return redirect('/events/' . $plan['event_id'] . '/report' . ($car ? '?car=' . $car['id'] : ''));
+		}
+		return redirect('/strategy/' . $plan['id'] . '/report');
 	}
 
 	// ── Layouts (Settings → Reports) ──────────────────────────────────────────
@@ -94,8 +146,13 @@ final class ReportsController {
 			'sample' => $sample,
 			'sampleColumns' => $sampleSession['columns'] ?? [],
 			'samples' => scope()->all(
-				'SELECT sp.id, sp.name, ev.name AS event_name FROM strategy_logger lg JOIN strategy_plans sp ON sp.id = lg.plan_id AND sp.team_id = lg.team_id
-				 JOIN events ev ON ev.id = sp.event_id AND ev.team_id = sp.team_id WHERE lg.team_id = :team_id ORDER BY lg.updated_at DESC LIMIT 40',
+				// Sessions with data: the report's own upload or the run sheet's Logger data.
+				'SELECT sp.id, sp.name, ev.name AS event_name, MAX(d.updated_at) AS at
+				 FROM (SELECT plan_id, updated_at FROM report_uploads WHERE team_id = :team_id
+				       UNION ALL SELECT plan_id, updated_at FROM strategy_logger WHERE team_id = :team_id) d
+				 JOIN strategy_plans sp ON sp.id = d.plan_id AND sp.team_id = :team_id
+				 JOIN events ev ON ev.id = sp.event_id AND ev.team_id = sp.team_id
+				 GROUP BY sp.id, sp.name, ev.name ORDER BY at DESC LIMIT 40',
 			),
 			'cars' => scope()->all("SELECT id, nickname, report_layout_id FROM assets WHERE team_id = :team_id AND kind = 'car' AND is_active = 1 ORDER BY nickname"),
 			'checked' => $checked,

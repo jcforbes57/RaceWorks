@@ -5471,7 +5471,7 @@ $a->delete('events', $esNone);
 // ── Session data reports: the pages, and a layout's cars ─────────────────────
 $drPlan = $a->insert('strategy_plans', ['name' => 'Report Q', 'race_start_at' => '2026-12-05 10:00:00'] + $ssPlanBase);
 $drEmpty = (new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan);
-check(str_contains($drEmpty, 'No logger data for this session yet') && !str_contains($drEmpty, 'type="file"'), 'data report: a session with no export says so (no upload for someone who can\'t edit)');
+check(str_contains($drEmpty, 'No data uploaded for this session yet') && !str_contains($drEmpty, 'type="file"'), 'data report: a session with no export says so (no upload for someone who can\'t edit)');
 $a->insert('strategy_logger', ['plan_id' => $drPlan, 'source_name' => 'q.csv', 'columns_json' => json_encode(['columns' => $rpParsed['columns'], 'block' => 0]), 'rows_json' => json_encode($rpParsed['blocks'])]);
 $drPage = (new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan);
 check(str_contains($drPage, '1:45.091') && str_contains($drPage, 'guessed from the export') && str_contains($drPage, '<svg class="rpt-svg"') && str_contains($drPage, '#12 979'), 'data report: the fast lap, the car, charts, and a guessed layout said so');
@@ -5486,6 +5486,30 @@ check(str_contains($drEvent, 'Report Q') && str_contains($drEvent, '/strategy/' 
 $drSave($drLayout['id'], ['name' => 'Test layout', 'lap_time_channel' => 'Gone', 'ch' => [['name' => 'Laps', 'columns' => 'Lap Time']]]);
 check($a->find('assets', $car)['report_layout_id'] === null && $a->find('report_layouts', $drLayout['id'])['lap_time_channel'] === null, 'report layouts: an unticked car stops using it; a lap time channel that isn\'t in the layout is dropped');
 $a->delete('report_layouts', $drLayout['id']);
+check(str_contains((new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan), 'the run sheet\'s <a href'), 'data report: with no upload of its own, the run sheet\'s Logger data is used, and it says so');
+
+// A report's own upload: kept apart from the run sheet's Logger data.
+$drLoggerBefore = $a->one('SELECT rows_json, columns_json FROM strategy_logger WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]);
+$drTmp = tempnam(sys_get_temp_dir(), 'rw');
+file_put_contents($drTmp, $rpCsv . "\n1 (Out Lap),2:30.000,24.0,24.2,130.0,4\n2,1:44.500,26.0,27.0,134.6,4");   // a second session in the file
+$drUp = fn (array $post, array $files = []) => (new \RaceWorks\Controllers\ReportsController())->upload(new \RaceWorks\Core\Request('POST', '/x', [], $post, [], $files), $drPlan);
+$drRes = $drUp([], ['csv' => ['name' => 'report.csv', 'tmp_name' => $drTmp, 'size' => filesize($drTmp), 'error' => UPLOAD_ERR_OK]]);
+$drRow = $a->one('SELECT * FROM report_uploads WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]);
+check($drRes->status === 303 && $drRow !== null && $drRow['source_name'] === 'report.csv' && count(json_decode($drRow['rows_json'], true)) === 2, 'report upload: stored with the report, every session in the file kept');
+check($a->one('SELECT rows_json, columns_json FROM strategy_logger WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]) == $drLoggerBefore, 'report upload: the run sheet\'s Logger data (its lap table) is untouched');
+$drPage = (new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan);
+check(str_contains($drPage, 'uploaded for this report') && str_contains($drPage, '1:44.500') && !str_contains($drPage, '1:45.091'), 'data report: its own upload wins over the run sheet\'s, on the file\'s last session');
+$drUp(['block' => '0']);
+check(str_contains((new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan), '1:45.091'), 'report upload: another session in the file can be chosen');
+$drNoData = $a->insert('strategy_plans', ['name' => 'Report Race', 'race_start_at' => '2026-12-06 13:00:00'] + $ssPlanBase);
+$drEvent = (new \RaceWorks\Controllers\EventsController())->report(new \RaceWorks\Core\Request('GET', '/x'), $ssEvent);
+check(str_contains($drEvent, 'Report Race') && str_contains($drEvent, 'none yet') && str_contains($drEvent, 'report.csv'), 'event data tab: every session is listed, with or without data (the upload for one without is for editors)');
+$drRes = (new \RaceWorks\Controllers\ReportsController())->upload(new \RaceWorks\Core\Request('POST', '/x', [], ['return' => 'event'], [], ['csv' => ['name' => 'bad.csv', 'tmp_name' => $drTmp, 'size' => 9_000_000, 'error' => UPLOAD_ERR_OK]]), $drNoData);
+check(str_contains((string) $drRes->headers['Location'], '/events/' . $ssEvent . '/report') && $a->one('SELECT id FROM report_uploads WHERE team_id = :team_id AND plan_id = :p', ['p' => $drNoData]) === null, 'report upload: a file too large stores nothing, and return=event goes back to the Data tab');
+(new \RaceWorks\Controllers\ReportsController())->deleteUpload(new \RaceWorks\Core\Request('POST', '/x'), $drPlan);
+check($a->one('SELECT id FROM report_uploads WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]) === null && $a->one('SELECT id FROM strategy_logger WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]) !== null, 'report upload: removing it leaves the run sheet\'s Logger data');
+unlink($drTmp);
+$a->delete('strategy_plans', $drNoData);
 $a->delete('strategy_plans', $drPlan);
 
 // ── Race report tab: a fake Red Mist ─────────────────────────────────────────

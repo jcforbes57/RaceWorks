@@ -5,10 +5,16 @@ logger's per-lap export, for one session or for a car's whole event.
 
 ## Where the data comes from
 
-The run sheet's **Logger data** import (`strategy_logger`, `LoggerImport`). That export is already "lap
-statistics": one row per lap, one column per channel, each channel already reduced to a per-lap figure by
-the data system (`ecu_tmot (°C)mean`, `VehicleSpeed max`). So a report never aggregates; it maps and draws.
-One upload serves both the lap table on the sheet and the report.
+The logger's per-lap export, uploaded **for the report** (`report_uploads`, migration 066; parsed by
+`LoggerImport`). That export is already "lap statistics": one row per lap, one column per channel, each
+channel already reduced to a per-lap figure by the data system (`ecu_tmot (°C)mean`, `VehicleSpeed max`).
+So a report never aggregates; it maps and draws.
+
+The report's upload is its own: the run sheet never reads it, so uploading after the session doesn't change
+the sheet's lap table. Upload it on the session's report page or on the event's **Data** tab, which lists
+every session (run sheet) at the event with an upload for each. A session with no upload of its own uses the
+run sheet's **Logger data** import (`strategy_logger`) if it has one, and the report says which it is reading.
+A file holding several sessions keeps them all; the report shows the last, and another can be chosen.
 
 ## Layouts: the mapping, per car
 
