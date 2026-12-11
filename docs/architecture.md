@@ -179,7 +179,7 @@ exports, which is added to `P`.
 
 A setup is never edited. "Make a change" saves a new row pointing at the one it came from (`based_on_id`). That makes history free and trustworthy: what ran in Saturday's race can't be changed by Sunday's tweaks, and "what did we change?" is just a comparison of two rows (`SetupSheet::diff()`).
 
-The sheet's fields come from a plain-text template (`## Section`, then `Label | unit | corners/axle`), stored in `setup_templates.definition`. Values are saved as JSON keyed by field (`alignment.camber` → `{FL, FR, RL, RR}`), so editing the template never needs a database migration. If a field is renamed, old setups keep their values and show them under "values no longer on the sheet".
+The sheet's fields come from a plain-text template (`## Section`, then `Label | unit | corners/axle/front/rear`), stored in `setup_templates.definition`. A car's new setup starts on the template its last setup used. The printed sheet (`SetupSheet::onCar`) draws the car from above with each corner's corner fields beside its wheel, axle fields and fields placed `front`/`rear` above and below it, and the other one-value fields by section underneath. An event's **Setups** tab lays a car's setups there side by side; `SetupSheet::changesAlong` marks a value changed when it differs from the last value recorded for that cell (blanks aren't changes), and `SetupSheet::merge` lines up setups made from different templates by field key. Values are saved as JSON keyed by field (`alignment.camber` → `{FL, FR, RL, RR}`), so editing the template never needs a database migration. If a field is renamed, old setups keep their values and show them under "values no longer on the sheet".
 
 ## What's deliberately not here (yet)
 

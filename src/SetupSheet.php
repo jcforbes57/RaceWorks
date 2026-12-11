@@ -19,7 +19,9 @@ namespace RaceWorks;
  *   "Label | unit | layout"   is a field; unit and layout are optional
  *   layout: corners  → FL FR RL RR
  *           axle     → Front / Rear
- *           single   → one value (the default)
+ *           front    → one value, drawn at the front of the car on the printed sheet
+ *           rear     → one value, drawn at the rear
+ *           single   → one value, listed with its section under the car (the default)
  *   Lines starting with # (one hash) are comments.
  *
  * Values are saved as text keyed by field ("alignment.camber" → {FL: "-3.2", ...}),
@@ -31,7 +33,7 @@ final class SetupSheet {
 	public const AXLE = ['F' => 'Front', 'R' => 'Rear'];
 
 	public const DEFAULT_TEMPLATE = <<<'TXT'
-# Edit freely: "## Section", then one field per line as  Label | unit | corners/axle/single
+# Edit freely: "## Section", then one field per line as  Label | unit | corners/axle/front/rear/single
 ## Tires
 Cold pressure | psi | corners
 Hot pressure (target) | psi | corners
@@ -51,8 +53,8 @@ High-speed bump | clicks | corners
 Rebound | clicks | corners
 ## Bars & aero
 Anti-roll bar | setting | axle
-Rear wing | deg
-Front splitter / dive planes |  |
+Rear wing | deg | rear
+Front splitter / dive planes |  | front
 ## Brakes & driveline
 Brake bias | % front
 Brake pads |  | axle
@@ -65,7 +67,7 @@ TXT;
 
 	/**
 	 * Parse a template into sections and fields.
-	 * @return array<int, array{title: string, fields: array<int, array{key: string, label: string, unit: string, layout: string}>}>
+	 * @return array<int, array{title: string, fields: array<int, array{key: string, label: string, unit: string, layout: string, place: string}>}>
 	 */
 	public static function parse(string $definition): array {
 		$sections = [];
@@ -90,7 +92,9 @@ TXT;
 			if ($label === '') {
 				continue;
 			}
+			// Where a one-value field sits on the printed car: 'front', 'rear', or '' (with its section, under the car).
 			$layout = strtolower($parts[2] ?? '');
+			$place = in_array($layout, ['front', 'rear'], true) ? $layout : '';
 			$layout = in_array($layout, ['corners', 'axle'], true) ? $layout : 'single';
 			$key = self::slug($sections[$current]['title']) . '.' . self::slug($label);
 			// Two fields with the same name in one section still need different keys.
@@ -99,9 +103,110 @@ TXT;
 				$key = $base . '-' . $i;
 			}
 			$used[$key] = true;
-			$sections[$current]['fields'][] = ['key' => $key, 'label' => $label, 'unit' => $parts[1] ?? '', 'layout' => $layout];
+			$sections[$current]['fields'][] = ['key' => $key, 'label' => $label, 'unit' => $parts[1] ?? '', 'layout' => $layout, 'place' => $place];
 		}
 		return array_values(array_filter($sections, fn ($s) => $s['fields'] !== []));
+	}
+
+	/**
+	 * The fields arranged on a drawing of the car, for the printed sheet: each corner's corner fields, the front's
+	 * and rear's axle fields and placed single fields, and the other single fields by section. Each entry keeps its
+	 * section's title, so a box can head a run of fields from a new section.
+	 *
+	 * @return array{corners: array<string, list<array{section: string, field: array, slot: string}>>,
+	 *               front: list<array{section: string, field: array, slot: string}>,
+	 *               rear: list<array{section: string, field: array, slot: string}>,
+	 *               rest: list<array{title: string, fields: list<array>}>}
+	 */
+	public static function onCar(array $sections): array {
+		$out = ['corners' => array_fill_keys(self::CORNERS, []), 'front' => [], 'rear' => [], 'rest' => []];
+		foreach ($sections as $section) {
+			$rest = [];
+			foreach ($section['fields'] as $field) {
+				$at = ['section' => $section['title'], 'field' => $field];
+				if ($field['layout'] === 'corners') {
+					foreach (self::CORNERS as $c) {
+						$out['corners'][$c][] = $at + ['slot' => $c];
+					}
+				} elseif ($field['layout'] === 'axle') {
+					$out['front'][] = $at + ['slot' => 'F'];
+					$out['rear'][] = $at + ['slot' => 'R'];
+				} elseif (($field['place'] ?? '') !== '') {
+					$out[$field['place']][] = $at + ['slot' => ''];
+				} else {
+					$rest[] = $field;
+				}
+			}
+			if ($rest) {
+				$out['rest'][] = ['title' => $section['title'], 'fields' => $rest];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Several templates' sections as one sheet, for setups side by side: the first template's order, then any field
+	 * only the others have, added to its section (or a new section at the end). A field is the same field when its
+	 * key is, so setups from two templates line up wherever they share fields.
+	 */
+	public static function merge(array $sheets): array {
+		$merged = [];
+		$seen = [];
+		foreach ($sheets as $sections) {
+			foreach ($sections as $section) {
+				$at = null;
+				foreach ($merged as $i => $m) {
+					if ($m['title'] === $section['title']) {
+						$at = $i;
+					}
+				}
+				foreach ($section['fields'] as $field) {
+					if (isset($seen[$field['key']])) {
+						continue;
+					}
+					$seen[$field['key']] = true;
+					if ($at === null) {
+						$merged[] = ['title' => $section['title'], 'fields' => []];
+						$at = count($merged) - 1;
+					}
+					$merged[$at]['fields'][] = $field;
+				}
+			}
+		}
+		return $merged;
+	}
+
+	/**
+	 * For setups in order, the cells that changed: a value that differs from the last value that cell had in an
+	 * earlier setup. A blank is never a change (a tech check that measured only camber changes nothing else), and
+	 * the first value a cell gets is not one either.
+	 *
+	 * @param list<array> $valuesList each setup's values, oldest first
+	 * @return list<array<string, string>> per setup, "key|slot" => the value it changed from
+	 */
+	public static function changesAlong(array $sections, array $valuesList): array {
+		$last = [];
+		$out = [];
+		foreach ($valuesList as $values) {
+			$changed = [];
+			foreach ($sections as $section) {
+				foreach ($section['fields'] as $field) {
+					foreach (self::slots($field) as $slot) {
+						$v = self::value($values, $field, $slot);
+						if ($v === '') {
+							continue;
+						}
+						$cell = $field['key'] . '|' . $slot;
+						if (isset($last[$cell]) && $last[$cell] !== $v) {
+							$changed[$cell] = $last[$cell];
+						}
+						$last[$cell] = $v;
+					}
+				}
+			}
+			$out[] = $changed;
+		}
+		return $out;
 	}
 
 	/** The sub-values a field has: ['FL','FR','RL','RR'], ['F','R'] or [''] for a single value. */

@@ -62,7 +62,7 @@ final class SetupsController {
 		if ($asset === null) {
 			return view('setups/pick_car', ['title' => 'New setup', 'nav' => 'setups', 'cars' => Lookup::assets(['car'])]);
 		}
-		$templateId = $basedOn['template_id'] ?? ($request->str('template_id') ?: $this->defaultTemplateId());
+		$templateId = $basedOn['template_id'] ?? ($request->str('template_id') ?: $this->templateFor($asset['id']));
 		$template = scope()->findOrFail('setup_templates', $templateId);
 		$sections = SetupSheet::parse($template['definition']);
 		$base = $basedOn ? self::values($basedOn) : [];
@@ -294,6 +294,15 @@ final class SetupsController {
 			throw new HttpException(404);
 		}
 		return $setup;
+	}
+
+	/** A car keeps its own sheet: the template its last setup used, else the team's first. */
+	public function templateFor(string $assetId): string {
+		$last = scope()->value(
+			'SELECT template_id FROM setups WHERE team_id = :team_id AND asset_id = :asset ORDER BY created_at DESC, id DESC LIMIT 1',
+			['asset' => $assetId],
+		);
+		return $last !== null && $last !== false ? (string) $last : $this->defaultTemplateId();
 	}
 
 	/** First template, creating the standard one if the team has none yet. */

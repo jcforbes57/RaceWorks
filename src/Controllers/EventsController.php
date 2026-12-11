@@ -14,6 +14,7 @@ use RaceWorks\Lookup;
 use RaceWorks\Resources;
 use RaceWorks\RunSheetNotes;
 use RaceWorks\RunSheetSession;
+use RaceWorks\SetupSheet;
 
 /**
  * Event pages. Each tab is its own URL (/events/{id}/roster etc.) so tabs can
@@ -488,6 +489,41 @@ final class EventsController {
 		$event['series'] = $event['series_id'] ? scope()->find('series', $event['series_id']) : null;
 		$event['zone'] = $event['track']['timezone'] ?? tz();
 		return $event;
+	}
+
+	/**
+	 * GET /events/{id}/setups?car= — a car's setups at this event side by side, oldest on the left, each one's
+	 * changes from the values before it highlighted.
+	 */
+	public function setups(Request $request, string $id): string {
+		$event = $this->load($id);
+		$cars = scope()->all(
+			'SELECT a.id, a.nickname, COUNT(*) AS setups FROM setups s JOIN assets a ON a.id = s.asset_id
+			 WHERE s.team_id = :team_id AND s.event_id = :event GROUP BY a.id, a.nickname ORDER BY a.nickname',
+			['event' => $id],
+		);
+		$carIds = array_column($cars, 'id');
+		$car = in_array($request->str('car'), $carIds, true) ? $request->str('car') : ($carIds[0] ?? null);
+		$setups = $car === null ? [] : scope()->all(
+			'SELECT s.*, t.definition, t.name AS template_name FROM setups s JOIN setup_templates t ON t.id = s.template_id
+			 WHERE s.team_id = :team_id AND s.event_id = :event AND s.asset_id = :asset ORDER BY s.created_at, s.id',
+			['event' => $id, 'asset' => $car],
+		);
+		// The newest setup's sheet leads; fields only older templates had are added after.
+		$sheets = [];
+		foreach (array_reverse($setups) as $s) {
+			$sheets[$s['template_id']] ??= SetupSheet::parse($s['definition']);
+		}
+		$sections = SetupSheet::merge(array_values($sheets));
+		$values = array_map(fn ($s) => SetupsController::values($s), $setups);
+		return $this->page($event, 'setups', 'events/setups', [
+			'cars' => $cars,
+			'car' => $car,
+			'setups' => $setups,
+			'sections' => $sections,
+			'values' => $values,
+			'changed' => SetupSheet::changesAlong($sections, $values),
+		]);
 	}
 
 	private function page(array $event, string $tab, string $template, array $data): string {

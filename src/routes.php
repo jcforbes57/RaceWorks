@@ -157,6 +157,7 @@ return function (Router $r): void {
 	$r->get('/events/{id}', [EventsController::class, 'show']);
 	$r->get('/events/{id}/roster', [EventsController::class, 'roster']);
 	$r->get('/events/{id}/schedule', [EventsController::class, 'schedule']);
+	$r->get('/events/{id}/setups', [EventsController::class, 'setups']);
 	$r->get('/events/{id}/logistics', [EventsController::class, 'logistics']);
 	// The Sessions and Run sheets tabs became the Schedule tab: old links and bookmarks land there.
 	foreach (['sessions' => 'mileage', 'strategy' => ''] as $oldTab => $anchor) {
