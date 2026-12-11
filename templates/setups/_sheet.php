@@ -1,7 +1,8 @@
 <?php
 /**
- * A setup laid out like a paper setup sheet: one row per field, corner
- * fields across FL FR RL RR, axle fields across Front / Rear.
+ * A setup laid out like the car seen from above: a corner field is two rows, front over rear, with left and right
+ * across (FL FR / RL RR), so each value sits where its wheel is. An axle field is front over rear; a one-value
+ * field is one row.
  *
  * $values         the setup's values
  * $compare        optional: values to compare against (changed cells are
@@ -34,27 +35,46 @@ $cellValue = function (array $field, string $slot) use ($values, $compare, $inpu
 ?>
 <div class="table-scroll">
 <table class="grid setup-sheet<?= $inputs ? ' setup-form' : '' ?>">
+	<colgroup><col class="setup-label-col"><col class="setup-end-col"><col class="setup-val-col"><col class="setup-val-col"><col class="setup-unit-col"></colgroup>
 	<?php foreach ($sections as $section): ?>
 		<tbody>
-			<tr class="group"><td colspan="6"><?= e($section['title']) ?></td></tr>
-			<?php
-			$hasCorners = (bool) array_filter($section['fields'], fn ($f) => $f['layout'] === 'corners');
-			if ($hasCorners): ?>
-				<tr class="corner-head"><td></td><td>FL</td><td>FR</td><td>RL</td><td>RR</td><td></td></tr>
+			<tr class="group"><td colspan="5"><?= e($section['title']) ?></td></tr>
+			<?php if (array_filter($section['fields'], fn ($f) => $f['layout'] === 'corners')): ?>
+				<tr class="corner-head"><td></td><td></td><td>Left</td><td>Right</td><td></td></tr>
 			<?php endif; ?>
 			<?php foreach ($section['fields'] as $field): ?>
-				<tr>
-					<td class="setup-label"><?= e($field['label']) ?></td>
-					<?php if ($field['layout'] === 'corners'): ?>
-						<?php foreach (SetupSheet::CORNERS as $c): ?><td class="setup-val"><?= $cellValue($field, $c) ?></td><?php endforeach; ?>
-					<?php elseif ($field['layout'] === 'axle'): ?>
-						<td class="setup-val" colspan="2"><span class="axle">F</span> <?= $cellValue($field, 'F') ?></td>
-						<td class="setup-val" colspan="2"><span class="axle">R</span> <?= $cellValue($field, 'R') ?></td>
-					<?php else: ?>
-						<td class="setup-val" colspan="4"><?= $cellValue($field, '') ?></td>
-					<?php endif; ?>
-					<td class="unit"><?= e($field['unit']) ?></td>
-				</tr>
+				<?php if ($field['layout'] === 'corners'): ?>
+					<tr class="setup-front">
+						<td class="setup-label" rowspan="2"><?= e($field['label']) ?></td>
+						<td class="setup-end" title="Front">F</td>
+						<td class="setup-val"><?= $cellValue($field, 'FL') ?></td>
+						<td class="setup-val"><?= $cellValue($field, 'FR') ?></td>
+						<td class="unit" rowspan="2"><?= e($field['unit']) ?></td>
+					</tr>
+					<tr class="setup-rear">
+						<td class="setup-end" title="Rear">R</td>
+						<td class="setup-val"><?= $cellValue($field, 'RL') ?></td>
+						<td class="setup-val"><?= $cellValue($field, 'RR') ?></td>
+					</tr>
+				<?php elseif ($field['layout'] === 'axle'): ?>
+					<tr class="setup-front">
+						<td class="setup-label" rowspan="2"><?= e($field['label']) ?></td>
+						<td class="setup-end" title="Front">F</td>
+						<td class="setup-val" colspan="2"><?= $cellValue($field, 'F') ?></td>
+						<td class="unit" rowspan="2"><?= e($field['unit']) ?></td>
+					</tr>
+					<tr class="setup-rear">
+						<td class="setup-end" title="Rear">R</td>
+						<td class="setup-val" colspan="2"><?= $cellValue($field, 'R') ?></td>
+					</tr>
+				<?php else: ?>
+					<tr>
+						<td class="setup-label"><?= e($field['label']) ?></td>
+						<td class="setup-end"></td>
+						<td class="setup-val" colspan="2"><?= $cellValue($field, '') ?></td>
+						<td class="unit"><?= e($field['unit']) ?></td>
+					</tr>
+				<?php endif; ?>
 			<?php endforeach; ?>
 		</tbody>
 	<?php endforeach; ?>
