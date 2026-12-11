@@ -34,6 +34,9 @@ final class Layout {
 	 */
 	public const TIRE_MAX = ['psi' => 75.0, 'bar' => 5.2, 'kpa' => 520.0, '°c' => 150.0, 'c' => 150.0, '°f' => 300.0, 'f' => 300.0];
 
+	/** Likewise a speed (any channel in kph or mph): a spike no car reaches (650 kph on an out lap) is no reading. */
+	public const SPEED_MAX = ['kph' => 400.0, 'km/h' => 400.0, 'kmh' => 400.0, 'mph' => 250.0];
+
 	/** Sections a guessed layout puts first, in this order; anything else follows. */
 	private const GROUP_ORDER = ['Performance', 'Tires', 'Engine & gearbox', 'Fuel', 'Brakes', 'Driver settings', 'Life', 'Electrical', 'Other'];
 
@@ -103,8 +106,8 @@ final class Layout {
 
 	/**
 	 * The range a channel's readings are valid in, [min, max] (null: no
-	 * limit): its own if it has one, else a tire channel's default
-	 * (TIRE_MAX); a reading outside is no reading.
+	 * limit): its own if it has one, else a tire or speed channel's
+	 * default (defaultMax); a reading outside is no reading.
 	 *
 	 * @return array{0: ?float, 1: ?float}
 	 */
@@ -114,12 +117,21 @@ final class Layout {
 		if ($lo !== null || $hi !== null) {
 			return [$lo, $hi];
 		}
-		return [null, self::tireMax($c)];
+		return [null, self::defaultMax($c)];
 	}
 
-	/** A corner tire channel's default ceiling, by its unit; null for any other channel. */
-	public static function tireMax(array $c): ?float {
-		return ($c['group'] ?? '') === 'Tires' && ($c['corner'] ?? '') !== '' ? self::TIRE_MAX[mb_strtolower(trim((string) ($c['unit'] ?? '')))] ?? null : null;
+	/** A channel's default ceiling, by its unit: a corner tire channel's (TIRE_MAX) or a speed's (SPEED_MAX); null for any other. */
+	public static function defaultMax(array $c): ?float {
+		$unit = mb_strtolower(trim((string) ($c['unit'] ?? '')));
+		if (($c['group'] ?? '') === 'Tires' && ($c['corner'] ?? '') !== '') {
+			return self::TIRE_MAX[$unit] ?? null;
+		}
+		return self::SPEED_MAX[$unit] ?? null;
+	}
+
+	/** A lap time channel (in seconds, named for a lap time): the report sets its glitch laps aside, as it does the main one's. */
+	public static function isLapTime(array $c): bool {
+		return ($c['unit'] ?? '') === 's' && (bool) preg_grep('/lap\s*_?time|laptime/i', array_merge([(string) ($c['name'] ?? '')], (array) ($c['columns'] ?? [])));
 	}
 
 	/** The section names, in report order. @return list<string> */

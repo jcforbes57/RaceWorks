@@ -574,6 +574,24 @@ $tp2 = \RaceWorks\Reports\Builder::build(new \RaceWorks\Reports\Layout('t', $tpO
 check($tp2['no_reading'][0]['count'] === 2 && $tp2['no_reading'][0]['min'] === 20.0, 'report: a channel\'s own range is used, both ends');
 $tpHtml = partial('reports/_groups', ['report' => $tp, 'layoutRow' => null, 'editLayout' => null, 'fromPlan' => null]);
 check(str_contains($tpHtml, 'FR_PSI 2 laps (over 75 psi)') && str_contains($tpHtml, '1 lap (over 150 °C)'), 'report: says which readings it left out as no reading, and why');
+// Other bunk: a speed spike, a second lap time channel's 0:00, and rows with no lap number in a stint.
+$bkCsv1 = "Lap,Lap time (min:sec),lap_time (s),psm_speed (kph)\nOut,,0,140\n26 (Out Lap),2:50.000,170.0,180\n27,2:27.036,147.0,226\n28,2:28.100,148.1,227\n29 (In Lap),3:10.000,190.0,190";
+$bkCsv2 = "Lap,Lap time (min:sec),lap_time (s),psm_speed (kph)\n1 (Out Lap),1:20.000,345.0,655.4\n2,2:28.500,148.5,225\n3,2:29.000,0,224";
+$bkP1 = \RaceWorks\LoggerImport::parse($bkCsv1);
+$bkP2 = \RaceWorks\LoggerImport::parse($bkCsv2);
+$bkStints = [['name' => 'Stint 1', 'columns' => $bkP1['columns'], 'rows' => $bkP1['blocks'][0], 'plan_id' => 'p'], ['name' => 'Stint 2', 'columns' => $bkP2['columns'], 'rows' => $bkP2['blocks'][0], 'plan_id' => 'p']];
+$bkLayout = \RaceWorks\Reports\Layout::guess($bkP1['columns']);
+$bk = \RaceWorks\Reports\Builder::build($bkLayout, $bkStints);
+check($bk['xs'] === [1, 26, 27, 28, 29, 30, 31, 32] && array_column($bk['bands'], 'from') === [1, 30], 'report: laps never run back: a row with no lap number, or a stint numbered from 1 again, comes after the last (no bands piled at lap 1)');
+$bkNo = array_column($bk['no_reading'], null, 'name');
+check(($bkNo['psm_speed (kph)']['count'] ?? 0) === 1 && $bkNo['psm_speed (kph)']['max'] === 400.0 && \RaceWorks\Reports\Layout::range(['name' => 'v', 'unit' => 'mph']) === [null, 250.0], 'report: a speed spike (655 kph) is no reading; speeds default to 400 kph or 250 mph');
+$bkAside = array_map(fn ($j) => $j['name'] . '@' . $j['label'], $bk['set_aside']);
+check(in_array('lap_time (s)@Lap 3', $bkAside, true) && !in_array('lap_time (s)@Lap 26 (Out Lap)', $bkAside, true) && \RaceWorks\Reports\Layout::isLapTime(['name' => 'lap_time (s)', 'unit' => 's']) && !\RaceWorks\Reports\Layout::isLapTime(['name' => 'Sector 1', 'unit' => 's']), 'report: a second lap time channel\'s 0:00 lap is set aside as a glitch, as the main one\'s is');
+$bkPerf = array_column($bk['groups'], null, 'title')['Performance'];
+$bkSvg = \RaceWorks\Reports\Chart::svg($bkPerf['charts'][0], $bk);
+check(substr_count($bkSvg, 'class="rpt-band-name"') === 2, 'report chart: each stint named once, none drawn over another');
+$bkNarrow = \RaceWorks\Reports\Chart::svg($bkPerf['charts'][0], ['bands' => [['from' => 1, 'to' => 1, 'name' => 'Stint 1'], ['from' => 2, 'to' => 2, 'name' => 'Stint 2'], ['from' => 3, 'to' => 40, 'name' => 'Stint 3']], 'xs' => range(1, 40)] + $bk);
+check(substr_count($bkNarrow, 'class="rpt-band-name"') < 3 && str_contains($bkNarrow, '>Stint 3<'), 'report chart: a stint too narrow for its name, or whose name would run into the last, is left unnamed');
 
 // ── Race reports: the whole field from Red Mist ──────────────────────────────
 $rrRaw = json_decode((string) file_get_contents(__DIR__ . '/fixtures/redmist-cota-35.json'), true)['rows'];
@@ -5554,6 +5572,10 @@ check(array_column($drUploads($drRace), 'source_name') === ['stint10.csv', 'stin
 check($drUploads($drPlan) === [] && $a->one('SELECT id FROM strategy_logger WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]) !== null && str_contains($drPageOf($drPlan), 'the run sheet\'s'), 'report upload: with its uploads removed, the report goes back to the run sheet\'s Logger data');
 $drReq = new \RaceWorks\Core\Request('POST', '/x', [], [], [], $drMulti([['name' => 'a.csv', 'tmp_name' => '/t/a', 'size' => 1, 'error' => 0], ['name' => '', 'tmp_name' => '', 'size' => 0, 'error' => UPLOAD_ERR_NO_FILE]]) + ['one' => ['name' => 'b.csv', 'tmp_name' => '/t/b', 'size' => 2, 'error' => 0]]);
 check(array_column($drReq->files('csv'), 'name') === ['a.csv'] && array_column($drReq->files('one'), 'name') === ['b.csv'] && $drReq->file('csv') === null && $drReq->files('none') === [], 'request: files() reads one file field or several (key[] multiple), skipping empty slots');
+$drUp($drRace, [], ['csv' => $drFile('stint12.csv', "Lap,Lap Time,FL_PSI\n,0:00.000,0\nOut Lap,2:40.000,24.0\n1,1:47.000,26.8")]);
+$drSess = (new \RaceWorks\Reports\Source($a))->session($a->find('strategy_plans', $drRace));
+$drLast = end($drSess['stints'])['rows'];
+check($drSess['unnumbered'] === 1 && array_column($drLast, 'label') === ['Out Lap', '15'] && str_contains($drPageOf($drRace), 'Left out 1 row with no lap number'), 'data report: a row with no lap number isn\'t a lap (left out, and said so); one named as a lap stays');
 $a->delete('strategy_plans', $drRace);
 $a->delete('strategy_plans', $drPlan);
 

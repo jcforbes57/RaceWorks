@@ -41,5 +41,8 @@ if ($report !== null) {
 		<?php endif; ?>
 	</dl>
 	<?php if ($report['lap_time'] === null): ?><p class="hint">No lap time channel in the layout, so there is no fast lap.</p><?php endif; ?>
+	<?php if ($session['unnumbered'] ?? 0): ?>
+		<p class="hint">Left out <?= e(plural($session['unnumbered'], 'row')) ?> with no lap number (engine on to the first line crossing): not a lap.</p>
+	<?php endif; ?>
 	<?= partial('reports/_groups', ['report' => $report, 'layoutRow' => $layoutRow, 'fromPlan' => $plan['id']]) ?>
 <?php endif; ?>
