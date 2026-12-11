@@ -1432,6 +1432,15 @@ $timing->classBest('rm:9:1', 'P1', ['class' => 'GTU', 'ms' => 104000, 'car' => '
 $a->update('strategy_plans', $tmPlan, ['timing_session' => null, 'timing_seen_session' => 'rm:9:1', 'timing_class' => 'GTO']);
 $cb = $d->classBest($tmPlanRow());
 check($cb !== null && $cb['ms'] === 98500 && $cb['by'] === '#44 Ann A' && $cb['source'] === 'official', 'class best: our class\'s, and a slower one from a late screen doesn\'t replace it');
+// A timing glitch kept before it could be caught (a 2-second "best"): a vetted best from the browser replaces it; an unvetted one (an older screen) can't.
+$timing->classBest('rm:9:2', 'R2', ['class' => 'GTO', 'ms' => 2000, 'car' => '313', 'name' => 'Glitch']);
+$timing->classBest('rm:9:2', 'R2', ['class' => 'GTO', 'ms' => 146000, 'car' => '313', 'name' => 'Cipri']);
+$cbRow = fn () => $a->one("SELECT best_ms, best_car, best_name FROM timing_class_bests WHERE team_id = :team_id AND session_key = 'rm:9:2'");
+check((int) $cbRow()['best_ms'] === 2000, 'class best: without vetting, a slower best never replaces the stored one');
+$timing->classBest('rm:9:2', 'R2', ['class' => 'GTO', 'ms' => 145352, 'car' => '979', 'name' => 'Us', 'vetted' => true]);
+check((int) $cbRow()['best_ms'] === 145352 && $cbRow()['best_car'] === '979' && $cbRow()['best_name'] === 'Us', 'class best: a vetted best replaces a stored one that could not have been a real lap');
+$timing->classBest('rm:9:2', 'R2', ['class' => 'GTO', 'ms' => 146500, 'car' => '61', 'name' => 'Late', 'vetted' => true]);
+check((int) $cbRow()['best_ms'] === 145352 && $cbRow()['best_car'] === '979', 'class best: a vetted but slower best still doesn\'t replace a real one');
 $a->update('strategy_plans', $tmPlan, ['timing_class' => null]);
 check($d->classBest($tmPlanRow()) === null, 'class best: with several classes and ours unknown, none is guessed');
 $a->update('strategy_plans', $tmPlan, ['class_best_ms' => 97000, 'class_best_by' => '#1 Typed']);

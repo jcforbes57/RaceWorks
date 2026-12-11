@@ -291,7 +291,7 @@
 			this.applyCar(this.carNo(p[C.number]), p);
 			changed = true;
 		}
-		if (changed) { this.rankBest(); this.updatedAt = now; }
+		if (changed) { this.screenLaps(); this.rankBest(); this.updatedAt = now; }
 		return changed;
 	};
 
@@ -300,7 +300,7 @@
 		if (has(p, C.cls) && p[C.cls] !== '') { this.setClass(c, p[C.cls]); }
 		if (has(p, C.overallPosition)) { c.position = Number(p[C.overallPosition]) > 0 ? Number(p[C.overallPosition]) : null; }
 		if (has(p, C.classPosition)) { c.classPosition = Number(p[C.classPosition]) > 0 ? Number(p[C.classPosition]) : null; }
-		if (has(p, C.bestTime)) { c.bestMs = toMs(p[C.bestTime]); }
+		if (has(p, C.bestTime)) { RMonitor.noteBest(c, toMs(p[C.bestTime])); }
 		if (has(p, C.bestLap)) { c.bestLap = String(p[C.bestLap]); }
 		var total = has(p, C.totalTime) ? toMs(p[C.totalTime]) : null;
 		var noted = false;
@@ -380,6 +380,7 @@
 			while (c.history.length > 400) { c.history.shift(); }
 			while (c.crossings.length > 400) { c.crossings.shift(); }
 		}
+		if (added) { this.screenLaps(); }
 		return added;
 	};
 

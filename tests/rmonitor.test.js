@@ -249,4 +249,56 @@ test('a repeated lap report adds no history point', () => {
 	assert.deepStrictEqual(s.cars['1'].history, [{ laps: 5, totalMs: 600000 }, { laps: 6, totalMs: 700000 }]);
 });
 
+// ── Laps no car ran (a 2-second best from a double crossing) are set aside, judged by the class ──
+function glitchField() {
+	const s = new R.Session();
+	s.feed([
+		'$B,7,"Race 2"', '$C,2,"GTO"', '$C,3,"GTU"',
+		'$A,"1","313","1","Cipri","M","USA",2', '$A,"2","979","2","Us","U","USA",2', '$A,"3","61","3","Cal","C","USA",2',
+		'$A,"4","9","4","Dee","D","USA",3', '$A,"5","8","5","Eve","E","USA",3', '$A,"6","7","6","Flo","F","USA",3'
+	].join('\n'));
+	return s;
+}
+test('a class best that can\'t be real is set aside; the car keeps its quickest believable lap', () => {
+	const s = glitchField();
+	s.feed([`$J,"1","${hms(146000)}","${hms(600000)}"`, `$J,"1","${hms(2000)}","${hms(602000)}"`, `$H,1,"1",54,"${hms(2000)}"`,
+		`$H,2,"2",54,"${hms(145352)}"`, `$H,3,"3",40,"${hms(147000)}"`,
+		`$H,4,"4",9,"${hms(160000)}"`, `$H,5,"5",9,"${hms(161000)}"`, `$H,6,"6",9,"${hms(162000)}"`].join('\n'));
+	const cipri = s.cars['1'];
+	assert.strictEqual(cipri.feedBestMs, 2000, 'what the feed said is kept');
+	assert.strictEqual(cipri.bestMs, 146000, 'its believable best: the 2:26 it ran');
+	assert.strictEqual(cipri.lastMs, null, 'the 2-second last lap isn\'t read as a lap');
+	assert.strictEqual(cipri.crossings.find((x) => x.feedLapMs === 2000).lapMs, null);
+	assert.strictEqual(cipri.junkLaps, 2);
+	const classBest = s.order('2').reduce((b, c) => (c.bestMs && (!b || c.bestMs < b.bestMs) ? c : b), null);
+	assert.strictEqual(classBest.number, '979', 'the class best is a real lap');
+	assert.strictEqual(s.cars['2'].bestMs, 145352, 'real bests are untouched');
+});
+test('screening judges each class by its own cars, and is the same run twice', () => {
+	const f = R.lapFloors([{ classId: 'A', best: 100000 }, { classId: 'A', best: 101000 }, { classId: 'B', best: 150000 }, { classId: 'B', best: 152000 }]);
+	assert.strictEqual(f.A, 85000);
+	assert.strictEqual(f.B, 127500, 'a slower class has its own floor, not the faster one\'s');
+	const s = glitchField();
+	s.feed(`$H,1,"1",3,"${hms(2000)}"\n$H,2,"2",5,"${hms(145000)}"\n$H,3,"3",5,"${hms(147000)}"`);
+	s.screenLaps();
+	s.screenLaps();
+	assert.strictEqual(s.cars['1'].bestMs, null, 'no believable lap seen yet: no best');
+	assert.strictEqual(s.cars['1'].feedBestMs, 2000);
+	s.feed(`$H,1,"1",30,"${hms(144500)}"`);
+	assert.strictEqual(s.cars['1'].bestMs, 144500, 'a real best from the feed later is believed');
+});
+test('a car alone in its class is checked against the whole field', () => {
+	const s = glitchField();
+	s.feed([`$H,1,"1",5,"${hms(146000)}"`, `$H,2,"2",5,"${hms(145000)}"`, `$H,3,"3",5,"${hms(147000)}"`,
+		'$A,"7","5","7","Solo","S","USA",4', '$C,4,"GTX"', `$H,7,"7",2,"${hms(3000)}"`].join('\n'));
+	assert.strictEqual(s.cars['7'].bestMs, null);
+	s.feed(`$H,7,"7",9,"${hms(139000)}"`);
+	assert.strictEqual(s.cars['7'].bestMs, 139000, 'a real lap, quicker than the other classes, is fine');
+});
+test('nothing set aside in a clean field (a quick car within the class\'s spread)', () => {
+	const s = glitchField();
+	s.feed([`$H,1,"1",5,"${hms(140000)}"`, `$H,2,"2",5,"${hms(145000)}"`, `$H,3,"3",5,"${hms(190000)}"`].join('\n'));
+	assert.deepStrictEqual(['1', '2', '3'].map((id) => s.cars[id].bestMs), [140000, 145000, 190000], 'a car stuck in the pits all session is slow, not junk');
+});
+
 done('RMonitor tests');
