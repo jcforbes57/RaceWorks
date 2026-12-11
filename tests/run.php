@@ -514,6 +514,45 @@ check($lg['lapColumn'] === 'Laps' && $lg['columns'] === ['Oil (°C)', 'Lap time'
 check(count($lg['blocks']) === 2 && $lg['blocks'][0][0]['lap'] === 1 && $lg['blocks'][1][0]['lap'] === 0, 'logger: a restart in lap numbers starts a new session');
 check($lg['blocks'][0][0]['values']['Oil (°C)'] === 88.5 && abs($lg['blocks'][0][1]['values']['Lap time'] - 132.821) < 1e-9, 'logger: decimal commas and mm:ss lap times');
 
+// ── Session data reports ─────────────────────────────────────────────────────
+$rl = \RaceWorks\Reports\Layout::guess(['Lap Time', 'BestLapTimeFixed', 'VehicleSpeed max (kph)', 'FL_PSI', 'FR_PSI', 'RL_PSI', 'RR_PSI', 'tpms_temp_FL (°C)', 'EngineWaterTemp (°C)', 'GearboxOilTemp (°C)', 'ABS Setting', 'TC1 (Man1)', 'Odometer (km)', 'Mystery']);
+$rlBy = array_column($rl->channels, null, 'name');
+check($rl->lapTime === 'Lap Time' && $rlBy['Lap Time']['group'] === 'Performance' && $rlBy['BestLapTimeFixed']['show'] === 'hide', 'report layout guess: lap time found; the export\'s own best lap is left out (the report draws its own)');
+check($rlBy['FL_PSI']['group'] === 'Tires' && $rlBy['FL_PSI']['corner'] === 'FL' && $rlBy['FL_PSI']['unit'] === 'psi' && $rlBy['tpms_temp_FL (°C)']['unit'] === '°C', 'report layout guess: corner pressures and temperatures go under Tires, with their corner and unit');
+check($rlBy['GearboxOilTemp (°C)']['group'] === 'Engine & gearbox' && $rlBy['ABS Setting']['show'] === 'steps' && $rlBy['TC1 (Man1)']['unit'] === '', 'report layout guess: gearbox temps with the engine, driver settings as steps, "(Man1)" is not a unit');
+check($rlBy['Odometer (km)']['show'] === 'last' && $rlBy['Mystery']['group'] === 'Other' && $rlBy['Mystery']['show'] === 'table', 'report layout guess: odometer as a tile with its change, unknown columns in the lap table only');
+check($rl->groups() === ['Performance', 'Tires', 'Engine & gearbox', 'Driver settings', 'Life', 'Other'], 'report layout guess: sections in the usual order');
+$rc = \RaceWorks\Reports\Layout::clean([['name' => 'A', 'group' => 'Tires'], ['name' => 'B', 'group' => 'Engine'], ['name' => 'C', 'group' => 'Tires', 'show' => 'bogus', 'corner' => 'xx'], ['name' => 'a'], ['name' => ' ']]);
+check(array_column($rc, 'name') === ['A', 'C', 'B'] && $rc[1]['show'] === 'line' && $rc[1]['corner'] === '', 'report layout: a group\'s rows kept together, duplicate and blank names dropped, unknown choices reset');
+$rm = new \RaceWorks\Reports\Layout('t', \RaceWorks\Reports\Layout::clean([['name' => 'Lap', 'columns' => 'LapTime, Lap Time'], ['name' => 'Oil', 'columns' => 'Oil (°C)']]), 'Lap');
+check($rm->match(['lap  time', 'Water']) === ['Lap' => 'lap  time'], 'report layout: a channel reads the first of its columns the export has, case and spacing aside');
+
+$rpCsv = "Lap,Lap Time,FL_PSI,FR_PSI,Odometer (km),ABS Setting\n1 (Out Lap),2:31.400,24.1,24.3,100.0,4\n2,1:46.812,26.8,27.1,104.6,4\n3,1:45.091,27.6,28.0,109.2,4\n4,1:45.402,28.1,28.6,113.8,3\n5,0:02.000,28.4,28.9,118.4,3\n6 (In Lap),2:12.300,28.6,29.1,123.0,3";
+$rpParsed = \RaceWorks\LoggerImport::parse($rpCsv);
+$rpSession = ['name' => 'Qual', 'columns' => $rpParsed['columns'], 'rows' => $rpParsed['blocks'][0], 'plan_id' => 'p1'];
+$rpLayout = \RaceWorks\Reports\Layout::guess($rpParsed['columns']);
+$rp = \RaceWorks\Reports\Builder::build($rpLayout, [$rpSession]);
+check($rp['fast']['lap'] === 3 && abs($rp['fast']['seconds'] - 105.091) < 1e-9, 'report: the fast lap leaves out the out lap, the in lap and a 0:02 glitch');
+check($rp['box'] === [6] && count($rp['set_aside']) === 1 && str_contains($rp['set_aside'][0]['label'], '5'), 'report: the in lap is a Box marker; the glitch lap is set aside and named');
+$rpPerf = $rp['groups'][0];
+$rpLapSeries = array_column($rpPerf['charts'][0]['series'], null, 'name');
+check(!isset($rpLapSeries['Lap Time']['values'][5]) && abs($rpLapSeries[\RaceWorks\Reports\Builder::BEST_SO_FAR]['values'][4] - 105.091) < 1e-9 && $rpLapSeries[\RaceWorks\Reports\Builder::BEST_SO_FAR]['color'] === null, 'report: the glitch is off the lap time chart; the best-so-far line runs alongside, in neutral grey');
+$rpGroups = array_column($rp['groups'], null, 'title');
+$rpTires = $rpGroups['Tires'];
+check(array_column($rpTires['charts'][0]['series'], 'color') === [0, 1] && $rpTires['corners'][0]['cells']['FL']['fast'] === 27.6 && $rpTires['corners'][0]['cells']['FR']['peak'] === 29.1, 'report: corners keep their colours; the corner grid has the fast lap\'s and the peak values');
+$rpTile = $rpGroups['Life']['tiles'][0];
+check($rpTile['value'] === 123.0 && abs($rpTile['change'] - 23.0) < 1e-9 && $rpGroups['Driver settings']['steps'][0]['steps'] === true, 'report: the odometer tile has the last reading and the session\'s distance; settings get their own step chart');
+check(\RaceWorks\Reports\Builder::format(105.091, null, true) === '1:45.091' && \RaceWorks\Reports\Builder::format(3716.24) === '3716.2' && \RaceWorks\Reports\Builder::format(-0.5) === '−0.50', 'report: values read as lap times or with sensible decimals');
+$rpEv = \RaceWorks\Reports\Builder::build($rpLayout, [$rpSession, ['name' => 'Race'] + $rpSession], true);
+check($rpEv['xs'] === range(1, 12) && array_column($rpEv['bands'], 'from') === [1, 7] && $rpEv['bands'][1]['fast']['x'] === 9, 'event report: laps run on through the sessions, each a band with its own fast lap');
+check(str_starts_with($rpEv['labels'][9], 'Race · Lap 3') && \RaceWorks\Reports\Chart::fastMarks($rpEv) === [3, 9], 'event report: a lap is named with its session; each session\'s fast lap is marked');
+$rpSvg = \RaceWorks\Reports\Chart::svg($rpTires['charts'][0], $rp);
+check(str_contains($rpSvg, 'var(--rpt-0)') && substr_count($rpSvg, 'class="rpt-line') === 2 && str_contains($rpSvg, '>Fast<') && str_contains($rpSvg, '>Box<') && str_contains($rpSvg, 'data-chart='), 'report chart: a line per corner, fast lap and box marked, data for the hover readout');
+$rpEvSvg = \RaceWorks\Reports\Chart::svg(array_column($rpEv['groups'], null, 'title')['Tires']['charts'][0], $rpEv);
+check(substr_count($rpEvSvg, 'class="rpt-line') === 4 && str_contains($rpEvSvg, 'rpt-band'), 'report chart: a new session starts a new line, under its band');
+check(\RaceWorks\Reports\Chart::niceStep(0.37) === 0.5 && \RaceWorks\Reports\Chart::niceRange(23.4, 29.1) === [22.0, 30.0, 2.0], 'report chart: axes on round numbers');
+check(\RaceWorks\Reports\Builder::build(new \RaceWorks\Reports\Layout('x', [], null), [$rpSession])['groups'] === [], 'report: an empty layout has no sections, not an error');
+
 // ── Setup sheets ─────────────────────────────────────────────────────────────
 $sheet = \RaceWorks\SetupSheet::parse("# comment\n## Alignment\nCamber | deg | corners\nCaster | deg | axle\n## Aero\nRear wing | deg\nRear wing | deg");
 check(count($sheet) === 2 && count($sheet[0]['fields']) === 2, 'template text parses into sections and fields');
@@ -5330,6 +5369,26 @@ foreach (['sessions' => '/events/e9/schedule?x=1#mileage', 'strategy' => '/event
 	$ssRes = \RaceWorks\Core\Router::call($ssRoute['handler'], $ssReq, $ssRoute['params']);
 	check($ssRes->status === 301 && str_ends_with((string) $ssRes->headers['Location'], $ssTo), "routes: /events/{id}/{$ssOld} forwards to the Schedule tab");
 }
+
+// ── Session data reports: the pages, and a layout's cars ─────────────────────
+$drPlan = $a->insert('strategy_plans', ['name' => 'Report Q', 'race_start_at' => '2026-12-05 10:00:00'] + $ssPlanBase);
+$drEmpty = (new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan);
+check(str_contains($drEmpty, 'No logger data for this session yet') && !str_contains($drEmpty, 'type="file"'), 'data report: a session with no export says so (no upload for someone who can\'t edit)');
+$a->insert('strategy_logger', ['plan_id' => $drPlan, 'source_name' => 'q.csv', 'columns_json' => json_encode(['columns' => $rpParsed['columns'], 'block' => 0]), 'rows_json' => json_encode($rpParsed['blocks'])]);
+$drPage = (new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan);
+check(str_contains($drPage, '1:45.091') && str_contains($drPage, 'guessed from the export') && str_contains($drPage, '<svg class="rpt-svg"') && str_contains($drPage, '#12 979'), 'data report: the fast lap, the car, charts, and a guessed layout said so');
+$drSave = fn (string $id, array $post) => (new \RaceWorks\Controllers\ReportsController())->saveLayout(new \RaceWorks\Core\Request('POST', '/x', [], $post), $id);
+$drSave('new', ['name' => 'Test layout', 'lap_time_channel' => 'Laps', 'cars' => [$car], 'ch' => [['name' => 'Laps', 'columns' => 'Lap Time', 'group' => 'Pace'], ['name' => 'FL', 'columns' => 'FL_PSI', 'unit' => 'psi', 'group' => 'Tires', 'corner' => 'FL']]]);
+$drLayout = $a->one('SELECT * FROM report_layouts WHERE team_id = :team_id AND name = :n', ['n' => 'Test layout']);
+check($drLayout !== null && $drLayout['lap_time_channel'] === 'Laps' && $a->find('assets', $car)['report_layout_id'] === $drLayout['id'], 'report layouts: saved with its lap time channel, and the ticked car uses it');
+$drPage = (new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan);
+check(!str_contains($drPage, 'guessed from the export') && str_contains($drPage, '>Pace</h2>') && str_contains($drPage, 'In the export but not in the layout: FR_PSI'), 'data report: the car\'s layout is used, and the export\'s other columns are listed');
+$drEvent = (new \RaceWorks\Controllers\EventsController())->report(new \RaceWorks\Core\Request('GET', '/x'), $ssEvent);
+check(str_contains($drEvent, 'Report Q') && str_contains($drEvent, '/strategy/' . $drPlan . '/report') && str_contains($drEvent, '>Pace</h2>'), 'event data tab: the car\'s sessions with exports, each linked to its own report');
+$drSave($drLayout['id'], ['name' => 'Test layout', 'lap_time_channel' => 'Gone', 'ch' => [['name' => 'Laps', 'columns' => 'Lap Time']]]);
+check($a->find('assets', $car)['report_layout_id'] === null && $a->find('report_layouts', $drLayout['id'])['lap_time_channel'] === null, 'report layouts: an unticked car stops using it; a lap time channel that isn\'t in the layout is dropped');
+$a->delete('report_layouts', $drLayout['id']);
+$a->delete('strategy_plans', $drPlan);
 
 // ── Logger data: a corrupt or empty stored import reads as no logger, never an error ──
 $lgCtl = new \RaceWorks\Controllers\Strategy\LoggerController();

@@ -17,6 +17,7 @@
 
 <?php if ($row || $live): ?>
 	<h2><?= e($row ? $row['source_name'] : \RaceWorks\Telemetry::LOGGER_SOURCE) ?></h2>
+	<?php if ($row): ?><p><a class="btn" href="<?= e(url('/strategy/' . $plan['id'] . '/report')) ?>">Data report</a></p><?php endif; ?>
 	<?php if ($row && can('strategy.edit')): ?>
 		<p class="hint">This import is what the lap table shows. <?= post_button('/strategy/' . $plan['id'] . '/logger/delete', 'Delete the import', 'linkish danger', 'Delete this import? Live telemetry channels (if the car sends any) take its place.') ?></p>
 	<?php elseif (!$row): ?>

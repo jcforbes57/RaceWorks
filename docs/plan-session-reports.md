@@ -1,0 +1,46 @@
+# Session data reports
+
+The engineer's after-session report: fast lap, tire pressures, temperatures, top speed… drawn from the
+logger's per-lap export, for one session or for a car's whole event.
+
+## Where the data comes from
+
+The run sheet's **Logger data** import (`strategy_logger`, `LoggerImport`). That export is already "lap
+statistics": one row per lap, one column per channel, each channel already reduced to a per-lap figure by
+the data system (`ecu_tmot (°C)mean`, `VehicleSpeed max`). So a report never aggregates; it maps and draws.
+One upload serves both the lap table on the sheet and the report.
+
+## Layouts: the mapping, per car
+
+A **report layout** (Settings → Reports) is a list of channels. Each channel row says:
+
+| Field | Meaning |
+|---|---|
+| Name | What the report calls it ("FL pressure") |
+| CSV columns | The export's header for it. Several, comma-separated, when exports differ ("FL_PSI, tpms_press_FL (bar)") |
+| Unit | Shown on the axis. Charts are split by unit: pressures and temperatures never share one |
+| Group | The report section it appears in ("Tires"). Sections come in the order their first channel is listed |
+| Show as | Line, dashed line, steps (its own small chart, for settings like ABS or TC), a tile (highest, lowest, last with change), table only, or not shown |
+| Corner | FL/FR/RL/RR: fixed colours on every chart, and a corner grid ("on fast lap", "peak") |
+
+A layout is assigned to one or more cars (`assets.report_layout_id`): cars that share a data system share a
+layout, which is what "groupable" means here. A car with no layout gets one guessed from the import's column
+names (lap time, speed, pressures, temperatures, fuel…), which can be saved as a layout and edited.
+
+The layout names its **lap time** channel. That gives the fast lap (out, in and pit laps, and laps under half
+the session's median, are left out), the running best line, and the fast-lap marker on every chart.
+
+## Reports
+
+- **Session** (`/strategy/{id}/report`): the header (car, drivers, date, session, fast lap and its lap number,
+  the class best), then each group: tiles, charts, corner grids, small multiples, and a lap table.
+- **Event** (`/events/{id}/report`): the car's sessions end to end, laps counted through the weekend, each
+  session a labelled band. Same groups; tiles span the event (the odometer tile shows the event's distance).
+
+Markers: the fast lap, and the laps the export labels as in-laps or pit laps ("Box").
+
+## Charts
+
+Drawn on the server as SVG (`Reports\Chart`): no library, prints as it looks, tested in PHP. A small script
+adds the hover readout. **No second y-axis**: two units in a group become two charts stacked on the same lap
+axis, which reads the same lap off both without the guesswork of matching a line to its axis.
