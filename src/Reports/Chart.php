@@ -16,6 +16,8 @@ final class Chart {
 	private const R = 12;
 	private const T = 22;
 	private const B = 24;
+	/** Clip path ids, one per chart on the page. */
+	private static int $clips = 0;
 
 	/**
 	 * @param array $chart one of a Builder group's charts or steps
@@ -36,7 +38,9 @@ final class Chart {
 		$xmax = max($xs);
 		$sx = fn (float $x): float => self::L + ($x - $xmin + 0.5) / ($xmax - $xmin + 1) * $plotW;
 		$lap = (bool) array_filter($chart['series'], fn ($s) => $s['lap'] && !$s['neutral']);
-		[$lo, $hi, $step] = self::niceRange(min($all), max($all), $chart['steps'] ? 3 : 4);
+		// A cap (the field charts): the named cars set the scale, and a car far off the pace runs off the top, clipped.
+		$cap = $chart['cap'] ?? null;
+		[$lo, $hi, $step] = self::niceRange(min($all), $cap !== null ? min(max($all), $cap) : max($all), $chart['steps'] ? 3 : 4);
 		$sy = fn (float $y): float => $plotB - ($y - $lo) / ($hi - $lo) * ($plotB - self::T);
 
 		$o = [];
@@ -83,6 +87,8 @@ final class Chart {
 		}
 		// The lines. A gap in the data, or a new session, starts a new line.
 		$starts = array_flip(array_column($report['bands'], 'from'));
+		$clip = 'rpt-clip' . (++self::$clips);
+		$o[] = '<clipPath id="' . $clip . '"><rect x="' . self::L . '" y="' . (self::T - 2) . '" width="' . $plotW . '" height="' . self::n($plotB - self::T + 4) . '"/></clipPath><g clip-path="url(#' . $clip . ')">';
 		foreach ($chart['series'] as $s) {
 			$runs = [];
 			$run = [];
@@ -104,7 +110,7 @@ final class Chart {
 				$runs[] = $run;
 			}
 			$colour = $s['color'] === null ? 'var(--rpt-neutral)' : 'var(--rpt-' . $s['color'] . ')';
-			$class = 'rpt-line' . ($s['dashed'] ? ' rpt-dashed' : '');
+			$class = 'rpt-line' . ($s['dashed'] ? ' rpt-dashed' : '') . (!empty($s['muted']) ? ' rpt-muted' : '');
 			foreach ($runs as $run) {
 				if (count($run) === 1) {
 					$o[] = '<circle class="rpt-dot" cx="' . self::n($run[0][0]) . '" cy="' . self::n($run[0][1]) . '" r="3" style="fill:' . $colour . '"/>';
@@ -113,6 +119,7 @@ final class Chart {
 				$o[] = '<path class="' . $class . '" style="stroke:' . $colour . '" d="' . ($chart['steps'] ? self::stepPath($run) : self::linePath($run)) . '"/>';
 			}
 		}
+		$o[] = '</g>';
 		$o[] = '<line class="rpt-cross" x1="0" x2="0" y1="' . self::T . '" y2="' . self::n($plotB) . '" visibility="hidden"/>';
 
 		$label = ($chart['title'] ?: implode(', ', array_column($chart['series'], 'name'))) . ($chart['unit'] !== '' ? ' (' . $chart['unit'] . ')' : '') . ' by lap';
@@ -122,7 +129,7 @@ final class Chart {
 			'series' => array_map(fn ($s) => [
 				'name' => $s['name'], 'color' => $s['color'], 'lap' => $s['lap'], 'decimals' => $s['decimals'], 'unit' => $chart['unit'],
 				'values' => array_map(fn ($x) => $s['values'][$x] ?? null, $xs),
-			], $chart['series']),
+			], array_values(array_filter($chart['series'], fn ($s) => empty($s['muted'])))),   // the readout names the named cars only
 		];
 		return '<svg class="rpt-svg" viewBox="0 0 ' . $width . ' ' . $height . '" role="img" aria-label="' . e($label) . '" data-chart="' . json_attr($data) . '">'
 			. implode('', $o) . '</svg>';
