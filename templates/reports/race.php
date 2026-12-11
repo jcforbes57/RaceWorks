@@ -47,6 +47,7 @@ $signed = fn (?int $ms) => Race::duration($ms, true);
 			</select>
 		</div>
 	<?php endif; ?>
+	<?php if (isset($minLaps)): ?><input type="hidden" name="laps" value="<?= (int) $minLaps ?>" data-laps-copy><?php endif; ?>
 	<noscript><div class="field tiny"><button class="btn" type="submit">Show</button></div></noscript>
 	<div class="field tiny"><button type="button" class="btn" onclick="window.print()">Print</button></div>
 </form>
@@ -217,18 +218,30 @@ $signed = fn (?int $ms) => Race::duration($ms, true);
 
 <section class="rpt-group">
 	<h2>Drivers</h2>
-	<details class="rpt-laps"<?= count($race['drivers']) <= 30 ? ' open' : '' ?>>
-		<summary><?= count($race['drivers']) ?> drivers in <?= e($race['class']) ?>, fastest median green lap first</summary>
+	<?php
+	$minLaps ??= \RaceWorks\Controllers\EventsController::DRIVER_MIN_LAPS;
+	$shown = count(array_filter($race['drivers'], fn ($d) => $d['laps'] >= $minLaps));
+	?>
+	<form method="get" class="inline-fields rpt-bar rpt-driver-filter">
+		<input type="hidden" name="s" value="<?= e((string) $pickKey) ?>">
+		<input type="hidden" name="class" value="<?= e($race['class']) ?>">
+		<label class="rpt-min-laps">Filter by drivers who did at least <input type="number" name="laps" min="0" max="9999" step="1" value="<?= (int) $minLaps ?>" data-min-laps="rpt-drivers" inputmode="numeric"> laps</label>
+		<noscript><button class="btn" type="submit">Apply</button></noscript>
+	</form>
+	<p class="hint print-only" data-print-of="rpt-drivers"><?= $shown ?> of <?= count($race['drivers']) ?> drivers: those with at least <?= (int) $minLaps ?> laps.</p>
+	<details class="rpt-laps"<?= $shown <= 30 ? ' open' : '' ?>>
+		<summary><span data-shown-of="rpt-drivers"><?= $shown ?> of <?= count($race['drivers']) ?></span> drivers in <?= e($race['class']) ?>, fastest median green lap first</summary>
 		<div class="table-scroll">
-			<table class="grid compact">
+			<table class="grid compact" id="rpt-drivers">
 				<thead><tr><th>Driver</th><th>#</th><th class="num">Laps</th><th class="num">In the car</th><th class="num">Best</th><th class="num">Median green</th><th class="num">Green laps</th></tr></thead>
 				<tbody>
 					<?php foreach ($race['drivers'] as $d): ?>
-						<tr<?= $d['ours'] ? ' class="rpt-ours-row"' : '' ?>><td><?= e($d['name']) ?></td><td><?= e($d['car']) ?></td><td class="num"><?= (int) $d['laps'] ?></td><td class="num"><?= e(Race::duration($d['ms'])) ?></td><td class="num"><?= e(Race::lap($d['best'])) ?></td><td class="num"><?= e(Race::lap($d['median'])) ?></td><td class="num"><?= (int) $d['greenLaps'] ?></td></tr>
+						<tr data-laps="<?= (int) $d['laps'] ?>"<?= $d['ours'] ? ' class="rpt-ours-row"' : '' ?><?= $d['laps'] < $minLaps ? ' hidden' : '' ?>><td><?= e($d['name']) ?></td><td><?= e($d['car']) ?></td><td class="num"><?= (int) $d['laps'] ?></td><td class="num"><?= e(Race::duration($d['ms'])) ?></td><td class="num"><?= e(Race::lap($d['best'])) ?></td><td class="num"><?= e(Race::lap($d['median'])) ?></td><td class="num"><?= (int) $d['greenLaps'] ?></td></tr>
 					<?php endforeach; ?>
 				</tbody>
 			</table>
 		</div>
+		<p class="empty" data-none-for="rpt-drivers"<?= $shown ? ' hidden' : '' ?>>No driver did that many laps.</p>
 	</details>
 </section>
 <script src="<?= e(asset('js/report-chart.js')) ?>" defer></script>

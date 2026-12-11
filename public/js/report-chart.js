@@ -86,8 +86,53 @@
 		svg.addEventListener('pointerleave', hide);
 	}
 
+	/**
+	 * The race report's drivers filter: a number field (data-min-laps="<table id>") hides the table's rows
+	 * (data-laps) under it as it changes, keeps the "N of M" count, and puts the number in the address (?laps=)
+	 * and in the session form, so a reload, a link or another session keeps it. The server applies the same
+	 * filter, so the page is right before this runs, and without it.
+	 */
+	function setUpLapFilter(input) {
+		var table = document.getElementById(input.getAttribute('data-min-laps'));
+		if (!table) {
+			return;
+		}
+		var rows = table.querySelectorAll('tbody tr[data-laps]');
+		var count = document.querySelector('[data-shown-of="' + table.id + '"]');
+		var none = document.querySelector('[data-none-for="' + table.id + '"]');
+		function apply() {
+			var min = Math.max(0, parseInt(input.value, 10) || 0);
+			var shown = 0;
+			rows.forEach(function (row) {
+				var keep = parseInt(row.getAttribute('data-laps'), 10) >= min;
+				row.hidden = !keep;
+				shown += keep ? 1 : 0;
+			});
+			if (count) {
+				count.textContent = shown + ' of ' + rows.length;
+			}
+			var printed = document.querySelector('[data-print-of="' + table.id + '"]');
+			if (printed) {
+				printed.textContent = shown + ' of ' + rows.length + ' drivers: those with at least ' + min + ' laps.';
+			}
+			if (none) {
+				none.hidden = shown > 0;
+			}
+			document.querySelectorAll('input[data-laps-copy]').forEach(function (el) { el.value = String(min); });
+			if (window.history && window.URL) {
+				var url = new URL(window.location.href);
+				url.searchParams.set('laps', String(min));
+				window.history.replaceState(window.history.state, '', url.toString());
+			}
+		}
+		input.addEventListener('input', apply);
+		// Enter applies here; it doesn't reload the page.
+		input.form.addEventListener('submit', function (ev) { ev.preventDefault(); apply(); });
+	}
+
 	function init() {
 		document.querySelectorAll('svg.rpt-svg[data-chart]').forEach(setUp);
+		document.querySelectorAll('input[data-min-laps]').forEach(setUpLapFilter);
 		// A printed report has its lap tables open.
 		window.addEventListener('beforeprint', function () {
 			document.querySelectorAll('details.rpt-laps').forEach(function (el) { el.open = true; });
