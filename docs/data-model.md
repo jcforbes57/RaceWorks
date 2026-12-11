@@ -155,6 +155,15 @@ checklist_items   section, label, spec (JSON), status ok | not_ok | na, value_js
 
 Checklist links write into run sheets: pumpout → previous run sheet of the same car (`pumpout_l`), fuel_next → this run sheet's `start_fuel_l`, tires_next → `start_tires`, pressures_next → run 1's `start.cold` in `strategy_runs`.
 
+## Session data reports (065)
+
+```
+report_layouts    name, lap_time_channel, channels_json [{name, columns[], unit, group, show, corner, decimals}]
+assets.report_layout_id   the layout the car's reports use (none: one is guessed from the export's columns)
+```
+
+Reports read `strategy_logger` (the run sheet's import, its chosen block); nothing is stored per report. `src/Reports/` has the layout (`Layout`), the report as data (`Builder`), the SVG charts (`Chart`) and the queries (`Source`). docs/plan-session-reports.md has the design.
+
 ## Telemetry (020)
 
 ```

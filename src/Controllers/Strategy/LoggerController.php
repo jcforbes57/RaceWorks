@@ -40,7 +40,7 @@ final class LoggerController {
 					}
 					$this->bumpPlan($id);
 					flash(count($parsed['blocks']) > 1 ? 'Imported. The file has ' . count($parsed['blocks']) . ' sessions: check the right one is chosen.' : 'Imported.');
-					return redirect('/strategy/' . $id . '/logger');
+					return redirect('/strategy/' . $id . ($request->post('return') === 'report' ? '/report' : '/logger'));
 				}
 			} elseif (!$row) {
 				// Live from telemetry: pick from the session's channels.

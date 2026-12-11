@@ -397,6 +397,33 @@ final class EventsController {
 		] + $this->noteChoices($id));
 	}
 
+	/**
+	 * The event's data report for one car: its sessions' logger imports end to
+	 * end, laps counted through the weekend (docs/plan-session-reports.md).
+	 */
+	public function report(Request $request, string $id): string {
+		$event = $this->load($id);
+		$src = new \RaceWorks\Reports\Source(scope());
+		$cars = $src->eventCars($id);
+		$carId = (string) $request->query('car', '');
+		$pick = $cars[$carId] ?? ($cars ? reset($cars) : null);
+		$report = null;
+		$layout = null;
+		$layoutRow = null;
+		if ($pick !== null) {
+			$sessions = array_values(array_filter(array_map(fn ($p) => $src->session($p), $pick['plans'])));
+			[$layout, $layoutRow] = $src->layout($pick['car'], array_values(array_unique(array_merge(...array_column($sessions, 'columns')))));
+			$report = \RaceWorks\Reports\Builder::build($layout, $sessions, true);
+		}
+		return $this->page($event, 'report', 'reports/event', [
+			'cars' => $cars,
+			'pick' => $pick,
+			'report' => $report,
+			'layout' => $layout,
+			'layoutRow' => $layoutRow,
+		]);
+	}
+
 	/** Type (or clear) a session's class best, for sessions official timing didn't cover. */
 	public function saveClassBest(Request $request, string $id, string $planId): Response {
 		$plan = scope()->findOrFail('strategy_plans', $planId);

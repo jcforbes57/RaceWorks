@@ -30,6 +30,7 @@ use RaceWorks\Controllers\MeController;
 use RaceWorks\Controllers\SetupsController;
 use RaceWorks\Controllers\PeopleController;
 use RaceWorks\Controllers\RaceMonitorController;
+use RaceWorks\Controllers\ReportsController;
 use RaceWorks\Controllers\ResourceController;
 use RaceWorks\Controllers\SettingsController;
 use RaceWorks\Controllers\SetupController;
@@ -171,6 +172,7 @@ return function (Router $r): void {
 	$r->post('/events/{id}/notes/{noteId}/review', [EventsController::class, 'reviewNote'], ['perm' => 'notes.add']);
 	$r->post('/events/{id}/notes/{noteId}/delete', [EventsController::class, 'deleteNote'], ['perm' => 'notes.add']);
 	$r->get('/events/{id}/debrief', [EventsController::class, 'debrief']);
+	$r->get('/events/{id}/report', [EventsController::class, 'report']);
 	$r->post('/events/{id}/debrief/{planId}', [EventsController::class, 'saveClassBest'], ['perm' => 'strategy.edit']);
 	$r->get('/events/{eventId}/weekend', [Strategy\WeekendController::class, 'weekend'], ['perm' => 'strategy.edit']);
 	$r->post('/events/{eventId}/weekend', [Strategy\WeekendController::class, 'weekend'], ['perm' => 'strategy.edit']);
@@ -257,6 +259,7 @@ return function (Router $r): void {
 	$r->post('/strategy/{id}/fueling', [Strategy\SettingsController::class, 'setFueling'], ['perm' => 'core.edit']);   // the event's fueling mode, for every sheet at it
 	$r->post('/strategy/{id}/fuel-plan', [Strategy\SettingsController::class, 'saveFuelPlan'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/retired', [Strategy\SettingsController::class, 'saveRetired'], ['perm' => 'strategy.edit']);
+	$r->get('/strategy/{id}/report', [ReportsController::class, 'session']);
 	$r->get('/strategy/{id}/logger', [Strategy\LoggerController::class, 'logger']);
 	$r->post('/strategy/{id}/logger', [Strategy\LoggerController::class, 'logger'], ['perm' => 'strategy.edit']);
 	$r->post('/strategy/{id}/telemetry', [Strategy\FillController::class, 'telemetry'], ['perm' => 'strategy.edit']);
@@ -306,5 +309,11 @@ return function (Router $r): void {
 	$r->post('/settings/telemetry/bridge', [SettingsController::class, 'pickBridge'], ['perm' => 'team.manage']);
 	$r->post('/settings/telemetry/cookie', [SettingsController::class, 'podiumCookie'], ['perm' => 'team.manage']);
 	$r->post('/settings/telemetry/{id}/revoke', [SettingsController::class, 'revokeTelemetryKey'], ['perm' => 'team.manage']);
+	$r->get('/settings/reports', [ReportsController::class, 'layouts'], ['perm' => 'strategy.edit']);
+	$r->get('/settings/reports/new', [ReportsController::class, 'layout'], ['perm' => 'strategy.edit']);
+	$r->post('/settings/reports/new', [ReportsController::class, 'saveLayout'], ['perm' => 'strategy.edit']);
+	$r->get('/settings/reports/{id}', [ReportsController::class, 'layout'], ['perm' => 'strategy.edit']);
+	$r->post('/settings/reports/{id}', [ReportsController::class, 'saveLayout'], ['perm' => 'strategy.edit']);
+	$r->post('/settings/reports/{id}/delete', [ReportsController::class, 'deleteLayout'], ['perm' => 'strategy.edit']);
 	$r->get('/settings/history', [SettingsController::class, 'history']);
 };
