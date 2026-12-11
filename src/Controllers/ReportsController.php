@@ -35,7 +35,8 @@ final class ReportsController {
 			[$layout, $row] = $src->layout($car, $session['columns']);
 			$data['layout'] = $layout;
 			$data['layoutRow'] = $row;
-			$data['report'] = Builder::build($layout, [$session]);
+			// Several stints (a race, or a session the engine was off in): each its own band, laps counted on through.
+			$data['report'] = Builder::build($layout, count($session['stints']) > 1 ? $session['stints'] : [$session]);
 			$data['drivers'] = $src->drivers($plan);
 			$data['classBest'] = (new Debrief(scope()))->classBest($plan);
 		}
@@ -43,44 +44,72 @@ final class ReportsController {
 	}
 
 	/**
-	 * POST /strategy/{id}/report — the report's own export: a file (csv) uploaded, or the session in it chosen
-	 * (block). Kept apart from the run sheet: the lap table never reads it. return=event goes back to the event's
-	 * Data tab.
+	 * POST /strategy/{id}/report — the report's own uploads, kept apart from the run sheet (its lap table never reads
+	 * them). A session can have several: a race comes a stint at a time.
+	 * - csv[]: files to add, after the ones already there, in file-name order (stint1, stint2 … stint10); a file
+	 *   with the name of one already there replaces it in its place.
+	 * - runs (an upload's id) with use[]: the runs in that file the report uses.
+	 * - move (an upload's id) with dir up/down: its place in the session.
+	 * return=event goes back to the event's Data tab.
 	 */
 	public function upload(Request $request, string $id): Response {
 		$plan = scope()->findOrFail('strategy_plans', $id);
-		$row = scope()->one('SELECT * FROM report_uploads WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $id]);
-		$file = $request->file('csv');
-		if ($file !== null) {
-			$data = LoggerImport::fromUpload($file);
-			if ($data === null) {
-				flash(LoggerImport::NO_LAPS, 'error');
-			} else {
-				$blocks = $data['blocks'];
-				unset($data['blocks']);
-				if ($row) {
-					scope()->update('report_uploads', $row['id'], $data);
-				} else {
-					scope()->insert('report_uploads', $data + ['plan_id' => $id]);
+		$mine = fn (string $uploadId) => scope()->one('SELECT * FROM report_uploads WHERE team_id = :team_id AND plan_id = :plan AND id = :id', ['plan' => $id, 'id' => $uploadId]);
+		$files = $request->files('csv');
+		if ($files) {
+			usort($files, fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
+			$added = 0;
+			$bad = [];
+			foreach ($files as $file) {
+				$data = LoggerImport::fromUpload($file);
+				if ($data === null) {
+					$bad[] = $file['name'];
+					continue;
 				}
-				flash($blocks > 1 ? 'Uploaded. The file has ' . $blocks . ' sessions: the last is shown; choose another above the report.' : 'Uploaded.');
+				unset($data['blocks']);
+				$same = scope()->one('SELECT id FROM report_uploads WHERE team_id = :team_id AND plan_id = :plan AND source_name = :name', ['plan' => $id, 'name' => $data['source_name']]);
+				if ($same) {
+					scope()->update('report_uploads', $same['id'], $data);
+				} else {
+					$seq = (int) scope()->value('SELECT COALESCE(MAX(seq), -1) + 1 FROM report_uploads WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $id]);
+					scope()->insert('report_uploads', $data + ['plan_id' => $id, 'seq' => $seq]);
+				}
+				$added++;
 			}
-		} elseif ($row && $request->post('block') !== null) {
+			if ($added) {
+				flash($added === 1 ? 'Uploaded.' : 'Uploaded ' . $added . ' files, in name order.');
+			}
+			if ($bad) {
+				flash(implode(', ', $bad) . ': ' . LoggerImport::NO_LAPS, 'error');
+			}
+		} elseif ($request->str('runs') !== '' && ($row = $mine($request->str('runs')))) {
 			$meta = json_decode((string) $row['columns_json'], true) ?: [];
 			$count = count((array) json_decode((string) $row['rows_json'], true));
-			$meta['block'] = max(0, min($count - 1, (int) $request->post('block')));
+			$meta['use'] = array_values(array_unique(array_filter(array_map('intval', (array) $request->post('use', [])), fn ($b) => $b >= 0 && $b < $count)));
+			sort($meta['use']);
+			unset($meta['block']);
 			scope()->update('report_uploads', $row['id'], ['columns_json' => json_encode($meta, JSON_UNESCAPED_UNICODE)]);
+		} elseif ($request->str('move') !== '' && $mine($request->str('move'))) {
+			$order = scope()->column('SELECT id FROM report_uploads WHERE team_id = :team_id AND plan_id = :plan ORDER BY seq, created_at, id', ['plan' => $id]);
+			$at = array_search($request->str('move'), $order, true);
+			$to = $request->str('dir') === 'up' ? $at - 1 : $at + 1;
+			if ($at !== false && isset($order[$to])) {
+				[$order[$at], $order[$to]] = [$order[$to], $order[$at]];
+			}
+			foreach ($order as $seq => $uploadId) {
+				scope()->update('report_uploads', $uploadId, ['seq' => $seq]);
+			}
 		}
 		return $this->back($request, $plan);
 	}
 
-	/** POST /strategy/{id}/report/delete — remove the report's upload (the run sheet's own Logger data stays). */
+	/** POST /strategy/{id}/report/delete — remove one of the report's uploads (upload=id); the run sheet's Logger data stays. */
 	public function deleteUpload(Request $request, string $id): Response {
 		$plan = scope()->findOrFail('strategy_plans', $id);
-		$row = scope()->one('SELECT id FROM report_uploads WHERE team_id = :team_id AND plan_id = :plan', ['plan' => $id]);
+		$row = scope()->one('SELECT id, source_name FROM report_uploads WHERE team_id = :team_id AND plan_id = :plan AND id = :id', ['plan' => $id, 'id' => $request->str('upload')]);
 		if ($row) {
 			scope()->delete('report_uploads', $row['id']);
-			flash('Upload removed.');
+			flash('Removed ' . $row['source_name'] . '.');
 		}
 		return $this->back($request, $plan);
 	}

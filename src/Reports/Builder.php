@@ -26,6 +26,7 @@ final class Builder {
 	public static function build(Layout $layout, array $sessions, bool $event = false): array {
 		$points = [];
 		$bands = [];
+		$breaks = [];   // where a line starts again: each session, and each stint within one (an event report)
 		$matched = [];
 		$importColumns = [];
 		$x = 0;
@@ -34,6 +35,12 @@ final class Builder {
 			$matched += array_flip(array_keys($map));
 			$importColumns = array_merge($importColumns, $s['columns']);
 			$from = null;
+			$stintStarts = [];
+			$n = 0;
+			foreach (count($s['stints'] ?? []) > 1 ? $s['stints'] : [] as $st) {
+				$stintStarts[$n] = true;
+				$n += count($st['rows']);
+			}
 			foreach ($s['rows'] as $i => $r) {
 				$x = $event ? $x + 1 : ($r['lap'] ?? $i + 1);
 				$values = [];
@@ -45,6 +52,9 @@ final class Builder {
 				$points[] = ['x' => $x, 'lap' => $r['lap'], 'label' => self::lapLabel($r, $event ? $s['name'] : null), 'session' => $si, 'values' => $values,
 					'timed' => !preg_match(self::NOT_TIMED, (string) $r['label']) && $r['lap'] !== 0, 'in' => (bool) preg_match(self::IN_LAP, (string) $r['label'])];
 				$from ??= $x;
+				if ($from === $x || isset($stintStarts[$i])) {
+					$breaks[] = $x;
+				}
 			}
 			if ($from !== null) {
 				$bands[] = ['from' => $from, 'to' => $x, 'name' => $s['name'], 'id' => $s['plan_id'] ?? null];
@@ -93,6 +103,7 @@ final class Builder {
 			'xs' => array_column($points, 'x'),
 			'labels' => array_column($points, 'label', 'x'),
 			'bands' => $bands,
+			'breaks' => $breaks,
 			'event' => $event,
 			'fast' => $fast,
 			'box' => array_values(array_map(fn ($p) => $p['x'], array_filter($points, fn ($p) => $p['in']))),

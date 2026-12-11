@@ -5488,28 +5488,56 @@ check($a->find('assets', $car)['report_layout_id'] === null && $a->find('report_
 $a->delete('report_layouts', $drLayout['id']);
 check(str_contains((new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan), 'the run sheet\'s <a href'), 'data report: with no upload of its own, the run sheet\'s Logger data is used, and it says so');
 
-// A report's own upload: kept apart from the run sheet's Logger data.
+// A report's own uploads: kept apart from the run sheet's Logger data, several to a session (a race, a stint at a time).
 $drLoggerBefore = $a->one('SELECT rows_json, columns_json FROM strategy_logger WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]);
-$drTmp = tempnam(sys_get_temp_dir(), 'rw');
-file_put_contents($drTmp, $rpCsv . "\n1 (Out Lap),2:30.000,24.0,24.2,130.0,4\n2,1:44.500,26.0,27.0,134.6,4");   // a second session in the file
-$drUp = fn (array $post, array $files = []) => (new \RaceWorks\Controllers\ReportsController())->upload(new \RaceWorks\Core\Request('POST', '/x', [], $post, [], $files), $drPlan);
-$drRes = $drUp([], ['csv' => ['name' => 'report.csv', 'tmp_name' => $drTmp, 'size' => filesize($drTmp), 'error' => UPLOAD_ERR_OK]]);
-$drRow = $a->one('SELECT * FROM report_uploads WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]);
-check($drRes->status === 303 && $drRow !== null && $drRow['source_name'] === 'report.csv' && count(json_decode($drRow['rows_json'], true)) === 2, 'report upload: stored with the report, every session in the file kept');
+$drFile = function (string $name, string $csv): array {
+	$tmp = tempnam(sys_get_temp_dir(), 'rw');
+	file_put_contents($tmp, $csv);
+	return ['name' => $name, 'tmp_name' => $tmp, 'size' => filesize($tmp), 'error' => UPLOAD_ERR_OK];
+};
+$drMulti = fn (array $files) => ['csv' => ['name' => array_column($files, 'name'), 'tmp_name' => array_column($files, 'tmp_name'), 'size' => array_column($files, 'size'), 'error' => array_column($files, 'error')]];
+$drUp = fn (string $plan, array $post, array $files = []) => (new \RaceWorks\Controllers\ReportsController())->upload(new \RaceWorks\Core\Request('POST', '/x', [], $post, [], $files), $plan);
+$drPageOf = fn (string $plan) => (new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $plan);
+$drUploads = fn (string $plan) => $a->all('SELECT * FROM report_uploads WHERE team_id = :team_id AND plan_id = :p ORDER BY seq', ['p' => $plan]);
+$drTwoRuns = $rpCsv . "\n1 (Out Lap),2:30.000,24.0,24.2,130.0,4\n2,1:44.500,26.0,27.0,134.6,4";   // the engine off and on: laps start again
+$drRes = $drUp($drPlan, [], ['csv' => $drFile('report.csv', $drTwoRuns)]);
+check($drRes->status === 303 && count($drUploads($drPlan)) === 1 && $drUploads($drPlan)[0]['source_name'] === 'report.csv', 'report upload: stored with the report');
 check($a->one('SELECT rows_json, columns_json FROM strategy_logger WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]) == $drLoggerBefore, 'report upload: the run sheet\'s Logger data (its lap table) is untouched');
-$drPage = (new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan);
-check(str_contains($drPage, 'uploaded for this report') && str_contains($drPage, '1:44.500') && !str_contains($drPage, '1:45.091'), 'data report: its own upload wins over the run sheet\'s, on the file\'s last session');
-$drUp(['block' => '0']);
-check(str_contains((new \RaceWorks\Controllers\ReportsController())->session(new \RaceWorks\Core\Request('GET', '/x'), $drPlan), '1:45.091'), 'report upload: another session in the file can be chosen');
-$drNoData = $a->insert('strategy_plans', ['name' => 'Report Race', 'race_start_at' => '2026-12-06 13:00:00'] + $ssPlanBase);
+$drPage = $drPageOf($drPlan);
+check(str_contains($drPage, 'report.csv') && str_contains($drPage, '1:44.500') && str_contains($drPage, '1:45.091') && str_contains($drPage, 'Lap 8') && str_contains($drPage, 'Stint 2'), 'data report: its own upload wins over the run sheet\'s; a file whose laps start again is two stints, laps counted on through the session');
+$drUp($drPlan, ['runs' => $drUploads($drPlan)[0]['id'], 'use' => ['1']]);
+$drPage = $drPageOf($drPlan);
+check(str_contains($drPage, '1:44.500') && !str_contains($drPage, '1:45.091') && !str_contains($drPage, 'Stint 2'), 'report upload: a run in the file that isn\'t this session can be left out');
+
+$drRace = $a->insert('strategy_plans', ['name' => 'Report Race', 'race_start_at' => '2026-12-06 13:00:00'] + $ssPlanBase);
 $drEvent = (new \RaceWorks\Controllers\EventsController())->report(new \RaceWorks\Core\Request('GET', '/x'), $ssEvent);
 check(str_contains($drEvent, 'Report Race') && str_contains($drEvent, 'none yet') && str_contains($drEvent, 'report.csv'), 'event data tab: every session is listed, with or without data (the upload for one without is for editors)');
-$drRes = (new \RaceWorks\Controllers\ReportsController())->upload(new \RaceWorks\Core\Request('POST', '/x', [], ['return' => 'event'], [], ['csv' => ['name' => 'bad.csv', 'tmp_name' => $drTmp, 'size' => 9_000_000, 'error' => UPLOAD_ERR_OK]]), $drNoData);
-check(str_contains((string) $drRes->headers['Location'], '/events/' . $ssEvent . '/report') && $a->one('SELECT id FROM report_uploads WHERE team_id = :team_id AND plan_id = :p', ['p' => $drNoData]) === null, 'report upload: a file too large stores nothing, and return=event goes back to the Data tab');
-(new \RaceWorks\Controllers\ReportsController())->deleteUpload(new \RaceWorks\Core\Request('POST', '/x'), $drPlan);
-check($a->one('SELECT id FROM report_uploads WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]) === null && $a->one('SELECT id FROM strategy_logger WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]) !== null, 'report upload: removing it leaves the run sheet\'s Logger data');
-unlink($drTmp);
-$a->delete('strategy_plans', $drNoData);
+$drStint = fn (int $n, string $best) => "Lap,Lap Time,FL_PSI\n1 (Out Lap),2:31.000,24.1\n2,{$best},26.8\n3,1:46.000,27.6\n4 (In Lap),2:12.000,28.0";
+$drUp($drRace, [], $drMulti([$drFile('stint10.csv', $drStint(10, '1:46.900')), $drFile('stint2.csv', $drStint(2, '1:45.500')), $drFile('stint1.csv', $drStint(1, '1:45.100'))]));
+check(array_column($drUploads($drRace), 'source_name') === ['stint1.csv', 'stint2.csv', 'stint10.csv'], 'report upload: several files at once, in name order (stint2 before stint10)');
+$drPage = $drPageOf($drRace);
+check(str_contains($drPage, 'Stint 3') && str_contains($drPage, 'Lap 12 (In Lap)') && str_contains($drPage, '1:45.100'), 'data report: a race\'s stints laps counted on through the race, each a band');
+$drUp($drRace, [], ['csv' => $drFile('stint2.csv', $drStint(2, '1:44.800'))]);
+check(array_column($drUploads($drRace), 'source_name') === ['stint1.csv', 'stint2.csv', 'stint10.csv'] && str_contains($drPageOf($drRace), '1:44.800'), 'report upload: a file with the same name replaces it in its place');
+$drUp($drRace, ['move' => $drUploads($drRace)[2]['id'], 'dir' => 'up']);
+check(array_column($drUploads($drRace), 'source_name') === ['stint1.csv', 'stint10.csv', 'stint2.csv'], 'report upload: a file can be moved earlier or later in the session');
+$drKept = "Lap,Lap Time,FL_PSI\n13 (Out Lap),2:31.000,24.1\n14,1:47.000,26.8";   // a logger that kept counting
+$drUp($drRace, [], ['csv' => $drFile('stint11.csv', $drKept)]);
+check(str_contains($drPageOf($drRace), 'Lap 14') && !str_contains($drPageOf($drRace), 'Lap 26'), 'data report: a run the logger kept counting through keeps its lap numbers');
+$drEvent = (new \RaceWorks\Controllers\EventsController())->report(new \RaceWorks\Core\Request('GET', '/x'), $ssEvent);
+check(substr_count($drEvent, '>Report Race</a></td>') === 1 && str_contains($drEvent, '4 files'), 'event data tab: a session with several files is one row');
+$drSess = (new \RaceWorks\Reports\Source($a))->session($a->find('strategy_plans', $drRace));
+$drEv = \RaceWorks\Reports\Builder::build(\RaceWorks\Reports\Layout::guess($drSess['columns']), [$drSess], true);
+check(count($drEv['bands']) === 1 && $drEv['breaks'] === [1, 5, 9, 13], 'event report: a session is one band, its line broken at each stint (no line drawn across the stop)');
+$drRes = $drUp($drRace, ['return' => 'event'], ['csv' => array_merge($drFile('big.csv', 'x'), ['size' => 9_000_000])]);
+check(str_contains((string) $drRes->headers['Location'], '/events/' . $ssEvent . '/report') && count($drUploads($drRace)) === 4, 'report upload: a file too large stores nothing, and return=event goes back to the Data tab');
+(new \RaceWorks\Controllers\ReportsController())->deleteUpload(new \RaceWorks\Core\Request('POST', '/x', [], ['upload' => $drUploads($drRace)[0]['id']]), $drRace);
+check(array_column($drUploads($drRace), 'source_name') === ['stint10.csv', 'stint2.csv', 'stint11.csv'], 'report upload: one file can be removed');
+(new \RaceWorks\Controllers\ReportsController())->deleteUpload(new \RaceWorks\Core\Request('POST', '/x', [], ['upload' => $drUploads($drPlan)[0]['id']]), $drPlan);
+check($drUploads($drPlan) === [] && $a->one('SELECT id FROM strategy_logger WHERE team_id = :team_id AND plan_id = :p', ['p' => $drPlan]) !== null && str_contains($drPageOf($drPlan), 'the run sheet\'s'), 'report upload: with its uploads removed, the report goes back to the run sheet\'s Logger data');
+$drReq = new \RaceWorks\Core\Request('POST', '/x', [], [], [], $drMulti([['name' => 'a.csv', 'tmp_name' => '/t/a', 'size' => 1, 'error' => 0], ['name' => '', 'tmp_name' => '', 'size' => 0, 'error' => UPLOAD_ERR_NO_FILE]]) + ['one' => ['name' => 'b.csv', 'tmp_name' => '/t/b', 'size' => 2, 'error' => 0]]);
+check(array_column($drReq->files('csv'), 'name') === ['a.csv'] && array_column($drReq->files('one'), 'name') === ['b.csv'] && $drReq->file('csv') === null && $drReq->files('none') === [], 'request: files() reads one file field or several (key[] multiple), skipping empty slots');
+$a->delete('strategy_plans', $drRace);
 $a->delete('strategy_plans', $drPlan);
 
 // ── Race report tab: a fake Red Mist ─────────────────────────────────────────

@@ -2,7 +2,7 @@
  * rw.js — small behaviours used across the app. No framework, no build step.
  *
  *   data-confirm="..."   on a <form>: ask before submitting (Delete buttons)
- *   data-autosubmit      on a <select>: submit its form when changed
+ *   data-autosubmit      on a <select> or a checkbox: submit its form when changed
  *   data-select-all      on an element: select its text when clicked
  *   details.user-menu    the top bar's menu: closes on a click outside it or Esc
  *   (every POST form)    links lose their "https://" before sending (stripSchemes)
@@ -446,7 +446,7 @@
 	}
 
 	document.addEventListener('change', function (e) {
-		if (e.target.matches && e.target.matches('select[data-autosubmit]')) {
+		if (e.target.matches && e.target.matches('select[data-autosubmit], input[type=checkbox][data-autosubmit]')) {
 			// requestSubmit runs the submit handlers (confirm, no-history send);
 			// submit() would skip them.
 			var form = e.target.form;

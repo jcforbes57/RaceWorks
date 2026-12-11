@@ -160,10 +160,10 @@ Checklist links write into run sheets: pumpout → previous run sheet of the sam
 ```
 report_layouts    name, lap_time_channel, channels_json [{name, columns[], unit, group, show, corner, decimals}]
 assets.report_layout_id   the layout the car's reports use (none: one is guessed from the export's columns)
-report_uploads    plan_id (one per run sheet), source_name, columns_json {columns, block, lap_column}, rows_json (every session in the file)
+report_uploads    plan_id, seq (order in the session: stint files), source_name (a same-name upload replaces in place), columns_json {columns, use: runs used (none = all), lap_column}, rows_json (every run in the file)
 ```
 
-A report reads its own upload (`report_uploads`, its chosen block), which the run sheet never reads; with none, the run sheet's Logger data import (`strategy_logger`). `src/Reports/` has the layout (`Layout`), the report as data (`Builder`), the SVG charts (`Chart`) and the queries (`Source`). docs/plan-session-reports.md has the design.
+A report reads its own uploads (`report_uploads`, in seq order, each file's used runs, laps renumbered on through the session; each run a stint/band), which the run sheet never reads; with none, the run sheet's Logger data import (`strategy_logger`). `src/Reports/` has the layout (`Layout`), the report as data (`Builder`), the SVG charts (`Chart`) and the queries (`Source`). docs/plan-session-reports.md has the design.
 
 ## Telemetry (020)
 

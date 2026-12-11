@@ -22,7 +22,7 @@ if ($report !== null) {
 <div class="no-print"><?= partial('reports/_upload', ['plan' => $plan, 'session' => $session]) ?></div>
 <?php if ($session === null): ?>
 <?php elseif (!$session['rows']): ?>
-	<p class="empty">This session in the file has no laps.</p>
+	<p class="empty">The runs chosen have no laps.</p>
 <?php else: ?>
 	<?php
 	$fast = $report['fast'];

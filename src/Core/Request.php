@@ -85,7 +85,30 @@ final class Request {
 
 	public function file(string $key): ?array {
 		$file = $this->files[$key] ?? null;
-		return is_array($file) && ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE ? $file : null;
+		return is_array($file) && !is_array($file['error'] ?? null) && ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE ? $file : null;
+	}
+
+	/**
+	 * Every file sent under $key: one from a plain file field, several from one named key[] with multiple. PHP
+	 * gives the latter as one array per property (name => [..], tmp_name => [..]); here each file is its own array.
+	 *
+	 * @return list<array{name: string, tmp_name: string, size: int, error: int}>
+	 */
+	public function files(string $key): array {
+		$raw = $this->files[$key] ?? null;
+		if (!is_array($raw)) {
+			return [];
+		}
+		if (!is_array($raw['error'] ?? null)) {
+			return ($raw['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE ? [$raw] : [];
+		}
+		$out = [];
+		foreach (array_keys($raw['error']) as $i) {
+			if ($raw['error'][$i] !== UPLOAD_ERR_NO_FILE) {
+				$out[] = ['name' => (string) ($raw['name'][$i] ?? ''), 'tmp_name' => (string) ($raw['tmp_name'][$i] ?? ''), 'size' => (int) ($raw['size'][$i] ?? 0), 'error' => (int) $raw['error'][$i]];
+			}
+		}
+		return $out;
 	}
 
 	public function header(string $name): ?string {
