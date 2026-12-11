@@ -161,6 +161,43 @@ $signed = fn (?int $ms) => Race::duration($ms, true);
 
 <section class="rpt-group">
 	<h2>Pit stops</h2>
+	<?php $pits = $race['pits']; ?>
+	<?php if ($pits['cars']): ?>
+		<figure class="rpt-figure">
+			<figcaption><span class="rpt-legend">
+				<?php foreach ($pits['cars'] as $c): ?><span class="rpt-key rpt-key-dot" style="--k: var(--rpt-<?= (int) $c['color'] ?>)">#<?= e($c['n']) ?><?= $c['ours'] ? ' (us)' : '' ?></span><?php endforeach; ?>
+				<span class="rpt-key rpt-key-dot">driver change</span><span class="rpt-key rpt-key-ring">no change</span><span class="rpt-key rpt-key-tick">car's median</span><span class="rpt-key rpt-key-class">class median</span>
+			</span><span class="rpt-unit">time in the pit lane, each stop</span></figcaption>
+			<div class="table-scroll"><?= RaceChart::pitStops($pits) ?></div>
+		</figure>
+		<div class="table-scroll">
+			<table class="grid compact rpt-pit-line">
+				<thead><tr><th>Car</th><th class="num">Median</th><th class="num">In the lane</th>
+					<?php foreach ($pits['windows'] as $w): ?><th class="num"><?= e('L' . $w['from'] . ($w['to'] > $w['from'] ? '–' . $w['to'] : '')) ?></th><?php endforeach; ?></tr></thead>
+				<tbody>
+					<?php foreach ($pits['cars'] as $c): ?>
+						<tr<?= $c['ours'] ? ' class="rpt-ours-row"' : '' ?>>
+							<td><span class="rpt-key rpt-key-dot" style="--k: var(--rpt-<?= (int) $c['color'] ?>)">P<?= (int) $c['pos'] ?> #<?= e($c['n']) ?></span></td>
+							<td class="num"><?= e(Race::duration($c['laneMedian'])) ?></td>
+							<td class="num"><?= e(Race::duration($c['laneTotal'])) ?></td>
+							<?php foreach ($pits['windows'] as $wi => $w): ?>
+								<td class="num"><?php foreach ($c['byWindow'][$wi] ?? [] as $s): $lane = $s['pitLane']; ?>
+									<span class="rpt-pit-cell<?= $s['caution'] ? ' rpt-stop-caution' : '' ?>" title="<?= e('Lap ' . $s['lap'] . ', cost ' . Race::duration((int) $s['cost']) . ($s['caution'] ? ', under caution' : ', under green') . ($s['swap'] ? ', driver change' . (!empty($s['driverAfter']) ? ' to ' . $s['driverAfter'] : '') : '') . ($lane === null && ($s['lane'] ?? 0) > 0 ? ', pit lane time ' . Race::duration((int) $s['lane']) . ' left out: too short to be real' : '')) ?>"><?= $w['to'] > $w['from'] ? '<span class="muted">L' . (int) $s['lap'] . '</span> ' : '' ?><b><?= e(Race::duration($lane)) ?></b><?= $s['swap'] ? ' ⇄' : '' ?><?php if ($lane !== null && $w['median'] !== null && $w['stops'] >= Race::PIT_ROUND_MIN): ?> <span class="muted"><?= e(Race::duration($lane - $w['median'], true)) ?></span><?php endif; ?></span>
+								<?php endforeach; ?></td>
+							<?php endforeach; ?>
+						</tr>
+					<?php endforeach; ?>
+					<tr class="rpt-pit-class-row">
+						<td>Class median</td><td class="num"><?= e(Race::duration($pits['classMedian'])) ?></td><td></td>
+						<?php foreach ($pits['windows'] as $w): ?><td class="num" title="<?= e(plural($w['stops'], 'stop') . ' in the class with a pit lane time') ?>"><?= e(Race::duration($w['stops'] >= Race::PIT_ROUND_MIN ? $w['median'] : null)) ?></td><?php endforeach; ?>
+					</tr>
+				</tbody>
+			</table>
+		</div>
+		<p class="hint">Each column is a round of stops (laps close together), so a stop is set against others made at the same time: under the same caution, or the same green-flag window. Bold: time in the pit lane; grey: against the class median for that round (below zero: quicker; shown when at least <?= Race::PIT_ROUND_MIN ?> of the class stopped in it). ⇄: driver change; yellow: under caution. Hover a stop for its cost against racing on. A stop off the chart's end is one held in the lane (a red flag). A pit lane time under <?= e(Race::duration($pits['floor'])) ?> is a timing error, not a stop, and is left out (– in its place; hover for the time).</p>
+	<?php endif; ?>
+	<details class="rpt-laps">
+	<summary>Every car's stops (<?= count($race['cars']) ?> in <?= e($race['class']) ?>)</summary>
 	<div class="table-scroll">
 		<table class="grid compact rpt-stops">
 			<thead><tr><th class="num">P</th><th>#</th><th class="num">Stops</th><th>Each stop: lap, pit lane time, cost</th></tr></thead>
@@ -175,6 +212,7 @@ $signed = fn (?int $ms) => Race::duration($ms, true);
 		</table>
 	</div>
 	<p class="hint">Bold: time in the pit lane (Red Mist's pit report). Grey: what the stop cost against the class lapping at the time. Y: under caution. ⇄: driver change.</p>
+	</details>
 </section>
 
 <section class="rpt-group">

@@ -33,6 +33,14 @@ final class Race {
 	public const REF_WINDOW_MS = 60000;
 	/** An unmarked lap right after a stop this much slower than the class then is the stop's out-lap. */
 	public const OUTLAP_SLOW = 1.15;
+	/** Lining stops up: a stop more than this many laps after the last one seen starts a new window (a new round of stops). */
+	public const PIT_WINDOW_GAP = 3;
+	/** The pit chart's scale stops at this many times the named cars' median pit lane time; a longer one (a red flag held in the lane) is drawn off the end. */
+	public const PIT_CAP = 3;
+	/** A pit lane time under this share of the class median (3 seconds, when the class takes 1:40) is a timing error, not a stop: no reading. */
+	public const PIT_FLOOR = 0.2;
+	/** A round's class median is shown against a car's stop only when this many of the class stopped in it. */
+	public const PIT_ROUND_MIN = 3;
 
 	/**
 	 * @param list<array> $cars the compact field (RedMistField)
@@ -99,6 +107,7 @@ final class Race {
 			'named' => $named,
 			'gaps' => self::gapSeries($field, $named),
 			'pace' => self::paceSeries($field, $named),
+			'pits' => self::pits($field, $named),
 			'compare' => self::compare($field, $ours),
 			'drivers' => self::drivers($field),
 		];
@@ -550,6 +559,94 @@ final class Race {
 	/** A lap time: 2:22.344. */
 	public static function lap(?int $ms): string {
 		return $ms === null ? '–' : intdiv($ms, 60000) . ':' . sprintf('%06.3f', ($ms % 60000) / 1000);
+	}
+
+	/**
+	 * The named cars' stops lined up to compare (the pit chart and table): each car's stops in lap windows (a round
+	 * of stops: PIT_WINDOW_GAP), with the class's median pit lane time in each window to measure against, and the
+	 * chart's scale (PIT_CAP). Each stop gets 'pitLane': its pit lane time, or null when there is none or it is too short
+	 * to be real (PIT_FLOOR: a timing error would look like the race's best stop).
+	 *
+	 * @return array{cars: list<array>, windows: list<array{from: int, to: int, median: ?int, stops: int}>, cap: int, classMedian: ?int}
+	 */
+	private static function pits(array $field, array $named): array {
+		$raw = [];
+		foreach ($field as $c) {
+			foreach ($c['stops'] as $s) {
+				if (($s['lane'] ?? 0) > 0) {
+					$raw[] = (int) $s['lane'];
+				}
+			}
+		}
+		$floor = (int) round((self::median($raw) ?? 0) * self::PIT_FLOOR);
+		$lane = fn (array $s): ?int => ($s['lane'] ?? 0) > 0 && $s['lane'] >= $floor ? (int) $s['lane'] : null;
+		$cars = [];
+		foreach ($field as $n => $c) {
+			if (isset($named[(string) $n])) {
+				$stops = array_map(fn ($s) => $s + ['pitLane' => $lane($s)], $c['stops']);
+				$cars[] = ['n' => (string) $n, 'pos' => $c['pos'], 'ours' => $c['ours'], 'color' => $named[(string) $n], 'stops' => $stops];
+			}
+		}
+		$laps = [];
+		foreach ($cars as $c) {
+			foreach ($c['stops'] as $s) {
+				$laps[] = (int) $s['lap'];
+			}
+		}
+		sort($laps);
+		$windows = [];
+		foreach ($laps as $l) {
+			$last = count($windows) - 1;
+			if ($last >= 0 && $l <= $windows[$last]['to'] + self::PIT_WINDOW_GAP) {
+				$windows[$last]['to'] = $l;
+			} else {
+				$windows[] = ['from' => $l, 'to' => $l];
+			}
+		}
+		$in = fn (array $s, array $w) => $s['lap'] >= $w['from'] && $s['lap'] <= $w['to'];
+		foreach ($windows as &$w) {
+			$v = [];
+			foreach ($field as $c) {
+				foreach ($c['stops'] as $s) {
+					if ($in($s, $w) && $lane($s) !== null) {
+						$v[] = $lane($s);
+					}
+				}
+			}
+			$w['median'] = self::median($v);
+			$w['stops'] = count($v);
+		}
+		unset($w);
+		$all = [];
+		foreach ($cars as &$c) {
+			$c['byWindow'] = [];
+			foreach ($c['stops'] as $s) {
+				foreach ($windows as $wi => $w) {
+					if ($in($s, $w)) {
+						$c['byWindow'][$wi][] = $s;
+						break;
+					}
+				}
+			}
+			$v = array_values(array_filter(array_column($c['stops'], 'pitLane'), fn ($x) => $x !== null));
+			$c['laneMedian'] = self::median($v);
+			$c['laneTotal'] = $v ? array_sum($v) : null;
+			$all = array_merge($all, $v);
+		}
+		unset($c);
+		$classAll = [];
+		foreach ($field as $c) {
+			foreach ($c['stops'] as $s) {
+				if ($lane($s) !== null) {
+					$classAll[] = $lane($s);
+				}
+			}
+		}
+		// The scale: the longest stop that isn't far off the rest, up to the next 30 seconds.
+		$mid = self::median($all) ?? 60000;
+		$onScale = array_filter($all, fn ($x) => $x <= $mid * self::PIT_CAP);
+		$cap = (int) (ceil(max(60000, $onScale ? max($onScale) : $mid) / 30000) * 30000);
+		return ['cars' => $cars, 'windows' => $windows, 'cap' => $cap, 'classMedian' => self::median($classAll), 'floor' => $floor];
 	}
 
 	private static function median(array $v): ?int {

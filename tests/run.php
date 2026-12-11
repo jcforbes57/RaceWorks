@@ -606,6 +606,27 @@ check($rr['named'] === ['979' => 0, '678' => 1, '282' => 2, '77' => 3] && count(
 check($rr['drivers'][0]['median'] <= $rr['drivers'][1]['median'] && array_sum(array_column(array_filter($rr['drivers'], fn ($d) => $d['car'] === '979'), 'laps')) === 118, 'race report: drivers by pace, each car\'s laps shared among its drivers (a lap timing gave no driver for is no one\'s)');
 $rrSvg = \RaceWorks\Reports\RaceChart::strategy($rr);
 check(substr_count($rrSvg, 'class="rpt-caution') === 14 && substr_count($rrSvg, 'class="rpt-row-label') === 29 && preg_match('/rpt-ours"[^>]*>P24 #979/', $rrSvg) === 1, 'race strategy chart: a row per car, our row marked, the cautions behind');
+$rrPit = $rr['pits'];
+$rrPitBy = array_column($rrPit['cars'], null, 'n');
+check(array_column($rrPit['cars'], 'n') === ['678', '282', '77', '979'] && $rrPitBy['979']['color'] === 0 && $rrPitBy['979']['ours'], 'pit stops compared: the named cars (top three and us) in finishing order, in their chart colours');
+$rrWin = $rrPit['windows'];
+$rrWinOk = true;
+foreach ($rrWin as $wi => $w) {
+	$rrWinOk = $rrWinOk && $w['from'] <= $w['to'] && ($wi === 0 || $w['from'] > $rrWin[$wi - 1]['to'] + \RaceWorks\Reports\Race::PIT_WINDOW_GAP);
+}
+check($rrWinOk && array_sum(array_map('count', $rrPitBy['979']['byWindow'])) === 6 && array_sum(array_map(fn ($c) => array_sum(array_map('count', $c['byWindow'])), $rrPit['cars'])) === array_sum(array_map(fn ($c) => count($c['stops']), $rrPit['cars'])), 'pit stops compared: lap windows in order, apart, and every stop of each named car in one');
+$rrLanes979 = array_values(array_filter(array_column($rrOurs, 'lane'), fn ($v) => $v >= $rrPit['floor']));
+sort($rrLanes979);
+check(count($rrLanes979) === 5 && $rrPitBy['979']['laneMedian'] === $rrLanes979[2] && $rrPitBy['979']['laneTotal'] === array_sum($rrLanes979) && $rrPitBy['678']['laneMedian'] === null && $rrPit['classMedian'] > 0, 'pit stops compared: each car\'s median and total pit lane time (none without Red Mist\'s report), and the class median');
+$rr979Last = end($rrPitBy['979']['stops']);
+check($rr979Last['lap'] === 119 && $rr979Last['lane'] < 5000 && $rr979Last['pitLane'] === null && $rrPit['floor'] > 3000, 'pit stops compared: a 3-second pit lane time is a timing error, left out (it would be the race\'s best stop)');
+check($rrPit['cap'] % 30000 === 0 && max(array_filter(array_column($rrPitBy['979']['stops'], 'pitLane'), fn ($v) => $v !== null && $v <= $rrPit['cap'] * 2)) <= $rrPit['cap'], 'pit stops compared: the chart\'s scale ends on a round 30 seconds, past the ordinary stops');
+$rrPitSvg = \RaceWorks\Reports\RaceChart::pitStops($rrPit);
+$rrWithLane = count(array_filter(array_merge(...array_map(fn ($c) => $c['stops'], $rrPit['cars'])), fn ($s) => $s['pitLane'] !== null));
+check(substr_count($rrPitSvg, 'class="rpt-row-label') === 4 && substr_count($rrPitSvg, 'class="rpt-pit-stop"') === $rrWithLane && str_contains($rrPitSvg, 'rpt-pit-class') && preg_match('/rpt-ours"[^>]*>P24 #979/', $rrPitSvg) === 1, 'pit chart: a row per named car, a dot per stop with a pit lane time, the class median, our row marked');
+$rrRed = $rrPit;
+$rrRed['cars'][3]['stops'][0]['pitLane'] = 1011400;   // a red flag held in the lane: 16:51.4
+check(str_contains(\RaceWorks\Reports\RaceChart::pitStops($rrRed), 'rpt-pit-over') && str_contains(\RaceWorks\Reports\RaceChart::pitStops($rrRed), '16:51.4 in the pit lane'), 'pit chart: a stop far past the rest is an arrow off the end, its time in the hover');
 $rrOther = \RaceWorks\Reports\Race::analyse($rrField, null, '979', 'GTU');
 check($rrOther['class'] === 'GTU' && $rrOther['compare'] === null, 'race report: another class can be shown; our car isn\'t in it, so no comparison');
 check(\RaceWorks\Reports\Race::analyse([], null, null)['empty'] === true, 'race report: no laps, no report (not an error)');

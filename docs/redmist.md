@@ -377,6 +377,7 @@ An event's **Race report** tab (`EventsController::race`, `src/Reports/Race.php`
 A 7-hour race is about 10,000 rows (about 7 MB as sent; the compact form keeps only what the report reads). What the analysis finds in Red Mist's data:
 
 - `lip` marks both the in-lap and the out-lap of a stop. A stop's out-lap is sometimes left unmarked (a long stop, or one where the car crossed the line in the lane), so the lap after a marked run that is still over 15% slower than the class at that minute is taken as part of the stop, up to two laps.
+- Pit lane times (`pitDurationMs`) are sometimes far too short to be real (3 or 8 seconds against a class median over a minute). The pit stop comparison (`Race::pits`) treats one under a fifth of the class median (`PIT_FLOOR`) as no reading; one far over (a red flag held in the lane) is drawn off the chart's end (`PIT_CAP`), its time kept.
 - WRL teams pit under full-course yellow: in COTA Race 2 the winner (#678) made all 8 of its stops under caution. So a stop's cost is measured against what the class lapped in the same minute, not against green-flag pace.
 - The flag is the flag at the line (`flg`), per car, so caution periods are read from the whole field's crossings (within a few seconds).
 - Positions and gaps (`ovp`, `clp`, `cg`) are Red Mist's at each lap; the report orders the class by laps then race time and works gaps out itself, so a car that stopped is placed where it stopped.
