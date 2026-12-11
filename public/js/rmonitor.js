@@ -108,12 +108,106 @@
 
 	/** A car's last lap time and the race time it ended at ($J, a Red Mist lap): the crossing's lap time. */
 	function noteLapTime(c, lastMs, total) {
-		c.lastMs = lastMs;
+		// What the feed said is kept apart (feed*): screenLaps() decides what the rest of the sheet reads.
+		c.lastMs = c.feedLastMs = lastMs;
 		if (total !== null) {
 			c.totalMs = total;
-			if (lastMs !== null) { crossing(c, total).lapMs = lastMs; }
+			if (lastMs !== null) { var x = crossing(c, total); x.lapMs = x.feedLapMs = lastMs; }
 		}
 	}
+
+	/** A car's best lap as the feed reports it ($H, a Red Mist car patch); screenLaps() vets it. */
+	function noteBest(c, bestMs) {
+		c.bestMs = c.feedBestMs = bestMs;
+	}
+
+	// ── Laps no car ran ───────────────────────────────────────────────────────
+	//
+	// Timing feeds sometimes report a lap that can't be real: a 2-second "best" when a car crosses the loop
+	// twice, or part of a lap when a crossing is missed or seen twice. One of those becomes the class best and
+	// throws off every gap and pace figure, so laps are vetted against the class before anything reads them.
+	//
+	// The yardstick is the other cars in the class, never our own car (ours can glitch too, or crawl round
+	// with a problem in practice), and not the class average: slow laps (out laps, a car with a problem, a
+	// field that has only run installation laps) drag an average around, and the junk lap itself pulls it
+	// down. The class's fastest believable best is steady: a lap more than JUNK_CLASS quicker than that
+	// isn't believed. A best that is that much quicker than the next car's best is junk too, so one bad best
+	// can't make itself the yardstick. A car alone in its class is checked against the whole field (median
+	// best × JUNK_FIELD), which still catches the 2-second laps.
+	var JUNK_CLASS = 0.85;   // a lap under 85% of the class's fastest believable best
+	var JUNK_FIELD = 0.5;    // ...or under half the field's median best
+	var JUNK_MIN_MS = 1000;
+
+	function median(list) {
+		var v = list.slice().sort(function (a, b) { return a - b; });
+		var m = v.length >> 1;
+		return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+	}
+
+	/** The feed's value: kept in feed* once vetted, so vetting again starts from what the feed said. */
+	function fed(obj, key, feedKey) {
+		if (obj[feedKey] === undefined) { obj[feedKey] = obj[key]; }
+		return obj[feedKey];
+	}
+
+	/**
+	 * The slowest a believable lap can be quicker than, per class: [class id → ms]. Pure: the cars' feed bests.
+	 *
+	 * @param cars list of {classId, best} (best: ms or null)
+	 */
+	function lapFloors(cars) {
+		var all = cars.map(function (c) { return c.best; }).filter(function (ms) { return ms !== null && ms >= JUNK_MIN_MS; });
+		var field = all.length >= 3 ? Math.max(JUNK_MIN_MS, median(all) * JUNK_FIELD) : JUNK_MIN_MS;
+		var byClass = {};
+		cars.forEach(function (c) {
+			if (c.best !== null && c.best >= field) { (byClass[c.classId] = byClass[c.classId] || []).push(c.best); }
+		});
+		var floors = { '*': field };
+		for (var cls in byClass) {
+			if (!Object.prototype.hasOwnProperty.call(byClass, cls)) { continue; }
+			var bests = byClass[cls].sort(function (a, b) { return a - b; });
+			// A best far quicker than the next car's isn't the yardstick: it's the junk we're looking for.
+			while (bests.length >= 2 && bests[0] < bests[1] * JUNK_CLASS) { bests.shift(); }
+			floors[cls] = Math.max(field, bests[0] * JUNK_CLASS);
+		}
+		return floors;
+	}
+
+	/**
+	 * Vet every car's laps against its class (see above). bestMs, lastMs and each crossing's lapMs become what
+	 * the feed said, or null when it can't be real; a car whose best was junk gets its quickest believable lap
+	 * seen instead. junkLaps counts what was set aside. Safe to run after every update.
+	 */
+	Session.prototype.screenLaps = function () {
+		var list = [];
+		for (var id in this.cars) {
+			if (Object.prototype.hasOwnProperty.call(this.cars, id)) { list.push(this.cars[id]); }
+		}
+		var floors = lapFloors(list.map(function (c) { return { classId: c.classId, best: fed(c, 'bestMs', 'feedBestMs') }; }));
+		list.forEach(function (c) {
+			var floor = floors[c.classId] !== undefined ? floors[c.classId] : floors['*'];
+			var ok = function (ms) { return ms !== null && ms !== undefined && ms >= floor; };
+			var junk = 0;
+			var quickest = null;
+			c.crossings.forEach(function (x) {
+				var ms = fed(x, 'lapMs', 'feedLapMs');
+				x.lapMs = ok(ms) ? ms : null;
+				if (ms !== null && x.lapMs === null) { junk++; }
+				if (x.lapMs !== null && (quickest === null || x.lapMs < quickest.lapMs)) { quickest = x; }
+			});
+			var last = fed(c, 'lastMs', 'feedLastMs');
+			c.lastMs = ok(last) ? last : null;
+			var best = fed(c, 'bestMs', 'feedBestMs');
+			if (ok(best) || best === null) {
+				c.bestMs = best;
+			} else {
+				junk++;
+				c.bestMs = quickest ? quickest.lapMs : null;
+				c.bestLap = quickest && quickest.lap !== null ? String(quickest.lap) : null;
+			}
+			c.junkLaps = junk;
+		});
+	};
 
 	/**
 	 * The session's race clock read at `now`. Race time comes in whole
@@ -157,7 +251,7 @@
 					c.position = parseInt(f[1], 10) || null;
 					noteLaps(c, f[3] === '' ? null : parseInt(f[3], 10), toMs(f[4])); changed = true;
 				} else if (rec === '$H' && f.length >= 5) {
-					c = this.car(f[2]); c.bestPosition = parseInt(f[1], 10) || null; c.bestLap = f[3]; c.bestMs = toMs(f[4]); changed = true;
+					c = this.car(f[2]); c.bestPosition = parseInt(f[1], 10) || null; c.bestLap = f[3]; noteBest(c, toMs(f[4])); changed = true;
 				} else if (rec === '$J' && f.length >= 4) {
 					c = this.car(f[1]); noteLapTime(c, toMs(f[2]), toMs(f[3])); changed = true;
 				} else if (rec === '$RMLT' && f.length >= 3) {
@@ -172,7 +266,7 @@
 				}
 			} catch (e) { /* a bad line: skip it */ }
 		}
-		if (changed) { this.updatedAt = now; }
+		if (changed) { this.screenLaps(); this.updatedAt = now; }
 		return changed;
 	};
 
@@ -382,5 +476,5 @@
 		return out;
 	}
 
-	return { Session: Session, changedCells: changedCells, toMs: toMs, fields: fields, gap: gap, fmtGap: fmtGap, gapColumn: gapColumn, trend: trend, around: around, pitGhost: pitGhost, noteLaps: noteLaps, noteLapTime: noteLapTime };
+	return { Session: Session, changedCells: changedCells, toMs: toMs, fields: fields, gap: gap, fmtGap: fmtGap, gapColumn: gapColumn, trend: trend, around: around, pitGhost: pitGhost, noteLaps: noteLaps, noteLapTime: noteLapTime, noteBest: noteBest, lapFloors: lapFloors, JUNK_CLASS: JUNK_CLASS };
 }));
