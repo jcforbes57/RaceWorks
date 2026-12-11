@@ -35,6 +35,7 @@ A **report layout** (Settings → Reports) is a list of channels. Each channel r
 | Group | The report section it appears in ("Tires"). Sections come in the order their first channel is listed |
 | Show as | Line, dashed line, steps (its own small chart, for settings like ABS or TC), a tile (highest, lowest, last with change), table only, or not shown |
 | Corner | FL/FR/RL/RR: fixed colours on every chart, and a corner grid ("on fast lap", "peak") |
+| Valid range | min/max: a reading outside is no reading (a TPMS sensor not reading sends 6+ bar). Blank: a corner tire channel defaults by unit (`Layout::TIRE_MAX`: 75 psi, 5.2 bar, 520 kPa, 150 °C, 300 °F), others no limit. The Builder drops those readings and lists them (`no_reading`) |
 
 A layout is assigned to one or more cars (`assets.report_layout_id`): cars that share a data system share a
 layout, which is what "groupable" means here. A car with no layout gets one guessed from the import's column

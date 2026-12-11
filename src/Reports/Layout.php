@@ -8,7 +8,9 @@ namespace RaceWorks\Reports;
  * into report sections. See docs/plan-session-reports.md.
  *
  * A channel is ['name', 'columns' (the export headers it may have, first
- * found wins), 'unit', 'group', 'show', 'corner', 'decimals'].
+ * found wins), 'unit', 'group', 'show', 'corner', 'decimals', 'valid_min',
+ * 'valid_max'] (a reading outside the valid range is a sensor's "no reading":
+ * see range()).
  */
 final class Layout {
 	public const SHOW = [
@@ -23,6 +25,14 @@ final class Layout {
 	];
 	public const CORNERS = ['FL', 'FR', 'RL', 'RR'];
 	public const MAX_CHANNELS = 120;
+
+	/**
+	 * A tire sensor (TPMS) that isn't reading sends a value no tire runs at
+	 * (6+ bar, a hot temperature), which would be the session's peak. With
+	 * no range of its own, a corner's tire pressure or temperature is valid
+	 * up to these, by unit: well over any real reading, under the no-reading one.
+	 */
+	public const TIRE_MAX = ['psi' => 75.0, 'bar' => 5.2, 'kpa' => 520.0, '°c' => 150.0, 'c' => 150.0, '°f' => 300.0, 'f' => 300.0];
 
 	/** Sections a guessed layout puts first, in this order; anything else follows. */
 	private const GROUP_ORDER = ['Performance', 'Tires', 'Engine & gearbox', 'Fuel', 'Brakes', 'Driver settings', 'Life', 'Electrical', 'Other'];
@@ -64,6 +74,11 @@ final class Layout {
 			$show = (string) ($r['show'] ?? 'line');
 			$corner = strtoupper(trim((string) ($r['corner'] ?? '')));
 			$decimals = $r['decimals'] ?? null;
+			$bound = fn ($v) => is_numeric($v) && is_finite((float) $v) ? (float) $v : null;
+			[$lo, $hi] = [$bound($r['valid_min'] ?? null), $bound($r['valid_max'] ?? null)];
+			if ($lo !== null && $hi !== null && $lo > $hi) {
+				[$lo, $hi] = [$hi, $lo];
+			}
 			$out[] = [
 				'name' => $name,
 				'columns' => $columns ?: [$name],
@@ -72,6 +87,8 @@ final class Layout {
 				'show' => isset(self::SHOW[$show]) ? $show : 'line',
 				'corner' => in_array($corner, self::CORNERS, true) ? $corner : '',
 				'decimals' => $decimals === null || $decimals === '' ? null : max(0, min(4, (int) $decimals)),
+				'valid_min' => $lo,
+				'valid_max' => $hi,
 			];
 		}
 		// Keep each group together, where its first channel is.
@@ -82,6 +99,27 @@ final class Layout {
 		$order = array_keys($out);
 		usort($order, fn ($a, $b) => [$first[$out[$a]['group']], $a] <=> [$first[$out[$b]['group']], $b]);
 		return array_map(fn ($i) => $out[$i], $order);
+	}
+
+	/**
+	 * The range a channel's readings are valid in, [min, max] (null: no
+	 * limit): its own if it has one, else a tire channel's default
+	 * (TIRE_MAX); a reading outside is no reading.
+	 *
+	 * @return array{0: ?float, 1: ?float}
+	 */
+	public static function range(array $c): array {
+		$lo = $c['valid_min'] ?? null;
+		$hi = $c['valid_max'] ?? null;
+		if ($lo !== null || $hi !== null) {
+			return [$lo, $hi];
+		}
+		return [null, self::tireMax($c)];
+	}
+
+	/** A corner tire channel's default ceiling, by its unit; null for any other channel. */
+	public static function tireMax(array $c): ?float {
+		return ($c['group'] ?? '') === 'Tires' && ($c['corner'] ?? '') !== '' ? self::TIRE_MAX[mb_strtolower(trim((string) ($c['unit'] ?? '')))] ?? null : null;
 	}
 
 	/** The section names, in report order. @return list<string> */
@@ -169,7 +207,7 @@ final class Layout {
 		if ($group === 'Performance' && preg_match('/lap ?time|laptime/', $k)) {
 			$unit = 's';
 		}
-		return ['name' => mb_substr($col, 0, 60), 'columns' => [$col], 'unit' => $unit, 'group' => $group, 'show' => $show, 'corner' => $corner, 'decimals' => null];
+		return ['name' => mb_substr($col, 0, 60), 'columns' => [$col], 'unit' => $unit, 'group' => $group, 'show' => $show, 'corner' => $corner, 'decimals' => null, 'valid_min' => null, 'valid_max' => null];
 	}
 
 	/**
