@@ -8,6 +8,9 @@ if (can('team.manage')) {
 if (can('logistics.edit')) {
 	$tabs['blocks'] = ['/settings/blocks', 'Doc text'];
 }
+if (can('strategy.edit')) {
+	$tabs['reports'] = ['/settings/reports', 'Reports'];
+}
 if (can('garage.edit')) {
 	$tabs['types'] = ['/parts/types', 'Part types'];
 }

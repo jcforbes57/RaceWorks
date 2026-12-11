@@ -106,6 +106,7 @@ Dash used goes back, and its stop is unticked.">Undo refuel</button>
 				<?php if (can('notes.add')): ?><a role="menuitem" href="<?= e(url('/events/' . $event['id'] . '/notes', ['plan' => $plan['id']])) ?>" target="_blank" rel="noopener" title="Write an event note about this session (opens in a new tab, so this sheet keeps running)">Note</a><?php endif; ?>
 				<a role="menuitem" href="<?= e(url('/checklists', ['plan_id' => $plan['id']])) ?>">Checklists</a>
 				<a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'] . '/logger')) ?>">Logger data</a>
+				<a role="menuitem" href="<?= e(url('/strategy/' . $plan['id'] . '/report')) ?>">Data report</a>
 				<hr>
 				<?php if (empty($screen)): ?><button type="button" class="mi" role="menuitem" id="menu-pin" data-phone-note="Pin header (not on a phone: no room left for the laps)">Pin header</button><?php endif; ?>
 

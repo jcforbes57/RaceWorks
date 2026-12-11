@@ -9,6 +9,7 @@ $tabs = [
 	'doc' => [$base . '/doc', 'Team doc'],
 	'notes' => [$base . '/notes', 'Notes'],
 	'debrief' => [$base . '/debrief', 'Debrief'],
+	'report' => [$base . '/report', 'Data'],
 ];
 ?>
 <?php ob_start(); ?>
