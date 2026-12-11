@@ -3,7 +3,7 @@
 use RaceWorks\Reports\Layout;
 
 $action = $row ? '/settings/reports/' . $row['id'] : '/settings/reports/new';
-$blank = ['name' => '', 'columns' => [], 'unit' => '', 'group' => '', 'show' => 'line', 'corner' => '', 'decimals' => null];
+$blank = ['name' => '', 'columns' => [], 'unit' => '', 'group' => '', 'show' => 'line', 'corner' => '', 'decimals' => null, 'valid_min' => null, 'valid_max' => null];
 $all = array_merge($rows, array_fill(0, 5, $blank));
 $firstAdded = count($rows) - $addedFrom;
 $groups = array_values(array_unique(array_merge(array_filter(array_column($rows, 'group')), ['Performance', 'Tires', 'Engine & gearbox', 'Fuel', 'Brakes', 'Driver settings', 'Life'])));
@@ -50,13 +50,14 @@ $groups = array_values(array_unique(array_merge(array_filter(array_column($rows,
 			<li><b>Group</b> is the report section. Sections come in the order their first row is listed.</li>
 			<li>Lines with different <b>units</b> get separate charts, stacked on the same laps, so pressures and temperatures never share an axis.</li>
 			<li><b>Corner</b> gives a channel its corner's colour on every chart, and puts it in the group's corner grid (fast lap and peak).</li>
+			<li><b>Valid range</b>: a reading outside it is treated as no reading: not drawn, not a peak, and the report says how many it left out. A tire sensor that isn't reading sends a value no tire runs at (6+ bar), so a corner's tire pressure or temperature is valid up to 75 psi, 5.2 bar, 520 kPa, 150 °C or 300 °F unless you set a range (the greyed number is that default).</li>
 			<li>Clear a row's name to remove it.</li>
 		</ul>
 	<?php help_end('report-layout-help'); ?>
 
 	<div class="table-scroll">
 		<table class="grid compact rpt-channels">
-			<thead><tr><th>Name</th><th>CSV columns</th><th>Unit</th><th>Group</th><th>Show as</th><th>Corner</th><th>Decimals</th></tr></thead>
+			<thead><tr><th>Name</th><th>CSV columns</th><th>Unit</th><th>Group</th><th>Show as</th><th>Corner</th><th>Decimals</th><th colspan="2">Valid range</th></tr></thead>
 			<tbody>
 				<?php foreach ($all as $i => $c): $p = 'ch[' . $i . ']'; ?>
 					<tr<?= $addedFrom && $i >= $firstAdded && $i < count($rows) ? ' class="rpt-new"' : '' ?>>
@@ -67,6 +68,8 @@ $groups = array_values(array_unique(array_merge(array_filter(array_column($rows,
 						<td><select name="<?= $p ?>[show]" aria-label="Show as"><?php foreach (Layout::SHOW as $k => $label): ?><option value="<?= $k ?>"<?= $c['show'] === $k ? ' selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select></td>
 						<td><select name="<?= $p ?>[corner]" aria-label="Corner"><option value="">—</option><?php foreach (Layout::CORNERS as $k): ?><option<?= $c['corner'] === $k ? ' selected' : '' ?>><?= $k ?></option><?php endforeach; ?></select></td>
 						<td class="tiny"><input name="<?= $p ?>[decimals]" type="number" min="0" max="4" value="<?= e($c['decimals'] === null ? '' : (string) $c['decimals']) ?>" placeholder="auto" aria-label="Decimals"></td>
+						<td class="tiny"><input name="<?= $p ?>[valid_min]" type="number" step="any" value="<?= e($c['valid_min'] === null ? '' : (string) $c['valid_min']) ?>" placeholder="min" aria-label="Valid from"></td>
+						<td class="tiny"><input name="<?= $p ?>[valid_max]" type="number" step="any" value="<?= e($c['valid_max'] === null ? '' : (string) $c['valid_max']) ?>" placeholder="<?= e(($d = Layout::tireMax($c)) !== null && $c['valid_min'] === null ? (string) $d : 'max') ?>" aria-label="Valid up to"></td>
 					</tr>
 				<?php endforeach; ?>
 			</tbody>

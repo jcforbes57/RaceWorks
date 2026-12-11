@@ -29,6 +29,11 @@ final class Builder {
 		$breaks = [];   // where a line starts again: each session, and each stint within one (an event report)
 		$matched = [];
 		$importColumns = [];
+		$ranges = [];
+		foreach ($layout->channels as $c) {
+			$ranges[$c['name']] = Layout::range($c);
+		}
+		$noReading = [];   // channel => readings left out, outside its valid range
 		$x = 0;
 		foreach ($sessions as $si => $s) {
 			$map = $layout->match($s['columns']);
@@ -46,7 +51,13 @@ final class Builder {
 				$values = [];
 				foreach ($map as $channel => $col) {
 					if (isset($r['values'][$col])) {
-						$values[$channel] = (float) $r['values'][$col];
+						$v = (float) $r['values'][$col];
+						[$lo, $hi] = $ranges[$channel];
+						if (($lo !== null && $v < $lo) || ($hi !== null && $v > $hi)) {
+							$noReading[$channel] = ($noReading[$channel] ?? 0) + 1;   // a sensor not reading: as if blank
+							continue;
+						}
+						$values[$channel] = $v;
 					}
 				}
 				$points[] = ['x' => $x, 'lap' => $r['lap'], 'label' => self::lapLabel($r, $event ? $s['name'] : null), 'session' => $si, 'values' => $values,
@@ -109,6 +120,8 @@ final class Builder {
 			'box' => array_values(array_map(fn ($p) => $p['x'], array_filter($points, fn ($p) => $p['in']))),
 			'lap_time' => $lapTime,
 			'set_aside' => $setAside,
+			'no_reading' => array_map(fn ($name, $n) => ['name' => $name, 'count' => $n, 'min' => $ranges[$name][0], 'max' => $ranges[$name][1],
+				'unit' => (string) (array_column($layout->channels, 'unit', 'name')[$name] ?? '')], array_keys($noReading), $noReading),
 			'groups' => $groups,
 			'unmatched' => array_values(array_diff(array_unique($importColumns), array_keys($used))),
 			'missing' => array_values(array_map(fn ($c) => $c['name'], array_filter($layout->channels, fn ($c) => !isset($matched[$c['name']]) && $c['show'] !== 'hide'))),

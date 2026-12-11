@@ -557,6 +557,23 @@ $rpEvSvg = \RaceWorks\Reports\Chart::svg(array_column($rpEv['groups'], null, 'ti
 check(substr_count($rpEvSvg, 'class="rpt-line') === 4 && str_contains($rpEvSvg, 'rpt-band'), 'report chart: a new session starts a new line, under its band');
 check(\RaceWorks\Reports\Chart::niceStep(0.37) === 0.5 && \RaceWorks\Reports\Chart::niceRange(23.4, 29.1) === [22.0, 30.0, 2.0], 'report chart: axes on round numbers');
 check(\RaceWorks\Reports\Builder::build(new \RaceWorks\Reports\Layout('x', [], null), [$rpSession])['groups'] === [], 'report: an empty layout has no sections, not an error');
+// A tire sensor that isn't reading sends 6+ bar (87 psi) or a hot temperature: not a reading, and never the peak.
+$tpCsv = "Lap,Lap Time,FL_PSI,FR_PSI,FL_TPMS_TEMP (°C),RR_PSI\n1 (Out Lap),2:31.400,24.1,24.3,38,24.0\n2,1:46.812,26.8,92.8,52,26.2\n3,1:45.091,27.6,92.8,214,27.0\n4 (In Lap),2:12.300,28.0,28.4,60,27.4";
+$tpParsed = \RaceWorks\LoggerImport::parse($tpCsv);
+$tpLayout = \RaceWorks\Reports\Layout::guess($tpParsed['columns']);
+$tp = \RaceWorks\Reports\Builder::build($tpLayout, [['name' => 'Q', 'columns' => $tpParsed['columns'], 'rows' => $tpParsed['blocks'][0], 'plan_id' => 'p']]);
+$tpTires = array_column($tp['groups'], null, 'title')['Tires'];
+$tpPsi = array_column(array_column($tpTires['corners'], null, 'unit')['psi']['cells'], null, 'name');
+check($tpPsi['FR_PSI']['peak'] === 28.4 && $tpPsi['FR_PSI']['fast'] === null && $tpPsi['FL_PSI']['peak'] === 28.0, 'report: a tire pressure over its valid range (a TPMS sensor not reading, 6+ bar) is no reading: not the peak, not the fast lap\'s');
+$tpNo = array_column($tp['no_reading'], null, 'name');
+check(count($tp['no_reading']) === 2 && $tpNo['FR_PSI']['count'] === 2 && $tpNo['FR_PSI']['max'] === 75.0 && $tpNo['FL_TPMS_TEMP (°C)']['count'] === 1 && $tpNo['FL_TPMS_TEMP (°C)']['max'] === 150.0, 'report: tire pressure and temperature have a default valid range by unit; what was left out is counted');
+check(\RaceWorks\Reports\Layout::range(['group' => 'Tires', 'corner' => 'FL', 'unit' => 'bar']) === [null, 5.2] && \RaceWorks\Reports\Layout::range(['group' => 'Engine & gearbox', 'corner' => '', 'unit' => '°C']) === [null, null] && \RaceWorks\Reports\Layout::range(['group' => 'Tires', 'corner' => 'FL', 'unit' => 'psi', 'valid_min' => 5.0, 'valid_max' => null]) === [5.0, null], 'report layout: a tire default by unit, none for other channels; a range of its own replaces the default');
+$tpOwn = \RaceWorks\Reports\Layout::clean([['name' => 'FR_PSI', 'group' => 'Tires', 'corner' => 'FR', 'unit' => 'psi', 'valid_min' => '30', 'valid_max' => '20'], ['name' => 'X', 'valid_min' => 'abc', 'valid_max' => '']]);
+check($tpOwn[0]['valid_min'] === 20.0 && $tpOwn[0]['valid_max'] === 30.0 && $tpOwn[1]['valid_min'] === null && $tpOwn[1]['valid_max'] === null, 'report layout: a valid range is kept as numbers, low and high swapped if reversed, anything else blank');
+$tp2 = \RaceWorks\Reports\Builder::build(new \RaceWorks\Reports\Layout('t', $tpOwn, null), [['name' => 'Q', 'columns' => $tpParsed['columns'], 'rows' => $tpParsed['blocks'][0], 'plan_id' => 'p']]);
+check($tp2['no_reading'][0]['count'] === 2 && $tp2['no_reading'][0]['min'] === 20.0, 'report: a channel\'s own range is used, both ends');
+$tpHtml = partial('reports/_groups', ['report' => $tp, 'layoutRow' => null, 'editLayout' => null, 'fromPlan' => null]);
+check(str_contains($tpHtml, 'FR_PSI 2 laps (over 75 psi)') && str_contains($tpHtml, '1 lap (over 150 °C)'), 'report: says which readings it left out as no reading, and why');
 
 // ── Race reports: the whole field from Red Mist ──────────────────────────────
 $rrRaw = json_decode((string) file_get_contents(__DIR__ . '/fixtures/redmist-cota-35.json'), true)['rows'];

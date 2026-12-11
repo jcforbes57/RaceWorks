@@ -15,6 +15,9 @@ $fastXs = array_flip(Chart::fastMarks($report));
 	<p class="notice">This car has no report layout, so this one is guessed from the export's column names.
 		<?php if (can('strategy.edit')): ?><a href="<?= e(url('/settings/reports/new', $fromPlan ? ['from' => $fromPlan] : [])) ?>">Make it a layout</a> to rename channels, regroup them and keep your changes.<?php endif; ?></p>
 <?php endif; ?>
+<?php if ($report['no_reading'] ?? []): ?>
+	<p class="hint">Left out as no reading (a sensor reading outside its channel's valid range, which the layout sets): <?= e(implode(', ', array_map(fn ($n) => $n['name'] . ' ' . plural($n['count'], 'lap') . ' (' . ($n['max'] !== null && $n['min'] !== null ? (string) $n['min'] . '–' . (string) $n['max'] : ($n['max'] !== null ? 'over ' . (string) $n['max'] : 'under ' . (string) $n['min'])) . ($n['unit'] !== '' ? ' ' . $n['unit'] : '') . ')', $report['no_reading']))) ?>.</p>
+<?php endif; ?>
 <?php if ($report['set_aside']): ?>
 	<p class="hint">Set aside as timing glitches (under half the session's typical lap): <?= e(implode(', ', array_map(fn ($j) => $j['label'] . ' ' . Builder::format($j['seconds'], null, true), $report['set_aside']))) ?>.</p>
 <?php endif; ?>
