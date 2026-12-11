@@ -63,6 +63,64 @@ final class RaceChart {
 		return '<svg class="rpt-svg rpt-strategy" viewBox="0 0 ' . self::W . ' ' . $height . '" role="img" aria-label="' . e($label) . '">' . implode('', $o) . '</svg>';
 	}
 
+	/**
+	 * The named cars' pit stops as a strip chart: a row per car, a dot per stop at its pit lane time (filled for a
+	 * driver change, a ring for none), a tick at the car's median and a dashed line at the class median. A stop past
+	 * the scale (a red flag held in the lane) is an arrow at the end. Each dot's <title> is its hover text.
+	 */
+	public static function pitStops(array $pits): string {
+		if (!$pits['cars']) {
+			return '';
+		}
+		$cap = max(30000, (int) $pits['cap']);
+		$label = 90;
+		$plotW = self::W - $label - 24;
+		$sx = fn (int $ms): float => $label + min($ms, $cap) / $cap * $plotW;
+		$row = 30;
+		$top = 22;
+		$height = $top + count($pits['cars']) * $row + 8;
+		$o = [];
+		$step = $cap <= 120000 ? 15000 : ($cap <= 300000 ? 30000 : 60000);
+		for ($t = 0; $t <= $cap; $t += $step) {
+			$x = self::n($sx($t));
+			$o[] = '<line class="rpt-grid" x1="' . $x . '" x2="' . $x . '" y1="' . ($top - 4) . '" y2="' . ($height - 4) . '"/>';
+			$o[] = '<text class="rpt-tick" x="' . $x . '" y="' . ($top - 8) . '" text-anchor="middle">' . intdiv($t, 60000) . ':' . sprintf('%02d', intdiv($t % 60000, 1000)) . '</text>';
+		}
+		if ($pits['classMedian'] !== null) {
+			$x = self::n($sx($pits['classMedian']));
+			$o[] = '<line class="rpt-pit-class" x1="' . $x . '" x2="' . $x . '" y1="' . ($top - 2) . '" y2="' . ($height - 4) . '"><title>' . e('Class median ' . Race::duration($pits['classMedian'])) . '</title></line>';
+		}
+		foreach ($pits['cars'] as $i => $c) {
+			$y = $top + $i * $row + $row / 2;
+			$colour = 'var(--rpt-' . (int) $c['color'] . ')';
+			$o[] = '<line class="rpt-grid rpt-pit-row" x1="' . $label . '" x2="' . (self::W - 24) . '" y1="' . $y . '" y2="' . $y . '"/>';
+			$o[] = '<text class="rpt-row-label' . ($c['ours'] ? ' rpt-ours' : '') . '" x="' . ($label - 8) . '" y="' . $y . '" dy="0.35em" text-anchor="end">P' . (int) $c['pos'] . ' #' . e($c['n']) . '</text>';
+			if ($c['laneMedian'] !== null) {
+				$x = self::n($sx($c['laneMedian']));
+				$o[] = '<line class="rpt-pit-median" x1="' . $x . '" x2="' . $x . '" y1="' . ($y - 10) . '" y2="' . ($y + 10) . '"><title>' . e('#' . $c['n'] . ' median ' . Race::duration($c['laneMedian'])) . '</title></line>';
+			}
+			if ($c['laneMedian'] === null) {
+				$o[] = '<text class="rpt-mark" x="' . ($label + 8) . '" y="' . $y . '" dy="0.35em">no pit lane times from Red Mist</text>';
+			}
+			foreach ($c['stops'] as $s) {
+				if ($s['pitLane'] === null) {
+					continue;
+				}
+				$tip = '#' . $c['n'] . ' · lap ' . $s['lap'] . ' · ' . Race::duration((int) $s['pitLane']) . ' in the pit lane · cost ' . Race::duration((int) $s['cost'])
+					. ($s['caution'] ? ' · under caution' : ' · under green') . ($s['swap'] ? ' · driver change' . (!empty($s['driverAfter']) ? ' to ' . $s['driverAfter'] : '') : '');
+				$x = $sx((int) $s['pitLane']);
+				if ($s['pitLane'] > $cap) {
+					$mark = '<path class="rpt-pit-over" d="M' . self::n($x + 2) . ' ' . ($y - 6) . 'l9 6l-9 6z" style="fill:' . $colour . '"/>';
+				} else {
+					$mark = '<circle class="rpt-pit-dot' . ($s['swap'] ? '' : ' rpt-pit-ring') . '" cx="' . self::n($x) . '" cy="' . $y . '" r="5" style="' . ($s['swap'] ? 'fill:' : 'stroke:') . $colour . '"/>';
+				}
+				$o[] = '<g class="rpt-pit-stop"><title>' . e($tip) . '</title><circle class="rpt-hit" cx="' . self::n(min($x, $label + $plotW + 6)) . '" cy="' . $y . '" r="10"/>' . $mark . '</g>';
+			}
+		}
+		$aria = 'Pit lane time of each stop, ' . implode(', ', array_map(fn ($c) => '#' . $c['n'], $pits['cars']));
+		return '<svg class="rpt-svg rpt-pits" viewBox="0 0 ' . self::W . ' ' . $height . '" role="img" aria-label="' . e($aria) . '">' . implode('', $o) . '</svg>';
+	}
+
 	/** "Driver 979-2" stays; "Valentino Mancinelli" becomes "V. Mancinelli" to fit a bar. */
 	private static function short(string $name): string {
 		$parts = preg_split('/\s+/', trim($name));

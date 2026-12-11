@@ -2466,6 +2466,25 @@ tr.rpt-fast-row th, tr.rpt-fast-row td { background: var(--green-tint); }
 tr.rpt-ours-row td, tr.rpt-ours-row th { background: var(--green-tint); }
 .rpt-stop { display: inline-block; margin: 1px 8px 1px 0; white-space: nowrap; font: 0.78rem var(--mono); }
 .rpt-stop-caution { background: var(--yellow-tint); border-radius: var(--radius); padding: 0 4px; }
+/* Pit stops compared (RaceChart::pitStops and the lined-up table): a dot per stop, filled for a driver change. */
+.rpt-pits { min-width: 640px; }
+.rpt-svg .rpt-pit-row { stroke-opacity: 0.6; }
+.rpt-pit-dot { stroke: var(--bg); stroke-width: 2; }
+.rpt-pit-ring { fill: var(--bg); stroke-width: 2; }
+.rpt-pit-over { stroke: var(--bg); stroke-width: 1; }
+.rpt-pit-median { stroke: var(--text); stroke-width: 2; }
+.rpt-pit-class { stroke: var(--text-2); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.rpt-svg .rpt-hit { fill: transparent; }
+.rpt-pit-stop:hover .rpt-pit-dot, .rpt-pit-stop:hover .rpt-pit-over { stroke: var(--text); }
+.rpt-key-dot::before { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--k, var(--text-2)); }
+.rpt-key-ring::before { box-sizing: border-box; width: 10px; height: 10px; border: 2px solid var(--k, var(--text-2)); border-radius: 50%; }
+.rpt-key-tick::before { width: 0; height: 14px; border: 0; border-left: 2px solid var(--text); }
+.rpt-key-class::before { width: 0; height: 14px; border: 0; border-left: 2px dashed var(--text-2); }
+.rpt-pit-line td { vertical-align: top; }
+.rpt-pit-line td:first-child { white-space: nowrap; }
+.rpt-pit-cell { display: block; white-space: nowrap; font: 0.78rem var(--mono); }
+.rpt-pit-cell.rpt-stop-caution { display: inline-block; margin: 1px 0; }
+tr.rpt-pit-class-row td { color: var(--text-2); border-top: 1px solid var(--line-strong); font-variant-numeric: tabular-nums; }
 @media print {
 	:root {
 		--rpt-0: #257de0; --rpt-1: #f47230; --rpt-2: #00b894; --rpt-3: #f2a600;
@@ -2488,4 +2507,8 @@ tr.rpt-ours-row td, tr.rpt-ours-row th { background: var(--green-tint); }
 	.rpt-svg .rpt-stint-text, .rpt-svg .rpt-ours { fill: #000; }
 	.rpt-svg .rpt-row-label { fill: #333; }
 	.rpt-stop-caution { background: #f6eec8; }
+	.rpt-pit-dot, .rpt-pit-over { stroke: #fff; }
+	.rpt-pit-ring { fill: #fff; }
+	.rpt-pit-median { stroke: #000; }
+	.rpt-pit-class { stroke: #666; }
 }
