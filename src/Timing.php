@@ -283,10 +283,16 @@ final class Timing {
 		return $t === '0' ? '' : mb_substr($t, 0, 80);
 	}
 
+	/** A stored class best more than this much quicker than a vetted one can't have been a real lap. */
+	public const JUNK_CLASS = 0.85;
+
 	/**
 	 * Keep the best lap in our class for a timing session (for the debrief):
-	 * {class, ms, car, name} as the browser saw it. Only ever improves, so a
-	 * screen that joined late can't replace it with a slower one.
+	 * {class, ms, car, name, vetted} as the browser saw it. Only ever improves, so a
+	 * screen that joined late can't replace it with a slower one. The exception:
+	 * a vetted best (the browser has set aside laps no car ran, rmonitor.js
+	 * screenLaps) replaces a stored one more than JUNK_CLASS quicker than it, which
+	 * was a timing glitch (a 2-second lap) kept before it could be caught.
 	 */
 	public function classBest(string $sessionKey, ?string $sessionName, mixed $best): void {
 		if (!is_array($best) || !is_numeric($best['ms'] ?? null) || $best['ms'] < 1000 || $best['ms'] > 86_400_000 || trim((string) ($best['car'] ?? '')) === '') {
@@ -296,9 +302,9 @@ final class Timing {
 			'INSERT INTO timing_class_bests (id, team_id, session_key, session_name, class_name, best_ms, best_car, best_name, created_at, updated_at)
 			 VALUES (:id, :team_id, :session, :sname, :class, :ms, :car, :name, UTC_TIMESTAMP(), UTC_TIMESTAMP())
 			 ON DUPLICATE KEY UPDATE
-				best_car = IF(VALUES(best_ms) < best_ms, VALUES(best_car), best_car),
-				best_name = IF(VALUES(best_ms) < best_ms, VALUES(best_name), best_name),
-				best_ms = LEAST(best_ms, VALUES(best_ms)),
+				best_car = IF(VALUES(best_ms) < best_ms OR (:vetted1 AND best_ms < VALUES(best_ms) * :junk1), VALUES(best_car), best_car),
+				best_name = IF(VALUES(best_ms) < best_ms OR (:vetted2 AND best_ms < VALUES(best_ms) * :junk2), VALUES(best_name), best_name),
+				best_ms = IF(:vetted3 AND best_ms < VALUES(best_ms) * :junk3, VALUES(best_ms), LEAST(best_ms, VALUES(best_ms))),
 				session_name = COALESCE(VALUES(session_name), session_name), updated_at = UTC_TIMESTAMP()',
 			[
 				'id' => Uuid::v7(), 'session' => $sessionKey, 'sname' => $sessionName,
@@ -306,8 +312,18 @@ final class Timing {
 				'ms' => (int) $best['ms'],
 				'car' => mb_substr(trim((string) $best['car']), 0, 10),
 				'name' => mb_substr(trim((string) ($best['name'] ?? '')), 0, 120) ?: null,
-			],
+			] + self::junkParams(!empty($best['vetted'])),
 		);
+	}
+
+	/** The vetted flag and junk ratio, once per use in classBest()'s statement (PDO doesn't reuse a named parameter). */
+	private static function junkParams(bool $vetted): array {
+		$out = [];
+		foreach ([1, 2, 3] as $n) {
+			$out['vetted' . $n] = $vetted ? 1 : 0;
+			$out['junk' . $n] = self::JUNK_CLASS;
+		}
+		return $out;
 	}
 
 	/** How long before its start and after its planned end (ms) a sheet's session counts as on. */
