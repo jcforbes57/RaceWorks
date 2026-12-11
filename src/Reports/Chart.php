@@ -44,7 +44,9 @@ final class Chart {
 		$sy = fn (float $y): float => $plotB - ($y - $lo) / ($hi - $lo) * ($plotB - self::T);
 
 		$o = [];
-		// Sessions as bands, every other one shaded, named inside the top edge.
+		// Sessions as bands, every other one shaded, named inside the top edge (a name that would run into
+		// the last one, a stint a lap or two long, is left off rather than drawn over it).
+		$nameEnd = -INF;
 		foreach ($report['bands'] as $i => $b) {
 			if (count($report['bands']) < 2) {
 				break;
@@ -54,8 +56,10 @@ final class Chart {
 			if ($i % 2 === 1) {
 				$o[] = '<rect class="rpt-band" x="' . self::n($x1) . '" y="' . self::T . '" width="' . self::n($x2 - $x1) . '" height="' . self::n($plotB - self::T) . '"/>';
 			}
-			if (!$chart['steps']) {
-				$o[] = '<text class="rpt-band-name" x="' . self::n($x1 + 4) . '" y="' . (self::T + 11) . '">' . e(mb_strimwidth($b['name'], 0, max(4, (int) (($x2 - $x1) / 6)), '…')) . '</text>';
+			$name = mb_strimwidth($b['name'], 0, (int) (($x2 - $x1 - 4) / 6.5), '…');
+			if (!$chart['steps'] && $x1 + 4 >= $nameEnd && mb_strlen($name) >= 3) {
+				$o[] = '<text class="rpt-band-name" x="' . self::n($x1 + 4) . '" y="' . (self::T + 11) . '">' . e($name) . '</text>';
+				$nameEnd = $x1 + 4 + mb_strlen($name) * 6.5 + 6;
 			}
 		}
 		// Grid and y labels.

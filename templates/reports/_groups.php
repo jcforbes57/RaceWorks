@@ -19,7 +19,7 @@ $fastXs = array_flip(Chart::fastMarks($report));
 	<p class="hint">Left out as no reading (a sensor reading outside its channel's valid range, which the layout sets): <?= e(implode(', ', array_map(fn ($n) => $n['name'] . ' ' . plural($n['count'], 'lap') . ' (' . ($n['max'] !== null && $n['min'] !== null ? (string) $n['min'] . '–' . (string) $n['max'] : ($n['max'] !== null ? 'over ' . (string) $n['max'] : 'under ' . (string) $n['min'])) . ($n['unit'] !== '' ? ' ' . $n['unit'] : '') . ')', $report['no_reading']))) ?>.</p>
 <?php endif; ?>
 <?php if ($report['set_aside']): ?>
-	<p class="hint">Set aside as timing glitches (under half the session's typical lap): <?= e(implode(', ', array_map(fn ($j) => $j['label'] . ' ' . Builder::format($j['seconds'], null, true), $report['set_aside']))) ?>.</p>
+	<p class="hint">Set aside as timing glitches (under half the session's typical lap): <?= e(implode(', ', array_map(fn ($j) => $j['label'] . ' ' . Builder::format($j['seconds'], null, true) . (($j['name'] ?? $report['lap_time']) !== $report['lap_time'] ? ' (' . $j['name'] . ')' : ''), $report['set_aside']))) ?>.</p>
 <?php endif; ?>
 <?php if (!$report['groups']): ?>
 	<p class="empty">None of the layout's channels are in this export.</p>

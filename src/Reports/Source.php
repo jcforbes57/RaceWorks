@@ -46,7 +46,16 @@ final class Source {
 		$all = [];
 		$columns = [];
 		$lastLap = 0;
+		$unnumbered = 0;
 		foreach ($runs as $i => $run) {
+			// A row with no lap number in a run that numbers its laps isn't a lap (engine on to the first
+			// line crossing: a 0:00 lap at walking pace): left out, and counted. One named as a lap stays.
+			$numbered = array_filter($run['rows'], fn ($r) => $r['lap'] !== null);
+			if ($numbered) {
+				$keep = array_values(array_filter($run['rows'], fn ($r) => $r['lap'] !== null || preg_match(Builder::NAMED_LAP, (string) $r['label'])));
+				$unnumbered += count($run['rows']) - count($keep);
+				$run['rows'] = $keep;
+			}
 			// A run numbered from 1 again moves on past the last; one the logger kept counting stays as it is.
 			$laps = array_values(array_filter(array_column($run['rows'], 'lap'), fn ($l) => $l !== null));
 			$offset = $laps && min($laps) <= $lastLap ? $lastLap - min($laps) + 1 : 0;
@@ -62,7 +71,7 @@ final class Source {
 		$sources = array_values(array_unique(array_column($runs, 'source')));
 		return ['name' => (string) $plan['name'], 'columns' => array_values(array_unique($columns)), 'rows' => $all,
 			'source' => count($sources) === 1 ? $sources[0] : plural(count($sources), 'file'), 'plan_id' => (string) $plan['id'],
-			'from' => $from, 'stints' => $stints, 'uploads' => $uploads];
+			'from' => $from, 'stints' => $stints, 'uploads' => $uploads, 'unnumbered' => $unnumbered];
 	}
 
 	/**
