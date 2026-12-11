@@ -5,6 +5,7 @@ $tabs = [
 	'overview' => [$base, 'Overview'],
 	'roster' => [$base . '/roster', 'Roster'],
 	'schedule' => [$base . '/schedule', 'Schedule'],
+	'setups' => [$base . '/setups', 'Setups'],
 	'logistics' => [$base . '/logistics', 'Logistics'],
 	'doc' => [$base . '/doc', 'Team doc'],
 	'notes' => [$base . '/notes', 'Notes'],

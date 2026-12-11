@@ -607,6 +607,28 @@ $diff = \RaceWorks\SetupSheet::diff($sheet, $before, $after);
 check(count($diff) === 2, 'diff finds exactly the changed values');
 check($diff[0]['slot'] === 'FL' && abs($diff[0]['delta'] + 0.2) < 1e-9, 'diff reports the corner and the numeric change');
 check(\RaceWorks\SetupSheet::formatDelta(-0.2) === '−0.2' && \RaceWorks\SetupSheet::formatDelta(1.0) === '+1', 'deltas read like a setup sheet');
+$spSheet = \RaceWorks\SetupSheet::parse("## Alignment\nCamber | deg | corners\nCaster | deg | axle\n## Aero\nRear wing | deg | rear\nSplitter | | front\nGurney | mm\n## Weights\nBallast | kg");
+check($spSheet[1]['fields'][0]['layout'] === 'single' && $spSheet[1]['fields'][0]['place'] === 'rear' && $spSheet[1]['fields'][1]['place'] === 'front' && $spSheet[1]['fields'][2]['place'] === '', 'setup template: a one-value field can be placed at the front or rear of the car');
+$spCar = \RaceWorks\SetupSheet::onCar($spSheet);
+check(array_column(array_column($spCar['corners']['RL'], 'field'), 'label') === ['Camber'] && $spCar['corners']['RL'][0]['slot'] === 'RL', 'printed sheet: each corner box lists the corner fields with that corner\'s value');
+check(array_map(fn ($x) => $x['field']['label'] . ':' . $x['slot'], $spCar['front']) === ['Caster:F', 'Splitter:'] && array_map(fn ($x) => $x['field']['label'] . ':' . $x['slot'], $spCar['rear']) === ['Caster:R', 'Rear wing:'], 'printed sheet: axle fields split front and rear; placed fields go to their end of the car');
+check(array_column($spCar['rest'], 'title') === ['Aero', 'Weights'] && array_column($spCar['rest'][0]['fields'], 'label') === ['Gurney'], 'printed sheet: the other one-value fields stay with their sections, under the car');
+$spMerged = \RaceWorks\SetupSheet::merge([\RaceWorks\SetupSheet::parse("## Alignment\nCamber | deg | corners"), \RaceWorks\SetupSheet::parse("## Alignment\nCamber | deg | corners\nToe | mm | corners\n## Weights\nBallast | kg")]);
+check(array_map(fn ($sec) => $sec['title'] . ':' . implode(',', array_column($sec['fields'], 'label')), $spMerged) === ['Alignment:Camber,Toe', 'Weights:Ballast'], 'setups side by side: two templates make one sheet, shared fields once, the rest added to their sections');
+$spAlong = \RaceWorks\SetupSheet::changesAlong($spSheet, [
+	['alignment.camber' => ['FL' => '-4.1', 'RL' => '-3.3'], 'aero.rear-wing' => '7'],
+	['alignment.camber' => ['FL' => '-4.13']],                                     // a tech check: camber only
+	['alignment.camber' => ['FL' => '-4.13', 'RL' => '-3.3'], 'aero.rear-wing' => '8', 'weights.ballast' => '20'],
+]);
+check($spAlong[0] === [] && $spAlong[1] === ['alignment.camber|FL' => '-4.1'] && $spAlong[2] === ['aero.rear-wing|' => '7'], 'setups side by side: a change is a value unlike the last one recorded for that cell; blanks and first values are not changes');
+$spKinds = \RaceWorks\SetupSheet::changesAlong($spSheet, [
+	['alignment.camber' => ['FL' => '-4.1'], 'aero.rear-wing' => '7'],   // setup
+	['alignment.camber' => ['FL' => '-4.13']],                           // tech: measured, never highlighted
+	['alignment.camber' => ['FL' => '-4.0']],                            // setdown: against the setup
+	['alignment.camber' => ['FL' => '-4.1'], 'aero.rear-wing' => '8'],   // setup: against the setup, not the setdown
+	['alignment.camber' => ['FL' => '-3.9']],                            // setdown: against the newest setup
+], ['setup', 'tech', 'setdown', 'setup', 'setdown']);
+check($spKinds[1] === [] && $spKinds[2] === ['alignment.camber|FL' => '-4.1'] && $spKinds[3] === ['aero.rear-wing|' => '7'] && $spKinds[4] === ['alignment.camber|FL' => '-4.1'], 'setups side by side: tech checks show no changes and aren\'t compared against; a setdown is compared with its setup, and the next setup with the setup, not the setdown');
 
 // ── Fuel jugs (the "Pit stop gas jug weights" sheet's own numbers) ───────────
 $lb = fn (float $v) => Units::toKg($v, 'lb');
@@ -5420,6 +5442,31 @@ foreach (['sessions' => '/events/e9/schedule?x=1#mileage', 'strategy' => '/event
 	$ssRes = \RaceWorks\Core\Router::call($ssRoute['handler'], $ssReq, $ssRoute['params']);
 	check($ssRes->status === 301 && str_ends_with((string) $ssRes->headers['Location'], $ssTo), "routes: /events/{id}/{$ssOld} forwards to the Schedule tab");
 }
+
+// ── An event's setups side by side ───────────────────────────────────────────
+$esEvent = $a->insert('events', ['name' => 'ES', 'start_date' => '2026-11-20', 'end_date' => '2026-11-22']);
+$esTpl = $a->insert('setup_templates', ['name' => 'ES sheet', 'definition' => "## Alignment\nCamber | deg | corners\n## Aero\nRear wing | deg | rear\nGurney | mm"]);
+$esIds = [];
+foreach ([['Setup 1', 'setup', '{"alignment.camber":{"FL":"-4.1","FR":"-4.1"},"aero.rear-wing":"7"}', '2030-11-20 09:00:00'], ['Tech', 'tech', '{"alignment.camber":{"FL":"-4.13"}}', '2030-11-20 10:00:00'], ['Setup 2', 'setup', '{"alignment.camber":{"FL":"-4.13","FR":"-4.1"},"aero.rear-wing":"8"}', '2030-11-20 14:00:00']] as [$esName, $esKind, $esVals, $esAt]) {
+	$esIds[] = $a->insert('setups', ['asset_id' => $car, 'template_id' => $esTpl, 'event_id' => $esEvent, 'name' => $esName, 'kind' => $esKind, 'values_json' => $esVals, 'created_at' => $esAt]);
+}
+$esPage = (new \RaceWorks\Controllers\EventsController())->setups(new \RaceWorks\Core\Request('GET', '/x'), $esEvent);
+check(strpos($esPage, '>Setup 1<') < strpos($esPage, '>Tech<') && strpos($esPage, '>Tech<') < strpos($esPage, '>Setup 2<') && substr_count($esPage, 'colspan="2" class="es-first') >= 3, 'event setups tab: the car\'s setups at the event as columns, oldest first');
+check(substr_count($esPage, 'es-changed') === 2 && str_contains($esPage, 'title="was -4.1"') && str_contains($esPage, 'title="was 7"'), 'event setups tab: changed values highlighted with what they were');
+check(str_contains($esPage, 'class="es-blank"') && str_contains($esPage, '>Gurney<'), 'event setups tab: a row no setup filled in is kept on screen, marked to leave off the printout');
+$esNone = $a->insert('events', ['name' => 'ES none', 'start_date' => '2026-11-20', 'end_date' => '2026-11-20']);
+check(str_contains((new \RaceWorks\Controllers\EventsController())->setups(new \RaceWorks\Core\Request('GET', '/x'), $esNone), 'No setups recorded for this event yet'), 'event setups tab: an event with no setups says so');
+$esPrint = (new \RaceWorks\Controllers\SetupsController())->print(new \RaceWorks\Core\Request('GET', '/x'), $esIds[2]);
+check(str_contains($esPrint, 'class="setup-car"') && preg_match('/sp-fl.*Camber.*-4\.13.*sp-rear.*Rear wing.*>8</s', $esPrint) === 1, 'printed setup sheet: the car drawn, each corner\'s values beside it, the rear wing at the rear');
+$esTpl2 = $a->insert('setup_templates', ['name' => 'AAA first sheet', 'definition' => "## X\nY | mm"]);
+$esCar2 = $a->insert('assets', ['kind' => 'car', 'nickname' => 'ES2']);
+check((new \RaceWorks\Controllers\SetupsController())->templateFor($car) === $esTpl && (new \RaceWorks\Controllers\SetupsController())->templateFor($esCar2) === (string) $a->value('SELECT id FROM setup_templates WHERE team_id = :team_id ORDER BY created_at LIMIT 1'), 'new setup: a car starts on the template its last setup used; a car with none on the team\'s first');
+$a->delete('assets', $esCar2);
+foreach ($esIds as $esId) { $a->delete('setups', $esId); }
+$a->delete('setup_templates', $esTpl);
+$a->delete('setup_templates', $esTpl2);
+$a->delete('events', $esEvent);
+$a->delete('events', $esNone);
 
 // ── Session data reports: the pages, and a layout's cars ─────────────────────
 $drPlan = $a->insert('strategy_plans', ['name' => 'Report Q', 'race_start_at' => '2026-12-05 10:00:00'] + $ssPlanBase);

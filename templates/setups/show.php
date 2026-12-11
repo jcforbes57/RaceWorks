@@ -6,7 +6,8 @@ use RaceWorks\SetupSheet;
 	'meta' => e(fmt_dt($setup['created_at'], null, 'D M j, Y g:i A')) . ($setup['author'] ? ' by ' . e($setup['author']) : '')
 		. ($setup['event_name'] ? '<span class="sep">/</span><a href="' . e(url('/events/' . $setup['event_id'])) . '">' . e($setup['event_name']) . '</a>' : '')
 		. '<span class="sep">/</span>' . e($setup['template_name']),
-	'actions' => '<a class="btn" href="' . e(url('/setups/' . $setup['id'] . '/print')) . '" target="_blank" rel="noopener">Print</a>'
+	'actions' => ($setup['event_id'] ? '<a class="btn" href="' . e(url('/events/' . $setup['event_id'] . '/setups', ['car' => $setup['asset_id']])) . '">All setups at ' . e($setup['event_name']) . '</a>' : '')
+		. '<a class="btn" href="' . e(url('/setups/' . $setup['id'] . '/print')) . '" target="_blank" rel="noopener">Print</a>'
 		. (can('setups.edit') ? '<a class="btn btn-primary" href="' . e(url('/setups/new', ['based_on' => $setup['id']])) . '">Make a change</a>' : ''),
 ]) ?>
 

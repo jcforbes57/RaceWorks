@@ -15,7 +15,7 @@ return [
 		'conditions' => ['label' => 'Measured with', 'max' => 255, 'wide' => true, 'placeholder' => 'No fuel (tank and pot drained), ARBs disconnected, driver weight in',
 			'help' => 'Shown on every setup from this sheet, and the default for new ones.'],
 		'definition' => ['label' => 'Fields', 'type' => 'textarea', 'required' => true, 'wide' => true, 'rows' => 26,
-			'help' => '"## Section" starts a section. Then one field per line:  Label | unit | corners  (or axle, or leave blank for one value). Renaming a field starts a new history for it.'],
+			'help' => '"## Section" starts a section. Then one field per line:  Label | unit | corners  (or axle; or front or rear for one value drawn at that end of the printed car; or leave blank for one value listed under the car). Renaming a field starts a new history for it.'],
 	],
 	'defaults' => fn () => ['name' => 'Standard sheet', 'definition' => \RaceWorks\SetupSheet::DEFAULT_TEMPLATE],
 	'prepare' => function (array $data, ?array $row, ?array $parent, array &$errors): array {
