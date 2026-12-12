@@ -24,6 +24,7 @@ final class ResourceController {
 		$def = Resources::get($name);
 		require_can($def['perm']);
 		$parent = $this->parent($def, (string) $request->input($def['parent']['key'] ?? '_none', ''));
+		self::guard($def, null, $parent);
 		$fields = ($def['fields'])(null, $parent);
 		$ctx = form_ctx(isset($def['zone']) ? ($def['zone'])($parent, null) : null);
 		$errors = [];
@@ -69,6 +70,7 @@ final class ResourceController {
 		$row = scope()->findOrFail($def['table'], $id);
 		$parentKey = $def['parent']['key'] ?? null;
 		$parent = $parentKey ? $this->parent($def, (string) ($row[$parentKey] ?? '')) : null;
+		self::guard($def, $row, $parent);
 		$fields = ($def['fields'])($row, $parent);
 		$ctx = form_ctx(isset($def['zone']) ? ($def['zone'])($parent, $row) : null);
 		$errors = [];
@@ -129,6 +131,7 @@ final class ResourceController {
 	 * the page to go to after].
 	 */
 	private static function deleteRow(array $def, array $row, ?array $parent): array {
+		self::guard($def, $row, $parent);
 		$blocked = isset($def['delete_check']) ? ($def['delete_check'])($row) : null;
 		if ($blocked !== null) {
 			return [$blocked, null];
@@ -212,6 +215,16 @@ final class ResourceController {
 	public const BULK_MAX = 60;
 
 	/**
+	 * A resource's 'guard' (row, parent) throws when this person may not add, change or delete the row at all, even
+	 * with the resource's permission: e.g. a shared track, which only a RaceWorks admin changes.
+	 */
+	private static function guard(array $def, ?array $row, ?array $parent): void {
+		if (isset($def['guard'])) {
+			($def['guard'])($row, $parent);
+		}
+	}
+
+	/**
 	 * Child records arrive with their parent's id (?event_id=...). Check it
 	 * belongs to this team before anything else touches it.
 	 */
@@ -243,7 +256,7 @@ final class ResourceController {
 			$data[$def['parent']['key']] = $parent['id'];
 		}
 		if (isset($def['prepare'])) {
-			$data = ($def['prepare'])($data, $row, $parent, $errors);
+			$data = ($def['prepare'])($data, $row, $parent, $errors, $extra);
 		}
 		return [$data, $extra];
 	}

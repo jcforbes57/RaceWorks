@@ -35,7 +35,7 @@ final class TrackApiController {
 				$eventId = (string) $s->value('SELECT event_id FROM strategy_plans WHERE team_id = :team_id AND id = :id', ['id' => $planId]);
 			}
 			$trackId = $eventId === '' ? null : $s->value('SELECT track_id FROM events WHERE team_id = :team_id AND id = :id', ['id' => $eventId]);
-			$track = $trackId ? $s->find('tracks', (string) $trackId) : null;
+			$track = \RaceWorks\Tracks::find($s, $trackId ? (string) $trackId : null);
 			return $track === null
 				? Response::error('No track for that event or run sheet.', 404)
 				: $this->full($s, $track);
@@ -44,7 +44,9 @@ final class TrackApiController {
 		foreach ($s->all(
 			'SELECT t.*, (SELECT COUNT(*) FROM track_sector_marks m WHERE m.team_id = t.team_id AND m.track_id = t.id) AS marks,
 			        (SELECT COUNT(*) FROM track_corners c WHERE c.team_id = t.team_id AND c.track_id = t.id AND c.confirmed = 1) AS corners
-			 FROM tracks t WHERE t.team_id = :team_id ORDER BY t.name'
+			 FROM tracks t WHERE ' . \RaceWorks\Tracks::visible() . '
+			 AND NOT (t.is_shared = 1 AND EXISTS (SELECT 1 FROM tracks c WHERE c.team_id = :team_id AND c.copied_from = t.id))
+			 ORDER BY t.name'
 		) as $t) {
 			$tracks[] = ['id' => $t['id'], 'slug' => TrackSectors::slugOf($t), 'name' => $t['name'], 'boundaries' => (int) $t['marks'], 'corners' => (int) $t['corners']];
 		}

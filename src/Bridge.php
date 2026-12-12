@@ -87,7 +87,7 @@ final class Bridge {
 		$events = [];
 		$rows = $this->s->all(
 			'SELECT e.id, e.name, e.start_date, e.end_date, e.race_monitor_race, e.redmist_event, e.track_id, t.name AS track_name, t.short_name AS track_short, COALESCE(t.timezone, tm.timezone) AS zone
-			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id JOIN teams tm ON tm.id = e.team_id
+			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id AND (t.team_id = e.team_id OR t.is_shared = 1) JOIN teams tm ON tm.id = e.team_id
 			 WHERE e.team_id = :team_id AND e.start_date <= DATE_ADD(UTC_DATE(), INTERVAL 3 DAY) AND e.end_date >= DATE_SUB(UTC_DATE(), INTERVAL 3 DAY)
 			 ORDER BY e.start_date, e.id',
 		);
@@ -419,7 +419,7 @@ final class Bridge {
 		}
 		$events = $this->redmistEvents[$id] ??= $this->s->all(
 			'SELECT e.id, e.start_date, e.end_date, e.race_monitor_race, e.redmist_event, COALESCE(t.timezone, tm.timezone) AS zone
-			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id JOIN teams tm ON tm.id = e.team_id
+			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id AND (t.team_id = e.team_id OR t.is_shared = 1) JOIN teams tm ON tm.id = e.team_id
 			 WHERE e.team_id = :team_id AND e.redmist_event = :id',
 			['id' => $id],
 		);
@@ -437,7 +437,7 @@ final class Bridge {
 		}
 		return $this->raceEvents[$race] ??= $this->s->all(
 			'SELECT e.id, e.start_date, e.end_date, COALESCE(t.timezone, tm.timezone) AS zone
-			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id JOIN teams tm ON tm.id = e.team_id
+			 FROM events e LEFT JOIN tracks t ON t.id = e.track_id AND (t.team_id = e.team_id OR t.is_shared = 1) JOIN teams tm ON tm.id = e.team_id
 			 WHERE e.team_id = :team_id AND e.race_monitor_race = :race',
 			['race' => $race],
 		);

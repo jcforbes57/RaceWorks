@@ -21,7 +21,7 @@ final class CurrentEvent {
 			'SELECT en.race_number, e.id AS event_id, e.track_id, e.start_date, e.end_date, COALESCE(NULLIF(t.timezone, \'\'), tm.timezone) AS zone
 			 FROM event_entries en
 			 JOIN events e ON e.id = en.event_id AND e.team_id = en.team_id
-			 LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id
+			 LEFT JOIN tracks t ON t.id = e.track_id AND (t.team_id = e.team_id OR t.is_shared = 1)
 			 JOIN teams tm ON tm.id = e.team_id
 			 WHERE en.team_id = :team_id AND en.asset_id = :a
 			   AND e.start_date <= DATE_ADD(DATE(:d), INTERVAL 3 DAY) AND e.end_date >= DATE_SUB(DATE(:d), INTERVAL 3 DAY)

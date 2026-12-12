@@ -94,7 +94,7 @@ final class ChecklistsController {
 			'SELECT en.*, a.nickname FROM event_entries en JOIN assets a ON a.id = en.asset_id WHERE en.team_id = :team_id AND en.id = :id',
 			['id' => $list['entry_id']],
 		) : null;
-		$track = $event && $event['track_id'] ? scope()->find('tracks', $event['track_id']) : null;
+		$track = $event ? \RaceWorks\Tracks::find(scope(), $event['track_id']) : null;
 		return view('checklists/show', [
 			'title' => $list['title'],
 			'nav' => 'jobs',

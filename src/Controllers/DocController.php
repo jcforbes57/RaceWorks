@@ -72,8 +72,8 @@ final class DocController {
 	/** Everything the document template needs, gathered in one place. */
 	public static function data(Scope $s, array $event): array {
 		$p = ['event' => $event['id']];
-		$event['track'] = $event['track_id'] ? $s->find('tracks', $event['track_id']) : null;
-		$event['layout'] = $event['layout_id'] ? $s->find('track_layouts', $event['layout_id']) : null;
+		$event['track'] = \RaceWorks\Tracks::find($s, $event['track_id']);
+		$event['layout'] = \RaceWorks\Tracks::layout($s, $event['layout_id']);
 		$event['series'] = $event['series_id'] ? $s->find('series', $event['series_id']) : null;
 		$event['zone'] = $event['track']['timezone'] ?? tz();
 		// Forecast for each day of the event (Open-Meteo, up to 16 days ahead).

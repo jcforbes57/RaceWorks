@@ -242,7 +242,7 @@ final class Live {
 			['a' => $car['id'], 'now' => Convert::dt($nowMs), 'since' => Convert::dt($nowMs - 1_800_000)],
 		));
 		$track = $entry['track_id'] ?? null;
-		$trackName = $track === null ? null : $s->one('SELECT name, short_name FROM tracks WHERE team_id = :team_id AND id = :t', ['t' => $track]);
+		$trackName = $track === null ? null : $s->one('SELECT name, short_name FROM tracks t WHERE ' . Tracks::visible() . ' AND t.id = :t', ['t' => $track]);
 
 		return [
 			'v' => self::VERSION,
