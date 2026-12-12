@@ -118,6 +118,10 @@ return function (Router $r): void {
 	$r->get('/tracks/{id}/sectors', [TracksController::class, 'sectors']);
 	$r->get('/tracks/{id}/sectors.json', [TracksController::class, 'sectorsJson']);
 	$r->post('/tracks/{id}/sectors', [TracksController::class, 'saveSectors'], ['perm' => 'core.edit']);
+	$r->post('/tracks/{id}/copy', [TracksController::class, 'copy'], ['perm' => 'core.edit']);
+	$r->post('/tracks/{id}/switch', [TracksController::class, 'switchTo'], ['perm' => 'core.edit']);
+	$r->get('/tracks/{id}/team', [TracksController::class, 'team'], ['perm' => 'core.edit']);
+	$r->post('/tracks/{id}/team', [TracksController::class, 'team'], ['perm' => 'core.edit']);
 	$r->get('/series', [TracksController::class, 'series']);
 
 	$r->get('/people', [PeopleController::class, 'index']);

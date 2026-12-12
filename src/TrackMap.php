@@ -39,7 +39,7 @@ final class TrackMap {
 	 */
 	public static function forPlan(Scope $s, array $plan, int $nowMs): array {
 		$event = $s->one('SELECT track_id FROM events WHERE team_id = :team_id AND id = :id', ['id' => $plan['event_id']]);
-		$track = !empty($event['track_id']) ? $s->one('SELECT id, name, short_name FROM tracks WHERE team_id = :team_id AND id = :t', ['t' => $event['track_id']]) : null;
+		$track = !empty($event['track_id']) ? $s->one('SELECT id, name, short_name FROM tracks t WHERE ' . Tracks::visible() . ' AND t.id = :t', ['t' => $event['track_id']]) : null;
 		$assetId = $plan['entry_id'] ? $s->value('SELECT asset_id FROM event_entries WHERE team_id = :team_id AND id = :id', ['id' => $plan['entry_id']]) : null;
 		$car = $assetId ? self::latestFix($s, (string) $assetId, $nowMs) : null;
 

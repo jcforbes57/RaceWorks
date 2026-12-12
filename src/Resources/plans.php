@@ -79,7 +79,7 @@ return [
 		// Mode from ?mode= (the "New run sheet" links can pass it), else race.
 		$mode = $request ? (string) $request->query('mode', '') : '';
 		$length = $parent['layout_id']
-			? scope()->value('SELECT length_km FROM track_layouts WHERE id = :id AND team_id = :team_id', ['id' => $parent['layout_id']])
+			? (Tracks::layout(scope(), $parent['layout_id'])['length_km'] ?? null)
 			: null;
 		$entries = Lookup::entries($parent['id']);
 		// Tire method settings carry over from this event's latest run sheet;

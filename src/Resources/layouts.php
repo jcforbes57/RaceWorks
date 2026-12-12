@@ -11,6 +11,8 @@ return [
 	'label' => 'layout',
 	'perm' => 'core.edit',
 	'parent' => ['key' => 'track_id', 'table' => 'tracks'],
+	// A shared track's layouts are changed only by a RaceWorks admin, like the track (Tracks::requireEditable).
+	'guard' => fn (?array $row, ?array $parent) => $parent === null ? null : Tracks::requireEditable($parent + ['own' => true]),
 	'fields' => fn () => [
 		'name' => ['label' => 'Layout name', 'required' => true, 'max' => 80, 'placeholder' => 'Full course'],
 		'length_km' => ['label' => 'Length', 'type' => 'distance', 'required' => true, 'decimals' => 3],

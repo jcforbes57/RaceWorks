@@ -21,7 +21,7 @@ final class RaceMonitorController {
 		if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $start) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $end)) {
 			return Response::error('Set the event\'s first and last day first.', 422);
 		}
-		$track = $request->str('track_id') === '' ? null : scope()->one('SELECT name, short_name, timezone FROM tracks WHERE id = :id AND team_id = :team_id', ['id' => $request->str('track_id')]);
+		$track = $request->str('track_id') === '' ? null : scope()->one('SELECT name, short_name, timezone FROM tracks t WHERE t.id = :id AND ' . \RaceWorks\Tracks::visible(), ['id' => $request->str('track_id')]);
 		$series = $request->str('series_id') === '' ? null : scope()->one('SELECT name, short_name FROM series WHERE id = :id AND team_id = :team_id', ['id' => $request->str('series_id')]);
 		$zone = $track['timezone'] ?? tz();
 		$found = RaceMonitorFinder::races();

@@ -101,14 +101,15 @@ final class TrackSectors {
 		return $short !== '' ? $short : TrackMap::slug((string) $track['name']);
 	}
 
-	/** A track of this team by id, or by slug (short name or full name, as TrackMap::slug writes it). */
+	/** A track the team can see (its own, or shared) by id, or by slug (short name or full name, as TrackMap::slug writes it). */
 	public static function find(Scope $s, string $idOrSlug): ?array {
-		$byId = $s->find('tracks', $idOrSlug);
+		$byId = Tracks::find($s, $idOrSlug);
 		if ($byId !== null) {
 			return $byId;
 		}
 		$slug = TrackMap::slug($idOrSlug);
-		foreach ($s->all('SELECT * FROM tracks WHERE team_id = :team_id ORDER BY name') as $t) {
+		// The team's own first: its copy of a shared track answers to the same slug.
+		foreach ($s->all('SELECT t.* FROM tracks t WHERE ' . Tracks::visible() . ' ORDER BY t.team_id = :team_id DESC, t.name') as $t) {
 			if ($slug !== '' && ($slug === TrackMap::slug((string) $t['short_name']) || $slug === TrackMap::slug((string) $t['name']))) {
 				return $t;
 			}
@@ -123,8 +124,8 @@ final class TrackSectors {
 	 */
 	public static function stored(Scope $s, string $trackId): array {
 		return [
-			'marks' => $s->all('SELECT id, name, sector_name, lat, lon FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t ORDER BY created_at, id', ['t' => $trackId]),
-			'corners' => $s->all('SELECT id, number, name, lat, lon, confirmed FROM track_corners WHERE team_id = :team_id AND track_id = :t ORDER BY number', ['t' => $trackId]),
+			'marks' => $s->all('SELECT id, name, sector_name, lat, lon FROM track_sector_marks WHERE ' . Tracks::childVisible() . ' AND track_id = :t ORDER BY created_at, id', ['t' => $trackId]),
+			'corners' => $s->all('SELECT id, number, name, lat, lon, confirmed FROM track_corners WHERE ' . Tracks::childVisible() . ' AND track_id = :t ORDER BY number', ['t' => $trackId]),
 		];
 	}
 
@@ -155,7 +156,7 @@ final class TrackSectors {
 	 */
 	public static function boundariesFor(Scope $s, string $trackId, ?array $outline): ?array {
 		$flat = $outline !== null ? self::flatten($outline) : null;
-		$rows = $flat !== null ? $s->all('SELECT name, lat, lon FROM track_sector_marks WHERE team_id = :team_id AND track_id = :t', ['t' => $trackId]) : [];
+		$rows = $flat !== null ? $s->all('SELECT name, lat, lon FROM track_sector_marks WHERE ' . Tracks::childVisible() . ' AND track_id = :t', ['t' => $trackId]) : [];
 		if ($flat === null || !$rows) {
 			return null;
 		}
@@ -268,7 +269,7 @@ final class TrackSectors {
 		if ($flat === null) {
 			return [];
 		}
-		$rows = $s->all('SELECT number, name, lat, lon, confirmed FROM track_corners WHERE team_id = :team_id AND track_id = :t', ['t' => $trackId]);
+		$rows = $s->all('SELECT number, name, lat, lon, confirmed FROM track_corners WHERE ' . Tracks::childVisible() . ' AND track_id = :t', ['t' => $trackId]);
 		if (!$rows) {
 			return array_map(fn ($c) => ['number' => $c['number'], 'name' => null, 'frac' => $c['frac'], 'distance_m' => $c['distance_m'], 'confirmed' => false, 'predicted' => true], self::predictedCorners($outline));
 		}

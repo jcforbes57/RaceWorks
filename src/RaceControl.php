@@ -140,7 +140,7 @@ final class RaceControl {
 			}
 			return ['sheet' => $sheet, 'gid' => (string) $chosen[$date], 'tab' => $name ?? 'the chosen tab', 'auto' => false];
 		}
-		$track = $event['track_id'] ? $s->find('tracks', $event['track_id']) : null;
+		$track = Tracks::find($s, $event['track_id']);
 		$tab = self::pickTab($tabs, $date, self::trackWords($track));
 		if (!$tab) {
 			return ['error' => 'No race control tab for ' . date('l', strtotime($date)) . ' found yet: it may not be started, or pick it on the event.', 'sheet' => $sheet];

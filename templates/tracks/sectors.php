@@ -1,9 +1,10 @@
 <?php
 /**
  * The sector and corner editor (public/js/track-sectors-editor.js).
- * $track; editing needs core.edit, anyone signed in may look.
+ * $track, $editable; editing needs core.edit and a track the team may change (a shared one only a RaceWorks admin
+ * changes), anyone signed in may look.
  */
-$canEdit = can('core.edit');
+$canEdit = can('core.edit') && $editable;
 ?>
 <link rel="stylesheet" href="<?= e(asset('css/track-map.css')) ?>">
 <link rel="stylesheet" href="<?= e(asset('css/track-sectors.css')) ?>">
@@ -13,6 +14,9 @@ $canEdit = can('core.edit');
 	'actions' => $canEdit ? '<span class="se-status muted small" id="se-status" aria-live="polite"></span><button type="button" class="btn btn-primary" id="se-save" disabled>Save</button>' : '',
 ]) ?>
 
+<?php if (!$editable && (int) $track['is_shared'] === 1): ?>
+	<p class="hint">A shared track: every team on RaceWorks uses these sector lines and corners. To change them for your team, make your own copy from the <a href="<?= e(url('/tracks/' . $track['id'])) ?>">track page</a>.</p>
+<?php endif; ?>
 <div class="sector-editor" id="sector-editor" data-url="<?= e('/tracks/' . $track['id'] . '/sectors.json') ?>"<?php if ($canEdit): ?> data-save="<?= e('/tracks/' . $track['id'] . '/sectors') ?>"<?php endif; ?>>
 	<div class="se-main">
 		<?php if ($canEdit): ?>

@@ -1,8 +1,37 @@
+<?php
+/**
+ * A track: its layouts, details and the team's events there.
+ * $editable: the team may change the track itself (a shared one only a RaceWorks admin changes);
+ * $shared: shared tracks the team's own track might be, to switch to; $original: the shared track it was copied from.
+ */
+$isShared = (int) $track['is_shared'] === 1;
+$edit = can('core.edit') && $editable;
+?>
 <?= page_head($track['name'], [['Tracks', '/tracks']], [
-	'meta' => e(trim($track['city'] . ($track['state'] ? ', ' . $track['state'] : ''))) . '<span class="sep">/</span>' . e($track['timezone']),
-	'actions' => '<a class="btn" href="' . e(url('/tracks/' . $track['id'] . '/sectors')) . '">' . (can('core.edit') ? 'Sectors and corners' : 'View sectors') . '</a>'
-		. (can('core.edit') ? '<a class="btn" href="' . e(url('/tracks/' . $track['id'] . '/edit')) . '">Edit track</a>' : ''),
+	'meta' => implode('<span class="sep">/</span>', array_map('e', array_filter([trim($track['city'] . ($track['state'] ? ', ' . $track['state'] : ''), ', '), $track['timezone']])))
+		. ($isShared ? '<span class="sep">/</span><span class="st st-spare">Shared</span>' : ''),
+	'actions' => '<a class="btn" href="' . e(url('/tracks/' . $track['id'] . '/sectors')) . '">' . ($edit ? 'Sectors and corners' : 'View sectors') . '</a>'
+		. ($isShared && can('core.edit') ? '<a class="btn" href="' . e(url('/tracks/' . $track['id'] . '/team')) . '">Your team\'s details</a>' : '')
+		. ($isShared && !$track['own'] && can('core.edit') ? post_button('/tracks/' . $track['id'] . '/copy', 'Make my own copy', 'btn',
+			'Make your team its own copy of ' . $track['name'] . ', with its layouts, map, sectors and corners? Your events here move to the copy, and you stop seeing changes made to the shared track.') : '')
+		. ($edit ? '<a class="btn" href="' . e(url('/tracks/' . $track['id'] . '/edit')) . '">Edit track</a>' : ''),
 ]) ?>
+
+<?php if ($isShared): ?>
+	<p class="hint">Shared with every team on RaceWorks<?= $track['own'] ? ', made by your team' : '' ?>. <?= $editable ? 'As a RaceWorks admin you change it for everyone.' : 'Only a RaceWorks admin changes it: make your own copy to change it for your team.' ?> Distance and drive time from your shop, and notes, are your team's own.</p>
+<?php elseif ($original): ?>
+	<p class="hint">Your team's own copy of the shared <a href="<?= e(url('/tracks/' . $original['id'])) ?>"><?= e($original['name']) ?></a>: changes to either don't reach the other.</p>
+<?php endif; ?>
+<?php if ($shared && can('core.edit')): ?>
+	<form method="post" action="<?= e(url('/tracks/' . $track['id'] . '/switch')) ?>" class="notice notice-ok track-switch" data-confirm="Use the shared track instead? Your events and sessions here move to it (each layout to the one of the same name, or the nearest length) and this track is deleted, with its own layouts, map, sectors and corners.">
+		<?= csrf_field() ?>
+		<span>RaceWorks has a shared version of this track, kept up to date for every team:</span>
+		<select name="shared" aria-label="Shared track">
+			<?php foreach ($shared as $s): ?><option value="<?= e($s['id']) ?>"><?= e($s['name'] . ($s['city'] ? ' (' . $s['city'] . ')' : '')) ?></option><?php endforeach; ?>
+		</select>
+		<button type="submit" class="btn">Use the shared track instead</button>
+	</form>
+<?php endif; ?>
 
 <div class="figures">
 	<div class="figure"><span class="val"><?= e(count($events)) ?></span><span class="lbl">Events</span></div>
@@ -15,7 +44,7 @@
 	<div>
 		<div class="section-head">
 			<h2>Layouts</h2>
-			<div class="actions"><?php if (can('core.edit')): ?><a href="<?= e(url('/layouts/new', ['track_id' => $track['id']])) ?>">+ Add layout</a><?php endif; ?></div>
+			<div class="actions"><?php if ($edit): ?><a href="<?= e(url('/layouts/new', ['track_id' => $track['id']])) ?>">+ Add layout</a><?php endif; ?></div>
 		</div>
 		<?php if (!$layouts): ?>
 			<p class="empty">Add a layout so sessions here can turn laps into distance.</p>
@@ -29,7 +58,7 @@
 						<td class="num"><?= e(dist($l['length_km'], 3)) ?></td>
 						<td class="num"><?= e($l['turns']) ?></td>
 						<td><?= e($l['direction'] === 'cw' ? 'Clockwise' : ($l['direction'] === 'ccw' ? 'Counter-clockwise' : '')) ?></td>
-						<td class="act"><?php if (can('core.edit')): ?><a href="<?= e(url('/layouts/' . $l['id'] . '/edit')) ?>">Edit</a><?php endif; ?></td>
+						<td class="act"><?php if ($edit): ?><a href="<?= e(url('/layouts/' . $l['id'] . '/edit')) ?>">Edit</a><?php endif; ?></td>
 					</tr>
 				<?php endforeach; ?>
 				</tbody>

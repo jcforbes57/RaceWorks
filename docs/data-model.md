@@ -165,6 +165,16 @@ report_uploads    plan_id, seq (order in the session: stint files), source_name 
 
 A report reads its own uploads (`report_uploads`, in seq order, each file's used runs, laps renumbered on through the session; each run a stint/band), which the run sheet never reads; with none, the run sheet's Logger data import (`strategy_logger`). `src/Reports/` has the layout (`Layout`), the report as data (`Builder`), the SVG charts (`Chart`) and the queries (`Source`). docs/plan-session-reports.md has the design.
 
+## Shared tracks (067)
+
+```
+tracks.is_shared      1: every team sees it (and its layouts, outline, sector marks, corners); only a RaceWorks admin (users.is_site_admin) changes it
+tracks.copied_from    a team's own copy of a shared track: the shared track it came from (it hides that one from the team's pickers)
+team_tracks           team_id + track_id: a team's distance_from_base_km, drive_minutes_from_base and notes for a shared track
+```
+
+A shared track keeps the team_id of the team it was made in, and so do its child rows. Reading code goes through `src/Tracks.php`: `Tracks::visible()` / `childVisible()` in SQL, `Tracks::find()` (which lays the team's own distance, drive time and notes over a shared row), `Tracks::layout()`. On a team's own track those three fields stay on the `tracks` row; sharing moves them to `team_tracks`, unsharing moves them back. `Tracks::copy()` and `Tracks::switchTo()` move a team's events and sessions between a shared track and its own copy.
+
 ## Telemetry (020)
 
 ```

@@ -62,7 +62,7 @@ return [
 			$errors['end_date'] = 'The last day is before the first day.';
 		}
 		if (!empty($data['layout_id'])) {
-			$layoutTrack = scope()->value('SELECT track_id FROM track_layouts WHERE id = :id AND team_id = :team_id', ['id' => $data['layout_id']]);
+			$layoutTrack = Tracks::layout(scope(), $data['layout_id'])['track_id'] ?? null;
 			if (empty($data['track_id'])) {
 				$data['track_id'] = $layoutTrack;
 			} elseif ($layoutTrack !== $data['track_id']) {
@@ -70,7 +70,7 @@ return [
 			}
 		} elseif (!empty($data['track_id'])) {
 			$data['layout_id'] = scope()->value(
-				'SELECT id FROM track_layouts WHERE team_id = :team_id AND track_id = :track ORDER BY is_default DESC, created_at LIMIT 1',
+				'SELECT l.id FROM track_layouts l WHERE ' . Tracks::childVisible('l') . ' AND l.track_id = :track ORDER BY l.is_default DESC, l.created_at LIMIT 1',
 				['track' => $data['track_id']],
 			);
 		}

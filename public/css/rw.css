@@ -247,6 +247,8 @@ main.wrap-wide { max-width: none; }
 .notice-ok { background: var(--green-tint); color: #a6e9a9; }
 .notice-warn { background: var(--orange-tint); color: #ffbe94; }
 .notice-error { background: var(--red-tint); color: #ffa3a3; }
+.track-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.track-switch select { width: auto; max-width: 100%; }
 
 /* Bare pages: sign-in, setup, errors */
 body.bare main.bare-main { max-width: 560px; margin: 0 auto; padding: 48px 20px 40px; }

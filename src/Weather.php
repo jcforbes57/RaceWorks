@@ -63,8 +63,12 @@ final class Weather {
 			return [null, null];
 		}
 		$found = self::lookup((string) $track['city'], (string) ($track['country'] ?? ''), (string) ($track['timezone'] ?? ''));
-		if ($found) {
+		if ($found && ($track['team_id'] ?? null) === $s->teamId()) {
 			$s->update('tracks', $track['id'], ['latitude' => $found[0], 'longitude' => $found[1]], false);
+		} elseif ($found && (int) ($track['is_shared'] ?? 0) === 1) {
+			// A shared track found by another team's lookup: fill its blank position for everyone, never overwrite one.
+			$s->db()->run('UPDATE tracks SET latitude = :la, longitude = :lo WHERE id = :id AND is_shared = 1 AND latitude IS NULL AND longitude IS NULL',
+				['la' => $found[0], 'lo' => $found[1], 'id' => $track['id']]);
 		}
 		return $found ?? [null, null];
 	}

@@ -560,8 +560,8 @@ final class EventsController {
 
 	private function load(string $id): array {
 		$event = scope()->findOrFail('events', $id);
-		$event['track'] = $event['track_id'] ? scope()->find('tracks', $event['track_id']) : null;
-		$event['layout'] = $event['layout_id'] ? scope()->find('track_layouts', $event['layout_id']) : null;
+		$event['track'] = \RaceWorks\Tracks::find(scope(), $event['track_id']);
+		$event['layout'] = \RaceWorks\Tracks::layout(scope(), $event['layout_id']);
 		$event['series'] = $event['series_id'] ? scope()->find('series', $event['series_id']) : null;
 		$event['zone'] = $event['track']['timezone'] ?? tz();
 		return $event;

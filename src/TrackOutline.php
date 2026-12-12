@@ -25,7 +25,7 @@ final class TrackOutline {
 
 	/** The cached outline for a track, built first if there is none and the last try wasn't recent. @return list<array{0: float, 1: float}>|null */
 	public static function forTrack(Scope $s, string $trackId, int $nowMs): ?array {
-		$row = $s->one('SELECT outline_json, built_at FROM track_outlines WHERE team_id = :team_id AND track_id = :t', ['t' => $trackId]);
+		$row = $s->one('SELECT outline_json, built_at FROM track_outlines WHERE ' . Tracks::childVisible() . ' AND track_id = :t', ['t' => $trackId]);
 		if ($row !== null && $row['outline_json'] !== null) {
 			return json_decode($row['outline_json'], true) ?: null;
 		}

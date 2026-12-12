@@ -100,7 +100,7 @@ final class Resources {
 			return [];
 		}
 		$tabs = \RaceWorks\RaceControl::tabs($sheet);
-		$track = $row['track_id'] ? scope()->find('tracks', $row['track_id']) : null;
+		$track = Tracks::find(scope(), $row['track_id']);
 		$chosen = json_decode((string) ($row['race_control_tabs'] ?? ''), true) ?: [];
 		// Newest year first (the sheet's own order mixes years); undated tabs after.
 		$year = fn ($name) => preg_match('/\b(20\d\d)\b/', $name, $m) ? (int) $m[1] : (preg_match('/\b(\d\d)\b/', $name, $m2) ? 2000 + (int) $m2[1] : 0);
