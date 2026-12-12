@@ -2445,7 +2445,7 @@ table.rpt-sessions .rpt-upload { flex-wrap: nowrap; }
 .rpt-laps, .rpt-mapping { margin: 4px 0 12px; }
 .rpt-laps summary, .rpt-mapping summary { cursor: pointer; color: var(--text-2); font-size: 0.85rem; }
 .rpt-laps table { margin-top: 6px; }
-tr.rpt-fast-row th, tr.rpt-fast-row td { background: var(--green-tint); }
+table.grid tbody tr.rpt-fast-row th, table.grid tbody tr.rpt-fast-row td, tr.rpt-fast-row th, tr.rpt-fast-row td { background: var(--green-tint); }
 .rpt-sessions { margin-bottom: 6px; }
 .rpt-layout-cars { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0; }
 .rpt-channels input, .rpt-channels select { width: 100%; min-width: 7rem; padding: 5px 6px; }
@@ -2465,7 +2465,15 @@ tr.rpt-fast-row th, tr.rpt-fast-row td { background: var(--green-tint); }
 .rpt-verdict { font-size: 1rem; margin: 0 0 10px; }
 .rpt-compare { max-width: 760px; }
 .rpt-compare tfoot th, .rpt-compare tfoot td { border-top: 1px solid var(--line-strong); }
-tr.rpt-ours-row td, tr.rpt-ours-row th { background: var(--green-tint); }
+/* As specific as the zebra stripe (table.grid tbody tr:nth-child(even) td), so our row stays marked on an even row. */
+table.grid tbody tr.rpt-ours-row td, table.grid tbody tr.rpt-ours-row th, tr.rpt-ours-row td, tr.rpt-ours-row th { background: var(--green-tint); }
+/* A sortable table's headings (report-chart.js setUpSort): the heading is a button; an arrow shows the sorted column. */
+.th-sort { background: none; border: 0; padding: 0; margin: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: inherit; cursor: pointer; white-space: nowrap; }
+.th-sort:hover, .th-sort:focus-visible { color: var(--text); text-decoration: underline; }
+.th-sort::after { content: '\2195'; display: inline-block; width: 1em; margin-left: 3px; text-align: center; opacity: 0.35; }
+th[aria-sort='ascending'] .th-sort, th[aria-sort='descending'] .th-sort { color: var(--text); }
+th[aria-sort='ascending'] .th-sort::after { content: '\25B2'; opacity: 1; font-size: 0.7em; }
+th[aria-sort='descending'] .th-sort::after { content: '\25BC'; opacity: 1; font-size: 0.7em; }
 .rpt-stop { display: inline-block; margin: 1px 8px 1px 0; white-space: nowrap; font: 0.78rem var(--mono); }
 .rpt-stop-caution { background: var(--yellow-tint); border-radius: var(--radius); padding: 0 4px; }
 /* Pit stops compared (RaceChart::pitStops and the lined-up table): a dot per stop, filled for a driver change. */
@@ -2508,6 +2516,7 @@ tr.rpt-pit-class-row td { color: var(--text-2); border-top: 1px solid var(--line
 	.rpt-figure figcaption, .rpt-tile-name, .rpt-tile-sub, .rpt-corners-head, .rpt-corner-name, .rpt-corner-at, .rpt-head dt, .rpt-unit, .hint { color: #444; }
 	.rpt-bar, .rpt-mapping, .rpt-tip, .notice { display: none !important; }
 	.rpt-laps summary { display: none; }
+	.th-sort::after { display: none; }
 	tr.rpt-fast-row th, tr.rpt-fast-row td, tr.rpt-ours-row th, tr.rpt-ours-row td { background: #eee !important; }
 	.rpt-caution { fill-opacity: 0.25; }
 	.rpt-svg .rpt-stint-text, .rpt-svg .rpt-ours { fill: #000; }

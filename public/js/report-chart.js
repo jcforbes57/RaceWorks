@@ -130,9 +130,87 @@
 		input.form.addEventListener('submit', function (ev) { ev.preventDefault(); apply(); });
 	}
 
+	/**
+	 * A sortable report table (table[data-sortable]): each heading with data-sort ("num" or "text") becomes a
+	 * button that sorts the rows by that column's data-v. The first click puts the best first (data-better: "low"
+	 * for lap times, "high" for lap counts; text A to Z), the next reverses. A cell with no value always goes last.
+	 * The data-rank column is renumbered by the column sorted on, best = 1, whichever way it's shown.
+	 */
+	function setUpSort(table) {
+		var heads = Array.prototype.slice.call(table.tHead.rows[0].cells);
+		var rankCol = heads.findIndex(function (th) { return th.hasAttribute('data-rank'); });
+		var body = table.tBodies[0];
+		Array.prototype.forEach.call(body.rows, function (row, i) { row.setAttribute('data-order', String(i)); });
+
+		function key(row, col, kind) {
+			var v = row.cells[col].getAttribute('data-v');
+			if (v === null || v === '') {
+				return null;
+			}
+			return kind === 'num' ? parseFloat(v) : v;
+		}
+		function compare(a, b, kind) {
+			return kind === 'num' ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+		}
+		// Rows best first by a column, blanks last; ties keep the page's order.
+		function bestFirst(col, kind, better) {
+			var rows = Array.prototype.slice.call(body.rows);
+			return rows.sort(function (ra, rb) {
+				var a = key(ra, col, kind);
+				var b = key(rb, col, kind);
+				if (a === null || b === null) {
+					return a === null && b === null ? 0 : (a === null ? 1 : -1);
+				}
+				var c = compare(a, b, kind);
+				return (better === 'high' ? -c : c) || (+ra.getAttribute('data-order') - +rb.getAttribute('data-order'));
+			});
+		}
+		function sortBy(th, reverse) {
+			var col = heads.indexOf(th);
+			var kind = th.getAttribute('data-sort');
+			var better = th.getAttribute('data-better') || 'low';
+			var rows = bestFirst(col, kind, better);
+			if (rankCol >= 0 && th.hasAttribute('data-better')) {
+				rows.forEach(function (row, i) { row.cells[rankCol].textContent = String(i + 1); });
+			}
+			if (reverse) {
+				// Reversed, but a blank is still last.
+				var blanks = rows.filter(function (row) { return key(row, col, kind) === null; });
+				rows = rows.filter(function (row) { return key(row, col, kind) !== null; }).reverse().concat(blanks);
+			}
+			rows.forEach(function (row) { body.appendChild(row); });
+			var lowFirst = better === 'low' ? !reverse : reverse;
+			heads.forEach(function (h) {
+				if (h !== th) {
+					h.removeAttribute('aria-sort');
+				}
+			});
+			th.setAttribute('aria-sort', lowFirst ? 'ascending' : 'descending');
+			th.setAttribute('data-reversed', reverse ? '1' : '0');
+		}
+
+		heads.forEach(function (th) {
+			if (!th.hasAttribute('data-sort')) {
+				return;
+			}
+			var button = document.createElement('button');
+			button.type = 'button';
+			button.className = 'th-sort';
+			while (th.firstChild) {
+				button.appendChild(th.firstChild);
+			}
+			th.appendChild(button);
+			button.addEventListener('click', function () {
+				var active = th.hasAttribute('aria-sort');
+				sortBy(th, active && th.getAttribute('data-reversed') !== '1');
+			});
+		});
+	}
+
 	function init() {
 		document.querySelectorAll('svg.rpt-svg[data-chart]').forEach(setUp);
 		document.querySelectorAll('input[data-min-laps]').forEach(setUpLapFilter);
+		document.querySelectorAll('table[data-sortable]').forEach(setUpSort);
 		// A printed report has its lap tables open.
 		window.addEventListener('beforeprint', function () {
 			document.querySelectorAll('details.rpt-laps').forEach(function (el) { el.open = true; });

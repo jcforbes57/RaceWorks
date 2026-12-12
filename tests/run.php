@@ -658,6 +658,9 @@ check($rrDrv10 < $rrDrvAll && $rrHiddenOk && str_contains($rrHtml, $rrDrv10 . ' 
 $rrHtml0 = $rrPage(0);
 check(!str_contains($rrHtml0, ' hidden><td>') && str_contains($rrHtml0, $rrDrvAll . ' of ' . $rrDrvAll . '</span>') && str_contains($rrHtml0, 'type="hidden" name="laps" value="0" data-laps-copy'), 'race report drivers: ?laps=0 shows every driver, and the session form keeps the number');
 check(str_contains($rrPage(9999), 'data-none-for="rpt-drivers">No driver did that many laps.'), 'race report drivers: a number no driver reached says so');
+preg_match('#<table[^>]*id="rpt-pace".*?</table>#s', $rrHtml, $rrPace);
+$rrPaceRows = substr_count($rrPace[0] ?? '', '<tr') - 1;
+check(str_contains($rrPace[0] ?? '', 'data-sortable') && substr_count($rrPace[0], 'data-sort="') === 6 && substr_count($rrPace[0], 'data-v="') === $rrPaceRows * 6 && str_contains($rrPace[0], 'data-better="high">Green laps'), 'race report pace: every column but Rank sorts, each cell carrying its value; more green laps is better');
 $rrOther = \RaceWorks\Reports\Race::analyse($rrField, null, '979', 'GTU');
 check($rrOther['class'] === 'GTU' && $rrOther['compare'] === null, 'race report: another class can be shown; our car isn\'t in it, so no comparison');
 check(\RaceWorks\Reports\Race::analyse([], null, null)['empty'] === true, 'race report: no laps, no report (not an error)');
