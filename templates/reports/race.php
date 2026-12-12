@@ -146,14 +146,15 @@ $signed = fn (?int $ms) => Race::duration($ms, true);
 		<figcaption><?= $legend($race['pace']['series']) ?><span class="rpt-unit">average of each car's N fastest green laps</span></figcaption>
 		<div class="rpt-plot"><?= Chart::svg(['title' => 'Average of the fastest green laps', 'unit' => '', 'steps' => false, 'cap' => $race['pace']['cap'], 'series' => $race['pace']['series']], $frame($race['pace']['xs'], 'Fastest %d'), 260) ?></div>
 	</figure>
-	<p class="hint">A flat line is a car that could do its best lap again and again; one that climbs early had a few quick laps and a slower race pace.</p>
+	<p class="hint">A flat line is a car that could do its best lap again and again; one that climbs early had a few quick laps and a slower race pace. Click a column's heading to rank the cars by it; click again to reverse.</p>
 	<?php $byPace = $race['cars']; usort($byPace, fn ($a, $b) => [$a['best10'] === null, $a['best10']] <=> [$b['best10'] === null, $b['best10']]); ?>
 	<div class="table-scroll">
-		<table class="grid compact">
-			<thead><tr><th class="num">Rank</th><th>#</th><th class="num">Best lap</th><th class="num">Best 10 average</th><th class="num">Best 20% average</th><th class="num">Median green</th><th class="num">Green laps</th></tr></thead>
+		<table class="grid compact" data-sortable id="rpt-pace">
+			<?php // Sortable (report-chart.js): a header with data-sort sorts by its cells' data-v, best first (data-better: lowest or highest), again to reverse; Rank follows the column sorted on. ?>
+			<thead><tr><th class="num" data-rank title="Rank by the column the table is sorted on">Rank</th><th data-sort="text">#</th><th class="num" data-sort="num" data-better="low">Best lap</th><th class="num" data-sort="num" data-better="low" aria-sort="ascending">Best 10 average</th><th class="num" data-sort="num" data-better="low">Best 20% average</th><th class="num" data-sort="num" data-better="low">Median green</th><th class="num" data-sort="num" data-better="high">Green laps</th></tr></thead>
 			<tbody>
 				<?php foreach ($byPace as $i => $c): ?>
-					<tr<?= $c['ours'] ? ' class="rpt-ours-row"' : '' ?>><td class="num"><?= $i + 1 ?></td><td><?= e($c['n']) ?> <span class="muted">P<?= (int) $c['pos'] ?></span></td><td class="num"><?= e(Race::lap($c['best'])) ?></td><td class="num"><?= e(Race::lap($c['best10'])) ?></td><td class="num"><?= e(Race::lap($c['best20'])) ?></td><td class="num"><?= e(Race::lap($c['median'])) ?></td><td class="num"><?= (int) $c['greenLaps'] ?></td></tr>
+					<tr<?= $c['ours'] ? ' class="rpt-ours-row"' : '' ?>><td class="num"><?= $i + 1 ?></td><td data-v="<?= e($c['n']) ?>"><?= e($c['n']) ?> <span class="muted">P<?= (int) $c['pos'] ?></span></td><?php foreach (['best', 'best10', 'best20', 'median'] as $k): ?><td class="num" data-v="<?= e($c[$k] ?? '') ?>"><?= e(Race::lap($c[$k])) ?></td><?php endforeach; ?><td class="num" data-v="<?= (int) $c['greenLaps'] ?>"><?= (int) $c['greenLaps'] ?></td></tr>
 				<?php endforeach; ?>
 			</tbody>
 		</table>
