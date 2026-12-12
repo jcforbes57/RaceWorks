@@ -5731,6 +5731,9 @@ require __DIR__ . '/php/integration/debrief-summary.php';
 // ── Shared plumbing: a plan's laps, the bridge's key and body ──
 require __DIR__ . '/php/integration/plumbing.php';
 
+// ── Shared tracks: the master list, a team's own copy, switching back ──
+require __DIR__ . '/php/integration/shared-tracks.php';
+
 // ── Members: who may change, reset or remove whom ──
 
 $mbMake = function (string $role, string $email, bool $alsoTeamB = false) use ($teamA, $teamB) {

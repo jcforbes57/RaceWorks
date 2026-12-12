@@ -20,7 +20,7 @@ final class InfoController {
 	public function weather(Request $request, string $id): Response {
 		$plan = $this->plan($id);
 		$event = scope()->findOrFail('events', $plan['event_id']);
-		$track = $event['track_id'] ? scope()->find('tracks', $event['track_id']) : null;
+		$track = \RaceWorks\Tracks::find(scope(), $event['track_id']);
 		if (!$track) {
 			return Response::json(['unavailable' => 'Set the event\'s track for a forecast.']);
 		}
@@ -63,7 +63,7 @@ final class InfoController {
 	public function raceControl(Request $request, string $id): Response {
 		$plan = $this->plan($id);
 		$event = scope()->findOrFail('events', $plan['event_id']);
-		$track = $event['track_id'] ? scope()->find('tracks', $event['track_id']) : null;
+		$track = \RaceWorks\Tracks::find(scope(), $event['track_id']);
 		$zone = $track['timezone'] ?? tz();
 		// The session's day at the track (else today, within the event).
 		$day = $plan['race_start_at'] ? Time::local($plan['race_start_at'], $zone, 'Y-m-d') : Time::local(Time::nowUtc(), $zone, 'Y-m-d');

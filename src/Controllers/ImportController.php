@@ -202,8 +202,9 @@ final class ImportController {
 		$existing = match ($type) {
 			// A sheet may say "CMP" for a track saved as "Carolina Motorsports Park" (short name CMP).
 			'tracks' => array_map('mb_strtolower', array_filter(array_merge(
-				scope()->column('SELECT name FROM tracks WHERE team_id = :team_id'),
-				scope()->column('SELECT short_name FROM tracks WHERE team_id = :team_id AND short_name IS NOT NULL'),
+				// Shared tracks count as already there: importing a sheet doesn't duplicate the master list.
+				scope()->column('SELECT t.name FROM tracks t WHERE ' . \RaceWorks\Tracks::visible()),
+				scope()->column('SELECT t.short_name FROM tracks t WHERE ' . \RaceWorks\Tracks::visible() . ' AND t.short_name IS NOT NULL'),
 			))),
 			'people' => array_map(fn ($p) => mb_strtolower(person_name($p)), scope()->all('SELECT first_name, last_name FROM people WHERE team_id = :team_id')),
 			'assets' => array_map('mb_strtolower', scope()->column('SELECT nickname FROM assets WHERE team_id = :team_id')),

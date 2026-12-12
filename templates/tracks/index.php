@@ -13,7 +13,12 @@
 		<tbody>
 		<?php foreach ($tracks as $t): ?>
 			<tr>
-				<td><a href="<?= e(url('/tracks/' . $t['id'])) ?>"><?= e($t['name']) ?></a><?php if ($t['short_name'] && $t['short_name'] !== $t['name']): ?><span class="sub"><?= e($t['short_name']) ?></span><?php endif; ?></td>
+				<td>
+					<a href="<?= e(url('/tracks/' . $t['id'])) ?>"><?= e($t['name']) ?></a>
+					<?php if ((int) $t['is_shared'] === 1): ?> <span class="st st-spare" title="Every team on RaceWorks sees this track">Shared</span><?php endif; ?>
+					<?php if ($t['short_name'] && $t['short_name'] !== $t['name']): ?><span class="sub"><?= e($t['short_name']) ?></span><?php endif; ?>
+					<?php if ($t['copied_from_name']): ?><span class="sub">Your copy of the shared <?= e($t['copied_from_name']) ?></span><?php endif; ?>
+				</td>
 				<td><?= e(trim($t['city'] . ($t['state'] ? ', ' . $t['state'] : ''))) ?></td>
 				<td>
 					<?php foreach ($layouts[$t['id']] ?? [] as $l): ?>

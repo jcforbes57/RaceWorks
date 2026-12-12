@@ -61,7 +61,7 @@ final class SpeedProfile {
 		if (is_array($kept) && ($kept['at'] ?? 0) > intdiv($nowMs, 1000) - self::KEEP_S) {
 			return $kept['speeds'];
 		}
-		$track = $s->one('SELECT id, name, short_name FROM tracks WHERE team_id = :team_id AND id = :t', ['t' => $trackId]);
+		$track = $s->one('SELECT id, name, short_name FROM tracks t WHERE ' . \RaceWorks\Tracks::visible() . ' AND t.id = :t', ['t' => $trackId]);
 		[$outline] = TrackMap::outlineFor($s, $track, null, $nowMs);
 		$speeds = $outline === null ? null : self::fromLaps(self::laps($s, (string) $trackId, $layoutId === null ? null : (string) $layoutId, (string) $assetId), $outline);
 		if (is_dir(dirname($file)) || @mkdir(dirname($file), 0775, true)) {

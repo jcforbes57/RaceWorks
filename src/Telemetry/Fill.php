@@ -255,7 +255,7 @@ final class Fill {
 			 FROM strategy_plans sp
 			 JOIN event_entries en ON en.id = sp.entry_id AND en.team_id = sp.team_id
 			 JOIN events e ON e.id = sp.event_id AND e.team_id = sp.team_id
-			 LEFT JOIN tracks t ON t.id = e.track_id AND t.team_id = e.team_id
+			 LEFT JOIN tracks t ON t.id = e.track_id AND (t.team_id = e.team_id OR t.is_shared = 1)
 			 JOIN teams tm ON tm.id = sp.team_id
 			 WHERE sp.team_id = :team_id AND en.asset_id = :asset AND sp.' . $source . '_fill = 1
 			 AND sp.' . $source . '_from_at IS NOT NULL AND sp.' . $source . '_from_at <= :end

@@ -43,14 +43,20 @@ final class Lookup {
 	}
 
 	public static function tracks(): array {
-		return options(scope()->all('SELECT id, name FROM tracks WHERE team_id = :team_id ORDER BY name'), 'name');
+		// The team's own and the shared ones, less a shared track the team has its own copy of (that copy stands in for it).
+		return options(scope()->all(
+			'SELECT t.id, t.name FROM tracks t WHERE ' . Tracks::visible() . '
+			 AND NOT (t.is_shared = 1 AND EXISTS (SELECT 1 FROM tracks c WHERE c.team_id = :team_id AND c.copied_from = t.id))
+			 ORDER BY t.name'
+		), 'name');
 	}
 
 	/** "COTA — Full course (3.426 mi)" for every layout, or one track's layouts. */
 	public static function layouts(?string $trackId = null): array {
 		$sql = 'SELECT l.id, l.name, l.length_km, t.name AS track_name
 			FROM track_layouts l JOIN tracks t ON t.id = l.track_id
-			WHERE l.team_id = :team_id';
+			WHERE ' . Tracks::childVisible('l') . '
+			AND NOT (t.is_shared = 1 AND EXISTS (SELECT 1 FROM tracks c WHERE c.team_id = :team_id AND c.copied_from = t.id))';
 		$params = [];
 		if ($trackId !== null) {
 			$sql .= ' AND l.track_id = :track';
@@ -137,7 +143,7 @@ final class Lookup {
 	/** The time zone of an event's track, or the team's zone if it has none. */
 	public static function eventZone(?array $event): string {
 		if ($event !== null && !empty($event['track_id'])) {
-			$zone = scope()->value('SELECT timezone FROM tracks WHERE id = :id AND team_id = :team_id', ['id' => $event['track_id']]);
+			$zone = scope()->value('SELECT timezone FROM tracks t WHERE t.id = :id AND ' . Tracks::visible(), ['id' => $event['track_id']]);
 			if (is_string($zone) && $zone !== '') {
 				return $zone;
 			}
